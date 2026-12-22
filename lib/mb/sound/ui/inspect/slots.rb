@@ -82,6 +82,21 @@ module MB
           # Classify).
           SECOND = ['filter env', 'pitch env', 'mod env'].freeze
 
+          class << self
+            # The roles ENV's columns 1-4 take now: SECOND, or the filter
+            # envelope's alone (['filter env']), to try both at the unit (an
+            # open question for the maintainer; not a setting to keep).
+            attr_reader :second
+
+            def second=(roles)
+              raise ArgumentError, "roles are among #{SECOND.inspect} (got #{roles.inspect})" unless roles.is_a?(Array) && (roles - SECOND).empty?
+
+              @second = roles.dup.freeze
+              Session.current&.knobs_changed! # (the tables again)
+            end
+          end
+          @second = SECOND
+
           # The setting names of a filter's second column.
           RESONANCE = %w[resonance reso quality q].freeze
 
@@ -219,7 +234,7 @@ module MB
             def env_page
               amp = pick_row(rows.select { |n| n.what == 'amp env' }, STAGES, @memory[:amp_env])
               second = nil
-              SECOND.each { |w| second ||= pick_row(rows.select { |n| n.what == w }, STAGES, @memory[:second_env]) }
+              Slots.second.each { |w| second ||= pick_row(rows.select { |n| n.what == w }, STAGES, @memory[:second_env]) }
               return nil if amp.nil? && second.nil?
 
               a = STAGES.map { |p| amp && knob_for(amp, p) }

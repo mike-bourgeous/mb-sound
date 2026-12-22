@@ -123,6 +123,7 @@ module MB
             out << [["SHIFT + fader 8: the listening level#{" (#{mapper.level_text})" if mapper.level_text}  lower row 8: motors  page key 3: MOD (live cables)" \
                      "#{"  page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}" if shifted}", :dim]]
           end
+          out.concat(mapper.keyboard_lines.map { |l| [[l, :dim]] }) if mapper.respond_to?(:keyboard_lines)
           out
         end
 

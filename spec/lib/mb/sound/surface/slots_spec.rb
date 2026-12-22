@@ -1,0 +1,434 @@
+# One place for every control (live knobs M5, the thin layout): the slot
+# table (UI::Inspect::Slots) and the three that read it, the inspector, the
+# BCF2000's DESIGN pages, and the KRONOS's sliders and knobs, each against a
+# table written by hand (spec/support/expected_slots.rb), so views that all
+# read one wrong map still fail.
+require_relative '../../../../support/expected_slots'
+
+RSpec.describe('one slot table', :aggregate_failures) do
+  let(:ui) { MB::Sound::UI }
+  let(:slots) { MB::Sound::UI::Inspect::Slots }
+
+  before do
+    @sessions = []
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    MB::Sound::UI::Inspect.target = nil
+  end
+
+  after do
+    MB::Sound::UI::Inspect.target = nil
+    MB::Sound::UI::Design.close
+    MB::Sound::Session.instance_variable_set(:@default, nil)
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  def session
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    @sessions << s
+    MB::Sound::Session.instance_variable_set(:@default, s)
+    s
+  end
+
+  def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
+
+  def info(s, track = :lead) = run(s) { MB::Sound::UI::Inspect::Gatherer.new.call(MB::Sound::Session.current, { track: track }) }
+
+  def bare(list) = list.map { |n| n&.to_s&.delete_prefix('lead/') }
+
+  # { section => [[name or nil] * 8, ...] } of the table.
+  def table(s) = info(s).slots.pages.transform_values { |ps| ps.map { |p| bare(p.slots.map { |x| x&.name }) } }
+
+  # A BCF2000 (a fake one) with DESIGN on :lead.
+  def surface(s)
+    now = [100.0]
+    model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+    side = MB::Sound::Surface::SessionSide.new(s)
+    mapper = run(s) { MB::Sound::Surface::Mapper.new(model, side, track: :lead, worker: false, clock: -> { now[0] }) }
+    tick = ->(dt = 1.0) { now[0] += dt; run(s) { model.tick(now[0]); mapper.tick(now[0]) } }
+    tap = ->(id) { run(s) { model.input(id, :press); model.input(id, :release) }; tick.() }
+    Struct.new(:model, :mapper, :side, :tick, :tap, :now).new(model, mapper, side, tick, tap, now)
+  end
+
+  # What the BCF's eight columns turn (or would, at the first touch).
+  def columns(b) = bare(b.mapper.column_knobs.map { _2 })
+
+  def kronos(s, follow = :lead) = run(s) { surface 'KRONOS', profile: :kronos, follow: follow }
+
+  def sliders(s) = bare((1..8).map { |i| s.controls.slot_of('KRONOS', :"slider#{i}") })
+  def knobs(s) = bare((1..8).map { |i| s.controls.slot_of('KRONOS', :"knob#{i}") })
+
+  KEYS = { source: :page1, filter: :page2, amp: :page3 }.freeze
+
+  ExpectedSlots::SYNTHS.each do |inst, want|
+    it "has #{inst}'s controls where they belong, in the table, the inspector, the BCF2000, and the KRONOS" do
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.public_send(inst)) }
+      got = table(s)
+      expect(got.keys).to match_array(want.keys)
+      want.each { |sec, pages| expect(got[sec]).to eq(pages), "#{sec}: #{got[sec].inspect}" }
+
+      # The inspector: each param beside its column, in the columns' order.
+      i = info(s)
+      want.each do |sec, pages|
+        rows = i.section_rows(sec)
+        seen = rows.flat_map { |r| i.nodes[r].columns.map { |p, (page, col)| [page, col, p] } }
+        seen.each do |page, col, p|
+          name = pages[page - 1][col - 1]
+          expect(name).not_to be_nil, "#{inst} #{sec}: the inspector has #{p} on #{page}.#{col}, an empty column"
+        end
+        expect(rows.filter_map { |r| i.nodes[r].columns.values.min }).to eq(rows.filter_map { |r| i.nodes[r].columns.values.min }.sort)
+      end
+
+      # The BCF2000: every page by the menu, two presses; the KRONOS beside it.
+      b = surface(s)
+      kronos(s)
+      want.each do |sec, pages|
+        pages.each_with_index do |page, n|
+          next if page.none?
+
+          key = KEYS.fetch(sec, :page4)
+          row = sec == :fx ? 'lower' : 'upper'
+          run(s) do
+            b.model.input(key, :press)
+            b.model.input(:"#{row}#{n + 1}", :press)
+            b.model.input(:"#{row}#{n + 1}", :release)
+            b.model.input(key, :release)
+          end
+          b.tick.()
+          expect(columns(b)).to eq(page), "#{inst} #{sec} #{n + 1}: BCF #{columns(b).inspect}"
+          live = page.map { |k| k && s.knob_named(:"lead/#{k}") ? k : nil } # (one its first touch would make: the BCF's alone)
+          expect(sliders(s)).to eq(live)
+          expect(knobs(s)).to eq(live)
+        end
+      end
+    end
+  end
+
+  ExpectedSlots::KITS.each do |kit, voices|
+    it "gives each voice of the #{kit} its own key and page, whichever pattern plays" do
+      patterns = [nil, { kick: 'x...' }, { snare: 'x...', closed_hat: 'x.x.' }]
+      patterns << voices.keys.to_h { |v| [v, 'x...'] }
+      patterns.each do |rows|
+        s = session
+        run(s) { rows ? track(:lead, grid(**rows), MB::Sound::L.kit.public_send(kit)) : track(:lead, MB::Sound::L.kit.public_send(kit)) }
+        t = info(s).slots
+        voices.each do |v, (seat, cols)|
+          p = t.section(:source).find { |x| x.voice == v }
+          first = cols - [:rest]
+          expect(p&.seat).to eq(seat), "#{kit} #{v} with #{rows.inspect}: seat #{p&.seat.inspect}"
+          expect(bare(p.slots.map { |x| x&.name }).first(first.length)).to eq(first), "#{kit} #{v} with #{rows.inspect}"
+        end
+        expect(t.section(:source).map(&:voice).uniq).to match_array(voices.keys)
+      end
+    end
+  end
+
+  it 'gives two kits the same key for a voice both have, and other voices the keys left' do
+    a, b = ExpectedSlots::KITS.values.map { |v| v.transform_values(&:first) }
+    (a.keys & b.keys).each { |v| expect(a[v]).to eq(b[v]) }
+    expect(slots.seats(%i[zap kick bell snare])).to eq(kick: 1, snare: 2, zap: 3, bell: 4)
+    many = slots.seats((1..20).map { |i| :"v#{i}" })
+    expect(many.values).to eq((1..20).to_a)
+  end
+
+  # His words, 2026-12-20: "The first slider changed decay, not attack, on
+  # this instrument"; "I have no idea where the attack slider is".
+  it 'has the attack on fader 5 and slider 5, and says so, on jungle_keys, init, and acid in turn' do
+    s = session
+    run(s) { track(:lead, MB::Sound::L.inst.jungle_keys) }
+    kronos(s)
+    expect(sliders(s)[4]).to eq('amp_env/attack') # (ENV, with no surface and nothing picked)
+    b = surface(s)
+    { jungle_keys: 'amp_env/attack', init: 'attack', acid: 'env/attack' }.each do |inst, attack|
+      run(s) { track(:lead, MB::Sound::L.inst.public_send(inst)) }
+      b.tick.()
+      b.tap.(:page3) unless b.mapper.page.section == :amp
+      expect(b.mapper.title).to match(/\ADESIGN  AMP ENV( 1\/\d)? \(lead/)
+      expect(b.mapper.columns[4][1]).to eq('attack')
+      expect([columns(b)[4], sliders(s)[4], knobs(s)[4]]).to eq([attack] * 3)
+      expect(s.controls.lines.join("\n")).to include('knobs and sliders 1-8: lead AMP ENV: ', " 5 #{attack}, 6 ")
+      expect(MB::Sound::Surface::PanelMap.text(b.mapper)).to end_with("\nKRONOS: knobs and sliders 1-8 as the columns above")
+      row = info(s).nodes.find { |n| n.what == 'amp env' }
+      expect(row.columns.first(4)).to eq([[:attack, [1, 5]], [:decay, [1, 6]], [:sustain, [1, 7]], [:release, [1, 8]]])
+    end
+  end
+
+  # His words: "The sync issue was partly that I didn't know which fader it
+  # mapped to, and partly that the controls kept changing their ordering";
+  # "control order in the inspector kept changing for osc2".
+  it "keeps every control of the init voice in place, osc 2's in the inspector too, when its sync turns on and off" do
+    s = session
+    run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.init); bg :lead }
+    2.times { s.process_buffer }
+    b = surface(s)
+    kronos(s)
+    osc2 = -> { i = info(s); r = i.section_rows(:source).find { |x| i.nodes[x].label == 'osc2' }; i.nodes[r].columns.sort_by(&:last) }
+    before = [table(s), osc2.(), columns(b), sliders(s)]
+    expect(before[2][4]).to eq('sync')
+    [1, 0, 1].each do |v|
+      run(s) { turn :"lead/sync", v }
+      130.times { s.process_buffer }
+      expect(s.knob_named(:"lead/sync").value).to eq(v)
+      b.tick.()
+      expect([table(s), osc2.(), columns(b), sliders(s)]).to eq(before), "sync #{v}"
+    end
+  end
+
+  # A param on two columns (nine shipped presets share a release between
+  # their envelopes): both turn it, both follow it.
+  it "puts the init voice's shared release on both envelopes' columns, and both faders follow it" do
+    s = session
+    run(s) { track(:lead, MB::Sound::L.inst.init) }
+    b = surface(s)
+    b.tap.(:page3)
+    expect([columns(b)[3], columns(b)[7]]).to eq(%w[release release])
+    expect(b.mapper.columns.values_at(3, 7).map { _2 }).to eq(['filter release', 'release'])
+    run(s) { b.model.input(:fader8, :value, 0.9) }
+    150.times { b.tick.(0.02) } # (the other motor glides there: MotorFollower)
+    k = s.knob_named(:"lead/release")
+    expect(k.spec.position(k.latest_value)).to be_within(0.01).of(0.9)
+    expect(b.model.value(:fader4)).to be_within(0.01).of(0.9)
+    run(s) { turn :"lead/release", 0.05 }
+    150.times { b.tick.(0.02) }
+    at = k.spec.position(0.05)
+    expect([b.model.value(:fader4), b.model.value(:fader8)]).to all(be_within(0.01).of(at))
+  end
+
+  # His words: "If e.g. envelope decay is bound to something else, the
+  # control that appears in that position should still control the decay by
+  # the end of this project."
+  it 'keeps a parameter on its column when cables and another control drive it, and turns its own value' do
+    s = session
+    run(s) { track(:lead, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init); bg :lead }
+    3.times { s.process_buffer }
+    b = surface(s)
+    kronos(s)
+    b.tap.(:page3)
+    before = table(s)
+    expect(columns(b)[5]).to eq('decay')
+    run(s) { wire :"lead/decay", :aftertouch, 0.5; wire :"lead/decay", 3.hz.lfo, 0.1; assign :"lead/decay", cc: 24, input: 'KRONOS' }
+    20.times { s.process_buffer }
+    run(s) { turn :"lead/sync", 1 } # (built again with the cables in)
+    130.times { s.process_buffer }
+    b.tick.()
+    expect(table(s)).to eq(before)
+    expect(columns(b)[5]).to eq('decay')
+    expect(sliders(s)[5]).to eq('decay')
+    k = s.knob_named(:"lead/decay")
+    run(s) { b.model.input(:fader6, :value, 0.3) }
+    8.times { b.tick.(0.5); s.process_buffer }
+    expect(k.spec.position(k.target)).to be_within(0.01).of(0.3)
+    expect(k.cables.length).to eq(2)
+  end
+
+  describe 'stability' do
+    # The places of every setting that was there before are the same after.
+    def moved(before, after)
+      place = ->(t) { t.flat_map { |sec, ps| ps.each_with_index.flat_map { |p, i| p.each_with_index.filter_map { |n, c| [[sec, i, c], n] if n } } }.to_h }
+      a = place.(before)
+      b = place.(after)
+      names = b.values
+      a.select { |at, n| names.include?(n) && b[at] != n }
+    end
+
+    names = ExpectedSlots::SYNTHS.keys + ExpectedSlots::KITS.keys
+    names.each do |inst|
+      it "moves no slot of #{inst} over turns, build knobs, cables, bindings, undo, and a swap away and back" do
+        s = session
+        lib = MB::Sound::L
+        entry = ExpectedSlots::KITS.key?(inst) ? lib.kit.public_send(inst) : lib.inst.public_send(inst)
+        play = ->(e) { run(s) { track(:lead, ExpectedSlots::KITS.key?(inst) && e == entry ? grid(kick: 'x...', snare: '..x.').loop : seq(MB::Sound::C3).n4.loop, e) } }
+        s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) # (what `learn` listens to)
+        play.(entry)
+        run(s) { bg :lead }
+        2.times { s.process_buffer }
+        before = table(s)
+        live = before.values.flatten.compact.uniq.map { |n| s.knob_named(:"lead/#{n}") }.compact
+        expect(live).not_to be_empty
+        step = lambda do |what, &act|
+          act.()
+          130.times { s.process_buffer }
+          expect(moved(before, table(s))).to eq({}), "#{inst} after #{what}: #{moved(before, table(s)).inspect}"
+        end
+        build, plain = live.partition { |k| s.arrangement.build_knob?(k.name) }
+        build.first(3).each { |k| step.("turn #{k.name}") { run(s) { turn k.name, k.spec.value(0.7) } } }
+        step.('three turns') { plain.first(3).each { |k| run(s) { turn k.name, k.spec.value(0.3) } } }
+        k = plain.find { |x| x.name.end_with?('decay') } || plain.first
+        step.("wire #{k.name}") { run(s) { wire k.name, 2.hz.lfo, 0.05 } }
+        step.('undo twice') { run(s) { undo; undo } }
+        step.('redo') { run(s) { redo!; redo! } }
+        step.("assign #{k.name}") { run(s) { assign k.name, cc: 74 } }
+        step.("learn #{k.name}") { run(s) { learn k.name } }
+        step.('design') { run(s) { design :lead } }
+        other = inst == :acid ? lib.inst.init : lib.inst.acid
+        play.(other)
+        130.times { s.process_buffer }
+        shared = %w[attack decay sustain release]
+        env = table(s)[:amp].first
+        expect(env[4..].compact.map { |n| n.split(%r{[/_]}).last }).to eq(shared) # (the swap's own envelope, on the same columns)
+        step.('the swap back') { play.(entry) }
+        step.('undo of the swap back, and its redo') { run(s) { undo }; 130.times { s.process_buffer }; run(s) { redo! } }
+      end
+    end
+
+    it 'gives a setting that comes with an edit of the patch a column after the others, and leaves a gone one\'s empty' do
+      s = session
+      patch = lambda { |levels|
+        run(s) do
+          track(:lead) { |c| c.synth { |v| levels.sum { |l| v.hz.saw * knob(:"lead/#{l}", 0.3) } * v.amp_env } }
+        end
+      }
+      own = -> { table(s)[:source].flatten.compact.grep(/\A(a|b|c|d)\z/) }
+      col = -> { table(s)[:source].flatten.each_with_index.filter_map { |n, i| [n, i] if n&.match?(/\A(a|b|c|d)\z/) }.to_h }
+      patch.(%w[a b c])
+      first = col.()
+      expect(own.()).to eq(%w[a b c])
+      patch.(%w[d a b c])
+      after = col.()
+      expect(after.slice('a', 'b', 'c')).to eq(first)
+      expect(after['d']).to be > first.values.max
+    end
+  end
+
+  describe 'the KRONOS' do
+    let(:ev) { MB::Sound::MIDI::Event }
+
+    # Sends slider (or knob) +id+ to each of +values+ (0..1), 10 ms apart.
+    def slide(s, id, values)
+      a = MB::Sound::Controls::Profile.kronos.control(id).address
+      t = s.midi_in('KRONOS').input ? 0.001r : 0r
+      events = values.each_with_index.flat_map { |v, i| a.messages(v).map { |m| ev.parse(m, time: t + 0.005r + i * 0.01r) } }
+      s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
+      (values.length + 1).times { s.process_buffer }
+    end
+
+    def pos(s, name) = s.knob_named(name).then { |k| k.spec.position(k.latest_value).to_f }
+
+    it 'follows the page the BCF2000 shows, and picks a value up again on a page it comes back to' do
+      s = session
+      run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.acid); bg :lead }
+      2.times { s.process_buffer }
+      kronos(s)
+      b = surface(s)
+      b.tap.(:page2)
+      expect(sliders(s).first(2)).to eq(%w[cutoff diode/resonance])
+      slide(s, :slider1, (0..20).map { |i| i / 20.0 }) # (past where it is: picked up)
+      5.times { s.process_buffer }
+      expect(pos(s, :"lead/cutoff")).to be_within(0.02).of(1.0)
+
+      b.tap.(:page3) # (ENV: slider 1 is the filter envelope's attack now)
+      was = pos(s, :"lead/cutoff")
+      slide(s, :slider1, [0.9, 0.5, 0.0, 0.1, 0.2])
+      expect(pos(s, :"lead/cutoff")).to eq(was)
+
+      b.tap.(:page2)
+      slide(s, :slider1, [0.21, 0.25]) # (far from the cutoff: it must pass it first, never jump)
+      5.times { s.process_buffer }
+      expect(pos(s, :"lead/cutoff")).to eq(was)
+    end
+
+    it 'keeps the page when the surface leaves DESIGN, and follows a row picked in the inspector' do
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.acid) }
+      kronos(s)
+      b = surface(s)
+      b.tap.(:page2)
+      run(s) { b.mapper.focus = :mix }
+      expect(sliders(s).first).to eq('cutoff')
+      i = info(s)
+      glide = i.nodes.index { |n| n.label == 'glide' }
+      run(s) { MB::Sound::UI::Inspect.target = { track: :lead, node: glide }.freeze }
+      expect(s.controls.columns_of('KRONOS').title).to eq('SOURCE') # (before a slider moves)
+      expect(sliders(s).first).to eq('glide')
+    end
+
+    # "a voice he plays always lands on the sliders"
+    it 'brings the page of the drum played on it to the sliders, not under a hand on them' do
+      s = session
+      run(s) { track(:lead, grid(kick: 'x...', snare: '..x.').loop, MB::Sound::L.kit.tr808); bg :lead }
+      2.times { s.process_buffer }
+      kronos(s)
+      play = lambda { |n|
+        s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, n, 100], time: 0.001r), ev.parse([0x80, n, 0], time: 0.01r)))
+        2.times { s.process_buffer }
+      }
+      play.(38)
+      expect(s.controls.columns_of('KRONOS').names.first(3)).to eq(%i[lead/snare/tune lead/snare/decay lead/snare/level])
+      play.(36)
+      expect(sliders(s)[1]).to eq('kick/decay')
+      slide(s, :slider2, [0.3, 0.35])
+      play.(49)
+      expect(sliders(s)[1]).to eq('kick/decay') # (a hand was just on the kick's decay)
+      100.times { s.process_buffer }
+      play.(49)
+      expect(sliders(s)[1]).to eq('cymbal/decay') # (one the pattern doesn't play)
+    end
+
+    # (the columns are found on a worker while the render thread plays, and
+    # land as a line of the take: its replay has no surface, no inspector,
+    # and no worker, and turns the same knobs on the same frames)
+    it 'turns on replay of a take what its sliders turned, whatever the surface showed' do
+      s = session
+      finder = s.controls.instance_variable_get(:@finder)
+      allow(finder).to receive(:live?).and_return(true)
+      take = MB::Sound::Take.new(session: s)
+      before = MB::Sound::Take.active
+      MB::Sound::Take.instance_variable_set(:@current, take)
+      b = MB::Sound::Take.console_binding
+      lines = ['track :lead, seq(C3).n4.loop, L.inst.acid', 'bg :lead, on: :now', "surface 'KRONOS', profile: :kronos, follow: :lead"]
+      a = MB::Sound::Controls::Profile.kronos.control(:slider1).address
+      at = ->(t, vs) { vs.each_with_index.flat_map { |v, i| a.messages(v).map { |m| ev.parse(m, time: Rational(t) + i * 0.02r) } } }
+      up = (0..20).map { |i| i / 20.0 }
+      s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*at.(0.1, [0.0]), *at.(0.5, up), *at.(1.2, up.reverse), *at.(2.0, up)))
+      names = %i[lead/cutoff lead/acid_env/attack lead/glide]
+      look = -> (x) { names.map { |n| x.knob_named(n)&.value } }
+      live = 160.times.map do |i|
+        lines.each { |l| MB::Sound::Session.with_context(session: s) { take.line(l, b) } } if i == 0
+        # (the BCF2000 goes to FILTER at 1.1 s, to SOURCE at 1.9 s)
+        s.controls.show_page(:lead, [:filter, 0], 'FILTER', [:"lead/cutoff", *[nil] * 7]) if i == 66
+        s.controls.show_page(:lead, [:source, 0], 'SOURCE', [:"lead/glide", *[nil] * 7]) if i == 114
+        s.process_buffer
+        wait_until { s.controls.columns_of('KRONOS') } if i == 8 # (the first move at 0.1 s asked for them)
+        look.(s)
+      end
+      names.each_index { |i| expect(live.map { |v| v[i] }.uniq.length).to be > 3, names[i].to_s }
+      cols = take.lines.map(&:code).grep(/columns/)
+      expect(cols.length).to eq(3)
+      expect(cols.first).to include('controls.columns("KRONOS", :lead, "AMP ENV", [:"lead/acid_env/attack"')
+
+      again = []
+      other = nil
+      allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *x, **k| other = m.call(*x, **k) }
+      take.replay.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [800], tail: 0) { |_| again << look.(other) }
+      n = [again.length, live.length].min
+      expect(n).to be > 150
+      expect(again.first(n)).to eq(live.first(n))
+    ensure
+      MB::Sound::Take.instance_variable_set(:@current, before)
+    end
+
+    # (his question, not a setting to keep: ENV 1-4 the second envelope, or
+    # the filter envelope alone)
+    it 'can have the filter envelope alone on ENV 1-4, to try both at the unit' do
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.jungle_keys) }
+      kronos(s)
+      slots.second = ['filter env']
+      expect(sliders(s)).to eq([nil, nil, nil, nil, 'amp_env/attack', 'decay', 'amp_env/sustain', 'amp_env/release'])
+      expect { slots.second = [:filter] }.to raise_error(ArgumentError, /roles are among/)
+      slots.second = slots::SECOND
+      expect(sliders(s).first).to eq('env[1]/attack')
+    ensure
+      slots.second = slots::SECOND
+    end
+
+    it 'turns a panel of knobs that is no track, in the order they were made' do
+      s = session
+      run(s) { knob :"pad/b", 0.5; knob :"pad/a", 0.5 }
+      kronos(s, :pad)
+      expect(sliders(s).first(3)).to eq([:"pad/b", :"pad/a", nil].map { |n| n&.to_s })
+    end
+  end
+end

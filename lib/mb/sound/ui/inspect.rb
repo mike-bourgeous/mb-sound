@@ -485,7 +485,7 @@ module MB
             at.compact!
             return nil if at.empty?
 
-            sec = Slots::SECOND.include?(n.what) && at.any? { |p, (s, i, c)| s == :amp && i.zero? && Slots::STAGES[c - 1] == p } ? :amp : n.section
+            sec = Slots.second.include?(n.what) && at.any? { |p, (s, i, c)| s == :amp && i.zero? && Slots::STAGES[c - 1] == p } ? :amp : n.section
             [sec, at.select { |_, (s, _, _)| s == sec }.transform_values { |_, i, c| [i + 1, c].freeze }.freeze]
           end
 

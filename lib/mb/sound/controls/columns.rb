@@ -26,9 +26,10 @@ module MB
         Columns = Data.define(:track, :title, :names, :serials) do
           def same?(track, title, names) = self.track == track && self.title == title && self.names == names
 
-          # "lead AMP ENV: 5 attack, 6 decay, ..." for people.
+          # "lead AMP ENV: 1 env/attack, ... 5 attack, 6 decay, ..." for
+          # people: the knobs by their names on the track.
           def to_s
-            list = names.each_with_index.filter_map { |n, i| "#{i + 1} #{Session::Name[n].leaf}" if n }
+            list = names.each_with_index.filter_map { |n, i| "#{i + 1} #{n.to_s.delete_prefix("#{track}/")}" if n }
             "#{track} #{title}: #{list.empty? ? 'nothing' : list.join(', ')}"
           end
         end
@@ -91,7 +92,7 @@ module MB
         # Has device +d+'s columns found: now in a Session without a render
         # thread, else soon, on a worker.  +note+: a drum played.
         def look(d, note = nil)
-          return find!(d, note) unless @session.realtime?
+          return find!(d, note) unless live?
 
           @want_lock.synchronize do
             @wanted[d.name] = [d, note || @wanted[d.name]&.last]
@@ -122,6 +123,10 @@ module MB
             [t, UI::Inspect::Slots.full_title(sec, c.title), c.bindings.map { |b| b&.knob }]
           end
         end
+
+        # True where a render thread plays (columns are found on a worker and
+        # land as changes); an offline Session finds them where it renders.
+        def live? = @session.realtime?
 
         private
 
@@ -187,7 +192,7 @@ module MB
         # in a take, as a line of it (UI.run_line), which its replay runs.
         def put(d, track, title, names)
           return if @layer.columns_of(d.name)&.same?(track, title, names)
-          return @layer.set_columns(d.name, track, title, names) unless @session.realtime?
+          return @layer.set_columns(d.name, track, title, names) unless live?
 
           if Take.active&.session_ok?(@session)
             UI.run_line("MB::Sound::Session.current.controls.columns(#{d.name.inspect}, #{track.inspect}, #{title.inspect}, #{names.inspect})", @session, from: 'panel columns')

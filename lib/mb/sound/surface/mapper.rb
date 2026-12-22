@@ -583,6 +583,10 @@ module MB
         # rebuild there lands on the next beat).
         def designing?(name) = !@focus.tracks? && !name.nil? && @track == name.to_sym
 
+        # What keyboards' knobs and sliders hold (Controls::Layer#
+        # column_lines), for the panel map.
+        def keyboard_lines = @side.respond_to?(:keyboard_lines) ? @side.keyboard_lines(column_knobs.map { _2 }) : []
+
         # A column's label: an unbound param's ends in UNBOUND (its first
         # touch binds it), a fixed one's in FIXED.
         def shown_label(b)

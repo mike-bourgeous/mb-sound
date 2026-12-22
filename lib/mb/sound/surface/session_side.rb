@@ -116,6 +116,10 @@ module MB
           session.controls.show_page(track, page, title, names) if session.respond_to?(:controls)
         end
 
+        # What the session's keyboards' knobs and sliders hold, beside
+        # columns +names+ (Controls::Layer#column_lines).
+        def keyboard_lines(names) = session.respond_to?(:controls) ? session.controls.column_lines(names) : []
+
         # A kit track +track+'s drum voices with rows in the inspector
         # (Symbols, its order), or [] for one without voices.
         def voices(track)

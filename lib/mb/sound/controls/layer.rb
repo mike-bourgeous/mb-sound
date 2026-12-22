@@ -157,6 +157,18 @@ module MB
         # as last landed, or nil.
         def columns_of(name) = @columns[name]
 
+        # What each keyboard's knobs and sliders hold, as last landed (the
+        # surface pane, on the painter's thread: a page gone stale is looked
+        # for on the way); one with the columns +names+, a surface's drawn
+        # above, only says so.
+        def column_lines(names = nil)
+          look_again
+          panel_devices.filter_map do |d|
+            cols = @columns[d.name] or next
+            cols.names == names ? "#{d.name}: knobs and sliders 1-8 as the columns above" : "#{d.name} knobs and sliders: #{cols}"
+          end
+        end
+
         # Gives device +name+ the columns +names+ of +track+'s page +title+,
         # through the change queue, so a take replays it on the same frame.
         def columns(name, track, title, names)
