@@ -31,6 +31,16 @@ module MB
           input.filter(f)
         end
 
+        # Seconds of buffer for delays of +times+ (numbers, lengths; a node's
+        # isn't known), at least +least+.
+        def self.room(times, least)
+          known = times.filter_map { |t|
+            next Sequence::TempoNode.max_seconds(t) if t.is_a?(Sequence::Duration)
+            t.is_a?(Length::Samples) ? nil : delay_seconds(t, 48000)
+          }
+          [least, *known.map { |t| t * 1.1 }].max
+        end
+
         # +input+ delayed by +samples+, to line up with an effect's latency.
         def self.latency(input, samples)
           return build(input, samples.samples) unless input.is_a?(Channels)

@@ -67,6 +67,50 @@ module MB
           [time, o]
         end
       end
+
+      # The live settings of GraphNode#ping_pong (:"lead/ping_pong/feedback").
+      module PingPongSettings
+        extend MB::Sound::Presettable
+
+        param :time, 0.25, range: 0.001..4.0, unit: 's', clamp: false, role: :time, place: 0, description: 'Time between echoes (glides there as smooth: says)'
+        param :feedback, 0.5, range: 0.0..1.0, role: :tone, description: 'Repeat gain (at 1 the echoes never end; below 0 every other one flips)'
+        param :spread, 1.0, range: 0.0..1.0, role: :mix, description: "The echoes' width (1 hard left and right, 0 in the middle)"
+        param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
+        param :wet, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the echoes'
+        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade at equal power'
+        param :low_cut, nil, range: 20.0..2000.0, unit: 'Hz', role: :tone, description: 'Highpass in the loop (each echo thinner)'
+        param :high_cut, nil, range: 200.0..20000.0, unit: 'Hz', role: :tone, description: 'Lowpass in the loop (each echo darker)'
+        param :interpolation, :sinc, range: %i[linear cubic sinc], tier: :switch, role: :tone, description: 'How delays between samples are read'
+        param :input, :mono, range: %i[mono stereo], tier: :swap, description: 'Where the input goes: into the left line, or each side into its own'
+      end
+
+      # The live settings of GraphNode#dual_delay (:"lead/dual_delay/left").
+      module DualDelaySettings
+        extend MB::Sound::Presettable
+
+        param :left, 0.375, range: 0.001..4.0, unit: 's', clamp: false, role: :time, place: 0, description: 'Delay time of the left line'
+        param :right, 0.625, range: 0.001..4.0, unit: 's', clamp: false, role: :time, place: 1, description: 'Delay time of the right line'
+        param :feedback, 0.4, range: 0.0..1.0, role: :tone, description: 'Repeat gain of both lines (at 1 the echoes never end)'
+        param :level, 1.0, range: 0.0..2.0, role: :level, description: 'Echo level of both lines'
+        param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
+        param :wet, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the echoes'
+        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade, as mix_law: says'
+        param :low_cut, nil, range: 20.0..2000.0, unit: 'Hz', role: :tone, description: 'Highpass in the loops (each echo thinner)'
+        param :high_cut, nil, range: 200.0..20000.0, unit: 'Hz', role: :tone, description: 'Lowpass in the loops (each echo darker)'
+        param :interpolation, :sinc, range: %i[linear cubic sinc], tier: :switch, role: :tone, description: 'How delays between samples are read'
+        param :pan_law, :balance_0db, range: ChannelMixer::PanLaws::STEREO_LAWS, tier: :swap, description: 'How an echo is placed'
+        param :mix_law, :power, range: BlendMethods::CURVES, tier: :swap, description: 'How mix: crossfades'
+        param :input, :mono, range: %i[mono stereo], tier: :swap, description: 'Where the input goes: into both lines, or each side into its own'
+      end
+
+      # The live settings of GraphNode#haas (:"lead/haas/time").
+      module HaasSettings
+        extend MB::Sound::Presettable
+
+        param :time, 0.015, range: 0.0005..0.05, unit: 's', clamp: false, role: :time, place: 0, description: 'Delay of the late side (1-35 ms fuse into one sound)'
+        param :level, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the late side'
+        param :side, :right, range: %i[left right], tier: :swap, description: 'The late side'
+      end
     end
   end
 end

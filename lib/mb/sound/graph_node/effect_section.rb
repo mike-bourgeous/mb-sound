@@ -72,6 +72,14 @@ module MB
           @values[name] = Live.new(self, name, number || value, sample_rate: @sample_rate)
         end
 
+        # #live for one value for both sides; `[left, right]` stays as the
+        # code wrote it.
+        def live_side(name, value)
+          return live(name, value) unless value.is_a?(Array)
+          off(name, 'each side has its own in the code')
+          value
+        end
+
         # #live for a time: seconds (a number, `250.ms`), a musical length
         # (its cell holds the length), or a node of seconds.  A length in
         # samples and a node in a unit of its own stay as written.
@@ -156,12 +164,22 @@ module MB
             next if v == cell_of(name)&.cell&.written
             v = Session::Container.length(v) if cell_of(name).spec.param.type == :duration
             place = @builder.param_settings(name)[:place]
-            place.is_a?(Integer) && args.length > place ? args[place] = v : kwargs[name] = v
+            next kwargs[name] = v unless place.is_a?(Integer)
+            # (`haas(level: 0.5)`: the arguments before it, then it)
+            args << length_of(declared.keys[args.length]) while args.length < place
+            args[place] = v
           end
           c.dup.tap { |d| d.args = args; d.kwargs = kwargs }
         end
 
         private
+
+        # The time setting +name+ holds, as the code would write it.
+        def length_of(name)
+          k = cell_of(name)
+          return k.latest_value unless k.spec.param.type == :duration
+          Session::Container.length(k.latest_value)
+        end
 
         def given(name, node)
           node = GraphNode.climb_tee_tree(node)

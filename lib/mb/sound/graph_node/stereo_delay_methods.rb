@@ -164,6 +164,12 @@ module MB
 
           l, r = StereoDelayMethods.sides(self, 'ping_pong')
           smoothing = DelayMethods.smooth_keyword(smooth, nil, true)
+          room = DelayMethods.room([time], 0.5)
+          cells = EffectSection.new(PingPongSettings, :ping_pong, self)
+          time = cells.live_time(:time, time)
+          feedback = cells.live(:feedback, feedback)
+          dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
+          cells.off(:spread, 'the echoes\' width is fixed when it is built')
           cuts = StereoDelayMethods.cut_filters(low_cut, high_cut, l.sample_rate, 'ping_pong')
 
           if input == :stereo && !l.equal?(r)
@@ -180,13 +186,14 @@ module MB
             taps: [[0, time], [1, time]],
             gains: [[nil, feedback], [feedback, nil]],
             filters: cuts && [cuts, cuts.map(&:dup)],
-            smoothing: smoothing, interpolation: interpolation, initial_buffer: 0.5
+            smoothing: smoothing, interpolation: interpolation, initial_buffer: room
           )
+          StereoDelayMethods.hand_network(cells, net, low_cut, high_cut, interpolation)
 
           echoes = Channels.new(net.taps)
           echoes = echoes.width(spread) unless spread.is_a?(Numeric) && spread == 1
 
-          StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: dry, wet: wet, mix: mix)
+          cells.built(StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: dry, wet: wet, mix: mix, cells: cells))
         end
         alias pingpong ping_pong
 
@@ -246,8 +253,19 @@ module MB
           DelayMethods.check_plain_time(left)
           DelayMethods.check_plain_time(right)
 
-          fbs = StereoDelayMethods.per_side(feedback, :feedback)
+          room = DelayMethods.room([left, right], 0.5)
+          cells = EffectSection.new(DualDelaySettings, :dual_delay, self)
+          left = cells.live_time(:left, left)
+          right = cells.live_time(:right, right)
+          fbs = StereoDelayMethods.per_side(cells.live_side(:feedback, feedback), :feedback)
+          if level.is_a?(Numeric) && pan != [-1, 1]
+            # (one matrix of numbers holds both: apart they round otherwise)
+            cells.off(:level, 'with pan: it is part of the pan\'s fixed gains')
+          else
+            level = cells.live_side(:level, level)
+          end
           levels = StereoDelayMethods.per_side(level, :level)
+          dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
           lows = StereoDelayMethods.per_side(low_cut, :low_cut)
           highs = StereoDelayMethods.per_side(high_cut, :high_cut)
 
@@ -261,11 +279,12 @@ module MB
             taps: [[0, left], [1, right]],
             gains: [[fbs[0], nil], [nil, fbs[1]]],
             filters: filters,
-            smoothing: smoothing, interpolation: interpolation, initial_buffer: 0.5
+            smoothing: smoothing, interpolation: interpolation, initial_buffer: room
           )
+          StereoDelayMethods.hand_network(cells, net, low_cut, high_cut, interpolation)
 
           wet_sides = StereoDelayMethods.pan_echoes(net.taps, levels, pan, pan_law)
-          StereoDelayMethods.wet_dry([l, r], wet_sides, dry: dry, wet: wet, mix: mix, law: mix_law)
+          cells.built(StereoDelayMethods.wet_dry([l, r], wet_sides, dry: dry, wet: wet, mix: mix, law: mix_law, cells: cells))
         end
         alias stereo_delay dual_delay
 
@@ -286,19 +305,20 @@ module MB
           raise ArgumentError, "haas side: is :left or :right (got #{side.inspect})" unless HAAS_SIDES.include?(side)
           DelayMethods.check_plain_time(time)
 
+          cells = EffectSection.new(HaasSettings, :haas, self)
+          delay = cells.live_time(:time, time)
+          level = level.is_a?(Numeric) && level == 1 ? cells.live(:level, 1.0) : cells.live(:level, level)
+          cells.off(:side, 'the other side would start a delay line of its own')
+
           l, r = StereoDelayMethods.sides(self, 'haas')
           # (the undelayed side reads through its own branch, since a mono
           # input feeds both sides)
-          if side == :right
-            r = DelayMethods.build(r, time)
-            r = r * level unless level.is_a?(Numeric) && level == 1
-            l = l.get_sampler
-          else
-            l = DelayMethods.build(l, time)
-            l = l * level unless level.is_a?(Numeric) && level == 1
-            r = r.get_sampler
-          end
-          Channels.new([l, r])
+          late = ->(x) {
+            x = DelayMethods.build(x, delay)
+            level.is_a?(Numeric) && level == 1 ? x : x * level
+          }
+          l, r = side == :right ? [l.get_sampler, late.(r)] : [late.(l), r.get_sampler]
+          cells.built(Channels.new([l, r]))
         end
 
         # A tape echo (GraphNode::TapeEcho): repeats run through a tape sim each
@@ -351,8 +371,8 @@ module MB
         # with +dry+/+wet+ levels and an optional +mix+ crossfade (see
         # #ping_pong and DelayMethods.mix_levels).  The sums ring on after
         # the dry signal ends.
-        def self.wet_dry(dry_sides, wet_sides, dry:, wet:, mix:, law: :power)
-          dg, wg = DelayMethods.mix_levels(dry, wet, mix, law: law)
+        def self.wet_dry(dry_sides, wet_sides, dry:, wet:, mix:, law: :power, cells: nil)
+          dg, wg = DelayMethods.mix_levels(dry, wet, mix, law: law, cells: cells)
 
           outs = dry_sides.zip(wet_sides).map { |d, w|
             dd = Chorus.scale(d, dg)
@@ -366,6 +386,32 @@ module MB
             end
           }
           Channels.new(outs)
+        end
+
+        # [dry, wet, mix] with the ones that set the balance live in +cells+:
+        # mix where it is given, else the two levels.
+        def self.live_levels(cells, dry, wet, mix)
+          if mix.nil?
+            cells.off(:mix, 'without mix: the levels are dry: and wet:')
+            return [cells.live(:dry, dry), cells.live(:wet, wet), nil]
+          end
+          %i[dry wet].each { |n| cells.off(n, 'mix: sets the balance: turn that') }
+          mix = mix.to_f.clamp(0.0, 1.0) if mix.is_a?(Numeric) && mix.real? && cells.live?
+          [dry, wet, cells.live(:mix, mix)]
+        end
+
+        # Hands delay network +net+'s loop cuts (given as +low_cut+ and
+        # +high_cut+) and its interpolation to +cells+.
+        def self.hand_network(cells, net, low_cut, high_cut, interpolation)
+          return unless cells.live?
+          { low_cut: [low_cut, :highpass], high_cut: [high_cut, :lowpass] }.each do |name, (hz, type)|
+            next cells.off(name, "without #{name}: there is no filter in the loop: write one to turn it") if hz.nil?
+            next cells.off(name, 'each side has its own in the code') if hz.is_a?(Array)
+            hz = hz.frequency if hz.respond_to?(:frequency)
+            list = net.filters.flatten.select { |f| f.filter_type == type }
+            cells.hand(name, hz) { |v| net.retune(list, v) }
+          end
+          cells.hand(:interpolation, interpolation) { |m| net.interpolation = m }
         end
 
         # [left, right] of a #dual_delay option: one value for both sides
