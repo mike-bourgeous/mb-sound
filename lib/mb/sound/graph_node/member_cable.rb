@@ -133,7 +133,8 @@ module MB
           }.freeze
 
           attr_reader :name, :word, :amount, :curve, :knob
-          attr_accessor :defined
+          # +wired+ is its number in the order its knob's cables were wired.
+          attr_accessor :defined, :wired
 
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's

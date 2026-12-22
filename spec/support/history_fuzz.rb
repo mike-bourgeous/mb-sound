@@ -53,17 +53,24 @@ module HistoryFuzz
     acid_with: "track :x, #{RIFF}, L.inst.acid.with(cutoff: 500, env: { decay: 2.0 })",
     tr909: "track :x, #{BEAT}, L.kit.tr909",
     tr808: "track :x, #{BEAT}, L.kit.tr808",
+    block_inst: "track(:x, #{RIFF}) { |c| L.inst.pulse_bass.(c) }",
     block_a: "track(:x, #{RIFF}) { |c| c.synth { |v| v.hz.saw.lp4(800).named('filter') * v.env(0.01, 0.2, 0.7, 0.2) } }",
     block_b: "track(:x, #{RIFF}) { |c| c.synth { |v| v.hz.saw.lp4(v.env(0.02, 1.n8, 0.5, 0.2) * 900 + 300).named('filter') * v.amp_env(0.01, 0.2, 0.7, 0.2) } }",
   }.freeze
 
   KITS = %i[tr909 tr808].freeze
 
+  # Pairs of SOUNDS that are one instrument with other settings: its numbers
+  # start again, its cables stay.
+  SETTINGS = [%i[acid acid_with], %i[acid_with acid]].freeze
+
   # Lines that are refused, for a track that has any sound: before the build
-  # is over, after it, and by the effect insert.
+  # is over, after it, by the effect insert, and by the routing, once all of
+  # it is built.
   REFUSED = {
     with: "track :x, #{RIFF}, L.inst.%s.with(env: { attack: 0.3 }, nothing: { here: 1 })",
     after: "track(:x, #{RIFF}) { |c| c.synth { |v| v.hz.saw.lp4(700) * v.env(0.3, 1.n4, 0.7, 0.2) }.no_such_method }",
+    bus: "track :x, #{RIFF}, L.inst.%s, to: :no_such_bus",
     insert: "track(:x, #{RIFF}, fx: ->(s) { s.no_such_effect }) { |c| c.synth { |v| v.hz.saw * v.env(0.3, 1.n4, 0.7, 0.2) } }",
   }.freeze
 
@@ -73,7 +80,7 @@ module HistoryFuzz
   Step = Struct.new(:op, :arg, :gap)
 
   # How often each is drawn.
-  OPS = { swap: 6, again: 2, turn: 5, hand: 3, undo: 4, redo: 2, wire: 2, unwire: 1, mute: 1, update: 1, revert: 1, refuse: 2, untrack: 1, stop: 1 }.freeze
+  OPS = { swap: 7, again: 2, turn: 5, hand: 3, undo: 6, redo: 4, wire: 3, unwire: 1, mute: 1, update: 1, revert: 1, refuse: 2, untrack: 1, stop: 2 }.freeze
 
   # A bar is 30 buffers of 800 frames at BPM.
   BPM = 480
@@ -169,18 +176,29 @@ module HistoryFuzz
       step(-> { put.(was) }, -> { put.([values, defined, cables]) })
     end
 
-    # The same code again, or a block after any sound: the panel's and named
-    # nodes' edits stay where the new code writes the same number, unnamed
-    # nodes start fresh, and live cables stay on the knobs still there.
+    # The same code again, or a block after any sound: named nodes' edits
+    # stay where the new code writes the same number, the panel's where its
+    # range holds them, unnamed nodes start fresh, and live cables stay on the
+    # knobs still there.
     def rerun(key)
       was = HistoryFuzz.fresh(@sound.key)
       now = HistoryFuzz.fresh(key)
       s = Sound.of(key, key == @sound.key ? @sound.kin : Object.new)
-      keep = ->(n) { (k = now[:knobs][n]) && was[:knobs][n] && k[:kind] != :role && HistoryFuzz.same?(k[:written], was[:knobs][n][:written]) && k[:type] == was[:knobs][n][:type] }
-      s.values = @sound.values.select { |n, _| keep.(n) }
-      s.defined = @sound.defined.select { |n, _| keep.(n) }
-      s.cables = @sound.cables.select { |n, _| now[:knobs].key?(HistoryFuzz.knob_of(n)) }.transform_values(&:dup)
+      same = ->(n) { (k = now[:knobs][n]) && (o = was[:knobs][n]) && k[:kind] != :role && HistoryFuzz.same?(k[:written], o[:written]) && k[:type] == o[:type] }
+      s.values = @sound.values.select { |n, v|
+        k = now[:knobs][n]
+        next same.(n) unless k && k[:kind] == :panel && was[:knobs][n]&.fetch(:kind) == :panel
+        (k[:from]..k[:to]).cover?(v) && !HistoryFuzz.same?(v, was[:knobs][n][:written])
+      }
+      s.defined = @sound.defined.select { |n, _| same.(n) }
+      s.cables = kept_cables(key)
       become(s)
+    end
+
+    # The live cables of the newest sound on knobs that SOUNDS +key+ has too.
+    def kept_cables(key)
+      now = HistoryFuzz.fresh(key)[:knobs]
+      @sound.cables.select { |n, _| now.key?(HistoryFuzz.knob_of(n)) }.transform_values(&:dup)
     end
 
     # The state +sound+ should have (see HistoryFuzz.state), or the state of
@@ -457,9 +475,14 @@ module HistoryFuzz
     when :stop then m.sound ? (m.playing ? ['stop :x, at: :now', -> { m.play(false) }] : ['bg :x', -> { m.play(true) }]) : nil
     when :swap
       key = pick(SOUNDS.keys - [m.sound&.key], x)
-      [SOUNDS[key], -> { key.start_with?('block') && m.sound ? m.rerun(key) : m.become(Sound.of(key)) }]
+      [SOUNDS[key], -> {
+        next m.rerun(key) if key.start_with?('block') && m.sound
+        s = Sound.of(key)
+        s.cables = m.kept_cables(key) if m.sound && SETTINGS.include?([m.sound.key, key])
+        m.become(s)
+      }]
     when :again then m.sound && [SOUNDS[m.sound.key], -> { m.rerun(m.sound.key) }]
-    when :refuse then m.sound && [REFUSED.values[(x * 3).floor].then { |l| l.include?('%s') ? format(l, pick(%w[init acid house_bass jungle_keys], y)) : l }, nil]
+    when :refuse then m.sound && [REFUSED.values[(x * REFUSED.length).floor].then { |l| l.include?('%s') ? format(l, pick(%w[init acid house_bass jungle_keys], y)) : l }, nil]
     when :undo then m.undos.length > 1 ? ['undo', -> { m.undo }] : nil
     when :redo then m.redos.empty? ? nil : ['redo!', -> { m.redo }]
     when :untrack then m.sound && z < 0.5 ? ['untrack :x', -> { untrack(m) }] : nil

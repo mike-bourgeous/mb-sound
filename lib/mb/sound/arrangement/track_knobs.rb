@@ -516,11 +516,22 @@ module MB
           landings
         end
 
-        # Turns the knobs in +landings+ (from .follow_params) to their
-        # values at whole note +time+ (the new graph's landing), each
-        # journaled in the command running now.
-        def land(session, landings, time)
-          landings.each { |k, v| session.turn_with_sound(k, v, time) unless v == standing_value(k) }
+        # Turns the knobs in +landings+ (from .follow_params, .deferring) to
+        # their values at whole note +time+ (the new graph's landing; +after+
+        # its start: Session#turn_with_sound), each journaled in the command
+        # running now.
+        def land(session, landings, time, after: nil)
+          landings.each { |k, v| session.turn_with_sound(k, v, time, after: after) unless v == standing_value(k) }
+        end
+
+        # The number build knob +k+ has in the sound being built
+        # (GraphNode.build_value): a turn of it, what the new patch gives it
+        # (.deferring), what a line before it queued to land, or its own.
+        # (init's sync on, then the init voice given again with other settings:
+        # the knob went to 0 at the bar, over a voice built synced.)
+        def build_number(k)
+          return k.build_value if k.build_turned?
+          (pending = Thread.current[:mb_sound_knob_landings]) && pending[k] || k.session&.landing_turn(k)&.first || k.build_value
         end
 
         # The documents each named player's knobs were made for ({ Session

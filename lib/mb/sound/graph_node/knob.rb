@@ -617,6 +617,10 @@ module MB
           @build_value.nil? ? @value : @build_value
         end
 
+        # True while a turn of this build knob rebuilds its tracks
+        # (#build_value=).
+        def build_turned? = !@build_value.nil?
+
         # See #build_value (nil: #value).
         attr_writer :build_value
 
@@ -703,6 +707,7 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
+          @cables_wired = nil # (how many were wired so far: Cable#wired)
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil

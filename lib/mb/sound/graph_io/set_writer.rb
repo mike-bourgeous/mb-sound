@@ -215,7 +215,8 @@ module MB
         # cutoff).
         def knob_lines(writer, knob)
           c = knob.cell
-          queued = nil
+          # (an inner number that lands with a sound, or its undo, too)
+          queued = c && @session.landing_turn(knob)&.first
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end

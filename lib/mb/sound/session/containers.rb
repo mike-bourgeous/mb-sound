@@ -80,8 +80,9 @@ module MB
           # Turns the knobs the new code set (+turns+: [[knob, value], ...])
           # at whole note +time+, where the new definition lands (now when
           # nil), so the sound playing until then keeps its values.
-          def land(session, time = nil)
-            turns.each { |k, v| session.turn_with_sound(k, v, time) }
+          # +after+: see Session#turn_with_sound.
+          def land(session, time = nil, after: nil)
+            turns.each { |k, v| session.turn_with_sound(k, v, time, after: after) }
             self
           end
 
@@ -627,7 +628,7 @@ module MB
         # plans install.  Not another instrument's: it drops them
         # (Session#drop_cables).
         def wire_member_cables(synth, idx, order)
-          return if Arrangement::TrackKnobs.resetting?
+          return if @session.another_instrument?
 
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
@@ -640,7 +641,7 @@ module MB
               kn.cables.each do |cb|
                 next unless cb.member? && cb.attached?
                 # (one that leaves with the sound still playing)
-                next if @session.cable_leaving?(Name.join(kn.name, cb.name))
+                next if @session.cable_leaving?(kn, cb)
 
                 # (a second cable on the knob nests around the first: on its map node's base)
                 l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
@@ -891,7 +892,7 @@ module MB
           prune(seen) { |e| e.knob&.cell&.container.equal?(self) && @session.knob_named(e.knob.name).equal?(e.knob) }
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
-          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" unless @session.cable_leaving?(Name.join(k.name, cb.name)) } }
+          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" unless @session.cable_leaving?(k, cb) } }
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
         end

@@ -289,6 +289,7 @@ module MB
         # (Arrangement::TrackKnobs.follow_params; reused knobs' new values
         # land with the graph)
         s = Session.current
+        specs = s.start_ahead(s.knobs.keys) if name && s.players.key?(name)
         landings = Arrangement::TrackKnobs.follow_params(s, name, playable.nodes)
         attach_knob_midi(s, s.adopt_knobs(playable.nodes, player: name))
         # A named player is a container: its declared parameters become
@@ -306,12 +307,19 @@ module MB
           nodes = session.timeline_nodes_in(playable)
           session.prepare_clips(nodes, land || time || session.send(:launch_time, point, nodes)) if nodes.any?(MIDI::ClipSource)
           added = session.add(playable, at: point, name: name, fade: fade, start_time: point.given? ? nil : time, to: to || :keep, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send)
-          Arrangement::TrackKnobs.land(session, landings, land) if land && added
-          # (the new code's numbers land with the new graph: the one playing
-          # until then keeps its own)
-          rerun&.land(session, land || time || session.send(:launch_time, point, nodes)) if added
+          # (the new code's numbers, and the kinds and ranges it gives them,
+          # land with the new graph: the one playing until then keeps its own)
+          if added && (land || rerun || specs)
+            start = session.last_start(name)
+            at = start&.time || land || time || session.send(:launch_time, point, nodes)
+            Arrangement::TrackKnobs.land(session, landings, at, after: start) if land
+            rerun&.land(session, at, after: start)
+            session.land_specs(at, after: start) if specs
+          end
           added
         }
+      ensure
+        s.stop_ahead(specs) if specs
       end
 
       # Stops background players (see #bg): with no arguments, the most

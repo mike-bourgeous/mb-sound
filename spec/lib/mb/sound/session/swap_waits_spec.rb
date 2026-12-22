@@ -76,6 +76,17 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect(k.latest_value).to eq(1.0)
     end
 
+    it 'takes out what it built when it is refused after its build' do
+      s = playing('acid')
+      before = [s.knobs.keys, s.container?(:x).paths.sort]
+      ["track :x, seq(C3).n8.loop, L.inst.house_bass, to: :nobus", "track :x, seq(C3).n8.loop, L.inst.house_bass, send: { 3 => 4 }",
+       "track :x, seq(C3).n8.loop, L.inst.house_bass, trigger: true, to: :verb"].each do |l|
+        expect { run(s, l) }.to raise_error(StandardError)
+        expect([s.knobs.keys, s.container?(:x).paths.sort]).to eq(before), l
+        expect(compare(s)).to include('nothing to compare')
+      end
+    end
+
     it "wires no more voices to a live cable, nor does the instrument's line again" do
       s = playing('init')
       run(s, 'wire :"x/cutoff", :velocity, 1.oct')
@@ -136,14 +147,105 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect([k.spec.param.type, k.latest_value]).to eq([:seconds, 3.5])
     end
 
-    it 'saves the set with the kinds it will play' do
+    it 'saves the set with the ranges and numbers it will play, and while an undo waits with those it brings back' do
+      s = playing('init')
+      run(s, 'pulse_bass', blocks: 2)
+      expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'waits')).to match(/^knob :"x\/fenv", \(0\.0\.\.8000\.0\)\.at\(1400\.0\)/)
       s = playing('acid')
-      run(s, 'house_bass', blocks: 2)
-      run(s, 'turn :"x/env/sustain", 0.4', blocks: 2)
+      run(s, 'turn :"x/env/decay", 0.7', 'house_bass')
+      run(s, 'undo', blocks: 2)
       text = MB::Sound::GraphIO.dump(s.arrangement, name: 'waits')
+      expect(text).to match(/^knob :"x\/env\/decay", .*at\(700\.ms\)/)
       l = session
       MB::Sound::Session.with_context(session: l) { expect { MB::Sound::GraphIO.load(text, session: l) }.not_to raise_error }
-      expect(knob(l, 'env/decay').spec.param.type).to eq(:duration)
+      expect([knob(l, 'env/decay').spec.param.type, knob(l, 'env/decay').latest_value]).to eq([:seconds, 0.7])
+    end
+
+    it "gives the waiting sound's envelope a tempo length, and the one heard its seconds" do
+      s = playing('acid')
+      tempo = ->(env) { env.declared_value(:decay).then { |v| v.respond_to?(:graph) && v.graph.any?(MB::Sound::Sequence::TempoNode) } }
+      envs = -> { s.container?(:x).entries[:'env/decay'].nodes.map(&:first) }
+      heard = envs.()
+      run(s, 'house_bass', blocks: 2)
+      expect(heard.map(&tempo).uniq).to eq([false])
+      expect((envs.() - heard).map(&tempo).uniq).to eq([true])
+      36.times { s.process_buffer }
+      new = envs.() - heard
+      run(s, 'acid', blocks: 2)
+      expect((envs.() - heard - new).map(&tempo).uniq).to eq([false])
+    end
+
+    it 'brings the old kinds and ranges back after undo and redo inside the bar' do
+      s = playing('acid')
+      run(s, 'house_bass', 'undo', 'redo!', blocks: 2)
+      36.times { s.process_buffer }
+      expect([knob(s, 'env/decay').spec.param.type, knob(s, 'cutoff').latest_value]).to eq([:duration, 200.0])
+      run(s, 'undo')
+      expect([knob(s, 'env/decay').spec.param.type, knob(s, 'env/decay').latest_value]).to eq([:seconds, 3.5])
+      run(s, 'turn :"x/env/decay", 0.5')
+      expect(knob(s, 'env/decay').latest_value).to eq(0.5)
+    end
+
+    it 'brings each sound back where two were tried in one bar, the second without the first one\'s knobs' do
+      s = playing('jungle_keys')
+      run(s, 'init', "track :x, grid(16, kick: 'x...').loop, L.kit.tr909", blocks: 2)
+      36.times { s.process_buffer }
+      run(s, 'undo')
+      expect([knob(s, 'decay').latest_value, knob(s, 'decay').range]).to eq([0.3, 0.001..10.0])
+      run(s, 'undo')
+      expect([knob(s, 'decay').latest_value, knob(s, 'decay').range]).to eq([4.5, 0.1..20.0])
+    end
+
+    it 'reads a turn in a scheduled block as the instrument the block gave the track' do
+      { ['acid', 'house_bass', 'turn :"x/env/decay", 1.n8'] => ['env/decay', 0.125], ['acid', 'init', 'turn :"x/cutoff", 15000.hz'] => ['cutoff', 15_000.0],
+        ['init', 'pulse_bass', 'turn :"x/fenv", 3000'] => ['fenv', 3000.0] }.each do |(from, to, turn), (path, want)|
+        s = playing(from)
+        run(s, "at_bar(#{(s.now + 3).ceil}) { track :x, seq(A2, C3, E3).n8.loop, L.inst.#{to}; #{turn} }", blocks: 130)
+        expect(knob(s, path).latest_value).to eq(want), turn
+      end
+    end
+
+    it "lands the numbers of an instrument a patch block plays with the block's graph, in its ranges" do
+      block = ->(name) { "track(:x, seq(A2, C3, E3).n8.loop) { |c| L.inst.#{name}.(c) }" }
+      s = session
+      run(s, block.('init'), 'bg :x')
+      run(s, block.('pulse_bass'), blocks: 2)
+      expect([knob(s, 'fenv').value, knob(s, 'cutoff').value]).to eq([2.0, 1200.0])
+      36.times { s.process_buffer }
+      expect([knob(s, 'fenv').latest_value, knob(s, 'fenv').range, knob(s, 'fenv').edited?]).to eq([1400.0, 0.0..8000.0, false])
+    end
+
+    it 'waits with the start of its graph, which a warm-up may hold past the bar' do
+      s = playing('init')
+      run(s, 'wire :"x/cutoff", :velocity, 1.oct')
+      hold = MB::Sound::Session::Warming::WarmHold.new
+      allow(s).to receive(:warm_graph).and_return(hold)
+      run(s, 'ladder_lead', blocks: 40)
+      expect([knob(s, 'cutoff').value, knob(s, 'cutoff').range.end, knob(s, 'cutoff').cables.length]).to eq([1200.0, 20_000.0, 1])
+      hold.release!
+      s.process_buffer
+      expect(s.queued).to eq([])
+      expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').range.end, knob(s, 'cutoff').cables.length]).to eq([700.0, 12_000.0, 0])
+    end
+
+    it 'waits for a stop on its way: the sound still heard keeps its numbers' do
+      s = playing('acid')
+      run(s, 'stop :x, at: :bar', 'house_bass', blocks: 2)
+      expect([knob(s, 'env/decay').value, knob(s, 'env/decay').spec.param.type]).to eq([3.5, :seconds])
+      36.times { s.process_buffer }
+      expect([knob(s, 'env/decay').latest_value, knob(s, 'env/decay').spec.param.type]).to eq([0.1875, :duration])
+    end
+
+    it 'builds a kit for the tune it lands with, not the last one\'s' do
+      kit = ->(name) { "track :x, grid(16, kick: 'x...').loop, L.kit.#{name}" }
+      s = session
+      reads = []
+      allow(MB::Sound::Arrangement::TrackKnobs).to receive(:build_number).and_wrap_original { |m, k| m.call(k).tap { |v| reads << v if k.name == :'x/tune' } }
+      run(s, kit.('tr909'), 'bg :x', 'turn :"x/tune", -6')
+      expect(reads.last).to eq(-6)
+      run(s, kit.('tr808'))
+      expect(reads.last).to eq(0)
+      expect(knob(s, 'tune').latest_value).to eq(0)
     end
 
     it 'turns the sound heard under a hand, and starts the new one at its own number, also where the two were the same' do
@@ -160,6 +262,19 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       run(s, line)
       expect(knob(s, 'cutoff').latest_value).to eq(knob(want, 'cutoff').latest_value)
       expect(knob(s, 'cutoff').edited?).to eq(false)
+      # (an inner number too, and undo brings the hand's back)
+      inner = :'x/env/sustain'
+      s = playing('scan_pad')
+      k = s.knob_named(inner)
+      own = k.latest_value
+      expect(own).to eq(s.tap { run(want, 'scan_pad', 'ladder_lead') } && want.knob_named(inner).latest_value)
+      run(s, 'ladder_lead', blocks: 2)
+      s.preview_turn(inner, own * 0.5)
+      3.times { s.process_buffer }
+      36.times { s.process_buffer }
+      expect(k.latest_value).to eq(own)
+      run(s, 'undo')
+      expect(k.latest_value).to be_within(1e-6).of(own * 0.5)
     end
 
     it "lands a redefined block's numbers with its graph" do
@@ -239,10 +354,44 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect(cable.lanes).not_to be_empty
     end
 
-    it "stay through the same instrument's line again" do
+    it "stay through the same instrument's line again, with other settings too" do
+      ['init', 'track :x, seq(A2, C3, E3).n8.loop, L.inst.init.with(resonance: 0.3)'].each do |l|
+        s = playing('init')
+        run(s, 'wire :"x/cutoff", :velocity, 1.oct', l)
+        expect(knob(s, 'cutoff').cables.length).to eq(1), l
+      end
+    end
+
+    it "aren't wired into the voices of the instrument they leave for, its line typed once or twice" do
+      [1, 2].each do |times|
+        s = playing('init')
+        run(s, 'wire :"x/cutoff", :velocity, 1.oct')
+        cable = knob(s, 'cutoff').cables.first
+        old = cable.lanes.map(&:synth).uniq(&:__id__)
+        run(s, *(['ladder_lead'] * times), blocks: 2)
+        36.times { s.process_buffer }
+        expect(cable.lanes.map(&:synth).uniq(&:__id__) - old).to eq([])
+      end
+    end
+
+    it 'come back in their places, a muted one muted' do
       s = playing('init')
-      run(s, 'wire :"x/cutoff", :velocity, 1.oct', 'init')
-      expect(knob(s, 'cutoff').cables.length).to eq(1)
+      run(s, 'wire :"x/cutoff", :velocity, 1.oct', 'wire :"x/cutoff", 0.5.hz.lfo, 0.5.oct', 'mute :"x/cutoff/velocity"')
+      was = knob(s, 'cutoff').cables_state
+      run(s, 'ladder_lead')
+      expect(knob(s, 'cutoff').cables).to eq([])
+      run(s, 'undo')
+      expect(knob(s, 'cutoff').cables_state).to match_array(was)
+      expect(knob(s, 'cutoff').cables.map(&:name)).to eq(%i[velocity lfo])
+    end
+
+    it 'come back at once by an undo while nothing plays, stopped inside a bar' do
+      s = playing('init')
+      run(s, 'wire :"x/cutoff", :velocity, 1.oct')
+      run(s, 'stop :x, at: :now', blocks: 7)
+      run(s, 'ladder_lead', 'undo', blocks: 3)
+      expect(s.queued).to eq([])
+      expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').cables.length]).to eq([1200.0, 1])
     end
 
     it 'take their amount knobs with them: undo of `wire`, `unwire`, and `revert`' do

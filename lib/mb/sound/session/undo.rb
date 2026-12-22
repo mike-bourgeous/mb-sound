@@ -371,7 +371,7 @@ module MB
           # (so does one whose changes are all knobs while nothing plays, a
           # track given an instrument while stopped: no bar is coming, and
           # the set saved meanwhile held the undone sound's numbers)
-          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) }) ? :now : :bar
+          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || SoundEdits::LANDING_KINDS.include?(c.kind) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
 
@@ -443,9 +443,10 @@ module MB
         def reissue_change(c, time)
           follows = c.follows && current_issue(c.follows)
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, &c.action)
+                              follows: follows, knob: c.knob, &c.action)
           c.reissued.carries = c.carries
           c.reissued.clip = c.clip
+          c.reissued.sound = c.sound
           c.reissued.base = c.base
           c.reissued
         end

@@ -601,6 +601,22 @@ module MB
       # progress.
       CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp]).freeze
 
+      # The change of the running command that starts +name+ (its last), or
+      # nil.
+      def last_start(name)
+        Session.context&.command&.changes&.reverse_each&.find { |c| c.subject == name && c.kind == :bg }
+      end
+
+      # When the graph heard as +name+ stops by a stop that is on its way
+      # (whole notes), or nil: until then it is what a hand turns, though
+      # nothing plays the name after it.
+      def stopping_at(name)
+        @render_lock.synchronize {
+          c = @changes.find { |x| x.kind == :stop && x.subject == name }
+          c&.time || @mutex.synchronize { @players.each_value.filter_map { |p| p.stop_at if p.name == name && p.keep && p.stop_at && p.stop_at > @transport.position }.max }
+        }
+      end
+
       # The clip the graph a rebuild of +name+ carries from was built for
       # (Session#add's +:clip+, a track's patch's; nil if none was given): a
       # carrying rebuild builds for it again (Arrangement#start_track).  That
