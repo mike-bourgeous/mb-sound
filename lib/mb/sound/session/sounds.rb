@@ -195,6 +195,13 @@ module MB
           here&.table&.[](k.name) || k
         end
 
+        # True for a knob whose sound neither plays as its track nor is the
+        # newest: no name means it.
+        def left_knob?(k)
+          s = k&.sound or return false
+          [heard_sound(s.name), @containers[s.name]].none? { |c| c && c.table[k.name].equal?(k) }
+        end
+
         # The knob a queued change to knob +k+ moves where it lands: +k+, or, when
         # its sound has left meanwhile (`turn :"lead/cutoff", 900, at: 9`, then
         # another instrument at bar 5), the one of its name in the sound heard,

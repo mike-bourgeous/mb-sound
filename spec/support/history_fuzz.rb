@@ -139,19 +139,31 @@ module HistoryFuzz
     # True while another sound than the newest is heard.
     def waiting? = !@heard.nil? && !@sound.nil? && !@heard.kin?(@sound)
 
-    def step(back, again)
+    # (+hand+ is the sound a hand's turn was on, +took+ the one that a new
+    # instrument replaced: see #undo)
+    def step(back, again, hand: nil, took: nil)
       again.call
-      @undos << [back, again]
+      @undos << [back, again, hand, took]
       @redos.clear
     end
 
-    def undo = (s = @undos.pop) && (s[0].call; @redos << s)
+    # Goes back one line.  A hand's turn on a sound that has left since comes
+    # after the line that replaced it.
+    def undo
+      left = @undos.reverse_each.take_while { |x| x[2] && !x[2].kin?(@heard) && !x[2].kin?(@sound) }.reverse
+      left.each do |x|
+        i = @undos.rindex { |y| y[3]&.kin?(x[2]) } or next
+        at = @undos.index { |y| y.equal?(x) }
+        @undos.insert(i, @undos.delete_at(at)) if i < at
+      end
+      (s = @undos.pop) && (s[0].call; @redos << s)
+    end
     def redo = (s = @redos.pop) && (s[1].call; @undos << s)
 
     # The track's sound is +new+ from here.  A track's first line is no undo
     # step (undo of `untrack` past one mixes the two sounds: another bug,
     # workbench projects/bug-themes.md).
-    def become(new)
+    def become(new, own: true)
       old = @sound
       if old.nil?
         @sound = new
@@ -159,7 +171,7 @@ module HistoryFuzz
         @redos.clear
         return
       end
-      step(-> { @sound = old }, -> { @sound = new })
+      step(-> { @sound = old }, -> { @sound = new }, took: (old if own))
     end
 
     def play(on)
@@ -169,10 +181,10 @@ module HistoryFuzz
 
     # Changes key +k+ of +hashes+ (a Sound's, or several's) to +v+ (nil takes
     # it out).
-    def set(hashes, k, v)
+    def set(hashes, k, v, hand: nil)
       list = Array.try_convert(hashes) || [hashes]
       was = list.map { |h| [h, h.key?(k), h[k]] }
-      step(-> { was.each { |h, had, old| had ? h[k] = old : h.delete(k) } }, -> { list.each { |h| v.nil? ? h.delete(k) : h[k] = v } })
+      step(-> { was.each { |h, had, old| had ? h[k] = old : h.delete(k) } }, -> { list.each { |h| v.nil? ? h.delete(k) : h[k] = v } }, hand: hand)
     end
 
     # Replaces what was done to +sound+ whole.
@@ -200,7 +212,7 @@ module HistoryFuzz
       s.cables = kept_cables(key)
       s.base = @sound
       s.keeps = now[:knobs].keys.select(&same)
-      become(s)
+      become(s, own: false)
     end
 
     # The live cables of the newest sound on knobs that SOUNDS +key+ has too.
@@ -541,7 +553,7 @@ module HistoryFuzz
       # a number that a waiting undo brings back)
       back = s.queued.any? { |e| e.kind == :restore && e.subject == n }
       both = [on, *([m.sound, m.heard] unless back)].uniq(&:__id__).select { |x| on.kin?(x) || x.keeps?(on, n) }.map(&:values)
-      ["turn #{n.inspect}, #{text}", -> { m.set(both, n, v) }]
+      ["turn #{n.inspect}, #{text}", -> { m.set(both, n, v, hand: (on if st.op == :hand)) }]
     when :wire
       m.sound or return nil
       names = fresh(m.sound.key)[:knobs].select { |_, k| k[:type] == :number && k[:from].is_a?(Float) && k[:kind] != :panel || k[:kind] == :panel && k[:to].is_a?(Float) }.keys

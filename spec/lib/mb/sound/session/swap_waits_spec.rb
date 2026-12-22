@@ -163,6 +163,35 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect([k.spec.param.type, k.value]).to eq([:seconds, 3.5])
     end
 
+    it 'comes back by one undo as the hands left it, and the next takes their turns back, the last first' do
+      s = playing('acid')
+      old = %w[cutoff env_mod].map { |n| knob(s, n) }
+      run(s, 'house_bass', blocks: 2)
+      ['turn :"x/cutoff", 900', 'turn :"x/env_mod", 1.5', 'turn :"x/cutoff", 1200'].each { |l| MB::Sound::UI.run_line(l, s) }
+      play = -> { 36.times { s.process_buffer } }
+      play.()
+      run(s, 'turn :"x/cutoff", 700') # (house_bass's)
+      values = -> { [heard(s, 'cutoff').equal?(old[0]), *old.map(&:latest_value)] }
+      expect([values.(), knob(s, 'cutoff').latest_value]).to eq([[false, 1200.0, 1.5], 700.0])
+      run(s, 'undo')
+      expect([values.(), knob(s, 'cutoff').latest_value]).to eq([[false, 1200.0, 1.5], 200.0])
+      run(s, 'undo')
+      expect(values.()).to eq([true, 1200.0, 1.5])
+      run(s, 'undo')
+      expect(values.()).to eq([true, 900.0, 1.5])
+      run(s, 'undo')
+      expect(values.()).to eq([true, 900.0, 3.0])
+      run(s, 'redo!', 'redo!', 'redo!')
+      expect([values.(), knob(s, 'cutoff').latest_value]).to eq([[false, 1200.0, 1.5], 200.0])
+      # (while the other one waits, the turn goes first)
+      s = playing('acid')
+      k = knob(s, 'cutoff')
+      run(s, 'house_bass', blocks: 2)
+      MB::Sound::UI.run_line('turn :"x/cutoff", 900', s)
+      run(s, 'undo', blocks: 2)
+      expect([k.latest_value, s.queued.map(&:kind)]).to eq([300.0, [:bg]])
+    end
+
     it 'begins a ramp typed at it where it lands' do
       s = playing('acid')
       run(s, 'house_bass', 'turn :"x/cutoff", 1800, over: 1', blocks: 2)

@@ -318,6 +318,7 @@ module MB
         def shift_steps(from, to, verb, count, at, start_time)
           reverses = []
           count.times do
+            sink_left_turns if from.equal?(@undo_stack)
             step = @undo_lock.synchronize { from.pop }
             break if step.nil?
 
@@ -327,6 +328,33 @@ module MB
           end
           prune_steps
           reverses.empty? ? nil : reverses
+        end
+
+        # Puts the turns at the top of the undo list that were made on a sound
+        # which has left since (a fader moved while another instrument waited for
+        # its bar) below the step that replaced it.  So `undo` brings that sound
+        # back as the hands left it, his answer of 2026-12-21, and the next one
+        # takes the turn back; in the order they were made, the first `undo`
+        # changed a sound nobody heard.  While the other one still waits, the
+        # turn is the last thing heard, and goes first.
+        def sink_left_turns
+          turned = @undo_lock.synchronize { @undo_stack.reverse_each.take_while { |st| left_turn_of(st) }.reverse }
+          turned.each do |st|
+            sound = left_turn_of(st)
+            @undo_lock.synchronize {
+              i = @undo_stack.rindex { |x| x.extras.any? { |p, before, _| p.is_a?(Sounds::NewestStep) && before.equal?(sound) } } or next
+              at = @undo_stack.index { |x| x.equal?(st) }
+              @undo_stack.insert(i, @undo_stack.delete_at(at)) if at && i < at
+            }
+          end
+        end
+
+        # The sound whose knobs +step+ turned, and nothing else, if it has left
+        # (Sounds#left_knob?); else nil.
+        def left_turn_of(step)
+          return nil unless knob_step?(step)
+          sounds = step.changes.map { |c| c.knob&.sound }.uniq(&:__id__)
+          sounds[0] if sounds.length == 1 && step.changes.all? { |c| left_knob?(c.knob) }
         end
 
         # Reverts one step (see #shift_steps).  Returns the step that would

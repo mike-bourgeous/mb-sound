@@ -351,11 +351,14 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
         quiet { move.(:'x/cutoff', 0.5, 0.6, 0.8) }
         expect(new.latest_value).to be > 500.0
         expect(old.latest_value).to eq(turned)
-        # (the hand's lines undo on their sounds)
+        # (the hand's lines undo on their sounds, those of the one that left after
+        # it is back: Undo#sink_left_turns)
         run(s, 'undo')
         expect(new.latest_value).to eq(200.0)
         run(s, 'undo')
-        expect([old.latest_value, new.latest_value]).to eq([was, 200.0])
+        expect([heard(s, 'cutoff'), old.latest_value]).to eq([old, turned])
+        run(s, 'undo')
+        expect(old.latest_value).to eq(was)
       end
     end
   end
