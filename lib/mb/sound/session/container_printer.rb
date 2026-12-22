@@ -227,7 +227,12 @@ module MB
           if (o.is_a?(GraphNode::MapNode) || o.is_a?(GraphNode::Strip)) && arithmetic_print?(o)
             return print_arithmetic(o, c)
           end
-          o = section_of(o) || o
+          if (section = section_of(o))
+            # (a builder called as a plain method, Bass808.voice: the call here
+            # is the last one it made, whose words aren't its)
+            return c if section.is_a?(GraphNode::BuilderSection) && c.name != section.word
+            o = section
+          end
           return c unless o.is_a?(GraphNode::Declared) && o.container_path&.to_s&.start_with?("#{@name}/")
 
           args = c.args.dup

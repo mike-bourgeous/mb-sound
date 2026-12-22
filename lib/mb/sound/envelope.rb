@@ -660,8 +660,8 @@ module MB
       # +:hold_last+ - If true, the envelope holds its last level after the
       #                last segment (or a choke) lands, instead of returning
       #                to 0 (see the class description and #hold_last).
-      # +:octaves+ - If not nil or 0, the output is 2 ** (level * octaves), a
-      #              cutoff multiplier (a number of octaves, anything with
+      # +:octaves+ - If not nil, the output is 2 ** (level * octaves), a
+      #              cutoff multiplier (1 all through at 0 octaves; a number of octaves, anything with
       #              #to_octaves such as an Interval, or a graph node read
       #              every sample, e.g. the mod wheel).
       #
@@ -1074,7 +1074,6 @@ module MB
       # Sets the octaves of a cutoff multiplier envelope (see #initialize).
       def octaves=(depth)
         depth = depth.to_octaves if depth.respond_to?(:to_octaves)
-        depth = nil if depth == 0
         @octaves = depth.respond_to?(:sample) ? depth.get_sampler : depth&.to_f
         changed!
       end

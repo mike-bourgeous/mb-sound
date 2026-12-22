@@ -17,7 +17,7 @@ module MB
 
         # (a tap's delay is how much history is kept: a rebuild)
         include GraphNode::Declared
-        param :gain, -> { (0.0..2.0).at(1.0) }, per: :repeat_tap, count: -> { @taps.length }, role: :level, deliver: true, description: 'Level',
+        param :gain, -> { (0.0..2.0).at(1.0) }, per: :repeat_tap, count: -> { @taps.length }, role: :level, deliver: true, place: ->(i) { [1, i, 1] }, description: 'Level',
           read: ->(i) { @gains[i] }, write: ->(v, i) { @gains[i] = v.to_f }
         param :delay, -> { (0.0.seconds..1.0.seconds).at(0.0.seconds) }, per: :repeat_tap, count: -> { @taps.length }, role: :time, tier: :swap, description: 'Time after the hit',
           read: ->(_) { nil }

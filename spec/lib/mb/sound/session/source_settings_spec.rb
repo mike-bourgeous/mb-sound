@@ -108,6 +108,23 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     end
   end
 
+  # A builder's method called without its DSL word (a kit's voices call
+  # Bass808.voice) printed its settings into the last call it made:
+  # `filter(:lowpass, click: 0.1)`, which no filter takes.
+  it "prints a setting of a builder's plain method as a line, and a repeat's gain in its list" do
+    bass = ->(v) { MB::Sound::Bass808.voice(v, MB::Sound::Bass808.settings(:trap_808)) }
+    s = playing(bass, 2)
+    run(s) { turn :'x/bass808/click', 0.1 }
+    play(s, 2)
+    expect(s.container?(:x).to_ruby).not_to match(/filter\(.*click/)
+    expect(printed(s)).to include('turn :"x/bass808/click", 0.1')
+
+    s = playing(->(v) { MB::Sound::Drums::Repeats.new(v.trigger, [[0, 1], [0.03, 0.6]]).ping(300, decay: 0.05) }, 2)
+    run(s) { turn :'x/new/repeat_tap[1]/gain', 0.2 }
+    play(s, 2)
+    expect(s.container?(:x).to_ruby).to match(/\[\[0, 1\], \[0\.03, 0\.2\]\]/)
+  end
+
   # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do

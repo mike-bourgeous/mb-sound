@@ -187,6 +187,8 @@ RSpec.describe(MB::Sound::GraphNode::FourPole, :check_shared) do
         expect(q).to be_a(MB::Sound::GraphNode::QualityResonance)
         expect(q.sample(4).to_a.map { |v| v.round(4) }).to eq([fp.resonance_to_quality(0.3).round(4)] * 4)
         expect((moving.sample(800) - 110.hz.saw.filter(:lowpass, cutoff: 900, resonance: 0.25).sample(800)).abs.max).to be < 1e-5
+        # (a knob's is worked out once and held for plans, as a number is)
+        expect(MB::Sound::GraphNode::FourPole.resonance_quality(MB::Sound::GraphNode::Knob.new(:q, 0.3, range: 0..1))).to be_a(MB::Sound::GraphNode::FromHeld)
         expect { saw.filter(:lowpass, cutoff: 900, resonance: 0.2, quality: 1) }.to raise_error(ArgumentError, /not both/)
       end
 
