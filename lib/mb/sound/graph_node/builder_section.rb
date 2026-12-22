@@ -87,7 +87,7 @@ module MB
           # The knob followed, or nil.
           def following = @through ? nil : super
 
-          def sources = @through ? { value: @through } : super
+          def sources = { value: @through || @follow || @constant }
 
           def sample(count)
             return super unless @through

@@ -165,6 +165,9 @@ module MB
           # (documents before format 37: names, else call ordinals; see
           # #legacy_tracks)
           @legacy_paths = false
+          # The rule a set's inner paths follow (see #legacy_tracks): nil
+          # for today's, :calls before format 37, :ungrouped for 37
+          @old_routes = nil
           # Whether scales without a root are fixed on the key at load
           # (documents before format 12, whose rootless scales didn't follow
           # the session key; see GraphIO::FORMAT)
@@ -413,7 +416,7 @@ module MB
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
             bind_params
-            legacy_tracks(body) if @legacy_paths
+            legacy_tracks(body) if @old_routes
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
@@ -468,14 +471,14 @@ module MB
           end
         end
 
-        # Marks every track's container of a set before format 37 as
-        # naming its inner cells by the rule before K40
+        # Marks every track's container of a set before format 38 as
+        # naming its inner cells by its format's rule
         # (Session::Container#legacy!), before anything builds.
         def legacy_tracks(body)
           body.each do |s|
             next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
             arg = s.arguments&.arguments&.first
-            @session.container_track(arg.unescaped).legacy! if arg.is_a?(Prism::SymbolNode)
+            @session.container_track(arg.unescaped).legacy!(@old_routes) if arg.is_a?(Prism::SymbolNode)
           end
         end
 
@@ -671,6 +674,7 @@ module MB
               @old_shift = !GraphIO.since?(version, :clip_shift)
               @old_tempo = !GraphIO.since?(version, :tempo_live)
               @legacy_paths = !GraphIO.since?(version, :route_paths)
+              @old_routes = @legacy_paths ? :calls : (:ungrouped unless GraphIO.since?(version, :grouped_paths))
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
@@ -714,7 +718,7 @@ module MB
               name, value = args
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
-              raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value)
+              raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value) || (kwargs[:range].is_a?(Array) && kwargs[:range].include?(value))
               keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : []) + (@document.kind == :set ? Document::SET_KNOB_KEYS : [])
               unknown = kwargs.keys - keys
               raise error(node, "unknown knob option#{'s' if unknown.length > 1} #{unknown.join(', ')} (#{keys.join(', ')}#{'; share: and follow: are for rack documents\' knobs' if (unknown & Document::RACK_KNOB_KEYS).any?})") unless unknown.empty?
@@ -724,7 +728,7 @@ module MB
               rescue ArgumentError => e
                 raise error(node, "knob #{name}: #{e.message}")
               end
-              @document.params[name] = kwargs.merge(value: base_number(spec.param.default.nil? ? spec.default : spec.param.default), knob: true, param: spec.param)
+              @document.params[name] = kwargs.merge(value: spec.choices? || spec.param.default.nil? ? spec.default : base_number(spec.param.default), knob: true, param: spec.param)
             when :slot
               # (rack documents: the rack's slots, declared; the body's
               # slot calls hold their defaults; racks-r3-2)
@@ -871,7 +875,7 @@ module MB
               # One GraphNode::Knob per knob line, read by every use (each
               # consumer gets its own Knob::Reader)
               opts = spec.slice(*Document::KNOB_KEYS)
-              typed = decl ? decl.typed(value) : value
+              typed = decl ? (decl.choices? ? decl.range[value.round] : decl.typed(value)) : value
               @knob_nodes[name] = [set? ? session_knob(name, typed, opts) : GraphNode::Knob.new(name, typed, **opts)]
             end
           end
@@ -950,7 +954,7 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
-          args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
+          args, kwargs = legacy_paths(name, args, kwargs) if @old_routes
           if @legacy_paths && name == :wire && (wires = legacy_mix_wire(args))
             begin
               wires.each { |w| MB::Sound.wire(*w, **kwargs) }
@@ -1037,8 +1041,8 @@ module MB
         end
 
         # The arguments of set command +name+ with the inner paths a set
-        # before format 37 (:route_paths) wrote by the rule before K40
-        # (:"a/env[1]/attack") as their routes now
+        # before format 38 wrote by its own rule (:"a/env[1]/attack" before
+        # 37, :"a/lp4[3]/cutoff" in 37) as their routes now
         # (Session::Container#translate, against the track's build): a
         # `wire`, `assign`, or `turn` line's path (a turn's source knob
         # too), and scene and section values by path.
@@ -1048,7 +1052,7 @@ module MB
           when :wire, :turn, :mute, :unmute, :unwire then [args.map(&tr), kwargs]
           when :assign
             args = args.map(&tr)
-            if args[0].is_a?(Symbol) && (lv = old_mix_levels(args[0]))
+            if @legacy_paths && args[0].is_a?(Symbol) && (lv = old_mix_levels(args[0]))
               # (one controller moved the old crossfade: it moves OSC2's
               # level now, OSC1's holding 1 - mix as loaded; review 2,
               # finding 4b)
@@ -1212,7 +1216,7 @@ module MB
             check_limits(st, MB::Sound, name, args, kwargs)
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
-            args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
+            args, kwargs = legacy_paths(name, args, kwargs) if @old_routes
             begin
               MB::Sound.public_send(name, *args, **kwargs)
             rescue GraphIO::LoadError

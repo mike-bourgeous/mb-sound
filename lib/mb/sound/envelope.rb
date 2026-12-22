@@ -125,22 +125,84 @@ module MB
       include GraphNode::SampleRateHelper
       node_traits memory: :short, idle_check: :sleep_ready?
 
-      # Declared parameters (live knobs M1a; GraphNode::Declared): the
-      # attack, decay, and release times and the sustain level of an ADSR
-      # envelope, as given (a NoteEnvelope's times before GM2 scaling).  In
-      # a container each is a cell the envelope reads (times as nodes of
-      # seconds, through the GM2 scaling a NoteEnvelope applies).  A
-      # multi-segment envelope declares none of them here (nil: no cell);
-      # its segments become a family later (plan.md M5).
+      # Declared parameters (live knobs M1a and M5; GraphNode::Declared): in
+      # a container each is a cell the envelope reads.  An ADSR envelope's
+      # attack, decay, and release times and sustain level, as given (a
+      # NoteEnvelope's times before GM2 scaling: cells are nodes of
+      # seconds, read through the scaling a NoteEnvelope applies); a segment
+      # list's times and levels as a family, :"segment[2]/time",
+      # :"segment[2]/level"; and every envelope's curves (dB) and shapes,
+      # :"segment[0]/curve", :"segment[0]/shape".
+      #
+      # Either form answers to the other's names (#declared_aliases):
+      # `attack` is `segment[0]/time`, `sustain` the level of the segment
+      # before the release, `release` the time of the first release
+      # segment, and `decay` `segment[1]/time` when that comes before the
+      # release (an attack-release list has no decay; the maintainer's K62).
       include GraphNode::Declared
       param :attack, -> { (0.0001.seconds..10.0.seconds).at(0.01.seconds) }, role: :time, clamp: false, place: 0,
-        description: 'Attack time', read: -> { declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
+        description: 'Attack time', read: -> { multi? ? nil : declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
       param :decay, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: 1,
-        description: 'Decay time', read: -> { declared_time(1) }, write: ->(n) { set_time(@names[1], n) }
+        description: 'Decay time', read: -> { multi? ? nil : declared_time(1) }, write: ->(n) { set_time(@names[1], n) }
       param :sustain, -> { (0.0..1.0).at(0.7) }, role: :level, place: 2, description: 'Sustain level (of the peak)',
         read: -> { multi? ? nil : @levels[@names[@release_node - 1]] }, write: ->(n) { set_level(@names[@release_node - 1], n) }
       param :release, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: 3,
-        description: 'Release time', read: -> { declared_time(@release_node) }, write: ->(n) { set_time(@names[@release_node], n) }
+        description: 'Release time', read: -> { multi? ? nil : declared_time(@release_node) }, write: ->(n) { set_time(@names[@release_node], n) }
+
+      param :time, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, per: :segment, count: -> { multi? ? @names.length : 0 },
+        role: :time, clamp: false, place: ->(i) { [0, i, 1] }, description: 'Time to reach its level',
+        read: ->(i) { declared_time(i) }, write: ->(n, i) { set_time(@names[i], n) }
+      param :level, -> { (0.0..1.0).at(0.7) }, per: :segment, count: -> { multi? ? @names.length : 0 },
+        role: :level, place: ->(i) { [0, i, 0] }, description: 'The level it goes to (of the peak)',
+        read: ->(i) { @levels[@names[i]] }, write: ->(n, i) { set_level(@names[i], n) }
+      param :curve, -> { (-60.0..120.0).at(0.0) }, per: :segment, count: -> { @names.length },
+        role: :shape, place: ->(i) { [0, i, 2] }, description: 'Its bend in dB (positive fast first, 0 straight)',
+        read: ->(i) { @curves[@names[i]] }, write: ->(n, i) { curve(@names[i] => n) }
+      option :shape, %i[exp s], per: :segment, count: -> { @names.length },
+        role: :shape, place: ->(i) { [0, i, 3] }, description: 'Its shape: a curve, or an S with no corners',
+        read: ->(i) { @shapes[@names[i]] }, write: ->(shape, i) { switch_shape(i, shape) }
+
+      # { other name => name } of this envelope's parameters (see the
+      # declarations above).
+      def declared_aliases
+        r = @release_node
+        if multi?
+          { attack: :'segment[0]/time', sustain: :"segment[#{r - 1}]/level", release: :"segment[#{r}]/time" }
+            .merge(r >= 2 ? { decay: :'segment[1]/time' } : {})
+        else
+          { 'segment[0]/time': :attack, 'segment[1]/time': :decay, 'segment[1]/level': :sustain, 'segment[2]/time': :release }
+        end
+      end
+
+      # Call +c+ (`v.env(...)`, `.curve(...)`, `.shape(...)`) with the curves
+      # and shapes of an ADSR envelope that turned (+values+: { parameter
+      # name => dB, or a shape }) in its arguments, for printing
+      # (Session::Container#to_ruby); nil if the call doesn't take them.  (A
+      # segment list holds its own.)
+      def print_setting_call(c, values)
+        return nil if multi?
+
+        curves = values.select { |n, _| n.end_with?('/curve') }
+        shapes = values.select { |n, _| n.end_with?('/shape') }
+        all = ->(own, h, suffix) { @names.each_with_index.map { |s, i| h.fetch(:"segment[#{i}]/#{suffix}") { own[s] } } }
+        # (a curve a signal bends has no number to write)
+        return nil unless all.(@curves, curves, :curve).all?(Numeric)
+
+        c = c.dup
+        config = GraphNode::Recipe.config_of(self).map(&:name)
+        case c.name
+        when :curve then curves.empty? ? (return nil) : (c.args = [all.(@curves, curves, :curve)])
+        when :shape then shapes.empty? ? (return nil) : (c.args = [all.(@shapes, shapes, :shape)])
+        else
+          c.kwargs = c.kwargs.dup
+          # (a preset's name may set the shapes too: written out beside its curves)
+          c.kwargs[:curve] = all.(@curves, curves, :curve) unless curves.empty? || config.include?(:curve)
+          if (shapes.any? || (c.kwargs[:curve].is_a?(Array) && @shapes.value?(:s))) && !config.include?(:shape)
+            c.kwargs[:shape] = all.(@shapes, shapes, :shape)
+          end
+        end
+        c
+      end
 
       # Seconds a choke takes to release to 0 (linearly).
       CHOKE_TIME = 0.003
@@ -1607,6 +1669,14 @@ module MB
         Plan.changed(self) # plans read constants when they compile
       end
 
+      # Segment +index+'s shape becomes +shape+ while it plays: a segment
+      # in progress goes on from its level (the kernel re-plans it; see
+      # #shape), with no compile.
+      def switch_shape(index, shape)
+        @shapes = @shapes.merge(@names[index] => shape)
+        @args = nil
+      end
+
       # Kernel arguments with constants filled in (nil for nodes): [times,
       # curves, levels, inputs, config, hold, shapes].
       def kernel_args
@@ -1827,9 +1897,8 @@ module MB
       # number of seconds, a tempo length (a Sequence::Duration: in a
       # container its cell holds the length and the envelope reads it in
       # seconds at the current tempo, GraphNode::Declared#attach_cell), or
-      # a node, else nil (a multi-segment envelope, or a gateless one-shot).
+      # a node, else nil (a gateless one-shot).
       def declared_time(index)
-        return nil if multi?
         # (a one-shot without a gate releases at a hold computed from its
         # fixed times: a cell there would hold it only MIN_HOLD; one-shots
         # wait for M5, with kits and their hold made a parameter too)

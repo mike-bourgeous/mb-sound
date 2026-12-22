@@ -367,8 +367,11 @@ module MB
         GROUP_WORDS = %w[unison swarm].freeze
 
         def self.member_word?(word)
-          GraphNode::Declared.family_words.include?(word) || GROUP_WORDS.include?(word.sub(/\d+\z/, ''))
+          GraphNode::Declared.family_words.include?(word) || group_word?(word)
         end
+
+        # True for a unison's word (`unison`, `unison2`).
+        def self.group_word?(word) = GROUP_WORDS.include?(word.sub(/\d+\z/, ''))
 
         # The cells (knobs) of this container, in path order.
         def knobs
@@ -1000,6 +1003,30 @@ module MB
             renames.each { |from, to| @saved_written[to] = @saved_written.delete(from) if @saved_written&.key?(from) }
           }
           rename_permutation(renames)
+          inside_builders!(order, keys, old)
+        end
+
+        # Lists the set's lines for nodes a builder now holds inside (+old+:
+        # { node => its key then }; format 38): the builder's own settings
+        # are its cells, so such a line lands nowhere, and the code's
+        # number plays (#mismatches).
+        def inside_builders!(order, keys, old)
+          kept = keys.each_with_object({}.compare_by_identity) { |(n, _), h| h[n] = true }
+          gone = order.filter_map { |n| Container.normal(old[n]) if old[n] && !kept.key?(n) }.uniq
+          gone -= keys.map { |n, _| old[n] && Container.normal(old[n]) }
+          return if gone.empty?
+
+          lost = @lock.synchronize {
+            @saved.to_a.select { |name| gone.any? { |g| name.start_with?("#{@name}/#{g}/") } }.each { |name| @saved.delete(name); @saved_written&.delete(name) }
+          }
+          lost.each do |name|
+            k = @session.knob_named(name.to_sym) or next
+            d = Dropped.new(path: name.to_sym, was: k.latest_value, now: nil, line: "turn #{Name.join(@name, 'effect', 'setting').inspect}, ...",
+                            reason: "the set's #{number(k.latest_value, k)} turned a number inside an effect, whose own settings are the knobs now: not applied")
+            @lock.synchronize { (@mismatches ||= []) << d }
+            @session.forget_knobs([name.to_sym])
+            Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
+          end
         end
 
         # Renames Session knobs by +renames+ ([[from, to], ...]) all at
@@ -1051,8 +1078,8 @@ module MB
             node.declared.each_value do |d|
               path = "#{member_key(node, key, d.name, apart)}/#{d.name}"
               d.option? ? adopt_option(node, d, path, kind) : adopt_param(node, d, path, kind, done, replan, split)
-              note_aliases(node, key, d) unless d.aliases.empty?
             end
+            note_aliases(node, key)
             if node.is_a?(GraphNode::BuilderSection)
               @lock.synchronize { node.offs.each { |n, why| @offs[Container.normal("#{key}/#{n}").to_sym] = why } }
               next
@@ -1107,10 +1134,12 @@ module MB
           note(path, kind, k, node, d)
         end
 
-        # Notes the other names of +node+'s parameter +d+ (at +key+).
-        def note_aliases(node, key, d)
+        # Notes the other names of +node+'s parameters (at +key+).
+        def note_aliases(node, key)
+          list = node.declared_aliases
+          return if list.empty?
           @lock.synchronize {
-            d.aliases.each { |a| @aliases[Container.normal("#{key}/#{a}").to_sym] = Container.normal("#{key}/#{d.name}").to_sym }
+            list.each { |a, n| @aliases[Container.normal("#{key}/#{a}").to_sym] = Container.normal("#{key}/#{n}").to_sym }
           }
         end
 
@@ -1699,6 +1728,8 @@ module MB
 
           p = Container.widened(param, written).with(name: kname)
           k = @session.knob(kname, nil, param: p) or return nil
+          # (the code's number exactly: a default in dB reads back rounded)
+          k.start_at(written)
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           k
         end

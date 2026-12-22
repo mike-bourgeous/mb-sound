@@ -111,6 +111,7 @@ module MB
             low = Lowering.new(self)
             _, _, _, @nslots, @registers = low.result
             @setting_places = low.setting_places
+            @word_places = low.word_places
             low.result
           end
         end
@@ -122,7 +123,14 @@ module MB
         def refresh_settings
           return if @lowered.nil?
 
-          scalars = @lowered[1]
+          words, scalars = @lowered
+          @word_places.each do |op, at|
+            op.live_words.each do |i, v|
+              next if words[at + i] == v
+              words[at + i] = v
+              @signature = nil # (regions lower to the same words again: LaneGroups#refresh)
+            end
+          end
           @setting_places.each do |op, at|
             v = op.live_settings
             i = 0
@@ -258,10 +266,15 @@ module MB
           # can change under the program (see Program#refresh_settings).
           attr_reader :setting_places
 
+          # [[op, index of its first word], ...] of the ops that keep a
+          # setting in their words (Op::Base#live_words).
+          attr_reader :word_places
+
           def initialize(program)
             @program = program
             @scalars = []
             @setting_places = []
+            @word_places = []
             @objects = []
             @regs = {}.compare_by_identity # Value => [kind, index, complex, slot]
             @reg_index = {}.compare_by_identity
@@ -277,7 +290,10 @@ module MB
               slot = @held_word.fetch(v) if kind == :held_input
               words.push(REG_KINDS.fetch(kind), idx, complex ? 1 : 0, slot || -1)
             end
-            @program.ops.each { |op| words.concat(encode(op)) }
+            @program.ops.each { |op|
+              @word_places << [op, words.length] if op.live_words
+              words.concat(encode(op))
+            }
 
             @result = [
               Numo::Int32.cast(words),

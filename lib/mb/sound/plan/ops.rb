@@ -51,6 +51,11 @@ module MB
           # after a change (Program#refresh_settings).
           def live_settings = nil
 
+          # The same for settings lowered as words, a kernel's type or
+          # shape number: { index in the op's words => number }, always the
+          # same indexes.
+          def live_words = nil
+
           def to_s
             "#{@dst} = #{expression}"
           end

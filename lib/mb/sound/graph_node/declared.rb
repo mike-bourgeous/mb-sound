@@ -110,12 +110,14 @@ module MB
 
           # The Param for +node+ (see #param).
           def param_for(node)
-            per_node? ? build(@declaration.call(node)) : param
+            return param unless per_node?
+            build(@declaration.arity == 2 ? @declaration.call(node, @index) : @declaration.call(node))
           end
 
-          # True if the declaration Proc takes the node.
+          # True if the declaration Proc takes the node (and, for a family,
+          # the member's index).
           def per_node?
-            @declaration.respond_to?(:call) && @declaration.arity == 1
+            @declaration.respond_to?(:call) && @declaration.arity.positive?
           end
 
           private def build(d)
@@ -128,10 +130,12 @@ module MB
 
           # Where call +word+ takes this parameter (#place; `filter(:lp4,
           # cutoff: 800)` takes by keyword what `lp4(800)` takes first): a
-          # Hash place says it by word, nil the rest.
+          # Hash place says it by word (nil: this call has no place for it,
+          # and a turned value prints as a line of its own), its nil key
+          # the rest.
           def place_in(word)
             return @place unless @place.is_a?(Hash)
-            @place.fetch(word) { @place.fetch(nil, @name) }
+            @place.key?(word) ? @place[word] : @place.fetch(nil, @name)
           end
 
           def option? = @kind == :option
@@ -345,11 +349,18 @@ module MB
           h
         end
 
+        # Other names of this node's parameters ({ other name => name }):
+        # the declarations' +aliases:+; a class whose names depend on the
+        # node overrides it (Envelope).
+        def declared_aliases
+          declared.each_value.flat_map { |d| d.aliases.map { |a| [a, d.name] } }.to_h
+        end
+
         # The Parameter named +name+ (a Symbol), or raises naming the ones
         # declared.  (Multiplier, Mixer, and Channels keep their own #[]:
         # none of them declares parameters yet.)
         def [](name)
-          d = declared[name.to_sym] if name.respond_to?(:to_sym)
+          d = declared[name.to_sym] || declared[declared_aliases[name.to_sym]] if name.respond_to?(:to_sym)
           unless d
             raise ArgumentError, "#{graph_node_name} has no parameter #{name.inspect} (it has #{declared.keys.map(&:inspect).join(', ')})"
           end
@@ -383,6 +394,12 @@ module MB
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self
+        end
+
+        # The cells that hand this node their values (Declaration#deliver?).
+        def delivered_cells
+          return [] if @declared_cells.nil?
+          @declared_cells.filter_map { |n, c| c if declared[n]&.deliver? }
         end
 
         # Has parameter +name+ read knob +to+ in place of knob +from+, both

@@ -231,6 +231,16 @@ module MB
       # read by the old rule against the loaded build and given their
       # routes (Container#legacy!, Loader#legacy_paths), so they save again
       # in the new form.
+      # Format 38 (live knobs M5, 2026-12-21): what a builder wires inside is
+      # its own section (`lead/flanger/depth`), and a unison's copies share
+      # one path (`lead/unison/lp4/cutoff`), each copy's own by index
+      # (`lead/unison[3]/lp4/cutoff`), where format 37 named every inner
+      # node apart (`lead/lp4[3]/cutoff`); and a knob line may hold a choice
+      # (`knob :"lead/lp4/mode", :hp4, range: [...], written: :lp4`).  Older
+      # mb-sound refuses a knob holding a choice; format 37's paths are
+      # given their new ones at load as format 36's are (Container#legacy!),
+      # a copy's line becoming that copy's own cell, and a line for a node
+      # now inside a builder is listed, not applied.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -272,6 +282,7 @@ module MB
         35 => :set_captures,
         36 => :playing_state,
         37 => :route_paths,
+        38 => :grouped_paths,
       }.freeze
       FORMAT = FORMATS.keys.max
 

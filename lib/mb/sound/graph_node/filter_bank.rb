@@ -41,6 +41,25 @@ module MB
         # (its state and held values: #plan_snapshot)
         node_traits memory: :short, carry: :snapshot
 
+        # Declared parameters (live knobs M5; GraphNode::Declared): each
+        # band's settings, :"band[2]/gain", for a bank whose bands were
+        # given one by one (`filter_bank`, `peq`).  A bank on harmonics of
+        # one frequency, or with morph tables (Formant), has settings of
+        # its own above its bands: none here.
+        include Declared
+        param :frequency, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, per: :band, count: -> { own_bands },
+          role: :tone, place: ->(i) { { nil => [0, i], peq: nil } }, description: 'Band frequency',
+          read: ->(i) { @bands[i][:frequency] }, write: ->(n, i) { set_band(i, :frequency, n) }
+        param :width, ->(node, i) { node.width_declaration(i) }, per: :band, count: -> { own_bands },
+          role: :tone, place: ->(i) { { nil => [:width, i], peq: nil } }, description: 'Band width (as given: a Q, octaves, or Hz)',
+          read: ->(i) { first_order?(i) ? nil : @bands[i][:width].value }, write: ->(n, i) { set_band(i, :width, n) }
+        param :gain, -> { (-60.db..24.db).at(0.db) }, per: :band, count: -> { own_bands },
+          role: :level, clamp: false, place: ->(i) { { nil => [:gain, i], peq: nil } }, description: 'Band gain',
+          read: ->(i) { @bands[i][:gain] }, write: ->(n, i) { set_band(i, :gain, n) }
+        param :pan, -> { (-1.0..1.0).at(0.0) }, per: :band, count: -> { own_bands },
+          role: :mix, place: ->(i) { { nil => [:pan, i], peq: nil } }, description: 'Band pan (-1 left, 1 right)',
+          read: ->(i) { @bands[i][:pan] }, write: ->(n, i) { set_band(i, :pan, n) }
+
         # A band's width: +mode+ :q, :octaves, or :hz, and +value+ a Float
         # or a node.
         Width = Data.define(:mode, :value) do
@@ -174,6 +193,17 @@ module MB
           @bands
         end
 
+        # The range of band +i+'s width, in the unit it was given in.
+        def width_declaration(i)
+          w = @bands[i][:width]
+          v = w.value.is_a?(Numeric) ? w.value : nil
+          case w.mode
+          when :octaves then MB::Sound::Param.declare(:width, (0.01..8.0).at((v || 1.0).clamp(0.01, 8.0)), curve: :exp, unit: 'oct', description: 'Band width in octaves')
+          when :hz then MB::Sound::Param.declare(:width, (1.0.hz..10000.0.hz).at((v || 100.0).clamp(1.0, 10000.0).hz), description: 'Band width in Hz')
+          else MB::Sound::Param.declare(:width, (0.1..50.0).at((v || 1.0).clamp(0.1, 50.0)), curve: :exp, description: 'Band width as a Q (higher is narrower)')
+          end
+        end
+
         # The output nodes: this bank for one channel, else the Router's.
         def outputs
           @channels == 1 ? [self] : router.outputs
@@ -211,18 +241,20 @@ module MB
           data = @signal_data
           i = 0
           while i < @signals.length
-            v = @signals[i].sample(n)
+            s = @signals[i]
+            v = s.sample(n)
             return nil if v.nil? || v.empty?
 
             n = v.length if v.length < n
-            data[i] = v
+            # (a holding knob or Constant as its number, exactly: Held)
+            data[i] = Held.exact_value(s) || v
             i += 1
           end
 
           x = x[0...n] if x.length > n
           i = 0
           while i < data.length
-            data[i] = data[i][0...n] if data[i].length > n
+            data[i] = data[i][0...n] if !data[i].is_a?(Numeric) && data[i].length > n
             i += 1
           end
 
@@ -718,6 +750,41 @@ module MB
           raise ArgumentError, "Filter bank settings are numbers or nodes (got #{v.inspect})" unless v.respond_to?(:sample)
 
           @signals[signal_slot(v, 'setting')[0].to_i]
+        end
+
+        # How many bands have settings of their own (see the declarations).
+        def own_bands
+          return 0 if @snapshots > 0
+          @bands.all? { |b| b[:harmonic] == 0 && b[:ratio] == 0 } ? @bands.length : 0
+        end
+
+        def first_order?(i) = Filter::SVF::FIRST_ORDER_TYPES.include?(@bands[i][:type])
+
+        # Band +i+ reads +node+ for setting +key+ from its next block on
+        # (a cell's reader, a cable's map node): the settings laid out
+        # again, the bands' states kept.
+        def set_band(i, key, node)
+          branch = node.get_sampler
+          bands = @bands.map(&:dup)
+          bands[i][key] = key == :width ? Width.new(bands[i][:width].mode, branch) : branch
+          @bands = bands.each(&:freeze).freeze
+          @signals = []
+          @signal_index = {}.compare_by_identity
+          @bands.each { |b| [b[:frequency], b[:ratio], b[:width].value, b[:gain], b[:pan]].each { |v| keep_signal(v) if v.respond_to?(:sample) } }
+          @signal_data = Array.new(@signals.length)
+          head = @config[0...HEADER].to_a
+          head[6] = @signals.length
+          @config = Numo::DFloat.cast(head + @bands.flat_map { |b| band_config(b) }).freeze
+          Plan.changed(@router || self)
+          Plan.changed(self) if @router
+        end
+
+        # Gives sampler branch +branch+ a slot as it is.
+        def keep_signal(branch)
+          return if @signal_index.key?(branch)
+          raise ArgumentError, "A filter bank reads at most #{MAX_SIGNALS} nodes" if @signals.length >= MAX_SIGNALS
+          @signal_index[branch] = @signals.length
+          @signals << branch
         end
 
         # [slot, constant] for a setting (see mb_filter_bank.h): a number is

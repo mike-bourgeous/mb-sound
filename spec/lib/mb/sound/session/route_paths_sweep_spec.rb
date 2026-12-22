@@ -65,20 +65,20 @@ RSpec.describe('route paths: every library entry names its cells alike by script
             skip "#{entry.head_path} plays drum voices a note clip can't reach"
           end
           script = cells(s)
-          # (every cell turned to 0.37 of its range, or held at the code's
+          # (every cell turned to 0.63 of its range, or held at the code's
           # number where its range is one point)
           turned = {}
           MB::Sound::Session.with_context(session: s) do
             script.each_key do |p|
               k = s.knob_named(:"x/#{p}")
-              v = k.spec.value(0.37) rescue next
+              v = k.spec.value(0.63) rescue next
               next unless v.is_a?(Numeric) && v.finite?
               begin
                 s.turn(k.name, v, smooth: 0)
               rescue MB::Sound::Param::Error
                 next # (a tempo-length time takes lengths: left at its code's)
               end
-              turned[p] = k.spec.clamp(v)
+              turned[p] = k.stepped_value(k.spec.clamp(v))
             end
           end
           4.times { s.process_buffer }

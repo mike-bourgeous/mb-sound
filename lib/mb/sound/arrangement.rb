@@ -914,9 +914,11 @@ module MB
       # The names of the Session knobs read by +nodes+ and the graphs
       # behind them.
       def knob_names_in(nodes)
-        LiteralBinding.nodes(Array(nodes)).filter_map { |n|
-          if n.is_a?(GraphNode::Knob::Reader) then n.knob.name
-          elsif n.is_a?(GraphNode::Knob) then n.name
+        LiteralBinding.nodes(Array(nodes)).flat_map { |n|
+          if n.is_a?(GraphNode::Knob::Reader) then [n.knob.name]
+          elsif n.is_a?(GraphNode::Knob) then [n.name]
+          elsif n.is_a?(GraphNode::Declared) then n.delivered_cells.map(&:name) # (a switch's, which hands its choice over: no reader)
+          else []
           end
         }.uniq
       end

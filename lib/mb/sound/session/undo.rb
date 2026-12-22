@@ -420,10 +420,10 @@ module MB
         end
 
         # True if +step+ changes knobs and nothing else (turns and their
-        # undos; no Set-level extras, no cancelled changes of other
+        # undos; no Set-level extras but a unison copy's own cell, no cancelled changes of other
         # commands): #revert_step lands it at once by default.
         def knob_step?(step)
-          !step.changes.empty? && step.extras.empty? && (step.cancelled.nil? || step.cancelled.empty?) &&
+          !step.changes.empty? && step.extras.all? { |p, _, _| p.is_a?(Container::MemberBinding) } && (step.cancelled.nil? || step.cancelled.empty?) &&
             step.changes.all? { |c| knob_change?(c) }
         end
 

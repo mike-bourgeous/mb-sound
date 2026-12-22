@@ -131,11 +131,15 @@ module MB
               c, knobs = sound_scope(name)
               c.comparing.clear
               knobs.each do |k|
-                if edit?(k)
+                if (group = c.member_group(k.name)) && !group.equal?(k)
+                  # (a unison copy turned on its own: with the others again)
+                  set_edit(k, group.latest_value, :revert)
+                  turned << k.name
+                  c.release_member(k)
+                elsif edit?(k)
                   set_edit(k, k.cell.defined, :revert)
                   turned << k.name
                 end
-                c.release_member(k) if k.name.to_s.include?('[')
                 live = k.cables.reject(&:defined)
                 next if live.empty?
 
@@ -224,6 +228,7 @@ module MB
           end
           cable = GraphNode::Knob::Cable.new(name: cname, source: src, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
+            k.cell&.container&.settle_members(k)
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             before = k.cables_state
             change(:wire_param, k.name, start_time, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
@@ -268,6 +273,7 @@ module MB
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
           end
           command("wire #{path.inspect}") {
+            k.cell&.container&.settle_members(k)
             before = k.cables_state
             change(:wire_param, k.name, start_time, data: { cable: cname, source: word, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
             # (the state before and this cable: the change may have added

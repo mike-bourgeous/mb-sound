@@ -233,7 +233,7 @@ module MB
           return nil unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
           tr = @arrangement.tracks[c.container.name]
           library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
-          v = library || @placed.include?(knob) ? c.defined : c.written
+          v = c.container.printed_for(knob) || (library || @placed.include?(knob) ? c.defined : c.written)
           return knob.spec.choice(v) if knob.spec.choices? && v.is_a?(Numeric)
           v.is_a?(Numeric) ? v : nil
         end
@@ -735,7 +735,7 @@ module MB
         def at_definition?(k)
           c = k.cell or return false
           return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
-          return false if k.cc || !k.cables.empty?
+          return false if k.cc || !k.cables.empty? || c.container.printed_for(k)
           # (a follow saved as its turn line: the cell loads at its
           # definition, the turn makes the follow; #follow_lines)
           return c.defined.is_a?(Numeric) if @followed.include?(k)

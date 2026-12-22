@@ -1447,8 +1447,8 @@ static void run_dynamics(const int32_t *op, size_t pc, const struct regs *R, lon
 
 // OP_FILTER_BANK: dst, nch, object, a, nsig, sc, nch - 1 more destination
 // registers (channels 1 and up; channel 0 is dst), then nsig signal
-// registers (-1: the scalar sc[k]); object: the GraphNode::FilterBank (see
-// mb_plan_filter_bank).  Every channel comes from one kernel call.  The
+// registers (-1: the scalar sc[k]; a held one: its number); object: the
+// GraphNode::FilterBank (see mb_plan_filter_bank).  Every channel comes from one kernel call.  The
 // register allocator gives every destination its own slot, apart from the
 // operands.
 static void run_filter_bank(const int32_t *op, size_t pc, const struct regs *R, long nregs, const double *sc, size_t nscalars, VALUE objects, size_t n)
@@ -1471,7 +1471,13 @@ static void run_filter_bank(const int32_t *op, size_t pc, const struct regs *R, 
 	op_signal(&x, R, nregs, op[4], 0.0, pc);
 	for (long k = 0; k < nsig; k++) {
 		if (sigs[k] >= nregs || (sigs[k] >= 0 && !R->p[sigs[k]])) rb_raise(rb_eArgError, "A planned filter bank's input is missing at word %zu", pc);
-		op_signal(&sig[k], R, nregs, sigs[k], sc[op[6] + k], pc);
+		double held;
+		if (reg_held(R, sigs[k], &held)) {
+			// (a holding knob or Constant: its number, as written in its place)
+			sig[k] = (struct mb_signal){ .scalar = held, .ptr = NULL, .step = 0 };
+		} else {
+			op_signal(&sig[k], R, nregs, sigs[k], sc[op[6] + k], pc);
+		}
 	}
 	mb_plan_filter_bank(out, nch, &x, sig, nsig, rb_ary_entry(objects, op[3]), n);
 }

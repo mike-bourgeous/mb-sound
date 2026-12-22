@@ -39,6 +39,7 @@ module MB
           inputs = src ? { midi: src } : {}
 
           writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values))
+          @shown = Set.new.compare_by_identity
           body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
           lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k))}" } + body
           # (a muted cable on the panel too: code has no muted cable, so
@@ -83,6 +84,7 @@ module MB
         # (its local variables) come first, as the console takes them.
         def player_ruby(root)
           writer = GraphNode::Recipe::RubyWriter.new(root, values: method(:print_values))
+          @shown = Set.new.compare_by_identity
           body = writer.to_s.lines(chomp: true)
           # (the last expression starts on the last line at the left edge
           # that doesn't close a block)
@@ -99,14 +101,22 @@ module MB
         # printed as one sampled number).  A follow through a map (an
         # xfade, a rack knob's) has no `turn`: a comment says so.
         def follow_lines
-          member_lines + following_lines
+          unshown_lines + following_lines
         end
 
-        # The `turn` lines of the unison copies turned on their own (their
-        # block prints once, at the group's numbers).
-        def member_lines
-          entries.values.select { |e| e.knob&.cell&.container.equal?(self) && e.path.to_s.include?('[') && member_group(e.path.to_s) }
-            .reject { |e| e.knob.follow_source }.map { |e| "turn #{e.knob.name.inspect}, #{e.knob.typed_text}" }
+        # The `turn` lines of the cells away from what the code wrote whose
+        # value the code printed doesn't hold (+@shown+): one band of a bank
+        # given one width for all, one copy of a unison (its block prints
+        # once, at the group's numbers).
+        def unshown_lines
+          shown = @shown or return []
+          entries.values.filter_map { |e| e.knob if e.knob&.cell&.container.equal?(self) }.uniq.filter_map { |k|
+            c = k.cell
+            next if c.kind == :panel || shown.include?(k) || k.follow_source || !c.written.is_a?(Numeric) || same?(k.latest_value, c.written)
+            "turn #{k.name.inspect}, #{k.typed_text}"
+          }
+        ensure
+          @shown = nil
         end
 
         def following_lines
@@ -202,6 +212,9 @@ module MB
         def print_values_of(o, c, config)
           return c if o.is_a?(PrintedCall)
           if config
+            if o.respond_to?(:print_setting_call) && (d = setting_call(o, c))
+              return d
+            end
             # (a configuring call: only a tone's `at(lo..hi)` whose range a
             # cable took, Tone#range_cable!)
             return c unless c.name == :at && o.respond_to?(:range_cable) && (m = o.range_cable)
@@ -235,8 +248,9 @@ module MB
           end
           o.declared.each_value do |d|
             v = print_value(o, d.name) or next
-            place = d.place_in(c.name)
+            place = d.place_in(c.name) or next
             if d.option?
+              next if place.is_a?(Array) && !(place[0].is_a?(Integer) ? args[place[0]] : kwargs[place[0]]).is_a?(Array)
               was = print_option(o, d, v, place, args, kwargs) and next placed!(o, d.name, v, was)
               changed = true
               next
@@ -244,6 +258,7 @@ module MB
             if place.is_a?(Array)
               # (a place inside an argument, a list's element: `env([[1,
               # 0.01], ...])`'s [0, 0, 1])
+              next unless (place[0].is_a?(Integer) ? args[place[0]] : kwargs[place[0]]).is_a?(Array)
               was = dig_place(args, kwargs, place)
               next placed!(o, d.name, v, v) if written_same?(was, v) || (was.nil? && print_written?(o, d.name, v))
               put_place(args, kwargs, place, typed(v, was, o, d))
@@ -287,7 +302,26 @@ module MB
             changed = true
           end
           c = c.dup.tap { |d| d.args = args; d.kwargs = kwargs } if changed
+          c = setting_call(o, c) || c if o.respond_to?(:print_setting_call)
           lone_level(o, c)
+        end
+
+        # Call +c+ of +o+ with the settings the node itself writes into it
+        # (Envelope#print_setting_call), once any is away from the code's,
+        # or nil.
+        def setting_call(o, c)
+          values = {}
+          moved = false
+          o.declared.each_value do |d|
+            next unless d.place.is_a?(Array)
+            v = print_value(o, d.name) or next
+            moved ||= !print_written?(o, d.name, v)
+            values[d.name] = d.option? ? d.param_for(o).range[v.round] : v
+            placed!(o, d.name, v, v) if print_written?(o, d.name, v)
+          end
+          return nil unless moved && (r = o.print_setting_call(c, values))
+          values.each { |n, _| (v = print_value(o, n)) && placed!(o, n, v, v) }
+          r
         end
 
         # The builder's section printed object +o+ (the bundle or node a
@@ -329,6 +363,7 @@ module MB
           top = head.is_a?(Integer) ? args : kwargs
           x = top[head] = top[head].dup
           rest[0..-2].each { |i| x = x[i] = x[i].dup }
+          x << nil while x.is_a?(Array) && x.length < rest.last
           x[rest.last] = v
         end
 
@@ -389,12 +424,14 @@ module MB
           if slot
             k, f, exposed, w = slot
             return nil unless k.cell&.container.equal?(self) || k.cell.nil?
+            @shown&.add(k)
             v = (@defined || k.follow_source) && k.cell ? k.cell.defined : k.latest_value
             return nil unless v.is_a?(Numeric)
             v = f == 1.0 && w == exposed ? v : w + (v - exposed) / f
             return v * fc
           end
           v = print_value(n, name)
+          (k = n.cell_of(name)) && @shown&.add(k) if v
           v && v * fc
         end
 
@@ -530,8 +567,9 @@ module MB
         # or unit value; a range's end read back), when it reads back as
         # exactly +v+ (a Decibels or a range's ends may not).
         def placed!(o, name, v, printed)
-          return unless @defined
           k = o.cell_of(name) or return
+          @shown&.add(k)
+          return unless @defined
           back = read_back(printed)
           @defined << k if !back.nil? && v.is_a?(Numeric) && back == v.to_f
         rescue StandardError

@@ -59,6 +59,12 @@ module MB
             @envelope.plan_shapes
           end
 
+          # (each segment's shape: Program::Lowering#encode_envelope puts it
+          # fourth after the op's five words)
+          def live_words
+            shapes.each_with_index.to_h { |v, i| [5 + 4 * i + 3, v] }
+          end
+
           # (times, the hold, curves, and levels from a holding knob read as
           # its number, times snapped as numbers are, as in C; inputs as
           # their buffers)

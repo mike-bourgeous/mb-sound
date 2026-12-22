@@ -1036,17 +1036,12 @@ module MB
           self
         end
 
-        # Calls the block once, on the render thread, when the knob next
-        # comes to rest (its ramp over; now if it rests).
+        # Calls the block each time the knob comes to rest (its ramp over),
+        # on the render thread, until it returns true; now, first, if it
+        # rests already.
         def when_rested(&block)
-          @lock.synchronize {
-            unless @awake
-              @on_rest = nil
-              next
-            end
-            @on_rest = block
-          }
-          block.call if @on_rest.nil?
+          return self if !@awake && block.call
+          @lock.synchronize { @on_rest = block }
           self
         end
 
@@ -1111,10 +1106,7 @@ module MB
         # Session leaves it out of its walk until something wakes it (#wake).
         def end_span
           if @lock.synchronize { resting? ? (@awake = false; true) : false }
-            if (block = @on_rest)
-              @on_rest = nil
-              block.call
-            end
+            @on_rest = nil if @on_rest&.call
             return true
           end
 
@@ -1292,6 +1284,18 @@ module MB
             else [:hold, s.value]
             end
           }
+        end
+
+        # Holds +value+ from the start, exactly (a new cell at the number its
+        # code wrote, before anything reads or turns it).
+        def start_at(value)
+          @lock.synchronize {
+            next if @segment.value.eql?(value.to_f) || !@segment.is_a?(Hold) || !@pending.empty?
+            @value = value.to_f
+            @segment = Hold.new(@segment.start, @value)
+            wake
+          }
+          self
         end
 
         # Jumps to +value+ on frame +frame+ (gliding over the Spec's +smooth+

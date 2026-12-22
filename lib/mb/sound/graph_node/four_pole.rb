@@ -24,7 +24,7 @@ module MB
         # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
         # keeps a live drive.
         include Declared
-        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: 0, description: 'Cutoff frequency'
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: { nil => 0, filter: :cutoff }, description: 'Cutoff frequency'
         param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
         param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
           description: 'Saturation at about the same level (0 linear)',
@@ -36,7 +36,7 @@ module MB
             @drive = node.get_sampler
             check_rate(@drive)
           }
-        option :mode, -> { MB::Sound::Filter::FourPole::LADDER_MODES }, role: :tone, description: 'What the filter passes: low, band, or high, 2 or 4 poles',
+        option :mode, -> { MB::Sound::Filter::FourPole::LADDER_MODES }, role: :tone, place: { filter: 0 }, description: 'What the filter passes: low, band, or high, 2 or 4 poles',
           read: -> { @filter.diode? ? nil : @filter.mode }, write: ->(mode) { @filter.mode = mode }
 
         # The MB::Sound::Filter::FourPole holding the state and options (not

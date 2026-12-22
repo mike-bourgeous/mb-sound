@@ -24,7 +24,7 @@ module MB
         # operands where a number written in the code reaches the kernel as
         # a double: the four-pole's cutoff, resonance, and drive; an
         # envelope's times, hold, curves, and levels; an SVF's cutoff,
-        # quality, and gain; a tone's frequency, phase modulation, gain,
+        # quality, and gain; a filter bank's settings; a tone's frequency, phase modulation, gain,
         # and scan; a resonator's frequency and decay; a decimator's rate
         # and mix; a compander's times and controls; a unison copy's
         # frequency): every knob and every real Constant ("holding =
