@@ -324,7 +324,7 @@ module MB
               inner = l.map.base
               inner = @knob.get_sampler unless cable_map?(inner)
               kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node) { rewire(l, at, inner) } }
-              l.synth&.retain_branches(l.stream.index, kept)
+              hand_over(l, kept)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -357,41 +357,10 @@ module MB
                 end
                 next false if kept.any? { |b| Plan.reading_installation(b) }
 
-                # (what took their place wasn't read until the rebuild
-                # landed, so it was behind by as long, for good: a moving
-                # controller 10 ms late, and in a one-voice synth, whose
-                # rests pass such a branch by, a rest late)
-                branches_of(l.node, kept.map(&:owner_tee)).each { |b| bring_up(b, l.synth) }
                 Plan.changes_as(:branch) { kept.each(&:destroy) }
                 true
               end
               @list.empty?
-            end
-
-            private
-
-            # Reads branch +b+ of a controller up to where its voice is
-            # (Synth#stream_time).
-            def bring_up(b, synth)
-              src = GraphNode.climb_tee_tree(b)
-              return unless synth && src.is_a?(MB::Sound::Notes::Node)
-
-              behind = ((synth.stream_time - src.cursor) * src.sample_rate.to_r).round + b.unread
-              b.sample(behind) if behind > 0
-            end
-
-            # The branches of +tees+ that +node+ reads through what scales
-            # its parameters (NoteEnvelope#gm_time).
-            def branches_of(node, tees)
-              found = []
-              list = node.sources.values
-              4.times do
-                list = list.flat_map { |n|
-                  found << n if n.is_a?(Tee::Branch) && tees.any? { |t| t.equal?(n.owner_tee) }
-                  n.is_a?(Tee::Branch) ? [n.owner_tee] : (n.respond_to?(:sources) && !n.is_a?(MB::Sound::Notes::Node) ? n.sources.values : [])
-                }
-              end
-              found
             end
           end
 
@@ -508,6 +477,30 @@ module MB
           # (true while nothing reads lane +l+'s node: its voice, or the
           # layer of it that the node is in, sleeps)
           def asleep?(l) = !!l.synth&.asleep?(l.stream.index, l.root[0])
+
+          # Has lane +l+'s Synth keep the branches of controllers that its
+          # node read (+kept+) and those it reads instead in step until a
+          # plan is rebuilt (Synth#follow_handover).
+          def hand_over(l, kept)
+            old = kept.select { |b| GraphNode.climb_tee_tree(b).is_a?(MB::Sound::Notes::Node) }
+            return if l.synth.nil? || old.empty?
+
+            l.synth.follow_handover(l.stream.index, l.root[0], old, branches_of(l.root[0], old.map(&:owner_tee)))
+          end
+
+          # The branches of +tees+ that +node+ reads through what scales
+          # its parameters (NoteEnvelope#gm_time).
+          def branches_of(node, tees)
+            found = []
+            list = node.sources.values
+            4.times do
+              list = list.flat_map { |n|
+                found << n if n.is_a?(Tee::Branch) && tees.any? { |t| t.equal?(n.owner_tee) }
+                n.is_a?(Tee::Branch) ? [n.owner_tee] : (n.respond_to?(:sources) && !n.is_a?(MB::Sound::Notes::Node) ? n.sources.values : [])
+              }
+            end
+            found
+          end
 
           # (every lane's new nodes, one fresh Notes per lane)
           def prepare_all(fade_in)
@@ -673,7 +666,7 @@ module MB
               # init voice: a 29 ms block).
               l.old.follow!(l.map)
               l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &put) }
-              l.synth&.retain_branches(l.stream.index, l.kept)
+              hand_over(l, l.kept)
               l.kept = nil if l.kept.empty?
             else
               put.call

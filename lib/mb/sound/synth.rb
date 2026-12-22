@@ -273,6 +273,7 @@ module MB
         @time_frames = 0
         @followers = nil # (#follow_lane: each lane's nodes, or nil)
         @followed = nil # (the @time_frames each lane's were last moved at)
+        @handovers = nil # (#follow_handover)
         @rendered_clock = nil
         @grid_offset = nil
         @zeros = nil
@@ -289,7 +290,6 @@ module MB
         @rewire_lock = Mutex.new
         @unread = nil
         @added = nil
-        @retained = nil
         @through = nil
         @clock_node = nil
         @skippable = nil
@@ -491,22 +491,6 @@ module MB
         ret
       end
 
-      # Has lane +idx+ go on keeping +branches+ in step too: a live change
-      # replaced them (#rewire_lane), and the lane's plan reads them until
-      # it is rebuilt and they are destroyed.  (Not kept, a note that woke
-      # the voice before then began with the controller as it was when the
-      # change landed.)
-      def retain_branches(idx, branches)
-        return if branches.empty?
-
-        list = ((@retained ||= {})[idx] ||= [])
-        # (those destroyed since go here, not only as the lane's list is
-        # found again: a voice that never sleeps never looks for it)
-        list.reject! { |b| b.reader.nil? }
-        list.concat(branches)
-        @boundary_cache[idx] = nil if @boundary_cache
-      end
-
       # False for a node lane +idx+ was built with or was given
       # (#rewire_lane) and doesn't read any more.
       def reads?(idx, node)
@@ -676,6 +660,32 @@ module MB
         @followers = nil if list.none?
         @parts&.[](idx)&.each { |p| p.unfollow(nodes) }
         self
+      end
+
+      # A live change of +node+ on lane +idx+ replaced +old+, branches of a
+      # controller's Tee, with +new+ ones (an envelope time's CC 72, 73, or
+      # 75 as a cable lands on it or leaves): the plan that runs reads the
+      # old ones until it is rebuilt, the new plan the new ones, and nothing
+      # reads the others meanwhile.  Both follow the lane as a cable's
+      # sources do (#follow_lane), until the old ones are destroyed.
+      #
+      # Before (gc-exact-1), the old ones were read only while the lane
+      # slept, and overflowed a few seconds after several changes; the new
+      # ones were brought up to time once the rebuild had landed, so a note
+      # in between played with an old value, and a worker a second late
+      # stopped the Session.
+      def follow_handover(idx, node, old, new)
+        (@followed ||= Array.new(@allocator.lanes.length, 0))[idx] = @time_frames if @followers&.[](idx).nil?
+        ((@handovers ||= Array.new(@allocator.lanes.length))[idx] ||= []) << [node, old, new]
+        self
+      end
+
+      # Used by a sub-lane as it wakes at sample +pos+ of the synth, its
+      # lane awake: moves the branches of #follow_handover that pause with
+      # it (+part+) there.
+      def catch_up_handovers(idx, pos, part)
+        list = @handovers&.[](idx) or return
+        move_handovers(list.select { |node, *| part.pauses?(node) }, stream_time + (pos - @skip_position) / @sample_rate.to_r)
       end
 
       # True if this Synth rendered a buffer in the last +within+ seconds
@@ -1157,11 +1167,6 @@ module MB
         cache = @boundary_cache[idx]
         return cache[1] if cache && cache[0].current?
 
-        # (branches a plan reads until it is rebuilt: #retain_branches)
-        if (held = @retained&.[](idx))
-          held.reject! { |b| b.reader.nil? }
-          held.empty? ? @retained.delete(idx) : tee_branches += held
-        end
         watch = GraphNode::BranchWatch.new(tee_branches.map(&:owner_tee))
         shared = tee_branches.select { |n| read_elsewhere?(idx, n) }
         list = own + shared + knobs
@@ -1229,7 +1234,12 @@ module MB
       # following it (#follow_lane) to frame +offset+ of this buffer.
       def catch_up_lane(idx, offset = 0)
         list = @followers&.[](idx)
-        move_followers(list, stream_time + offset / @sample_rate.to_r) if list
+        hand = @handovers&.[](idx)
+        if list || hand
+          now = stream_time + offset / @sample_rate.to_r
+          move_followers(list, now) if list
+          move_handovers(hand, now) if hand
+        end
         n = @slept[idx]
         return if n == 0
 
@@ -1362,12 +1372,14 @@ module MB
       # only a lane waking inside the block needs them advanced to its
       # wake (research-knobs-s1's idle gap: 4 cells on 10 sleeping lanes
       # made 40 reader advances, about 630 Ruby calls, every block).
-      def skip_span(idx, count, to_end: false)
+      # +offset+ is where the span starts in the block: a shared controller
+      # may have ended before it.
+      def skip_span(idx, count, offset: 0, to_end: false)
         shared = @shared_inputs
         boundary(idx, readers: !to_end).each do |n|
           # Shared controllers were read for every lane (Plan::SharedInputs)
           if shared && n.is_a?(GraphNode::Tee::Branch) && shared.shared_tee?(n.owner_tee)
-            if shared.buffers[n.owner_tee.sources[:input]].nil?
+            if shared.over?(n.owner_tee.sources[:input], offset)
               lane_ended(idx)
               return :ended
             end
@@ -1569,7 +1581,7 @@ module MB
         end
         @skip_position += count
         @time_frames += count
-        keep_followers if @followers
+        keep_followers if @followers || @handovers
         record_cells if cells? && (@skip_position + @grid_offset) % SKIP_GRID == 0
         check_end(any ? data : nil, @skip_position - count, @skip_position) if @last_event_frame
 
@@ -1584,14 +1596,40 @@ module MB
       def keep_followers
         now = nil
         idx = 0
-        while idx < @followers.length
-          list = @followers[idx]
-          if list && (!@skipping[idx] || @time_frames - @followed[idx] >= NodeTraits::CATCH_UP_CHUNK)
-            move_followers(list, now ||= stream_time)
+        while idx < @lanes.length
+          list = @followers&.[](idx)
+          hand = @handovers&.[](idx)
+          if (list || hand) && (!@skipping&.[](idx) || @time_frames - @followed[idx] >= NodeTraits::CATCH_UP_CHUNK)
+            now ||= stream_time
+            move_followers(list, now) if list
+            if hand
+              move_handovers(hand, now)
+              @handovers[idx] = nil if hand.empty?
+            end
             @followed[idx] = @time_frames
           end
           idx += 1
         end
+        @handovers = nil if @handovers&.none?
+      end
+
+      # (reads the branches in +list+, #follow_handover's, that are behind
+      # stream time +time+ up to there, then drops those handed over: a
+      # voice that fell asleep inside a buffer left its new branch some
+      # frames behind, which only this makes up)
+      def move_handovers(list, time)
+        list.each do |_, old, new|
+          [old, new].each do |branches|
+            branches.each do |b|
+              next if b.reader.nil?
+
+              src = GraphNode.climb_tee_tree(b)
+              behind = ((time - src.cursor) * src.sample_rate.to_r).round + b.unread
+              b.sample(behind) if behind > 0
+            end
+          end
+        end
+        list.reject! { |_, old, _| old.all? { |b| b.reader.nil? } }
       end
 
       # (moves the nodes in +list+ that are behind stream time +time+ there)
@@ -1677,7 +1715,7 @@ module MB
             wake = wake_offset(idx, o, count)
             stop = wake || count
             if stop > o
-              return nil if skip_span(idx, stop - o, to_end: wake.nil?) == :ended
+              return nil if skip_span(idx, stop - o, offset: o, to_end: wake.nil?) == :ended
 
               if o == 0 && wake.nil?
                 whole = :zeros

@@ -121,6 +121,11 @@ module MB
           @edge_inputs = nil
         end
 
+        # Yields every node of the layout, each after the nodes it reads.
+        def each_input_first(&block)
+          @order&.reverse_each(&block)
+        end
+
         # For internal use by Region#left_runs?, #note_ended, #leave_runs,
         # and #rejoin_runs: the roots out of their lane groups' runs, each
         # with whether it ended (gave nothing more in its last block).
