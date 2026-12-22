@@ -110,7 +110,7 @@ module MB
                         elsif @old then (port if Routes.old_settings(n).include?(port))
                         else Container.holder(n).port_parameter(port)
                         end
-                [x, sc, param ? rel + param.to_s.split('/') : through, false]
+                [x, sc, param ? rel + Name[param.to_sym].parts.map(&:to_s) : through, false]
               }
             end
             if !root && (own = Container.anchor_name(n, @tops))

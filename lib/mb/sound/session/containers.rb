@@ -424,7 +424,7 @@ module MB
         # first, the shared one last: nested unisons may be named by either
         # index.
         def self.own_paths(path)
-          parts = path.to_s.split('/')
+          parts = Name[path.to_sym].parts.map(&:to_s)
           at = parts.each_index.select { |i| parts[i].match?(/\A[A-Za-z_]\w*\[\d+\]\z/) && group_word?(parts[i][/\A\w+/]) }
           (0...(1 << at.length)).sort_by { |bits| bits.digits(2).sum }.map { |bits|
             p = parts.dup
