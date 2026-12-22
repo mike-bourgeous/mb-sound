@@ -279,6 +279,43 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     end
   end
 
+  # (the waiting undo stood between the two: the second carried from a graph
+  # gone by the bar, and was dropped)
+  it 'plays the last of several blocks typed around a `mute` or `solo` and its undo' do
+    block = ->(wave) { "track(:x, seq(A2, C3, E3).n8.loop) { |c| c.synth { |v| v.hz.#{wave}.lp4(700) * v.env(0.01, 0.2, 0.7, 0.2) } }" }
+    waves = ->(s) { s.ui_graph(:x).graph.grep(MB::Sound::Tone).map(&:wave_type).uniq }
+    %w[mute solo].each do |word|
+      s = playing('acid')
+      run(s, block.('saw'))
+      to_bar(s)
+      run(s, block.('square'), "#{word} :x", 'undo', block.('triangle'), blocks: 1)
+      play(s, 80)
+      expect([waves.(s), s.muted?(:x), s.soloed?(:x)]).to eq([[:triangle], false, false]), word
+      run(s, 'undo')
+      play(s, 40)
+      expect(waves.(s)).to eq([:square]), word
+    end
+  end
+
+  it 'plays an instrument typed after the undo of a `mute` was itself undone and made again' do
+    [['mute :x', 'undo', 'redo!', 'undo'], ['solo :x', 'undo', 'redo!', 'undo']].each do |lines|
+      s = playing('acid')
+      to_bar(s)
+      run(s, *lines, 'house_bass', blocks: 1)
+      play(s, 80)
+      expect([heard(s, 'body').nil?, s.muted?(:x), s.soloed?(:x)]).to eq([false, false, false]), lines.join('; ')
+    end
+  end
+
+  it 'resumes a stopped track while the undo of a `mute` waits' do
+    s = playing('acid')
+    run(s, 'stop :x, at: :now')
+    run(s, 'mute :x')
+    run(s, 'undo', 'resume :x', blocks: 1)
+    play(s, 80)
+    expect([s.players.key?(:x), s.muted?(:x)]).to eq([true, false])
+  end
+
   it "takes back what a step changed of a track's flags, and only that" do
     flags = ->(s) { [s.muted?(:x), s.soloed?(:x), s.players.key?(:x)] }
     s = playing('acid')

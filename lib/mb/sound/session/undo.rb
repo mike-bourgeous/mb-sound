@@ -488,6 +488,7 @@ module MB
           c.reissued.sound = c.sound
           c.reissued.base = c.base
           c.reissued.cable = c.cable
+          c.reissued.keeps = c.keeps
           c.reissued
         end
 
@@ -506,7 +507,7 @@ module MB
             if (f = k.follows && current_issue(k.follows)) && @changes.any? { |c| c.equal?(f) }
               next f.graph.equal?(k.carries)
             end
-            next false if @changes.any? { |c| c.subject == name && Changes::START_KINDS.include?(c.kind) }
+            next false if @changes.any? { |c| c.subject == name && Changes::START_KINDS.include?(c.kind) && !c.keeps }
 
             cur = @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
             !cur.nil? && cur.input.equal?(k.carries)

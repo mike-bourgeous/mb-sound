@@ -859,7 +859,7 @@ module MB
           follows = @render_lock.synchronize {
             pending = nil
             loop do
-              pending = @changes.reverse_each.find { |c| c.subject == name && START_KINDS.include?(c.kind) }
+              pending = @changes.reverse_each.find { |c| c.subject == name && START_KINDS.include?(c.kind) && !c.keeps }
               break unless pending&.kind == :bg && pending.split && pending.time >= time
 
               cancel_changes(pending)
@@ -1016,7 +1016,7 @@ module MB
           if p.nil? && name && (failed = @mutex.synchronize { @failed_players[name] }) && !playing_after_queue?(name)
             next MB::Sound.live_error(ArgumentError.new("#{name.inspect} stopped with an error (#{failed}), so there is nothing to resume#{failed_hint(name).sub(/; it can't resume\)\z/, ')')}"))
           end
-          next nil if p.nil? || @changes.any? { |c| c.subject == name && START_KINDS.include?(c.kind) }
+          next nil if p.nil? || @changes.any? { |c| c.subject == name && START_KINDS.include?(c.kind) && !c.keeps }
 
           time = start_time ? start_time.to_r : launch_time(point, p.timeline_nodes)
           change(:resume, name, time, data: { fade: fade }, starts: p.timeline_nodes) { |t| resume_now(name, start: t, fade: fade) }

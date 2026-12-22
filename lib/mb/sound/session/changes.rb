@@ -81,7 +81,8 @@ module MB
         # sound whose graph a start (or an undo of one) plays (Sounds), and
         # +waiting+ the starts queued for its player as it landed, where it
         # stopped it (Undo#started_since).  +keeps+ is true for an undo that
-        # leaves what plays or waits (a mute's).
+        # leaves what plays or waits (a mute's): of START_KINDS, it keeps the
+        # timeline moving until it lands, and starts nothing.
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
           :reissued, :sound, :clip, :knob, :cable, :container, :waiting, :keeps,
