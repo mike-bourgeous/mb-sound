@@ -89,6 +89,22 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
     end
   end
 
+  # The frequency moves here, so it is a lane group's member too, and a voice
+  # that ended reads it again.  That moved the other voices' vibrato ahead
+  # (0.0009 off; 0.00006 now).  Not exact yet: the ending voice itself still runs once too
+  # often in the block it ends in (design/notes/plan_layer.md, Open).
+  it 'keeps the other voices in time when one with a moving frequency ends' do
+    voice = ->(v, _f, _e) {
+      f = v.freq * (5.hz.lfo.sine * 0.05 + 1)
+      [[0.3, -0.5], [2.0, 0.3]].map { |decay, where| v.trigger.ping(f, decay: decay).filter(:lowpass, cutoff: f * 3).pan(where) }.inject(:+) * 0.3
+    }
+    notes = -> { MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::C5).n8 }
+    ref, = render(voice, false, voices: 3, notes: notes.(), blocks: 300)
+    got, = render(voice, true, voices: 3, notes: notes.(), blocks: 300)
+    expect(got.map(&:length)).to eq(ref.map(&:length))
+    expect(ref.zip(got).map { |a, b| (a - b).abs.max }.max).to be < 2e-4
+  end
+
   it 'plays the same with the plan kernels in Ruby' do
     voice = voices['a unison with a vibrato per copy']
     ref, = render(voice, false, bend: true, release: 0.3)

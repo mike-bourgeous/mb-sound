@@ -34,6 +34,11 @@ module MB
       # block boundary its owner tells (#end_block): between boundaries its
       # reads don't say which block they are for.
       #
+      # An ended member asks its own inputs again too, and they may be
+      # members still sounding (a voice's moving frequency).  With an owner
+      # that tells its blocks, such a second read after the block's run also
+      # goes alone (#extra_read?), and the member rejoins at the next block.
+      #
       # With the :plan_lanes kernel in Ruby (MB::Sound::Kernels), each
       # member runs its program's mirror.
       class LaneGroup
@@ -62,6 +67,8 @@ module MB
           @delivered = Array.new(members.length, true)
           @count = nil
           @running = false
+          @told = false # its owner tells block boundaries (#end_block)
+          @ran = false # ran since the last one
           @dissolved = false
           @runs = 0
           @lane_runs = 0
@@ -91,7 +98,7 @@ module MB
           idx = @index[region]
           return region.sample_alone(count) if idx.nil?
 
-          return sample_left(region, count) if @delivered[idx] && region.left_runs?
+          return sample_left(region, count) if @delivered[idx] && (region.left_runs? || extra_read?(region))
 
           if @running
             return sample_during_run(region, idx, count)
@@ -216,6 +223,8 @@ module MB
           unless @running
             @delivered.fill(true)
             @members.each(&:rejoin_runs)
+            @told = true
+            @ran = false
           end
           nil
         end
@@ -226,6 +235,18 @@ module MB
         end
 
         private
+
+        # True if a read of +region+, already delivered, is a second one in
+        # the block by a reader that ended (see the class description); the
+        # region then leaves the runs until the next block.  (Without
+        # anything ended in its graph, a node may read its input in several
+        # pieces, and the group runs once for each.)
+        def extra_read?(region)
+          return false unless @told && @ran && region.installation.any_ended?
+
+          region.leave_runs
+          true
+        end
 
         # A read of a member that left the runs (see the class description).
         # Its output buffers alternate as in #run.
@@ -278,6 +299,7 @@ module MB
           members = @members
           status = @status
           @running = true
+          @ran = true
           @count = count
           @runs += 1
           ready = @ready

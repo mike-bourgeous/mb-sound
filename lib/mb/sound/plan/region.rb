@@ -324,6 +324,12 @@ module MB
           @installation.note_ended_root(@root, out.nil? || out.length < count)
         end
 
+        # For internal use by LaneGroup: leaves the runs until #rejoin_runs
+        # though the root still sounds.
+        def leave_runs
+          @installation.leave_root(@root)
+        end
+
         # For internal use by LaneGroup, at a block boundary: a root that
         # ended and sounds again joins the runs again.
         def rejoin_runs

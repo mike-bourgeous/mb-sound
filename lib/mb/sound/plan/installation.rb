@@ -121,15 +121,24 @@ module MB
           @edge_inputs = nil
         end
 
-        # For internal use by Region#left_runs?, #note_ended, and
-        # #rejoin_runs: the roots that ended, each with whether its last
-        # block did too (false: it sounds again).
+        # For internal use by Region#left_runs?, #note_ended, #leave_runs,
+        # and #rejoin_runs: the roots out of their lane groups' runs, each
+        # with whether it ended (gave nothing more in its last block).
         def left_root?(root)
           !@ended_roots.empty? && @ended_roots.key?(root)
         end
 
         def note_ended_root(root, ended)
           @ended_roots[root] = ended if ended || left_root?(root)
+        end
+
+        def leave_root(root)
+          @ended_roots[root] = false unless left_root?(root)
+        end
+
+        # True if some root of this installation ended.
+        def any_ended?
+          !@ended_roots.empty?
         end
 
         def rejoin_root(root)
