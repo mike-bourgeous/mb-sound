@@ -78,9 +78,10 @@ module MB
         # (#drop_queued).  +restores+ is the change whose +before+ an undo of
         # the session key puts back (KeyChanges#planned_key_at reads the key
         # it will bring while both still wait).  +known_at+ is, for a change
-        # a replayed take line made, the position where the line was typed:
-        # the line runs ahead of it, and what read the queue ahead live
-        # before then didn't know the change (KeyChanges#planned_key_at).
+        # a replayed take line made, where the line was typed ([epoch,
+        # position]): the line runs ahead of it, and what read the queue
+        # ahead live before then didn't know the change
+        # (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
           :reissued, :sound, :cable, :restores, :known_at,
@@ -191,7 +192,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows, restores: restores, known_at: queue ? context.now : nil)
+                           follows: follows, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,

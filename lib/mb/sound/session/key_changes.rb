@@ -34,13 +34,15 @@ module MB
         # replay leaves out the changes typed after +as_of+ and counts
         # those canceled after it, as live.
         def planned_key_at(pos, as_of: nil)
+          as_of &&= [epoch, as_of]
           k = @transport.key_at(pos, as_of: as_of)
           canceled = @replayed_cancels
           return k if @changes.empty? && canceled.empty? # (keyed clips read this at every note-on)
           list = @changes.dup
           if as_of
-            list.reject! { |c| c.known_at && c.known_at > as_of }
-            back = canceled.filter_map { |c, at| c if at > as_of && !(c.known_at && c.known_at > as_of) }
+            after = ->(at) { at && at[0] == as_of[0] && at[1] > as_of[1] }
+            list.reject! { |c| after.(c.known_at) }
+            back = canceled.filter_map { |c, at| c if after.(at) && !after.(c.known_at) }
             list = (list + back).sort_by { |c| [c.time, c.seq] } unless back.empty?
           end
           befores = nil # (change => the key it finds where it lands)
@@ -117,7 +119,8 @@ module MB
           return unless context&.forced && context.now && context.perform_session.equal?(self)
           keys = list.select { |c| c.subject == :key }
           return if keys.empty?
-          @replayed_cancels = (@replayed_cancels.select { |_, at| at > @transport.position } + keys.map { |c| [c, context.now].freeze }).freeze
+          at = [epoch, context.now].freeze
+          @replayed_cancels = (@replayed_cancels.select { |_, a| a[0] == at[0] && a[1] > @transport.position } + keys.map { |c| [c, at].freeze }).freeze
         end
 
         def init_key_changes

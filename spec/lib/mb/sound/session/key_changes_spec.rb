@@ -81,13 +81,31 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
     'key right away' => [{ 1.76r => ['key :fs'] }, %i[c c c fs]],
     'undo' => [{ 1.5r => ['key :fs, on: :bar'], 2.76r => ['undo'] }, %i[c c fs fs c]],
     'undo of a change that has not landed' => [{ 1.5r => ['key :fs, on: :bar'], 1.8r => ['undo'] }, %i[c c fs c]],
-    'redo!' => [{ 1.5r => ['key :fs, on: :bar'], 2.3r => ['undo'], 3.76r => ['redo!'] }, %i[c c fs c c fs]],
+    'redo!' => [{ 1.5r => ['key :fs, on: :bar'], 2.3r => ['undo'], 3.78r => ['redo!'] }, %i[c c fs c c fs]],
     'redo! of an undo that has not landed' => [{ 1.5r => ['key :fs, on: :bar'], 2.3r => ['undo'], 2.8r => ['redo!'] }, %i[c c fs c fs]],
   }.each do |name, (lines, keys)|
     it "#{name} typed in the last beat before a bar: the take replays the bar as it was decided" do
       data, take = perform(generator, lines, bars: keys.length, size: 800)
       expect(keys_of(data)).to eq(keys)
-      [[4096], [2048, 367], [16384]].each do |sizes|
+      [[4096], [4096, 367], [2048, 367], [16384]].each do |sizes|
+        expect((replay(take, sizes, data.length) - data).abs.max).to eq(0), "replay at #{sizes}"
+      end
+    end
+  end
+
+  # What a clip plays first is read where it starts, when every key typed
+  # before then is known, however far ahead of that a replay's buffer begins.
+  # (nil: a bar two clips cross over in)
+  other = 'motifs(scale, 8, step: 1.n8, form: [:a], density: 1, vary: 0, mutate: 0, legato: 0.5, seed: 4).number * 0.001'
+  {
+    'a clip launched' => [{ 1.2r => ["bg :b, #{other}, on: 2; stop :a, on: 2"], 1.97r => ['key :fs'] }, %i[c c fs fs]],
+    'a clip replaced' => [{ 1.97r => ["key :fs, on: :bar; bg :a, #{other}, on: :bar"] }, [:c, :c, nil, :fs]],
+    'a seek back over a canceled key' => [{ 1.5r => ['key :fs, on: :bar'], 1.8r => ['undo'], 3.3r => ['seek 1, on: :bar'] }, %i[c c fs c c c c]],
+  }.each do |name, (lines, keys)|
+    it "#{name} right after a key typed in the last beat replays as it played" do
+      data, take = perform(generator, lines, bars: keys.length, size: 800)
+      expect(keys_of(data)).to eq(keys)
+      [[800], [4096], [2048, 367]].each do |sizes|
         expect((replay(take, sizes, data.length) - data).abs.max).to eq(0), "replay at #{sizes}"
       end
     end
