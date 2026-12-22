@@ -39,6 +39,7 @@ module MB
           raise 'Upstream count must be a positive Integer' unless upstream_count.is_a?(Integer) && upstream_count > 0
 
           @upstream = upstream.get_sampler
+          Tee.read_at(self, @upstream)
           @upstream_count = upstream_count
           @buffer_size = buffer_size || upstream.graph_buffer_size || upstream_count
         end
