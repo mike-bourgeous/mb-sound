@@ -157,8 +157,9 @@ module MB
         # +settings+ (nested) with each typed value as the number its
         # setting's knob holds: `tune: 300.hz` is 300.0, `decay: 300.ms`
         # 0.3, and `weight: 3.db` 3.0 for a setting in dB.  A level's
-        # Decibels stays the gain it is, an Interval the semitones it is,
-        # and a tempo length follows the tempo.  Raises ArgumentError for a
+        # Decibels stays the gain it is, an Interval the semitones it is, a
+        # tempo length follows the tempo, and a setting without a unit gets
+        # what was given (a level of 4.hz is a 4 Hz tremolo).  Raises ArgumentError for a
         # value in another unit (200.ms for a decay that is a multiple).
         def held_numbers(entry, settings)
           typed = ->(x) { x.is_a?(MB::Sound::Decibels) || typed_units(x) }
@@ -184,9 +185,9 @@ module MB
           end
           case x
           when MB::Sound::Decibels then MB::Sound::Drums::KitSettings.number(x, param.unit).then { |n| param.unit == 'dB' ? n : x }
-          when MB::Sound::Pitch then x.frequency.to_f
+          when MB::Sound::Pitch then param.unit == 'Hz' ? x.frequency.to_f : x
           when MB::Sound::Sequence::Duration then x
-          when MB::Sound::Length then x.fixed? ? x.to_seconds.to_f : x
+          when MB::Sound::Length then param.unit == 's' && x.fixed? ? x.to_seconds.to_f : x
           else x
           end
         end

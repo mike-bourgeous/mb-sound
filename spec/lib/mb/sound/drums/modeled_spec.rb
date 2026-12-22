@@ -348,6 +348,21 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
       roll = play.(5, [1.0] * 12, 2118).map { |x| level(x, 0, 40) }
       expect(roll[1..].minmax.reduce(:-).abs).to be < 4, "#{voice} #{roll}"
       expect((roll[7..].sum / 5 - roll[1..5].sum / 5).abs).to be < 1, "#{voice} #{roll}"
+
+      # (a second review: a hit adds to the one still ringing, so a roll
+      # played a little unevenly is less even; it was sd 1.6 to 2)
+      dice = Random.new(1)
+      at = Array.new(24) { |i| i * 2118 + (i == 0 ? 0 : dice.rand(-72..72)) }
+      clip = MB::Sound.events(*at.map { |a| [a / 96_000r, 1 / 64r, note, 1.0] }, length: 4r, performed: true)
+      x = collect(entry.(clip, seed: 1), seconds: 1.2)
+      loose = at[2..].map { |a| level(x[a..], 0, 29) }
+      mean = loose.sum / loose.length
+      expect(Math.sqrt(loose.sum { |l| (l - mean)**2 } / loose.length)).to be < 1.3, "#{voice} #{loose}"
+
+      # (and as loud as before at every tune, not only the default)
+      range = entry.params[:"#{voice}/tune"].range
+      tunes = [0.25, 0.4, 0.6, 0.75].map { |t| level(hit(voice, seconds: 0.1, tune: range.begin + t * (range.end - range.begin)), 0, 100) }
+      expect(tunes.minmax.reduce(:-).abs).to be < 3, "#{voice} #{tunes}"
     end
   end
 end

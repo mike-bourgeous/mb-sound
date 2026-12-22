@@ -119,6 +119,10 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     expect(typed[:"snare/tune"].default).to be_within(1e-9).of(220)
     expect(typed[:"snare/level"].default).to be_within(1e-9).of(-6.db.to_f)
     expect(l.kit.tr909.(kick: { decay: 1.n8 }).given[:kick][:decay]).to eq(1.n8) # (follows the tempo)
+    # (a setting without a unit keeps what it was given: a pitch for a
+    # level is a tremolo, not a gain)
+    expect(l.kit.tr909.(kick: { level: 4.hz }).given[:kick][:level]).to be_a(MB::Sound::Pitch)
+    expect(render(l.kit.tr909.(kick_grid, seed: 1, kick: { level: 4.hz }), 24_000).abs.max).to be < 1
     expect { l.kit.tr909.(kick: { tune: 300.ms }) }.to raise_error(ArgumentError, /kick\/tune is in Hz; give a number/)
 
     expect { l.kit.tr909.(kik: { tune: 1 }) }.to raise_error(ArgumentError, /no :kik voice.*:kick/m)

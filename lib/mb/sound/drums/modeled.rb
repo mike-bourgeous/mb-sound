@@ -40,9 +40,9 @@ module MB
         # Convolver resamples them when the kit plays at another).
         RATE = 48_000.0
 
-        # Taps of the noise's coloring filters (fewer for the crash's: its
-        # lower spectrum rings longer, and a filter over 800 samples at
-        # 96 kHz would keep the voice awake), and of the stick clicks'.
+        # Taps of the noise's coloring filters (short enough to count as
+        # filters and let a voice sleep: Convolver#brief?; the crash's
+        # lower spectrum rings longer), and of the stick clicks'.
         COLOR_TAPS = 512
         CRASH_TAPS = 384
         CLICK_TAPS = 256
@@ -64,9 +64,10 @@ module MB
         # level for 25 ms, most of a hit, and with new noise each time equal
         # hits came out 6 to 8 dB apart.  BODY_FRESH of its power is new at
         # every hit (about 1 dB of difference, as a drummer's).  The seeds
-        # are ones whose hit has the average of many: level, octaves, and
-        # fall.
-        BODY_SEEDS = { snare: 87, steel_snare: 448 }.freeze
+        # are ones whose hit has the average of many (level, octaves, and
+        # fall), all over the tune's range, and that ride evenly over the
+        # hit before in a roll.
+        BODY_SEEDS = { snare: 314, steel_snare: 726 }.freeze
         BODY_SAMPLES = 3600
         BODY_FADE = 1600
         BODY_FRESH = 0.05
