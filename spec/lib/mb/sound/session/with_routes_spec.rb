@@ -139,4 +139,144 @@ RSpec.describe('with(...) paths: routes and endings', :aggregate_failures) do
     expect(s.path_ending(:'x/env/release')).to be_nil
     expect(s.path_ending(:'x/scan/env/decay')).to eq(:'x/wavetable/scan/env/decay')
   end
+
+  # { path => cell numbers } plus the track's line in the saved set.
+  def sound(s) = [cells(s), MB::Sound::GraphIO.dump(s.arrangement, name: 'with_routes')[/^track.*/]]
+
+  def swap(s, entry, blocks: 130) # (past the bar the new sound lands on)
+    within(s) { MB::Sound.track(:x, WITH_RIFF, entry) }
+    blocks.times { s.process_buffer }
+    s
+  end
+
+  def heard(entry, frames: 24_000)
+    s = session
+    within(s) { MB::Sound.track(:x, WITH_RIFF, entry); MB::Sound.bg(:x, WITH_RIFF) }
+    Numo::DFloat.hstack(Array.new(frames / 800) { s.process_buffer[0].dup })
+  end
+
+  it 'sounds the same by an ending as by its full route, from the first note' do
+    a = heard(lib.init.with(env: { attack: 0.3 }))
+    expect(a.abs.max).to be > 0.01
+    expect(a).to eq(heard(lib.init.with(filter: { cutoff: { env: { attack: 0.3 } } })))
+  end
+
+  describe 'after another instrument' do
+    it "forgets the old sound's routes: an ending finds the new one's, in turns and scenes" do
+      s = session
+      within(s) { MB::Sound.track(:x, WITH_RIFF) { |v| v.hz.saw * v.env(0.01, 0.1, 0.7, 0.2) * 0.3 }; MB::Sound.bg(:x) }
+      3.times { s.process_buffer }
+      expect(cells(s)).to include('env/attack')
+      swap(s, lib.init)
+      expect(cells(s)).not_to include('env/attack')
+      within(s) { s.turn(:'x/env/attack', 0.2, smooth: 0); MB::Sound.scene(:b, x: WITH_RIFF, 'x/env/attack': 0.25) }
+      s.process_buffer
+      expect(cells(s)['filter/cutoff/env/attack'].first).to eq(0.2)
+      expect(s.arrangement.scenes[:b].values.keys).to include(:'x/filter/cutoff/env/attack')
+    end
+
+    it "saves none of the old one's with" do
+      s = play(lib.init.with(filter: { cutoff: { env: { attack: 0.3 } } }))
+      swap(s, lib.house_bass)
+      expect(sound(s).last).not_to include('filter')
+      expect(cells(reload(s))).to eq(cells(s))
+    end
+  end
+
+  describe 'a refused with' do
+    {
+      'an unknown path' => { env: { attack: 0.3 }, nothing: { here: 1 } },
+      'an ending the panel holds' => { env: { attack: 0.3, decay: 0.5 } },
+      'a full route and an unknown path' => { filter: { cutoff: { env: { attack: 0.3 } } }, nothing: { here: 1 } },
+    }.each do |what, given|
+      it "changes nothing, now or the next time the line runs: #{what}" do
+        s = play(lib.init)
+        was = sound(s)
+        expect { swap(s, lib.init.with(**given), blocks: 3) }.to raise_error(/nothing was changed/)
+        expect(sound(s)).to eq(was)
+        expect(sound(swap(s, lib.init))).to eq(was)
+      end
+    end
+
+    it 'changes nothing where a signal drives a path' do
+      s = play(lib.ladder_lead)
+      was = sound(s)
+      expect { swap(s, lib.ladder_lead.with(env: { attack: 0.3 }, lp4: { cutoff: 900 }), blocks: 3) }.to raise_error(/which a signal drives in its code/)
+      expect(sound(s)).to eq(was)
+      expect(sound(swap(s, lib.ladder_lead))).to eq(was)
+    end
+
+    it 'leaves another instrument as it was, saved and loaded' do
+      s = play(lib.house_bass)
+      was = sound(s)
+      expect { swap(s, lib.init.with(env: { attack: 0.3, decay: 0.5 }), blocks: 3) }.to raise_error(/nothing was changed/)
+      expect(sound(s)).to eq(was)
+      expect(cells(reload(s))).to eq(was.first)
+    end
+  end
+
+  describe 'a tempo length' do
+    it 'saves turned, and loads' do
+      s = play(lib.house_bass)
+      within(s) { s.turn(:'x/env/decay', 1.n8, smooth: 0) }
+      s.process_buffer
+      expect(sound(s).last).to include('with(env: { decay: 3.n16 })')
+      expect(cells(reload(s))['env/decay'].first(2)).to eq([0.125, 0.1875])
+    end
+
+    it 'loads at any length, a triplet or between two where a fader left it' do
+      { 1.n12 => 'at(1.n12)', (10 / 81r).n1 => 'at((10/81r).n1)' }.each do |v, text|
+        s = play(lib.house_bass)
+        within(s) { s.turn(:'x/env/decay', v, smooth: 0) }
+        s.process_buffer
+        expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'with_routes')).to include(text)
+        expect(cells(reload(s))['env/decay'].first).to eq(v.whole_notes.to_f)
+      end
+    end
+
+    it 'is a with value where the code wrote one, and only there' do
+      expect(cells(play(lib.house_bass.with(env: { decay: 1.n8 })))['env/decay'].first(2)).to eq([0.125, 0.125])
+      expect { play(lib.house_bass.with(env: { decay: 0.2 })) }.to raise_error(/takes lengths/)
+      expect { play(lib.house_bass.with(env: { attack: 1.n8 })) }.to raise_error(/env: \{ attack: \} a tempo length \(1\.n8\); its code wrote a number/)
+    end
+  end
+
+  describe 'undo of a new instrument' do
+    { acid: :house_bass, house_bass: :acid, init: :ladder_lead }.each do |from, to|
+      it "brings back #{from}'s numbers, units, and routes after #{to}, and redo #{to}'s" do
+        s = play(lib.public_send(from))
+        k = s.knob_named(:'x/cutoff')
+        within(s) { s.turn(:'x/cutoff', 500, smooth: 0) } # (a turn made before it)
+        s.process_buffer
+        was = sound(s)
+        line = k.spec.param
+        swap(s, lib.public_send(to))
+        now = sound(s)
+        expect(now).not_to eq(was)
+        within(s) { MB::Sound.undo }
+        130.times { s.process_buffer }
+        expect(sound(s)).to eq(was)
+        expect(s.knob_named(:'x/cutoff').spec.param).to eq(line)
+        expect(k.latest_value).to eq(500)
+        expect(cells(reload(s))).to eq(was.first)
+        within(s) { MB::Sound.redo! }
+        130.times { s.process_buffer }
+        expect(sound(s)).to eq(now)
+      end
+    end
+
+    it 'takes seconds again where the undone sound had a tempo length' do
+      s = swap(play(lib.acid), lib.house_bass)
+      within(s) { MB::Sound.undo }
+      130.times { s.process_buffer }
+      within(s) { s.turn(:'x/env/decay', 0.5, smooth: 0) }
+      s.process_buffer
+      expect(cells(s)['env/decay'].first).to eq(0.5)
+    end
+  end
+
+  it "names the panel's knob where a turned path is the panel's" do
+    s = play(lib.scan_pad)
+    expect { within(s) { s.turn(:'x/env/release', 0.9) } }.to raise_error(%r{:"x/env/release" is held by the panel's :"x/release"})
+  end
 end

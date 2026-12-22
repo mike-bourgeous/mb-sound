@@ -78,8 +78,8 @@ module MB
               # (a tempo length's cell keeps whole notes, and `turn` takes
               # lengths only: as a plain number it was refused, and
               # house_bass after acid kept acid's 7.n2 decay)
-              v = Sequence::Duration.new(Rational(v).rationalize(Rational(1, 1_000_000))) if v.is_a?(Numeric) && k.spec.param&.type == :duration
-              session.turn(k.name, v, start_time: time)
+              v = Sequence::Duration.new(v.to_f.rationalize) if v.is_a?(Numeric) && k.spec.param&.type == :duration
+              session.turn_with_sound(k, v, time)
             end
             self
           end
@@ -114,6 +114,8 @@ module MB
           @late = {}
           @made = {}
           @held_lines = {}
+          @prior = nil
+          @sound_step = nil
           @candidates = []
           @entries = {}
           @lock = Mutex.new
@@ -227,18 +229,98 @@ module MB
         # result (#adopt).  Returns the block's value.
         def self.adopting(container)
           return yield if container.nil?
-          result = Internal.with_local(:mb_sound_container, container) {
-            container.begin_build
-            yield
+          container.building {
+            result = Internal.with_local(:mb_sound_container, container) { yield }
+            container.adopt(result) if result.respond_to?(:sample) || result.is_a?(Array) || result.respond_to?(:outputs)
+            result
           }
-          container.adopt(result) if result.respond_to?(:sample) || result.is_a?(Array) || result.respond_to?(:outputs)
-          container.end_build
+        end
+
+        # Runs the block as one build of the container's sound.  One that
+        # raises leaves the container as it was (#abandon_build).
+        def building
+          begin_build
+          result = yield
+          end_build
           result
+        rescue Exception # rubocop:disable Lint/RescueException
+          abandon_build
+          raise
+        end
+
+        # Puts back what the container held before its latest build, which
+        # was refused: its routes, and what its cells' code wrote (a number
+        # a refused `with` gave played the next time the track's line ran;
+        # review of knobs-exact-route-1, finding 4).  Nothing when that is
+        # done already.
+        def abandon_build
+          prior = @lock.synchronize { @prior.tap { @prior = @seen = nil } } or return
+          restore_sound(prior)
+        end
+
+        # What the container holds of its sound, for #restore_sound: its
+        # routes, and each cell's numbers and declaration (not the knobs'
+        # values: those are turns, with their own undo).
+        def sound_state
+          @lock.synchronize {
+            cells = {}.compare_by_identity
+            @entries.each_value do |e|
+              k = e.knob
+              c = k&.cell or next
+              cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec] if c.container.equal?(self)
+            end
+            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
+          }
+        end
+
+        # Puts back +state+ (#sound_state).
+        def restore_sound(state)
+          @lock.synchronize {
+            @last_seen = state[:seen]
+            @entries = state[:entries].transform_values { |e, kind, knob, declaration|
+              e.kind = kind
+              e.knob = knob
+              e.declaration = declaration
+              e
+            }
+          }
+          state[:cells].each do |k, (c, written, defined, next_written, base, spec)|
+            k.cell = c unless k.cell.equal?(c)
+            c.written = written
+            c.defined = defined
+            c.next_written = next_written
+            c.base = base
+            next if k.spec.equal?(spec)
+            pr = spec.param
+            k.respec(range: pr.range, curve: pr.curve, unit: pr.unit, default: pr.default, description: pr.description)
+          end
+          self
+        end
+
+        # The undo participant of a change of the track's sound (a new
+        # instrument or patch; Arrangement#track): puts back the
+        # container's state before or after it (#sound_state).
+        class SoundStep
+          def initialize(container)
+            @container = container
+          end
+
+          def restore_undo_state(state)
+            @container.restore_sound(state)
+          end
+        end
+
+        # The container's one SoundStep (Session#note_undo_extra knows a
+        # participant by identity).
+        def sound_step
+          @sound_step ||= SoundStep.new(self)
         end
 
         # Starts collecting the paths one build reads (see #end_build).
         def begin_build
+          prior = sound_state
           @lock.synchronize {
+            @prior = prior
             @seen = []
             @overrides = {}
             @late = {}
@@ -751,8 +833,12 @@ module MB
             k = e.knob
             c = k&.cell
             next unless c && c.container.equal?(self)
+            # (a knob this line dropped, a kit's voice its clip doesn't
+            # play: nothing to turn; its raise lost the line's undo step)
+            next if seen.include?(e.path) && !@session.knob_named(k.name).equal?(k)
             next if done[k] && seen.include?(e.path)
             done[k] = true if seen.include?(e.path)
+            now = sound_value(k)
             if panel == :carry && c.kind == :panel
               unless c.next_written.nil?
                 c.written = c.next_written
@@ -770,35 +856,36 @@ module MB
               # after acid had replaced it, and `lead/amp_env/decay` with
               # `turn :"lead/decay"`; his Linux test of M2/M3)
               next unless @session.knob_named(k.name).equal?(k)
-              if (k.edited? || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: nil,
-                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              if (!same?(now, c.defined) || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
+                dropped << Dropped.new(path: k.name, was: now, now: nil,
+                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(now, k)}")
               end
               next
             end
 
-            edited = !same?(k.latest_value, c.written) || !same?(c.defined, c.written)
+            edited = !same?(now, c.written) || !same?(c.defined, c.written)
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
-              if edited && !same?(k.latest_value, new)
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new, k)}",
-                                       line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              if edited && !same?(now, new)
+                dropped << Dropped.new(path: k.name, was: now, now: new, reason: "the code changed it to #{number(new, k)}",
+                                       line: "turn #{k.name.inspect}, #{number(now, k)}")
               end
               c.written = new
               c.defined = new
               c.next_written = nil
               fit!(k, new) if c.literal? && new.is_a?(Numeric)
-              turns << [k, new] unless same?(k.latest_value, new)
+              turns << [k, new] unless same?(now, new)
             elsif c.role? && edited && !@same_sound
-              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
-                                     line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              dropped << Dropped.new(path: k.name, was: now, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
+                                     line: "turn #{k.name.inspect}, #{number(now, k)}")
               c.defined = c.written
-              turns << [k, c.written] unless same?(k.latest_value, c.written)
+              turns << [k, c.written] unless same?(now, c.written)
             elsif edited
-              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value, k)}"
+              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(now, k)}"
             end
             c.next_written = nil
           end
+          prune(seen) { |e| e.knob&.cell&.container.equal?(self) && @session.knob_named(e.knob.name).equal?(e.knob) }
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
           entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
@@ -831,11 +918,32 @@ module MB
             # (the knob's range widened to hold the new instrument's number;
             # live knobs M3b)
             fit!(k, c.written)
-            next if same?(k.latest_value, c.written)
+            next if same?(sound_value(k), c.written)
             turns << [k, c.written]
           end
           comparing.clear
+          prune(seen)
           Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
+        end
+
+        # The value knob +k+ has in the sound the next line changes: the one
+        # a line before it queued to land with its own, else its latest.
+        def sound_value(k)
+          @session.landing_turn(k)&.first || k.latest_value
+        end
+
+        # Forgets the routes the latest build (its paths +seen+) doesn't
+        # have, but for the entries the block keeps (a voice of the same kit
+        # that this scene doesn't build, its cell still in the Session).
+        # An earlier instrument's routes stayed, so `turn
+        # :"lead/env/attack"` on init found no knob after a patch with an
+        # envelope of its own, and a set printed the old one's `with` under
+        # the new one (review of knobs-exact-route-1, findings 2 and 5).
+        def prune(seen)
+          entries.each { |path, e|
+            next if seen.include?(path) || (block_given? && yield(e))
+            @lock.synchronize { @entries.delete(path) }
+          }
         end
 
         # The same instrument or code again on a track whose inner numbers
@@ -901,9 +1009,7 @@ module MB
         # (#rerun!).  Returns the Rerun, whose turns the caller lands where
         # the new graph lands (Rerun#land).
         def define!(nodes)
-          begin_build
-          adopt(nodes)
-          end_build
+          building { adopt(nodes) }
           rerun!(defer: true)
         end
 
@@ -1184,7 +1290,7 @@ module MB
             raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
           end
           k = case v
-              when Numeric then cell(path, param || d.param_for(node), o.to_f, kind, base: v.to_f)
+              when Numeric then cell(path, param || d.param_for(node), with_number(path, o), kind, base: v.to_f)
               when MB::Sound::Sequence::Duration then cell(path, Container.length_param(d, v), Container.length_override(path, v, o), kind, base: v.whole_notes.to_f)
               else
                 return false if affine_root(v) || map_node_of(v)
@@ -1193,6 +1299,13 @@ module MB
           node.attach_cell(d.name, k, k.get_sampler) unless k.nil? || node.cell_of(d.name).equal?(k)
           note(path, kind, k, node, d)
           true
+        end
+
+        # A `with` value +o+ for +path+, a parameter that holds a number.
+        def with_number(path, o)
+          return o.to_f if o.is_a?(Numeric)
+
+          raise ArgumentError, "#{@name}: with(...) gives #{Container.nested_text(path)} a tempo length (#{MB::Sound::RubyValue.text(o) || o.inspect}); its code wrote a number, so give one (a time in seconds: 0.2)"
         end
 
         # The declaration of a cell holding tempo length +v+ (a
@@ -1308,8 +1421,8 @@ module MB
               total = consts.sum { |n, nm, f, _| slot_number(n, nm) * f }
               # (a `with` value is the cell's written value; the slot keeps
               # the code's number as its reference)
-              o = take_override(path, late: ->(x) { cell(path, param, x.to_f, kind, base: total) })
-              kk = cell(path, param, o.nil? ? total : o.to_f, kind, base: o.nil? ? nil : total)
+              o = take_override(path, late: ->(x) { cell(path, param, with_number(path, x), kind, base: total) })
+              kk = cell(path, param, o.nil? ? total : with_number(path, o), kind, base: o.nil? ? nil : total)
               attach_slot(k_slot, kk, total) unless kk.nil?
               note(path, kind, kk, k_slot[0], d || k_slot[0].declared[k_slot[1]])
             end
@@ -1347,8 +1460,8 @@ module MB
 
             amt = v * f
             ap_param = input ? Container.level_param(amt) : Container.span_param(param, amt)
-            o = take_override(ap, late: ->(x) { cell(ap, ap_param, x.to_f, kind, base: amt) })
-            ak = cell(ap, ap_param, o.nil? ? amt : o.to_f, kind, base: o.nil? ? nil : amt)
+            o = take_override(ap, late: ->(x) { cell(ap, ap_param, with_number(ap, x), kind, base: amt) })
+            ak = cell(ap, ap_param, o.nil? ? amt : with_number(ap, o), kind, base: o.nil? ? nil : amt)
             next if ak.nil?
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
@@ -1689,7 +1802,7 @@ module MB
           if made == :new
             p = Container.widened(param, written)
             k.respec(range: p.range, curve: p.curve, unit: p.unit, default: p.default)
-            k.set(k.spec.default, frame: @session.frame)
+            k.set(k.spec.default, frame: @session.frame, smooth: 0)
           end
           true
         end

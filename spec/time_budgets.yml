@@ -97,10 +97,11 @@ files:
     reason: the slow tier's GC-off soak plays tunnel_vision live for 75 s of audio at 1.5x real time (paced by the clock, about 50 s on any machine) after its warm-up (59 s in the Mac container, 2026-10-28; dropouts-2)
   spec/bin/ui_demo_spec.rb:
     file: 32
-    example: 10
-    reason: two real processes (tuner-fixes-1 added the sound screen with --design -q and --type, 9.6 s alone in the Mac container, 2026-11-08); one playing bin/ui_demo.rb's song for 2.5 s after its form warm-up (about 7-10 s in the Mac container since alloc-2's per-track warm-up exercise, 2026-10-25), with the band drawn and measured; 18.99 s at PARALLEL=8 under load against the default 8 x2.33 = 18.6
+    example: 12
+    reason: example raised 10 -> 12 (2026-12-21; 10.06-10.19 s in four runs on the 7950X with live knobs' builds, 10.15 s in train 128's suite).  Before, two real processes (tuner-fixes-1 added the sound screen with --design -q and --type, 9.6 s alone in the Mac container, 2026-11-08); one playing bin/ui_demo.rb's song for 2.5 s after its form warm-up (about 7-10 s in the Mac container since alloc-2's per-track warm-up exercise, 2026-10-25), with the band drawn and measured; 18.99 s at PARALLEL=8 under load against the default 8 x2.33 = 18.6
   spec/lib/mb/sound/session/route_paths_sweep_spec.rb:
     file: 36
+    example: 11
     reason: the slow tier plays, turns, saves, and loads every shipped instrument and kit (27.2 s in the SLOW suite at PARALLEL=12 on the idle 7950X, 2026-12-21) and, since knobs-exact-route-1, the instruments whose paths end longer ones a second time (about 3 s)
   spec/lib/mb/sound/ui/inspect_presets_spec.rb:
     file: 26

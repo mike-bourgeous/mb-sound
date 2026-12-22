@@ -27,7 +27,7 @@ module MB
         # quality, and gain; a tone's frequency, phase modulation, gain,
         # and scan; a resonator's frequency and decay; a decimator's rate
         # and mix; a compander's times and controls; a unison copy's
-        # frequency): every knob and every real Constant ("holding =
+        # frequency; a reverb's shifts): every knob and every real Constant ("holding =
         # constant", the maintainer's rule, 2026-12-19), so a knob or
         # Constant at rest plays bit for bit as the number written in its
         # place.  The plan marks its params' and inputs' registers by this (Plan::Op::

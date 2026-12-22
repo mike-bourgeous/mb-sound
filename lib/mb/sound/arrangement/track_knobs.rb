@@ -67,9 +67,19 @@ module MB
 
         # Start values of params whose preset value isn't a number on the
         # knob's scale ({ family => { param => ->(preset value) { number } } }):
-        # a barber pole's :up and :down.
+        # a barber pole's :up and :down, the size of a reverb's Range or
+        # Array of shifts (INSERT_SHAPE).
         INSERT_START = {
           phaser: { direction: ->(v) { { up: 1.0, down: -1.0 }.fetch(v, 1.0) } },
+          reverb: { shift: ->(v) { GraphNode::Reverb.shift_size(v) }, diffusion_shift: ->(v) { GraphNode::Reverb.shift_size(v) } },
+        }.freeze
+
+        # The value a moved knob gives in place of a preset's Range or Array
+        # ({ family => { param => ->(preset value, number) { value } } }):
+        # the same shape at another size (the :rise reverb's 14..26 turned
+        # from 20 to 10 is 7..13, still all up).
+        INSERT_SHAPE = {
+          reverb: { shift: ->(v, x) { GraphNode::Reverb.shift_at(v, x) }, diffusion_shift: ->(v, x) { GraphNode::Reverb.shift_at(v, x) } },
         }.freeze
 
         # Families whose presets give wet:/dry: levels and whose mix: param
@@ -251,7 +261,9 @@ module MB
           rescue ArgumentError, MB::Sound::Param::Error
             return nil
           end
-          InsertParam.new(name: n, param: kp, mode: :moved, start: MB::Sound::Param.magnitude(kp.default).to_f, convert: count)
+          shape = INSERT_SHAPE.dig(family, n) if v.is_a?(Range) || v.is_a?(Array)
+          InsertParam.new(name: n, param: kp, mode: :moved, start: MB::Sound::Param.magnitude(kp.default).to_f,
+                          convert: shape ? ->(x) { shape.call(v, x) } : count)
         end
 
         # True if +a+ and +b+ are the same value (as numbers in their
@@ -520,7 +532,7 @@ module MB
         # values at whole note +time+ (the new graph's landing), each
         # journaled in the command running now.
         def land(session, landings, time)
-          landings.each { |k, v| session.turn(k.name, v, start_time: time, build: true) unless v == k.value }
+          landings.each { |k, v| session.turn_with_sound(k, v, time, build: true) unless v == standing_value(k) }
         end
 
         # The documents each named player's knobs were made for ({ Session
@@ -569,14 +581,14 @@ module MB
 
           pending = Thread.current[:mb_sound_knob_landings]
           reset = Thread.current[:mb_sound_knob_reset] || Session.context&.patch_track&.[](3)&.include?(kname)
-          carry = !reset && !pending&.key?(existing) && !untouched?(existing) && existing.value.is_a?(Numeric) &&
-                  spec.range.cover?(existing.value)
+          carry = !reset && !pending&.key?(existing) && !untouched?(existing) && (stands = standing_value(existing)).is_a?(Numeric) &&
+                  spec.range.cover?(stands)
           same = existing.spec.range == spec.range && existing.spec.curve == spec.curve
           k = same ? existing : (session.knob(kname, default, range: nil, **opts) or return nil) # (range: nil: the default's range replaces the old one)
           if pending&.key?(k)
             # (the same build again: its value was decided)
           elsif carry
-            place(k, k.value) if pending # (noted, so a second build of the patch keeps it)
+            place(k, stands) if pending # (noted, so a second build of the patch keeps it)
           else
             place(k, spec.default)
             preset_values[k] = spec.default
@@ -655,6 +667,10 @@ module MB
           old = written_values[k]
           written_values[k] = value
           c = k.cell
+          # (against what the cell has: undo of an instrument puts the cell's
+          # number back and not this table's, so the same instrument again
+          # looked unchanged, and a set printed its cutoff as an edit)
+          old = c.written if c && c.written.is_a?(Numeric)
           c.next_written = value if c && !old.nil? && (old - value).abs > 1e-9 * [old.abs, 1.0].max
         end
 
@@ -668,8 +684,18 @@ module MB
         # True if knob +k+ is where TrackKnobs last put it.
         def untouched?(k)
           v = preset_values[k]
-          return false if v.nil? || !k.value.is_a?(Numeric)
-          (k.value.to_f - v.to_f).abs <= 1e-9 * [v.to_f.abs, 1.0].max
+          now = standing_value(k)
+          return false if v.nil? || !now.is_a?(Numeric)
+          (now.to_f - v.to_f).abs <= 1e-9 * [v.to_f.abs, 1.0].max
+        end
+
+        # The value knob +k+ has in the sound a new build follows: the one a
+        # line before it queued to land with its own
+        # (Session::SoundEdits#landing_turn), else its value (the same
+        # instrument's line twice in a bar carried the cutoff of the sound
+        # still playing).
+        def standing_value(k)
+          k.session&.landing_turn(k)&.first || k.value
         end
 
         # Gives knob +k+ +value+: now (its next frame), or into the

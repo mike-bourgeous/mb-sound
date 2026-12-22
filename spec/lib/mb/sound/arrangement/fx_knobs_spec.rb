@@ -61,8 +61,44 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     _, ref = run(pad(->(sig) { lib.fx.hall.(sig) }))
     s, got = run(pad(lib.fx.hall))
     expect(got).to eq(ref)
-    expect(fx_knobs(s)).to match_array(%i[pad/fx/room_size pad/fx/decay pad/fx/damping pad/fx/mix])
-    expect(tk.insert_specs(lib.fx.hall).map { [_1.name, _1.mode] }).to eq([[:room_size, :moved], [:decay, :moved], [:damping, :moved], [:mix, :moved]])
+    # (reverb-shift-1's frequency shifts are knobs too, off at their 0)
+    expect(fx_knobs(s)).to match_array(%i[pad/fx/room_size pad/fx/decay pad/fx/damping pad/fx/mix pad/fx/shift pad/fx/diffusion_shift])
+    expect(tk.insert_specs(lib.fx.hall).map { [_1.name, _1.mode] }).to eq(
+      [[:room_size, :moved], [:decay, :moved], [:damping, :moved], [:mix, :moved], [:shift, :moved], [:diffusion_shift, :moved]]
+    )
+  end
+
+  it "engages a reverb's frequency shift when its knob turns from 0, and plays a hall bit for bit until then (reverb-shift-1)" do
+    _, ref = run(pad(->(sig) { lib.fx.hall.(sig) }), buffers: 60)
+    _, turned = run(pad(lib.fx.hall, q: 1/16r), buffers: 60, acts: { 4 => ->(_s) { MB::Sound.turn(:"pad/fx/shift", 2) } })
+    expect(turned[0...3200]).to eq(ref[0...3200])
+    expect((turned - ref).abs.max).to be > 0.001
+    # (a preset with a shift passes its knob's node from the start, read as
+    # its exact double)
+    _, spin_ref = run(pad(->(sig) { lib.fx.spin.(sig) }), buffers: 20)
+    _, spin = run(pad(lib.fx.spin), buffers: 20)
+    expect(spin).to eq(spin_ref)
+  end
+
+  it "turns a reverb preset's Range or Array of shifts by its size, keeping its shape (reverb-shift-4)" do
+    specs = ->(e) { tk.insert_specs(e).to_h { [_1.name, _1] } }
+    rise = specs.(lib.fx.rise)[:shift]
+    expect([rise.mode, rise.start]).to eq([:moved, 20.0])
+    expect(rise.convert.call(10)).to eq(7.0..13.0)
+    fall = specs.(lib.fx.fall)[:shift]
+    expect([fall.start, fall.convert.call(40)]).to eq([20.0, -52.0..-28.0])
+    reverb = MB::Sound::GraphNode::Reverb
+    expect([reverb.shift_size(-2..2), reverb.shift_at(-2..2, 5)]).to eq([2.0, -5.0..5.0])
+    expect([reverb.shift_size(-10..10.5), reverb.shift_at(-10..10.5, 21)]).to eq([10.5, -20.0..21.0])
+    expect([reverb.shift_size(2.hz..6.hz), reverb.shift_at(2.hz..6.hz, 2)]).to eq([4.0, 1.0..3.0])
+    expect([reverb.shift_size([1, -4, 0]), reverb.shift_at([1, -4, 0], 2)]).to eq([4.0, [0.5, -2.0, 0.0]])
+    [2, nil, [0], 0..0, [0.constant], [1, 0.constant]].each { |v| expect(reverb.shift_size(v)).to be_nil, v.inspect }
+
+    _, ref = run(pad(->(sig) { lib.fx.rise.(sig) }), buffers: 40)
+    s, turned = run(pad(lib.fx.rise, q: 1/16r), buffers: 40, acts: { 4 => ->(_s) { MB::Sound.turn(:"pad/fx/shift", 60) } })
+    expect(s.knobs[:"pad/fx/shift"].value).to eq(60)
+    expect(turned[0...3200]).to eq(ref[0...3200])
+    expect((turned - ref).abs.max).to be > 0.001
   end
 
   # (reverb-mix-1; the maintainer: "Derive initial mix from wet/dry and vice

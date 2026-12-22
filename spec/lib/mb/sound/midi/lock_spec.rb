@@ -109,6 +109,15 @@ RSpec.describe(MB::Sound::MIDI::Lock, :midi_transforms) do
   end
 
   describe described_class::Chord do
+    # (a merge has several roots: snap raised NoMethodError on it)
+    it 'snaps merged clips, each given as written' do
+      a = MB::Sound.seq(60, 61).n8
+      b = MB::Sound.seq(72, 75).n8
+      merged = a.stream.merge(b.stream)
+      expect { merged.snap(MB::Sound.scale(:major, :c)) }.not_to raise_error
+      expect(merged.source.inputs.map { |s| s.source.follow_key }).to eq([false, false])
+    end
+
     it 'snaps to chord tones, extends above the voicing, avoids, and adds a bass' do
       ch = [60, 64, 67] # C major
       plain = described_class.new(from: ch)

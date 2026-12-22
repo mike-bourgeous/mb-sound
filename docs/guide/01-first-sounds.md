@@ -16,6 +16,12 @@ The first time, a soft tone swells once a second while you set a
 comfortable listening level with the arrow keys (Enter keeps it).  It only
 turns the speakers down, never your recordings; `help.level` runs it again.
 
+To hear what the code really makes, turn off what your playback device
+adds: a phone's "loudness normalization", Dolby Atmos or spatial audio, EQ
+presets.  They can make a dense, low sound warble or duck when nothing is
+wrong with it.  Wired headphones or speakers are best; Bluetooth smears
+dense sounds too.
+
 You get a Ruby prompt.  Anything Ruby can do works here, plus a few hundred
 music words.  `help` shows a one-screen sheet of them, and `guide` brings
 you back to this guide.

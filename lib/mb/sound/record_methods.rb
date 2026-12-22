@@ -408,6 +408,15 @@ module MB
         rescue ArgumentError, TypeError
           return nil
         end
+        if Arrangement::Wire.roots(stream).length > 1
+          # (one wire per source, so a source replaces its own wire; the
+          # keyboard's input merges its wires already)
+          MB::Sound.live_error(ArgumentError.new(
+            "#{command} takes one source at a time into the keyboard's input, which merges what is wired into it: " \
+            'wire midi("a"), then wire midi("b") (a merged stream plays on a track: arm :lead, input: midi("a").merge(midi("b")))'
+          ))
+          return :refused
+        end
         chain = []
         s = stream
         while s.source.is_a?(MIDI::Transform)
@@ -533,9 +542,7 @@ module MB
 
       # True if +stream+ reads named input +hub+ (through its transforms).
       def reads_hub?(stream, hub)
-        s = stream
-        s = s.source.parent while s.source.is_a?(MIDI::Transform)
-        s.source.respond_to?(:hub) && s.source.hub.equal?(hub)
+        Arrangement::Wire.roots(stream).any? { |s| s.respond_to?(:hub) && s.hub.equal?(hub) }
       end
 
       # Starts the keyboard's default patch while nothing is armed, or

@@ -326,7 +326,21 @@ module MB
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
+          if k.nil? && (held = panel_holding(name))
+            raise ArgumentError, "#{name.inspect} is held by the panel's #{held.name.inspect}: turn that"
+          end
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # The panel's knob that holds path +name+ of a sound
+        # (:"pad/env/release", where the code gave the envelope the
+        # instrument's release), or nil.
+        def panel_holding(name)
+          return nil unless name.is_a?(Symbol)
+          owner, rest = name.to_s.split('/', 2)
+          return nil if rest.nil? || owner.empty?
+          k = container?(owner.to_sym)&.entry(rest)&.knob
+          k if k && k.name != name && knob_named(k.name).equal?(k)
         end
 
         # A path that is the end of more than one of a sound's routes
@@ -1571,9 +1585,13 @@ module MB
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
         # frame: a held value (with the knob's declick glide) or the node
-        # it followed.
-        def restore_knob(name, state)
-          k = knob!(name)
+        # it followed.  +knob+ is the one it was when the restore was made:
+        # it may have left the Session since (the undo of a new instrument
+        # takes out the knobs it made at once, and the graph playing to the
+        # bar still reads them), and a knob a later line made by its name
+        # isn't the undo's.
+        def restore_knob(name, state, knob = nil)
+          k = knob || knob!(name)
           return if state.nil?
           frame = @landing_frame || @frame
           if state.mode == :follow
@@ -1593,9 +1611,18 @@ module MB
           knob_change?(c) ? KnobSubject.new(c.subject) : nil
         end
 
-        # Puts the knob back to before +original+ at +time+.
+        # Puts the knob back to before +original+ at +time+, or later, with an
+        # undo of the knob still waiting to land: undo of a line that ran the instrument again and
+        # then of the turn before it, inside one bar, put the turn back last
+        # (review 4 of knobs-exact-route-1).
         def restore_knob_change(subject, original, time)
-          change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, original.before) }
+          state = original.before
+          k = knob_named(subject.name)
+          waiting = k && landing_turn(k, undo: true)&.last
+          time = waiting if waiting && (time.nil? || time < waiting)
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
+          c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
+          c
         end
       end
     end
