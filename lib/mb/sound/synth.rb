@@ -1570,9 +1570,8 @@ module MB
         shared = @shared_inputs
         groups = @lane_groups
         begin
-          groups&.begin_block(count)
+          update_skippable if groups&.begin_block(count)
           shared&.begin_block(count)
-          update_skippable if @lane_groups&.check
           idx = 0
           while idx < @lanes.length
             data[idx] = sample_lane(idx, count)

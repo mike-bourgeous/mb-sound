@@ -309,6 +309,7 @@ module MB
         def sample(count)
           return read(count)&.[](0) if @lane_group || @kept.left? || @kept.pending
 
+          @kept.number = :outside # (a group made later didn't see this read)
           sample_alone(count)
         end
 
@@ -336,6 +337,8 @@ module MB
             told = block.told?
             group.run(self, count) if !k.left? && block.lead?(k, count)
             k.number = block.current
+          else
+            k.number = :outside
           end
           out = k.covers?(count) ? k.take(count) : read_past(k, count)
           k.ended = out.nil? || out[0].length < count || (k.ended && !told)

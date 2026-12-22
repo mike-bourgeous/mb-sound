@@ -125,6 +125,7 @@ module MB
           @rebuffers = false
           @open_tees = nil
           @other_outputs = nil
+          @branches_read = nil
           @lane = false
           # Nodes a build elsewhere found unsupported (see #commit)
           @found = nil
@@ -170,10 +171,12 @@ module MB
           @open_tees.filter_map { |t| t.is_a?(GraphNode::Tee) ? t : t.instance_variable_get(:@internal_tee) }.uniq(&:__id__)
         end
 
-        # True if something in this layout reads +branch+.
-        def reads?(branch)
-          !!@seen&.key?(branch)
+        # The Tee branches this layout reads, by Tee (a Hash).
+        def branches_read
+          @branches_read || EMPTY_READS
         end
+        EMPTY_READS = {}.compare_by_identity.freeze
+        private_constant :EMPTY_READS
 
         # The nodes this layout reads that other installations' regions may
         # compute, now or after a rebuild of theirs (inputs all voices of a
@@ -836,6 +839,7 @@ module MB
             @rebuffers = src.layout_part(:@rebuffers)
             # (and those that gained a reader while the build ran)
             @other_outputs = src.layout_part(:@other_outputs)
+            @branches_read = src.layout_part(:@branches_read)
             open = @open_tees&.select { |t|
               n = t.is_a?(GraphNode::Tee) ? t.sources[:input] : t
               @seen.key?(t) || @seen.key?(n) || @other_outputs&.any? { |o| o.equal?(n) }
@@ -938,6 +942,7 @@ module MB
           @outside = nil
           @open_tees = nil
           @other_outputs = nil
+          @branches_read = nil
           @regions.each { |r| bits[r.root] = -1 }
           masks = {}.compare_by_identity
           sequences = false
@@ -950,7 +955,10 @@ module MB
             @rebuffers ||= n.is_a?(GraphNode::BufferAdapter)
             mask = masks[n] || 0
             own = bits.key?(n)
-            note_open_tee(n)
+            if @lane
+              note_open_tee(n)
+              ((@branches_read ||= {}.compare_by_identity)[n.owner_tee] ||= []) << n if n.is_a?(GraphNode::Tee::Branch)
+            end
             if own || (@lane && n.is_a?(Describing) && !@region_of.key?(n))
               (@outside ||= []) << n unless own
               bits[n] = i
@@ -969,8 +977,6 @@ module MB
         # Adds +node+, or the Tee kept in it, to #open_tees if a branch of it
         # isn't read here.
         def note_open_tee(node)
-          return unless @lane
-
           if node.is_a?(GraphNode::MultiOutput) && !node.is_a?(GraphNode::Tee)
             # (an output only others read isn't in this layout: #watch)
             node.outputs.each { |o|

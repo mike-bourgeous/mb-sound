@@ -246,6 +246,78 @@ RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
     expect(play.(true) == play.(false)).to eq(true)
   end
 
+  # A level read before its synth's block had given that block already, and
+  # counted as never read, so the group computed its next one with it: right
+  # at one block size, wrong at changing ones.
+  it 'leaves a level that another output read first out of the block' do
+    play = ->(planned, sizes, exact) {
+      MB::Sound::Plan.enabled = planned
+      MB::Sound.rewind
+      p0 = 3.hz.lfo.sine * 0.3 + 0.5
+      left, right = (5.hz.lfo.ramp * 0.2 + 0.4).pan(0.3).outputs
+      a = p0 * 0.5 + 0.1
+      b = left * 0.5 + 0.2
+      synth = notes(:C3, :E3, :G3, length: :n16).loop.synth(voices: 2, exact_lanes: exact) { |v| v.hz.saw * env.(v, 0.1) * a * b }
+      outs = [right * 0.1, p0 * 0.1, b * 0.1, synth]
+      sizes = sizes.cycle
+      Array.new(40) { n = sizes.next; outs.map { |o| o.sample(n)&.to_a } }
+    }
+    [[[800], false], [[333, 900], false], [[256, 64], false], [[367], true], [[128], true]].each do |sizes, exact|
+      expect(play.(true, sizes, exact) == play.(false, sizes, exact)).to eq(true), "blocks of #{sizes}, exact lanes #{exact}"
+    end
+  end
+
+  # The shared inputs were sampled before the synth regrouped: one wrong
+  # block at the start, when a reader joined, and at each rebuild.
+  it 'regroups before it samples the shared inputs' do
+    play = ->(planned, rebuilds) {
+      MB::Sound::Plan.enabled = planned
+      MB::Sound::Plan.rebuilds = rebuilds
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      lfo = 3.hz.lfo.sine * 0.3 + 0.5
+      a = lfo * 0.5 + 0.2
+      b = lfo * 0.5 + 0.1
+      synth = notes(:C3, :E3, :G3).loop.synth(voices: 3) { |v| v.hz.saw * a * env.(v, 0.1) * b * 0.4.constant }
+      session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false, buffer_size: 800), buffer_size: 800, realtime: false, raise_errors: true)
+      session.add(synth)
+      session.add(200.hz.sine * b * 0.3)
+      kept = []
+      Array.new(60) { |i|
+        kept << b.get_sampler if i == 20
+        MB::Sound::Plan.changed(synth.graph.grep(MB::Sound::GraphNode::Mixer).first) if i == 40
+        session.process_buffer.map(&:to_a)
+      }.tap { session.close }
+    }
+    ref = play.(false, :inline)
+    %i[inline next_span].each { |r| 
+      got = play.(true, r)
+      expect(got.each_index.reject { |i| got[i] == ref[i] }).to eq([]), "rebuilds #{r}"
+    }
+  end
+
+  # Regrouping runs in a block that plays.  Looking for outside readers once
+  # asked every lane about every branch for every lane: 52 ms at 32 voices.
+  it 'finds the inputs read outside with work that grows as the voices do' do
+    calls = [4, 16].map { |voices|
+      MB::Sound.rewind
+      s = notes(:C3, :E3, :G3).loop.synth(voices: voices) { |v|
+        k = (1..6).map { |n| v.cc(n, range: 0.2..1.0) }
+        (v.hz.saw * k[0] + v.hz.square * k[1]).lp4(k[2] * 2000) * env.(v, 0.1) * k[3] * k[4] * k[5]
+      }
+      2.times { s.sample(256) }
+      shared = s.shared_inputs
+      expect(shared.sources.length).to be > 5
+      candidates = shared.sources.to_h { |n| [n, []] }.compare_by_identity
+      n = 0
+      trace = TracePoint.new(:call, :c_call) { n += 1 }
+      trace.enable(target_thread: Thread.current) { shared.send(:drop_read_outside, candidates, s.plans.compact) }
+      expect(candidates.length).to eq(shared.sources.length) # (nothing outside reads them)
+      n
+    }
+    expect(calls[1]).to be < calls[0] * 5, "#{calls[0]} calls at 4 voices, #{calls[1]} at 16"
+  end
+
   it 'ends its block when a shared input raises, and plays on' do
     s = notes(:C3, :E3).loop.synth(voices: 2) { |v| v.hz.saw.lp4(900) * env.(v, 0.1) }
     s.sample(128)

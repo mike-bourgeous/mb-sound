@@ -133,7 +133,8 @@ module MB
         # True if member +i+ is likely to be read in block +number+: it was
         # in the last one, or it is new and nothing holds its reader back.
         # (One computed and never read would be a block ahead when its
-        # reader comes: `a.until(1).and_then(b)`.)
+        # reader comes: `a.until(1).and_then(b)`.)  One read last between
+        # the owner's blocks has given this block already.
         def joins?(i, number)
           k = @kept[i]
           return false if k.ended
@@ -272,9 +273,13 @@ module MB
           refresh
         end
 
-        # The owner starts a block of +count+ samples, and ends it.
+        # The owner starts a block of +count+ samples, regrouping first if a
+        # layout changed (true if it did): the inputs all voices share are
+        # sampled next, and an old group may hold one with what reads it.
         def begin_block(count)
+          changed = check
           @block.begin(count)
+          changed
         end
 
         def end_block

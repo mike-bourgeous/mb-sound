@@ -309,15 +309,16 @@ module MB
         def drop_read_outside(shared, insts)
           return if shared.empty?
 
-          reached = nil
-          insts.each do |inst|
-            inst.open_tees.each do |tee|
-              next if tee.branches.all? { |b| insts.any? { |i| i.reads?(b) || i.unread&.call(b) } }
+          tees = {}.compare_by_identity
+          insts.each { |inst| inst.open_tees.each { |tee| tees[tee] = true } }
+          return if tees.empty?
 
-              (reached ||= []) << tee
-            end
-          end
-          return unless reached
+          # (each branch looked at once, however many lanes there are)
+          read = {}.compare_by_identity
+          insts.each { |inst| tees.each_key { |tee| inst.branches_read[tee]&.each { |b| read[b] = true } } }
+          unread = insts.map(&:unread).compact.uniq
+          reached = tees.keys.reject { |tee| tee.branches.all? { |b| read[b] || unread.any? { |u| u.call(b) } } }
+          return if reached.empty?
 
           seen = {}.compare_by_identity
           while (n = reached.pop)

@@ -46,10 +46,10 @@ module MB
           count == @count
         end
 
-        # The number a read made now belongs to (nil outside the owner's
-        # blocks: a reader elsewhere).
+        # The number a read made now belongs to, or :outside (a reader
+        # elsewhere, between the owner's blocks).
         def current
-          @told && !@open ? nil : @number
+          @told && !@open ? :outside : @number
         end
       end
 
@@ -58,8 +58,9 @@ module MB
       # from it.  A lane group computes a member's block before it is read;
       # each sample is then given once, in order, in pieces of any size.
       class Kept
-        # The number of the block this root was last read in (nil: never, or
-        # outside its owner's blocks).
+        # The number of the block this root was last read in, :outside if
+        # that was between its owner's blocks or in no group, or nil (never
+        # read).
         attr_accessor :number
 
         # The [group, index] that gathered this root's block and hasn't
