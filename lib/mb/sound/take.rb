@@ -644,7 +644,7 @@ module MB
       # (+arms:+, +rounds:+, +out:+, +output:+, ...).
       #
       #     take.replay(console: true)
-      #     take.replay('tmp/takes/take_x.rb', console: true, arms: [0, :on, :all], rounds: 2)
+      #     take.replay('tmp/takes/take_x.rb', console: true, arms: [0, :typing, :on], rounds: 2)
       def replay(path = nil, console: false, **opts)
         if console
           return ConsoleReplay.new(path || self, **opts).run

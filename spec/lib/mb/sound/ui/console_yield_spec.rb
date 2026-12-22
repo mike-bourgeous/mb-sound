@@ -55,9 +55,9 @@ RSpec.describe(MB::Sound::UI::ConsoleYield) do
     MB::Sound.rewind
   end
 
-  it 'with MB_SOUND_CONSOLE_YIELD=all, evaluates lines yielding too (ConsoleYield::Evaluation)' do
-    expect(described_class.evaluation?({ 'MB_SOUND_CONSOLE_YIELD' => 'all' })).to eq(true)
-    expect(described_class.evaluation?({})).to eq(false)
+  it 'evaluates lines yielding too (ConsoleYield::Evaluation), unless MB_SOUND_CONSOLE_YIELD=typing' do
+    expect([{}, { 'MB_SOUND_CONSOLE_YIELD' => 'all' }].map { |e| described_class.evaluation?(e) }).to eq([true, true])
+    expect(%w[typing 0].map { |v| described_class.evaluation?({ 'MB_SOUND_CONSOLE_YIELD' => v }) }).to eq([false, false])
 
     out = MB::Sound::NullOutput.new(channels: 2, sleep: :virtual, buffer_size: 256)
     session = MB::Sound::Session.new(output: out, realtime: true)

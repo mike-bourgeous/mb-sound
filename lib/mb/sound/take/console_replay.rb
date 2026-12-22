@@ -22,7 +22,7 @@ module MB
       # types each line of the take at the time it was typed, a key at a
       # time at a human pace (+cps+ keys a second, with seeded jitter),
       # then Enter.  Each arm is a set of environment variables for the
-      # console (MB_SOUND_CONSOLE_YIELD=0, unset, or all; any others, such
+      # console (MB_SOUND_CONSOLE_YIELD=0, typing, or unset; any others, such
       # as MB_SOUND_YJIT=0 or RUBY_THREAD_TIMESLICE=4), and arms alternate
       # round by round (A B C A B C), so drift of the machine spreads over
       # all of them.  Each run's probe report (dropouts and their causes,
@@ -59,8 +59,8 @@ module MB
       # and when GC and YJIT happen to run.
       #
       #     take.replay(console: true)                             # the current take, one run
-      #     take.replay('take.rb', console: true, arms: [0, :on, :all], rounds: 2)
-      #     MB::Sound::Take::ConsoleReplay.new('take.rb', arms: '0,on,all', rounds: 2).run
+      #     take.replay('take.rb', console: true, arms: [0, :typing, :on], rounds: 2)
+      #     MB::Sound::Take::ConsoleReplay.new('take.rb', arms: '0,typing,on', rounds: 2).run
       class ConsoleReplay
         # A line of the take: +index+ (its order), +code+, +at+ (seconds
         # from the first line, when Enter was pressed), +typed+ (false for
@@ -115,7 +115,7 @@ module MB
         }.freeze
 
         class << self
-          # The Arms of +spec+: a String of comma-separated arms ("0,on,all";
+          # The Arms of +spec+: a String of comma-separated arms ("0,typing,on";
           # see .arm), an Array of arm names, or a Hash of label => env Hash.
           def arms(spec)
             list = case spec
@@ -123,7 +123,7 @@ module MB
                    when String then spec.split(',').map(&:strip).reject(&:empty?).map { |s| arm(s) }
                    when Array then spec.map { |s| s.is_a?(Arm) ? s : arm(s) }
                    when Symbol, Integer then [arm(spec)]
-                   else raise ArgumentError, "arms: a String like \"0,on,all\", an Array like [0, :on, :all], or a Hash of label => env (got #{spec.inspect})"
+                   else raise ArgumentError, "arms: a String like \"0,typing,on\", an Array like [0, :typing, :on], or a Hash of label => env (got #{spec.inspect})"
                    end
             raise ArgumentError, 'arms: none given' if list.empty?
             labels = list.map(&:label)
@@ -132,7 +132,7 @@ module MB
           end
 
           # One arm from its name: a MB_SOUND_CONSOLE_YIELD value (`0`,
-          # `all`; `on` leaves it unset, the default), NAME=VALUE settings,
+          # `typing`; `on` leaves it unset, the default), NAME=VALUE settings,
           # or both joined by + (`all+RUBY_THREAD_TIMESLICE=4`).
           def arm(spec)
             label = spec.to_s.strip
@@ -146,7 +146,7 @@ module MB
               elsif part.match?(/\A[a-z0-9_]+\z/i)
                 env[YIELD_VAR] = part
               else
-                raise ArgumentError, "arm #{part.inspect}: a #{YIELD_VAR} value (0, on, all) or NAME=VALUE, joined by + (e.g. all+RUBY_THREAD_TIMESLICE=4)"
+                raise ArgumentError, "arm #{part.inspect}: a #{YIELD_VAR} value (0, typing, on) or NAME=VALUE, joined by + (e.g. on+RUBY_THREAD_TIMESLICE=4)"
               end
             end
             Arm.new(label: label, env: check_env(env))
