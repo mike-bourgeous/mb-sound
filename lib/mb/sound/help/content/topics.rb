@@ -3137,6 +3137,12 @@ module MB
         off a number, the first press moves the cursor onto the nearest one.  Keys pressed together
         run the line once; history keeps one entry for the run.
 
+        Alt-Enter starts a new line in the command (with or without a
+        screen), and Enter runs all of it.  Shift-Enter does too if the
+        terminal sends it as Alt-Enter: in Konsole, Settings > Edit Current
+        Profile > Keyboard, edit the key bindings and set Return+Shift to
+        `\\E\\r` (it is `\\EOM`).
+
         `ui :tiles` (or `:studio`, `:keys`, `:wall`) takes the whole screen:
         panes tiled around the console, which keeps a 10 000-line scrollback
         of its own.  Ctrl-] is NAV mode (`?` there lists its keys): numbers
