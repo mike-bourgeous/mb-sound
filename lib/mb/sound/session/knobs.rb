@@ -1,3 +1,5 @@
+require 'delegate'
+
 require_relative 'per_session'
 
 module MB
@@ -38,7 +40,9 @@ module MB
         # The subject of a knob change for undo snapshots (knob names share
         # the namespace with tracks, but a raw `bg :name` player could use
         # one).
-        KnobSubject = Data.define(:name)
+        # Undo subject of knob +name+'s changes: the +knob+ they moved (Change's;
+        # nil for whichever has the name).
+        KnobSubject = Data.define(:name, :knob)
         Undo.subject KnobSubject, snapshot: :knob_snapshot, restore: :restore_knob_change
 
         # Knob names turned this session (#turn), per Session: the patch
@@ -72,8 +76,10 @@ module MB
         EMPTY_TOUCHED = Set.new.freeze
         Undo.claim :knob_undo_subject, order: 40
 
-        # A knob's state around a change, for undo (see Knob#state_at).
-        KnobState = Struct.new(:mode, :value, keyword_init: true)
+        # A knob's state around a change, for undo (see Knob#state_at): what
+        # it holds or follows, and its +spec+, put back only where the change
+        # landed another (SoundEdits::Landing).
+        KnobState = Struct.new(:mode, :value, :spec, keyword_init: true)
 
         # A live knob gesture (a held key in the racks pane; see
         # #preview_turn): the knob's name, the frame and timeline position
@@ -801,6 +807,10 @@ module MB
               "turn #{k.name.inspect} takes a value: it is at #{knob_info(:all)[k.name]} now (turn #{k.name.inspect}, #{GraphNode::Knob.number(k.range.end)} sets it)"
             ))
           end
+          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          # (as it is where the turn lands: a scheduled block that gives a
+          # track house_bass, then turns its decay, 1.n8, means house_bass's)
+          here = knob_at(k, time)
           if !build && @arrangement&.build_knob?(k.name) && !(rebuilds = @arrangement.build_knob_tracks(k.name)).empty?
             # (3000.hz for a build knob's cutoff: its number; see #knob_value)
             typed = value.is_a?(MB::Sound::Pitch) || !(value.nil? || value.is_a?(Numeric) || value.respond_to?(:sample))
@@ -813,7 +823,7 @@ module MB
             check_turn_value(k, value)
             warn_clamp(k, value)
             # (to the value it has: a plain turn, nothing to rebuild)
-            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == k.value
+            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == (landing_turn(k)&.first || k.value)
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
@@ -825,15 +835,14 @@ module MB
           asked = !follow.nil?
           value = follow if asked
           given = value
-          value = knob_value(k, value, follow: asked)
+          value = knob_value(here, value, follow: asked)
           return nil if value.nil? && !given.nil? # (a unit value it can't read, refused live)
-          value = k.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
+          value = here.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
           raise ArgumentError, "from: must be a number (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real?)
-          warn_clamp(k, value) if value.is_a?(Numeric)
+          warn_clamp(here, value) if value.is_a?(Numeric)
 
-          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
           if over == :section
             # (to the end of the form section playing where it lands:
             # form-knobs-1; #section_over)
@@ -854,6 +863,32 @@ module MB
               apply_turn(kn, value, frame, t, over: over, curve: curve, smooth: smooth, from: from)
             end
           }
+        end
+
+        # Knob +k+ as a turn landing at +time+ (nil: now) finds it: with the
+        # kind, unit, and range of a new sound that lands by then (#Ahead), else
+        # itself.
+        def knob_at(k, time)
+          return k if time.nil?
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.sound&.spec && x.knob.equal?(k) && x.time <= time } }
+          c ? Ahead.new(k, c.sound.spec, sound_number(k)) : k
+        end
+
+        # A knob read as it will be once a new sound lands (#knob_at): its Spec
+        # and number there.
+        class Ahead < SimpleDelegator
+          attr_reader :spec, :latest_value
+
+          def initialize(knob, spec, value)
+            super(knob)
+            @spec = spec
+            @latest_value = value
+          end
+
+          def range = @spec.range
+          def stepped_value(v, from: nil) = steps? ? @spec.stepped_value(v, from: from) : v
+          def steps? = !cell.nil? && @spec.stepped?
+          def typed_text(v = @latest_value) = v.is_a?(Numeric) ? GraphNode::Knob.typed_text(v, Param.implied_unit(@spec, name)) : v.inspect
         end
 
         # Turns several knobs to plain values as one change (+pairs+: {
@@ -884,7 +919,7 @@ module MB
               check_turn_value(k, v)
               warn_clamp(k, v)
               v = k.spec.clamp(v)
-              next if v == k.value
+              next if v == (landing_turn(k)&.first || k.value)
               build[k] = v
               tracks |= rebuilds
             end
@@ -919,14 +954,16 @@ module MB
           g = @render_lock.synchronize { @knob_gestures[k.name] }
           per_sample = g&.per_sample || @transport.whole_notes_per_frame(clock_rate)
           gesture = Gesture.from_hash(keys, curve: curve, per_sample: per_sample, rate: clock_rate, bar_length: @transport.bar_length)
-          gesture.keys.each { |_, v| warn_clamp(k, v) }
+          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          here = knob_at(k, time)
+          gesture.keys.each { |_, v| warn_clamp(here, v) }
           data = { value: gesture.keys.last[1], keys: gesture.keys.length }
 
           if g && g.fitted && g.fitted.keys == gesture.keys && g.fitted.curve == gesture.curve
             begin
               @committing_gesture = g
               raw = g.steps.map(&:dup).freeze
-              return change(:turn, k.name, g.pos, data: data.merge(gesture: true, raw: raw, epoch: epoch, pos: g.pos)) { |_t|
+              return change(:turn, k.name, g.pos, data: data.merge(gesture: true, raw: raw, epoch: epoch, pos: g.pos), knob: k) { |_t|
                 @knob_gestures.delete(k.name) if @knob_gestures[k.name].equal?(g)
               }
             ensure
@@ -934,7 +971,6 @@ module MB
             end
           end
 
-          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
           knob_change(k, time, data) { |kn, frame, t|
             # (a take replaying a gesture's line: the raw steps it recorded,
             # at the gesture's time, which the take gives the action)
@@ -1394,8 +1430,8 @@ module MB
 
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
         # block with the knob, its landing frame, and the landing position.
-        def knob_change(k, time, data, &apply)
-          change(:turn, k.name, time, data: data) { |t|
+        def knob_change(k, time, data, follows: nil, &apply)
+          change(:turn, k.name, time, data: data, follows: follows, knob: k) { |t|
             apply.call(k, @landing_frame || @frame, t)
           }
         end
@@ -1733,9 +1769,9 @@ module MB
           # (a live gesture's change, landing now: the state from before its first step)
           g = @committing_gesture
           return g.before.dup if g && g.name == subject.name && @knob_gestures[g.name].equal?(g)
-          k = @knob_lock.synchronize { @knobs[subject.name] } or return nil
+          k = subject.knob || @knob_lock.synchronize { @knobs[subject.name] } or return nil
           mode, value = k.state_at(@landing_frame || @frame)
-          KnobState.new(mode: mode, value: value)
+          KnobState.new(mode: mode, value: value, spec: k.spec)
         end
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
@@ -1744,10 +1780,12 @@ module MB
         # it may have left the Session since (the undo of a new instrument
         # takes out the knobs it made at once, and the graph playing to the
         # bar still reads them), and a knob a later line made by its name
-        # isn't the undo's.
-        def restore_knob(name, state, knob = nil)
+        # isn't the undo's.  +spec+ is its Spec from before the change, when
+        # the change landed another.
+        def restore_knob(name, state, knob = nil, spec = nil)
           return if state.nil?
           k = knob || knob!(name)
+          k.land_spec(spec) if spec
           frame = @landing_frame || @frame
           if state.mode == :follow
             k.refollow(state.value, frame: frame)
@@ -1763,7 +1801,7 @@ module MB
 
         # The undo subject of a knob change (see Undo#snapshot_subject).
         def knob_undo_subject(c)
-          knob_change?(c) ? KnobSubject.new(c.subject) : nil
+          knob_change?(c) ? KnobSubject.new(c.subject, c.knob) : nil
         end
 
         # Puts the knob back to before +original+ at +time+, or later, with an
@@ -1772,11 +1810,12 @@ module MB
         # (review 4 of knobs-exact-route-1).
         def restore_knob_change(subject, original, time)
           state = original.before
-          k = knob_named(subject.name)
-          waiting = k && landing_turn(k, undo: true)&.last
+          k = subject.knob || knob_named(subject.name)
+          waiting = k && landing_turn(k, undo: true)&.[](1)
           time = waiting if waiting && (time.nil? || time < waiting)
-          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
-          c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
+          spec = state&.spec if original.sound&.spec
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t| restore_knob(subject.name, state, k, spec) }
+          c.sound = SoundEdits::Landing.new(knob: k, value: state.mode == :follow ? nil : state.value, spec: spec) if c.is_a?(Changes::Change) && k && state
           c
         end
       end

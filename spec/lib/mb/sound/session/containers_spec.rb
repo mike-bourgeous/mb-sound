@@ -255,6 +255,8 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       lines.clear
       run(s) { instance_eval(changed) }
       s.process_buffer
+      expect(s.knob_named(:"lead/fenv").value).to eq(2.5)                  # (the sound playing to the bar keeps its number)
+      130.times { s.process_buffer }
       expect(s.knob_named(:"lead/fenv").value).to eq(3.0)                  # the code changed it: the code wins
       expect(s.knob_named(:"lead/cutoff").cable(:lfo)).to be_nil           # written into the code now
       expect(lines.join("\n")).to include('cutoff/lfo (in the code now)')

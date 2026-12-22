@@ -133,7 +133,8 @@ module MB
           }.freeze
 
           attr_reader :name, :word, :amount, :curve, :knob
-          attr_accessor :defined
+          # +wired+ is its number in the order its knob's cables were wired.
+          attr_accessor :defined, :wired
 
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's
@@ -245,6 +246,20 @@ module MB
             l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return
             commit_lane(l, follow: false)
             l
+          end
+
+          # Lets go of the lanes the block is false for (a build nothing plays
+          # any more, or never will: Session::SoundEdits#prune_cable_voices):
+          # their graph is left as it is.  Call with the render lock held.
+          def keep_lanes
+            return unless @lanes
+            gone = @lanes.reject { |l| yield l }
+            return if gone.empty?
+
+            gone.each { |l| l.amount.release! }
+            ids = gone.to_h { |l| [l.__id__, true] }
+            @lanes = @lanes.reject { |l| ids.key?(l.__id__) }
+            @watched = @watched&.reject { |l| ids.key?(l.__id__) }
           end
 
           # Takes the map nodes out: each lane fades to the knob's value

@@ -191,7 +191,7 @@ module MB
         when Knob::Reader, Knob
           k = ValueSource.knob_of(v)
           MB::Sound::Arrangement::TrackKnobs.note_build_read(k)
-          k.build_value
+          MB::Sound::Arrangement::TrackKnobs.build_number(k)
         else
           raise ArgumentError, "A setting read while the graph builds must be a number, a param, or a knob (got #{v.class.name.split('::').last})"
         end

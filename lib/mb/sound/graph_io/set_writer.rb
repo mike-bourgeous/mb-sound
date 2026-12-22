@@ -215,11 +215,12 @@ module MB
         # cutoff).
         def knob_lines(writer, knob)
           c = knob.cell
-          queued = nil
+          # (an inner number that lands with a sound, or its undo, too)
+          queued = c && @session.landing_turn(knob)&.first
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end
-          super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob))
+          super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob), spec: @session.sound_spec(knob))
         end
 
         # The number the printed code writes at inner cell +knob+'s path,
@@ -234,7 +235,8 @@ module MB
           tr = @arrangement.tracks[c.container.name]
           library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
           v = (printed_first(knob) unless library) || (library || @placed.include?(knob) ? c.defined : c.written)
-          return knob.spec.choice(v) if knob.spec.choices? && v.is_a?(Numeric)
+          spec = @session.sound_spec(knob)
+          return spec.choice(v) if spec.choices? && v.is_a?(Numeric)
           v.is_a?(Numeric) ? v : nil
         end
 

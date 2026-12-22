@@ -356,7 +356,8 @@ module MB
           landed, waiting = @render_lock.synchronize {
             live = step.changes.map { |c| current_issue(c) }
             live.select! { |c| c.entry&.status != :cancelled || (c.before ||= c.base) }
-            l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || c.time <= logical_now }
+            # (one that a warm-up holds past its bar hasn't landed)
+            l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || (c.time <= logical_now && !warm_held?(c)) }
             cancel_changes(*w)
             [l, w]
           }
@@ -368,18 +369,13 @@ module MB
           # have moved the knob since, and a bar later the undo would land
           # over them; knobs M3b item 9, his answer of 2026-12-19.
           # Structural steps keep the bar.)
-          # (so does one whose changes are all knobs while nothing plays, a
-          # track given an instrument while stopped: no bar is coming, and
-          # the set saved meanwhile held the undone sound's numbers)
-          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) }) ? :now : :bar
+          # (so does one whose changes are all of a sound's numbers and cables
+          # while nothing plays, a track given an instrument while stopped, or
+          # `revert`: no bar is coming, and the set saved meanwhile held the
+          # undone sound's numbers)
+          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || SoundEdits::SOUND_KINDS.include?(c.kind) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
-
-          # (the knobs' kinds and ranges first: a value turned back within
-          # the other sound's range was limited to it, acid's decay of 3.5 s
-          # to house_bass's 1 whole note)
-          first_back = step.extras.select { |participant, _, _| participant.is_a?(Container::SoundStep) }
-          first_back.each { |participant, before, _| participant.restore_undo_state(before) }
 
           restores = []
           reissues = step.cancelled ? step.cancelled.dup : []
@@ -420,7 +416,7 @@ module MB
           end
 
           extras = step.extras.map { |participant, before, after|
-            participant.restore_undo_state(before) unless participant.is_a?(Container::SoundStep)
+            participant.restore_undo_state(before)
             [participant, after, before]
           }
 
@@ -449,8 +445,10 @@ module MB
         def reissue_change(c, time)
           follows = c.follows && current_issue(c.follows)
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, &c.action)
+                              follows: follows, knob: c.knob, &c.action)
           c.reissued.carries = c.carries
+          c.reissued.clip = c.clip
+          c.reissued.sound = c.sound
           c.reissued.base = c.base
           c.reissued
         end

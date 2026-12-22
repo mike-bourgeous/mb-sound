@@ -485,6 +485,24 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(cells(s).keys.map(&:to_s).grep(/pull.*amount/)).to contain_exactly('p/pull/env.amount', 'p/pull/sine.amount')
   end
 
+  it 'keeps the switch heard working in its own list while the other waits for its bar' do
+    a = switched(%i[a b c d])
+    b = switched(%i[c b a])
+    patch = ->(k, v) { ->(c) { MB::Sound.synth(c, voices: 1) { |n| k.new(n.hz.saw, v).named('f') } } }
+    s = playing(nil, patch: patch.(a, :b))
+    kinds = ->(k) { s.container?(:x).entries[:'f/kind'].nodes.filter_map { |n, _| n.kind if n.is_a?(k) }.uniq }
+    run(s) { track(:x, M5_RIFF, &patch.(b, :a)) }
+    play(s, 2)
+    run(s) { turn :'x/f/kind', :d }
+    play(s, 2)
+    expect(kinds.(a)).to eq([:d])
+    expect(kinds.(b)).to eq([:a])
+    play(s, 150)
+    expect(kinds.(b)).to eq([:a])
+    knob = s.knob_named(:'x/f/kind')
+    expect([knob.spec.param.range.length, knob.spec.choice(knob.latest_value)]).to eq([3, :a])
+  end
+
   it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do
     env = ->(v) { v.amp_env(0.01, 0.2, 0.5, 0.2) }
     {

@@ -11,7 +11,7 @@ Each agent runs specs in its own worktree: spec tasks compile first, so agents s
 - Working: `bundle exec rspec spec/x_spec.rb:42`, `rake spec:quick` (`spec/quick_selection.rb`), `SLOW=1` for the slow tier of the files you changed; `rake spec:parallel` / `spec:full` (`spec/parallel_specs.rb`, `PARALLEL=N`).
 - Before handing back a branch: `spec:quick` saved and grepped; `--tag smoke` for bin/ or input-buffer changes; `golden:check` for DSP, presets, plan; `docs:check` for notes and help; `memcheck:changed` for ext/.  Not `spec:full`, `merge:batch`, or a full memcheck.
 - Merge train: `rake merge:gate` per merge (`spec/merge_gate.rb`), `rake merge:batch` + `plan:changed` + `memcheck:changed` per batch; the post-merge skill runs it.
-- Sweeps and fuzz: `spec/support/graph_sweep.rb`, `spec/support/relation_fuzz.rb`, `spec/support/session_fuzz.rb`, `plan_compare`; `FUZZ=N`, `FUZZ_SEED=n`.
+- Sweeps and fuzz: `spec/support/graph_sweep.rb`, `spec/support/relation_fuzz.rb`, `spec/support/session_fuzz.rb`, `spec/support/history_fuzz.rb`, `plan_compare`; `FUZZ=N`, `FUZZ_SEED=n`.
 - Budgets: `spec/time_budgets.yml`, `spec/support/render_budget.rb`, `spec/support/rss_cap.rb`, `render_allocations_spec.rb`.
 - Memcheck: `rake memcheck:changed` (`MEMCHECK_DRY=1`), `memcheck:map`, `memcheck:status`; selection in `spec/valgrind/memcheck_selection.rb`.
 
@@ -45,6 +45,7 @@ A fix adds its case to one of these where one fits, besides its own regression s
 - **Graph sweep** (`spec/support/graph_sweep.rb`): every GraphNode, multi-output, and Filter class, and every filter type, in small graphs with modulated inputs, MIDI clips, Synths, stereo bundles, and feedback loops, planned and unplanned at 1/128/800-sample buffers with `:check_shared`.  A new node class fails its guard until the sweep builds it or `GraphSweep::EXEMPT` says why not.
 - **Relation fuzz** (`spec/support/relation_fuzz.rb`): seeded random graphs checked planned == unplanned at `:exact`, `:fast` within -60 dB RMS, plan check mode, `to_ruby` and document round trips, buffer sizes within -80 dB.  Failures shrink to a minimal graph printed as Ruby.  `RelationFuzz::KNOWN` lists open bugs with reasons.
 - **Session fuzz** (`spec/support/session_fuzz.rb`): seeded small songs as render scripts (tracks, scenes, drum grids, tweens, swaps, stops, mutes, solos, clip-matrix launches, knob turns) checked for errors and stray warnings, 367- vs 800-frame buffers within -80 dB, plans off vs on, and timeline-following parts launched mid-song vs from bar 1.  New commands append to `SessionFuzz::COMMANDS`; `SessionFuzz::KNOWN`; ties shuffle with `MB_SOUND_SHUFFLE_TIES=seed` (`spec/support/tie_shuffle.rb`).
+- **History fuzz** (`spec/support/history_fuzz.rb`): random console lines on one track (instruments, kits, and blocks, turns, hands, live cables, refused lines, undo, redo, `untrack`), many inside the bar another waits for, compared as state (knobs, kinds, ranges, paths, cables, the saved set, the take's replay) with what a small model says.  A new way to change a track's sound appends to `HistoryFuzz::OPS` and `Model`.  `HistoryFuzz::KNOWN` is what the base can't do; `HISTORY_KNOWN=1` counts it.
 - Also: a `plan_compare` case, a script smoke row, a recipe round trip.
 - `FUZZ=N` runs long, `FUZZ_SEED=n` reproduces.
 

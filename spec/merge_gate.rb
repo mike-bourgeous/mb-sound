@@ -29,7 +29,7 @@
 # The batch end (`rake merge:batch`, once per batch, in the background):
 # the full suite with the slow tier (spec:full; time budgets failing only
 # when the machine stayed idle apart from it, MB_SOUND_SPEC_BUDGET=idle),
-# smoke, golden:check, and a fuzz soak (session and relation fuzz in parallel processes on fresh
+# smoke, golden:check, and a fuzz soak (session, relation, and history fuzz in parallel processes on fresh
 # seeds).  A failure there is found at the end of the batch: run the
 # failing spec at each merge of the batch to find the merge it came from.
 require 'json'
@@ -215,7 +215,7 @@ module MergeGate
   end
 
   # The batch end's steps, in order: [name, env, command].
-  def batch_steps(soak_session: Integer(ENV['SOAK_SESSION'] || 48), soak_relation: Integer(ENV['SOAK_RELATION'] || 400), base: nil)
+  def batch_steps(soak_session: Integer(ENV['SOAK_SESSION'] || 48), soak_relation: Integer(ENV['SOAK_RELATION'] || 400), soak_history: Integer(ENV['SOAK_HISTORY'] || 40), base: nil)
     base ||= Integer(ENV['SOAK_BASE'] || (Time.now.to_i / 86_400 % 1000) * 1000 + 10_000)
     rake = %w[bundle exec rake -f Rakefile]
     [
@@ -224,19 +224,21 @@ module MergeGate
       ['suite', { 'SLOW' => '1', 'MB_SOUND_SPEC_BUDGET' => 'idle' }, [*rake, 'spec:parallel']],
       ['smoke', {}, %w[bundle exec rspec --tag smoke]],
       ['golden', {}, [*rake, 'golden:check']],
-      ['soak', {}, [:soak, soak_session, soak_relation, base]],
+      ['soak', {}, [:soak, soak_session, soak_relation, base, soak_history]],
     ]
   end
 
-  # The fuzz soak: session fuzz in 4 processes and relation fuzz in 2, on
+  # The fuzz soak: session fuzz in 4 processes, relation fuzz in 2, and
+  # history fuzz in 1, on
   # seeds from +base+ (fresh each day unless SOAK_BASE is given; printed
   # for repros), writing logs to +dir+.  Returns true when all pass.
-  def soak(session, relation, base, dir)
+  def soak(session, relation, base, history, dir)
     jobs = []
     per = (session / 4.0).ceil
     4.times { |i| jobs << ['session', base + i * per, per, 'spec/lib/mb/sound/session_fuzz_spec.rb'] } if session > 0
     rper = (relation / 2.0).ceil
     2.times { |i| jobs << ['relation', base + 500 + i * rper, rper, 'spec/lib/mb/sound/relation_fuzz_spec.rb'] } if relation > 0
+    jobs << ['history', base, history, 'spec/lib/mb/sound/history_fuzz_spec.rb'] if history > 0
     pids = jobs.each_with_index.map do |(kind, b, n, spec), i|
       log = File.join(dir, "soak_#{kind}_#{i}.txt")
       puts "merge:batch: #{kind} fuzz FUZZ_BASE=#{b} FUZZ=#{n} -> #{log}"

@@ -528,11 +528,22 @@ module MB
           landings
         end
 
-        # Turns the knobs in +landings+ (from .follow_params) to their
-        # values at whole note +time+ (the new graph's landing), each
-        # journaled in the command running now.
-        def land(session, landings, time)
-          landings.each { |k, v| session.turn_with_sound(k, v, time, build: true) unless v == standing_value(k) }
+        # Turns the knobs in +landings+ (from .follow_params, .deferring) to
+        # their values at whole note +time+ (the new graph's landing; +after+
+        # its start: Session#turn_with_sound), each journaled in the command
+        # running now.
+        def land(session, landings, time, after: nil)
+          landings.each { |k, v| session.turn_with_sound(k, v, time, after: after) unless v == standing_value(k) }
+        end
+
+        # The number build knob +k+ has in the sound being built
+        # (GraphNode.build_value): a turn of it, what the new patch gives it
+        # (.deferring), what a line before it queued to land, or its own.
+        # (init's sync on, then the init voice given again with other settings:
+        # the knob went to 0 at the bar, over a voice built synced.)
+        def build_number(k)
+          return k.build_value if k.build_turned?
+          (pending = Thread.current[:mb_sound_knob_landings]) && pending[k] || k.session&.landing_turn(k)&.first || k.build_value
         end
 
         # The documents each named player's knobs were made for ({ Session
@@ -583,8 +594,12 @@ module MB
           reset = Thread.current[:mb_sound_knob_reset] || Session.context&.patch_track&.[](3)&.include?(kname)
           carry = !reset && !pending&.key?(existing) && !untouched?(existing) && (stands = standing_value(existing)).is_a?(Numeric) &&
                   spec.range.cover?(stands)
-          same = existing.spec.range == spec.range && existing.spec.curve == spec.curve
-          k = same ? existing : (session.knob(kname, default, range: nil, **opts) or return nil) # (range: nil: the default's range replaces the old one)
+          had = session.sound_spec(existing)
+          # (range: nil: the default's range replaces the old one)
+          k = if had.range == spec.range && had.curve == spec.curve then existing
+              elsif existing.implicit then session.knob(kname, default, range: nil, **opts) or return nil
+              else session.respec_sound(existing, default: default, range: nil, **opts)
+              end
           if pending&.key?(k)
             # (the same build again: its value was decided)
           elsif carry
@@ -640,6 +655,9 @@ module MB
           Internal.with_local(:mb_sound_knob_reset, true) { yield }
         end
 
+        # True inside .resetting: another instrument's build.
+        def resetting? = !!Thread.current[:mb_sound_knob_reset]
+
         # Runs the block collecting the values .knob_for gives reused knobs
         # into +list+ ({ knob => value }, yielded) instead of setting them
         # (see Arrangement#change_instrument, which turns them at the
@@ -681,6 +699,23 @@ module MB
           @preset_values ||= ObjectSpace::WeakKeyMap.new
         end
 
+        # What this module noted for the knobs named under track +name+ ({
+        # knob => [.written_value, its .preset_values number] }), for
+        # .restore_noted: part of the sound a refused line or an undo puts
+        # back (Session::Container#sound_state).
+        def noted(session, name)
+          prefix = "#{name}/"
+          session.knobs.each_value.select { |k| k.name.to_s.start_with?(prefix) }.to_h { |k| [k, [written_values[k], preset_values[k]]] }.compare_by_identity
+        end
+
+        # Puts back +notes+ (.noted).
+        def restore_noted(notes)
+          notes.each { |k, (written, preset)|
+            written.nil? ? written_values.delete(k) : written_values[k] = written
+            preset.nil? ? preset_values.delete(k) : preset_values[k] = preset
+          }
+        end
+
         # True if knob +k+ is where TrackKnobs last put it.
         def untouched?(k)
           v = preset_values[k]
@@ -691,11 +726,11 @@ module MB
 
         # The value knob +k+ has in the sound a new build follows: the one a
         # line before it queued to land with its own
-        # (Session::SoundEdits#landing_turn), else its value (the same
+        # (Session::SoundEdits#landing_turn), else its latest value (the same
         # instrument's line twice in a bar carried the cutoff of the sound
         # still playing).
         def standing_value(k)
-          k.session&.landing_turn(k)&.first || k.value
+          k.session&.sound_number(k) || k.latest_value
         end
 
         # Gives knob +k+ +value+: now (its next frame), or into the
@@ -704,7 +739,7 @@ module MB
           pending = Thread.current[:mb_sound_knob_landings]
           if pending
             pending[k] = value
-          elsif value != k.value
+          elsif value != k.latest_value
             k.set(value, frame: k.next_frame)
           end
         end

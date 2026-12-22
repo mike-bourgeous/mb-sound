@@ -394,7 +394,11 @@ module MB
         # as the parameter's cell.  Called by Session::Container before the
         # node's plans are installed (or with Plan.changed after), so a turn
         # never re-plans.
-        def attach_cell(name, cell, node = cell.get_sampler)
+        #
+        # +length+ says whether the cell holds a tempo length in the sound
+        # being built, where its Spec doesn't say so yet
+        # (Session::SoundEdits#sound_spec).
+        def attach_cell(name, cell, node = cell.get_sampler, length: nil)
           d = declared.fetch(name)
           raise ArgumentError, "#{graph_node_name}'s #{name} is an option: it takes no cell" unless d.writer
           if d.deliver?
@@ -406,7 +410,7 @@ module MB
           # made, so the node still prints as written, `env(0.002, 0.3, 0,
           # 0.2)`, not with `.set_time(:attack, knob(...))` chains; ux-test of
           # live knobs M3, friction 6 and bug 3)
-          Recipe.quietly { instance_exec(Declared.length_seconds(cell, node), &d.writer) }
+          Recipe.quietly { instance_exec(Declared.length_seconds(cell, node, length), &d.writer) }
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self
@@ -429,8 +433,11 @@ module MB
         # reader, `count:`, isn't: 1.3x a designed voice's cost); measured
         # bit for bit against the fixed length it replaced at 97, 120, and
         # 143 bpm.  Any other cell's reader as it is.
-        def self.length_seconds(cell, node)
-          return node unless cell.respond_to?(:spec) && cell.spec.param&.type == :duration
+        #
+        # +length+: see #attach_cell.
+        def self.length_seconds(cell, node, length = nil)
+          length = cell.respond_to?(:spec) && cell.spec.param&.type == :duration if length.nil?
+          return node unless length
 
           node * MB::Sound::Sequence::TempoNode.new(MB::Sound::Sequence::Duration.new(1), mode: :seconds)
         end

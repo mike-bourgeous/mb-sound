@@ -617,6 +617,10 @@ module MB
           @build_value.nil? ? @value : @build_value
         end
 
+        # True while a turn of this build knob rebuilds its tracks
+        # (#build_value=).
+        def build_turned? = !@build_value.nil?
+
         # See #build_value (nil: #value).
         attr_writer :build_value
 
@@ -703,6 +707,7 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
+          @cables_wired = nil # (how many were wired so far: Cable#wired)
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
@@ -790,6 +795,21 @@ module MB
             @bits = @spec.bits
             pair_on_source
           end
+          self
+        end
+
+        # Takes +spec+ whole, with the sound that lands now
+        # (Session::SoundEdits#turn_with_sound; made beforehand, so the
+        # render thread only swaps it in).  The knob keeps its value and its
+        # controller.
+        def land_spec(spec)
+          @lock.synchronize {
+            @spec = spec
+            [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
+            next unless @deliveries
+            @delivered = nil # (another list's nodes may follow it now: #takes_list?)
+            wake
+          }
           self
         end
 
@@ -1029,7 +1049,7 @@ module MB
             (@deliveries ||= ObjectSpace::WeakMap.new)[node] = name
           }
           v = latest_value
-          node.deliver_setting(name, delivered_value(v)) if v.is_a?(Numeric)
+          node.deliver_setting(name, delivered_value(v)) if v.is_a?(Numeric) && takes_list?(node, name)
           @lock.synchronize { @delivered = nil if @delivered != v; wake }
           self
         end
@@ -1037,12 +1057,6 @@ module MB
         # Stops #deliver_to for +node+.
         def undeliver(node)
           @lock.synchronize { @deliveries&.delete(node) }
-          self
-        end
-
-        # Stops #deliver_to for every node.
-        def stop_delivering
-          @lock.synchronize { @deliveries = @delivered = nil }
           self
         end
 
@@ -1054,7 +1068,17 @@ module MB
           @delivered = v
           x = delivered_value(v)
           list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
-          list.each { |node, name| deliver_one(node, name, x) }
+          list.each { |node, name| deliver_one(node, name, x) if takes_list?(node, name) }
+        end
+
+        # True if +node+'s setting +name+ has the choices this knob holds now.
+        # Two sounds may have other lists at one path (an instrument whose
+        # `filter` is another filter): each one's nodes follow the knob while
+        # it holds theirs, the one heard until the other lands.
+        private def takes_list?(node, name)
+          return true unless @spec.choices?
+          d = node.respond_to?(:declared) ? node.declared[name] : nil
+          d.nil? || !d.option? || d.param_for(node).range == @spec.param.range
         end
 
         # (this runs in the Session's knob walk, before any player: an error
@@ -1255,7 +1279,8 @@ module MB
         def settled_value(ramps: true)
           @lock.synchronize {
             return nil unless @segment.is_a?(Hold)
-            seg = @pending.select { |x| x.start <= @next_frame && !x.is_a?(Move) }.last
+            f = frame_to_come
+            seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last
             case seg
             when Hold then seg.value
             when Ramp then ramps ? seg.to : nil
@@ -1274,7 +1299,16 @@ module MB
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
         def moves_after_next_frame?
-          @lock.synchronize { @pending.any? { |x| x.start > @next_frame } }
+          @lock.synchronize { f = frame_to_come; @pending.any? { |x| x.start > f } }
+        end
+
+        # The next frame anything can read: a knob at rest doesn't count
+        # frames (#resting?), so its Session's where that is later (a turn
+        # and a line reading the knob typed in one gap between blocks: the
+        # line saw the number before the turn).
+        private def frame_to_come
+          f = @session.respond_to?(:frame) ? @session.frame : nil
+          f && f > @next_frame ? f : @next_frame
         end
 
         # True while the knob ramps, follows a node, or has changes queued

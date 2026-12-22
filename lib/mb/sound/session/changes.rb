@@ -70,13 +70,16 @@ module MB
         # subject when it was issued (the state it would replace, for undo
         # if it is cancelled before it lands).  +reissued+ is the change an
         # undo or redo issued this cancelled change again as (see
-        # Undo#reissue_change).  +sound+ is [knob, value] for a turn a new
-        # sound queued to land with it, and for an undo's restore of a knob:
-        # what a line typed before it lands builds on
-        # (SoundEdits#landing_turn).
+        # Undo#reissue_change).  +sound+ is a SoundEdits::Landing for a turn a
+        # new sound queued to land with it, and for an undo's restore of a
+        # knob: what a line typed before it lands builds on
+        # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
+        # was built for (Session#built_clip).  +knob+ is the knob a turn moves
+        # or a cable leaves: its name may be another's by the time it lands, or
+        # nobody's.
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound,
+          :reissued, :sound, :clip, :knob,
           keyword_init: true
         )
 
@@ -143,8 +146,10 @@ module MB
         # (see Take).
         #
         # With +hold+ (a Warming::WarmHold), the change waits in the queue
-        # until the hold is released, even if its time comes first.
-        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, &action)
+        # until the hold is released, even if its time comes first; with
+        # +follows+ (a queued Change), until that has landed, no earlier than
+        # it.
+        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, knob: nil, &action)
           raise IOError, 'Session is closed' if @closed
           raise ArgumentError, 'Pass a block to apply the change' unless action
 
@@ -184,7 +189,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows)
+                           follows: follows, knob: knob)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,
@@ -211,6 +216,7 @@ module MB
               c.time = pos if time.nil? || time < pos
               queue_change(c)
             end
+            lead_landings(c) if graph && START_KINDS.include?(kind)
           }
 
           Session.note_command_change(self, c)
@@ -249,12 +255,14 @@ module MB
           cancelled, kept = @render_lock.synchronize {
             list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }
             own, mine = list.partition { |c| c.entry&.source == :set }
+            # (what lands with a start goes with it)
+            mine += @changes.select { |c| landing?(c) && mine.any? { |x| x.equal?(c.follows) } }
             @changes -= mine
             mine.each { |c| c.entry = @journal.add(c.entry.with(status: :cancelled)) }
             [mine, own]
           }
           push_step(label, [], [], cancelled: cancelled) unless cancelled.empty?
-          [cancelled.map(&:entry), kept.map(&:entry)]
+          [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry), kept.map(&:entry)]
         end
 
         # Runs the block under the render lock (between buffers), e.g. to
@@ -365,6 +373,14 @@ module MB
           !f.nil? && @changes.include?(f)
         end
 
+        # True if a warm-up holds queued change +c+, or the start it follows.
+        def warm_held?(c)
+          h = c.hold
+          return true if !h.nil? && !h.released?
+          f = c.follows
+          !f.nil? && @changes.any? { |x| x.equal?(f) } && warm_held?(f)
+        end
+
         # Applies queued changes whose time is before +to+, each on its
         # exact sample.  Called by #process_buffer with the render lock held,
         # after scheduled blocks run (they may queue changes for this
@@ -389,8 +405,19 @@ module MB
               next
             end
             @changes.delete_at(i)
+            # (what follows it was passed over while it was held: from the
+            # start of the queue again, once it has landed)
+            followed = false
+            if i > 0
+              @changes.each do |x|
+                next unless x.follows.equal?(c)
+                followed = true
+                x.time = c.time if x.time < c.time
+              end
+            end
             idx = MB::M.max(Sequence::Transport.frame_at(c.time, from, per_sample), 0)
             commit_change(c, land_pos: MB::M.max(c.time, from), land_frame: @frame + idx, commits: stamp(from, frame: @frame), immediate: false)
+            i = 0 if followed
           end
         end
 

@@ -198,7 +198,7 @@ RSpec.describe('tempo-length envelope times as cells', :aggregate_failures) do
     MB::Sound::UI.define_singleton_method(:show) { |*_a, **_k| nil }
     $seconds = []
     MB::Sound::GraphNode::Declared.singleton_class.prepend(Module.new {
-      def length_seconds(cell, node) = super.tap { |n| $seconds << [cell, n.graph.find { it.is_a?(MB::Sound::Sequence::TempoNode) }] unless n.equal?(node) }
+      def length_seconds(cell, node, *) = super.tap { |n| $seconds << [cell, n.graph.find { it.is_a?(MB::Sound::Sequence::TempoNode) }] unless n.equal?(node) }
     })
     secs = -> { $seconds.map { |k, t| k.latest_value * t.value }.uniq }
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 500)
