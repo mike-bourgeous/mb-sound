@@ -86,7 +86,7 @@ module MB
           @learning = nil
           @learns = 0
           @state = {}
-          @toggles = {}
+          @toggles = {}.compare_by_identity # (knob => [last press, its frame]: #switch_position)
           @moved_by = {}
           @slots = {}
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
@@ -704,20 +704,23 @@ module MB
         # KRONOS's panel switches send 127 at one press and 0 at the next,
         # nothing at a release: his take of 2026-12-19).  Nil when nothing
         # changes.  A toggle flips from where the
-        # knob is; what the last press set counts instead only while that
-        # press (at frame +f+) hasn't reached the knob yet (two presses in
-        # one block).  So a console turn, an undo, or a rebind to another
-        # knob is read from the knob (knobs fixes 3, the round's
-        # adversarial review: a press after those did nothing).
+        # knob is; what the last press on that knob set counts instead only
+        # while that press (at frame +f+) hasn't reached the knob yet (two
+        # presses in one block, from one switch or from two bound to the
+        # knob).  So a console turn, an undo, or a rebind to another knob
+        # is read from the knob (knobs fixes 3, the round's adversarial
+        # review: a press after those did nothing), and two switches on one
+        # knob pressed in one block flip it twice (its second review,
+        # finding 21: the last press was kept by switch, so the second
+        # read the knob and flipped it the same way).
         def switch_position(b, k, on, f = nil)
           if b.button == :toggle || b.button == :unit_toggle
             return nil unless on || b.button == :unit_toggle
-            key = [b.device, b.address.key]
-            last = @toggles[key]
-            pending = last && last[1].equal?(k) && f && last[2] && last[2] >= k.next_frame
+            last = @toggles[k]
+            pending = last && f && last[1] && last[1] >= k.next_frame
             prev = pending ? last[0] : k.spec.position(k.latest_value).to_f >= 0.5
             target = !prev
-            @toggles[key] = [target, k, f]
+            @toggles[k] = [target, f]
             target ? 1.0 : 0.0
           else
             on ? 1.0 : 0.0

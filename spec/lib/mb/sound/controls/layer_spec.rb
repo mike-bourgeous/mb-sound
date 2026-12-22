@@ -211,6 +211,26 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       expect(k2.value).to eq(0.0)
       expect(k.value).to eq(1.0)
     end
+
+    # (the second review, finding 21: the last press was kept per switch,
+    # so a second switch's press in the same block read the knob, which
+    # the first hadn't reached yet, and flipped it the same way)
+    it 'flips a knob twice when two switches bound to it are pressed in one block' do
+      prof = controls::Profile.kronos
+      s = new_session
+      k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
+      s.controls.device('KRONOS', profile: prof)
+      a = prof.control(:switch9).address
+      b = controls::Address.from(cc: 20, channel: 1)
+      s.assign(:"t/sw", a, input: 'KRONOS', button: :toggle)
+      s.assign(:"t/sw", b, input: 'pads', button: :toggle)
+      s.midi_in('KRONOS').input = device_input(press(a, 0.21, 0.61))
+      s.midi_in('pads').input = device_input(press(b, 0.6105))
+      render(s, 14400) # 0.3 s: one press
+      expect(k.value).to eq(1.0)
+      render(s, 19200) # 0.7 s: one press on each switch, in one block
+      expect(k.value).to eq(1.0)
+    end
   end
 
   describe 'learn, unlearn, and the journal' do
