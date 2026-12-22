@@ -78,6 +78,9 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       minus = heard(effect { |x| x.multitap(0.0323, 0.0213, feedback: [-0.3, 0.2]).mono }, blocks: 4) { |s| knob(s, 'multitap/tap[0]/gain').spec.range }
       expect(minus.out.begin).to be_within(1e-9).of(-0.55)
       expect(minus.out.end).to eq(0)
+      # (a tap that isn't fed back has no gain to turn, and takes no share)
+      none = heard(effect { |x| x.multitap(0.0323, 0.0213, 0.01, feedback: [0.3, 0, nil]).mono }, blocks: 4) { |s| [0, 1, 2].map { |i| knob(s, "multitap/tap[#{i}]/gain")&.spec&.range } }
+      expect(none.out).to eq([0.0..1.0, nil, nil])
     end
 
     it 'saturates where the code gives more than 1, and dies away once turned back' do

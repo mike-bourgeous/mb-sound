@@ -202,7 +202,7 @@ module MB
         def self.gain_room(gains)
           turning = gains.map { |g| g if g.is_a?(Numeric) && g.real? && g != 0 }
           room = MB::M.max(1.0 - turning.compact.sum(&:abs), 0.0) / MB::M.max(turning.compact.length, 1)
-          turning.map { |g| g && (g < 0 ? -(g.abs + room) : 0.0)..(g < 0 ? 0.0 : g.abs + room) }
+          turning.map { |g| next if g.nil?; g < 0 ? (g - room)..0.0 : 0.0..(g + room) }
         end
 
         # The feedback gains of #multitap's +count+ taps for +feedback+ (see
