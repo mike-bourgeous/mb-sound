@@ -204,7 +204,6 @@ module MB::Sound
     scan_pad: -1.1,
     short_strings: -1.6,
     sine_sub: -2.1,
-    solo_cello: -3.5,
     sq80_chop: -0.5,
     sq80_classic: -0.9,
     sq80_flutter_pad: -2.0,

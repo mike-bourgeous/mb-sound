@@ -65,9 +65,9 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
     end
   end
 
-  it 'digs into the solo cello with aftertouch while the pitch wheel bends it' do
-    bent = render(:solo_cello, clip(bend: 0.5))
-    both = render(:solo_cello, clip(bend: 0.5, pressure: 1.0))
+  it 'opens the brass with aftertouch while the pitch wheel bends it' do
+    bent = render(:brass_section, clip(bend: 0.5))
+    both = render(:brass_section, clip(bend: 0.5, pressure: 1.0))
     expect(brightness(both)).to be > brightness(bent) + 1
   end
 

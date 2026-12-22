@@ -514,7 +514,7 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 
 ### Studio voices (`bin/synths/studio_voices.rb`)
 
-Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `solo_cello`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`, `chant_lead` (a sung syllable a note).  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
+Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`, `chant_lead` (a sung syllable a note).  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
 
 The struck and plucked strings are modal banks: `MB::Sound.studio_string` makes a mode list for `resonate` (each partial's level from where the string is struck or picked up, its own decay, piano stretch, two-stage decay), the strike is the note's trigger through a lowpass that velocity opens, and a short envelope on the key's release is the damper.  That costs less than a feedback loop per string and stays in tune.  Spec: `spec/bin/synths/studio_voices_spec.rb` (brightness by velocity, both wheels, both ends of every knob).
 

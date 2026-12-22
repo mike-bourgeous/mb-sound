@@ -77,7 +77,6 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # unison and the quality of a one-pole, which the calls that made them
     # don't take.
     [:chant_lead, 'sine', :frequency] => 'vibrato internals', [:chant_lead, 'sine', :phase] => 'vibrato internals',
-    [:solo_cello, 'sine', :frequency] => 'vibrato internals', [:solo_cello, 'sine', :phase] => 'vibrato internals',
     [:brass_section, 'sine', :frequency] => 'vibrato internals', [:brass_section, 'sine', :phase] => 'vibrato internals',
     [:chip_lead, 'sine', :frequency] => 'vibrato internals', [:chip_lead, 'sine', :phase] => 'vibrato internals',
     [:neon_poly, 'triangle', :frequency] => 'chorus LFO internals', [:neon_poly, 'triangle', :phase] => 'chorus LFO internals',

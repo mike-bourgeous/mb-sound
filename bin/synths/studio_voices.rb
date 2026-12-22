@@ -238,35 +238,6 @@ module MB::Sound
       out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 80, quality: 0.7).peq(330.hz => [2.db, 1.0], 2800.hz => [2.5.db, 0.8]) },
     },
 
-    solo_cello: {
-      about: 'Solo cello: one bowed string through a wooden body, gliding between overlapping notes, its vibrato arriving ' \
-             'late; velocity is bow weight, aftertouch digs in, and the mod wheel adds vibrato',
-      tags: %i[lead strings bowed mono expressive],
-      voices: 1,
-      level: 0.33,
-      knobs: {
-        attack: [0.08, 0.01..2.0, 'Bow attack in seconds'],
-        bow: [0.45, 0.0..1.0, 'Bow weight: 0 a dark flautando, 1 bright and gritty'],
-        vibrato: [0.22, 0.0..0.8, 'Vibrato depth in semitones (it arrives over the first second of a note)'],
-        air: [0.35, 0.0..1.0, 'Rosin: noise as the string slips, strongest at the start of a stroke'],
-        glide: [0.07, 0.0..0.6, 'Slide between overlapping notes in seconds'],
-        release: [0.2, 0.03..3.0, 'Release in seconds'],
-      },
-      build: ->(v, k) {
-        depth = k[:vibrato] * v.env(0.9, 0, 1, 0.3, gm: false).no_velocity + v.mod * 0.3
-        f = v.hz.glide(k[:glide], legato: true).transpose(drift(1.3, range: -0.03..0.03)).vibrato(5.4, depth: depth)
-        stroke = v.env(k[:attack], 0.5, 0.88, k[:release], gm: false).no_velocity.legato
-        weight = k[:bow] * 4 + v.velocity * 2.2 + v.aftertouch * 1.6 - 1.5
-        cut = 620 * 2 ** (v.keytrack * 0.5 + weight * v.env(k[:attack] * 1.4, 0.7, 0.75, 0.3, gm: false).no_velocity.legato)
-        string = f.saw.free
-        slip = (string * 0.5 + 0.5) ** 6
-        rosin = noise.filter(:bandpass, cutoff: 2600, quality: 0.6) * slip * k[:air] * (v.env(0.002, 0.11, 0.14, 0.08, gm: false).no_velocity * 2.2)
-        (string.filter(:lowpass, cutoff: cut.aclip(80, 14000), quality: 0.65) + rosin) * stroke * (v.velocity * 0.6 + 0.4)
-      },
-      out: ->(sig, _k, _notes) {
-        sig.filter(:highpass, cutoff: 65, quality: 0.8).peq(105.hz => [3.db, 2.5], 220.hz => [4.db, 3.0], 410.hz => [3.db, 3.0], 700.hz => [3.db, 2.0], 1300.hz => [-5.db, 1.2], 2600.hz => [6.db, 1.0])
-      },
-    },
 
     brass_section: {
       about: 'Brass section: three horns a note, scooping into pitch and brightening as they ' \
