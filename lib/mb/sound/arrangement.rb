@@ -1015,7 +1015,7 @@ module MB
         return [] if gone.empty?
 
         parts = (gone + Drums::KIT_PARTS).map(&:to_s)
-        unread.select { |kn| parts.include?(kn.to_s.delete_prefix("#{name}/").split('/').first) }
+        unread.select { |kn| parts.include?(Session::Name[kn].parts[1].to_s) }
       end
       private :still_drummed
 

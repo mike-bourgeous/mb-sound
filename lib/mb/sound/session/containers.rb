@@ -438,8 +438,8 @@ module MB
             @seen = nil
             # (what is inside a part: a kit's panel knobs, `snare/level`, are
             # there for every drum)
-            built = (@last_seen || []).filter_map { |x| x.to_s.split('/').then { |a| a[0] if a.length > 2 } }.to_set
-            missed = @overrides.reject { |x, o| o[:used] || (o[:part] && !built.include?(x.split('/').first)) }
+            built = (@last_seen || []).filter_map { |x| Name[x].parts.then { |a| a[0].to_s if a.length > 2 } }.to_set
+            missed = @overrides.reject { |x, o| o[:used] || (o[:part] && !built.include?(Name[x.to_sym].parts.first.to_s)) }
             late = @late || {}
             held = @held_lines || {}
             have = @candidates.dup
@@ -500,11 +500,11 @@ module MB
         # +parts+ are the first words of paths a build may lack (a kit's drums,
         # built where the clip plays them): a value for one that isn't there
         # waits for a build that has it.
-        def override(values, parts: [])
+        def override(values, parts = [])
           @lock.synchronize {
             values.each { |path, v|
               rel = Container.normal(path).to_s
-              @overrides[rel] = { value: v, used: false, part: parts.include?(rel.split('/').first) }
+              @overrides[rel] = { value: v, used: false, part: parts.include?(Name[rel.to_sym].parts.first.to_s) }
             }
           }
           self

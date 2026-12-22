@@ -77,7 +77,7 @@ module MB
               raise ArgumentError, "#{entry.head_path}.with(...) sets nodes inside its voices (#{inner.keys.join(', ')}), which a track holds for now: " \
                                    "track :name, clip, #{entry.head_path}.with(...)"
             end
-            c.override(inner, parts: kit_parts(entry))
+            c.override(inner, kit_parts(entry))
           end
           [source_for(entry, source), *rest, merged]
         end
