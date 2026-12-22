@@ -212,6 +212,13 @@ module MB
           @family_words ||= Set.new
         end
 
+        # Goes up with each declaration, so what a class has gathered from its
+        # superclasses is gathered again (ClassMethods#declared).
+        def self.version = @version ||= 0
+
+        # Called where a class declares something.
+        def self.declaring! = @version = version + 1
+
         # Every class that declares parameters (for guards and sweeps).
         def self.classes
           @classes ||= []
@@ -313,18 +320,27 @@ module MB
           # Families are apart (#declared_families): their members depend
           # on the node (GraphNode::Declared#declared).
           def declared
-            (superclass.respond_to?(:declared) ? superclass.declared : {}).merge(own_declared)
+            v, all = @all_declared
+            return all if v == Declared.version
+            all = (superclass.respond_to?(:declared) ? superclass.declared : {}).merge(own_declared).freeze
+            @all_declared = [Declared.version, all].freeze
+            all
           end
 
           # The families of this class and its superclasses ({ [family,
           # setting] => Family }).
           def declared_families
-            (superclass.respond_to?(:declared_families) ? superclass.declared_families : {}).merge(own_families)
+            v, all = @all_families
+            return all if v == Declared.version
+            all = (superclass.respond_to?(:declared_families) ? superclass.declared_families : {}).merge(own_families).freeze
+            @all_families = [Declared.version, all].freeze
+            all
           end
 
           private
 
           def note_declares
+            Declared.declaring!
             Declared.classes << self unless Declared.classes.include?(self)
           end
 
@@ -400,8 +416,11 @@ module MB
         # The value parameter +name+ holds as written: a number, or a node
         # (a knob's reader, an LFO, a Tee branch of either).
         def declared_value(name)
-          instance_exec(&declared.fetch(name).reader)
+          value_of_declared(declared.fetch(name))
         end
+
+        # #declared_value for a declaration of this node's at hand.
+        def value_of_declared(d) = instance_exec(&d.reader)
 
         # Makes the node read +node+ (a cell's reader) for parameter +name+
         # from its next block on, and remembers +cell+ (the GraphNode::Knob)
@@ -412,8 +431,14 @@ module MB
         # +length+ says whether the cell holds a tempo length in the sound
         # being built, where its Spec doesn't say so yet
         # (Session::SoundEdits#sound_spec).
-        def attach_cell(name, cell, node = cell.get_sampler, length: nil)
-          d = declared.fetch(name)
+        def attach_cell(name, cell, node = nil, length: nil)
+          attach_declared(declared.fetch(name), cell, node, length: length)
+        end
+
+        # #attach_cell for declaration +d+ of this node's (+node+ nil: a
+        # reader of the cell, made only where the setting reads one).
+        def attach_declared(d, cell, node = nil, length: nil)
+          name = d.name
           raise ArgumentError, "#{graph_node_name}'s #{name} is an option: it takes no cell" unless d.writer
           if d.deliver?
             Internal.yielding_to_render { instance_exec(&d.prepare) } if d.prepare
@@ -425,6 +450,7 @@ module MB
           # made, so the node still prints as written, `env(0.002, 0.3, 0,
           # 0.2)`, not with `.set_time(:attack, knob(...))` chains; ux-test of
           # live knobs M3, friction 6 and bug 3)
+          node ||= cell.get_sampler
           Recipe.quietly { instance_exec(Declared.length_seconds(cell, node, length), &d.writer) }
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)

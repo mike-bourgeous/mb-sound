@@ -695,12 +695,17 @@ module MB
           lanes.keys.each do |synth, keys|
             @adopted[synth] = true
             lane0 = @lane_keys[synth] = keys.map { |n, k| [n.class, k] }
+            # (what the first voice found holds for the others: SharedLane)
+            @shared = SharedLane.new unless overriding?
             made = GraphNode::Tee.collect_branches {
               lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, idx, lane0) }
             }
             synth.built_branches(made)
+            @shared = nil
           end
           lanes.synths.each(&:prepare_lanes)
+        ensure
+          @shared = nil
         end
 
         # Adopts lane +idx+ of +synth+ (its nodes +order+): +lane0+ ([class,
@@ -708,7 +713,11 @@ module MB
         # nodes read the same cells, matched by build order (the same
         # recorded calls in the same order).
         def adopt_lane(synth, order, idx, lane0)
-          keys = keys_for(order)
+          keys = @shared&.nodes(order) { |n| keyable?(n) }
+          if keys.nil?
+            keys = keys_for(order)
+            @shared&.first(order, keys)
+          end
           unless keys.map { |n, _| n.class } == lane0.map(&:first)
             # (a voice of another shape keeps its numbers: its knobs
             # can't be shared with voice 0's, and since every track's
@@ -1573,6 +1582,7 @@ module MB
             kind = node.named? ? :named : :role
             node.declared.each_value do |d|
               path = "#{key}/#{d.name}"
+              next if @shared && shared_cell?(node, d, path, split)
               d.option? ? adopt_option(node, d, path, kind, split) : adopt_param(node, d, path, kind, done, replan, split)
             end
             note_aliases(node, key)
@@ -1601,6 +1611,25 @@ module MB
           end
           @loops&.each(&:cells_attached!)
           @loops = nil
+        end
+
+        # Has +node+, in a voice after the first, read the cell that the first
+        # voice's node there got for declaration +d+ (at +path+), if the code
+        # wrote the same value here: what #adopt_param and #adopt_option
+        # would do, without finding it all again.
+        def shared_cell?(node, d, path, split)
+          k, value, entry, length = @shared.cell(d, path)
+          return false if k.nil? || !node.value_of_declared(d).eql?(value) || split[node]&.include?(d.name)
+          node.attach_declared(d, k, length: length)
+          @lock.synchronize { entry.note_node(node, d.name) }
+          true
+        end
+
+        # Notes for the voices to come that declaration +d+'s +value+ (a number
+        # or a choice the code wrote) is cell +k+'s at +path+.
+        def share_cell(d, path, k, value)
+          return if @shared.nil? || k.nil? || d.per_node?
+          @shared.add(d, path, [k, value, @lock.synchronize { @entries[Container.normal(path).to_sym] }, !d.option? && spec_of(k).param&.type == :duration])
         end
 
         # An option of +node+ at +path+: a cell stepping through its choices
@@ -1638,6 +1667,7 @@ module MB
           k = cell(path, param, at.to_f, kind, base: base) or return
           node.attach_cell(d.name, k)
           note(path, kind, k, node, d)
+          share_cell(d, path, k, v) if o.nil?
         end
 
         # Notes the other names of +node+'s parameters (at +key+).
@@ -1743,6 +1773,7 @@ module MB
             k = cell(path, param || d.param_for(node), v.to_f, kind)
             attach(node, d.name, k) unless k.nil?
             note(path, kind, k, node, d)
+            share_cell(d, path, k, v) if param.nil?
           elsif v.is_a?(MB::Sound::Sequence::Duration)
             # (a time written as a tempo length, `env(0.002, 1.n8, 0, 0.2)`:
             # a cell holding the length in whole notes, read in seconds at
@@ -2247,7 +2278,7 @@ module MB
         # Has parameter +name+ of +node+ read cell +k+, in seconds where the
         # sound being built holds a tempo length there.
         def attach(node, name, k)
-          node.attach_cell(name, k, k.get_sampler, length: spec_of(k).param&.type == :duration)
+          node.attach_cell(name, k, length: spec_of(k).param&.type == :duration)
         end
 
         # A panel knob (the instrument's param, :"lead/cutoff") as a cell:
@@ -2412,10 +2443,11 @@ module MB
           old = spec_of(k).param
           return if param.nil? || old.nil?
           return rechoose(k, param, written) if param.choices? && old.choices? && param.range != old.range
+          return if param.type == old.type && !@session.another_instrument?
           p = Container.widened(param, written)
           # (another instrument's parameter of that name goes where its own
           # does: a 909 kick's cutoff after an 808's, which reaches 0)
-          return if param.type == old.type && !(@session.another_instrument? && [p.range, p.curve] != [old.range, old.curve])
+          return if param.type == old.type && [p.range, p.curve] == [old.range, old.curve]
 
           @session.respec_sound(k, range: p.range, curve: p.curve, unit: p.unit, default: p.default)
         rescue StandardError
