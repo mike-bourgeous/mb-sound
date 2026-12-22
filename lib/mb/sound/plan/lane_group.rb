@@ -524,6 +524,8 @@ module MB
           return false unless @installations.any?(&:stale?) || generations_changed? || @groups.any?(&:dissolved?)
 
           refresh
+          # (the new groups start at this boundary too: LaneGroup#extra_read?)
+          @groups.each(&:end_block)
           true
         end
 
