@@ -28,6 +28,10 @@ default:
   file: 20
   example: 8
 files:
+  spec/lib/mb/sound/session/cable_chains_spec.rb:
+    file: 60
+    example: 8
+    reason: the slow tier plays about 300 short songs (0.07 s each), the orders of wiring, unwiring, undoing, and re-running the track with two and three cables on every kind of parameter (52 s alone at load 11 on the 7950X, 2026-12-22); 7 s without it
   spec/lib/mb/sound/demo_methods_spec.rb:
     file: 40
     example: 16

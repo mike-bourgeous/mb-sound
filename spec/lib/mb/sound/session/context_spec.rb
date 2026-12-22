@@ -54,6 +54,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_prime_realtime: 'Session#add around GraphNodeInput#prime: true for a realtime Session (SamplerVoice#prime_render builds every level)',
     mb_sound_script_declarations: 'ScriptRunner.declarations_of: the script being scanned',
     mb_sound_recipe: 'GraphNode::Recipe recording state',
+    mb_sound_plan_change_kind: 'Plan.changes_as: what the graph changes made in its block mean to the plans that run (a cable\'s: they follow it, or gather new inputs)',
     mb_sound_quiet_seconds: 'DelayMethods.quiet_seconds: no deprecation warning',
     mb_sound_quiet_levels: 'Decibels.quietly: no above-full-scale warnings',
     mb_sound_mastering: 'Mastering.building: trims and captured presets',

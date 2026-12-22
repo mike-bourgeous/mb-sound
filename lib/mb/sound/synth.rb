@@ -268,6 +268,12 @@ module MB
         @skip_generation = nil
         @lane_runs = nil
         @skip_position = nil
+        # (see #stream_time: its base, and the frames since at the current rate)
+        @time_start = nil
+        @time_frames = 0
+        @followers = nil # (#follow_lane: each lane's nodes, or nil)
+        @followed = nil # (the @time_frames each lane's were last moved at)
+        @handovers = nil # (#follow_handover)
         @rendered_clock = nil
         @grid_offset = nil
         @zeros = nil
@@ -280,6 +286,11 @@ module MB
         @boundary = nil
         @lane_sets = nil
         @boundary_cache = nil
+        @rewires = nil # (#rewire_lane)
+        @rewire_lock = Mutex.new
+        @unread = nil
+        @added = nil
+        @through = nil
         @clock_node = nil
         @skippable = nil
         @range = nil
@@ -327,6 +338,7 @@ module MB
           priority: priority, glide_mode: glide_mode, retrigger: ALLOCATOR_RETRIGGER.fetch(retrigger, retrigger),
           same_key: same_key, legato: legato
         )
+        @time_start = @allocator.position
 
         @notes = []
         @exact_lanes = !!exact_lanes
@@ -452,6 +464,48 @@ module MB
         @lane_graphs
       end
 
+      # Makes a live change to what +node+ of lane +idx+ reads (a cable
+      # landing or leaving), in the block, and returns the block's value.
+      # What the lane keeps in step while it is skipped (#boundary) follows
+      # from the change itself: the nodes +node+ no longer reads go, with
+      # what only they read, and those it reads now come, with theirs.
+      #
+      # Every live change of a lane's graph has to go through here.  The
+      # list was found once, as the synth was built: a branch of a
+      # controller's Tee that a cable on an envelope's time had replaced was
+      # still read while the lane slept, and stopped the track once it was
+      # destroyed; and the one in its place wasn't read (cable-rest-1).
+      # Walks the nodes that come and go only: the whole lane would take
+      # 0.45 ms of the render thread.
+      def rewire_lane(idx, node)
+        before = []
+        upstream(node) { |s| before << s }
+        ret = yield
+        after = []
+        upstream(node) { |s| after << s }
+        @rewire_lock.synchronize {
+          (@rewires ||= []) << [idx, node, before, after]
+          # (being built, on another thread: #setup_idle_skipping applies it)
+          apply_rewires if @boundary
+        }
+        ret
+      end
+
+      # False for a node lane +idx+ was built with or was given
+      # (#rewire_lane) and doesn't read any more.
+      def reads?(idx, node)
+        !@unread&.[](idx)&.key?(node.__id__)
+      end
+
+      # Lane +idx+'s nodes with the changes #rewire_lane has seen, or nil if
+      # it has seen none.
+      def rewired_graph(idx)
+        unread = @unread&.[](idx)
+        return nil if unread.nil? || (unread.empty? && !@added[idx])
+
+        [*@lane_graphs[idx], *@added[idx]].uniq(&:__id__).reject { |n| unread[n.__id__] }
+      end
+
       # Each lane's output nodes as the Synth reads them (sampler branches).
       def lane_output_nodes
         @lanes
@@ -482,6 +536,11 @@ module MB
       # GraphNode::SampleRateHelper), and of its highpass filters
       # (+:highpass+).
       def sample_rate=(rate)
+        if @time_start
+          @time_start = stream_time # (the frames so far were at the old rate)
+          @time_frames = 0
+          @followed&.fill(0)
+        end
         super
         @highpass&.each { |f| f.sample_rate = @sample_rate }
         self
@@ -560,6 +619,76 @@ module MB
         @skip_position
       end
 
+      # The time on the lanes' streams (Rational seconds) this synth has
+      # rendered up to: where its lanes started plus what it has rendered.
+      #
+      # The one answer to "where are the voices now?" for nodes joining
+      # them as they play (#follow_lane).  Asking the lanes' readers
+      # instead gave where a resampler had read ahead to, or where a click
+      # layer or a swapped slot had stopped; and the frame counts of idle
+      # skipping (#rendered_frames) go from synth to synth with a carried
+      # rebuild (Session::Carry), where this stays the synth's own
+      # (gc-exact-1).
+      def stream_time
+        @time_start + @time_frames / @sample_rate.to_r
+      end
+
+      # Has +nodes+ (Notes nodes on lane +idx+'s stream, or on the stream
+      # its controllers come from, that nothing else reads) follow the lane
+      # from here on: they start at #stream_time (Notes::Node#join), and
+      # are where the synth is whenever the lane reads them, whether it read
+      # them before, slept (#catch_up_lane), or runs a plan that doesn't
+      # know them yet (#keep_followers).  For the sources of a live cable on
+      # node +reader+ (GraphNode::Knob::MemberCable); the sub-lane +reader+
+      # is in, if any, moves them on while it sleeps and the lane doesn't.
+      # Call between buffers.
+      def follow_lane(idx, nodes, reader)
+        now = stream_time
+        nodes.each { |n| n.join(now) }
+        list = (@followers ||= Array.new(@allocator.lanes.length))
+        (@followed ||= Array.new(list.length, 0))[idx] = @time_frames
+        list[idx] = [*list[idx], *nodes].uniq(&:__id__)
+        @parts&.[](idx)&.each { |p| p.follow(nodes) if p.pauses?(reader) }
+        self
+      end
+
+      # Lets +nodes+ of lane +idx+ go (see #follow_lane).
+      def unfollow_lane(idx, nodes)
+        list = @followers or return self
+        list[idx] = (list[idx] || []).reject { |n| nodes.any? { |x| x.equal?(n) } }
+        list[idx] = nil if list[idx].empty?
+        @followers = nil if list.none?
+        @parts&.[](idx)&.each { |p| p.unfollow(nodes) }
+        self
+      end
+
+      # A live change of +node+ on lane +idx+ replaced +old+, branches of a
+      # controller's Tee, with +new+ ones (an envelope time's CC 72, 73, or
+      # 75 as a cable lands on it or leaves): the plan that runs reads the
+      # old ones until it is rebuilt, the new plan the new ones, and nothing
+      # reads the others meanwhile.  Both follow the lane as a cable's
+      # sources do (#follow_lane), until the old ones are destroyed.
+      #
+      # Before (gc-exact-1), the old ones were read only while the lane
+      # slept, and overflowed a few seconds after several changes; the new
+      # ones were brought up to time once the rebuild had landed, so a note
+      # in between played with an old value, and a worker a second late
+      # stopped the Session.
+      def follow_handover(idx, node, old, new)
+        list = ((@handovers ||= Array.new(@allocator.lanes.length))[idx] ||= [])
+        drop_handed_over(list) # (a synth that doesn't render never comes to #keep_handovers)
+        list << [node, old, new]
+        self
+      end
+
+      # Used by a sub-lane as it wakes at sample +pos+ of the synth, its
+      # lane awake: moves the branches of #follow_handover that pause with
+      # it (+part+) there.
+      def catch_up_handovers(idx, pos, part)
+        list = @handovers&.[](idx) or return
+        move_handovers(list.select { |node, *| part.pauses?(node) }, stream_time + (pos - @skip_position) / @sample_rate.to_r)
+      end
+
       # True if this Synth rendered a buffer in the last +within+ seconds
       # (MB::U.clock_now): a live member cable plans the lanes of Synths
       # that play now in C as it lands, leaving older builds a Session
@@ -575,6 +704,13 @@ module MB
       # NodeTraits; see #setup_idle_skipping).
       def skippable_lanes
         @skippable.each_index.select { |idx| @skippable[idx] }
+      end
+
+      # True while +node+ of lane +idx+ isn't computed: the lane is being
+      # skipped, or the sub-lane that +node+ is in, or the synth has yet to
+      # render at all (a track that waits for its bar).
+      def asleep?(idx, node)
+        @rendered_clock.nil? || !!@skipping&.[](idx) || !!@parts&.[](idx)&.any? { |p| p.asleep? && p.pauses?(node) }
       end
 
       # The indices of the lanes being skipped right now.
@@ -828,10 +964,14 @@ module MB
         end
         update_skippable
 
+        @lane_sets = sets
+
         # What a skipped lane still reads: its own Notes nodes, its
         # branches of Tees that others read (see #boundary), and its knob
         # readers
-        @boundary = graphs.each_with_index.map { |g, idx|
+        # (@through: by id, what each lane's own Notes nodes read)
+        @through = Array.new(@lanes.length) { {} }
+        boundaries = graphs.each_with_index.map { |g, idx|
           next [[], [], []] unless @skippable_base[idx]
 
           # Nodes read by other boundary nodes (e.g. a Glide's time input)
@@ -840,14 +980,13 @@ module MB
           # Notes; one read only by this lane, with no Tee, is this lane's
           # to keep in step (tracker-1: a one-voice synth's CC 7 lane fell
           # behind the timeline while its lane slept, so a clip's volume
-          # lane never reached the next note)
-          own = g.select { |n|
-            n.is_a?(Notes::Node) &&
-              (n.notes.equal?(@notes[idx]) || (n.notes.nil? && sets.each_with_index.none? { |set, j| j != idx && set[n.__id__] }))
-          }
+          # lane never reached the next note).  The sources of a cable wired
+          # before the synth was built are followed instead (#follow_lane).
+          follow = @followers&.[](idx) || []
+          own = g.select { |n| n.is_a?(Notes::Node) && lane_reads?(idx, n) }
           own.sort_by!.with_index { |n, i| [n.notes.nil? ? 1 : 0, i] } # (a lane's own node first: the clock below)
-          upstream = {}
-          own.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
+          upstream = @through[idx]
+          [*own, *follow].each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
           own.reject! { |n| upstream[n.__id__] }
 
           tee_branches = g.select { |n| n.is_a?(GraphNode::Tee::Branch) && !upstream[n.__id__] }
@@ -857,9 +996,14 @@ module MB
           knobs = g.select { |n| n.is_a?(GraphNode::Knob::Reader) && !upstream[n.__id__] }
           [own, tee_branches, knobs]
         }
-        @lane_sets = sets
         @boundary_cache = Array.new(@lanes.length)
-        @clock_node = @boundary.map { |own, _, _| own.find { |n| n.is_a?(Notes::Node) } }
+        @clock_node = boundaries.map { |own, _, _| own.find { |n| n.is_a?(Notes::Node) } }
+        @rewire_lock.synchronize {
+          @unread = Array.new(@lanes.length) { {} } # (#apply_rewires)
+          @added = Array.new(@lanes.length)
+          @boundary = boundaries
+          apply_rewires if @rewires
+        }
       end
 
       # The lanes that may sleep (+base+, from #setup_idle_skipping), unless
@@ -907,6 +1051,101 @@ module MB
         [nil, true]
       end
 
+      # Brings what skipped lanes read up to date with the changes
+      # #rewire_lane noted.  @lane_sets keeps every node a lane has had, so
+      # that one it let go of never looks like another lane's; @unread has
+      # those it doesn't read any more, by id.
+      def apply_rewires
+        list = @rewires
+        @rewires = nil
+        list.each do |idx, node, before, after|
+          set = @lane_sets[idx]
+          unread = @unread[idx]
+          next if unread[node.__id__] # (it left the lane before this)
+
+          own, branches, knobs = @boundary[idx]
+
+          # The nodes it reads now, down to those the lane has.  What the
+          # lane's own Notes nodes read (a Glide's time) is read through
+          # them, so it is kept in step by them alone.
+          here = {}
+          come = nil
+          through = @through[idx]
+          inside = through.key?(node.__id__) || own.any? { |o| o.equal?(node) }
+          after.each { |n| through[n.__id__] = true unless set[n.__id__] } if inside
+          queue = after
+          i = 0
+          while (n = queue[i])
+            i += 1
+            id = n.__id__
+            here[id] = true
+            next if set[id] && !unread[id]
+
+            set[id] = true
+            unread.delete(id)
+            (@added[idx] ||= []) << n
+            inside = through[id]
+            if !inside && (n.is_a?(GraphNode::Tee::Branch) || n.is_a?(GraphNode::Knob::Reader) || (n.is_a?(Notes::Node) && (inside = lane_reads?(idx, n))))
+              (come ||= []) << n
+            end
+            upstream(n) { |s|
+              through[s.__id__] = true if inside
+              queue << s
+            }
+          end
+
+          # Those it read before, and what only they read.  A node has one
+          # reader, or a Tee with a branch for each.
+          gone = nil
+          queue = before
+          i = 0
+          while (n = queue[i])
+            i += 1
+            id = n.__id__
+            next if here[id] || unread[id]
+            next if n.is_a?(GraphNode::Tee) && n.branches.any? { |b| set[b.__id__] && !unread[b.__id__] }
+
+            (gone ||= {})[id] = unread[id] = true
+            through.delete(id)
+            upstream(n) { |s| queue << s }
+          end
+
+          @added[idx]&.reject! { |n| gone[n.__id__] } if gone
+          next if !@skippable_base[idx] || (come.nil? && gone.nil?)
+
+          come ||= []
+          left = ->(list) { gone ? list.reject { |n| gone[n.__id__] } : list }
+          own = left.(own) + come.grep(Notes::Node)
+          @boundary[idx] = [own, left.(branches) + come.grep(GraphNode::Tee::Branch), left.(knobs) + come.grep(GraphNode::Knob::Reader)]
+          # (the list found from it stays, with the change, unless a Tee that
+          # others read changed: finding it again took 50 us a lane, a
+          # third of the landing at 32 voices)
+          cache = @boundary_cache[idx]
+          @boundary_cache[idx] =
+            if cache && cache[0].current? && come.none? { |n| n.is_a?(GraphNode::Tee::Branch) && read_elsewhere?(idx, n) }
+              [cache[0], left.(cache[1]) + come.reject { |n| n.is_a?(GraphNode::Tee::Branch) }]
+            end
+        end
+      end
+
+      # True if Notes node +n+ is lane +idx+'s to keep in step: its Notes'
+      # own, or a channel-wide one that no other lane reads; but not the
+      # nodes that follow the lane (#follow_lane), which keep_followers
+      # moves.
+      def lane_reads?(idx, n)
+        return false if @followers&.[](idx)&.any? { |f| f.equal?(n) }
+
+        n.notes.equal?(@notes[idx]) || (n.notes.nil? && @lane_sets.each_with_index.none? { |set, j| j != idx && set[n.__id__] })
+      end
+
+      # Yields each node that +n+ reads, a branch's Tee included.
+      def upstream(n)
+        yield n.owner_tee if n.is_a?(GraphNode::Tee::Branch)
+        return unless n.respond_to?(:sources)
+
+        n.sources.each_value { |s| yield s if s.respond_to?(:sample) || s.is_a?(GraphNode::Tee) }
+      end
+
       # The nodes skipped lane +idx+ still reads (see #setup_idle_skipping):
       # its own Notes nodes, its knob readers, and its branches of Tees
       # read elsewhere, by another lane or by a graph outside the synth
@@ -930,10 +1169,7 @@ module MB
         return cache[1] if cache && cache[0].current?
 
         watch = GraphNode::BranchWatch.new(tee_branches.map(&:owner_tee))
-        set = @lane_sets[idx]
-        shared = tee_branches.select { |n|
-          n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
-        }
+        shared = tee_branches.select { |n| read_elsewhere?(idx, n) }
         list = own + shared + knobs
         @boundary_cache[idx] = [watch, list]
 
@@ -941,9 +1177,15 @@ module MB
         # running; the frames slept so far go to the nodes that slept them)
         catch_up_lane(idx)
         read = {}.compare_by_identity
-        shared.each { |n| n.graph(include_tees: true).each { |u| read[u] = true } }
+        shared.each { |n| n.graph(include_tees: true).each { |u| read[u] = true } } unless @catch_base[idx].empty?
         @catch_ups[idx] = read.empty? ? @catch_base[idx] : @catch_base[idx].reject { |n, _| read[n] }.freeze
         list
+      end
+
+      # True if others than lane +idx+ read the Tee of its branch +n+.
+      def read_elsewhere?(idx, n)
+        set = @lane_sets[idx]
+        n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
       end
 
       # True if Tee branch +b+ was made while building the lanes and is in
@@ -989,8 +1231,16 @@ module MB
       end
 
       # Moves lane +idx+'s random streams (see #setup_idle_skipping) on
-      # over the frames it slept since they last caught up.
-      def catch_up_lane(idx)
+      # over the frames it slept since they last caught up, and the nodes
+      # following it (#follow_lane) to frame +offset+ of this buffer.
+      def catch_up_lane(idx, offset = 0)
+        list = @followers&.[](idx)
+        hand = @handovers&.[](idx)
+        if list || hand
+          now = stream_time + offset / @sample_rate.to_r
+          move_followers(list, now) if list
+          move_handovers(hand, now) if hand
+        end
         n = @slept[idx]
         return if n == 0
 
@@ -1331,10 +1581,81 @@ module MB
           shared&.end_block
         end
         @skip_position += count
+        @time_frames += count
+        keep_followers if @followers
+        keep_handovers if @handovers
         record_cells if cells? && (@skip_position + @grid_offset) % SKIP_GRID == 0
         check_end(any ? data : nil, @skip_position - count, @skip_position) if @last_event_frame
 
         any ? data : nil
+      end
+
+      # At a piece's end: moves the nodes following lanes (#follow_lane)
+      # that nothing read in it on to where the synth is.  Those of a
+      # sleeping lane follow every CATCH_UP_CHUNK frames, as its random
+      # streams do (#catch_up_lane), and as it wakes: every buffer, eight
+      # sleeping lanes with three cables cost 2.4% of the buffer's time.
+      def keep_followers
+        now = nil
+        idx = 0
+        while idx < @followers.length
+          list = @followers[idx]
+          if list && (!@skipping[idx] || @time_frames - @followed[idx] >= NodeTraits::CATCH_UP_CHUNK)
+            move_followers(list, now ||= stream_time)
+            @followed[idx] = @time_frames
+          end
+          idx += 1
+        end
+      end
+
+      # At a piece's end: moves the branches of #follow_handover to where
+      # the synth is, and lets go of those handed over.  After every piece,
+      # for sleeping lanes too (there are some only until a plan is
+      # rebuilt): what is left behind here can't be told once the next
+      # piece has begun, when SharedInputs has read the controllers ahead
+      # for all of it.
+      def keep_handovers
+        now = stream_time
+        @handovers.each_with_index do |list, idx|
+          next if list.nil?
+
+          move_handovers(list, now)
+          drop_handed_over(list)
+          @handovers[idx] = nil if list.empty?
+        end
+        @handovers = nil if @handovers.none?
+      end
+
+      # (lets go of those in +list+ whose old branches are destroyed)
+      def drop_handed_over(list)
+        list.reject! { |_, old, _| old.all? { |b| b.reader.nil? } }
+      end
+
+      # (reads the branches in +list+, #follow_handover's, that are behind
+      # stream time +time+ up to there)
+      def move_handovers(list, time)
+        list.each do |_, old, new|
+          [old, new].each do |branches|
+            branches.each do |b|
+              next if b.reader.nil?
+
+              src = GraphNode.climb_tee_tree(b)
+              behind = ((time - src.cursor) * src.sample_rate.to_r).round + b.unread
+              b.sample(behind) if behind > 0
+            end
+          end
+        end
+      end
+
+      # (moves the nodes in +list+ that are behind stream time +time+ there)
+      def move_followers(list, time)
+        i = 0
+        while i < list.length
+          n = list[i]
+          behind = time - n.cursor
+          n.advance((behind * n.sample_rate.to_r).round) if behind > 0
+          i += 1
+        end
       end
 
       # At a grid point: records each lane's level and quiet state over the
@@ -1422,7 +1743,7 @@ module MB
             next if wake.nil?
 
             @skipping[idx] = false
-            catch_up_lane(idx)
+            catch_up_lane(idx, o)
             @lane_runs[idx].reset(pos + o)
           end
 

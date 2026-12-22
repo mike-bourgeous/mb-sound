@@ -543,7 +543,9 @@ module MB
           end
           legacy_paths!(keys, order) if idx == 0
           adopt_keyed(keys, replan: replan, order: order)
-          wire_member_cables(synth, idx, order)
+          # (adopting gave a filter's plain input a strip with a level)
+          strips = order.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
+          wire_member_cables(synth, idx, order | strips)
         ensure
           @lanes_from = nil
         end
@@ -560,13 +562,13 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
-              at = [node, pname]
-              kn.cables.each do |cb|
-                next unless cb.member? && cb.attached?
-
-                # (a second cable on the knob nests around the first: on its map node's base)
-                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
-                at = [l.map, :base] if l
+              at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
+              waiting = kn.waiting_cables
+              # (one that lands meanwhile is attached by now)
+              late = waiting.reject { |cb| cb.prepare_more(*at) }
+              (kn.cables + late).uniq.each do |cb|
+                # (a second cable on the knob goes inside the first's map node: MemberCable#place)
+                cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
               end
             end
           end

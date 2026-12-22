@@ -311,6 +311,13 @@ module MB
           [spec]
         end
 
+        # Starts at the pressure +node+ (a Pressure on the same stream that
+        # has read it for longer) holds.
+        def start_from(node)
+          @pressure = node.value
+          self
+        end
+
         private
 
         def level
