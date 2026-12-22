@@ -687,6 +687,32 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(got.each_index.find { |i| got[i] != plain[i] }).to be_nil
     end
 
+    # (each held the cable's nodes for as long as the voice lived)
+    it 'lets go of the branches of cables taken out, on a voice that never sleeps' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      in_s = ->(&b) { MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&b) } }
+      in_s.() {
+        track(:held, events([0r, 1/8r, 45, 0.5], length: 1/2r).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(900) * v.amp_env(0.01, 0.1, 0.5, 0.05, gm: true) } }
+        bg :held
+      }
+      alive = -> { GC.start; ObjectSpace.each_object(MB::Sound::GraphNode::MapNode).count }
+      rounds = ->(n) {
+        n.times do
+          in_s.() { wire :"held/amp_env/decay", :velocity, 0.1 }
+          4.times { s.process_buffer }
+          in_s.() { unwire :"held/amp_env/decay/velocity" }
+          4.times { s.process_buffer }
+        end
+      }
+      rounds.(5)
+      before = alive.()
+      rounds.(50)
+      # (two voices, a map node each a round: 100 when all were held)
+      expect(alive.() - before).to be < 20
+    ensure
+      s&.close
+    end
+
     # (the same with voices that share the controller, every one of them
     # with the cable: once the old branches were gone, the controller itself
     # stayed behind, by what of a buffer the voices had slept)

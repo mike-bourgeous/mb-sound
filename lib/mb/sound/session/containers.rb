@@ -1297,6 +1297,13 @@ module MB
         # the panel or a signal holds the parameter.
         def place_override(node, d, path, kind, v, o, param)
           if (pk = GraphNode::Declared.knob_of(v))
+            # (this path's own cell, placed already: the other channel of a
+            # stereo call reads the same cable, `stereo.lp4(v.aftertouch.around(cut,
+            # 1.5.oct))`, whose set didn't load with the amount turned)
+            if pk.cell&.literal? && pk.cell.container.equal?(self) && pk.name.to_s == Name.join(@name, Container.normal(path)).to_s
+              note(path, kind, pk, node, d)
+              return true
+            end
             # (named: ux-test of live knobs M1b, friction 10)
             leaf = pk.name.to_s.delete_prefix("#{@name}/")
             raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"

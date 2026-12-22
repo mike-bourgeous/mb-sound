@@ -499,7 +499,11 @@ module MB
       def retain_branches(idx, branches)
         return if branches.empty?
 
-        ((@retained ||= {})[idx] ||= []).concat(branches)
+        list = ((@retained ||= {})[idx] ||= [])
+        # (those destroyed since go here, not only as the lane's list is
+        # found again: a voice that never sleeps never looks for it)
+        list.reject! { |b| b.reader.nil? }
+        list.concat(branches)
         @boundary_cache[idx] = nil if @boundary_cache
       end
 

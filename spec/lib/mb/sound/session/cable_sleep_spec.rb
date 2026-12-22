@@ -252,24 +252,39 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
     end
   end
 
-  it 'is on from the first sample of a track that was waiting for its bar as the cable was wired' do
+  # The first 180 blocks from a track that waits for its bar, with +ops+ run
+  # at a block each while it waits.
+  def waiting(ops = {}, &written)
     clip = MB::Sound.events([0r, 1/8r, 45, 0.3], [1/2r, 1/8r, 52, 0.95], length: 1r).loop
-    renders = [->(v) { v.velocity }, nil].map { |written|
-      s = lead([], voices: 2, clip: clip, &written)
-      run(s) {
-        stop :lead
-        seek 1.2r
-        track(:pad, seq(rest).loop) { |c| c.synth(voices: 1) { |v| v.hz.sine * v.amp_env } }
-        bg :pad
-        bg :lead, at: :bar
-      }
-      10.times { s.process_buffer }
-      run(s) { wire :"lead/lp4/cutoff", :velocity, 2.oct } unless written
-      180.times.map { s.process_buffer[0].dup }
+    s = lead([], voices: 2, clip: clip, &written)
+    run(s) {
+      stop :lead
+      seek 1.2r
+      track(:pad, seq(rest).loop) { |c| c.synth(voices: 1) { |v| v.hz.sine * v.amp_env } }
+      bg :pad
+      bg :lead, at: :bar
     }
-    diff, peak = compare(*renders, 0)
+    200.times.map { |i|
+      ops[i]&.then { |op| run(s, &op) }
+      s.process_buffer[0].dup
+    }
+  end
+
+  it 'is on from the first sample of a track that was waiting for its bar as the cable was wired' do
+    wired = { 10 => proc { wire :"lead/lp4/cutoff", :velocity, 2.oct } }
+    diff, peak = compare(waiting { |v| v.velocity }, waiting(wired), 0)
     expect(peak).to be > 0.02
     expect(diff).to eq(0)
+  end
+
+  it 'leaves nothing of a cable taken out again while its track waits for its bar' do
+    plain = waiting
+    { unwire: proc { unwire :"lead/lp4/cutoff/velocity" }, undo: proc { undo } }.each do |label, out|
+      got = waiting({ 10 => proc { wire :"lead/lp4/cutoff", :velocity, 2.oct }, 30 => out })
+      diff, peak = compare(plain, got, 0)
+      expect(peak).to be > 0.02
+      expect(diff).to eq(0), label.to_s
+    end
   end
 
   # (the voice is built again, the cable with it: its pressure node was
