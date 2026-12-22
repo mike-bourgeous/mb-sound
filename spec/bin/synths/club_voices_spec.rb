@@ -128,7 +128,7 @@ RSpec.describe('bin/synths/club_voices.rb') do
   end
 
   # (key sync restarting a sounding oscillator steps the wave: a click)
-  %i[garage_bass].each do |name|
+  %i[garage_bass log_drum].each do |name|
     it "glides #{name} between touching notes without a step" do
       # The largest sample-to-sample step around the second of two touching
       # notes, against the same note struck from silence

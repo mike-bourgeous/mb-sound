@@ -18,6 +18,8 @@
 #                and a key click; low for bass lines, higher for stabs
 #   garage_bass  a hollow FM warp over a clean sine sub, one voice with
 #                glide: short 2-step lines, and long bending ones
+#   log_drum     a wooden knock falling onto a clipped low sine: a bass line
+#                played on a drum
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -108,6 +110,33 @@ module MB::Sound
           mids = channels(warped.(0.0), warped.(0.07)).width(k[:width]).filter(:highpass, cutoff: 150, quality: 0.7).filter(:lowpass, cutoff: 5200, quality: 0.6)
           sub = f.sine.reset(start) * k[:sub] * amp * 0.75
           (mids * amp * 1.1).softclip(0.35, 0.8) * 0.7 + channels(sub, sub)
+        }
+      },
+    },
+
+    log_drum: {
+      about: 'A log drum: a hollow wooden knock falling onto a low, softly clipped tone that rings like a drum; ' \
+             'a bass line and its percussion in one, one voice, gliding between touching notes',
+      tags: %i[bass house pitched wooden],
+      knobs: {
+        drop: [14.0, 0.0..36.0, 'Semitones the pitch falls onto the note'],
+        knock: [0.6, 0.0..1.5, 'Wooden knock at the strike'],
+        decay: [1.2, 0.15..5.0, 'Seconds a note rings', CLUB_SECONDS],
+        drive: [2.6, 0.5..10.0, 'Gain into the soft clipper: the hollow buzz', CLUB_RATIO],
+        cutoff: [2600.0, 150.0..9000.0, 'Lowpass in Hz', CLUB_HZ],
+        glide: [0.07, 0.0..0.5, 'Glide between touching notes in seconds'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 1, legato: :touching) { |v|
+          hand = club_hand(v)
+          start = v.trigger(legato: true)
+          f = v.hz.glide(k[:glide], legato: true)
+          falling = f.transpose(v.env(0.0, 0.11, 0, 0.02, gm: false, curve: 40).sensitivity(0.5..1) * k[:drop])
+          index = v.env(0.002, 0.3, 0.06, 0.05, gm: false).sensitivity(0..1) * 1.6 + hand * 1.5
+          drum = falling.sine.reset(start).pm((falling.transpose(19.02).sine.reset(start) * index).radians)
+          knock = f.transpose(31).sine.reset(start) * v.env(0.001, 0.07, 0, 0.01, gm: false).sensitivity(0..1) * k[:knock]
+          amp = v.env(0.0015, k[:decay], 0, 0.09, gm: false).sensitivity(0.25..1)
+          ((drum + knock) * amp * k[:drive]).softclip(0.35, 0.9).lp4(k[:cutoff] * 2 ** hand, resonance: 0.15)
         }
       },
     },
