@@ -561,6 +561,9 @@ module MB
         # maintainer, 2026-10-30: "Always reset")
         had = @mutex.synchronize { @tracks[name] }
         prior = InstrumentPatch.entry_of(had&.patch)
+        # (the container's routes and numbers, for undo; #sound_change)
+        sound = had && (patch || entry) ? @session.container?(name)&.sound_state : nil
+        sound_after = {}
         # (the same kit given other settings on its line, L.kit.tr909.tune(-2)
         # after .tune(-6): they are where its knobs start again; kit-tune-1)
         reset = entry && had && (!InstrumentPatch.same_instrument?(prior, entry) || prior.given != entry.given)
@@ -633,13 +636,13 @@ module MB
         # lands in its command: Container#reset!)
         cells = reset && old ? @session.container_track(name) : nil
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
-          defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread, fresh: fresh, cells: cells) }
+          defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread, fresh: fresh, cells: cells, sound: [sound, sound_after]) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           # A redefined patch block rebuilds the playing graph, carrying its
           # state where it can and spilling over the rest (carry-1; the
           # maintainer, 2026-10-30: "Immediately or within 1 beat if working
           # on sound design; at the launch point if working from cue")
-          redefine_patch(tr, before, unread: unread, fresh: fresh)
+          redefine_patch(tr, before, unread: unread, fresh: fresh, sound: [sound, sound_after])
         else
           # (not playing after all: the knobs take their values now)
           landings.each { |k, v| k.set(v, frame: k.next_frame) unless v == k.value }
@@ -650,6 +653,7 @@ module MB
           @session.command("track #{name.inspect} redefined") {
             cells&.reset!&.land(@session)
             @session.note_undo_extra(self, before, undo_state)
+            sound_change(name, [sound, sound_after])
             drop_track_knobs(name, unread, fresh)
           } if before && old
           take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
@@ -669,6 +673,7 @@ module MB
           elsif c.inner then Session::Container.say(c.rerun!(panel: @session.designed_track?(name) ? nil : :carry))
           else c.sync!
           end
+          sound_after.replace(c.sound_state)
         end
         name
       ensure
@@ -832,10 +837,11 @@ module MB
 
       # Rebuilds track +tr+'s playing graph for its redefined patch block
       # (see #track): one Session#command, one undo step.
-      def redefine_patch(tr, before, unread: [], fresh: [])
+      def redefine_patch(tr, before, unread: [], fresh: [], sound: nil)
         @session.command("track #{tr.name.inspect} redefined") {
           rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true)
           @session.note_undo_extra(self, before, undo_state)
+          sound_change(tr.name, sound)
           drop_track_knobs(tr.name, unread, fresh)
         }
       end
@@ -850,16 +856,30 @@ module MB
       # it maps (+carry:+), as a redefined patch block does; another one
       # spills.  +cells+, the track's Container for a new instrument,
       # turns its cells to the new numbers there too (Container#reset!).
-      def change_instrument(tr, entry, before, landings = {}, carry: false, unread: [], fresh: [], cells: nil)
+      def change_instrument(tr, entry, before, landings = {}, carry: false, unread: [], fresh: [], cells: nil, sound: nil)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
           c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: carry, spill: true)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
           landings.each { |k, v| @session.turn(k.name, v, start_time: time, build: true) unless v == k.value }
           cells&.reset!&.land(@session, time)
           @session.note_undo_extra(self, before, undo_state)
+          sound_change(tr.name, sound)
           drop_track_knobs(tr.name, unread, fresh)
         }
       end
+
+      # Notes in the running command that track +name+'s sound changed:
+      # +sound+ is its container's state before it and a Hash that #track
+      # fills with the state after (Session::Container#sound_state), so undo
+      # brings back the routes and written numbers of the sound it brings
+      # back (after acid, house_bass, undo, acid's `env/decay` stayed a
+      # tempo length and refused seconds).
+      def sound_change(name, sound)
+        before, after = sound
+        c = before && @session.container?(name) or return
+        @session.note_undo_extra(c.sound_step, before, after)
+      end
+      private :sound_change
 
       # The knobs named under track +name+ (:"bass/cutoff") that +graph+,
       # the build of its new patch (PatchCheck), doesn't read, which a
@@ -1118,7 +1138,9 @@ module MB
         prefix = "#{name}/"
         fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
-        @session.forget_container(name) if had.nil?
+        # (a build refused once it was over, its insert's or its width's
+        # error, has changed the container already)
+        had.nil? ? @session.forget_container(name) : @session.container?(name)&.abandon_build
       end
       private :forget_failed_build
 
