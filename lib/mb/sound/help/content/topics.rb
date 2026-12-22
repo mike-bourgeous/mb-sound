@@ -646,6 +646,15 @@ module MB
         kick fitted to a recorded house beat, `L.kit.fit909_kick` on its
         own), with `tr909 except: :kick` leaving the 909's kick out.
 
+        `L.kit.modeled` is a kit of acoustic drums made of measured tones
+        and noise, no samples: a deep `snare`, a brighter `steel_snare` (a
+        grid's `electric_snare`), hats, a crash, and a deep kick, with the
+        909's rim, clap, toms, and ride.  The snares' `tune` is their pitch
+        in Hz and `wash` their noise: `steel_snare: { tune: 309, wash: 0.8
+        }`.  The hats' `full` goes from thin and clicky (-1) to full and
+        soft (1), and on to a bare tick (-2) and a swell (3): `closed_hat:
+        { full: -1 }`.  `borrow :modeled, :snare` lends one drum.
+
         Grids join two ways: bars with `|` in one grid (`bd: 'x...x... |
         x.x.x...'`), or whole grids in turn with `seq(verse, fill)`.
         Grid characters: `x` a hit, `X` an accent, `1` (softest) to `9`
@@ -714,6 +723,9 @@ module MB
       end
       example 'the 909 with the fitted kick' do
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
+      end
+      example 'a break on the modeled kit, with ghost notes' do
+        bg :try, L.kit.modeled.(grid(16, kick: 'X.x.......X.....', snare: '....X..3.3..X..3', hat: 'x.3.x.3.x.33x.3.').loop, closed_hat: { full: 0.5 }).at(-17.db)
       end
     end
 

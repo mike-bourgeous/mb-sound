@@ -1,0 +1,288 @@
+# The modeled acoustic drums (Drums::Modeled, L.kit.modeled): two snares, a
+# pair of hats, and a crash made of measured modes and shaped noise.
+RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
+  let(:entry) { MB::Sound::L.kit.modeled }
+  let(:design) { described_class.modeled }
+
+  # The samples of +node+ for +seconds+, in +buffer+-frame buffers.
+  def collect(node, seconds: 0.5, buffer: 800)
+    out = []
+    total = 0
+    while total < seconds * 48000 && (buf = node.sample(buffer))
+      out << buf.dup
+      total += buf.length
+    end
+    Numo::DFloat.cast(Numo::SFloat.hstack(out))[0...(seconds * 48000).round]
+  end
+
+  # One hit of +voice+ at full level (or +velocity+), +seconds+ long.
+  def hit(voice, seconds: 0.5, seed: 1, velocity: 1.0, buffer: 800, **settings)
+    note = design.voices.fetch(voice).gm.first
+    clip = MB::Sound.events([0r, 1 / 16r, note, velocity], length: 4r, performed: true)
+    collect(entry.(clip, seed: seed, voice => settings), seconds: seconds, buffer: buffer)
+  end
+
+  # Power (dB) of +x+ from +from+ to +to+ ms, or of its +range+ (Hz).
+  def level(x, from, to, range = nil)
+    seg = x[(from * 48).round...(to * 48).round]
+    return 10 * Math.log10((seg**2).mean + 1e-20) unless range
+    window = 0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(seg.length).seq * (2 * Math::PI / seg.length))
+    m = Numo::Pocketfft.rfft(seg * window).abs**2
+    hz = Numo::DFloat.new(m.length).seq * (48000.0 / seg.length)
+    10 * Math.log10(m[(hz >= range.begin) & (hz < range.end)].sum / seg.length**2 + 1e-20)
+  end
+
+  # The strongest frequency (Hz) of +x+ in +range+, from +from+ to +to+ ms.
+  def peak_hz(x, from, to, range)
+    seg = Numo::DFloat.zeros(96000)
+    len = ((to - from) * 48).round
+    seg[0...len] = x[(from * 48).round, len] rescue seg[0...len] = x[(from * 48).round...((from * 48).round + len)]
+    m = Numo::Pocketfft.rfft(seg).abs
+    a, b = (range.begin * 2).round, (range.end * 2).round
+    (m[a..b].max_index + a) / 2.0
+  end
+
+  it 'is a kit entry whose drums all play, ranged, pinned, and found' do
+    expect(entry).to be_a(MB::Sound::Library::Entry)
+    expect(entry.kind).to eq(:kit)
+    expect(entry.family).to eq(:machine)
+    expect(entry.head_path).to eq('L.kit.modeled')
+    expect(entry.location).to match(%r{\Alib/mb/sound/drums/modeled\.rb:\d+\z})
+    entry.params.each_value { |prm| expect(prm.range).to cover(prm.default), prm.name.inspect }
+
+    text = MB::Sound::Library::Pins.fingerprint_text(entry)
+    expect(text).to include('POWER_MODES', 'def steel_snare', '177.07', 'CRASH_SHIMMER', '51.328155') # (and the kick's)
+    expect(text).not_to include('clicky hat') # (nor the settings' descriptions)
+    expect(MB::Sound::Library.index.find('crash breakbeat').hits.map(&:entry)).to include(entry)
+
+    design.names.each { |v| expect(hit(v, seconds: 0.1).abs.max).to be_between(0.05, 2.0), v.inspect }
+  end
+
+  it 'routes GM and grid rows: the second snare, the pedal, and every hat' do
+    { snare: 38, electric_snare: 40, hat: 42, pedal_hat: 44, open_hat: 46, half_open_hat: 100, crash2: 57, high_tom: 50, ride_bell: 53 }.each do |row, note|
+      expect(design.voice_name(row)).to eq(design.voice_name(note)), row.inspect
+    end
+    expect(design.voice_name(40)).to eq(:steel_snare)
+    expect(design.voice_name(44)).to eq(:pedal_hat)
+    expect(design.voice_name(100)).to eq(:half_open_hat)
+    # (every GM note the 909 answers, this kit answers)
+    MB::Sound::Drums::TR909::GM_MAP.each_value { |notes| notes.each { |n| expect(design.voice_name(n)).not_to be_nil, n.to_s } }
+    expect(entry.(MB::Sound.grid(16, snare: 'x...', electric_snare: '..x.')).voices.keys).to eq(%i[snare steel_snare])
+  end
+
+  # The maintainer on the hats: "It would be nice to have knobs to go back
+  # to round 4 [a click over a thin body], or go further in this round 5
+  # direction [a soft chick with a body behind it]".
+  it 'takes the hats from a click to a body with full, about as loud all the way' do
+    %i[closed_hat open_hat].each do |voice|
+      sweep = [-1.0, -0.5, 0.0, 0.5, 1.0].map do |full|
+        xs = (1..3).map { |s| hit(voice, seed: s, full: full, seconds: 0.12) }
+        mean = ->(a, b) { 10 * Math.log10(xs.sum { |x| 10**(level(x, a, b) / 10) } / xs.length) }
+        { click: mean.(0, 1) - mean.(5, 20), held: mean.(80, 110) - mean.(5, 20), loud: mean.(0, 100) }
+      end
+      clicks = sweep.map { |s| s[:click] }
+      expect(clicks).to eq(clicks.sort.reverse), "#{voice} #{clicks.inspect}"
+      expect(clicks.first).to be > 2
+      expect(clicks[2]).to be_between(-9, -2) # (the acoustic kits' closed hats: -4 to -8)
+      expect(clicks.last).to be < -8
+      expect(sweep.last[:held] - sweep.first[:held]).to be > 3, voice.inspect
+      expect(sweep.map { |s| s[:loud] }.minmax.reduce(:-).abs).to be < 4, voice.inspect
+    end
+  end
+
+  # The maintainer on that knob: "What happens past -1 and 1?"  (By 4 the
+  # swell peaks a quarter of a second after the hit, so it stops at 3.)
+  it 'goes on past both ends of full: a shorter tick under -1, a later swell over 1' do
+    late, held, loud = [-2.0, -1.0, 1.0, 2.0, 3.0].map { |full|
+      xs = (1..4).map { |s| hit(:closed_hat, seed: s, full: full, seconds: 0.4) }
+      frames = Array.new(70) { |i| xs.sum { |x| 10**(level(x, i * 5, i * 5 + 10) / 10) } / xs.length }
+      top = frames.max
+      [frames.index(top) * 5, frames.rindex { |f| f > top / 100 } * 5, 10 * Math.log10(frames.first(20).sum)]
+    }.transpose
+    expect(late).to eq(late.sort)
+    expect(late[2]).to be <= 15
+    expect(late.last).to be_between(60, 130)
+    expect(held).to eq(held.sort)
+    expect(held[0]).to be < held[1] * 0.7
+    expect(loud.minmax.reduce(:-).abs).to be < 7
+    expect(hit(:closed_hat, seconds: 0.1, full: -3)).to eq(hit(:closed_hat, seconds: 0.1, full: -2.0))
+    expect(hit(:open_hat, seconds: 0.1, full: 4)).to eq(hit(:open_hat, seconds: 0.1, full: 3.0))
+  end
+
+  # The maintainer on the deep snare: "There is a ringing (definitely above
+  # 500, I'd guess 800 or 1500 ...)".  Its 1859 Hz mode rang for 3 s, the
+  # recording's for 0.7, so it stood alone in the tail.
+  it 'lets no tone of the deep snare ring on after the recording\'s' do
+    x = hit(:snare, seconds: 0.8, wires: 0, shell: 0, tick: 0)
+    [700..1000, 1000..1300, 1300..1700, 1700..2100, 2100..4000].each do |range|
+      expect(level(x, 500, 700, range) - level(x, 100, 300, range)).to be < -25, range.to_s
+    end
+  end
+
+  # The maintainer: "the default modeled kit should let the bass through on
+  # the kick unlike the DnB kicks that need to make room for the bass".
+  it 'has a kick with its low end: the most under 60 Hz, and short enough for a break' do
+    x = hit(:kick, seconds: 0.5)
+    expect(level(x, 0, 150, 30..60)).to be > level(x, 0, 150, 60..130)
+    expect(level(x, 0, 150, 60..130)).to be > level(x, 0, 150, 130..2000)
+    expect(level(x, 250, 350) - level(x, 0, 100)).to be < -18
+    # (over the snare, as in the maintainer's reference kit)
+    expect(level(x, 0, 100) - level(hit(:snare), 0, 100)).to be_between(2, 6)
+  end
+
+  # The maintainer picked this crash over one of 600 modes ("600 tones
+  # basically turn into noise"), and asked for its beating pairs one at a
+  # time: "isolate the tone pairs that were beating ... to figure out the
+  # actual frequency I'm hearing as out of place".
+  it 'rings the crash\'s doubled modes as beating pairs, and leaves out a row left out' do
+    rows = described_class::CRASH_METAL
+    pair = rows.find { |hz, *| hz == 1711.2 }
+    only = ->(metal) {
+      clip = MB::Sound.events([0r, 1 / 16r, 49, 1.0], length: 8r, performed: true)
+      kit = MB::Sound.kit(clip, seed: 1) {
+        voice(:crash, **MB::Sound::Drums::Modeled.params(:crash), gm: [49]) { |h|
+          MB::Sound::Drums::Modeled.crash(h, MB::Sound::Drums::Modeled.settings(h, :crash), metal: metal)
+        }
+      }
+      collect(kit, seconds: 2.5)
+    }
+    line = ->(x) { level(x, 300, 1300, 1706..1717) }
+    all, without = only.(rows), only.(rows - [pair])
+    expect(line.(all) - line.(without)).to be > 8
+    alone = all - without
+    # (its two tones are 1.1 Hz apart: they cancel once in 0.91 s)
+    expect(peak_hz(alone, 300, 1300, 1000..3000)).to be_within(1.5).of(1711.7)
+    dips = Array.new(40) { |i| level(alone, 300 + i * 40, 340 + i * 40) + i * 0.04 * 60 / (pair[2] * 2.4) }
+    expect(dips.max - dips.min).to be > 6
+  end
+
+  # The maintainer on the steel snare: "Knobs for the tuning and noise".
+  it 'has a tuning and a noise knob for the snares, alone or on a track' do
+    %i[snare steel_snare].each do |voice|
+      full, half, none = [1, 0.5, 0].map { |wash| hit(voice, seconds: 0.4, wash: wash) }
+      wires = [full, half].map { |x| level(x, 40, 200, 3000..12_000) }
+      expect(wires[0] - wires[1]).to be_within(1.5).of(6), voice.inspect
+      expect(none).to eq(hit(voice, seconds: 0.4, **(voice == :snare ? { wires: 0, shell: 0 } : { wires: 0, snap: 0, shell: 0 }))), voice.inspect
+      expect(entry.params.keys).to include(:"#{voice}/tune", :"#{voice}/wash")
+    end
+  end
+
+  it 'tunes the steel snare to its first design, and the deep snare to its recording' do
+    heads = { wires: 0, snap: 0, shell: 0, tick: 0, reso: 0, bend: 0 }
+    expect(peak_hz(hit(:steel_snare, **heads), 1, 40, 150..900)).to be_within(8).of(231.8)
+    expect(peak_hz(hit(:snare, wires: 0, shell: 0, tick: 0), 150, 450, 100..220)).to be_within(3).of(described_class::POWER_HZ)
+  end
+
+  it 'follows the kit tune, the note\'s velocity, and its settings as numbers or nodes, at any buffer size' do
+    a, b = [0, 12].map { |t|
+      clip = MB::Sound.events([0r, 1 / 16r, 38, 1.0], length: 4r, performed: true)
+      peak_hz(collect(entry.(clip, seed: 1, tune: t, snare: { wires: 0, shell: 0, tick: 0 })), 150, 450, 100..500)
+    }
+    expect(b / a).to be_within(0.03).of(2)
+
+    %i[snare steel_snare closed_hat crash].each do |voice|
+      settings = design.voices[voice].defaults
+      ref = hit(voice, seconds: 0.2)
+      expect(level(ref, 0, 100) - level(hit(voice, seconds: 0.2, velocity: 0.3), 0, 100)).to be_between(8, 20), voice.inspect
+      nodes = hit(voice, seconds: 0.2, **settings.transform_values { |v| v.to_f.constant })
+      expect(level(nodes - ref, 0, 200) - level(ref, 0, 200)).to be < -60, voice.inspect
+      [64, *slow_tier([1024])].each do |buffer|
+        expect((hit(voice, seconds: 0.2, buffer: buffer) - ref).abs.max).to be < 1e-4, "#{voice} at #{buffer}"
+      end
+    end
+  end
+
+  # (the DnB kick's review found its second hit unlike its first, and a
+  # Length for a setting raising)
+  it 'plays every hit of a loop alike, a soft hit after a loud one as softly, and takes typed settings' do
+    %i[snare steel_snare closed_hat].each do |voice|
+      # (the mean of eight seeds: the noise makes single hits differ by a dB
+      # or two, as a drummer's do)
+      loops_of = ->(row) { (1..8).map { |s| collect(entry.(design.grid(4, voice => row).loop, seed: s, voice => { decay: 0.15 }), seconds: 1) } }
+      mean = ->(xs, from) { xs.sum { |x| level(x, from, from + 100) } / xs.length }
+      even = loops_of.('XX..')
+      expect(mean.(even, 500)).to be_within(1.5).of(mean.(even, 0)), voice.inspect
+      expect(mean.(loops_of.('X3..'), 500)).to be_within(1.5).of(mean.(loops_of.('.3..'), 500)), voice.inspect
+    end
+
+    plain = hit(:snare, decay: 0.4, tune: 220.0, seconds: 0.2)
+    expect((hit(:snare, decay: 400.ms, tune: MB::Sound::A3, seconds: 0.2) - plain).abs.max).to be < 1e-4
+    expect(hit(:steel_snare, tone: 3.db, bend: 2.st, seconds: 0.2)).to eq(hit(:steel_snare, tone: 3.0, bend: 2.0, seconds: 0.2))
+    expect(entry.params[:"closed_hat/full"].description).to include('a swell (3)')
+    expect(entry.params[:"steel_snare/tone"].unit).to eq('dB')
+  end
+
+  # (the review: every hat went almost silent under .oversample, since a
+  # layer built and left out kept the hit's trigger from being oversampled;
+  # one spec of the whole kit passed without them)
+  it 'plays every drum oversampled, whole or with a layer turned off, near its level' do
+    cases = design.names.first(8).drop(1).to_h { |v| [v, [{}]] }
+    cases[:snare] += [{ wires: 0 }, { shell: 0 }]
+    cases[:steel_snare] += [{ reso: 0 }, { shell: 0 }]
+    cases[:closed_hat] += [{ full: 0.5 }]
+    cases[:crash] += [{ blast: 0 }]
+    expect(cases.keys).to eq(%i[snare steel_snare closed_hat half_open_hat open_hat pedal_hat crash])
+    cases.each do |voice, settings|
+      grid = design.grid(16, voice => 'X...')
+      settings.each do |s|
+        plain, over = [1, 2].map { |m|
+          xs = (1..3).map { |seed| entry.(grid, seed: seed, voice => s).then { |k| collect(m == 1 ? k : k.oversample(m), seconds: 0.15) } }
+          [[0, 20], [20, 150]].map { |from, to| xs.sum { |x| level(x, from, to) } / 3 }
+        }
+        # (noise spreads over the wider band: 3 dB either way)
+        plain.zip(over) { |a, b| expect(b).to be_within(5).of(a), "#{voice} #{s} #{plain} #{over}" }
+      end
+    end
+  end
+
+  # (the review: tune: 0, neutral on the hats and the crash, played the
+  # snare at +31 dBFS)
+  it 'holds settings to their ranges, and refuses semitones for a pitch in Hz' do
+    { snare: { tune: 0 }, steel_snare: { tune: 0.0.constant }, closed_hat: { full: -9 }, open_hat: { full: 9.0.constant } }.each do |voice, s|
+      expect(hit(voice, seconds: 0.1, **s).abs.max).to be < 3, voice.inspect
+    end
+    expect(hit(:snare, seconds: 0.1, tune: 0)).to eq(hit(:snare, seconds: 0.1, tune: 90.0))
+    expect { hit(:snare, tune: 5.st) }.to raise_error(ArgumentError, /in Hz, not semitones/)
+  end
+
+  # (the review: loading the kit on a track printed the plan layer's
+  # "folded 0 * x to 0" line)
+  it 'plays on a track without a warning' do
+    MB::Sound.rewind
+    warnings = MB::Sound::Plan.fold_warnings
+    MB::Sound::Plan.fold_warnings = :all # (not once per process)
+    s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false)
+    expect {
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:drums, entry)
+        MB::Sound.bg(:drums, design.grid(16, **design.names.to_h { |v| [v, 'x...'] }).loop, on: :now)
+      end
+      4.times { s.process_buffer }
+    }.not_to output(/folded.*(modeled|Drums::Modeled)|folded 0 \* x/).to_stderr
+  ensure
+    MB::Sound::Plan.fold_warnings = warnings
+    s&.close
+    MB::Sound.rewind
+  end
+
+  it 'chokes the open hats with the closed hat and the pedal' do
+    %i[closed_hat pedal_hat].product(%i[open_hat half_open_hat]).each do |by, open|
+      ring = design.grid(16, open => 'X...')
+      cut = design.grid(16, open => 'X...', by => '.X..')
+      x, y = [ring, cut].map { |g| collect(entry.(g, seed: 1, by => { level: 0 }), seconds: 0.4) }
+      expect(level(y, 200, 300) - level(x, 200, 300)).to be < -40, "#{open} by #{by}"
+    end
+  end
+
+  it 'plays the same borrowed, records and saves as kit { borrow :modeled }, and lends one drum' do
+    beat = MB::Sound.grid(16, snare: 'X...', hat: 'x.x.')
+    k = entry.(beat, seed: 1)
+    expect(k.to_ruby).to include('{ borrow :modeled }')
+    text = MB::Sound::GraphIO.dump(k)
+    ref = collect(k)
+    expect((collect(MB::Sound::GraphIO.load(text)) - ref).abs.max).to eq(0)
+    expect((collect(MB::Sound.kit(beat, seed: 1) { borrow :modeled }) - ref).abs.max).to eq(0)
+    mine = MB::Sound.kit { borrow :modeled, :snare, :closed_hat; tr909 :kick }
+    expect(mine.names).to eq(%i[snare closed_hat kick])
+  end
+end

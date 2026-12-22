@@ -118,7 +118,7 @@ One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB
 
 ### [Drum machines](drums.md)
 
-`tr808(source, **knobs)`, `tr909(source, **knobs)`, and kit builder designs (`kit { voice :kick do |h| ... end }`, `Drums::Machine`/`Hit`) are `Drums::Kit`s of resonator, metal, noise, and sample voices played by grids or MIDI, with per-voice knob Hashes, accents, chokes, flams, `outputs: :separate`; idle voices sleep on the 800-sample grid (same output at any buffer size).  Any kit tunes as a whole on its creation line (`track :drums, L.kit.tr909.tune(-6)`), takes voice settings without a clip (`L.kit.tr909.(kick: { decay: 0.8 })`), and `.transpose(2)` moves rhythms onto other drums; drum machine tracks get `:"drums/tune"` and per-drum knobs (`:"drums/kick/decay"`).  Fitted voices: `L.kit.fit909_kick`.
+`tr808(source, **knobs)`, `tr909(source, **knobs)`, and kit builder designs (`kit { voice :kick do |h| ... end }`, `Drums::Machine`/`Hit`) are `Drums::Kit`s of resonator, metal, noise, and sample voices played by grids or MIDI, with per-voice knob Hashes, accents, chokes, flams, `outputs: :separate`; idle voices sleep on the 800-sample grid (same output at any buffer size).  Any kit tunes as a whole on its creation line (`track :drums, L.kit.tr909.tune(-6)`), takes voice settings without a clip (`L.kit.tr909.(kick: { decay: 0.8 })`), and `.transpose(2)` moves rhythms onto other drums; drum machine tracks get `:"drums/tune"` and per-drum knobs (`:"drums/kick/decay"`).  Fitted voices: `L.kit.fit909_kick`; acoustic drums: `L.kit.modeled`.
 
 ### [Sampler](sampler.md)
 
