@@ -3,8 +3,8 @@
 graph 37,
   name: "pump_organ",
   kind: :synth,
-  saved: "2026-12-22T21:50:22Z",
-  mb_sound: "0.12.0.usegit (2928c27)",
+  saved: "2026-12-22T22:31:08Z",
+  mb_sound: "0.12.0.usegit (b23587b)",
   from: "bin/synths/ambient_voices.rb",
   description: "A small reed organ with tired bellows: two ranks of reeds a slow beat apart and one an octave up, the pitch and the light sagging whenever the wind does.  Harder notes speak sooner and brighter; the mod wheel and aftertouch open the swell box.",
   tags: [:keys, :organ, :reed, :warm],
@@ -18,7 +18,7 @@ param :cutoff, (200.0..8000.0).at(1100.0), description: "Brightness: the case's 
 param :attack, (0.005..4.0).at(0.09), description: "Seconds a reed takes to speak"
 param :release, (0.02..6.0).at(0.35), description: "Release in seconds"
 
-synth(Notes.new(midi), voices: 8, retrigger: :reuse) { |v|
+synth(midi, voices: 8) { |v|
   sig = v.velocity
   env = v.env(attack * (1.6 - sig), 0, 1, release, gm: false).no_velocity
   sig2 = drift(1.7, range: 0..0.16)

@@ -3,8 +3,8 @@
 graph 37,
   name: "overtone_dance",
   kind: :synth,
-  saved: "2026-12-22T21:50:21Z",
-  mb_sound: "0.12.0.usegit (2928c27)",
+  saved: "2026-12-22T22:31:07Z",
+  mb_sound: "0.12.0.usegit (b23587b)",
   from: "bin/synths/ambient_voices.rb",
   description: "A drone whose overtones dance: up to five of them whistle over the same two old oscillators, stepping in turn, resting on octaves, fifths, and thirds, then straying to sevenths, ninths, and notes between the keys and coming home.  The tension knob is how far they stray at the top of each arc, and the mod wheel and aftertouch push them there; velocity is how loud they sing.",
   tags: [:pad, :drone, :harmonics, :evolving, :generative],
@@ -19,7 +19,7 @@ param :focus, (0.0..1.0).at(0.6), description: "How far the overtones stand out 
 param :cutoff, (80.0..6000.0).at(400.0), curve: :exp, unit: "Hz", description: "Lowpass on the drone under them in Hz, at C3"
 param :release, (0.05..15.0).at(3.5), curve: :exp, unit: "s", description: "Release in seconds"
 
-synth(Notes.new(midi), voices: 3, retrigger: :reuse) { |v|
+synth(midi, voices: 3) { |v|
   sig = v.freq
   sig2 = drift(0.07, range: -0.2..0.2, smooth: :smoothstep, from: 0.0)
   sig3 = drift(0.05, range: -0.2..0.2, smooth: :smoothstep, from: 0.0)

@@ -591,10 +591,10 @@ module MB::Sound
       [name, value.is_a?(Numeric) ? value.to_f.constant.named(name.to_s) : value]
     }
     k = k.merge(s[:prepare].call) if s[:prepare]
-    # (one Notes for the voices and what follows them, so a saved document
-    # reads the wheel from any MIDI source it is given)
-    notes = Notes.new(midi)
-    out = synth(notes, voices: voices || s[:voices], retrigger: s[:retrigger] || :reuse) { |v| s[:build].call(v, k) * s[:level] }
+    # (one Notes for the voices and what follows them, when something does, so
+    # a saved document reads the wheel from any MIDI source it is given)
+    notes = s[:out] ? Notes.new(midi) : midi
+    out = synth(notes, voices: voices || s[:voices], **s.slice(:retrigger)) { |v| s[:build].call(v, k) * s[:level] }
     out = s[:out].call(out, k, notes) if s[:out]
     s[:tape] ? ambient_tape(out.stereo, wear: k[:wear]) : out
   end

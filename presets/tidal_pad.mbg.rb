@@ -3,8 +3,8 @@
 graph 37,
   name: "tidal_pad",
   kind: :synth,
-  saved: "2026-12-22T21:50:21Z",
-  mb_sound: "0.12.0.usegit (2928c27)",
+  saved: "2026-12-22T22:31:08Z",
+  mb_sound: "0.12.0.usegit (b23587b)",
   from: "bin/synths/ambient_voices.rb",
   description: "A pad of plain tones that beat instead of chorusing: every note is the same few beats a second wide from bottom to top, as a tuner would set it, and its root, middle, and air rise and fall on tides of their own that never line up.  Velocity and the mod wheel or aftertouch bring up the air; the evolve knob lets other notes drift through each one.",
   tags: [:pad, :slow, :evolving, :soft, :warm],
@@ -18,7 +18,7 @@ param :evolve, (0.0..1.0).at(0.0), description: "How much other notes come and g
 param :attack, (0.01..12.0).at(1.6), description: "Attack in seconds"
 param :release, (0.05..20.0).at(4.0), description: "Release in seconds"
 
-synth(Notes.new(midi), voices: 6, retrigger: :reuse) { |v|
+synth(midi, voices: 6) { |v|
   sig = v.freq
   sig2 = v.lfo(tide / 29.9, shape: :sine, sync: :random)
   sig3 = sig2.at(0.65..1.0)

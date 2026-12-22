@@ -3,8 +3,8 @@
 graph 37,
   name: "rain_chord",
   kind: :synth,
-  saved: "2026-12-22T21:50:22Z",
-  mb_sound: "0.12.0.usegit (2928c27)",
+  saved: "2026-12-22T22:31:09Z",
+  mb_sound: "0.12.0.usegit (b23587b)",
   from: "bin/synths/ambient_voices.rb",
   description: "Rain that falls on whatever chord you hold: each key is a small roof, drops landing on its note, its octave, and its twelfth by chance, some left, some right; let go and the last ones ring out.  Velocity is the size of the drops; the mod wheel and aftertouch bring the downpour.",
   tags: [:pad, :pluck, :drops, :weather, :generative],
@@ -18,7 +18,7 @@ param :decay, (0.05..12.0).at(1.6), description: "Seconds each drop rings"
 param :attack, (0.005..10.0).at(0.4), description: "Seconds the rain takes to arrive"
 param :release, (0.01..12.0).at(1.2), description: "Seconds it takes to pass"
 
-synth(Notes.new(midi), voices: 6, retrigger: :reuse) { |v|
+synth(midi, voices: 6) { |v|
   env = v.env(attack, 0, 1, release, gm: false).no_velocity
   sig = 1 + (v.mod + v.aftertouch).aclip(0, 1) * 7
   sig2 = rate * sig * (env * 0.7 + 0.3)
