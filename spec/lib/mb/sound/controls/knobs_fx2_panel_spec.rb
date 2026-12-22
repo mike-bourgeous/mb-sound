@@ -55,7 +55,7 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
     expect(slots(s).first).to eq(:"lead/drive")
     count = s.knobs.length
 
-    run(s, 'track :lead, seq(R).loop, L.inst.tape_pad')
+    run(s, 'track :lead, seq(R).loop, L.inst.ring_mod_bell')
     expect(s.knobs.length).to eq(count) # (the case his swap hit, jungle_keys to acid then: the same count)
     pad = expected(s, :lead)
     expect(pad.first).not_to be_nil
