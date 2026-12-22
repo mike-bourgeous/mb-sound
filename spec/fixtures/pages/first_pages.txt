@@ -85,6 +85,7 @@ dnb_boom fx FX: softclip/threshold | reverb/mix | softclip/limit | reverb/highpa
 dnb_drums source KICK: - | - | - | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release | kick/env/retrigger
 dnb_drums source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 dnb_drums source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
+dnb_drums fx FX: compress/threshold | compress/attack | compress/release | compress/mix | compress/ratio | compress/makeup | - | -
 dnb_neuro source SOURCE: mix | detune | pulse/width | mix[2]/lfo.level | mix[2]/env.level | glide/time | spread | phase
 dnb_neuro filter FILTER: cutoff | diode/resonance | filter[2]/cutoff | filter[2]/quality | filter[1]/cutoff | filter[1]/quality | diode/drive | filter/cutoff
 dnb_neuro amp ENV: - | - | - | - | diode/cutoff/env/attack | decay | diode/cutoff/env/sustain | diode/cutoff/env/release

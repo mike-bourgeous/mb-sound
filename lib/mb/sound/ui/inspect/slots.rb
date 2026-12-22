@@ -365,9 +365,10 @@ module MB
             # True for a setting that goes behind the front pages.
             def detail?(k)
               e = @entry[k]
-              # (a kit's, by its voice's name: cymbals' oscillators, which
-              # the hats read too, are on a row of no voice)
-              return true if @voices && (v = @own[k]) && Settings.inner?(v)
+              # (a drum's, by its voice's name: a cymbal's oscillators, which
+              # the hats read too, are on a row of no voice; what a kit's voices
+              # share.  An effect after the kit is as any other)
+              return true if @voices && (v = @own[k]) && Settings.inner?(v) && (e.nil? || voice_of(Session::Name[k]) || e.row && @info.nodes[e.row].part)
 
               e ? e.relevance == Entries::DETAIL : (v = @own[k]) && Settings.inner?(v)
             end
