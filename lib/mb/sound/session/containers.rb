@@ -119,6 +119,11 @@ module MB
         # knob lock guards it.)
         attr_reader :table
 
+        # Those of them that were the Session's before ({ name => knob }; #own!):
+        # they go back to it where the line that gave them here is refused or
+        # undone (Sounds#take_sound).
+        attr_reader :taken_in
+
         # +after+ is the sound the track has when it gets this one: a controller
         # a knob of its name follows comes along, and with +cables+ (the same
         # instrument with other settings) its live cables do (#knob_made).
@@ -129,6 +134,7 @@ module MB
           @name = name.to_sym
           @inner = inner
           @table = {}
+          @taken_in = {}
           @after = after
           @keeps_cables = cables
           @overrides = {}
@@ -192,7 +198,7 @@ module MB
           amount = a.is_a?(GraphNode::Knob) ? @session.knob(Name.join(k.name, "#{cb.name}.amount"), nil, own: self, param: a.spec.param) : a
           amount.start_at(a.latest_value) if a.is_a?(GraphNode::Knob)
           mine = if cb.member?
-                   GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k))
+                   GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k)).attach_unbuilt!
                  else
                    GraphNode::Knob::Cable.new(name: cb.name, source: cb.source, amount: amount, curve: cb.curve)
                  end
@@ -2293,9 +2299,11 @@ module MB
 
         # Knob +k+, the Session's until now (a set document's line for one of
         # this sound's numbers, a knob of the user's that its code reads), is
-        # this sound's.
+        # this sound's: from the line that makes it the track's, while it is
+        # built aside (Sounds#with_new_sound).
         def own!(k)
-          @session.own_knob(k, self) unless k.sound || k.of_track
+          return k if k.sound || k.of_track
+          @session.adopt_knob(k, self)
           k
         end
 
@@ -2596,38 +2604,48 @@ module MB
         # it; Arrangement#track), unless `design` opened it.
         def forget_container(name)
           name = name.to_sym
-          newest_sound!(name, nil) unless @containers_lock.synchronize { @container_tracks.include?(name) }
+          return if @containers_lock.synchronize { @container_tracks.include?(name) }
+          c = newest_sound!(name, nil)
+          give_back_knobs(c) if c
         end
 
         # Takes the container named +name+ out, designed or not (#untrack:
         # the track's knobs go with it), in the running command, so undo
         # puts the same Container back (its knobs and cables with it)
-        # and redo takes it out again.  Returns the Container, or nil.
-        def drop_container(name)
+        # and redo takes it out again.  Its knobs named in +keep+ stay, as the
+        # Session's.  Returns the Container, or nil.
+        def drop_container(name, keep: [])
           name = name.to_sym
-          designed = @containers_lock.synchronize { @container_tracks.delete?(name) ? true : false }
-          c = newest_sound!(name, nil) or return nil
-          note_undo_extra(ContainerDrop.new(self, name), [c, designed], nil)
+          designed = @containers_lock.synchronize { @container_tracks.include?(name) }
+          c = container?(name) or return nil
+          drop = ContainerDrop.new(self, name, c, designed, c.table.slice(*keep).values)
+          drop.restore_undo_state(nil)
+          note_undo_extra(drop, c, nil)
           c
         end
 
-        # The undo participant of #drop_container: puts a container back
-        # ([Container, designed?]) or takes it out (nil).
+        # The undo participant of #drop_container: puts +sound+ back (with
+        # +designed+, as one `design` opened), or takes it out (nil), its knobs
+        # +kept+ the Session's meanwhile.
         class ContainerDrop
-          def initialize(session, name)
+          def initialize(session, name, sound, designed, kept)
             @session = session
             @name = name
+            @sound = sound
+            @designed = designed
+            @kept = kept
           end
 
           def restore_undo_state(state)
-            @session.send(:restore_container, @name, state)
+            @session.send(:restore_container, @name, state, @designed)
+            @kept.each { |k| state ? @session.own_again(k, @sound) : @session.keep_knob(k) }
           end
         end
 
         # (ContainerDrop's step)
-        def restore_container(name, state)
-          @containers_lock.synchronize { state && state[1] ? @container_tracks << name : @container_tracks.delete(name) }
-          newest_sound!(name, state&.first)
+        def restore_container(name, sound, designed)
+          @containers_lock.synchronize { sound && designed ? @container_tracks << name : @container_tracks.delete(name) }
+          newest_sound!(name, sound)
         end
         private :restore_container
 

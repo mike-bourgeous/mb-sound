@@ -267,8 +267,16 @@ module MB
 
         # Knobs bound to controllers (Destination#ccs): each sends its
         # position along its range (0..127) when it changes, on the frame it
-        # changes.  Knobs not defined yet are looked for every 32 buffers.
+        # changes.  Knobs not defined yet are looked for every 32 buffers, and
+        # all again when knobs come or go or another sound is heard, whose knob
+        # of the name it is from there (Session::Sounds).
         def follow_ccs(session, frame, count)
+          n = session.knob_generation
+          unless n == @cc_generation
+            @cc_generation = n
+            @cc_binds.each { |b| b[2] = nil }
+            @cc_look = 0
+          end
           look = (@cc_look -= 1) <= 0
           @cc_look = 32 if look
           i = 0
@@ -278,7 +286,7 @@ module MB
             k = b[2]
             if k.nil?
               next unless look
-              k = b[2] = session.knobs[b[0]] or next
+              k = b[2] = session.heard_view { session.knob_named(b[0]) } or next
             end
             v = k.read(frame, count)
             at = 0

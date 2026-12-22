@@ -68,7 +68,7 @@ module MB
 
             number = TurnGesture.number(value)
             turn = "turn #{entry.name.inspect}, #{number}"
-            line = session.knob_named(entry.name) || entry.line.nil? ? turn : "#{entry.line}, on: :now; #{turn}"
+            line = session.heard_view { session.knob_named(entry.name) } || entry.line.nil? ? turn : "#{entry.line}, on: :now; #{turn}"
             UI.run_line(line, session)
           end
         end

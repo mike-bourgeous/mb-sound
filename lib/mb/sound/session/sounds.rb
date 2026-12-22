@@ -44,7 +44,9 @@ module MB
           end
 
           def restore_undo_state(sound)
-            @session.newest_sound!(@name, sound)
+            was = @session.newest_sound!(@name, sound)
+            @session.give_back_knobs(was) if was
+            @session.take_knobs(sound) if sound
           end
         end
 
@@ -57,6 +59,10 @@ module MB
         # Runs the block with names under a track meaning the knobs of the sound
         # heard (see the module): for hands and what shows them.
         def heard_view(&block) = Internal.with_local(:mb_sound_names_mean, :heard, &block)
+
+        # Runs the block with names under a track meaning the knobs of the sound
+        # that plays at timeline position +time+: a scene's or a form's section's.
+        def names_at(time, &block) = Internal.with_local(:mb_sound_names_mean, time, &block)
 
         # Runs the block, a line that turns, wires, compares, or reverts, with
         # names meaning what the line means: typed, the newest sound's knobs;
@@ -121,6 +127,7 @@ module MB
         def take_sound(name, sound)
           old = newest_sound!(name, sound)
           sound.made!
+          take_knobs(sound)
           note_undo_extra(@sound_steps[name] ||= NewestStep.new(self, name), old, sound)
           old
         end
@@ -278,18 +285,38 @@ module MB
         # The names of the knobs in the tracks' sounds (Names#to_h).
         def sound_knob_names = sounds_meant.then { |list| @knob_lock.synchronize { list.flat_map { |c| c.table.keys } } }
 
-        # Puts knob +k+ in +sound+'s table: a new one, or the Session's own until
-        # now (a set document's line, a knob of the user's the patch reads).
+        # Puts the new knob +k+ in +sound+'s table.
         def own_knob(k, sound)
-          mine = @knob_lock.synchronize {
-            mine = @knobs[k.name].equal?(k) && @knobs.delete(k.name)
-            sound.table[k.name] = k
-            k.sound = sound
-            @knob_generation += 1
-            mine
-          }
-          @names.release(k.name) if mine
+          @knob_lock.synchronize { sound.table[k.name] = k; k.sound = sound; @knob_generation += 1 }
           k
+        end
+
+        # +sound+ takes knob +k+, the Session's until now (a set document's line,
+        # a knob of the user's its patch reads): at once, or, while it is built
+        # aside, with #take_sound.
+        def adopt_knob(k, sound)
+          @knob_lock.synchronize { sound.table[k.name] = k; sound.taken_in[k.name] = k; @knob_generation += 1 }
+          take_knobs(sound) if @containers[sound.name].equal?(sound)
+          k
+        end
+
+        # The knobs +sound+ adopted are its own from here, and the Session's again
+        # (#give_back_knobs: its line was refused or undone).
+        def take_knobs(sound)
+          return if sound.taken_in.empty?
+          gone = @knob_lock.synchronize {
+            @knob_generation += 1
+            sound.taken_in.select { |n, k| k.sound = sound; @knobs[n].equal?(k) && @knobs.delete(n) }.keys
+          }
+          gone.each { |n| @names.release(n) }
+        end
+
+        def give_back_knobs(sound)
+          sound.taken_in.each do |n, k|
+            next unless sound.table[n].equal?(k)
+            k.sound = nil
+            put_back_knob(n, k, nil)
+          end
         end
 
         # The knob of a set document's `knob` line for +name+, a number of a
@@ -335,6 +362,21 @@ module MB
             next [c.table.delete(name), c] if c&.table&.key?(name)
             (k = @knobs.delete(name)) && [k, nil]
           }&.tap { |_, c| @names.release(name) if c.nil? }
+        end
+
+        # Knob +k+ stays as the Session's while the track of its sound is out
+        # (Containers#drop_container: another track reads it), and is its
+        # +sound+'s again once that is back.
+        def keep_knob(k)
+          k.sound = nil
+          put_back_knob(k.name, k, nil)
+        end
+
+        def own_again(k, sound)
+          return if k.sound
+          k.sound = sound
+          mine = @knob_lock.synchronize { @knob_generation += 1; @knobs[k.name].equal?(k) && @knobs.delete(k.name) }
+          @names.release(k.name) if mine
         end
 
         # Puts back what #take_out_knob took: knob +k+ as +name+ in +sound+ (nil:

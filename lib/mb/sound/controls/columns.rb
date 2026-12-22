@@ -178,7 +178,7 @@ module MB
         def panel(t) = declared(t).first(8).then { |list| list + [nil] * (8 - list.length) }
 
         def declared(t)
-          @session.knobs.filter_map { |k, v|
+          @session.heard_view { @session.knobs }.filter_map { |k, v|
             nm = Session::Name[k]
             k if nm.owner == t && !nm.plain? && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) && Session::Knobs.panel_knob?(v)
           }

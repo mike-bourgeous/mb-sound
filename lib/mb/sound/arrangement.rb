@@ -373,7 +373,7 @@ module MB
         end
         removal = TrackRemoval.new(self, @session, name)
         result = true
-        knobs = untrack_knob_names(name)
+        knobs, kept = untrack_knob_names(name)
         Session.with_context(session: @session) do
           @session.command("untrack #{name.inspect}") do
             result = MB::Sound.stop(name, on: :beat, fade: @session.declick_bars) if @session.playing_after_queue?(name)
@@ -381,10 +381,10 @@ module MB
             @session.note_undo_extra(removal, tr, nil)
             # (his answer before live knobs M4: untrack clears the track's
             # knobs, so a new track of the name starts from its own values;
-            # the playing graph keeps reading them until it stops)
-            @session.drop_knobs(knobs)
+            # its sound keeps its own, which its graph reads until it stops)
+            @session.drop_knobs(knobs.reject { |n| @session.sound_knob?(n) })
             @session.drop_bindings(knobs)
-            @session.drop_container(name)
+            @session.drop_container(name, keep: kept)
           end
         end
         result.nil? ? true : result
@@ -393,8 +393,8 @@ module MB
       # The Session knobs #untrack takes out with track +name+: those named
       # under it (its cells, panel, and `knob :"name/x"` knobs), but not
       # its strip's (level, automation level, key level, pan: they stay
-      # with the name, like its mute and routes), knobs other players read,
-      # and knobs the scenes name.
+      # with the name, like its mute and routes).  Returns them, and those that
+      # stay: knobs other players read, and knobs the scenes name.
       def untrack_knob_names(name)
         prefix = "#{name}/"
         own = @session.knobs.keys.select { |kn|
@@ -402,9 +402,9 @@ module MB
           nm = Session::Name[kn]
           !(nm.owner == name && (nm.level? || nm.auto? || nm.key? || nm.pan?))
         }
-        return [] if own.empty?
-        read = @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?(prefix) }.values.flatten + scene_knob_names
-        own - read
+        return [[], []] if own.empty?
+        read = knobs_used_outside(name)
+        own.partition { |kn| !read.include?(kn) }
       end
       private :untrack_knob_names
 
@@ -613,12 +613,12 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
-          forget_failed_build(name, knobs_before, had)
+          forget_failed_build(name, knobs_before, had, aside: sound)
           note_failed_track(name, e)
           raise
         end
         unless ok
-          forget_failed_build(name, knobs_before, had)
+          forget_failed_build(name, knobs_before, had, aside: sound)
           return note_failed_track(name, @last_patch_error)
         end
         @mutex.synchronize { @failed_tracks.delete(name) }
@@ -634,7 +634,7 @@ module MB
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
-            forget_failed_build(name, knobs_before, had)
+            forget_failed_build(name, knobs_before, had, aside: sound)
             return nil
           end
           if trigger || @session.trigger_track?(name)
@@ -643,7 +643,7 @@ module MB
           @session.route(name, to: to || :keep, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send) if to || send || pre_send || pre_mute_send
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
-          forget_failed_build(name, knobs_before, had)
+          forget_failed_build(name, knobs_before, had, aside: sound)
           raise
         end
 
@@ -1254,11 +1254,13 @@ module MB
       # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
       # was changed"): the knobs named under +name+ that weren't there
       # before (+knobs_before+, names), and the track's container when the
-      # track didn't exist (+had+ nil).
-      def forget_failed_build(name, knobs_before, had)
+      # track didn't exist (+had+ nil).  A new sound (+aside+) leaves with its
+      # own knobs: nobody else has seen it.
+      def forget_failed_build(name, knobs_before, had, aside: nil)
         prefix = "#{name}/"
         fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
+        return if aside
         # (a build refused once it was over, its insert's or its width's
         # error, has changed the container already)
         had.nil? ? @session.forget_container(name) : @session.container?(name)&.abandon_build
@@ -1973,7 +1975,7 @@ module MB
         return change_key_value(name, value, time) if KEY_VALUES.include?(name)
         return change_tempo_value(value, time) if tempo_value?(name)
         v, options = knob_value(value)
-        @session.turn(@session.scene_control_name(name), v, start_time: time, **options)
+        @session.names_at(time) { @session.turn(@session.scene_control_name(name), v, start_time: time, **options) }
       end
 
       # True if scene or section value +value+ for +name+ turns the

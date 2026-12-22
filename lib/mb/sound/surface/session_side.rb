@@ -145,9 +145,13 @@ module MB
           list.freeze
         end
 
+        # The knob +name+ of the sound heard (Session::Sounds), what a fader
+        # there moves, or nil.
+        def knob_heard(name) = session.heard_view { session.knob_named(name) }
+
         # True if +name+ is the knob of a number inside the sound (a cell, no
         # panel's).
-        def inner?(name) = !(k = name && session.knob_named(name)).nil? && !Session::Knobs.panel_knob?(k)
+        def inner?(name) = !(k = name && knob_heard(name)).nil? && !Session::Knobs.panel_knob?(k)
 
         # The drum voice of kit track +track+ that note +note+ plays (by the
         # General MIDI drum map the shipped kits follow), or nil.
@@ -251,7 +255,7 @@ module MB
 
         # The Binding of Slot +x+, a knob no row shows.
         def knob_binding(x)
-          k = session.knob_named(x.name) or return nil
+          k = knob_heard(x.name) or return nil
           Binding.new(knob: x.name, label: x.label, param: nil, default: k.spec.param, value: k.latest_value)
         end
 
@@ -283,8 +287,8 @@ module MB
           # the maintainer's house bass, whose phases were put on the faders
           # as knobs that did not exist: "No knob :"bass/phase"" at every
           # gesture)
-          knob ||= e.name if e.state == :rebuild && (e.line.nil? || session.knob_named(e.name))
-          knob ||= e.name if e.state == :bind && e.name && session.knob_named(e.name)
+          knob ||= e.name if e.state == :rebuild && (e.line.nil? || knob_heard(e.name))
+          knob ||= e.name if e.state == :bind && e.name && knob_heard(e.name)
           leaf = knob && ((Session::Name[knob].leaf rescue nil) || knob)
           bind = !knob && %i[bind rebuild].include?(e.state) && e.line ? e.line : nil
           Binding.new(knob: knob, label: e.label.to_s, param: leaf && entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil, filter: filter,
@@ -327,7 +331,7 @@ module MB
         # number to show.
         def binding_text(binding)
           if binding.knob
-            k = session.knob_named(binding.knob) or return nil
+            k = knob_heard(binding.knob) or return nil
             leaf = (Session::Name[binding.knob].leaf.to_s rescue binding.label)
             v = k.latest_value
             return v.is_a?(Numeric) ? UI::Panes.with_unit(v, UI::Panes.unit_of(k.spec, leaf)) : v&.to_s
@@ -367,7 +371,7 @@ module MB
             end
           end
           kn = binding.bind_knob
-          [session.knob_named(kn) ? kn : nil, out.to_s]
+          [knob_heard(kn) ? kn : nil, out.to_s]
         end
 
         # True when track +track+'s graph changed since its sections were
@@ -386,7 +390,7 @@ module MB
         # Param read by its leaf name (+filter+ the filter type of the node
         # it belongs to), or :generic when it has none.
         def ring_kind(name, filter: nil)
-          k = session.knob_named(name) or return :generic
+          k = knob_heard(name) or return :generic
           RingStyle.kind(k.spec.param, filter: filter, name: Session::Name[name].leaf)
         rescue StandardError
           :generic
@@ -397,7 +401,7 @@ module MB
         # applies a move only when something plays, and a control showing
         # the last rendered value would be pulled back), or nil.
         def position(name)
-          k = session.knob_named(name) or return nil
+          k = knob_heard(name) or return nil
           v = pending_value(k) || k.latest_value
           return nil unless v.is_a?(Numeric)
 
@@ -435,7 +439,7 @@ module MB
 
         # Knob +name+'s value as text ("2400 Hz"), or nil.
         def value_text(name)
-          k = session.knob_named(name) or return nil
+          k = knob_heard(name) or return nil
           return GraphNode::Knob.number(k.value).to_s unless k.respond_to?(:latest_value)
 
           v = k.latest_value
@@ -454,7 +458,7 @@ module MB
         # keys turn it (surface-friction-2: the kit's tune printed "takes
         # plain values" at every gesture and never turned).
         def preview(name, pos)
-          k = session.knob_named(name) or return nil
+          k = knob_heard(name) or return nil
           # (moved from the surface: touched from its first move, as a turn
           # marks it; Session#touched_knobs, the entries' +touched+)
           session.note_touched(k.name) if session.respond_to?(:note_touched)
@@ -472,7 +476,9 @@ module MB
             @build_lock.synchronize { @build_moves[k.name] = v }
             return v
           end
-          session.preview_turn(name, v)
+          # (another sound landed under the hand: the turn on the one before is
+          # over, its line written)
+          session.preview_turn(name, v) { |kn| (code = session.gesture_line(kn)) && UI.run_line(code, session, from: FROM) }
         end
 
         # Ends knob +name+'s gesture: its one console line (journaled, one
@@ -480,7 +486,7 @@ module MB
         # line, or nil when there was no gesture.  A build knob's gesture
         # (see #preview) is one plain turn to its last value.
         def commit(name)
-          k = session.knob_named(name)
+          k = knob_heard(name)
           full = k&.name || name
           v = @build_lock.synchronize { @build_moves.delete(full) }
           # (a build knob's gesture that ends where it is, or where its turn
@@ -546,7 +552,7 @@ module MB
         def send_knob(track, i)
           bus = session.bus_names[i] or return nil
           k = Session::Name.send_knob(track, bus)
-          session.knob_named(k) ? k : nil
+          knob_heard(k) ? k : nil
         end
 
         # Leaves of a track's strip knobs (not its sound's).
@@ -562,7 +568,7 @@ module MB
         def macro_knob(track, i)
           t = track.to_sym
           n = -1
-          session.knobs.each do |k, knob|
+          session.heard_view { session.knobs }.each do |k, knob|
             nm = Session::Name[k]
             next unless nm.owner == t && !nm.plain? && !STRIP_LEAVES.include?(nm.leaf)
             next unless Session::Knobs.panel_knob?(knob)
@@ -645,7 +651,7 @@ module MB
         # The Session::Container of track +track+ (every track is one: live
         # knobs M1b), or nil for no such track: its COMPARE, REVERT, and
         # WRITE are the console's `compare`, `revert`, and `update!` on it.
-        def container(track) = track && session.arrangement.tracks.key?(track) ? session.container_track(track) : nil
+        def container(track) = track && session.arrangement.tracks.key?(track) ? session.heard_view { session.container_track(track) } : nil
 
         # Saves the track's sound: a new entry (always a new name, bump:
         # :always) or over the loaded one
@@ -707,7 +713,7 @@ module MB
         # (live knobs M4; the encoder then turns it), as Ruby: an octave on
         # a frequency, else a quarter of the knob's range.
         def cable_amount(name)
-          k = session.knob_named(name) or return '1'
+          k = knob_heard(name) or return '1'
           return '1.oct' if Param.implied_unit(k.spec, k.name) == 'Hz'
 
           r = k.spec.range

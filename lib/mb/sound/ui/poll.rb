@@ -92,7 +92,12 @@ module MB
         # for Feed#knob_refs=.  +needs+ is what the visible panes need
         # (Feed#needs): :inspect gathers the inspector's InspectInfo, :render
         # the inspected track's PatchRender::Source.
-        def call(needs = nil)
+        #
+        # The knobs are those of the sounds heard (Session::Sounds), what a
+        # screen's keys turn.
+        def call(needs = nil) = @session.heard_view { gather(needs) }
+
+        def gather(needs)
           s = @session
           arr = s.arrangement
           armed = arr.armed.keys.freeze
@@ -149,6 +154,8 @@ module MB
           WaveView.watch_for(s, @inspector, info) if WaveView.live? && info
           [slow, knobs.to_a.freeze]
         end
+
+        private :gather
 
         # The clip editor's track and the clip it plays next (an
         # EditorInfo): the editor's target (Panes::ClipEditor.target), else

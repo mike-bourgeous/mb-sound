@@ -231,9 +231,11 @@ module MB
           # A track that is not playing shows what it will play
           # (Arrangement#idle_graph: its patch built, never played; +idle+
           # is true): the playing tracks come first in +tracks+, then the
-          # set's others.
-          def call(session, target = Inspect.target)
-            target ||= {}
+          # set's others.  The knobs are those of the sound heard, whose graph
+          # it shows (Session::Sounds).
+          def call(session, target = Inspect.target) = session.respond_to?(:heard_view) ? session.heard_view { gather(session, target || {}) } : gather(session, target || {})
+
+          def gather(session, target)
             graphs = session.respond_to?(:ui_graphs) ? session.ui_graphs : {}
             arr = session.respond_to?(:arrangement) ? session.arrangement : nil
             tracks = Inspect.track_names(session, graphs)
@@ -290,6 +292,7 @@ module MB
                                    node: nil, code: entry&.[](:code), error: "#{e.class}: #{e.message}".freeze)
             info
           end
+          private :gather
 
           # { param => Bind } for node +index+ of the InspectInfo this
           # gatherer gave last for track +track+ (see #binds_of): a control

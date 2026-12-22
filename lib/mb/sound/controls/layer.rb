@@ -703,7 +703,7 @@ module MB
           c = @sound_cache
           return c[2] if c && c[0] == n && c[1] == g
           list = []
-          @session.knobs.each_value { |k| list << k if k.cc && !k.listening }
+          @session.heard_view { @session.knobs }.each_value { |k| list << k if k.cc && !k.listening }
           list.freeze
           @sound_cache = [n, g, list]
           list

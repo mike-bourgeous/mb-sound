@@ -236,8 +236,17 @@ module MB
             self
           end
 
+          # Attached with no lanes yet: a cable of a sound whose voices aren't
+          # built (Session::Container#knob_made), each wired as it is
+          # (#add_lane).
+          def attach_unbuilt!
+            @lanes ||= []
+            @watched ||= []
+            self
+          end
+
           # Wires one more lane (a voice built after the cable: a re-run,
-          # a new instrument with the same parameter), before its plans
+          # the same instrument with other settings), before its plans
           # install, so nothing follows.
           def add_lane(node, pname, stream, rate, synth = nil)
             return unless @lanes

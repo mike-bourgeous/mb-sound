@@ -371,9 +371,10 @@ module HistoryFuzz
   # the failures ([[relation, what], ...])]; stops at the first of
   # +until_+ (a relation) if given.
   #
-  # Without +gaps+, a line that changes the newest sound (EDITS) waits for it
-  # to land, and whatever else is queued, and one that makes a sound for an
-  # undo.
+  # Without +gaps+, where a block typed again shares its knobs with the sound
+  # heard (.in_place?), a line that changes the newest sound (EDITS) waits for
+  # it to land, one that makes a sound for an undo, and the sound heard isn't
+  # looked at.
   def run(steps, relations: RELATIONS, counts: Hash.new(0), until_: nil, gaps: false)
     s = session
     @seen_graphs = nil
@@ -382,10 +383,13 @@ module HistoryFuzz
     lines = []
     bad = []
     failed = ->(rel, what) { bad << [rel, what] unless what.empty? }
+    blocks = false # (a block was typed since nothing waited)
 
     steps.each do |st|
       m.note_graphs(s)
-      if !gaps && (EDITS.include?(st.op) ? !s.queued.empty? : SOUNDS_OPS.include?(st.op) && s.queued(:x).any? { |e| e.kind == :restore })
+      blocks = false unless m.waiting? || !s.queued.empty?
+      undoing = s.queued(:x).any? { |e| e.kind == :restore }
+      if !gaps && (in_place?(m, s, blocks) && (EDITS.include?(st.op) || SOUNDS_OPS.include?(st.op) && undoing) || st.op == :again && undoing)
         lines << '# (to the next bar)'
         settle(s)
         m.note_graphs(s)
@@ -393,6 +397,7 @@ module HistoryFuzz
       line, act = line_for(st, m, s)
       next if line.nil?
 
+      next if st.op == :hand && !gaps && in_place?(m, s, blocks)
       if st.op == :hand && m.waiting? && lost?(m, s, line)
         # (the sound heard doesn't have its knob under its name any more)
         failed.(:reach, ["#{line}: #{LOST}"]) if relations.include?(:reach)
@@ -426,6 +431,7 @@ module HistoryFuzz
       else
         act&.call
         m.note_graphs(s)
+        blocks ||= m.playing && line.start_with?('track(:x') || in_place?(m, s, blocks)
       end
       @seen_graphs = players(s).map(&:input) + s.instance_variable_get(:@changes).filter_map(&:graph) if SOUNDS_OPS.include?(st.op)
 
@@ -435,7 +441,7 @@ module HistoryFuzz
       end
       if relations.include?(:heard) && st.gap > 0 && m.playing && m.heard && !m.heard.equal?(m.sound)
         counts[:heard] += 1
-        lost, off = heard(m, s).partition { |w| w.end_with?(LOST) }
+        lost, off = !gaps && in_place?(m, s, blocks) ? [[], []] : heard(m, s).partition { |w| w.end_with?(LOST) }
         failed.(:heard, off)
         failed.(:reach, lost) if relations.include?(:reach)
       end
@@ -466,19 +472,31 @@ module HistoryFuzz
 
   LOST = 'out of reach while it plays'.freeze
 
-  # What a track's base today can't do, each with why: two sounds share the
-  # knobs of one name, and the names are the newest one's from the moment its
-  # line is typed.  Checked with HISTORY_KNOWN=1 (.run's +gaps+ for the
-  # second).
+  # Knobs of a voice that a switch read as it builds has on one side only: the
+  # track keeps both sides' (turning it back finds them), a fresh one has the
+  # side it is on.
+  def side_knobs?(m, difference)
+    sides = m.sound && m.sound.key.to_s.include?('init') ? %w[osc2/phase osc2/soft_sync] : []
+    sides.any? { |x| difference.start_with?("x/#{x}:", "#{x}:") }
+  end
+
+  # What isn't built yet, with why.  Another instrument has knobs of its own
+  # (Session::Sounds); a patch block typed over a sound that plays still
+  # changes that sound's in place, so until it lands the two share them.
+  # Checked with HISTORY_KNOWN=1 (.run's +gaps+).
   KNOWN = {
-    reach: 'a knob only the sound still heard has leaves the Session when the new line is typed',
-    gaps: 'a line that edits the newest sound, typed while the one before is heard, changes the knob both read; ' \
-          'a new sound typed while an undo waits is dropped with the graph it carried from, its numbers left on the old one; ' \
-          '`stop` or `untrack` while a new sound waits, undone, plays the old graph under the new name',
+    gaps: 'while a block typed over the sound heard waits: a knob only the sound heard has is out of reach; a line that edits the ' \
+          'newest sound changes the knob both read; a new sound typed while an undo waits is dropped with the graph it carried from; ' \
+          'the same line again typed while an undo waits loses a turn typed since',
   }.freeze
 
-  # The relations that hold.
-  CHECKED = (RELATIONS - KNOWN.keys).freeze
+  # True while a block typed again and the sound heard share their knobs in
+  # model +m+ of session +s+ (KNOWN), +blocks+ if one was typed since nothing
+  # waited; also while an undo or a redo of one waits.
+  def in_place?(m, s, blocks)
+    return false unless m.waiting? || !s.queued.empty?
+    blocks || [m.heard, m.sound].compact.any? { |x| x.key.to_s.start_with?('block') }
+  end
 
   # The line +st+ types in +s+, and what it does to model +m+ (a Proc run
   # once the line has); nil when there is nothing to do it to.
@@ -616,7 +634,7 @@ module HistoryFuzz
         # (a path no knob answers, a pitch the kit's tune moves: by its voice)
         got[:paths] = got[:paths].select { |q, n| n.nil? ? q.to_s.match?(%r{\A(kick|snare)/}) : got[:knobs].key?(n) }
       end
-      failed.(:state, differences(Model.state(m.sound), got))
+      failed.(:state, differences(Model.state(m.sound), got).reject { |d| side_knobs?(m, d) })
     end
     return unless relations.include?(:voices) && m.playing
 
@@ -658,9 +676,7 @@ module HistoryFuzz
       # (a switch read as the voice builds: the set's voice has the knobs of
       # the side it is on, the live one keeps both sides', so turning it back
       # finds them)
-      sides = m.sound.key.to_s.include?('init') ? %w[osc2/phase osc2/soft_sync] : []
-      bad = differences(strip.(want), strip.(got)).reject { |d| sides.any? { |x| d.start_with?("x/#{x}:", "#{x}:") } }
-      failed.(:saved, bad)
+      failed.(:saved, differences(strip.(want), strip.(got)).reject { |d| side_knobs?(m, d) })
     rescue StandardError, ScriptError => e
       failed.(:saved, ["the set doesn't load: #{e.class}: #{e.message.lines.first(2).join.strip}"])
     ensure

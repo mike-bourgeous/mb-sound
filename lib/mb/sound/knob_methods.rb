@@ -335,11 +335,11 @@ module MB
         end
         raise ArgumentError, "unknown keyword#{'s' if others.length > 1}: #{others.keys.map(&:inspect).join(', ')} (learn takes bits: 7 or 14)" unless others.empty?
 
-        Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
+        # (raises for no such knob before live MIDI opens)
+        full = Session.current.meant { Session.current.knob!(knob_name(name)).name }
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
-        k = session.knob!(knob_name(name))
         was = session.controls.learning
-        k = session.learn(k.name, bits: bits)
+        k = session.meant { session.learn(full, bits: bits) }
         Internal.console_puts(learn_line(session, name, k.name, was)) if MB::Sound.live?
         k
       end
@@ -355,7 +355,8 @@ module MB
       #     learn :cut      # turn a controller: it moves :cut
       #     unlearn :cut    # it doesn't any more
       def unlearn(name)
-        Session.current.unlearn(knob_name(name))
+        s = Session.current
+        s.meant { s.unlearn(knob_name(name)) }
       end
 
       # Binds parameter or knob +name+ to a controller named outright on
@@ -372,14 +373,16 @@ module MB
       #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
       #     assign :"lead/sync", cc: 110, input: 'KRONOS', button: :toggle
       def assign(name, input: nil, channel: nil, button: nil, bits: nil, **address)
-        Session.current.assign(knob_name(name), input: input&.to_s, channel: channel, button: button, bits: bits, **address)
+        s = Session.current
+        s.meant { s.assign(knob_name(name), input: input&.to_s, channel: channel, button: button, bits: bits, **address) }
       end
 
       # Removes what #assign or #learn bound to parameter or knob +name+
       # (on +input+ only, if given), keeping the knob's own cc:.  Returns
       # the bindings removed.
       def unassign(name, input: nil)
-        Session.current.unassign(knob_name(name), input: input)
+        s = Session.current
+        s.meant { s.unassign(knob_name(name), input: input) }
       end
 
       private
