@@ -16,3 +16,15 @@ SettingStates.example('MB::Sound::GraphNode::PingPongSettings', 'ping_pong', aft
 SettingStates.example('MB::Sound::GraphNode::DualDelaySettings', 'dual_delay', after: true, leaves: %w[left right feedback low_cut interpolation].to_h { |n| ["dual_delay/#{n}", ECHO_LEAVES] }) { |x|
   x.dual_delay(0.0323, 0.0213, feedback: 0.37, pan: [-1, 0.2], mix: 0.4, low_cut: 210.3)
 }
+RMS_ONLY = 'it measures peaks: rms: is read with detector: :rms'.freeze
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Compress', 'compress', after: true, silent: { 'compress/rms' => RMS_ONLY }) { |x|
+  x.compress(threshold: -9.3.db, ratio: 3.7, upward_threshold: -20.db, max_gain: 3.db, attack: 0.001, release: 0.003, mix: 0.8)
+}
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Compress', 'compress', after: true) { |x| x.compress(threshold: -18.3.db, detector: :rms, rms: 0.02, attack: 5.ms, hold: 0.001) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Expand', 'expand', after: true, silent: { 'expand/rms' => RMS_ONLY }) { |x| x.expand(threshold: -9.3.db, ratio: 1.7, range: -20.db, hold: 0.001) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::NoiseGate', 'noise_gate', after: true, silent: { 'noise_gate/rms' => RMS_ONLY }) { |x| x.noise_gate(threshold: -9.3.db, ratio: 4, range: -60.db) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Duck', 'duck', after: true, silent: { 'duck/rms' => RMS_ONLY }) { |x| x.duck(11.hz.sine.at(0..0.05), amount: -3.db, release: 0.05, hold: 0.001) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Swell', 'swell', after: true, silent: { 'swell/rms' => RMS_ONLY }) { |x| x.swell(11.hz.sine.at(0..0.05), amount: 2.db, release: 0.05, hold: 0.001) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Compand', 'compand', after: true, silent: { 'compand/rms' => RMS_ONLY }) { |x|
+  x.compand([[-60.db, -40.db], [-20.db, -18.db], [0.db, -10.db]], makeup: 3.db, min_gain: -2.db, max_gain: 8.db, upward_attack: 0.003, hold: 0.001)
+}

@@ -102,6 +102,7 @@ module MB
 
           def sample_rate=(rate)
             @inputs.each { |i| i.sample_rate = rate }
+            time_sources.each_value { |s| s.sample_rate = rate if s.sample_rate != rate }
             @sample_rate = rate.to_f
             @params = nil
           end

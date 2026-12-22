@@ -249,22 +249,41 @@ module MB
           if live && upward_threshold
             raise ArgumentError, 'compress: a threshold or ratio node (a knob) works without upward compression (give upward_threshold: nil, or numbers)'
           end
-          t, slope, shift, scale = DynamicsMethods.live_curve(threshold, ratio, :compress)
-          corners = [[t, 1.0, slope]]
-          desc = "#{threshold.respond_to?(:sample) ? 'live' : "#{dyn_fmt_db(t)} dB"} #{ratio.respond_to?(:sample) ? 'live ratio' : dyn_fmt_ratio(ratio)}"
+          cells = EffectSection.new(DynamicsSettings::Compress, :compress, self)
+          curve = DynamicsMethods.live_curve(threshold, ratio, :compress)
+          fixed = {
+            down: cells.live_time(:attack, attack), up: cells.live_time(:release, release), hold: cells.live_time(:hold, hold), hold_up: true,
+            rms: cells.live_time(:rms, rms), link: link, sidechain: DynamicsSettings.side(cells, sidechain), lookahead: lookahead,
+            boost: upward_threshold ? cells.live_time(:upward_attack, upward_attack) : upward_attack, mix: cells.live(:mix, mix), shift: curve[2], scale: curve[3],
+          }
+          values = { threshold: threshold, ratio: ratio, knee: knee, makeup: makeup, auto_makeup: auto_makeup, detector: detector }
           if upward_threshold
-            tu = DynamicsMethods.level_db(upward_threshold, 'upward_threshold')
-            raise ArgumentError, 'upward_threshold must be below threshold' unless tu < t
-            corners.unshift([tu, DynamicsMethods.ratio_slope(upward_ratio, 'upward_ratio'), 1.0])
-            desc += ", up #{dyn_fmt_db(tu)} dB #{dyn_fmt_ratio(upward_ratio)}"
+            # (in a track it stops under the threshold, as one turned there
+            # does: the code printed of such a turn loads)
+            unless cells.live? || DynamicsMethods.level_db(upward_threshold, 'upward_threshold') < curve[0]
+              raise ArgumentError, 'upward_threshold must be below threshold'
+            end
+            values.merge!(upward_threshold: upward_threshold, upward_ratio: upward_ratio, max_gain: max_gain)
+          else
+            %i[upward_threshold upward_ratio upward_attack max_gain].each { |n| cells.off(n, 'without upward_threshold: it only turns down') }
           end
-          transfer = Dynamics::Transfer.corners(corners[0][0], corners, knee: knee, description: desc)
-          finish_dynamics(Dynamics.new(
-            outputs, transfer: transfer, down: attack, up: release, hold: hold, hold_up: true,
-            detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead,
-            makeup: dyn_makeup(makeup), max_gain: upward_threshold ? DynamicsMethods.gain_db(max_gain, 'max_gain') : 0.0, boost: upward_attack, mix: mix,
-            shift: shift, scale: scale, auto_makeup: DynamicsMethods.auto_reference(auto_makeup),
-          ))
+
+          DynamicsSettings.compander(self, cells, fixed, values) do |v|
+            t, slope = live ? curve : DynamicsMethods.live_curve(v[:threshold], v[:ratio], :compress)
+            corners = [[t, 1.0, slope]]
+            desc = "#{threshold.respond_to?(:sample) ? 'live' : "#{dyn_fmt_db(t)} dB"} #{ratio.respond_to?(:sample) ? 'live ratio' : dyn_fmt_ratio(v[:ratio])}"
+            if upward_threshold
+              # (one turned past the other stops there)
+              tu = MB::M.min(DynamicsMethods.level_db(v[:upward_threshold], 'upward_threshold'), t - 0.1)
+              corners.unshift([tu, DynamicsMethods.ratio_slope(v[:upward_ratio], 'upward_ratio'), 1.0])
+              desc += ", up #{dyn_fmt_db(tu)} dB #{dyn_fmt_ratio(v[:upward_ratio])}"
+            end
+            {
+              transfer: Dynamics::Transfer.corners(corners[0][0], corners, knee: v[:knee], description: desc), detector: v[:detector],
+              makeup: dyn_makeup(v[:makeup]), max_gain: upward_threshold ? DynamicsMethods.gain_db(v[:max_gain], 'max_gain') : 0.0,
+              auto_makeup: DynamicsMethods.auto_reference(v[:auto_makeup]),
+            }
+          end
         end
         alias compressor compress
 
@@ -277,16 +296,10 @@ module MB
         #     play noisy.expand(threshold: -45.db, ratio: 3, range: -30.db)
         def expand(threshold: -40.db, ratio: 2, knee: 6, range: -40.db, attack: 0.001, release: 0.1, hold: 0, makeup: 0.db,
                    sidechain: nil, detector: :peak, rms: 0.01, link: true, lookahead: 0, mix: 1)
-          t, slope, shift, scale = DynamicsMethods.live_curve(threshold, ratio, :expand)
-          r = DynamicsMethods.level_db(range, 'range', zero: true)
-          raise ArgumentError, 'range must be at most 0 dB' if r > 0
-          desc = "expand #{threshold.respond_to?(:sample) ? 'live' : "#{dyn_fmt_db(t)} dB"} #{ratio.respond_to?(:sample) ? 'live ratio' : "1:#{dyn_fmt_ratio(ratio, false)}"}, range #{dyn_fmt_db(r)} dB"
-          transfer = Dynamics::Transfer.corners(t, [[t, slope, 1.0]], knee: knee, description: desc)
-          finish_dynamics(Dynamics.new(
-            outputs, transfer: transfer, down: release, up: attack, hold: hold, hold_up: false,
-            detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead,
-            makeup: dyn_makeup(makeup), min_gain: r, max_gain: 0.0, mix: mix, shift: shift, scale: scale,
-          ))
+          dyn_expand(
+            EffectSection.new(DynamicsSettings::Expand, :expand, self), threshold: threshold, ratio: ratio, knee: knee, range: range, attack: attack,
+            release: release, hold: hold, makeup: makeup, sidechain: sidechain, detector: detector, rms: rms, link: link, lookahead: lookahead, mix: mix
+          )
         end
         alias expander expand
 
@@ -296,8 +309,12 @@ module MB
         #
         # Example (bin/sound.rb):
         #     play snare.noise_gate(threshold: -30.db, hold: 30.ms, release: 50.ms)
-        def noise_gate(threshold: -50.db, range: -80.db, ratio: 20, knee: 0, attack: 0.0005, hold: 0.02, release: 0.05, **options)
-          expand(threshold: threshold, range: range, ratio: ratio, knee: knee, attack: attack, hold: hold, release: release, **options)
+        def noise_gate(threshold: -50.db, range: -80.db, ratio: 20, knee: 0, attack: 0.0005, hold: 0.02, release: 0.05, makeup: 0.db,
+                       sidechain: nil, detector: :peak, rms: 0.01, link: true, lookahead: 0, mix: 1)
+          dyn_expand(
+            EffectSection.new(DynamicsSettings::NoiseGate, :noise_gate, self), threshold: threshold, ratio: ratio, knee: knee, range: range, attack: attack,
+            release: release, hold: hold, makeup: makeup, sidechain: sidechain, detector: detector, rms: rms, link: link, lookahead: lookahead, mix: mix
+          )
         end
 
         # Sidechain ducking: turns this signal down while +sidechain+ is loud.
@@ -336,14 +353,8 @@ module MB
           raise ArgumentError, 'only: picks a node inside a bus or track named by a Symbol (duck(:drums, only: :kick))' if only && !sidechain.is_a?(Symbol)
           SidechainMethods.check_impulse_duck(sidechain, attack) if sidechain.is_a?(Symbol) && only.nil?
           sidechain = BusTap.from(sidechain, only: only) if sidechain.is_a?(Symbol)
-          a = -Decibels.reduction_db(amount, 'amount')
-          t, _, shift, = DynamicsMethods.live_curve(threshold, nil, :duck)
-          transfer = Dynamics::Transfer.corners(t, [[t, 1.0, 0.0]], knee: knee, description: "duck #{dyn_fmt_db(a)} dB above #{threshold.respond_to?(:sample) ? 'a live threshold' : "#{dyn_fmt_db(t)} dB"}")
-          finish_dynamics(Dynamics.new(
-            outputs, transfer: transfer, down: attack, up: release, hold: hold, hold_up: true,
-            detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead,
-            min_gain: a, max_gain: 0.0, shift: shift,
-          ))
+          dyn_sidechained(:duck, DynamicsSettings::Duck, amount: amount, threshold: threshold, knee: knee, attack: attack, release: release, hold: hold,
+                          detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead)
         end
         alias sidechain_duck duck
 
@@ -375,17 +386,11 @@ module MB
           raise ArgumentError, 'swell needs a sidechain node (e.g. the kick)' if sidechain.nil?
           raise ArgumentError, 'only: picks a node inside a bus or track named by a Symbol (swell(:drums, only: :kick))' if only && !sidechain.is_a?(Symbol)
           sidechain = BusTap.from(sidechain, only: only) if sidechain.is_a?(Symbol)
-          a = Decibels.boost_db(amount, 'amount')
-          t, _, shift, = DynamicsMethods.live_curve(threshold, nil, :swell)
-          transfer = Dynamics::Transfer.corners(t, [[t, 1.0, 2.0]], knee: knee, description: "swell #{dyn_fmt_db(a)} dB above #{threshold.respond_to?(:sample) ? 'a live threshold' : "#{dyn_fmt_db(t)} dB"}")
           # (mirrored times: the gain rises over the attack and falls over
           # the release, also above 0 dB (the boost time defaults to the
           # fall), the hold delaying the fall)
-          finish_dynamics(Dynamics.new(
-            outputs, transfer: transfer, down: release, up: attack, hold: hold, hold_up: false,
-            detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead,
-            min_gain: 0.0, max_gain: a, shift: shift,
-          ))
+          dyn_sidechained(:swell, DynamicsSettings::Swell, amount: amount, threshold: threshold, knee: knee, attack: attack, release: release, hold: hold,
+                          detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead)
         end
         alias anti_duck swell
 
@@ -421,24 +426,36 @@ module MB
           bad = more_points.keys.reject { |k| k.is_a?(Numeric) }
           raise ArgumentError, "Unknown compand options: #{bad.map(&:inspect).join(', ')}" unless bad.empty?
 
-          transfer = if points.is_a?(Dynamics::Transfer)
+          curve = if points.is_a?(Dynamics::Transfer)
             raise ArgumentError, 'Give compand a transfer curve, points, or a block, not several' if block || !more_points.empty?
             points
           elsif block
             raise ArgumentError, 'Give compand points or a block, not both' if points || !more_points.empty?
             Dynamics::Transfer.from_block(over, step: step, &block)
-          else
-            Dynamics::Transfer.points(DynamicsMethods.point_rows(points, more_points, 'compand'), interpolation: interpolation)
+          end
+          rows = curve ? nil : DynamicsMethods.point_rows(points, more_points, 'compand')
+
+          cells = EffectSection.new(DynamicsSettings::Compand, :compand, self)
+          fixed = {
+            down: cells.live_time(:attack, attack), up: cells.live_time(:release, release), hold: cells.live_time(:hold, hold), hold_up: true,
+            rms: cells.live_time(:rms, rms), link: link, sidechain: DynamicsSettings.side(cells, sidechain), lookahead: lookahead,
+            boost: upward_attack.nil? ? nil : cells.live_time(:upward_attack, upward_attack), mix: cells.live(:mix, mix),
+          }
+          cells.off(:upward_attack, 'without upward_attack: gain above 1 falls at the attack') if upward_attack.nil?
+          values = { makeup: makeup, auto_makeup: auto_makeup, detector: detector, min_gain: min_gain, max_gain: max_gain }
+          %i[min_gain max_gain].each { |n| cells.off(n, "without #{n}: the curve alone says how far it goes") if values[n].nil? }
+          if rows then values[:interpolation] = interpolation
+          else cells.off(:interpolation, 'the curve is made of a block or given whole')
           end
 
-          finish_dynamics(Dynamics.new(
-            outputs, transfer: transfer, down: attack, up: release, hold: hold, hold_up: true,
-            detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead,
-            makeup: dyn_makeup(makeup),
-            min_gain: min_gain.nil? ? -Float::INFINITY : DynamicsMethods.gain_db(min_gain, 'min_gain', zero: true),
-            max_gain: max_gain.nil? ? Float::INFINITY : DynamicsMethods.gain_db(max_gain, 'max_gain'),
-            boost: upward_attack, mix: mix, auto_makeup: DynamicsMethods.auto_reference(auto_makeup),
-          ))
+          DynamicsSettings.compander(self, cells, fixed, values) do |v|
+            {
+              transfer: curve || Dynamics::Transfer.points(rows, interpolation: v[:interpolation]), detector: v[:detector], makeup: dyn_makeup(v[:makeup]),
+              min_gain: v[:min_gain].nil? ? -Float::INFINITY : DynamicsMethods.gain_db(v[:min_gain], 'min_gain', zero: true),
+              max_gain: v[:max_gain].nil? ? Float::INFINITY : DynamicsMethods.gain_db(v[:max_gain], 'max_gain'),
+              auto_makeup: DynamicsMethods.auto_reference(v[:auto_makeup]),
+            }
+          end
         end
         alias compander compand
 
@@ -680,6 +697,51 @@ module MB
         end
 
         private
+
+        # #expand's and #noise_gate's node, with +cells+ for its settings.
+        def dyn_expand(cells, threshold:, ratio:, knee:, range:, attack:, release:, hold:, makeup:, sidechain:, detector:, rms:, link:, lookahead:, mix:)
+          live = threshold.respond_to?(:sample) || ratio.respond_to?(:sample)
+          curve = DynamicsMethods.live_curve(threshold, ratio, :expand)
+          fixed = {
+            down: cells.live_time(:release, release), up: cells.live_time(:attack, attack), hold: cells.live_time(:hold, hold), hold_up: false,
+            rms: cells.live_time(:rms, rms), link: link, sidechain: DynamicsSettings.side(cells, sidechain), lookahead: lookahead,
+            mix: cells.live(:mix, mix), shift: curve[2], scale: curve[3],
+          }
+          values = { threshold: threshold, ratio: ratio, knee: knee, range: range, makeup: makeup, detector: detector }
+          DynamicsSettings.compander(self, cells, fixed, values) do |v|
+            t, slope = live ? curve : DynamicsMethods.live_curve(v[:threshold], v[:ratio], :expand)
+            r = DynamicsMethods.level_db(v[:range], 'range', zero: true)
+            raise ArgumentError, 'range must be at most 0 dB' if r > 0
+            desc = "expand #{threshold.respond_to?(:sample) ? 'live' : "#{dyn_fmt_db(t)} dB"} #{ratio.respond_to?(:sample) ? 'live ratio' : "1:#{dyn_fmt_ratio(v[:ratio], false)}"}, range #{dyn_fmt_db(r)} dB"
+            {
+              transfer: Dynamics::Transfer.corners(t, [[t, slope, 1.0]], knee: v[:knee], description: desc), detector: v[:detector],
+              makeup: dyn_makeup(v[:makeup]), min_gain: r, max_gain: 0.0,
+            }
+          end
+        end
+
+        # #duck's (+word+ :duck) or #swell's node.
+        def dyn_sidechained(word, settings, amount:, threshold:, knee:, attack:, release:, hold:, detector:, rms:, link:, sidechain:, lookahead:)
+          cells = EffectSection.new(settings, word, self)
+          duck = word == :duck
+          curve = DynamicsMethods.live_curve(threshold, nil, word)
+          att = cells.live_time(:attack, attack)
+          rel = cells.live_time(:release, release)
+          fixed = {
+            down: duck ? att : rel, up: duck ? rel : att, hold: cells.live_time(:hold, hold), hold_up: duck,
+            rms: cells.live_time(:rms, rms), link: link, sidechain: DynamicsSettings.side(cells, sidechain), lookahead: lookahead, shift: curve[2],
+          }
+          values = { amount: amount, threshold: threshold, knee: knee, detector: detector }
+          DynamicsSettings.compander(self, cells, fixed, values) do |v|
+            a = duck ? -Decibels.reduction_db(v[:amount], 'amount') : Decibels.boost_db(v[:amount], 'amount')
+            t, = threshold.respond_to?(:sample) ? curve : DynamicsMethods.live_curve(v[:threshold], nil, word)
+            desc = "#{word} #{dyn_fmt_db(a)} dB above #{threshold.respond_to?(:sample) ? 'a live threshold' : "#{dyn_fmt_db(t)} dB"}"
+            {
+              transfer: Dynamics::Transfer.corners(t, [[t, 1.0, duck ? 0.0 : 2.0]], knee: v[:knee], description: desc), detector: v[:detector],
+              min_gain: duck ? a : 0.0, max_gain: duck ? 0.0 : a,
+            }
+          end
+        end
 
         # +makeup+ for Dynamics: :auto, or dB from a Decibels value or a
         # linear gain (see the Units note above).

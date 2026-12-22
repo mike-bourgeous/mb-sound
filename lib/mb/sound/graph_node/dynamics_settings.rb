@@ -1,0 +1,150 @@
+module MB
+  module Sound
+    module GraphNode
+      # The live settings of the companders (GraphNode#compress, #expand,
+      # #noise_gate, #duck, #swell, #compand; :"drums/compress/threshold"): the
+      # times and the mix are read per sample; what shapes the transfer curve
+      # (threshold, ratio, knee, range, makeup ...) is handed over once a
+      # block, and the node goes on from the gain it has (Dynamics#turn).
+      module DynamicsSettings
+        # The param lines the companders share.
+        module Lines
+          private
+
+          def threshold_line(default)
+            param :threshold, default, range: -80.db..0.db, tier: :live, role: :level, description: 'Level where it starts to act'
+          end
+
+          def knee_line(default) = param(:knee, default, range: 0.0..24.0, role: :shape, description: 'Width of the bend around the threshold in dB (0 a corner)')
+
+          def time_lines(attack:, release:, hold:)
+            param :attack, attack, range: 0.0001..1.0, unit: 's', clamp: false, role: :time, description: 'How fast it acts'
+            param :release, release, range: 0.001..4.0, unit: 's', clamp: false, role: :time, description: 'How fast it lets go'
+            param :hold, hold, range: 0.0..1.0, unit: 's', clamp: false, role: :time, description: 'How long it waits before it lets go'
+          end
+
+          def detector_lines
+            param :detector, :peak, range: Dynamics::DETECTORS, tier: :switch, role: :tone, description: 'What it measures: peaks, or the power over rms:'
+            param :rms, 0.01, range: 0.001..1.0, unit: 's', clamp: false, role: :time, description: 'Averaging time of detector: :rms'
+            param :link, true, tier: :swap, description: 'One gain for every channel'
+            param :lookahead, 0.0, range: 0.0..0.05, unit: 's', tier: :swap, role: :time, description: 'How far it looks ahead (delays the sound as long)'
+          end
+
+          def makeup_line = param(:makeup, 0.db, range: -24.db..36.db, role: :level, description: 'Level added after')
+          def mix_line = param(:mix, 1.0, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade (below 1: parallel)')
+        end
+
+        # Makes +cells+' compander on +input+: +fixed+ are Dynamics.new's
+        # arguments that no turn changes (the live times among them), +values+
+        # the settings handed over once a block, by name; the block gives the
+        # rest of the arguments for them ({ transfer:, makeup:, ... }).
+        def self.compander(input, cells, fixed, values)
+          node = Dynamics.new(input.outputs, **fixed, **yield(values))
+          values.each do |name, value|
+            cells.hand(name, value) { |v|
+              was = values[name]
+              begin
+                values[name] = v
+                node.turn(**yield(values))
+              rescue StandardError
+                values[name] = was
+                raise
+              end
+            }
+          end
+          cells.built(node.channel_count == 1 ? node.outputs[0] : node)
+        end
+
+        # The nodes of sidechain +side+ (a node, a bundle, or several), named
+        # where the input's are.
+        def self.side(cells, side)
+          Array(side).each { |n| EffectSection.channels(n).each { |x| cells.beside(x) } } unless side.nil? || side.is_a?(Symbol)
+          side
+        end
+
+        # :"x/compress".
+        module Compress
+          extend MB::Sound::Presettable
+          extend Lines
+          threshold_line(-20.db)
+          param :ratio, 4.0, range: 1.0..100.0, curve: :exp, role: :level, description: 'dB in for each dB out above the threshold'
+          knee_line(6.0)
+          time_lines(attack: 0.005, release: 0.1, hold: 0.0)
+          makeup_line
+          param :auto_makeup, false, range: [false, true], tier: :switch, role: :level, description: 'Makes up the gain the curve takes at -18 dB'
+          mix_line
+          param :upward_threshold, nil, range: -80.db..-6.db, role: :level, description: 'Level below which it raises quiet sounds'
+          param :upward_ratio, 2.0, range: 1.0..20.0, curve: :exp, role: :level, description: 'dB in for each dB out below upward_threshold'
+          param :upward_attack, 0.001, range: 0.0001..1.0, unit: 's', clamp: false, role: :time, description: 'How fast the upward gain falls'
+          param :max_gain, 24.db, range: 0.db..48.db, role: :level, description: 'Most gain of the upward side'
+          detector_lines
+        end
+
+        # :"x/expand".
+        module Expand
+          extend MB::Sound::Presettable
+          extend Lines
+          threshold_line(-40.db)
+          param :ratio, 2.0, range: 1.0..100.0, curve: :exp, role: :level, description: 'dB out for each dB in below the threshold'
+          knee_line(6.0)
+          param :range, -40.db, range: -120.db..0.db, role: :level, description: 'The most it turns down'
+          time_lines(attack: 0.001, release: 0.1, hold: 0.0)
+          makeup_line
+          mix_line
+          detector_lines
+        end
+
+        # :"x/noise_gate".
+        module NoiseGate
+          extend MB::Sound::Presettable
+          extend Lines
+          threshold_line(-50.db)
+          param :ratio, 20.0, range: 1.0..100.0, curve: :exp, role: :level, description: 'dB out for each dB in below the threshold'
+          knee_line(0.0)
+          param :range, -80.db, range: -120.db..0.db, role: :level, description: 'The most it turns down'
+          time_lines(attack: 0.0005, release: 0.05, hold: 0.02)
+          makeup_line
+          mix_line
+          detector_lines
+        end
+
+        # :"x/duck".
+        module Duck
+          extend MB::Sound::Presettable
+          extend Lines
+          param :amount, -18.db, range: -80.db..0.db, role: :level, description: 'The most it turns down while the sidechain is loud'
+          threshold_line(-30.db)
+          knee_line(6.0)
+          time_lines(attack: 0.001, release: 0.125, hold: 0.02)
+          detector_lines
+        end
+
+        # :"x/swell".
+        module Swell
+          extend MB::Sound::Presettable
+          extend Lines
+          param :amount, 12.db, range: 0.db..36.db, role: :level, description: 'The most it turns up while the sidechain is loud'
+          threshold_line(-30.db)
+          knee_line(6.0)
+          time_lines(attack: 0.001, release: 0.125, hold: 0.02)
+          detector_lines
+        end
+
+        # :"x/compand".
+        module Compand
+          extend MB::Sound::Presettable
+          extend Lines
+          time_lines(attack: 0.005, release: 0.1, hold: 0.0)
+          param :interpolation, :linear, range: %i[linear cubic], tier: :switch, role: :shape, description: 'The curve between its points'
+          makeup_line
+          param :auto_makeup, false, range: [false, true], tier: :switch, role: :level, description: 'Makes up the gain the curve takes at -18 dB'
+          mix_line
+          param :min_gain, nil, range: -120.db..0.db, role: :level, description: 'The most it turns down'
+          param :max_gain, nil, range: 0.db..48.db, role: :level, description: 'The most it turns up'
+          param :upward_attack, nil, range: 0.0001..1.0, unit: 's', clamp: false, role: :time, description: 'How fast gain above 1 falls'
+          detector_lines
+        end
+      end
+    end
+  end
+end

@@ -144,6 +144,12 @@ module MB
           node
         end
 
+        # Notes +node+, a signal beside the input (a sidechain): named in the
+        # section's place, as the input is.
+        def beside(node)
+          @inputs << GraphNode.climb_tee_tree(node) if live? && node.respond_to?(:sample)
+        end
+
         def given_nodes = super.merge(@given)
 
         def offs = super.reject { |n, _| @handed.key?(n) }
@@ -174,6 +180,14 @@ module MB
 
         private
 
+        # Gives the inner nodes +v+ of handed setting +name+; an error there
+        # leaves it as it was.
+        def hand_over(name, v, give)
+          return if v == @values[name]
+          give.call(v)
+          @values[name] = v
+        end
+
         # The time setting +name+ holds, as the code would write it.
         def length_of(name)
           k = cell_of(name)
@@ -192,7 +206,7 @@ module MB
         # given as a length there itself (#print_setting_call).
         def here(name, declaration)
           give = @handed[name]
-          d = give ? declaration.on(reader: -> { @values[name] }, writer: ->(v) { @values[name] = v; give.call(v) }) : declaration.dup
+          d = give ? declaration.on(reader: -> { @values[name] }, writer: ->(v) { hand_over(name, v, give) }) : declaration.dup
           d.instance_variable_set(:@deliver, true) if give
           d.instance_variable_set(:@place, @unplaced.include?(name) ? [name].freeze : { nil => declaration.place, :[] => nil }.freeze)
           d
