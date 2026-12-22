@@ -188,7 +188,7 @@ module MB::Sound
         step = 1.n16.lfo.drumramp.at(0..1)
         duck = 1 - k[:hole] * (1 - (beat * 3.6).aclip(0, 1) * ((1 - beat) * 25).aclip(0, 1))
         roll = 1 - k[:roll] * (1 - (step * 7).aclip(0, 1) * (1 - step) ** 0.7)
-        synth(midi, voices: 1, legato: :touching) { |v|
+        wide = synth(midi, voices: 1, legato: :touching) { |v|
           f = v.hz.glide(0.04, legato: true)
           amp = v.env(0.012, 0.3, 0.9, k[:release], gm: false).sensitivity(0.6..1).legato
           cut = (k[:cutoff] * 2 ** (club_hand(v) * 2.5 + v.velocity - 0.8)).aclip(40, 6000)
@@ -200,7 +200,11 @@ module MB::Sound
             ((sub + rough) * k[:drive]).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * duck * roll * club_makeup(k[:drive], 2.0))
           }
           channels(side.(), side.())
-        }.mono_below(130)
+        }.mid_side
+        # (mono_below(130), written out: its one number would show as two
+        # settings in the inspector, the call's and the filters')
+        side = 2.times.reduce(wide.right) { |x, _| x.filter(:highpass, cutoff: 130, quality: Math.sqrt(0.5)) }
+        channels(wide.left, side).from_mid_side
       },
     },
 
