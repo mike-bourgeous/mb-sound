@@ -167,6 +167,8 @@ module MB
       # v.freq), with settings +s+ (a Hash of VOICE_KEYS; numbers or nodes).
       def voice(trigger, freq, s)
         s = preset_params.transform_values(&:default).merge(s)
+        tone = s[:click_tone]
+        raise ArgumentError, "boom click_tone: is a frequency above 0 Hz (got #{tone.inspect})" if tone.is_a?(Numeric) && tone <= 0 && amount?(s[:click])
         cells = GraphNode::BuilderSection.new(self, :boom, trigger)
         s = live_settings(cells, s)
         vel = (amount?(s[:vel_depth]) || amount?(s[:vel_bright])) ? trigger.sample_hold(trigger) : nil

@@ -48,6 +48,7 @@ module MB
             @lookahead_length = lookahead
             @lookahead = Length.snap(Length.samples(lookahead, sample_rate: @sample_rate)).round
             raise ArgumentError, 'Lookahead must not be negative' if @lookahead < 0
+            Length.samples(release, sample_rate: @sample_rate) # (raises here for what is no time, not as it plays)
             @release = release
             @true_peak = !!true_peak
             @link = !!link
