@@ -168,9 +168,9 @@ drum-and-bass kick with five knobs from -1 to 1 that keep it one:
 <!-- check: bars=2 -->
 ```ruby
 bg :drums, kit(grid(16, kick: 'X.........X.....', snare: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop) {
-  borrow :dnb_kick, kick: { drop: 0.3, bite: 0.5 }
+  borrow :dnb_kick, kick: { drop: 0.2, lofi: 0.6 }
   tr909 :snare, :closed_hat
-}.at(-18.db)
+}.at(-15.db)
 ```
 
 ## Patterns that write themselves
