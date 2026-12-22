@@ -2055,13 +2055,15 @@ module MB
           def draw_body(c, s, _state)
             return c.text(0, 0, 'CUE  no session', :dim) unless s
             cued = s.players.filter_map { |p| Session::Name.cued(p.name)&.to_s }
-            k = s.knobs.to_h { |kv| [kv.name, kv] }
+            # (no Hash of them all: a track has hundreds, its inner numbers)
+            ph = s.knobs.find { |kv| kv.name == :phones }
+            mx = s.knobs.find { |kv| kv.name == :cue_mix }
             x = c.line(0, ['CUE ', :title], [cued.empty? ? c.glyph(:off) : c.glyph(:on), cued.empty? ? :dim : :ok], ' ')
             x = c.text(x, 0, cued.empty? ? 'nothing cued' : cued.join(' '), cued.empty? ? :dim : :name)
-            if (ph = k[:phones])
+            if ph
               x = c.line(0, ['  phones ', :dim], [Panes.fmt(ph.value), :text], x: x)
             end
-            if (mx = k[:cue_mix])
+            if mx
               x = c.line(0, ['  cue_mix ', :dim], [Panes.fmt(mx.value), :text], x: x)
             end
             aud = s.players.find { |p| %i[audition audition/cue].include?(p.name) }
