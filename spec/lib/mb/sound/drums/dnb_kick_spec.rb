@@ -289,6 +289,47 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     expect(s).to eq(defaults)
   end
 
+  it 'follows the kit tune, and plays the same with numbers and knobs, at any buffer size' do
+    tone = { knock: 0.0, tick: 0.0, snap: 0.0, bits: 16.0, rate: 48000.0, length: 0.4, decay: 2.0, env2: 0.9, env2_time: 0.3, glide: 0.0, room: 0.0 }
+    pitch = lambda do |x|
+      seg = Numo::DFloat.zeros(48000)
+      seg[0...4800] = x[2880...7680]
+      Numo::Pocketfft.rfft(seg).abs[20...150].max_index + 20
+    end
+    expect(pitch.(collect(entry.(one, seed: 1, kick: tone)))).to be_within(1).of(69)
+    expect(pitch.(collect(entry.(one, seed: 1, tune: -6, kick: tone)))).to be_within(1).of(49)
+
+    # (16 bits: a rounded float may land a coarser quantizer one step off)
+    moved = { drop: 0.4, sustain: 0.3, attack: 0.2, bits: 16.0 }
+    settings = described_class.dnb_kick.voices[:kick].defaults.merge(moved)
+    ref = collect(entry.(one, seed: 1, kick: moved))
+    nodes = collect(entry.(one, seed: 1, kick: settings.transform_values { |v| v.to_f.constant }))
+    expect((nodes - ref).abs.max).to be < 1e-4
+    [64, 1024].each do |buffer|
+      other = collect(entry.(one, seed: 1, kick: moved), buffer: buffer)
+      n = [other.length, ref.length].min
+      expect((other[0...n] - ref[0...n]).abs.max).to eq(0), "buffer #{buffer}"
+    end
+  end
+
+  it 'gives a track its macros as the first knobs, live' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:drums, entry.(kick: { drop: 0.3 }))
+      MB::Sound.bg(:drums, MB::Sound.grid(16, kick: 'X...X...').loop, on: :now)
+      s.process_buffer
+      expect(s.knobs.keys.first(6)).to eq(%i[drums/tune drums/kick/drop drums/kick/sustain drums/kick/bite drums/kick/dust drums/kick/lofi])
+      expect(s.knobs[:"drums/kick/drop"].value).to eq(0.3)
+      MB::Sound.turn(:"drums/kick/drop", -1.0)
+      2.times { s.process_buffer }
+      expect(s.knobs[:"drums/kick/drop"].value).to eq(-1.0)
+    end
+  ensure
+    s&.close
+    MB::Sound.rewind
+  end
+
   it 'records, saves, and loads as kit { borrow :dnb_kick }' do
     k = entry.(one, seed: 1)
     expect(k.to_ruby).to include('{ borrow :dnb_kick }')

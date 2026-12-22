@@ -30,6 +30,7 @@ L.fx.reverb.hall                     # an Entry; .(sig) uses it
 L.inst.reese                         # dnb_reese and jungle_reese (a Query)
 L.kit.tr909.(grid(16, kick: 'x...x...').loop)
 L.kit.fit909_kick.(grid(16, kick: 'X...X...X...X...').loop)   # a fitted 909 kick; kit(beat) { borrow :fit909_kick; tr909 except: :kick }
+L.kit.dnb_kick.(grid(16, kick: 'X.........X.....').loop, kick: { drop: 0.5 })   # a drum-and-bass kick with macro knobs (drums.md)
 shelves                              # where entries come from
 save :dark_hall, g, tags: %i[dark big], about: 'A clipped hall'
 save :dark_hall, g, bump: true       # :dark_hall_v2
