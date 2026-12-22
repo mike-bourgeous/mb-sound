@@ -335,29 +335,23 @@ module MB
           # Alternate the program's output buffer too (a lane group does it
           # itself), as the outputs' readers may share the last frame
           swap_out! unless @lane_group
-          out = sample(count)
+          block_frame(sample(count))
+        end
+
+        # For internal use: every output's buffer (see #sample_outputs) of
+        # the block whose output 0 is +out+, or nil if +out+ is nil.  A
+        # block that ran unfused has them in the frame the root computed
+        # (#root_sample), a planned one in the program's copies
+        # (Op::Output), which an unfused block leaves holding an earlier
+        # block, or nothing in a region that never ran planned.  So anyone
+        # given just +out+ (a LaneGroup's hand-off keeps only that) gets
+        # the other outputs here, not from the copies.
+        def block_frame(out)
           frame = @frame
           @frame = nil
           return frame if frame && out && frame[0].equal?(out)
-          return nil if out.nil?
 
           planned_frame(out)
-        end
-
-        # For internal use: the frame of a planned block whose program
-        # output is +out+ (see #sample_outputs).
-        def planned_frame(out)
-          return nil if out.nil?
-
-          list = @frame_list
-          list[0] = out
-          n = out.length
-          k = 0
-          while k < @extras.length
-            list[k + 1] = @extras[k].view(n)
-            k += 1
-          end
-          list
         end
 
         # Samples the root as unfused code would (or through the plan now
@@ -399,11 +393,14 @@ module MB
             return :skip if buf.equal?(LaneGroup::SKIP_BLOCK)
 
             unless buf.equal?(LaneGroup::NO_HANDOFF)
-              @frame = handoff[1].planned_frame(buf) if @multi
+              @frame = handoff[1].block_frame(buf) if @multi
               @result = buf
               return :done
             end
           end
+
+          # (an unfused block's frame nobody read: a lane that ended)
+          @frame = nil
 
           if @installation.stale?
             @installation.rebuild
@@ -567,6 +564,22 @@ module MB
         end
 
         private
+
+        # The frame of a planned block whose program
+        # output is +out+ (see #block_frame).
+        def planned_frame(out)
+          return nil if out.nil?
+
+          list = @frame_list
+          list[0] = out
+          n = out.length
+          k = 0
+          while k < @extras.length
+            list[k + 1] = @extras[k].view(n)
+            k += 1
+          end
+          list
+        end
 
         # Hands each node that reads a boundary input in its feed
         # (Builder#feed_input) the block's buffer and, while it holds, its
