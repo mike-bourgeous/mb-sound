@@ -103,7 +103,7 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
       s, = played(&track(effect { |x| x.stereo.delay(0.05, feedback: 0.37) }))
       expect(cells(s).keys.grep(/feedback/)).to eq([:'delay/feedback'])
       MB::Sound::Session.with_context(session: s) { s.turn(:'x/delay/time', 0.07); s.process_buffer }
-      expect(s.container?(:x).to_ruby).to include('.delay(0.07, feedback: 0.37)').and include('[fx[0], fx[1]]')
+      expect(s.container?(:x).to_ruby).to match(/\.delay\(0\.07, feedback: 0\.37\)\nend\z/)
     end
 
     it 'names what its insert block built, and nothing the library wired' do

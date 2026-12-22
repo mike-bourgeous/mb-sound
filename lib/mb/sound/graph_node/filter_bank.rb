@@ -177,6 +177,10 @@ module MB
           @signals = []
           @signal_index = {}.compare_by_identity
           @bands = bands.map { |b| band_spec(b) }.freeze
+          # (one band of several may have no matched design, as when its type
+          # turns: it plays its bilinear one)
+          b = @bands.find { |x| x[:response] == :matched }
+          Filter::SVF.check_response(:matched, b[:type]) if b && @bands.none? { |x| Filter::SVF::MATCHED_TYPES.include?(x[:type]) }
           @code_types = @bands.map { |b| b[:type] }.freeze # (what the code gave: which settings it has never depends on a turn)
 
           explicit = @bands.map { |b| b[:gains]&.length }.compact.uniq
@@ -766,7 +770,7 @@ module MB
 
           type = b.fetch(:type, :bandpass)
           raise ArgumentError, "Unknown filter type #{type.inspect} (#{Filter::SVF::FILTER_TYPES.map(&:inspect).join(', ')})" unless Filter::SVF::FILTER_TYPE_IDS.key?(type)
-          response = Filter::SVF.check_response(b.fetch(:response, :bilinear), type)
+          response = Filter::SVF.check_response(b.fetch(:response, :bilinear), Filter::SVF::MATCHED_TYPES[0])
           raise ArgumentError, "First-order filters (#{type.inspect}) take no width" if Filter::SVF::FIRST_ORDER_TYPES.include?(type) && b[:width]
 
           freq = frequency_value(b.fetch(:frequency) { raise ArgumentError, 'Each filter bank band needs a frequency' })

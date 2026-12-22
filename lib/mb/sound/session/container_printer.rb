@@ -17,7 +17,7 @@ module MB
           nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
           return nil if nodes.nil? || Array(nodes).empty?
           nodes = Array(nodes)
-          root = nodes.length == 1 ? nodes[0] : nodes
+          root = nodes.length == 1 ? nodes[0] : (bundle_of(nodes) || nodes)
           return player_ruby(root) unless @session.arrangement.tracks.key?(@name)
 
           panel = panel_knobs
@@ -77,6 +77,14 @@ module MB
         end
 
         private
+
+        # The bundle whose outputs are +nodes+ (what `sig.filter_bank(...,
+        # pan: ...)` gave the track), or nil: printed as its call, which a
+        # track's code gives back; a list of its channels has no knobs.
+        def bundle_of(nodes)
+          b = GraphNode::Recipe.bundle_of(nodes[0])
+          b if b.respond_to?(:outputs) && b.outputs.length == nodes.length && b.outputs.zip(nodes).all? { |x, y| x.equal?(y) }
+        end
 
         # A console player's code (`bg :pad, ...`): its graph with every
         # cell's value in place, and its live cables as the `wire` lines

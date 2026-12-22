@@ -71,8 +71,15 @@ module MB
           kwargs = c.kwargs.dup
           turned = SWITCH_DEFAULTS.filter_map { |n, default| n if values[n] && values[n] != (c.kwargs[n] || default) }
           return nil if c.name == :filter && !turned.empty?
+          # (a clip needs the feedback mode it was written with: another mode
+          # is a line then, `turn :"x/lp4/drive_mode", :input`)
+          clip = values[:clip] || c.kwargs[:clip] || :soft
+          if clip != :soft && (values[:drive_mode] || c.kwargs[:drive_mode]) != :feedback
+            values.delete(:drive_mode)
+            turned -= [:drive_mode]
+          end
           turned.each { |n| kwargs[n] = values[n] }
-          kwargs.delete(:clip) unless @filter.drive_mode == :feedback
+          args = print_mode(c, values, kwargs)
           if (r = values[:resonance])
             was = cell_of(:resonance)&.cell&.written
             moved = !(was.is_a?(Numeric) && (r - was).abs <= 1e-9)

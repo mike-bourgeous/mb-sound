@@ -186,6 +186,44 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     end
   end
 
+  it 'keeps the word of a shaper whose antialiasing turned, so what follows it loads and its printed Ruby runs' do
+    { softclip: ->(v) { (v.hz.saw * 1.3).softclip(0.4, 0.83).lp4(900) }, ease: ->(v) { v.hz.saw.ease(:sine, in: -1..1, out: -1..1).lp4(900) } }.each do |word, patch|
+      s = playing(patch, 2)
+      run(s) { turn :"x/#{word}/antialias", false }
+      play(s, 2)
+      run(s) { update! :x }
+      run(s) { turn :"x/lp4/input/#{word}.level", 0.1 }
+      run(s) { wire word == :ease ? :'x/ease/in_high' : :'x/softclip/threshold', 3.hz.lfo, 0.1 }
+      play(s, 3)
+      l, = reload(s)
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(cells(l)).to include("lp4/input/#{word}.level": 0.1, "#{word}/antialias": 1.0)
+
+      text = printed(s)
+      expect(text).to match(/#{word}\(.*0\.83\)|in: -1\.\.1, out/) # (the knob's number, not where the cable has it)
+      p = session
+      run(p) { track(:x, SOURCE_RIFF) { |c| c.synth { |v| v.hz.sine } } }
+      expect { run(p) { MB::Sound.module_eval(text) } }.not_to raise_error
+      play(p, 2)
+      expect(cells(p)).to include("#{word}/antialias": 1.0)
+    end
+  end
+
+  it "prints a stereo track as the call that gave it, and a bank whose type turned as code that builds" do
+    s = playing(->(v) { v.hz.saw.filter_bank([300, 800], type: %i[bandpass highpass], response: %i[matched matched]) }, 2)
+    run(s) { turn :'x/filter_bank/band[0]/type', :lowshelf }
+    play(s, 2)
+    text = s.container?(:x).to_ruby
+    expect(text).to include('type: [:lowshelf, :highpass]')
+    expect { run(session) { track(:x, SOURCE_RIFF) { |c| c.synth { |v| v.hz.sine } }; MB::Sound.module_eval(text) } }.not_to raise_error
+    expect { 110.hz.saw.filter_bank([300], type: :lowshelf, response: :matched) }.to raise_error(ArgumentError, /matched/)
+
+    s = session
+    run(s) { track(:x, SOURCE_RIFF) { |c| c.synth { |v| v.hz.saw * v.amp_env }.filter_bank([310, 870], pan: [-0.4, 0.55]) }; bg :x, SOURCE_RIFF }
+    play(s, 2)
+    expect(s.container?(:x).to_ruby).not_to match(/\[0\]/)
+  end
+
   # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do
