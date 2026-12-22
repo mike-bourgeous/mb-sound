@@ -22,6 +22,7 @@
 #                played on a drum
 #   rumble       one held low note rolls in sixteenths and gets out of the
 #                way of a kick on every beat, in time with the tempo
+#   house_piano  a bright, hard, squeezed piano for chords that push
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -50,6 +51,17 @@ module MB::Sound
   # organ_bass's drawbars (harmonics of the note) and its percussion.
   CLUB_ORGAN_BARS = [1.0, 0.85, 0.25, 0.5, 0, 0.28, 0, 0.32, 0, 0.12, 0, 0.14, 0, 0.04, 0, 0.12, 0, 0, 0, 0.05, 0, 0, 0, 0.06].freeze
   CLUB_ORGAN_PING = [0, 0, 1.0, 0, 0, 0.6, 0, 0, 0.3, 0, 0, 0.35].freeze
+
+  # house_piano's frames, from the late, mellow string to a hard strike: a
+  # hammer about an eighth of the way along the string (so every eighth
+  # harmonic is weak), the upper harmonics dying first.  The signs scatter
+  # the harmonics' phases, so a chord isn't one tall spike.
+  CLUB_PIANO_FRAMES = [4.0, 2.2, 1.2, 0.55, 0.15].map { |age|
+    (1..36).map { |n|
+      sign = (n * (n - 1) / 2 % 5) < 2 ? -1 : 1
+      (sign * (Math.sin(Math::PI * n / 7.7).abs + 0.04) * (n == 1 ? 1.1 : 1.5) * Math.exp(-age * (n - 1) * 0.16) / n**0.45).round(4)
+    }.freeze
+  }.freeze
 
   # The patches: +:about+ (the preset's description), +:tags+, +:knobs+ ({
   # name => [default, range, description, options] }: the preset's params;
@@ -174,6 +186,37 @@ module MB::Sound
           }
           channels(side.(), side.())
         }.mono_below(130)
+      },
+    },
+
+    house_piano: {
+      about: 'A house piano: two bright strings a hair apart, a hammer knock, the brightness dying before the note does, ' \
+             'squeezed so chords push; harder notes are much brighter; stereo',
+      tags: %i[keys piano house bright],
+      knobs: {
+        bright: [0.55, 0.0..1.0, 'How bright the strike is (velocity and the wheel add more)'],
+        hammer: [0.5, 0.0..1.5, 'Hammer knock at the strike'],
+        decay: [7.0, 0.5..15.0, 'Seconds the tail takes at C4 (shorter up the keys)', CLUB_SECONDS],
+        detune: [0.035, 0.0..0.3, 'Semitones between the left and right strings (0.15 and up: honky)'],
+        width: [0.7, 0.0..1.0, 'Stereo width'],
+        release: [0.25, 0.03..3.0, 'Seconds the dampers take after the key is let go', CLUB_SECONDS],
+      },
+      build: ->(midi, k) {
+        strings = wavetable_of(*CLUB_PIANO_FRAMES, normalize: nil)
+        piano = synth(midi, voices: 8) { |v|
+          length = k[:decay] * 2 ** ((60 - v.number) / 24.0)
+          drop = v.env(0.0015, length * 0.3, 0, k[:release], gm: false).sensitivity(0.12..1)
+          tail = v.env(0.0015, length, 0, k[:release], gm: false).sensitivity(0.12..1)
+          amp = drop * 0.6 + tail * 0.4
+          age = v.env(0.0005, length * 0.6, 0, k[:release], gm: false).no_velocity
+          frame = ((k[:bright] + club_hand(v) * 0.4) * (v.velocity * 0.75 + 0.25) * (age * 0.75 + 0.3) * 1.25).aclip(0, 1)
+          knock = noise.filter(:bandpass, cutoff: 1300, quality: 0.6) * v.env(0.0005, 0.05, 0, 0.01, gm: false).sensitivity(0..1) * k[:hammer] * 1.3
+          left = v.hz.transpose(k[:detune] * 0.5).wavetable(strings, scan: frame)
+          right = v.hz.transpose(k[:detune] * -0.5).wavetable(strings, scan: frame)
+          channels(left * amp + knock, right * amp + knock) * 0.3
+        }
+        piano.filter(:highpass, cutoff: 80, quality: 0.7)
+          .compress(threshold: -20.db, ratio: 2.5, attack: 0.002, release: 0.15, makeup: 8.db).softclip(0.6, 1.0).width(k[:width])
       },
     },
   }.freeze
