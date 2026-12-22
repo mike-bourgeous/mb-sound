@@ -2,13 +2,15 @@
 # and what an echo's line holds goes on through a turn and a re-run, so an echo
 # leaves something of the turn behind it for a while: `leaves:`.)
 ECHO_LEAVES = 'its line still holds what the turn played'.freeze
+# (an insert's lp4 with neither resonance nor drive)
+PLAIN_LP4 = { 'delay/lp4/compensation' => 'there is no resonance to compensate', 'delay/lp4/resonance_curve' => 'there is no resonance', 'delay/lp4/drive_makeup' => 'the drive is 0' }.freeze
 SettingStates.example('MB::Sound::Filter::Delay', 'delay', after: true, leaves: %w[delay dry wet smooth interpolation].to_h { |n| ["delay/#{n}", ECHO_LEAVES] },
                       silent: { 'delay/smooth' => 'the time rests' }) { |x| x.delay(0.0123, dry: 0.7, wet: 0.6) }
 SettingStates.example('MB::Sound::GraphNode::DelaySettings', 'delay', after: true, leaves: %w[delay feedback dry wet smooth interpolation].to_h { |n| ["delay/#{n}", ECHO_LEAVES] },
                       silent: { 'delay/smooth' => 'the time rests' }) { |x| x.delay(0.0323, feedback: 0.37, dry: 0.7, wet: 0.6) }
 SettingStates.example('MB::Sound::GraphNode::DelaySettings', 'delay', after: true, leaves: %w[delay feedback mix smooth interpolation lp4/mode].to_h { |n| ["delay/#{n}", ECHO_LEAVES] },
-                      silent: { 'delay/smooth' => 'the time rests', 'delay/lp4/compensation' => 'there is no resonance to compensate', 'delay/lp4/drive_makeup' => 'the drive is 0' }) { |x| x.delay(31.005.ms, feedback: 0.37, mix: 0.3) { |d| d.lp4(9000.7) } }
-SettingStates.example('MB::Sound::GraphNode::DelaySettings', 'delay', leaves: { 'delay/delay' => ECHO_LEAVES }, silent: { 'delay/smooth' => 'the time rests' }) { |v| v.hz.saw.delay(0.0123, feedback: -0.4, dry: 1) { |d| d.fb { |f| f.softclip(0.2, 0.9) }; d.wet { |w| w.lp4(2000) } } }
+                      silent: { 'delay/smooth' => 'the time rests', **PLAIN_LP4 }) { |x| x.delay(31.005.ms, feedback: 0.37, mix: 0.3) { |d| d.lp4(9000.7) } }
+SettingStates.example('MB::Sound::GraphNode::DelaySettings', 'delay', leaves: { 'delay/delay' => ECHO_LEAVES }, silent: { 'delay/smooth' => 'the time rests', **PLAIN_LP4 }) { |v| v.hz.saw.delay(0.0123, feedback: -0.4, dry: 1) { |d| d.fb { |f| f.softclip(0.2, 0.9) }; d.wet { |w| w.lp4(2000) } } }
 SettingStates.example('MB::Sound::GraphNode::HaasSettings', 'haas', after: true, leaves: { 'haas/time' => ECHO_LEAVES }) { |x| x.haas(0.0123, side: :left, level: 0.7) }
 SettingStates.example('MB::Sound::GraphNode::PingPongSettings', 'ping_pong', after: true, leaves: %w[time feedback low_cut high_cut interpolation].to_h { |n| ["ping_pong/#{n}", ECHO_LEAVES] }) { |x|
   x.ping_pong(0.0323, feedback: 0.37, spread: 0.8, dry: 0.7, wet: 0.6, low_cut: 210.3, high_cut: 5000.7)
