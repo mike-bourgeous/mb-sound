@@ -183,6 +183,41 @@ module MB::Sound
       },
     },
 
+    tidal_pad: {
+      about: 'A pad of plain tones that beat instead of chorusing: every note is the same few beats a second wide from bottom ' \
+             'to top, as a tuner would set it, and its root, middle, and air rise and fall on tides of their own that never ' \
+             'line up.  Velocity and the mod wheel or aftertouch bring up the air',
+      tags: %i[pad slow evolving soft warm],
+      voices: 6,
+      knobs: {
+        beat: [0.8, 0.0..6.0, 'Beats per second between left and right (the same at every pitch)'],
+        tide: [1.0, 0.0..8.0, 'Speed of the tides (1: twenty to thirty seconds each)'],
+        air: [0.4, 0.0..1.0, 'Level of the high partials'],
+        attack: [1.6, 0.01..12.0, 'Attack in seconds'],
+        release: [4.0, 0.05..20.0, 'Release in seconds'],
+      },
+      level: 0.344,
+      build: ->(v, k) {
+        f = v.freq
+        b = k[:beat]
+        swell = ->(period, range) { v.lfo(k[:tide] / period, shape: :sine, sync: :random).at(range) }
+        root = swell.(29.9, 0.65..1.0)
+        middle = swell.(23.5, 0.15..1.0)
+        top = swell.(19.7, 0.0..1.0)
+        air = (k[:air] * (0.15 + 1.1 * v.velocity ** 1.5) + ambient_lean(v) * 0.8) * 0.5
+        side = ->(s) {
+          low = (f + b * 0.5 * s).tone.triangle * root
+          mid = ((f * 2 - b * 0.5 * s).tone.sine * 0.3 + (f * 3 + b * 0.35 * s).tone.sine * 0.22) * middle
+          high = ((f * 4 + b * 0.8 * s).tone.sine * 0.8 + (f * 6 - b * 0.6 * s).tone.sine * 0.6) * top * air
+          low * 0.32 + mid + high
+        }
+        ninth = (f * 9).tone.sine * 0.35 * top * air
+        # (the middle string in both ears: the pad keeps its body in mono)
+        middle_string = f.tone.triangle * root * 0.7
+        stereo(side.(1) + middle_string + ninth, side.(-1) + middle_string + ninth) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle)
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
