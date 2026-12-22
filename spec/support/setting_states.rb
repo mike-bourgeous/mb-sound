@@ -34,12 +34,14 @@ module SettingStates
   # { family => files its states run in } (spec/support/setting_examples/).
   PARTS = { contract: 1, effects: 2, filters: 2, sources: 2 }.freeze
 
-  # Reads every family's examples (once), and returns { family => examples }.
+  # Reads every family's examples (once), and returns { family => examples }:
+  # by the file each is written in, whoever read that file first.
   def self.families
     @families ||= Dir[File.expand_path('setting_examples/*.rb', __dir__)].sort.to_h { |f|
-      from = EXAMPLES.length
       require f
-      [File.basename(f, '.rb').to_sym, EXAMPLES[from..]]
+      list = EXAMPLES.select { |e| File.identical?(e.patch.source_location[0], f) }
+      raise "no examples in #{f}" if list.empty?
+      [File.basename(f, '.rb').to_sym, list]
     }
   end
 

@@ -240,7 +240,7 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
 
   it "says why a part a 0 leaves out doesn't turn" do
     s = session
-    run(s) { track(:x, SOURCE_RIFF) { |c| bass808(c, :clean_808) }; bg :x, SOURCE_RIFF }
+    run(s) { track(:x, SOURCE_RIFF) { |c| bass808(c, :clean_808, cutoff: 0) }; bg :x, SOURCE_RIFF }
     play(s, 2)
     expect { run(s) { turn :'x/bass808/cutoff', 500 } }.to raise_error(ArgumentError, /cutoff: 0 leaves it out/)
     expect { run(s) { turn :'x/bass808/level', 0.5 } }.to raise_error(ArgumentError, /after the voices/)
