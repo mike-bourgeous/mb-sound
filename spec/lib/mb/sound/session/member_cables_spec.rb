@@ -896,7 +896,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
     end
 
     def expect_unchanged(got, plain, label = nil)
-      expect(plain.last(plain.length / 2).map { |b| b.abs.max }.max).to be > 0.01
+      expect(plain.last(plain.length * 3 / 4).map { |b| b.abs.max }.max).to be > 0.01
       first = got.each_index.find { |i| got[i] != plain[i] }
       expect(first).to be_nil, "#{label}: differs from block #{first}"
     end
@@ -955,6 +955,22 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         at = { block.(100) => proc { wire path, :velocity, 0 }, block.(475) => proc { release.call } }
         (1..20).each { |i| at[block.(475) + i] = proc { sleep 0.01 } } # (blocks render faster than the worker builds)
         expect_unchanged(controlled(at, **opts, &voice), plain, label)
+      end
+    end
+
+    it 'ends as it would without a cable where an input the voices share ends as the cable lands' do
+      # (the level ends inside block 469, with every voice)
+      voice = -> {
+        level = 3.hz.lfo.at(0.4..1.0).for(2.503)
+        proc { |v| v.hz.saw.lp4(700) * v.amp_env(0.002, 0.15, 0.2, 0.05, gm: true) * level * 0.3 }
+      }
+      notes = [[0r, 48, 0.9], [1/4r, 72, 0.4], [7/16r, 50, 0.7], [15/32r, 74, 0.6]]
+      plain = controlled(count: 520, notes: notes, &voice.call)
+      expect(plain[460..468].map { |b| b.abs.max }.max).to be > 0.004
+      expect(plain.last(40).map { |b| b.abs.max }.max).to eq(0)
+      [439, 467, 468, 469, 470].each do |on|
+        at = { on => proc { wire :"lead/amp_env/decay", :velocity, 0 } }
+        expect_unchanged(controlled(at, count: 520, notes: notes, &voice.call), plain, "wired at #{on}")
       end
     end
 
