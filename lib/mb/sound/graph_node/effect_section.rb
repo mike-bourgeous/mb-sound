@@ -154,15 +154,17 @@ module MB
         # Declares setting +name+ of each of +count+ members of a list the call
         # gives (a multitap's times), by the builder's param line for one:
         # :"tap[1]/time", as a node class's `per: :tap` does.  +place+ says
-        # where the call has member +i+'s.  Returns their names.
-        def members(word, name, count, &place)
+        # where the call has member +i+'s; +param+ (the declared Param, i) gives
+        # the member's own (a range that depends on the others).  Returns their
+        # names.
+        def members(word, name, count, param: nil, &place)
           return [] unless live?
           Declared.family_words << word.to_s
           one = BuilderSection.declarations(builder).fetch(name)
           keys = Array.new(count) { |i| :"#{word}[#{i}]/#{name}" }
           keys.each_with_index do |key, i|
             @members[key] = Declared::Declaration.new(
-              name: key, declaration: one.param, kind: one.kind, tier: one.tier, role: one.role, off: one.off, place: place.call(i),
+              name: key, declaration: param ? param.(one.param, i) : one.param, kind: one.kind, tier: one.tier, role: one.role, off: one.off, place: place.call(i),
               reader: -> { setting(key) ? setting(key).declared_value : @values[key] }, writer: ->(node) { setting(key).read_from(node) },
               description: one.description && "#{one.description} (#{word} #{i})", owner: builder, family: word, member: name, index: i
             )

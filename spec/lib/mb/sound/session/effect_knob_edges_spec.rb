@@ -1,0 +1,92 @@
+require_relative '../../../../support/setting_states'
+
+# Effects' knobs where a turn meets another setting, the end of a range, or a
+# number written in another form (live knobs M5, review 6): what a turn plays,
+# prints, and saves is what the code written that way plays.  (Every setting
+# alone, at its ends and in every state: setting_ends, setting_states.)
+RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures) do
+  after { MB::Sound.rewind }
+
+  # The effect +patch+ gives after a two-voice synth, as a track's block.
+  def effect(&patch)
+    ->(c) { patch.call(MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.05, 0.6, 0.05) }) }
+  end
+
+  Heard = Data.define(:left, :right, :out) unless const_defined?(:Heard)
+
+  # +code+ (a track's block, Ruby as printed, or { doc: a saved set }) played
+  # for +blocks+ of 800 samples, +turns+ ({ path => number }, or an Array of
+  # such Hashes, a block apart) turned after the second; +out+ is what the
+  # block gives with the Session at the end.
+  def heard(code, turns = {}, blocks: 40, block: 800, planned: true, **turn)
+    console = $stdout
+    $stdout = StringIO.new
+    was = MB::Sound::Plan.enabled
+    MB::Sound::Plan.enabled = planned
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: block)
+    s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: block)
+    within = ->(&b) { MB::Sound::Session.with_context(session: s, &b) }
+    within.() {
+      case code
+      when Hash then MB::Sound::GraphIO.load(code[:doc], session: s)
+      when String then MB::Sound.instance_eval(code.sub('track :x do', 'track :x, SettingStates::RIFF.call do'))
+      else MB::Sound.track(:x, SettingStates::RIFF.call, &code)
+      end
+      MB::Sound.bg(:x)
+    }
+    2.times { s.process_buffer }
+    list = turns.is_a?(Hash) ? [turns] : turns
+    list.each do |t|
+      within.() { t.each { |path, v| s.turn(:"x/#{path}", v, smooth: 0, **turn) } }
+      s.process_buffer
+    end
+    (blocks - 2 - list.length).times { s.process_buffer }
+    r = within.() { yield s } if block_given?
+    Heard.new(*out.captured.map { |c| Numo::DFloat.cast(c) }, r)
+  ensure
+    $stdout = console
+    s&.close
+    MB::Sound::Plan.enabled = was
+  end
+
+  def printed(s) = s.container?(:x).to_ruby
+  def saved(s) = MB::Sound::GraphIO.dump(s.arrangement, name: 'edges')
+  def knob(s, path) = s.container?(:x).entries.find { |p, _| p.to_s == path }&.last&.knob
+  # The largest difference over the last +n+ samples.
+  def apart(a, b, n = 16000) = [(a.left[-n..] - b.left[-n..]).abs.max, (a.right[-n..] - b.right[-n..]).abs.max].max
+
+  # Turns +turns+ in +code+, and expects what is heard to be what the code
+  # printed plays, what the set saved plays, and (given) what +written+ plays.
+  def expect_kept(code, turns, written: nil, within: 1e-6, **opts)
+    a = heard(code, turns, **opts) { |s| [printed(s), saved(s)] }
+    expect(a.left.isfinite.all?).to be(true)
+    expect(apart(heard(a.out[0], **opts), a)).to be < within, "printed: #{a.out[0]}"
+    expect(apart(heard({ doc: a.out[1] }, **opts), a)).to be < within, 'saved'
+    expect(apart(heard(written, **opts), a)).to be < within, 'written' if written
+    a
+  end
+
+  describe 'a multitap whose taps feed back' do
+    it 'gives each gain its share of the room up to 1, so no hand makes the loop grow' do
+      code = effect { |x| x.multitap(0.0323, 0.0213, feedback: [0.3, 0.2]).mono }
+      a = heard(code, blocks: 4) { |s| [0, 1].map { |i| knob(s, "multitap/tap[#{i}]/gain").spec.range } }
+      expect(a.out.sum(&:end)).to be_within(1e-9).of(1)
+      full = heard(code, { 'multitap/tap[0]/gain' => a.out[0].end, 'multitap/tap[1]/gain' => a.out[1].end }, blocks: 400)
+      expect(full.left[-48000..].abs.max).to be < 2
+      minus = heard(effect { |x| x.multitap(0.0323, 0.0213, feedback: [-0.3, 0.2]).mono }, blocks: 4) { |s| knob(s, 'multitap/tap[0]/gain').spec.range }
+      expect(minus.out.begin).to be_within(1e-9).of(-0.55)
+      expect(minus.out.end).to eq(0)
+    end
+
+    it 'saturates where the code gives more than 1, and dies away once turned back' do
+      code = effect { |x| x.multitap(0.0323, 0.0213, feedback: [1, 1]).mono }
+      loud = heard(code, blocks: 400)
+      expect(loud.left.isfinite.all?).to be(true)
+      expect(loud.left.abs.max).to be < 16
+      back = heard(code, [*Array.new(200) { {} }, { 'multitap/tap[0]/gain' => 0.1, 'multitap/tap[1]/gain' => 0.1 }], blocks: 400)
+      expect(back.left[-8000..].abs.max).to be < 1
+    end
+  end
+end

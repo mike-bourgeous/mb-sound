@@ -309,6 +309,23 @@ static inline double run_tap_filters(const double *co, double *st, long sections
 	return x;
 }
 
+// What a network's gains add to a line stays within this, plus or minus
+// (Plan::Loop::BOUND, a feedback loop's; DelayLine::NETWORK_BOUND): gains
+// over 1 saturate there and die away when turned back, where they grew to
+// infinity and NaN stayed in the line.
+#define NETWORK_BOUND 8.0
+
+// The sample of line input +x+ and the echoes in +acc+, their sum, where that
+// is past NETWORK_BOUND or NaN: the echoes within the bound (NaN as 0).
+static double bounded_echo(double acc, double x)
+{
+	double back = acc - x;
+	if (back != back) back = 0;
+	if (back > NETWORK_BOUND) back = NETWORK_BOUND;
+	if (back < -NETWORK_BOUND) back = -NETWORK_BOUND;
+	return x + back;
+}
+
 /*
  * Runs a delay network one sample at a time (GraphNode::DelayNetwork:
  * multitap feedback, ping-pong and cross-feedback): +buffers+ (an Array of
@@ -520,7 +537,7 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 					acc = acc + creal(control_value(&gctl[g], i)) * v[t];
 				}
 			}
-			buf[j][w[j]] = acc;
+			buf[j][w[j]] = fabs(acc) <= NETWORK_BOUND ? acc : bounded_echo(acc, in[j] ? in[j][i] : 0.0);
 		}
 
 		for (long t = 0; t < taps; t++) {
