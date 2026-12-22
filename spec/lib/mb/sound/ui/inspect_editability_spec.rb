@@ -66,6 +66,7 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # The drop voices (library-pack-1): a lead's vibrato and unison copies'
     # phases, and one-sided voice LFOs, as above.
     [:foghorn, 'lfo', :constant] => 'Notes#lfo internals',
+    [:wobble_bass, 'lfo', :constant] => 'Notes#lfo internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells
     # and the LFO's map node is a row of its own: live knobs M3b)
     [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',

@@ -15,6 +15,7 @@
 # Patches (-p):
 #   foghorn      a deep horn swelling open over a clean sub; lean on it and it rasps
 #   growl_bass   FM and vowels that open and close once a note; lean on it to hold it open
+#   wobble_bass  a filter wobble in time; the wheel shifts it to x2, x3, x4
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -23,6 +24,7 @@
 # Snippets (bin/sound.rb):
 #     bpm 140
 #     track :bass, seq(F1.n2, Ab1.n4, F1.n4).loop, :foghorn; turn :"bass/drive", 12, over: 4.bars
+#     track :bass, seq(F1.n2, F1.n4, Ab1.n4).loop, L.inst.wobble_bass.with(rate: 3)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -113,6 +115,36 @@ module MB::Sound
           mouth = raw.formant(:u, :o, :a, :e, :i, voice: :bass, morph: vowel, shift: (v.number - 36) * 0.25, width: 1.6)
           mid = (mouth * 2.0 + raw * 0.5).softclip(0.7, 1.0).lp4(k[:cutoff], resonance: 0.1).named('filter').filter(:highpass, cutoff: 110, quality: 0.7) * amp
           drop_sides(mid + f.sine.free * amp * k[:sub], ((l - r) * k[:width] * 0.6 * amp).lp4(k[:cutoff], resonance: 0.1))
+        }
+      },
+    },
+
+    wobble_bass: {
+      about: 'A wobble bass: detuned saws and squares driven through a resonant four-pole that opens and closes in time, ' \
+             'starting again with each note, over a clean mono sub; harder notes open further, the mod wheel shifts the ' \
+             'wobble up through two, three, and four times its rate, and aftertouch opens the filter',
+      tags: %i[bass dubstep wobble mono tempo],
+      knobs: {
+        rate: [2.0, 0.25..8.0, 'Wobbles per beat (2: eighths, 3: triplets, 4: sixteenths; the mod wheel multiplies it by 1 to 4)'],
+        depth: [3.5, 0.0..6.0, 'Octaves each wobble opens the filter', 'oct'],
+        cutoff: [160.0, 40.0..2000.0, 'Lowpass cutoff in Hz with the wobble closed'],
+        reso: [0.35, 0.0..0.95, 'lp4 resonance 0..1'],
+        drive: [2.5, 0.5..12.0, 'Gain into the filter and the softclipper after it'],
+        width: [0.4, 0.0..1.0, 'Stereo width of the saws above 250 Hz (0: mono)'],
+        sub: [0.5, 0.0..1.0, 'Level of the clean sine under it'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 1, legato: :touching) { |v|
+          f = v.hz.glide(0.04, legato: true)
+          amp = v.amp_env(0.004, 0.3, 0.9, 0.06, gm: false).legato
+          speed = (v.mod * 3).round + 1
+          wobble = v.lfo((0.25 / (k[:rate] * speed)).bars, shape: :sine, unipolar: true, sync: :key, phase: 0)
+          l = f.transpose(0.07).saw.free + f.transpose(0.05).square.free * 0.5
+          r = f.transpose(-0.07).saw.free + f.transpose(-0.05).square.free * 0.5
+          cut = (wobble * (v.velocity * 0.5 + 0.6) + v.aftertouch * 0.4).around(k[:cutoff], k[:depth]).aclip(20, 16000)
+          body = ((l + r) * 0.35 * k[:drive]).lp4(cut, resonance: k[:reso]).named('filter').softclip(0.4, 0.9)
+          mid = body.filter(:highpass, cutoff: 110, quality: 0.7) * amp * 1.3 + f.sine.free * amp * k[:sub]
+          drop_sides(mid, ((l - r) * 0.5).lp4(cut, resonance: k[:reso]) * k[:width] * amp)
         }
       },
     },

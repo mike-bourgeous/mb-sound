@@ -196,6 +196,7 @@ module MB::Sound
     tine_piano: 2.7,
     vinyl_specks: 12.8,
     window_rain: 17.0,
+    wobble_bass: -0.8,
   }.freeze
 
   LIBRARY_PRESET_EFFECTS = {

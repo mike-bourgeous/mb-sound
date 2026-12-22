@@ -427,8 +427,10 @@ Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the li
 |---|---|---|---|
 | foghorn | two detuned horns swelling open into two fixed resonances, dipping onto each note, over a sub | cutoff reso swell bend drive width release | opens and rasps |
 | growl_bass | an FM pair whose index opens once a note, driven, through vowels that move with it | growl talk vowel cutoff drive width sub | holds the mouth open |
+| wobble_bass | saws and squares through an lp4 wobbling in tempo from each note | rate depth cutoff reso drive width sub | the wheel multiplies the rate by 1 to 4; aftertouch opens |
 
 - **The sub is separate**: a free-running sine of its own in every bass, never through the drive, the filter, or the width, so it stays clean and mono and has no phase jump at a new note.  The mid is highpassed before its drive (the foghorn) or after it, so the drive makes harmonics instead of flattening the sub; its width is a side signal (`MB::Sound.drop_sides`: the difference of two detuned copies above 250 Hz), so both channels sum to exactly the mid at any width.
+- **The wobble follows the tempo**: wobble_bass's LFO is `v.lfo((0.25 / (rate * speed)).bars, sync: :key)`, so every note starts its own wobble and the wheel steps `speed` 1 to 4.
 
 ### Rules learned
 
