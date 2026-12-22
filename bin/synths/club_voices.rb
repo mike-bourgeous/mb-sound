@@ -25,6 +25,7 @@
 #   house_piano  a bright, hard, squeezed piano for chords that push
 #   chord_stab   one key plays a four-note chord (minor seventh; two knobs
 #                pick others), a filtered stab to move in parallel
+#   dub_chord    a chord through a wandering band into its own dark echoes
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -248,6 +249,34 @@ module MB::Sound
           right = root + third * 0.45 + fifth * 0.93 + top * 0.95
           channels(left.lp4(cut, resonance: k[:reso]), right.lp4(cut, resonance: k[:reso])) * amp
         }.softclip(0.4, 0.9).width(k[:width]).filter(:highpass, cutoff: 90, quality: 0.7)
+      },
+    },
+
+    dub_chord: {
+      about: 'A dub techno chord: detuned saws, an octave square, and hiss through a band that opens at the strike and ' \
+             'wanders from hit to hit, into its own dark dotted echoes, left and right; play minor chords short',
+      tags: %i[chord dub techno echo],
+      knobs: {
+        cutoff: [650.0, 150.0..5000.0, 'Center of the band in Hz at C4 before the strike opens it', CLUB_HZ],
+        reso: [0.45, 0.0..1.0, 'How narrow the band is'],
+        decay: [0.8, 0.08..5.0, 'Seconds each hit rings', CLUB_SECONDS],
+        drift: [0.5, 0.0..1.0, 'How far the band wanders from hit to hit'],
+        echo: [0.5, 0.0..1.0, 'Level and length of the echoes (0: dry)'],
+        hiss: [0.25, 0.0..1.0, 'Noise in the band with the chord'],
+      },
+      build: ->(midi, k) {
+        dry = synth(midi, voices: 6) { |v|
+          osc = v.hz.saw + v.hz.transpose(-0.08).saw + v.hz.transpose(-12).square * 0.5
+          opening = v.env(0.002, k[:decay] * 0.7, 0, 0.2, gm: false).sensitivity(0..1.8)
+          wander = drift(0.7) * k[:drift] * 1.2
+          band = (k[:cutoff] * 2 ** ((v.number - 60) / 36.0 + opening + wander + club_hand(v) * 1.8)).aclip(80, 12000)
+          amp = v.env(0.003, k[:decay], 0, 0.2, gm: false).sensitivity(0.15..1)
+          ((osc * 0.3 + noise * k[:hiss] * 0.35) * amp).filter(:bandpass, cutoff: band, quality: k[:reso] * 3.5 + 0.5)
+        }
+        # (narrower and higher bands pass less of the chord: evened out)
+        even = (k[:cutoff] * (1.0 / 650)) ** 0.5 * (k[:reso] * 1.2 + 0.6) * 3.6
+        (dry * even).filter(:highpass, cutoff: 110, quality: 0.7).softclip(0.35, 0.9)
+          .ping_pong(3.n16, feedback: k[:echo] * 0.75, wet: k[:echo] * 0.9, spread: 0.85, low_cut: 220, high_cut: 2400)
       },
     },
   }.freeze
