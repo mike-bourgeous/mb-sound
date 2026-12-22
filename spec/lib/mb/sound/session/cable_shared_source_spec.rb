@@ -1,0 +1,59 @@
+# One LFO that several live cables read, one of them resting meanwhile
+# (review of knobs-own-1): it kept its place in the LFO, so it came back late,
+# and after a second its first read stopped the player.
+RSpec.describe 'live cables that share a source', :aggregate_failures do
+  before { MB::Sound.rewind }
+  after do
+    @session&.close
+    MB::Sound.rewind
+  end
+
+  # Knobs a and b in one graph, whose output is a - b: 0 while both cables read
+  # the LFO at one place.
+  def session
+    @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, raise_errors: true)
+    MB::Sound::Session.with_context(session: @session) {
+      a, b = %i[a b].map { |n| MB::Sound.knob(n, 0.5, range: 0..1) }
+      MB::Sound.bg(:x, a - b)
+    }
+    @session
+  end
+
+  def run(s, code) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_exec(&code) }
+  def play(s, n) = n.times.map { s.process_buffer[0].abs.max }
+
+  rests = {
+    'muted' => [-> { mute :'b/lfo' }, -> { unmute :'b/lfo' }],
+    'unwired, then back with undo' => [-> { unwire :'b/lfo' }, -> { undo }],
+    'undone, then redone' => [-> { undo }, -> { redo! }],
+  }
+  { 'an LFO' => ->(l) { l }, 'what is made from one' => ->(l) { l * 0.5 } }.each do |what, from|
+    rests.each do |name, (rest, back)|
+      it "plays #{what} in step again after two seconds #{name}" do
+        s = session
+        lfo = 1.7.hz.lfo
+        run(s, -> { wire :a, from.(lfo), 0.3 })
+        run(s, -> { wire :b, from.(lfo), 0.3 })
+        play(s, 10)
+        expect(play(s, 5).max).to be < 1e-6
+        run(s, rest)
+        play(s, 10)
+        expect(play(s, 110).max).to be > 0.03 # (b rests)
+        run(s, back)
+        play(s, 10) # (its fade)
+        expect(play(s, 20).max).to be < 1e-6
+      end
+    end
+  end
+
+  it 'plays what was made from a running LFO seconds before it was wired, or waits for a later bar' do
+    s = session
+    lfo = 1.7.hz.lfo
+    half = lfo * 0.5
+    run(s, -> { wire :a, lfo, 0.15 })
+    play(s, 110)
+    s.wire_param(:b, half, 0.3, start_time: s.now.floor + 2)
+    play(s, 250)
+    expect(play(s, 20).max).to be < 1e-6
+  end
+end

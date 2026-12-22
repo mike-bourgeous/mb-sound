@@ -51,6 +51,7 @@ module MB
 
           # Switches it on or off, fading over the next span.
           def on=(v)
+            catch_up if v && !active?
             @on = !!v
             @target = @on ? 1.0 : 0.0
           end
@@ -109,10 +110,14 @@ module MB
             end
           end
 
-          # Reads its source from where that is now (a sound's cables come back
-          # with it, after spans that only the sound between played).
+          # Reads its source from where that is now, after spans in which it moved
+          # nothing: it waited for its bar, was muted, or was out with an unwire
+          # or its sound.  Where another cable or a track reads the same LFO
+          # (`$l`, or a `$l * 0.5` made earlier), it would play it late, and
+          # after a second stop the player (Tee::BranchBufferOverflow).  Called
+          # between spans, with every branch that is read at the same frame.
           def catch_up
-            @source.catch_up if @source.respond_to?(:catch_up)
+            [@source, *@source.graph].each { |n| n.catch_up if n.is_a?(Tee::Branch) }
           end
 
           # False: a broadcast cable moves the knob's own value, every
@@ -170,6 +175,7 @@ module MB
             # (also a knob of this very sound: the same source moves the cable of
             # the sound after it, Session::Container#copy_cable)
             @session&.read_by_name([cable.source, *cable.source.graph].uniq(&:__id__))
+            cable.catch_up
           end
           # (listed before it goes into the voices: two wires of one source
           # for the same bar leave nothing of the second there, and a voice
@@ -225,6 +231,7 @@ module MB
         def restore_cables(state)
           # (member cables wire their lanes in and out: Knob::MemberCable)
           (@cables || []).each { |c| c.detach! if c.member? && c.attached? && state.none? { |x, _, _| x.equal?(c) } }
+          state.each { |c, _, _| c.catch_up unless c.member? || @cables&.any? { |x| x.equal?(c) } }
           @lock.synchronize {
             @cables = state.map { |c, on, defined, muted| c.muted = !!muted; c.on = on; c.defined = defined; c }
             @cables = nil if @cables.empty?
