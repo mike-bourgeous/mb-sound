@@ -675,8 +675,27 @@ module MB
           else p[:stretch] = cells.live(:stretch, p[:stretch])
           end
           cells.off(:duck, 'without duck: it has none') if at_zero.(p[:duck])
+          live_shifts(cells, p)
           p
         end
+
+        # For internal use.  .live_settings for the frequency shifts in +p+: a
+        # number turns, from 0 too (the kernel fades the shifters in, and at 0
+        # skips them); the cuts are coefficients of the network.
+        def self.live_shifts(cells, p)
+          idle = { shift: (p[:feedback_enabled] == false && 'without feedback there are no loops to shift'), diffusion_shift: (p[:stages] == 0 && 'without diffusion stages there is nothing to shift') }
+          idle.each do |n, why|
+            v = p[n]
+            if why then cells.off(n, why)
+            elsif v.is_a?(Range) || v.is_a?(Array)
+              cells.off(n, "each line has its own shift in the code (#{v.is_a?(Range) ? 'a Range' : 'an Array'}): write one number to turn it, or knobs in an Array")
+            else p[n] = cells.live(n, v || 0)
+            end
+          end
+          %i[low_cut shift_low_cut].each { |n| cells.off(n, "#{n}: is built into the loops, so another one is a new reverb; highpass: cuts the loops' bass as it plays") }
+          cells.off(:shift_dc_block, 'the drain is built into the loops, so another one is a new reverb')
+        end
+        private_class_method :live_shifts
 
         # For internal use.  Fills in the room-size layout from
         # +:room_size:+ (0..1), +:decay:+, and +:damping:+ (see

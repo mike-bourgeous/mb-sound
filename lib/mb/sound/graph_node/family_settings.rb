@@ -40,6 +40,20 @@ module MB
         param :duck, nil, range: -60.db..0.db, role: :level, description: 'How far the reverb ducks while the input is over threshold:'
         param :gate, nil, range: 0.001..2.0, unit: 's', clamp: false, role: :time, description: 'Closes the reverb this long after the input falls under threshold:'
         param :threshold, -30.db, range: -80.db..0.db, role: :level, description: 'Input level for duck: and gate:'
+        param :shift, 0.0, range: 0.0..100.0, unit: 'Hz', role: :pitch, description: 'Frequency shift in the loops (each pass moves again, lines in +/- pairs; 0 off)'
+        param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', role: :pitch, description: 'Frequency shift in the diffusion lines (lines in +/- pairs; 0 off)'
+        param :shift_low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut in the loops while they shift'
+        param :low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut in the loops, shifting or not'
+        param :shift_dc_block, 5.0, range: 0.0..100.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Drain for what a shift folds to 0 Hz'
+      end
+
+      # GraphNode#rotary.
+      module RotarySettings
+        extend MB::Sound::Presettable
+        extend SettingsOf
+        settings_of -> { Rotary }
+
+        param :speed, :slow, range: %i[stop slow fast], tier: :switch, role: :time, description: "Rotor speed; the rotors take their time to get there (ramp:)"
       end
 
       # GraphNode#tape_echo.

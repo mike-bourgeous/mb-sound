@@ -52,7 +52,9 @@ SettingStates.example('MB::Sound::GraphNode::FreqShiftSettings', 'freq_shift', a
 }
 SettingStates.example('MB::Sound::GraphNode::PhaserSettings', 'phaser', after: true, leaves: { 'phaser/rate' => LFO_LEAVES }) { |x| x.phaser(0.7, depth: 0.7, feedback: 0.37, mix: 0.43) }
 SettingStates.example('MB::Sound::GraphNode::PhaserSettings', 'phaser', after: true, leaves: %w[rate depth mix feedback level oscillate pitch range].to_h { |n| ["phaser/#{n}", LFO_LEAVES] }) { |x| x.phaser(:barberpole, stages: 32, oscillate: 1, pitch: 700.7, feedback: -1.1) }
-SettingStates.example('MB::Sound::GraphNode::Rotary', 'rotary', after: true, leaves: { 'rotary/crossover' => ECHO_LEAVES }) { |x| x.rotary(:whirl, crossover: 703.3, horn: 0.8, mix: 0.7) }
+SettingStates.example('MB::Sound::GraphNode::Rotary', 'rotary', after: true, leaves: { 'rotary/crossover' => ECHO_LEAVES, 'rotary/speed' => LFO_LEAVES }) { |x| x.rotary(:whirl, crossover: 703.3, horn: 0.8, mix: 0.7) }
+SettingStates.example('MB::Sound::GraphNode::Rotary', 'rotary', after: true, leaves: { 'rotary/crossover' => ECHO_LEAVES, 'rotary/speed' => LFO_LEAVES }) { |x| x.rotary(speed: :chorale, ramp: 0.2) }
+SettingStates.example('MB::Sound::GraphNode::Rotary', 'rotary', after: true, leaves: { 'rotary/crossover' => ECHO_LEAVES, 'rotary/speed' => LFO_LEAVES }, silent: { 'rotary/tremolo' => 'its rotors stand facing the left microphone' }) { |x| x.rotary(speed: :stop, ramp: 0.2) }
 SettingStates.example('MB::Sound::GraphNode::TapeEchoSettings', 'tape_echo', after: true, leaves: %w[time feedback tone low_cut drive wow].to_h { |n| ["tape_echo/#{n}", ECHO_LEAVES] }) { |x| x.tape_echo(time: 0.0313, seed: 5, mix: 0.43, wow: 0.8) }
 SettingStates.example('MB::Sound::GraphNode::TapeEchoSettings', 'tape_echo', after: true, leaves: %w[time feedback tone low_cut drive wow].to_h { |n| ["tape_echo/#{n}", ECHO_LEAVES] }) { |x| x.tape_echo(:ping_pong, time: 0.0213, seed: 5) }
 SettingStates.example('MB::Sound::GraphNode::ChorusSettings', 'chorus', after: true, leaves: { 'chorus/rate' => LFO_LEAVES }) { |x| x.chorus(:lush, mix: 0.4) }
@@ -60,10 +62,13 @@ SettingStates.example('MB::Sound::GraphNode::ChorusSettings', 'chorus', after: t
 IMPULSE = Numo::DFloat.new(2400).seq.then { |t| Numo::NMath.exp(t * -0.002) * Numo::NMath.sin(t * t * 0.37) }.freeze
 SettingStates.example('MB::Sound::GraphNode::ConvolveSettings', 'convolve', after: true) { |x| x.convolve(IMPULSE, dry: 0.5) }
 SettingStates.example('MB::Sound::GraphNode::ConvolveSettings', 'convolve', after: true) { |x| x.stereo.convolve(IMPULSE, mix: 0.3) }
-ROOM_LEAVES = %w[predelay lowpass highpass drive crush shimmer freeze gate duck threshold wet dry level mix].to_h { |n| ["reverb/#{n}", 'its room rings on'] }
+ROOM_LEAVES = %w[predelay lowpass highpass drive crush shimmer freeze gate duck threshold wet dry level mix shift diffusion_shift].to_h { |n| ["reverb/#{n}", 'its room rings on'] }
 SettingStates.example('MB::Sound::GraphNode::ReverbSettings', 'reverb', after: true, leaves: ROOM_LEAVES) { |x| x.reverb(room_size: 0.2, decay: 0.3, wet: 0.5, predelay: 0.0123, highpass: 200.3, duck: -9.3.db, threshold: -20.3.db) }
 SettingStates.example('MB::Sound::GraphNode::ReverbSettings', 'reverb', after: true, leaves: ROOM_LEAVES, silent: { 'reverb/threshold' => 'the gate opens on every note' }) { |x|
   x.reverb(room_size: 0.3, decay: 0.4, mix: 0.4, gate: 0.033, lowpass: 5000.7)
+}
+SettingStates.example('MB::Sound::GraphNode::ReverbSettings', 'reverb', after: true, leaves: ROOM_LEAVES, silent: { 'reverb/threshold' => 'nothing ducks or gates' }) { |x|
+  x.reverb(room_size: 0.2, decay: 0.3, mix: 0.4, shift: 2.7, diffusion_shift: 0.73, shift_low_cut: true)
 }
 SettingStates.example('MB::Sound::GraphNode::MultitapSettings', 'multitap', after: true, leaves: { 'multitap/tap[0]/time' => ECHO_LEAVES }, silent: { 'multitap/tap[1]/time' => 'it plays on the right' }) { |x| x.multitap(0.0323, 0.0213) }
 SettingStates.example('MB::Sound::GraphNode::MultitapSettings', 'multitap', after: true, leaves: %w[tap[0]/time tap[1]/time interpolation feedback].to_h { |n| ["multitap/#{n}", ECHO_LEAVES] }) { |x| x.multitap(0.0323, 0.0213, feedback: 0.5).mono }
