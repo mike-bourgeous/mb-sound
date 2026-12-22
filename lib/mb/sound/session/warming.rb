@@ -204,6 +204,9 @@ module MB
             }
           end
 
+          # True if the carry exercise ran in this process.
+          def carry_exercised? = @carry_exercised
+
           # True if the carry exercise ran in this process (and notes that
           # it has; see Session#warm_carry_exercise).
           def carry_exercised!
@@ -391,11 +394,23 @@ module MB
             # (both copies built here, where branches they make on live
             # nodes are collected; from one seed, so the second is the
             # first's twin, as a carrying rebuild is)
-            made = Array.new(carry ? 2 : 1) {
+            make = -> {
               built = Internal.with_private_rng(0) { copy ? copy.call : recipe_copy(nodes) }
               built && Playable.graph(built, sample_rate: box.sample_rate)
             }
-            next [:failed, 'no recipe'] unless made.all?
+            made = [make.call]
+            # (a patch block that builds only once warms without the carry)
+            if carry && made[0]
+              begin
+                second = make.call
+                made << second if second
+              rescue LockOrderError
+                raise
+              rescue StandardError
+                nil
+              end
+            end
+            next [:failed, 'no recipe'] unless made[0]
             next :built if warm_shares?(made.flat_map { |g| g.nodes.flat_map { |n| [n, *n.graph] } }, live)
             box.add(warm_noise, name: :warm_other, start_time: 0r)
             box.add(made[0], name: pname, start_time: land)
@@ -537,6 +552,9 @@ module MB
         # as long, 1.7 s of CPU, for 25 fewer blocks at a landing).
         CARRY_EXERCISES = 2
 
+        # About how long the carry exercise takes (see #warm_estimate).
+        CARRY_EXERCISE_SECONDS = 1.0
+
         # Once per process (the console's MB::Sound.warm_up, else a carrying
         # graph's first warm-up): a small chord Synth rebuilt in a sandbox
         # with each kind of handover a carry has (Session#add_now), so the
@@ -668,8 +686,7 @@ module MB
           return note_warm(Warm.new(kind: kind, name: name, ms: 0.0, result: :skipped, reason: 'the render lock is held')) if @realtime && @render_lock.mon_owned?
           t0 = MB::U.clock_now
           if !Warming.always && (left = scheduled_time_left)
-            last = @warm_lock.synchronize { @warm_log.reverse_each.find { |w| w.kind == kind && w.result == :played } }
-            need = WARM_MARGIN * (last ? last.ms / 1000.0 : WARM_GUESS)
+            need = WARM_MARGIN * warm_estimate(kind)
             return note_warm(Warm.new(kind: kind, name: name, ms: 0.0, result: :skipped, reason: format('%.2f s before the block\'s time', left))) if left < need
           end
           sig = Warming.signature(kind, buffer_size, nodes, found)
@@ -728,6 +745,19 @@ module MB
           w = note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: error ? :failed : result, reason: error ? "#{error.class}: #{error.message}" : reason))
           MB::Sound.live_error(error) if error
           w
+        end
+
+        # Seconds a warm-up of +kind+ is expected to take: the last one's
+        # time (WARM_GUESS before one).  A :carry one before any was played
+        # takes about twice a :graph one's (two copies, played in turn), and
+        # the carry exercise's time if the process hasn't run it.
+        def warm_estimate(kind)
+          last = ->(k) { @warm_lock.synchronize { @warm_log.reverse_each.find { |w| w.kind == k && w.result == :played } } }
+          seconds = last.(kind)&.ms&./(1000.0)
+          return seconds || WARM_GUESS unless kind == :carry
+
+          seconds ||= 2 * warm_estimate(:graph)
+          Warming.carry_exercised? ? seconds : seconds + CARRY_EXERCISE_SECONDS
         end
 
         # Destroys the branches warm-up copies made on live Tees (see

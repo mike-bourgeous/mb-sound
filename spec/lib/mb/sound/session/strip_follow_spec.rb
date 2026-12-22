@@ -133,4 +133,39 @@ RSpec.describe('Session::Strip following a structural change', :aggregate_failur
   ensure
     s&.close
   end
+
+  # (typed-lines-1's review: 300 such lines left 149 graphs' node sets)
+  it 'forgets the nodes of lines superseded or undone before they landed' do
+    s = new_session
+    lfo = 3.hz.lfo
+    s.add(lfo * 0.25, name: :shared)
+    s.add(110.hz.sine * lfo * 0.1, name: :lead)
+    4.times { s.process_buffer(800) }
+    30.times do |i|
+      s.command("line #{i}") { s.add((110 + i).hz.sine * lfo * 0.1, name: :lead, start_time: s.transport.position + 1) }
+      2.times { s.process_buffer(800) }
+      s.undo if i.odd?
+      2.times { s.process_buffer(800) }
+    end
+    known = s.send(:span_graphs) + s.instance_variable_get(:@waiting_graphs).keys
+    sets = s.instance_variable_get(:@graph_node_sets).keys
+    expect(sets.reject { |g| known.any? { |k| k.equal?(g) } }).to be_empty
+  ensure
+    s&.close
+  end
+
+  it 'keeps its counts when listing a graph that joined raises' do
+    s = new_session
+    a, b, c = Array.new(3) { |i| MB::Sound::GraphNodeInput.new([(110 * (i + 1)).hz.sine]) }
+    structure = MB::Sound::GraphNode.structure_changes
+    s.send(:asleep_index, [a], structure)
+    before = s.instance_variable_get(:@asleep_index)
+    counts = before[2][0].dup
+    allow(s).to receive(:graph_node_ids).and_wrap_original { |m, g, st| g.equal?(c) ? raise('unlisted') : m.call(g, st) }
+    expect { s.send(:asleep_index, [a, b, c], structure) }.to raise_error('unlisted')
+    expect(s.instance_variable_get(:@asleep_index)).to equal(before)
+    expect(before[2][0]).to eq(counts)
+  ensure
+    s&.close
+  end
 end

@@ -529,6 +529,11 @@ module MB
             return nil unless moved || left.all? { |g| (e = @graph_node_sets[g]) && e[0] == structure }
           end
 
+          # (listed before anything is counted: a listing that raises leaves
+          # +index+ as it was)
+          joined = joined.map { |g| graph_node_ids(g, structure) }
+          left_ids = left.map { |g| graph_node_ids(g, structure) }
+
           tees = {}.compare_by_identity
           count = ->(id, n, by) {
             c = (counts[id] || 0) + by
@@ -539,8 +544,8 @@ module MB
             e[4].each { |n| count.(n.__id__, n, 1) }
             e[5].each { |n| count.(n.__id__, n, -1) }
           end
-          joined.each { |g| graph_node_ids(g, structure).each { |id, n| count.(id, n, 1) } }
-          left.each { |g| graph_node_ids(g, structure).each { |id, n| count.(id, n, -1) } }
+          joined.each { |ids| ids.each { |id, n| count.(id, n, 1) } }
+          left_ids.each { |ids| ids.each { |id, n| count.(id, n, -1) } }
           unless index[0].equal?(graphs)
             members = {}.compare_by_identity
             graphs.each { |g| members[g] = true }
@@ -763,7 +768,7 @@ module MB
           undo_waiting_graphs.each { |g| (waiting ||= []) << g } # (cancelled changes undo or redo may issue again: Undo#undo_waiting_graphs)
           slot_waiting_graphs.each { |g| (waiting ||= []) << g } unless @waiting_slots.empty? # (racks R3; see Slots)
           if waiting.nil?
-            @waiting_graphs.clear unless @waiting_graphs.empty?
+            drop_waiting_graphs(nil) unless @waiting_graphs.empty?
             return
           end
 
@@ -778,7 +783,23 @@ module MB
             raise if @raise_errors
             warn "A graph waiting to start couldn't keep in step with shared nodes: #{e.class}: #{e.message}"
           end
-          @waiting_graphs.select! { |input, _| live[input] } if @waiting_graphs.size > live.size
+          drop_waiting_graphs(live) if @waiting_graphs.size > live.size
+        end
+
+        # Forgets the waiting graphs that aren't in +live+ (an identity
+        # Hash, or nil for none), and the node sets of those that aren't
+        # among the Session's graphs either: a line superseded or undone
+        # before its bar never joins them, so #follow_asleep_index never
+        # sees it leave (its nodes were kept for good otherwise).
+        def drop_waiting_graphs(live)
+          playing = nil
+          @waiting_graphs.delete_if do |input, _|
+            next false if live && live[input]
+
+            playing ||= span_graphs.each_with_object({}.compare_by_identity) { |g, h| h[g] = true }
+            @graph_node_sets.delete(input) unless playing.key?(input)
+            true
+          end
         end
 
         # Reads the first +offset+ frames of the span on the shared
