@@ -334,6 +334,8 @@ module MB
         # See #attach.
         def analyze
           catch_up_random(@analysis) if @analysis # (the frames slept so far go to the nodes that slept them)
+          # (a live cable that landed or left may be why it looks again)
+          @lane_graph = @synth.rewired_graph(@lane.index) || @lane_graph
           # (before reading the Tees' branches)
           watch = BranchWatch.new(GraphNode.graph(self, include_tees: true).select { |n| n.is_a?(Tee) })
           lane_set = {}.compare_by_identity

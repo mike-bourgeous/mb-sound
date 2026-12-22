@@ -288,6 +288,7 @@ module MB
         @rewires = nil # (#rewire_lane)
         @rewire_lock = Mutex.new
         @unread = nil
+        @added = nil
         @clock_node = nil
         @skippable = nil
         @range = nil
@@ -485,6 +486,15 @@ module MB
           apply_rewires if @boundary
         }
         ret
+      end
+
+      # Lane +idx+'s nodes with the changes #rewire_lane has seen, or nil if
+      # it has seen none.
+      def rewired_graph(idx)
+        unread = @unread&.[](idx)
+        return nil if unread.nil? || (unread.empty? && !@added[idx])
+
+        [*@lane_graphs[idx], *@added[idx]].uniq(&:__id__).reject { |n| unread[n.__id__] }
       end
 
       # Each lane's output nodes as the Synth reads them (sampler branches).
@@ -951,6 +961,7 @@ module MB
         @clock_node = boundaries.map { |own, _, _| own.find { |n| n.is_a?(Notes::Node) } }
         @rewire_lock.synchronize {
           @unread = Array.new(@lanes.length) { {} } # (#apply_rewires)
+          @added = Array.new(@lanes.length)
           @boundary = boundaries
           apply_rewires if @rewires
         }
@@ -1024,6 +1035,7 @@ module MB
 
             set[n.__id__] = true
             unread.delete(n.__id__)
+            (@added[idx] ||= []) << n
             case n
             when GraphNode::Tee::Branch then branches << n
             when GraphNode::Knob::Reader then knobs << n
@@ -1043,6 +1055,7 @@ module MB
             upstream(n) { |s| queue << s }
           end
 
+          @added[idx]&.reject! { |n| unread[n.__id__] }
           next unless @skippable_base[idx]
 
           @boundary[idx] = [own, branches, knobs].map { |l| l.reject { |n| unread[n.__id__] } }

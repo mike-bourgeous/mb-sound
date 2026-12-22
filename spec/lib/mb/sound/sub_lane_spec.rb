@@ -225,4 +225,36 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
     m::Synth.sub_lanes = old
     m.rewind
   end
+
+  # (asleep, a layer reads its branches of what the rest of the voice reads
+  # too; the branch a cable put on a controller's Tee wasn't among them)
+  it 'keeps in step a controller that a live cable\'s envelope reads in a layer asleep for seconds, plans off' do
+    enabled = m::Plan.enabled
+    m::Plan.enabled = false
+    m.rewind
+    s = m::Session.new(output: m::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    console = ->(&block) { m::Session.with_context(session: s) { m.instance_eval(&block) } }
+    console.call {
+      clip = events([0r, 1/8r, 50, 0.8], [1/4r, 5/2r, 40, 0.8], [3r, 1/8r, 50, 0.8], length: 4r, controls: { cc75: { points: [[0r, 0.5], [2r, 0.7]] } })
+      track(:lead, clip.loop) { |c|
+        c.synth(voices: 1, spares: 0) { |v|
+          layer = MB::Sound::GraphNode::SubLane.new(v.hz.saw.lp4(900) * v.amp_env(0.002, 0.1, 0.2, 0.05), notes: v, wake: ->(e) { e.type != :note_on || e.note > 45 })
+          (layer.outputs[0] + v.hz.sine * v.amp_env(0.01, 0.1, 0.5, 0.1) * 0.1).proc { |b| b }
+        }
+      }
+      bg :lead
+    }
+    decays = s.instance_variable_get(:@knobs).keys.select { |k| k.end_with?('decay') }
+    expect(decays.length).to eq(2)
+    out = 1500.times.map { |i|
+      console.call { decays.each { |k| wire k, :velocity, 0.05 } } if i == 60
+      s.process_buffer[0].dup
+    }
+    expect(s.container_track(:lead).synths.flat_map { |y| y.sub_lanes.flatten }.map(&:skipped_samples).max).to be > 100_000
+    expect(out[1130..1150].map { |b| b.abs.max }.max).to be > 0.05
+  ensure
+    s&.close
+    m::Plan.enabled = enabled
+    m.rewind
+  end
 end
