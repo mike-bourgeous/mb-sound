@@ -78,7 +78,7 @@ module MB
         knob_names = (session.control_names + Arrangement::KEY_VALUES + Arrangement::TEMPO_VALUES).uniq
         knobs = options.slice(*(unknown & knob_names))
         unknown -= knob_names
-        # (one copy of a unison, or another name of a cell: no knob until named)
+        # (another name of a cell: no knob's own name)
         cells = unknown.select { |k| k.is_a?(Symbol) && session.cell_at(k) }
         knobs = knobs.merge(options.slice(*cells))
         unknown -= cells

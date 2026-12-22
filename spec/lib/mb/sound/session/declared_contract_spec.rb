@@ -76,8 +76,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     'a segment shape' => [:segments, 'lp4/cutoff/env/segment[1]/shape', :s, 1.0, /\[0\.3, 0\.05, nil, :s\]/, /segment\[1\]\/shape", :s, range: \[:exp, :s\], .*written: :exp$/],
     'an ADSR curve' => [:lp4, 'amp_env/segment[1]/curve', 30, 30.0, /amp_env\(0\.01, 0\.2, 0\.5, 0\.2, curve: \[12\.0, 30\.0, 40\.0\]/, /segment\[1\]\/curve", .*written: 60\.0$/],
     'a band' => [:bank, 'filter_bank/band[0]/frequency', 250.hz, 250.0, /filter_bank\(\[250, 800, 2000\]/, /band\[0\]\/frequency", .*written: 300\.0$/],
-    'a unison group' => [:unison, 'unison/lp4/resonance', 0.7, 0.7, /lp4\(900, resonance: 0\.7\)/, /unison\/lp4\/resonance", .*written: 0\.4$/],
-    'one copy of a unison' => [:unison, 'unison[3]/lp4/resonance', 0.1, 0.1, /^turn :"x\/unison\[3\]\/lp4\/resonance", 0\.1$/, /unison\[3\]\/lp4\/resonance", .*written: 0\.4$/],
+    'one copy of a unison' => [:unison, 'lp4[3]/resonance', 0.1, 0.1, /unison's block calls differ in values \(0\.4, 0\.1\)/, /lp4\[3\]\/resonance", .*written: 0\.4$/],
     'a builder setting' => [:flanger, 'flanger/depth', 0.4, 0.4, /\.flanger\(:jet, depth: 0\.4\)/, /flanger\/depth", .*written: 0\.8$/],
     'a builder setting its preset gave' => [:flanger, 'flanger/rate', 0.5, 0.5, /\.flanger\(:jet, depth: 0\.8, rate: 0\.5\)/, /flanger\/rate", .*written: 0\.08$/],
   }.freeze
@@ -87,7 +86,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       name = :"x/#{path}"
       plain = playing(patch, blocks: 22)
       still = samples
-      was = cells(plain)[path.to_sym] || cells(plain)[path.sub(/\[\d\]/, '').to_sym]
+      was = cells(plain)[path.to_sym]
       expect(was).not_to be_nil
 
       s = playing(patch)
@@ -117,7 +116,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
 
   # What a cell at rest must not change: the sound of the same code with no
   # cell anywhere (Containers.every_track off), patch by patch where a
-  # shared cell could play the wrong number.
+  # cell could play the wrong number.
   M5_AT_REST = {
     **M5_PATCHES,
     'offsets inside a cable' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p, i| p.saw.lp4((v.env(0.01, 0.1, 0.3, 0.2) + i * 0.1) * 900 + 300) } * v.amp_env(0.01, 0.2, 0.5, 0.2) } },
@@ -160,108 +159,33 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
   end
 
+  # (one knob for all of a unison's copies waits for his answer: REVIEW K90)
   describe 'a unison' do
-    it 'leaves a copy turned on its own where it is when the group turns, and revert hands it back' do
-      s = playing(:unison)
-      run(s) { turn :'x/unison[3]/lp4/resonance', 0.1 }
-      play(s, 2)
-      run(s) { turn :'x/unison/lp4/resonance', 0.6 }
-      play(s, 2)
-      expect(s.knob_named(:'x/unison[3]/lp4/resonance').latest_value).to eq(0.1)
-      read = ->(i) {
-        c = s.container?(:x)
-        lp4s = c.synths.flat_map { |syn| syn.lane_graphs.flat_map { |g| c.keys_for(g.reverse) } }.select { |_, k| k == "unison[#{i}]/lp4" }
-        lp4s.map { |n, _| n.declared_value(:resonance).then { |v| v.knob.joined_group || v.knob }.name }.uniq
-      }
-      expect(read.(2)).to eq([:'x/unison/lp4/resonance'])
-      expect(read.(3)).to eq([:'x/unison[3]/lp4/resonance'])
-      run(s) { revert :'x/unison[3]/lp4/resonance' }
-      play(s, 4)
-      expect(read.(3)).to eq([:'x/unison/lp4/resonance'])
-      # (and stays with it: his next turn of the group moves every copy)
-      run(s) { turn :'x/unison/lp4/resonance', 0.3 }
-      play(s, 2)
-      expect(s.knob_named(:'x/unison[3]/lp4/resonance').latest_value).to eq(0.3)
-    end
-
-    it 'sets nothing apart by looking a copy up' do
-      s = playing(:unison)
-      s.param_knob(:'x/unison[2]/lp4/resonance')
-      run(s) { turn :'x/unison/lp4/resonance', 0.6 }
-      play(s, 2)
-      expect(s.knob_named(:'x/unison[2]/lp4/resonance').latest_value).to eq(0.6)
-      expect(s.listed_knobs(:all).keys).not_to include(:'x/unison[2]/lp4/resonance')
-      expect(dump(s)).not_to include('unison[2]')
-    end
-
-    it 'gives copies the code told apart a cell each, and keeps their numbers through a save' do
+    it 'has a cell of its own for every copy, at the number the code gave it' do
       s = playing(:apart)
-      expect(cells(s)).to include('unison/lp4/cutoff': 600.0, 'unison[1]/lp4/cutoff': 900.0, 'unison[2]/lp4/cutoff': 1200.0, 'unison/lp4/resonance': 0.4)
-      text = dump(s)
-      l = reloaded(text)
-      expect(l.container?(:x).mismatches).to eq([])
-      expect(cells(l)).to include('unison[1]/lp4/cutoff': 900.0, 'unison[2]/lp4/cutoff': 1200.0)
+      expect(cells(s)).to include('lp4/cutoff': 600.0, 'lp4[1]/cutoff': 900.0, 'lp4[2]/cutoff': 1200.0)
+      run(s) { turn :'x/lp4/cutoff', 2000 }
+      play(s, 2)
+      expect(cells(s)).to include('lp4/cutoff': 2000.0, 'lp4[1]/cutoff': 900.0, 'lp4[2]/cutoff': 1200.0)
     end
 
-    # The knob copy +i+ reads for its filter's cutoff, or for its map node's
-    # base where a cable drives it (the group's, for a copy that follows it).
-    def cutoff_knob(s, i)
-      c = s.container?(:x)
-      n = c.synths.flat_map { |syn| syn.lane_graphs.flat_map { |g| c.keys_for(g.reverse) } }.find { |_, k| k == "unison[#{i}]/lp4" }[0]
-      v = MB::Sound::GraphNode.climb_tee_tree(n.declared_value(:cutoff))
-      v = MB::Sound::GraphNode.climb_tee_tree(v.base) if v.is_a?(MB::Sound::GraphNode::MapNode)
-      v.knob.joined_group || v.knob
+    it 'keeps numbers its copies differ in as written where they share one name, and turns the rest' do
+      patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p, i| (p.saw * (0.5 + i * 0.1)).lp4(700 + i * 100, resonance: 0.4).named('filt') } * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+      s = playing(nil, patch: patch)
+      expect(cells(s).keys.grep(/filt/)).to contain_exactly(:'filt/resonance', :'filt/drive', :'filt/mode')
+      run(s) { turn :'x/filt/resonance', 0.8 }
+      play(s, 4)
+      expect(cells(s)[:'filt/resonance']).to eq(0.8)
     end
 
     it 'turns one copy whose cutoff a cable drives, its amount, and its wire, and loads all three' do
-      s = playing(nil, patch: M5_AT_REST['offsets inside a cable'].then { |_|
-        ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p| p.saw.lp4(v.env(0.01, 0.1, 0.3, 0.2) * 1500 + 300) } * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
-      })
-      base = samples
-      run(s) { turn :'x/unison[1]/lp4/cutoff', 4000; turn :'x/unison[1]/lp4/cutoff/env.amount', 200; turn :'x/unison[2]/lp4/input/saw.level', 0.2 }
+      s = playing(nil, patch: ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p| p.saw.lp4(v.env(0.01, 0.1, 0.3, 0.2) * 1500 + 300) } * v.amp_env(0.01, 0.2, 0.5, 0.2) } })
+      turns = { 'lp4[1]/cutoff': 4000.0, 'lp4[1]/cutoff/env.amount': 200.0, 'lp4[2]/input/saw.level': 0.2 }
+      run(s) { turns.each { |k, v| turn :"x/#{k}", v } }
       play(s, 10)
-      expect(cutoff_knob(s, 1).latest_value).to eq(4000)
-      expect(cutoff_knob(s, 0).name).to eq(:'x/unison/lp4/cutoff')
-      expect(base).not_to be_nil
       l = reloaded(dump(s))
       expect(l.container?(:x).mismatches).to eq([])
-      expect(cells(l)).to include('unison[1]/lp4/cutoff': 4000.0, 'unison[1]/lp4/cutoff/env.amount': 200.0, 'unison[2]/lp4/input/saw.level': 0.2)
-      expect(cutoff_knob(l, 1).latest_value).to eq(4000)
-    end
-
-    it 'comes back to its group through any mix of undo, redo, and revert, and moves with it after' do
-      steps = {
-        'turn, revert, undo, undo' => %i[copy revert undo undo], 'turn, group, revert, undo x3' => %i[copy group revert undo undo undo],
-        'turn, undo, redo, undo' => %i[copy undo redo! undo], 'turn, revert all' => %i[copy group revert_all],
-      }
-      steps.each do |what, list|
-        s = playing(:unison)
-        list.each do |step|
-          run(s) {
-            case step
-            when :copy then turn :'x/unison[1]/lp4/cutoff', 5000
-            when :group then turn :'x/unison/lp4/cutoff', 700
-            when :revert then revert :'x/unison[1]/lp4/cutoff'
-            when :revert_all then revert :x
-            else public_send(step)
-            end
-          }
-          play(s, 3)
-        end
-        expect(cutoff_knob(s, 1).name).to eq(:'x/unison/lp4/cutoff'), what
-        expect(cutoff_knob(s, 1).latest_value).to eq(900), what
-        run(s) { turn :'x/unison/lp4/cutoff', 2000 }
-        play(s, 3)
-        expect(s.knob_named(:'x/unison[1]/lp4/cutoff')&.latest_value || 2000).to eq(2000), what
-      end
-    end
-
-    it 'is named by scenes and sections before anything turned it' do
-      s = playing(:unison)
-      run(s) { scene :bright, x: M5_RIFF, 'x/unison[1]/lp4/cutoff': 3000; go :bright, on: :now }
-      play(s, 4)
-      expect(cutoff_knob(s, 1).latest_value).to eq(3000)
-      expect(cutoff_knob(s, 0).latest_value).to eq(900)
+      expect(cells(l)).to include(**turns)
     end
   end
 
@@ -305,15 +229,13 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
   end
 
-  it 'loads a format 37 set: a copy by its old name gets a cell of its own, and a line for a node inside a builder is listed' do
+  it 'loads a format 37 set of a unison with every copy where it was' do
     s = playing(:unison)
-    run(s) { turn :'x/unison[3]/lp4/resonance', 0.1 }
+    run(s) { turn :'x/lp4[3]/resonance', 0.1 }
     play(s, 2)
-    old = dump(s).sub(/^graph \d+,/, 'graph 37,').gsub('x/unison[3]/lp4', 'x/lp4[3]')
-    l = reloaded(old)
+    l = reloaded(dump(s).sub(/^graph \d+,/, 'graph 37,'))
     expect(l.container?(:x).mismatches).to eq([])
-    expect(cells(l)).to include('unison[3]/lp4/resonance': 0.1, 'unison/lp4/resonance': 0.4)
-    expect(l.knobs.keys.grep(/lp4\[3\]/)).to eq([])
+    expect(cells(l)).to include('lp4[3]/resonance': 0.1, 'lp4/resonance': 0.4)
   end
 
   describe 'sets written by format 37 code (spec/fixtures/graph_io/format37)' do
@@ -329,13 +251,19 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     def saved(name) = fixture(name).scan(/^knob :"x\/([^"]+)", .*?\.at\(([\d.e+-]+)/).to_h { |p, v| [p, v.to_f] }
 
     it 'puts every line of a unison with cables, and of an envelope into a bank, where it was' do
-      { 'uni_env' => ->(p) { p.sub(/\Alp4(?:\[(\d)\])?/) { "unison[#{$1 || 0}]/lp4" } }, 'bank_env' => ->(p) { p } }.each do |name, _|
+      %w[uni_env bank_env].each do |name|
         l = quietly_loaded(name)
         expect(l.container?(:x).mismatches).to eq([]), name
         lost = l.knobs.values.select { |k| k.name.start_with?('x/') && k.cell.nil? && k.name !~ /\.amount\z/ }
         expect(lost).to eq([]), name
         expect((saved(name).values - cells(l).values.map(&:to_f)).select { |v| cells(l).values.none? { |w| (w - v).abs <= 1e-9 * [v.abs, 1].max } }).to eq([]), name
       end
+    end
+
+    it 'loads an instrument with a stereo filter call, whose word was its class then' do
+      l = quietly_loaded('dnb_reese')
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(l.knobs.values.select { |k| k.name.start_with?('x/') && k.cell.nil? }.map(&:name)).to eq([])
     end
 
     it 'loads an instrument whose sum fed an envelope level, which no class declared then' do
@@ -356,7 +284,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       l = quietly_loaded('scene_copy')
       run(l) { go :a, on: :now }
       play(l, 4)
-      expect(l.knobs.keys.grep(/unison\[1\]/)).not_to be_empty
+      expect(cells(l).keys.grep(/lp4\[1\]/)).not_to be_empty
       expect(quietly_loaded('section_copy').container?(:x).mismatches).to eq([])
     end
   end

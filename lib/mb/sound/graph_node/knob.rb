@@ -769,7 +769,6 @@ module MB
         # Cell): an edit COMPARE flips, REVERT undoes, and `update!` keeps.
         def edited?
           c = @cell or return false
-          return false if joined_group
           d = c.defined
           v = latest_value
           return false unless d.is_a?(Numeric) && v.is_a?(Numeric)
@@ -1223,7 +1222,7 @@ module MB
         # printed and saved as one sampled number).
         def follow_source
           seg = @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
-          return nil unless seg.is_a?(Follow) && !seg.label.equal?(JOINED)
+          return nil unless seg.is_a?(Follow)
           src = GraphNode.climb_tee_tree(seg.source)
           src = src.knob if src.is_a?(Reader)
           [src, seg.map]
@@ -1342,28 +1341,6 @@ module MB
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
           add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure))
-        end
-
-        # The label of the Follow that keeps a unison copy's knob with its
-        # group's (#join).
-        JOINED = 'its group'.freeze
-
-        # Has this knob, one copy of a unison's own, follow +group+, the knob
-        # its copies share, from frame +frame+ on: gliding there first over
-        # the Spec's +smooth+ seconds (+glide+), as a turn does.  Its state
-        # while no turn has moved the copy by itself
-        # (Session::Container#member_knob).
-        def join(group, frame:, glide: true)
-          n = glide ? (@spec.smooth.to_f * @sample_rate).round : 0
-          n = 0 if @spec.choices?
-          ramp_to(group.latest_value, frames: n, frame: frame) if n > 1
-          add_segment(Follow.new(n > 1 ? frame + n : frame, group.get_sampler, nil, [], JOINED, nil, nil))
-        end
-
-        # The group's knob this one follows, or is about to (#join), or nil.
-        def joined_group
-          s = @pending.last || @segment
-          s.is_a?(Follow) && s.label.equal?(JOINED) ? s.source.knob : nil
         end
 
         # True if +node+'s value is a function of the timeline position
@@ -1638,12 +1615,6 @@ module MB
               # frame, not the span's: a follow landing inside a span read
               # its source up to a buffer early; fix-batch27-1110)
               v = f != frame && @session&.knob_frame ? @session.with_knob_frame(f) { follow_values(seg, n) } : follow_values(seg, n)
-              if seg.label.equal?(JOINED) && pos == 0 && stop == count && (held = seg.source.held_value)
-                # (a unison copy's knob with its group's at rest: that
-                # number, the double, as the group's own readers read it)
-                @next_frame = frame + count
-                return @value = held
-              end
               out[pos...stop] = v unless v.is_a?(Numo::SFloat) && MB::Sound::Kernels.copy_range(out, pos, v, 0, n)
               @value = out[stop - 1]
             end

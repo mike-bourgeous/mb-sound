@@ -343,8 +343,7 @@ module MB
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
-          # (a path's other name, an envelope's :"segment[0]/time"; one copy
-          # of a unison, :"lead/unison[3]/lp4/cutoff")
+          # (a path's other name, an envelope's :"segment[0]/time")
           k ||= cell_at(name)
           k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
@@ -461,8 +460,6 @@ module MB
         def listed_knobs(zoom = nil)
           check_zoom(zoom)
           all = knobs
-          # (a unison copy's knob that only follows its group is no setting yet)
-          all = all.reject { |_, k| k.joined_group }
           zoom == :all ? all : all.select { |_, k| Knobs.panel_knob?(k) }
         end
 

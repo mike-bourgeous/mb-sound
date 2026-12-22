@@ -416,44 +416,6 @@ module MB
           @declared_cells.filter_map { |n, c| c if declared[n]&.deliver? }
         end
 
-        # Has parameter +name+ read knob +to+ in place of knob +from+, both
-        # at one value now: its readers change knobs, so no plan does more
-        # than look again (Plan.settings_changed!).  One copy of a unison
-        # turned on its own (Session::Container#member_knob).  True if
-        # something here read +from+.
-        def rebind_cell(name, from, to)
-          found = Declared.readers_of(declared_value(name), from)
-          if declared[name]&.deliver?
-            return false unless cell_of(name).equal?(from)
-            from.undeliver(self)
-            to.deliver_to(self, name)
-          elsif found.empty? then return false
-          else
-            found.each { |r|
-              r.rebind(to)
-              GraphNode.structure_changed(r, only: true) # (its #sources: the knob it reads)
-            }
-          end
-          @declared_cells[name] = to if @declared_cells&.key?(name)
-          slot = instance_variable_defined?(:@slot_cells) && @slot_cells&.[](name)
-          slot[0] = to if slot
-          Plan.settings_changed!
-          true
-        end
-
-        # The readers of +knob+ in +value+ (a parameter's node), looking
-        # through the nodes a container puts between them (a slot's map
-        # nodes, a tempo length's product, a clip).
-        def self.readers_of(value, knob, depth = 0)
-          return [] if depth > 6 || !value.respond_to?(:sample)
-
-          n = GraphNode.climb_tee_tree(value)
-          n = n.instance_variable_get(:@follow) if n.is_a?(Constant) && n.following
-          return n.knob.equal?(knob) ? [n] : [] if n.is_a?(Knob::Reader)
-          return [] unless n.respond_to?(:sources)
-          n.sources.each_value.flat_map { |x| readers_of(x, knob, depth + 1) }.uniq
-        end
-
         # +node+ (a reader of +cell+) as the node a parameter reads: a cell
         # holding a tempo length (a :duration knob, in whole notes; a time
         # written `1.n8`, Session::Container#length_param) in seconds at the

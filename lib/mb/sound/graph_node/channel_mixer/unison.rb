@@ -70,10 +70,6 @@ module MB
             super(inputs, sample_rate: sample_rate, slots: slots, spread: spread, mix: mix, centers: centers, stereo: stereo, normalize: normalize, offsets: offsets)
           end
 
-          # The word its copies are under in a sound's paths, a swarm's too
-          # (Session::Container::Routes; :"lead/unison[3]/lp4").
-          def group_word = :unison
-
           # What the unison call returned (a Channels of the outputs, or the
           # one output), where its recipe is recorded: the inspector reaches
           # the call's literals (detune:) through it

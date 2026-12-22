@@ -166,7 +166,7 @@ module MB
           # #legacy_tracks)
           @legacy_paths = false
           # The rule a set's inner paths follow (see #legacy_tracks): nil
-          # for today's, :calls before format 37, :ungrouped for 37
+          # for today's, :calls before format 37, :routes for 37
           @old_routes = nil
           # Whether scales without a root are fixed on the key at load
           # (documents before format 12, whose rootless scales didn't follow
@@ -674,7 +674,7 @@ module MB
               @old_shift = !GraphIO.since?(version, :clip_shift)
               @old_tempo = !GraphIO.since?(version, :tempo_live)
               @legacy_paths = !GraphIO.since?(version, :route_paths)
-              @old_routes = @legacy_paths ? :calls : (:ungrouped unless GraphIO.since?(version, :grouped_paths))
+              @old_routes = @legacy_paths ? :calls : (:routes unless GraphIO.since?(version, :builder_paths))
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)

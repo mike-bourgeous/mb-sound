@@ -76,8 +76,7 @@ module MB
                    end
                    under
                  end
-          # (a unison copy that follows its group is the group's knob)
-          knobs = list.filter_map(&:knob).select { |k| k.cell && k.joined_group.nil? }.uniq
+          knobs = list.filter_map(&:knob).select { |k| k.cell }.uniq
           # (cables live on knobs: a cable path's knob is the one it rides)
           [c, knobs]
         end
@@ -132,13 +131,7 @@ module MB
               c, knobs = sound_scope(name)
               c.comparing.clear
               knobs.each do |k|
-                if (group = c.group_knob(k)) && c.printed_for(k).nil?
-                  # (a unison copy turned on its own: with the others again)
-                  unless k.joined_group
-                    rejoin(k, group)
-                    turned << k.name
-                  end
-                elsif edit?(k)
+                if edit?(k)
                   set_edit(k, k.cell.defined, :revert)
                   turned << k.name
                 end
@@ -441,13 +434,6 @@ module MB
         def edit?(k)
           k.edited? || (k.cell && !same_number?(k.cell.defined, edit_value(k)))
         end
-
-        # Has unison copy +k+ follow its +group+'s knob again (at +time+, now
-        # if nil): a change like a turn.
-        def rejoin(k, group, time = nil)
-          knob_change(k, time, { value: group.latest_value, revert: true }) { |kn, f, _| kn.join(group, frame: f) }
-        end
-        public :rejoin
 
         # Sets knob +k+ to +v+ for COMPARE or REVERT (+why+): a build knob
         # (a kit's tune) rebuilds the tracks reading it, as a turn of it
