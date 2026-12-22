@@ -410,7 +410,7 @@ module MB
           # next on: those unread, and those its resampler has taken and not
           # given yet (it reads ahead for its filter).
           def lag
-            unread + (@resampler && resampled? ? @taken - (@given * @resampler_from / @rate).round : 0)
+            unread + (@resampler && resampled? ? @rate_reader.taken - (@given * @resampler_from / @rate).round : 0)
           end
 
           # The number the Tee's source held for the buffer this branch last
@@ -426,9 +426,7 @@ module MB
 
           # For internal use by RateReader.
           def internal_raw_sample(count)
-            buf = @tee.internal_sample(self, count)
-            @taken += buf.length if buf
-            buf
+            @tee.internal_sample(self, count)
           end
 
           private
@@ -439,9 +437,9 @@ module MB
             from = @tee.sample_rate.to_f
             unless @resampler && @resampler_from == from && @resampler.sample_rate == @rate
               mode = @tee.original_source.is_a?(Constant) ? :libsamplerate_zoh : Resample::DEFAULT_MODE
-              @resampler = Resample.new(upstream: RateReader.new(self), sample_rate: @rate, mode: mode)
+              @resampler = Resample.new(upstream: @rate_reader = RateReader.new(self), sample_rate: @rate, mode: mode)
               @resampler_from = from
-              @taken = @given = 0
+              @given = 0
             end
             @resampler
           end
@@ -462,12 +460,20 @@ module MB
         # The source side of a resampled Branch (see Branch#sample_rate=):
         # reads the branch's share of the Tee at the source's rate.
         class RateReader
+          # The frames read for the branch's resampler (Branch#lag).  Not
+          # those skipped on the branch itself, which never go through it (a
+          # graph that starts inside a buffer: Session::Strip#catch_up_graph).
+          attr_reader :taken
+
           def initialize(branch)
             @branch = branch
+            @taken = 0
           end
 
           def sample(count)
-            @branch.internal_raw_sample(count)
+            buf = @branch.internal_raw_sample(count)
+            @taken += buf.length if buf
+            buf
           end
 
           def sample_rate
