@@ -43,6 +43,7 @@ module MB
           @guarded = false
           @blocks = 0
           @count = 0
+          @sampled = 0 # sources sampled so far in this block (#begin_block)
           @taken = {}.compare_by_identity # branches that read a short buffer this block (#read)
         end
 
@@ -108,7 +109,9 @@ module MB
         end
 
         # Samples every shared source once for +count+ samples (refreshing
-        # the list first if an installation changed).
+        # the list first if an installation changed), each after the shared
+        # sources it reads.  A source's own region may leave the usual path
+        # here (#guard!): each buffer goes on its branches as it is sampled.
         def begin_block(count)
           refresh if @installations.any?(&:stale?) || generations_changed?
           return if @sources.empty?
@@ -118,6 +121,7 @@ module MB
           @taken.clear unless @taken.empty?
           @blocks += 1
           bufs = @buffers
+          @sampled = 0
           i = 0
           while i < @sources.length
             src = @sources[i]
@@ -127,6 +131,8 @@ module MB
             bufs[src] = buf
             @held[src] = (src.respond_to?(:held_value) && src.held_value) || false
             i += 1
+            @sampled = i
+            arm_replays(i - 1) if @guarded
           end
         end
 
@@ -183,10 +189,12 @@ module MB
         end
 
         # Puts the current buffers (the block's, or the open #window's) on
-        # every branch: ENDED where the source is over, or for a branch that
-        # took its short buffer (#read).
-        def arm_replays
-          @sources.each_with_index do |src, i|
+        # every branch of the sources sampled so far, from number +first+:
+        # ENDED where the source is over, or for a branch that took its short
+        # buffer (#read).
+        def arm_replays(first = 0)
+          first.upto(@sampled - 1) do |i|
+            src = @sources[i]
             buf = @buffers[src]
             held = @held[src]
             @branches[i].each { |b|
@@ -222,6 +230,7 @@ module MB
             end
           end
 
+          shared = {}.compare_by_identity
           handles.each do |src, list|
             # Several installations (lanes) read it: channel-wide nodes.
             # A lane's own nodes stay with the lane (skipped lanes advance
@@ -237,8 +246,20 @@ module MB
             live = @installations[0].live_branches(tee)
             next unless live.length == list.length && live.all? { |b| list.any? { |h| h.equal?(b) } }
 
-            @sources << src
-            @branches << live.dup
+            shared[src] = live.dup
+          end
+
+          # A shared source may read another (a level moved by a riser the
+          # voices read too): inputs first, as the layouts list them
+          usable.each do |inst|
+            break if shared.empty?
+
+            inst.each_input_first do |n|
+              next unless (live = shared.delete(n))
+
+              @sources << n
+              @branches << live
+            end
           end
 
           @generations = @installations.map { |inst| inst.generation + inst.branch_generation }

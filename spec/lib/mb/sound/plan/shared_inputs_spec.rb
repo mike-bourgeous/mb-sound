@@ -243,7 +243,7 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
       n = (seconds * 48000).round
       MB::Sound::GraphNode::NodeSequence.new(Numo::SFloat.new(n).seq * (0.2 * level / n) + 0.8 * level)
     }
-    play = ->(seed, planned) {
+    play = ->(seed, planned, rebuilds = nil) {
       MB::Sound::Plan.enabled = planned
       MB::Sound.rewind
       r = Random.new(seed)
@@ -260,17 +260,101 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
         size = [800, 3000, 9000].sample(random: r)
         blocks = []
         (72000 / size).times do
+          rebuilds&.apply
           blocks << outs.map { |o| o.sample(size)&.to_a }
           break if blocks.last.any?(&:nil?)
         end
         blocks
       }
     }
-    bad = (0...40).select { |seed| (play.(seed, true) rescue $!.message) != play.(seed, false) }
+    bad = (0...40).select { |seed|
+      ref = play.(seed, false)
+      (play.(seed, true) rescue $!.message) != ref ||
+        PlanSpecHelpers.late_rebuilds(seed) { |r| play.(seed, true, r) rescue $!.message } != ref
+    }
     expect(bad).to eq([])
   ensure
     MB::Sound::Plan.enabled = old
     MB::Sound.rewind
+  end
+
+  # A level all voices share that itself moves with a riser they read too,
+  # and that riser ending.  Rebuilt inline, or landing blocks later as on the
+  # live worker (the level's region then runs unfused while the shared inputs
+  # are being sampled).  Before: the level sampled first read the riser's
+  # last block (from the first sample on), and a guard in the middle of the
+  # sampling told the voices that inputs not sampled yet were over, so voices
+  # or the whole synth ended for good, or raised.
+  {
+    'the level first' => ->(v, riser, level, e) { v.hz.saw * level * riser * e },
+    'the riser first' => ->(v, riser, level, e) { v.hz.saw * riser * level * e },
+    'the level as a cutoff' => ->(v, riser, level, e) { (v.hz.saw * 0.5).lp4(level * 2000 + 200) * riser * e },
+    'two channels' => ->(v, riser, level, e) {
+      x = (v.hz.saw * 0.5 + v.hz.sine * riser * 0.4) * e
+      [x * level, x.lp4(900)]
+    },
+    'a filter in the voice' => ->(v, riser, level, e) { (v.hz.saw.lp4(1200) * 0.5 + v.hz.sine * riser * 0.5).lp4(level * 3000) * e * level },
+  }.each do |name, voice|
+    it "plays voices sharing a level and the riser it moves with as unplanned, rebuilt at once or later (#{name})" do
+      old = MB::Sound::Plan.enabled
+      landed = 0
+      play = ->(seed, planned, late) {
+        MB::Sound::Plan.enabled = planned
+        MB::Sound.rewind
+        r = Random.new(seed)
+        PlanSpecHelpers.late_rebuilds(seed) do |rebuilds|
+          Thread.current[:mb_sound_plan_deferral] = nil unless late
+          MB::Sound.with_seed(1) {
+            riser = (2.hz.lfo.sine * 0.3 + 0.5).until(r.rand(0.05..0.4))
+            level = 3.hz.lfo.sine * 0.2 + 0.3 + riser * 0.3
+            clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n16
+            clip = clip.loop if r.rand < 0.5
+            g = clip.synth(voices: r.rand(2..4)) { |v| instance_exec(v, riser, level, v.env(0.01, 0.1, 0.6, 0.1, gm: false), &voice) }
+            outs = g.respond_to?(:outputs) ? g.outputs : [g]
+            size = [128, 800, 512].sample(random: r)
+            out = []
+            (30000 / size).times do
+              rebuilds.apply if late
+              out << outs.map { |o| o.sample(size)&.to_a }
+              break if out.last.any?(&:nil?)
+            end
+            landed += rebuilds.landed
+            out
+          }
+        end
+      }
+      bad = (0...6).flat_map { |seed|
+        ref = play.(seed, false, false)
+        [false, true].reject { |late| (play.(seed, true, late) rescue $!.message) == ref }.map { |late| [seed, late ? :late : :inline] }
+      }
+      expect(bad).to eq([])
+      expect(landed).to be > 0
+    ensure
+      MB::Sound::Plan.enabled = old
+      MB::Sound.rewind
+    end
+  end
+
+  it 'guarded while its sources are being sampled, gives each branch this block, never the last one or an end' do
+    s = make_synth
+    s.sample(128)
+    shared = s.shared_inputs
+    branches = shared.instance_variable_get(:@branches)
+    expect(shared.sources.length).to be >= 2
+    seen = []
+    shared.sources.each_with_index do |src, i|
+      allow(src).to receive(:sample) do |n|
+        shared.guard! if i == 0
+        seen << branches.map { |list| list[0].replay&.to_a&.first }
+        Numo::SFloat.new(n).fill(i + 10)
+      end
+    end
+    shared.begin_block(4)
+    n = shared.sources.length
+    expect(seen).to eq(Array.new(n) { |i| Array.new(n) { |j| j < i ? j + 10 : nil } })
+    expect(branches.map { |list| list[0].sample(4).to_a }).to eq(Array.new(n) { |i| [i + 10] * 4 })
+  ensure
+    shared&.end_block
   end
 
   it 'is off with plans off' do
