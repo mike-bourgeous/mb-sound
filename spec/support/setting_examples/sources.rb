@@ -31,6 +31,7 @@ SettingStates.example('MB::Sound::Notes::Bend', 'lp4/cutoff/bend_semitones', sil
 SettingStates.example('MB::Sound::Notes::Control', 'cc', silent: { 'cc/smooth' => SettingStates::STILL }) { |v| v.hz.saw * v.cc(20, range: 0.2..1.0, default: 90, smooth: 0.03) }
 SettingStates.example('MB::Sound::Notes::ParamControl', 'learn', silent: %w[smooth high curve].to_h { |n| ["learn/#{n}", SettingStates::STILL] }) { |v| v.hz.saw * v.learn(range: 0.3..1.0, smooth: 0.03) }
 SettingStates.example('MB::Sound::Notes::Pressure', 'pressure', silent: { 'pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.pressure(smooth: 0.03) + 0.5) }
+SettingStates.example('MB::Sound::Notes::PolyPressure', 'poly_pressure', silent: { 'poly_pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.poly_pressure(smooth: 0.03) + 0.5) }
 SettingStates.example('MB::Sound::Notes::FadeIn', 'vibrato/fade_in') { |v| v.hz.vibrato(6, depth: 0.5, delay: 0.05).saw }
 SettingStates.example('MB::Sound::Notes::Accent', 'accent') { |v| v.hz.saw * (v.accent(0.76) + 0.5) }
 SettingStates.example('MB::Sound::Envelope', 'adsr', silent: SettingStates::NOTE_SWITCHES.('adsr')) { |v|

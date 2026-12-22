@@ -12,27 +12,12 @@ module MB
       # followed live when it changes; false or 0 for exact steps on the
       # event samples), so controller steps don't zipper.
       class ChannelNode < Node::Held
-        # Declares a channel node's smoothing time (GraphNode::Declared).  One
-        # that follows the session's has none of its own to turn.
-        def self.declare_smooth
-          include GraphNode::Declared
-          param :smooth, -> { (0.001.seconds..1.0.seconds).at(0.02.seconds) }, role: :time, deliver: true, description: 'Time a move of the controller is smoothed over',
-            read: -> { own_smoothing }, write: ->(v) { @smoother.length = MB::Sound::Length::Seconds.new(v.to_f) }
-        end
-
         # The current value.
         def value
           level
         end
 
         private
-
-        # The smoothing the code gave this node, in seconds, or nil: none, the
-        # session's, or one that adapts.
-        def own_smoothing
-          return nil if @smoother.nil? || @smooth_follow || @smoother.adaptive? || @smoother.off?
-          MB::Sound::Length.seconds(@smoother.length, sample_rate: @sample_rate).to_f
-        end
 
         def handle(event)
           if event.reset_controllers?
