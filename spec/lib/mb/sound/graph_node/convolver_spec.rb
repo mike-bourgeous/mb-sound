@@ -359,6 +359,12 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
       expect(brief.(impulse(512, 1))).to eq(true)
       expect(brief.(impulse(512, 1), predelay: 0.005)).to eq(false)
       expect(brief.(impulse(3000, 1))).to eq(false)
+      # (one that starts too quietly to wake a voice by itself)
+      expect(brief.(impulse(512, 1, decay: 1e9).tap { |h| h[0] = 0.005 })).to eq(false)
+      # (at twice the rate, while it still fits)
+      conv = 1.constant.convolve(impulse(512, 1, decay: 50.0), wet: 1)
+      conv.sample_rate = 96_000
+      expect(conv.brief?).to eq(true)
 
       h = impulse(512, 1)
       design = MB::Sound.kit { voice(:snare) { |v| v.noise(decay: 0.05, color: MB::Sound.noise.convolve(h, wet: 1)) } }
@@ -366,22 +372,26 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
       asleep, awake = [true, false].map { |skip| design.kit(beat, seed: 1, skip_idle: skip) }
       quiet = 0
       asleep.voices[:snare].define_singleton_method(:zeros) { |n| super(n).tap { quiet += n } }
-      x, y = [asleep, awake].map { |k| Numo::DFloat.hstack(Array.new(90) { Numo::DFloat.cast(k.sample(800)) }) }
+      x, y = [asleep, awake].map { |k| Numo::DFloat.hstack(Array.new(120) { Numo::DFloat.cast(k.sample(800)) }) }
       expect(quiet).to be > 24_000
-      # (what the sleep left out is under -90 dB, and the noise after it the same)
-      expect((x - y).abs.max).to be < 3e-4
+      # (what the sleep left out is under -90 dB; the hit that wakes the
+      # voice, at 72000, sounds as loud: its first 512 samples hold other
+      # noise, from before the sleep)
+      expect((x[0...72_000] - y[0...72_000]).abs.max).to be < 3e-4
+      loud = ->(z, r) { 10 * Math.log10((z[r]**2).mean) }
+      expect(loud.(x, 72_000...72_512)).to be_within(2).of(loud.(y, 72_000...72_512))
+      expect((x[72_600..] - y[72_600..]).abs.max).to be < 3e-4
     end
 
     # (a drum kit with a convolver in it raised under .oversample: the
     # convolver had no sample_rate=)
     it 'sounds the same at another sample rate: its impulse is resampled' do
-      # The gain (dB) of a 1 kHz and a 5 kHz tone through a colored impulse
-      # (faded in: one starting at full height loses the ringing that
-      # resampling would put before it)
-      fade = Numo::DFloat.ones(400).tap { |f| f[0...16] = Numo::DFloat.new(16).seq / 16 }
-      h, other = [21, 22].map { |seed| impulse(400, seed, decay: 60.0) * fade }
+      # The gain (dB) of three tones through a colored impulse
+      # (starting at full height, where a linear-phase resampler's ringing
+      # ahead of it would be cut off: 1-4 dB)
+      h, other = [21, 22].map { |seed| impulse(400, seed, decay: 60.0).tap { |i| i[0] = 0.5 } }
       gains = lambda do |rate, channels|
-        [1000.0, 5000.0].map do |hz|
+        [1000.0, 5000.0, 12_000.0].map do |hz|
           node = hz.hz.sine.at(1).convolve(channels, wet: 1, normalize: false)
           (node.respond_to?(:outputs) ? node.outputs : [node]).each { |o| o.sample_rate = rate }
           outs = node.respond_to?(:outputs) ? node.outputs : [node]
@@ -393,7 +403,7 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
       end
       [h, [h, other]].each do |channels|
         at48 = gains.(48_000, channels)
-        [44_100, 96_000].each { |rate| gains.(rate, channels).zip(at48) { |a, b| expect(a).to be_within(0.2).of(b), "#{rate}" } }
+        [44_100, 96_000].each { |rate| gains.(rate, channels).zip(at48) { |a, b| expect(a).to be_within(0.05).of(b), "#{rate}" } }
       end
 
       # (there and back is the impulse given)
@@ -402,7 +412,7 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
       conv = MB::Sound::GraphNode::Convolver.new(inputs: [440.hz.sine], impulse: h, sample_rate: 48_000)
       given = conv.impulse
       conv.sample_rate = 96_000
-      expect(conv.impulse_length).to eq(given[0].length * 2)
+      expect(conv.impulse_length).to be_between(given[0].length * 2, given[0].length * 2 + 330) # (and the resampler's ring)
       conv.sample_rate = 48_000
       expect(conv.impulse).to eq(given)
       expect(render(node, 800)[0]).to eq(ref[0])
