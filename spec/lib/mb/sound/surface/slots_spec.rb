@@ -396,6 +396,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
         here = table(s)
         expect(moved(away, here)).to eq({})
         expect(away.values.flatten - here.values.flatten).to eq([])
+        expect((here.values.flatten - away.values.flatten).grep_v(/curve/)).to eq([])
         130.times { s.process_buffer }
         expect(table(s)).to eq(before)
       end

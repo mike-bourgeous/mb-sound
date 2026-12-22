@@ -37,7 +37,9 @@ module MB
         # A place is kept for as long as the Session lasts (Memory): a
         # setting that comes back after a rebuild has the column it had, a
         # new one goes after the others, one that is gone leaves its column
-        # empty.  Nothing of it is saved.
+        # empty.  So while the track lasts a kept place wins over the panel's
+        # knobs first: his hands know it.  Nothing of it is saved: a set
+        # loaded, like any sound built fresh, is laid out by the rule.
         #
         # Built from the inspector's rows and entries (Gatherer#call); the
         # rules that find a meaning are here alone, so that declarations of

@@ -2,6 +2,8 @@
 # the patch, a save and a load, a scene that brings or drops a drum, an
 # insert (UI::Inspect::Slots; what stands where in the first place:
 # slots_spec, pages_spec).
+require 'tmpdir'
+
 RSpec.describe('the place of a setting, kept', :aggregate_failures) do
   before do
     @sessions = []
@@ -32,16 +34,27 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
 
   def bare(name) = name&.to_s&.delete_prefix('lead/')
 
-  # { knob => [[section, drum or nil, which of the drum's (or section's)
+  # { knob => [[section, drum, part, or nil, which of its (or the section's)
   # pages, column], ...] }: where each setting is, whatever number its page
   # has.
   def places(s, **view)
     info(s, **view).slots.pages.each_with_object({}) do |(sec, pages), out|
       seen = Hash.new(0)
       pages.each do |p|
-        n = (seen[p.voice] += 1)
-        p.slots.each_with_index { |x, c| (out[bare(x.name)] ||= []) << [sec, p.voice, n, c + 1] if x }
+        n = (seen[p.voice || p.part] += 1)
+        p.slots.each_with_index { |x, c| (out[bare(x.name)] ||= []) << [sec, p.voice || p.part, n, c + 1] if x }
       end
+    end
+  end
+
+  # A Session with what +s+ saves.
+  def reloaded(s)
+    Dir.mktmpdir do |dir|
+      file = run(s) { MB::Sound::GraphIO.save(File.join(dir, 'set.mbg.rb'), MB::Sound::Session.current.arrangement) }
+      other = session
+      run(other) { MB::Sound::GraphIO.load(file, session: other, trust: :code); bg :lead if other.ui_graph(:lead).nil? }
+      step(other, 3)
+      other
     end
   end
 
@@ -144,6 +157,27 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
     end
   end
 
+  # (his hands know where things are while it plays; a sound built fresh, a
+  # saved set too, has the panel's knobs first)
+  it "keeps every place while a sound plays, a new panel knob after them all, and a set saved then loads with the panel's first" do
+    s = session
+    line = lambda do |names|
+      proc { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth(voices: 1) { |v| names.sum { |n| v.hz.saw * knob(:"lead/#{n}", 0.3) } * v.amp_env } } }
+    end
+    before = typed(s, &line.(%w[a b c d e f g]))
+    expect(before.values_at('a', 'g')).to eq([[[:source, nil, 1, 1]], [[:source, nil, 1, 7]]])
+    after = typed(s, &line.(%w[a b c d e f g h i]))
+    expect(moved(before.slice(*%w[a b c d e f g]), after)).to eq([])
+    last = before.values.flatten(1).select { |sec, *| sec == :source }.max
+    expect(after['h'].first <=> last).to eq(1)
+    expect(after['i'].first <=> after['h'].first).to eq(1)
+
+    other = session
+    fresh = typed(other, &line.(%w[a b c d e f g h i]))
+    expect(fresh.values_at('h', 'i')).to eq([[[:source, nil, 1, 8]], [[:source, nil, 2, 1]]])
+    expect(places(reloaded(s))).to eq(fresh)
+  end
+
   it "names two filters' cutoffs apart on one page" do
     s = session
     typed(s) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth { |v| v.hz.saw.lp4(800).lp4(knob(:"lead/cut", 500.0, range: 100.0..5000.0)) * v.amp_env } } }
@@ -153,19 +187,6 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
   end
 
   describe 'a save and a load' do
-    require 'tmpdir'
-
-    # A Session with what +s+ saves.
-    def reloaded(s)
-      Dir.mktmpdir do |dir|
-        file = run(s) { MB::Sound::GraphIO.save(File.join(dir, 'set.mbg.rb'), MB::Sound::Session.current.arrangement) }
-        other = session
-        run(other) { MB::Sound::GraphIO.load(file, session: other, trust: :code); bg :lead if other.ui_graph(:lead).nil? }
-        step(other, 3)
-        other
-      end
-    end
-
     # Numbers inside the sound that turn (no panel's), +n+ of them spread
     # over the pages.
     def inner(s, n)
