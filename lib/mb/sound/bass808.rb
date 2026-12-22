@@ -64,7 +64,7 @@ module MB
       param :drive, 0.5, range: 0.0..1.0, description: 'Drive into the shaper (0: none, 1: 30 dB harder; for :fuzz, how hard it compresses the ring): the harmonics small speakers play'
       param :drive_track, 0.0, range: -24.0..12.0, unit: 'dB', description: 'dB per octave the drive\'s gain gets above E2 (and loses below it): negative drives high notes less'
       param :shaper, :fuzz, range: SHAPERS, description: 'The drive stage: :soft (the 808 kick\'s clipper), :triode (a Chebyshev tube curve: second harmonic), :fold (a wavefolder), :fuzz (a dB-curve fuzz) (read when built)'
-      param :cutoff, 700.0, range: 0.0..20000.0, unit: 'Hz', description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 0 for none'
+      param :cutoff, 700.0, range: 0.0..20000.0, unit: 'Hz', description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 0 (or 20 kHz) for none'
       param :tone, 0.5, range: 0.0..1.0, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
       param :click, 0.5, range: 0.0..4.0, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
       param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
@@ -99,6 +99,11 @@ module MB
       # The lowpass after the drive stage: 12 dB per octave, Butterworth.
       CUTOFF_QUALITY = Math.sqrt(0.5)
 
+      # The open lowpass (#open_at_zero), and the lowest cutoff in Hz a
+      # knob closes to before 0 opens it.
+      CUTOFF_OPEN = 20_000.0
+      CUTOFF_LEAST = 1.0
+
       # Settings a track turns into knobs (Arrangement::TrackKnobs): the
       # ones the voice reads as signals.  retrigger and shaper are
       # build-time and level is the track's fader.
@@ -113,11 +118,11 @@ module MB
 
       preset :jungle_808, about: 'A melodic jungle 808: a short fall onto each note, then a near-sustained ring for as long as the note, a touch of drive, quick slides across octaves',
         tags: %i[808 bass sub jungle dnb melodic held],
-        decay: 10.0, release: 0.15, glide: 0.06, punch: 0.3, sweep: 0.03, drive: 0.15, shaper: :soft, cutoff: 0.0, tone: 0.6, click: 0.6, keytrack: -3.0, level: 0.463
+        decay: 10.0, release: 0.15, glide: 0.06, punch: 0.3, sweep: 0.03, drive: 0.15, shaper: :soft, cutoff: 20000.0, tone: 0.6, click: 0.6, keytrack: -3.0, level: 0.463
 
       preset :clean_808, about: 'A clean held 808: a gentle fall onto the note, then a near-sustained sine for as long as the note',
         tags: %i[808 bass sub clean held],
-        decay: 12.0, release: 0.2, glide: 0.06, punch: 0.25, sweep: 0.03, drive: 0.0, shaper: :soft, cutoff: 0.0, click: 0.3, level: 0.85
+        decay: 12.0, release: 0.2, glide: 0.06, punch: 0.25, sweep: 0.03, drive: 0.0, shaper: :soft, cutoff: 20000.0, click: 0.3, level: 0.85
 
       module_function
 
@@ -167,7 +172,7 @@ module MB
           gain = keytracked(gain, notes, s[:drive_track]) if amount?(s[:drive_track])
         end
         out = shape(gain == 1 ? mix : mix * gain, s[:shaper])
-        out = out.filter(:lowpass, cutoff: s[:cutoff], quality: CUTOFF_QUALITY) if amount?(s[:cutoff])
+        out = out.filter(:lowpass, cutoff: open_at_zero(s[:cutoff]), quality: CUTOFF_QUALITY) if amount?(s[:cutoff])
         out.named('808 bass')
       end
 
@@ -230,6 +235,15 @@ module MB
       def phrase
         e1, g1, a1, b1, d2 = %i[E1 G1 A1 B1 D2].map { |n| Note.new(n) }
         MB::Sound.seq(e1.n4, e1.n8, (~g1).n8, a1.n4, R.n8, e1.n8, e1.n4.d, (~d2).n8, (~b1).n4, e1.n4, key: nil)
+      end
+
+      # +cutoff+ for the lowpass: a node's 0 means none, as the number 0
+      # does, so it opens the filter all the way.  (A track makes the
+      # setting a knob, and a filter at 0 Hz is silence: :clean_808 and
+      # :jungle_808, whose cutoff was 0, played 44 dB down on every track.)
+      def open_at_zero(cutoff)
+        return cutoff if cutoff.is_a?(Numeric)
+        cutoff + (cutoff * -1 + CUTOFF_LEAST).aclip(0, CUTOFF_LEAST) * (CUTOFF_OPEN / CUTOFF_LEAST)
       end
 
       # True unless +x+ is a number 0 (nodes count: a knob may move).
