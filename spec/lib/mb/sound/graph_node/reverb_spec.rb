@@ -554,7 +554,9 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
         expect(cfg.(mod: m, low_cut: 150)).to eq(cfg.(low_cut: 150)), m.inspect
         # (a reverb runs one cut: the one asked for)
         expect(cfg.(mod: m, shift: 2, shift_low_cut: true)).to eq(cfg.(shift: 2, shift_low_cut: true)), m.inspect
-        expect(cfg.(mod: m, shift_low_cut: false)).to eq(cut), m.inspect
+        [false, 0, 0.0, 0.hz].each { |none| expect(cfg.(mod: m, shift_low_cut: none)).to eq(cut), "#{m} #{none.inspect}" }
+        # (the table's own entry is a Hash without a name: no cut, as before)
+        expect(cfg.(mod: described_class::MODULATION[m])).to eq([[], false]), m.inspect
         expect { cfg.(mod: m, low_cut: true, shift_low_cut: true) }.to raise_error(ArgumentError, /not both/)
       end
       [{}, { mod: true }, { mod: false }, { mod: :subtle }, { mod: 0.001 }, { mod: { depth: 0.001 } }, { mod: 0.001.constant }, { diffusion_mod: :lush }].each do |o|

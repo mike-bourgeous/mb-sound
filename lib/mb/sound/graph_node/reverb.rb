@@ -64,17 +64,20 @@ module MB
         # per-line rate spread (rates 1 - spread to 1 + spread times
         # +:rate:+).  From common practice (design/notes/reverbs.md): ValhallaRoom
         # ~0.5 Hz to smooth, >1 Hz to chorus; Dattorro's plate tank
-        # ~0.17-0.27 ms at ~1 Hz; Lexicon "wander" is random.  +:low_cut:+
-        # is the reverb's bass cut (#initialize's +:low_cut:+) unless it
-        # gives its own: the deep ones sweep low modes across held bass
-        # notes, which swell (the maintainer picked the cut on every item he
-        # judged, 2026-12-21).
+        # ~0.17-0.27 ms at ~1 Hz; Lexicon "wander" is random.
         MODULATION = {
           subtle: { depth: 0.00025, rate: 0.5, shape: :smooth, spread: 0.3 },
-          lush: { depth: 0.0008, rate: 0.8, shape: :smooth, spread: 0.3, low_cut: true },
-          chorus: { depth: 0.002, rate: 1.5, shape: :sine, spread: 0.2, low_cut: true },
-          seasick: { depth: 0.006, rate: 0.3, shape: :smooth, spread: 0.5, low_cut: true },
+          lush: { depth: 0.0008, rate: 0.8, shape: :smooth, spread: 0.3 },
+          chorus: { depth: 0.002, rate: 1.5, shape: :sine, spread: 0.2 },
+          seasick: { depth: 0.006, rate: 0.3, shape: :smooth, spread: 0.5 },
         }.freeze
+
+        # The MODULATION presets deep enough to sweep the room's low modes
+        # across held bass notes, which swell: a reverb with one of them
+        # cuts the bass at LOW_CUT unless told otherwise (#initialize's
+        # +:low_cut:+; the maintainer picked the cut on every item he
+        # judged, 2026-12-21).
+        CUT_MODULATION = %i[lush chorus seasick].freeze
 
         # Diffusion-stage modulation presets (see +:diffusion_modulation:+):
         # much shallower, since modulating short diffusers soon sounds like
@@ -168,6 +171,16 @@ module MB
         def self.preset_levels(settings)
           s = settings.key?(:room_size) ? ROOM_DEFAULTS.merge(settings) : settings
           [(s[:dry] || 1).to_f, (s[:wet] || 1).to_f]
+        end
+
+        # True if a reverb with feedback +modulation+ (the +:modulation:+
+        # setting) and +shift_low_cut+ that gives no +:low_cut:+ cuts the
+        # bass (see CUT_MODULATION; a reverb runs one cut or the other).
+        def self.cut_by_default?(modulation, shift_low_cut = nil)
+          hz = shift_low_cut.is_a?(MB::Sound::Pitch) ? shift_low_cut.frequency : shift_low_cut
+          return false if hz && hz != 0
+
+          CUT_MODULATION.include?(modulation.is_a?(Hash) ? modulation[:preset] : modulation)
         end
 
         # The size in Hz of a +:shift:+ or +:diffusion_shift:+ Range or Array
@@ -847,7 +860,7 @@ module MB
         #             dB/octave cut in every feedback line in every pass,
         #             shifting or not (kept in freeze, like +:highpass:+).
         #             On by default with +:modulation:+ :lush, :chorus, and
-        #             :seasick (false leaves them uncut; a
+        #             :seasick (also at a depth of 0; false leaves them uncut; a
         #             +:shift_low_cut:+ takes its place), off otherwise:
         #             those sweep the low modes across sustained bass (an
         #             808 kick, a pad's root), and they swell; the cut stops
@@ -1041,7 +1054,7 @@ module MB
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
             dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
-            shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut.nil? ? modulation_low_cut(modulation, shift_low_cut) : low_cut),
+            shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut.nil? ? self.class.cut_by_default?(modulation, shift_low_cut) : low_cut),
           )
 
           @parameters = {
@@ -1511,16 +1524,6 @@ module MB
           instance_variable_set(ivar, Network::Modulation.new(shape: shape, rate_scales: scales, phases: phases, max_depth: max_depth))
 
           { :"#{prefix}depth" => depth, :"#{prefix}rate" => rate }
-        end
-
-        # The +:low_cut:+ of a reverb that gives none: its feedback
-        # modulation preset's (see MODULATION), or none beside a
-        # +:shift_low_cut:+ (a reverb runs one or the other).
-        def modulation_low_cut(setting, shift_low_cut)
-          return false if shift_low_cut && shift_low_cut != 0
-
-          name = setting.is_a?(Hash) ? setting[:preset] : setting
-          name.is_a?(Symbol) ? MODULATION.dig(name, :low_cut) : false
         end
 
         # A frequency shift amount (Hz number, Pitch, or node) for the kernel,
