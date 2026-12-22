@@ -49,6 +49,11 @@ module MB
         # the biquad thump (a DC bump), which the SVF doesn't (see
         # FILTER_STRUCTURES).  With the biquad, +gain:+ must be a number.
         #
+        # A filter object's cutoff and quality are read once, here, and set
+        # again on every buffer, so `f.center_frequency = 900` later (e.g.
+        # from a MIDI callback) changes nothing.  To move them, give a node:
+        # `filter(f, cutoff: knob(:cut))`.
+        #
         # Example:
         #     # Simple low-pass filter at 1200Hz center frequency
         #     MB::Sound.play 500.hz.saw.filter(1200.hz)
