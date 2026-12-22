@@ -530,9 +530,11 @@ module MB
           box
         end
 
-        # Rounds of a process's carry exercise (see #warm_carry_exercise):
-        # past MB::Sound::JIT's call threshold (5), as SPILL_EXERCISES.
-        CARRY_EXERCISES = 6
+        # Rounds of a process's carry exercise (see #warm_carry_exercise),
+        # four landings each: past MB::Sound::JIT's call threshold (5), and
+        # each kind of handover once more after it (six rounds took twice
+        # as long, 1.7 s of CPU, for 25 fewer blocks at a landing).
+        CARRY_EXERCISES = 2
 
         # Once per process (the console's MB::Sound.warm_up, else a carrying
         # graph's first warm-up): a small chord Synth rebuilt in a sandbox
