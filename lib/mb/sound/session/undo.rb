@@ -389,7 +389,7 @@ module MB
               restores << restore_superseded(subject, k, original, t)
             }
 
-            landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
+            landed.select { |c| snapshot?(c) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
               first = list.min_by(&:seq)
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one

@@ -404,6 +404,7 @@ module MB
               change(:drop_cable, Name.join(k.name, cb.name), time, data: { cable: true }, follows: after, knob: k) { |_t| k.set_aside_cable(cb) }
             else
               with_render_lock {
+                c.knob = k # (undone, landed, and redone, it leaves again: #cable_undo_subject)
                 cancel_changes(c)
                 note_command_cancel(c)
               }
@@ -510,7 +511,7 @@ module MB
 
                   node.declared.each do |pname, d|
                     next if d.option? || !d.writer
-                    next unless GraphNode::Declared.knob_of(node.declared_value(pname)).equal?(k)
+                    next unless reads_knob?(node.declared_value(pname), k)
 
                     out << [node, pname, syn.lanes[idx], syn.sample_rate, syn]
                   end
@@ -521,6 +522,17 @@ module MB
             out.uniq { |node, pname, *_| [node.__id__, pname] }
           }
         end
+
+        # True for a value that is knob +k+'s reader, or a live cable's map node
+        # around it: one of a cable set aside with its sound is still in the
+        # voices an undo brings back (#drop_cables), and in no list of +k+'s.
+        def reads_knob?(value, k)
+          return true if GraphNode::Declared.knob_of(value).equal?(k)
+          return false unless value.respond_to?(:sample)
+          m = GraphNode.climb_tee_tree(value)
+          m.is_a?(GraphNode::MapNode) && m.live_cable&.knob.equal?(k)
+        end
+        private :reads_knob?
 
         # The builds of the sound knob +k+ is in that there are now, by id: a
         # cable that lands late looks for voices again only when one came
@@ -798,8 +810,13 @@ module MB
 
         # (see CableSubject)
         def cable_undo_subject(c)
+          return CableSubject.new(Name.join(c.knob.name, c.cable.name), c.knob) if cable_with_sound?(c)
           c.kind == :drop_cable || (c.kind == :restore && c.entry&.data&.[](:cable)) ? CableSubject.new(c.subject, c.knob) : nil
         end
+
+        # True for a `wire` line that another instrument canceled, or that an
+        # undo of it issued again (#drop_cables).
+        def cable_with_sound?(c) = c.kind == :wire_param && !c.knob.nil?
 
         # The cable +subject+ names on its knob now, or nil.
         def riding(subject) = subject.knob.cable(subject.path.to_s.rpartition('/').last)

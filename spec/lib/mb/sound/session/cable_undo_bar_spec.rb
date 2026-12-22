@@ -60,6 +60,61 @@ RSpec.describe('live cables where another sound waits for its bar', :aggregate_f
     end
   end
 
+  # (the voices the undo brings back read the knob through the first cable,
+  # which is in no list until they are here)
+  it 'moves every voice of a sound that comes back with a cable of its own' do
+    [
+      ->(s) { run(s) { wire path, :velocity, 0.3 }; play(s); type(s, :ladder_lead); play(s, 130); run(s) { undo }; play(s); run(s) { wire path, :keytrack, 0.3 } },
+      ->(s) { run(s) { wire path, :velocity, 0.3 }; play(s); s.wire_param(path, :keytrack, 0.3, start_time: s.now.floor + 2); type(s, :ladder_lead); play(s); run(s) { undo } }
+    ].each do |steps|
+      s = playing(:acid)
+      steps.call(s)
+      play(s, 390)
+      expect(s.knob_named(path).cables.map(&:name)).to eq(%i[velocity keytrack])
+      voices, on = wired(s, path)
+      expect(on).to eq(2 * voices)
+    end
+  end
+
+  # (undo issued the wire again and it landed; redo left it on the next sound)
+  it 'leaves again with redo!, once it landed after the undo' do
+    [:velocity, 2.hz.lfo].each do |source|
+      s = playing(:acid)
+      s.wire_param(path, source, 0.3, start_time: s.now.floor + 1)
+      type(s, :ladder_lead)
+      play(s, 130)
+      3.times do
+        run(s) { undo }
+        play(s, 130)
+        expect(s.knob_named(path).cables.length).to eq(1)
+        run(s) { redo! }
+        play(s, 130)
+        expect(s.knobs.values.flat_map(&:cables)).to eq([])
+        expect(s.knobs.keys.grep(/amount\z/).grep(/velocity|lfo/).grep(/sustain/)).to eq([])
+      end
+      2.times { run(s) { undo }; play(s, 130) }
+      expect(s.knob_named(path).cables).to eq([])
+    end
+  end
+
+  # (typed twice in the bar, the second build took the lanes of the cable that
+  # was to leave: it played on, listed nowhere)
+  it 'leaves with the sound where it lands first and the new line is typed twice' do
+    s = playing(:acid)
+    bar = s.now.floor + 1
+    run(s) { quant 4 } # (the wire at bar 2, the instrument at 4)
+    s.wire_param(path, :velocity, 0.3, start_time: bar)
+    2.times { type(s, :ladder_lead) }
+    play(s, 180)
+    cable = (s.knob_named(path)&.cables || [])[0]
+    expect(cable).not_to be_nil
+    play(s, 270)
+    expect(s.knobs.values.flat_map(&:cables)).to eq([])
+    now = s.send(:graph_nodes, s.instance_variable_get(:@players).each_value.find { |p| p.name == :x && p.current? }.input.nodes)
+    expect(now.grep(MB::Sound::GraphNode::MapNode).select(&:live_cable)).to eq([])
+    expect(cable&.lanes.to_a.select { |l| now.any? { |n| n.equal?(l.synth) } }).to eq([])
+  end
+
   # (it landed on the next sound: listed, no voice, and no amount to turn)
   it 'leaves with the sound another instrument replaces, while it waits, and comes back with undo' do
     [[:member, ->(s, t) { s.wire_param(path, :velocity, 0.6, start_time: t) }, amount],

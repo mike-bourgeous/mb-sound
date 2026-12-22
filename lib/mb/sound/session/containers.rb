@@ -761,7 +761,8 @@ module MB
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
-              waiting = kn.waiting_cables
+              # (not one that leaves with the sound before)
+              waiting = kn.waiting_cables.reject { |cb| @session.cable_leaving?(kn, cb) }
               # (one that lands meanwhile is attached by now)
               late = waiting.reject { |cb| cb.prepare_more(*at) }
               (kn.cables + late).uniq.each do |cb|
