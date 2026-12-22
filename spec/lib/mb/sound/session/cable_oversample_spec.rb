@@ -62,7 +62,12 @@ RSpec.describe('live cables inside .oversample', :aggregate_failures) do
       expect(want.map { |b| b.abs.max }.max).to be > 0.02
       expect(off(play(over, { 60 => on }), want)).to be < 1e-6
       expect(off(play(over, { 60 => on, 150 => gone, 260 => proc { undo }, 400 => proc { redo! } }), want)).to be < 1e-6
-      # (each change once started the controller a little further ahead)
+    end
+
+    # (each change once started the controller a little further ahead)
+    it "changes nothing over twenty changes, nor with plans off (#{name})", slow: true do
+      over = proc { |v| voice.(v, 2) }
+      want = play(over)
       many = 20.times.to_h { |i| [60 + i * 12, i.even? ? on : gone] }
       expect(off(play(over, many), want)).to be < 1e-6
       MB::Sound::Plan.enabled = false
@@ -77,7 +82,7 @@ RSpec.describe('live cables inside .oversample', :aggregate_failures) do
       expect(off(play(over), carried, 380)).to be > 0.01
     end
 
-    it "is unwired in time after the track is run again with it (#{name})" do
+    it "is unwired in time after the track is run again with it (#{name})", **tags do
       over = proc { |v| voice.(v, 2) }
       plain = proc { |v| voice.(v, 1) }
       # (before the new voices play, and after)
