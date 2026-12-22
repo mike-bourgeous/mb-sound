@@ -952,8 +952,11 @@ module MB
           Rerun.new(name: @name, kept: [], dropped: [], turns: turns, starts: starts)
         end
 
+        # True if the latest build wrote a number a cell doesn't have yet.
+        def new_numbers? = entries.any? { |_, e| (c = e.knob&.cell) && c.container.equal?(self) && !c.next_written.nil? }
+
         # The track was built again by a build knob's turn
-        # (Arrangement#turn_build_knobs): a cell nobody turned takes the
+        # (Arrangement#turn_build_knobs), or started after one: a cell nobody turned takes the
         # number the new build wrote (`tune` read once, and an oscillator's
         # frequency worked out from it: turning tune did nothing, the cell
         # holding its first number); a turned one keeps its value, with the

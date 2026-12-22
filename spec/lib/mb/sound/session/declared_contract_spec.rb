@@ -546,6 +546,10 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(cut.()).to eq([333.0, 700.0])
     3.times { line.() { undo } }
     expect(cut.()).to eq([200.0, 200.0])
+    line.() { stop :x }
+    line.() { turn :nn, 600 }
+    line.() { bg :x }
+    expect(cut.()).to eq([600.0, 600.0])
   end
 
   it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do
