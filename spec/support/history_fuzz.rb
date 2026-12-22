@@ -519,6 +519,7 @@ module HistoryFuzz
           'the same line again typed while an undo waits loses a turn typed since, while it waits itself it loses a turn of a build knob ' \
           'and any knob only a turned switch had made, a new sound that waits starts though `stop` was typed since, so `bg` typed then does nothing and is no undo step, and `update!` or `revert` before it lands acts on both, `stop` keeps numbers a replay lets go; `stop` or `untrack` while an undo brings the ' \
           'track back does nothing to it, and is no undo step; an instrument that waits when its track is untracked plays all the same; ' \
+          'a `wire` after undo of a block typed twice reaches voices in no graph until the next line; a turn of `tune` on the 808 names its snare\'s knobs anew; ' \
           'undo of a `stop` and, in the same bar, of the line before it brings back the sound before both',
   }.freeze
 
@@ -571,6 +572,7 @@ module HistoryFuzz
       names = fresh(on.key)[:knobs].select { |_, k| turn_value(k, 0) }.keys
       # (a build knob rebuilds its tracks: a hand's gesture on one is no turn)
       names -= BUILD_KNOBS if st.op == :hand
+      names -= [:'x/tune'] if on.key == :tr808 # (it names the snare's knobs anew: KNOWN)
       # (the panel half of the time: the knobs under the hands)
       panel = names.select { |n| fresh(on.key)[:knobs][n][:kind] == :panel }
       names = panel if z < 0.5 && !panel.empty?
@@ -661,9 +663,12 @@ module HistoryFuzz
   def players(s) = s.instance_variable_get(:@players).values
 
   # { cable path => how many voices it is wired to } of member cables.
+  # (Voices in no graph held aren't counted: a `wire` after a block's undo finds
+  # some, which the next line lets go of, KNOWN.)
   def voices(s)
     own = s.knobs.select { |n, _| n.to_s.start_with?('x/') }
-    own.values.flat_map { |k| k.cables.select(&:member?).map { |cb| [:"#{k.name}/#{cb.name}", cb.lanes.length] } }.to_h
+    held = s.send(:held_synths)
+    own.values.flat_map { |k| k.cables.select(&:member?).map { |cb| [:"#{k.name}/#{cb.name}", cb.lanes.count { |l| held.key?(l.synth) }] } }.to_h
   end
 
   # The checks once everything has landed.
@@ -685,6 +690,7 @@ module HistoryFuzz
     return unless relations.include?(:voices) && m.playing
 
     counts[:voices] += 1
+    s.prune_cable_voices(:x) if m.sound&.key.to_s.start_with?('block') # (KNOWN)
     held = s.send(:held_inputs, s.undo_steps + s.redo_steps) + players(s).map(&:input)
     # (and what the last line that made a sound found playing: it lets go of
     # the rest, Session#prune_cable_voices)

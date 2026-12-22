@@ -255,6 +255,17 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     end
   end
 
+  # (what plays is the same before and after: only the track took it back)
+  it 'lists its knobs where undo of an `untrack` finds it still playing' do
+    s = playing('acid')
+    to_bar(s)
+    run(s, 'house_bass', blocks: 1)
+    run(s, 'untrack :x')
+    expect(s.knobs.keys).to eq([])
+    run(s, 'undo', blocks: 0)
+    expect(s.knobs.keys).to include(:'x/cutoff', :'x/body')
+  end
+
   it "takes back what a step changed of a track's flags, and only that" do
     flags = ->(s) { [s.muted?(:x), s.soloed?(:x), s.players.key?(:x)] }
     s = playing('acid')

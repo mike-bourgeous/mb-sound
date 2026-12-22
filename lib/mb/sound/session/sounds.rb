@@ -169,7 +169,8 @@ module MB
         # knobs from the frame landing now.
         def sounds_changed!
           @render_lock.synchronize {
-            walked = @containers_lock.synchronize { @containers.values }
+            newest = @containers_lock.synchronize { @containers.values }
+            walked = newest.dup
             heard = {}
             @mutex.synchronize {
               @players.each_value { |p|
@@ -180,11 +181,14 @@ module MB
                 p.name == c.name ? heard[c.name] = c : heard[c.name] ||= c
               }
             }
-            next if same_sounds?(walked, @walked_sounds) && same_sounds?(heard.values, @heard_sounds.values)
+            # (the newest too: a track that comes back takes the sound that plays on,
+            # and `knobs` lists the newest's)
+            next if same_sounds?(newest, @newest_sounds) && same_sounds?(walked, @walked_sounds) && same_sounds?(heard.values, @heard_sounds.values)
 
             frame = @landing_frame || @frame
             back = walked.reject { |c| @walked_sounds.any? { |x| x.equal?(c) } }
             before = (@heard_sounds.keys | heard.keys).to_h { |n| [n, heard_sound(n)] }
+            @newest_sounds = newest.freeze
             @walked_sounds = walked.freeze
             @heard_sounds = heard.freeze
             before.each { |n, c| @sounds_left = @sounds_left.merge(n => [c, frame].freeze).freeze if c && !c.equal?(heard_sound(n)) }
@@ -469,6 +473,7 @@ module MB
         def init_sounds
           @heard_sounds = {}.freeze # ({ track => the Container playing as it }; replaced, never changed)
           @walked_sounds = [].freeze
+          @newest_sounds = [].freeze # (each track's own: what `knobs` lists)
           @sounds_left = {}.freeze # ({ track => [the sound before, the frame it left] }: #heard_knob)
           @sound_steps = {}
           @doc_lines = {} # ({ name => [knob, value, options] }: #line_knob)
