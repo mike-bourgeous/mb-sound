@@ -539,7 +539,7 @@ module MB
         bg :try, stereo(notes, notes).reverb(:plate)
       end
       example 'a small metallic room and its cure: a 2 Hz shift in every pass (try shift: 0)' do
-        bg :try, tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2, mix: 0.4).until(2.bars)
+        bg :try, tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2, mix: 0.4).at(-10.db).until(2.bars)
       end
     end
 
