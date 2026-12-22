@@ -54,6 +54,17 @@ RSpec.describe('live cables inside .oversample', :aggregate_failures) do
   on = proc { wire :"lead/amp_env/decay", :velocity, 0 }
   gone = proc { unwire :"lead/amp_env/decay/velocity" }
 
+  # (the reader an unwire puts back was at the session's rate, and no cable
+  # could follow it)
+  it 'comes back with undo where no controller moves its parameter' do
+    voice = proc { |v| (v.hz.saw.lp4(700) * v.amp_env(0.001, 0.1, 0.2, 0.05) * 0.3).oversample(2) }
+    plain = proc { |v| v.hz.saw.lp4(700) * v.amp_env(0.001, 0.1, 0.2, 0.05) * 0.3 }
+    cable = proc { wire :"lead/lp4/cutoff", :velocity, 0.oct }
+    at = { 20 => cable, 40 => :rerun, 230 => proc { unwire :"lead/lp4/cutoff/velocity" }, 280 => proc { undo } }
+    expect(off(play(voice, at, count: 400, from: plain), play(voice, { 40 => :rerun }, count: 400, from: plain))).to be < 1e-6
+    expect(@sessions[-2].knob_named(:"lead/lp4/cutoff").cables.length).to eq(1)
+  end
+
   voices.each do |name, voice|
     tags = name == :voice ? { slow: true } : {}
     it "changes nothing with an amount of 0, wired, unwired, undone, and again (#{name})", **tags do
