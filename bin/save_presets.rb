@@ -136,7 +136,7 @@ module MB::Sound
     chord_riser: 1.0, # (where its climb lands with a triad: the held-note phrase stops halfway up)
     clack_kit: 4.8,
     clean_reese: -3.7,
-    color_stab: -0.8,
+    color_stab: -1.4,
     digibrass: -3.0,
     dnb_boom: 3.5,
     dnb_drums: -1.4,

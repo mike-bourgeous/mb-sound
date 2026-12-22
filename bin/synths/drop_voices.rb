@@ -237,7 +237,7 @@ module MB::Sound
         color: [0.65, 0.0..1.0, 'The ringing resonators against the raw growl (0: only the growl, 1: only the ring)'],
         decay: [0.7, 0.05..4.0, 'Decay in seconds (the resonators ring a little longer, high ones shorter)'],
         growl: [3.0, 0.0..8.0, 'FM index of the growl at the strike, in radians'],
-        cutoff: [6000.0, 300.0..16000.0, 'Lowpass cutoff in Hz on the whole chord'],
+        cutoff: [6000.0, 300.0..16000.0, 'Lowpass cutoff in Hz (velocity moves it about three octaves, the mod wheel up)'],
         drive: [1.5, 0.5..8.0, 'Gain of the whole chord into the softclipper (partly made up after it)'],
         width: [0.7, 0.0..1.0, 'Stereo spread of the resonators (0: mono)'],
         release: [0.25, 0.01..3.0, 'Release in seconds'],
@@ -245,15 +245,16 @@ module MB::Sound
       build: ->(midi, k) {
         chord = synth(midi, voices: 6) { |v|
           index = k[:growl] * (1 + v.mod * 1.5) * v.env(0.003, 0.14, 0.25, 0.1, gm: false)
-          raw = v.hz.sine.pm((v.hz.transpose(0.04).saw * index).radians) + v.hz.transpose(0.08).saw * 0.5
-          raw *= v.amp_env(0.003, k[:decay], 0, k[:release], gm: false)
-          hit = raw * 0.004 + noise * v.env(0.001, 0.09, 0.0, 0.05, gm: false) * 0.02
-          ring = hit.resonate(DROP_COLOR_MODES, v.freq, decay: k[:decay] * 1.6, spread: k[:width]) * v.env(0.001, k[:decay] * 2, 0, k[:release], gm: false)
-          tone = 1200 * 2 ** (v.velocity * 3 + v.mod * 1.5)
-          (ring * k[:color] * 6 + raw * (1 - k[:color]) * 0.4).filter(:lowpass1p, cutoff: tone)
+          cut = (k[:cutoff] * 2 ** (v.velocity * 3 - 2.25 + v.mod * 1.5)).aclip(20, 18000)
+          growl = (v.hz.sine.pm((v.hz.transpose(0.04).saw * index).radians) + v.hz.transpose(0.08).saw * 0.5).lp4(cut, resonance: 0.05)
+          raw = growl * v.amp_env(0.003, k[:decay], 0, k[:release], gm: false)
+          # (the resonators ring only what excites them, so the filter comes
+          # before them, on the growl and the puff)
+          puff = noise.filter(:lowpass, cutoff: cut, quality: 0.7) * v.env(0.001, 0.09, 0.0, 0.05, gm: false)
+          ring = (raw * 0.004 + puff * 0.02).resonate(DROP_COLOR_MODES, v.freq, decay: k[:decay] * 1.6, spread: k[:width])
+          ring * v.env(0.001, k[:decay] * 2, 0, k[:release], gm: false) * k[:color] * 6 + raw * (1 - k[:color]) * 0.4
         }
-        (chord * k[:drive]).softclip(0.3, 0.9).lp4(k[:cutoff], resonance: 0.05)
-          .filter(:highpass, cutoff: 200, quality: 0.7) * k[:drive] ** -0.5 * 2
+        (chord * k[:drive]).softclip(0.3, 0.9).filter(:highpass, cutoff: 200, quality: 0.7) * k[:drive] ** -0.5 * 2
       },
     },
 
