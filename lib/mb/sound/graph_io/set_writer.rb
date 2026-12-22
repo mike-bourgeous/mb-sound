@@ -233,9 +233,24 @@ module MB
           return nil unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
           tr = @arrangement.tracks[c.container.name]
           library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
-          v = library || @placed.include?(knob) ? c.defined : c.written
+          v = (printed_first(knob) unless library) || (library || @placed.include?(knob) ? c.defined : c.written)
           return knob.spec.choice(v) if knob.spec.choices? && v.is_a?(Numeric)
           v.is_a?(Numeric) ? v : nil
+        end
+
+        # The number the printed code writes at +knob+, one copy of a unison,
+        # where that isn't its own: a unison's block prints once, at the first
+        # copy's numbers (`p.saw.lp4(600)` for `lp4(600 + i * 300)`), so the
+        # others' go in knob lines.  Nil for any other knob, and in a library
+        # sound, whose own code runs.
+        def printed_first(knob)
+          c = knob.cell
+          return nil unless c&.container
+          tr = @arrangement.tracks[c.container.name]
+          return nil if tr.nil? || (tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch))
+          first = c.container.first_copy(knob)&.cell or return nil
+          a = @placed.include?(c.container.first_copy(knob)) ? first.defined : first.written
+          a if a.is_a?(Numeric) && c.defined.is_a?(Numeric) && (a - c.defined).abs > 1e-9 * [a.abs, 1].max
         end
 
         # The `turn` lines of library track +name+'s live edits (its
@@ -451,7 +466,7 @@ module MB
             clip_text = own ? [@clip_names[own]] : []
             fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
               # A trigger track (SidechainMethods#sidechain): its patch as a block
-              block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}", values: definitions(name))
+              block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}", values: definitions(name), copies: held_copies(name))
             elsif tr.patch && (sym = instrument_symbol(tr.patch, name))
               # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
               # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
@@ -467,10 +482,10 @@ module MB
               graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
             elsif tr.patch
               opts[:trigger] = true if tr.trigger
-              block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name))
+              block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name), copies: held_copies(name))
             else
               opts[:trigger] = true if tr.trigger
-              graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name))
+              graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name), copies: held_copies(name))
             end
           }
         end
@@ -676,7 +691,7 @@ module MB
         # prints the call with the block's own parameter names.  Seeds come
         # from the save's running random state (see #to_s).  Returns
         # the lines, or none with a problem if the block raised.
-        def block_statement(name, args, kwargs, block, block_args, what, values: nil)
+        def block_statement(name, args, kwargs, block, block_args, what, values: nil, copies: nil)
           call = GraphNode::Recipe::Call.new(MB::Sound, name, args, kwargs, block, :build, nil, nil, 0, nil, nil)
           # (a track's patch wrapper: its user block, built in its context)
           inner = block.respond_to?(:patch_block) ? block.patch_block : block
@@ -688,7 +703,7 @@ module MB
           # recipe is this call prints as the statement
           holder = Sequence::Clip.new([])
           holder.instance_variable_set(:@graph_recipe, GraphNode::Recipe::Record.new(holder, call))
-          writer = writer_for(holder, {}, values: values)
+          writer = writer_for(holder, {}, values: values, copies: copies)
           vars, expr = writer.parts
           collect(writer, what)
           vars + expr
@@ -698,8 +713,8 @@ module MB
         end
 
         # `head graph, opts` with the graph's variables first.
-        def graph_statement(head, graph, opts, values: nil)
-          writer = writer_for(graph, {}, values: values)
+        def graph_statement(head, graph, opts, values: nil, copies: nil)
+          writer = writer_for(graph, {}, values: values, copies: copies)
           vars, expr = writer.parts
           collect(writer, head)
           expr = expr.dup
@@ -708,10 +723,10 @@ module MB
           vars + expr
         end
 
-        def writer_for(root, inputs, values: nil)
+        def writer_for(root, inputs, values: nil, copies: nil)
           named = (@clip_names || {}).each_with_object({}) { |(obj, n), h| h[n] = obj unless inputs.values.any? { |i| i.equal?(obj) } || root.equal?(obj) }
           GraphNode::Recipe::RubyWriter.new(
-            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values
+            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values, copies: copies
           )
         end
 
@@ -726,6 +741,10 @@ module MB
           c.definition_values(@placed)
         end
 
+        # The RubyWriter +copies:+ hook for track +name+
+        # (Session::Container#copies_hold?), or nil.
+        def held_copies(name) = @session.container?(name)&.method(:copies_hold?)
+
         # True for a cell of a track's sound (a node's parameter,
         # :"a/lp4/cutoff") that plays its definition, which the code
         # printed holds (#definitions): it needs no knob line, and loads at
@@ -735,7 +754,7 @@ module MB
         def at_definition?(k)
           c = k.cell or return false
           return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
-          return false if k.cc || !k.cables.empty?
+          return false if k.cc || !k.cables.empty? || printed_first(k)
           # (a follow saved as its turn line: the cell loads at its
           # definition, the turn makes the follow; #follow_lines)
           return c.defined.is_a?(Numeric) if @followed.include?(k)

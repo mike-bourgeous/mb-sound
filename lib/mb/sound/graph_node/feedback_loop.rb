@@ -235,7 +235,7 @@ module MB
           @body_handle = body.get_sampler
           @fallback = nil
           @latency = nil
-          @cycle = nil
+          @on_loop = nil # (see #on_loop?)
           @settings_seen = nil # (Plan.settings_generation the program holds)
           @out = nil
           @out_views = {}
@@ -270,7 +270,16 @@ module MB
 
         # True if +node+ is on the loop: its output comes around again, so a
         # level on it is loop gain.
-        def on_loop?(node) = node.equal?(@variable) || @cycle&.key?(node) || false
+        # (found from the graph: a loop that runs as a block graph has no
+        # program)
+        def on_loop?(node)
+          @on_loop ||= {}.compare_by_identity
+          return true if node.equal?(@variable)
+          return @on_loop[node] if @on_loop.key?(node)
+
+          @on_loop[node] = false
+          @on_loop[node] = node.respond_to?(:sources) && node.sources.each_value.any? { |x| !x.is_a?(Numeric) && x.respond_to?(:sample) && on_loop?(Plan.origin(x)) }
+        end
 
         # Turns latency compensation off after building, for loops with
         # nothing to compensate (#delay's plain feedback loops: a delay, a
@@ -415,9 +424,7 @@ module MB
         # scripts and specs, or warns and builds the fallback in live mode
         # (MB::Sound.live_error).
         def compile
-          compiler = Compiler.new(self, @variable, @body, compensate: @compensate, sustain: @sustain)
-          @program = compiler.program
-          @cycle = compiler.cycle
+          @program = Compiler.new(self, @variable, @body, compensate: @compensate, sustain: @sustain).program
           @sustain_ops = @program.params.grep(Plan::Loop::Op::SustainParam)
           @input_ops = @program.inputs
           @param_ops = @program.params
@@ -848,9 +855,8 @@ module MB
 
         # Finds the loop's nodes and describes them (see FeedbackLoop#compile).
         class Compiler
-          # The compiled Plan::Loop::Program, and the nodes on the loop (those
-          # that depend on its variable), by identity.
-          attr_reader :program, :cycle
+          # The compiled Plan::Loop::Program.
+          attr_reader :program
 
           def initialize(loop, variable, body, compensate:, sustain: false)
             @loop = loop
@@ -1134,6 +1140,7 @@ module MB
               buf = Numo::SFloat.cast(buf)
               got = buf.length
               @out[pos...(pos + got)] = buf
+              buf = Plan::Loop.bound(buf)
               @hist = @block > got ? @hist[got..].concatenate(buf) : buf[(got - @block)..].dup
               pos += got
               return @out[0...pos] if got < b

@@ -26,6 +26,23 @@ RSpec.describe MB::Sound::Session::Container::Routes, :aggregate_failures do
     'a pan' => [-> { sig.().pan(3.hz.lfo) }, %w[pan/position/lfo saw]],
   }.freeze
 
+  # (levels are named by the input they feed: an amount into a parameter,
+  # which declaring it doesn't change; a level into lp4; else a mix's own)
+  it 'names the levels and amounts of what feeds an input by what the input is' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:x, MB::Sound.seq(MB::Sound::A3).n8.loop) { |c|
+        MB::Sound.synth(c, voices: 1) { |v|
+          (v.hz.sine.pm(v.hz.sine * 0.7) * 0.5 + v.hz.saw.lp4(900) * 0.2).softclip(0.5, 0.9) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+        }
+      }
+    end
+    expect(s.container?(:x).entries.keys.map(&:to_s).grep(/level|amount/)).to contain_exactly('sine/phase_mod/sine.amount', 'mix/sine.level', 'mix/lp4.level', 'lp4/input/saw.level')
+    s.close
+    MB::Sound.rewind
+  end
+
   def routes(graph, &keyable)
     order = MB::Sound::Session::Container.walk(graph.is_a?(MB::Sound::GraphNode::Channels) ? graph.outputs : [graph])
     described_class.new(order, &(keyable || ->(_) { true })).keys

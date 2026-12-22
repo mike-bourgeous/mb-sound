@@ -53,6 +53,22 @@ module MB
       # the sustain shelf's gains (FeedbackLoop's `sustain:`,
       # Program#pitch_track).
       module Loop
+        # The most a loop hands to its next pass, plus or minus: past a gain of
+        # 1 it saturates here and dies away when turned back, where it grew to
+        # infinity (fast_loop.c's LOOP_BOUND).
+        BOUND = 8.0
+
+        # +v+ (a number, or a block of samples) within #BOUND, NaN as 0.
+        def self.bound(v)
+          if v.is_a?(Numo::NArray)
+            return v if v.empty? || (v.min >= -BOUND && v.max <= BOUND && v.isnan.none?)
+            v = v.clip(-BOUND, BOUND)
+            v[v.isnan] = 0
+            return v
+          end
+          v.nan? ? 0.0 : v.clamp(-BOUND, BOUND)
+        end
+
         # Ops that only exist in loop programs.
         module Op
           # The loop output one sample earlier (a one-sample history; state:
@@ -764,11 +780,11 @@ module MB
 
               @rings.each_with_index do |g, k|
                 st = rings[k]
-                st[:buffer][st[:w]] = regs[@reg[g.input]]
+                st[:buffer][st[:w]] = Loop.bound(regs[@reg[g.input]])
                 st[:w] += 1
                 st[:w] = 0 if st[:w] >= st[:cap]
               end
-              @histories.each_with_index { |_, k| hists[k] = regs[@reg[@output]] }
+              @histories.each_with_index { |_, k| hists[k] = Loop.bound(regs[@reg[@output]]) }
 
               out[i] = regs[@reg[@output]]
             end

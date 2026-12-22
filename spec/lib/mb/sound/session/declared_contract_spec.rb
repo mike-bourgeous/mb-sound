@@ -77,7 +77,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     'a segment shape' => [:segments, 'lp4/cutoff/env/segment[1]/shape', :s, 1.0, /\[0\.3, 0\.05, nil, :s\]/, /segment\[1\]\/shape", :s, range: \[:exp, :s\], .*written: :exp$/],
     'an ADSR curve' => [:lp4, 'amp_env/segment[1]/curve', 30, 30.0, /amp_env\(0\.01, 0\.2, 0\.5, 0\.2, curve: \[12\.0, 30\.0, 40\.0\]/, /segment\[1\]\/curve", .*written: 60\.0$/],
     'a band' => [:bank, 'filter_bank/band[0]/frequency', 250.hz, 250.0, /filter_bank\(\[250, 800, 2000\]/, /band\[0\]\/frequency", .*written: 300\.0$/],
-    'one copy of a unison' => [:unison, 'lp4[3]/resonance', 0.1, 0.1, /unison's block calls differ in values \(0\.4, 0\.1\)/, /lp4\[3\]\/resonance", .*written: 0\.4$/],
+    'one copy of a unison' => [:unison, 'lp4[3]/resonance', 0.1, 0.1, /^turn :"x\/lp4\[3\]\/resonance", 0\.1$/, /lp4\[3\]\/resonance", .*written: 0\.4$/],
     'a builder setting' => [:flanger, 'flanger/depth', 0.4, 0.4, /\.flanger\(:jet, depth: 0\.4\)/, /flanger\/depth", .*written: 0\.8$/],
     'a builder setting its preset gave' => [:flanger, 'flanger/rate', 0.5, 0.5, /\.flanger\(:jet, depth: 0\.8, rate: 0\.5\)/, /flanger\/rate", .*written: 0\.08$/],
   }.freeze
@@ -453,6 +453,39 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     play(s, 200)
     expect(samples.abs.max).to be < 10
     expect(samples.isfinite.all?).to be(true)
+  end
+
+  # (each grew to infinity in one small turn, and took the whole mix along:
+  # review 4)
+  it 'stays finite whatever is turned in a loop, and dies away when it is turned back' do
+    {
+      'a gain after the sum' => ['mix/variable.level', 1.0, ->(v) { v.hz.saw.feedback { |fb, x| (x + fb * 0.5).delay(0.004) * 1.8 } }],
+      'a resonance' => ['lp4/resonance', 1.0, ->(v) { v.hz.saw.feedback { |fb, x| x + fb.delay(0.004).lp4(2000) * 0.5 } }],
+      "an echo's insert" => ['lp4/resonance', 1.0, ->(v) { v.hz.saw.delay(0.05, feedback: 0.7) { |f| f.lp4(1500, resonance: 0.3) } }],
+    }.each do |what, (path, to, voice)|
+      s = playing(nil, blocks: 6, patch: ->(c) { MB::Sound.synth(c, voices: 1) { |v| voice.(v) * v.amp_env(0.01, 0.2, 0.8, 0.2) } })
+      from = s.knob_named(:"x/#{path}").latest_value
+      run(s) { turn :"x/#{path}", to }
+      play(s, 260)
+      expect(samples.isfinite.all?).to be(true), what
+      run(s) { turn :"x/#{path}", from }
+      play(s, 200)
+      expect(samples[-24000..].abs.max).to be < 1.5, what
+    end
+  end
+
+  it 'gives a level that a re-run put in a loop back on undo, and says it was limited' do
+    plain = ->(c) { MB::Sound.synth(c, voices: 1) { |v| (v.hz.saw * 0.3 + v.hz.square.lp4(900) * 0.4).named('m') * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+    loop_ = ->(c) { MB::Sound.synth(c, voices: 1) { |v| v.hz.saw.feedback { |fb, x| (x * 0.3 + fb.lp4(900) * 0.4).named('m') } * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+    s = playing(nil, patch: plain)
+    run(s) { turn :'x/m/lp4.level', 1.7 }
+    play(s, 2)
+    expect { run(s) { track(:x, M5_RIFF, &loop_) } }.to output(/1\.7 is a level inside a feedback loop now/).to_stdout
+    play(s, 130)
+    expect(s.knob_named(:'x/m/lp4.level').latest_value).to eq(1.0)
+    run(s) { undo }
+    play(s, 130)
+    expect(s.knob_named(:'x/m/lp4.level').latest_value).to eq(1.7)
   end
 
   it 'reads a builder\'s settings at its rate inside .oversample, cables too' do

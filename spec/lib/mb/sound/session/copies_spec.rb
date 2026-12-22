@@ -61,7 +61,7 @@ RSpec.describe MB::Sound::Session::Copies, :aggregate_failures do
     run(s) { turn :'x/unison/lp4/cutoff', 300 }
     play(s)
     expect(values(s, 'unison/lp4/cutoff')).to eq([300.0, 1000.0, 600.0])
-    run(s) { turn :'x/unison/lp4/cutoff', 20_000 }
+    expect { run(s) { turn :'x/unison/lp4/cutoff', 20_000 } }.to output(%r{stopped at 6000\.hz, where :"x/lp4\[1\]/cutoff"}).to_stderr
     play(s)
     expect(values(s, 'unison/lp4/cutoff')).to eq([6000.0, 20000.0, 12000.0])
     run(s) { turn :'x/unison/lp4/cutoff', 300 }
@@ -129,5 +129,68 @@ RSpec.describe MB::Sound::Session::Copies, :aggregate_failures do
     run(s) { turn :'x/filt/cutoff', 1000 }
     play(s)
     expect(s.knob_named(:'x/filt/cutoff').latest_value).to eq(1000.0)
+  end
+
+  it 'counts from what is queued: two turns before the first one lands' do
+    s = spaced
+    run(s) { turn :'x/unison/lp4/cutoff', 1200, in: 1 }
+    run(s) { turn :'x/unison/lp4/cutoff', 700, in: 2 }
+    play(s, 300)
+    expect(values(s, 'unison/lp4/cutoff')).to eq([700.0, 1050.0, 1400.0])
+  end
+
+  it 'names nothing once the unison is gone from the code, and again after undo' do
+    s = spaced
+    run(s) { track(:x, COPIES_RIFF) { |c| synth(c, voices: 2) { |v| (v.hz.saw.lp4(500) + v.hz.square.lp4(800)) * v.amp_env(0.01, 0.2, 0.5, 0.2) } } }
+    play(s, 130)
+    expect(s.container?(:x).copies('unison/lp4/cutoff')).to be_nil
+    expect { run(s) { turn :'x/unison/lp4/cutoff', 900 } }.to raise_error(ArgumentError, /No knob/)
+    run(s) { undo }
+    play(s, 130)
+    expect(values(s, 'unison/lp4/cutoff')).to eq([600.0, 900.0, 1200.0])
+  end
+
+  it 'tells a unison in the voices from one in the chain after them' do
+    s = session
+    run(s) {
+      track(:x, COPIES_RIFF) { |c|
+        x = synth(c, voices: 2) { |v| v.hz.unison(2, detune: 0.2) { |p, i| p.saw.lp4(600 + i * 300) } * v.amp_env(0.01, 0.2, 0.5, 0.2) }
+        x + 110.hz.unison(2, detune: 0.2) { |p, i| p.saw.lp4(2000 + i * 1000) } * 0.1
+      }
+      bg :x, COPIES_RIFF
+    }
+    play(s)
+    c = s.container?(:x)
+    all = c.copy_groups.select { |g| g.end_with?('/lp4') }.map { |g| c.copies("#{g}/cutoff").map(&:latest_value) }
+    expect(all).to contain_exactly([600.0, 900.0], [2000.0, 3000.0])
+  end
+
+  it 'saves copies whose numbers differ, turned or not, and prints the turned ones' do
+    [nil, 1200].each do |to|
+      s = spaced
+      run(s) { turn :'x/unison/lp4/cutoff', to } if to
+      play(s)
+      want = [values(s, 'unison/lp4/cutoff'), values(s, 'unison/lp4/resonance')]
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'copies')
+      l = session
+      run(l) { MB::Sound::GraphIO.load(text, session: l); bg :x }
+      play(l)
+      expect(l.container?(:x).mismatches).to eq([])
+      expect([values(l, 'unison/lp4/cutoff'), values(l, 'unison/lp4/resonance')]).to eq(want)
+      expect(s.container?(:x).to_ruby).to match(%r{^turn :"x/lp4\[2\]/cutoff", #{to ? 2400 : 1200}})
+    end
+  end
+
+  it "leaves a copy's own cable when the name's is unwired" do
+    s = spaced
+    run(s) { wire :'x/lp4[1]/cutoff', 5.hz.lfo, 0.5.oct }
+    run(s) { wire :'x/unison/lp4/cutoff', 3.hz.lfo, 1.oct }
+    play(s)
+    knobs = s.container?(:x).copies('unison/lp4/cutoff')
+    expect(knobs.map { |k| k.cables.length }).to eq([1, 2, 1])
+    own = knobs[1].cables.first
+    run(s) { unwire :'x/unison/lp4/cutoff/lfo' }
+    play(s)
+    expect(knobs.map(&:cables)).to eq([[], [own], []])
   end
 end
