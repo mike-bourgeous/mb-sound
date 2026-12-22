@@ -203,7 +203,9 @@ module MB
 
       # A Duration as the spelling it was made with when that rebuilds it
       # (`1.n8.dotted`, `2.bars`, `(3/2r).bars`), else `k.nN`, else
-      # `Sequence::Duration.new(1/192r)`.
+      # `(1/192r).n1` (whole notes; the constant's spelling didn't load in a
+      # graph document, so a set whose tempo-length knob a fader had left
+      # between lengths didn't).
       def duration(v)
         r = v.whole_notes
         label = v.to_s
@@ -226,7 +228,7 @@ module MB
           next unless k.denominator == 1
           return "#{k.to_i}.n#{n}"
         end
-        "Sequence::Duration.new(#{number(r)})"
+        "(#{number(r)}).n1"
       end
 
       # A Phase in the unit it was made with: `90.degrees`, `1.5.radians`,

@@ -17,7 +17,8 @@ RSpec.describe('bin/sound.rb terminal mode at exit', :aggregate_failures) do
     after = tmp_path('after')
     vt = MB::Term::VT.new(30, 120, scrollback: 500)
     lock = Mutex.new
-    env = { 'MB_SOUND_HELP_DIR' => tmp_path('help'), 'COLUMNS' => '120', 'LINES' => '30', 'OUTPUT_TYPE' => 'null', 'TERM' => 'xterm-256color' }
+    env = { 'MB_SOUND_HELP_DIR' => tmp_path('help'), 'COLUMNS' => '120', 'LINES' => '30', 'OUTPUT_TYPE' => 'null', 'TERM' => 'xterm-256color',
+            'MB_SOUND_WARM_CABLES' => '0' } # (about 2 s of each start, for a first patch this never makes)
     r, w, pid = PTY.spawn(env, 'sh', '-c', "stty sane; stty -g > #{before}; bin/sound.rb; stty -g > #{after}; echo MODES_DONE")
     w.winsize = [30, 120]
     reader = Thread.new do
