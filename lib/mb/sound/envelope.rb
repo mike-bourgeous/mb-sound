@@ -210,6 +210,7 @@ module MB
       # segment list's by its segment, any curve by its own.
       def port_parameter(port)
         return port if %i[attack decay sustain release].include?(port) && !multi?
+        return port if port == :hold || port == :octaves
         @names.each_with_index do |n, i|
           return :"segment[#{i}]/curve" if port == :"#{n}_curve"
           return :"segment[#{i}]/time" if port == n
@@ -1971,8 +1972,8 @@ module MB
       # or nil.
       def fixed_hold
         return nil unless @gate.nil? && @hold
+        return @hold.node if @hold.node? && @hold.tempo_node.nil?
         t = @hold.length
-        return t if t.respond_to?(:sample) && !t.is_a?(MB::Sound::Length)
         Length.seconds(t, sample_rate: @sample_rate).to_f if t.is_a?(Numeric) || ((t.is_a?(Length::Seconds) || t.is_a?(Length::Samples)) && t.fixed?)
       end
 

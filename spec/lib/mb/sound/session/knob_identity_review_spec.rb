@@ -238,7 +238,7 @@ RSpec.describe('inner knob identity (K40): review 2', :aggregate_failures) do
       it "keeps one knob per wire, and its turn reaches both sums and the printed code (read first: #{rf})" do
         s = build(rf)
         c = s.container?(:x)
-        saws = c.entries.keys.grep(/saw/)
+        saws = c.entries.keys.grep(/saw\.level/)
         expect(saws.length).to eq(1), saws.inspect
         MB::Sound::Session.with_context(session: s) { s.turn(:"x/#{saws.first}", 0.9, smooth: 0) }
         2.times { s.process_buffer }

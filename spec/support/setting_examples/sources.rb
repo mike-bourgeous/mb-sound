@@ -8,7 +8,7 @@ def SettingStates.tone_sample
   @tone_sample ||= MB::Sound::Sample.new([Numo::SFloat.cast((Numo::DFloat.new(48000).seq / 48000.0).then { |t| t * 150 + t**2 * 200 }.then { |x| (x - x.floor) * 1.6 - 0.8 })], sample_rate: 48000)
 end
 
-SettingStates.example('MB::Sound::Notes::KeyedTone', 'saw') { |v| v.hz.saw.pwm(0.3).gain(0.4) }
+SettingStates.example('MB::Sound::Notes::KeyedTone', 'saw') { |v| v.hz.saw.with_phase(0.2).pwm(0.3).gain(0.4) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'sine') { |v| v.hz.sine.fm_feedback(0.12, gain: 0.8) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'pm') { |v| v.hz.sine.pm(v.hz.sine * 0.3).named(:pm) }
 SettingStates.example('MB::Sound::Tone', 'saw', leaves: { 'saw/frequency' => SettingStates::FREE_PHASE }) { |v| 110.hz.saw.gain(0.5) }

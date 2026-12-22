@@ -43,7 +43,7 @@ module MB
           param name, declaration, role: role, description: text, clamp: false, read: -> { @inputs[name] }, write: ->(n) { @inputs[name] = Held.source(n, @sample_rate) }
         end
         param :freq, -> { (20.0.hz..20000.0.hz).at(440.0.hz) }, role: :pitch, description: 'Pitch grains play at, where it is fixed',
-          read: -> { (f = @inputs[:freq]).is_a?(Numeric) || Declared.knob_of(f) ? f : nil }, write: ->(n) { @inputs[:freq] = Held.source(n, @sample_rate) }
+          read: -> { @inputs[:freq] }, write: ->(n) { @inputs[:freq] = Held.source(n, @sample_rate) }
         option :window, -> { Granular::WINDOWS.keys }, role: :shape, default: :hann, description: "A grain's envelope",
           read: -> { @window_shape.is_a?(Symbol) ? @window_shape : nil }, write: ->(w) { use_window(w) }
         option :normalize, [:power, :amplitude, false], role: :level, description: 'How overlapping grains are kept level',

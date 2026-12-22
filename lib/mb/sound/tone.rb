@@ -133,7 +133,7 @@ module MB
       param :noise, -> { (1e-7..1.0).at(1e-5) }, role: :tone, place: [:noise, 0], deliver: true, curve: :exp, description: 'Noise blended into the phase (1 all noise)',
         read: -> { @noise if @noise > 0 && @noise < 1 }, write: ->(v) { take_setting { @noise = v.to_f } }
       param :pivot, -> { (0.0..1.0).at(0.0) }, role: :shape, place: [:pwm, :pivot], deliver: true, description: 'Phase the width leans around, in cycles',
-        read: -> { warped? && !table_kernel? && !@pivot.respond_to?(:sample) ? warp_pivot : nil }, write: ->(v) { take_setting { @pivot = v.to_f } }
+        read: -> { warped? && !table_kernel? ? warp_pivot : nil }, write: ->(v) { take_setting { @pivot = v.is_a?(Numeric) ? v.to_f : setting_source(v) } }
       param :phase, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :note, place: NO_PLACE, deliver: true, description: 'Phase each note starts at, in cycles',
         read: -> { start_phase }, write: ->(v) { take_setting { set_start_phase(v) } }
 
@@ -186,6 +186,16 @@ module MB
                         end
         end
         c
+      end
+
+      # The settings of this tone (GraphNode::Declared): without a frequency
+      # where it isn't one of its own, so the levels of a sum there keep the
+      # names a signal input gives them (:"tone/frequency/env.level").
+      def declared
+        all = super
+        return all if @declared_cells&.key?(:frequency) || fixed_frequency
+        @declared_pitched = [all, all.except(:frequency).freeze] unless @declared_pitched&.first.equal?(all)
+        @declared_pitched[1]
       end
 
       # The range of #fm call +i+'s index: Hz, or #log_fm's semitones.
@@ -701,6 +711,7 @@ module MB
         @scan_wrap = false
         @sync_ratio = nil # (#sync's ratio: times the pitch, a map node)
         @fm_indexes = nil # (#fm's: [map node, :hz or :log])
+        @declared_pitched = nil # (see #declared)
         @feedback = nil
         @feedback_gain = nil
         @feedback_dc = false
@@ -1112,6 +1123,10 @@ module MB
       # added key went last while off, so sync and the wave swapped faders).
       def param_info
         info = super
+        # (#sources has the code's starting phase; a cell has the one now)
+        if (k = @declared_cells&.[](:phase))
+          info = info.merge(phase: GraphNode::Traversable.describe_param(k)).freeze
+        end
         return info unless @sync_switch
         info.except(:sync).merge(sync: GraphNode::Traversable.describe_param(@sync_switch)).freeze
       end
@@ -2597,11 +2612,11 @@ module MB
         @range = -@amplitude..@amplitude
       end
 
-      # The phase in cycles a reset goes to, or nil where it is random, a
-      # signal, or the tone never restarts.
+      # The phase in cycles the code has each note start at, or nil: none
+      # given (0), a random one, a signal, or a tone that never restarts.
       def start_phase
         return nil if @reset.nil? || @random_phase || @reset_to.respond_to?(:sample)
-        @reset_to || @phase
+        @reset_to || (@phase unless @phase == 0)
       end
 
       def set_start_phase(value)

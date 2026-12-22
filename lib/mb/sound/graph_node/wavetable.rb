@@ -58,6 +58,10 @@ module MB
           @scan_wrap
         end
 
+        # The settings of this node (GraphNode::Declared): a signal that picks
+        # the wrap is an input, whose sums keep their levels' names.
+        def declared = @wrap.is_a?(Symbol) ? super : (@declared_unwrapped ||= super.except(:wrap).freeze)
+
         # +:table+ - Anything MB::Sound::Wavetable.[] accepts (a Wavetable, a
         #            library name, a filename, samples).
         # +:phase+ - A graph node with the phase in cycles.

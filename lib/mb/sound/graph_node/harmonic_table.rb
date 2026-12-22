@@ -31,7 +31,7 @@ module MB
 
         include Declared
         param :frequency, -> { (20.0.hz..20000.0.hz).at(440.0.hz) }, role: :pitch, place: { nil => nil }, description: 'Pitch, where it is fixed',
-          read: -> { @frequency if @frequency.is_a?(Numeric) || Declared.knob_of(@frequency) }, write: ->(n) { @frequency = Held.source(n, @sample_rate) }
+          write: ->(n) { @frequency = Held.source(n, @sample_rate) }
         # (read once every :update samples: a value, not a node a harmonic)
         param :amplitude, -> { (0.0..1.0).at(0.0) }, per: :harmonic, count: -> { @spectrum.is_a?(Array) ? @spectrum.length : 0 }, role: :level, deliver: true,
           place: ->(i) { [0, i] }, description: 'Level', read: ->(i) { @spectrum[i] },
