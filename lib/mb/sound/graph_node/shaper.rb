@@ -29,7 +29,7 @@ module MB
           read: -> { setting_of(:clip, 1) }, write: ->(v) { set_param(1, v) }
         param :increment, -> { (0.0001..1.0).at(0.1) }, role: :tone, curve: :exp, deliver: true, place: [0], description: 'The size of a step',
           read: -> { setting_of(:quantize, 0) }, write: ->(v) { set_param(0, v) }
-        option :antialias, [true, false], role: :tone, place: [2], description: 'Antialiased (half a sample late), or plain',
+        option :antialias, [true, false], role: :tone, place: { nil => nil }, description: 'Antialiased (half a sample late), or plain',
           write: ->(v) { @antialias = v }
         exempt :mode, 'another word makes another shaper: softclip, clip, abs, quantize'
         exempt :p1, :p2, "the settings by their mode's words"
@@ -90,23 +90,25 @@ module MB
           @p2 = @p1 if (@mode == :softclip || @mode == :clip) && @p2 < @p1
         end
 
-        # Call +c+ with the settings as they play, for printing
-        # (Session::Container): `softclip(0.25, 0.8)`, `asoftclip` without
-        # antialiasing.
+        # Call +c+ with +values+ for printing (Session::Container):
+        # `softclip(0.25, 0.8)`.  (Antialiasing is another word, and with it
+        # another path: it prints as a `turn` line.)
         def print_setting_call(c, values)
-          word = "#{'a' unless @antialias}#{@mode}".to_sym
-          return nil unless [@mode, :"a#{@mode}"].include?(c.name) && (@mode != :quantize || @antialias)
-          c.dup.tap { |d|
-            d.name = word
-            d.args = c.args.dup
-            [@p1, @p2].each_with_index { |v, i|
-              was = c.args[i]
-              next if @given[i].nil? || (i == 1 && @mode == :quantize) || (was.nil? && v == 1.0 && i == 1) || (was.is_a?(Numeric) && (was.to_f - v).abs <= 1e-9 * v.abs)
-              d.args[i] = was.is_a?(Decibels) && v > 0 ? v.to_db.db : v
-            }
-            d.args[0] = @p1 if d.args.length == 2 && d.args[0].nil? && @given[0]
+          return nil unless [@mode, :"a#{@mode}"].include?(c.name)
+          names = CALL_SETTINGS[@mode] or return nil
+          was = names.each_index.map { |i| c.args[i].is_a?(Numeric) || c.args[i].is_a?(Decibels) ? c.args[i].to_f : (DEFAULT_SOFTCLIP[i] if @mode == :softclip) }
+          fit_pair(values, *names, *was) { |lo, hi| lo.nil? || hi.nil? || lo <= hi } if names.length == 2
+          args = c.args.dup
+          names.each_with_index { |n, i|
+            v = turned_value(values, n) or next
+            args[0] = DEFAULT_SOFTCLIP[0] if i == 1 && args.empty?
+            args[i] = args[i].is_a?(Decibels) && v > 0 ? v.to_db.db : v
           }
+          c.dup.tap { |d| d.args = args }
         end
+        CALL_SETTINGS = { softclip: %i[threshold limit], clip: %i[min max], quantize: %i[increment] }.freeze
+        DEFAULT_SOFTCLIP = [0.25, 1.0].freeze
+        private_constant :CALL_SETTINGS, :DEFAULT_SOFTCLIP
 
         # Settings for the transfer curve preview (Plot::Panels).
         def preview_data

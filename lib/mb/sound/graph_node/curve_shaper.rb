@@ -48,20 +48,25 @@ module MB
         # the next block on: the ends of the input and output ranges, and what
         # `ease` was told of its curve (a name, its overshoot or cycles).
         include Declared
+
+        # Seconds between two curves of a moving overshoot or count of cycles
+        # (0.3 to 1.2 ms each, for most a table of 4096 cells).
+        CURVE_PACE = 0.01
+
         %i[in_low in_high out_low out_high].each_with_index do |name, i|
           param name, ->(node) { node.range_span(i) }, role: :level, deliver: true, place: [name],
             description: ['Input where the curve starts', 'Input where the curve ends', 'What it gives at the start', 'What it gives at the end'][i],
             read: -> { (i < 2 ? @input : @output).then { |x| i.even? ? x.begin : x.end } }, write: ->(v) { turn_range(i, v) }
         end
-        option :curve, -> { MB::Sound::Curve.names }, role: :shape, place: [:curve], description: 'Its shape',
+        option :curve, -> { MB::Sound::Curve.names }, role: :shape, place: [:curve], description: 'Its shape', prepare: -> { MB::Sound::Curve.prepare_names },
           read: -> { @curve_name if @curve_options.empty? && @code_edges != :none }, write: ->(name) { self.curve = name }
-        param :overshoot, -> { (0.0..1.0).at(0.1) }, role: :shape, deliver: true, description: 'How far the curve passes its end',
+        param :overshoot, -> { (0.0..1.0).at(0.1) }, role: :shape, deliver: true, pace: CURVE_PACE, place: [:overshoot], description: 'How far the curve passes its end',
           read: -> { @curve_options[:overshoot]&.to_f }, write: ->(v) { turn_curve(:overshoot, v) }
-        param :cycles, -> { (0.5..12.0).at(3.0) }, role: :shape, deliver: true, description: 'How often the curve swings',
+        param :cycles, -> { (0.5..12.0).at(3.0) }, role: :shape, deliver: true, pace: CURVE_PACE, place: [:cycles], description: 'How often the curve swings',
           read: -> { @curve_options[:cycles]&.to_f }, write: ->(v) { turn_curve(:cycles, v) }
         option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges }, write: ->(e) { @edges = e; refresh }
         option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric }, write: ->(on) { @symmetric = on; refresh }
-        option :antialias, [true, false], role: :tone, place: [:antialias], description: 'Antialiased (half a sample late), or plain', write: ->(on) { @antialias = on; refresh }
+        option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', write: ->(on) { @antialias = on; refresh }
         exempt :range, :input, :output, 'their ends: in_low, in_high, out_low, out_high'
         exempt :written, 'how the call said its curve'
 
@@ -166,8 +171,23 @@ module MB
         def turn_curve(option, v)
           return if v == @curve_options[option]
           @curve_options = @curve_options.merge(option => v)
-          @curve = MB::Sound::Curve.named(@curve_name, **@curve_options)
+          @curve = MB::Sound::Curve.named(@curve_name, **CurveShaper.playable(@curve_name, @curve_options))
           refresh
+        end
+
+        # Curve options that +name+ takes together, nearest to +options+: how
+        # far a spring can swing past its end depends on its cycles.
+        def self.playable(name, options)
+          overshoot, cycles = options.values_at(:overshoot, :cycles)
+          case name.to_s
+          when /\Aelastic/
+            cycles = MB::M.max(cycles || 3.0, 0.75)
+            most = MB::Sound::Curve.elastic_limit(cycles) * 0.999
+            { overshoot: MB::M.min(overshoot || MB::M.min(0.3, most), most), cycles: cycles }
+          when /\Abounce/ then { **options, overshoot: MB::M.min(overshoot || 0.25, 0.99) }
+          when /\Asteps/ then { cycles: MB::M.max(cycles, 1.0) }
+          else options
+          end
         end
 
         # Works its curve out from +settings+ (a builder's,
@@ -178,21 +198,29 @@ module MB
           self
         end
 
-        # Call +c+ with its ranges, curve, and antialiasing as they are, for
-        # printing (Session::Container): `ease(:sine, in: -1.0..1.0)`, `aease`
-        # without antialiasing.
+        # Call +c+ with its ranges and curve, for printing
+        # (Session::Container): `ease(:sine, in: -1.0..1.0)`.
         def print_setting_call(c, values)
-          words = { ease: true, shape_curve: true, aease: false, ashape_curve: false }
-          return nil unless words.key?(c.name)
-          c.dup.tap { |d|
-            d.name = @antialias ? :ease : :aease if words[c.name] != @antialias
-            d.args = [@curve_name, *c.args.drop(1)] if values[:curve] && @curve_name != (c.args[0] || :smoothstep)
-            d.kwargs = c.kwargs.except(:antialias)
-            { in: @input, out: @output }.each { |k, x|
-              was = c.kwargs[k] || c.kwargs[:range] || (0.0..1.0)
-              d.kwargs[k] = x unless CurveShaper.range(was, k.to_s) == x
-            }
+          return nil unless %i[ease shape_curve aease ashape_curve].include?(c.name)
+          kwargs = c.kwargs.dup
+          %i[in out].each { |k|
+            was = CurveShaper.range(c.kwargs[k] || c.kwargs[:range] || (0.0..1.0), k.to_s)
+            low, high = %i[low high].map { |e| :"#{k}_#{e}" }
+            fit_pair(values, low, high, was.begin, was.end) { |lo, hi| k == :out || lo != hi }
+            lo = turned_value(values, low)
+            hi = turned_value(values, high)
+            kwargs[k] = (lo || was.begin)..(hi || was.end) if lo || hi
           }
+          # (an overshoot and cycles the curve takes together, else a line)
+          options = { overshoot: c.kwargs[:overshoot], cycles: c.kwargs[:cycles] }
+          fit_pair(values, :overshoot, :cycles, *options.values) { |o, n|
+            both = { overshoot: o, cycles: n }.compact
+            both.empty? || CurveShaper.playable(@curve_name, both).then { |x| both.all? { |k, v| x[k] == v } }
+          }
+          options.each_key { |k| (v = turned_value(values, k)) && kwargs[k] = v }
+          args = c.args
+          args = [values[:curve], *args.drop(1)] if values[:curve] && values[:curve] != (args[0] || :smoothstep)
+          c.dup.tap { |d| d.args = args; d.kwargs = kwargs }
         end
 
         # (a builder's settings are its own to show, chebyshev's amounts)
@@ -377,7 +405,7 @@ module MB
 
           natural = curve.natural? && !form.nil?
           s0, s1 = curve.slopes
-          map = [*mapping.map(&:to_f), curve.call(0.0), curve.call(1.0), s0, s1, 0.0, natural ? 1.0 : 0.0, *range_of(curve, edges, symmetric)]
+          map = [*mapping.map(&:to_f), *curve.ends, s0, s1, 0.0, natural ? 1.0 : 0.0, *range_of(curve, edges, symmetric)]
           map[8] = integral(params, 1.0)
           params[:map] = Numo::DFloat.cast(map).freeze
           params
@@ -395,8 +423,8 @@ module MB
           return [-Float::INFINITY, Float::INFINITY] unless %i[clamp wrap mirror].include?(edges)
 
           lo, hi = curve.extent(RANGE_POINTS)
-          lo = [lo, curve.call(0.0), curve.call(1.0)].min.to_f
-          hi = [hi, curve.call(0.0), curve.call(1.0)].max.to_f
+          lo = [lo, *curve.ends].min.to_f
+          hi = [hi, *curve.ends].max.to_f
           symmetric ? [[lo, -hi].min, [hi, -lo].max] : [lo, hi]
         end
 

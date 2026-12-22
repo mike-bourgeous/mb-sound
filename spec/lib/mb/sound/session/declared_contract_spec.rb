@@ -29,11 +29,11 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     MB::Sound.rewind
   end
 
-  def session
+  def session(block = 800)
     MB::Sound.rewind
     MB::Sound.seed(1)
-    @out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
-    MB::Sound::Session.new(output: @out, realtime: false, buffer_size: 800).tap { |s| @sessions << s }
+    @out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: block)
+    MB::Sound::Session.new(output: @out, realtime: false, buffer_size: block).tap { |s| @sessions << s }
   end
 
   def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
@@ -72,7 +72,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
   # What each kind turns: [patch, path, value, the value the cell holds,
   # what its printed code says, its saved line].
   M5_TURNS = {
-    'an option (lp4 mode)' => [:lp4, 'lp4/mode', :hp4, 5.0, /lp4\(800, resonance: 0\.4, mode: :hp4\)/, /knob :"x\/lp4\/mode", :hp4, range: \[:lp4, .*\], .*written: :lp4$/],
+    'an option (lp4 mode)' => [:lp4, 'lp4/mode', :hp4, 5.0, /lp4\(800, resonance: 0\.4, mode: :hp4, compensation: 0\.375\)/, /knob :"x\/lp4\/mode", :hp4, range: \[:lp4, .*\], .*written: :lp4$/],
     'a segment time' => [:segments, 'lp4/cutoff/env/segment[2]/time', 0.03, 0.03, /\[0\.8, 0\.03\]/, /segment\[2\]\/time", .*written: 0\.1$/],
     'a segment shape' => [:segments, 'lp4/cutoff/env/segment[1]/shape', :s, 1.0, /\[0\.3, 0\.05, nil, :s\]/, /segment\[1\]\/shape", :s, range: \[:exp, :s\], .*written: :exp$/],
     'an ADSR curve' => [:lp4, 'amp_env/segment[1]/curve', 30, 30.0, /amp_env\(0\.01, 0\.2, 0\.5, 0\.2, curve: \[12\.0, 30\.0, 40\.0\]/, /segment\[1\]\/curve", .*written: 60\.0$/],
@@ -734,6 +734,23 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(nodes.map(&:got)).to eq([true, false, true])
   end
 
+  # (each value of an overshoot is a curve worked out again: 10 ms of the
+  # render thread's time a block, before)
+  it "gives a paced setting a moving knob's value now and then, and where it lands at once" do
+    s = session(80)
+    run(s) { track(:x, M5_RIFF) { |c| c.synth(voices: 1) { |v| v.hz.saw.ease(:elastic, in: -1..1, overshoot: 0.1) } }; bg :x, M5_RIFF }
+    play(s, 6)
+    got = Hash.new { |h, k| h[k] = [] }
+    allow_any_instance_of(MB::Sound::GraphNode::CurveShaper).to receive(:turn_curve).and_wrap_original { |m, *a| got[m.receiver] << a[1]; m.call(*a) }
+    run(s) { turn :'x/ease/overshoot', 0.6, over: 1.n4 }
+    play(s, 320) # (300 blocks of the ramp, 10 ms being 6)
+    expect(got.values.map(&:last).uniq).to eq([0.6])
+    expect(got.values.map(&:length)).to all(be_between(40, 53))
+    # (a spring that can't swing so far with so few cycles goes as far as it can)
+    run(s) { turn :'x/ease/overshoot', 1.0 }
+    expect { play(s, 4) }.not_to output.to_stderr
+  end
+
   it 'keeps a setting as it is, and everything playing, when what sets it raises or gets a NaN' do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, raise_errors: false, buffer_size: 800).tap { |x| @sessions << x }
     run(s) { track(:x, M5_RIFF, &M5_PATCHES[:lp4]); bg :x, M5_RIFF }
@@ -742,6 +759,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     allow_any_instance_of(MB::Sound::Filter::FourPole).to receive(:mode=).and_raise('boom')
     run(s) { turn :'x/lp4/mode', :hp4 }
     expect { play(s, 3) }.to output(/x\/lp4\/mode.*boom.*stays as it was/).to_stderr
+    expect(k.spec.choice(k.latest_value)).to eq(:lp4) # (the choice it had, so a saved set builds)
     expect(k.spec.choice(Float::NAN)).to be_a(Symbol)
     expect { play(s, 3) }.not_to raise_error
   end

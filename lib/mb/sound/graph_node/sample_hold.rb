@@ -41,9 +41,10 @@ module MB
 
         # Call +c+ with the range as it draws, for printing
         # (Session::Container).
-        def print_setting_call(c, _values)
+        def print_setting_call(c, values)
           return nil unless @random && %i[sample_hold sah].include?(c.name)
-          c.dup.tap { |d| d.kwargs = c.kwargs.merge(range: @range) }
+          r = c.kwargs[:range] || (-1.0..1.0)
+          c.dup.tap { |d| d.kwargs = c.kwargs.merge(range: (turned_value(values, :low) || r.begin)..(turned_value(values, :high) || r.end)) }
         end
 
         # The source (a sampler branch), or nil for random values.

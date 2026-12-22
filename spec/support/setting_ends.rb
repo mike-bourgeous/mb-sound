@@ -30,6 +30,9 @@ module SettingEnds
     'bass808/cutoff' => { 0.0 => ['the number leaves the lowpass out, a knob turned to 0 closes it (the presets are open at 20 kHz)', 120] },
     'delay/delay' => { 4.0 => ['the time glides there', 20] },
     'compress/ratio' => { 100.0 => ['where the code wrote Infinity, the top of the knob is that'] },
+    **{ 'learn/low' => [0.0, 2.0], 'learn/high' => [0.0, 2.0], 'learn/curve' => %i[linear exp switch fader] }.transform_values { |ends|
+      ends.to_h { |v| [v, ['the controller stays where it is as its range and curve change; a default in the code is a value on the new ones', 20]] }
+    },
   }.freeze
 
   # The ends a knob goes to and the code refuses, with why.
@@ -223,7 +226,14 @@ module SettingEnds
         goes = k0&.cell && (k0.spec.choices? || k0.spec.range.cover?(number))
         sess.turn(:"x/#{path}", number, smooth: 0) if goes
       }
-      turned = SettingStates.play(code, [[SettingStates::LOOP, turn], STEPS[1]], planned: planned)[0]
+      begin
+        turned = SettingStates.play(code, [[SettingStates::LOOP, turn], STEPS[1]], planned: planned)[0]
+      rescue MB::Sound::Arrangement::PatchCheck::PatchError
+        # (a guessed keyword the call doesn't take beside its others, a clip
+        # without its feedback mode: no code to turn from)
+        raise unless guess
+        goes = false
+      end
       turned = nil unless goes
     end
     Result.new(kind: :played, level: plain[1].abs.max, rest: held.zip(plain).map { |a, b| apart.(a, b) }.max,

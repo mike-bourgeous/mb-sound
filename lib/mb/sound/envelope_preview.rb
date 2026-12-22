@@ -62,7 +62,7 @@ module MB
             loop_node: @loop_node,
             gated: !@gate.nil?,
             hold: @hold == false ? false : (one_shot? || @gate.nil? ? preview_number(@hold ? @hold.length : default_hold.length, seconds: true) : nil),
-            velocity: [@velocity_low, @velocity_high, @velocity_scale],
+            velocity: [*velocity_ends, @velocity_scale],
             octaves: @octaves.is_a?(Numeric) ? @octaves : nil,
             hold_last: @hold_last,
             multi: multi?,

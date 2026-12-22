@@ -65,7 +65,7 @@ module MB
           attr_reader :place
 
           def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil,
-                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false)
+                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false, pace: nil, prepare: nil)
             raise ArgumentError, "Unknown tier #{tier.inspect} (#{TIERS.join(', ')})" unless TIERS.include?(tier)
             raise ArgumentError, "Unknown role #{role.inspect} (#{ROLES.join(', ')})" unless ROLES.include?(role)
             @name = name
@@ -86,7 +86,18 @@ module MB
             @index = index
             @aliases = aliases.freeze
             @deliver = deliver || kind == :option
+            @pace = pace
+            @prepare = prepare
           end
+
+          # The least seconds between two values of a moving knob, for one
+          # that is worked out again from each (a curve's table), or nil for
+          # every block.  Where the knob lands is given at once.
+          attr_reader :pace
+
+          # A Proc run (on the node) as its cell is made, off the render
+          # thread and giving way to it: what a turn would else have to build.
+          attr_reader :prepare
 
           # True if the node takes this setting as a value at the start of
           # a block (every option; a number declared with `deliver: true`),
@@ -237,7 +248,8 @@ module MB
           # +deliver: true+ is for a number the kernel reads once a block
           # rather than as a node: +write+ then takes the number, at the
           # start of each block it changed in (Declaration#deliver?), so a
-          # ramp moves it in steps of a block.
+          # ramp moves it in steps of a block (of +pace:+ seconds, for one
+          # that costs much to work out: Declaration#pace).
           #
           # A family (+per: :band+) declares the setting once for every
           # member of a list the node holds, +count+ (a Proc) saying how
@@ -245,7 +257,7 @@ module MB
           # +read+, +write+, and +place+ Procs take the member's index
           # (+read+ -> (i) { }, +write+ ->(node, i) { }, +place+ ->(i) { }).
           def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, place: nil,
-                    per: nil, count: nil, aliases: [], deliver: false, **options)
+                    per: nil, count: nil, aliases: [], deliver: false, pace: nil, **options)
             note_declares
             if per
               return declare_family(name, declaration, kind: :param, role: role, tier: tier, off: off, description: description,
@@ -254,7 +266,7 @@ module MB
             own_declared[name] = Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
               reader: read || default_reader(name), writer: write || default_writer(name), description: description,
-              options: options, place: place, owner: self, aliases: aliases, deliver: deliver
+              options: options, place: place, owner: self, aliases: aliases, deliver: deliver, pace: pace
             )
           end
 
@@ -268,7 +280,9 @@ module MB
           # +tier: :switch+ is for a kernel that keeps its state across the
           # change; one that must start again is a +:swap+ (a rebuild,
           # crossfaded) until it can; +:note+ is read by the next note.
-          def option(name, declaration, role:, tier: :switch, description: nil, read: nil, write: nil, place: nil, per: nil, count: nil, **options)
+          # +prepare+ (a Proc) builds what its choices need as the cell is
+          # made (Declaration#prepare).
+          def option(name, declaration, role:, tier: :switch, description: nil, read: nil, write: nil, place: nil, per: nil, count: nil, prepare: nil, **options)
             note_declares
             if per
               return declare_family(name, declaration, kind: :option, role: role, tier: tier, off: nil, description: description,
@@ -276,7 +290,7 @@ module MB
             end
             own_declared[name] = Declaration.new(
               name: name, declaration: declaration, kind: :option, tier: tier, role: role, off: nil,
-              reader: read || default_reader(name), writer: write, description: description, options: options, place: place, owner: self
+              reader: read || default_reader(name), writer: write, description: description, options: options, place: place, owner: self, prepare: prepare
             )
           end
 
@@ -402,6 +416,7 @@ module MB
           d = declared.fetch(name)
           raise ArgumentError, "#{graph_node_name}'s #{name} is an option: it takes no cell" unless d.writer
           if d.deliver?
+            Internal.yielding_to_render { instance_exec(&d.prepare) } if d.prepare
             (@declared_cells ||= {})[name] = cell
             cell.deliver_to(self, name)
             return self
@@ -476,6 +491,34 @@ module MB
 
         # The path a container gave this node (:"lead/filter"), or nil.
         attr_accessor :container_path
+
+        private
+
+        # For #print_setting_call: +values+' number for setting +name+ where it
+        # isn't what the code wrote, or nil.
+        def turned_value(values, name)
+          v = values[name]
+          return nil if v.nil?
+          was = cell_of(name)&.cell&.written
+          was.is_a?(Numeric) && v.is_a?(Numeric) && (was - v).abs <= 1e-9 * [v.abs, 1.0].max ? nil : v
+        end
+
+        # For #print_setting_call: takes out of +values+ those of settings
+        # +a+ and +b+ that the call would refuse together (a limit below its
+        # threshold; the block says which pairs it takes), +was_a+ and
+        # +was_b+ being the code's: what is taken out prints as a line of its
+        # own (`turn`, a knob line), where any pair plays.
+        def fit_pair(values, a, b, was_a, was_b)
+          x = values.fetch(a, was_a)
+          y = values.fetch(b, was_b)
+          return if yield(x, y)
+          if yield(was_a, y) then values.delete(a)
+          elsif yield(x, was_b) then values.delete(b)
+          else
+            values.delete(a)
+            values.delete(b)
+          end
+        end
       end
 
       # One declared parameter of one node (GraphNode::Declared#[]): its

@@ -288,9 +288,10 @@ module MB
           drive = 1.0 if self.class.needs_saturation?(drive_mode, @self_oscillate) && (drive.nil? || drive == 0)
           @drive = drive.nil? || drive == false ? 0.0 : Float(drive)
           raise ArgumentError, "Drive must be a positive number or nil (got #{drive.inspect})" unless @drive >= 0 && @drive.finite?
+          @least_drive = @drive > 0 && @drive < 1 ? @drive : 1.0 # (#drive_floor)
 
           @given_compensation = compensation && Float(compensation)
-          @compensation = Float(compensation || (LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0))
+          @compensation = Float(compensation || self.class.own_compensation(mode))
           @mix = MODES.fetch(mode)
 
           @sample_rate = sample_rate.to_f
@@ -327,7 +328,7 @@ module MB
 
           @mode = mode
           @mix = MODES.fetch(mode)
-          @compensation = @given_compensation || (LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0)
+          @compensation = @given_compensation || self.class.own_compensation(mode)
           @tuning_number = Tuning.number(mode, @tuning)
         end
 
@@ -363,20 +364,25 @@ module MB
         # (nil for the mode's own)
         def compensation=(share)
           @given_compensation = share && Float(share)
-          @compensation = @given_compensation || (LOWPASS_MODES.include?(@mode) ? COMPENSATION : 0.0)
+          @compensation = @given_compensation || self.class.own_compensation(@mode)
         end
 
-        def given_compensation? = !@given_compensation.nil?
+        # The compensation of a filter of +mode+ whose call gives none.
+        def self.own_compensation(mode) = LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0
 
         attr_writer :normalize, :drive_makeup
 
-        # A live drive as this filter plays it now: where it needs saturation
-        # a 0 is the 1 a number 0 means, and nothing is below MIN_LIVE_DRIVE.
+        # A drive that turns, as this filter plays it now: where it needs
+        # saturation a 0 is the 1 a number 0 means, and nothing is below
+        # MIN_LIVE_DRIVE.  Where it self-oscillates nothing is below 1 (or
+        # what the code gave, if that is less): the note it sings rises as
+        # the saturation leaves it, to 27 dB up, and 0 would drop it back.
         # +d+ is a number or a block.
         def drive_floor(d)
           return d unless self.class.needs_saturation?(@drive_mode, @self_oscillate)
-          return d == 0 ? 1.0 : [d, MIN_LIVE_DRIVE].max if d.is_a?(Numeric)
-          d.clip(MIN_LIVE_DRIVE, nil)
+          least = @self_oscillate ? @least_drive : MIN_LIVE_DRIVE
+          return d == 0 && !@self_oscillate ? 1.0 : MB::M.max(d, least) if d.is_a?(Numeric)
+          d.clip(least, nil)
         end
 
         # Whether the resonance may reach self-oscillation.

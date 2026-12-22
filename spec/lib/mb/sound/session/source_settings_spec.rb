@@ -125,6 +125,141 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     expect(s.container?(:x).to_ruby).to match(/\[\[0, 1\], \[0\.03, 0\.2\]\]/)
   end
 
+  # A set of what plays, loaded in a Session of its own: [the Session, its
+  # code].
+  def reload(s)
+    text = MB::Sound::GraphIO.dump(s.arrangement, name: 'm5')
+    l = session
+    run(l) { MB::Sound::GraphIO.load(text, session: l); bg :x }
+    play(l, 4)
+    [l, text]
+  end
+
+  # tr909's toms have an envelope from a peak of 0: `:db` was refused, the
+  # knob stayed there, and the saved set raised as it loaded; the other order
+  # stopped the player.
+  it 'scales velocity in dB from a peak of 0, whichever is turned first, and loads the set' do
+    env = ->(v) { v.hz.saw * v.env(0.01, 0.1, 0.5, 0.1) }
+    turns = [[:'x/env/velocity_low', 0], [:'x/env/velocity_scale', :db]]
+    outs = [turns, turns.reverse].map { |list|
+      s = playing(env, 2)
+      list.each { |name, v| run(s) { turn name, v, smooth: 0 } }
+      expect { play(s, 40) }.not_to output.to_stderr
+      expect(s.players).to have_key(:x)
+      expect(s.knob_named(:'x/env/velocity_scale').inspect).to include(':db')
+      l, = reload(s)
+      expect(cells(l)).to eq(cells(s))
+      expect(l.container?(:x).mismatches).to eq([])
+      samples
+    }
+    expect(outs[0]).to eq(outs[1])
+    e = MB::Sound.adsr(0, 0, 1, 0, sensitivity: 0..1, velocity_scale: :db)
+    expect(e.velocity_peak(0)).to be_within(1e-9).of(1e-3)
+    expect(e.velocity_peak(1)).to eq(1)
+  end
+
+  # What a node printed was its own number now, not the definition's, and
+  # `antialias` off printed another word, whose paths no knob line named.
+  it 'saves the definition update! made beside a later turn, under the same paths' do
+    {
+      ->(v) { (v.hz.saw * 1.3).softclip(0.4, 0.83) } => ['softclip/threshold', 0.7, 0.2, 'softclip(0.7, 0.83)'],
+      ->(v) { v.hz.saw.clip(-0.4, 0.8) } => ['clip/max', 0.5, 0.3, 'clip(-0.4, 0.5)'],
+      ->(v) { v.hz.saw.ease(:sine, in: -0.9..0.8, out: -1..1) } => ['ease/in_high', 0.3, 0.5, 'ease(:sine, in: -0.9..0.3, out: -1..1)'],
+      ->(v) { v.hz.square.integral(leak: 0.013, range: -0.0006..0.0005) * 500 } => ['integral/low', -0.0001, -0.0003, 'range: -0.0001..0.0005'],
+      ->(_v) { 3.hz.lfo.at(50..900).within(100.hz..200.hz).tone.saw } => ['within/low', 150, 120, /within\(150(\.0)?\.hz\.\.200(\.0)?\.hz\)/],
+      ->(v) { v.hz.saw.lp4(40.hz.square.sample_hold(range: 200..3000, seed: 3)) } => ['lp4/cutoff/sample_hold/low', 300, 400, 'range: 300.0..3000'],
+    }.each do |patch, (path, defined, now, code)|
+      s = playing(patch, 2)
+      name = :"x/#{path}"
+      run(s) { turn name, defined; }
+      play(s, 2)
+      run(s) { update! :x }
+      run(s) { turn name, now }
+      play(s, 2)
+      l, text = reload(s)
+      expect(text).to match(code.is_a?(Regexp) ? code : Regexp.new(Regexp.escape(code))), text.lines.last(8).join
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(l.knob_named(name).latest_value).to be_within(1e-9).of(now)
+      run(l) { revert :x }
+      play(l, 2)
+      expect(l.knob_named(name).latest_value).to be_within(1e-9).of(defined)
+    end
+  end
+
+  it 'keeps the word of a shaper whose antialiasing turned, so what follows it loads and its printed Ruby runs' do
+    { softclip: ->(v) { (v.hz.saw * 1.3).softclip(0.4, 0.83).lp4(900) }, ease: ->(v) { v.hz.saw.ease(:sine, in: -1..1, out: -1..1).lp4(900) } }.each do |word, patch|
+      s = playing(patch, 2)
+      run(s) { turn :"x/#{word}/antialias", false }
+      play(s, 2)
+      run(s) { update! :x }
+      run(s) { turn :"x/lp4/input/#{word}.level", 0.1 }
+      run(s) { wire word == :ease ? :'x/ease/in_high' : :'x/softclip/threshold', 3.hz.lfo, 0.1 }
+      play(s, 3)
+      l, = reload(s)
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(cells(l)).to include("lp4/input/#{word}.level": 0.1, "#{word}/antialias": 1.0)
+
+      text = printed(s)
+      expect(text).to match(/#{word}\(.*0\.83\)|in: -1\.\.1, out/) # (the knob's number, not where the cable has it)
+      p = session
+      run(p) { track(:x, SOURCE_RIFF) { |c| c.synth { |v| v.hz.sine } } }
+      expect { run(p) { MB::Sound.module_eval(text) } }.not_to raise_error
+      play(p, 2)
+      expect(cells(p)).to include("#{word}/antialias": 1.0)
+    end
+  end
+
+  it "prints a stereo track as the call that gave it, and a bank whose type turned as code that builds" do
+    s = playing(->(v) { v.hz.saw.filter_bank([300, 800], type: %i[bandpass highpass], response: %i[matched matched]) }, 2)
+    run(s) { turn :'x/filter_bank/band[0]/type', :lowshelf }
+    play(s, 2)
+    text = s.container?(:x).to_ruby
+    expect(text).to include('type: [:lowshelf, :highpass]')
+    expect { run(session) { track(:x, SOURCE_RIFF) { |c| c.synth { |v| v.hz.sine } }; MB::Sound.module_eval(text) } }.not_to raise_error
+    expect { 110.hz.saw.filter_bank([300], type: :lowshelf, response: :matched) }.to raise_error(ArgumentError, /matched/)
+
+    s = session
+    run(s) { track(:x, SOURCE_RIFF) { |c| c.synth { |v| v.hz.saw * v.amp_env }.filter_bank([310, 870], pan: [-0.4, 0.55]) }; bg :x, SOURCE_RIFF }
+    play(s, 2)
+    expect(s.container?(:x).to_ruby).not_to match(/\[0\]/)
+  end
+
+  # The knob said 0.375 while a highpass played 0, and one step on it was 8
+  # dB up.
+  it "plays the ladder's compensation as its knob says after a mode turn, and prints both" do
+    s = playing(->(v) { v.hz.saw.lp4(300, resonance: 0.9) }, 2)
+    run(s) { turn :'x/lp4/mode', :hp4 }
+    play(s, 12)
+    here = samples[-4800..].abs.max
+    expect(s.container?(:x).to_ruby).to include('lp4(300, resonance: 0.9, mode: :hp4, compensation: 0.375)')
+    run(s) { turn :'x/lp4/compensation', 0.376, smooth: 0 }
+    play(s, 12)
+    expect(samples[-4800..].abs.max / here).to be_between(0.8, 1.25)
+    run(s) { turn :'x/lp4/compensation', 0 }
+    play(s, 2)
+    expect(s.container?(:x).to_ruby).to include('lp4(300, resonance: 0.9, mode: :hp4)')
+
+    s = playing(->(v) { v.hz.saw.filter(:lp4, cutoff: 300, resonance: 0.9) }, 2)
+    run(s) { turn :'x/filter/mode', :hp4 }
+    play(s, 2)
+    expect(printed(s)).to match(/filter\(:lp4.*turn :"x\/filter\/mode", :hp4/m)
+  end
+
+  it "keeps a singing filter's level as its drive goes to 0" do
+    s = session
+    run(s) {
+      long = seq(MB::Sound::A3).n1.loop
+      track(:x, long) { |c| c.synth(voices: 2) { |v| v.hz.saw.at(0.1).lp4(800, resonance: 1.0, self_oscillate: true, drive: 2.0) } }
+      bg :x, long
+    }
+    play(s, 60)
+    run(s) { turn :'x/lp4/drive', 0, over: 1.n2 }
+    play(s, 80)
+    levels = samples[-48000..].reshape(20, 2400).abs.max(1)
+    expect(levels.max).to be < 1.2 * levels[-1]
+    expect(MB::Sound::Filter::FourPole.new(self_oscillate: true, drive: 0.3).drive_floor(0.3)).to eq(0.3)
+  end
+
   # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do

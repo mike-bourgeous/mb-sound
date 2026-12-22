@@ -60,13 +60,13 @@ module MB
           end
         end
 
-        # +count+ samples of the rate in Hz (a Float or an NArray), or nil
-        # once a rate node has ended.
         def read_rate(node)
           @rate_value = nil
           @rate_node = Held.source(node, @sample_rate)
         end
 
+        # +count+ samples of the rate in Hz (a Float or an NArray), or nil
+        # once a rate node has ended.
         def rate_hz(count)
           return @rate_value if @rate_value
           return Held.read(@rate_node, count) if @rate_node
@@ -186,10 +186,6 @@ module MB
           Kernels.dust(@buf, r, @rng, @sample_rate, @range.begin, @range.end, gap, @since)
         end
 
-        # NodeTraits' catch-up: draws (and drops) +frames+ samples of
-        # impulses at the rate and gap last read, so a voice that slept
-        # draws what it would have drawn awake (exact while they hold
-        # still, as constants do).
         # The least gap in seconds, or nil where it isn't a fixed time.
         def gap_seconds
           case @min_gap
@@ -200,6 +196,10 @@ module MB
           end
         end
 
+        # NodeTraits' catch-up: draws (and drops) +frames+ samples of
+        # impulses at the rate and gap last read, so a voice that slept
+        # draws what it would have drawn awake (exact while they hold
+        # still, as constants do).
         def catch_up_draws(frames)
           return if @last_rate.nil?
 

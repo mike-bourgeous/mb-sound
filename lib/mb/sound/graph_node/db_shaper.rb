@@ -113,7 +113,7 @@ module MB
           below: [->(node) { node.below_choices }, 'Below the first point: its line, unity slope, or silence'] }.each do |name, (list, about)|
           own.instance_method(:option).bind_call(self, name, list, role: :shape, description: about, write: ->(v) { turn_shape(name, v) })
         end
-        own.instance_method(:option).bind_call(self, :antialias, [true, false], role: :tone, place: [:antialias], description: 'Antialiased (half a sample late), or plain',
+        own.instance_method(:option).bind_call(self, :antialias, [true, false], role: :tone, place: { nil => :antialias, ashape_db: nil }, description: 'Antialiased (half a sample late), or plain',
                                                write: ->(on) { @antialias = on; refresh })
         exempt :positive, :negative, :table, :remake, "the curve's points: data"
 
@@ -210,16 +210,6 @@ module MB
           instance_variable_set(:"@#{name}", v)
           @positive, @negative = @remake.(v) if name == :interpolation && @remake
           refresh
-        end
-
-        # Call +c+ as `shape_db` or `ashape_db` by its antialiasing, for
-        # printing (Session::Container).
-        def print_setting_call(c, _values)
-          return nil unless %i[shape_db ashape_db].include?(c.name)
-          c.dup.tap { |d|
-            d.name = @antialias ? :shape_db : :ashape_db
-            d.kwargs = c.kwargs.except(:antialias)
-          }
         end
 
         def sources
