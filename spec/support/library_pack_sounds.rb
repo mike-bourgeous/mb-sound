@@ -53,7 +53,6 @@ RSpec.shared_examples('a pack sound after its clip') do |name|
     clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8
     MB::Sound.bpm(120)
     node = MB::Sound.with_seed(0) { MB::Sound.preset(name, midi: clip) }
-    outs = node.is_a?(MB::Sound::GraphNode) ? [node] : node.to_a
-    expect { 300.times { break if outs.map { |o| o.sample(800) }.any?(&:nil?) } }.not_to raise_error
+    expect { render_patch(node, 5) }.not_to raise_error
   end
 end
