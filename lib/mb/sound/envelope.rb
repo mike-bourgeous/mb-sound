@@ -191,8 +191,17 @@ module MB
       # The peaks of the softest and hardest notes (gains).
       attr_reader :velocity_low, :velocity_high
 
-      # How far a hand moves them: in dB where velocity does.
-      def velocity_bounds = @velocity_scale == :db ? (-60.db..12.db) : (0.0..2.0)
+      # How far a hand moves them: to 12 dB (four times), in dB where velocity
+      # does, and as far as the code wrote (a range that stopped at 2 refused
+      # `.sensitivity(0.3..2.7)`).
+      def velocity_bounds
+        ends = [@velocity_low, @velocity_high].compact.map(&:to_f)
+        return 0.0..[4.0, *ends].max unless @velocity_scale == :db
+
+        ends = ends.select(&:positive?).map { |v| 20 * Math.log10(v) }
+        # (rounded outward: a number in dB reads back rounded)
+        [-60.0, *ends].min.floor(6).db..[12.0, *ends].max.ceil(6).db
+      end
 
       # { other name => name } of this envelope's parameters (see the
       # declarations above).
