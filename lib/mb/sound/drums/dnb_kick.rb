@@ -8,7 +8,8 @@ module MB
       # (RAW) reach the rest.  Its numbers are statistics of kicks that were
       # measured and fitted locally and never ship (drums.md, Genre family
       # models).  A library kit entry (`L.kit.dnb_kick`) and a design kit
-      # blocks borrow (`kit(src) { borrow :dnb_kick }`; Builder#borrow).
+      # blocks borrow (`kit(src) { borrow :dnb_kick }`; Builder#borrow),
+      # with a few kicks picked by ear beside it (PRESETS).
       #
       #     play L.kit.dnb_kick                                         # a beat (the kick's row)
       #     bg :kick, L.kit.dnb_kick.(grid(16, kick: 'X.........X.....').loop, kick: { drop: 0.5 })
@@ -165,6 +166,79 @@ module MB
           },
         }.freeze
 
+        # Kicks of the family picked by ear, each a kit entry and a design of
+        # its own (`L.kit.x`, `borrow :x`): name => { kick: its raw knobs,
+        # level: what puts an accented hit at the center's loudness, about:,
+        # tags: }.  Their macros start at 0 and move them as they move the
+        # center.  This table is the only place a name is written.
+        PRESETS = {
+          dnb_kick_deep: {
+            about: 'Deep and long: a 51 Hz body, driven, held for 100 ms under a small room',
+            tags: %i[long], level: 0.93,
+            kick: {
+              tune: 51.4, glide: 27.83425, glide_time: 0.10295, tail: 0.0, swell: 0.00069, body_level: 1.0, jump: 0.0, decay: 0.28724,
+              length: 0.5, drive: 1.95692, bias: 0.05082, knock: 0.24023, knock_tune: 0.7, knock_decay: 0.53153, attack: 0.05,
+              attack_tone: 0.31644, attack_decay: 0.0027, attack_delay: 0.0047, tick: 0.8, tick_tone: 0.80618, tick_decay: 0.04841, snap: 1.0,
+              snap_tone: 1807.91511, snap_decay: 0.01782, bits: 11.63149, rate: 23446.98451, weight: 5.67823, env1: 0.72423, env1_time: 0.00133,
+              env1_curve: -21.97035, env2: 0.8, env2_time: 0.33971, env2_curve: -6.69848, env3_time: 0.29156, env3_curve: 25.43979, room: 0.9148,
+              room_size: 0.11047, room_decay: 0.06431, room_tone: 104.93051, shape_attack: 0.0, shape_sustain: 0.0, comp_threshold: -14.67972,
+              comp_ratio: 4.21197, comp_attack: 0.00353, comp_release: 0.03579
+            },
+          },
+          dnb_kick_dusty: {
+            about: 'High, short, and noisy: 107 Hz with no fall in pitch, over in 75 ms',
+            tags: %i[noisy short], level: 0.85,
+            kick: {
+              tune: 107.457638, glide: 0.0, glide_time: 0.08757, tail: 0.49033, swell: 0.01808, body_level: 1.0, jump: 0.15319, decay: 0.52035,
+              length: 0.03019, drive: 0.97388, bias: 0.43267, knock: 0.15321, knock_tune: 2.503978, knock_decay: 0.04218, attack: 0.0,
+              attack_tone: 0.3924, attack_decay: 0.002, attack_delay: 0.0, tick: 0.899164, tick_tone: 0.58185, tick_decay: 0.200142,
+              snap: 0.45553, snap_tone: 5268.501296, snap_decay: 0.03863, bits: 15.57166, rate: 16268.28033, weight: -1.80873, env1: 0.51446,
+              env1_time: 0.04381, env1_curve: -58.99943, env2: 0.98093, env2_time: 0.16456, env2_curve: -48.90118, env3_time: 0.48575,
+              env3_curve: -45.18271, room: 0.34167, room_size: 0.23172, room_decay: 0.23045, room_tone: 20.0, shape_attack: 0.0,
+              shape_sustain: 0.0, comp_threshold: -27.52663, comp_ratio: 1.01686, comp_attack: 0.01139, comp_release: 0.31741
+            },
+          },
+          dnb_kick_click: {
+            about: 'A sharp beater click over a soft, low thump, in a small room',
+            tags: %i[beater roomy], level: 1.6,
+            kick: {
+              tune: 35.0, glide: 12.89811, glide_time: 0.04544, tail: 0.38076, swell: 0.00387, body_level: 0.01702, jump: 0.42189, decay: 0.2252,
+              length: 0.04352, drive: 2.12399, bias: -0.2013, knock: 0.44813, knock_tune: 1.16971, knock_decay: 0.29654, attack: 0.94611,
+              attack_tone: 0.63144, attack_decay: 0.00113, attack_delay: 0.00659, tick: 0.99834, tick_tone: 0.17876, tick_decay: 0.18917,
+              snap: 0.12518, snap_tone: 1033.76036, snap_decay: 0.01005, bits: 16.0, rate: 35834.44349, weight: 5.31146, env1: 0.18925,
+              env1_time: 0.00245, env1_curve: 12.20959, env2: 0.20056, env2_time: 0.13324, env2_curve: 59.62349, env3_time: 0.09245,
+              env3_curve: -33.36582, room: 0.63964, room_size: 0.78042, room_decay: 0.30164, room_tone: 22.31504, shape_attack: 0.0,
+              shape_sustain: 0.0, comp_threshold: -6.14112, comp_ratio: 2.41298, comp_attack: 0.00031, comp_release: 0.01888
+            },
+          },
+          dnb_kick_punch: {
+            about: 'A hard, short punch: 79 Hz under a snap, gone by 70 ms, with a thin, bright room',
+            tags: %i[hard short], level: 0.72,
+            kick: {
+              tune: 79.375576, glide: 11.89202, glide_time: 0.03131, tail: 0.26511, swell: 0.00117, body_level: 0.73225, jump: 0.16652,
+              decay: 0.51851, length: 0.06374, drive: 0.00599, bias: 0.33489, knock: 0.66066, knock_tune: 0.71519, knock_decay: 0.64929,
+              attack: 0.01926, attack_tone: 0.10901, attack_decay: 0.00322, attack_delay: 0.0006, tick: 0.71901, tick_tone: 0.70354,
+              tick_decay: 0.16669, snap: 0.70679, snap_tone: 1507.53586, snap_decay: 0.05, bits: 13.6706, rate: 17114.00998, weight: 4.67742,
+              env1: 0.6159, env1_time: 0.00153, env1_curve: 14.07206, env2: 0.68428, env2_time: 0.45531, env2_curve: 54.85244, env3_time: 0.32818,
+              env3_curve: 1.49944, room: 0.35, room_size: 0.71347, room_decay: 0.33947, room_tone: 350.0, shape_attack: 0.0, shape_sustain: 0.0,
+              comp_threshold: -12.57496, comp_ratio: 3.20478, comp_attack: 0.03, comp_release: 0.09189
+            },
+          },
+          dnb_kick_round: {
+            about: 'Round and clean: a soft start and a slow fall to 67 Hz, hardly any noise, over by 150 ms',
+            tags: %i[soft clean], level: 0.88,
+            kick: {
+              tune: 67.2918, glide: 16.76042, glide_time: 0.19134, tail: 0.11161, swell: 0.02019, body_level: 1.0, jump: 0.61971, decay: 0.5883,
+              length: 0.3247, drive: 0.68142, bias: -0.07632, knock: 0.12475, knock_tune: 0.7, knock_decay: 0.02, attack: 0.08167,
+              attack_tone: 0.94712, attack_decay: 0.0013, attack_delay: 0.00321, tick: 0.16304, tick_tone: 0.93041, tick_decay: 0.3093,
+              snap: 0.01587, snap_tone: 1207.09891, snap_decay: 0.0053, bits: 16.0, rate: 36551.66785, weight: 3.65588, env1: 0.64974,
+              env1_time: 0.03326, env1_curve: 25.72658, env2: 0.1285, env2_time: 0.04264, env2_curve: -52.28021, env3_time: 0.31862,
+              env3_curve: 8.44144, room: 0.26277, room_size: 0.5719, room_decay: 0.2473, room_tone: 40.62801, shape_attack: 0.0,
+              shape_sustain: 0.0, comp_threshold: -21.04246, comp_ratio: 1.90642, comp_attack: 0.00853, comp_release: 0.17166
+            },
+          },
+        }.freeze
+
         # The beater's level at +attack+ 1: a band of noise is quieter than
         # the body's peak, and at 1 the click should reach it.
         BEATER_GAIN = 8.0
@@ -183,17 +257,22 @@ module MB
 
         module_function
 
-        # The kit design: a one-voice Drums::Machine, as the fitted 909
-        # kick.  The macros come first, so a track's knobs and a surface's
-        # first page start with them.
-        def dnb_kick
-          @dnb_kick ||= begin
+        @designs = {}
+
+        # The kit design +name+ (:dnb_kick, the center, or one of PRESETS): a
+        # one-voice Drums::Machine, as the fitted 909 kick.  The macros come
+        # first, so a track's knobs and a surface's first page start with
+        # them.
+        def dnb_kick(name = :dnb_kick)
+          @designs[name] ||= begin
+            preset = name == :dnb_kick ? { kick: {}, level: 1.0 } : PRESETS.fetch(name)
             knobs = MACROS.to_h { |k, spec| [k, Param.new(name: k, default: 0.0, range: -1.0..1.0, description: spec[:about])] }
             RAW.each { |k, (range, center, about)|
-              knobs[k] = Param.new(name: k, default: center, range: range, curve: LOG.include?(k) ? :exp : :linear, unit: UNITS[k], description: about)
+              knobs[k] = Param.new(name: k, default: preset[:kick].fetch(k, center), range: range, curve: LOG.include?(k) ? :exp : :linear, unit: UNITS[k],
+                                   description: about)
             }
-            Drums.machine(:dnb_kick) do
-              voice :kick, **knobs, gm: TR909::GM_MAP[:kick], as: [:bd, :bass_drum] do |h|
+            Drums.machine(name) do
+              voice :kick, **knobs, level: preset[:level], gm: TR909::GM_MAP[:kick], as: [:bd, :bass_drum] do |h|
                 DnbKick.layers(h, DnbKick.settings(h))
               end
             end
@@ -201,7 +280,7 @@ module MB
         end
 
         # The designs of this family by name (Drums.designs).
-        DESIGNS = { dnb_kick: -> { DnbKick.dnb_kick } }.freeze
+        DESIGNS = [:dnb_kick, *PRESETS.keys].to_h { |name| [name, -> { DnbKick.dnb_kick(name) }] }.freeze
 
         # The raw settings a hit plays ({ name => number or node }): each
         # raw knob moved by the macros in its own scale and held to its
@@ -355,19 +434,23 @@ module MB
         end
       end
 
-      # The DnB kick in the library (family :machine, beside the fitted 909
-      # kick).  It builds through `kit(source) { borrow :dnb_kick }`, so
-      # graphs record and save it as written.
-      Library.index.register(Library::Entry.new(
-        name: :dnb_kick, kind: :kit, family: :machine, tags: %i[dnb drum_and_bass jungle kick],
-        about: 'A drum-and-bass kick with macro knobs that keep it one: drop, sustain, bite, dust, lofi',
-        location: "lib/mb/sound/drums/dnb_kick.rb:#{DnbKick.method(:dnb_kick).source_location[1]}",
-        settings: { voices: %i[kick] },
-        # (the macros first, then the raw knobs, as :"kick/drop": a track's
-        # knobs; Drums::KitSettings)
-        params: -> { KitSettings.params(:dnb_kick) },
-        builder: ->(source = nil, **kw) { MB::Sound.kit(source, name: :dnb_kick, **kw) { borrow :dnb_kick } }
-      ))
+      # The DnB kick and its presets in the library (family :machine, beside
+      # the fitted 909 kick).  Each builds through `kit(source) { borrow
+      # :dnb_kick }`, so graphs record and save it as written.
+      center = { tags: [], about: 'A drum-and-bass kick with macro knobs that keep it one: drop, sustain, bite, dust, lofi' }
+      { dnb_kick: center }.merge(DnbKick::PRESETS).each do |name, preset|
+        lend = proc { borrow name }
+        lend.define_singleton_method(:graph_io_source) { "{ borrow #{name.inspect} }" } # (its text, with the name in it)
+        Library.index.register(Library::Entry.new(
+          name: name, kind: :kit, family: :machine, tags: %i[dnb drum_and_bass jungle kick] + preset[:tags], about: preset[:about],
+          location: "lib/mb/sound/drums/dnb_kick.rb:#{DnbKick.method(:dnb_kick).source_location[1]}",
+          settings: { voices: %i[kick] },
+          # (the macros first, then the raw knobs, as :"kick/drop": a track's
+          # knobs; Drums::KitSettings)
+          params: -> { KitSettings.params(name) },
+          builder: ->(source = nil, **kw) { MB::Sound.kit(source, name: name, **kw, &lend) }
+        ))
+      end
     end
   end
 end

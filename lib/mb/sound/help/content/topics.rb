@@ -656,7 +656,8 @@ module MB
         nodes too: `kick: { sustain: tween([-1.0, 1.0], 4.bars, curve:
         :linear) }`.  The raw knobs sit underneath (`kick: { drop: 0.5,
         tune: 60, room: 0 }`); on a track the macros come first
-        (`turn :"drums/kick/drop", 0.5`).
+        (`turn :"drums/kick/drop", 0.5`).  `L.kit.dnb` lists it with a few
+        more kicks of its kind, which take the same knobs.
 
         Grids join two ways: bars with `|` in one grid (`bd: 'x...x... |
         x.x.x...'`), or whole grids in turn with `seq(verse, fill)`.

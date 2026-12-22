@@ -182,7 +182,9 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
       expect((names - %i[drums/tune]) - read).to eq([]), entry.name.to_s
       expect(s.arrangement.build_knob?(:"drums/tune")).to eq(true)
 
-      # (each setting changes the voice it belongs to)
+      # (each setting changes the voice it belongs to; the DnB kick's
+      # presets are its voice at other settings)
+      next if MB::Sound::Drums::DnbKick::PRESETS.key?(entry.name)
       entry.params.each do |pname, prm|
         next if pname == :tune
         voice, setting = pname.to_s.split('/').map(&:to_sym)
@@ -201,8 +203,9 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
 
   it "lowers the kick by the kit's tune on every kit entry: tune(-6) is a tritone down" do
     [*machine_entries, l.kit.acoustic].each do |entry|
-      # (the DnB kick is over by 80 ms: held here, without its glide)
-      held = entry.name == :dnb_kick ? { kick: { glide: 0.0, decay: 2.0, length: 0.5, env2: 0.9, env2_time: 0.4, room: 0.0 } } : {}
+      # (the DnB kicks are over by 80 ms or so: held here, without their
+      # glide, the body over the knock)
+      held = MB::Sound::Drums::DnbKick::DESIGNS.key?(entry.name) ? { kick: { glide: 0.0, decay: 2.0, length: 0.5, env2: 0.9, env2_time: 0.4, room: 0.0, body_level: 1.0 } } : {}
       base = low_peak(render(entry.(kick_grid, **held), 48_000))
       low = low_peak(render(entry.tune(-6).(kick_grid, **held), 48_000))
       high = low_peak(render(entry.tune(4).(kick_grid, **held), 48_000))

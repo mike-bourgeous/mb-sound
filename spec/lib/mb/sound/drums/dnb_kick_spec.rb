@@ -451,6 +451,73 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     MB::Sound.rewind
   end
 
+  # The kicks the maintainer picked by ear, each an entry of its own.
+  describe 'the presets' do
+    let(:presets) { described_class::PRESETS }
+
+    it 'are kit entries, designs to borrow, and saved by name, each the center moved to its settings' do
+      expect(presets.length).to be >= 5
+      center = collect(entry.(one, seed: 1))
+      presets.each do |name, preset|
+        e = MB::Sound::L.kit.public_send(name)
+        expect(e).to be_a(MB::Sound::Library::Entry), name.inspect
+        expect(e.head_path).to eq("L.kit.#{name}")
+        expect(e.about).to eq(preset[:about])
+        expect(preset[:kick].keys).to match_array(described_class::RAW.keys), name.inspect
+        preset[:kick].each { |k, v| expect(described_class::RAW[k][0]).to cover(v), "#{name} #{k}" }
+        expect(e.params.keys).to eq(entry.params.keys)
+        expect(e.params[:"kick/tune"].default).to eq(preset[:kick][:tune])
+        expect(e.params[:"kick/drop"].default).to eq(0.0)
+
+        x = collect(e.(one, seed: 1))
+        expect((collect(MB::Sound.kit(one, seed: 1) { borrow name }) - x).abs.max).to eq(0), name.inspect
+        moved = collect(entry.(one, seed: 1, kick: preset[:kick].merge(level: preset[:level])))
+        n = [x.length, moved.length].min
+        expect((x[0...n] - moved[0...n]).abs.max).to eq(0), name.inspect
+        expect((x[0...4800] - center[0...4800]).abs.max).to be > 0.1, name.inspect
+
+        text = e.(one, seed: 1).to_ruby
+        expect(text).to include("{ borrow :#{name} }")
+        expect(text).not_to include('FIXME')
+        expect((collect(MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(e.(one, seed: 1)))) - x).abs.max).to eq(0), name.inspect
+      end
+    end
+
+    it 'play as loud as the center, keep their level after ghost notes, and follow the macros' do
+      MB::Sound.bpm(120)
+      loud = ->(x) { MB::Sound.loudness([x], sample_rate: 48000).lufs }
+      center = loud.(collect(entry.(one, seed: 1)))
+      presets.each_key do |name|
+        e = MB::Sound::L.kit.public_send(name)
+        x = collect(e.(one, seed: 1))
+        expect(loud.(x)).to be_within(0.5).of(center), name.inspect
+        # (an accent after a ghost note against one after a rest: the
+        # noise makes single hits differ more)
+        rest, *after = [nil, 0.33, 0.02].map { |low| collect(e.(hits([1.0, nil, nil, low, 1.0] + [nil] * 11), seed: 1), seconds: 1).abs.max }
+        expect(after.max).to be < rest * 1.35, name.inspect
+        described_class::MACROS.each_key do |m|
+          [-1.0, 1.0].each do |pos|
+            y = collect(e.(one, seed: 1, kick: { m => pos }))
+            expect(y.abs.max).to be_between(0.2, 1 / MB::Sound::Session::DEFAULT_MASTER_GAIN), "#{name} #{m} #{pos}"
+            n = [x.length, y.length].min
+            expect((x[0...n] - y[0...n]).abs.max).to be > 0.01, "#{name} #{m} #{pos}"
+          end
+        end
+      end
+    end
+
+    it 'are pinned one by one: another preset\'s numbers are no news to a song' do
+      texts = [:dnb_kick, *presets.keys].to_h { |name| [name, MB::Sound::Library::Pins.fingerprint_text(MB::Sound::L.kit.public_send(name))] }
+      expect(texts.values.uniq.length).to eq(texts.length)
+      presets.each do |name, preset|
+        tune = "tune: #{preset[:kick][:tune]}"
+        expect(texts.select { |_, t| t.include?(tune) }.keys).to eq([name])
+        expect(texts[name]).to include('def layers')
+        expect(texts[name]).not_to include(preset[:about])
+      end
+    end
+  end
+
   it 'records, saves, and loads as kit { borrow :dnb_kick }' do
     k = entry.(one, seed: 1)
     expect(k.to_ruby).to include('{ borrow :dnb_kick }')

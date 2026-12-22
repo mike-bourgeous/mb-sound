@@ -173,6 +173,8 @@ bg :drums, kit(grid(16, kick: 'X.........X.....', snare: '....X.......X...', hat
 }.at(-15.db)
 ```
 
+`L.kit.dnb` lists more kicks of its kind, each with the same knobs.
+
 ## Patterns that write themselves
 
 When you want variation without writing every bar:
