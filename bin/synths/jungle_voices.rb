@@ -257,9 +257,9 @@ module MB::Sound
       about: 'A rave stab: every key plays a whole chord, moved in parallel like a sampled one, from a bare fifth through ' \
              'minor and minor seventh to minor ninth on a knob, its saws snapping shut through a resonant four-pole and ' \
              'then an old sampler\'s 16 kHz output; velocity, the mod wheel, and aftertouch open it',
-      tags: %i[chord rave saw keys],
+      tags: %i[hook rave chord saw],
       voices: 4,
-      level: 0.96,
+      level: 1.4565,
       knobs: {
         chord: [0.66, 0.0..1.0, 'The chord: 0 a fifth, 0.33 minor, 0.66 minor seventh, 1 minor ninth (notes fade in between)'],
         cutoff: [1100.0, 80.0..8000.0, 'Lowpass cutoff in Hz at C4 once the envelope has fallen'],
