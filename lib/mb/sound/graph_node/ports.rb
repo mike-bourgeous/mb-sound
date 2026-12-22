@@ -93,7 +93,12 @@ module MB
           raise ArgumentError, "#{self.class} has no port #{name.inspect}" unless self.class.port_specs.include?(name)
 
           @ports ||= {}
-          @ports[name] ||= Port.new(self, name).tap { port_setup }
+          @ports[name] ||= Port.new(self, name).tap {
+            port_setup
+            # (a voice's plan made before may have fused this node: with a
+            # port in use it computes in frames that every reader shares)
+            Plan.changed(self, structure: true)
+          }
         end
 
         # The ports in use: { name => Port }.
