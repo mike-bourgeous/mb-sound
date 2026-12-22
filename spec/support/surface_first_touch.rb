@@ -12,6 +12,7 @@ module SurfaceFirstTouch
   # check found them, open)
   KNOWN_SHRINKS = {
     'L.inst.funk_choir fx wet' => "the bound delay's settings leave the inspector's rows after the bind (wet, dry, max_delay, ring_out): settings the node doesn't show, bound, aren't found again",
+    'L.inst.rumble fx frequency' => "not a loss: the fixed cutoff of mono_below's filters is its frequency, one setting on two rows until its bind",
     'L.inst.membrane_thud source glide_time' => "the bound glide_time leaves the inspector's rows after the bind: a setting the node doesn't show, bound, isn't found again",
   }.freeze
 
