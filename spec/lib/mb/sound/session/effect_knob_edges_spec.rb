@@ -317,4 +317,26 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       end
     end
   end
+
+  describe 'a loud input to a delay whose echoes feed back' do
+    it 'plays as a quiet one does, louder, and a loop past 1 still stays bounded' do
+      play = ->(node) { Array.new(40) { (node.respond_to?(:outputs) ? node.outputs : [node]).map { |c| c.sample(800).dup }.first }.reduce(:append) }
+      loops = {
+        delay: ->(x) { x.delay(0.1, feedback: 0.6) },
+        insert: ->(x) { x.delay(0.1, feedback: 0.6) { |d| d.lp1(3000) } },
+        loop: ->(x) { x.feedback { |fb, i| i + fb.delay(0.1) * 0.6 } },
+        dual: ->(x) { x.dual_delay(0.1, 0.13, feedback: 0.6) },
+        ping_pong: ->(x) { x.ping_pong(0.1, feedback: 0.6) },
+        multitap: ->(x) { x.multitap(0.1, 0.17, feedback: 0.6) },
+      }
+      loops.each do |name, fx|
+        quiet, loud = [1, 128].map { |g| play.(fx.(220.hz.sine.at(g))) }
+        expect(quiet.abs.max).to be > 0.9
+        expect((loud / 128 - quiet).abs.max).to be < 1e-5, "#{name}: #{loud.abs.max} for #{quiet.abs.max * 128}"
+      end
+
+      grows = play.(220.hz.sine.at(2).feedback { |fb, i| i + fb.delay(0.01) * 1.5 })
+      expect(grows.abs.max).to be_between(16, 16 * 1.5 + 2)
+    end
+  end
 end

@@ -55,18 +55,32 @@ module MB
       module Loop
         # The most a loop hands to its next pass, plus or minus: past a gain of
         # 1 it saturates here and dies away when turned back, where it grew to
-        # infinity (fast_loop.c's LOOP_BOUND).
+        # infinity (fast_loop.c's loop_bound).
+        # For an input louder than 1, that many times the loudest it has been
+        # (.bound_for): what a quiet input passes through unclipped, a loud one
+        # does too.
         BOUND = 8.0
 
-        # +v+ (a number, or a block of samples) within #BOUND, NaN as 0.
-        def self.bound(v)
+        # The bound for a block whose input is +buf+ (samples, a number, or nil
+        # for none), after a block bounded by +bound+.  It never comes back
+        # down: a tail may outlast its input by any time.
+        def self.bound_for(bound, buf)
+          return bound if buf.nil?
+
+          peak = buf.is_a?(Numeric) ? buf.abs : MB::Sound::Kernels.min_max(buf, r = [0.0, 0.0]) ? r.map(&:abs).max : buf.abs.max.to_f
+          peak = peak.to_f * BOUND
+          peak > bound && peak.finite? ? peak : bound
+        end
+
+        # +v+ (a number, or a block of samples) within +bound+, NaN as 0.
+        def self.bound(v, bound = BOUND)
           if v.is_a?(Numo::NArray)
-            return v if v.empty? || (v.min >= -BOUND && v.max <= BOUND && v.isnan.none?)
-            v = v.clip(-BOUND, BOUND)
+            return v if v.empty? || (v.min >= -bound && v.max <= bound && v.isnan.none?)
+            v = v.clip(-bound, bound)
             v[v.isnan] = 0
             return v
           end
-          v.nan? ? 0.0 : v.clamp(-BOUND, BOUND)
+          v.nan? ? 0.0 : v.clamp(-bound, bound)
         end
 
         # Ops that only exist in loop programs.
@@ -518,6 +532,7 @@ module MB
             @params = params.freeze
             @rings = rings.freeze
             @histories = histories.freeze
+            @bound = BOUND # (see #bound_input)
             @output = output
             @history = history
             @title = title
@@ -598,6 +613,7 @@ module MB
             sc = ->(*v) { scalars.concat(v.map(&:to_f)); scalars.length - v.length }
             live = ->(op) { sc.(*op.live_settings).tap { |at| @setting_places << [op, at] } }
             reg = ->(v) { @reg.fetch(v) }
+            @bound_at = sc.(@bound)
 
             ring_index = @rings.each_with_index.to_h { |g, i| [g, i] }.compare_by_identity
             hist_index = @histories.each_with_index.to_h { |h, i| [h, i] }.compare_by_identity
@@ -700,8 +716,8 @@ module MB
                 raise Unsupported.new(op.node, "no loop lowering for #{op.class}")
               end
             end
-            @rings.each_with_index { |g, i| body << [OPCODES[:dwrite], i, reg.(g.input)] }
-            @histories.each_with_index { |_, i| body << [OPCODES[:hwrite], i, reg.(@output)] }
+            @rings.each_with_index { |g, i| body << [OPCODES[:dwrite], i, reg.(g.input), @bound_at] }
+            @histories.each_with_index { |_, i| body << [OPCODES[:hwrite], i, reg.(@output), @bound_at] }
             body << [OPCODES[:end]]
 
             in_regs = @inputs.map { |op| reg.(op.dst) }
@@ -745,6 +761,16 @@ module MB
             @lat_key = @lat_hit = nil
           end
 
+          # Takes the loop's input for the next block into its bound (see
+          # Loop.bound_for).
+          def bound_input(buf)
+            b = Loop.bound_for(@bound, buf)
+            return if b == @bound
+
+            @bound = b
+            @lowered[1][@bound_at] = b if @lowered
+          end
+
           # Runs +count+ samples in C: +inputs+ (SFloat buffers, in #inputs
           # order), +params+ (Numerics or SFloat buffers), +delays+ (per ring:
           # a Numeric or an NArray of delays in samples, compensated), into
@@ -781,6 +807,7 @@ module MB
               }
             }
             hists = @histories.map { |h| f32(h.state[0]) }
+            limit = f32(@bound)
             ops = @ops.reject { |op| op.is_a?(Plan::Op::Input) || op.is_a?(Plan::Op::Param) }
             svf_states = {}.compare_by_identity
 
@@ -795,11 +822,11 @@ module MB
 
               @rings.each_with_index do |g, k|
                 st = rings[k]
-                st[:buffer][st[:w]] = Loop.bound(regs[@reg[g.input]])
+                st[:buffer][st[:w]] = Loop.bound(regs[@reg[g.input]], limit)
                 st[:w] += 1
                 st[:w] = 0 if st[:w] >= st[:cap]
               end
-              @histories.each_with_index { |_, k| hists[k] = Loop.bound(regs[@reg[@output]]) }
+              @histories.each_with_index { |_, k| hists[k] = Loop.bound(regs[@reg[@output]], limit) }
 
               out[i] = regs[@reg[@output]]
             end
