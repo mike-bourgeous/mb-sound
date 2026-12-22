@@ -141,4 +141,19 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       expect_kept(effect { |x| x.compand(points, min_gain: 3.db, max_gain: 10.db) }, { 'compand/max_gain' => 0.db }, blocks: 60)
     end
   end
+
+  it 'gives an infinite number a knob at the top of its range, that prints, saves, and loads once turned' do
+    top = effect { |x| x.compress(threshold: -20.db, ratio: Float::INFINITY) }
+    a = heard(top) { |s| [knob(s, 'compress/ratio').spec.range, knob(s, 'compress/ratio').latest_value, printed(s), saved(s)] }
+    expect(a.out[0..1]).to eq([1.0..100.0, 100.0])
+    expect(a.out[2]).to include('ratio: Float::INFINITY')
+    expect(apart(heard({ doc: a.out[3] }), a)).to eq(0)
+    expect_kept(top, { 'compress/ratio' => 8 }, written: effect { |x| x.compress(threshold: -20.db, ratio: 8) }, blocks: 60)
+    # (turned away and back: the flat top again)
+    expect(apart(heard(top, [{ 'compress/ratio' => 3 }, { 'compress/ratio' => 100 }], blocks: 80), heard(top, blocks: 80))).to be < 1e-6
+    up = effect { |x| x.compress(threshold: -20.db, upward_threshold: -40.db, upward_ratio: Float::INFINITY) }
+    expect_kept(up, { 'compress/upward_ratio' => 3 }, blocks: 60)
+    points = [[-60.db, -40.db], [-20.db, -18.db], [0.db, -10.db]]
+    expect_kept(effect { |x| x.compand(points, max_gain: Float::INFINITY) }, { 'compand/max_gain' => 3.db }, blocks: 60)
+  end
 end

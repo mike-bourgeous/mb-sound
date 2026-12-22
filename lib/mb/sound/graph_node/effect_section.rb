@@ -134,12 +134,17 @@ module MB
         # A setting that is handed over: +value+, a word or a number, goes to
         # the block at the start of each block it changed in
         # (Declared::Declaration#deliver?), which gives it to the inner nodes.
-        # Returns +value+.
+        # Returns +value+.  An infinite number (`ratio: Float::INFINITY`) is
+        # what plays until a turn; its knob is at the top of its range.
         def hand(name, value, &give)
           return value unless live?
           raise ArgumentError, "#{word} #{name}: no param line declares it (param #{name.inspect}, ... in #{builder})" unless declared.key?(name)
 
           number = value.is_a?(Decibels) ? value.to_f : value
+          if number.is_a?(Numeric) && number.real? && number.to_f.infinite? && number > 0
+            unplaced(name)
+            number = MB::Sound::Param.magnitude(declared[name].param.range.end).to_f
+          end
           unless (number.is_a?(Numeric) && number.real?) || number.is_a?(Symbol) || number == true || number == false
             given(name, value) if value.respond_to?(:sample)
             off(name, 'the code gives it no number to turn') unless value.nil?
