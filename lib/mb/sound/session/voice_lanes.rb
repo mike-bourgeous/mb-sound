@@ -1,0 +1,121 @@
+module MB
+  module Sound
+    class Session
+      class Container
+        # The voices of the Synths one build of a track's sound made, and
+        # the keys of the nodes in them (Container#adopt).
+        #
+        # A synth built inside another's voice block is there once for each
+        # of its voices: those copies are one group, with one set of names,
+        # as the voices themselves are.
+        class VoiceLanes
+          # The Synths, in the order they were built.
+          attr_reader :synths
+
+          # { Synth => [[node, key], ...] } of each one's first voice, once
+          # named (#name).
+          attr_reader :keys
+
+          # +synths+ are Synths not prepared yet (Synth#lane_roots), of
+          # Container +container+.
+          def initialize(container, synths)
+            @container = container
+            @synths = synths
+            @whole = by_synth { |s| s.lane_roots.map { |roots| Container.walk(roots) } }
+            @nested = by_synth { |s| @whole[s].map { |order| order.grep(MB::Sound::Synth).select { |x| @whole.key?(x) } } }
+            @own = by_synth { |s| @whole[s].each_with_index.map { |order, i| without(order, @nested[s][i]) } }
+            @group = by_synth { |s| [s] }
+            @inner = by_synth { |s| gather(s) }
+            @routes = {}.compare_by_identity
+            @keys = {}.compare_by_identity
+          end
+
+          # Every node of every voice, by identity ({ node => true }).
+          def nodes
+            @whole.each_value.with_object({}.compare_by_identity) { |lanes, h| lanes.each { |g| g.each { |n| h[n] = true } } }
+          end
+
+          # The nodes of each voice of +synth+, without those of a synth in it.
+          def orders(synth) = @own[synth]
+
+          # The nodes of the first voice of +synth+, with those of a synth in
+          # it.
+          def whole(synth) = @whole[synth][0]
+
+          # True for the one of its group whose first voice names them all.
+          def first?(synth) = @group[synth][0].equal?(synth)
+
+          # The keys each synth's nodes would have if it were the only one.
+          def alone
+            leaders.flat_map { |s| @container.keys_for(first(s), routes(s)).map(&:last) }
+          end
+
+          # Names every synth's nodes: +order+ lists the Synths from the
+          # output, and +chain+ the keys of the nodes after them ([[node, key],
+          # ...]).  The first keeps what it has alone.
+          def name(order, chain)
+            used = nil
+            given = {}.compare_by_identity
+            nested_too(order.select { |s| @whole.key?(s) }).each do |s|
+              r = routes(s)
+              r = @container.routes_of(first(s), used: used, given: given) if used
+              list = @container.keys_for(first(s), r)
+              @group[s].each { |x| @keys[x] = list }
+              given.merge!(r.places)
+              used ||= Routes.beginnings(chain.map(&:last))
+              used.merge(Routes.beginnings(r.places.values))
+            end
+            self
+          end
+
+          private
+
+          def by_synth = @synths.each_with_object({}.compare_by_identity) { |s, h| h[s] = yield(s) }
+
+          def first(synth) = @own[synth][0]
+
+          def leaders = @synths.select { |s| first?(s) }
+
+          def routes(synth) = @routes[synth] ||= @container.routes_of(first(synth))
+
+          # +order+ without the voices of +synths+.
+          def without(order, synths)
+            return order if synths.empty?
+
+            inside = synths.each_with_object({}.compare_by_identity) { |s, h| @whole[s].each { |g| g.each { |n| h[n] = true } } }
+            order.reject { |n| inside.key?(n) }
+          end
+
+          # Groups the copies of each synth in +synth+'s voices, by their
+          # place in the voice, and returns the first voice's.
+          def gather(synth)
+            lists = @own[synth].each_with_index.map { |order, i|
+              next [] if @nested[synth][i].empty?
+              @container.routes_of(order).places.keys.grep(MB::Sound::Synth) | order.grep(MB::Sound::Synth)
+            }
+            lists[0].each_with_index do |s, at|
+              copies = lists.filter_map { |l| l[at] }.uniq(&:__id__)
+              copies.each { |x| @group[x] = copies }
+            end
+            lists[0]
+          end
+
+          # +order+ with the synths in each one's voices after it; those not
+          # reached (another voice's, of another shape) at the end.
+          def nested_too(order)
+            seen = {}.compare_by_identity
+            visit = ->(s) {
+              s = @group[s][0]
+              next if seen.key?(s)
+              seen[s] = true
+              @group[s].flat_map { |x| @inner[x] }.each(&visit)
+            }
+            order.each(&visit)
+            leaders.each(&visit)
+            seen.keys
+          end
+        end
+      end
+    end
+  end
+end

@@ -1038,6 +1038,7 @@ module MB
             else
               MB::Sound.public_send(name, *args, **kwargs)
             end
+            twin_lines(name, args).each { |a| MB::Sound.public_send(name, *a, **kwargs) }
           rescue GraphIO::LoadError
             raise
           rescue StandardError => e
@@ -1080,6 +1081,7 @@ module MB
                     h[Session::Name[lv[1]].leaf.to_sym] = x
                   else
                     h[full == Session::Name.join(k, p) ? p : full.to_s.delete_prefix("#{k}/").to_sym] = x
+                    twin_paths(full).each { |t| h[t.to_s.delete_prefix("#{k}/").to_sym] = x }
                   end
                 end
                 out[k] = h
@@ -1088,6 +1090,7 @@ module MB
                 out[lv[1]] = v
               else
                 out[tr.(k)] = v
+                twin_paths(tr.(k)).each { |t| out[t] = v }
               end
             end
             [args, out]
@@ -1119,6 +1122,22 @@ module MB
           return p unless p.is_a?(Symbol) && p.to_s.include?('/')
           c = @session.container?(Session::Name[p].owner.to_sym)
           c&.legacy? ? c.translate(p) : p
+        end
+
+        # The other numbers path +p+ (as #legacy_path gave it) moved in an old
+        # set: the second synth's in a track, which has its own now
+        # (Session::Container#twins).
+        def twin_paths(p)
+          return [] unless @old_routes && p.is_a?(Symbol) && p.to_s.include?('/')
+          c = @session.container?(Session::Name[p].owner.to_sym)
+          c&.legacy? ? c.twins(p) : []
+        end
+
+        # The arguments of an old set's line +name+ again for each of its
+        # path's #twin_paths.
+        def twin_lines(name, args)
+          return [] unless @old_routes && %i[wire turn mute unmute unwire assign].include?(name)
+          twin_paths(args[0]).map { |t| [t, *args[1..]] }
         end
 
         # [level1, level2] of the track whose old init voice crossfade
@@ -1247,6 +1266,7 @@ module MB
             end
             begin
               MB::Sound.public_send(name, *args, **kwargs)
+              twin_lines(name, args).each { |a| MB::Sound.public_send(name, *a, **kwargs) }
             rescue GraphIO::LoadError
               raise
             rescue StandardError => e
