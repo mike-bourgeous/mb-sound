@@ -182,7 +182,7 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     s.sample(128)
     shared = s.shared_inputs
     src = shared.sources.first
-    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2, 3, 4, 5])
+    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2, 3, 4, 5], nil)
     shared.begin_block(12)
     branches = shared.instance_variable_get(:@branches)[0]
     parts = [[0, 4], [4, 4], [8, 4]].map { |offset, count|
@@ -197,6 +197,80 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     expect(branches[1].sample(12).to_a).to eq([1, 2, 3, 4, 5])
   ensure
     shared&.end_block
+  end
+
+  # shared-input-end-1's review: each lane reads its own part of a block, and
+  # readers that leave the plans (#guard!) read replays, in any order.
+  it 'gives every lane its part after a guard, whatever windows came before' do
+    s = make_synth
+    s.sample(128)
+    shared = s.shared_inputs
+    src = shared.sources.first
+    branches = shared.instance_variable_get(:@branches)[0]
+    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2, 3, 4, 5], nil)
+    shared.begin_block(12)
+    shared.guard!
+    # A lane unfused in its first window, planned in its second
+    expect(shared.window(0, 3) { branches[0].sample(3).to_a }).to eq([1, 2, 3])
+    expect(shared.window(3, 6) { Array.new(2) { shared.read(src, branches.first(1))&.to_a } }).to eq([[4, 5], nil])
+    # A window past the end leaves the lanes after it theirs
+    expect(shared.window(6, 6) { branches[0].sample(6) }).to be_nil
+    expect(branches[1].sample(12).to_a).to eq([1, 2, 3, 4, 5])
+    expect([4, 5].map { |offset| shared.over?(src, offset) }).to eq([false, true])
+  ensure
+    shared&.end_block
+  end
+
+  it 'fills the block from a source that gives a short buffer and goes on' do
+    s = make_synth
+    s.sample(128)
+    shared = s.shared_inputs
+    src = shared.sources.first
+    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2], Numo::SFloat[3], Numo::SFloat[4, 5])
+    shared.begin_block(5)
+    expect(shared.buffers[src].to_a).to eq([1, 2, 3, 4, 5])
+  ensure
+    shared&.end_block
+  end
+
+  # Voices ending in a Ruby block may sleep and wake inside a block, which
+  # they then read in windows; their envelopes' attack time ends with the
+  # shared input or before it, which takes them off the plans.  (Inputs made
+  # of samples: `.until` keeps every lane awake.)
+  it 'ends sleeping and waking voices as unplanned when their shared inputs end' do
+    old = MB::Sound::Plan.enabled
+    ramp = ->(level, seconds) {
+      n = (seconds * 48000).round
+      MB::Sound::GraphNode::NodeSequence.new(Numo::SFloat.new(n).seq * (0.2 * level / n) + 0.8 * level)
+    }
+    play = ->(seed, planned) {
+      MB::Sound::Plan.enabled = planned
+      MB::Sound.rewind
+      r = Random.new(seed)
+      MB::Sound.with_seed(1) {
+        seconds = r.rand(0.1..1.0)
+        level = ramp.(0.7, seconds)
+        attack = ramp.(0.004, seconds - r.rand(0..3) * 0.02)
+        notes = Array.new(r.rand(3..8)) { r.rand < 0.45 ? MB::Sound::R : [MB::Sound::C3, MB::Sound::G3, MB::Sound::C4].sample(random: r) }
+        clip = MB::Sound.seq(MB::Sound::C3, *notes).public_send([:n16, :n8, :n4].sample(random: r))
+        outs = clip.synth(voices: r.rand(2..4)) { |v|
+          e = v.env(attack, 0.05, 0, 0.01, gm: false)
+          [v.hz.saw * e, v.hz.saw.lp4(700) * level * e].map { |x| x.proc { |b| b } }
+        }.outputs
+        size = [800, 3000, 9000].sample(random: r)
+        blocks = []
+        (72000 / size).times do
+          blocks << outs.map { |o| o.sample(size)&.to_a }
+          break if blocks.last.any?(&:nil?)
+        end
+        blocks
+      }
+    }
+    bad = (0...40).select { |seed| (play.(seed, true) rescue $!.message) != play.(seed, false) }
+    expect(bad).to eq([])
+  ensure
+    MB::Sound::Plan.enabled = old
+    MB::Sound.rewind
   end
 
   it 'is off with plans off' do
