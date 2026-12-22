@@ -31,8 +31,13 @@ module MB
           # copies), +voice+ (a drum voice's name, or nil), +stage+ (signal
           # order from the source, for sorting), +knobs+ (knob readers read
           # only through hidden arithmetic that reach this row, as
-          # [[param name, reader], ...]: see .attach_knobs).
-          Row = Data.define(:section, :label, :what, :dest, :count, :copies, :channels, :nodes, :voice, :stage, :knobs)
+          # [[param name, reader], ...]: see .attach_knobs), +twin+ (true when
+          # an earlier row has a node like it, apart only by whose knobs its
+          # numbers are: a stereo filter's right side, a bell's second
+          # partial).
+          Row = Data.define(:section, :label, :what, :dest, :count, :copies, :channels, :nodes, :voice, :stage, :knobs, :twin) do
+            def initialize(twin: false, **) = super
+          end
 
           # The result of .call: +rows+, +hidden+ ({ reason => count }),
           # +plumbing+ ([[reason, node], ...] of the hidden nodes), +unfit+
@@ -49,6 +54,8 @@ module MB
             'GraphNode::Constant' => 'constants', 'GraphNode::Knob' => 'knobs', 'GraphNode::Knob::Reader' => 'knobs',
             # (a builder's settings, shown on the builder; live knobs M5)
             'GraphNode::BuilderSection::Setting' => 'constants',
+            # (an effect's: a number, and a time written as a musical length)
+            'GraphNode::EffectSection::Live' => 'constants', 'GraphNode::EffectSection::LengthSetting' => 'constants',
             'GraphNode::Knob::AmountReader' => 'knobs', # (a live cable's amount)
             'GraphNode::FromHeld' => 'arithmetic', # (a number worked out from a knob: MidSide widths, laws)
             'Drums::AccentCurve' => 'constants', # (a kit's accent as the power its voices read: the kit's setting)
@@ -401,6 +408,7 @@ module MB
             }
             order = SECTIONS + [:other]
             rows.sort_by!.with_index { |r, i| [r.voice.to_s, order.index(r.section) || 99, r.stage, i] }
+            rows = mark_twins(rows)
             rows = attach_knobs(all, users, rows)
             rows = rows.map { |r| short_class(r.nodes.first) == 'MIDI::ClipSource' ? r.with(knobs: generator_knobs(r.nodes.first)) : r }
             voice_knobs = all.each_with_object({}) { |n, h|
@@ -528,6 +536,20 @@ module MB
             # (values a preview reads from a moving input differ per copy)
             d = d.reject { |k, _| k == :label || d[:moving].include?(k) } if d.is_a?(Hash) && d[:moving].is_a?(Array) && !d[:moving].empty?
             [info.map { |k, v| [k, v.value, v.label] }, d].hash
+          end
+
+          # +rows+ with each marked that is like one before it (Row#twin), by
+          # the numbers the code gave them, so a turn doesn't tell them apart.
+          def mark_twins(rows)
+            seen = {}
+            rows.map { |r|
+              n = r.nodes.first
+              info = n.respond_to?(:param_info) ? (n.param_info rescue {}) : {}
+              d = preview(n)
+              d = d.reject { |k, _| k == :label || info.key?(k) || d[:moving].is_a?(Array) && d[:moving].include?(k) } if d.is_a?(Hash)
+              sig = [r.section, r.label, r.what, r.dest, r.voice, n.class, info.map { |k, v| Settings.like(n, k, v) }, d]
+              seen.key?(sig) ? r.with(twin: true) : (seen[sig] = true) && r
+            }
           end
 
           # Knobs read only through hidden arithmetic (an oscillator mix, a

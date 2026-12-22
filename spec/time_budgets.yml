@@ -173,6 +173,10 @@ files:
   spec/lib/mb/sound/controls/knobs_fx2_order_spec.rb:
     example: 16
     reason: new in knobs fix round 2 (ce4a7b164); its :slow example builds every library preset (about 100) as a track and turns each build knob of those that have them across its range and back, rebuilding each time; 9.9 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 26.1 and 27.2 s alone in the Mac container (x2.01, about 13 reference seconds); the build of each preset is the cost
+  spec/lib/mb/sound/surface/pages_spec.rb:
+    file: 26
+    example: 24
+    reason: new in live knobs M5's pages; its :slow example builds every library entry (about 100) as a track, holds each page to the rule, and compares the first pages with a table; 18.8 s alone on the 7950X container at load 16, the rest of the file under 1 s; the instruments' builds are the cost
   spec/lib/mb/sound/surface/slots_spec.rb:
     file: 50
     example: 12

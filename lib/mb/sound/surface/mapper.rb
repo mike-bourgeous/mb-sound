@@ -711,9 +711,14 @@ module MB
           if p&.kind == :section
             list = pages_of(p)
             name = 'ACROSS' if @across
-            own = list[@sub]&.title.to_s.delete_suffix(" #{@sub + 1}")
+            own = list[@sub]&.title.to_s
+            own = list[@sub]&.voice ? own.delete_suffix(" #{@sub + 1}") : own.sub(/ \d+\z/, '')
             name = "#{name} #{own}" unless own.empty? || own == name || own == name.tr('_', ' ')
-            name = "#{name} #{@sub + 1}/#{list.length}" if list.length > 1
+            # (of a kit's or an effect's several front pages, unless one
+            # behind them shows)
+            front = list.count { |c| !c.detail }
+            n = front > 1 && !list[@sub]&.detail ? front : list.length
+            name = "#{name} #{@sub + 1}/#{n}" if n > 1
           end
           note = view_note
           mod = @mod ? "  MOD #{@mod_cables.length} #{@mod_cables.length == 1 ? 'cable' : 'cables'}" : ''
@@ -953,8 +958,9 @@ module MB
         # The [section, page index] showing (the FX page's list goes on into
         # the section after it).
         def page_place(p, sub)
-          n = (@pages[p.section] || NO_PAGES).length
-          sub < n ? [p.section, sub] : [PAGE_FOLLOWS[p.section], sub - n]
+          c = pages_of(p)[sub]
+          [p.section, PAGE_FOLLOWS[p.section]].compact.each { |sec| i = @pages[sec]&.index { |x| x.equal?(c) } and return [sec, i] }
+          [p.section, sub]
         end
 
         # (on the worker, every DIFF_POLL) DESIGN follows the track the
@@ -1623,8 +1629,9 @@ module MB
           end
         end
 
-        # A row key pressed while a page key is held: its page.  True when
-        # the press was the menu's.
+        # A row key pressed while a page key is held: its page; a drum's key
+        # again, the pages behind it one by one.  True when the press was the
+        # menu's.
         def menu_press(id)
           m = @menu
           return false unless m && m.under.key?(id)
@@ -1636,10 +1643,22 @@ module MB
             note(menu_missing(id))
             return true
           end
-          place!(*at)
+          place!(*(voice_after(at) || at))
           menu_lights
           enqueue { refresh; menu_lights }
           true
+        end
+
+        # The place of the drum's next page (its inner numbers) if +at+, its
+        # first, is one of the drum showing now; after the last nil.
+        def voice_after(at)
+          pi, j = place_now
+          list = pages_of(@focus.pages[at[0]])
+          v = list[at[1]]&.voice
+          return nil unless v && pi == at[0] && list[j]&.voice == v
+
+          n = (j + 1...list.length).find { |x| list[x].voice == v && !list[x].empty? }
+          n && [pi, n]
         end
 
         def menu_missing(id)
@@ -1866,7 +1885,10 @@ module MB
           end
           list = @pages[p.section] || NO_PAGES
           after = PAGE_FOLLOWS[p.section]
-          after && @pages[after] ? list + @pages[after] : list
+          return list unless after && @pages[after]
+
+          # (a track's effects before what is inside the patch's)
+          (list + @pages[after]).partition { |c| !c.detail }.flatten(1)
         end
 
         # The params of a DESIGN page of +section+ that can't turn (see

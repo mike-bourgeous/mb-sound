@@ -46,7 +46,9 @@ module MB
 
         # One page of a DESIGN section (UI::Inspect::Slots::Page) with its
         # columns as Bindings (nil an empty one).
-        Columns = Data.define(:title, :seat, :voice, :bindings) do
+        Columns = Data.define(:title, :seat, :voice, :bindings, :detail) do
+          def initialize(detail: false, **) = super
+
           def empty? = bindings.none?
         end
 
@@ -135,13 +137,17 @@ module MB
           p = param.to_s
           list = []
           (pages(track)[:source] || []).each do |c|
-            b = c.voice && c.bindings.find { |x| x && (x.entry ? x.entry.label.to_s : x.label) == p } or next
+            b = c.voice && c.bindings.find { |x| x && (x.entry ? x.entry.label.to_s : x.label) == p && !inner?(x.knob) } or next
             # (labeled by voice in words: "high conga" shortens as words do,
             # where "high_conga" lost its "high_" to the shared-prefix rule)
             list[c.seat - 1] ||= b.with(label: c.voice.to_s.tr('_', ' '))
           end
           list.freeze
         end
+
+        # True if +name+ is the knob of a number inside the sound (a cell, no
+        # panel's).
+        def inner?(name) = !(k = name && session.knob_named(name)).nil? && !Session::Knobs.panel_knob?(k)
 
         # The drum voice of kit track +track+ that note +note+ plays (by the
         # General MIDI drum map the shipped kits follow), or nil.
@@ -227,7 +233,7 @@ module MB
           end
           pages = info.slots.pages.transform_values { |list|
             list.map { |p|
-              Columns.new(title: p.title, seat: p.seat, voice: p.voice, bindings: p.slots.map { |x|
+              Columns.new(title: p.title, seat: p.seat, voice: p.voice, detail: p.detail, bindings: p.slots.map { |x|
                 next nil unless x
 
                 (b = by_id[x.id]) ? (b.label == x.label ? b : b.with(label: x.label)) : knob_binding(x)

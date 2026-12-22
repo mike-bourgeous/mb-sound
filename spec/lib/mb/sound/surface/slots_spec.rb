@@ -4,6 +4,7 @@
 # table written by hand (spec/support/expected_slots.rb), so views that all
 # read one wrong map still fail.
 require_relative '../../../../support/expected_slots'
+require_relative '../../../../support/expected_slot_names'
 
 RSpec.describe('one slot table', :aggregate_failures) do
   let(:ui) { MB::Sound::UI }
@@ -59,22 +60,37 @@ RSpec.describe('one slot table', :aggregate_failures) do
   def sliders(s) = bare((1..8).map { |i| s.controls.slot_of('KRONOS', :"slider#{i}") })
   def knobs(s) = bare((1..8).map { |i| s.controls.slot_of('KRONOS', :"knob#{i}") })
 
+  # The table's +name+ of a setting of +inst+ as it is called now.
+  def now(inst, name) = name && ExpectedSlots::NAMES.dig(inst, name) || name
+
+  # The settings of +i+ that are detail (inner numbers, Inspect::Settings).
+  def detail(i) = bare(i.nodes.flat_map(&:entries).select { |e| e.relevance == MB::Sound::UI::Inspect::Entries::DETAIL }.map(&:name))
+
   PAGE_KEYS = { source: :page1, filter: :page2, amp: :page3 }.freeze
 
   ExpectedSlots::SYNTHS.each do |inst, want|
     it "has #{inst}'s controls where they belong, in the table, the inspector, the BCF2000, and the KRONOS" do
       s = session
       run(s) { track(:lead, MB::Sound::L.inst.public_send(inst)) }
+      want = want.transform_values { |pages| pages.map { |page| page.map { |n| now(inst, n) } } }
       got = table(s)
+      i = info(s)
       expect(got.keys).to match_array(want.keys)
-      want.each { |sec, pages| expect(got[sec]).to eq(pages), "#{sec}: #{got[sec].inspect}" }
+      want.each do |sec, pages|
+        expect(got[sec].first(pages.length)).to eq(pages), "#{sec}: #{got[sec].inspect}"
+        # (pages after the table's hold what is inside the sound, never one
+        # of the settings it has)
+        expect(got[sec].drop(pages.length).flatten.compact - detail(i)).to eq([]), "#{sec}: #{got[sec].inspect}"
+        expect(pages.flatten.compact & detail(i)).to eq([])
+      end
 
       # The inspector: each param beside its column, in the columns' order.
-      i = info(s)
       want.each do |sec, pages|
         rows = i.section_rows(sec)
         seen = rows.flat_map { |r| i.nodes[r].columns.map { |p, (page, col)| [page, col, p] } }
         seen.each do |page, col, p|
+          next if page > pages.length
+
           name = pages[page - 1][col - 1]
           expect(name).not_to be_nil, "#{inst} #{sec}: the inspector has #{p} on #{page}.#{col}, an empty column"
         end
@@ -125,6 +141,28 @@ RSpec.describe('one slot table', :aggregate_failures) do
     end
   end
 
+  # (what is inside a drum is on pages after every drum's: its key again)
+  it "steps through a drum's inner pages by its own key while the page key is held, and back to its first" do
+    s = session
+    run(s) { track(:lead, grid(kick: 'x...', snare: '..x.').loop, MB::Sound::L.kit.tr808) }
+    b = surface(s)
+    press = lambda do |key|
+      run(s) { %i[press release].each { |a| b.model.input(key, a) } }
+      b.tick.(0.1)
+      [b.mapper.voice, columns(b).first(3)]
+    end
+    run(s) { b.model.input(:page1, :press) }
+    first = [:snare, %w[snare/tune snare/decay snare/level]]
+    expect(press.(:upper2)).to eq(first)
+    pages = info(s).slots.section(:source).select { |p| p.voice == :snare }.map { |p| bare(p.slots.map { |x| x&.name }).first(3) }
+    expect(pages.length).to be > 2
+    expect(pages.drop(1).map { press.(:upper2) }).to eq(pages.drop(1).map { |c| [:snare, c] })
+    expect(press.(:upper2)).to eq(first)
+    expect(press.(:upper2)[1]).to eq(pages[1])
+    expect(press.(:upper1)[0]).to eq(:kick) # (another drum: its first page)
+    run(s) { b.model.input(:page1, :release) }
+  end
+
   it 'gives two kits the same key for a voice both have, and other voices the keys left' do
     a, b = ExpectedSlots::KITS.values.map { |v| v.transform_values(&:first) }
     (a.keys & b.keys).each { |v| expect(a[v]).to eq(b[v]) }
@@ -155,6 +193,11 @@ RSpec.describe('one slot table', :aggregate_failures) do
     end
   end
 
+  # Table +t+ of the init voice with osc 2's phase by the name it has with
+  # sync off (a synced oscillator starts where its master says: its phase is
+  # no knob, but a number its first turn binds, on the same column).
+  def synced(t) = t.merge(source: t[:source].map { |p| p.map { |n| n == 'phase' ? 'osc2/phase' : n } })
+
   # His words: "The sync issue was partly that I didn't know which fader it
   # mapped to, and partly that the controls kept changing their ordering";
   # "control order in the inspector kept changing for osc2".
@@ -172,7 +215,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       130.times { s.process_buffer }
       expect(s.knob_named(:"lead/sync").value).to eq(v)
       b.tick.()
-      expect([table(s), osc2.(), columns(b), sliders(s)]).to eq(before), "sync #{v}"
+      expect([synced(table(s)), osc2.(), columns(b), sliders(s)]).to eq(before), "sync #{v}"
     end
   end
 
@@ -225,7 +268,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
     run(s) { turn :"lead/sync", 1 } # (built again with the cables in)
     130.times { s.process_buffer }
     b.tick.()
-    expect(table(s)).to eq(before)
+    expect(synced(table(s))).to eq(before)
     expect(columns(b)[5]).to eq('decay')
     expect(sliders(s)[5]).to eq('decay')
     k = s.knob_named(:"lead/decay")
@@ -346,7 +389,11 @@ RSpec.describe('one slot table', :aggregate_failures) do
         away = table(s)
         run(s) { undo }
         s.process_buffer
-        expect(table(s)).to eq(away)
+        # (an envelope's curve shows once it isn't the one its sound has: the
+        # sound coming back has another, so it is on a page of detail meanwhile)
+        here = table(s)
+        expect(moved(away, here)).to eq({})
+        expect(away.values.flatten - here.values.flatten).to eq([])
         130.times { s.process_buffer }
         expect(table(s)).to eq(before)
       end
@@ -679,7 +726,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(sliders(s)).to eq([nil, nil, nil, nil, 'amp_env/attack', 'decay', 'amp_env/sustain', 'amp_env/release'])
       expect { slots.second = [:filter] }.to raise_error(ArgumentError, /roles are among/)
       slots.second = slots::SECOND
-      expect(sliders(s).first).to eq('env[1]/attack')
+      expect(sliders(s).first).to eq(now(:jungle_keys, 'env[1]/attack'))
     ensure
       slots.second = slots::SECOND
     end

@@ -53,7 +53,7 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
     expect(panel(s)).to eq([:"lead/decay"])
     180.times { s.process_buffer } # (it plays: past the launch point)
     # (the sliders: ENV, attack to release of the second envelope and the amp's)
-    keys = %i[env[1]/attack env[1]/decay env[1]/sustain env[1]/release amp_env/attack decay amp_env/sustain amp_env/release].map { |k| :"lead/#{k}" }
+    keys = %i[sine[1]/phase_mod/env/attack sine[1]/phase_mod/env/decay sine[1]/phase_mod/env/sustain sine[1]/phase_mod/env/release amp_env/attack decay amp_env/sustain amp_env/release].map { |k| :"lead/#{k}" }
     expect(sliders(s, 8).values_at(0, 1, 2, 3, 5, 6, 7)).to eq(keys.values_at(0, 1, 2, 3, 5, 6, 7)) # (slider 5 is silent on the unit)
     # (its own highpass is lead/filter too, without the init voice's drive)
     expect(s.knobs.keys.grep(/\Alead\/(sync|cutoff|filter\/(drive|resonance|mode))/)).to eq([])

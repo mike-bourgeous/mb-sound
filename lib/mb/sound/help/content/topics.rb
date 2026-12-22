@@ -2454,6 +2454,9 @@ module MB
         same key in every kit (kick, snare, clap, rimshot, closed hat, open
         hat, cymbal, cowbell or ride; lower row: toms, congas, claves,
         maracas), tune, decay, and level first; its own settings are on AMP.
+        The front pages have the panel's knobs and the main settings of
+        what is inside; every other number is on the pages after them (a
+        drum's: hold page 1 and press its key again).
         Lower row: previous and next preset of the shelf, compare (held),
         audition, revert all, A/B, hold 1 s to save as a new preset
         (SHIFT: over the loaded one), DIM (SHIFT: motors on or off, in

@@ -456,7 +456,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
         amp: %w[attack decay sustain release gm#], # (cells, live without a bind: every track's inner numbers are, live knobs M3b)
         # (live-params-2: filter types and in-place switches are plumbing,
         # no longer entries)
-        fx: ['lowpass cutoff', 'lowpass quality*', 'sweep', 'highpass cutoff*', 'highpass quality*', 'amount*']
+        fx: ['lowpass cutoff', 'lowpass quality', 'sweep', 'highpass cutoff', 'highpass quality', 'amount'] # (knobs: live knobs M5)
       )
       spread = side.sections(:pad)[:source][3]
       expect(spread.bind).to eq('bind :pad, unison: :spread')
@@ -573,9 +573,11 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       got = labels(side, :pad)
       # (surface-entries-1: the entries, defaults included, by relevance;
       # ~ a knob each turn of which rebuilds the track)
-      # (wet and max_delay: defaults bound while building, binding on their
-      # first touch until their knobs exist; surface-friction-2)
-      expect(got[:fx]).to eq(%w[time* feedback* wet* max_delay* ring_out#]) # (wet: an effect's main amount, relevance 1)
+      # (max_delay: a default bound while building, binding on its first
+      # touch until its knob exists; surface-friction-2.  The echo's own
+      # settings are knobs, smooth, no main one, on a page behind; live
+      # knobs M5)
+      expect(got[:fx]).to eq(%w[delay feedback wet dry max_delay* smooth ring_out#])
       # (space: the effect's knob read only through its delay's feedback
       # arithmetic, a loose knob, after its effect's params)
       # (the blocks' literals bind on a touch, fx-recipes-1; the library
@@ -590,7 +592,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       model, mapper = fx_mapper(s, side, said, now)
       # (the insert on a page of its own after the patch's effects, so it
       # moves none of their columns: live knobs M5)
-      expect(mapper.columns.map { _2 }).to eq(['time*', 'feedback*', 'wet*', 'max_delay*', nil, nil, nil, nil])
+      expect(mapper.columns.map { _2 }).to eq(['delay', 'feedback', 'wet', 'dry', 'max_delay*', nil, nil, nil])
       MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page4, a) } }
       expect(mapper.title).to eq('DESIGN  FX TRACK FX 2/2 (pad, not playing)')
       expect(mapper.columns.map { _2 }).to eq(['tone', 'space', '2 cutoff*', '3 cutoff*', nil, nil, nil, nil])
@@ -1101,7 +1103,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound::UI::Inspect.filter = /cut/
       tick2.(101.0)
       MB::Sound::Session.with_context(session: s2) { m2.page = m2.focus.pages.index { |pg| pg.section == :fx } }
-      expect(m2.columns.filter_map { _2 }).to eq(['lowpass cutoff', 'highpass cutoff*'])
+      expect(m2.columns.filter_map { _2 }).to eq(['lowpass cutoff', 'highpass cutoff'])
       MB::Sound::UI::Inspect.filter = nil
       tick2.(102.0)
       expect(m2.columns.filter_map { _2 }.length).to eq(6) # (the whole FX page again)
