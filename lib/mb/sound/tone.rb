@@ -1298,7 +1298,11 @@ module MB
       #
       #     play 220.hz.saw.at(adsr(0.01, 0.3, 0.5, 0.4, hold: 1))
       def at(amplitude)
-        return cable_reader_at(amplitude) if @range_cable
+        if @range_cable
+          written = GraphNode::Recipe.config_of(self).reverse.find { |c| c.name == :at }
+          return self if amplitude == written&.args&.first
+          refuse_after_cable("at(#{RubyValue.text(amplitude) || amplitude.class.name})")
+        end
         if amplitude.is_a?(Range) && (mapped = GraphNode::MapNode.at_range(self, amplitude))
           return mapped
         end
@@ -1379,28 +1383,25 @@ module MB
       # The map node #range_cable! handed this tone's range to, or nil.
       attr_reader :range_cable
 
-      # A reader made once the range moved out (#range_cable!) reads the map
-      # node that has it: an LFO made outside a synth's voices has one reader
-      # while the first voice is adopted, and the voices after it, or an
-      # effect behind the synth, heard it at full scale, -1..1 (a filter's
-      # cutoff there is silence).
+      # A reader made once the range moved out (#range_cable!), another
+      # track's, reads the map node that has it: it heard the bare tone at
+      # full scale, -1..1 (a filter's cutoff there is silence).  (An LFO that
+      # several voices or effects of one track read keeps its range: the
+      # Session::Container adopts the finished graph.)
       def get_sampler
         @range_cable ? @range_cable.get_sampler : super
       end
 
-      # #at once the range moved out (#range_cable!): the range the tone has
-      # changes nothing (every voice of `synth(c) { |v|
-      # v.hz.saw.lp4(l.at(400..1200)) }` says it), and another one, or a
-      # level, is that reader's own (`... * l.at(0.2..0.9)` leaves the
-      # filter's 400..1200 alone), read from the tone at full scale.
-      def cable_reader_at(amplitude)
-        return @range_cable.get_sampler.at(amplitude) if amplitude.is_a?(GraphNode)
-        written = GraphNode::Recipe.config_of(self).reverse.find { |c| c.name == :at }
-        return self if amplitude == written&.args&.first
-
-        GraphNode.instance_method(:get_sampler).bind_call(self).at(amplitude)
+      # Refuses a range or gain (+what+, as typed) for a tone whose range moved
+      # out (#range_cable!), but for the range it has: it is a knob now, of
+      # the parameter it drives, and set here it would apply twice (`x *
+      # l.at(0.2..0.9)` after `lp4(l)` peaked at +46 dBFS).
+      def refuse_after_cable(what)
+        knob = @range_cable.container_path.to_s.rpartition('/').first
+        raise ArgumentError, "#{what}: this #{wave_name} already drives #{knob.empty? ? 'a parameter of a track' : knob}, whose knobs have its range now, so " \
+                             'another range or gain here would change that too; make a second LFO for it, or scale this one with arithmetic (l * 0.5)'
       end
-      private :cable_reader_at
+      private :refuse_after_cable
 
       # Multiplies the tone's output by +gain+ (a number or a graph node,
       # e.g. an envelope; nil removes it) inside the oscillator, after #at
@@ -1423,8 +1424,7 @@ module MB
         unless gain.nil? || gain.is_a?(Numeric) || gain.respond_to?(:sample)
           raise ArgumentError, "Gain must be nil, a Numeric, or a graph node (got #{gain.inspect})"
         end
-        # (its range moved out: the gain comes after it, for this reader)
-        return gain.nil? ? self : @range_cable.get_sampler * gain if @range_cable
+        refuse_after_cable("gain(#{RubyValue.text(gain) || gain.class.name})") if @range_cable && !gain.nil?
 
         configure do
           @out_gain = gain.is_a?(Numeric) || gain.nil? ? gain : fixup_source(gain)

@@ -47,14 +47,42 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
     expect((render(patch, cells: true) - render(patch, cells: false)).abs.max).to be < 1e-3
   end
 
-  # (its range moves out once the whole graph is built, so a later #at or
-  # #gain is for every reader, as in a script)
-  { 'another range' => ->(l) { l.at(0.2..0.9) }, 'a level' => ->(l) { l.at(0.5) }, 'a gain' => ->(l) { l.gain(0.001) },
-    'a gain node' => ->(l) { l.at(3.hz.lfo.at(0.0001..0.001)) } }.each do |what, reader|
+  # (it is still a Tone: the last #at and #gain win for every reader, as in a script)
+  { 'another range' => ->(l) { l.at(0.2..0.9) }, 'a gain, then a range' => ->(l) { l.gain(0.5).at(0.2..0.9) }, 'two ranges' => ->(l) { l.at(100..200).at(0.2..0.9) },
+    'a wave' => ->(l) { l.at(0..1).square }, 'a range, then a gain' => ->(l) { l.at(0.2..0.9).gain(0.5) }, 'a gain node' => ->(l) { l.at(3.hz.lfo.at(0.0001..0.001)) } }.each do |what, reader|
     it "plays as a script does with #{what} given after the voices" do
       patch = ->(c) { l = lfo.(); voices.(c) { l } * reader.(l) }
-      [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - render(patch, cells: false)).abs.max).to be < 1e-3 }
+      script = render(patch, cells: false)
+      [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
     end
+  end
+
+  it 'has its range, or the last one given, for one voice and an effect behind it' do
+    [->(l) { l }, ->(l) { l.at(400..1200) }, ->(l) { l.at(300..900) }].each do |reader|
+      patch = ->(c) { l = lfo.(); voices.(c, 1) { l }.lp4(reader.(l)) }
+      script = render(patch, cells: false)
+      [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
+    end
+  end
+
+  # (one reader: its range is the filter's knob and cable)
+  it 'is read with its range by another track, which is refused another one by the knob that has it' do
+    riff = MB::Sound.seq(MB::Sound::A2).n4.loop
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    MB::Sound::Session.with_context(session: s) do
+      l = lfo.()
+      MB::Sound.track(:x, riff) { |c| voices.(c, 1) { l } }
+      [->(q) { q.at(0.2..0.9) }, ->(q) { q.at(0.5) }, ->(q) { q.gain(0.5) }].each do |reader|
+        expect { MB::Sound.track(:y, riff) { |c| voices.(c, 1) { 900 } * reader.(l) } }.to raise_error(ArgumentError, %r{already drives x/lp4/cutoff.*make a second LFO})
+      end
+      heard = nil
+      MB::Sound.track(:z, riff) { |c| voices.(c, 1) { l.at(400..1200).get_sampler.spy { |b| heard ||= b[0].to_f } } }
+      MB::Sound.bg(:z)
+      s.process_buffer
+      expect(heard).to be_between(400, 1200)
+    end
+  ensure
+    s&.close
   end
 
   # (a plan that fused the oscillator before its port was used ran it twice)
