@@ -420,15 +420,23 @@ module MB
 
         # Runs the block, which builds an instrument given +params+ ({ name =>
         # value }), and returns its value: what reads a knob among them in the
-        # graph built says which param of the instrument it is
+        # graph built says which params of the instrument it is
         # (GraphNode::Knob::Reader#declares; UI::Inspect puts the instrument's
         # cutoff on FILTER's first fader).
         def declaring(params)
-          marked = params.filter_map { |name, k| k.declares = name and k if k.is_a?(GraphNode::Knob) && k.declares.nil? }
+          outer = Thread.current[:mb_sound_declaring]
+          here = {}.compare_by_identity
+          here.merge!(outer) if outer
+          params.each { |name, k| here[k] = [*here[k], name].freeze if k.is_a?(GraphNode::Knob) }
+          Thread.current[:mb_sound_declaring] = here
           yield
         ensure
-          marked&.each { |k| k.declares = nil }
+          Thread.current[:mb_sound_declaring] = outer
         end
+
+        # The params that knob +k+ is of the instrument building now
+        # (.declaring), or nil.
+        def declared_as(k) = Thread.current[:mb_sound_declaring]&.[](k)
 
         # The keywords library instrument Entry +entry+ is called with
         # (Entry#call): +kwargs+, plus the track's knobs for its

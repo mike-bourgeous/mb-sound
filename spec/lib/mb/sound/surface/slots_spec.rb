@@ -363,11 +363,12 @@ RSpec.describe('one slot table', :aggregate_failures) do
     end
 
     it "has an instrument's cutoff there however the track uses it, in a block or with more after it" do
-      [->(c) { MB::Sound.preset('string_clav', midi: c) }, ->(c) { MB::Sound.preset('string_clav', midi: c).at(-3.db) }, ->(c) { MB::Sound::L.inst.string_clav.call(c) }].each do |patch|
+      [->(c) { MB::Sound.preset('string_clav', midi: c) }, ->(c) { MB::Sound.preset('string_clav', midi: c).at(-3.db) }, ->(c) { MB::Sound::L.inst.string_clav.call(c) },
+       ->(c) { k = MB::Sound.knob(:'lead/both', 800, range: 100..5000); MB::Sound.preset('string_clav', midi: c, drive: 2, wah: k, cutoff: k) }].each do |patch|
         s = session
         run(s) { track(:lead, &patch); bg(:lead, seq(MB::Sound::C3).n4.loop) }
         2.times { s.process_buffer }
-        expect(table(s)[:filter][0][0]).to eq('cutoff')
+        expect(table(s)[:filter][0][0]).to eq('cutoff').or eq('both')
       end
     end
 
@@ -406,6 +407,19 @@ RSpec.describe('one slot table', :aggregate_failures) do
         3.times { x.process_buffer }
         expect(info(x).slots.pages[:filter][0].slots[0].name).to eq(:"lead/lp4/cutoff")
       end
+    end
+
+    it 'marks a knob for the thread that builds the instrument, for every param it is, and only while it builds' do
+      k = MB::Sound::GraphNode::Knob.new(:x, 0.5)
+      declaring = MB::Sound::Arrangement::TrackKnobs.method(:declaring)
+      declaring.call({ wah: k, cutoff: k, level: 1 }) do
+        expect(k.get_sampler.declares).to eq(%i[wah cutoff])
+        expect(Thread.new { k.get_sampler.declares }.value).to be_nil
+        expect(Thread.new { declaring.call({ tone: k }) { k.get_sampler.declares } }.value).to eq([:tone])
+        expect { declaring.call({ tone: k }) { raise 'no' } }.to raise_error('no')
+        expect(k.get_sampler.declares).to eq(%i[wah cutoff])
+      end
+      expect(k.get_sampler.declares).to be_nil
     end
 
     # (the waiting sound has no cutoff, so the playing one's knob has left the

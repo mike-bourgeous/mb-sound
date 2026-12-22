@@ -490,7 +490,7 @@ module MB
               next if seen[m.__id__]
               seen[m.__id__] = true
               if (k = ValueSource.knob_of(m))
-                return k.name if m.respond_to?(:declares) && m.declares == :cutoff
+                return k.name if m.respond_to?(:declares) && m.declares&.include?(:cutoff)
               elsif arithmetic?(m) || SHAPERS.include?(short_class(m)) || call_name(m) == :smooth
                 queue.concat(edge.(m).map(&:last))
               end
