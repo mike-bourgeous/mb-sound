@@ -31,12 +31,12 @@ module MB
           # copies), +voice+ (a drum voice's name, or nil), +stage+ (signal
           # order from the source, for sorting), +knobs+ (knob readers read
           # only through hidden arithmetic that reach this row, as
-          # [[param name, reader], ...]: see .attach_knobs), +twin+ (true when
-          # an earlier row has a node like it, apart only by whose knobs its
-          # numbers are: a stereo filter's right side, a bell's second
-          # partial).
+          # [[param name, reader], ...]: see .attach_knobs), +twin+ (the index of
+          # an earlier row with a node like it, apart only by whose knobs its
+          # numbers are, or nil: a stereo filter's right side, a bell's
+          # second partial).
           Row = Data.define(:section, :label, :what, :dest, :count, :copies, :channels, :nodes, :voice, :stage, :knobs, :twin) do
-            def initialize(twin: false, **) = super
+            def initialize(twin: nil, **) = super
           end
 
           # The result of .call: +rows+, +hidden+ ({ reason => count }),
@@ -530,13 +530,13 @@ module MB
           end
 
           # The knob each setting of the drum voices among +nodes+ reads:
-          # { voice => { setting => knob name } }, in the settings' order
+          # { voice => { setting => knob name or nil } }, in the settings' order
           # (Drums::Voice#knobs).
           def voice_settings(nodes)
             nodes.each_with_object({}) { |n, h|
               next unless short_class(n) == 'Drums::Voice' && n.knobs.is_a?(Hash)
 
-              h[n.name] ||= n.knobs.filter_map { |s, x| (k = x.is_a?(GraphNode) && ValueSource.knob_of(x)) && k.name && [s, k.name] }.to_h.freeze
+              h[n.name] ||= n.knobs.to_h { |s, x| [s, x.is_a?(GraphNode) ? ValueSource.knob_of(x)&.name : nil] }.freeze
             }.freeze
           end
 
@@ -549,18 +549,30 @@ module MB
             [info.map { |k, v| [k, v.value, v.label] }, d].hash
           end
 
-          # +rows+ with each marked that is like one before it (Row#twin), by
-          # the numbers the code gave them, so a turn doesn't tell them apart.
+          # +rows+ with each marked that is like one before it (Row#twin): by
+          # the numbers the code gave its settings and by how it is made
+          # (the names, modes, and counts of its preview), never by a number
+          # as it is now, so a turn doesn't tell two apart, whenever it came.
           def mark_twins(rows)
             seen = {}
-            rows.map { |r|
+            rows.each_with_index.map { |r, i|
               n = r.nodes.first
               info = n.respond_to?(:param_info) ? (n.param_info rescue {}) : {}
               d = preview(n)
-              d = d.reject { |k, _| k == :label || info.key?(k) || d[:moving].is_a?(Array) && d[:moving].include?(k) } if d.is_a?(Hash)
+              d = shape(d.except(:label, :moving)) if d.is_a?(Hash)
               sig = [r.section, r.label, r.what, r.dest, r.voice, n.class, info.map { |k, v| Settings.like(n, k, v) }, d]
-              seen.key?(sig) ? r.with(twin: true) : (seen[sig] = true) && r
+              seen.key?(sig) ? r.with(twin: seen[sig]) : (seen[sig] = i) && r
             }
+          end
+
+          # Plain values +x+ with every number as :number.
+          def shape(x)
+            case x
+            when Hash then x.transform_values { |v| shape(v) }
+            when Array then x.map { |v| shape(v) }
+            when Numeric then :number
+            else x
+            end
           end
 
           # Knobs read only through hidden arithmetic (an oscillator mix, a

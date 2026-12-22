@@ -82,7 +82,7 @@ dirty_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 dnb_boom source SOURCE: drop | phase | - | - | - | - | - | -
 dnb_boom amp ENV: env/attack | env/decay | env/sustain | env/release | env[1]/attack | decay | env[1]/sustain | env[1]/release
 dnb_boom fx FX: softclip/threshold | reverb/mix | softclip/limit | reverb/highpass | - | - | - | -
-dnb_drums source KICK: - | - | - | kick/shaper[1]/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
+dnb_drums source KICK: - | - | - | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release | kick/env/retrigger
 dnb_drums source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 dnb_drums source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
 dnb_neuro source SOURCE: mix | detune | pulse/width | mix[2]/lfo.level | mix[2]/env.level | glide/time | spread | phase
@@ -190,7 +190,7 @@ jungle_pad filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 jungle_pad amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
 jungle_pad mod MOD: chorus/rate | chorus/dry | chorus/wet | - | - | - | - | -
 jungle_pad fx FX: filter[1]/cutoff | filter[1]/quality | reverb/mix | - | - | - | - | -
-jungle_perc source KICK: - | - | - | kick/shaper[1]/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
+jungle_perc source KICK: - | - | - | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release | kick/env/retrigger
 jungle_perc source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 jungle_perc source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
 jungle_perc fx FX: filter/cutoff | filter/quality | - | - | - | - | - | -

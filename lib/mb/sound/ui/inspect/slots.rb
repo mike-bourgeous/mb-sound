@@ -136,12 +136,13 @@ module MB
           # +session+.  +design_voices+: a kit's voices, in its definition's
           # order (all of them, playing or not; nil for a synth).
           # +voice_settings+: the knob each setting of each voice reads
-          # ({ voice => { setting => knob name } }).
+          # ({ voice => { setting => knob name or nil } }).  +params+: the
+          # instrument's params in the order it declares them.
           # +instrument+: what the places are remembered for.  +own+ false
           # leaves the instrument's knobs that no row shows out (the ones
           # there are the next patch's).
-          def build(info, session, design_voices: nil, voice_settings: {}, instrument: nil, own: true)
-            b = Builder.new(info, session, design_voices, voice_settings, instrument, own)
+          def build(info, session, design_voices: nil, voice_settings: {}, params: [], instrument: nil, own: true)
+            b = Builder.new(info, session, design_voices, voice_settings, params, instrument, own)
             pages = LOCK.synchronize do
               all = MEMORY[session] ||= {}
               b.pages((all[info.track] ||= {})[instrument] ||= {})
@@ -165,7 +166,7 @@ module MB
             # The row of the envelope on ENV's columns 1-4 (#env_page).
             attr_reader :second
 
-            def initialize(info, session, design_voices, voice_settings, instrument, own)
+            def initialize(info, session, design_voices, voice_settings, params, instrument, own)
               @info = info
               @session = session
               @voices = design_voices
@@ -173,7 +174,8 @@ module MB
               # (whose drum a knob is, by what reads it, whatever its name: a
               # number of the kit's call that a first touch made a knob; one
               # that several drums read by its name)
-              @drum = voice_settings.flat_map { |v, list| list.map { |s, k| [k, [v, s.to_s]] } }.group_by(&:first).select { |_, l| l.length == 1 }.transform_values { |l| l[0][1] }
+              @settings = voice_settings
+              @drum = voice_settings.flat_map { |v, list| list.filter_map { |s, k| k && [k, [v, s.to_s]] } }.group_by(&:first).select { |_, l| l.length == 1 }.transform_values { |l| l[0][1] }
               # (a live cable's amount is the cable's, on the MOD page)
               amounts = session.knobs.each_value.flat_map { |k| k.cables.filter_map { |c| c.amount.name if c.amount.is_a?(GraphNode::Knob) } }.to_h { |n| [n, true] }
               # (each setting by its knob's name, one that would make a knob
@@ -191,6 +193,12 @@ module MB
               end
               @own = !own ? {} : session.knobs.select { |k, _| (nm = Session::Name[k]).owner == info.track && !nm.plain? && !amounts[k] }
               @placed = {}
+              # (the order of settings on a page, never when a knob was made:
+              # a saved set makes the ones he turned first)
+              @at = {}
+              info.nodes.each { |n| keys(n).each { |k| @at[k] ||= @at.length } }
+              params.each { |p| @at[Session::Name.join(info.track, p).to_sym] ||= @at.length }
+              info.knobs.each { |k| @at[k] ||= @at.length }
             end
 
             # { section => [Page, ...] }, updating +memory+.
@@ -310,13 +318,33 @@ module MB
               e ? e.relevance == Entries::DETAIL : (v = @own[k]) && Settings.inner?(v)
             end
 
+            # Where setting +k+ sorts beside others: as the graph has them, row
+            # by row in declared order; one on no row as the instrument declares
+            # its params, then as the graph reads them, then (a drum that
+            # doesn't play) node by node; the path the last tie-break.
+            def order(k)
+              return [@at[k], '', 0, ''] if @at[k]
+
+              d = Settings.declaration(@session.knob_named(k))
+              i = d.owner.declared.keys.index(d.member) if d.respond_to?(:owner) && d.owner.respond_to?(:declared)
+              [@at.length, k.to_s.rpartition('/').first, i || 99, k.to_s]
+            end
+
+            # The same for a front setting of drum +v+: the drum's own knobs,
+            # then its numbers, each in its settings' order.
+            def drum_order(v, k)
+              s = setting_of(k) || (@entry[k] ? leaf(@entry[k].name || k).delete_prefix("#{v}_") : leaf(k))
+              list = @settings[v]&.keys || []
+              [@own.key?(k) && !bound?(k) ? 0 : 1, list.index(s.to_sym) || list.length, *order(k)]
+            end
+
             # +list+ and the instrument's own knobs that no row shows.
             def loose(list)
               list + @own.select { |k, v|
                 nm = Session::Name[k]
                 !@entry.key?(k) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
                   !@info.insert_knobs.key?(k) && (@voices.nil? || voice_of(nm).nil?)
-              }.keys
+              }.keys.sort_by { |k| order(k) }
             end
 
             # TRACK FX, in chain order: each effect's rows by relevance,
@@ -348,8 +376,9 @@ module MB
                 rows = @info.nodes.select { |n| n.voice == v }.flat_map { |n| keys(n) }
                 declared = own[v] || []
                 first = Entries::KIT_FIRST.map { |s| voice_setting(v, s, declared, rows) }
-                list = (declared + rows).uniq - first.compact
-                fill([:source, v], v.to_s.upcase.tr('_', ' '), list.partition { |k| !detail?(k) }.flatten(1), first: first.map { |k| k && slot(k, setting_of(k)) }, seat: seat, voice: v)
+                front, behind = ((declared + rows).uniq - first.compact).partition { |k| !detail?(k) }
+                list = front.sort_by { |k| drum_order(v, k) } + behind.sort_by { |k| order(k) }
+                fill([:source, v], v.to_s.upcase.tr('_', ' '), list, first: first.map { |k| k && slot(k, setting_of(k)) }, seat: seat, voice: v)
               end
               lists.filter_map(&:first) + lists.flat_map { |l| l.drop(1) }
             end

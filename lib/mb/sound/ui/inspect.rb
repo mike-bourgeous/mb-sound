@@ -461,8 +461,10 @@ module MB
               waiting = !info.idle && session.queued(track).any? { |e| e.kind == :bg || e.kind == :restore }
               if !waiting || hit.nil?
                 patch = session.arrangement.tracks[track]&.patch
-                instrument = waiting ? :waiting : Arrangement::InstrumentPatch.entry_of(patch)&.head_path&.to_s
-                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings], instrument: instrument, own: !waiting)]
+                source = waiting ? nil : Arrangement::InstrumentPatch.entry_of(patch)
+                instrument = waiting ? :waiting : source&.head_path&.to_s
+                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings],
+                                                                                      params: source&.params&.keys || [], instrument: instrument, own: !waiting)]
                 entry[:slots] = hit unless waiting
               end
             end
@@ -540,7 +542,7 @@ module MB
               # its own moves it)
               twin = false
               param = nil
-              add = ->(e) { rows << [n.section, n.label, n.voice, n.link, e.with(row: i, relevance: relevance_of(session, e, call, n.voice, twin, own, Settings.own(obj, param)))] }
+              add = ->(e) { rows << [n.section, n.label, n.voice, n.link, e.with(row: i, relevance: relevance_of(session, e, call, n.voice, twin, own, Settings.own(obj, param), twin && copied?(entry, i, e.name)))] }
               names = shown.keys | binds.keys
               # (a second node like the first gives its panel's knobs first)
               names = names.partition { |name| (k = n.knob_of(name)) && (k = session.knob_named(k)) && !Settings.inner?(k) }.flatten(1) if entry[:twins][i] && session.respond_to?(:knob_named)
@@ -666,13 +668,14 @@ module MB
           # others' by name (Entries.relevance).  +twin+: its row's node is
           # like one before it.
           # +own+: the Declaration of the node's own setting it is, or nil.
-          def relevance_of(session, e, call, voice, twin, owner, own)
+          # +copied+: that one has a level or an amount like this too.
+          def relevance_of(session, e, call, voice, twin, owner, own, copied = false)
             k = e.name && session.respond_to?(:knob_named) ? session.knob_named(e.name) : nil
             # (its knob gone from the Session already, while an undo of the
             # sound that has it waits)
             return voice || twin ? Inspect::Entries::DETAIL : Settings.relevance_of(own.owner, own.member) if k.nil? && e.state == :live && own
             if k&.cell && Settings.inner?(k)
-              return Inspect::Entries::DETAIL if voice || twin && Settings.declared?(k)
+              return Inspect::Entries::DETAIL if voice || twin && (Settings.declared?(k) || copied)
 
               return Settings.relevance(k)
             end
@@ -682,6 +685,15 @@ module MB
             return r if owner.nil? || r == 3 || e.state == :fixed || !GraphNode::BuilderSection.declarations(owner).key?(e.label.to_sym)
 
             k ? r : Settings.relevance_of(owner, e.label.to_sym)
+          end
+
+          # True if knob +kn+, which joins row +i+ (a twin), is one the row it is
+          # like has too: a level of the same name that the code gave the same
+          # number (the other channel's mixer).
+          def copied?(entry, i, kn)
+            at = entry[:extras][i]&.find { |_, rd| rd.knob.name == kn }&.last&.knob&.cell or return false
+            leaf = Session::Name[kn].leaf
+            entry[:extras][entry[:twins][i]].any? { |_, rd| (c = rd.knob.cell) && c.defined == at.defined && Session::Name[rd.knob.name].leaf == leaf }
           end
 
           # DSL arguments that are plumbing, not settings (a filter call's
@@ -1045,7 +1057,7 @@ module MB
           code = roots.filter_map { |r| (r = r.respond_to?(:to_ruby) ? r : GraphNode::Recipe.bundle_of(r)) && r.respond_to?(:to_ruby) ? (r.to_ruby rescue nil) : nil }.uniq.join("\n").freeze
           {
             nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
-            shown: rows.map { |r| r[4] }.freeze, twins: rows.map { |r| r[5] || false }.freeze,
+            shown: rows.map { |r| r[4] }.freeze, twins: rows.map { |r| r[5] }.freeze,
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
             insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
             code: code.empty? ? nil : code, capped: capped, voice_knobs: cls.voice_knobs, build_knobs: build_knobs.freeze,

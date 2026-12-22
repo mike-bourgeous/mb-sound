@@ -186,9 +186,11 @@ module MB
               return [name] if PARTIAL[short(n.class)]&.include?(name)
 
               k = v.label.is_a?(Symbol) && n.respond_to?(:cell_of) ? n.cell_of(name) : nil
-              k&.cell && inner?(k) ? [name, k.cell.defined, nil] : [name, v.value, v.label]
+              return [name, k.cell.defined, nil] if k&.cell && inner?(k)
+
+              v.label.is_a?(Symbol) ? [name, nil, v.label] : [name, v.value, v.label]
             rescue StandardError
-              [name, v.value, v.label]
+              [name, nil, v.label]
             end
 
             # [Shown or nil] for each of +rows+ (Classify::Row).  +hidden+: the

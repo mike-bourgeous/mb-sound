@@ -140,4 +140,68 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
     expect(labels.uniq).to eq(labels)
     expect(labels).to include('cutoff', 'lp4 cutoff')
   end
+
+  describe 'a save and a load' do
+    require 'tmpdir'
+
+    # A Session with what +s+ saves.
+    def reloaded(s)
+      Dir.mktmpdir do |dir|
+        file = run(s) { MB::Sound::GraphIO.save(File.join(dir, 'set.mbg.rb'), MB::Sound::Session.current.arrangement) }
+        other = session
+        run(other) { MB::Sound::GraphIO.load(file, session: other, trust: :code); bg :lead if other.ui_graph(:lead).nil? }
+        step(other, 3)
+        other
+      end
+    end
+
+    # Numbers inside the sound that turn (no panel's), +n+ of them spread
+    # over the pages.
+    def inner(s, n)
+      list = info(s).nodes.flat_map(&:entries).select { |e| e.state == :live && e.name && (k = s.knob_named(e.name)) && MB::Sound::UI::Inspect::Settings.inner?(k) && k.value.instance_of?(Float) }.map(&:name).uniq
+      n >= list.length ? list : Array.new(n) { |i| list[i * (list.length - 1) / [n - 1, 1].max] }
+    end
+
+    # What moves when +count+ numbers inside +entry+ are turned, and when that
+    # set is saved and loaded, as text.
+    def moves(clip, entry, count)
+      s = session
+      run(s) { track(:lead, clip, entry); bg :lead }
+      step(s, 3)
+      fresh = places(s)
+      names = inner(s, count)
+      run(s) { names.each { |n| k = s.knob_named(n); turn n, k.spec.value(k.spec.position(k.value) > 0.5 ? 0.3 : 0.7) } }
+      step(s, 5)
+      turned = places(s)
+      loaded = places(reloaded(s))
+      out = { turned: moved(fresh, turned), loaded: moved(turned, loaded), lost: turned.keys - loaded.keys }
+      out.reject { |_, l| l.empty? }.map { |what, l| "#{entry.name} #{names.inspect} #{what}: #{l.length} #{l.first(3).inspect}" }
+    ensure
+      @sessions.each(&:close).clear
+    end
+
+    # (a saved set makes the numbers he turned before all others, and a
+    # turned envelope was no longer like the one before it)
+    it 'has every setting where it was, numbers inside a kit turned' do
+      clip = MB::Sound.grid(kick: 'x...', snare: '..x.', cymbal: '...x').loop
+      expect(kits.values.flat_map { |e| moves(clip, e, 4) }).to eq([])
+    end
+
+    it 'has every setting where it was, numbers inside an instrument turned' do
+      clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n4.loop
+      expect(%i[partial_keys ambient_drone init dnb_pad].flat_map { |n| moves(clip, MB::Sound::L.inst.public_send(n), 3) }).to eq([])
+    end
+
+    it 'has every setting where it was, over the library', :slow, render_budget: { seconds: 120, reason: 'plays, saves, and loads every instrument' } do
+      clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n4.loop
+      drums = MB::Sound.seq(*(35..81).to_a).n16.loop
+      list = MB::Sound::Library.index.entries(kind: :instrument).reject { |e| "#{e.head_path} #{e.location}".match?(/sq80/i) }
+      broken = list.flat_map do |e|
+        moves(clip, e, 3)
+      rescue MB::Sound::Arrangement::PatchCheck::PatchError, MB::Sound::GraphIO::LoadError # (a kit takes drum notes)
+        moves(drums, e, 3)
+      end
+      expect(broken).to eq([])
+    end
+  end
 end
