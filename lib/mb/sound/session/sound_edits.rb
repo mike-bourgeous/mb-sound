@@ -293,7 +293,8 @@ module MB
               graphs = syn.lane_graphs or next
               graphs.each_with_index do |g, idx|
                 g.each do |node|
-                  next unless node.is_a?(GraphNode::Declared)
+                  # (not one an unwired cable left in the graph as it was built)
+                  next unless node.is_a?(GraphNode::Declared) && syn.reads?(idx, node)
 
                   node.declared.each do |pname, d|
                     next if d.option? || !d.writer
@@ -305,7 +306,7 @@ module MB
               end
             end
             k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [l.map, :base, l.stream, l.rate, l.synth] } }
-            out
+            out.uniq { |node, pname, *_| [node.__id__, pname] }
           }
         end
 

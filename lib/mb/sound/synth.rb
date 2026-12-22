@@ -289,6 +289,7 @@ module MB
         @rewire_lock = Mutex.new
         @unread = nil
         @added = nil
+        @through = nil
         @clock_node = nil
         @skippable = nil
         @range = nil
@@ -486,6 +487,12 @@ module MB
           apply_rewires if @boundary
         }
         ret
+      end
+
+      # False for a node lane +idx+ was built with or was given
+      # (#rewire_lane) and doesn't read any more.
+      def reads?(idx, node)
+        !@unread&.[](idx)&.key?(node.__id__)
       end
 
       # Lane +idx+'s nodes with the changes #rewire_lane has seen, or nil if
@@ -932,6 +939,8 @@ module MB
         # What a skipped lane still reads: its own Notes nodes, its
         # branches of Tees that others read (see #boundary), and its knob
         # readers
+        # (@through: by id, what each lane's own Notes nodes read)
+        @through = Array.new(@lanes.length) { {} }
         boundaries = graphs.each_with_index.map { |g, idx|
           next [[], [], []] unless @skippable_base[idx]
 
@@ -946,7 +955,7 @@ module MB
           follow = @followers&.[](idx) || []
           own = g.select { |n| n.is_a?(Notes::Node) && lane_reads?(idx, n) }
           own.sort_by!.with_index { |n, i| [n.notes.nil? ? 1 : 0, i] } # (a lane's own node first: the clock below)
-          upstream = {}
+          upstream = @through[idx]
           [*own, *follow].each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
           own.reject! { |n| upstream[n.__id__] }
 
@@ -1026,22 +1035,30 @@ module MB
 
           own, branches, knobs = @boundary[idx].map(&:dup)
 
-          # The nodes it reads now, down to those the lane has
+          # The nodes it reads now, down to those the lane has.  What the
+          # lane's own Notes nodes read (a Glide's time) is read through
+          # them, so it is kept in step by them alone.
           here = {}
-          queue = after.dup
-          while (n = queue.shift)
+          through = @through[idx]
+          queue = after.map { |n| [n, through.key?(node.__id__) || own.any? { |o| o.equal?(node) }] }
+          while (n, inside = queue.shift)
             here[n.__id__] = true
             next if set[n.__id__] && !unread[n.__id__]
 
             set[n.__id__] = true
             unread.delete(n.__id__)
             (@added[idx] ||= []) << n
-            case n
-            when GraphNode::Tee::Branch then branches << n
-            when GraphNode::Knob::Reader then knobs << n
-            when Notes::Node then own << n if lane_reads?(idx, n)
+            if inside
+              through[n.__id__] = true
+            else
+              through.delete(n.__id__)
+              case n
+              when GraphNode::Tee::Branch then branches << n
+              when GraphNode::Knob::Reader then knobs << n
+              when Notes::Node then own << n if (inside = lane_reads?(idx, n))
+              end
             end
-            upstream(n) { |s| queue << s }
+            upstream(n) { |s| queue << [s, inside] }
           end
 
           # Those it read before, and what only they read.  A node has one

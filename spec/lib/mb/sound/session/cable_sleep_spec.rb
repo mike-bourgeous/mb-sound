@@ -147,6 +147,17 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
     end
   end
 
+  it 'takes the channel press held as the cable lands where the voice reads the pressure itself' do
+    events = [ev([0x90, 45, 90], 0.1r), ev([0xd0, 100], 0.2r), ev([0x80, 45, 0], 3r)]
+    own = ->(v, sound) { sound * (v.pressure * 0.2 + 0.8) }
+    [1, 3].each do |voices|
+      w, = render(events, voices: voices, count: 120, shape: own) { |v| v.aftertouch }
+      l, = render(events, voices: voices, count: 120, shape: own, at: wire_at(40, :aftertouch))
+      # (the filter remembers what it played before for a while)
+      expect(compare(w, l, 60)[0]).to be < 1e-6
+    end
+  end
+
   it 'takes the velocity and key of the note held as the cable lands' do
     pending held
     events = [ev([0x90, 40, 20], 0.1r), ev([0x80, 40, 0], 0.2r), ev([0x90, 57, 110], 0.3r), ev([0x80, 57, 0], 3r)]

@@ -203,13 +203,15 @@ RSpec.describe(MB::Sound::Notes) do
       expect(a.gate).to equal(a.gate)
     end
 
-    it 'are an instance\'s own with #own_controls' do
-      stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.bend(0.5)))
-      a = MB::Sound::Notes.new(stream)
-      b = MB::Sound::Notes.new(stream).own_controls
-      expect(b.pressure).to equal(b.pressure)
-      expect(b.pressure).not_to equal(a.pressure)
-      expect(b.pressure.stream).to equal(a.pressure.stream)
+    it 'are an instance\'s own with #own_controls, and can start where another is' do
+      stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new(MB::Sound::MIDI::Event.parse([0xd0, 127], time: 0r)))
+      a = MB::Sound::Notes.new(stream).pressure
+      a.sample(480)
+      own = MB::Sound::Notes.new(stream).own_controls
+      expect(own.pressure).to equal(own.pressure)
+      expect(own.pressure).not_to equal(a)
+      expect(own.pressure.stream).to equal(a.stream)
+      expect(own.pressure.start_from(a).value).to eq(1.0)
     end
 
     it 'share nodes with the control parent of a lane stream' do
