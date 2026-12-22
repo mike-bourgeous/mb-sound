@@ -305,7 +305,7 @@ module MB
                     unless @shim_at == [shimmer, freeze, hp_hz]
                       @shim_at = [shimmer, freeze, hp_hz]
                       @shim_drain_a = shimmer_drain(shimmer, freeze, hp_hz)
-                      @shim_drain.fill(0.0) if @shim_drain_a == 0
+                      @shim_drain.map! { 0.0 } if @shim_drain_a == 0
                     end
                   else
                     shimmer = 0.0
