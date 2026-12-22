@@ -613,15 +613,31 @@ static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, V
 	if (!(s.k.half >= 1 && s.k.max_rate >= 1 && 2 * s.k.half * s.k.max_rate + 2 <= MB_PS_TAPS_MAX) || s.k.table_length < 2) {
 		rb_raise(rb_eArgError, "The pitch shifter's sinc kernel is too wide");
 	}
-	double reach = s.set[PS_MAX_DELAY] + s.set[PS_FINE] + s.k.half * s.k.max_rate + 2;
-	if (s.decimate < 1 || 2 * s.decimate + 1 > MB_PS_FINE_MAX || !(reach <= (double)s.mask) || !(s.set[PS_MAX_DELAY] >= 1) ||
-			!(s.set[PS_LATE] >= 0 && s.set[PS_LATE] <= s.set[PS_MAX_DELAY]) || !(s.set[PS_MIN_FADE] >= 1) || !(s.set[PS_GRID] >= 1) || !(s.set[PS_FINE] >= 4) ||
-			!(s.set[PS_TEMPLATE] >= 1 && s.set[PS_TEMPLATE] <= 1024) || !(s.set[PS_WINDOW] >= 1 && s.set[PS_WINDOW] <= s.set[PS_MAX_DELAY]) ||
-			!(s.set[PS_MAX_DELAY] / s.decimate + s.set[PS_TEMPLATE] + 2 <= (double)s.dmask) || s.fir_length > s.mask) {
+	for (int i = 0; i < PS_SETTINGS; i++) {
+		if (!isfinite(s.set[i]) || s.set[i] < 0 || s.set[i] > 1e7) {
+			rb_raise(rb_eArgError, "The pitch shifter's setting %d is out of range", i);
+		}
+	}
+	double most = s.set[PS_MAX_DELAY];
+	double reach = most + s.set[PS_FINE] + s.k.half * s.k.max_rate + 2;
+	double pulses = s.set[PS_PULSES] + s.set[PS_ALIKE] + 2 * s.set[PS_WOBBLE] + s.set[PS_WATCH] + 8;
+	if (reach < pulses) {
+		reach = pulses;
+	}
+	if (s.decimate < 1 || 2 * s.decimate + 1 > MB_PS_FINE_MAX || !(reach <= (double)s.mask) || most < 1 ||
+			s.set[PS_LATE] > most || s.set[PS_WINDOW] < 1 || s.set[PS_WINDOW] > most || s.set[PS_NEAR] > most ||
+			s.set[PS_MIN_LAG] < 1 || s.set[PS_MIN_LAG] > s.set[PS_WINDOW] || s.set[PS_MIN_FADE] < 1 || s.set[PS_GRID] < 1 ||
+			s.set[PS_FINE] < 4 || s.set[PS_ALIKE] < 8 || s.set[PS_ALIKE] > 2 * MB_PS_ALIKE_MAX || s.set[PS_WOBBLE] > MB_PS_WOBBLE_MAX || s.set[PS_REST_TIME] < 1 || s.set[PS_TEMPLATE] < 1 || s.set[PS_TEMPLATE] > 1024 ||
+			!(most / s.decimate + s.set[PS_TEMPLATE] + 2 <= (double)s.dmask) || s.fir_length > s.mask) {
 		rb_raise(rb_eArgError, "The pitch shifter's settings don't fit its rings");
 	}
-	if (!(s.st[PS_N] >= 0 && s.st[PS_N] < 9e15) || !(s.st[PS_DELAY] >= 0 && s.st[PS_DELAY] <= s.set[PS_MAX_DELAY]) ||
-			!(s.st[PS_OLD] >= 0 && s.st[PS_OLD] <= s.set[PS_MAX_DELAY])) {
+	for (int i = 0; i < PS_STATES; i++) {
+		if (!isfinite(s.st[i])) {
+			rb_raise(rb_eArgError, "The pitch shifter's state is out of range");
+		}
+	}
+	if (!(s.st[PS_N] >= 0 && s.st[PS_N] < 9e15) || !(s.st[PS_DELAY] >= 0 && s.st[PS_DELAY] <= most) ||
+			!(s.st[PS_OLD] >= 0 && s.st[PS_OLD] <= most) || !(s.st[PS_WAITING] >= 0 && s.st[PS_WAITING] <= 3)) {
 		rb_raise(rb_eArgError, "The pitch shifter's state is out of range");
 	}
 
@@ -638,7 +654,10 @@ static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, V
 		in_values[c] = rb_ary_entry(ins, c);
 		ip[c] = NULL;
 		if (RTEST(in_values[c])) {
-			ensure_sfloat(&in_values[c]);
+			// (an SFloat is read where it is, without a cast's new object)
+			if (CLASS_OF(in_values[c]) != numo_cSFloat || RNARRAY_NDIM(in_values[c]) != 1 || !RTEST(nary_check_contiguous(in_values[c]))) {
+				ensure_sfloat(&in_values[c]);
+			}
 			if ((size_t)RNARRAY_SHAPE(in_values[c])[0] < count) {
 				rb_raise(rb_eArgError, "Pitch shifter inputs must be at least as long as the block");
 			}

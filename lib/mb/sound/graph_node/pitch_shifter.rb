@@ -16,14 +16,21 @@ module MB
       # What stays true:
       # - You hear the interval given, at every note and at any size of buffer.
       # - An attack plays once, #latency samples (LATE) after it came in, at
-      #   any shift.  Sounds without one play up to a window later than that.
+      #   any shift, moving or not: just before it is due the tap jumps to
+      #   where it plays on time.  Hits as close as 27 ms keep apart, and both
+      #   strokes of a flam (15 ms); a clap's bursts, closer still, play as one
+      #   sound, stretched.  A hat over a louder sound may lie up to 3 ms off,
+      #   where the louder sound matches.  Sounds without an attack trail the
+      #   input by up to a window.
+      # - An octave and more up, hits closer than about 40 ms leave gaps with
+      #   too little sound to fill them: a scrap of the last hit's tail.
       # - Every channel jumps together, so a stereo image holds still.
       # - Resting at 0, the output is the input #latency samples later, sample
       #   for sample (the tap goes home within REST_MAX).
       # - +mix+ crossfades with the input delayed by #latency, so hits line up
       #   and 0 semitones sounds the same at any mix.
-      # - A crossfade adds at most 3 dB to the peaks (where the two places
-      #   don't match), so nothing here gets loud by itself.
+      # - A crossfade adds at most 3 dB (where the two places don't match), on
+      #   top of the little that reading between samples adds to a peak.
       #
       # One node per channel; the nodes of a bundle share a Link, which runs
       # the kernel for all of them.  Kernel: FastDelay.pitch_shift
@@ -52,14 +59,16 @@ module MB
         REST_MAX = 0.25
 
         # The kernel's state and settings, by index (enum mb_ps_state and
-        # mb_ps_settings in mb_pitch_shift.h, where each is described).
-        STATE = %i[
-          n delay old fade fade_inc rho wide wide_top wide_last wide_held high high_top high_last high_held
-          since pending attack rest loud end jumps attacks
-        ].each_with_index.to_h.freeze
+        # mb_ps_settings in mb_pitch_shift.h, where each is described).  A
+        # state name with a size is a list, at its first value's index.
+        STATE_SIZES = {
+          n: 1, delay: 1, old: 1, fade: 1, fade_inc: 1, rho: 1, wide: 7, high: 7, high_held: 1, seen: 1, before: 1, steep: 1, rises: 6, attack: 4, light: 4,
+          waiting: 1, placed: 1, rest: 1, loud: 1, end: 1, jumps: 1, attacks: 1,
+        }.freeze
+        STATE = STATE_SIZES.keys.zip(STATE_SIZES.values.each_with_object([0]) { |n, at| at << at[-1] + n }).to_h.freeze
         SETTINGS = %i[
-          window late xfade min_lag min_fade decimate template fine level_coeff grid fall near holdoff pre
-          rest_time rest_max home_fade max_delay quiet
+          window late xfade min_lag min_fade decimate template fine level_coeff grid fall apart watch pulses alike wobble near pre
+          hit_fade rest_time rest_max home_fade max_delay quiet
         ].each_with_index.to_h.freeze
 
         include Declared
@@ -201,10 +210,11 @@ module MB
           data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex) ? data.real : data
         end
 
-        # Do not use directly: setting +name+ (+value+) for +count+ samples: a
-        # number, or per-sample values.  A node that ends keeps its last
-        # value, as the filters' do (Link).
-        def read_setting(name, value, count)
+        # Do not use directly: setting +name+ (:semitones or :mix) for +count+
+        # samples: a number, or per-sample values.  A node that ends keeps its
+        # last value, as the filters' do (Link).
+        def read_setting(name, count)
+          value = name == :mix ? @mix : @semitones
           return value if value.is_a?(Float)
 
           data = value.sample(count)
@@ -264,18 +274,24 @@ module MB
             decimate = [(rate / 12000.0).round, 1].max
             fine = (0.008 * rate / 4).ceil * 4
             grid = [(0.002 * rate).round, 1].max
+            near = 0.003 * rate
+            pulses = 0.084 * rate
+            alike = (0.003 * rate / 8).ceil * 8
+            wobble = (0.0035 * rate).round
+            watch = (0.0015 * rate).round
             guard = (DelayLine::SINC_HALF * DelayLine::SINC_MAX_RATE).ceil + 2
             xfade = [0.008, 0.2 * @nodes[0].window].min * rate
             template = (0.012 * rate / decimate).round.clamp(4, 1024)
             # (past the longest delay a jump starts from: what a crossfade
-            # falls further behind, and an attack's place at the fastest shift)
-            max_delay = ([window + guard, 4.0 * late].max + 2 * xfade + guard).ceil
+            # falls further behind, or the last of an ended sound played at a
+            # quarter of the speed; and an attack's place at the fastest shift)
+            max_delay = ([window + guard, 4.0 * (late + near)].max + 2 * xfade + guard + 3.5 * late).ceil
             values = {
               window: window, late: late, xfade: xfade, min_lag: 0.002 * rate, min_fade: [0.001 * rate, 1.0].max,
               decimate: decimate, template: template, fine: fine,
-              level_coeff: [1.0 / (0.001 * rate), 1.0].min, grid: grid, fall: Math.exp(-grid / (0.030 * rate)),
-              near: 0.003 * rate, holdoff: 0.030 * rate, pre: 0.001 * rate, rest_time: (0.020 * rate).round, rest_max: (REST_MAX * rate).round,
-              home_fade: 0.030 * rate, max_delay: max_delay, quiet: QuietRun::QUIET_LOUD,
+              level_coeff: [1.0 / (0.001 * rate), 1.0].min, grid: grid, fall: Math.exp(-grid / (0.030 * rate)), apart: 0.008 * rate, watch: watch, pulses: pulses, alike: alike, wobble: wobble,
+              near: near, pre: 0.001 * rate, hit_fade: 0.003 * rate,
+              rest_time: (0.020 * rate).round, rest_max: (REST_MAX * rate).round, home_fade: 0.030 * rate, max_delay: max_delay, quiet: QuietRun::QUIET_LOUD,
             }
             @settings = Numo::DFloat[*SETTINGS.each_key.map { |k| values.fetch(k).to_f }]
             taps = 6 * decimate
@@ -283,7 +299,7 @@ module MB
             sum = fir.sum
             @fir = Numo::DFloat[*fir.map { |v| v / sum }]
             @latency = late
-            @ring_size = 1 << (max_delay + [fine, template * decimate].max + guard + taps).bit_length
+            @ring_size = 1 << [max_delay + [fine, template * decimate].max + guard + taps, pulses.ceil + alike + 2 * wobble + watch + guard + 4].max.bit_length
             @copy_size = 1 << (max_delay / decimate + template + 4).bit_length
           end
 
@@ -291,9 +307,9 @@ module MB
           def reset
             @ring = Numo::SFloat.zeros(@nodes.length * @ring_size)
             @copy = Numo::SFloat.zeros(@nodes.length * @copy_size)
-            @state = Numo::DFloat.zeros(STATE.length)
-            { delay: @latency, old: @latency, fade: 1.0, since: @settings[SETTINGS[:holdoff]], attack: -1.0, loud: -1.0, end: -1.0 }.each { |k, v|
-              @state[STATE[k]] = v.to_f
+            @state = Numo::DFloat.zeros(STATE_SIZES.values.sum)
+            { delay: @latency, old: @latency, fade: 1.0, seen: -1.0, rises: -1.0, attack: -1.0, loud: -1.0, end: -1.0 }.each { |name, v|
+              STATE_SIZES[name].times { |i| @state[STATE[name] + i] = v.to_f }
             }
             @done = false
           end
@@ -312,7 +328,7 @@ module MB
             @valid < out.length ? out[0...@valid] : out
           end
 
-          # A state value by name (for specs and measurements).
+          # A state value by name (a list's first; for specs and measurements).
           def [](name)
             @state[STATE.fetch(name)]
           end
@@ -349,15 +365,15 @@ module MB
 
             n = read_inputs(count)
             first = @nodes[0]
-            amount = first.read_setting(:semitones, first.semitones, n)
-            mix = first.read_setting(:mix, first.mix, n)
+            amount = first.read_setting(:semitones, n)
+            mix = first.read_setting(:mix, n)
             # (every channel's node reads its own branch of the same settings,
             # so they stay together)
             i = 1
             while i < @nodes.length
               node = @nodes[i]
-              node.read_setting(:semitones, node.semitones, n)
-              node.read_setting(:mix, node.mix, n)
+              node.read_setting(:semitones, n)
+              node.read_setting(:mix, n)
               i += 1
             end
 

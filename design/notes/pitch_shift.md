@@ -27,19 +27,21 @@ One word that shifts the pitch of anything (a lead, chords, drums, later the sou
 
 **The match.**  First on a copy lowpassed and decimated to about 12 kHz, as 11-bit whole numbers (their sums are exact, so C and Ruby choose the same lag, and compilers make vectors of them), over 12 ms; then at the full rate over 8 ms around the winner, with a parabola between samples.  The first score is twice the product over the summed energies less half their difference, so it wants the same level as well as the same shape: with the plain correlation a jump back from the silence after a hit landed in the hit's tail.  Ties go to the longer jump.
 
-**The crossfade** is 8 ms (less for a small window or a big shift up), its gains divided by the level the mix of two sounds this alike would have, so neither like nor unlike places dip.  It hurries if the old tap would run out of input or reach a new attack.  Peaks can rise by at most 3 dB, where the places don't match.
+**The crossfade** is 8 ms (less for a small window or a big shift up), its gains divided by the level the mix of two sounds this alike would have, so neither like nor unlike places dip.  It hurries if the old tap would run out of input or reach a new attack, or an attack needs a place.  It adds at most 3 dB, where the places don't match; reading between samples adds a little to a peak besides (about 2 dB on a square).
 
-**Attacks.**  An attack is a level (or the slope's level, which hears a hat over a bass drum) more than 6 dB over what it was 2-4 ms ago or, falling away with 30 ms, before: a low saw's pulses are one sound, a roll's hits are many.  At one the tap jumps to where the attack plays 12 ms after it came in, whatever the shift; going up, no later jump lands before it.  One that hardly moves the level (the hat) may play up to 3 ms off, where the louder sound matches best.  Sounds without an attack trail the input by up to a window.
+**Attacks** play 12 ms after they came in.  Just before one is due (3 ms of crossfade and its first moment) the tap jumps to where it then plays on time, by the shift of that moment, so a shift that moves in between doesn't matter.  Until then the tap keeps clear of it: one that would run into it early jumps to that place at once, or, where that would play the last hit again, back into what came since.  No jump lands before a hit that has played or passes one that hasn't.  Going down, the tap never trails so little that a hit coming now couldn't wait.  Two hits can wait at once.
+
+**What an attack is.**  A level (or the slope's level, which hears a hat over a bass drum) over 6 dB above what it was 2-10 ms ago.  Under a sound that goes on, the slope must also beat its last 40 ms (falling away), or the beating of a low chord would count.  It is watched for 1.5 ms, then compared with the rises before it: if two of them within 84 ms had the same slope over 3 ms, in shape and level, it is a pulse of a low tone, and a low saw stays one sound.  Levels alone can't tell the two apart: a roll of 1/64 notes at 140 bpm has the gaps of a 37 Hz tone, but its hits differ.  Identical copies of a sample closer than 42 ms are taken for a tone, which they are.  An attack that hardly moves the level (the hat) may play up to 3 ms off, where the louder sound matches best.  Sounds without an attack trail the input by up to a window.
 
 **At 0** the tap doesn't move.  Having rested there 20 ms it goes home, to 12 ms, by one 30 ms crossfade: at once if the two places are alike, else within a quarter second.  From then on the output is the input.  A number 0 starts there.
 
 **mix:** crossfades linearly with the input delayed by the latency, so hits stay single and 0 semitones is transparent at any mix; `lead + lead.pitch_shift(7)` leaves the lead on time.  `blend` lines up through `#latency` too.
 
-**Reading** is the delay lines' windowed sinc (`DelayLine::SINC_KERNEL`), its cutoff falling as the speed rises, so shifting up doesn't alias (to 24 semitones, the limit).  The loop is this kernel's own: `mb_delay_interp.h`'s divides once per tap to wrap its ring.
+**Reading** is the delay lines' windowed sinc (`DelayLine::SINC_KERNEL`), its cutoff falling as the speed rises, so shifting up doesn't alias (to 24 semitones, the limit); with too little input ahead for the wider sinc (a leap from a small shift to a big one) it uses a narrower one, since moving the tap would click.  The loop is this kernel's own: `mb_delay_interp.h`'s divides once per tap to wrap its ring.
 
 **Channels.**  `PitchShifter` is one node per channel (so each is a declared node with its input, and a track's two sides share one knob as a stereo filter's do); a `Link` they share runs the kernel for all when the first is read.  The attack detector and the match sum over the channels.  Per-channel amounts make separate shifters.
 
-**Rebuilds and sleep.**  The link's rings and state move to a rebuilt shifter with the same channels, window, and rate (`carry: :adopt`).  A voice holding one may sleep once the taps can reach only silence (-90 dB).  When the input ends, the tap plays out what it holds.
+**Rebuilds and sleep.**  The link's rings and state move to a rebuilt shifter with the same channels, window, and rate (`carry: :adopt`).  A voice holding one may sleep once the taps can reach only silence (-90 dB).  When the input ends, the tap plays out what it holds at the same speed, the last 12 ms in one piece.
 
 ## Measurements
 
@@ -48,11 +50,14 @@ One word that shifts the pitch of anything (a lead, chords, drums, later the sou
 - Sines from 62 Hz to 2.2 kHz at +12, +7, +4, -5, -12: median -87 to -99 dB, worst -73; at 3-8 kHz -73 or better (-36 with the study's cubic reads).
 - Three saws a chord: -9 to -17 dB; a low fifth -23 to -31 with the 50 ms window, -3 or worse with 25 ms.
 - Hits over a tone, 16 at each shift: 11.75-12.0 ms late, none doubled.  After a 5 ms burst in silence, a scrap of its tail comes back at -17 dB or less an octave up, -8 dB two octaves up.
+- Rolls: 14 noise strokes 27, 36, 43, and 54 ms apart, -24 to +7: each once, within 1 ms.  The library's 808 closed hat at 1/32 (120-174 bpm) and 1/64 (140 bpm): each once from -12 to +5; at +12 the 1/64 roll doubles.  Flams of 15-29 ms: both strokes within 1 ms, -24 to +12.
+- Steady tones shifted for 2 s (saws, squares, and pulses from 27 to 220 Hz, plain and filtered): 1 or 2 attacks seen (the first two pulses); three saws on A1 C2 E2 5, a reese 6.
 
 ## Open and deferred
 
 - **Two more modes**, in the order he picked: `:voice` (pitch-synchronous grains: the vowel stays, for one note at a time) and `:spectral` (a phase vocoder, for dense pads, 85 ms late).  `mode:` is there for them.
 - **Inside feedback loops** (`fb.delay(0.375).pitch_shift(12)`): the kernel already steps a sample at a time; what is missing is the loop op (`Plan::Loop::Op`, `OP_*` in fast_loop, as `freq_shift`).  Its crossfade can add up to 3 dB for a moment, so a loop near 1 needs a check first.
 - **The reverb's shimmer** keeps its own two-grain shifter.
-- **A later attack** (more than 12 ms) would give shifts up more input to work with before the first jump back: an octave up, a 50 Hz tone under a hat still gets one badly matched jump.
+- **A later attack** (more than 12 ms) would give shifts up more input to work with before the first jump back: an octave up, a 50 Hz tone under a hat still gets one badly matched jump, and a fast roll gets scraps between its hits.
+- **A clap's bursts** (8-11 ms apart) are heard as one attack, so an octave down its last burst is 30 ms late.  Hearing them apart (levels compared over 6 ms) made low sines and pads full of attacks.
 - **An amount in the session's key** (a harmonizer) was prototyped with nodes, not built.

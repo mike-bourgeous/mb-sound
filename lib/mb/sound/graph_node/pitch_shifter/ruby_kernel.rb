@@ -9,6 +9,7 @@ module MB
           SEARCH_MAX = 2048
           FINE_MAX = 64
           TAPS_MAX = 104
+          SAME = 0.75
 
           # See ruby_pitch_shift in ext/mb/sound/fast_delay/fast_delay.c.
           def self.process(outs, ins, amount, mix, ring, copy, state, settings, fir, kernel)
@@ -32,10 +33,10 @@ module MB
             @x = Array.new(channels) { |c| ring[(c * @size)...((c + 1) * @size)].to_a }
             @d = Array.new(channels) { |c| copy[(c * @copy_size)...((c + 1) * @copy_size)].to_a }
             SETTINGS.each { |name, i| instance_variable_set(:"@#{name}", settings[i]) }
-            STATE.each { |name, i| instance_variable_set(:"@s_#{name}", state[i]) }
-            # (the attack detector's levels: now, highest, last highest, held)
-            @wide = [@s_wide, @s_wide_top, @s_wide_last, @s_wide_held]
-            @high = [@s_high, @s_high_top, @s_high_last, @s_high_held]
+            STATE.each { |name, i|
+              size = STATE_SIZES[name]
+              instance_variable_set(:"@s_#{name}", size == 1 ? state[i] : state[i...(i + size)].to_a)
+            }
             @decimate = @decimate.to_i
             @template = @template.to_i
             @fine = @fine.to_i
@@ -82,9 +83,7 @@ module MB
               @ring[(c * @size)...((c + 1) * @size)] = @x[c]
               @copy[(c * @copy_size)...((c + 1) * @copy_size)] = @d[c]
             end
-            @s_wide, @s_wide_top, @s_wide_last, @s_wide_held = @wide
-            @s_high, @s_high_top, @s_high_last, @s_high_held = @high
-            STATE.each { |name, i| @state[i] = instance_variable_get(:"@s_#{name}") }
+            STATE.each { |name, i| Array(instance_variable_get(:"@s_#{name}")).each_with_index { |v, k| @state[i + k] = v } }
           end
 
           # +v+ rounded to a float32.
@@ -124,49 +123,71 @@ module MB
             @s_n = (n + 1).to_f
             @s_rest = r == 1 ? @s_rest + 1.0 : 0.0
 
-            wide = rise(@wide, e)
-            high = rise(@high, eh)
-            if n % @grid.to_i == 0
-              hold(@wide)
-              hold(@high)
+            wide = rising(@s_wide, e)
+            high = rising(@s_high, eh)
+            if (wide > 0 || high > 0) && !ended && @s_seen < 0 && (@s_rises[0] < 0 || n - @s_rises[0] >= @apart)
+              @s_seen = n.to_f
+              @s_before = @s_wide[3..6].max
+              @s_steep = 0.0
             end
-            @s_since += 1.0
-            if (wide || high) && @s_since >= @holdoff
-              @s_since = 0.0
-              @s_pending = 1.0
-              @s_attack = n.to_f
-              @s_attacks += 1.0
+            @s_steep = 1.0 if @s_seen >= 0 && (wide == 2 || (high == 2 && @s_high[0] > 4.0 * @s_high_held))
+            if @s_seen >= 0 && n >= @s_seen + @watch
+              attack = @s_steep != 0 && @s_waiting < 3 && !pulse?(n)
+              push(@s_rises, @s_seen)
+              if attack
+                push(@s_attack, @s_seen)
+                push(@s_light, @s_wide[1] <= 2.0 * @s_before && @s_wide[2] <= 2.0 * @s_before ? 1.0 : 0.0)
+                @s_waiting += 1.0
+                @s_attacks += 1.0
+              end
+              @s_seen = -1.0
+            end
+            if n % @grid.to_i == 0
+              turn(@s_wide)
+              turn(@s_high)
+              held = @s_high_held * @fall
+              @s_high_held = @s_high[3] > held ? @s_high[3] : held
+              @s_high_held = 0.0 if @s_high_held < 1e-30
+            end
+            waiting = @s_waiting.to_i
+            if waiting > 0 && n >= @s_attack[waiting - 1] + @late
+              waiting -= 1
+              @s_waiting = waiting.to_f
+              @s_placed = 0.0
             end
 
-            guard = guard(r)
+            guard = guard(1)
             speed = r - 1.0
             @s_delay -= speed
             if @s_fade < 1
               @s_old -= speed
-            elsif !ended
+            else
               decide(r)
             end
-            @s_delay = guard if r > 1 && @s_delay < guard
+            @s_delay = guard if @s_delay < guard
             @s_delay = @max_delay if @s_delay > @max_delay
 
             a = 0.0
             b = 1.0
             fading = @s_fade < 1
             if fading
-              @s_old = guard if r > 1 && @s_old < guard
+              @s_old = guard if @s_old < guard
               @s_old = @max_delay if @s_old > @max_delay
               left = 1.0 - @s_fade
               fastest = 1.0 / @min_fade
               inc = @s_fade_inc
               if r > 1
-                room = @s_old - guard
+                room = @s_old - guard(r)
                 inc = room > 0 ? left * speed / room : fastest if inc * room < left * speed
               end
-              before = @s_attack - @pre - (n - @s_old)
-              if before > -@pre && @s_attack >= 0 && inc * before < left * r
-                inc = before > 0 ? left * r / before : fastest
+              if waiting > 0
+                coming = @s_attack[waiting - 1]
+                before = coming - @pre - (n - @s_old)
+                inc = before > 0 ? left * r / before : fastest if before > -@pre && inc * before < left * r
+                free = coming + @late - n - lead(coming, @s_attack[waiting], r, @s_light[waiting - 1] != 0)
+                inc = fastest if @s_placed == 0 && (free <= 0 || coming - @pre - (n - @s_delay) < r * free - 1.0)
               end
-              inc = fastest if inc > fastest || @s_pending != 0
+              inc = fastest if inc > fastest
               t = @s_fade + inc
               @s_fade = t < 1 ? t : 1.0
               t = @s_fade
@@ -189,22 +210,67 @@ module MB
             return true unless ended
             far = @s_delay > @late ? @s_delay : @late
             far = @s_old if fading && @s_old > far
-            n - far < @s_end + (r == 1 ? 0.0 : guard)
+            n - far < @s_end + (r == 1 ? 0.0 : guard(r))
           end
 
-          def rise(l, e)
+          def rising(l, e)
             l[0] += (e - l[0]) * @level_coeff
             l[0] = 0.0 if l[0] < 1e-30
             l[1] = l[0] if l[0] > l[1]
-            l[0] > 4.0 * l[3] + 1e-7
+            return 0 unless l[0] > 4.0 * l[3..4].max + 1e-7
+            l[0] > 4.0 * l[3..6].max + 1e-7 ? 2 : 1
           end
 
-          def hold(l)
-            held = l[3] * @fall
-            l[3] = l[2] > held ? l[2] : held
-            l[3] = 0.0 if l[3] < 1e-30
-            l[2] = l[1]
-            l[1] = 0.0
+          def turn(l)
+            l.insert(1, 0.0).pop
+          end
+
+          def push(list, v)
+            list.unshift(v).pop
+          end
+
+          def slope(x, i)
+            sum = 0.0
+            4.times { |j| sum += x[(i - j) & @mask] - x[(i - 4 - j) & @mask] }
+            sum
+          end
+
+          def pulse?(n)
+            same = 0
+            @s_rises.each do |rise|
+              break if rise < 0 || n - @watch.to_i - rise > @pulses
+              same += 1 if same?(n, rise.to_i + @watch.to_i)
+              return true if same == 2
+            end
+            false
+          end
+
+          def same?(n, at)
+            half = @alike.to_i / 2
+            lags = 2 * @wobble.to_i + 1
+            from = at + @wobble.to_i
+            cross = Array.new(lags, 0.0)
+            energy = Array.new(lags, 0.0)
+            @channels.times do |c|
+              x = @x[c]
+              now = Array.new(half) { |i| slope(x, n - 2 * i) }
+              past = Array.new(2 * half + lags - 1) { |i| from - i <= n ? slope(x, from - i) : 0.0 }
+              lags.times do |l|
+                a = [0.0, 0.0, 0.0, 0.0]
+                b = [0.0, 0.0, 0.0, 0.0]
+                i = 0
+                while i < half
+                  u = now[i]
+                  v = past[l + 2 * i]
+                  a[i & 3] += u * v
+                  b[i & 3] += u * u + v * v
+                  i += 1
+                end
+                cross[l] += a[0] + a[1] + a[2] + a[3]
+                energy[l] += b[0] + b[1] + b[2] + b[3]
+              end
+            end
+            lags.times.any? { |l| 2.0 * cross[l] > SAME * energy[l] }
           end
 
           def guard(rate)
@@ -220,6 +286,8 @@ module MB
             dmin = d.floor
             return x[(base - dmin) & @mask] if d == dmin && rate <= 1
 
+            room = (d - 1.0) / @half
+            rate = room if rate > room
             fc = rate > 1 ? 1.0 / (rate < @max_rate ? rate : @max_rate) : 1.0
             support = @half / fc
             kmin = (d - support).ceil
@@ -256,29 +324,72 @@ module MB
             @s_jumps += 1.0
           end
 
+          def place(at, due, r, light, length)
+            now = @s_n - 1.0
+            dly = @s_delay
+            to = (now - at) + r * due
+            least = guard(1)
+            to = least if to < least
+            if light && r != 1
+              return if (to - dly).abs <= @near * r
+              to, rho = near(dly, to, least, @near * r)
+            else
+              rho = likeness(now.to_i - dly.to_i, now.to_i - to.to_i)
+            end
+            jump(to, rho, length) if (to - dly).abs >= 1.0 || (r == 1 && to != dly)
+          end
+
+          def lead(at, before, r, light)
+            lead = @hit_fade + @pre / (r < 1 ? r : 1.0) + (light ? @near : 0.0)
+            if before >= 0
+              most = 0.6 * (at - before) / r
+              most = 1.5 * @min_fade if most < 1.5 * @min_fade
+              lead = most unless lead < most
+            end
+            lead < @late ? lead : @late
+          end
+
           def decide(r)
             now = @s_n - 1.0
             dly = @s_delay
-
-            if @s_pending != 0
-              @s_pending = 0.0
-              gone = now - @s_attack
-              if gone < @late
-                to = gone + r * (@late - gone)
-                guard = guard(r)
-                to = guard if to < guard
-                if @wide[0] <= 2.0 * @wide[3] && r != 1
-                  to, rho = near(dly, to, guard, @near * r)
-                else
-                  rho = likeness(now.to_i - dly.to_i, now.to_i - to.to_i)
+            pos = now - dly
+            ended = @s_end >= 0
+            waiting = @s_waiting.to_i
+            coming = waiting > 0 ? @s_attack[waiting - 1] : -1.0
+            played = @s_attack[waiting]
+            free = 1e9
+            if waiting > 0
+              return if @s_placed != 0
+              light = @s_light[waiting - 1] != 0
+              due = coming + @late - now
+              free = due - lead(coming, played, r, light)
+              if free <= 0
+                @s_placed = 1.0
+                place(coming, due, r, light, @hit_fade < 0.7 * due ? @hit_fade : 0.7 * due)
+                return
+              end
+              room = coming - @pre - pos
+              if room < r * free && dly != @late
+                to = (now - coming) + r * due
+                back = pos - played - @pre
+                if played < 0 || now - to >= played + @pre
+                  place(coming, due, r, light, @xfade < free ? @xfade : free)
+                  return
                 end
-                jump(to, rho, @xfade) if (to - dly).abs >= 1.0 || (r == 1 && to != dly)
+                least = r * free - room
+                least = back if least > back
+                least = @min_lag if least < @min_lag
+                if free > @min_fade && back >= least
+                  lag, rho = search(dly, least, back, -1)
+                  length = fade_length(r)
+                  jump(dly + lag, rho, length < 0.5 * free ? length : 0.5 * free)
+                end
                 return
               end
             end
 
             if @s_rest > 0
-              if dly != @late && @s_rest >= @rest_time
+              if dly != @late && @s_rest >= @rest_time && !ended
                 must = @s_rest >= @rest_max
                 if must || @s_rest % @rest_time == 0
                   rho = likeness(now.to_i - dly.to_i, now.to_i - @late.to_i)
@@ -288,24 +399,27 @@ module MB
               return
             end
 
-            pos = now - dly
-            if r > 1
+            return if free < @min_fade
+            if r > 1 && !ended
               length = fade_length(r)
-              if dly <= guard(r) + (r - 1.0) * length
+              watch = r * (@watch + @min_fade)
+              if dly <= [guard(r) + (r - 1.0) * length, watch].max
                 hi = @window
-                hi = pos - @s_attack - @pre if @s_attack >= 0 && pos > @s_attack && pos - @s_attack - @pre < hi
+                hi = pos - played - @pre if played >= 0 && pos > played && pos - played - @pre < hi
                 hi = @min_lag if hi < @min_lag
                 lag, rho = search(dly, @min_lag, hi, -1)
                 most = 0.7 * lag / (r - 1.0)
-                jump(dly + lag, rho, length < most ? length : most)
+                length = most unless length < most
+                jump(dly + lag, rho, length < free ? length : free)
               end
             elsif r < 1 && dly >= @window + guard(r)
-              hi = dly - guard(r)
+              hi = dly - [r * @late, guard(1)].max
               hi = @window if hi > @window
-              hi = @s_attack - pos - @pre if @s_attack > pos && @s_attack - pos - @pre < hi
+              hi = coming - pos - @pre if waiting > 0 && coming - pos - @pre < hi
+              hi = @s_end - @late - pos if ended && @s_end - @late - pos < hi
               if hi >= @min_lag
                 lag, rho = search(dly, @min_lag, hi, 1)
-                jump(dly - lag, rho, @xfade)
+                jump(dly - lag, rho, @xfade < free ? @xfade : free)
               end
             end
           end
@@ -346,13 +460,14 @@ module MB
             last = (to + reach).floor
             best = to.to_i
             top = -2.0
+            step = [@decimate * (reach / (@near + 1.0)).ceil, 1].max
             try = ->(q) {
               z = likeness(p, now - q)
               top, best = z, q if z > top
             }
-            from.step(last, @decimate, &try)
+            from.step(last, step, &try)
             middle = best
-            ((middle - @decimate + 1)...(middle + @decimate)).each { |q| try.(q) if q >= from && q <= last }
+            ((middle - step + 1)...(middle + step)).each { |q| try.(q) if q >= from && q <= last }
             [best + part, top]
           end
 

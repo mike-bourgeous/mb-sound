@@ -160,6 +160,17 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       end
     end
 
+    # (the review's: the tap was moved to make room for the wider sinc)
+    it 'has no click where a small shift leaps to a big one, wherever it leaps' do
+      x = sine(200, 24_000) * 0.5
+      [0.5, 1].each do |st|
+        (3_000..16_000).step(157) do |at|
+          y = collect(play(x).pitch_shift(play(Array.new(24_000) { |i| i < at ? st : 24.0 })), 20_000)
+          expect(y[700..].diff.abs.max).to be < 2 * Math::PI * 200 / 48000 * 0.5 * 4.2, "#{st} to 24 at #{at}: #{y[700..].diff.abs.max}"
+        end
+      end
+    end
+
     it 'keeps its last amount when the node giving it ends' do
       x = sine(440) * 0.5
       y = collect(play(x).pitch_shift(play(Array.new(1000, 7.0))), 96000)
@@ -202,23 +213,109 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       end
     end
 
-    it 'hears a hat over a bass drum, close to its time, and leaves the bass drum whole' do
-      n = 96_000
-      starts = (1..6).map { |k| k * 12_034 }
-      bed = sine(137, n) * 0.5
-      hats = bursts(starts, n)
-      hats[1..] = hats[1..] - hats[0...-1]
-      node = play(bed + hats * 0.3).pitch_shift(-5)
-      collect(node, n)
-      expect(node.link[:attacks]).to eq(7) # (and the bed's own start)
+    # Onsets of the sharp hits of #strokes in +y+: where the peak of a
+    # millisecond is over a third of the loudest and three times what it was in
+    # the 5 ms before; in ms.
+    def onsets(y)
+      peaks = Numo::DFloat.cast(y[0...(y.length / 48 * 48)]).abs.reshape(y.length / 48, 48).max(1).to_a
+      top = peaks.max
+      found = (5...peaks.length).select { |i| peaks[i] > top / 3 && peaks[i] > 3 * peaks[(i - 5)..(i - 2)].max }
+      found.reject { |i| found.include?(i - 1) || found.include?(i - 2) }
     end
 
-    it "takes a low saw's pulses for one sound" do
-      [30, 41.2, 55].each do |f|
-        node = f.hz.saw.at(0.5).pitch_shift(-5)
-        collect(node, 96_000)
-        expect(node.link[:attacks]).to eq(1), "#{f} Hz: #{node.link[:attacks]}"
+    # Noise strokes of 6 ms, no two alike, one starting every ms of +at+
+    # (at the levels +levels+, or 1).
+    def strokes(at, n, levels: nil)
+      rng = Random.new(7)
+      x = Numo::DFloat.zeros(n)
+      at.each_with_index { |ms, k| 300.times { |i| x[ms * 48 + i] += (rng.rand * 2 - 1) * Math.exp(-i / 60.0) * (levels ? levels[k] : 1) } }
+      x
+    end
+
+    # (the review's: hits under about 45 ms apart were lost going down,
+    # doubled going up, and late)
+    it 'plays every hit of a fast roll once and on time' do
+      [27, 36, 43, 54].each do |gap|
+        at = Array.new(14) { |k| 60 + k * gap }
+        x = strokes(at, 48 * (at[-1] + 100))
+        [-24, -12, -5, 0, 4, 7].each do |st|
+          node = play(x).pitch_shift(st)
+          heard = onsets(collect(node, x.length))
+          expect(heard.length).to eq(14), "#{gap} ms by #{st}: #{heard}"
+          expect(heard.zip(at).map { |h, a| (h - a - 12).abs }.max).to be <= 1, "#{gap} ms by #{st}: #{heard}"
+        end
       end
+    end
+
+    it 'plays both strokes of a flam, 12 ms late' do
+      [15, 20, 29].each do |gap|
+        x = strokes([100, 100 + gap], 14_400, levels: [0.6, 1])
+        [-24, -12, -5, 4, 7, 12].each do |st|
+          heard = onsets(collect(play(x).pitch_shift(st), 14_400))
+          expect(heard.length).to eq(2), "#{gap} ms by #{st}: #{heard}"
+          expect((heard[0] - 112).abs).to be <= 1, "#{gap} ms by #{st}: #{heard}"
+          expect((heard[1] - 112 - gap).abs).to be <= 1, "#{gap} ms by #{st}: #{heard}"
+        end
+      end
+    end
+
+    it 'keeps a hit on time when the shift changes before it plays' do
+      x = strokes([200], 14_400)
+      [[12, -12], [12, 0], [0, 12], [-24, 24], [24, -24]].each do |from, to|
+        [1, 4].each do |after|
+          amount = Array.new(14_400) { |i| i < (200 + after) * 48 ? from : to }
+          heard = onsets(collect(play(x).pitch_shift(play(amount)), 14_400))
+          expect(heard.length).to eq(1)
+          expect((heard[0] - 212).abs).to be <= 1, "#{from} to #{to} after #{after} ms: #{heard}"
+        end
+      end
+    end
+
+    it 'hears a hat over a bass note, within 3 ms of its time, and keeps the note whole' do
+      n = 96_000
+      at = (1..6).map { |k| k * 251 }
+      bed = sine(137, n) * 0.5
+      hats = strokes(at, n)
+      hats[1..] = hats[1..] - hats[0...-1]
+      [-5, 7].each do |st|
+        node = play(bed + hats * 0.25).pitch_shift(st)
+        y = Numo::DFloat.cast(collect(node, n))
+        expect(node.link[:attacks]).to eq(7) # (and the bed's own start)
+
+        # The hats: the slope of the slope, where the note is 60 dB down
+        sharp = y.diff.diff
+        at.each do |ms|
+          late = (5...20).find { |i| sharp[((ms + i) * 48)...((ms + i + 1) * 48)].abs.max > 0.06 }
+          expect(late).to be_between(8, 15), "by #{st}, hat at #{ms}: #{late}"
+        end
+
+        # The note's level, by its own phase, over every 21 ms (3 periods)
+        turn = Numo::DComplex::Math.exp(Numo::DComplex.cast(seconds(n)) * Complex(0, -2 * Math::PI * 137 * ratio(st)))
+        note = y * turn
+        levels = (20...90).map { |k| 2 * note[(k * 1024)...((k + 1) * 1024)].mean.abs }
+        expect(levels.min).to be > 0.42, "by #{st}: #{levels.min}"
+        expect(levels.max).to be < 0.55
+      end
+    end
+
+    it "takes a low tone's pulses for one sound" do
+      pulses = ->(f) { ((seconds(96_000) * f) % 1.0).lt(0.1).then { |b| Numo::DFloat.cast(b) } * 0.5 }
+      [30, 41.2, 55].each do |f|
+        { saw: f.hz.saw.at(0.5), pulses: play(pulses.(f)) }.each do |name, sound|
+          node = sound.pitch_shift(-5)
+          collect(node, 96_000)
+          # (the second pulse could still be a flam)
+          expect(node.link[:attacks]).to be <= 2, "#{name} #{f} Hz: #{node.link[:attacks]}"
+        end
+      end
+      [73.4.hz.saw.lp4(800, resonance: 0.5), 65.4.hz.square.lp4(1500)].each do |bass|
+        node = bass.at(0.4).pitch_shift(-5)
+        collect(node, 96_000)
+        expect(node.link[:attacks]).to be <= 2
+      end
+      node = (110.hz.saw + 130.8.hz.saw + 164.8.hz.saw).at(0.2).pitch_shift(-5)
+      collect(node, 96_000)
+      expect(node.link[:attacks]).to be <= 3
     end
   end
 
@@ -268,6 +365,28 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       end
     end
 
+    # (the review's: shifted two octaves down, the last 25 ms went back to
+    # the original pitch)
+    it 'keeps the interval to the end of a sound that stops at full level' do
+      [-24, -12, -5].each do |st|
+        (22_000..24_000).step(400) do |n|
+          y = collect(play(sine(400, n) * 0.5).pitch_shift(st), 100_000)
+          # (the time from one upward crossing, through a full swing down, to
+          # the next, after the end)
+          ups = []
+          low = false
+          y[n..].to_a.each_with_index { |v, i|
+            low = true if v < -0.25
+            next unless low && v > 0
+            ups << i
+            low = false
+          }
+          periods = ups.each_cons(2).map { |a, b| b - a }
+          expect(periods.min || 1000).to be > 120 / ratio(st) * 0.6, "#{st}, #{n}: #{periods}"
+        end
+      end
+    end
+
     it 'may sleep once the taps can reach only silence' do
       x = Numo::SFloat.zeros(48000)
       x[0...4800] = sine(300, 4800) * 0.5
@@ -293,7 +412,7 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
 
   describe 'the kernel' do
     def kernel_case(st, mix, channels: 1, blocks: 30)
-      x = bursts([900, 5000, 9100], 30 * 400) + sine(83, 30 * 400) * 0.3
+      x = bursts([900, 5000, 6100, 6600, 9100], 30 * 400) + sine(83, 30 * 400) * 0.3
       nodes = Array.new(channels) { |c| play(x * (1 - 0.4 * c)) }
       input = channels == 1 ? nodes[0] : MB::Sound.channels(*nodes)
       b = input.pitch_shift(st.respond_to?(:call) ? st.call : st, mix: mix.respond_to?(:call) ? mix.call : mix)
@@ -333,8 +452,16 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       bad[described_class::STATE[:delay]] = 1e9
       expect { run.(state: bad) }.to raise_error(ArgumentError, /out of range/)
       bad = settings.dup
-      bad[described_class::SETTINGS[:max_delay]] = 1e9
+      bad[described_class::SETTINGS[:max_delay]] = 1e5
       expect { run.(settings: bad) }.to raise_error(ArgumentError, /don't fit/)
+      { min_lag: -1e6, near: 1e12, alike: 1e6, wobble: 1e6, late: Float::NAN, rest_time: 0, template: 5000 }.each do |name, v|
+        bad = settings.dup
+        bad[described_class::SETTINGS[name]] = v
+        expect { run.(settings: bad) }.to raise_error(ArgumentError, /don't fit|out of range/), name.to_s
+      end
+      bad = state.dup
+      bad[described_class::STATE[:waiting]] = 40
+      expect { run.(state: bad) }.to raise_error(ArgumentError, /out of range/)
     end
   end
 
