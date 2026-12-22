@@ -253,8 +253,10 @@ module MB
         # The beater click: noise through a 1-8 kHz bandpass (+attack_tone+)
         # under a +attack_decay+ envelope, +attack_delay+ after the hit,
         # built at level 1 and scaled, so its settings are live knobs even
-        # while the level is 0.
+        # while a level knob is at 0.  A level that is the number 0 builds
+        # none.
         def beater(h, k)
+          return 0 if k[:attack] == 0
           burst = h.noise(decay: k[:attack_decay], attack: 0.0001, bandpass: Drums.exp2(k[:attack_tone] * 3) * 1000, quality: 0.6)
           burst.delay(k[:attack_delay], max_delay: 0.01, smooth: false) * (k[:attack] * BEATER_GAIN)
         end
@@ -278,8 +280,10 @@ module MB
         # +x+ plus its room: two networks (ROOM_SIZES) crossfaded by
         # +room_size+, highpassed at +room_tone+, their tails shortened to
         # +room_decay+ by a decay envelope on each wet gain (decays add as
-        # rates: 1 / room_decay = 1 / network + 1 / envelope).
+        # rates: 1 / room_decay = 1 / network + 1 / envelope).  +x+ alone
+        # when the room is the number 0.
         def roomed(h, x, k)
+          return x if k[:room] == 0
           d = k[:room_decay]
           tail = h.env(d * ROOM_NETWORK_DECAY / (d * -1 + ROOM_NETWORK_DECAY), attack: 0, velocity: false) * k[:room]
           wets = [tail * (k[:room_size] * -1 + 1), tail * k[:room_size]]
