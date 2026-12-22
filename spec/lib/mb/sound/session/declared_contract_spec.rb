@@ -512,6 +512,29 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect([knob.spec.param.range.length, knob.spec.choice(knob.latest_value)]).to eq([3, :a])
   end
 
+  # (on trunk before live knobs M5 the new line's numbers came at once, under
+  # the old sound: a filter at 0 Hz until the bar, and after an undo too)
+  it 'lands a retyped line\'s numbers with its sound: an LFO in the cutoff, halved, undone, and redone' do
+    [->(l) { l * 0.5 }, ->(l) { l + 300 }].each do |change|
+      riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
+      patch = ->(v) { v.hz.saw.lp4(2.hz.lfo.at(400..1200)) * v.amp_env(0.01, 0.1, 0.5, 0.05) }
+      again = ->(v) { v.hz.saw.lp4(change.(2.hz.lfo.at(400..1200))) * v.amp_env(0.01, 0.1, 0.5, 0.05) }
+      levels = [true, false].map { |cells|
+        MB::Sound::Session::Containers.every_track = cells
+        MB::Sound.rewind
+        MB::Sound.seed(1)
+        out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+        s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+        steps = [-> { MB::Sound.track(:x, riff, &patch); MB::Sound.bg(:x) }, -> { MB::Sound.track(:x, riff, &again) }, -> { MB::Sound.undo }, -> { MB::Sound.redo! }]
+        steps.each { |f| MB::Sound::Session.with_context(session: s, &f); 40.times { s.process_buffer } }
+        s.close
+        x = Numo::DFloat.cast(out.captured[0])
+        (0...8).map { |i| 10 * Math.log10((x[i * 16000...(i + 1) * 16000]**2).mean) }
+      }
+      levels[0].zip(levels[1]).each_with_index { |(a, b), i| expect(a).to be_within(0.5).of(b), "part #{i}: #{a.round(1)} dB on a track, #{b.round(1)} in a script" }
+    end
+  end
+
   it 'plays an LFO made outside the voices with its range in every voice, and in an effect after them' do
     lp4 = ->(v, l) { v.hz.saw.lp4(l) }
     { 'lp4' => [lp4, 400..1200], 'its resonance' => [->(v, l) { v.hz.saw.lp4(900, resonance: l) }, 0.2..0.9],
