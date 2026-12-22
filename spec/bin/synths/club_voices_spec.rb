@@ -128,7 +128,7 @@ RSpec.describe('bin/synths/club_voices.rb') do
   end
 
   # (key sync restarting a sounding oscillator steps the wave: a click)
-  %i[garage_bass rumble log_drum].each do |name|
+  %i[garage_bass bleep rumble log_drum].each do |name|
     it "glides #{name} between touching notes without a step" do
       # The largest sample-to-sample step around the second of two touching
       # notes, against the same note struck from silence
@@ -181,8 +181,8 @@ RSpec.describe('bin/synths/club_voices.rb') do
     expect(still.max / still.min).to be < 1.1
   end
 
-  it 'echoes the dub chord a dotted eighth later, and not with echo at 0' do
-    %i[dub_chord].each do |name|
+  it 'echoes the bleep and the dub chord a dotted eighth later, and not with echo at 0' do
+    %i[bleep dub_chord].each do |name|
       note = -> { patch_notes([69, 0, 0.1, 0.9]) }
       after = ->(**k) { rms_db(seconds(render(name, 0.6, source: note.(), decay: 0.2, **k)[0], 0.375, 0.45)) }
       expect(after.(echo: 0.6)).to be > after.(echo: 0.0) + 20

@@ -28,6 +28,8 @@
 #   dub_chord    a chord through a wandering band into its own dark echoes
 #   hypno_pluck  an FM pluck whose brightness and length swing in 5 and 7
 #                sixteenths: one repeated note keeps changing
+#   bleep        a pure tone that drops onto each note, sine to square, with
+#                an echo: one voice
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -308,6 +310,30 @@ module MB::Sound
           low = (v.hz.transpose(-12).triangle * amp * 0.2).softclip(0.5, 0.95)
           high + channels(low, low)
         }
+      },
+    },
+
+    bleep: {
+      about: 'A bleep: a pure tone dropping onto each note, from a sine to a square on one knob, with its own echo; ' \
+             'one voice, gliding between touching notes; the wheel and aftertouch bring vibrato',
+      tags: %i[lead techno house pure echo],
+      knobs: {
+        tone: [0.35, 0.0..1.0, 'Wave: 0 a sine, 0.5 hollow, 1 a square (velocity adds to it)'],
+        blip: [12.0, 0.0..36.0, 'Semitones the pitch falls onto each note'],
+        decay: [0.7, 0.05..5.0, 'Seconds the level takes to fall to its held share', CLUB_SECONDS],
+        hold: [0.4, 0.0..1.0, 'Level kept while the key is held: 0 a pluck, 1 steady'],
+        glide: [0.04, 0.0..0.5, 'Glide between touching notes in seconds'],
+        echo: [0.25, 0.0..0.9, 'Level and length of the echo (0: dry)'],
+      },
+      build: ->(midi, k) {
+        waves = wavetable_of(:sine, [1, 0.06, 0.3, 0, 0.12, 0, 0.05], [1, 0.12, 0.45, 0, 0.28, 0, 0.2, 0, 0.15, 0, 0.12, 0, 0.1], normalize: nil)
+        synth(midi, voices: 1, legato: :touching) { |v|
+          f = v.hz.glide(k[:glide], legato: true).vibrato(5.6, depth: club_hand(v) * 0.6)
+          drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity.legato
+          shape = (k[:tone] * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2).legato).aclip(0, 1)
+          amp = v.env(0.002, k[:decay], k[:hold], 0.06, gm: false).sensitivity(0.4..1).legato
+          f.transpose(drop * k[:blip]).wavetable(waves, scan: shape).reset(v.trigger(legato: true)) * amp * 0.8
+        }.ping_pong(3.n16, feedback: k[:echo] * 0.7, wet: k[:echo] * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500)
       },
     },
   }.freeze
