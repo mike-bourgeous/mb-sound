@@ -240,6 +240,7 @@ module MB
           @states = @taps.map(&:network_read_state)
           @tap_lines = @taps.map(&:line)
           @filters = tap_filters(filters)
+          @qualities = @filters.flatten.to_h { |f| [f, f.respond_to?(:quality) ? f.quality : nil] }.compare_by_identity
           @filter_entries = nil
           build_filter_entries
         end
@@ -270,7 +271,9 @@ module MB
         # next block on, their states kept.
         def retune(list, hz)
           return if list.all? { |f| f.center_frequency == hz }
-          list.each { |f| f.set_parameters(f.filter_type, f.sample_rate, hz.to_f, quality: f.quality) }
+          # (the quality it was made with: a filter's own drifts when its rate
+          # changes, 0.7071 to 0.752 at 5 kHz)
+          list.each { |f| f.set_parameters(f.filter_type, f.sample_rate, hz.to_f, quality: @qualities.fetch(f)) }
           build_filter_entries
         end
 
