@@ -55,6 +55,36 @@ RSpec.describe(MB::Sound::Plan::Installation) do
     end
   end
 
+  # Knobs fixes 3 (the round's second adversarial review, finding 11): a
+  # Tee whose source is a branch (`y.get_sampler` for a branch y) told
+  # only y and its own Tee that it gained a reader; no installation holds a
+  # branch, so a fused source behind y kept its region (read from outside
+  # it, replanned, samples off)
+  describe 'a branch gaining a reader of its own' do
+    it 'rebuilds the region computing the source behind it, sample for sample with the unplanned twin' do
+      build = lambda {
+        s = src.new(seed: 3)
+        x = (s * 0.5 + 0.25) * 0.7
+        y = x.get_sampler
+        [s, y, ((y * 0.7) + (y * 0.3 - 0.1)).softclip(0.5, 1.0) * 0.9]
+      }
+      s1, y1, r1 = build.()
+      s2, y2, r2 = build.()
+      inst = MB::Sound::Plan.install(r1)
+      3.times { expect(r1.sample(256)).to eq(r2.sample(256)) }
+      z1 = y1.get_sampler
+      z2 = y2.get_sampler
+      expect(inst.stale_here?).to eq(true)
+      expect {
+        4.times do
+          expect(r1.sample(256)).to eq(r2.sample(256))
+          expect(z1.sample(256)).to eq(z2.sample(256))
+        end
+      }.not_to output.to_stderr
+      expect(s1.position).to eq(s2.position)
+    end
+  end
+
   describe 'region finding' do
     it 'fuses a chain into one region whose root is the output' do
       g = (src.new(seed: 1) * 2 + src.new(seed: 2) * 3) * 0.5

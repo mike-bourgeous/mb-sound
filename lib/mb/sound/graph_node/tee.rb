@@ -528,6 +528,11 @@ module MB
           # needn't rebuild; see Plan::Installation#branch_added)
           Plan.changed(self, structure: :branch)
           Plan.changed(@source, structure: :branch)
+          # (a Tee of a branch: the node behind the branch gained the
+          # reader, and a region may compute it; no installation holds a
+          # branch.  Knobs fixes 3, the round's second adversarial review,
+          # finding 11: its region kept running, read from outside it)
+          Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
 
           branch
         end
