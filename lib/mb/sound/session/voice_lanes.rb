@@ -25,7 +25,9 @@ module MB
             @nested = by_synth { |s| @whole[s].map { |order| order.grep(MB::Sound::Synth).select { |x| @whole.key?(x) } } }
             @own = by_synth { |s| @whole[s].each_with_index.map { |order, i| without(order, @nested[s][i]) } }
             @group = by_synth { |s| [s] }
-            @inner = by_synth { |s| gather(s) }
+            @inner = {}.compare_by_identity
+            within = @nested.each_value.with_object({}.compare_by_identity) { |lanes, h| lanes.each { |l| l.each { |s| h[s] = true } } }
+            @synths.each { |s| gather([s]) unless within.key?(s) }
             @routes = {}.compare_by_identity
             @keys = {}.compare_by_identity
           end
@@ -52,9 +54,10 @@ module MB
 
           # Names every synth's nodes: +order+ lists the Synths from the
           # output, and +chain+ the keys of the nodes after them ([[node, key],
-          # ...]).  The first keeps what it has alone.
-          def name(order, chain)
-            used = nil
+          # ...]).  The first keeps what it has alone, unless they are +hidden+
+          # (the graph shows none of them): then the chain's names go first.
+          def name(order, chain, hidden: false)
+            used = hidden ? Routes.beginnings(chain.map(&:last)) : nil
             given = {}.compare_by_identity
             nested_too(order.select { |s| @whole.key?(s) }).each do |s|
               r = routes(s)
@@ -86,18 +89,22 @@ module MB
             order.reject { |n| inside.key?(n) }
           end
 
-          # Groups the copies of each synth in +synth+'s voices, by their
-          # place in the voice, and returns the first voice's.
-          def gather(synth)
-            lists = @own[synth].each_with_index.map { |order, i|
-              next [] if @nested[synth][i].empty?
-              @container.routes_of(order).places.keys.grep(MB::Sound::Synth) | order.grep(MB::Sound::Synth)
+          # Groups the copies of each synth in the voices of +copies+ (one
+          # synth, or its copies in another's voices), by their place in the
+          # voice, and those in them.
+          def gather(copies)
+            copies.each { |s| @group[s] = copies }
+            lists = copies.flat_map { |s|
+              @own[s].each_with_index.map { |order, i|
+                next [] if @nested[s][i].empty?
+                @container.routes_of(order).places.keys.grep(MB::Sound::Synth) | order.grep(MB::Sound::Synth)
+              }
             }
-            lists[0].each_with_index do |s, at|
-              copies = lists.filter_map { |l| l[at] }.uniq(&:__id__)
-              copies.each { |x| @group[x] = copies }
-            end
-            lists[0]
+            @inner[copies[0]] = lists.flatten
+            (lists.map(&:length).max || 0).times { |at|
+              list = lists.filter_map { |l| l[at] }.uniq(&:__id__).reject { |s| @group[s].length > 1 }
+              gather(list) unless list.empty?
+            }
           end
 
           # +order+ with the synths in each one's voices after it; those not
@@ -108,7 +115,7 @@ module MB
               s = @group[s][0]
               next if seen.key?(s)
               seen[s] = true
-              @group[s].flat_map { |x| @inner[x] }.each(&visit)
+              @inner[s]&.each(&visit)
             }
             order.each(&visit)
             leaders.each(&visit)

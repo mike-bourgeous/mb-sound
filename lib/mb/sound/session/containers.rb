@@ -127,7 +127,7 @@ module MB
           # (weak: a container never keeps a build alive; research-knobs-s1
           # found every build's synth kept, 430 KB a lane each)
           @lane_keys = ObjectSpace::WeakKeyMap.new
-          @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted as they built; live knobs M4 wires member cables into their lanes)
+          @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
           @comparing = nil
@@ -579,8 +579,9 @@ module MB
         # counts on from what each would have alone (#past_lanes); and
         # another synth's names count on where one is taken (`synth(c) {
         # ...lp4(9000) } + synth(c) { ...lp4(500) }`: :"lead/lp4/cutoff" and
-        # :"lead/lp4[1]/cutoff").  So adding a synth renames nothing that was
-        # there, and code printed from the graph names it alike.  A synth
+        # :"lead/lp4[1]/cutoff").  So adding a synth never renames another's
+        # numbers, and code printed from the graph names it alike (a chain
+        # after them does count past a word only the new one has).  A synth
         # built inside another's voices is one synth, a copy in each voice.
         def adopt(graph, waiting = [])
           roots = graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)
@@ -594,11 +595,12 @@ module MB
           end
 
           # (one the graph doesn't have was built and thrown away; where it
-          # has none of them, what the patch returned hides them)
-          waiting = waiting.reject(&:prepared?)
+          # has none of them, what the patch returned may hide them, so they
+          # are named too, after everything it shows)
           here = synths.each_with_object({}.compare_by_identity) { |s, h| h[s] = true }
           mine = waiting.select { |s| here.key?(s) }
-          mine = waiting if mine.empty?
+          mine = waiting if (hidden = mine.empty?)
+          mine.each(&:release_lanes)
           lanes = VoiceLanes.new(self, mine)
           inside = lanes.nodes
           # (a Synth built outside a container, a console player's: its
@@ -610,10 +612,12 @@ module MB
           synths.each { |s| s.lane_graphs.each { |g| g.each { |n| inside[n] = true } } if s.prepared? }
           chain = order.reject { |n| inside.key?(n) }
           routes = routes_of(chain)
-          keys = past_lanes(keys_for(chain, routes), lanes.alone)
-          lanes.name(routes.places.keys.grep(MB::Sound::Synth) | mine, keys)
-          adopt_lanes(lanes)
+          keys = past_lanes(keys_for(chain, routes), hidden ? [] : lanes.alone)
+          lanes.name(routes.places.keys.grep(MB::Sound::Synth) | mine, keys, hidden: hidden)
+          # (every synth's old names before any takes a line by its new one)
+          lanes.keys.each { |s, list| legacy_paths!(list, lanes.orders(s)[0], whole: lanes.whole(s)) if lanes.first?(s) }
           legacy_paths!(keys, chain, after: true)
+          adopt_lanes(lanes)
           adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
@@ -660,7 +664,6 @@ module MB
         # another's voices first, as they were built.
         def adopt_lanes(lanes)
           lanes.keys.each do |synth, keys|
-            legacy_paths!(keys, lanes.orders(synth)[0], whole: lanes.whole(synth)) if lanes.first?(synth)
             @adopted[synth] = true
             lane0 = @lane_keys[synth] = keys.map { |n, k| [n.class, k] }
             made = GraphNode::Tee.collect_branches {
@@ -1288,12 +1291,31 @@ module MB
           "#{twins[head]}#{rest}"
         end
 
+        # The knob of an old set's line for the twin of +path+ that nothing
+        # there took (the first synth has no such number), renamed +kname+;
+        # or nil.
+        def twin_line(path, kname)
+          from = @lock.synchronize {
+            t = twin_of(path) or return nil
+            next if @entries.key?(t.to_sym)
+            from = Name.join(@name, t).to_s
+            next unless @saved.delete?(from)
+            @saved << kname.to_s
+            (@lined ||= {})[t] = path
+            @saved_written[kname.to_s] = @saved_written.delete(from) if @saved_written&.key?(from)
+            from
+          } or return
+          @session.knob_named(from.to_sym)&.tap { |k| @session.rename_knob(k, kname.to_sym, quiet: true) }
+        end
+
         # Starts new cell +k+ at +path+ where an old set's line for its twin
-        # has the twin.
+        # has the twin, with the line's range.
         def start_as_twin(k, path, param)
-          twin = @lock.synchronize { (t = twin_of(path)) && @lined&.include?(t) ? t : nil } or return
+          twin = @lock.synchronize { (t = twin_of(path)) && @lined&.[](t) } or return
           t = @session.knob_named(Name.join(@name, twin)) or return
           v = t.latest_value
+          old = t.spec.param
+          @session.respec_sound(k, range: old.range, curve: old.curve) if !param.choices? && old.type == param.type
           if param.choices?
             v = (t.spec.choices? && param.range.index(t.spec.choice(v))&.to_f) or return
           else
@@ -2169,13 +2191,13 @@ module MB
         def cell(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
-          k = @session.knob_named(kname)
+          k = @session.knob_named(kname) || twin_line(path, kname)
           if k
             c = k.cell
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
             saved = c.nil? && @lock.synchronize {
               @mismatches&.reject! { |d| d.is_a?(Lost) && d.path == kname }
-              @saved.delete?(kname.to_s)&.tap { (@lined ||= Set.new) << path if @legacy }
+              @saved.delete?(kname.to_s)&.tap { (@lined ||= {})[path] = path if @legacy }
             }
             sw = saved ? @lock.synchronize { @saved_written&.delete(kname.to_s) } : nil
             if param.choices? && k.spec.choices? && c.nil? && saved

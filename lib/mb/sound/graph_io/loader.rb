@@ -1121,7 +1121,11 @@ module MB
         def legacy_path(p)
           return p unless p.is_a?(Symbol) && p.to_s.include?('/')
           c = @session.container?(Session::Name[p].owner.to_sym)
-          c&.legacy? ? c.translate(p) : p
+          return p unless c&.legacy?
+          t = c.translate(p)
+          # (a number only the track's second synth has)
+          rel = c.relative(t).to_s
+          c.path?(rel) || c.ending_paths(rel).any? ? t : (c.twins(t).first || t)
         end
 
         # The other numbers path +p+ (as #legacy_path gave it) moved in an old
@@ -1137,7 +1141,13 @@ module MB
         # path's #twin_paths.
         def twin_lines(name, args)
           return [] unless @old_routes && %i[wire turn mute unmute unwire assign].include?(name)
-          twin_paths(args[0]).map { |t| [t, *args[1..]] }
+          twins = twin_paths(args[0])
+          if name == :assign && !twins.empty?
+            # (one controller moves one knob)
+            say_legacy("assign #{args[0].inspect} moves the first synth's now; #{twins.map(&:inspect).join(', ')} #{twins.length == 1 ? 'is a knob' : 'are knobs'} of #{twins.length == 1 ? 'its' : 'their'} own")
+            return []
+          end
+          twins.map { |t| [t, *args[1..]] }
         end
 
         # [level1, level2] of the track whose old init voice crossfade
@@ -1242,11 +1252,35 @@ module MB
           params << [:rest, rest] if rest
           pr.define_singleton_method(:arity) { arity }
           pr.define_singleton_method(:parameters) { |**| params }
-          pr.define_singleton_method(:graph_io_source) { source }
+          old = !!@old_routes
+          pr.define_singleton_method(:graph_io_source) { old ? loader.new_scene_text(b) : source }
           pr
         end
 
         public
+
+        # The text of an old set's scene block +b+ with its commands' paths as
+        # they are named now, so it saves as it plays (#legacy_paths): a line
+        # that moved two synths' numbers once for each.
+        def new_scene_text(b)
+          text = b.slice
+          start = b.location.start_offset
+          put = ->(s, from, len, with) { s.byteslice(0, from) + with + s.byteslice(from + len..) }
+          (b.body&.body || []).grep(Prism::CallNode).reverse_each do |st|
+            next unless %i[turn mute unmute].include?(st.name)
+            node = st.arguments&.arguments&.first
+            next unless node.is_a?(Prism::SymbolNode)
+            path = node.unescaped.to_sym
+            now = legacy_path(path)
+            others = twin_paths(now)
+            next if now == path && others.empty?
+            loc = st.location
+            nl = node.location
+            lines = [now, *others].map { |p| put.(st.slice, nl.start_offset - loc.start_offset, nl.length, p.inspect) }
+            text = put.(text, loc.start_offset - start, loc.length, lines.join('; '))
+          end
+          text
+        end
 
         # Runs a scene block's statements (see #scene_proc).
         def run_scene(body, scope)

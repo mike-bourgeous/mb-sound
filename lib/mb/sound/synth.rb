@@ -391,7 +391,7 @@ module MB
       # until the lanes are prepared (see #prepare_lanes).
       attr_reader :lane_roots
 
-      # True once plans and idle skipping are set up for the lanes.
+      # True once plans and idle skipping are set up for the lanes for good.
       def prepared?
         @lane_roots.nil?
       end
@@ -399,12 +399,15 @@ module MB
       # Sets up idle skipping and the plans of the lanes' graphs, once: at
       # the end of #initialize, or in a track's patch when its container has
       # given the lanes' parameters their cells (Session::Container#adopt).
-      # A synth read before that (rendered by the patch itself) or never
-      # taken (thrown away) plays the numbers its code wrote.
-      def prepare_lanes
-        return self if prepared?
+      # A synth read before that (`synth(c) { ... }.bounce(1.bar)` in the
+      # patch) plays the numbers its code wrote, set up +early+: its
+      # container takes that down before it adopts the lanes
+      # (#release_lanes), and they are prepared again.
+      def prepare_lanes(early: false)
+        return self if prepared? || (early && @plans)
 
-        @lane_roots = nil
+        release_lanes
+        @lane_roots = nil unless early
         skip_idle = @skip_idle
         # (each lane's walk from #prepare_skipping, with the count of lanes
         # whose preparations changed a graph when it was taken: reused for
@@ -459,8 +462,20 @@ module MB
         # every lane every buffer (see Plan::LaneGroup and
         # #setup_idle_skipping)
         @lane_groups = nil
+        at = [@skip_position, @grid_offset]
         setup_idle_skipping(skip_idle)
+        @skip_position, @grid_offset = at if at[0]
         self
+      end
+
+      # Takes down the plans of lanes read before their container took them
+      # (#prepare_lanes), so the lanes' numbers can become cells.
+      def release_lanes
+        return unless @plans
+
+        catch_up_sleepers
+        @plans.each { |p| p&.uninstall }
+        @plans = @lane_graphs = @lane_groups = @shared_inputs = nil
       end
 
       # Notes Tee branches +made+ (a WeakMap, Tee.collect_branches) as made
@@ -619,12 +634,13 @@ module MB
       # blocks sleeping (reverbs, FIR filters, tempo-following nodes:
       # NodeTraits; see #setup_idle_skipping).
       def skippable_lanes
-        prepare_lanes
+        prepare_lanes(early: true)
         @skippable.each_index.select { |idx| @skippable[idx] }
       end
 
       # The indices of the lanes being skipped right now.
       def skipped_lanes
+        prepare_lanes(early: true)
         @skipping.each_index.select { |idx| @skipping[idx] }
       end
 
@@ -697,7 +713,7 @@ module MB
       # The GraphNode::SubLanes of each lane that may sleep (in lane order;
       # see #setup_idle_skipping).
       def sub_lanes
-        prepare_lanes
+        prepare_lanes(early: true)
         @parts
       end
 
@@ -1289,7 +1305,7 @@ module MB
       # at a different note at 367/368 than at 800, and the note went to
       # another lane).
       def sample_lanes(count)
-        prepare_lanes if @lane_roots # (read while its patch builds, `synth(c) { ... }.bounce(1.bar)`)
+        prepare_lanes(early: true) if @lane_roots # (read while its patch builds)
         @rendered_clock = MB::U.clock_now
         data = sample_lanes_whole(count)
         tap = @output_tap

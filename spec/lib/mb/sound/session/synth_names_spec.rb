@@ -227,6 +227,44 @@ RSpec.describe('the names of several synths in one track', :aggregate_failures) 
     expect(cells(s)).to eq('lp4/cutoff': 500.0)
   end
 
+  it 'names a synth the patch reads and then returns, playing as its code does' do
+    { bounce: ->(v) { v.get_sampler.bounce(0.05.seconds) }, samples: ->(v) { v.multi_sample(480, 2) }, skipped: ->(v) { v.skipped_lanes }, parts: ->(v) { v.sub_lanes } }.each do |what, read|
+      patch = ->(c) {
+        a = voice(c, 9000)
+        read.(a)
+        a + voice(c, 500)
+      }
+      ref = plain(&patch)
+      s = playing(blocks: 14, &patch)
+      expect((samples - ref).abs.max).to eq(0), what.to_s
+      expect(cells(s)).to eq('lp4/cutoff': 9000.0, 'lp4[1]/cutoff': 500.0)
+      run(s) { turn :'x/lp4/cutoff', 700 }
+      play(s, 2)
+      expect(cells(s)).to include('lp4/cutoff': 700.0)
+    end
+  end
+
+  it 'names what the patch returns first where a synth it built is not in it' do
+    s = playing { |c|
+      voice(c, 9000)
+      110.hz.saw.lp4(700)
+    }
+    expect(cells(s)).to include('lp4/cutoff': 700.0)
+    run(s) { turn :'x/lp4/cutoff', 300 }
+    play(s, 2)
+    expect(cells(reloaded(dump(s)))).to eq('lp4/cutoff': 300.0)
+  end
+
+  it 'gives a synth three deep one set of names' do
+    s = playing { |c|
+      voice(c) { |v|
+        inner = voice(c) { |w| w.hz.saw.lp4(4000) + voice(c, 500) }
+        (v.hz.saw.lp4(9000) + inner) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+      }
+    }
+    expect(cells(s)).to eq('lp4/cutoff': 9000.0, 'lp4[1]/cutoff': 4000.0, 'lp4[2]/cutoff': 500.0)
+  end
+
   it 'keeps the second synth\'s live cable and turn when the code runs again' do
     patch = ->(c) { voice(c, 9000) + voice(c, 500) }
     s = playing(&patch)
@@ -316,6 +354,36 @@ RSpec.describe('the names of several synths in one track', :aggregate_failures) 
         clip = riff
         run(s) { MB::Sound::Session::Container.adopting(old) { old.override(path => 700.0); patch.(clip) } }
         expect(old.entries.select { |p, _| p.match?(/cutoff\z/) }.transform_values { |e| e.knob.latest_value }).to eq('lp4/cutoff': 700.0, 'lp4[1]/cutoff': 700.0)
+      end
+    end
+
+    it 'gives a line to the synth it was for, of three' do
+      set = old_set(37, lines: %(knob :"x/lp4[1]/cutoff", (20.hz..20000.hz).at(200.hz), written: 900.0)).gsub('9000', '900')
+      set = set.sub('  (voice + voice2)', "  voice3 = synth(riff, voices: 2) { |v| v.hz.saw.lp4(900).lp4(900) }\n  (voice + voice2 + voice3)")
+      l = reloaded(set)
+      expect(cells(l)).to eq('lp4/cutoff': 900.0, 'lp4[1]/cutoff': 900.0, 'lp4[2]/cutoff': 900.0, 'lp4[3]/cutoff': 200.0)
+    end
+
+    it 'gives the second synth a line for a number only it has' do
+      set = old_set(37, lines: %(knob :"x/lp4/input/square.level", (0.0..2.0).at(0.25), written: 1.0), after: 'wire :"x/lp4/input/square.level", 2.hz.lfo, 0.1')
+      l = reloaded(set.sub('voice2 = synth(riff, voices: 2) { |v| v.hz.saw', 'voice2 = synth(riff, voices: 2) { |v| v.hz.square'))
+      expect(cells(l, /square/)).to include('lp4[1]/input/square.level': 0.25)
+      expect(l.knob_named(:'x/lp4[1]/input/square.level').cables.length).to eq(1)
+    end
+
+    it 'keeps an assign line with the first synth, and says so' do
+      l = nil
+      expect { l = reloaded(old_set(37, after: 'assign :"x/lp4/cutoff", cc: 20')) }.to output(/x\/lp4\[1\]\/cutoff" is a knob of its own/).to_stdout
+      expect(dump(l).scan(/^assign .*/)).to contain_exactly(start_with('assign :"x/lp4/cutoff", cc: 20'))
+    end
+
+    it "saves a scene block's line for both, as it plays" do
+      l = reloaded(old_set(37, after: 'scene(:low) { |t| turn :"x/lp4/cutoff", 600 }'))
+      2.times do
+        l = reloaded(dump(l))
+        run(l) { launch :low }
+        play(l, 150)
+        expect(cells(l)).to eq('lp4/cutoff': 600.0, 'lp4[1]/cutoff': 600.0)
       end
     end
 
