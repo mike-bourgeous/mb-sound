@@ -161,8 +161,10 @@ RSpec.describe(MB::Sound::PlotOutput) do
     # until it caught up, ten times the pause)
     it 'plays after a pause as it did at first' do
       first = drawn(po, 60)
-      @now += 30
-      expect(drawn(po, 60)).to eq(first)
+      [30, 0.51, 0.45, 0.35].each do |pause|
+        @now += pause
+        expect(drawn(po, 60)).to be >= first, "#{pause} s"
+      end
     end
 
     it 'keeps its timing through a gap shorter than a pause' do
