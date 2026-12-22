@@ -280,8 +280,8 @@ module MB
           plan.pairs.each do |o, n|
             snap = o.plan_snapshot or next
             fresh = give_back ? n.plan_snapshot : nil
-            restore_carried(n, snap, chase: true)
-            restore_carried(o, fresh, chase: false) if fresh
+            restore_carried(n, snap, chase: true, rate: o.sample_rate)
+            restore_carried(o, fresh, chase: false, rate: n.sample_rate) if fresh
             count += 1
           end
           # (adoption: the new node takes the old one's state holders, the
@@ -302,23 +302,29 @@ module MB
           s
         end
 
-        # Restores Carry snapshot +snap+ into node +n+: note envelopes their
+        # Restores Carry snapshot +snap+ into node +n+: envelopes their
         # kernel state only, Notes nodes everything but their own stream's
         # cursor, generation, and frame counts (with +chase+ false for a node
         # handing its state back: its stream's chase is left as it is).
-        def restore_carried(n, snap, chase:)
-          if n.is_a?(Notes::NoteEnvelope)
+        def restore_carried(n, snap, chase:, rate: n.sample_rate)
+          if n.is_a?(Envelope)
             # (its stage and level, translated into its own segments when
-            # the old envelope had others: Envelope#restore_state; its
-            # stream time is the new graph's)
-            n.restore_state(snap.data[:@state], Envelope.snapshot_layout(snap))
+            # the old envelope had others: Envelope#restore_state; a note
+            # envelope's stream time is the new graph's)
+            n.restore_state(snap.data[:@state], Envelope.snapshot_layout(snap), rate: rate)
           elsif n.is_a?(Notes::Node)
             reader = n.plan_reader
             cursor = reader.cursor
             keep = NOTES_KEEP.to_h { |iv| [iv, n.instance_variable_get(iv)] }
+            own = n.sample_rate
             n.plan_restore(snap)
             keep.each { |iv, v| n.instance_variable_set(iv, v) }
             reader.cursor = cursor
+            # (its own rate again, as any node's rate changes: the graphs may
+            # read it inside `.oversample` in one and outside it in the
+            # other.  Left at the old graph's, it read the notes at twice or
+            # half the speed)
+            n.sample_rate = own if n.sample_rate != own
             if chase
               # (no chase of the new stream's notes in progress: the node
               # holds the old one's notes already)

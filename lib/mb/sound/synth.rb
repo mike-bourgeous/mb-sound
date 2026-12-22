@@ -677,7 +677,7 @@ module MB
       def follow_handover(idx, node, old, new)
         list = ((@handovers ||= Array.new(@allocator.lanes.length))[idx] ||= [])
         drop_handed_over(list) # (a synth that doesn't render never comes to #keep_handovers)
-        list << [node, old, new]
+        list << [node, old, new, lead_of(old, stream_time)]
         self
       end
 
@@ -1619,11 +1619,27 @@ module MB
         @handovers.each_with_index do |list, idx|
           next if list.nil?
 
+          list.each { |h| h[3] = MB::M.max(h[3], lead_of(h[1], now)) } # (it may not have played as the change came)
           move_handovers(list, now)
           drop_handed_over(list)
           @handovers[idx] = nil if list.empty?
         end
         @handovers = nil if @handovers.none?
+      end
+
+      # How far (seconds) ahead of stream time +now+, the synth's at a
+      # piece's end, the furthest of +branches+ is: a part inside
+      # `.oversample` runs ahead, for its resampler's filter.  (Inside a
+      # piece this can't be told: SharedInputs has read ahead for all of it.)
+      def lead_of(branches, now)
+        lead = 0
+        branches.each do |b|
+          next if b.reader.nil?
+
+          src = GraphNode.climb_tee_tree(b)
+          lead = MB::M.max(lead, src.cursor - b.lag / src.sample_rate.to_r - now)
+        end
+        lead
       end
 
       # (lets go of those in +list+ whose old branches are destroyed)
@@ -1632,16 +1648,16 @@ module MB
       end
 
       # (reads the branches in +list+, #follow_handover's, that are behind
-      # stream time +time+ up to there)
+      # where their part of the lane is at the synth's stream time +time+)
       def move_handovers(list, time)
-        list.each do |_, old, new|
+        list.each do |_, old, new, ahead|
           [old, new].each do |branches|
             branches.each do |b|
               next if b.reader.nil?
 
               src = GraphNode.climb_tee_tree(b)
-              behind = ((time - src.cursor) * src.sample_rate.to_r).round + b.unread
-              b.sample(behind) if behind > 0
+              behind = ((time + ahead - src.cursor) * src.sample_rate.to_r).round + b.lag
+              b.sample((behind * b.sample_rate / src.sample_rate).round) if behind > 0
             end
           end
         end

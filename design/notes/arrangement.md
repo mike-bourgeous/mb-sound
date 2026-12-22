@@ -819,7 +819,6 @@ When a realtime Session's output goes away (its sound card stopped, or the JACK 
 ## Open and deferred
 
 - Where a knob's identity lives (its name in the shared namespace, a recipe key, a track param): open in the knobs redesign (params.md, sound_design_ui.md).  Today one namespace holds tracks, groups, knobs, buses, and racks, and track knobs are named `:"track/param"`.
-- Oversampled knob reads (more frames than the span): not supported; comes back when a graph needs a knob inside an `oversample`.
 - The session stream (K4 of the interconnect contracts): not built; comes back when a front end needs a stream of what plays beyond the journal.
 - Bus faders: a bus's chain scales it, with no `:"bus/level"` knob; comes back when buses need a fader the surface and scenes turn like a track's.
 - Genre roles' `level:` onto the track fader: they stay a multiply inside the patch, since moving them changes saved set documents, template round trips, and the patch's float order and removes no mechanism; comes back with the next genre template or saved-format change.
