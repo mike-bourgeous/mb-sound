@@ -143,7 +143,9 @@ module MB
           @saved_written = @mismatches = @gone_keys = @uneven = nil
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @kit = nil
+          @limited = nil # (levels #loop_gain! brought down: { knob => what it was })
           @copies = nil # (#note_copies)
+          @new_copies = nil # (the build's under way)
           @loops = nil # (the feedback loops of the graph being adopted)
           @shown = @defined = nil # (while it prints: container_printer.rb)
         end
@@ -299,7 +301,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil] if c.container.equal?(self)
             end
-            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
+            { copies: @copies, seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
           }
         end
 
@@ -307,6 +309,8 @@ module MB
         def restore_sound(state)
           @lock.synchronize {
             @last_seen = state[:seen]
+            @copies = state[:copies]
+            @new_copies = nil
             @entries = state[:entries].transform_values { |e, kind, knob, declaration|
               e.kind = kind
               e.knob = knob
@@ -324,6 +328,8 @@ module MB
             pr = spec.param
             next rechoose_back(k, pr, place) if pr.choices?
             k.respec(range: pr.range, curve: pr.curve, unit: pr.unit, default: pr.default, description: pr.description)
+            was = @limited&.delete(k)
+            k.start_at(was) if was && k.range.cover?(was)
           end
           self
         end
@@ -353,6 +359,7 @@ module MB
           @lock.synchronize {
             @prior = prior
             @seen = []
+            @new_copies = {}
             @overrides = {}
             @late = {}
             @made = {}
@@ -386,6 +393,8 @@ module MB
           missed = late = held = have = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
+            @copies = @new_copies if @new_copies
+            @new_copies = nil
             @seen = nil
             missed = @overrides.reject { |_, o| o[:used] }
             late = @late || {}
@@ -1186,7 +1195,7 @@ module MB
               a = affine_root(x) or next
               param = yield(n, port)
               next if param.nil? && words.equal?(Container) && !Routes.input_levels?(n, port)
-              roots << [a, "#{key}/#{param || port}", param ? 'amount' : 'level']
+              roots << [a, "#{key}/#{param || port}", param || (words.equal?(Container) && !Routes.audio?(port)) ? 'amount' : 'level']
             end
           end
           order.each { |n| roots << [n, keys[n], 'level'] if n.is_a?(GraphNode::Strip) && keys[n] }
@@ -1234,8 +1243,8 @@ module MB
         # Lists a line of an old set for +path+ (at +shown+, its value as
         # typed) that names nothing in the sound now (#mismatches), saying so
         # once at the console.
-        def not_placed!(path, shown, was = nil, why: "was for a number inside this sound that has no path of its own any more (knobs #{@name.inspect}, :all lists what turns)")
-          d = Lost.new(path: path, was: was, now: nil, line: nil, reason: "the set's #{shown} #{why}: not applied")
+        def not_placed!(path, shown, was = nil, whose: "the set's ", why: "was for a number inside this sound that has no path of its own any more (knobs #{@name.inspect}, :all lists what turns)")
+          d = Lost.new(path: path, was: was, now: nil, line: nil, reason: "#{whose}#{shown} #{why}: not applied")
           @lock.synchronize { (@mismatches ||= []) << d }
           Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
         end
@@ -1658,7 +1667,7 @@ module MB
         # value (#slot_node), so the arithmetic plays its float steps.  With
         # +input:+, the strip's levels feed an audio input: each wire is a
         # level (`lp4/input/saw.level`) and no knob is made.
-        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false)
+        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false, leaf: input ? 'level' : 'amount')
           consts = []
           terms = []
           affine_walk(root, 1.0, consts, terms, done, within: within(path))
@@ -1687,14 +1696,13 @@ module MB
           names ||= Hash.new(0)
           # (wires that come around a feedback loop: their levels together are
           # its gain, so they share what is left up to 1)
-          gains = @loops.nil? || @loops.empty? ? {} : terms.select { |src, *| @loops.any? { |l| l.on_loop?(src) } }.to_h { |t| [t[1..2], (slot_number(t[1], t[2]) * t[3]).abs] }
+          gains = @loops.nil? || @loops.empty? || !input || leaf != 'level' ? {} : terms.select { |src, *| @loops.any? { |l| l.on_loop?(src) } }.to_h { |t| [t[1..2], (slot_number(t[1], t[2]) * t[3]).abs] }
           terms.each do |src, n, nm, f|
             word = Container.source_word(src)
             i = names[word]
             names[word] += 1
-            leaf = i == 0 ? word : "#{word}[#{i}]"
-            cable = "#{path}/#{leaf}"
-            ap = "#{cable}.#{input ? 'level' : 'amount'}"
+            cable = "#{path}/#{i == 0 ? word : "#{word}[#{i}]"}"
+            ap = "#{cable}.#{leaf}"
             n.container_path ||= Name.join(@name, cable)
             v = slot_value(n, nm)
             if (k = GraphNode::Declared.knob_of(v))
@@ -1738,8 +1746,9 @@ module MB
           was = k.latest_value
           k.respec(range: param.range, default: param.default)
           return if was.abs <= most
+          (@limited ||= {}.compare_by_identity)[k] = was # (undo gives it back: #restore_sound)
           k.start_at(was.clamp(k.range.begin, most))
-          not_placed!(k.name, number(was, k), was, why: "is a level inside a feedback loop, which goes to #{number(most, k)} (more would grow without end)")
+          not_placed!(k.name, number(was, k), was, whose: '', why: "is a level inside a feedback loop now, which goes to #{number(most, k)} (more would grow without end)")
         end
 
         # [knob, factor, exposed] of the cell the twin of strip +n+'s level
@@ -1907,7 +1916,9 @@ module MB
             next if node.declared.key?(input) || !Routes.input_levels?(node, input)
             a = affine_root(src, "#{key}/#{input}") or next
             next if done.key?(a)
-            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true)
+            # (into a parameter, declared or not, an amount, so its name
+            # stays when the class declares it)
+            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true, leaf: Routes.audio?(input) ? 'level' : 'amount')
           end
         end
 
