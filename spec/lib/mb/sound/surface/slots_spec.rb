@@ -286,6 +286,41 @@ RSpec.describe('one slot table', :aggregate_failures) do
 
   # Column 8 is a column like the others in DESIGN: `learn` and `assign`
   # take it (and leave the listening level alone).
+  # What a sound's own knobs do to the front pages (written by hand).
+  describe "a sound's own knobs" do
+    # Each column of page +nth+ of +section+: [name, label].
+    def front(inst, section, nth = 0)
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.public_send(inst)); bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      2.times { s.process_buffer }
+      info(s).slots.pages[section][nth].slots.map { |x| x && [bare([x.name]).first, x.label] }
+    end
+
+    # (after the amp: string_clav's lowpass follows its damper; notch_reese's
+    # and talking_sub's were on FX with no FILTER page at all)
+    %i[string_clav notch_reese talking_sub clean_reese].each do |inst|
+      it "has #{inst}'s own cutoff on FILTER 1's first column, though its filter comes after the amp" do
+        expect(front(inst, :filter).first).to eq(%w[cutoff cutoff])
+      end
+    end
+
+    it "has roller's cutoff there before its tone, which sets another filter's" do
+      columns = front(:roller, :filter)
+      expect(columns.first).to eq(%w[cutoff cutoff])
+      expect(columns.compact.map(&:first)).to include('tone')
+    end
+
+    it "calls the first column by the knob on it where that is no cutoff: brass_section's blare, felt_piano's felt" do
+      expect(front(:brass_section, :filter).first).to eq(%w[blare blare])
+      expect(front(:felt_piano, :filter).first).to eq(%w[felt felt])
+    end
+
+    it "leaves an envelope's columns to its stages: ghost_voice's variant is on FILTER's front, not on attack and release" do
+      expect(front(:ghost_voice, :amp).compact.map(&:first)).not_to include('variant')
+      expect(front(:ghost_voice, :filter).compact.map(&:first)).to include('variant')
+    end
+  end
+
   it 'learns and shows a knob on fader 8 in DESIGN, not under SHIFT and not where column 8 is the master' do
     s = session
     run(s) { track(:lead, MB::Sound::L.inst.init); knob(:x, 0.5, smooth: 0) }

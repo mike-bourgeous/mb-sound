@@ -367,6 +367,7 @@ module MB
             unfit = []
             found = [] # [node, section, what]
             hide = ->(n, why) { hidden[why] += 1; plumbing << [why, n] }
+            after = ->(n) { post[n.__id__] && !own_cutoff?(n, edge) } # (a filter after the amp is an effect, but the sound's own)
             all.each do |n|
               sc = short_class(n)
               sig = signal.key?(n.__id__)
@@ -397,17 +398,17 @@ module MB
                   else [:mod, 'lfo']
                   end
                 elsif RESONATORS.include?(sc) then struck?(n, edges) ? [:source, 'struck body'] : [:filter, 'resonator']
-                elsif FILTERS.include?(sc) then post[n.__id__] ? [:fx, 'post-amp'] : [:filter, nil]
+                elsif FILTERS.include?(sc) then after.(n) ? [:fx, 'post-amp'] : [:filter, nil]
                 elsif sc == 'Filter::SampleWrapper'
                   d = preview(n)
                   cn = call_name(n)
-                  if d.is_a?(Hash) && d[:filter_type] then post[n.__id__] ? [:fx, 'post-amp EQ'] : [:filter, nil]
+                  if d.is_a?(Hash) && d[:filter_type] then after.(n) ? [:fx, 'post-amp EQ'] : [:filter, nil]
                   elsif cn == :delay then [:fx, 'delay']
                   elsif cn == :smooth then hide.(n, 'smoothing'); next
                   # (a filter of control signals: see ctrl above)
                   elsif ctrl[n.__id__] then hide.(n, 'smoothing'); next
                   elsif base_word(n) == 'delay' then [:fx, 'delay']
-                  else post[n.__id__] ? [:fx, 'post-amp'] : [:filter, nil]
+                  else after.(n) ? [:fx, 'post-amp'] : [:filter, nil]
                   end
                 elsif SHAPERS.include?(sc) && !sig then hide.(n, 'control shaping'); next
                 elsif SHAPERS.include?(sc) then post[n.__id__] ? [:fx, 'drive'] : [:amp, 'drive']
@@ -459,6 +460,26 @@ module MB
               h[n.name] ||= Ractor.make_shareable(n.knobs.select { |_, v| v.is_a?(Numeric) || v.is_a?(Symbol) }.transform_values { |v| v.is_a?(Numeric) ? v.to_f : v })
             }.freeze
             Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.length, lanes: lanes, voice_knobs: voice_knobs)
+          end
+
+          # True if the sound's own `cutoff` (its panel's knob of that name)
+          # sets filter +n+'s cutoff, alone or through arithmetic: that filter
+          # is the sound's, wherever in the signal it stands (string_clav's is
+          # after the amp, and its cutoff was among the effects).
+          def own_cutoff?(n, edge)
+            queue = edge.(n).filter_map { |name, _, s| s if name.to_s.sub(/_\d+\z/, '') == 'cutoff' }
+            seen = {}
+            until queue.empty? || seen.length > 40
+              m = resolve(queue.shift)
+              next if seen[m.__id__]
+              seen[m.__id__] = true
+              if (k = ValueSource.knob_of(m))
+                return true if k.name && Session::Name[k.name].leaf.to_s == 'cutoff' && Session::Knobs.panel_knob?(k)
+              elsif arithmetic?(m) || SHAPERS.include?(short_class(m))
+                queue.concat(edge.(m).map(&:last))
+              end
+            end
+            false
           end
 
           # True if Tone +n+ only feeds `lfo` nodes (an LFO's inner tone).

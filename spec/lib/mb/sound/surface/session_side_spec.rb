@@ -369,7 +369,8 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       side = described_class.new(s)
       MB::Sound::Session.with_context(session: s) { MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese) }
       idle = labels(side, :bass)
-      expect(idle.values.flatten).to include('lowpass cutoff', 'glide') # (the entries' labels, unique in a section: two cutoffs on FX)
+      expect(idle.values.flatten).to include('sweep', 'glide')
+      expect(idle[:filter]).to include('cutoff') # (the sound's own, on FILTER though its lowpass is after the amp)
       info = MB::Sound::UI::Inspect::Gatherer.new.call(s, { track: :bass })
       expect([info.track, info.idle, info.error]).to eq([:bass, true, nil])
 
@@ -379,10 +380,10 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       tick = ->(t) { now[0] = t; MB::Sound::Session.with_context(session: s) { model.tick(t); mapper.tick(t) } }
       MB::Sound::Session.with_context(session: s) do
         mapper = MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: -> { now[0] })
-        mapper.page = mapper.focus.pages.index { |p| p.section == idle.keys.find { |k| idle[k].include?('lowpass cutoff') } }
+        mapper.page = mapper.focus.pages.index { |p| p.section == :filter }
       end
       expect(mapper.title).to include('(bass, not playing)')
-      col = mapper.columns.find { |_, f, _| f == 'lowpass cutoff' }.first
+      col = mapper.columns.find { |_, f, _| f == 'cutoff' }.first
 
       tick.(101.0)
       model.input(:"fader#{col}", :value, 0.9)
@@ -456,7 +457,8 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
         amp: %w[attack decay sustain release gm#], # (cells, live without a bind: every track's inner numbers are, live knobs M3b)
         # (live-params-2: filter types and in-place switches are plumbing,
         # no longer entries)
-        fx: ['lowpass cutoff', 'lowpass quality', 'sweep', 'highpass cutoff', 'highpass quality', 'amount'] # (knobs: live knobs M5)
+        filter: %w[cutoff quality sweep], # (the sound's own cutoff, after the amp)
+        fx: %w[cutoff quality amount] # (its highpass; knobs: live knobs M5)
       )
       spread = side.sections(:pad)[:source][3]
       expect(spread.bind).to eq('bind :pad, unison: :spread')
@@ -1107,10 +1109,10 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound::UI::Inspect.filter = /cut/
       tick2.(101.0)
       MB::Sound::Session.with_context(session: s2) { m2.page = m2.focus.pages.index { |pg| pg.section == :fx } }
-      expect(m2.columns.filter_map { _2 }).to eq(['lowpass cutoff', 'highpass cutoff'])
+      expect(m2.columns.filter_map { _2 }).to eq(['cutoff']) # (the highpass's; the sound's own is on FILTER)
       MB::Sound::UI::Inspect.filter = nil
       tick2.(102.0)
-      expect(m2.columns.filter_map { _2 }.length).to eq(6) # (the whole FX page again)
+      expect(m2.columns.filter_map { _2 }).to eq(%w[cutoff quality amount]) # (the whole FX page again)
     end
 
     it 'shows one setting across the voices, a column a voice in the kits\' one order, eight a page' do
