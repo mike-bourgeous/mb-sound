@@ -72,8 +72,10 @@ module MB
         EMPTY_TOUCHED = Set.new.freeze
         Undo.claim :knob_undo_subject, order: 40
 
-        # A knob's state around a change, for undo (see Knob#state_at).
-        KnobState = Struct.new(:mode, :value, keyword_init: true)
+        # A knob's state around a change, for undo (see Knob#state_at): what
+        # it holds or follows, and its +spec+, put back only where the change
+        # landed another (SoundEdits::Landing).
+        KnobState = Struct.new(:mode, :value, :spec, keyword_init: true)
 
         # A live knob gesture (a held key in the racks pane; see
         # #preview_turn): the knob's name, the frame and timeline position
@@ -1730,7 +1732,7 @@ module MB
           return g.before.dup if g && g.name == subject.name && @knob_gestures[g.name].equal?(g)
           k = @knob_lock.synchronize { @knobs[subject.name] } or return nil
           mode, value = k.state_at(@landing_frame || @frame)
-          KnobState.new(mode: mode, value: value)
+          KnobState.new(mode: mode, value: value, spec: k.spec)
         end
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
@@ -1739,10 +1741,12 @@ module MB
         # it may have left the Session since (the undo of a new instrument
         # takes out the knobs it made at once, and the graph playing to the
         # bar still reads them), and a knob a later line made by its name
-        # isn't the undo's.
-        def restore_knob(name, state, knob = nil)
+        # isn't the undo's.  +spec+ is its Spec from before the change, when
+        # the change landed another.
+        def restore_knob(name, state, knob = nil, spec = nil)
           return if state.nil?
           k = knob || knob!(name)
+          k.land_spec(spec) if spec
           frame = @landing_frame || @frame
           if state.mode == :follow
             k.refollow(state.value, frame: frame)
@@ -1768,10 +1772,11 @@ module MB
         def restore_knob_change(subject, original, time)
           state = original.before
           k = knob_named(subject.name)
-          waiting = k && landing_turn(k, undo: true)&.last
+          waiting = k && landing_turn(k, undo: true)&.[](1)
           time = waiting if waiting && (time.nil? || time < waiting)
-          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
-          c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
+          spec = state&.spec if original.sound&.spec
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k, spec) }
+          c.sound = SoundEdits::Landing.new(knob: k, value: state.mode == :follow ? nil : state.value, spec: spec) if c.is_a?(Changes::Change) && k && state
           c
         end
       end

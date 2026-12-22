@@ -247,6 +247,20 @@ module MB
             l
           end
 
+          # Lets go of the lanes the block is false for (a build nothing plays
+          # any more, or never will: Session::SoundEdits#prune_cable_voices):
+          # their graph is left as it is.  Call with the render lock held.
+          def keep_lanes
+            return unless @lanes
+            gone = @lanes.reject { |l| yield l }
+            return if gone.empty?
+
+            gone.each { |l| l.amount.release! }
+            ids = gone.to_h { |l| [l.__id__, true] }
+            @lanes = @lanes.reject { |l| ids.key?(l.__id__) }
+            @watched = @watched&.reject { |l| ids.key?(l.__id__) }
+          end
+
           # Takes the map nodes out: each lane fades to the knob's value
           # over a span (the plan running now keeps the map node until the
           # worker's rebuild lands), then reads the knob again.  Call with

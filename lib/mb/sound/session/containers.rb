@@ -79,13 +79,7 @@ module MB
           # at whole note +time+, where the new definition lands (now when
           # nil), so the sound playing until then keeps its values.
           def land(session, time = nil)
-            turns.each do |k, v|
-              # (a tempo length's cell keeps whole notes, and `turn` takes
-              # lengths only: as a plain number it was refused, and
-              # house_bass after acid kept acid's 7.n2 decay)
-              v = Sequence::Duration.new(v.to_f.rationalize) if v.is_a?(Numeric) && k.spec.param&.type == :duration
-              session.turn_with_sound(k, v, time)
-            end
+            turns.each { |k, v| session.turn_with_sound(k, v, time) }
             self
           end
 
@@ -285,9 +279,11 @@ module MB
         end
 
         # What the container holds of its sound, for #restore_sound: its
-        # routes, and each cell's numbers and declaration (not the knobs'
-        # values: those are turns, with their own undo).
+        # routes, each cell's numbers and declaration, and which of the
+        # track's knobs are cells, with what TrackKnobs noted for its panel
+        # (not the knobs' values: those are turns, with their own undo).
         def sound_state
+          noted = Arrangement::TrackKnobs.noted(@session, @name)
           @lock.synchronize {
             cells = {}.compare_by_identity
             @entries.each_value do |e|
@@ -295,12 +291,14 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec] if c.container.equal?(self)
             end
-            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
+            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
           }
         end
 
-        # Puts back +state+ (#sound_state).
-        def restore_sound(state)
+        # Puts back +state+ (#sound_state).  An undo leaves the knobs' Specs
+        # (+specs+ false): they land with the sound it brings back
+        # (SoundEdits::Landing).
+        def restore_sound(state, specs: true)
           @lock.synchronize {
             @last_seen = state[:seen]
             @entries = state[:entries].transform_values { |e, kind, knob, declaration|
@@ -310,13 +308,16 @@ module MB
               e
             }
           }
+          Arrangement::TrackKnobs.restore_noted(state[:noted])
+          # (a knob of the user's that the refused patch took for its panel)
+          state[:owned].each { |k, c| k.cell = nil if c.nil? && k.cell&.container.equal?(self) }
           state[:cells].each do |k, (c, written, defined, next_written, base, spec)|
             k.cell = c unless k.cell.equal?(c)
             c.written = written
             c.defined = defined
             c.next_written = next_written
             c.base = base
-            next if k.spec.equal?(spec)
+            next if !specs || k.spec.equal?(spec)
             pr = spec.param
             k.respec(range: pr.range, curve: pr.curve, unit: pr.unit, default: pr.default, description: pr.description)
           end
@@ -332,7 +333,7 @@ module MB
           end
 
           def restore_undo_state(state)
-            @container.restore_sound(state)
+            @container.restore_sound(state, specs: false)
           end
         end
 
@@ -607,8 +608,11 @@ module MB
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
         # the knobs lane +idx+ of +synth+ reads reach it as it builds
         # (a re-run, a new instrument with the same parameter), before its
-        # plans install.
+        # plans install.  Not another instrument's: it drops them
+        # (Session#drop_cables).
         def wire_member_cables(synth, idx, order)
+          return if Arrangement::TrackKnobs.resetting?
+
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
 
@@ -619,6 +623,8 @@ module MB
               at = [node, pname]
               kn.cables.each do |cb|
                 next unless cb.member? && cb.attached?
+                # (one that leaves with the sound still playing)
+                next if @session.cable_leaving?(Name.join(kn.name, cb.name))
 
                 # (a second cable on the knob nests around the first: on its map node's base)
                 l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
@@ -869,7 +875,7 @@ module MB
           prune(seen) { |e| e.knob&.cell&.container.equal?(self) && @session.knob_named(e.knob.name).equal?(e.knob) }
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
-          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
+          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" unless @session.cable_leaving?(Name.join(k.name, cb.name)) } }
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
         end
@@ -884,8 +890,13 @@ module MB
         # `track :lead, L.inst.acid` the cells jungle_keys had made, its
         # `lead/env/attack` among them, kept their values: "This is not
         # the acid instrument's default settings".)
-        def reset!
-          seen = @lock.synchronize { @legacy = false; @last_seen.to_set }
+        #
+        # With +waits+ (the sound before it plays on until then) every one
+        # of them is turned, also one at the new number already: a hand may
+        # move it before the bar, on the sound still heard (his answer,
+        # 2026-12-21), and the new one starts at its own.
+        def reset!(waits: false)
+          seen, made = @lock.synchronize { @legacy = false; [@last_seen.to_set, @made.dup] }
           turns = []
           entries.each_value do |e|
             k = e.knob
@@ -899,7 +910,7 @@ module MB
             # (the knob's range widened to hold the new instrument's number;
             # live knobs M3b)
             fit!(k, c.written)
-            next if same?(sound_value(k), c.written)
+            next if same?(sound_value(k), c.written) && !(waits && made[e.path.to_s] != :new)
             turns << [k, c.written]
           end
           comparing.clear
@@ -923,6 +934,15 @@ module MB
         def prune(seen)
           entries.each { |path, e|
             next if seen.include?(path) || (block_given? && yield(e))
+            @lock.synchronize { @entries.delete(path) }
+          }
+        end
+
+        # Forgets the paths whose knob has left the Session (the track's new
+        # patch doesn't read it: Arrangement#drop_track_knobs).
+        def forget_gone!
+          entries.each { |path, e|
+            next if e.knob.nil? || @session.knob_named(e.knob.name).equal?(e.knob)
             @lock.synchronize { @entries.delete(path) }
           }
         end
@@ -1070,10 +1090,11 @@ module MB
         # attack of 0 on a knob made for another's 0.0001..10 exponential:
         # its landing turn was refused; live knobs M3b).
         def fit!(k, value)
-          r = k.spec.param.magnitude_range
+          param = spec_of(k).param
+          r = param.magnitude_range
           return if r.nil? || r.cover?(value)
-          p = Container.widened(k.spec.param, value)
-          k.respec(range: p.range, curve: p.curve)
+          p = Container.widened(param, value)
+          @session.respec_sound(k, range: p.range, curve: p.curve)
         rescue StandardError
           nil
         end
@@ -1458,14 +1479,14 @@ module MB
             note(path, :signal, nil, node, d)
           elsif v.is_a?(Numeric)
             k = cell(path, param || d.param_for(node), v.to_f, kind)
-            node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
+            attach(node, d.name, k) unless k.nil?
             note(path, kind, k, node, d)
           elsif v.is_a?(MB::Sound::Sequence::Duration)
             # (a time written as a tempo length, `env(0.002, 1.n8, 0, 0.2)`:
             # a cell holding the length in whole notes, read in seconds at
             # the current tempo; live knobs M3b item 8)
             k = cell(path, Container.length_param(d, v), v.whole_notes.to_f, kind)
-            node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
+            attach(node, d.name, k) unless k.nil?
             note(path, kind, k, node, d)
           end
         end
@@ -1488,7 +1509,7 @@ module MB
                 return false if affine_root(v) || map_node_of(v)
                 raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{(v.class.name || 'node').split('::').last})"
               end
-          node.attach_cell(d.name, k, k.get_sampler) unless k.nil? || node.cell_of(d.name).equal?(k)
+          attach(node, d.name, k) unless k.nil? || node.cell_of(d.name).equal?(k)
           note(path, kind, k, node, d)
           true
         end
@@ -1904,10 +1925,19 @@ module MB
         # exponential curve the instrument's other times have, when its
         # range allows one.
         def time_curve(k)
-          r = k.range
-          return unless k.spec.curve == :linear && k.name.to_s.start_with?("#{@name}/") && r.begin.to_f > 0
+          spec = spec_of(k)
+          return unless spec.curve == :linear && k.name.to_s.start_with?("#{@name}/") && spec.range.begin.to_f > 0
 
-          k.respec(curve: :exp)
+          @session.respec_sound(k, curve: :exp)
+        end
+
+        # Knob +k+'s Spec in the sound being built (Session#sound_spec).
+        def spec_of(k) = @session.sound_spec(k)
+
+        # Has parameter +name+ of +node+ read cell +k+, in seconds where the
+        # sound being built holds a tempo length there.
+        def attach(node, name, k)
+          node.attach_cell(name, k, k.get_sampler, length: spec_of(k).param&.type == :duration)
         end
 
         # A panel knob (the instrument's param, :"lead/cutoff") as a cell:
@@ -2021,7 +2051,7 @@ module MB
           if made == :new
             unless param.choices?
               p = Container.widened(param, written)
-              k.respec(range: p.range, curve: p.curve, unit: p.unit, default: p.default)
+              @session.respec_sound(k, range: p.range, curve: p.curve, unit: p.unit, default: p.default)
             end
             k.start_at(written)
           end
@@ -2052,11 +2082,11 @@ module MB
         # (Container#reset!; live knobs M3b, every track's inner numbers
         # with item 8's length cells).
         def retype(k, param, written)
-          old = k.spec.param
+          old = spec_of(k).param
           return if param.nil? || old.nil? || param.type == old.type
 
           p = Container.widened(param, written)
-          k.respec(range: p.range, curve: p.curve, unit: p.unit, default: p.default)
+          @session.respec_sound(k, range: p.range, curve: p.curve, unit: p.unit, default: p.default)
         rescue StandardError
           nil
         end

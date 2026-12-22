@@ -70,13 +70,14 @@ module MB
         # subject when it was issued (the state it would replace, for undo
         # if it is cancelled before it lands).  +reissued+ is the change an
         # undo or redo issued this cancelled change again as (see
-        # Undo#reissue_change).  +sound+ is [knob, value] for a turn a new
-        # sound queued to land with it, and for an undo's restore of a knob:
-        # what a line typed before it lands builds on
-        # (SoundEdits#landing_turn).
+        # Undo#reissue_change).  +sound+ is a SoundEdits::Landing for a turn a
+        # new sound queued to land with it, and for an undo's restore of a
+        # knob: what a line typed before it lands builds on
+        # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
+        # was built for (Session#built_clip).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound,
+          :reissued, :sound, :clip,
           keyword_init: true
         )
 

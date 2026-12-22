@@ -464,7 +464,7 @@ module MB
         # With +follow+ true (a set document saving the knob's follow as a
         # `turn` line; SetWriter#follow_lines) the line holds the knob's
         # definition (a cell's), else its default, with no comment.
-        def knob_lines(writer, knob, queued: nil, follow: false, written: nil)
+        def knob_lines(writer, knob, queued: nil, follow: false, written: nil, spec: knob.spec)
           lines = []
           settled = queued || knob.settled_value
           value = settled || (knob.moving? ? knob.value : knob.target)
@@ -479,7 +479,6 @@ module MB
                    end
             lines << "# #{knob.name.inspect} was #{what} when saved; documents keep knob values, so it holds #{GraphNode::Knob.number(value)}"
           end
-          spec = knob.spec
           parts = spec.call_args(value: value, cc: knob.cc, bits: knob.bits, literal: writer.method(:literal))
           # (level and key level knobs take the fader taper from their
           # names, Session::Knobs#knob, so their lines stay as they were)

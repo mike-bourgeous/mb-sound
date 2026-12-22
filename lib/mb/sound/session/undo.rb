@@ -375,12 +375,6 @@ module MB
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
 
-          # (the knobs' kinds and ranges first: a value turned back within
-          # the other sound's range was limited to it, acid's decay of 3.5 s
-          # to house_bass's 1 whole note)
-          first_back = step.extras.select { |participant, _, _| participant.is_a?(Container::SoundStep) }
-          first_back.each { |participant, before, _| participant.restore_undo_state(before) }
-
           restores = []
           reissues = step.cancelled ? step.cancelled.dup : []
           Session.with_perform(source: :undo) do
@@ -420,7 +414,7 @@ module MB
           end
 
           extras = step.extras.map { |participant, before, after|
-            participant.restore_undo_state(before) unless participant.is_a?(Container::SoundStep)
+            participant.restore_undo_state(before)
             [participant, after, before]
           }
 
@@ -451,6 +445,7 @@ module MB
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
                               follows: follows, &c.action)
           c.reissued.carries = c.carries
+          c.reissued.clip = c.clip
           c.reissued.base = c.base
           c.reissued
         end

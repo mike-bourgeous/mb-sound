@@ -601,10 +601,16 @@ module MB
       # progress.
       CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp]).freeze
 
-      # The clip the current graph named +name+ was built for (Session#add's
-      # +:clip+, a track's patch's; nil if none was given): a carrying
-      # rebuild builds for it again (Arrangement#start_track).
+      # The clip the graph a rebuild of +name+ carries from was built for
+      # (Session#add's +:clip+, a track's patch's; nil if none was given): a
+      # carrying rebuild builds for it again (Arrangement#start_track).  That
+      # is the last one queued to start (after a kit, an instrument's line
+      # twice in a bar built the instrument for the kit's beat, and raised),
+      # else the one playing.
       def built_clip(name)
+        waiting = @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && c.kind == :bg && c.graph } }
+        return waiting.clip if waiting
+
         @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.clip }
       end
 
@@ -868,6 +874,7 @@ module MB
             add_now(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: t, fade: fade, explicit_fade: explicit_fade,
                     carry: carried, clip: clip, spill: spill)
           }
+          c.clip = clip
           if carried # (see Undo#revert_step)
             c.carries = carried.old_input
             # (queued: what plays now, or the graph the start it follows plays)

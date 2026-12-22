@@ -208,8 +208,9 @@ module MB
               next if same?(cell.defined, b) && !Variants.edited?(k, session)
               # (a tempo length's cell holds whole notes; a plain number
               # there doesn't load)
-              settings[leaf] = if k.spec.choices? then k.spec.choice(cell.defined)
-                               elsif k.spec.param&.type == :duration then MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize)
+              spec = session.sound_spec(k)
+              settings[leaf] = if spec.choices? then spec.choice(cell.defined)
+                               elsif spec.param&.type == :duration then MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize)
                                else cell.defined
                                end
             end

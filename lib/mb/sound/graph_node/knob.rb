@@ -793,6 +793,18 @@ module MB
           self
         end
 
+        # Takes +spec+ whole, with the sound that lands now
+        # (Session::SoundEdits#turn_with_sound; made beforehand, so the
+        # render thread only swaps it in).  The knob keeps its value and its
+        # controller.
+        def land_spec(spec)
+          @lock.synchronize {
+            @spec = spec
+            [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
+          }
+          self
+        end
+
         def name
           @spec.name
         end
@@ -1247,7 +1259,8 @@ module MB
         def settled_value(ramps: true)
           @lock.synchronize {
             return nil unless @segment.is_a?(Hold)
-            seg = @pending.select { |x| x.start <= @next_frame && !x.is_a?(Move) }.last
+            f = frame_to_come
+            seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last
             case seg
             when Hold then seg.value
             when Ramp then ramps ? seg.to : nil
@@ -1266,7 +1279,16 @@ module MB
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
         def moves_after_next_frame?
-          @lock.synchronize { @pending.any? { |x| x.start > @next_frame } }
+          @lock.synchronize { f = frame_to_come; @pending.any? { |x| x.start > f } }
+        end
+
+        # The next frame anything can read: a knob at rest doesn't count
+        # frames (#resting?), so its Session's where that is later (a turn
+        # and a line reading the knob typed in one gap between blocks: the
+        # line saw the number before the turn).
+        private def frame_to_come
+          f = @session.respond_to?(:frame) ? @session.frame : nil
+          f && f > @next_frame ? f : @next_frame
         end
 
         # True while the knob ramps, follows a node, or has changes queued

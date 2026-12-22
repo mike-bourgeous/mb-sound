@@ -151,6 +151,43 @@ module MB
           c
         end
 
+        # Takes +cable+ off the knob with the sound it moved (another
+        # instrument on its track: Session::SoundEdits#drop_cables), returning
+        # [its place, on?, defined?, muted?] for #put_back_cable, or nil when
+        # it isn't here.  A member cable stays wired in the voices of the
+        # graph that leaves, which rings out with it and comes back with it.
+        def set_aside_cable(cable)
+          @lock.synchronize {
+            at = (@cables || []).index { |c| c.equal?(cable) } or return nil
+            @cables = @cables.reject { |c| c.equal?(cable) }
+            @cables = nil if @cables.empty?
+            cables_changed
+            [at, cable.on?, cable.defined, cable.muted?]
+          }
+        end
+
+        # Puts +cable+ back as #set_aside_cable took it off (+was+).
+        def put_back_cable(cable, was)
+          at, on, defined, muted = was
+          cable.attach! if cable.member? && !cable.attached?
+          @lock.synchronize {
+            next if @cables&.any? { |c| c.equal?(cable) || c.name == cable.name }
+            cable.muted = !!muted
+            cable.on = on
+            cable.defined = defined
+            @cables = (@cables || []).dup.insert([at, (@cables || []).length].min, cable)
+            cables_changed
+          }
+          self
+        end
+
+        # The place and state of +cable+ here ([place, on?, defined?,
+        # muted?]), or nil.
+        def cable_place(cable)
+          at = (@cables || []).index { |c| c.equal?(cable) }
+          at && [at, cable.on?, cable.defined, cable.muted?]
+        end
+
         # The cable named +cname+, or nil.
         def cable(cname)
           (@cables || []).find { |x| x.name == cname.to_sym }
