@@ -7,7 +7,8 @@
 # a track knob (:"pad/cutoff").
 #
 # Patches (-p):
-#   dawn_pad  a warm pad whose filter opens slowly while the chord is held
+#   dawn_pad        a warm pad whose filter opens slowly while the chord is held
+#   string_machine  a divide-down string machine through a three-phase ensemble
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -41,6 +42,19 @@ module MB::Sound
     v.aftertouch.around(cut, touch.oct)
   end
 
+  # The ensemble of the 1970s string machines: +sig+ through three delays
+  # around 8 ms, each swept by a slow sine and a fast one at a tenth of its
+  # depth, the three a third of a cycle apart, as left, middle, and right.
+  # +depth+ scales the sweeps (0: the same delay three times, mono).
+  def self.string_ensemble(sig, depth: 1.0)
+    times = 3.times.map { |i|
+      sweep = 0.62.hz.lfo.with_phase(i / 3.0) * 2.4 + 6.1.hz.lfo.with_phase(i / 3.0) * 0.24
+      (sweep * depth + 8.0) * 0.001
+    }
+    left, middle, right = sig.multitap(*times)
+    stereo(left + middle * 0.7, right + middle * 0.7) * 0.6
+  end
+
   # The patches: +:about+ (the preset's description), +:tags+, +:voices+,
   # +:level+ (the output gain), +:knobs+ ({ name => [default, range,
   # description] }: the preset's params), +:build+ (a voice from its Notes
@@ -70,6 +84,29 @@ module MB::Sound
         saws.lp4(cut, resonance: 0.08) * v.env(k[:attack], 2.0, 0.85, k[:release], gm: false)
       },
       after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 140, quality: 0.7071) },
+    },
+
+    string_machine: {
+      about: 'A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through a ' \
+             'three-phase ensemble (three short delays swept slowly and fast, a third of a cycle apart) that turns ' \
+             'them into a wide section; brighter with velocity, the mod wheel, and aftertouch',
+      tags: %i[strings pad ensemble saw analog],
+      voices: 8,
+      level: 0.3972,
+      knobs: {
+        octave: [0.5, 0.0..1.0, 'The upper octave\'s level (the lower one falls to half as it rises)'],
+        ensemble: [1.0, 0.0..1.5, 'Depth of the ensemble\'s sweeps (0: one plain, mono voice)'],
+        cutoff: [4500.0, 300.0..14000.0, 'Lowpass cutoff in Hz at C4'],
+        attack: [0.12, 0.002..4.0, 'Attack in seconds'],
+        release: [0.7, 0.02..8.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        # (free: one bank of dividers runs all the time, so notes never restart a phase)
+        saws = v.hz.saw.free * (1 - k[:octave] * 0.5) + v.hz.transpose(12).saw.free * k[:octave]
+        cut = played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 1.5, touch: 1.0).aclip(20, 18_000)
+        saws.filter(:lowpass, cutoff: cut, quality: 0.6) * v.env(k[:attack], 0, 1, k[:release], gm: false)
+      },
+      after: ->(out, _notes, k) { string_ensemble(out.filter(:highpass, cutoff: 190, quality: 0.6), depth: k[:ensemble]) },
     },
   }.freeze
 
