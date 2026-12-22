@@ -329,6 +329,41 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     MB::Sound::Session::Containers.every_track = true
   end
 
+  # (dawn_pad's aftertouch: both channels read the one cable, and the second
+  # took the knob the first had made for the panel's, so the set was refused)
+  it 'saves and loads the turned amounts and base of a stereo filter\'s cable' do
+    old = ENV['MB_SOUND_PRESETS']
+    ENV['MB_SOUND_PRESETS'] = tmp_path('presets')
+    fresh = -> {
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false, buffer_size: 800).tap { |s| @sessions << s }
+    }
+    midi = MB::Sound::Notes.new(CONTAINER_RIFF)
+    patch = MB::Sound.synth(midi, voices: 2) { |v|
+      v.hz.unison(3, detune: 0.2, spread: 0.6) { |p| p.saw }.lp4(v.aftertouch.around(v.velocity.around(900.0, 1.oct), 1.5.oct)) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+    }
+    MB::Sound::GraphIO.save('stereo_cable', patch, inputs: { midi: midi }, kind: :synth)
+    [
+      { 'lp4/cutoff/aftertouch.amount': 0.5 }, { 'lp4/cutoff': 400.0 },
+      { 'lp4/cutoff': 400.0, 'lp4/cutoff/aftertouch.amount': 0.5, 'lp4/cutoff/velocity.amount': 0.25 },
+    ].each do |turns|
+      a = fresh.()
+      run(a) { track :lead, CONTAINER_RIFF, :stereo_cable; bg :lead, CONTAINER_RIFF }
+      a.process_buffer
+      run(a) { turns.each { |path, v| turn :"lead/#{path}", v, smooth: 0 } }
+      4.times { a.process_buffer }
+      text = MB::Sound::GraphIO.dump(a.arrangement, name: 'stereo_cable_set')
+      b = fresh.()
+      MB::Sound::Session.with_context(session: b) { MB::Sound::GraphIO.load(text, session: b) }
+      expect(b.container?(:lead).mismatches.map(&:to_s)).to eq([])
+      turns.each { |path, v| expect(b.knob_named(:"lead/#{path}").latest_value).to be_within(1e-6).of(v), "#{path} of #{turns}" }
+    end
+  ensure
+    old ? ENV['MB_SOUND_PRESETS'] = old : ENV.delete('MB_SOUND_PRESETS')
+    MB::Sound::Library.reload!
+  end
+
   # (each filter's own number of one shared `env * 3000`: review of the fix
   # above, which first took the second's away)
   it 'gives each reader of one written number its own knobs' do
