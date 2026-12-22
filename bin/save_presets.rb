@@ -178,6 +178,7 @@ module MB::Sound
     pwm_strings: -0.3,
     reed_piano: -0.9,
     ring_mod_bell: 0.7,
+    rumble: 2.0,
     scan_pad: -1.1,
     sine_sub: -2.1,
     sq80_chop: -0.5,

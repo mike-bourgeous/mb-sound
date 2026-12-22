@@ -63,6 +63,10 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # dotted eighth, a tempo length, binds since take-friction-3: a knob of
     # musical lengths.)
     [:pulse_bass, 'square', :width] => 'pwm width from a chained call',
+    # The club voices (library-pack-1): a lead's vibrato, as above; the
+    # width of an echo's spread; the
+    # crossover of mono_below.
+    [:rumble, 'highpass', :cutoff] => 'mono_below internals', [:rumble, 'highpass', :quality] => 'mono_below internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells
     # and the LFO's map node is a row of its own: live knobs M3b)
     [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',

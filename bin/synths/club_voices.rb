@@ -20,6 +20,8 @@
 #                glide: short 2-step lines, and long bending ones
 #   log_drum     a wooden knock falling onto a clipped low sine: a bass line
 #                played on a drum
+#   rumble       one held low note rolls in sixteenths and gets out of the
+#                way of a kick on every beat, in time with the tempo
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -138,6 +140,40 @@ module MB::Sound
           amp = v.env(0.0015, k[:decay], 0, 0.09, gm: false).sensitivity(0.25..1)
           ((drum + knock) * amp * k[:drive]).softclip(0.35, 0.9).lp4(k[:cutoff] * 2 ** hand, resonance: 0.15)
         }
+      },
+    },
+
+    rumble: {
+      about: 'A techno rumble: hold one low note and it rolls in sixteenths, ducking on every beat to leave room for ' \
+             'the kick; a sine and rough noise around the note, driven, then darkened, mono below 130 Hz; one voice',
+      tags: %i[bass sub techno rolling],
+      knobs: {
+        cutoff: [260.0, 60.0..2000.0, 'Lowpass in Hz (velocity and the wheel open it)', CLUB_HZ],
+        roll: [0.6, 0.0..1.0, 'Depth of the sixteenths (0: steady)'],
+        hole: [0.6, 0.0..1.0, 'How far it ducks on every beat (0: no ducking, 1: silent under the kick)'],
+        noise: [0.55, 0.0..1.0, 'Rough noise around the note against the clean sine'],
+        drive: [2.0, 0.5..8.0, 'Gain into the soft clipper', CLUB_RATIO],
+        release: [0.12, 0.02..2.0, 'Release in seconds', CLUB_SECONDS],
+      },
+      build: ->(midi, k) {
+        # (each rises and falls inside its own step, so nothing jumps)
+        beat = 1.n4.lfo.drumramp.at(0..1)
+        step = 1.n16.lfo.drumramp.at(0..1)
+        duck = 1 - k[:hole] * (1 - (beat * 3.6).aclip(0, 1) * ((1 - beat) * 25).aclip(0, 1))
+        roll = 1 - k[:roll] * (1 - (step * 7).aclip(0, 1) * (1 - step) ** 0.7)
+        synth(midi, voices: 1, legato: :touching) { |v|
+          f = v.hz.glide(0.04, legato: true)
+          amp = v.env(0.012, 0.3, 0.9, k[:release], gm: false).sensitivity(0.6..1).legato
+          cut = (k[:cutoff] * 2 ** (club_hand(v) * 2.5 + v.velocity - 0.8)).aclip(40, 6000)
+          sub = f.sine.reset(v.trigger(legato: true)) * (1 - k[:noise] * 0.4) * 0.8
+          side = -> {
+            air = noise * k[:noise]
+            rough = air.filter(:bandpass, cutoff: f.freq, quality: 9) * 5 + air.filter(:bandpass, cutoff: f.freq * 2, quality: 7) * 4.5 +
+                    air.filter(:bandpass, cutoff: f.freq * 3, quality: 6) * 3.5
+            ((sub + rough) * k[:drive]).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * duck * roll)
+          }
+          channels(side.(), side.())
+        }.mono_below(130)
       },
     },
   }.freeze
