@@ -10,6 +10,7 @@
 #   dawn_pad        a warm pad whose filter opens slowly while the chord is held
 #   string_machine  a divide-down string machine through a three-phase ensemble
 #   crystal_pad     a digital pad with a glassy strike over a soft swelling body
+#   glass_bell      a clear FM bell on whole-number ratios
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -146,6 +147,35 @@ module MB::Sound
         stereo(middle + side, middle - side)
       },
       after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 110, quality: 0.7071) },
+    },
+
+    glass_bell: {
+      about: 'A clear glass bell: a sine phase-modulated at three times its pitch, so the strike is hollow and glassy but ' \
+             'in tune, falling to a pure tone, with a short tick on top and a shimmer two octaves up beating slowly ' \
+             'across the stereo field; harder notes and the mod wheel are brighter',
+      tags: %i[keys fm bright clear],
+      voices: 8,
+      level: 0.2923,
+      knobs: {
+        bright: [1.4, 0.0..5.0, 'Modulation index in radians at the strike (velocity scales it)'],
+        tick: [0.35, 0.0..1.0, 'Level of the tick, a 50 ms sine near seven times the pitch'],
+        shimmer: [0.3, 0.0..1.0, 'Level of the two sines two octaves up'],
+        width: [0.7, 0.0..1.0, 'How far apart the shimmer\'s two sines sit'],
+        decay: [3.2, 0.1..12.0, 'Decay in seconds at C4 (shorter up the keys)'],
+        release: [1.2, 0.02..8.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        keyed = 2**(v.keytrack * -0.5)
+        fade = v.env(0, 0.55, 0.06, k[:release], gm: false).no_velocity
+        index = k[:bright] * (v.velocity + 0.25) * fade * keyed * (v.mod * 2 + 1)
+        body = v.hz.sine.pm(((v.freq * 3).tone.sine * index).radians) * v.env(0.002, k[:decay] * keyed, 0, k[:release], gm: false)
+        tick = (v.freq * 7.03).tone.sine * v.env(0.001, 0.05, 0, 0.03, gm: false).no_velocity * v.velocity * k[:tick] * 0.7
+        ring = v.env(0.002, k[:decay] * 0.5, 0, k[:release], gm: false) * k[:shimmer] * 0.5
+        a, b = [23.97, 24.03].map { |st| v.hz.transpose(st).sine * ring }
+        near = 1 - k[:width]
+        middle = body + tick
+        stereo(middle + a + b * near, middle + b + a * near)
+      },
     },
   }.freeze
 
