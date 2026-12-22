@@ -165,7 +165,7 @@ module MB
               return false unless inner?(k)
 
               d = declaration(k)
-              return !operator?(k.name.to_s.split('/')) unless declared?(k)
+              return !operator?(Session::Name[k.name].parts) unless declared?(k)
 
               d.owner == MB::Sound::Envelope || d.owner == MB::Sound::Tone && d.role == :level
             end
