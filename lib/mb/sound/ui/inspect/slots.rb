@@ -141,7 +141,7 @@ module MB
           # leaves the instrument's knobs that no row shows out (the ones
           # there are the next patch's).
           def build(info, session, design_voices: nil, voice_settings: {}, instrument: nil, own: true)
-            b = Builder.new(info, session, design_voices, voice_settings, own)
+            b = Builder.new(info, session, design_voices, voice_settings, instrument, own)
             pages = LOCK.synchronize do
               all = MEMORY[session] ||= {}
               b.pages((all[info.track] ||= {})[instrument] ||= {})
@@ -165,10 +165,11 @@ module MB
             # The row of the envelope on ENV's columns 1-4 (#env_page).
             attr_reader :second
 
-            def initialize(info, session, design_voices, voice_settings, own)
+            def initialize(info, session, design_voices, voice_settings, instrument, own)
               @info = info
               @session = session
               @voices = design_voices
+              @instrument = instrument
               # (whose drum a knob is, by what reads it, whatever its name: a
               # number of the kit's call that a first touch made a knob; one
               # that several drums read by its name)
@@ -360,7 +361,7 @@ module MB
             def voice_setting(v, s, declared, rows)
               k = Session::Name.join(@info.track, v, s)
               return k if declared.include?(k) || rows.include?(k)
-              return nil if declared.any? { |x| !detail?(x) && !bound?(x) }
+              return nil if @instrument && declared.any? { |x| !detail?(x) && !bound?(x) }
 
               declared.find { |x| @drum[x] == [v, s] } ||
                 rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }

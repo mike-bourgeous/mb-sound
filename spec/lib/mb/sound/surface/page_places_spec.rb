@@ -113,6 +113,26 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
     places(s)
   end
 
+  describe 'an edit of the patch' do
+    it "leaves a typed kit's tune and decay on 1-2 when its level becomes a knob, and names two levels apart" do
+      s = session
+      kick = lambda do |level|
+        typed(s) do
+          track(:lead, grid(kick: 'x...').loop) do |k|
+            kit(k) { voice(:kick, tune: 50, decay: 0.3) { |h| h.body(h.tune, decay: h.decay).then { |x| level ? x * MB::Sound.knob(:"lead/kick/level", 0.8) : x } } }
+          end
+        end
+      end
+      first = %w[kick_tune kick_decay]
+      before = kick.(false)
+      expect(before.slice(*first).values).to eq([[[:source, :kick, 1, 1]], [[:source, :kick, 1, 2]]])
+      after = kick.(true)
+      expect(after.slice(*first)).to eq(before.slice(*first))
+      expect(after['kick/level']).to eq([[:source, :kick, 1, 3]])
+      expect(info(s).slots.section(:source)[0].slots.compact.map(&:label)).to eq(['tune', 'decay', 'level', 'kick level'])
+    end
+  end
+
   it "names two filters' cutoffs apart on one page" do
     s = session
     typed(s) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth { |v| v.hz.saw.lp4(800).lp4(knob(:"lead/cut", 500.0, range: 100.0..5000.0)) * v.amp_env } } }
