@@ -135,13 +135,17 @@ module MB
           p = param.to_s
           list = []
           (pages(track)[:source] || []).each do |c|
-            b = c.voice && c.bindings.find { |x| x && (x.entry ? x.entry.label.to_s : x.label) == p } or next
+            b = c.voice && c.bindings.find { |x| x && (x.entry ? x.entry.label.to_s : x.label) == p && !inner?(x.knob) } or next
             # (labeled by voice in words: "high conga" shortens as words do,
             # where "high_conga" lost its "high_" to the shared-prefix rule)
             list[c.seat - 1] ||= b.with(label: c.voice.to_s.tr('_', ' '))
           end
           list.freeze
         end
+
+        # True if +name+ is the knob of a number inside the sound (a cell, no
+        # panel's).
+        def inner?(name) = !(k = name && session.knob_named(name)).nil? && !Session::Knobs.panel_knob?(k)
 
         # The drum voice of kit track +track+ that note +note+ plays (by the
         # General MIDI drum map the shipped kits follow), or nil.

@@ -19,13 +19,18 @@ module MB
         # - FILTER's first page: the main filter's cutoff and resonance on
         #   1-2;
         # - a kit: a page a drum voice on SOURCE, each voice on the key it
-        #   has in every kit (SEATS), its tune, decay, and level on 1-3.
+        #   has in every kit (SEATS), its tune, decay, and level on 1-3; the
+        #   voices' inner numbers on pages after all of those.
         #
         # The rest of a section fills its free columns in the inspector's
         # order (a relevance of 1 first, oscillator phases last), ENV's
-        # never: an empty column with a meaning stays empty.  A knob that
-        # feeds two of the columns above is on both.  Columns hold only
-        # what turns.
+        # never: an empty column with a meaning stays empty.  First the
+        # panel's knobs and the main settings of what the sound is made of
+        # (Settings::MAIN: a filter's resonance, a unison's detune), then,
+        # from the next page on, everything else inside it (detail,
+        # Entries::DETAIL).  A drum voice's page is its own settings; every
+        # inner number of it is detail.  A knob that feeds two of the columns
+        # above is on both.  Columns hold only what turns.
         #
         # A place is kept for as long as the Session lasts (Memory): a
         # setting that comes back after a rebuild has the column it had, a
@@ -270,8 +275,19 @@ module MB
               list = @info.nodes.select { |n| n.section == sec && (@voices.nil? || n.voice.nil?) }.flat_map { |n| keys(n) }
               list = list.reject { |k| @placed[k] }.each_with_index.sort_by { |k, i| [@entry[k].relevance, i] }.map(&:first)
               list = yield(list) if block_given?
-              phases, others = list.partition { |k| (@entry[k]&.label || leaf(k)).to_s.split.last.to_s.match?(PHASE) }
-              others + phases
+              detail, front = list.partition { |k| detail?(k) }
+              phases, others = front.partition { |k| (@entry[k]&.label || leaf(k)).to_s.split.last.to_s.match?(PHASE) }
+              others + phases + detail
+            end
+
+            # True for a setting that goes behind the front pages.
+            def detail?(k)
+              e = @entry[k]
+              # (a kit's, by its voice's name: cymbals' oscillators, which
+              # the hats read too, are on a row of no voice)
+              return true if @voices && (v = @own[k]) && Settings.inner?(v)
+
+              e ? e.relevance == Entries::DETAIL : (v = @own[k]) && Settings.inner?(v)
             end
 
             # +list+ and the instrument's own knobs that no row shows.
@@ -288,7 +304,8 @@ module MB
             def insert
               list = @info.nodes.select { |n| n.section == :track_fx }.flat_map { |n| keys(n).map { |k| [n.link || 0, @entry[k].relevance, k] } }
               list += @info.insert_knobs.filter_map { |k, link| [link, 1, k] unless @entry.key?(k) }
-              list.each_with_index.sort_by { |(link, rel, _), i| [link, rel, i] }.map { |(_, _, k), _| k }.uniq
+              list = list.each_with_index.sort_by { |(link, rel, _), i| [link, rel, i] }.map { |(_, _, k), _| k }.uniq
+              list.partition { |k| !detail?(k) }.flatten(1) # (no effect's detail before the next one's settings)
             end
 
             # The drum voice a kit knob is of (:"drums/kick/decay"), or nil.
@@ -298,16 +315,31 @@ module MB
               v && @voices.include?(v) ? v : nil
             end
 
-            # A page a voice (two for one with more than eight settings),
-            # each on its seat, playing or not.
+            # A page a voice, each on its seat, playing or not; after them,
+            # in the same order, the pages behind each (more than eight
+            # settings, its inner numbers), so no drum's page depends on how
+            # many another has.
             def voice_pages
               own = @own.keys.group_by { |k| voice_of(Session::Name[k]) }
-              Slots.seats(@voices).flat_map do |v, seat|
+              lists = Slots.seats(@voices).map do |v, seat|
                 rows = @info.nodes.select { |n| n.voice == v }.flat_map { |n| keys(n) }
                 declared = own[v] || []
-                first = Entries::KIT_FIRST.map { |s| k = Session::Name.join(@info.track, v, s); k if declared.include?(k) || rows.include?(k) }
-                fill([:source, v], v.to_s.upcase.tr('_', ' '), (declared + rows).uniq - first.compact, first: first.map { |k| k && slot(k) }, seat: seat, voice: v)
+                first = Entries::KIT_FIRST.map { |s| voice_setting(v, s, declared, rows) }
+                list = (declared + rows).uniq - first.compact
+                fill([:source, v], v.to_s.upcase.tr('_', ' '), list.partition { |k| !detail?(k) }.flatten(1), first: first.map { |k| k && slot(k) }, seat: seat, voice: v)
               end
+              lists.filter_map(&:first) + lists.flat_map { |l| l.drop(1) }
+            end
+
+            # The key of drum voice +v+'s setting +s+ (its tune): its knob, or
+            # the one a number in the kit's call makes when first turned
+            # (:"drums/kick_tune"), or nil.
+            def voice_setting(v, s, declared, rows)
+              k = Session::Name.join(@info.track, v, s)
+              return k if declared.include?(k) || rows.include?(k)
+              return nil unless declared.all? { |x| detail?(x) } # (a kit with knobs of its own says which it has)
+
+              rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }
             end
 
             # Pages of the settings +names+ (keys) after columns +first+ (page 1's, nil an empty
@@ -319,7 +351,8 @@ module MB
               # (none of what it remembers is here: another patch, started anew)
               kept = nil if kept && (kept & names).empty?
               here = names.to_h { |k| [k, true] }
-              kept = @memory[where] = keep(kept || [], names - (kept || []), here, first ? first.length : 0)
+              kept = rename(kept || [], names, here)
+              kept = @memory[where] = keep(kept, names - kept, here, first ? first.length : 0, detail: names.select { |k| detail?(k) }, first: !first.nil? && first.any?)
               cells = kept.map { |k| slot(k) if here[k] }
               cells.pop while !cells.empty? && cells.last.nil?
               cells = first + cells if first
@@ -330,19 +363,55 @@ module MB
               }
             end
 
-            # Places +kept+ with the +new+ names after them.  Where one would
-            # land on a page while a setting that is gone still has its
-            # column on an earlier one, it takes that one: a patch edited
-            # over and over keeps to the pages its settings need.  +off+: the
-            # columns before these.
-            def keep(kept, new, here, off)
+            # Places +kept+ with the +new+ names after them, those of +detail+
+            # from the page after the front's last on (from the first page if
+            # there is nothing else).  Where one would land on a page while a
+            # setting that is gone still has its column on an earlier one, it
+            # takes that one: a patch edited over and over keeps to the pages
+            # its settings need.  +off+: the columns before these; +first+:
+            # one of them is filled.
+            def keep(kept, new, here, off, detail: [], first: false)
               kept = kept.dup
-              new.each do |n|
-                page = (off + kept.length) / COLUMNS
-                hole = kept.index { |k| !here[k] }
-                hole && (off + hole) / COLUMNS < page ? kept[hole] = n : kept << n
-              end
+              front = new - detail
+              front.each { |n| place(kept, n, here, off, 0) }
+              return kept if front.length == new.length
+
+              behind = detail.to_h { |k| [k, true] }
+              last = kept.rindex { |k| here[k] && !behind[k] }
+              page = last ? (off + last) / COLUMNS + 1 : first ? 1 : 0
+              from = [page * COLUMNS - off, 0].max
+              (new & detail).each { |n| place(kept, n, here, off, from) }
               kept
+            end
+
+            # +kept+ with a setting that comes back under another name in its
+            # old place: a number that is a knob in one build and one to bind
+            # in the next (an oscillator's phase, once it is synced).
+            def rename(kept, names, here)
+              was = (@memory[:marks] ||= {})
+              new = (names - kept).select { |k| mark(k) }.to_h { |k| [mark(k), k] }
+              kept = kept.map { |k| here[k] || !(m = was[k]) ? k : new.delete(m) || k } unless new.empty?
+              names.each { |k| (m = mark(k)) && was[k] = m }
+              kept
+            end
+
+            # What setting +k+ is, whatever its name: its row's label and its
+            # own ("osc2", "phase"); nil for a row that shares its label.
+            def mark(k)
+              e = @entry[k] or return nil
+              @alone ||= rows.map { |n| [n.voice, n.label] }.tally
+              n = @info.nodes[e.row] if e.row
+              n && @alone[[n.voice, n.label]] == 1 ? [n.voice, n.label, e.label.to_s.split.last].freeze : nil
+            end
+
+            # Puts +n+ in +kept+, at index +from+ or later.
+            def place(kept, n, here, off, from)
+              page = (off + [kept.length, from].max) / COLUMNS
+              hole = (from...kept.length).find { |i| !here[kept[i]] }
+              return kept[hole] = n if hole && (off + hole) / COLUMNS < page
+
+              kept << nil while kept.length < from
+              kept << n
             end
           end
 

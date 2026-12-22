@@ -27,7 +27,9 @@ module MB
         #   nil for a choice whose other choices are unknown.
         # - +range_from+: :declared, :names, :time, :setting, :envelope, or
         #   :guess (Param.value_range).
-        # - +relevance+: 1 primary, 2 secondary, 3 rare (Entries.relevance).
+        # - +relevance+: 1 primary, 2 secondary, 3 rare (Entries.relevance),
+        #   4 detail (an inner number that is no main setting, on the pages
+        #   after the others: Entries::DETAIL, Settings).
         # - +touched+: turned this session (Inspect.touched).
         # - +reason+: why :fixed (or :rebuild), or nil.
         # - +line+: the console line a first write runs before its turn (the
@@ -83,6 +85,10 @@ module MB
           # (feedback, depth, amount); mix, feedback, and depth are names-table
           # controls already (a reverb's wet sat 8th on its FX page).
           MAIN_AMOUNTS = %w[mix wet dry level feedback depth amount].freeze
+
+          # The relevance of detail: an inner number behind the panel's knobs
+          # and the main settings, from the next page on.
+          DETAIL = 4
 
           # A drum voice's settings shown first (relevance 1).
           KIT_FIRST = %w[tune decay level].freeze

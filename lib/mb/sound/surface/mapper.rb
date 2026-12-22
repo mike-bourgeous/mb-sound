@@ -1623,8 +1623,9 @@ module MB
           end
         end
 
-        # A row key pressed while a page key is held: its page.  True when
-        # the press was the menu's.
+        # A row key pressed while a page key is held: its page; a drum's key
+        # again, the pages behind it one by one.  True when the press was the
+        # menu's.
         def menu_press(id)
           m = @menu
           return false unless m && m.under.key?(id)
@@ -1636,10 +1637,22 @@ module MB
             note(menu_missing(id))
             return true
           end
-          place!(*at)
+          place!(*(voice_after(at) || at))
           menu_lights
           enqueue { refresh; menu_lights }
           true
+        end
+
+        # The place of the drum's next page (its inner numbers) if +at+, its
+        # first, is one of the drum showing now; after the last nil.
+        def voice_after(at)
+          pi, j = place_now
+          list = pages_of(@focus.pages[at[0]])
+          v = list[at[1]]&.voice
+          return nil unless v && pi == at[0] && list[j]&.voice == v
+
+          n = (j + 1...list.length).find { |x| list[x].voice == v && !list[x].empty? }
+          n && [pi, n]
         end
 
         def menu_missing(id)
