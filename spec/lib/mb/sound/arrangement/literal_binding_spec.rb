@@ -589,6 +589,10 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures, ever
 
     patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.12, mix: 0.8).phaser(0.3) * v.amp_env } }
     expect { play(->(_) { MB::Sound.bind(:lead, phaser: :mix) }, patch: patch, buffers: 20) }.to raise_error(described_class::Error, /mix isn't an argument of phaser/)
+
+    # (with_phase's own 0.1 has no name to bind by; the unison's phase isn't it)
+    patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.1, phase: 0.25).with_phase(0.1) * v.amp_env } }
+    expect { play(->(_) { MB::Sound.bind(:lead, with_phase: :phase) }, patch: patch, buffers: 20) }.to raise_error(described_class::Error, /the unison's is unison: :phase/)
   end
 
   it 'lets the inspector bind a picked literal param with Enter, naming what it rebuilds first' do

@@ -48,7 +48,7 @@ module MB
           # lanes).
           # +voice_knobs+ ({ voice => { knob => value } }: a kit's knob values
           # per drum voice, Drums::Voice#knobs).
-          Result = Data.define(:rows, :hidden, :plumbing, :unfit, :total, :lanes, :voice_knobs)
+          Result = Data.define(:rows, :hidden, :plumbing, :unfit, :total, :lanes, :voice_knobs, :cutoff)
 
           # Classes that are never shown (their settings are other nodes'
           # params), with the reason the hidden counts list them under.
@@ -274,9 +274,7 @@ module MB
           end
 
           # Classifies graph +roots+ (Inspect.roots of a player's input).
-          # +cutoff+: the name of the knob the track's instrument declares as
-          # its `cutoff`, if it does (see .own_filters).
-          def call(roots, cutoff: nil)
+          def call(roots)
             all = walk(roots)
             edges = {}
             all.each { |n| edges[n.__id__] = ins(n) }
@@ -369,7 +367,7 @@ module MB
             unfit = []
             found = [] # [node, section, what]
             hide = ->(n, why) { hidden[why] += 1; plumbing << [why, n] }
-            mine = own_filters(all, cutoff, signal, post, edge)
+            mine, cutoff = own_filters(all, signal, post, edge)
             after = ->(n) { post[n.__id__] && !mine[n.__id__] } # (a filter after the amp is an effect, but the instrument's own)
             all.each do |n|
               sc = short_class(n)
@@ -462,26 +460,29 @@ module MB
               next unless short_class(n) == 'Drums::Voice' && n.respond_to?(:knobs) && n.knobs.is_a?(Hash)
               h[n.name] ||= Ractor.make_shareable(n.knobs.select { |_, v| v.is_a?(Numeric) || v.is_a?(Symbol) }.transform_values { |v| v.is_a?(Numeric) ? v.to_f : v })
             }.freeze
-            Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.length, lanes: lanes, voice_knobs: voice_knobs)
+            Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.length, lanes: lanes, voice_knobs: voice_knobs, cutoff: cutoff)
           end
 
           # The filters after the amp that are the instrument's own all the
-          # same ({ node id => true }): those whose cutoff its declared
-          # `cutoff` sets (string_clav's lowpass follows its damper, and its
-          # cutoff was among the effects), when none before the amp has it (an
-          # echo's filter may follow the same knob).  Only an instrument's
-          # declared one: a knob typed or bound on a track moves no filter to
-          # another page while it plays.
-          def own_filters(all, cutoff, signal, post, edge)
-            return {} unless cutoff
-
-            list = all.select { |n| signal[n.__id__] && (FILTERS.include?(short_class(n)) || short_class(n) == 'Filter::SampleWrapper') && cutoff_from?(n, cutoff, edge) }
-            list.all? { |n| post[n.__id__] } ? list.to_h { |n| [n.__id__, true] } : {}
+          # same ({ node id => true }), and its cutoff's knob: those whose
+          # cutoff its declared `cutoff` sets (string_clav's lowpass follows
+          # its damper, and its cutoff was among the effects), when none before
+          # the amp has it (an echo's filter may follow the same knob).  Only
+          # an instrument's declared one: a knob typed or bound on a track
+          # moves no filter to another page while it plays.
+          def own_filters(all, signal, post, edge)
+            list = all.filter_map { |n|
+              next unless signal[n.__id__] && (FILTERS.include?(short_class(n)) || short_class(n) == 'Filter::SampleWrapper')
+              k = declared_cutoff(n, edge) and [n, k]
+            }
+            [list.all? { |n, _| post[n.__id__] } ? list.to_h { |n, _| [n.__id__, true] } : {}, list.first&.last]
           end
 
-          # True if knob +name+ sets filter +n+'s cutoff, alone or through
-          # arithmetic and smoothing.
-          def cutoff_from?(n, name, edge)
+          # The knob, by name, that an instrument declares as its `cutoff` and
+          # filter +n+'s cutoff reads, alone or through arithmetic and
+          # smoothing; or nil.  The graph says it (Knob::Reader#declares),
+          # whatever track or player it is on and whatever waits to replace it.
+          def declared_cutoff(n, edge)
             queue = edge.(n).filter_map { |port, _, s| s if port.to_s.sub(/_\d+\z/, '') == 'cutoff' }
             seen = {}
             until queue.empty? || seen.length > 40
@@ -489,12 +490,12 @@ module MB
               next if seen[m.__id__]
               seen[m.__id__] = true
               if (k = ValueSource.knob_of(m))
-                return true if k.name&.to_sym == name
+                return k.name if m.respond_to?(:declares) && m.declares == :cutoff
               elsif arithmetic?(m) || SHAPERS.include?(short_class(m)) || call_name(m) == :smooth
                 queue.concat(edge.(m).map(&:last))
               end
             end
-            false
+            nil
           end
 
           # True if Tone +n+ only feeds `lfo` nodes (an LFO's inner tone).

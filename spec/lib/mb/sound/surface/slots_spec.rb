@@ -343,20 +343,57 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(table(s)[:fx][0][0]).to eq('bass/cutoff')
     end
 
-    # (as if an instrument declared the cutoff: no shipped one is made so)
-    it 'finds the filter an instrument\'s cutoff sets through smoothing, and one before the amp before an echo\'s' do
-      sections = lambda do |patch|
-        s = session
-        run(s) { track(:lead) { |c| patch.call(c, knob(:"lead/cutoff", 800, range: 100..5000)) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
+    # The section of each lowpass of a document whose `cutoff` is +use+d so.
+    def lowpass_sections(use)
+      s = session
+      doc = "graph 37, kind: :synth, name: \"d\"\ninputs midi: :notes\nparam :cutoff, (100.0..5000.0).at(800.0)\n#{use}\n"
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, 'd.mbg.rb')
+        File.write(path, doc)
+        run(s) { track(:lead) { |c| MB::Sound.preset(path, midi: c) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
         3.times { s.process_buffer }
-        inspect = MB::Sound::UI::Inspect
-        roots = inspect.roots(run(s) { MB::Sound::Session.current.ui_graphs[:lead] })
-        inspect.walk(roots, cutoff: :"lead/cutoff")[:nodes].filter_map { |n| [n.label, n.section] if n.label.match?(/lp4|lowpass/) }
+        info(s).nodes.filter_map { |n| [n.label, n.section] if n.label.match?(/lp4|lowpass/) }
       end
-      expect(sections.(->(c, k) { (c.synth(voices: 2) { |v| v.hz.saw * v.amp_env }).lp4(k.smooth(0.1)) })).to eq([['lp4', :filter]])
-      echo = sections.(->(c, k) { (c.synth(voices: 2) { |v| v.hz.saw.lp4(v.env(0.01, 0.1, 0.5, 0.1) * k + 100) * v.amp_env }).delay(0.2, feedback: 0.4) { |x| x.lp1(k) } })
-      expect(echo.map(&:last)).to contain_exactly(:filter, :fx)
-      expect(echo).to include(['lp4', :filter])
+    end
+
+    it "finds the filter an instrument's cutoff sets through smoothing, and one before the amp before an echo's" do
+      expect(lowpass_sections('synth(Notes.new(midi), voices: 2) { |v| v.hz.saw * v.amp_env }.lp4(cutoff.smooth(0.1))')).to eq([['lp4', :filter]])
+      echo = lowpass_sections('synth(Notes.new(midi), voices: 2) { |v| v.hz.saw.lp4(v.env(0.01, 0.1, 0.5, 0.1) * cutoff + 100) * v.amp_env }.delay(0.2, feedback: 0.4) { |x| x.lp1(cutoff) }')
+      expect(echo).to contain_exactly(['lp4', :filter], [a_string_including('lowpass'), :fx])
+    end
+
+    it "has an instrument's cutoff there however the track uses it, in a block or with more after it" do
+      [->(c) { MB::Sound.preset('string_clav', midi: c) }, ->(c) { MB::Sound.preset('string_clav', midi: c).at(-3.db) }, ->(c) { MB::Sound::L.inst.string_clav.call(c) }].each do |patch|
+        s = session
+        run(s) { track(:lead, &patch); bg(:lead, seq(MB::Sound::C3).n4.loop) }
+        2.times { s.process_buffer }
+        expect(table(s)[:filter][0][0]).to eq('cutoff')
+      end
+    end
+
+    # (the waiting sound has no cutoff, so the playing one's knob has left the
+    # Session already)
+    it 'has it there in a view opened while another sound waits, and after that one is undone' do
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.clean_reese); bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      3.times { s.process_buffer }
+      run(s) { track(:lead, MB::Sound::L.inst.marimba) }
+      view = MB::Sound::UI::Inspect::Gatherer.new
+      expect(table(s, view: view)[:filter][0][0]).to eq('cutoff')
+      run(s) { undo }
+      130.times { s.process_buffer }
+      expect(table(s, view: view)[:filter][0][0]).to eq('cutoff')
+    end
+
+    it "says release, not decay twice, where the decay's knob is in both" do
+      s = session
+      run(s) do
+        kn = ->(n, v, r) { knob(:"lead/#{n}", v, range: r) }
+        track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.env(0.01, kn[:decay, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3], 0.3, kn[:decay, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3]) } }
+        bg(:lead, seq(MB::Sound::C3).n4.loop)
+      end
+      3.times { s.process_buffer }
+      expect(info(s).slots.pages[:amp][0].slots.values_at(5, 7).map { |x| [bare([x.name])[0], x.label] }).to eq([%w[decay decay], %w[decay release]])
     end
 
     it 'keeps a stage on its column, called by its knob, when the code multiplies that by another' do

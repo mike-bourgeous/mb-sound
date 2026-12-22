@@ -611,6 +611,11 @@ module MB
           if bundled
             return target_of_call(roots, call, param)
           end
+          # (`with_phase: :phase` after `unison(3, phase: 0.25)`: the number of
+          # with_phase's own has no name, and the unison's isn't meant)
+          if wave_call?(call) && !slot_of(call, param) && call.args.any? { |v| literal?(v) } && slot_of(waiting_call(call), param)
+            raise Error, "#{param} isn't an argument of #{method}(...); the unison's is unison: #{param.inspect}"
+          end
           return target(roots, node, param) if call.equal?(call_of(node)) || call.equal?(waiting_call(call_of(node)))
           # (a chained setter's argument, named after it: .curve(release:) is
           # :release_curve; inside a graph document too, as #target finds it:

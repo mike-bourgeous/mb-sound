@@ -413,7 +413,7 @@ module MB
           return {} unless track && session
           names.each_with_object({}) do |name, h|
             param = entry.params[name] or next
-            k = knob_for(session, track, param)
+            k = knob_for(session, track, param, declared: true)
             h[name] = k if k
           end
         end
@@ -471,7 +471,7 @@ module MB
             next if given.key?(name)
             param = decl[name]
             next unless param.is_a?(MB::Sound::Param) && param.numeric?
-            k = knob_for(session, track, param)
+            k = knob_for(session, track, param, declared: true)
             h[name] = k if k
           end
         end
@@ -569,7 +569,18 @@ module MB
         # values are collected for its launch point instead of set now (the
         # old instrument plays on until then).  Nil if the name is taken by
         # something else.
-        def knob_for(session, track, param)
+        #
+        # +declared+: true for a param that a library instrument or a graph
+        # document declares: what reads the knob in the graph built now says so
+        # (GraphNode::Knob#declares).
+        def knob_for(session, track, param, declared: false)
+          k = made_knob(session, track, param)
+          k.declares = declared && insert_link.nil? ? param.name : nil if k
+          k
+        end
+
+        # The knob of .knob_for.
+        def made_knob(session, track, param)
           kname = knob_name(track, param.name) or return nil
           Thread.current[:mb_sound_knobs_made]&.<<(kname) # (.collecting)
           # (a knob the loading document's knob line made keeps its line's

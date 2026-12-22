@@ -307,7 +307,9 @@ module MB
             # +n+'s setting +param+ (brass_section's `blare` in its cutoff).
             def meaning(n, param, k, word)
               fed = n.knob_of(param) != k && n.param_feeds[param]&.include?(k)
-              fed && (v = @own[k] || @session.knob_named(k)) && !Settings.inner?(v) ? leaf(k) : word
+              # (one named after another stage, a decay in the release too: the
+              # stage's, so no two columns say the same)
+              fed && (v = @own[k] || @session.knob_named(k)) && !Settings.inner?(v) && STAGES.none? { |s| s.name == leaf(k) } ? leaf(k) : word
             end
 
             # How many of row +n+'s settings are on the instrument's own

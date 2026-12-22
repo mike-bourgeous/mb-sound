@@ -375,8 +375,12 @@ module MB
           # The Knob read.
           attr_reader :knob
 
-          def initialize(knob)
+          # The param its instrument declares it as (Knob#declares), or nil.
+          attr_reader :declares
+
+          def initialize(knob, declares: knob.declares)
             @knob = knob
+            @declares = declares
             @frame = nil
             @node_type_name = 'Knob'
             @held = nil
@@ -722,11 +726,17 @@ module MB
           @paced_at = nil # (the frame a moving knob's paced settings last took: #in_pace)
           @awake = true # (see #wake; its first span puts its number into its plan state)
           @walk_order = 0
+          @declares = nil
         end
 
         # True for a knob a live graph read before it was defined
         # (Session::Knobs#knob: 0.5 of 0..1 until `knob :x, ...` defines it).
         attr_accessor :implicit
+
+        # The param that the instrument being built declares this knob as
+        # (:cutoff), which the readers its graph takes keep; nil for a knob
+        # typed or bound on a track (Arrangement::TrackKnobs.knob_for).
+        attr_accessor :declares
 
         # A parameter's cell (live knobs M1a; Session::Container): what
         # the code wrote and what the sound's definition holds, beside the
@@ -883,7 +893,7 @@ module MB
         # session), the Reader reads the sandbox's copy of this knob
         # instead (#sandbox_twin).
         def get_sampler
-          Reader.new(sandbox_twin || self)
+          Reader.new(sandbox_twin || self, declares: @declares)
         end
 
         # The copy of this knob in the warm-up sandbox building a graph now
