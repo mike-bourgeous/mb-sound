@@ -1585,9 +1585,12 @@ module MB
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
         # frame: a held value (with the knob's declick glide) or the node
-        # it followed.
-        def restore_knob(name, state)
-          k = knob!(name)
+        # it followed.  +knob+ is the one it was when the restore was made,
+        # for one that has left the Session since: the undo of a new
+        # instrument takes out the knobs it made at once, and the graph
+        # playing to the bar still reads them.
+        def restore_knob(name, state, knob = nil)
+          k = knob_named(name) || knob || knob!(name)
           return if state.nil?
           frame = @landing_frame || @frame
           if state.mode == :follow
@@ -1609,7 +1612,8 @@ module MB
 
         # Puts the knob back to before +original+ at +time+.
         def restore_knob_change(subject, original, time)
-          change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, original.before) }
+          k = knob_named(subject.name)
+          change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, original.before, k) }
         end
       end
     end

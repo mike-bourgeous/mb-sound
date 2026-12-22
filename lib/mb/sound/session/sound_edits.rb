@@ -373,6 +373,31 @@ module MB
           v.is_a?(Numeric) ? v : nil
         end
 
+        # The turn a new sound queued for knob +k+, to land with it at its
+        # bar (Container::Rerun#land, a new instrument's panel), as [value,
+        # time]; nil when the last turn queued isn't one, or none is.  Until
+        # it lands the knob plays the sound before, so what a line typed
+        # meanwhile builds on is this value (review of
+        # knobs-exact-route-1: compared with the value playing, `track
+        # :lead, L.inst.ladder_lead` twice in a bar turned its numbers early
+        # and undo brought the older sound's back).
+        def landing_turn(k)
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name } }
+          return nil unless c && @sound_turns.key?(c)
+          v = c.entry&.data&.[](:value)
+          v.is_a?(Numeric) ? [v, c.time] : nil
+        end
+
+        # Turns knob +k+ to +value+ as part of a new sound, landing at whole
+        # note +time+: with its last turn like this if one is waiting and
+        # none is given, else now (at once, no glide, while nothing plays).
+        def turn_with_sound(k, value, time = nil, build: false)
+          time ||= landing_turn(k)&.last
+          c = turn(k.name, value, start_time: time, build: build, smooth: time.nil? && idle? ? 0 : nil)
+          @sound_turns[c] = true if c.is_a?(Changes::Change)
+          c
+        end
+
         # [knob, cable, its word] of the live cable at +path+
         # (:"lead/cutoff/lfo"), or raises naming the cables there are.  A
         # path that names a parameter itself (:"lead/filter/drive", whose

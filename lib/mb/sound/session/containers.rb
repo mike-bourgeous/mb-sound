@@ -79,7 +79,7 @@ module MB
               # lengths only: as a plain number it was refused, and
               # house_bass after acid kept acid's 7.n2 decay)
               v = Sequence::Duration.new(Rational(v).rationalize(Rational(1, 1_000_000))) if v.is_a?(Numeric) && k.spec.param&.type == :duration
-              session.turn(k.name, v, start_time: time)
+              session.turn_with_sound(k, v, time)
             end
             self
           end
@@ -835,6 +835,7 @@ module MB
             next unless c && c.container.equal?(self)
             next if done[k] && seen.include?(e.path)
             done[k] = true if seen.include?(e.path)
+            now = sound_value(k)
             if panel == :carry && c.kind == :panel
               unless c.next_written.nil?
                 c.written = c.next_written
@@ -852,32 +853,32 @@ module MB
               # after acid had replaced it, and `lead/amp_env/decay` with
               # `turn :"lead/decay"`; his Linux test of M2/M3)
               next unless @session.knob_named(k.name).equal?(k)
-              if (k.edited? || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: nil,
-                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              if (!same?(now, c.defined) || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
+                dropped << Dropped.new(path: k.name, was: now, now: nil,
+                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(now, k)}")
               end
               next
             end
 
-            edited = !same?(k.latest_value, c.written) || !same?(c.defined, c.written)
+            edited = !same?(now, c.written) || !same?(c.defined, c.written)
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
-              if edited && !same?(k.latest_value, new)
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new, k)}",
-                                       line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              if edited && !same?(now, new)
+                dropped << Dropped.new(path: k.name, was: now, now: new, reason: "the code changed it to #{number(new, k)}",
+                                       line: "turn #{k.name.inspect}, #{number(now, k)}")
               end
               c.written = new
               c.defined = new
               c.next_written = nil
               fit!(k, new) if c.literal? && new.is_a?(Numeric)
-              turns << [k, new] unless same?(k.latest_value, new)
+              turns << [k, new] unless same?(now, new)
             elsif c.role? && edited && !@same_sound
-              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
-                                     line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              dropped << Dropped.new(path: k.name, was: now, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
+                                     line: "turn #{k.name.inspect}, #{number(now, k)}")
               c.defined = c.written
-              turns << [k, c.written] unless same?(k.latest_value, c.written)
+              turns << [k, c.written] unless same?(now, c.written)
             elsif edited
-              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value, k)}"
+              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(now, k)}"
             end
             c.next_written = nil
           end
@@ -914,12 +915,18 @@ module MB
             # (the knob's range widened to hold the new instrument's number;
             # live knobs M3b)
             fit!(k, c.written)
-            next if same?(k.latest_value, c.written)
+            next if same?(sound_value(k), c.written)
             turns << [k, c.written]
           end
           comparing.clear
           prune(seen)
           Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
+        end
+
+        # The value knob +k+ has in the sound the next line changes: the one
+        # a line before it queued to land with its own, else its latest.
+        def sound_value(k)
+          @session.landing_turn(k)&.first || k.latest_value
         end
 
         # Forgets the routes the latest build (its paths +seen+) doesn't
@@ -1938,6 +1945,7 @@ module MB
           @containers_lock = Mutex.new
           @containers = {}
           @container_tracks = Set.new
+          @sound_turns = ObjectSpace::WeakMap.new # (changes by identity: #turn_with_sound)
         end
         private :init_containers
 

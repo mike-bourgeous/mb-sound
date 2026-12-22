@@ -661,12 +661,14 @@ module MB
           # before (there, a stop, so a later `resume` warned)
           @session.command("track #{name.inspect} redefined") {
             # (not playing: the knobs take their values now)
-            landings.each { |k, v| @session.turn(k.name, v, build: true) unless v == k.value }
+            landings.each { |k, v| @session.turn_with_sound(k, v, build: true) unless v == k.value }
             cells&.reset!&.land(@session)
+            # (dropped first: the re-run forgets the routes of the knobs
+            # that went)
+            drop_track_knobs(name, unread, fresh)
             settle.call
             @session.note_undo_extra(self, before, undo_state)
             sound_change(name, sound)
-            drop_track_knobs(name, unread, fresh)
           } if before && old
           take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
         end
@@ -859,10 +861,10 @@ module MB
       def redefine_patch(tr, before, unread: [], fresh: [], sound: nil)
         @session.command("track #{tr.name.inspect} redefined") {
           rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true)
+          drop_track_knobs(tr.name, unread, fresh)
           yield if block_given?
           @session.note_undo_extra(self, before, undo_state)
           sound_change(tr.name, sound)
-          drop_track_knobs(tr.name, unread, fresh)
         }
       end
 
@@ -880,12 +882,12 @@ module MB
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
           c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: carry, spill: true)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
-          landings.each { |k, v| @session.turn(k.name, v, start_time: time, build: true) unless v == k.value }
+          landings.each { |k, v| @session.turn_with_sound(k, v, time, build: true) unless v == (@session.landing_turn(k)&.first || k.value) }
           cells&.reset!&.land(@session, time)
+          drop_track_knobs(tr.name, unread, fresh)
           yield if block_given?
           @session.note_undo_extra(self, before, undo_state)
           sound_change(tr.name, sound)
-          drop_track_knobs(tr.name, unread, fresh)
         }
       end
 
