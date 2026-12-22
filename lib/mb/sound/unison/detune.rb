@@ -240,7 +240,7 @@ module MB
           unless @plan_bypass
             # A frame a lane group computed for this node's replaced region
             # (see Plan::Kept)
-            return @plan_kept.take(count) if !@plan_region && @plan_kept&.left?
+            return MB::Sound::Plan.take_kept(self, count) { |n| plan_frame(n) } if !@plan_region && @plan_kept&.left?
 
             region = @plan_region
             return region.sample_outputs(count) if region && !region.unfused

@@ -40,7 +40,8 @@ RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
   end
 
   def notes(*names, length: :n8)
-    MB::Sound.seq(*names.map { |n| MB::Sound.const_get(n) }).public_send(length)
+    names = names.map { |n| n.is_a?(Array) ? n.map { |x| MB::Sound.const_get(x) } : MB::Sound.const_get(n) }
+    MB::Sound.seq(*names).public_send(length)
   end
 
   env = ->(v, release) { v.env(0.005, 0.1, 0.6, release, gm: false) }
@@ -62,6 +63,14 @@ RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
     # Its end inside a block made the sum ask for a piece of the block
     'a part cut by #until inside a block' => [0.8, -> {
       notes(:C4, :E4, :G4, :C5, length: :n16).loop.synth(voices: 3) { |v| (v.hz.saw.lp4(900) + (v.hz.saw * 0.5).until(0.05)) * env.(v, 0.05) }
+    }],
+    # The same with the cut part's source heard on its own too: the rest of
+    # the block was written over the piece the sum still held
+    'a part cut by #until that is also played whole' => [0.8, -> {
+      notes(:C4, :E4, :G4, :C5, length: :n16).loop.synth(voices: 3) { |v|
+        x = v.hz.saw * 0.4
+        x.until(0.05) + x * env.(v, 0.05)
+      }
     }],
     # A voice that ended read the frequency again, moving the others' ahead
     'a vibrato that drives two bells' => [2, -> {
@@ -152,6 +161,62 @@ RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
       }
     }
     MB::Sound::Plan.enabled = true
+    expect(play.(true) == play.(false)).to eq(true)
+  end
+
+  # An LFO the voices share moved once for them and once more for a level
+  # made from it that something else plays: double speed from the start.
+  it 'moves an input the voices share once a block when a level made from it is heard outside too' do
+    play = ->(planned, size) {
+      MB::Sound::Plan.enabled = planned
+      MB::Sound.rewind
+      s = 3.hz.lfo.sine * 0.3 + 0.5
+      level = s * 0.5 + 0.2
+      synth = notes(:C3, :E3, :G3).loop.synth(voices: 3) { |v| v.hz.saw * 0.4 * env.(v, 0.1) * level * s }
+      g = 200.hz.sine * level * 0.3 + synth
+      MB::Sound::Plan.install(g)
+      Array.new(24000 / size) { g.sample(size).to_a }
+    }
+    [128, 367, 800].each { |size| expect(play.(true, size) == play.(false, size)).to eq(true), "blocks of #{size}" }
+  end
+
+  # A rebuild between two voices can take a root whose block is computed and
+  # waiting into a bigger region, which computed that block again: the voice
+  # played a block ahead from then on.
+  it 'gives a waiting block before a new region computes past it' do
+    play = ->(planned) {
+      MB::Sound::Plan.enabled = planned
+      MB::Sound.rewind
+      hook = nil
+      tops = []
+      s = notes([:C3, :E3], length: :n1).loop.synth(voices: 2, skip_idle: false) { |v, i|
+        top = v.hz.saw.lp4(900).softclip(0.2, 0.6)
+        tops << top
+        # (the second voice's end has a shape of its own, so only its filter
+        # runs with the first one's)
+        out = top * env.(v, 0.1)
+        out = out.softclip(0.3, 0.9) if i == 1
+        v.hz.sine.proc { |b| hook&.call(v); b } * 0.1 + out
+      }
+      plans = planned ? s.plans : []
+      # (apart from its filter at first, in every voice)
+      plans.each_with_index { |inst, i| inst.exclude(tops[i], 'the spec') }
+      lane = -1
+      waited = false
+      Array.new(12) { |b|
+        lane = -1
+        hook = ->(_) {
+          lane += 1
+          next unless planned && b == 5 && lane == 1
+
+          waited = MB::Sound::Plan.kept(plans[1].regions.find { |r| r.members.any? { |m| m.is_a?(MB::Sound::GraphNode::FourPole) } }.root).left?
+          plans[1].instance_variable_get(:@excluded).delete(tops[1])
+          plans[1].send(:unmark_excluded, tops[1])
+          plans[1].note_change(tops[1])
+        }
+        s.sample(128).to_a
+      }.tap { expect(waited).to eq(true) if planned }
+    }
     expect(play.(true) == play.(false)).to eq(true)
   end
 

@@ -122,7 +122,7 @@ module MB
               return region.sample(count) unless region.unfused
             elsif @plan_kept&.left?
               # (computed before a rebuild took this root's region away)
-              return @plan_kept.take(count)&.[](0)
+              return Plan.take_kept(self, count) { |n| (buf = sample(n)) && [buf] }&.[](0)
             elsif (region = @plan_member) && !region.unfused
               region.foreign_read(self)
             elsif (watch = @plan_restart) && watch.restarted?

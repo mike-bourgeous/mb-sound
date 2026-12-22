@@ -112,6 +112,12 @@ module MB
           @slicer = nil
           # Whether the layout has resamplers (see #resamples?)
           @resamples = nil
+          # What LaneGroups asks of the layout (see #order_regions)
+          @bits = nil
+          @below = nil
+          @outside = nil
+          @waiting = nil
+          @rebuffers = false
           # Nodes a build elsewhere found unsupported (see #commit)
           @found = nil
           @batch = nil
@@ -125,10 +131,44 @@ module MB
           @order&.reverse_each(&block)
         end
 
-        # For internal use by LaneGroups: yields what the layout says +node+
-        # reads (inputs, Tees, multi-output nodes).
-        def layout_sources(node, &block)
-          sources_of(node).each(&block)
+        # For internal use by LaneGroups: how many of +roots+ (region roots,
+        # each after the ones it reads) lie on the longest path below each,
+        # as a Hash.
+        def levels_among(roots)
+          levels = {}.compare_by_identity
+          roots.each_with_index do |root, i|
+            below = @below[root]
+            level = 0
+            i.times { |j|
+              k = levels[roots[j]] + 1
+              level = k if k > level && below[@bits[roots[j]]] == 1
+            }
+            levels[root] = level
+          end
+          levels
+        end
+
+        # For internal use by LaneGroups: where +root+ (a region's here, or one
+        # of #outside_roots) comes in the layout, inputs first.
+        def root_order(root)
+          @bits[root]
+        end
+
+        # True if something in this layout reads +branch+.
+        def reads?(branch)
+          !!@seen&.key?(branch)
+        end
+
+        # The roots of other installations' regions this layout reads (inputs
+        # all voices of a Synth share).
+        def outside_roots
+          @outside || EMPTY_LIST
+        end
+
+        # True if nothing reads +root+ until another part ends (the later
+        # parts of a NodeSequence, #and_then).
+        def waiting?(root)
+          !!@waiting&.key?(root)
         end
 
         # Blocks run planned and unfused by every region this installation
@@ -452,9 +492,7 @@ module MB
         # True if the planned graphs hold a BufferAdapter (#with_buffer), which
         # reads its input at its own size (see SharedInputs).
         def rebuffers?
-          return true if @seen.nil?
-
-          @seen.each_key.any? { |n| n.is_a?(GraphNode::BufferAdapter) }
+          @rebuffers
         end
 
         # Removes every hook; the graph runs unfused from the next block.
@@ -713,6 +751,7 @@ module MB
           assign
           keep_regions(current) if current && !current.empty? && @all_changed.nil?
           resamples? # (found here, maybe on another thread; see Plan::Rebuild)
+          order_regions
           self
         end
 
@@ -769,6 +808,11 @@ module MB
             @order = src.layout_part(:@order)
             @region_of = src.layout_part(:@region_of)
             @resamples = src.layout_part(:@resamples)
+            @bits = src.layout_part(:@bits)
+            @below = src.layout_part(:@below)
+            @outside = src.layout_part(:@outside)
+            @waiting = src.layout_part(:@waiting)
+            @rebuffers = src.layout_part(:@rebuffers)
             # Nodes the build found unsupported
             src.layout_part(:@found)&.each do |n|
               next if @excluded.key?(n)
@@ -854,6 +898,55 @@ module MB
 
         def unmark_excluded(node)
           node.instance_variable_set(:@plan_excluded, nil) if node.instance_variable_get(:@plan_excluded).equal?(self)
+        end
+
+        # Finds which region roots lie below which, and which nodes wait for a
+        # part before them, for the lane groups.  Part of the layout, so that
+        # a build on the worker does it and regrouping on the render thread
+        # doesn't walk the graph.
+        def order_regions
+          bits = @bits = {}.compare_by_identity
+          below = @below = {}.compare_by_identity
+          @outside = nil
+          @regions.each { |r| bits[r.root] = -1 }
+          masks = {}.compare_by_identity
+          sequences = false
+          @rebuffers = false
+          steps = 0
+          i = 0
+          @order.reverse_each do |n|
+            @slicer.call if @slicer && (steps += 1) % 32 == 0
+            sequences ||= n.is_a?(GraphNode::NodeSequence)
+            @rebuffers ||= n.is_a?(GraphNode::BufferAdapter)
+            mask = masks[n] || 0
+            own = bits.key?(n)
+            if own || (n.is_a?(Describing) && !@region_of.key?(n) && n.instance_variable_get(:@plan_region))
+              (@outside ||= []) << n unless own
+              bits[n] = i
+              below[n] = mask
+              mask |= 1 << i
+              i += 1
+            end
+            next if mask == 0 || !@readers.key?(n)
+
+            @readers[n].each { |r| masks[r] = (masks[r] || 0) | mask }
+          end
+
+          @waiting = sequences ? waiting_nodes : nil
+        end
+
+        # The nodes only the later parts of a NodeSequence read, as a Hash.
+        def waiting_nodes
+          now = {}.compare_by_identity
+          stack = @roots.dup
+          while (n = stack.pop)
+            next if now.key?(n)
+
+            now[n] = true
+            srcs = sources_of(n)
+            n.is_a?(GraphNode::NodeSequence) ? stack << srcs[0] : stack.concat(srcs)
+          end
+          @order.each_with_object({}.compare_by_identity) { |x, h| h[x] = true unless now.key?(x) }
         end
 
         # Visits every object reachable from the roots through #sources,

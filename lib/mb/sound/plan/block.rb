@@ -4,7 +4,7 @@ module MB
       # The block its owner is rendering (a Synth's piece), with a number.
       # Without an owner that tells it (a Session player's channels, regions
       # inside an oversampler), the number goes up when a member that was
-      # read in the block is read again (#tick).
+      # read in the block is read again (#lead?).
       class Block
         attr_reader :number, :count
 
@@ -121,6 +121,18 @@ module MB
           end
           out
         end
+      end
+
+      # For internal use by nodes running their own code: every output's next
+      # +count+ samples of +node+, first what a lane group computed while it
+      # was a region's root, then what the block computes.
+      def self.take_kept(node, count)
+        kept = node.instance_variable_get(:@plan_kept)
+        return kept.take(count) if kept.covers?(count)
+
+        first = kept.take(count).map(&:dup)
+        rest = yield(count - first[0].length)
+        rest ? first.each_with_index.map { |b, c| b.concatenate(rest[c]) } : first
       end
 
       # The Kept of root +node+ (made when first needed).

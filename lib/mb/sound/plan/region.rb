@@ -120,6 +120,7 @@ module MB
           @lane_group = nil
           @kept = Plan.kept(root)
           @one = [nil]
+          @check_kept = false # (see #prepare)
           @ringing = nil
 
           # A multi-output root (see MultiDescribable): its other outputs'
@@ -151,6 +152,7 @@ module MB
         # Hooks the nodes (see Planned).
         def install
           @installed = true
+          @check_kept = true
           @members.each do |n|
             if n.equal?(@root)
               n.instance_variable_set(:@plan_region, self)
@@ -431,6 +433,17 @@ module MB
           if @disabled || count <= 0
             @result = run_unfused(count)
             return :done
+          end
+
+          # A member that was a root when its block was computed, and still
+          # has it: the nodes run themselves and that one gives what it has
+          if @check_kept
+            @check_kept = false
+            if @members.any? { |m| kept_inside?(m) }
+              @check_kept = true
+              @result = run_unfused(count)
+              return :done
+            end
           end
 
           if @recompile
@@ -1002,11 +1015,17 @@ module MB
           end
           @unfused_blocks += 1
           @unfused = true
-          @members.each { |m| m.instance_variable_set(:@plan_bypass, true) }
+          @members.each { |m| m.instance_variable_set(:@plan_bypass, true) unless @check_kept && kept_inside?(m) }
           root_sample(count)
         ensure
           @unfused = false
           @members.each { |m| m.instance_variable_set(:@plan_bypass, false) }
+        end
+
+        # True if member +node+, not the root, has samples a lane group
+        # computed while it was one.
+        def kept_inside?(node)
+          !node.equal?(@root) && !!node.instance_variable_get(:@plan_kept)&.left?
         end
 
         # Check mode's comparison of a planned block with the unfused

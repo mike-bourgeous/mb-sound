@@ -43,15 +43,13 @@ module MB
         # in them.
         attr_reader :runs, :lane_runs
 
-        # +waiting+: roots that nothing reads until another part ends
-        # (LaneGroups#waiting_roots).
-        def initialize(members, block = Block.new(told: false), waiting: nil)
+        def initialize(members, block = Block.new(told: false))
           raise ArgumentError, 'A lane group needs at least two regions' if members.length < 2
 
           @members = members.freeze
           @block = block
           @kept = members.map { |r| Plan.kept(r.root) }
-          @waits = members.map { |r| !!waiting&.key?(r.root) }
+          @waits = members.map { |r| r.installation.waiting?(r.root) }
           @index = members.each_with_index.to_h.compare_by_identity
           @n = Array.new(members.length)
           @slots = members.each_index.map { |i| [self, i].freeze }
@@ -374,75 +372,38 @@ module MB
         # Makes the groups of +shapes+ (lists of regions of one shape), split
         # by level, so no member of a group reads another through any path: a
         # region's level is how many regions of its own shape are in the
-        # longest path below it.
+        # longest path below it (Installation#order_regions found the paths).
         def group_levels(shapes)
           return if shapes.empty?
 
-          shape_of = {}.compare_by_identity
-          shapes.each_with_index { |list, k| list.each { |r| shape_of[r.root] = k } }
-          level = {}.compare_by_identity
+          shape_of = nil # (made when some lane reads another's region)
+          outside = Hash.new { |h, k| h[k] = [] }.compare_by_identity
           @installations.each do |inst|
-            seen = Array.new(shapes.length, 0)
-            inst.each_input_first { |n| (k = shape_of[n]) && seen[k] += 1 }
-            stacked = seen.map { |n| n > 1 }
-            next if stacked.none?
+            next if inst.outside_roots.empty?
 
-            below = {}.compare_by_identity
-            inst.each_input_first do |n|
-              max = nil
-              inst.layout_sources(n) do |src|
-                b = below[src] or next
-                if max.nil?
-                  max = b
-                elsif !max.equal?(b)
-                  max = max.merge(b) { |_, x, y| x > y ? x : y }
-                end
-              end
-              if (k = shape_of[n]) && stacked[k]
-                l = (max && max[k]) || 0
-                level[n] = l if l > (level[n] || 0)
-                max = (max || {}).merge(k => l + 1)
-              end
-              below[n] = max if max
-            end
+            shape_of ||= shapes.each_with_index.with_object({}.compare_by_identity) { |(list, k), h| list.each { |r| h[r.root] = k } }
+            inst.outside_roots.each { |n| (k = shape_of[n]) && outside[inst] << [k, n] }
           end
 
-          waiting = waiting_roots
-          shapes.each do |regions|
+          shapes.each_with_index do |regions, k|
+            level = {}.compare_by_identity
+            regions.group_by(&:installation).each do |inst, own|
+              roots = own.map(&:root)
+              outside[inst].each { |shape, n| roots << n if shape == k } if outside.key?(inst)
+              next if roots.length < 2
+
+              roots.sort_by! { |n| inst.root_order(n) }
+              inst.levels_among(roots).each { |n, l| level[n] = l if l > (level[n] || 0) }
+            end
+
             regions.group_by { |r| [level[r.root] || 0, r.installation.resamples?] }.each do |(_, own), same|
               same.each_slice(LaneGroup::MAX_LANES) { |part|
                 # (regions inside a resampler are read at other sizes than
                 # the owner's block: they count their own)
-                @groups << LaneGroup.new(part, own && @block.told? ? Block.new(told: false) : @block, waiting: waiting) if part.length > 1
+                @groups << LaneGroup.new(part, own && @block.told? ? Block.new(told: false) : @block) if part.length > 1
               }
             end
           end
-        end
-
-        # The nodes only the later parts of a NodeSequence (#and_then) read, as
-        # a Hash, or nil: nothing reads them until the part before ends.
-        def waiting_roots
-          later = nil
-          @installations.each do |inst|
-            seq = false
-            inst.each_input_first { |n| seq ||= n.is_a?(GraphNode::NodeSequence) }
-            next unless seq
-
-            now = {}.compare_by_identity
-            stack = inst.roots.to_a.dup
-            while (n = stack.pop)
-              next if now[n]
-
-              now[n] = true
-              first = n.is_a?(GraphNode::NodeSequence)
-              inst.layout_sources(n) { |src|
-                stack << src
-                break if first
-              }
-            end
-            inst.each_input_first { |x| (later ||= {}.compare_by_identity)[x] = true unless now[x] }
-          end
-          later
         end
 
         # Pads the programs of +regions+ (whose cores match; see

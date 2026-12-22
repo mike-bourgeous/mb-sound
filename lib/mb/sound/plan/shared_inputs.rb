@@ -276,6 +276,8 @@ module MB
             shared[src] = live.dup
           end
 
+          drop_read_outside(shared, usable)
+
           # A shared source may read another (a level moved by a riser the
           # voices read too): inputs first, as the layouts list them
           usable.each do |inst|
@@ -296,6 +298,37 @@ module MB
         end
 
         private
+
+        # Takes out of +shared+ what a planned node of these lanes reads that
+        # is itself read from elsewhere (a level made from the LFO, heard in
+        # another track too): that reader makes the source move outside this
+        # block, through its Tee, and sampling it here once more ran it at
+        # twice its speed.
+        def drop_read_outside(shared, insts)
+          return if shared.empty?
+
+          reached = nil
+          check = ->(inst, n) {
+            tee = n.instance_variable_get(:@internal_tee)
+            next if tee.nil? || tee.branches.all? { |b| inst.reads?(b) || insts.any? { |i| i.reads?(b) || i.unread&.call(b) } }
+
+            (reached ||= []) << n
+          }
+          insts.each do |inst|
+            inst.regions.each { |r| check.(inst, r.root) }
+            inst.outside_roots.each { |n| check.(inst, n) }
+          end
+          return unless reached
+
+          seen = {}.compare_by_identity
+          while (n = reached.pop)
+            next if seen.key?(n)
+
+            seen[n] = true
+            n.sources.each_value { |v| (v.is_a?(Array) ? v : [v]).each { |s| reached << s if s.respond_to?(:sources) } } if n.respond_to?(:sources)
+            shared.delete(n)
+          end
+        end
 
         # +src+'s next +count+ samples: fewer only if it ended in them.  (A
         # node may give a short buffer and go on, and a Tee fills its reads
