@@ -422,6 +422,8 @@ module HistoryFuzz
         lines << '# (to the next bar)'
         settle(s)
         m.note_graphs(s)
+        line, act = line_for(st, m, s) # (a hand's: what it is on may have gone)
+        next if line.nil?
       end
 
       next if st.op == :hand && !gaps && in_place?(m, s, blocks)

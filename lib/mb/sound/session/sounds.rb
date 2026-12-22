@@ -207,7 +207,7 @@ module MB
         def heard_knob(name, frame)
           owner = sound_owner(name)
           l = owner && @sounds_left[owner]
-          (l && frame < l[1] && l[0].table[name]) || heard_view { knob_named(name) }
+          (l && frame < l[1] && l[0].table[name]) || (owner && heard_sound(owner)&.table&.[](name)) || @knob_lock.synchronize { @knobs[name] }
         end
 
         # The knob that +k+'s name means for what isn't part of its sound (see
