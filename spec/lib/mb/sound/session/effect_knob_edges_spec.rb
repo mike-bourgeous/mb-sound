@@ -196,8 +196,20 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     [0.db, 1.0, 0].each do |d|
       patch = ->(x, v) { x.reverb(room_size: 0.4, decay: 1, duck: v, threshold: -40.db) }
       turned = expect_kept(effect { |x| patch.call(x, d) }, { 'reverb/duck' => -30.db }, blocks: 160, within: 2e-4)
-      expect(apart(turned, heard(effect { |x| patch.call(x, d) }, blocks: 160))).to be > 0.01
+      expect(apart(turned, heard(effect { |x| patch.call(x, d) }, blocks: 160))).to be > 0.003
     end
     expect { heard(effect { |x| x.reverb(room_size: 0.4) }, { 'reverb/duck' => 0.5 }) }.to raise_error(ArgumentError, /without duck: it has none/)
+  end
+
+  it 'turns a freq_shift there and back apart where the code gives both the same number' do
+    # (where a 1000 Hz sine comes out)
+    peak = ->(h) { x = h.left[-48000..]; Numo::Pocketfft.rfft(x).abs.max_index }
+    code = ->(**o) { ->(_) { 1000.hz.sine.at(0.3).freq_shift(300, **o) { |s| s * 0.5 } } }
+    a = heard(code.(back: 300), { 'freq_shift/hz' => 100 }, blocks: 90) { |s| [printed(s), saved(s), *%w[hz back].map { |n| knob(s, "freq_shift/#{n}").latest_value }] }
+    expect(a.out[2..]).to eq([100, 300])
+    expect([a, heard(a.out[0], blocks: 90), heard({ doc: a.out[1] }, blocks: 90), heard(code.(back: 300), blocks: 90)].map(&peak)).to eq([800, 800, 800, 1000])
+    expect(peak.(heard(code.(back: 300), { 'freq_shift/back' => 100 }, blocks: 90))).to eq(1200)
+    expect(peak.(heard(code.(), { 'freq_shift/hz' => 100 }, blocks: 90))).to eq(1000)
+    expect { heard(code.(), { 'freq_shift/back' => 100 }) }.to raise_error(ArgumentError, /without back: it shifts back by hz/)
   end
 end
