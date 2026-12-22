@@ -280,6 +280,33 @@ module MB::Sound
       },
     },
 
+    tongue_drum: {
+      about: 'A drum of tuned tongues played with soft mallets: from round steel that hums on (its octave and twelfth in tune, ' \
+             'each a slow shimmer) to a short, dry wooden one.  Harder strokes are brighter; the mod wheel and aftertouch set ' \
+             'the hum pulsing',
+      tags: %i[keys mallet pluck metal wood soft],
+      voices: 8,
+      knobs: {
+        mallet: [0.35, 0.0..1.0, 'Hardness of the mallet: 0 wool, 1 a stick'],
+        wood: [0.15, 0.0..1.0, 'From steel (0) to a hollow wooden tongue (1)'],
+        decay: [5.0, 0.2..20.0, 'Seconds a C4 steel tongue rings (low ones longer)'],
+        beat: [0.5, 0.0..5.0, 'Shimmer: beats per second in each tongue'],
+      },
+      level: 0.089,
+      build: ->(v, k) {
+        cut = (v.freq + 150) * 2 ** (k[:mallet] * 3 + v.velocity * 2.5 - 1)
+        hit = ambient_mallet(v, cut.aclip(80, 16000))
+        half = ->(freq) { hit.resonate(TONGUE_STEEL_MODES, freq, decay: ambient_ring(v, k[:decay], per_octave: 0.6), beat: 0, normalize: false) * 0.6 }
+        one = half.(v.freq)
+        two = half.(v.freq + k[:beat]) * 0.45
+        steel = stereo(one + two * 0.5, one * 0.8 + two)
+        wood = hit.resonate(TONGUE_WOOD_MODES, v.freq, decay: ambient_ring(v, 0.55), normalize: false)
+        body = hit.ping(105, decay: 0.12) * 0.35
+        pulse = 1 - ambient_lean(v) * 4.4.hz.lfo.sine.at(0..0.75)
+        (steel * (1 - k[:wood]) * pulse + (wood * k[:wood] * 1.4 + body).pan(0)) * ambient_last(v, k[:decay]) * 4
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
