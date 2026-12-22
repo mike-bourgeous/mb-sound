@@ -173,6 +173,10 @@ files:
   spec/lib/mb/sound/controls/knobs_fx2_order_spec.rb:
     example: 16
     reason: new in knobs fix round 2 (ce4a7b164); its :slow example builds every library preset (about 100) as a track and turns each build knob of those that have them across its range and back, rebuilding each time; 9.9 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 26.1 and 27.2 s alone in the Mac container (x2.01, about 13 reference seconds); the build of each preset is the cost
+  spec/lib/mb/sound/surface/slots_spec.rb:
+    file: 50
+    example: 12
+    reason: new in live knobs M5's thin layout; its stability examples (about 45 s of the file) play ten instruments through every action that rebuilds a track (build knobs, cables, bindings, undo, a swap away and back) and compare every column after each, and its :slow sweep (22 s) builds every library entry (about 100); 109 s in the Mac container's slow tier at PARALLEL=4 beside other work, 85 s alone (host speed x2.0-2.6, so 41-43 reference seconds); the instruments' builds are the cost
   spec/lib/mb/sound/surface/sync_switch_jack_spec.rb:
     example: 14
     reason: new in knobs fix round 2 (04a1d3f46); a fake BCF2000 on the JACK dummy sweeps the init voice's sync fader with 8.5 s of wall-clock settles by design (1.5 s proving a rest makes no turn, and twice 3.5 s for a rebuild that waits for the next 2 s bar at 120 BPM to land) plus the JACK client and two builds; 11.1 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 11.6 s twice alone in the Mac container (wall clock, so it doesn't scale with the host)

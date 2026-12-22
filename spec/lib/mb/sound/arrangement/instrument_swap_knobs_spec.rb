@@ -32,7 +32,8 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
     MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(code) }.tap { 40.times { s.process_buffer } }
   end
 
-  def panel(s) = s.controls.send(:panel_knobs, :lead)
+  # The track's own knobs, in the order they were made.
+  def panel(s) = s.controls.instance_variable_get(:@finder).send(:declared, :lead)
 
   def sliders(s, n) = (1..n).map { |i| s.controls.send(:slot_target, s.controls.devices['K'], s.controls.devices['K'].profile.control(:"slider#{i}")) }
 
@@ -50,7 +51,10 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
 
     run(s, 'track :lead, L.inst.jungle_keys')
     expect(panel(s)).to eq([:"lead/decay"])
-    expect(sliders(s, 2)).to eq([:"lead/decay", nil])
+    180.times { s.process_buffer } # (it plays: past the launch point)
+    # (the sliders: ENV, attack to release of the second envelope and the amp's)
+    keys = %i[env[1]/attack env[1]/decay env[1]/sustain env[1]/release amp_env/attack decay amp_env/sustain amp_env/release].map { |k| :"lead/#{k}" }
+    expect(sliders(s, 8).values_at(0, 1, 2, 3, 5, 6, 7)).to eq(keys.values_at(0, 1, 2, 3, 5, 6, 7)) # (slider 5 is silent on the unit)
     expect(s.knobs.keys.grep(/\Alead\/(sync|cutoff|filter)/)).to eq([])
 
     run(s, 'design :lead')
@@ -58,14 +62,14 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
 
     run(s, 'track :lead, L.inst.acid')
     expect(panel(s)).to eq([:"lead/cutoff", :"lead/env_mod", :"lead/glide", :"lead/drive"])
-    expect(sliders(s, 5)).to eq([:"lead/cutoff", :"lead/env_mod", :"lead/glide", :"lead/drive", nil])
+    180.times { s.process_buffer }
+    expect(sliders(s, 4)).to eq(%i[lead/diode/cutoff/acid_env/attack lead/diode/cutoff/acid_env/decay lead/diode/cutoff/acid_env/sustain lead/diode/cutoff/acid_env/release])
 
     # (the swaps' drops are undo steps)
     run(s, 'undo')
     expect(panel(s)).to eq([:"lead/decay"])
     run(s, 'undo')
-    # (the same knobs; restored ones follow lead/decay, which both read:
-    # the panel orders by knob, until M4.5's layout contract)
+    # (the same knobs; restored ones follow lead/decay, which both read)
     expect(panel(s).sort).to eq(before.sort)
   end
 

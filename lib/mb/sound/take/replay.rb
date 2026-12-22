@@ -236,6 +236,7 @@ module MB
 
           # MIDI plays from the take, never from live input
           session.replay_midi!(@base_epoch)
+          session.controls.code_order = @lines.none? { |l| l.code.include?('.controls.columns(') }
           @midi.each { |name, rows| session.midi_in(name).replay(rows, base_epoch: @base_epoch) }
           session.replay_decisions!(@decisions, base_epoch: @base_epoch) unless @decisions.empty?
           session.replay_gestures!(@gestures, base_epoch: @base_epoch) unless @gestures.empty?

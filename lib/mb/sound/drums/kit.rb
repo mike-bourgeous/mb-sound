@@ -95,6 +95,10 @@ module MB
         # The silent voices' names (played, never mixed).
         attr_reader :silent
 
+        # Every voice name of the kit's design, in its order, also those this
+        # kit doesn't build.
+        attr_reader :design_voices
+
         # True if the kit's design has a voice named +name+, whether or not
         # this kit plays it: a kit built for a clip has only the voices that
         # clip plays (a breakdown scene's grid without the kick), so a
