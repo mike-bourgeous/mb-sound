@@ -230,6 +230,25 @@ RSpec.describe(MB::Sound::DropoutProbe) do
     end
   end
 
+  # (hardware test 2 of live knobs M4: the first `dropouts` failed on its
+  # folder)
+  it 'stops the output trace when the system probe cannot start' do
+    calls = []
+    out = MB::Sound::NullOutput.new(channels: 1, sleep: :virtual)
+    out.define_singleton_method(:trace_start) { |*| calls << :start }
+    out.define_singleton_method(:trace_stop) { calls << :stop }
+    out.define_singleton_method(:underruns) { 0 }
+    json = tmp_path('blocked.json')
+    FileUtils.mkdir_p(File.dirname(json))
+    File.write(json.to_s.sub(/\.json\z/, '') + '-latency', 'a file in the way')
+    probe = described_class.new(MB::Sound::Session.new(output: out, realtime: false), json: json, quiet: true)
+    before = Thread.list
+    expect { probe.start }.to raise_error(SystemCallError)
+    expect(calls).to eq(%i[start stop])
+    expect((Thread.list - before).map(&:name)).to eq([])
+    expect(probe.running?).to eq(false)
+  end
+
   # A realtime Session on miniaudio's null device (the trace needs a
   # DeviceOutput), with a stall injected on the render thread
   # (fixes-19: after `latency :low` a new output's start dropout read as

@@ -10,7 +10,8 @@ module MB
         include BufferHelper
         # (long: it reads ahead of its voice, at another rate, so a voice that
         # slept missed the next note's trigger inside, and with an envelope
-        # there fell behind its note stream until the player stopped)
+        # there fell behind its note stream until the player stopped.  The
+        # cost: silent voices run too; see design/notes/graph_nodes.md)
         node_traits memory: :long, fresh: 'a resampler\'s filter history (not moved yet)'
 
         # Resampling modes supported by the class (pass to constructor's

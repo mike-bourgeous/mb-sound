@@ -30,7 +30,8 @@ module MB
     #   sleep could lose), +:short+ (state that follows its input and dies
     #   away with it: oscillator phases, envelopes, filters, companders),
     #   or +:long+ (state holding sound that can come back after a silent
-    #   stretch: delay lines, reverbs, feedback loops, long FIR filters).
+    #   stretch: delay lines, reverbs, feedback loops, long FIR filters; or
+    #   that has read ahead of its voice: a resampler).
     # - +timeline+: +true+ if the node's signal follows the session
     #   timeline (tempo LFOs, time limits, tempo-following loops), so a
     #   sleeper (an idle Synth lane, a drum voice) can't pause it; +:events+

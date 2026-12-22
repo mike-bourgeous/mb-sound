@@ -495,7 +495,7 @@ module MB
             return follow_read(count) if @follow
             if @rate
               buf = sample_at_rate(count)
-              return @held || buf
+              return @held || buf # (holding: its number, as the unplanned path reads it)
             end
             @knob.read(next_frame_for(count), count)
           end

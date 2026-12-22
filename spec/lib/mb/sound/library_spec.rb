@@ -162,6 +162,18 @@ RSpec.describe MB::Sound::Library do
       RUBY
     end
 
+    it "loads a reverb preset's Range and Array of shifts (reverb-shift-4)" do
+      write('fx/shifts.rb', <<~RUBY)
+        library 1
+        reverb :climber, room_size: 0.6, decay: 2, shift: 15..25, seed: 2
+        reverb :twoway, room_size: 0.6, decay: 2, shift: [2, -2], diffusion_shift: -3..3, seed: 2
+      RUBY
+      { climber: { shift: 15..25 }, twoway: { shift: [2, -2], diffusion_shift: -3..3 } }.each do |name, o|
+        expect(MB::Sound::GraphNode::Reverb.preset_settings(name)).to include(o)
+        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, **o)))
+      end
+    end
+
     it 'adds class presets, instruments, chains, and clips, found by name and used' do
       write('fx/mine.rb', file)
       expect(MB::Sound::GraphNode::Reverb.preset_names).to include(:big_plate)
@@ -431,6 +443,11 @@ RSpec.describe MB::Sound::Library do
         lib.reload!
         expect { index.pins }.to output(/reverb :gone_hall .*no longer ships/).to_stderr
         expect(lib::Pins.fingerprint(MB::Sound::Library.index.lookup(:machine, :tr808, note: false))).to be_nil # (pinned by version only)
+        # (a bass cut a reverb's modulation brings counts, though its settings don't show it; reverb-cut-1)
+        plain = ->(n) { Digest::SHA256.hexdigest(lib::Pins.settings_text(MB::Sound::GraphNode::Reverb.preset_settings(n)))[0, 16] }
+        reverb = ->(n) { lib::Pins.fingerprint(MB::Sound::GraphNode::Reverb.presets[n]) }
+        %i[shimmer lofi drone].each { |n| expect(reverb.(n)).not_to eq(plain.(n)), n.inspect }
+        %i[hall plate grit gated spin rise].each { |n| expect(reverb.(n)).to eq(plain.(n)), n.inspect }
         expect(lib::Pins.fingerprint(MB::Sound::L.inst.acid)).to match(/\A\h{16}\z/) # (a genre patch: its method's source)
         expect { MB::Sound.collect(builtin: true, only: [:hall]) }.to output(/Collected reverb :hall from the builtin shelf/).to_stdout
       end
