@@ -15,6 +15,7 @@
 #   steel_pan       a steel pan, the mod wheel rolling the mallets
 #   rave_stab       one key plays a whole rave chord, through an old sampler's output
 #   hoover          the rave hoover: swirling pulses diving onto the note
+#   bamboo_flute    a breathy bamboo flute that scoops up to the note
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -307,6 +308,35 @@ module MB::Sound
           v.env(k[:attack], 0.4, 0.85, k[:release], gm: false).legato
       },
       after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 90, quality: 0.7071).chorus(:juno2) },
+    },
+
+    bamboo_flute: {
+      about: 'A breathy bamboo flute: a near-sine with breath tuned to its own harmonics, a chiff and a scoop up to the ' \
+             'note at each strike (deeper when played hard), vibrato that arrives late; hard notes and aftertouch ' \
+             'overblow toward the octave and twelfth, the mod wheel deepens the vibrato; one voice with glide',
+      tags: %i[flute lead breath wood mono],
+      voices: 1,
+      level: 0.4928,
+      knobs: {
+        breath: [0.3, 0.0..1.0, 'Level of the breath'],
+        chiff: [0.6, 0.0..1.0, 'How much more breath starts a note'],
+        scoop: [1.2, 0.0..7.0, 'Semitones below the note a full-velocity strike starts'],
+        vibrato: [0.2, 0.0..1.0, 'Vibrato depth in semitones (it fades in over 0.7 s)'],
+        cutoff: [3600.0, 300.0..12000.0, 'Lowpass cutoff in Hz at C4, over the pipe and its breath'],
+        attack: [0.045, 0.002..2.0, 'Attack in seconds'],
+        release: [0.18, 0.01..3.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        bend = v.env(0, 0.12, 0, 0.05, gm: false).no_velocity * k[:scoop] * v.velocity * -1
+        f = v.hz.glide(0.05, legato: true).transpose(bend).vibrato(4.9, depth: k[:vibrato] + v.mod * 0.6, delay: 0.7)
+        over = (v.velocity * 0.5 + v.aftertouch * 0.7).aclip(0, 1)
+        pipe = f.sine.free + f.transpose(12).sine.free * (over * 0.35 + 0.1) + f.transpose(19).sine.free * (over * 0.25 + 0.06)
+        # (its bands widen with the pitch, so the breath is turned down up the keys)
+        puff = v.env(0.03, 0.4, 0.45, k[:release], gm: false) + v.env(0.004, 0.09, 0, 0.05, gm: false) * k[:chiff] * 4
+        breath = noise.bandpass_series(f.freq, count: 4, quality: [30, 20, 12, 7], normalize: true) * k[:breath] * (puff * 2**(v.keytrack * -0.5))
+        cut = played_cutoff(v, k[:cutoff], keys: 0.4, wheel: 0).aclip(20, 18_000)
+        (pipe * v.env(k[:attack], 0.4, 0.8, k[:release], gm: false).legato * 0.7 + breath * 2.2).filter(:lowpass, cutoff: cut, quality: 0.6)
+      },
     },
   }.freeze
 
