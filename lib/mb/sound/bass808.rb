@@ -164,10 +164,8 @@ module MB
 
         mix = amount?(s[:click]) ? Drums.mix(body, build.kick_click(t, s[:tone], s[:click], cells: cells)) : body
         gain = 1
-        if amount?(s[:drive])
-          gain = cells.derive(s[:drive]) { |d| 2**(d * DRIVE_OCTAVES) }
-          gain = keytracked(gain, notes, s[:drive_track], cells) if amount?(s[:drive_track])
-        end
+        gain = cells.derive(s[:drive]) { |d| 2**(d * DRIVE_OCTAVES) } if amount?(s[:drive])
+        gain = keytracked(gain, notes, s[:drive_track], cells) if amount?(s[:drive_track]) # (at no drive too, as with a knob at 0)
         out = shape(gain == 1 ? mix : mix * gain, s[:shaper])
         out = out.filter(:lowpass, cutoff: s[:cutoff], quality: CUTOFF_QUALITY) if amount?(s[:cutoff])
         cells.built(out.named('808 bass'))
@@ -175,7 +173,7 @@ module MB
 
       # The settings of a part that a 0 leaves out, and what goes with it:
       # { setting => the others only it reads }.
-      PARTS = { keytrack: [], settle: %i[settle_time settle_curve], click: %i[tone], drive: %i[drive_track], cutoff: [] }.freeze
+      PARTS = { keytrack: [], settle: %i[settle_time settle_curve], click: %i[tone], drive: [], drive_track: [], cutoff: [] }.freeze
 
       # +s+ with each number a cell of section +cells+ where settings are
       # live (GraphNode::BuilderSection#live).
@@ -184,7 +182,7 @@ module MB
         (KNOB_PARAMS - PARTS.flat_map { |k, rest| [k, *rest] }).each { |n| out[n] = cells.live(n, s[n]) }
         PARTS.each do |part, rest|
           if amount?(s[part])
-            [part, *rest].each { |n| n == :drive_track && !amount?(s[n]) ? cells.off(n, 'drive_track: 0 follows no keys') : out[n] = cells.live(n, s[n]) }
+            [part, *rest].each { |n| out[n] = cells.live(n, s[n]) }
           else
             [part, *rest].each { |n| cells.off(n, "#{part}: 0 leaves it out") }
           end
