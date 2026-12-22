@@ -213,10 +213,7 @@ module MB
           n = 0
           n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
           cname = n == 0 ? word : "#{word}[#{n}]"
-          aname = Name.join(k.name, "#{cname}.amount")
-          m = [8.0, amt.abs].max
-          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
-          amount_knob = knob(aname, nil, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
+          amount_knob, kept = cable_amount_knob(k, cname, amt, curve)
           src = source
           if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate
             src = source.resample(k.sample_rate) rescue source
@@ -224,11 +221,7 @@ module MB
           cable = GraphNode::Knob::Cable.new(name: cname, source: src, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
-            before = k.cables_state
-            change(:wire_param, k.name, start_time, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
-            # (the state before and this cable: the change may have added
-            # it already, and redo! put it back twice; knobs fixes 3)
-            note_undo_extra(k, before, before + [[cable, true, false, false]])
+            land_cable(k, cable, start_time, { cable: cname, amount: amt, curve: curve }, kept: (amount_knob if kept))
           }
           Name.join(k.name, cname)
         end
@@ -258,22 +251,55 @@ module MB
           n = 0
           n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
           cname = n == 0 ? word.to_s : "#{word}[#{n}]"
-          aname = Name.join(k.name, "#{cname}.amount")
-          m = [8.0, amt.abs].max
-          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
-          amount_knob = knob(aname, nil, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
+          amount_knob, kept = cable_amount_knob(k, cname, amt, curve)
           cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k))
           if cable.prepare!(locked: method(:with_render_lock)) == 0
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
           end
           command("wire #{path.inspect}") {
-            before = k.cables_state
-            change(:wire_param, k.name, start_time, data: { cable: cname, source: word, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
-            # (the state before and this cable: the change may have added
-            # it already, and redo! put it back twice; knobs fixes 3)
-            note_undo_extra(k, before, before + [[cable, true, false, false]])
+            land_cable(k, cable, start_time, { cable: cname, source: word, amount: amt, curve: curve }, kept: (amount_knob if kept))
           }
           Name.join(k.name, cname)
+        end
+
+        # [the amount knob of a cable named +cname+ on knob +k+, over a range
+        # for +amt+ (nil if the name is taken), true if it is the one an
+        # earlier cable of that name left (see #land_cable)].
+        def cable_amount_knob(k, cname, amt, curve)
+          aname = Name.join(k.name, "#{cname}.amount")
+          kept = !knob_named(aname).nil?
+          m = [8.0, amt.abs].max
+          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
+          ak = knob(aname, nil, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
+          [ak, kept && !ak.nil?]
+        end
+
+        # The amount knob an earlier cable left, as the undo of a `wire` line
+        # sees it (#note_undo_extra; states are KnobStates): back at its old
+        # amount as the old cable comes back, not at the next bar as an
+        # undone turn would be.
+        KeptAmount = Struct.new(:restore) do
+          def restore_undo_state(state) = restore.call(state)
+        end
+
+        # Queues the change that adds +cable+ to knob +k+, in the command
+        # of a `wire` line.  A knob outlives its cable, so when an earlier
+        # cable of this name left its amount knob (+kept+), that moves to the
+        # amount given as the cable lands: before, `wire path, :velocity,
+        # 0.7.oct`, `unwire`, and `wire path, :velocity, 0.9.oct` played 0.7.
+        def land_cable(k, cable, start_time, data, kept: nil)
+          before = k.cables_state
+          if kept
+            mode, value = kept.state_at(@frame)
+            note_undo_extra(KeptAmount.new(->(state) { restore_knob(kept.name, state, kept) }), Knobs::KnobState.new(mode: mode, value: value), Knobs::KnobState.new(mode: :hold, value: data[:amount]))
+          end
+          change(:wire_param, k.name, start_time, data: data) { |_t|
+            kept&.set(data[:amount], frame: @landing_frame || @frame, smooth: 0) # (the cable fades in)
+            k.add_cable(cable)
+          }
+          # (the state before and this cable: the change may have added it
+          # already, and redo! put it back twice; knobs fixes 3)
+          note_undo_extra(k, before, before + [[cable, true, false, false]])
         end
 
         # The lanes a member cable on knob +k+ wires (see
