@@ -419,7 +419,9 @@ module MB
         `diffusion_shift:` takes the same.
         `shift_low_cut: true` cuts the bass while shifting (100 Hz); frozen
         shifted tails hold; presets :spin, :rise, :fall.  `low_cut: true`
-        (80 Hz) stops a modulated reverb's lows swelling.  Convolution
+        (80 Hz) stops a modulated reverb's lows swelling; `mod: :lush`,
+        `:chorus`, and `:seasick` have it built in (`low_cut: false`
+        takes it out).  Convolution
         with impulse responses (`sig.ir('hall.wav')`, alias of `convolve`, zero
         latency, wet -10 dB; `reverb_match('hall.wav')` fits the FDN to one).
 

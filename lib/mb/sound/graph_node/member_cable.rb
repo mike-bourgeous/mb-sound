@@ -272,6 +272,7 @@ module MB
               kept = Tee.keeping_destroyed {
                 Plan.changes_as(:follow, l.node) { Recipe.quietly { l.node.instance_exec(@knob.get_sampler, &l.node.declared.fetch(l.pname).writer) } }
               }
+              l.synth&.lane_rewired(l.stream.index, l.node)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -499,6 +500,7 @@ module MB
               write.call
               Plan.changed(l.node)
             end
+            l.synth&.lane_rewired(l.stream.index, l.node)
             @lanes << l
           end
         end

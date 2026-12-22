@@ -72,6 +72,13 @@ module MB
           seasick: { depth: 0.006, rate: 0.3, shape: :smooth, spread: 0.5 },
         }.freeze
 
+        # The MODULATION presets deep enough to sweep the room's low modes
+        # across held bass notes, which swell: a reverb with one of them
+        # cuts the bass at LOW_CUT unless told otherwise (#initialize's
+        # +:low_cut:+; the maintainer picked the cut on every item he
+        # judged, 2026-12-21).
+        CUT_MODULATION = %i[lush chorus seasick].freeze
+
         # Diffusion-stage modulation presets (see +:diffusion_modulation:+):
         # much shallower, since modulating short diffusers soon sounds like
         # "water sloshing around in a metal pan" (Sean Costello).
@@ -164,6 +171,16 @@ module MB
         def self.preset_levels(settings)
           s = settings.key?(:room_size) ? ROOM_DEFAULTS.merge(settings) : settings
           [(s[:dry] || 1).to_f, (s[:wet] || 1).to_f]
+        end
+
+        # True if a reverb with feedback +modulation+ (the +:modulation:+
+        # setting) and +shift_low_cut+ that gives no +:low_cut:+ cuts the
+        # bass (see CUT_MODULATION; a reverb runs one cut or the other).
+        def self.cut_by_default?(modulation, shift_low_cut = nil)
+          hz = shift_low_cut.is_a?(MB::Sound::Pitch) ? shift_low_cut.frequency : shift_low_cut
+          return false if hz && hz != 0
+
+          CUT_MODULATION.include?(modulation.is_a?(Hash) ? modulation[:preset] : modulation)
         end
 
         # The size in Hz of a +:shift:+ or +:diffusion_shift:+ Range or Array
@@ -839,20 +856,22 @@ module MB
         #             doesn't beat and cancel against itself and energy
         #             shifted down leaves the loop there instead of folding
         #             into rumble at 0-30 Hz.
-        # +:low_cut:+ - Hz, true (LOW_CUT, 80 Hz), or false (default): the same
-        #             12 dB/octave cut in every feedback line in every pass,
-        #             shifting or not (kept in freeze, like +:highpass:+): a
-        #             delay modulation (+:modulation:+ :lush, :chorus,
-        #             :seasick) sweeps the low modes across sustained bass
-        #             (an 808 kick, a pad's root), and they swell; the cut
-        #             stops them ringing.  Steeper than +:highpass:+ (6
+        # +:low_cut:+ - Hz, true (LOW_CUT, 80 Hz), or false: the same 12
+        #             dB/octave cut in every feedback line in every pass,
+        #             shifting or not (kept in freeze, like +:highpass:+).
+        #             On by default with +:modulation:+ :lush, :chorus, and
+        #             :seasick (also at a depth of 0; false leaves them uncut; a
+        #             +:shift_low_cut:+ takes its place), off otherwise:
+        #             those sweep the low modes across sustained bass (an
+        #             808 kick, a pad's root), and they swell; the cut stops
+        #             them ringing.  Steeper than +:highpass:+ (6
         #             dB/octave), so the low mids keep their decay.
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
                        shift: nil, diffusion_shift: nil, shift_dc_block: true,
-                       shift_low_cut: false, low_cut: false)
+                       shift_low_cut: false, low_cut: nil)
           @random = Random.new(seed)
           @seed = seed
 
@@ -1035,7 +1054,7 @@ module MB
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
             dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
-            shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut),
+            shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut.nil? ? self.class.cut_by_default?(modulation, shift_low_cut) : low_cut),
           )
 
           @parameters = {
