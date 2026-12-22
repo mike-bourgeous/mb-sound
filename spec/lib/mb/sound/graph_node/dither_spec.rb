@@ -65,14 +65,13 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
 
       it 'plays the same in a planned graph' do
         graph = -> { (make.(saw * 0.9, dither: 0.6, seed: 2) * 0.5 + 0.1).softclip(0.2, 0.5) }
-        was = m::Plan.enabled
-        planned, plain = [true, false].map { |on|
-          m::Plan.enabled = on
-          collect(graph.(), 4800)
-        }
-        expect(planned).to eq(plain)
+        node = graph.()
+        plan = m::Plan.install(node)
+        expect(plan.regions).not_to be_empty
+        expect(node).to be_planned if node.respond_to?(:planned?)
+        expect(collect(node, 4800, [800, 33])).to eq(collect(graph.(), 4800))
       ensure
-        m::Plan.enabled = was
+        plan&.uninstall
       end
     end
   end
@@ -120,10 +119,22 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
 
   it 'turns without a jump: a moving amount stays within the rounding error of its noise' do
     step = 0.02
-    x = 90.hz.sine.at(0.3)
-    [x.aquantize(step, dither: 2.hz.lfo.at(0..1), seed: 1), x.crush(bits: 1 - Math.log2(step), rate: nil, dither: 2.hz.lfo.at(0..1), seed: 1)].each do |node|
-      diff = collect(node, 48000) - collect(90.hz.sine.at(0.3), 48000)
-      expect(diff.abs.max).to be_between(step, step * 1.5001)
+    bits = 1 - Math.log2(step)
+    amount = -> { 2.hz.lfo.at(0..1) }
+    x = -> { 90.hz.sine.at(0.3) }
+    { x.().aquantize(step, dither: amount.(), seed: 1) => x.(),
+      x.().quantize(step, dither: amount.(), seed: 1) => x.().quantize(1e-7),
+      x.().crush(bits: bits, rate: nil, dither: amount.(), seed: 1) => x.(),
+      x.().crush(bits: bits, dither: amount.(), seed: 1) => x.().crush(bits: nil) }.each do |node, clean|
+      diff = collect(node, 48000) - collect(clean, 48000)
+      expect(diff.abs.max).to be_between(step, step * 1.501), node.to_s
+    end
+  end
+
+  it 'leaves 0 as smoothly: an amount near 0 is well under the rounding error' do
+    QUANTIZERS.slice('crush', 'quantize', 'aquantize').each do |name, make|
+      diff = collect(make.(saw, dither: 0.0001, seed: 1), 48000) - collect(make.(saw), 48000)
+      expect(Math.sqrt((diff**2).mean)).to be < 0.05 / Math.sqrt(12) / 10, name
     end
   end
 
@@ -161,12 +172,47 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
     expect((a - b).abs.max).to be < 1e-4 # (the same hold instants)
   end
 
-  it 'gives channels their own noise' do
-    out = MB::Sound.stereo(saw, saw).crush(bits: 5, dither: 1).outputs.map { |o| collect(o, 2400) }
-    expect(out[0]).not_to eq(out[1])
+  it 'gives channels their own noise from one seed, and leaves their hold clocks alone' do
+    calls = [->(x, **o) { x.crush(bits: 5, **o) }, ->(x, **o) { x.quantize(0.05, **o) }, ->(x, **o) { x.aquantize(0.05, **o) }]
+    calls.each do |call|
+      [{}, { seed: 5 }].each do |seed|
+        out = call.(MB::Sound.stereo(saw, saw), dither: 1, **seed).outputs.map { |o| collect(o, 2400) }
+        expect(out[0]).not_to eq(out[1])
+        expect(out[0]).to eq(collect(call.(saw, dither: 1, **seed), 2400)) unless seed.empty?
+      end
+    end
+    out = MB::Sound.stereo(saw, saw).crush(bits: 16, dither: 1, jitter: 0.5, seed: 5).outputs.map { |o| collect(o, 2400) }
+    expect((out[0] - out[1]).abs.max).to be_between(1e-6, 1e-4)
+    m.seed(5)
+    alone = MB::Sound.stereo(saw, saw).crush(jitter: 0.5).outputs.map(&:seed)
+    m.seed(5)
+    expect(MB::Sound.stereo(saw, saw).crush(jitter: 0.5, dither: 1).outputs.map(&:seed)).to eq(alone)
+    m.seed(5)
+    drawn = m.next_seed
+    m.seed(5)
+    MB::Sound.stereo(saw, saw).crush(dither: MB::Sound.channels(0, 0))
+    expect(m.next_seed).to eq(drawn)
   end
 
-  it 'prints back as Ruby and loads from a graph document with the same noise' do
+  it 'saves in a graph document with the same noise, mono or stereo' do
+    graphs = [
+      -> { saw.crush(dither: 0.5) }, -> { MB::Sound.stereo(saw, saw).crush(dither: 0.5) }, -> { MB::Sound.stereo(saw, saw).quantize(0.1, dither: 0.5) },
+      -> { (saw + m.noise * 0.1).pan(0.2).aquantize(0.1, dither: MB::Sound.channels(0.3, 1)) }, -> { MB::Sound.stereo(saw, saw).bitcrush(dither: 1, seed: 4) },
+    ]
+    graphs.each do |make|
+      m.seed(4)
+      node = make.()
+      text = m::GraphIO.dump(node)
+      expect(text).not_to include('WARNING')
+      m.seed(99)
+      copy = m::GraphIO.load(text)
+      copy = copy.graph if !copy.respond_to?(:outputs) && copy.respond_to?(:graph)
+      render = ->(n) { 3.times.map { n.outputs.map { |o| o.sample(800).dup } } }
+      expect(render.(copy)).to eq(render.(node)), text
+    end
+  end
+
+  it 'prints back as Ruby with the same noise' do
     expect(saw.crush(bits: 8, dither: 0.5).to_ruby).to include('.crush(bits: 8, dither: 0.5)')
     expect(saw.quantize(0.1, dither: 1, seed: 4).to_ruby).to include('.quantize(0.1, dither: 1, seed: 4)')
     [saw.crush(dither: 0.5), saw.quantize(0.1, dither: 0.5), saw.aquantize(0.1, dither: 0.2.hz.lfo.at(0..1))].each do |node|
@@ -178,7 +224,9 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
   it 'describes itself and declares its range' do
     expect(saw.crush(dither: 0.5).to_s).to eq('Crusher 8 bits, 8000 Hz, dither 0.5')
     expect(saw.crush(dither: 1.hz.lfo).to_s).to include('node dither')
-    expect(saw.crush(dither: 0.5).param_info[:dither].to_h.slice(:value, :range)).to eq(value: 0.5, range: 0.0..1.0)
+    [saw.crush(dither: 0.5), saw.aquantize(0.1, dither: 0.5)].each do |n|
+      expect(n.param_info[:dither].to_h.slice(:value, :range)).to eq(value: 0.5, range: 0.0..1.0)
+    end
     [saw.quantize(0.1, dither: 1.hz.lfo), saw.aquantize(0.1, dither: 1.hz.lfo), saw.crush(dither: 1.hz.lfo)].each do |n|
       expect(n.sources.keys).to include(:dither)
       expect(n.param_range(:dither)).to eq(0.0..1.0)
@@ -191,7 +239,8 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
     expect(run.(3.constant)).to eq(run.(1))
     expect(run.(-1.constant)).to eq(collect(saw.aquantize(0.1), 1000))
     [1.5, -0.1, :loud, [0.5], 1i, Float::NAN].each do |bad|
-      [-> { saw.crush(dither: bad) }, -> { saw.quantize(0.1, dither: bad) }, -> { saw.aquantize(0.1, dither: bad) }].each do |make|
+      [-> { saw.crush(dither: bad) }, -> { saw.quantize(0.1, dither: bad) }, -> { saw.aquantize(0.1, dither: bad) },
+       -> { saw.crush(bits: nil, dither: bad) }, -> { saw.quantize(0, dither: bad) }].each do |make|
         expect(&make).to raise_error(ArgumentError, /dither must be a number from 0 to 1/)
       end
     end
@@ -209,15 +258,23 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
   end
 
   it 'carries its noise and gate through a rebuild, with dither added or removed' do
-    makes = [->(d) { saw.crush(dither: d, seed: 1) }, ->(d) { saw.quantize(0.05, dither: d, seed: 1) }, ->(d) { saw.aquantize(0.05, dither: d, seed: 1) }]
+    makes = [->(d, x) { x.crush(bits: 5, rate: 7000, dither: d, seed: 1) }, ->(d, x) { x.quantize(0.05, dither: d, seed: 1) }, ->(d, x) { x.aquantize(0.05, dither: d, seed: 1) }]
     makes.each do |make|
+      # (one long source, split between the old node and the new one)
+      source = collect(saw, 1500)
       [[1, 1], [0, 1], [1, 0]].each do |from, to|
-        old = make.(from)
+        old = make.(from, array(source[0...1000]))
         collect(old, 1000)
-        fresh = make.(to)
+        fresh = make.(to, array(source[1000...1500]))
         fresh.plan_restore(old.plan_snapshot)
-        expect(fresh.plan_snapshot).to eq(old.plan_snapshot) if from == to
-        expect(collect(fresh, 500).length).to eq(500)
+        got = collect(fresh, 500)
+        if from == to || to == 0
+          # (exactly the graph that was never replaced; at 0, the undithered one, but for the held sample)
+          expect(got[8..]).to eq(collect(make.(to, array(source)), 1500)[1008..])
+        else
+          # (dither starts fresh, the hold and the half-sample filter go on: within its noise)
+          expect((got - collect(make.(0, array(source)), 1500)[1000..]).abs.max).to be < 0.11
+        end
       end
     end
   end

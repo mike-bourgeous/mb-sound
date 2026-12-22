@@ -33,7 +33,7 @@ RSpec.describe('Sleeper random catch-up', :aggregate_failures) do
         m::GraphNode::DataShuffler.new(clips, seed: 3) * e
       },
       # (dither: per instance, like Tone's noise; the drift keeps the lane unfused)
-      'MB::Sound::GraphNode::Crusher' => ->(m, v, e) { ((v.hz.sine + m.drift(5) * 0.1) * e * 0.3).crush(bits: 6, rate: nil, dither: 1) },
+      'MB::Sound::GraphNode::Crusher' => ->(m, v, e) { ((v.hz.sine + m.drift(5) * 0.1) * e * 0.3).crush(bits: 6, rate: 7000, dither: 1) }, # (the hold clock catches up too)
       'MB::Sound::GraphNode::Quantize' => ->(m, v, e) { ((v.hz.sine + m.drift(5) * 0.1) * e * 0.3).aquantize(0.05, dither: 0.5) },
       'MB::Sound::GraphNode::Shaper' => ->(m, v, e) { ((v.hz.sine + m.drift(5) * 0.1) * e * 0.3).quantize(0.05, dither: 0.8) },
     }

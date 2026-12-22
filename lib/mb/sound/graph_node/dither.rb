@@ -13,9 +13,11 @@ module MB
       # The noise is triangular (two uniform random numbers added; small
       # values are the likeliest) and peaks at +amount+ steps of the
       # quantizer either way.  At 1, a full step, the average error is zero
-      # and its power the same whatever the sound does, so nothing in the
-      # error follows the sound: that takes a full step, and more only adds
-      # hiss (about 5 dB over the undithered error at 1).  In between, what
+      # whatever the sound does, so no tone is left in it, and in #crush and
+      # #aquantize its power is constant too: that takes a full step, and
+      # more only adds hiss (about 5 dB over the undithered error at 1).
+      # (The antialiased #quantize averages a little of the hiss away where
+      # the sound moves fast: up to 2 dB.)  In between, what
       # is left of the error's strongest tones is (sin(pi a) / (pi a))^2 for
       # an amount of a: -8 dB at 0.5, -21 dB at 0.75.
       #
@@ -31,7 +33,11 @@ module MB
       #
       # The noise repeats from its seed (+seed:+, or a sub-seed drawn from
       # MB::Sound's generator) and is indexed by time, so it is the same at
-      # any buffer size.
+      # any buffer size.  The channels of a bundle share the seed but not
+      # the noise (#channel=), so the hiss is wide.
+      #
+      # A dithered #quantize can't run inside a feedback loop or a delay's
+      # insert block, where #crush and #aquantize can't either.
       #
       # The kernels are FastLofi.crush and FastClip.shape_dither (mb_dither.h);
       # the exact Ruby mirrors are .crush_ruby and MB::Sound::Shaper.shape_dither_ruby.
@@ -49,6 +55,12 @@ module MB
         # sources given the same seed, which count from the seed itself.
         SEED_SALT = 0xD17BE4D17BE4D17B
 
+        # How far apart the channels of a bundle count (see #channel=).
+        CHANNEL_SALT = 0xA24BAED4963EE407
+
+        # The methods taking +dither:+, for ChannelDispatch.
+        METHODS = %i[crush bitcrush quantize aquantize].freeze
+
         # The amount as a Param record: ranges for the inspector and help.
         PARAM = MB::Sound::Param.declare(:dither, 0.0, range: 0.0..1.0, description: 'Noise before rounding, in steps (1: no tones left in the error)')
 
@@ -62,34 +74,64 @@ module MB
         # one] and the random counter.
         attr_reader :state, :rng
 
+        # The options of a dithered call on several channels: with one drawn
+        # seed for all of them, so the call prints with it (graph documents
+        # write a call's seed only if it drew one).  Calls with jitter draw a
+        # seed for each channel's hold clock, as without dither.
+        def self.channel_options(options)
+          return options if options[:seed] || !given?(options[:dither]) || (options[:jitter] || 0) != 0
+
+          options.merge(seed: MB::Sound.next_seed)
+        end
+
+        # True if +amount+ (any +dither:+ value) is something to draw for.
+        def self.given?(amount)
+          return amount.values.any? { |a| given?(a) } if amount.is_a?(ChannelValues)
+
+          !(amount.nil? || amount == false || (amount.is_a?(Numeric) && amount == 0))
+        end
+
         # A Dither for +amount+ (a number from 0 to 1, a node, true for 1),
         # or nil if there is none (0, nil, or false): then no seed is drawn.
         # +who+ is for errors.
         def self.build(amount, seed, who)
-          amount = 1.0 if amount == true
-          return nil if amount.nil? || amount == false
+          check(amount, who)
+          return nil unless given?(amount)
 
-          if amount.is_a?(Numeric)
-            unless amount.real? && amount >= 0 && amount <= 1
-              raise ArgumentError, "#{who} dither must be a number from 0 to 1 (1: a full step) or a node (got #{amount.inspect})"
-            end
-            return nil if amount == 0
-          elsif !amount.respond_to?(:sample) || amount.is_a?(Array)
-            raise ArgumentError, "#{who} dither must be a number from 0 to 1 (1: a full step) or a node (got #{amount.inspect})"
-          end
+          new(amount == true ? 1.0 : amount, seed)
+        end
 
-          new(amount, seed)
+        # Raises unless +amount+ is something .build takes.
+        def self.check(amount, who)
+          ok = case amount
+               when nil, true, false then true
+               when Numeric then amount.real? && amount >= 0 && amount <= 1
+               when Array then false # (Array#sample picks an element)
+               else amount.respond_to?(:sample)
+               end
+          return if ok
+
+          raise ArgumentError, "#{who} dither must be a number from 0 to 1 (1: a full step) or a node (got #{amount.inspect})"
         end
 
         def initialize(amount, seed)
           @amount = amount.is_a?(Numeric) ? amount.to_f : amount.get_sampler
           @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
+          @channel = 0
+          reset
+        end
+
+        # Gives this dither the noise of channel +index+ of a bundle: the
+        # same seed, other numbers (channel 0's are a single channel's).
+        # Restarts it.
+        def channel=(index)
+          @channel = index
           reset
         end
 
         # Restarts the noise from the seed.
         def reset
-          @rng = Numo::UInt64[(@seed ^ SEED_SALT) & Tone::MASK64]
+          @rng = Numo::UInt64[((@seed ^ SEED_SALT) + @channel * CHANNEL_SALT) & Tone::MASK64]
           @state = Numo::DFloat[0.0, Float::INFINITY]
           self
         end

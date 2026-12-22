@@ -161,9 +161,10 @@ module MB
         # +dither+ is noise before the rounding (GraphNode::Dither):
         # triangular, its peak +dither+ steps either way.  0 (the default)
         # leaves an error that follows the sound as aliased tones; 1, a full
-        # step, is the least that turns all of it into even hiss; 0.5 leaves
-        # some of the aliasing.  A number or a node, so it can be a knob; it
-        # repeats from +seed+ and stops with the sound.
+        # step, is the least that turns all of it into hiss; 0.5 leaves some
+        # of the aliasing.  A number or a node, so it can be a knob; it
+        # repeats from +seed+ and stops with the sound.  (Not inside a
+        # feedback loop or a delay's insert.)
         #
         #     play 110.hz.sine.at(-30.db).quantize(8.bits, dither: 1)
         #     play 110.hz.sine.at(-30.db).quantize(8.bits, dither: 0.1.hz.lfo.at(0..1))

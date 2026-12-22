@@ -83,8 +83,10 @@ module MB
             raise ArgumentError, "Crusher bits must be a number of bits, a node, or nil (got #{bits.inspect})" unless bits.respond_to?(:sample)
             @bits = bits.get_sampler
           end
+          Dither.check(dither, 'Crusher')
           @dither = Dither.build(@bits.nil? ? 0 : dither, seed || @seed, 'Crusher')
           @seed ||= @dither&.seed
+          @held = nil # (the dithered inputs' last values, for #catch_up_draws)
           @node_type_name = 'Crusher'
         end
 
@@ -134,7 +136,13 @@ module MB
           @buf = Numo::SFloat.zeros(n) if @buf.nil? || @buf.length != n
           if @dither
             step = b.is_a?(Numo::NArray) ? steps_of(b, n) : @step
-            out = Kernels.crush(@buf, x, @hold ? r : nil, step, a, @state, @rng, @dither.state, @dither.rng, @sample_rate, @jitter, @mode)
+            r = nil unless @hold
+            held = NodeTraits.held(x)
+            (@held ||= Array.new(4))[0] = held.is_a?(Complex) ? held.real : held
+            @held[1] = NodeTraits.held(r)
+            @held[2] = NodeTraits.held(step)
+            @held[3] = NodeTraits.held(a)
+            out = Kernels.crush(@buf, x, r, step, a, @state, @rng, @dither.state, @dither.rng, @sample_rate, @jitter, @mode)
             return m == 1.0 ? out : Decimator.mix(out, x, m)
           end
 
@@ -225,20 +233,27 @@ module MB
           @dither && @jitter == 0 ? NodeTraits.variant(self.class, random: :catch_up_draws) : super
         end
 
-        # NodeTraits' catch-up for +frames+ silent samples.
+        # NodeTraits' catch-up: renders (and drops) +frames+ samples of the
+        # values last read, so the hold clock and its random numbers are
+        # where they would be if the voice had stayed awake.
         def catch_up_draws(frames)
-          @dither&.skip(frames)
+          return if @dither.nil? || @held.nil?
+
+          x, rate, step, amount = @held
+          Kernels.crush(NodeTraits.scratch(frames), x, rate, step, amount, @state, @rng, @dither.state, @dither.rng, @sample_rate, @jitter, @mode)
+          nil
         end
 
         # (the dither's part last, so a rebuild that adds or removes it
         # carries the rest)
         def plan_snapshot
-          @dither ? [*super, @dither.snapshot] : super
+          @dither ? [*super, @dither.snapshot, @held&.dup] : super
         end
 
         def plan_restore(snapshot)
           super
           @dither&.restore(snapshot[2])
+          @held = snapshot[3].dup if @dither && snapshot[3]
         end
 
         private

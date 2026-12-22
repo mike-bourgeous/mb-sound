@@ -1006,11 +1006,19 @@ module MB
           end
 
           def accepts_seed?(c)
-            m = c.receiver.method(c.name)
-            m = m.super_method while m && wrapper?(m.owner)
+            m = unwrapped(c.receiver.method(c.name))
+            # (a bundle's per-channel call: the method each channel ran,
+            # which gets the seed given; channels that draw nothing ignore it)
+            m ||= unwrapped(GraphNode.instance_method(c.name)) if c.receiver.is_a?(Channels)
             m && m.parameters.any? { |type, n| (n == :seed && (type == :key || type == :keyreq)) || type == :keyrest }
           rescue NameError
             false
+          end
+
+          # Method +m+ without the wrappers around it (nil if nothing is left).
+          def unwrapped(m)
+            m = m.super_method while m && wrapper?(m.owner)
+            m
           end
 
           def wrapper?(mod)

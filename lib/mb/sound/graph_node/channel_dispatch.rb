@@ -139,6 +139,8 @@ module MB
             return yield
           end
 
+          dithered = Dither::METHODS.include?(name)
+          kwargs = Dither.channel_options(kwargs) if dithered
           inputs = receiver.outputs
           channel_inputs = []
           picked = []
@@ -150,6 +152,8 @@ module MB
             picked << [channel_args, channel_kwargs]
             channel.public_send(name, *channel_args, **channel_kwargs, &block)
           }
+
+          results.each_with_index { |r, i| r.dither&.channel = i } if dithered
 
           arg_nodes = picked.flat_map { |(pa, pk)| (pa + pk.values).grep(GraphNode) }
           group = ChannelGroup.new(name, channel_inputs, results, per_channel_params(args, kwargs, picked), arg_nodes)

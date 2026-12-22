@@ -52,17 +52,19 @@ module MB
           end
 
           check_rate(dither, 'dither') if dither.is_a?(GraphNode)
+          Dither.check(dither, 'Quantizer')
           @dither = Dither.build(@increment == 0 ? 0 : dither, seed, 'Quantizer')
+          @buf = nil
         end
 
-        # Returns a Hash with the upstream and increment sources (and the
-        # dither's, if it is a node).
+        # Returns a Hash with the upstream and increment sources, and the
+        # dither's amount if there is one.
         def sources
           s = {
             input: @upstream,
             increment: @increment,
           }
-          s[:dither] = @dither.amount if @dither&.node?
+          s[:dither] = @dither.amount if @dither
           s
         end
 
@@ -94,7 +96,8 @@ module MB
             n = [data, inc, amount].grep(Numo::NArray).map(&:length).min
             data, inc, amount = [data, inc, amount].map { |v| v.is_a?(Numo::NArray) && v.length > n ? v[0...n] : v }
             Dither.check_real(data)
-            return Kernels.crush(Numo::SFloat.zeros(n), data, nil, inc, amount, nil, nil, @dither.state, @dither.rng, @sample_rate, 0.0, 0)
+            @buf = Numo::SFloat.zeros(n) if @buf.nil? || @buf.length != n
+            return Kernels.crush(@buf, data, nil, inc, amount, nil, nil, @dither.state, @dither.rng, @sample_rate, 0.0, 0)
           end
 
           if inc.is_a?(Numo::NArray)
