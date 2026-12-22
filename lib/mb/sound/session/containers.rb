@@ -126,6 +126,7 @@ module MB
           @seen = nil
           @last_seen = []
           @comparing = nil
+          @lanes_from = nil # (#adopt_lane)
           @cables = []
           @same_sound = false
           @saved = Set.new
@@ -508,8 +509,15 @@ module MB
         # nodes read the same cells, matched by build order (the same
         # recorded calls in the same order; a lane of another shape raises,
         # the guard over the library's synths).
-        def adopt_lane(synth, outputs, idx, replan: false)
+        #
+        # +made+ is Tone.serial before the first of several lanes was built:
+        # an oscillator made before it (`l = 2.hz.lfo.at(400..1200)` outside
+        # the voices) is every lane's, so it keeps its range (#tone_cable).
+        # While lane 0 is adopted nothing else reads it yet, and handing its
+        # range to lane 0's parameter left the others -1..1.
+        def adopt_lane(synth, outputs, idx, replan: false, made: nil)
           return unless @inner || overriding?
+          @lanes_from = made
           @adopted[synth] = true
           order = Container.walk(Array(outputs))
           keys = keys_for(order)
@@ -538,6 +546,8 @@ module MB
           # (adopting gave a filter's plain input a strip with a level)
           strips = order.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
           wire_member_cables(synth, idx, order | strips)
+        ensure
+          @lanes_from = nil
         end
 
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
@@ -1367,6 +1377,7 @@ module MB
           t = GraphNode.climb_tee_tree(v)
           return nil unless t.is_a?(MB::Sound::Tone) && t.respond_to?(:range_cable!)
           return t.range_cable if t.range_cable
+          return nil if @lanes_from && t.serial <= @lanes_from
           tee = t.instance_variable_get(:@internal_tee)
           return nil unless v.is_a?(GraphNode::Tee::Branch) && tee && tee.branches.length == 1 && tee.branches[0].equal?(v)
 

@@ -144,8 +144,9 @@ module MB
           # +root+ is the voice's own [node, parameter name] the cables'
           # chain starts from; +node+ and +pname+ are the place in the chain
           # where +map+ went (the cable's before it, once there is one).
-          # +followers+ are the source's Notes nodes (see #commit_lane).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :root)
+          # +followers+ are the source's Notes nodes (see #commit_lane), and
+          # +pressures+ two of them (#pressures).
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :pressures, :root)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -322,6 +323,7 @@ module MB
               inner = l.map.base
               inner = @knob.get_sampler unless cable_map?(inner)
               kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node) { rewire(l, at, inner) } }
+              l.synth&.retain_branches(l.stream.index, kept)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -601,18 +603,26 @@ module MB
             l.map = m
             l.amount = ar
             l.followers = [src, *src.graph(include_tees: true)].grep(MB::Sound::Notes::Node).uniq
+            l.pressures = pressures(l.followers, stream, synth)
             l.node, l.pname = at
             l.old = replaced(at)
             l
           end
 
-          # Has an :aftertouch cable start at the channel pressure held now
-          # where its voice reads that itself (`v.pressure`).
+          # [an :aftertouch cable's channel pressure node, the one its voice
+          # reads itself (`v.pressure`)], or nil (found off the render
+          # thread, for #start_pressure).
+          def pressures(followers, stream, synth)
+            own = followers.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return nil
+            voices = synth&.lane_graphs&.[](stream.index)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
+            voices && [own, voices]
+          end
+
+          # Has the cable start at the pressure held now where its voice
+          # reads that itself.
           def start_pressure(l)
-            idx = l.stream.index if l.synth
-            voices = idx && l.synth.lane_graphs&.[](idx)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && l.synth.reads?(idx, n) } or return
-            own = l.map.graph(include_tees: true).find { |n| n.is_a?(MB::Sound::Notes::Pressure) }
-            own.start_from(voices) if own && !own.equal?(voices) && own.stream.equal?(voices.stream)
+            own, voices = l.pressures
+            own.start_from(voices) if own && l.synth.reads?(l.stream.index, voices)
           end
 
           # (puts a prepared lane's map node in its place in the lane's chain
@@ -662,6 +672,7 @@ module MB
               # init voice: a 29 ms block).
               l.old.follow!(l.map)
               l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &put) }
+              l.synth&.retain_branches(l.stream.index, l.kept)
               l.kept = nil if l.kept.empty?
             else
               put.call

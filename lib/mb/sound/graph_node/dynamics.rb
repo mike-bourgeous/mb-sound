@@ -484,7 +484,7 @@ module MB
             if (handoff = @plan_handoff)
               @plan_handoff = nil
               buf = handoff[0].take_handoff(handoff[1], count)
-              return handoff[1].planned_frame(buf) unless buf.equal?(Plan::LaneGroup::NO_HANDOFF)
+              return handoff[1].block_frame(buf) unless buf.equal?(Plan::LaneGroup::NO_HANDOFF)
             end
 
             region = @plan_region
