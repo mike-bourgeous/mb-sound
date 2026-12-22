@@ -170,9 +170,12 @@ module MB
           resume_at(y)
         end
 
-        # Changes the sample rate, recomputing the kernel's length and
-        # settling at the current value.
+        # Changes the sample rate, recomputing the kernel's length.  A glide
+        # in progress continues from the current output, as #length='s does:
+        # settled at its target, a controller on its way jumped there where a
+        # re-run put it inside `.oversample`.
         def sample_rate=(rate)
+          y = current_output if @state && @rate != rate.to_f
           @rate = rate.to_f
           if curve?
             n = [Length.samples(@length, sample_rate: @rate).round, 1].max
@@ -213,6 +216,7 @@ module MB
             @ring2 = Numo::DFloat.zeros(n2)
           end
           settle_at(@state[1]) if @state
+          resume_at(y) if y
         end
 
         # The sample rate the kernel was computed for.
@@ -576,12 +580,7 @@ module MB
           @state = Numo::DFloat.cast(state)
           @ring1 = Numo::DFloat.cast(ring1)
           @ring2 = Numo::DFloat.cast(ring2) if ring2
-          return if rate == own
-
-          y = current_output
-          self.sample_rate = own
-          settle_at(state[1])
-          resume_at(y)
+          self.sample_rate = own if rate != own
         end
 
         private

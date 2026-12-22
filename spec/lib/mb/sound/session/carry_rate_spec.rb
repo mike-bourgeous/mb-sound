@@ -102,9 +102,13 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
 
   # (it jumped to where it was going, 5 dB)
   it 'goes on from where a smoothed controller was' do
-    pad = ->(x) { proc { |v| v.hz.sine * over.(v.cc(74).smooth(1.0), x) * 0.3 } }
+    own = ->(v) { v.cc(74, smooth: 1.0) }
     opts = { notes: [[0r, 7/2r, 48, 0.9]], cc74: [[0r, 0.0], [3/4r, 1.0]], count: 420 }
-    [[1, 2], [2, 1]].each do |from, to|
+    # (a node brings its own smoother to its rate as it is first read; with
+    # plans off so does the region)
+    [[->(v) { v.cc(74).smooth(1.0) }, 1, 2, true], [own, 1, 2, true], [own, 2, 1, true], [own, 1, 2, false]].each do |smoothed, from, to, plans|
+      MB::Sound::Plan.enabled = plans
+      pad = ->(x) { proc { |v| v.hz.sine * over.(smoothed.(v), x) * 0.3 } }
       # (the bar is block 187)
       level = play(pad.(from), { 50 => pad.(to) }, **opts).each_slice(5).map { |l| l.map { |b| b.abs.max }.max }
       expect(level[38..43].each_cons(2).map { |a, b| (b - a).abs }.max).to be < 0.02, "x#{from} to x#{to}: #{level[34..46].map { |l| l.round(3) }}"
