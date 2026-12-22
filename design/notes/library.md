@@ -419,6 +419,12 @@ Starting points for tuning presets by hand: the synth sounds that came out of co
 - **Names the library refuses**: a knob named `open` saves but never loads (forbidden in graph documents; such an entry is missing from `L.inst`, listed only in `Index#problems`); an effect param named `input` collides with the effect document's input (the bus's gain is `drive`); `fifth_pad` is bin/synths/fifth_pad.rb's method (the pad is `low_fifth_pad`).  No guard catches these (Open and deferred).
 - Not in the library: gong_hit ("I don't think I'd include this one").
 
+### Studio voices (`bin/synths/studio_voices.rb`)
+
+Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `solo_cello`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`.  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
+
+The struck and plucked strings are modal banks: `MB::Sound.studio_string` makes a mode list for `resonate` (each partial's level from where the string is struck or picked up, its own decay, piano stretch, two-stage decay), the strike is the note's trigger through a lowpass that velocity opens, and a short envelope on the key's release is the damper.  That costs less than a feedback loop per string and stays in tune.  Spec: `spec/bin/synths/studio_voices_spec.rb` (brightness by velocity, both wheels, both ends of every knob).
+
 ### Rules learned
 
 - `from_preset` is the builder wherever a class's `preset` built from a preset (Envelope, ModalResonator, Mastering, and an Envelope subclass inheriting it), so one class method never means two things by argument shape.
