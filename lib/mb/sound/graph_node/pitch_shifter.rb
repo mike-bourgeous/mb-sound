@@ -17,13 +17,14 @@ module MB
       # - You hear the interval given, at every note and at any size of buffer.
       # - An attack plays once, #latency samples (LATE) after it came in, at
       #   any shift, moving or not: just before it is due the tap jumps to
-      #   where it plays on time.  Hits as close as 27 ms keep apart, and both
-      #   strokes of a flam (15 ms); a clap's bursts, closer still, play as one
-      #   sound, stretched.  A hat over a louder sound may lie up to 3 ms off,
-      #   where the louder sound matches.  Sounds without an attack trail the
-      #   input by up to a window.
-      # - An octave and more up, hits closer than about 40 ms leave gaps with
-      #   too little sound to fill them: a scrap of the last hit's tail.
+      #   where it plays on time.  Rolls, one sample's too, and flams keep
+      #   their hits apart down to 20 ms; a clap's bursts, closer still, play as
+      #   one sound, stretched.  A hat over a louder sound may lie up to 3 ms
+      #   off, where the louder sound matches; there, hits closer than about
+      #   50 ms can be missed, and going up a scrap of a hat may come again.
+      #   Sounds without an attack trail the input by up to a window.
+      # - A tone made of bursts (a narrow pulse wave) under 40 Hz is taken for a
+      #   roll, and keeps its rate.
       # - Every channel jumps together, so a stereo image holds still.
       # - Resting at 0, the output is the input #latency samples later, sample
       #   for sample (the tap goes home within REST_MAX).
@@ -58,16 +59,19 @@ module MB
         # The longest rest at 0 before the tap goes home, in seconds.
         REST_MAX = 0.25
 
+        # The sample rates it can run at (384000: 48 kHz oversampled 8 times).
+        RATES = (1000..400_000)
+
         # The kernel's state and settings, by index (enum mb_ps_state and
         # mb_ps_settings in mb_pitch_shift.h, where each is described).  A
         # state name with a size is a list, at its first value's index.
         STATE_SIZES = {
-          n: 1, delay: 1, old: 1, fade: 1, fade_inc: 1, rho: 1, wide: 7, high: 7, high_held: 1, seen: 1, before: 1, steep: 1, rises: 6, attack: 4, light: 4,
+          n: 1, delay: 1, old: 1, fade: 1, fade_inc: 1, rho: 1, edge: 1, wide: 7, high: 7, high_held: 1, seen: 1, before: 1, steep: 1, leapt: 1, rises: 6, attack: 4, light: 4,
           waiting: 1, placed: 1, rest: 1, loud: 1, end: 1, jumps: 1, attacks: 1,
         }.freeze
         STATE = STATE_SIZES.keys.zip(STATE_SIZES.values.each_with_object([0]) { |n, at| at << at[-1] + n }).to_h.freeze
         SETTINGS = %i[
-          window late xfade min_lag min_fade decimate template fine level_coeff grid fall apart watch pulses alike wobble near pre
+          window late xfade min_lag min_fade decimate template fine level_coeff grid fall apart watch pulses bursts bright alike wobble near pre
           hit_fade rest_time rest_max home_fade max_delay quiet
         ].each_with_index.to_h.freeze
 
@@ -269,6 +273,9 @@ module MB
           # Works out the settings for the nodes' rate and window.
           def configure
             rate = @nodes[0].sample_rate.to_f
+            unless RATES.cover?(rate)
+              raise ArgumentError, "pitch_shift runs at #{RATES.begin} to #{RATES.end} samples a second (got #{rate}; inside .oversample, up to 8 times)"
+            end
             window = @nodes[0].window * rate
             late = (LATE * rate).round
             decimate = [(rate / 12000.0).round, 1].max
@@ -289,7 +296,7 @@ module MB
             values = {
               window: window, late: late, xfade: xfade, min_lag: 0.002 * rate, min_fade: [0.001 * rate, 1.0].max,
               decimate: decimate, template: template, fine: fine,
-              level_coeff: [1.0 / (0.001 * rate), 1.0].min, grid: grid, fall: Math.exp(-grid / (0.030 * rate)), apart: 0.008 * rate, watch: watch, pulses: pulses, alike: alike, wobble: wobble,
+              level_coeff: [1.0 / (0.001 * rate), 1.0].min, grid: grid, fall: Math.exp(-grid / (0.018 * rate)), apart: 0.008 * rate, watch: watch, pulses: pulses, bursts: 0.050 * rate, bright: (2.0 * Math::PI * 500 / rate)**2, alike: alike, wobble: wobble,
               near: near, pre: 0.001 * rate, hit_fade: 0.003 * rate,
               rest_time: (0.020 * rate).round, rest_max: (REST_MAX * rate).round, home_fade: 0.030 * rate, max_delay: max_delay, quiet: QuietRun::QUIET_LOUD,
             }
@@ -306,7 +313,7 @@ module MB
           # Forgets everything that came in.
           def reset
             @ring = Numo::SFloat.zeros(@nodes.length * @ring_size)
-            @copy = Numo::SFloat.zeros(@nodes.length * @copy_size)
+            @copy = Numo::SFloat.zeros((@nodes.length + 1) * @copy_size)
             @state = Numo::DFloat.zeros(STATE_SIZES.values.sum)
             { delay: @latency, old: @latency, fade: 1.0, seen: -1.0, rises: -1.0, attack: -1.0, loud: -1.0, end: -1.0 }.each { |name, v|
               STATE_SIZES[name].times { |i| @state[STATE[name] + i] = v.to_f }

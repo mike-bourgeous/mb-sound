@@ -604,7 +604,7 @@ static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, V
 	s.fir = pitch_shift_array(fir, numo_cDFloat, 1, "filter");
 	s.fir_length = (long)RNARRAY_SIZE(fir);
 	s.mask = pitch_shift_mask(ring, channels, "ring");
-	s.dmask = pitch_shift_mask(copy, channels, "search copy");
+	s.dmask = pitch_shift_mask(copy, channels + 1, "search copy");
 	s.decimate = (long)s.set[PS_DECIMATE];
 	read_sinc_kernel(kernel, &s.k);
 	s.last_amount = 0;

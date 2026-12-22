@@ -32,16 +32,19 @@
 // The most decimated samples a search reads (its window plus its template),
 // and the most lags the full-rate refinement compares
 #define MB_PS_SEARCH_MAX 2048
-#define MB_PS_FINE_MAX 64
+#define MB_PS_FINE_MAX 72
 
 // The most input samples one read weighs (the sinc at its widest)
 #define MB_PS_TAPS_MAX 104
+// How much a different amount of edge counts against a match
+#define MB_PS_EDGE 0.3
+
 // How much alike (in shape and level) two pulses of one tone are at least
 #define MB_PS_SAME 0.75
 
 // The most slopes a pulse is compared over, and the most lags either way
-#define MB_PS_ALIKE_MAX 512
-#define MB_PS_WOBBLE_MAX 768
+#define MB_PS_ALIKE_MAX 640
+#define MB_PS_WOBBLE_MAX 1408
 
 // How many rises the attack detector remembers
 #define PS_RISE_COUNT 6
@@ -54,6 +57,7 @@ enum mb_ps_state {
 	PS_FADE,    // how far the crossfade is (0..1; 1 when there is none)
 	PS_FADE_INC, // its speed, per sample
 	PS_RHO,     // how alike the two taps are (0..1)
+	PS_EDGE,    // the slope's energy since the last sample of the search's copy
 	PS_WIDE,    // the attack detector: the level now (a mean square), then
 	PS_WIDE_TOPS, // its highest in this stretch of the grid and in the five before
 	PS_HIGH = PS_WIDE_TOPS + 6, // the same for the slope's level, which
@@ -61,7 +65,8 @@ enum mb_ps_state {
 	PS_HIGH_HELD = PS_HIGH_TOPS + 6, // the slope's level held, falling away slowly
 	PS_SEEN = PS_HIGH_HELD + 1, // a rise being watched (-1: none)
 	PS_BEFORE,  // the level before it
-	PS_STEEP,   // and 1 once it is steep enough for an attack
+	PS_STEEP,   // and whether it is steep enough for an attack: 2 in level, 1 in slope
+	PS_LEAPT,   // 1 while the level or the slope is that steep
 	PS_RISES, // the last rises' sample numbers, newest first (-1: none)
 	PS_ATTACK = PS_RISES + PS_RISE_COUNT, // the last four attacks' (rises that aren't a tone's pulses)
 	PS_LIGHT = PS_ATTACK + 4, // 1 for each that hardly moved the level
@@ -91,6 +96,8 @@ enum mb_ps_settings {
 	PS_APART,     // the least samples between two rises
 	PS_WATCH,     // how long a rise is watched before it counts, samples
 	PS_PULSES,    // how far back the pulses of a tone are looked for, samples
+	PS_BURSTS,    // and those of one whose level leaps at each
+	PS_BRIGHT,    // the slope's energy against the level's that makes a bright one
 	PS_ALIKE,     // the input samples two pulses are compared over
 	PS_WOBBLE,    // and how far from their rises they may lie
 	PS_NEAR,      // how far from its time a light attack may play, samples
@@ -108,7 +115,8 @@ struct mb_ps {
 	double *st;
 	const double *set;
 	float *x;          // input rings, one after another (+channels+ of mask + 1)
-	float *d;          // their lowpassed and decimated copies
+	float *d;          // their lowpassed and decimated copies, and after them
+	                   // how much edge (the slope's energy) each stretch had
 	const double *fir; // the decimator's lowpass
 	long fir_length;
 	long mask, dmask;
@@ -295,6 +303,17 @@ static double mb_ps_search(const struct mb_ps *s, double delay, double lo, doubl
 		}
 	}
 
+	// How much edge there is, summed from the newest sample back: the copy
+	// can't hear a hat, and a jump back into one would play it again
+	double edge[MB_PS_SEARCH_MAX + 1];
+	const float *bright = s->d + s->channels * (s->dmask + 1);
+	edge[0] = 0;
+	for (long i = 0; i < span; i++) {
+		edge[i + 1] = edge[i] + (double)bright[(newest - i) & s->dmask];
+	}
+	long here = dir < 0 ? 0 : l1;
+	double h0 = edge[here + m] - edge[here];
+
 	double best = -1e9;
 	long lag = l0;
 	for (long l = l0; l <= l1; l++) {
@@ -303,6 +322,12 @@ static double mb_ps_search(const struct mb_ps *s, double delay, double lo, doubl
 		double both = (double)(e0 + energy[l]) + 1.0;
 		double apart = fabs((double)(e0 - energy[l]));
 		double z = (2.0 * (double)cross[l] - 0.5 * apart) / both + 0.02 * (double)l / (double)l1;
+		long there = dir < 0 ? l : l1 - l;
+		double hl = edge[there + m] - edge[there];
+		double sum = h0 + hl;
+		if (sum > 0) {
+			z -= MB_PS_EDGE * fabs(h0 - hl) / sum;
+		}
 		if (z > best) {
 			best = z;
 			lag = l;
@@ -467,7 +492,8 @@ static void mb_ps_decide(struct mb_ps *s, double r)
 			return;
 		}
 		double room = next - set[PS_PRE] - pos;
-		if (room < r * free && dly != late) {
+		double clear = free + set[PS_HIT_FADE]; // (until the old tap is out of that crossfade)
+		if (room < r * clear && dly != late) {
 			// The tap would play it too soon.  To its place now, unless that
 			// is before the last attack: then back into what came since.
 			double to = (now - next) + r * due;
@@ -476,7 +502,7 @@ static void mb_ps_decide(struct mb_ps *s, double r)
 				mb_ps_place(s, next, due, r, light, set[PS_XFADE] < free ? set[PS_XFADE] : free);
 				return;
 			}
-			double least = r * free - room;
+			double least = r * clear - room;
 			if (least > back) {
 				least = back;
 			}
@@ -596,6 +622,22 @@ static inline double mb_ps_slope(const float *x, long mask, long i)
 	return sum;
 }
 
+// The slope's energy over the PS_ALIKE samples before sample +n+.
+static double mb_ps_edge(const struct mb_ps *s, long n)
+{
+	MB_PS_NO_CONTRACT
+	long length = (long)s->set[PS_ALIKE];
+	double sum = 0;
+	for (long c = 0; c < s->channels; c++) {
+		const float *x = s->x + c * (s->mask + 1);
+		for (long i = 0; i < length; i++) {
+			double h = (double)x[(n - i) & s->mask] - (double)x[(n - i - 1) & s->mask];
+			sum += h * h;
+		}
+	}
+	return sum;
+}
+
 // True if the slope just before sample +n+ was the same in shape and level,
 // over PS_ALIKE samples, at sample +at+ or within PS_WOBBLE of it.
 static _Bool mb_ps_same(const struct mb_ps *s, long n, long at)
@@ -645,17 +687,25 @@ static _Bool mb_ps_same(const struct mb_ps *s, long n, long at)
 // little off; and it is watched for a moment first, since chance makes the
 // first few samples of two hits alike.)  A low saw's pulses are one sound; the
 // hits of a roll differ, or come further apart, and a hat over a low note
-// wasn't there a period ago.
+// wasn't there a period ago.  Where the level itself leaps and the sound is
+// bright (a hit over silence, or a tone made of bursts) the rises must lie
+// within PS_BURSTS, so a machine's roll of one hat is still hits; a low fifth's
+// beating leaps too, but isn't bright.
 static _Bool mb_ps_pulse(const struct mb_ps *s, long n)
 {
+	_Bool bright = s->st[PS_HIGH] > s->set[PS_BRIGHT] * s->st[PS_WIDE];
+	double back = s->st[PS_STEEP] == 2 && bright ? s->set[PS_BURSTS] : s->set[PS_PULSES];
 	long watch = (long)s->set[PS_WATCH];
+	double now = mb_ps_edge(s, n);
 	int same = 0;
 	for (int k = 0; k < PS_RISE_COUNT; k++) {
 		double rise = s->st[PS_RISES + k];
-		if (rise < 0 || (double)(n - watch) - rise > s->set[PS_PULSES]) {
+		if (rise < 0 || (double)(n - watch) - rise > back) {
 			break;
 		}
-		if (mb_ps_same(s, n, (long)rise + watch) && ++same == 2) {
+		// (much more edge than then is something new, though the smoothed
+		// slopes match: a hat over a bass note's edge)
+		if (now <= 3.0 * mb_ps_edge(s, (long)rise + watch) && mb_ps_same(s, n, (long)rise + watch) && ++same == 2) {
 			return 1;
 		}
 	}
@@ -704,6 +754,10 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 			}
 			s->d[c * (s->dmask + 1) + ((n / s->decimate) & s->dmask)] = (float)sum;
 		}
+		s->d[s->channels * (s->dmask + 1) + ((n / s->decimate) & s->dmask)] = (float)(st[PS_EDGE] + eh);
+		st[PS_EDGE] = 0;
+	} else {
+		st[PS_EDGE] += eh;
 	}
 	if (loud) {
 		st[PS_LOUD] = (double)n;
@@ -722,15 +776,23 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 	int wide = mb_ps_rising(st + PS_WIDE, e, set[PS_LEVEL_COEFF]);
 	int high = mb_ps_rising(st + PS_HIGH, eh, set[PS_LEVEL_COEFF]);
 	double seen = st[PS_SEEN];
-	if ((wide || high) && !ended && seen < 0 && (st[PS_RISES] < 0 || (double)n - st[PS_RISES] >= set[PS_APART])) {
-		// (every rise is noted, so a tone's pulses are known; few are attacks)
+	int steep = wide == 2 ? 2 : (high == 2 && st[PS_HIGH] > 4.0 * st[PS_HIGH_HELD] ? 1 : 0);
+	double since = st[PS_RISES] < 0 ? 1e9 : (double)n - st[PS_RISES];
+	double hit = st[PS_ATTACK] < 0 ? 1e9 : (double)n - st[PS_ATTACK];
+	if ((wide || high) && !ended && seen < 0 && (since >= set[PS_APART] || (steep && st[PS_LEAPT] == 0 && hit >= set[PS_APART]))) {
+		// (every rise is noted, so a tone's pulses are known; few are attacks.
+		// One steep enough counts whatever a bass note's edges are doing.)
 		st[PS_SEEN] = seen = (double)n;
 		st[PS_BEFORE] = mb_ps_was(st + PS_WIDE, 4);
 		st[PS_STEEP] = 0;
 	}
-	if (seen >= 0 && (wide == 2 || (high == 2 && st[PS_HIGH] > 4.0 * st[PS_HIGH_HELD]))) {
-		st[PS_STEEP] = 1;
+	if (seen >= 0 && (double)steep > st[PS_STEEP]) {
+		if (st[PS_STEEP] == 0) {
+			st[PS_SEEN] = seen = (double)n; // (a hat on the heels of a bass note's edge)
+		}
+		st[PS_STEEP] = steep;
 	}
+	st[PS_LEAPT] = steep ? 1 : 0;
 	if (seen >= 0 && (double)n >= seen + set[PS_WATCH]) {
 		// (looked at a moment later: what it is shows only then)
 		_Bool attack = st[PS_STEEP] != 0 && st[PS_WAITING] < 3 && !mb_ps_pulse(s, n);
@@ -797,6 +859,9 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 				inc = room > 0 ? left * step / room : fastest;
 			}
 		}
+		if (st[PS_SEEN] >= 0 && (double)n - st[PS_OLD] > st[PS_SEEN] - set[PS_PRE] - r * set[PS_MIN_FADE]) {
+			inc = fastest; // (what is rising now isn't the old tap's to play)
+		}
 		if (waiting > 0) {
 			double next = st[PS_ATTACK + waiting - 1];
 			double before = next - set[PS_PRE] - ((double)n - st[PS_OLD]);
@@ -805,7 +870,7 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 			}
 			// (an attack needs a place now, or the new tap would play it too soon)
 			double free = next + set[PS_LATE] - (double)n - mb_ps_lead(s, next, st[PS_ATTACK + waiting], r, st[PS_LIGHT + waiting - 1] != 0);
-			if (st[PS_PLACED] == 0 && (free <= 0 || next - set[PS_PRE] - ((double)n - st[PS_DELAY]) < r * free - 1.0)) {
+			if (st[PS_PLACED] == 0 && (free <= 0 || next - set[PS_PRE] - ((double)n - st[PS_DELAY]) < r * (free + set[PS_HIT_FADE]) - 1.0)) {
 				inc = fastest;
 			}
 		}

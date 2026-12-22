@@ -7,9 +7,10 @@ module MB
         # operations in the same order, so both give the same samples.
         class RubyKernel
           SEARCH_MAX = 2048
-          FINE_MAX = 64
+          FINE_MAX = 72
           TAPS_MAX = 104
           SAME = 0.75
+          EDGE = 0.3
 
           # See ruby_pitch_shift in ext/mb/sound/fast_delay/fast_delay.c.
           def self.process(outs, ins, amount, mix, ring, copy, state, settings, fir, kernel)
@@ -24,14 +25,14 @@ module MB
             @copy = copy
             @state = state
             @size = ring.length / channels
-            @copy_size = copy.length / channels
+            @copy_size = copy.length / (channels + 1)
             [@size, @copy_size].each do |size|
               raise ArgumentError, 'The pitch shifter\'s rings need a power of two samples per channel' unless size >= 2 && size & (size - 1) == 0
             end
             @mask = @size - 1
             @copy_mask = @copy_size - 1
             @x = Array.new(channels) { |c| ring[(c * @size)...((c + 1) * @size)].to_a }
-            @d = Array.new(channels) { |c| copy[(c * @copy_size)...((c + 1) * @copy_size)].to_a }
+            @d = Array.new(channels + 1) { |c| copy[(c * @copy_size)...((c + 1) * @copy_size)].to_a }
             SETTINGS.each { |name, i| instance_variable_set(:"@#{name}", settings[i]) }
             STATE.each { |name, i|
               size = STATE_SIZES[name]
@@ -81,8 +82,8 @@ module MB
             outs.each_with_index { |o, c| o[0...results[c].length] = results[c] unless results[c].empty? }
             @channels.times do |c|
               @ring[(c * @size)...((c + 1) * @size)] = @x[c]
-              @copy[(c * @copy_size)...((c + 1) * @copy_size)] = @d[c]
             end
+            @d.each_with_index { |d, c| @copy[(c * @copy_size)...((c + 1) * @copy_size)] = d }
             STATE.each { |name, i| Array(instance_variable_get(:"@s_#{name}")).each_with_index { |v, k| @state[i + k] = v } }
           end
 
@@ -118,6 +119,10 @@ module MB
                 end
                 @d[c][(n / @decimate) & @copy_mask] = single(sum)
               end
+              @d[@channels][(n / @decimate) & @copy_mask] = single(@s_edge + eh)
+              @s_edge = 0.0
+            else
+              @s_edge += eh
             end
             @s_loud = n.to_f if loud
             @s_n = (n + 1).to_f
@@ -125,12 +130,22 @@ module MB
 
             wide = rising(@s_wide, e)
             high = rising(@s_high, eh)
-            if (wide > 0 || high > 0) && !ended && @s_seen < 0 && (@s_rises[0] < 0 || n - @s_rises[0] >= @apart)
+            steep = if wide == 2 then 2
+                    elsif high == 2 && @s_high[0] > 4.0 * @s_high_held then 1
+                    else 0
+                    end
+            since = @s_rises[0] < 0 ? 1e9 : n - @s_rises[0]
+            hit = @s_attack[0] < 0 ? 1e9 : n - @s_attack[0]
+            if (wide > 0 || high > 0) && !ended && @s_seen < 0 && (since >= @apart || (steep > 0 && @s_leapt == 0 && hit >= @apart))
               @s_seen = n.to_f
               @s_before = @s_wide[3..6].max
               @s_steep = 0.0
             end
-            @s_steep = 1.0 if @s_seen >= 0 && (wide == 2 || (high == 2 && @s_high[0] > 4.0 * @s_high_held))
+            if @s_seen >= 0 && steep > @s_steep
+              @s_seen = n.to_f if @s_steep == 0
+              @s_steep = steep.to_f
+            end
+            @s_leapt = steep > 0 ? 1.0 : 0.0
             if @s_seen >= 0 && n >= @s_seen + @watch
               attack = @s_steep != 0 && @s_waiting < 3 && !pulse?(n)
               push(@s_rises, @s_seen)
@@ -180,12 +195,13 @@ module MB
                 room = @s_old - guard(r)
                 inc = room > 0 ? left * speed / room : fastest if inc * room < left * speed
               end
+              inc = fastest if @s_seen >= 0 && n - @s_old > @s_seen - @pre - r * @min_fade
               if waiting > 0
                 coming = @s_attack[waiting - 1]
                 before = coming - @pre - (n - @s_old)
                 inc = before > 0 ? left * r / before : fastest if before > -@pre && inc * before < left * r
                 free = coming + @late - n - lead(coming, @s_attack[waiting], r, @s_light[waiting - 1] != 0)
-                inc = fastest if @s_placed == 0 && (free <= 0 || coming - @pre - (n - @s_delay) < r * free - 1.0)
+                inc = fastest if @s_placed == 0 && (free <= 0 || coming - @pre - (n - @s_delay) < r * (free + @hit_fade) - 1.0)
               end
               inc = fastest if inc > fastest
               t = @s_fade + inc
@@ -237,12 +253,27 @@ module MB
 
           def pulse?(n)
             same = 0
+            now = edge(n)
+            back = @s_steep == 2 && @s_high[0] > @bright * @s_wide[0] ? @bursts : @pulses
             @s_rises.each do |rise|
-              break if rise < 0 || n - @watch.to_i - rise > @pulses
-              same += 1 if same?(n, rise.to_i + @watch.to_i)
+              break if rise < 0 || n - @watch.to_i - rise > back
+              at = rise.to_i + @watch.to_i
+              same += 1 if now <= 3.0 * edge(at) && same?(n, at)
               return true if same == 2
             end
             false
+          end
+
+          def edge(n)
+            sum = 0.0
+            @channels.times do |c|
+              x = @x[c]
+              @alike.to_i.times do |i|
+                h = x[(n - i) & @mask] - x[(n - i - 1) & @mask]
+                sum += h * h
+              end
+            end
+            sum
           end
 
           def same?(n, at)
@@ -369,14 +400,15 @@ module MB
                 return
               end
               room = coming - @pre - pos
-              if room < r * free && dly != @late
+              clear = free + @hit_fade
+              if room < r * clear && dly != @late
                 to = (now - coming) + r * due
                 back = pos - played - @pre
                 if played < 0 || now - to >= played + @pre
                   place(coming, due, r, light, @xfade < free ? @xfade : free)
                   return
                 end
-                least = r * free - room
+                least = r * clear - room
                 least = back if least > back
                 least = @min_lag if least < @min_lag
                 if free > @min_fade && back >= least
@@ -519,12 +551,22 @@ module MB
               end
             end
 
+            edge = [0.0]
+            bright = @d[@channels]
+            span.times { |i| edge << edge[i] + bright[(newest - i) & @copy_mask] }
+            here = dir < 0 ? 0 : l1
+            h0 = edge[here + m] - edge[here]
+
             best = -1e9
             lag = l0
             (l0..l1).each do |l|
               both = (e0 + energy[l]).to_f + 1.0
               apart = (e0 - energy[l]).to_f.abs
               z = (2.0 * cross[l].to_f - 0.5 * apart) / both + 0.02 * l.to_f / l1.to_f
+              there = dir < 0 ? l : l1 - l
+              hl = edge[there + m] - edge[there]
+              sum = h0 + hl
+              z -= EDGE * (h0 - hl).abs / sum if sum > 0
               if z > best
                 best = z
                 lag = l

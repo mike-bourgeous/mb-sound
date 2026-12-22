@@ -31,8 +31,9 @@ module MB
         # +mode:+ - :splice, the only one so far: one tap that jumps where the
         #           waveform matches.
         #
-        # Hits play once, 12 ms late, at any shift, rolls and flams too.  Stereo
-        # channels jump together, so the image holds still.
+        # Hits play once, 12 ms late, at any shift; rolls too, to about 20 ms
+        # between hits (50 ms over a loud bass).  Stereo channels jump together,
+        # so the image holds still.
         #
         # Examples (bin/sound.rb):
         #     bg :lead, lead + lead.pitch_shift(7).at(-3.db)          # a fifth above

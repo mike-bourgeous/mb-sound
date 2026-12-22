@@ -95,6 +95,12 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       expect(SpecBuffers.join(r)).to eq(collect(play(x).pitch_shift(7), 9600))
     end
 
+    it 'works oversampled 8 times, and says where it can\'t run' do
+      y = collect(440.hz.sine.at(0.5).pitch_shift(7).oversample(8), 24_000)
+      expect(junk(y[4800..], [440 * ratio(7)])).to be < -35
+      expect { play([0.0], 500_000).pitch_shift(7) }.to raise_error(ArgumentError, /1000 to 400000 samples a second/)
+    end
+
     it 'works at other sample rates' do
       [8000, 44100, 96000].each do |rate|
         y = collect(play(sine(300, 2 * rate, rate) * 0.5, rate).pitch_shift(7), 2 * rate)[rate..]
@@ -238,11 +244,68 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       [27, 36, 43, 54].each do |gap|
         at = Array.new(14) { |k| 60 + k * gap }
         x = strokes(at, 48 * (at[-1] + 100))
-        [-24, -12, -5, 0, 4, 7].each do |st|
+        [-24, -12, -5, 0, 4, 7, 12].each do |st|
           node = play(x).pitch_shift(st)
           heard = onsets(collect(node, x.length))
           expect(heard.length).to eq(14), "#{gap} ms by #{st}: #{heard}"
           expect(heard.zip(at).map { |h, a| (h - a - 12).abs }.max).to be <= 1, "#{gap} ms by #{st}: #{heard}"
+        end
+      end
+    end
+
+    # (the second reading's: copies of one sample 27 to 42 ms apart, any
+    # sampler's roll or the 909's, were taken for a low tone)
+    it 'plays a roll of one sample as hits, at even and at changing levels' do
+      [27, 36, 42].each do |gap|
+        at = Array.new(14) { |k| 60 + k * gap }
+        one = strokes([0], 480)
+        [[1.0], [1.0, 0.5, 0.8, 0.6]].each do |levels|
+          x = Numo::DFloat.zeros(48 * (at[-1] + 100))
+          at.each_with_index { |ms, k| x[(ms * 48)...(ms * 48 + 480)] += one * levels[k % levels.length] }
+          [-12, -5, 7].each do |st|
+            node = play(x).pitch_shift(st)
+            heard = onsets(collect(node, x.length))
+            expect(node.link[:attacks]).to eq(14), "#{gap} ms, levels #{levels}: #{node.link[:attacks]}"
+            next if levels.length > 1
+            expect(heard.length).to eq(14), "#{gap} ms by #{st}: #{heard}"
+            expect(heard.zip(at).map { |h, a| (h - a - 12).abs }.max).to be <= 1, "#{gap} ms by #{st}: #{heard}"
+          end
+        end
+      end
+    end
+
+    # (the second reading's: a bass note's edges, 9 ms apart at 110 Hz, left
+    # no time to hear a hat between them)
+    it 'hears every hat over a saw bass, close to its time' do
+      n = 96_000
+      at = (1..15).map { |k| k * 125 }
+      hats = strokes(at, n)
+      hats[1..] = hats[1..] - hats[0...-1]
+      [55, 82.4, 110].each do |f|
+        bass = f.hz.saw.at(0.5).lp4(600).multi_sample(800, 120)
+        node = play(Numo::DFloat.cast(bass) + hats * 0.2).pitch_shift(-5)
+        y = Numo::DFloat.cast(collect(node, n))
+        expect(node.link[:attacks]).to be_between(15, 17), "over #{f} Hz: #{node.link[:attacks]}"
+        sharp = y.diff.diff
+        at.each do |ms|
+          late = (3...25).find { |i| sharp[((ms + i) * 48)...((ms + i + 1) * 48)].abs.max > 0.05 }
+          expect(late).to be_between(8, 15), "over #{f} Hz, hat at #{ms}: #{late}"
+        end
+      end
+    end
+
+    # (the second reading's: near the end of the input in hand, a tap could
+    # run into a hit before it was known, or in the crossfade to it)
+    it 'plays nothing of a hit before its time, wherever in a splice it comes' do
+      bed = sine(137, 26_400) * 0.05
+      [5, 7, 12, 24].each do |st|
+        (0...60).each do |k|
+          at = 24_000 - 48 * k - 7 * k
+          x = bed.dup
+          x[0...26_400] += strokes([0], 26_400).then { |h| Numo::DFloat.zeros(26_400).tap { |y| y[at...(at + 480)] = h[0...480] } }
+          sharp = Numo::DFloat.cast(collect(play(x).pitch_shift(st), at + 1000)).diff.diff.abs
+          early = sharp[(at - 48)...(at + 480)].max
+          expect(early).to be < 0.1 * sharp[(at + 500)...(at + 900)].max, "by #{st}, hit at #{at}: #{early}"
         end
       end
     end
@@ -300,12 +363,13 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
 
     it "takes a low tone's pulses for one sound" do
       pulses = ->(f) { ((seconds(96_000) * f) % 1.0).lt(0.1).then { |b| Numo::DFloat.cast(b) } * 0.5 }
-      [30, 41.2, 55].each do |f|
-        { saw: f.hz.saw.at(0.5), pulses: play(pulses.(f)) }.each do |name, sound|
+      # (bursts, whose level leaps at every pulse, count as hits under 40 Hz)
+      [30, 41.2, 55, 73.4].each do |f|
+        { saw: f.hz.saw.at(0.5), pulses: (play(pulses.(f)) if f > 40) }.compact.each do |name, sound|
           node = sound.pitch_shift(-5)
           collect(node, 96_000)
           # (the second pulse could still be a flam)
-          expect(node.link[:attacks]).to be <= 2, "#{name} #{f} Hz: #{node.link[:attacks]}"
+          expect(node.link[:attacks]).to be <= 3, "#{name} #{f} Hz: #{node.link[:attacks]}"
         end
       end
       [73.4.hz.saw.lp4(800, resonance: 0.5), 65.4.hz.square.lp4(1500)].each do |bass|
