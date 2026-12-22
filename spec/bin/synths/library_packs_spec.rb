@@ -79,12 +79,13 @@ RSpec.describe('the library packs', :aggregate_failures) do
     expect(level(:club_organ, [36], upper: 5.6)).to eq(level(:club_organ, [36], upper: 6.0))
   end
 
+  # (vary: 0, or a key's own quill counts too)
   it 'opens the harpsichord\'s quill over the whole knob' do
     treble = ->(x) { rms_db(x[1..] - x[0..-2]) - rms_db(x) }
-    leather, home, hard = [0.0, 0.6, 1.0].map { |b| treble.(level(:harpsichord, [60], bright: b)) }
+    leather, home, hard = [0.0, 0.6, 1.0].map { |b| treble.(level(:harpsichord, [60], vary: 0.0, bright: b)) }
     expect(home).to be > leather + 6
     expect(hard).to be > home
-    expect(rms_db(level(:harpsichord, [60], bright: 1.0) - level(:harpsichord, [60], bright: 0.8))).to be > -60
+    expect(rms_db(level(:harpsichord, [60], vary: 0.0, bright: 1.0) - level(:harpsichord, [60], vary: 0.0, bright: 0.8))).to be > -60
   end
 
   # The share of a play's power above +hz+, in dB.

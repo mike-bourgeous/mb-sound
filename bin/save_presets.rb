@@ -176,7 +176,7 @@ module MB::Sound
     grain_pad: -0.4,
     growl_bass: -3.2,
     hammered_dulcimer: 0.4,
-    harpsichord: -2.7,
+    harpsichord: -3.0,
     hypno_pluck: 1.8,
     init: -5.0,
     jungle_breaks: 0.9,

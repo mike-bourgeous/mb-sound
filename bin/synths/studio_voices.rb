@@ -167,7 +167,7 @@ module MB::Sound
              'stop on a knob and the mod wheel, the wooden drop of the jacks as keys lift, and a soundboard under them; ' \
              'every key has a quill of its own and no two plucks are quite alike',
       tags: %i[keys plucked bright baroque],
-      voices: 8,
+      voices: 6,
       retrigger: :string,
       level: 0.16,
       knobs: {
@@ -185,12 +185,13 @@ module MB::Sound
         own = studio_key_random(v, 0.618034)
         chance = noise.sample_hold(v.trigger)
         touch = (own * 0.7 + chance * 0.6) * k[:vary]
-        shape = (studio_key_random(v, 0.754878) * 0.7 + chance * -0.6) * k[:vary]
-        hit = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (k[:bright] * 3.66 + v.velocity * 1.4 + touch - 0.35), quality: 0.6)
-          .filter(:peak, cutoff: 1900 * 2 ** (studio_key_random(v, 0.569840) * k[:vary]), quality: 1.1, gain: 2 ** (shape * 1.6)) * (0.3 / (v.velocity + 0.3) + 0.35)
+        hit = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (k[:bright] * 3.66 + v.velocity * 1.4 + touch - 0.35), quality: 0.6) * (0.3 / (v.velocity + 0.3) + 0.35)
+        # (each key's own share of bare click under the filtered one, which
+        # tips its partials up or down; a filter for it cost more than it gave)
+        hit += v.trigger * ((own * own * 1.4 - 0.5 - chance * 0.6) * k[:vary] * k[:bright] * 0.2)
         d = k[:decay] * 2 ** (key * -0.45)
         eight = hit.resonate(studio_string(36, point: 0.14, slope: 0.1, stiff: 0.00004, fade: 0.45, beat: 10), v.freq, decay: d, beat: 0.45, spread: k[:width], normalize: false)
-        four = hit.resonate(studio_string(18, point: 0.17, slope: 0.2, stiff: 0.00005, fade: 0.45), v.freq * 1.9985, decay: d * 0.7, normalize: false) * ((k[:octave] + v.mod).aclip(0, 1) * 1.3)
+        four = hit.resonate(studio_string(14, point: 0.17, slope: 0.2, stiff: 0.00005, fade: 0.45), v.freq * 1.9985, decay: d * 0.7, normalize: false) * ((k[:octave] + v.mod).aclip(0, 1) * 1.3)
         drop = studio_key_up(v).resonate([[1, 0.8, 1], [2.7, 0.5, 0.6], [6.1, 0.2, 0.4]], 175, decay: 0.09, normalize: false) * k[:jack]
         # (4 ms in, so the pluck is felt more than heard)
         gate = v.env(0.004, 0, 1, k[:release], gm: false).no_velocity
