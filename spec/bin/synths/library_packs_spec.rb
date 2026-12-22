@@ -19,6 +19,9 @@ RSpec.describe('the library packs', :aggregate_failures) do
     include_examples 'a pack sound on a track', name
   end
 
+  # (the dulcimer stopped its player: Tee::BranchBufferOverflow)
+  include_examples 'a pack sound after its clip', :hammered_dulcimer
+
   it 'keeps drive from being a volume knob' do
     %i[organ_bass log_drum hypno_pluck].each do |name|
       range = MB::Sound::CLUB_VOICES.fetch(name)[:knobs][:drive][1]
@@ -39,5 +42,6 @@ RSpec.describe('the library packs', :aggregate_failures) do
     leather, home, hard = [0.0, 0.6, 1.0].map { |b| treble.(level(:harpsichord, [60], bright: b)) }
     expect(home).to be > leather + 6
     expect(hard).to be > home
+    expect(rms_db(level(:harpsichord, [60], bright: 1.0) - level(:harpsichord, [60], bright: 0.8))).to be > -60
   end
 end

@@ -127,17 +127,17 @@ module MB::Sound
       build: ->(midi, k) {
         synth(midi, voices: 1, legato: :touching) { |v|
           f = v.hz.glide(k[:glide], legato: true)
-          start = v.trigger(legato: true)
+          # (free: a note during the last one's release would click with a new phase)
           fall = v.env(0.003, k[:sweep], 0, 0.08, gm: false).sensitivity(0.3..1)
           index = k[:warp] * (k[:hold] + (1 - k[:hold]) * fall) + club_hand(v) * 3
           amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1).legato
           warped = ->(bend) {
-            low = f.sine.reset(start).pm((f.transpose(12 + bend).sine.reset(start) * index).radians)
-            high = f.transpose(12).sine.reset(start).pm((f.transpose(24 - bend).sine.reset(start) * index * 0.5).radians)
+            low = f.sine.free.pm((f.transpose(12 + bend).sine.free * index).radians)
+            high = f.transpose(12).sine.free.pm((f.transpose(24 - bend).sine.free * index * 0.5).radians)
             low + high * 0.5
           }
           mids = channels(warped.(0.0), warped.(0.07)).width(k[:width]).filter(:highpass, cutoff: 150, quality: 0.7).filter(:lowpass, cutoff: 5200, quality: 0.6)
-          sub = f.sine.reset(start) * k[:sub] * amp * 0.75
+          sub = f.sine.free * k[:sub] * amp * 0.75
           (mids * amp * 1.1).softclip(0.35, 0.8) * 0.7 + channels(sub, sub)
         }
       },
@@ -340,7 +340,7 @@ module MB::Sound
           drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity.legato
           shape = (k[:tone] * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2).legato).aclip(0, 1)
           amp = v.env(0.002, k[:decay], k[:hold], 0.06, gm: false).sensitivity(0.4..1).legato
-          f.transpose(drop * k[:blip]).wavetable(waves, scan: shape).reset(v.trigger(legato: true)) * amp * 0.8
+          f.transpose(drop * k[:blip]).wavetable(waves, scan: shape).free * amp * 0.8
         }.ping_pong(3.n16, feedback: k[:echo] * 0.7, wet: k[:echo] * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500)
       },
     },

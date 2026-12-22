@@ -373,7 +373,7 @@ module MB::Sound
       tags: %i[pad granular grains cloud metal slow],
       voices: 5,
       knobs: {
-        position: [0.6, 0.0..1.0, 'Where in the bowl\'s ring the grains come from: 0 the strike, 1 the last of it'],
+        position: [0.6, 0.0..0.9, 'Where in the bowl\'s ring the grains come from: 0 the strike, 0.9 the last of it'],
         size: [0.45, 0.02..2.0, 'Grain length in seconds'],
         density: [18.0, 1.0..40.0, 'Grains per second'],
         above: [0.25, 0.0..1.0, 'Share of the grains an octave up'],

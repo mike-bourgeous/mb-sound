@@ -45,3 +45,15 @@ RSpec.shared_examples('a pack sound on a track') do |name|
     expect(rms_db(late[24_000..])).to be > rms_db(tracked) - 6
   end
 end
+
+# Three notes that end: a strike whose banks stopped reading a shared note
+# at different times stopped its player seconds after the clip.
+RSpec.shared_examples('a pack sound after its clip') do |name|
+  it "plays #{name} on past the end of a clip without an error" do
+    clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8
+    MB::Sound.bpm(120)
+    node = MB::Sound.with_seed(0) { MB::Sound.preset(name, midi: clip) }
+    outs = node.is_a?(MB::Sound::GraphNode) ? [node] : node.to_a
+    expect { 300.times { break if outs.map { |o| o.sample(800) }.any?(&:nil?) } }.not_to raise_error
+  end
+end

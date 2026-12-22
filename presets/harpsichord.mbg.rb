@@ -3,15 +3,15 @@
 graph 37,
   name: "harpsichord",
   kind: :synth,
-  saved: "2026-12-22T09:52:22Z",
-  mb_sound: "0.12.0.usegit (5ae96ae)",
+  saved: "2026-12-22T11:06:53Z",
+  mb_sound: "0.12.0.usegit (1d88df6)",
   from: "bin/synths/studio_voices.rb",
   description: "Harpsichord: quills on two sets of strings a hair apart, partials fanned across the stereo field, an octave stop on a knob and the mod wheel, and the wooden drop of the jacks as keys lift; velocity shades it gently, as the plectrum hardly does",
   tags: [:keys, :plucked, :bright, :baroque],
   meta: { origin: "From bin/synths/studio_voices.rb, library-pack-1 (pack E), 2026-12-21." },
   options: { patch: :harpsichord }
 inputs midi: :notes
-param :bright, (0.0..1.0).at(0.6), description: "Quill: 0 soft leather, 1 hard and glittering"
+param :bright, (0.0..1.0).at(0.88), description: "Quill: 0 soft leather, 1 hard and glittering"
 param :octave, (0.0..1.0).at(0.3), description: "Level of the set of strings an octave up"
 param :decay, (0.3..15.0).at(6.0), description: "Seconds the strings ring at C4"
 param :release, (0.02..3.0).at(0.09), description: "Damper time in seconds"
@@ -20,7 +20,7 @@ param :width, (0.0..1.0).at(0.5), description: "Stereo spread of the partials"
 
 (synth(Notes.new(midi), voices: 8, retrigger: :string) { |v|
   sig = v.velocity
-  fx = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (bright * 5.36 + sig * 1.4), quality: 0.6)
+  fx = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (bright * 3.66 + sig * 1.4), quality: 0.6)
   sig2 = decay * 2 ** (v.keytrack * -0.45)
   sig3 = v.freq
   sig4 = v.env(0, 0, 1, release, gm: false).no_velocity * (0.3 / (sig + 0.3) + 0.35)

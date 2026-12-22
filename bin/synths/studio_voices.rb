@@ -136,7 +136,7 @@ module MB::Sound
       retrigger: :string,
       level: 0.16,
       knobs: {
-        bright: [0.6, 0.0..1.0, 'Quill: 0 soft leather, 1 hard and glittering'],
+        bright: [0.88, 0.0..1.0, 'Quill: 0 soft leather, 1 hard and glittering'],
         octave: [0.3, 0.0..1.0, 'Level of the set of strings an octave up'],
         decay: [6.0, 0.3..15.0, 'Seconds the strings ring at C4'],
         release: [0.09, 0.02..3.0, 'Damper time in seconds'],
@@ -145,7 +145,7 @@ module MB::Sound
       },
       build: ->(v, k) {
         key = v.keytrack
-        hit = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (k[:bright] * 5.36 + v.velocity * 1.4), quality: 0.6)
+        hit = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (k[:bright] * 3.66 + v.velocity * 1.4), quality: 0.6)
         d = k[:decay] * 2 ** (key * -0.45)
         eight = hit.resonate(studio_string(36, point: 0.14, slope: 0.1, stiff: 0.00004, fade: 0.45, beat: 10), v.freq, decay: d, beat: 0.45, spread: k[:width], normalize: false)
         four = hit.resonate(studio_string(18, point: 0.17, slope: 0.2, stiff: 0.00005, fade: 0.45), v.freq * 1.9985, decay: d * 0.7, normalize: false) * ((k[:octave] + v.mod).aclip(0, 1) * 1.3)
@@ -173,7 +173,8 @@ module MB::Sound
       },
       build: ->(v, k) {
         key = v.keytrack
-        stroke = v.trigger.filter(:lowpass, cutoff: (k[:tone] * 2 ** (v.velocity * 3 - 1.9 + key * 0.3)).aclip(100, 18000), quality: 0.6)
+        # (ringdown: the banks share the note and end at different times)
+        stroke = v.trigger.ringdown.filter(:lowpass, cutoff: (k[:tone] * 2 ** (v.velocity * 3 - 1.9 + key * 0.3)).aclip(100, 18000), quality: 0.6)
         bounce = (k[:bounce] + v.mod).aclip(0, 0.9)
         hit = stroke.delay(0.088, feedback: bounce * 0.8, dry: 1, wet: bounce, smooth: false)
         d = k[:decay] * 2 ** (key * -0.4)
@@ -247,7 +248,7 @@ module MB::Sound
     short_strings: {
       about: 'Short strings: a section\'s quick bow strokes for driving patterns, a bite of rosin on the front and a woody ' \
              'body after it; harder notes are brighter, the length knob goes from ticks to long strokes',
-      tags: %i[chords strings film orchestral percussive],
+      tags: %i[chord strings film orchestral percussive],
       voices: 8,
       level: 0.5,
       knobs: {
@@ -301,7 +302,7 @@ module MB::Sound
     neon_poly: {
       about: 'Neon poly: an eighties analog poly for stabs and wide chords, a saw and a drifting pulse with a sine under ' \
              'them, the filter snapping open and settling; harder notes open it further, the mod wheel holds it open',
-      tags: %i[analog chords retro synthwave],
+      tags: %i[analog chord retro synthwave],
       voices: 8,
       level: 0.6,
       knobs: {

@@ -148,6 +148,19 @@ RSpec.describe('bin/synths/club_voices.rb') do
     end
   end
 
+  # (a note during the last one's release: restarted sines stepped 14 times
+  # as far as the held tone does)
+  { garage_bass: { warp: 0.0 }, bleep: { tone: 0.0, echo: 0.0, blip: 0.0 } }.each do |name, still|
+    it "strikes #{name} again just after a note without a step" do
+      b = base(name)
+      [0.01, 0.02].product([1, 3, 5]).each do |gap, up|
+        d = mid(render(name, 0.8, source: patch_notes([b, 0, 0.41 - gap, 0.8], [b + up, 0.41, 0.8, 0.8]), **still))
+        steps = ->(from, to) { x = seconds(d, from, to); (x[1..] - x[0...-1]).abs.max }
+        expect(steps.(0.405, 0.415)).to be < steps.(0.5, 0.7) * 2, "#{gap} s, #{up} up"
+      end
+    end
+  end
+
   it 'plays a minor seventh from one key on the chord stab, and the chords its knobs pick' do
     # (each chord tone's strength at the fundamental, against a tone that isn't in it)
     tone = ->(data, semitones) {

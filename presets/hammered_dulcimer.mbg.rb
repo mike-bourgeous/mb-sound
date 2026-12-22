@@ -3,8 +3,8 @@
 graph 37,
   name: "hammered_dulcimer",
   kind: :synth,
-  saved: "2026-12-22T07:00:11Z",
-  mb_sound: "0.12.0.usegit (b812a9c)",
+  saved: "2026-12-22T11:06:53Z",
+  mb_sound: "0.12.0.usegit (1d88df6)",
   from: "bin/synths/studio_voices.rb",
   description: "Hammered dulcimer: light wooden hammers on courses of two strings that beat against each other and ring on after the key; the bounce knob or the mod wheel lets the hammer rebound, for rolls from single notes",
   tags: [:struck, :folk, :film, :ringing],
@@ -21,7 +21,7 @@ param :width, (0.0..1.0).at(0.6), description: "Stereo spread of the two strings
 (synth(Notes.new(midi), voices: 10, retrigger: :ring) { |v|
   sig = v.keytrack
   fx = (bounce + v.mod).aclip(0, 0.9)
-  fx2 = v.trigger.filter(:lowpass, cutoff: (tone * 2 ** (v.velocity * 3 - 1.9 + sig * 0.3)).aclip(100, 18000), quality: 0.6).delay(0.088, feedback: fx * 0.8, dry: 1, wet: fx, smooth: false)
+  fx2 = v.trigger.ringdown.filter(:lowpass, cutoff: (tone * 2 ** (v.velocity * 3 - 1.9 + sig * 0.3)).aclip(100, 18000), quality: 0.6).delay(0.088, feedback: fx * 0.8, dry: 1, wet: fx, smooth: false)
   sig2 = decay * 2 ** (sig * -0.4)
   sig3 = v.freq
   sig4 = fx2.resonate([[1.0, 0.39715, 1.0, nil], [2.0003, 0.55245, 0.6373, nil], [3.0012, 0.6063, 0.4896, nil], [4.003, 0.57322, 0.4061, nil], [5.006, 0.46805, 0.3513, nil], [6.01049, 0.31129, 0.312, nil], [7.01678, 0.1281, 0.2823, nil], [8.02516, -0.05455, 0.2588, nil], [9.03592, -0.21138, 0.2397, nil], [10.04937, -0.32208, 0.2239, nil], [11.0658, -0.37399, 0.2104, nil], [12.08549, -0.36355, 0.1989, nil], [13.10873, -0.29646, 0.1888, nil], [14.13583, -0.18645, 0.1799, nil], [15.16705, -0.05295, 0.172, nil]], sig3, decay: sig2, normalize: false)

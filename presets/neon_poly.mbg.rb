@@ -3,11 +3,11 @@
 graph 37,
   name: "neon_poly",
   kind: :synth,
-  saved: "2026-12-22T07:00:13Z",
-  mb_sound: "0.12.0.usegit (b812a9c)",
+  saved: "2026-12-22T11:06:54Z",
+  mb_sound: "0.12.0.usegit (1d88df6)",
   from: "bin/synths/studio_voices.rb",
   description: "Neon poly: an eighties analog poly for stabs and wide chords, a saw and a drifting pulse with a sine under them, the filter snapping open and settling; harder notes open it further, the mod wheel holds it open",
-  tags: [:analog, :chords, :retro, :synthwave],
+  tags: [:analog, :chord, :retro, :synthwave],
   meta: { origin: "From bin/synths/studio_voices.rb, library-pack-1 (pack E), 2026-12-21." },
   options: { patch: :neon_poly }
 inputs midi: :notes

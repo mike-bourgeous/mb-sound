@@ -20,8 +20,8 @@
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
-# only.  Velocity, the mod wheel, and aftertouch do something on each (its
-# description says what); the louder of its role's two Bench phrases plays
+# only.  Velocity and the mod wheel do something on each, and aftertouch on
+# all but the glass bell and the steel pan (design/notes/library.md); the louder of its role's two Bench phrases plays
 # at the library level, -12 LUFS before the master.
 #
 # Usage:

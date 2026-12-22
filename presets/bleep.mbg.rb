@@ -3,8 +3,8 @@
 graph 37,
   name: "bleep",
   kind: :synth,
-  saved: "2026-12-22T07:03:05Z",
-  mb_sound: "0.12.0.usegit (01d1e5a)",
+  saved: "2026-12-22T11:06:54Z",
+  mb_sound: "0.12.0.usegit (1d88df6)",
   from: "bin/synths/club_voices.rb",
   description: "A bleep: a pure tone dropping onto each note, from a sine to a square on one knob, with its own echo; one voice, gliding between touching notes; the wheel and aftertouch bring vibrato.",
   tags: [:lead, :techno, :house, :pure, :echo],
@@ -23,5 +23,5 @@ synth(midi, voices: 1, legato: :touching) { |v|
   drop = v.env(0.0, 0.05, 0, 0.01, gm: false).no_velocity.legato
   shape = (tone * v.env(0.001, 1.5, 0.6, 0.1, gm: false).sensitivity(0.4..1.2).legato).aclip(0, 1)
   amp = v.env(0.002, decay, hold, 0.06, gm: false).sensitivity(0.4..1).legato
-  f.transpose(drop * blip).wavetable(wavetable_of(:sine, [1, 0.06, 0.3, 0, 0.12, 0, 0.05], [1, 0.12, 0.45, 0, 0.28, 0, 0.2, 0, 0.15, 0, 0.12, 0, 0.1], normalize: nil), scan: shape).reset(v.trigger(legato: true), to: nil, keep_feedback: nil) * amp * 0.8
+  f.transpose(drop * blip).wavetable(wavetable_of(:sine, [1, 0.06, 0.3, 0, 0.12, 0, 0.05], [1, 0.12, 0.45, 0, 0.28, 0, 0.2, 0, 0.15, 0, 0.12, 0, 0.1], normalize: nil), scan: shape).free(true) * amp * 0.8
 }.ping_pong(3.n16, feedback: echo * 0.7, wet: echo * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500).at(-0.6.db)

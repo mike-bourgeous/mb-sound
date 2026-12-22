@@ -3,11 +3,11 @@
 graph 37,
   name: "short_strings",
   kind: :synth,
-  saved: "2026-12-22T07:00:12Z",
-  mb_sound: "0.12.0.usegit (b812a9c)",
+  saved: "2026-12-22T11:06:53Z",
+  mb_sound: "0.12.0.usegit (1d88df6)",
   from: "bin/synths/studio_voices.rb",
   description: "Short strings: a section's quick bow strokes for driving patterns, a bite of rosin on the front and a woody body after it; harder notes are brighter, the length knob goes from ticks to long strokes",
-  tags: [:chords, :strings, :film, :orchestral, :percussive],
+  tags: [:chord, :strings, :film, :orchestral, :percussive],
   meta: { origin: "From bin/synths/studio_voices.rb, library-pack-1 (pack E), 2026-12-21." },
   options: { patch: :short_strings }
 inputs midi: :notes
