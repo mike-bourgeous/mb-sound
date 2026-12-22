@@ -72,24 +72,14 @@ RSpec.describe(MB::Sound::RecordMethods, :aggregate_failures) do
     expect(dw['x'].how).to eq(:merge)
   end
 
-  it 'wires two merged sources as one stream, and unwires it' do
+  # (it raised NoMethodError; as one wire it would double a source wired
+  # on its own)
+  it 'says to wire merged sources one by one' do
     s = new_session
     s.midi_in('x').input = keyboard([60, 0.1, 0.4])
     s.midi_in('y').input = keyboard([64, 0.6, 0.9])
-    sig = nil
-    expect {
-      sig = run(s, ['track(:lead, q: 1) { |c| c.number * c.gate }', 'arm :lead', 'wire midi("x").merge(midi("y"))'], 50)
-    }.to output(/wire midi\("x"\)\.merge\(midi\("y"\)\): now plays into the keyboard's input/).to_stdout
-    expect(sig[6000]).to eq(60)
-    expect(sig[31200]).to eq(64)
-    expect { run(s, ['unwire midi("x").merge(midi("y"))'], 1) }.to output(/out of the keyboard's input/).to_stdout
+    expect { run(s, ['wire midi("x").merge(midi("y"))'], 1) }.to raise_error(ArgumentError, /wire midi\("a"\), then wire midi\("b"\)/)
     expect(s.midi_in(nil).sources).to eq([])
-  end
-
-  it 'refuses a merge holding the keyboard input itself' do
-    s = new_session
-    s.midi_in('x').input = keyboard([60, 0.1, 0.4])
-    expect { run(s, ['wire midi("x").merge(MB::Sound::Session.current.midi_in.stream)'], 1) }.to raise_error(ArgumentError, /keyboard's input itself/)
   end
 
   it 'keeps a String that names a track meaning the track' do

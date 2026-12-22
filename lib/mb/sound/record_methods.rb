@@ -408,17 +408,14 @@ module MB
         rescue ArgumentError, TypeError
           return nil
         end
-        roots = Arrangement::Wire.roots(stream)
-        if roots.length > 1 # (merged streams)
-          if roots.any? { |x| x.is_a?(Session::MidiInput::Tap) && x.hub.name.nil? }
-            MB::Sound.live_error(ArgumentError.new(
-              "#{command}: one of the merged streams is the keyboard's input itself, so it can't be wired into it; " \
-              'wire the others (wire midi("name")), or play the merge on a track: arm :lead, input: midi.merge(...)'
-            ))
-            return :refused
-          end
-          text = Arrangement::Wire.input_text(stream) || Arrangement::Wire.text(stream)
-          return [:merge, text, stream, text, nil]
+        if Arrangement::Wire.roots(stream).length > 1
+          # (one wire per source, so a source replaces its own wire; the
+          # keyboard's input merges its wires already)
+          MB::Sound.live_error(ArgumentError.new(
+            "#{command} takes one source at a time into the keyboard's input, which merges what is wired into it: " \
+            'wire midi("a"), then wire midi("b") (a merged stream plays on a track: arm :lead, input: midi("a").merge(midi("b")))'
+          ))
+          return :refused
         end
         chain = []
         s = stream
@@ -538,7 +535,7 @@ module MB
         name = hub.name
         return if session.arrangement.armed.value?(name)
         dw = Session::DeviceWires::STORE[session]
-        return if dw&.entries&.any? { |n, e| e.how == :merge && (n == name.to_s || reads_hub?(e.stream, hub)) }
+        return if dw&.entries&.any? { |n, e| n == name.to_s && e.how == :merge }
         return if session.arrangement.send(:arms).any? { |_, a| a.wired? && reads_hub?(a.wire.stream, hub) }
         close_midi_input(name)
       end
