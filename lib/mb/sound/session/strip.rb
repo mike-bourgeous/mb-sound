@@ -205,6 +205,7 @@ module MB
           @soloed = ::Set.new
           @mute_groups = {}
           @landing_frame = nil
+          @landing = nil
           @kept_graphs = {}.compare_by_identity
           @waiting_graphs = {}.compare_by_identity
           @graph_node_sets = {}.compare_by_identity # (#graph_node_set)

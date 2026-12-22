@@ -495,6 +495,7 @@ module MB
         @smoothed_gestures = Gestures::Smoothed.new
         @replayed_gestures = nil
         init_decisions
+        init_key_changes
         init_midi_in
         init_controller_layer
         init_audio_recording

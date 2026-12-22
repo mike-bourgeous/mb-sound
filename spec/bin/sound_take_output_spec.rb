@@ -59,8 +59,10 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     expect(wait.('=> 56')).to eq(true), text.call
     type.("Thread.new { puts 'tiles thread' }.join; :t2\r")
     expect(wait.('=> :t2')).to eq(true), text.call
-    type.("warn 'tiles warning'\r")
-    expect(wait.('tiles warning')).to eq(true), text.call
+    # (waits for its result: the words are on screen as soon as they're typed,
+    # so a busy machine typed the next line before this one had run)
+    type.("warn 'tiles warning'; :t3\r")
+    expect(wait.('=> :t3')).to eq(true), text.call
     type.("Integer(:not_a_number)\r") # (ux-friction-12: `# raised:`)
     expect(wait.("can't convert Symbol into Integer")).to eq(true), text.call
     type.("sleep 0.3; :slept\r") # (take-timing-1: a line's wall time)
@@ -87,7 +89,7 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     }
     expect(after.("puts 'in the band'; 6 * 7")).to include('  # printed: in the band', '  # printed: => 42')
     expect(after.("puts 'in the tiles'; $stderr.puts \"tiles \\e[1merr\\e[0m\"; 7 * 8")).to include('  # printed: in the tiles', '  # printed: tiles err', '  # printed: => 56')
-    expect(after.("warn 'tiles warning'")).to include('  # printed: tiles warning')
+    expect(after.("warn 'tiles warning'; :t3")).to include('  # printed: tiles warning')
     expect(after.('sleep 0.3; :slept')).to eq(['  # printed: => :slept'])
     i = lines.index('    Integer(:not_a_number)')
     expect(lines[i + 4]).to start_with("  # raised: TypeError: can't convert Symbol into Integer (at "), debug

@@ -231,7 +231,10 @@ module MB
         # live cable written into a parameter the node keeps itself; see
         # .changes_as): installations rebuild only the regions
         # computing or reading it, which run unfused until then (see
-        # Installation#inputs_replaced).
+        # Installation#inputs_replaced).  +structure: :port+ says that
+        # +node+ got its first port (Ports#port), so no plan can compute it
+        # any more: only the region that does rebuilds (see
+        # Installation#port_opened).
         def changed(node, structure: true)
           if structure == true && (local = Thread.current[:mb_sound_plan_changes_as])
             # (gathered, announced as the caller says: .changes_as)
@@ -241,7 +244,7 @@ module MB
 
           # (a new branch changes no node's #sources: the node sets follow
           # it as they follow a :follow change)
-          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch || structure == :inputs) if structure
+          GraphNode.structure_changed(node, only: %i[follow branch inputs port].include?(structure)) if structure
           list = watch[node]
           return nil unless list
 
@@ -250,6 +253,8 @@ module MB
               inst.inputs_ended(node)
             elsif structure == :inputs
               inst.inputs_replaced(node)
+            elsif structure == :port
+              inst.port_opened(node)
             elsif structure == :follow
               inst.input_followed(node)
             elsif structure == :branch
@@ -282,7 +287,9 @@ module MB
         # - +:branch+: the block only destroyed branches no plan reads any
         #   more (Installation#branch_added).
         # New readers of planned nodes announce themselves as before
-        # (Tee#add_branch, +structure: :branch+).
+        # (Tee#add_branch, +structure: :branch+), but in a +:follow+ block
+        # they are the change's own, read only once the worker's rebuild
+        # lands (Installation#branch_added).
         #
         # Before (knobs fixes 3, the round's second adversarial review,
         # finding 13): such a cable announced a structural change for every
@@ -291,7 +298,9 @@ module MB
         # 0.5` on the init voice: a 29 ms block, 440 urgent changes).
         def changes_as(kind, node = nil)
           outer = Thread.current[:mb_sound_plan_changes_as]
+          outer_kind = Thread.current[:mb_sound_plan_change_kind]
           local = Thread.current[:mb_sound_plan_changes_as] = {}.compare_by_identity
+          Thread.current[:mb_sound_plan_change_kind] = kind
           done = false
           begin
             result = yield
@@ -299,10 +308,16 @@ module MB
             result
           ensure
             Thread.current[:mb_sound_plan_changes_as] = outer
+            Thread.current[:mb_sound_plan_change_kind] = outer_kind
             local[node] = true if node
             # (a block that raised announces what it changed as before)
             local.each_key { |n| changed(n, structure: done ? kind : true) }
           end
+        end
+
+        # True in a +:follow+ block of .changes_as, on this thread.
+        def following?
+          Thread.current[:mb_sound_plan_change_kind] == :follow
         end
 
         # An installation one of whose installed regions reads Tee branch

@@ -14,6 +14,12 @@ module MB
             PARAM_COUNT = 15 # (then the shift amounts, as rev_process takes them)
             MASK64 = 0xFFFF_FFFF_FFFF_FFFF
             FLUSH = 1e-30
+            SHIM_DRAIN_HZ = 5.0
+            SHIM_LOW_HZ = 10.0
+            SHIM_GUARD_TIME = 0.1
+            SHIM_OVER = 2.0
+            SHIM_OVER_MODULATED = 16.0
+            SHIM_QUIET = 1e-12
 
             # A ring buffer of float32 values (Ruby Floats) with a
             # power-of-two capacity, indexed by the stream position.
@@ -55,6 +61,7 @@ module MB
               @tap = floats(c, :tap, @n)
               @loop = floats(c, :loop, @n)
               @gain = floats(c, :gain, @n)
+              @gain_max = @gain.map(&:abs).max
               @normal = floats(c, :normal, @n)
               @order = c.fetch(:order).map { |v| Integer(v) }
               @fdn = floats(c, :fdn_capacity, @n).map { |need| line(@feedback ? need : 0) }
@@ -105,6 +112,21 @@ module MB
               @sh_state = Array.new(@n) { shifter_state }
               @dsh_state = Array.new(sn) { shifter_state }
               @drain = Array.new(@n, 0.0)
+              @shim_drain = Array.new(@n, 0.0)
+              @shim_drain_c = 1.0 - Math.exp(-2.0 * Math::PI * SHIM_DRAIN_HZ / @rate)
+              @shim_drain_a = 0.0
+              @shim_at = nil
+              @shim_on = false
+              @shim_read = @shim_back = @shim_left = 0.0
+              @shim_guard_c = 1.0 - Math.exp(-1.0 / (SHIM_GUARD_TIME * @rate))
+              @loop_mean = 0.0
+              @gain_sq = 0.0
+              @n.times do |j|
+                @loop_mean += @loop[j] / @n
+                @gain_sq += @gain[j] * @gain[j] / @n
+              end
+              @loop_mean = 1.0 if @loop_mean < 1.0
+              @low_hz = Float(c.fetch(:low_hz))
               drain_hz = Float(c.fetch(:shift_drain))
               @drain_c = drain_hz > 0 ? 1.0 - Math.exp(-2.0 * Math::PI * drain_hz / @rate) : 0.0
               top = c.fetch(:shift_top)
@@ -238,7 +260,7 @@ module MB
                   end
 
                   # (see the frozen hold in fast_reverb.c)
-                  holding = shift != 0 && freeze >= 1.0
+                  holding = (shift != 0 || shimmer > 0) && freeze >= 1.0
                   measure = shift != 0 || freeze > 0
                   hold_m = 1.0
                   level = 0.0
@@ -279,15 +301,39 @@ module MB
                     shim_inc = (at(par[8], i) - 1.0) / @shimmer_window
                     shim_dry = Math.sqrt(1.0 - shimmer)
                     shim_wet = Math.sqrt(shimmer)
+                    unless @shim_at == [shimmer, freeze, hp_hz]
+                      @shim_at = [shimmer, freeze, hp_hz]
+                      @shim_drain_a = shimmer_drain(shimmer, freeze, hp_hz)
+                      @shim_drain.map! { 0.0 } if @shim_drain_a == 0
+                    end
                   else
                     shimmer = 0.0
+                  end
+
+                  # (see SHIM_GUARD_TIME in fast_reverb.c)
+                  shim_m = 1.0
+                  pow_read = pow_back = 0.0
+                  if shimmer > 0 && !@shim_on
+                    @shim_on = true
+                    @shim_left = @shim_read = lines_power(pos)
+                  end
+                  if @shim_on
+                    in_pow = 0.0
+                    @n.times { |j| in_pow += x[j] * x[j] }
+                    g2 = @gain_sq + (1.0 - @gain_sq) * freeze
+                    @shim_left += (in_pow - (1.0 - g2) * @shim_left) / @loop_mean
+                    over = @fdn_mod && fdn_depth > 0 ? SHIM_OVER_MODULATED : SHIM_OVER
+                    if shimmer > 0 && @shim_back > @shim_read && @shim_read > over * (@shim_left + SHIM_QUIET)
+                      t = @shim_read / (over * (@shim_left + SHIM_QUIET)) - 1.0
+                      shim_m = 1.0 - (1.0 - @shim_read / @shim_back) * (t > 1.0 ? 1.0 : t)
+                    end
                   end
 
                   @n.times do |j|
                     l = @fdn[j]
                     mod = @fdn_mod ? fdn_depth * @flfo[j].value : 0.0
                     d = clamp_delay(@loop[j] * size + mod, 1, l)
-                    v = read(l, pos, d)
+                    raw = v = read(l, pos, d)
 
                     if shimmer > 0
                       ph = @shim_phase[j] - shim_inc
@@ -300,6 +346,17 @@ module MB
                       s2 = read(l, pos, clamp_delay(d + w * ph2, 1, l))
                       shifted = s1 * half_sine(ph) + s2 * half_sine(ph2)
                       v = v * shim_dry + shifted * shim_wet
+                      if @shim_drain_a > 0 && !(shift != 0 && @drain_c > 0)
+                        dc = onepole(@shim_drain[j], @shim_drain_c, v)
+                        @shim_drain[j] = dc
+                        v -= dc * @shim_drain_a
+                      end
+                    end
+                    if @shim_on
+                      back = v * (@gain[j] + (1.0 - @gain[j]) * freeze)
+                      pow_read += raw * raw
+                      pow_back += back * back
+                      v *= shim_m
                     end
 
                     pw = @guard[j]
@@ -363,6 +420,10 @@ module MB
                     u[j] = x[j] + v * g
                   end
 
+                  if @shim_on
+                    @shim_read = onepole(@shim_read, @shim_guard_c, pow_read)
+                    @shim_back = onepole(@shim_back, @shim_guard_c, pow_back)
+                  end
                   @hold_level = measure ? onepole(@hold_level, @guard_c, level) : 0.0
 
                   dot = 0.0
@@ -403,6 +464,37 @@ module MB
             end
 
             private
+
+            # lines_power in fast_reverb.c.
+            def lines_power(pos)
+              sum = 0.0 # (not Array#sum, which compensates its rounding)
+              @n.times do |j|
+                l = @fdn[j]
+                len = @loop[j].to_i
+                p = 0.0
+                1.upto(len) do |k|
+                  v = l.buf[(pos - k) & l.mask]
+                  p += v * v
+                end
+                sum += p / len if len > 0
+              end
+              sum
+            end
+
+            # shimmer_drain in fast_reverb.c.
+            def shimmer_drain(shimmer, freeze, hp_hz)
+              d = Math.sqrt(1.0 - shimmer)
+              w = Math.sqrt(shimmer)
+              mix = Math.sqrt(d * d + d * w * 8.0 / Math::PI + w * w * (1.0 + 2.0 / Math::PI))
+              h = hp_hz > 0 ? SHIM_LOW_HZ / Math.sqrt(SHIM_LOW_HZ * SHIM_LOW_HZ + hp_hz * hp_hz) : 1.0
+              if @low_c && @low_always
+                t = @low_hz / SHIM_LOW_HZ
+                h /= Math.sqrt(1.0 + t * t * t * t)
+              end
+              h += (1.0 - h) * freeze
+              loop_gain = (@gain_max + (1.0 - @gain_max) * freeze) * mix * h
+              (4.0 * (loop_gain - 1.0)).clamp(0.0, 1.0)
+            end
 
             # A shifter state for FrequencyShifter.step_ruby (allpasses,
             # phase, flush count).

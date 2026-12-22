@@ -305,9 +305,35 @@ module MB
         # region's LaneGroup if it has one, else alone.
         def sample(count)
           group = @lane_group
-          return group.sample(self, count) if group
+          out = group ? group.sample(self, count) : sample_alone(count)
+          note_ended(out, count)
+          out
+        end
 
-          sample_alone(count)
+        # True once the root's graph ended (gave nil or a short buffer), until
+        # #rejoin_runs: a LaneGroup leaves it out of its runs.  The
+        # installation keeps this by root, so a region a rebuild puts there
+        # knows it.
+        def left_runs?
+          @installation.left_root?(@root)
+        end
+
+        # For internal use: notes whether the root's graph ended with +out+,
+        # its last block of +count+ samples (see #left_runs?).
+        def note_ended(out, count)
+          @installation.note_ended_root(@root, out.nil? || out.length < count)
+        end
+
+        # For internal use by LaneGroup: leaves the runs until #rejoin_runs
+        # though the root still sounds.
+        def leave_runs
+          @installation.leave_root(@root)
+        end
+
+        # For internal use by LaneGroup, at a block boundary: a root that
+        # ended and sounds again joins the runs again.
+        def rejoin_runs
+          @installation.rejoin_root(@root)
         end
 
         # Runs one block of a multi-output region (see MultiDescribable),
@@ -319,29 +345,23 @@ module MB
           # Alternate the program's output buffer too (a lane group does it
           # itself), as the outputs' readers may share the last frame
           swap_out! unless @lane_group
-          out = sample(count)
+          block_frame(sample(count))
+        end
+
+        # For internal use: every output's buffer (see #sample_outputs) of
+        # the block whose output 0 is +out+, or nil if +out+ is nil.  A
+        # block that ran unfused has them in the frame the root computed
+        # (#root_sample), a planned one in the program's copies
+        # (Op::Output), which an unfused block leaves holding an earlier
+        # block, or nothing in a region that never ran planned.  So anyone
+        # given just +out+ (a LaneGroup's hand-off keeps only that) gets
+        # the other outputs here, not from the copies.
+        def block_frame(out)
           frame = @frame
           @frame = nil
           return frame if frame && out && frame[0].equal?(out)
-          return nil if out.nil?
 
           planned_frame(out)
-        end
-
-        # For internal use: the frame of a planned block whose program
-        # output is +out+ (see #sample_outputs).
-        def planned_frame(out)
-          return nil if out.nil?
-
-          list = @frame_list
-          list[0] = out
-          n = out.length
-          k = 0
-          while k < @extras.length
-            list[k + 1] = @extras[k].view(n)
-            k += 1
-          end
-          list
         end
 
         # Samples the root as unfused code would (or through the plan now
@@ -383,11 +403,14 @@ module MB
             return :skip if buf.equal?(LaneGroup::SKIP_BLOCK)
 
             unless buf.equal?(LaneGroup::NO_HANDOFF)
-              @frame = handoff[1].planned_frame(buf) if @multi
+              @frame = handoff[1].block_frame(buf) if @multi
               @result = buf
               return :done
             end
           end
+
+          # (an unfused block's frame nobody read: a lane that ended)
+          @frame = nil
 
           if @installation.stale?
             @installation.rebuild
@@ -552,6 +575,22 @@ module MB
 
         private
 
+        # The frame of a planned block whose program
+        # output is +out+ (see #block_frame).
+        def planned_frame(out)
+          return nil if out.nil?
+
+          list = @frame_list
+          list[0] = out
+          n = out.length
+          k = 0
+          while k < @extras.length
+            list[k + 1] = @extras[k].view(n)
+            k += 1
+          end
+          list
+        end
+
         # Hands each node that reads a boundary input in its feed
         # (Builder#feed_input) the block's buffer and, while it holds, its
         # number (the double Region#gather passes held operands), before
@@ -700,7 +739,7 @@ module MB
             if shared && shared.key?(op.source)
               # Read once for every installation sharing it (a Synth's
               # lanes; see SharedInputs)
-              buf = shared[op.source]
+              buf = @installation.shared.read(op.source, op.handles)
               read << buf
               @via_shared[i] = true
             elsif (direct = @direct[i])

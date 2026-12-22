@@ -41,8 +41,10 @@ module MB
           @generations = nil
           @active = false
           @guarded = false
-          @windows = []
           @blocks = 0
+          @count = 0
+          @sampled = 0 # sources sampled so far in this block (#begin_block)
+          @taken = {}.compare_by_identity # branches that read a short buffer this block (#read)
         end
 
         # The number shared source +src+ held for this block (a Float), or
@@ -51,6 +53,38 @@ module MB
         def held(src)
           @held[src] || nil
         end
+
+        # The current block's (or #window's) buffer of shared source +src+
+        # for a region reading it through +handles+ (Tee branches).  A buffer
+        # is short only where the source ended (#begin_block), and a branch
+        # gets a short one once, then nil, as from the source: a Tee past the
+        # region asks again to fill the short block the region made of it,
+        # and given the short buffer twice, the region played past the end or
+        # raised.
+        def read(src, handles)
+          buf = @buffers[src]
+          return buf if buf.nil? || buf.length >= @count
+
+          # (replayed already, by a node reading it unfused: #guard!)
+          first = handles[0]
+          return nil if @taken.key?(first) || (@guarded && first.replay.nil?)
+
+          handles.each do |h|
+            @taken[h] = true
+            h.replay = GraphNode::Tee::Branch::ENDED if @guarded
+          end
+          buf
+        end
+
+        # True if shared source +src+ has nothing left +offset+ samples into
+        # the current block (or #window).
+        def over?(src, offset)
+          buf = @buffers[src]
+          buf.nil? || offset >= buf.length
+        end
+
+        # The samples asked for in the current block or #window.
+        attr_reader :count
 
         # The buffers of the current block (source => buffer) while a block
         # is active, else nil (read by Region#gather).
@@ -75,23 +109,31 @@ module MB
         end
 
         # Samples every shared source once for +count+ samples (refreshing
-        # the list first if an installation changed).
+        # the list first if an installation changed), each after the shared
+        # sources it reads (unless its region's lane group runs it earlier:
+        # design/notes/plan_layer.md, Open).  Its region may leave the usual path
+        # here (#guard!): each buffer goes on its branches as it is sampled.
         def begin_block(count)
           refresh if @installations.any?(&:stale?) || generations_changed?
           return if @sources.empty?
 
           @active = true
+          @count = count
+          @taken.clear unless @taken.empty?
           @blocks += 1
           bufs = @buffers
+          @sampled = 0
           i = 0
           while i < @sources.length
             src = @sources[i]
-            buf = src.sample(count)
+            buf = sample_whole(src, count)
             # Shared read-only, as the Tee would share it
             buf = (@views[src] ||= GraphNode::FrozenView.new).of(buf) if buf && !buf.frozen?
             bufs[src] = buf
             @held[src] = (src.respond_to?(:held_value) && src.held_value) || false
             i += 1
+            @sampled = i
+            arm_replays(i - 1) if @guarded
           end
         end
 
@@ -104,20 +146,22 @@ module MB
 
           outer = @buffers
           views = {}.compare_by_identity
-          outer.each { |src, buf| views[src] = buf && (offset == 0 && buf.length == count ? buf : buf[offset...(offset + count)].freeze) }
+          outer.each { |src, buf| views[src] = window_of(buf, offset, count) }
+          outer_count = @count
           @buffers = views
-          @windows << [outer, views]
+          @count = count
           # Replays #guard! left on branches hold the outer buffers: the
           # lane reads this window's part of them instead (protos-1: a lane
           # woken mid-block read a whole block's replay for its 600-sample
-          # piece)
-          swap_replays(outer, views) if @guarded
+          # piece), whether or not it read its part of an earlier window,
+          # and the lanes after it get the outer ones back.
+          arm_replays if @guarded
           begin
             yield
           ensure
-            swap_replays(views, outer) if @guarded
-            @windows.pop
             @buffers = outer
+            @count = outer_count
+            arm_replays if @guarded
           end
         end
 
@@ -141,28 +185,26 @@ module MB
           return unless @active && !@guarded
 
           @guarded = true
-          # (whole-block buffers, so lanes read after this window get theirs;
-          # the open windows show their parts, see #window)
-          base = @windows.empty? ? @buffers : @windows[0][0]
-          @sources.each_with_index do |src, i|
-            buf = base[src]
+          # (an open window's parts, then the outer buffers again: #window)
+          arm_replays
+        end
+
+        # Puts the current buffers (the block's, or the open #window's) on
+        # every branch of the sources sampled so far, from number +first+:
+        # ENDED where the source is over, or for a branch that took its short
+        # buffer (#read).
+        def arm_replays(first = 0)
+          first.upto(@sampled - 1) do |i|
+            src = @sources[i]
+            buf = @buffers[src]
             held = @held[src]
-            @branches[i].each { |b| b.replay = buf; b.replay_held = held }
-          end
-          @windows.each { |outer, views| swap_replays(outer, views) }
-        end
-
-        # Replaces branch replays that are buffers of +from+ (source =>
-        # buffer) with the same source's buffer in +to+.
-        def swap_replays(from, to)
-          @sources.each_with_index do |src, i|
-            f = from[src]
-            next if f.nil?
-
-            t = to[src]
-            @branches[i].each { |b| b.replay = t if b.replay.equal?(f) }
+            @branches[i].each { |b|
+              b.replay = buf.nil? || @taken.key?(b) ? GraphNode::Tee::Branch::ENDED : buf
+              b.replay_held = held
+            }
           end
         end
+        private :arm_replays
 
         # Recomputes which sources are shared (see the class description).
         def refresh
@@ -189,6 +231,7 @@ module MB
             end
           end
 
+          shared = {}.compare_by_identity
           handles.each do |src, list|
             # Several installations (lanes) read it: channel-wide nodes.
             # A lane's own nodes stay with the lane (skipped lanes advance
@@ -204,8 +247,20 @@ module MB
             live = @installations[0].live_branches(tee)
             next unless live.length == list.length && live.all? { |b| list.any? { |h| h.equal?(b) } }
 
-            @sources << src
-            @branches << live.dup
+            shared[src] = live.dup
+          end
+
+          # A shared source may read another (a level moved by a riser the
+          # voices read too): inputs first, as the layouts list them
+          usable.each do |inst|
+            break if shared.empty?
+
+            inst.each_input_first do |n|
+              next unless (live = shared.delete(n))
+
+              @sources << n
+              @branches << live
+            end
           end
 
           @generations = @installations.map { |inst| inst.generation + inst.branch_generation }
@@ -213,6 +268,31 @@ module MB
         end
 
         private
+
+        # +src+'s next +count+ samples: fewer only if it ended in them.  (A
+        # node may give a short buffer and go on, and a Tee fills its reads
+        # from the next ones.)
+        def sample_whole(src, count)
+          buf = src.sample(count)
+          return buf if buf.nil? || buf.length >= count
+
+          parts = [buf.dup]
+          n = buf.length
+          while n < count && (more = src.sample(count - n)) && !more.empty?
+            parts << more.dup
+            n += more.length
+          end
+          parts.length == 1 ? parts[0] : parts[0].concatenate(*parts[1..])
+        end
+
+        # The part of +buf+ a #window of +count+ samples from +offset+ shows:
+        # short where the source ended in it, nil after that.
+        def window_of(buf, offset, count)
+          return buf if buf.nil? || (offset == 0 && buf.length <= count)
+          return nil if offset >= buf.length
+
+          buf[offset...MB::M.min(offset + count, buf.length)].freeze
+        end
 
         def generations_changed?
           return true if @generations.nil?

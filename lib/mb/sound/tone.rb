@@ -573,6 +573,21 @@ module MB
         r.class.zeros(length).tap { |z| z[0...r.length] = r }
       end
 
+      # Tones made so far (see #serial).
+      @serial = 0
+
+      class << self
+        # The #serial of the last tone made.
+        attr_reader :serial
+
+        # For internal use: the next tone's #serial.
+        def next_serial = @serial += 1
+      end
+
+      # This tone's place in the order tones were made: a Synth tells one its
+      # voices share (made before them) from one a voice made.
+      attr_reader :serial
+
       # Initializes an oscillator node with a simple generated waveform,
       # which plays forever (see Session and PlaybackMethods for ending
       # playback, or use a finite source such as an envelope or a file).
@@ -589,6 +604,7 @@ module MB
       # +sample_rate+ - The sample rate to use to calculate the frequency.
       def initialize(wave_type: :sine, frequency: 440, amplitude: 1.0, phase: 0, sample_rate: 48000)
         check_wave_type(wave_type)
+        @serial = Tone.next_serial
         @wave_type = wave_type
         @band_limit = true
         @lfo = false
