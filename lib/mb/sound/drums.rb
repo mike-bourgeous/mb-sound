@@ -213,9 +213,38 @@ module MB
         node * gain
       end
 
+      # The node the block builds times +gain+ (a number or node), or 0 for a
+      # gain of 0 without building it.  Unlike .scale, a layer turned off
+      # leaves no unread reader on the hit's trigger, which an oversampled
+      # kit takes for a reader outside it: it then resamples the trigger and
+      # smears its single samples, losing most of the hits.
+      def layer(gain)
+        return 0 if gain.is_a?(Numeric) && gain == 0
+        scale(yield, gain)
+      end
+
       # A frequency in Hz from a number, Pitch/Note, or node.
       def hz(value)
         value.is_a?(MB::Sound::Pitch) ? value.oscillator_frequency : value
+      end
+
+      # A voice setting's value +v+ as a number or a node in +unit+: a Pitch
+      # in Hz, a Length or Duration in seconds (a Duration follows the
+      # tempo), an Interval in semitones, and a Decibels as its dB for a
+      # setting in 'dB' (else its gain).  An Interval for a setting in Hz
+      # raises (5.st would be 5 Hz).
+      def plain(v, unit = nil)
+        case v
+        when Interval
+          raise ArgumentError, "This setting is in Hz, not semitones (got #{v.inspect}); a kit's tune: takes semitones" if unit == 'Hz'
+          v.semitones.to_f
+        when Pitch then hz(v)
+        when Decibels then unit == 'dB' ? v.db_value : v.to_f
+        when Sequence::Duration then Sequence::TempoNode.new(v, mode: :seconds)
+        when Length::Seconds then v.fixed? ? v.to_seconds : v.node
+        when Length::Samples then v.fixed? ? v.to_seconds : v.node * (1.0 / 48000)
+        else v
+        end
       end
 
       # 2 ** +x+ for numbers or nodes.
