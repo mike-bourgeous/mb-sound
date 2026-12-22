@@ -608,14 +608,11 @@ module MB
         Session.context&.command&.changes&.reverse_each&.find { |c| c.subject == name && c.kind == :bg }
       end
 
-      # When the graph heard as +name+ stops by a stop that is on its way
-      # (whole notes), or nil: until then it is what a hand turns, though
-      # nothing plays the name after it.
+      # When the graph heard as +name+ stops by a queued stop (whole notes),
+      # or nil: until then it is what a hand turns, though nothing plays the
+      # name after it.
       def stopping_at(name)
-        @render_lock.synchronize {
-          c = @changes.find { |x| x.kind == :stop && x.subject == name }
-          c&.time || @mutex.synchronize { @players.each_value.filter_map { |p| p.stop_at if p.name == name && p.keep && p.stop_at && p.stop_at > @transport.position }.max }
-        }
+        @render_lock.synchronize { @changes.find { |x| x.kind == :stop && x.subject == name }&.time }
       end
 
       # The clip the graph a rebuild of +name+ carries from was built for

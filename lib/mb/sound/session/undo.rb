@@ -356,7 +356,8 @@ module MB
           landed, waiting = @render_lock.synchronize {
             live = step.changes.map { |c| current_issue(c) }
             live.select! { |c| c.entry&.status != :cancelled || (c.before ||= c.base) }
-            l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || c.time <= logical_now }
+            # (one that a warm-up holds past its bar hasn't landed)
+            l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || (c.time <= logical_now && !warm_held?(c)) }
             cancel_changes(*w)
             [l, w]
           }

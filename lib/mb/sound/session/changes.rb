@@ -216,6 +216,7 @@ module MB
               c.time = pos if time.nil? || time < pos
               queue_change(c)
             end
+            lead_landings(c) if graph && START_KINDS.include?(kind)
           }
 
           Session.note_command_change(self, c)
@@ -254,12 +255,14 @@ module MB
           cancelled, kept = @render_lock.synchronize {
             list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }
             own, mine = list.partition { |c| c.entry&.source == :set }
+            # (what lands with a start goes with it)
+            mine += @changes.select { |c| landing?(c) && mine.any? { |x| x.equal?(c.follows) } }
             @changes -= mine
             mine.each { |c| c.entry = @journal.add(c.entry.with(status: :cancelled)) }
             [mine, own]
           }
           push_step(label, [], [], cancelled: cancelled) unless cancelled.empty?
-          [cancelled.map(&:entry), kept.map(&:entry)]
+          [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry), kept.map(&:entry)]
         end
 
         # Runs the block under the render lock (between buffers), e.g. to
@@ -368,6 +371,14 @@ module MB
           return true if !h.nil? && !h.released?
           f = c.follows
           !f.nil? && @changes.include?(f)
+        end
+
+        # True if a warm-up holds queued change +c+, or the start it follows.
+        def warm_held?(c)
+          h = c.hold
+          return true if !h.nil? && !h.released?
+          f = c.follows
+          !f.nil? && @changes.any? { |x| x.equal?(f) } && warm_held?(f)
         end
 
         # Applies queued changes whose time is before +to+, each on its

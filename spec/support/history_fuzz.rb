@@ -454,9 +454,9 @@ module HistoryFuzz
     s&.close
   end
 
-  # Lines that change the newest sound (or stop it), and those that make
+  # Lines that change the newest sound (or stop it, or take it out), and those that make
   # one: see .run's +gaps+.
-  EDITS = %i[turn wire unwire mute update revert stop].freeze
+  EDITS = %i[turn wire unwire mute update revert stop untrack].freeze
   SOUNDS_OPS = %i[swap again refuse].freeze
 
   RELATIONS = %i[state refused voices heard reach saved replayed raised].freeze
@@ -470,7 +470,8 @@ module HistoryFuzz
   KNOWN = {
     reach: 'a knob only the sound still heard has leaves the Session when the new line is typed',
     gaps: 'a line that edits the newest sound, typed while the one before is heard, changes the knob both read; ' \
-          'a new sound typed while an undo waits is dropped with the graph it carried from, its numbers left on the old one',
+          'a new sound typed while an undo waits is dropped with the graph it carried from, its numbers left on the old one; ' \
+          '`stop` or `untrack` while a new sound waits, undone, plays the old graph under the new name',
   }.freeze
 
   # The relations that hold.

@@ -202,7 +202,60 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
         s = playing(from)
         run(s, "at_bar(#{(s.now + 3).ceil}) { track :x, seq(A2, C3, E3).n8.loop, L.inst.#{to}; #{turn} }", blocks: 130)
         expect(knob(s, path).latest_value).to eq(want), turn
+        # (turned twice in the block, too)
+        run(s, from, blocks: 40)
+        run(s, "at_bar(#{(s.now + 3).ceil}) { track :x, seq(A2, C3, E3).n8.loop, L.inst.#{to}; 2.times { #{turn} } }", blocks: 130)
+        expect(knob(s, path).latest_value).to eq(want), "#{turn} twice"
       end
+    end
+
+    it 'builds with the number a scheduled block turns a build knob to after its line' do
+      s = playing('init')
+      run(s, 'turn :"x/sync", 1', blocks: 40)
+      synced = s.player_graph(:x).flat_map { |n| n.graph.map(&:class) }.tally
+      run(s, "at_bar(#{(s.now + 3).ceil}) { track :x, seq(A2, C3, E3).n8.loop, L.inst.init.with(resonance: 0.3); turn :\"x/sync\", 1 }", blocks: 130)
+      expect(knob(s, 'sync').latest_value).to eq(1)
+      expect(s.player_graph(:x).flat_map { |n| n.graph.map(&:class) }.tally).to eq(synced)
+      run(s, 'turn :"x/sync", 0', blocks: 40)
+      expect(s.player_graph(:x).flat_map { |n| n.graph.map(&:class) }.tally).not_to eq(synced)
+    end
+
+    it "lands a superseded edit's number with the graph that takes its place, on a later or a sooner frame" do
+      block = ->(cutoff, more = '') { "track(:x, seq(A2, C3, E3).n8.loop) { |c| c.synth { |v| (v.hz.saw.lp4(#{cutoff}) * v.env(0.01, 0.2, 0.7, 0.2))#{more} } }" }
+      s = session
+      run(s, block.(800), 'bg :x', blocks: 4)
+      run(s, block.(900, '.softclip(0.5)'), block.(900, '.softclip(0.6)'), blocks: 2)
+      expect(knob(s, 'lp4/cutoff').value).to eq(800.0)
+      36.times { s.process_buffer }
+      expect([knob(s, 'lp4/cutoff').latest_value, knob(s, 'lp4/cutoff').edited?]).to eq([900.0, false])
+      run(s, block.(1000, '.softclip(0.6)'))
+      run(s, 'fx :x, ->(n) { n.softclip(0.7) }, on: :now', blocks: 2)
+      expect(s.queued).to eq([])
+      expect(knob(s, 'lp4/cutoff').latest_value).to eq(1000.0)
+      run(s, 'undo', 'undo', blocks: 40)
+      expect(knob(s, 'lp4/cutoff').latest_value).to eq(900.0)
+    end
+
+    it 'cancels with its start' do
+      s = playing('init')
+      run(s, 'wire :"x/cutoff", :velocity, 1.oct', 'ladder_lead', blocks: 2)
+      expect(s.cancel_queued(:x).first.map(&:kind)).to eq([:bg])
+      expect(s.queued).to eq([])
+      expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').cables.length]).to eq([1200.0, 1])
+    end
+
+    it "takes the routes of an instrument away with it when a block's code comes, and keeps those of a kit's voices left out" do
+      s = playing('init')
+      expect(s.container?(:x).paths).to include(:'filter/cutoff')
+      run(s, 'track(:x, seq(A2, C3, E3).n8.loop) { |c| L.inst.pulse_bass.(c) }', blocks: 40)
+      expect(s.container?(:x).paths.grep(/\Afilter\//)).to eq([])
+      s = session
+      run(s, "track :x, grid(16, kick: 'x...', snare: '..x.').loop, L.kit.tr808", 'bg :x')
+      snare = s.container?(:x).entries.select { |q, e| q.start_with?('snare') && e.knob }
+      run(s, "bg :x, grid(16, kick: 'x...').loop", 'track :x, L.kit.tr808', blocks: 40)
+      still = snare.select { |_, e| s.knob_named(e.knob.name).equal?(e.knob) }
+      expect(still).not_to be_empty
+      expect(s.container?(:x).paths).to include(*still.keys)
     end
 
     it "lands the numbers of an instrument a patch block plays with the block's graph, in its ranges" do
@@ -222,9 +275,19 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       allow(s).to receive(:warm_graph).and_return(hold)
       run(s, 'ladder_lead', blocks: 40)
       expect([knob(s, 'cutoff').value, knob(s, 'cutoff').range.end, knob(s, 'cutoff').cables.length]).to eq([1200.0, 20_000.0, 1])
-      hold.release!
+      # (undone while it is held: nothing of it lands)
+      run(s, 'undo', blocks: 2)
+      expect(s.queued).to eq([])
+      expect([knob(s, 'cutoff').value, knob(s, 'cutoff').range.end, knob(s, 'cutoff').cables.length]).to eq([1200.0, 20_000.0, 1])
+      # (released, its start lands at once, and the rest on that frame)
+      hold = MB::Sound::Session::Warming::WarmHold.new
+      allow(s).to receive(:warm_graph).and_return(hold)
+      run(s, 'ladder_lead', blocks: 40)
+      s.send(:release_warm_hold, hold)
       s.process_buffer
       expect(s.queued).to eq([])
+      landed = s.journal.changes.select { |e| e.status == :landed }
+      expect(landed.select { |e| e.lands.frame == landed.last.lands.frame }.map(&:kind)).to include(:bg, :turn, :drop_cable)
       expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').range.end, knob(s, 'cutoff').cables.length]).to eq([700.0, 12_000.0, 0])
     end
 
@@ -234,6 +297,20 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect([knob(s, 'env/decay').value, knob(s, 'env/decay').spec.param.type]).to eq([3.5, :seconds])
       36.times { s.process_buffer }
       expect([knob(s, 'env/decay').latest_value, knob(s, 'env/decay').spec.param.type]).to eq([0.1875, :duration])
+      # (or for its next start, where that comes first)
+      s = playing('acid')
+      run(s, 'stop :x, at: bar(20)', 'house_bass', 'bg :x', blocks: 40)
+      expect([knob(s, 'env/decay').latest_value, knob(s, 'env/decay').spec.param.type]).to eq([0.1875, :duration])
+    end
+
+    it "keeps the sound's ranges until another document's graph (bg) or effect (fx) lands" do
+      s = session
+      run(s, 'bg :p, L.inst.init.(seq(C3).n8.loop)', blocks: 40)
+      was = s.knob_named(:'p/fenv').range
+      run(s, 'bg :p, L.inst.pulse_bass.(seq(C3).n8.loop)', blocks: 2)
+      expect(s.knob_named(:'p/fenv').range).to eq(was)
+      40.times { s.process_buffer }
+      expect(s.knob_named(:'p/fenv').range).to eq(0.0..8000.0)
     end
 
     it 'builds a kit for the tune it lands with, not the last one\'s' do

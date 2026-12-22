@@ -48,6 +48,34 @@ module MB
         # before.  +outer+ is the one it stands in for on its thread, or nil.
         SpecsAhead = Data.define(:session, :names, :specs, :held, :other, :outer)
 
+        # True for a queued change that lands with a new sound (a number and its
+        # Spec, the numbers it holds, a cable that leaves), not an undo's.
+        def landing?(c) = c.kind == :turn ? !c.sound.nil? : c.kind == :drop_cable || c.kind == :numbers
+
+        # What waits to land with a sound of the track that +c+ starts, but has
+        # no start to follow, follows +c+: the rebuild it followed was
+        # superseded or cancelled (two edits within a beat in sound design ended
+        # at the first one's number), or it waited for a stop later than +c+.
+        def lead_landings(c)
+          list = @changes.select { |x|
+            next false unless landing?(x) && !x.equal?(c) && landing_owner(x) == c.subject
+            x.follows ? x.follows.lands.nil? && @changes.none? { |y| y.equal?(x.follows) } : x.time > c.time
+          }
+          return if list.empty?
+
+          @changes -= list
+          list.each { |x|
+            x.follows = c
+            x.time = c.time
+            queue_change(x)
+          }
+        end
+        private :lead_landings
+
+        # The track whose sound landing +c+ belongs to.
+        def landing_owner(c) = c.kind == :numbers ? c.subject.name : Name[c.knob.name].owner
+        private :landing_owner
+
         # The kinds of change, besides turns, that change a sound's numbers and
         # cables and no graph.
         SOUND_KINDS = %i[drop_cable numbers unwire_param].freeze
@@ -497,7 +525,7 @@ module MB
 
         # [number, time] of knob +k+ in a #start_numbers that waits, or nil.
         def waiting_number(k)
-          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :numbers && x.subject.numbers.key?(k) } }
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.subject.is_a?(NumbersSubject) && x.subject.numbers.key?(k) } }
           c && [c.subject.numbers[k], c.time]
         end
         private :waiting_number
@@ -679,6 +707,7 @@ module MB
 
         # Puts the knobs back to before +original+ at +time+.
         def restore_numbers_change(subject, original, time)
+          subject = subject.with(numbers: original.before.transform_values(&:value).compare_by_identity.freeze) if original.before
           change(:restore, subject, time, data: { knob: true }, undoes: original.seq) { |_t| original.before&.each { |k, state| restore_knob(k.name, state, k) } }
         end
 
