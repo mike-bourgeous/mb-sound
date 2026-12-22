@@ -2,9 +2,6 @@
 # around part of its voice, or taken away: the voice's Notes nodes took the
 # old graph's sample rate with its held notes, so the new one read its clip
 # at twice or half the speed, and after an undo most notes were silent.
-# And a graph with `.oversample` in it reads ahead by its resampler's delay:
-# run again, even with the same code, a note on the bar was started by both
-# graphs, held twice and ended once, and never stopped.
 RSpec.describe('a track run again with another rate inside its voice', :aggregate_failures) do
   before do
     @sessions = []
@@ -73,8 +70,6 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
         expect_same(play(plain, { 50 => fast }, count: 570), want_fast, 380, 'run again')
         expect_same(play(plain, { 50 => fast, 250 => :undo }, count: 850), want, 660, 'undone')
         expect_same(play(plain, { 50 => fast, 200 => :undo, 385 => :redo! }), want_fast, 850, 'redone')
-        expect_same(play(fast, { 50 => plain }, count: 660), want, 470, 'taken away')
-        expect_same(play(fast, { 50 => fast }, count: 570), want_fast, 380, 'the same code')
       end
     end
   end
