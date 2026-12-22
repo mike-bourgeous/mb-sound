@@ -3,8 +3,8 @@
 graph 37,
   name: "bamboo_breath",
   kind: :synth,
-  saved: "2026-12-22T07:21:53Z",
-  mb_sound: "0.12.0.usegit (41bd139)",
+  saved: "2026-12-22T07:36:21Z",
+  mb_sound: "0.12.0.usegit (e903e3d)",
   from: "bin/synths/ambient_voices.rb",
   description: "An end-blown bamboo flute, more breath than tone: the note is found from below through a rush of air, settles, and shakes slowly if you hold it; connected notes slide.  Harder notes speak brighter and airier; the mod wheel and aftertouch deepen the shake.",
   tags: [:lead, :flute, :breath, :wood],
@@ -23,7 +23,7 @@ synth(midi, voices: 1) { |v|
   sig2 = sig.freq
   sig3 = 0.35 + 0.65 * v.velocity
   sig4 = drift(11, range: 0..0.3)
-  sig5 = sig.sine * v.env(attack, 0.5, 0.8, release, gm: false).no_velocity.legato * sig3
+  sig5 = sig.sine.free(true) * v.env(attack, 0.5, 0.8, release, gm: false).no_velocity.legato * sig3
   osc = noise
   osc2 = noise
   ((sig5.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + sig5 * sig5 * 0.25).filter(:highpass, cutoff: 40, quality: 0.7) * (1 - sig4 * breath) * 0.7 + (osc.bandpass_series(sig2, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6 + osc2.filter(:bandpass, cutoff: (sig2 * 2.5).aclip(200, 7000), quality: 0.8) * 0.1) * v.env(0.02, 0.3, 0.28, release, gm: false).no_velocity * breath * sig3 ** 1.6 * 1.2) * 0.789

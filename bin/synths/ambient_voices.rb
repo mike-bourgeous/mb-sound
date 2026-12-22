@@ -17,8 +17,8 @@
 #   wind_harp      a harp the wind plays, its harmonics coming and going
 #   bowl_cloud     long grains from inside a struck bowl's ring
 #
-# They are dry, so several can share one room: a :room bus with
-# L.fx.spin suits all of them (snippets below).
+# They are dry, so several can share one room: a bus with the
+# :spin reverb suits all of them (snippets below).
 #
 # Usage:
 #     bin/synths/ambient_voices.rb -p rimmed_bowl                  # live MIDI
@@ -26,11 +26,11 @@
 #
 # Snippets (bin/sound.rb):
 #     bpm 60
-#     bus :room, L.fx.spin
-#     track :bowl, seq(D3.n1, A2.n1, R.n1).loop, :rimmed_bowl, send: { room: -8.db }
-#     track :rain, seq([D3, A3, E4]).len(2.n1).loop, :rain_chord, send: { room: -10.db }
+#     bus(:room) { |s| s.reverb(:spin, dry: 0, wet: 1) }
+#     track :bowl, seq(D3.n1, A2.n1, R.n1).loop, :rimmed_bowl, send: { room: -18.db }
+#     track :rain, seq([D3, A3, E4]).len(2.n1).loop, :rain_chord, send: { room: -16.db }
 #     bg :bowl; bg :rain
-#     turn :"bowl/bow", 0.1 => 0.9, 4.bars                 # press harder as it circles
+#     turn :"bowl/bow", 0 => 0.1, 4.bars => 0.9            # press harder as it circles
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -271,7 +271,8 @@ module MB::Sound
         blow = v.env(k[:attack], 0.5, 0.8, k[:release], gm: false).no_velocity.legato
         hard = 0.35 + 0.65 * v.velocity
         flutter = 1 - drift(11, range: 0..0.3) * k[:breath]
-        swing = pitch.sine * blow * hard
+        # (free: a connected note that restarted the phase clicked)
+        swing = pitch.sine.free * blow * hard
         tube = (swing.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + swing * swing * 0.25).filter(:highpass, cutoff: 40, quality: 0.7) * flutter
         rush = v.env(0.02, 0.3, 0.28, k[:release], gm: false).no_velocity
         air = noise.bandpass_series(f, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6
@@ -333,7 +334,7 @@ module MB::Sound
         }
         first = ambient_mallet(v, cut).resonate(:marimba, v.freq, decay: k[:decay], normalize: false).pan(0) * 0.6
         h = k[:height]
-        (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * storm ** -0.25) * ambient_last(v, k[:release] + k[:decay])
+        (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * (k[:rate] * storm / 2.2) ** -0.25) * ambient_last(v, k[:release] + k[:decay])
       },
     },
 

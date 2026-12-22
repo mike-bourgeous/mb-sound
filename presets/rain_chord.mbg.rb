@@ -3,8 +3,8 @@
 graph 37,
   name: "rain_chord",
   kind: :synth,
-  saved: "2026-12-22T07:21:53Z",
-  mb_sound: "0.12.0.usegit (41bd139)",
+  saved: "2026-12-22T07:36:21Z",
+  mb_sound: "0.12.0.usegit (e903e3d)",
   from: "bin/synths/ambient_voices.rb",
   description: "Rain that falls on whatever chord you hold: each key is a small roof, drops landing on its note, its octave, and its twelfth by chance, some left, some right; let go and the last ones ring out.  Velocity is the size of the drops; the mod wheel and aftertouch bring the downpour.",
   tags: [:pad, :pluck, :drops, :weather, :generative],
@@ -29,5 +29,5 @@ synth(midi, voices: 6) { |v|
   sig7 = dust(sig2 * (0.15 + height * 0.5), range: 0.12..1.0)
   sig8 = dust(sig2 * (height * 0.45), range: 0.12..1.0)
   sig9 = dust(sig2 * (height * 0.3), range: 0.12..1.0)
-  (v.trigger.ringdown.filter(:lowpass, cutoff: sig4, quality: 0.6).resonate(:marimba, sig5, decay: decay, normalize: false).pan(0) * 0.6 + ((sig6 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 1, decay: decay * 1.0, normalize: false).pan(-0.25) + (sig7 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 2, decay: decay * 0.8, normalize: false).pan(0.45) + (sig8 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 3, decay: decay * 0.65, normalize: false).pan(-0.6) + (sig9 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 4, decay: decay * 0.55, normalize: false).pan(0.7)) * (0.4 + 0.6 * sig3) * sig ** (-0.25)) * v.env(0, 0, 1, release + decay, gm: false, curve: [12, 60, -30]).no_velocity * 0.615
+  (v.trigger.ringdown.filter(:lowpass, cutoff: sig4, quality: 0.6).resonate(:marimba, sig5, decay: decay, normalize: false).pan(0) * 0.6 + ((sig6 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 1, decay: decay * 1.0, normalize: false).pan(-0.25) + (sig7 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 2, decay: decay * 0.8, normalize: false).pan(0.45) + (sig8 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 3, decay: decay * 0.65, normalize: false).pan(-0.6) + (sig9 * env).filter(:lowpass, cutoff: sig4, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], sig5 * 4, decay: decay * 0.55, normalize: false).pan(0.7)) * (0.4 + 0.6 * sig3) * (rate * sig / 2.2) ** (-0.25)) * v.env(0, 0, 1, release + decay, gm: false, curve: [12, 60, -30]).no_velocity * 0.615
 }
