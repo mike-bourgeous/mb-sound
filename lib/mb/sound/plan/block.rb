@@ -4,7 +4,10 @@ module MB
       # The block its owner is rendering (a Synth's piece), with a number.
       # Without an owner that tells it (a Session player's channels, regions
       # inside an oversampler), the number goes up when a member that was
-      # read in the block is read again (#lead?).
+      # read in the block is read again (#lead?).  Only a member that has
+      # never ended says so: one that gave nothing, or a short piece, is
+      # asked again in the same block, by each of its readers or for the
+      # rest of it, and goes on being asked if it then sounds.
       class Block
         attr_reader :number, :count
 
@@ -32,15 +35,15 @@ module MB
         # A read of +count+ samples through +kept+: true if a lane group may
         # run this block for it.
         def lead?(kept, count)
-          # (an ended node keeps no frame: each of its readers asks again)
           return false if kept.ended
           return @open && count == @count && kept.number != @number if @told
 
-          if kept.number == @number || @count != count
+          if kept.number == @number || @count.nil?
             @number += 1
             @count = count
           end
-          true
+          # (another size in this block: a piece of it, not the next one)
+          count == @count
         end
 
         # The number a read made now belongs to (nil outside the owner's
@@ -63,7 +66,10 @@ module MB
         # computed it yet, or nil.
         attr_accessor :pending
 
-        # True if the last read got less than it asked for (the root ended).
+        # True if the root ended (a read got less than it asked for) and its
+        # group can't tell yet which block its reads are for: until it sounds
+        # again in a block its owner numbers, or for good where nobody does
+        # (Region#read).
         attr_accessor :ended
 
         def initialize

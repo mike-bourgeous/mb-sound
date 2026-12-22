@@ -290,9 +290,12 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
       }
     end
 
+    # (block-numbers-1: a member that gave nothing, sounded, and was read
+    # once more in the same block was taken for the next block's first)
+    found = [62, 97, 435, 557, 559, 695, 701]
     seeds = ENV['SLOW'] ? 1000 : 60
     it "gives the unplanned samples (#{seeds} seeds)" do
-      bad = (0...seeds).reject { |seed| play(seed, true) == play(seed, false) }
+      bad = [*0...seeds, *found].uniq.reject { |seed| play(seed, true) == play(seed, false) }
       expect(bad).to eq([])
     end
   end
