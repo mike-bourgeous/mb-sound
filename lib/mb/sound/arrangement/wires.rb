@@ -47,15 +47,34 @@ module MB
         # live input (ux-friction-5: `wires` said "live MIDI Stream" for
         # the maintainer's `wire :piano, midi('jack-keyboard')`), else nil.
         def self.named_input_text(stream)
-          chain = []
-          s = stream
-          while s.source.is_a?(MIDI::Transform)
-            chain.unshift(s.source)
-            s = s.source.parent
+          text = input_text(stream) and "live #{text}"
+        end
+
+        # `midi("a").arp(:up)` for a stream of a named live input,
+        # `midi("a").merge(midi("b"))` for merged ones (a merged stream
+        # with a lineage by its Ruby), or nil when a root is anything else.
+        def self.input_text(stream)
+          source = stream.source
+          case source
+          when MIDI::Transform::Merge
+            texts = source.inputs.map { |s| input_text(s) || ruby(s.lineage) }
+            texts.include?(nil) ? nil : "#{texts.first}.merge(#{texts.drop(1).join(', ')})"
+          when MIDI::Transform
+            text = input_text(source.parent) and "#{text}.#{source}"
+          when Session::MidiInput::Tap
+            Session::DeviceWires.source_text(source.hub.name) if source.hub.name.is_a?(String)
           end
-          root = s.source
-          return nil unless root.is_a?(Session::MidiInput::Tap) && root.hub.name.is_a?(String)
-          "live #{Session::DeviceWires.source_text(root.hub.name)}#{chain.map { |t| ".#{t}" }.join}"
+        end
+
+        # The sources +stream+ reads at its roots, through its transforms
+        # (a merge has several).
+        def self.roots(stream)
+          source = stream.source
+          case source
+          when MIDI::Transform::Merge then source.inputs.flat_map { |s| roots(s) }
+          when MIDI::Transform then roots(source.parent)
+          else [source]
+          end
         end
 
         # Lineage +lineage+ as Ruby that makes the stream again

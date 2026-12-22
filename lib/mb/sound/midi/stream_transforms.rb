@@ -663,9 +663,11 @@ module MB
         # would count twice.  Only a clip's own source (clip.stream, a
         # source per call) is changed.
         def keys_as_written
-          s = self
-          s = s.source.parent while s.source.is_a?(Transform)
-          s.source.follow_key = false if s.source.is_a?(ClipSource)
+          case @source
+          when Transform::Merge then @source.inputs.each { |s| s.send(:keys_as_written) }
+          when Transform then @source.parent.send(:keys_as_written)
+          when ClipSource then @source.follow_key = false
+          end
         end
       end
     end

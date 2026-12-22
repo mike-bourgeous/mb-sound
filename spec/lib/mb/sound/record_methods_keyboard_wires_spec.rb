@@ -72,6 +72,16 @@ RSpec.describe(MB::Sound::RecordMethods, :aggregate_failures) do
     expect(dw['x'].how).to eq(:merge)
   end
 
+  # (it raised NoMethodError; as one wire it would double a source wired
+  # on its own)
+  it 'says to wire merged sources one by one' do
+    s = new_session
+    s.midi_in('x').input = keyboard([60, 0.1, 0.4])
+    s.midi_in('y').input = keyboard([64, 0.6, 0.9])
+    expect { run(s, ['wire midi("x").merge(midi("y"))'], 1) }.to raise_error(ArgumentError, /wire midi\("a"\), then wire midi\("b"\)/)
+    expect(s.midi_in(nil).sources).to eq([])
+  end
+
   it 'keeps a String that names a track meaning the track' do
     s = new_session
     expect {

@@ -459,11 +459,15 @@ module MB
         end
 
         # The instrument name a generator clip's entry plays on (see
-        # .generator), or nil.
+        # .generator), also for a clip made from one by transforms that
+        # keep their source (`L.gen.beat.house.call.loop`; Clip#source), or
+        # nil (also when the clip has an instrument of its own, played_by).
         def instrument(clip)
+          return nil if !clip.is_a?(Sequence::Clip) || clip.instrument
+          made = clip.lineage.find { |c| generator_clip?(c) } or return nil
           # (a morph plays on its first side's, else the second's)
-          m = morph_of(clip) and return m.sides.lazy.filter_map { |s| instrument(s) }.first
-          origin(clip)&.entry&.settings&.[](:instrument)
+          m = morph_of(made) and return m.sides.lazy.filter_map { |s| instrument(s) }.first
+          origin(made)&.entry&.settings&.[](:instrument)
         end
 
         # The section lengths a flow source's entry gives (see .flow), or nil.
