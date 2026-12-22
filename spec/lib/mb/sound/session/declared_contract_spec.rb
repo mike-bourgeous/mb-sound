@@ -279,6 +279,15 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       expect(derived.plan_param_state.to_a).to eq([1, 0.6 * 0.7 / 5.0])
     end
 
+    it 'reads a resting setting in C where a node and a worked-out number both take it' do
+      s = playing(nil, blocks: 10, patch: ->(c) { MB::Sound.boom(c, :impact, vel_depth: 0.5, shape: 0.31).left })
+      read = Hash.new(0)
+      setting = MB::Sound::GraphNode::BuilderSection::Setting
+      trace = TracePoint.new(:call) { |t| read[t.self.setting] += 1 if t.method_id == :sample && setting === t.self }
+      trace.enable { play(s, 10) }
+      expect(read.keys & %i[vel_depth vel_bright shape drive]).to eq([])
+    end
+
     it 'moves what it works out from a setting with it: turned, over a length, wired, and unwired, planned as unplanned' do
       nodes_only = MB::Sound::GraphNode::BuilderSection.instance_method(:derive)
       run_of = ->(planned, derived) {

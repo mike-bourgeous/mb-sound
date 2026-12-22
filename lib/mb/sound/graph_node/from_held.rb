@@ -177,6 +177,11 @@ module MB
           @held = @constant.to_f
         end
 
+        # (it reads its settings' knobs through readers of its own: a plan
+        # that counted it as a reader of the settings read them as inputs,
+        # six Ruby calls each a block, where they rest as numbers in C)
+        def plan_sources = @nodes ? { value: @nodes } : {}
+
         def plan_describe(p) = @nodes ? p[@nodes] : super
         def plan_inputs = @nodes ? [@nodes] : super
         def plan_snapshot = [@constant, @from, @readers.map { |r| r&.plan_snapshot }]
