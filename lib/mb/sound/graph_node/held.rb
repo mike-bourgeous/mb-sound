@@ -18,15 +18,6 @@ module MB
           source.respond_to?(:held_value) ? source.held_value : nil
         end
 
-        # The next +count+ samples of +source+, or the number it held for all
-        # of them (.exact_value): how a node with a number path reads a
-        # setting that is a node now.  nil once it ends.
-        def read(source, count)
-          data = source.sample(count)
-          return data if data.nil? || data.length < count
-          exact_value(source) || data
-        end
-
         # +node+ as a declared setting's source at +rate+: a knob's reader as
         # it is (through a Tee it is samples, not its number), any other
         # node's sampler.
