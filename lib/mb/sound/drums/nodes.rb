@@ -244,7 +244,7 @@ module MB
 
         include GraphNode::Declared
         param :spacing, -> { (0.002.seconds..0.2.seconds).at(0.025.seconds) }, role: :time, tier: :note, deliver: true,
-          description: 'Time from the grace hit to the hit', write: ->(v) { @spacing = v.to_f }
+          description: 'Time from the grace hit to the hit', read: -> { ahead? ? nil : @spacing }, write: ->(v) { @spacing = v.to_f }
         exempt :trigger, :mark, "a hit's signals"
 
         # The grace stroke's share of the hit's velocity.
@@ -253,7 +253,9 @@ module MB
         # The spacing (seconds) for marks without their own.
         attr_reader :spacing
 
-        def initialize(trigger, mark, spacing:, sample_rate: 48000)
+        # +notes+ (a Notes, or nil) is where the hits come from (#ahead?).
+        def initialize(trigger, mark, spacing:, notes: nil, sample_rate: 48000)
+          @notes = notes
           @trigger = trigger.get_sampler
           @mark = mark.get_sampler
           @spacing = MB::Sound::Length.seconds(spacing).to_f
@@ -262,6 +264,15 @@ module MB
           @node_type_name = 'Flams'
           @pending = [] # [samples from now, velocity]
           @bufs = nil
+        end
+
+        # True if the hits come from a clip that plays its flams early by
+        # their spacing (MIDI::ClipSource#play_flams_early): turned here
+        # alone, the main hit would leave its step.
+        def ahead?
+          src = @notes&.stream&.source
+          src = src.parent while src.is_a?(MIDI::Transform)
+          src.respond_to?(:flam_lead) && !src.flam_lead.nil?
         end
 
         def sample(count)

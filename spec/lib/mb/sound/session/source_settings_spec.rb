@@ -178,4 +178,58 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     }
     expect((out[1] - out[0]).abs.max).to be > 1e-3
   end
+
+  # An instrument or a kit that is its own synth: [what the track plays,
+  # a path in it, a value, what its cell holds].
+  WHOLE_TURNS = {
+    "a kit's accent" => [->(c) { MB::Sound.tr909(c, map: { kick: [57, 64], snare: [60] }) }, 'tr909/accent', 18.db, 18.db.to_f],
+    "a library kit's velocity curve" => [MB::Sound::L.kit.tr808, 'tr808/velocity_curve', :midi, 1.0],
+  }.freeze
+
+  WHOLE_TURNS.each do |what, (patch, path, value, held)|
+    it "#{what}: turned with no compile, heard, saved, loaded, undone" do
+      kit = path.start_with?('tr808')
+      clip = kit ? MB::Sound.grid(kick: 'x...3...').loop.named(:riff) : SOURCE_RIFF
+      start = -> {
+        s = session
+        patch.is_a?(Proc) ? run(s) { track(:x, clip, &patch) } : run(s) { track(:x, clip, patch) }
+        run(s) { bg :x, clip }
+        play(s, 6)
+        s
+      }
+      still = start.().then { |s| play(s, 40); samples }
+      s = start.()
+      name = :"x/#{path}"
+      was = cells(s).fetch(path.to_sym)
+      expect(replans { run(s) { turn name, value }; play(s, 40) }).to eq(0)
+      expect(s.knob_named(name).latest_value).to be_within(1e-9).of(held)
+      expect(samples[0...4800]).to eq(still[0...4800])
+      expect((samples - still).abs.max).to be > 1e-3
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'm5')
+      turned = cells(s)
+      l = session
+      run(l) { MB::Sound::GraphIO.load(text, session: l); bg :x }
+      play(l, 4)
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(cells(l)).to eq(turned)
+      run(s) { undo }
+      play(s, 3)
+      expect(s.knob_named(name)&.latest_value || was).to be_within(1e-12).of(was)
+    end
+  end
+
+  # A clip plays its flams early by their spacing, so the grace comes before
+  # the step: turned in the drum alone, the hit would leave its step.
+  it "gives a flam's spacing a knob only where no clip plays it early" do
+    keys = ->(source) {
+      s = session
+      run(s) { track(:x, source) { |c| tr909(c) }; bg :x, source }
+      play(s, 2)
+      expect(ObjectSpace.each_object(MB::Sound::Drums::Flams).count { |f| f.ahead? }).to be > 0
+      cells(s).keys.map(&:to_s).grep(/spacing/)
+    }
+    expect(keys.(MB::Sound.grid(snare: 'f...x...').loop.named(:hits))).to eq([])
+    flams = MB::Sound::Drums::Flams.new(0.constant, 0.constant, spacing: 0.02)
+    expect(flams[:spacing].value).to eq(0.02)
+  end
 end

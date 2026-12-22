@@ -126,7 +126,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       kick = kit_cells(MB::Sound.grid(16, kick: 'X.........x.....'))
       all = kit_cells(MB::Sound.grid(16, kick: 'X...............', snare: '....X...........', clap: '........X.......', rim: '..x.............', hat: 'x.x.x.x.x.x.x.x.'))
       expect(kick).not_to be_empty
-      expect(kick.keys).to all(start_with('kick/'))
+      expect(kick.keys).to all(start_with('kick/').or(start_with('kit/'))) # (the kit's accent and velocity curve)
       expect(kick).to include('kick/mix/resonator.level' => 1.3)
       expect(all.slice(*kick.keys)).to eq(kick)
       expect(all.keys.map { |k| k.split('/').first }.uniq.sort).to include('clap', 'kick', 'snare')

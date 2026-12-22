@@ -1,6 +1,7 @@
 # (oscillators, envelopes, and players: live knobs M5; see SettingStates)
 SettingStates::FREE_PHASE = 'a free tone goes on from the phase the turn left it at'
 
+SettingStates::STRIKE = 'read as a note strikes, and one strikes as the turn starts'
 SettingStates::OTHER_DRAWS = 'its random draws went another way meanwhile'
 
 # A second of a saw gliding up, for what plays samples.
@@ -47,3 +48,5 @@ SettingStates.example('MB::Sound::Drums::Repeats', 'new', silent: { 'new/repeat_
 SettingStates.example('MB::Sound::Drums::Flams', 'new') { |v| MB::Sound::Drums::Flams.new(v.trigger, -1.constant, spacing: 0.02).ping(300, decay: 0.05) }
 SettingStates.without('MB::Sound::GraphNode::LoopPlayer', 'new', 'each setting is a rebuild') { |v| MB::Sound::GraphNode::LoopPlayer.new(SettingStates.tone_sample.with(bpm: 120)) }
 SettingStates.without('MB::Sound::GraphNode::RegionPlayer', 'new', 'each setting is a rebuild') { |v| MB::Sound::GraphNode::RegionPlayer.new([[SettingStates.tone_sample, 0]]) }
+SettingStates.example('MB::Sound::Drums::Kit', 'tr808', after: :track, silent: { 'tr808/accent' => SettingStates::STRIKE },
+                      leaves: { 'tr808/velocity_curve' => 'inside .oversample a strike is read before the turn back' }) { |c| MB::Sound.tr808(c, map: { kick: [57, 64] }) }

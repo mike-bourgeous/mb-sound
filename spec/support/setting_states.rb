@@ -13,7 +13,8 @@
 # in a file of its family in spec/support/setting_examples/.
 #
 # +key+ is the node's path in the track; +after: true+ hands the block the
-# synth's output instead of a voice (an effect).  +silent:+ names settings that
+# synth's output instead of a voice (an effect), +after: :track+ the clip
+# itself (a kit, an instrument that is its own synth).  +silent:+ names settings that
 # make no difference in this example, with why.  setting_states_spec runs
 # them, and fails for a declaring class or live builder without one.
 module SettingStates
@@ -39,6 +40,7 @@ module SettingStates
   # The track's code for example +e+.
   def self.code(e, oversample: false)
     over = ->(x) { oversample ? x.oversample(2) : x }
+    return ->(c) { over.(e.patch.call(c)) } if e.after == :track
     if e.after
       ->(c) { over.(e.patch.call(MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.05, 0.6, 0.05) })) }
     else
