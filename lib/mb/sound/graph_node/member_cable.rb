@@ -431,8 +431,15 @@ module MB
 
           # (a Notes of its own on a lane's note stream: the lane's own
           # source nodes may be fused in its plan, where a second reader
-          # would advance their stream twice)
-          def notes_for(stream, rate) = MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate)
+          # would advance their stream twice).  Its channel-wide nodes (the
+          # channel pressure in :aftertouch) are the lane's own too: from
+          # the stream's shared nodes a cable got the node an unwired one
+          # had left behind, if the garbage collector hadn't run since
+          # (gc-exact-1), and a Tee among lanes that sleep apart falls out
+          # of step.
+          def notes_for(stream, rate)
+            MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate).own_controls
+          end
 
           # (a lane's new nodes; nil for a node that doesn't read the knob)
           def prepare_lane(node, pname, stream, rate, notes, fade_in, synth = nil)
