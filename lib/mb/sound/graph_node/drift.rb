@@ -278,9 +278,6 @@ module MB
           end
         end
 
-        # +count+ samples of the hold range as the kernel reads it: [lo, hi]
-        # (numbers or NArrays; nil if a node ended), or [nil, nil] for no
-        # hold.
         # The hold as one share, 0 for none, or nil (a time, a range, a node of
         # shares).
         def hold_share_set
@@ -300,6 +297,9 @@ module MB
           @jitter = v.is_a?(Numeric) && v > 0 ? v.to_f : nil
         end
 
+        # +count+ samples of the hold range as the kernel reads it: [lo, hi]
+        # (numbers or NArrays; nil if a node ended), or [nil, nil] for no
+        # hold.
         def hold_inputs(count)
           return [nil, nil] unless @hold_kind
 

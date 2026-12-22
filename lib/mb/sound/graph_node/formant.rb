@@ -194,8 +194,6 @@ module MB
 
         private
 
-        # A setting as a Float, or the node itself (the bank takes its
-        # sampler branch).
         # Reads +node+ for the morph, shift, or width from the next block on.
         def read_morph(name, node)
           branch = node.get_sampler
@@ -230,6 +228,8 @@ module MB
           @config = Numo::DFloat.cast(cfg).freeze
         end
 
+        # A setting as a Float, or the node itself (the bank takes its
+        # sampler branch).
         def param(value, name)
           return value.to_f if value.is_a?(Numeric) && !value.is_a?(Complex)
           return value if value.respond_to?(:sample)

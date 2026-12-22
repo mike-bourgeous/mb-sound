@@ -174,8 +174,6 @@ module MB
           @mix.is_a?(Numeric) && m == 1.0 ? out : self.class.mix(out, x, m) # (a node's mix blends, as plans do)
         end
 
-        # +data+ (a setting read from +node+ for +n+ samples), or the number
-        # +node+ held for the whole buffer (Held.exact_value).
         # Node +n+ for a setting: a cell's reader as it is (a plan reads it as
         # its number).
         private def setting_node(n)
@@ -184,6 +182,8 @@ module MB
           n
         end
 
+        # +data+ (a setting read from +node+ for +n+ samples), or the number
+        # +node+ held for the whole buffer (Held.exact_value).
         private def held_or(data, node, n)
           return data unless data.is_a?(Numo::NArray) && data.length >= n
 
