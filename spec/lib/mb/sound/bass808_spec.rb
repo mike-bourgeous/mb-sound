@@ -283,6 +283,26 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect((a - b).abs.max).to be < 1e-4 # (knobs are float32)
   end
 
+  # (:clean_808 and :jungle_808 had cutoff 0, "none", which a track made a
+  # knob: a filter at 0 Hz, 44 dB down)
+  it 'plays every preset on a track as loud as its code' do
+    play = ->(&block) {
+      MB::Sound.rewind
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 1, buffer_size: 800)
+      session = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      MB::Sound::Session.with_context(session: session) { MB::Sound.instance_exec(&block) }
+      60.times { session.process_buffer }
+      session.close
+      level(Numo::DFloat.cast(out.captured[0]), 0, 1)
+    }
+    clip = MB::Sound.seq(MB::Sound::C2.n2)
+    described_class.preset_names.each do |name|
+      code = play.() { track(:t, clip) { |c| bass808(c, name) }; bg :t }
+      expect(code).to be > -40
+      expect(play.() { track(:t, clip, name); bg :t }).to be_within(0.1).of(code), name.to_s
+    end
+  end
+
   it 'gives the same samples at other buffer sizes' do
     clip = s.seq(s::E1.n8, s::E1.n8, (~s::G1).n8, s::A1.n8, s::R.n4, s::D2.n8, s::C2.n8).loop
     expect_invariant(-> { s.bass808(clip, :dirty_808) }, seconds: 2.1, tolerance: 1e-4)

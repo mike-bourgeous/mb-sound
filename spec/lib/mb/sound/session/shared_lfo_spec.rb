@@ -1,0 +1,95 @@
+# An LFO made outside a synth's voices, on a track: its `at(lo..hi)` moved
+# out to the first voice's cable (Tone#range_cable!), and the voices after it
+# read it at -1..1.
+RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
+  after do
+    MB::Sound::Session::Containers.every_track = true
+    MB::Sound::Plan.enabled = true
+    MB::Sound.rewind
+  end
+
+  # The left channel of +patch+ on a track, with cells or as a script's.
+  def render(patch, cells:, planned: true)
+    MB::Sound::Session::Containers.every_track = cells
+    MB::Sound::Plan.enabled = planned
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+    s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+    riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, riff, &patch); MB::Sound.bg(:x, riff) }
+    60.times { s.process_buffer }
+    Numo::DFloat.cast(out.captured[0])
+  ensure
+    s&.close
+  end
+
+  { 'lp4' => [->(v, l) { v.hz.saw.lp4(l) }, 400..1200], 'its resonance' => [->(v, l) { v.hz.saw.lp4(900, resonance: l) }, 0.2..0.9] }.each do |what, (f, range)|
+    [false, *(true if what == 'lp4')].each do |after|
+      it "has its range in every voice (#{what}#{', and an effect behind them' if after})" do
+        patch = ->(c) {
+          l = 2.hz.lfo.at(range)
+          x = MB::Sound.synth(c, voices: 3) { |v| f.(v, l) * v.amp_env(0.001, 0.05, 1, 0.001) }
+          after ? x.lp4(l) : x
+        }
+        script = render(patch, cells: false)
+        expect(script.abs.max).to be > 0.01
+        [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
+      end
+    end
+  end
+
+  voices = ->(c, n = 3, &f) { MB::Sound.synth(c, voices: n) { |v| v.hz.saw.lp4(f.()) * v.amp_env(0.001, 0.05, 1, 0.001) } }
+  lfo = -> { 2.hz.lfo.at(400..1200) }
+
+  it 'has its range in every voice that writes it' do
+    patch = ->(c) { l = 2.hz.lfo; voices.(c) { l.at(400..1200) } }
+    expect((render(patch, cells: true) - render(patch, cells: false)).abs.max).to be < 1e-3
+  end
+
+  # (it is still a Tone: the last #at and #gain win for every reader, as in a script)
+  { 'another range' => ->(l) { l.at(0.2..0.9) }, 'a gain, then a range' => ->(l) { l.gain(0.5).at(0.2..0.9) }, 'two ranges' => ->(l) { l.at(100..200).at(0.2..0.9) },
+    'a wave' => ->(l) { l.at(0..1).square }, 'a range, then a gain' => ->(l) { l.at(0.2..0.9).gain(0.5) }, 'a gain node' => ->(l) { l.at(3.hz.lfo.at(0.0001..0.001)) } }.each do |what, reader|
+    it "plays as a script does with #{what} given after the voices" do
+      patch = ->(c) { l = lfo.(); voices.(c) { l } * reader.(l) }
+      script = render(patch, cells: false)
+      [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
+    end
+  end
+
+  # (one voice's LFO has its range on the filter's knob and cable; what
+  # plays right that way keeps doing so)
+  it 'is given another range or rebuilt as before where one voice reads it' do
+    line = ->(cells, *lines) {
+      MB::Sound::Session::Containers.every_track = cells
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
+      l = 2.hz.lfo
+      MB::Sound::Session.with_context(session: s) { lines.each { |f| MB::Sound.track(:x, riff) { |c| voices.(c, 1) { f.(l) } } }; MB::Sound.bg(:x, riff) }
+      60.times { s.process_buffer }
+      s.close
+      Numo::DFloat.cast(out.captured[0])
+    }
+    { 'a new range before it plays' => [->(l) { l.at(400..1200) }, ->(l) { l.at(200..800) }],
+      'two ranges in the patch, built twice' => [->(l) { l.at(-1..1).at(400..1200) }] }.each do |what, lines|
+      expect { @track = line.(true, *lines) }.not_to raise_error, what
+      expect(@track.abs.max).to be > 0.01, what
+    end
+  end
+
+  # (a plan that fused the oscillator before its port was used ran it twice)
+  it 'runs once a block with a port first used after the voices' do
+    [1, 3].each do |n|
+      { wraps: ->(l) { l.wraps * 0.1 }, sync: ->(l) { 333.hz.saw.sync(l) * 0.2 } }.each do |port, reader|
+        patch = ->(c) { l = 150.hz.saw.at(400..1200); voices.(c, n) { l } + reader.(l) }
+        script = render(patch, cells: false, planned: false)
+        [[true, true], [true, false], [false, true]].each do |cells, planned|
+          expect((render(patch, cells: cells, planned: planned) - script).abs.max).to be < 1e-3, "#{port}, #{n} voices, cells #{cells}, planned #{planned}"
+        end
+      end
+    end
+  end
+end

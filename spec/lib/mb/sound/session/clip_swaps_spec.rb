@@ -91,6 +91,26 @@ RSpec.describe(MB::Sound::Session::ClipSwaps) do
     expect { session.swap(:drums, bass2) }.to raise_error(ArgumentError, /unrelated clips/)
   end
 
+  # gc-exact-1: row names made at run time (an imported kit's) are Symbols
+  # the garbage collector can take, and the names' weak map let them go
+  # once the played kit itself was dropped, so the swap found no rows
+  it 'finds a played kit\'s rows by names made at run time after the kit is gone' do
+    names = %w[boing clonk].map { |n| "#{n}#{object_id}" }
+    kit = ->(a, b) {
+      MB::Sound::Sequence::Kit.new({ names[0].to_sym => MB::Sound.grid(16, kick: a)[:kick].loop, names[1].to_sym => MB::Sound.grid(16, kick: b)[:kick].loop })
+    }
+    play = -> {
+      k = kit.('x...', '..x.')
+      session.add(k.rows.values[0].gate + k.rows.values[1].gate * 2, name: :drums)
+      nil
+    }
+    play.()
+    Array.new(100) { Object.new } # (over the stack slots the kit was in)
+    GC.start
+    expect(session.swap(:drums, kit.('xx..', '...x'), at: :now)).to eq(2)
+    expect(clips(:drums).map { |c| c.events.map(&:start) }).to contain_exactly([0, 1/16r], [3/16r])
+  end
+
   # (fix-fuzz-1106, SessionFuzz seed 773034: a kit track a flow had
   # switched to a beats clip; the message asked for old_kit => new_kit
   # pairs, which find no rows either)

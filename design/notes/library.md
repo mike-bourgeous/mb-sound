@@ -341,8 +341,8 @@ bass808 :long_808, decay: 8, glide: 0.2                     # a library file lin
 |---|---|---|
 | trap_808 | the default (the params' defaults): a long ring falling onto each note, slides, some fuzz under a gentle lowpass | decay 3 s, release 0.3, glide 0.08, punch 0.6 over 40 ms, shaper :fuzz, drive 0.5, cutoff 700 Hz, tone 0.5, click 0.5, level 0.543 |
 | dirty_808 | fuzz driven hard under a gentle lowpass, a bigger punch, a brighter click | decay 2.5, punch 0.8 over 50 ms, shaper :fuzz, drive 0.9, cutoff 1.8 kHz, tone 0.7, click 1, glide 0.1, level 0.448 |
-| jungle_808 | melodic jungle: a short fall, then a ring held as long as the note ("a bit less distorted but with a sustain on the long end"), a touch of drive, quick slides across octaves | decay 10, release 0.15, glide 0.06, punch 0.3 over 30 ms, drive 0.15, tone 0.6, click 0.6, keytrack -3, shaper :soft, no cutoff, level 0.463 |
-| clean_808 | a gentle fall, then a near-sustained sine | decay 12, release 0.2, glide 0.06, punch 0.25 over 30 ms, drive 0, shaper :soft, no cutoff, click 0.3, level 0.85 |
+| jungle_808 | melodic jungle: a short fall, then a ring held as long as the note ("a bit less distorted but with a sustain on the long end"), a touch of drive, quick slides across octaves | decay 10, release 0.15, glide 0.06, punch 0.3 over 30 ms, drive 0.15, tone 0.6, click 0.6, keytrack -3, shaper :soft, cutoff open (20 kHz), level 0.463 |
+| clean_808 | a gentle fall, then a near-sustained sine | decay 12, release 0.2, glide 0.06, punch 0.25 over 30 ms, drive 0, shaper :soft, cutoff open (20 kHz), click 0.3, level 0.85 |
 
 ### Library voices
 

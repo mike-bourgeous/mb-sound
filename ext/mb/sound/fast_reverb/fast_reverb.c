@@ -60,6 +60,8 @@
  * crossover and, guarded, turned whole lines down: mid-band T60 2.5 -> 0.3
  * s.  So the lows low_cut: keeps in freeze go through the shifter with the
  * rest.)
+ * (A shimmering loop, once frozen, holds the same way; its own drain and guard:
+ * SHIM_DRAIN_HZ, SHIM_GUARD_TIME.)
  * Frozen (freeze 1), the drains and the guard would let the loop fade
  * slowly, so a hold follows the drains: the loop's level (the lines' summed power there, averaged
  * over shift_guard) is taken as a reference shift_hold_wait samples after
@@ -160,6 +162,51 @@ struct rev_lfo {
 	double next;
 	double scale; // rate multiplier
 };
+
+// The shimmer's drain: below about 1 / shimmer_window the shifted grains are
+// the loop's own sound again, in step with it and with each other, so there
+// dry sqrt(1 - s) and wet sqrt(s) add as amplitudes, not powers: up to 1.62
+// a pass, and what lies near 0 Hz grew without end wherever the line gains
+// didn't make up for it.  SHIM_DRAIN_HZ is a one-pole highpass (as the
+// shifters' drain) after the mix, there only as far as the loop's gain at
+// SHIM_LOW_HZ, its line gains, freeze, highpass, and bass cut included,
+// passes 1; under it the samples are those without a drain.  (While the lines
+// shift, the shift's own drain does it.)
+#define SHIM_DRAIN_HZ 5.0
+#define SHIM_LOW_HZ 10.0
+
+// The shimmer's guard: at any pitch the grains can also come back in step (they
+// repeat every shimmer_window, so multiples of 20 Hz lock to it in a loop
+// nothing modulates), and the same sum grows there.  Averages of
+// SHIM_GUARD_TIME seconds measure the lines' power as they are read and as it
+// goes back, at their gains; where more goes back than was read (ratio over
+// 1), the pass, dry and shifted together, is turned down by the ratio, so
+// its power dies away at the rate it would have grown.  A steady tone in a
+// passive loop can read over 1 too, so that alone is no growth: the guard
+// waits until the lines hold more than SHIM_OVER times the power their input
+// can have left there (each pass at the lines' gains), and is whole at twice
+// that.  A modulated loop's tones wander, so its runaway is rare and slow, and
+// it gets SHIM_OVER_MODULATED (the :shimmer preset stays under 10).
+#define SHIM_GUARD_TIME 0.1
+#define SHIM_OVER 2.0
+#define SHIM_OVER_MODULATED 16.0
+#define SHIM_QUIET 1e-12 // (power: the guard leaves what is under -120 dB alone, and a loop it holds goes to sleep)
+
+static double shimmer_drain(double shimmer, double freeze, double hp_hz, double gain, double low_hz, int cut)
+{
+	double d = sqrt(1.0 - shimmer), w = sqrt(shimmer);
+	// (the mean square of d + w (sin + cos) over a grain)
+	double mix = sqrt(d * d + d * w * 8.0 / M_PI + w * w * (1.0 + 2.0 / M_PI));
+	double h = hp_hz > 0 ? SHIM_LOW_HZ / sqrt(SHIM_LOW_HZ * SHIM_LOW_HZ + hp_hz * hp_hz) : 1.0;
+	if (cut) {
+		double t = low_hz / SHIM_LOW_HZ;
+		h /= sqrt(1.0 + t * t * t * t);
+	}
+	h += (1.0 - h) * freeze;
+	double loop = (gain + (1.0 - gain) * freeze) * mix * h;
+	double a = 4.0 * (loop - 1.0);
+	return !(a > 0) ? 0.0 : (a > 1.0 ? 1.0 : a);
+}
 
 // When a group of frequency shifters runs (one per group: the feedback
 // lines, the diffusion lines).  Off (running 0) until the shift is nonzero;
@@ -327,6 +374,17 @@ struct rev_net {
 	double *dsh_scale; // stages * n
 	double *dsh_state; // stages * n * (4 sections + 2)
 	double drain_c; // the DC drain's one-pole coefficient (0 off)
+	double *shim_drain; // n states of the shimmer's drain (see shimmer_drain)
+	double shim_drain_c;
+	double shim_drain_a; // how much of it runs (0..1; 0 where the loop dies away without it)
+	double shim_at[3]; // the shimmer, freeze, and highpass shim_drain_a is for
+	double gain_max; // the largest line gain
+	int shim_on; // the shimmer has run: its guard follows the loop from there
+	double shim_read, shim_back; // the guard's averages (see SHIM_GUARD_TIME)
+	double shim_guard_c;
+	double shim_left; // the power the input can have left in the lines
+	double loop_mean, gain_sq; // the lines' mean loop (samples) and squared gain
+	double low_hz; // the bass cut's frequency
 	double *drain; // n drain states
 	double guard_c; // the power guard's one-pole coefficient
 	double *guard; // n * 2: the line's power averages before and after the
@@ -403,6 +461,7 @@ static void rev_free(void *p)
 	free(r->dsh_scale);
 	free(r->dsh_state);
 	free(r->drain);
+	free(r->shim_drain);
 	free(r->top_st);
 	free(r->low_st);
 	free(r->guard);
@@ -806,6 +865,10 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 	r->tap = cfg_doubles(config, "tap", n);
 	r->loop = cfg_doubles(config, "loop", n);
 	r->gain = cfg_doubles(config, "gain", n);
+	r->gain_max = 0;
+	for (long j = 0; j < n; j++) {
+		r->gain_max = fmax(r->gain_max, fabs(r->gain[j]));
+	}
 	r->normal = cfg_doubles(config, "normal", n);
 	r->order = cfg_indices(config, "order", n, n);
 	VALUE fdn_cap = cfg_array(config, "fdn_capacity", n);
@@ -880,6 +943,18 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 	r->sh_state = rev_calloc((size_t)n * sts, sizeof(double));
 	r->dsh_state = rev_calloc((size_t)(sn ? sn : 1) * sts, sizeof(double));
 	r->drain = rev_calloc(n, sizeof(double));
+	r->shim_drain = rev_calloc(n, sizeof(double));
+	r->shim_drain_c = 1.0 - exp(-2.0 * M_PI * SHIM_DRAIN_HZ / r->sample_rate);
+	r->shim_at[0] = NAN;
+	r->shim_guard_c = 1.0 - exp(-1.0 / (SHIM_GUARD_TIME * r->sample_rate));
+	r->loop_mean = 0;
+	r->gain_sq = 0;
+	for (long j = 0; j < n; j++) {
+		r->loop_mean += r->loop[j] / n;
+		r->gain_sq += r->gain[j] * r->gain[j] / n;
+	}
+	r->loop_mean = fmax(r->loop_mean, 1.0);
+	r->low_hz = NUM2DBL(cfg(config, "low_hz"));
 	double drain_hz = NUM2DBL(cfg(config, "shift_drain"));
 	r->drain_c = drain_hz > 0 ? 1.0 - exp(-2.0 * M_PI * drain_hz / r->sample_rate) : 0.0;
 	VALUE top = cfg(config, "shift_top");
@@ -1025,6 +1100,26 @@ static void rev_dynamics(struct rev_net *r, const struct mb_signal *in, const st
 			out[j][i] = (float)(out[j][i] * r->dyn_gain);
 		}
 	}
+}
+
+// The power in the feedback lines before sample +pos+: each line's mean square
+// over its loop, summed.
+static double lines_power(const struct rev_net *r, uint64_t pos)
+{
+	double sum = 0;
+	for (long j = 0; j < r->n; j++) {
+		const struct rev_line *l = &r->fdn[j];
+		long len = (long)r->loop[j];
+		double p = 0;
+		for (long k = 1; k <= len; k++) {
+			double v = l->buf[(pos - (uint64_t)k) & l->mask];
+			p += v * v;
+		}
+		if (len > 0) {
+			sum += p / (double)len;
+		}
+	}
+	return sum;
 }
 
 /*
@@ -1291,11 +1386,11 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 		double freeze = mb_signal_at(&par[P_FREEZE], i);
 		freeze = !(freeze > 0) ? 0 : (freeze > 1 ? 1 : freeze);
 
-		// The frozen shifted loop's hold: once frozen and shifting for
+		// The frozen shifted or shimmering loop's hold: once so for
 		// hold_wait samples, the loop's level is the reference, and every
 		// line is made up by (ref / level) ** hold_rate (a proportional
 		// control, at most hold_boost either way)
-		int holding = shift && freeze >= 1.0;
+		int holding = (shift || mb_signal_at(&par[P_SHIMMER], i) > 0) && freeze >= 1.0;
 		int measure = shift || freeze > 0;
 		double hold_m = 1.0, level = 0;
 		if (holding) {
@@ -1355,8 +1450,38 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			// unshifted sound
 			shim_dry = sqrt(1.0 - shimmer);
 			shim_wet = sqrt(shimmer);
+			if (shimmer != r->shim_at[0] || freeze != r->shim_at[1] || hp_hz != r->shim_at[2]) {
+				r->shim_at[0] = shimmer;
+				r->shim_at[1] = freeze;
+				r->shim_at[2] = hp_hz;
+				r->shim_drain_a = shimmer_drain(shimmer, freeze, hp_hz, r->gain_max, r->low_hz, r->low && r->low_always);
+				if (r->shim_drain_a == 0) {
+					memset(r->shim_drain, 0, n * sizeof(double));
+				}
+			}
 		} else {
 			shimmer = 0;
+		}
+
+		// The shimmer's guard (see SHIM_GUARD_TIME)
+		double shim_m = 1.0, pow_read = 0, pow_back = 0;
+		if (shimmer > 0 && !r->shim_on) {
+			r->shim_on = 1;
+			r->shim_left = lines_power(r, pos);
+			r->shim_read = r->shim_left;
+		}
+		if (r->shim_on) {
+			double in_pow = 0;
+			for (long j = 0; j < n; j++) {
+				in_pow += blk[j * count + i] * blk[j * count + i];
+			}
+			double g2 = r->gain_sq + (1.0 - r->gain_sq) * freeze;
+			r->shim_left += (in_pow - (1.0 - g2) * r->shim_left) / r->loop_mean;
+			double over = r->fdn_mod && fdn_depth > 0 ? SHIM_OVER_MODULATED : SHIM_OVER;
+			if (shimmer > 0 && r->shim_back > r->shim_read && r->shim_read > over * (r->shim_left + SHIM_QUIET)) {
+				double x = r->shim_read / (over * (r->shim_left + SHIM_QUIET)) - 1.0;
+				shim_m = 1.0 - (1.0 - r->shim_read / r->shim_back) * (x > 1.0 ? 1.0 : x);
+			}
 		}
 
 		// Loop reads and in-loop processing
@@ -1390,6 +1515,15 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 				// Power-complementary grain windows sin(pi ph), sin(pi ph2)
 				double shifted = s1 * half_sine(ph) + s2 * half_sine(ph2);
 				v = v * shim_dry + shifted * shim_wet;
+				if (r->shim_drain_a > 0 && !(shift && r->drain_c > 0)) {
+					v -= onepole_lp(&r->shim_drain[j], r->shim_drain_c, v) * r->shim_drain_a;
+				}
+			}
+			if (r->shim_on) {
+				double back = v * (r->gain[j] + (1.0 - r->gain[j]) * freeze);
+				pow_read += r->raw[j] * r->raw[j];
+				pow_back += back * back;
+				v *= shim_m;
 			}
 
 			double *pw = r->guard + 2 * j;
@@ -1479,6 +1613,10 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			u[j] = blk[j * count + i] + v * g;
 		}
 
+		if (r->shim_on) {
+			onepole_lp(&r->shim_read, r->shim_guard_c, pow_read);
+			onepole_lp(&r->shim_back, r->shim_guard_c, pow_back);
+		}
 		if (measure) {
 			onepole_lp(&r->hold_level, r->guard_c, level);
 		} else {

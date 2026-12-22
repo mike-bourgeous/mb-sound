@@ -100,9 +100,10 @@ module MB
         # else +transport+'s (or the current transport's).  A +transport+
         # that isn't the Session's is read on its own (a clip source on a
         # transport of its own; seq-key-1).
-        def key_at(pos, transport = nil)
+        # +as_of+ as Session#planned_key_at takes it.
+        def key_at(pos, transport = nil, as_of: nil)
           session = Session.span&.session || Session.existing
-          return session.planned_key_at(pos) if session && (transport.nil? || session.transport.equal?(transport))
+          return session.planned_key_at(pos, as_of: as_of) if session && (transport.nil? || session.transport.equal?(transport))
           (transport || Sequence.current_transport).key_at(pos)
         end
 
@@ -124,8 +125,9 @@ module MB
           end
 
           # The source resolved for the key at timeline position +pos+.
-          def value_at(pos, frame: nil, transport: nil, stream: nil)
-            KeyFollow.resolve(@source, KeyFollow.key_at(pos, transport))
+          # +as_of+ is the position of the decision (see KeyFollow.key_at).
+          def value_at(pos, frame: nil, transport: nil, stream: nil, as_of: nil)
+            KeyFollow.resolve(@source, KeyFollow.key_at(pos, transport, as_of: as_of))
           end
 
           # True: Steer reads it for the cycle's start, not the decision

@@ -126,6 +126,7 @@ module MB
           @seen = nil
           @last_seen = []
           @comparing = nil
+          @lanes_from = nil # (#adopt_lane)
           @cables = []
           @same_sound = false
           @saved = Set.new
@@ -508,8 +509,15 @@ module MB
         # nodes read the same cells, matched by build order (the same
         # recorded calls in the same order; a lane of another shape raises,
         # the guard over the library's synths).
-        def adopt_lane(synth, outputs, idx, replan: false)
+        #
+        # +made+ is Tone.serial before the first of several lanes was built:
+        # an oscillator made before it (`l = 2.hz.lfo.at(400..1200)` outside
+        # the voices) is every lane's, so it keeps its range (#tone_cable).
+        # While lane 0 is adopted nothing else reads it yet, and handing its
+        # range to lane 0's parameter left the others -1..1.
+        def adopt_lane(synth, outputs, idx, replan: false, made: nil)
           return unless @inner || overriding?
+          @lanes_from = made
           @adopted[synth] = true
           order = Container.walk(Array(outputs))
           keys = keys_for(order)
@@ -535,7 +543,11 @@ module MB
           end
           legacy_paths!(keys, order) if idx == 0
           adopt_keyed(keys, replan: replan, order: order)
-          wire_member_cables(synth, idx, order)
+          # (adopting gave a filter's plain input a strip with a level)
+          strips = order.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
+          wire_member_cables(synth, idx, order | strips)
+        ensure
+          @lanes_from = nil
         end
 
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
@@ -550,13 +562,13 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
-              at = [node, pname]
-              kn.cables.each do |cb|
-                next unless cb.member? && cb.attached?
-
-                # (a second cable on the knob nests around the first: on its map node's base)
-                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
-                at = [l.map, :base] if l
+              at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
+              waiting = kn.waiting_cables
+              # (one that lands meanwhile is attached by now)
+              late = waiting.reject { |cb| cb.prepare_more(*at) }
+              (kn.cables + late).uniq.each do |cb|
+                # (a second cable on the knob goes inside the first's map node: MemberCable#place)
+                cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
               end
             end
           end
@@ -1285,6 +1297,13 @@ module MB
         # the panel or a signal holds the parameter.
         def place_override(node, d, path, kind, v, o, param)
           if (pk = GraphNode::Declared.knob_of(v))
+            # (this path's own cell, placed already: the other channel of a
+            # stereo call reads the same cable, `stereo.lp4(v.aftertouch.around(cut,
+            # 1.5.oct))`, whose set didn't load with the amount turned)
+            if pk.cell&.literal? && pk.cell.container.equal?(self) && pk.name.to_s == Name.join(@name, Container.normal(path)).to_s
+              note(path, kind, pk, node, d)
+              return true
+            end
             # (named: ux-test of live knobs M1b, friction 10)
             leaf = pk.name.to_s.delete_prefix("#{@name}/")
             raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
@@ -1365,6 +1384,7 @@ module MB
           t = GraphNode.climb_tee_tree(v)
           return nil unless t.is_a?(MB::Sound::Tone) && t.respond_to?(:range_cable!)
           return t.range_cable if t.range_cable
+          return nil if @lanes_from && t.serial <= @lanes_from
           tee = t.instance_variable_get(:@internal_tee)
           return nil unless v.is_a?(GraphNode::Tee::Branch) && tee && tee.branches.length == 1 && tee.branches[0].equal?(v)
 
