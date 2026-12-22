@@ -152,6 +152,95 @@ RSpec.describe('the knob walk', :aggregate_failures) do
     expect(awake(s)).to eq([:a])
   end
 
+  # (the adversarial review of this change, finding 1: the end of the span
+  # listed the knobs again, so one taken out meanwhile kept "read me in C")
+  it 'lets a knob taken out of the Session in the middle of a block move on in the graph still playing it' do
+    %i[woken all].each do |walk|
+      s = session(walk)
+      play(s)
+      3.times { s.process_buffer }
+      k = s.knob_named(:a)
+      k.set(0.0, frame: s.frame + 1000, smooth: 0) # (waiting: awake, and holding meanwhile)
+      s.process_buffer
+      gone = false
+      allow(s).to receive(:end_knob_spans).and_wrap_original { |m| s.drop_knobs([:a]) unless gone; gone = true; m.call }
+      12.times { s.process_buffer }
+      expect(k.plan_param_state[0]).to eq(0), "#{walk}: still read in C"
+      expect(k.value).to eq(0.0), walk.to_s
+    end
+  end
+
+  it 'lets the only knob go the same way, and keeps no knobs once there are none' do
+    s = session(:woken)
+    run(s) { knob :a, 0.5, range: 0.0..1.0; bg :p, 110.hz.sine * knob(:a), on: :now }
+    3.times { s.process_buffer }
+    k = s.knob_named(:a)
+    k.set(0.0, frame: s.frame + 1000, smooth: 0)
+    s.process_buffer
+    allow(s).to receive(:end_knob_spans).and_wrap_original { |m| s.drop_knobs([:a]) if s.knobs.key?(:a); m.call }
+    12.times { s.process_buffer }
+    expect(k.plan_param_state[0]).to eq(0)
+    expect(k.value).to eq(0.0)
+    expect(awake(s)).to eq([])
+    expect(s.instance_variable_get(:@walked_knobs)).to be_nil
+  end
+
+  it 'finds a knob renamed while it sleeps, woken in the middle of the rename' do
+    s = session(:check)
+    play(s)
+    3.times { s.process_buffer }
+    k = s.knob_named(:a)
+    names = s.instance_variable_get(:@names)
+    allow(names).to receive(:release).and_wrap_original { |m, *a|
+      s.process_buffer
+      k.controller_move(s.frame, 0.9, takeover: :jump)
+      s.process_buffer
+      m.call(*a)
+    }
+    s.send(:rename_knob, k, :z)
+    20.times { s.process_buffer }
+    expect(k.value).to be_within(1e-9).of(0.9)
+    expect(awake(s)).to eq([])
+  end
+
+  it 'moves a knob that another one\'s source turns on the block the full walk does' do
+    render_spied = lambda { |walk, first, second|
+      s = session(walk)
+      run(s) { knob first, 0.5, range: 0.0..1.0, smooth: 0; knob second, 0.5, range: 0.0..1.0, smooth: 0 }
+      a = s.knob_named(:a)
+      b = s.knob_named(:b)
+      run(s) { bg :p, 110.hz.saw * knob(:a) + 220.hz.sine * knob(:b), on: :now }
+      3.times { s.process_buffer }
+      n = 0
+      src = 2.hz.lfo.at(0.2..0.8).spy { |_| n += 1; b.set(0.1 * (n % 9), frame: s.frame) }
+      a.follow(src, frame: s.frame)
+      30.times.map { s.process_buffer.map(&:dup) }
+    }
+    [%i[a b], %i[b a]].each { |o| expect(render_spied.(:woken, *o)).to eq(render_spied.(:all, *o)), o.inspect }
+  end
+
+  it 'decides to sleep under the knob\'s lock, so a wake at that moment waits and is kept' do
+    s = session(:woken)
+    play(s)
+    3.times { s.process_buffer }
+    k = s.knob_named(:a)
+    k.set(0.7, frame: s.frame, smooth: 0)
+    t = nil
+    k.define_singleton_method(:resting?) do
+      r = super()
+      if r && t.nil?
+        t = Thread.new { controller_move(0, 0.2, takeover: :jump) }
+        Thread.pass until t.stop? # (waiting for the lock, or done without it)
+      end
+      r
+    end
+    s.process_buffer
+    t.join
+    expect(k.awake?).to be(true)
+    20.times { s.process_buffer }
+    expect(k.value).to be_within(1e-9).of(0.2)
+  end
+
   it 'loses no wake from another thread' do
     s = session(:check)
     play(s)

@@ -671,9 +671,11 @@ module MB
             @knobs[name] = k
             @knob_generation += 1
             @snapshots.transform_values! { |snap| snap.key?(old) ? snap.to_h { |n, v| [n == old ? name : n, v] }.freeze : snap }
+            # (with its place in the Hash: a wake in between looked for it
+            # under the old name and dropped it, #list_woken_knobs)
+            k.respec(name: name)
           }
           @names.release(old)
-          k.respec(name: name)
           puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live?
         end
 
@@ -1341,16 +1343,30 @@ module MB
         # moves, not for what it holds.
         def advance_knobs(frame, count)
           @knob_frame = frame
-          gather_awake_knobs
-          @awake_knobs.each { |k| k.begin_span(frame, count) }
+          Knobs.walk == :check ? check_awake_knobs : list_awake_knobs(Knobs.walk == :all)
+          list = @awake_knobs
+          i = 0
+          while i < list.length
+            k = list[i]
+            k.begin_span(frame, count)
+            # (a knob woken by what this one reads begins too if its turn is
+            # still to come)
+            list_woken_knobs unless @woken_knobs.empty?
+            i += 1
+            i += 1 while (x = list[i]) && x.walk_order <= k.walk_order
+          end
         end
 
-        # Ends the span of the knobs awake (woken meanwhile too: plans read
-        # those in Ruby until the next span); those that came to rest leave
-        # the walk.
+        # Ends the span of the knobs that began it, ones taken out of the
+        # Session meanwhile too (a graph may still play them, and plans would
+        # go on reading their number in C), and of those woken since: plans
+        # read them in Ruby until the next span.  Those that came to rest
+        # leave the walk.
         def end_knob_spans
-          gather_awake_knobs
+          list_woken_knobs unless @woken_knobs.empty?
           list = @awake_knobs
+          return if list.empty?
+
           kept = 0
           list.each do |k|
             next if k.end_span
@@ -1358,17 +1374,16 @@ module MB
             kept += 1
           end
           list.pop while list.length > kept
+          return unless @knobs.empty?
+
+          # (nothing begins until there are knobs again: none kept for it)
+          list.clear
+          @walked_knobs = nil
         end
 
         # Brings @awake_knobs (the render thread's, in the order of the
         # knobs Hash) up to date: made again when knobs came or went, else
         # the knobs woken since.
-        def gather_awake_knobs
-          return check_awake_knobs if Knobs.walk == :check
-
-          list_awake_knobs(Knobs.walk == :all)
-        end
-
         def list_awake_knobs(all = false)
           list = @awake_knobs
           if all || !@walked_knobs.equal?(@knobs) || @walked_generation != @knob_generation
@@ -1387,9 +1402,20 @@ module MB
               }
             }
           end
+          list_woken_knobs unless @woken_knobs.empty?
+        end
+
+        # Puts the knobs woken since the last look in their places.
+        def list_woken_knobs
+          list = @awake_knobs
           until @woken_knobs.empty?
             k = @woken_knobs.pop
-            next unless @knob_lock.synchronize { @knobs[k.name].equal?(k) } # (dropped since)
+            unless @knob_lock.synchronize { @knobs[k.name].equal?(k) }
+              # (taken out of the Session: a graph still playing it reads it
+              # in Ruby from here on)
+              k.end_span
+              next
+            end
             at = list.bsearch_index { |x| x.walk_order >= k.walk_order } || list.length
             list.insert(at, k) unless list[at].equal?(k)
           end
