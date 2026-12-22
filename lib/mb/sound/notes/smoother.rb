@@ -154,14 +154,32 @@ module MB
           length ||= nil
           return if length == @length
 
+          raise ArgumentError, 'Curve smoothing needs a length (not a Range or nil)' if @curve && (length.nil? || length.is_a?(Range))
+          raise ArgumentError, 'Damped smoothing needs a length (not a Range or nil)' if @damped && (length.nil? || length.is_a?(Range))
+
+          go_on { @length = length }
+        end
+
+        # Changes the curve, or to or from the damped kernel, while running,
+        # as #length= changes the length.
+        def change_kernel(curve: @curve, damped: @damped)
+          curve = MB::Sound::Curve.from(curve)
+          raise ArgumentError, 'Smoothing is damped or follows a curve, not both' if damped && curve
+          raise ArgumentError, 'Curve or damped smoothing needs a length (not a Range or nil)' if (damped || curve) && (@length.nil? || adaptive?)
+
+          go_on {
+            @curve = curve
+            @damped = damped ? true : false
+          }
+        end
+
+        # Takes the settings the block changes, going on from the output.
+        private def go_on
           if @state
             y = current_output
             last = @state[1]
           end
-          raise ArgumentError, 'Curve smoothing needs a length (not a Range or nil)' if @curve && (length.nil? || length.is_a?(Range))
-          raise ArgumentError, 'Damped smoothing needs a length (not a Range or nil)' if @damped && (length.nil? || length.is_a?(Range))
-
-          @length = length
+          yield
           @state = nil
           self.sample_rate = @rate
           return unless y

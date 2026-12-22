@@ -12,6 +12,7 @@ MB::Sound::NodeTraits.attach(MB::Sound::GraphNode)
 require_relative 'graph_node/nameable'
 require_relative 'graph_node/traversable'
 require_relative 'graph_node/declared'
+require_relative 'graph_node/declared_time'
 require_relative 'graph_node/node_output'
 require_relative 'graph_node/multi_output'
 require_relative 'graph_node/ports'
