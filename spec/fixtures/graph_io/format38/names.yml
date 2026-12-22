@@ -1,0 +1,345 @@
+---
+contract:
+  MB::Sound::GraphNode::FourPole lp4: >-
+    amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape amp_env/segment[2]/curve
+    amp_env/segment[2]/shape amp_env/sustain amp_env/velocity_high amp_env/velocity_low amp_env/velocity_scale lp4/compensation lp4/cutoff lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode
+    lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning saw/phase synth/glide_mode synth/same_key
+  MB::Sound::Notes::KeyedTone wavetable: wavetable/phase wavetable/scan wavetable/scan_wrap
+  MB::Sound::GraphNode::MapNode lp4: >-
+    lp4/compensation lp4/cutoff lp4/cutoff/env.amount lp4/cutoff/env/attack lp4/cutoff/env/decay lp4/cutoff/env/hold_last lp4/cutoff/env/legato lp4/cutoff/env/release lp4/cutoff/env/retrigger lp4/cutoff/env/segment[0]/curve
+    lp4/cutoff/env/segment[0]/shape lp4/cutoff/env/segment[1]/curve lp4/cutoff/env/segment[1]/shape lp4/cutoff/env/segment[2]/curve lp4/cutoff/env/segment[2]/shape lp4/cutoff/env/sustain lp4/cutoff/env/velocity_high
+    lp4/cutoff/env/velocity_low lp4/cutoff/env/velocity_scale lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning saw/phase
+  MB::Sound::GraphNode::Strip mix: mix/saw.level mix/square.level saw/phase square/phase
+  MB::Sound::GraphNode::FilterBank filter_bank: >-
+    filter_bank/band[0]/frequency filter_bank/band[0]/gain filter_bank/band[0]/response filter_bank/band[0]/type filter_bank/band[0]/width filter_bank/band[1]/frequency filter_bank/band[1]/gain filter_bank/band[1]/response
+    filter_bank/band[1]/type filter_bank/band[1]/width filter_bank/normalize saw/phase
+  MB::Sound::Notes::NoteEnvelope env: >-
+    env/attack env/decay env/hold_last env/legato env/release env/retrigger env/segment[0]/curve env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape
+    env/sustain env/velocity_high env/velocity_low env/velocity_scale saw/phase
+  MB::Sound::Envelope env: >-
+    env/hold env/hold_last env/segment[0]/curve env/segment[0]/level env/segment[0]/shape env/segment[0]/time env/segment[1]/curve env/segment[1]/level env/segment[1]/shape env/segment[1]/time env/segment[2]/curve
+    env/segment[2]/level env/segment[2]/shape env/segment[2]/time saw/phase
+  MB::Sound::Notes::Glide glide: glide/legato glide/overshoot glide/time saw/phase
+  MB::Sound::Tone wavetable: wavetable/frequency wavetable/scan wavetable/scan_wrap
+  MB::Sound::GraphNode::Flanger flanger: flanger/delay flanger/depth flanger/feedback flanger/mix flanger/noise flanger/range flanger/rate saw/phase
+effects:
+  MB::Sound::Filter::Delay delay: >-
+    amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape amp_env/segment[2]/curve
+    amp_env/segment[2]/shape amp_env/sustain amp_env/velocity_high amp_env/velocity_low amp_env/velocity_scale delay/delay delay/dry delay/interpolation delay/smooth delay/wet saw/phase synth/glide_mode
+    synth/same_key
+  MB::Sound::GraphNode::DelaySettings delay: delay/delay delay/dry delay/feedback delay/interpolation delay/smooth delay/wet saw/phase
+  MB::Sound::GraphNode::DelaySettings delay 2: >-
+    delay/delay delay/feedback delay/interpolation delay/lp4/compensation delay/lp4/cutoff delay/lp4/drive delay/lp4/drive_makeup delay/lp4/drive_mode delay/lp4/input/sample_wrapper.level delay/lp4/mode
+    delay/lp4/resonance delay/lp4/resonance_curve delay/lp4/self_oscillate delay/lp4/tuning delay/mix delay/smooth saw/phase
+  MB::Sound::GraphNode::DelaySettings delay 3: >-
+    delay/delay delay/dry delay/feedback delay/interpolation delay/lp4/compensation delay/lp4/cutoff delay/lp4/drive delay/lp4/drive_makeup delay/lp4/drive_mode delay/lp4/input/sample_wrapper.level delay/lp4/mode
+    delay/lp4/resonance delay/lp4/resonance_curve delay/lp4/self_oscillate delay/lp4/tuning delay/smooth delay/softclip/antialias delay/softclip/limit delay/softclip/threshold delay/wet saw/phase
+  MB::Sound::GraphNode::HaasSettings haas: haas/level haas/time saw/phase
+  MB::Sound::GraphNode::PingPongSettings ping_pong: ping_pong/dry ping_pong/feedback ping_pong/high_cut ping_pong/interpolation ping_pong/low_cut ping_pong/spread ping_pong/time ping_pong/wet saw/phase
+  MB::Sound::GraphNode::DualDelaySettings dual_delay: dual_delay/feedback dual_delay/interpolation dual_delay/left dual_delay/level dual_delay/low_cut dual_delay/mix dual_delay/right saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Compress compress: >-
+    compress/attack compress/auto_makeup compress/detector compress/hold compress/knee compress/makeup compress/max_gain compress/mix compress/ratio compress/release compress/rms compress/threshold compress/upward_attack
+    compress/upward_ratio compress/upward_threshold saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Compress compress 2: compress/attack compress/auto_makeup compress/detector compress/hold compress/knee compress/makeup compress/mix compress/ratio compress/release
+    compress/rms compress/threshold saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Expand expand: expand/attack expand/detector expand/hold expand/knee expand/makeup expand/mix expand/range expand/ratio expand/release expand/rms expand/threshold
+    saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::NoiseGate noise_gate: >-
+    noise_gate/attack noise_gate/detector noise_gate/hold noise_gate/knee noise_gate/makeup noise_gate/mix noise_gate/range noise_gate/ratio noise_gate/release noise_gate/rms noise_gate/threshold saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Duck duck: duck/amount duck/attack duck/detector duck/hold duck/knee duck/release duck/rms duck/threshold saw/phase sine/frequency
+  MB::Sound::GraphNode::DynamicsSettings::Swell swell: saw/phase sine/frequency swell/amount swell/attack swell/detector swell/hold swell/knee swell/release swell/rms swell/threshold
+  MB::Sound::GraphNode::DynamicsSettings::Compand compand: >-
+    compand/attack compand/auto_makeup compand/detector compand/hold compand/interpolation compand/makeup compand/max_gain compand/min_gain compand/mix compand/release compand/rms compand/upward_attack
+    saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Limit limit: limit/ceiling limit/release saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Transients transients: saw/phase transients/attack transients/attack_time transients/release transients/sustain transients/sustain_time
+  MB::Sound::GraphNode::DynamicsSettings::MonoBelow mono_below: haas/level haas/time mono_below/frequency saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Ride ride: ride/down ride/gate ride/range ride/target ride/up saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Ride ride 2: ride/down ride/gate ride/range ride/target ride/up saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Squeeze squeeze: saw/phase squeeze/depth squeeze/downward squeeze/gain squeeze/max_gain squeeze/split[0]/frequency squeeze/split[1]/frequency squeeze/time squeeze/upward
+  MB::Sound::GraphNode::DynamicsSettings::Squeeze squeeze 2: saw/phase squeeze/depth squeeze/downward squeeze/gain squeeze/max_gain squeeze/split[0]/frequency squeeze/split[1]/frequency squeeze/time squeeze/upward
+  MB::Sound::GraphNode::RoomSmash room_smash: room_smash/blend room_smash/drive room_smash/punch room_smash/room room_smash/smash saw/phase
+  MB::Sound::GraphNode::TremoloSettings tremolo: saw/phase tremolo/depth tremolo/floor tremolo/law tremolo/mix tremolo/rate
+  MB::Sound::GraphNode::TremoloSettings tremolo 2: saw/phase tremolo/depth tremolo/floor tremolo/law tremolo/mix tremolo/rate
+  MB::Sound::GraphNode::FrequencyShifter freq_shift: freq_shift/direction freq_shift/hz freq_shift/mix saw/phase
+  MB::Sound::GraphNode::FreqShiftSettings freq_shift: freq_shift/back freq_shift/hz freq_shift/mix freq_shift/softclip/antialias freq_shift/softclip/limit freq_shift/softclip/threshold saw/phase
+  MB::Sound::GraphNode::PhaserSettings phaser: phaser/center phaser/depth phaser/feedback phaser/mix phaser/range phaser/rate saw/phase
+  MB::Sound::GraphNode::PhaserSettings phaser 2: phaser/depth phaser/feedback phaser/level phaser/mix phaser/oscillate phaser/pitch phaser/range phaser/rate saw/phase
+  MB::Sound::GraphNode::Rotary rotary: rotary/crossover rotary/doppler rotary/drum rotary/horn rotary/mix rotary/speed rotary/tremolo saw/phase
+  MB::Sound::GraphNode::Rotary rotary 2: rotary/crossover rotary/doppler rotary/drum rotary/horn rotary/mix rotary/speed rotary/tremolo saw/phase
+  MB::Sound::GraphNode::Rotary rotary 3: rotary/crossover rotary/doppler rotary/drum rotary/horn rotary/mix rotary/speed rotary/tremolo saw/phase
+  MB::Sound::GraphNode::TapeEchoSettings tape_echo: saw/phase tape_echo/drive tape_echo/feedback tape_echo/low_cut tape_echo/mix tape_echo/time tape_echo/tone tape_echo/wow
+  MB::Sound::GraphNode::TapeEchoSettings tape_echo 2: saw/phase tape_echo/drive tape_echo/feedback tape_echo/low_cut tape_echo/mix tape_echo/spread tape_echo/time tape_echo/tone tape_echo/wow
+  MB::Sound::GraphNode::ChorusSettings chorus: chorus/interpolation chorus/mix chorus/rate saw/phase
+  MB::Sound::GraphNode::ChorusSettings chorus 2: chorus/dry chorus/interpolation chorus/rate chorus/wet saw/phase
+  MB::Sound::GraphNode::ConvolveSettings convolve: convolve/dry convolve/wet saw/phase
+  MB::Sound::GraphNode::ConvolveSettings convolve 2: convolve/mix saw/phase
+  MB::Sound::GraphNode::ReverbSettings reverb: reverb/crush reverb/diffusion_shift reverb/drive reverb/dry reverb/duck reverb/freeze reverb/highpass reverb/level reverb/predelay reverb/shift reverb/shimmer
+    reverb/threshold reverb/wet saw/phase
+  MB::Sound::GraphNode::ReverbSettings reverb 2: reverb/crush reverb/diffusion_shift reverb/drive reverb/freeze reverb/gate reverb/level reverb/lowpass reverb/mix reverb/shift reverb/shimmer reverb/threshold
+    saw/phase
+  MB::Sound::GraphNode::ReverbSettings reverb 3: reverb/crush reverb/diffusion_shift reverb/drive reverb/freeze reverb/level reverb/mix reverb/shift reverb/shimmer reverb/threshold saw/phase
+  MB::Sound::GraphNode::MultitapSettings multitap: multitap/interpolation multitap/tap[0]/time multitap/tap[1]/time saw/phase
+  MB::Sound::GraphNode::MultitapSettings multitap 2: multitap/feedback multitap/interpolation multitap/tap[0]/time multitap/tap[1]/time saw/phase
+  MB::Sound::GraphNode::MultitapSettings multitap 3: multitap/interpolation multitap/tap[0]/gain multitap/tap[0]/time multitap/tap[1]/gain multitap/tap[1]/time saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Bands bands: bands/edge[0]/frequency bands/edge[1]/frequency saw/phase softclip/antialias softclip/limit softclip/threshold
+  MB::Sound::GraphNode::PhaserSettings phaser 3: phaser/above phaser/center phaser/depth phaser/feedback phaser/mix phaser/range phaser/rate saw/phase
+filters:
+  MB::Sound::Filter::SVF filter: >-
+    amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape amp_env/segment[2]/curve
+    amp_env/segment[2]/shape amp_env/sustain amp_env/velocity_high amp_env/velocity_low amp_env/velocity_scale filter/cutoff filter/filter_type filter/quality filter/response saw/phase synth/glide_mode
+    synth/same_key
+  MB::Sound::Filter::SVF filter 2: filter/cutoff filter/filter_type filter/gain filter/quality saw/phase
+  MB::Sound::Filter::SVF filter 3: filter/cutoff filter/resonance filter/response saw/phase
+  MB::Sound::Filter::SVF lp1: lp1/cutoff lp1/filter_type lp1/response saw/phase
+  MB::Sound::Filter::SVF filter 4: filter/cutoff filter/filter_type filter/quality filter/response saw/phase
+  MB::Sound::Filter::SVF filter 5: filter/cutoff filter/filter_type filter/quality filter/response saw/phase
+  MB::Sound::Filter::SVF filter 6: filter/cutoff filter/filter_type filter/quality filter/response saw/phase
+  MB::Sound::Filter::SVF filter 7: filter/cutoff filter/resonance filter/response saw/phase
+  MB::Sound::Filter::SVF filter 8: filter/cutoff filter/filter_type filter/gain saw/phase
+  MB::Sound::Filter::Cookbook filter: filter/cutoff filter/filter_type filter/gain filter/quality saw/phase
+  MB::Sound::Filter::Cookbook filter 2: filter/cutoff filter/resonance saw/phase
+  MB::Sound::Filter::FirstOrder filter: filter/cutoff filter/filter_type saw/phase
+  MB::Sound::Filter::Butterworth filter: filter/cutoff filter/filter_type saw/phase
+  MB::Sound::Filter::LinearFollower clip_rate: clip_rate/absolute clip_rate/max_fall clip_rate/max_rise square/phase
+  MB::Sound::Filter::Smooth smooth: smooth/keep_up smooth/length square/phase
+  MB::Sound::Filter::Smooth smooth 2: smooth/curve smooth/length square/phase
+  MB::Sound::GraphNode::Shaper softclip: saw/phase softclip/antialias softclip/limit softclip/threshold
+  MB::Sound::GraphNode::Shaper asoftclip: asoftclip/antialias asoftclip/limit asoftclip/threshold saw/phase
+  MB::Sound::GraphNode::Shaper clip: clip/antialias clip/max clip/min saw/phase
+  MB::Sound::GraphNode::Shaper quantize: quantize/antialias quantize/increment saw/phase
+  MB::Sound::GraphNode::Decimator decimate: decimate/interpolation decimate/jitter decimate/mix decimate/rate saw/phase
+  MB::Sound::GraphNode::Decimator decimate 2: decimate/interpolation decimate/jitter decimate/mix decimate/rate saw/phase
+  MB::Sound::GraphNode::Crusher crush: crush/bits crush/interpolation crush/jitter crush/mix crush/rate saw/phase
+  MB::Sound::GraphNode::Crusher crush 2: crush/bits crush/mix saw/phase
+  MB::Sound::GraphNode::Resonator ping: mix/ping.level mix/sine.level ping/decay ping/freq ping/phase sine/phase
+  MB::Sound::GraphNode::Inertia inertia: inertia/rate saw/phase
+  MB::Sound::GraphNode::Derivative derivative: derivative/mode derivative/per sine/phase
+  MB::Sound::GraphNode::Integral integral: integral/high integral/leak integral/low integral/per square/phase
+  MB::Sound::GraphNode::Within within: within/high within/low
+  MB::Sound::GraphNode::SampleHold lp4/cutoff/sample_hold: >-
+    lp4/compensation lp4/cutoff/sample_hold/high lp4/cutoff/sample_hold/low lp4/cutoff/square/frequency lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance lp4/resonance_curve
+    lp4/self_oscillate lp4/tuning saw/phase
+  MB::Sound::GraphNode::Quantize aquantize: aquantize/increment saw/phase
+  MB::Sound::GraphNode::ModalResonator resonate: resonate/beat resonate/decay resonate/freq
+  MB::Sound::GraphNode::ModalResonator resonate 2: resonate/beat resonate/decay resonate/freq resonate/glide resonate/glide_time resonate/spread saw/phase
+  MB::Sound::GraphNode::ModalResonator resonate 3: resonate/decay resonate/glide resonate/glide_time
+  MB::Sound::GraphNode::ChannelMixer::Pan pan: pan/law pan/position saw/phase
+  MB::Sound::GraphNode::ChannelMixer::Balance balance: >-
+    balance/law balance/position lp4/compensation lp4/cutoff lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/synth.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning saw/phase
+  MB::Sound::GraphNode::ChannelMixer::Width width: lp4/compensation lp4/cutoff lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/synth.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate
+    lp4/tuning saw/phase width/amount
+  MB::Sound::GraphNode::ChannelMixer::Position position: position/law position/x position/y saw/phase
+  MB::Sound::GraphNode::ChannelMixer::Matrix matrix: >-
+    lp4/compensation lp4/cutoff lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/synth.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning matrix/cell[0]/gain matrix/cell[1]/gain
+    matrix/cell[2]/gain matrix/cell[3]/gain saw/phase
+  MB::Sound::GraphNode::FourPole lp4: lp4/compensation lp4/cutoff lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning saw/phase
+  MB::Sound::GraphNode::FourPole lp4 2: lp4/clip lp4/compensation lp4/cutoff lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning
+    saw/phase
+  MB::Sound::GraphNode::FourPole diode: diode/compensation diode/cutoff diode/drive diode/drive_makeup diode/drive_mode diode/input/saw.level diode/normalize diode/resonance diode/resonance_curve diode/self_oscillate
+    diode/tuning saw/phase
+  MB::Sound::GraphNode::FourPole filter: >-
+    filter/compensation filter/cutoff filter/drive filter/drive_makeup filter/drive_mode filter/input/saw.level filter/mode filter/resonance filter/resonance_curve filter/self_oscillate filter/tuning saw/phase
+  MB::Sound::GraphNode::FilterBank filter_bank: >-
+    filter_bank/band[0]/frequency filter_bank/band[0]/gain filter_bank/band[0]/pan filter_bank/band[0]/response filter_bank/band[0]/type filter_bank/band[0]/width filter_bank/band[1]/frequency filter_bank/band[1]/gain
+    filter_bank/band[1]/pan filter_bank/band[1]/response filter_bank/band[1]/type filter_bank/band[1]/width filter_bank/normalize filter_bank/pan_law saw/phase
+  MB::Sound::GraphNode::FilterBank bandpass_series: bandpass_series/fundamental_hz bandpass_series/gain bandpass_series/normalize bandpass_series/ratio bandpass_series/width saw/phase
+  MB::Sound::GraphNode::FilterBank peq: peq/band[0]/frequency peq/band[0]/gain peq/band[0]/type peq/band[0]/width peq/band[1]/frequency peq/band[1]/gain peq/band[1]/type peq/band[1]/width saw/phase
+  MB::Sound::GraphNode::Formant formant: formant/morph formant/normalize formant/shift formant/voice formant/width saw/phase
+  MB::Sound::GraphNode::CurveShaper ease: ease/antialias ease/curve ease/edges ease/in_high ease/in_low ease/out_high ease/out_low ease/symmetric saw/phase
+  MB::Sound::GraphNode::CurveShaper aease: aease/antialias aease/edges aease/in_high aease/in_low aease/out_high aease/out_low aease/overshoot aease/symmetric saw/phase
+  MB::Sound::GraphNode::DbShaper shape_db: saw/phase shape_db/above shape_db/antialias shape_db/below shape_db/interpolation shape_db/mix
+  MB::Sound::GraphNode::Chebyshev chebyshev: >-
+    chebyshev/drive chebyshev/h1 chebyshev/h10 chebyshev/h11 chebyshev/h12 chebyshev/h13 chebyshev/h14 chebyshev/h15 chebyshev/h2 chebyshev/h3 chebyshev/h4 chebyshev/h5 chebyshev/h6 chebyshev/h7 chebyshev/h8
+    chebyshev/h9 sine/phase
+  MB::Sound::GraphNode::BlendMethods blend: >-
+    blend/lp4/compensation blend/lp4/cutoff blend/lp4/drive blend/lp4/drive_makeup blend/lp4/drive_mode blend/lp4/input/saw.level blend/lp4/mode blend/lp4/resonance blend/lp4/resonance_curve blend/lp4/self_oscillate
+    blend/lp4/tuning blend/mix blend/saw/phase
+  MB::Sound::GraphNode::Wavesets wavesets: saw/phase wavesets/multiply wavesets/omit_chance wavesets/repeat wavesets/reverse_chance
+  MB::Sound::GraphNode::Wavesets wavesets 2: >-
+    saw/phase wavesets/band_high wavesets/band_low wavesets/envelope wavesets/envelope_units wavesets/multiply wavesets/omit_chance wavesets/quirk wavesets/repeat wavesets/reverse_chance wavesets/substitute
+  MB::Sound::GraphNode::TornWoofer torn_woofer: >-
+    saw/phase torn_woofer/cap torn_woofer/chuffs torn_woofer/cone torn_woofer/damage torn_woofer/drive torn_woofer/flaps torn_woofer/hole torn_woofer/pops torn_woofer/port torn_woofer/rub torn_woofer/screech
+    torn_woofer/stop torn_woofer/wind
+sounds:
+  init: >-
+    am amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape
+    amp_env/segment[2]/curve amp_env/segment[2]/shape amp_env/sustain amp_env/velocity_high amp_env/velocity_low amp_env/velocity_scale attack cutoff decay fdecay fenv filter/compensation filter/cutoff
+    filter/cutoff/env.amount filter/cutoff/env/attack filter/cutoff/env/decay filter/cutoff/env/hold_last filter/cutoff/env/legato filter/cutoff/env/release filter/cutoff/env/retrigger filter/cutoff/env/segment[0]/curve
+    filter/cutoff/env/segment[0]/shape filter/cutoff/env/segment[1]/curve filter/cutoff/env/segment[1]/shape filter/cutoff/env/segment[2]/curve filter/cutoff/env/segment[2]/shape filter/cutoff/env/sustain
+    filter/cutoff/env/velocity_high filter/cutoff/env/velocity_low filter/cutoff/env/velocity_scale filter/cutoff/keytrack.amount filter/drive filter/drive_makeup filter/drive_mode filter/input/osc1.level
+    filter/input/osc2.level filter/mode filter/resonance filter/resonance_curve filter/self_oscillate filter/tuning fm glide level1 level2 osc1/glide/legato osc1/glide/overshoot osc1/glide/time osc1/phase
+    osc1/scan osc1/scan_wrap osc2/gain osc2/gain/am.amount osc2/gain/osc1.amount osc2/phase osc2/scan osc2/scan_wrap release resonance sustain sync synth/glide_mode synth/same_key tune2 wave1 wave2
+  acid: >-
+    cutoff diode/compensation diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/decay/accent.amount diode/cutoff/acid_env/decay/accent/threshold diode/cutoff/acid_env/hold_last
+    diode/cutoff/acid_env/legato diode/cutoff/acid_env/release diode/cutoff/acid_env/retrigger diode/cutoff/acid_env/segment[0]/curve diode/cutoff/acid_env/segment[0]/shape diode/cutoff/acid_env/segment[1]/curve
+    diode/cutoff/acid_env/segment[1]/shape diode/cutoff/acid_env/segment[2]/curve diode/cutoff/acid_env/segment[2]/shape diode/cutoff/acid_env/sustain diode/cutoff/acid_env/velocity_high diode/cutoff/acid_env/velocity_low
+    diode/cutoff/acid_env/velocity_scale diode/cutoff/clip/antialias diode/cutoff/clip/max diode/cutoff/clip/min diode/cutoff/mix/accent_sweep.level diode/cutoff/mix/acid_env.level diode/cutoff/sample_wrapper/cutoff
+    diode/cutoff/sample_wrapper/filter_type diode/drive diode/drive_makeup diode/drive_mode diode/input/saw.level diode/normalize diode/resonance diode/resonance_curve diode/tuning drive env/attack env/decay
+    env/hold_last env/legato env/release env/retrigger env/segment[0]/curve env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape env/sustain env/velocity_high
+    env/velocity_low env/velocity_scale env_mod filter/cutoff filter/filter_type filter/quality filter/response glide glide/legato glide/overshoot glide/time mix/accent.level mix/accent_sweep.level saw/phase
+    softclip/antialias softclip/limit softclip/threshold synth/legato synth/priority synth/same_key
+  bar: decay resonate/decay synth/glide_mode synth/same_key
+  house_bass: >-
+    body cutoff env env/attack env/decay env/hold_last env/legato env/release env/retrigger env/segment[0]/curve env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape
+    env/sustain env/velocity_high env/velocity_low env/velocity_scale filter_decay lp4/compensation lp4/cutoff/env/attack lp4/cutoff/env/decay lp4/cutoff/env/hold_last lp4/cutoff/env/legato lp4/cutoff/env/release
+    lp4/cutoff/env/retrigger lp4/cutoff/env/segment[0]/curve lp4/cutoff/env/segment[0]/shape lp4/cutoff/env/segment[1]/curve lp4/cutoff/env/segment[1]/shape lp4/cutoff/env/segment[2]/curve lp4/cutoff/env/segment[2]/shape
+    lp4/cutoff/env/sustain lp4/cutoff/env/velocity_high lp4/cutoff/env/velocity_low lp4/cutoff/env/velocity_scale lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance lp4/resonance_curve
+    lp4/self_oscillate lp4/tuning mix/lp4.level mix/sine.level saw/phase sine/phase softclip/antialias softclip/limit softclip/threshold sustain synth/legato synth/priority synth/same_key
+  jungle_keys: >-
+    amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape amp_env/segment[2]/curve
+    amp_env/segment[2]/shape amp_env/sustain amp_env/velocity_high amp_env/velocity_low amp_env/velocity_scale decay env/attack env/decay env/hold_last env/legato env/release env/retrigger env/segment[0]/curve
+    env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape env/sustain env/velocity_high env/velocity_low env/velocity_scale filter/cutoff filter/filter_type
+    filter/quality filter/response mix/sine.level mix/sine[1].level mix/sine[2].level pan/law pan/position/lfo/amplitude pan/position/lfo/frequency reverb/crush reverb/diffusion_shift reverb/drive reverb/freeze
+    reverb/level reverb/mix reverb/shift reverb/shimmer reverb/threshold sine/phase_mod/env/attack sine/phase_mod/env/decay sine/phase_mod/env/hold_last sine/phase_mod/env/legato sine/phase_mod/env/release
+    sine/phase_mod/env/retrigger sine/phase_mod/env/segment[0]/curve sine/phase_mod/env/segment[0]/shape sine/phase_mod/env/segment[1]/curve sine/phase_mod/env/segment[1]/shape sine/phase_mod/env/segment[2]/curve
+    sine/phase_mod/env/segment[2]/shape sine/phase_mod/env/sustain sine/phase_mod/env/velocity_high sine/phase_mod/env/velocity_low sine/phase_mod/env/velocity_scale sine[1]/phase_mod/env/attack sine[1]/phase_mod/env/decay
+    sine[1]/phase_mod/env/hold_last sine[1]/phase_mod/env/legato sine[1]/phase_mod/env/release sine[1]/phase_mod/env/retrigger sine[1]/phase_mod/env/segment[0]/curve sine[1]/phase_mod/env/segment[0]/shape
+    sine[1]/phase_mod/env/segment[1]/curve sine[1]/phase_mod/env/segment[1]/shape sine[1]/phase_mod/env/segment[2]/curve sine[1]/phase_mod/env/segment[2]/shape sine[1]/phase_mod/env/sustain sine[1]/phase_mod/env/velocity_high
+    sine[1]/phase_mod/env/velocity_low sine[1]/phase_mod/env/velocity_scale sine[1]/phase_mod/sine/transpose sine[2]/transpose softclip/antialias softclip/limit softclip/threshold synth/glide_mode synth/same_key
+  dnb_reese: >-
+    cutoff drive env/attack env/decay env/hold_last env/legato env/release env/retrigger env/segment[0]/curve env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape
+    env/sustain env/velocity_high env/velocity_low env/velocity_scale glide glide/legato glide/overshoot glide/time lfo_bars lfo_depth low_cut lp4/compensation lp4/drive lp4/drive_makeup lp4/drive_mode
+    lp4/input/unison.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning resonance sample_wrapper/cutoff sample_wrapper/filter_type sample_wrapper/quality sample_wrapper/response
+    sample_wrapper[1]/cutoff sample_wrapper[1]/filter_type sample_wrapper[1]/quality sample_wrapper[1]/response shaper/antialias shaper/limit shaper/threshold synth/legato synth/priority synth/same_key
+  fm_ep: >-
+    decay env/attack env/decay env/hold_last env/legato env/release env/retrigger env/segment[0]/curve env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape
+    env/sustain env/velocity_high env/velocity_low env/velocity_scale env[1]/attack env[1]/hold_last env[1]/legato env[1]/release env[1]/retrigger env[1]/segment[0]/curve env[1]/segment[0]/shape env[1]/segment[1]/curve
+    env[1]/segment[1]/shape env[1]/segment[2]/curve env[1]/segment[2]/shape env[1]/sustain env[1]/velocity_high env[1]/velocity_low env[1]/velocity_scale env[2]/attack env[2]/decay env[2]/hold_last env[2]/legato
+    env[2]/release env[2]/retrigger env[2]/segment[0]/curve env[2]/segment[0]/shape env[2]/segment[1]/curve env[2]/segment[1]/shape env[2]/segment[2]/curve env[2]/segment[2]/shape env[2]/sustain env[2]/velocity_high
+    env[2]/velocity_low env[2]/velocity_scale filter/cutoff filter/filter_type filter/quality filter/response index mix/sine.level mix/sine[1].level mix[1]/env.level mix[1]/env[1].level ratio release sine/phase
+    sine/phase_mod sine/phase_mod/env/attack sine/phase_mod/env/decay sine/phase_mod/env/hold_last sine/phase_mod/env/legato sine/phase_mod/env/release sine/phase_mod/env/retrigger sine/phase_mod/env/segment[0]/curve
+    sine/phase_mod/env/segment[0]/shape sine/phase_mod/env/segment[1]/curve sine/phase_mod/env/segment[1]/shape sine/phase_mod/env/segment[2]/curve sine/phase_mod/env/segment[2]/shape sine/phase_mod/env/sustain
+    sine/phase_mod/env/velocity_high sine/phase_mod/env/velocity_low sine/phase_mod/env/velocity_scale sine/phase_mod/tone.amount sine[1]/phase sine[1]/phase_mod sine[1]/phase_mod/env/attack sine[1]/phase_mod/env/decay
+    sine[1]/phase_mod/env/hold_last sine[1]/phase_mod/env/legato sine[1]/phase_mod/env/release sine[1]/phase_mod/env/retrigger sine[1]/phase_mod/env/segment[0]/curve sine[1]/phase_mod/env/segment[0]/shape
+    sine[1]/phase_mod/env/segment[1]/curve sine[1]/phase_mod/env/segment[1]/shape sine[1]/phase_mod/env/segment[2]/curve sine[1]/phase_mod/env/segment[2]/shape sine[1]/phase_mod/env/sustain sine[1]/phase_mod/env/velocity_high
+    sine[1]/phase_mod/env/velocity_low sine[1]/phase_mod/env/velocity_scale sine[1]/phase_mod/tone.amount sine[1]/phase_mod/tone/frequency/freq.amount synth/glide_mode synth/same_key tine
+  ambient_bowl: >-
+    decay mix/node_sequence.level mix/reverb.level pan/law pan/position resonate/beat resonate/decay resonate/freq resonate/freq/freq.amount reverb/crush reverb/diffusion_shift reverb/drive reverb/dry reverb/freeze
+    reverb/level reverb/predelay reverb/shift reverb/shimmer reverb/threshold reverb/wet space synth/glide_mode synth/same_key
+  funk_choir: >-
+    amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape amp_env/segment[2]/curve
+    amp_env/segment[2]/shape amp_env/sustain amp_env/velocity_high amp_env/velocity_low amp_env/velocity_scale attack delay/delay delay/dry delay/feedback delay/interpolation delay/smooth delay/wet dub
+    filter/cutoff filter/filter_type filter/quality filter/response formant/morph formant/normalize formant/shift formant/voice formant/width keep mix/saw.level mix/saw[1].level mix[1]/delay.level mix[1]/filter.level
+    release saw/phase saw[1]/phase saw[1]/transpose synth/glide_mode synth/same_key vibrato/tone/frequency vibrato/tone/phase vibrato/tone[1]/frequency vibrato/tone[1]/phase
+  scan_pad: >-
+    env/attack env/decay env/hold_last env/legato env/release env/retrigger env/segment[0]/curve env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape
+    env/sustain env/velocity_high env/velocity_low env/velocity_scale mix/wavetable.level mix/wavetable[1].level rate release scan sweep swell synth/glide_mode synth/same_key wavetable/phase wavetable/scan/aclip/antialias
+    wavetable/scan/aclip/max wavetable/scan/aclip/min wavetable/scan/env/attack wavetable/scan/env/decay wavetable/scan/env/hold_last wavetable/scan/env/legato wavetable/scan/env/release wavetable/scan/env/retrigger
+    wavetable/scan/env/segment[0]/curve wavetable/scan/env/segment[0]/shape wavetable/scan/env/segment[1]/curve wavetable/scan/env/segment[1]/shape wavetable/scan/env/segment[2]/curve wavetable/scan/env/segment[2]/shape
+    wavetable/scan/env/sustain wavetable/scan/env/velocity_high wavetable/scan/env/velocity_low wavetable/scan/env/velocity_scale wavetable/scan/mix/scan.level wavetable/scan/mix/sweep.level wavetable/scan/mix/wobble.level
+    wavetable/scan/tone/frequency wavetable/scan_wrap wavetable[1]/phase wavetable[1]/scan_wrap wavetable[1]/transpose wobble
+  trap_808: >-
+    bass808/click bass808/cutoff bass808/decay bass808/drive bass808/drive_track bass808/glide bass808/keytrack bass808/punch bass808/release bass808/settle bass808/settle_curve bass808/settle_time bass808/sweep
+    bass808/tone click cutoff decay drive drive_track glide keytrack punch release settle settle_curve settle_time sweep synth/legato synth/priority synth/same_key tone
+  trailer: >-
+    below boom/below boom/click boom/click_tone boom/curve boom/decay boom/drive boom/drop boom/noise boom/noise_decay boom/noise_tone boom/punch boom/punch_time boom/rumble boom/rumble_decay boom/rumble_fall
+    boom/rumble_tone boom/shape boom/sub boom/sub_decay boom/sweep boom/sweep_curve boom/vel_bright boom/vel_depth click click_tone curve decay drive drop noise noise_decay noise_tone punch punch_time reverb/crush
+    reverb/diffusion_shift reverb/drive reverb/dry reverb/freeze reverb/level reverb/lowpass reverb/shift reverb/shimmer reverb/threshold reverb/wet rumble rumble_decay rumble_fall rumble_tone shape sub
+    sub_decay sweep sweep_curve synth/glide_mode synth/same_key tail vel_bright vel_depth width width/amount
+  tr808: >-
+    clap/decay clap/level clap/tone claves/decay claves/level claves/tone claves/tune closed_hat/decay closed_hat/env/attack closed_hat/env/decay closed_hat/env/hold_last closed_hat/env/release closed_hat/env/retrigger
+    closed_hat/env/segment[0]/curve closed_hat/env/segment[0]/shape closed_hat/env/segment[1]/curve closed_hat/env/segment[1]/shape closed_hat/env/segment[2]/curve closed_hat/env/segment[2]/shape closed_hat/env/sustain
+    closed_hat/env/velocity_high closed_hat/env/velocity_low closed_hat/env/velocity_scale closed_hat/level closed_hat/sample_wrapper/cutoff closed_hat/sample_wrapper/cutoff/around.amount closed_hat/sample_wrapper/filter_type
+    closed_hat/sample_wrapper/quality closed_hat/sample_wrapper/response closed_hat/sample_wrapper[1]/cutoff closed_hat/sample_wrapper[1]/filter_type closed_hat/sample_wrapper[1]/quality closed_hat/sample_wrapper[1]/response
+    closed_hat/shaper/antialias closed_hat/tone closed_hat/tone/amplitude closed_hat/tone/frequency closed_hat/tone[1]/amplitude closed_hat/tone[1]/frequency closed_hat/tone[2]/amplitude closed_hat/tone[2]/frequency
+    closed_hat/tone[3]/amplitude closed_hat/tone[3]/frequency closed_hat/tone[4]/amplitude closed_hat/tone[4]/frequency closed_hat/tone[5]/amplitude closed_hat/tone[5]/frequency cowbell/decay cowbell/level
+    cowbell/tone cowbell/tune cymbal/decay cymbal/level cymbal/tone high_conga/decay high_conga/level high_conga/tone high_conga/tune high_tom/decay high_tom/level high_tom/snappy high_tom/tone high_tom/tune
+    kick/decay kick/env/attack kick/env/decay kick/env/hold_last kick/env/release kick/env/retrigger kick/env/segment[0]/curve kick/env/segment[0]/shape kick/env/segment[1]/curve kick/env/segment[1]/shape
+    kick/env/segment[2]/curve kick/env/segment[2]/shape kick/env/sustain kick/level kick/resonator/decay kick/resonator/phase kick/sample_wrapper/cutoff kick/sample_wrapper/cutoff/around.amount kick/sample_wrapper/filter_type
+    kick/sample_wrapper/quality kick/sample_wrapper/response kick/shaper/antialias kick/shaper/limit kick/shaper/threshold kick/shaper[1]/antialias kick/sigh kick/tone kick/tune low_conga/decay low_conga/level
+    low_conga/tone low_conga/tune low_tom/decay low_tom/level low_tom/snappy low_tom/tone low_tom/tune maracas/decay maracas/level maracas/tone mid_conga/decay mid_conga/level mid_conga/tone mid_conga/tune
+    mid_tom/decay mid_tom/level mid_tom/snappy mid_tom/tone mid_tom/tune open_hat/decay open_hat/level open_hat/tone rimshot/decay rimshot/level rimshot/tone rimshot/tune snare/decay snare/env/attack snare/env/decay
+    snare/env/decay/snappy.amount snare/env/hold_last snare/env/release snare/env/retrigger snare/env/segment[0]/curve snare/env/segment[0]/shape snare/env/segment[1]/curve snare/env/segment[1]/shape snare/env/segment[2]/curve
+    snare/env/segment[2]/shape snare/env/sustain snare/env/velocity_high snare/env/velocity_low snare/env/velocity_scale snare/level snare/resonator/decay snare/resonator/freq snare/resonator/phase snare/resonator[1]/decay
+    snare/resonator[1]/decay/decay.amount snare/resonator[1]/freq snare/resonator[1]/freq/tune.amount snare/resonator[1]/phase snare/sample_wrapper/cutoff snare/sample_wrapper/cutoff/around.amount snare/sample_wrapper/filter_type
+    snare/sample_wrapper/quality snare/sample_wrapper/response snare/sample_wrapper[1]/cutoff snare/sample_wrapper[1]/filter_type snare/sample_wrapper[1]/quality snare/sample_wrapper[1]/response snare/shaper/antialias
+    snare/snappy snare/tone snare/tune tr808/accent tr808/velocity_curve tune
+  tr909: >-
+    clap/decay clap/level clap/tone closed_hat/decay closed_hat/env/attack closed_hat/env/decay closed_hat/env/hold_last closed_hat/env/release closed_hat/env/retrigger closed_hat/env/segment[0]/curve closed_hat/env/segment[0]/shape
+    closed_hat/env/segment[1]/curve closed_hat/env/segment[1]/shape closed_hat/env/segment[2]/curve closed_hat/env/segment[2]/shape closed_hat/env/sustain closed_hat/env/velocity_high closed_hat/env/velocity_low
+    closed_hat/env/velocity_scale closed_hat/level closed_hat/sampler_voice/declick closed_hat/sampler_voice/start closed_hat/shaper/antialias closed_hat/tune crash/level crash/tune high_tom/decay high_tom/level
+    high_tom/tune kick/attack kick/decay kick/drive kick/env/attack kick/env/decay kick/env/hold_last kick/env/release kick/env/retrigger kick/env/segment[0]/curve kick/env/segment[0]/shape kick/env/segment[1]/curve
+    kick/env/segment[1]/shape kick/env/segment[2]/curve kick/env/segment[2]/shape kick/env/sustain kick/env[1]/attack kick/env[1]/decay kick/env[1]/hold_last kick/env[1]/release kick/env[1]/retrigger kick/env[1]/segment[0]/curve
+    kick/env[1]/segment[0]/shape kick/env[1]/segment[1]/curve kick/env[1]/segment[1]/shape kick/env[1]/segment[2]/curve kick/env[1]/segment[2]/shape kick/env[1]/sustain kick/env[2]/attack kick/env[2]/decay
+    kick/env[2]/hold_last kick/env[2]/release kick/env[2]/retrigger kick/env[2]/segment[0]/curve kick/env[2]/segment[0]/shape kick/env[2]/segment[1]/curve kick/env[2]/segment[1]/shape kick/env[2]/segment[2]/curve
+    kick/env[2]/segment[2]/shape kick/env[2]/sustain kick/env[2]/velocity_high kick/env[2]/velocity_low kick/env[2]/velocity_scale kick/level kick/punch kick/resonator/decay kick/resonator/phase kick/sample_wrapper/cutoff
+    kick/sample_wrapper/filter_type kick/sample_wrapper/quality kick/sample_wrapper/response kick/sample_wrapper[1]/cutoff kick/sample_wrapper[1]/filter_type kick/sample_wrapper[1]/quality kick/sample_wrapper[1]/response
+    kick/sample_wrapper[2]/cutoff kick/sample_wrapper[2]/filter_type kick/sample_wrapper[2]/quality kick/sample_wrapper[2]/response kick/shaper/antialias kick/shaper/limit kick/shaper/threshold kick/shaper[1]/antialias
+    kick/tune low_tom/decay low_tom/level low_tom/tune mid_tom/decay mid_tom/level mid_tom/tune open_hat/decay open_hat/level open_hat/tune ride/level ride/tune rimshot/decay rimshot/level rimshot/tune
+    snare/decay snare/env/attack snare/env/decay snare/env/hold_last snare/env/release snare/env/retrigger snare/env/segment[0]/curve snare/env/segment[0]/shape snare/env/segment[1]/curve snare/env/segment[1]/shape
+    snare/env/segment[2]/curve snare/env/segment[2]/shape snare/env/sustain snare/env[1]/attack snare/env[1]/decay snare/env[1]/hold_last snare/env[1]/release snare/env[1]/retrigger snare/env[1]/segment[0]/curve
+    snare/env[1]/segment[0]/shape snare/env[1]/segment[1]/curve snare/env[1]/segment[1]/shape snare/env[1]/segment[2]/curve snare/env[1]/segment[2]/shape snare/env[1]/sustain snare/env[2]/attack snare/env[2]/decay
+    snare/env[2]/decay/snappy.amount snare/env[2]/hold_last snare/env[2]/release snare/env[2]/retrigger snare/env[2]/segment[0]/curve snare/env[2]/segment[0]/shape snare/env[2]/segment[1]/curve snare/env[2]/segment[1]/shape
+    snare/env[2]/segment[2]/curve snare/env[2]/segment[2]/shape snare/env[2]/sustain snare/env[2]/velocity_high snare/env[2]/velocity_low snare/env[2]/velocity_scale snare/level snare/mix/resonator.level
+    snare/mix/resonator[1].level snare/resonator/decay snare/resonator/phase snare/resonator[1]/decay snare/resonator[1]/decay/decay.amount snare/resonator[1]/phase snare/sample_wrapper/cutoff snare/sample_wrapper/cutoff/around.amount
+    snare/sample_wrapper/filter_type snare/sample_wrapper/quality snare/sample_wrapper/response snare/sample_wrapper[1]/cutoff snare/sample_wrapper[1]/filter_type snare/sample_wrapper[1]/quality snare/sample_wrapper[1]/response
+    snare/shaper/antialias snare/snappy snare/tone snare/tune tr909/accent tr909/velocity_curve tune
+sources:
+  MB::Sound::Notes::KeyedTone saw: >-
+    amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape amp_env/segment[2]/curve
+    amp_env/segment[2]/shape amp_env/sustain amp_env/velocity_high amp_env/velocity_low amp_env/velocity_scale saw/gain saw/keep_dc saw/phase saw/pivot saw/width synth/glide_mode synth/same_key
+  MB::Sound::Notes::KeyedTone sine: sine/feedback sine/feedback_dc sine/feedback_gain sine/keep_feedback sine/phase
+  MB::Sound::Notes::KeyedTone pm: pm/phase pm/phase_mod pm/phase_mod/sine.amount pm/phase_mod/sine/phase
+  MB::Sound::Tone saw: saw/frequency saw/gain
+  MB::Sound::Tone lfo: lfo/frequency saw/phase
+  MB::Sound::Notes::KeyedTone triangle: triangle/amplitude triangle/keep_dc triangle/phase triangle/pivot triangle/width
+  MB::Sound::Notes::KeyedTone sync: sync/soft_sync sync/sync_ratio
+  MB::Sound::Notes::KeyedTone fm: fm/fm[0]/index fm/fm[1]/index fm/lfo/amplitude fm/lfo/frequency fm/phase fm/sine/amplitude fm/sine/phase
+  MB::Sound::Notes::KeyedTone noisy: noisy/noise noisy/phase
+  MB::Sound::Notes::KeyedTone tri_table: tri_table/amplitude tri_table/keep_dc tri_table/phase tri_table/scan tri_table/scan_wrap tri_table/width
+  MB::Sound::GraphNode::Drift lp4/cutoff/drift: >-
+    lp4/compensation lp4/cutoff lp4/cutoff/drift.amount lp4/cutoff/drift/high lp4/cutoff/drift/hold lp4/cutoff/drift/jitter lp4/cutoff/drift/low lp4/cutoff/drift/rate lp4/cutoff/drift/smooth lp4/cutoff/drift/walk
+    lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning saw/phase
+  MB::Sound::GraphNode::Dust dust: dust/high dust/low dust/min_gap dust/rate ping/decay ping/freq ping/phase
+  MB::Sound::GraphNode::Wavetable phase_table: phase_table/phase/phasor/phase phase_table/scan phase_table/scan_wrap phase_table/wrap
+  MB::Sound::GraphNode::HarmonicTable harmonics: harmonics/harmonic[0]/amplitude harmonics/harmonic[1]/amplitude harmonics/harmonic[2]/amplitude
+  MB::Sound::GraphNode::Sounding sounding: >-
+    env/attack env/decay env/hold_last env/legato env/release env/retrigger env/segment[0]/curve env/segment[0]/shape env/segment[1]/curve env/segment[1]/shape env/segment[2]/curve env/segment[2]/shape
+    env/sustain env/velocity_high env/velocity_low env/velocity_scale saw/phase saw[1]/phase sounding/fade sounding/hold
+  MB::Sound::GraphNode::Grains grains: grains/density grains/jitter grains/normalize grains/pan_spread grains/pitch grains/pitch_spread grains/position grains/reverse grains/scan grains/size grains/spread
+    grains/window
+  MB::Sound::Notes::KeyedTone square: square/phase square/transpose
+  MB::Sound::Notes::Glide glide: glide/legato glide/overshoot glide/time saw/phase
+  MB::Sound::Notes::Bend lp4/cutoff/bend_semitones: >-
+    lp4/compensation lp4/cutoff lp4/cutoff/bend_semitones.amount lp4/cutoff/bend_semitones/range lp4/cutoff/bend_semitones/smooth lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance
+    lp4/resonance_curve lp4/self_oscillate lp4/tuning saw/phase
+  MB::Sound::Notes::Control cc: cc/smooth saw/phase
+  MB::Sound::Notes::ParamControl learn: learn/curve learn/high learn/low learn/smooth saw/phase
+  MB::Sound::Notes::Pressure pressure: pressure/smooth saw/phase
+  MB::Sound::Notes::PolyPressure poly_pressure: poly_pressure/smooth saw/phase
+  MB::Sound::Notes::FadeIn vibrato/fade_in: saw/phase vibrato/fade_in/delay vibrato/tone/frequency vibrato/tone/phase
+  MB::Sound::Notes::Accent accent: accent/threshold saw/phase
+  MB::Sound::Envelope adsr: >-
+    adsr/attack adsr/decay adsr/hold adsr/hold_last adsr/release adsr/retrigger adsr/segment[0]/curve adsr/segment[0]/shape adsr/segment[1]/curve adsr/segment[1]/shape adsr/segment[2]/curve adsr/segment[2]/shape
+    adsr/sustain adsr/velocity_high adsr/velocity_low adsr/velocity_scale saw/phase
+  MB::Sound::Notes::NoteEnvelope lp4/cutoff/filter_env: >-
+    lp4/compensation lp4/cutoff lp4/cutoff/filter_env.amount lp4/cutoff/filter_env/attack lp4/cutoff/filter_env/decay lp4/cutoff/filter_env/hold_last lp4/cutoff/filter_env/legato lp4/cutoff/filter_env/octaves
+    lp4/cutoff/filter_env/release lp4/cutoff/filter_env/retrigger lp4/cutoff/filter_env/segment[0]/curve lp4/cutoff/filter_env/segment[0]/shape lp4/cutoff/filter_env/segment[1]/curve lp4/cutoff/filter_env/segment[1]/shape
+    lp4/cutoff/filter_env/segment[2]/curve lp4/cutoff/filter_env/segment[2]/shape lp4/cutoff/filter_env/sustain lp4/cutoff/filter_env/velocity_high lp4/cutoff/filter_env/velocity_low lp4/cutoff/filter_env/velocity_scale
+    lp4/drive lp4/drive_makeup lp4/drive_mode lp4/input/saw.level lp4/mode lp4/resonance lp4/resonance_curve lp4/self_oscillate lp4/tuning saw/phase
+  MB::Sound::Synth synth: saw/phase
+  MB::Sound::GraphNode::SamplerVoice new: new/declick new/start
+  MB::Sound::GraphNode::SignalDetector up/detector/detect: ping/decay ping/freq ping/phase up/detector/detect/holdoff up/detector/detect/hysteresis up/detector/sine/phase
+  MB::Sound::Drums::Repeats new: new/repeat_tap[0]/gain new/repeat_tap[1]/gain ping/decay ping/freq ping/phase
+  MB::Sound::Drums::Flams new: new/spacing ping/decay ping/freq ping/phase
+  MB::Sound::Bass808 bass808: >-
+    bass808/click bass808/cutoff bass808/decay bass808/drive bass808/drive_track bass808/glide bass808/keytrack bass808/punch bass808/release bass808/settle bass808/settle_curve bass808/settle_time bass808/sweep
+    bass808/tone
+  MB::Sound::Boom boom: >-
+    boom/below boom/click boom/click_tone boom/curve boom/decay boom/drive boom/drop boom/noise boom/noise_decay boom/noise_tone boom/punch boom/punch_time boom/rumble boom/rumble_decay boom/rumble_fall
+    boom/rumble_tone boom/shape boom/sub boom/sub_decay boom/sweep boom/sweep_curve boom/vel_bright boom/vel_depth
+  MB::Sound::Drums::Kit tr808: >-
+    cymbal/env/attack cymbal/env/decay cymbal/env/hold_last cymbal/env/release cymbal/env/retrigger cymbal/env/segment[0]/curve cymbal/env/segment[0]/shape cymbal/env/segment[1]/curve cymbal/env/segment[1]/shape
+    cymbal/env/segment[2]/curve cymbal/env/segment[2]/shape cymbal/env/sustain cymbal/env/velocity_high cymbal/env/velocity_low cymbal/env/velocity_scale cymbal/env[1]/attack cymbal/env[1]/decay cymbal/env[1]/hold_last
+    cymbal/env[1]/release cymbal/env[1]/retrigger cymbal/env[1]/segment[0]/curve cymbal/env[1]/segment[0]/shape cymbal/env[1]/segment[1]/curve cymbal/env[1]/segment[1]/shape cymbal/env[1]/segment[2]/curve
+    cymbal/env[1]/segment[2]/shape cymbal/env[1]/sustain cymbal/env[1]/velocity_high cymbal/env[1]/velocity_low cymbal/env[1]/velocity_scale cymbal/sample_wrapper/cutoff cymbal/sample_wrapper/filter_type
+    cymbal/sample_wrapper/quality cymbal/sample_wrapper/response cymbal/sample_wrapper[1]/cutoff cymbal/sample_wrapper[1]/filter_type cymbal/sample_wrapper[1]/quality cymbal/sample_wrapper[1]/response cymbal/shaper/antialias
+    cymbal/tone/amplitude cymbal/tone/frequency cymbal/tone[1]/amplitude cymbal/tone[1]/frequency cymbal/tone[2]/amplitude cymbal/tone[2]/frequency cymbal/tone[3]/amplitude cymbal/tone[3]/frequency cymbal/tone[4]/amplitude
+    cymbal/tone[4]/frequency cymbal/tone[5]/amplitude cymbal/tone[5]/frequency kick/env/attack kick/env/decay kick/env/hold_last kick/env/release kick/env/retrigger kick/env/segment[0]/curve kick/env/segment[0]/shape
+    kick/env/segment[1]/curve kick/env/segment[1]/shape kick/env/segment[2]/curve kick/env/segment[2]/shape kick/env/sustain kick/resonator/decay kick/resonator/freq kick/resonator/freq/env.amount kick/resonator/phase
+    kick/sample_wrapper/cutoff kick/sample_wrapper/filter_type kick/sample_wrapper/quality kick/sample_wrapper/response kick/shaper/antialias kick/shaper/limit kick/shaper/threshold kick/shaper[1]/antialias
+    low_conga/env/attack low_conga/env/decay low_conga/env/hold_last low_conga/env/release low_conga/env/retrigger low_conga/env/segment[0]/curve low_conga/env/segment[0]/shape low_conga/env/segment[1]/curve
+    low_conga/env/segment[1]/shape low_conga/env/segment[2]/curve low_conga/env/segment[2]/shape low_conga/env/sustain low_conga/resonator/decay low_conga/resonator/freq low_conga/resonator/freq/env.amount
+    low_conga/resonator/phase low_conga/shaper/antialias tr808/accent tr808/velocity_curve
+  MB::Sound::Filter::NoiseColor noise: mix/noise.level mix/saw.level noise/color saw/phase
