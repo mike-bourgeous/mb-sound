@@ -557,8 +557,8 @@ module MB
 
         # For check mode, and a graph rebuilt under held notes
         # (Session::Carry): restores #plan_snapshot.  One taken at another
-        # rate (inside `.oversample`) has rings of other lengths: this
-        # settles at its value, as on any change of rate.
+        # rate (inside `.oversample`) has rings of other lengths: this goes
+        # on from the output it had there, as after a change of length.
         def plan_restore(snapshot)
           length, state, ring1, ring2, rate = snapshot
           unless length == @length
@@ -566,16 +566,22 @@ module MB
             @state = nil
             self.sample_rate = @rate
           end
-          return settle_at(state[1]) if state && rate != @rate
-
           if state.nil?
             @state = nil
             return
           end
 
+          own = @rate
+          self.sample_rate = rate if rate != own
           @state = Numo::DFloat.cast(state)
           @ring1 = Numo::DFloat.cast(ring1)
           @ring2 = Numo::DFloat.cast(ring2) if ring2
+          return if rate == own
+
+          y = current_output
+          self.sample_rate = own
+          settle_at(state[1])
+          resume_at(y)
         end
 
         private

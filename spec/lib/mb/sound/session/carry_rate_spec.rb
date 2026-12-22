@@ -31,7 +31,7 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
 
   # Blocks of a track of short notes in the voice +from+, with +at+ { block
   # => a voice to run the track with again, or :undo or :redo! }.
-  def play(from, at = {}, voices: 2, count: 940, notes: [[0r, 1/16r, 48, 0.9], [3/16r, 1/16r, 60, 0.5], [1/2r, 1/8r, 50, 0.7], [9/16r, 1/16r, 67, 0.6]])
+  def play(from, at = {}, voices: 2, count: 940, notes: [[0r, 1/16r, 48, 0.9], [3/16r, 1/16r, 60, 0.5], [1/2r, 1/8r, 50, 0.7], [9/16r, 1/16r, 67, 0.6]], cc74: [[0r, 0.2], [1/2r, 0.9]])
     MB::Sound.rewind
     MB::Sound.bpm(240)
     MB::Sound.seed(1)
@@ -39,7 +39,7 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
     @sessions << s
     run = ->(&b) { MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&b) } }
     synth = ->(c, voice) { c.synth(voices: voices, seed: 3, &voice) }
-    clip = MB::Sound.events(*notes, length: notes.sum { |n| n[1] } > 1 ? 4r : 1r, controls: { cc74: { points: [[0r, 0.2], [1/2r, 0.9]] }, cc75: { points: [[0r, 0.4], [1/2r, 0.6]] } }).loop
+    clip = MB::Sound.events(*notes, length: notes.sum { |n| n[1] } > 1 ? 4r : 1r, controls: { cc74: { points: cc74 }, cc75: { points: [[0r, 0.4], [1/2r, 0.6]] } }).loop
     run.() { track(:lead, clip) { |c| synth.(c, from) }; bg :lead }
     count.times.map { |i|
       case (op = at[i])
@@ -83,14 +83,33 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
   end
 
   # (an attack over the bar ended early, or late)
-  it 'goes on with an envelope in progress' do
-    pad = ->(x) { proc { |v| v.hz.sine * over.(v.amp_env(1.4, 0.2, 0.5, 0.2), x) * 0.3 } }
-    notes = [[0r, 7/2r, 48, 0.9]]
-    level = ->(blocks) { blocks[200..340].each_slice(10).map { |l| l.map { |b| b.abs.max }.max } }
-    want = level.(play(pad.(1), notes: notes, count: 341))
+  {
+    'a note envelope' => ->(v) { v.amp_env(1.4, 0.2, 0.5, 0.2) },
+    'an envelope of its own' => ->(v) { 1.constant.adsr(1.4, 0.2, 0.5, 0.2, gate: v.gate) },
+  }.each do |name, level|
+    it "goes on with #{name} in progress" do
+      pad = ->(x) { proc { |v| v.hz.sine * over.(level.(v), x) * 0.3 } }
+      opts = { notes: [[0r, 7/2r, 48, 0.9]], count: 341 }
+      heard = ->(blocks) { blocks[200..340].each_slice(10).map { |l| l.map { |b| b.abs.max }.max } }
+      want = heard.(play(pad.(1), **opts))
+      expect(want.max - want.min).to be > 0.03
+      [[1, 2], [2, 1]].each do |from, to|
+        got = heard.(play(pad.(from), { 50 => pad.(to) }, **opts))
+        expect(got.zip(want).map { |a, b| (a - b).abs }.max).to be < 0.015, "x#{from} to x#{to}: #{got.map { |l| l.round(3) }}, for #{want.map { |l| l.round(3) }}"
+      end
+    end
+  end
+
+  # (it jumped to where it was going, 5 dB)
+  it 'goes on from where a smoothed controller was' do
+    pad = ->(x) { proc { |v| v.hz.sine * over.(v.cc(74).smooth(1.0), x) * 0.3 } }
+    opts = { notes: [[0r, 7/2r, 48, 0.9]], cc74: [[0r, 0.0], [3/4r, 1.0]], count: 420 }
     [[1, 2], [2, 1]].each do |from, to|
-      got = level.(play(pad.(from), { 50 => pad.(to) }, notes: notes, count: 341))
-      expect(got.zip(want).map { |a, b| (a - b).abs }.max).to be < 0.01, "x#{from} to x#{to}: #{got.map { |l| l.round(3) }}, for #{want.map { |l| l.round(3) }}"
+      # (the bar is block 187)
+      level = play(pad.(from), { 50 => pad.(to) }, **opts).each_slice(5).map { |l| l.map { |b| b.abs.max }.max }
+      expect(level[38..43].each_cons(2).map { |a, b| (b - a).abs }.max).to be < 0.02, "x#{from} to x#{to}: #{level[34..46].map { |l| l.round(3) }}"
+      expect(level[38]).to be_between(0.03, 0.12)
+      expect(level.last).to be > 0.35
     end
   end
 

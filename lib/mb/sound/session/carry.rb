@@ -302,15 +302,15 @@ module MB
           s
         end
 
-        # Restores Carry snapshot +snap+ into node +n+: note envelopes their
+        # Restores Carry snapshot +snap+ into node +n+: envelopes their
         # kernel state only, Notes nodes everything but their own stream's
         # cursor, generation, and frame counts (with +chase+ false for a node
         # handing its state back: its stream's chase is left as it is).
         def restore_carried(n, snap, chase:, rate: n.sample_rate)
-          if n.is_a?(Notes::NoteEnvelope)
+          if n.is_a?(Envelope)
             # (its stage and level, translated into its own segments when
-            # the old envelope had others: Envelope#restore_state; its
-            # stream time is the new graph's)
+            # the old envelope had others: Envelope#restore_state; a note
+            # envelope's stream time is the new graph's)
             n.restore_state(snap.data[:@state], Envelope.snapshot_layout(snap), rate: rate)
           elsif n.is_a?(Notes::Node)
             reader = n.plan_reader
