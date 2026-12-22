@@ -381,11 +381,14 @@ module MB
         # knobs-exact-route-1: compared with the value playing, `track
         # :lead, L.inst.ladder_lead` twice in a bar turned its numbers early
         # and undo brought the older sound's back).
-        def landing_turn(k)
+        #
+        # With +undo: true+, only an undo's.
+        def landing_turn(k, undo: false)
           # (an undo waiting for its bar counts too, of this very knob:
           # `undo` and two lines in one bar played the last with the undone
           # sound's envelope, review 3)
           c = @render_lock.synchronize { @changes.reverse_each.find { |x| knob_change?(x) && x.subject == k.name } }
+          return nil if undo && c&.kind != :restore
           knob, v = c&.sound
           knob.equal?(k) && !v.nil? ? [v, c.time] : nil
         end
