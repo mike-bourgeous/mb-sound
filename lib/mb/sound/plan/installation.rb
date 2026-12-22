@@ -232,6 +232,17 @@ module MB
           note_change(node)
         end
 
+        # Called by Plan.changed with +structure: :port+: +node+ computes in
+        # frames its readers share from now on (Ports), so the region that
+        # computes it rebuilds without it.  An installation that only reads
+        # it (an LFO that all voices share) reads it as before, unless a
+        # rebuild in progress may be taking it in.
+        def port_opened(node)
+          return unless @region_of&.key?(node) || @job
+
+          note_change(node)
+        end
+
         # Called by Plan.changed with +structure: :inputs+ (see
         # Plan.changes_as): +node+'s own inputs were replaced by new
         # nodes no plan holds (a live cable on an envelope time), or Tee
