@@ -66,23 +66,44 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
   end
 
   # (one reader: its range is the filter's knob and cable)
-  it 'is read with its range by another track, which is refused another one by the knob that has it' do
+  it 'is read by another track with the range it has, or the one given there' do
+    MB::Sound::Plan.enabled = false
     riff = MB::Sound.seq(MB::Sound::A2).n4.loop
-    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
-    MB::Sound::Session.with_context(session: s) do
-      l = lfo.()
-      MB::Sound.track(:x, riff) { |c| voices.(c, 1) { l } }
-      [->(q) { q.at(0.2..0.9) }, ->(q) { q.at(0.5) }, ->(q) { q.gain(0.5) }].each do |reader|
-        expect { MB::Sound.track(:y, riff) { |c| voices.(c, 1) { 900 } * reader.(l) } }.to raise_error(ArgumentError, %r{already drives x/lp4/cutoff.*make a second LFO})
+    { ->(q) { q } => 400..1200, ->(q) { q.at(400..1200) } => 400..1200, ->(q) { q.at(0.2..0.9) } => 0.2..0.9, ->(q) { q.at(0.5) } => -0.5..0.5,
+      ->(q) { q.gain(0.5) } => 200..600, ->(q) { q.at(-1..1).at(3..4) } => 3..4 }.each do |reader, range|
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+      heard = []
+      MB::Sound::Session.with_context(session: s) do
+        l = lfo.()
+        MB::Sound.track(:x, riff) { |c| voices.(c, 1) { l } }
+        MB::Sound.track(:y, riff) { |c| voices.(c, 1) { 900 } * reader.(l).proc { |b| heard << b[0].to_f; b } }
+        MB::Sound.bg(:y)
+        60.times { s.process_buffer }
       end
-      heard = nil
-      MB::Sound.track(:z, riff) { |c| voices.(c, 1) { l.at(400..1200).get_sampler.spy { |b| heard ||= b[0].to_f } } }
-      MB::Sound.bg(:z)
-      s.process_buffer
-      expect(heard).to be_between(400, 1200)
+      expect(heard.minmax).to match([be_within((range.end - range.begin) * 0.05).of(range.begin), be_within((range.end - range.begin) * 0.05).of(range.end)])
+    ensure
+      s&.close
     end
-  ensure
-    s&.close
+  end
+
+  it 'keeps its range when the track that has it is built again' do
+    riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
+    l = nil
+    patch = ->(c) { voices.(c, 1) { l } }
+    renders = [true, false].map { |cells|
+      MB::Sound::Session::Containers.every_track = cells
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      l = lfo.()
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      MB::Sound::Session.with_context(session: s) { 2.times { MB::Sound.track(:x, riff, &patch) }; MB::Sound.bg(:x, riff) }
+      60.times { s.process_buffer }
+      s.close
+      Numo::DFloat.cast(out.captured[0])
+    }
+    expect((renders[0] - renders[1]).abs.max).to be < 1e-3
   end
 
   # (a plan that fused the oscillator before its port was used ran it twice)

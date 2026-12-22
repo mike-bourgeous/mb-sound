@@ -1298,11 +1298,7 @@ module MB
       #
       #     play 220.hz.saw.at(adsr(0.01, 0.3, 0.5, 0.4, hold: 1))
       def at(amplitude)
-        if @range_cable
-          written = GraphNode::Recipe.config_of(self).reverse.find { |c| c.name == :at }
-          return self if amplitude == written&.args&.first
-          refuse_after_cable("at(#{RubyValue.text(amplitude) || amplitude.class.name})")
-        end
+        return self if @range_cable && !take_range_back(amplitude)
         if amplitude.is_a?(Range) && (mapped = GraphNode::MapNode.at_range(self, amplitude))
           return mapped
         end
@@ -1392,16 +1388,24 @@ module MB
         @range_cable ? @range_cable.get_sampler : super
       end
 
-      # Refuses a range or gain (+what+, as typed) for a tone whose range moved
-      # out (#range_cable!), but for the range it has: it is a knob now, of
-      # the parameter it drives, and set here it would apply twice (`x *
-      # l.at(0.2..0.9)` after `lp4(l)` peaked at +46 dBFS).
-      def refuse_after_cable(what)
-        knob = @range_cable.container_path.to_s.rpartition('/').first
-        raise ArgumentError, "#{what}: this #{wave_name} already drives #{knob.empty? ? 'a parameter of a track' : knob}, whose knobs have its range now, so " \
-                             'another range or gain here would change that too; make a second LFO for it, or scale this one with arithmetic (l * 0.5)'
+      # Has the tone its own range again, for a new range or gain given after
+      # it moved out (#range_cable!; an LFO of an earlier build, or of a track
+      # that hasn't started), so readers from now on get what was given last,
+      # as in a script.  +amplitude+ is #at's: false, with nothing done, for
+      # the range the tone gave away.
+      def take_range_back(amplitude = nil)
+        written = GraphNode::Recipe.config_of(self).reverse.find { |c| c.name == :at }&.args&.first
+        return false if amplitude == written
+        return true if @started
+
+        @range_cable = nil
+        configure do
+          @range = written.begin.to_f..written.end.to_f
+          @amplitude = (@range.end - @range.begin) / 2
+        end
+        true
       end
-      private :refuse_after_cable
+      private :take_range_back
 
       # Multiplies the tone's output by +gain+ (a number or a graph node,
       # e.g. an envelope; nil removes it) inside the oscillator, after #at
@@ -1424,7 +1428,7 @@ module MB
         unless gain.nil? || gain.is_a?(Numeric) || gain.respond_to?(:sample)
           raise ArgumentError, "Gain must be nil, a Numeric, or a graph node (got #{gain.inspect})"
         end
-        refuse_after_cable("gain(#{RubyValue.text(gain) || gain.class.name})") if @range_cable && !gain.nil?
+        take_range_back if @range_cable && !gain.nil?
 
         configure do
           @out_gain = gain.is_a?(Numeric) || gain.nil? ? gain : fixup_source(gain)
