@@ -128,42 +128,82 @@ module MB
         # too.  A build #build_patch doesn't take puts the generator back
         # (#drop_checked_build: as #check_patch keeps it).  Returns as
         # #check_patch does.
-        def check_build(name, patch, source, what: "track #{name.inspect}", fx: nil, hint: nil)
-          start = [Internal.root_rng.dup, Internal.root_seed]
+        #
+        # +carry+ is for a rebuild that carries the running state, the same
+        # line typed again (#carry_check): the playing build's seeds ([rng,
+        # seed]), which this build draws from outside the root generator's
+        # stream, as that rebuild would.
+        def check_build(name, patch, source, what: "track #{name.inspect}", fx: nil, hint: nil, carry: nil)
+          start = carry || [Internal.root_rng.dup, Internal.root_seed]
           stage = :patch
           link = []
-          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
-            g = patch.call(source)
-            stage = :fx
-            apply_checked(fx, g, link, name)
+          build = -> {
+            GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
+              g = patch.call(source)
+              stage = :fx
+              apply_checked(fx, g, link, name)
+            }
           }
+          graph = carry ? Arrangement.from_seeds(carry, &build) : build.call
           if (wide = wide_error(name, graph, fx, what))
-            Internal.restore_rng(start[0], start[1])
+            Internal.restore_rng(start[0], start[1]) unless carry
             stage = :built # (its report raises in scripts: not the build's error)
             return report_patch_error(wide)
           end
-          @checked_build = CheckedBuild.new(patch: patch, source: source, fx: fx, start: start, graph: graph, after: Internal.root_rng.dup, after_seed: Internal.root_seed)
+          @checked_build = CheckedBuild.new(patch: patch, source: source, fx: fx, start: start, graph: graph, after: carry ? nil : Internal.root_rng.dup, after_seed: carry ? nil : Internal.root_seed)
           true
         rescue ScriptError, StandardError => e
           raise if stage == :built
-          Internal.restore_rng(start[0], start[1]) if start
+          Internal.restore_rng(start[0], start[1]) if start && !carry
           report_patch_error(stage == :fx ? fx_error(name, source, link[0], e, what, hint) : patch_error(name, patch, source, e, what))
+        end
+
+        # What #check_build needs to make the build that a carrying rebuild
+        # of playing track +name+ will play (`track :lead, ...` typed again
+        # over it, given clip +source+): [the clip the rebuild builds for,
+        # the seeds it draws]; nil where it has to build for itself, and
+        # #check_patch checks: the line gives other notes than the ones that
+        # play (the patch is checked with those), the track's first build isn't
+        # known, or a build knob's turn still waits (#landing_builds: one to
+        # come later than the rebuild isn't in it).
+        def carry_check(name, source)
+          seeds = @mutex.synchronize { @build_rngs[name] } or return nil
+          clip = @session.built_clip(name) or return nil
+          return nil unless PatchCheck.same_notes?(clip, source)
+          return nil if build_knobs_of(name).any? { |n| (k = @session.knob_named(n)) && @session.waiting_turn(k) }
+
+          [clip, seeds]
+        end
+
+        # True if clips +a+ and +b+ are the same one or print as the same
+        # Ruby (a line typed again makes its clip again).
+        def self.same_notes?(a, b)
+          return true if a.equal?(b)
+          a.instance_of?(b.class) && a.respond_to?(:to_ruby) && a.to_ruby == b.to_ruby
+        rescue StandardError
+          false # (one that can't be printed: not known to be the same)
         end
 
         # A build made by #check_build: the +patch+ and +source+ it was
         # built from, through the effect insert +fx+ (the +graph+ is its
         # output), the root generator's state it +start+ed from ([rng,
-        # seed]), and the generator's state +after+ it.
+        # seed]), and the generator's state +after+ it (nil for a carrying
+        # rebuild's, which drew nothing from it).
         CheckedBuild = Data.define(:patch, :source, :fx, :start, :graph, :after, :after_seed)
 
         # The build #check_build kept, if it was of track +tr+'s patch for
         # +clip+ through its effect insert and the root generator is where
         # it left it (nothing drew since), else nil; either way it is
-        # taken.
-        def take_checked_build(tr, clip)
+        # taken.  With +seeds+, a carrying rebuild's: the build made from them
+        # (another one stays, for #drop_checked_build to put the generator
+        # back).
+        def take_checked_build(tr, clip, seeds = nil)
           cb = @checked_build
+          return nil if seeds && !(cb && cb.start.equal?(seeds))
           @checked_build = nil
           return nil unless cb && cb.patch.equal?(tr.patch) && cb.source.equal?(clip) && (cb.fx || []) == (tr.fx || [])
+          return cb if seeds
+          return nil if cb.after.nil?
           return nil unless Internal.root_rng == cb.after && Internal.root_seed == cb.after_seed
           cb
         end
@@ -174,6 +214,7 @@ module MB
         def drop_checked_build
           cb = @checked_build or return
           @checked_build = nil
+          return if cb.after.nil?
           Internal.restore_rng(cb.start[0], cb.start[1]) if Internal.root_rng == cb.after && Internal.root_seed == cb.after_seed
         end
 

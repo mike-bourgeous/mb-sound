@@ -86,6 +86,81 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
     s&.close
   end
 
+  # Typing a line again over its playing track carries the sound on
+  # (Session::Carry), so its build draws the playing build's seeds; the check
+  # draws them too, and is the build that plays (PatchCheck#carry_check).
+  # Built twice, a retyped jungle_keys took 290 ms, now 180.
+  describe 'the same line typed again over its playing track' do
+    let(:builds) { [] }
+    let!(:session) { playing_session(:init) }
+
+    after { session.close }
+
+    def in_session(&block) = MB::Sound::Session.with_context(session: session, &block)
+
+    # A patch block that notes each build (its clip, and a seed it draws).
+    def patch(list = builds)
+      ->(c) { list << [c, MB::Sound.next_seed]; MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.unison(3).lp4(900) * v.amp_env } }
+    end
+
+    def type(clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop, code = patch)
+      builds.clear
+      in_session { MB::Sound.track(:lead, clip, &code) }
+      200.times { session.process_buffer }
+      builds.dup
+    end
+
+    it 'builds once, from the clip and the seeds that play, and leaves the generator' do
+      first = type.last
+      root = MB::Sound::Internal.root_rng.dup
+      expect(type).to eq([first])
+      expect(type).to eq([first])
+      expect(MB::Sound::Internal.root_rng).to eq(root)
+    end
+
+    it 'builds a library instrument once' do
+      count = 0
+      allow(MB::Sound).to receive(:preset).and_wrap_original { |m, *a, **k, &b| count += 1; m.call(*a, **k, &b) }
+      in_session { MB::Sound.track(:lead, MB::Sound::L.inst.init) }
+      expect(count).to eq(1)
+
+      # (with other notes the check's build isn't the one that plays: its
+      # seeds go back)
+      root = MB::Sound::Internal.root_rng.dup
+      in_session { MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::G2).n4.loop, MB::Sound::L.inst.init) }
+      expect(MB::Sound::Internal.root_rng).to eq(root)
+    end
+
+    it 'still checks other notes on the line, and leaves the generator' do
+      kept = type.last
+      root = MB::Sound::Internal.root_rng.dup
+      other = MB::Sound.seq(MB::Sound::A2).n4.loop
+      made = type(other)
+      expect(made.map(&:first)).to eq([other, kept[0]])
+      expect(made.last).to eq(kept)
+      expect(MB::Sound::Internal.root_rng).to eq(root)
+    end
+
+    it 'builds again where a build knob waits for a later bar' do
+      clip = MB::Sound.grid(kick: 'x...x...', snare: '....x...').loop
+      in_session { MB::Sound.track(:drums, clip, MB::Sound::L.kit.tr808); MB::Sound.bg(:drums) }
+      400.times { session.process_buffer }
+      again = -> { session.arrangement.send(:carry_check, :drums, clip) }
+      expect(again.call&.first).to equal(clip)
+      in_session { MB::Sound.turn(:'drums/tune', -5) }
+      expect(again.call).to be_nil
+    end
+
+    it 'refuses a broken line with nothing changed, the generator included' do
+      type
+      root = MB::Sound::Internal.root_rng.dup
+      graph = session.timeline_nodes_of(:lead)
+      expect { type(MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop, ->(c) { MB::Sound.next_seed; c.no_such_thing }) }.to raise_error(MB::Sound::Arrangement::PatchCheck::PatchError)
+      expect(MB::Sound::Internal.root_rng).to eq(root)
+      expect(session.timeline_nodes_of(:lead)).to eq(graph)
+    end
+  end
+
   # GraphNodeInput#prime (Session#add, on the building thread) calls
   # #prime_render on nodes that respond to it: a private one is skipped
   # without a word (Drums::Voice's was, from alloc-2 to load-lag-1, so

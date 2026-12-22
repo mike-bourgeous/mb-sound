@@ -582,6 +582,9 @@ module MB
         # (or the clip a play inside #building_for gives it next: `design`)
         ahead = @build_for if patch && !playing && @build_for&.first == name
         source = ahead[1] if ahead
+        # (the same line again carries the running state, and so does any
+        # patch block: PatchCheck#carry_check)
+        again = patch && had&.patch? && had.clip && source && !reset && @session.playing_after_queue?(name) ? carry_check(name, source) : nil
         # (the effect insert stays through a new instrument or patch unless
         # fx: is given; checked with it: PatchCheck)
         kept = fx.equal?(KEEP_FX) ? (patch && !voice.is_a?(MIDI::Destination) ? had&.fx : nil) : fx
@@ -600,7 +603,12 @@ module MB
           TrackKnobs.collecting(made) {
             build_reads, ok = reading_build_knobs(name) {
               defer.call {
-                check = -> { (playing || ahead) && source ? check_build(name, patch, source, fx: kept, hint: hint) : check_patch(name, patch, source, fx: kept, hint: hint) }
+                check = -> {
+                  if again then carry_reach(name) { check_build(name, patch, again[0], fx: kept, hint: hint, carry: again[1]) }
+                  elsif (playing || ahead) && source then check_build(name, patch, source, fx: kept, hint: hint)
+                  else check_patch(name, patch, source, fx: kept, hint: hint)
+                  end
+                }
                 # (a new instrument starts its knobs over)
                 reset ? check.call : landing_builds(name, nil, &check)
               }
@@ -2348,12 +2356,9 @@ module MB
           @session.resume(tr.name, start_time: time, fade: 0)
         elsif tr.patch?
           raise ArgumentError, "Track #{tr.name.inspect} has a patch; give it a clip to play" if clip.nil?
-          # (a carrying rebuild's clip sources take over the playing ones,
-          # swaps included: its drum kits cover those clips' keys too;
-          # Sampler::Reach)
-          playing = carry ? @session.timeline_nodes_of(tr.name).grep(MIDI::ClipSource).flat_map { |n| [n.ring_clip, n.pending_clip, n.clip].compact } : []
           sound = @session.container?(tr.name)&.sound_state if numbers
-          graph = Sampler::Reach.covering(playing) { landing_builds(tr.name, time) { build_patch(tr, clip, carry) } }
+          build = -> { landing_builds(tr.name, time) { build_patch(tr, clip, carry) } }
+          graph = carry ? carry_reach(tr.name, &build) : build.call
           @mutex.synchronize { (@built ||= {})[tr.name] = graph }
           set_ahead(tr, graph)
           time = early(tr, musical) # (an attack lead is measured on the new graph)
@@ -2395,6 +2400,15 @@ module MB
         sound_change(name, sound)
       end
       private :land_numbers
+
+      # Runs the block, a carrying rebuild of track +name+: its clip sources take
+      # over the playing ones, swaps included, so its drum kits cover those
+      # clips' keys too (Sampler::Reach).
+      def carry_reach(name, &block)
+        clips = @session.timeline_nodes_of(name).grep(MIDI::ClipSource).flat_map { |n| [n.ring_clip, n.pending_clip, n.clip].compact }
+        Sampler::Reach.covering(clips, &block)
+      end
+      private :carry_reach
 
       # Runs the block, a build of track +name+ that starts at +time+, with its
       # build knobs at the values that turns still waiting give them by then
@@ -2440,6 +2454,15 @@ module MB
         UI::Design.designing?(name)
       end
 
+      # Runs the block with the random generators at +seeds+ ([rng, seed]), and
+      # puts them back.
+      def self.from_seeds(seeds)
+        MB::Sound.keeping_random_state {
+          Internal.restore_rng(seeds[0].dup, seeds[1])
+          yield
+        }
+      end
+
       # Builds track +tr+'s patch for +clip+.  Each build remembers the
       # random generator's state it started from; a rebuild that carries
       # the running state (+carry+: a bind's or a build knob's; see
@@ -2451,11 +2474,9 @@ module MB
         build = -> { GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(clip) } }
         saved = carry && @mutex.synchronize { @build_rngs[tr.name] }
         if saved
-          rng, seed = saved
-          return MB::Sound.keeping_random_state {
-            Internal.restore_rng(rng.dup, seed)
-            build.call
-          }
+          # (the same line again: its check built it from these seeds)
+          checked = take_checked_build(tr, clip, saved)
+          return checked ? checked.graph : Arrangement.from_seeds(saved, &build)
         end
         if (checked = take_checked_build(tr, clip))
           # (#track's check built the patch for this rebuild through its
