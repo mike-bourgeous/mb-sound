@@ -112,7 +112,7 @@ module MB
             def source_word(src, depth = 0)
               n = GraphNode.climb_tee_tree(src)
               k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
-              return k.name.to_s.split('/').last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
+              return k.name.to_s[/[^\/]*\z/].sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
               call = GraphNode::Recipe.record_of(n)&.call
               w = call&.name&.to_s
               w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?

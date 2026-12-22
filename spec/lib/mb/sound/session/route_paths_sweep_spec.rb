@@ -17,12 +17,6 @@ RSpec.describe('route paths: every library entry names its cells alike by script
   # genre patch, a struck instrument, and two kits.
   ROUTE_QUICK = %i[init house_bass acid bar tr909 tr808].freeze
 
-  # Two instruments whose sets don't load once their inner numbers are
-  # turned, before live knobs M5 too: the `with` line names a
-  # number the panel holds.  Fixed on knobs-exact-route-1: this skip goes when
-  # that merges in.
-  UNLOADED = 'a set of it with inner numbers turned does not load: the with line names what the panel holds (fixed on knobs-exact-route-1)'
-
   before do
     allow(MB::Sound::UI).to receive(:show).and_return(nil)
     allow(MB::Sound::UI).to receive(:off).and_return(nil)
@@ -57,12 +51,18 @@ RSpec.describe('route paths: every library entry names its cells alike by script
     quick ? all.select { |e| ROUTE_QUICK.include?(e.name) } : all
   end
 
+  # The paths of +s+'s cells that are also the ending of a longer path
+  # (`env/attack` beside `lp4/cutoff/env/attack`).
+  def clashing(s)
+    all = s.container?(:x).entries.keys.map(&:to_s)
+    cells(s).keys.select { |p| all.any? { |q| q.end_with?("/#{p}") } }
+  end
+
   [[true, {}], [false, { slow: true }]].each do |quick, tags|
     describe(quick ? 'a few entries' : 'every shipped instrument and kit', **tags) do
       entries(quick).uniq(&:name).each do |entry|
         [0.37, 0.63].each do |at|
           it "#{entry.head_path}: by script and by document, turned to #{at}" do
-            skip UNLOADED if %i[scan_pad ladder_lead].include?(entry.name)
             clip = clip_for(entry)
             s = session
             begin
@@ -84,7 +84,8 @@ RSpec.describe('route paths: every library entry names its cells alike by script
                 begin
                   s.turn(k.name, v, smooth: 0)
                 rescue MB::Sound::Param::Error
-                  next # (a tempo-length time takes lengths: left at its code's)
+                  s.turn(k.name, 5.n16, smooth: 0) # (a tempo-length time takes lengths)
+                  v = 5 / 16.0
                 end
                 turned[p] = k.stepped_value(k.spec.clamp(v))
               end
@@ -108,6 +109,48 @@ RSpec.describe('route paths: every library entry names its cells alike by script
             l.close
           end
         end
+      end
+
+      instruments = entries(quick).uniq(&:name).reject { |e| e.kind == :kit }
+
+      # (with every cell turned, above, both routes are printed; turned
+      # alone, the short one must still load as itself: train 127)
+      it 'a path that ends a longer one, turned alone, loads as itself' do
+        found = 0
+        instruments.each do |entry|
+          s = session
+          begin
+            MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, ROUTE_RIFF, entry); MB::Sound.bg(:x, ROUTE_RIFF) }
+          rescue MB::Sound::Arrangement::PatchCheck::PatchError => e
+            raise unless e.message.include?('SourceMismatch')
+            next
+          end
+          4.times { s.process_buffer }
+          paths = clashing(s)
+          next s.close if paths.empty?
+          MB::Sound::Session.with_context(session: s) do
+            paths.each do |p|
+              k = s.knob_named(:"x/#{p}")
+              s.turn(k.name, k.spec.value(0.37), smooth: 0)
+              found += 1
+            rescue MB::Sound::Param::Error
+              s.turn(k.name, 5.n16, smooth: 0) # (a tempo-length time takes lengths)
+              found += 1
+            end
+          end
+          2.times { s.process_buffer }
+          want = cells(s)
+          text = MB::Sound::GraphIO.dump(s.arrangement, name: 'route_sweep')
+          s.close
+          l = session
+          MB::Sound::Session.with_context(session: l) { MB::Sound::GraphIO.load(text, session: l); MB::Sound.bg(:x, ROUTE_RIFF) }
+          4.times { l.process_buffer }
+          got = cells(l)
+          expect(l.container?(:x).mismatches.map(&:to_s)).to eq([]), entry.head_path
+          want.each { |p, (_, v)| expect(got.fetch(p)[1]).to be_within(1e-6 * [v.abs, 1].max).of(v), "#{entry.head_path} x/#{p}" }
+          l.close
+        end
+        expect(found).to be > (quick ? 2 : 15)
       end
 
       entries(quick).select { |e| e.kind == :kit && e.params.keys.any? { |k| k.to_s.start_with?('snare/') } }.uniq(&:name).each do |entry|
