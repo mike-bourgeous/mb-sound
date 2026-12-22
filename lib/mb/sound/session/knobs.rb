@@ -978,7 +978,8 @@ module MB
         # bar begins where it is heard (Sounds; a plain turn is done by then).
         # Else [nil, +time+].
         def start_with_sound(k, time)
-          c = k.sound && sound_start(k.sound.name)
+          return [nil, time] if k.sound.nil? || heard_sound(k.sound.name)&.table&.[](k.name).equal?(k)
+          c = sound_start(k.sound.name)
           c && c.container.equal?(k.sound) && (time.nil? || time < c.time) ? [c, c.time] : [nil, time]
         end
         private :start_with_sound

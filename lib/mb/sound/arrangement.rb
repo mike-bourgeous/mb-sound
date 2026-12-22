@@ -953,7 +953,7 @@ module MB
         return [] if knobs.empty?
         used = knobs_used_outside(name)
         kept = knobs.keys.select { |n| used.include?(n) || controlled?(knobs[n]) }
-        kept | kept.flat_map { |n| @session.cable_amounts(knobs[n].cables) }.select { |n| knobs.key?(n) }
+        kept | kept.flat_map { |n| knobs[n].cables.map(&:amount).grep(GraphNode::Knob).map(&:name) }.select { |n| knobs.key?(n) }
       end
       private :outside_knobs
 

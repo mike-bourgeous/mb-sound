@@ -419,6 +419,7 @@ module MB
             raise LoadError.new("#{@label}: set documents have no inputs", path: @path)
           end
           @inputs = {}
+          whole = false
           Session.with_context(session: @session, **issuing_context) do
             @own_tracks = tracks_of(body)
             bind_params
@@ -451,8 +452,9 @@ module MB
             # (the track line may have given the lines to a sound of its own)
             @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }
             @knob_nodes.each_key { |n| (k = @session.knob_named(n)) && @knob_nodes[n] = [k] }
+            whole = true
           ensure
-            @session.lines_done!
+            @session.lines_done!(failed: !whole)
           end
           @document.knob_nodes = @knob_nodes
           @document.session = @session

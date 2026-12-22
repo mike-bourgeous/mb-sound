@@ -56,6 +56,7 @@ RSpec.describe('weak maps in lib/') do
     'ui/chrome.rb BADGES', 'ui/chrome.rb TITLES', 'ui/keys.rb HINTS', 'ui/signals.rb OURS', 'ui/picker.rb WORDS',
     'ui/picker.rb DETAILS', 'sequence/grid.rb ROW_NAMES', 'generative/key_follow.rb CACHE', 'arrangement/literal_binding.rb KEYS_BY_NODES',
     'plan/installation.rb Plan.watch[obj]', 'reconnector.rb @devices', 'arrangement/fx.rb LINKS', 'session/containers.rb refs',
+    'session/sounds.rb @outside_readers', # (readers in other tracks' graphs of a track's knobs, to true)
     'session/containers.rb @adopted', # (synths whose lanes a container adopted, enumerated for live member cables: live knobs M4)
     'graph_node/knob.rb @deliveries', # (nodes a switch's cell hands its choice to: live knobs M5)
   ].freeze

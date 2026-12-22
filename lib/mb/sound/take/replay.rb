@@ -429,7 +429,7 @@ module MB
           saves.line = [index, line.code] if saves
           Session.with_context(session: session, time: line.issued, source: :replay) do
             Session.with_perform(session: session, forced: line.lands.dup, now: line.issued, source: :replay) do
-              Session.with_context_fields(choices: line.choices, hand: (@hands ? (line.at if line.hand) : Session::Sounds::OldLine.new(at: line.at))) do
+              Session.with_context_fields(choices: line.choices, hand: (@hands ? (Session::Sounds::HandLine.new(at: line.at) if line.hand) : Session::Sounds::OldLine.new(at: line.at))) do
                 if @midi_one_based
                   binding.eval(line.code, "take line #{index + 1}")
                 else

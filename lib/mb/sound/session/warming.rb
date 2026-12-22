@@ -402,8 +402,8 @@ module MB
             box.process_buffer
           end
           at = box.transport.position + per_buffer / 2
-          # (with the knobs turning there, as a new instrument's reused
-          # param knobs do where it lands: TrackKnobs)
+          # (with the knobs turning there, as a patch block typed again turns
+          # its instrument's param knobs where it lands: TrackKnobs)
           warm_turns(box, at)
           box.add(warm_noise, name: name, start_time: at, spill: true)
           SPILL_BUFFERS.times { box.process_buffer }

@@ -43,7 +43,7 @@ module MB
       #   the take (Take::Line#from)
       # - +hand+: for a line a hand ran (a fader, a key of a screen), which
       #   sound's knobs its names mean (Session::Sounds#meant): :heard
-      #   (UI.run_line), in a replay the position it was at (Take::Line#hand; a
+      #   (UI.run_line), in a replay a Sounds::HandLine (Take::Line#hand; a
       #   Sounds::OldLine for a take from before takes said which lines were)
       # - +section_end+: [session, proc] giving where the form section
       #   pass starting on this thread ends (Form::Playback#begin_pass), for

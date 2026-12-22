@@ -20,7 +20,8 @@
 # - :voices   a live cable is wired to the voices of graphs that play or
 #             that undo holds, no others
 # - :heard    while a new sound waits for its bar, the one playing keeps its
-#             numbers, and its knobs take what they took
+#             numbers, and its knobs take what they took; once nothing waits,
+#             the newest is the one that plays
 # - :reach    and each of them is still there to turn
 # - :saved    the set saved then, loaded in another Session, is the same
 # - :replayed the take's lines, replayed, end the same
@@ -401,9 +402,16 @@ module HistoryFuzz
       m.note_graphs(s)
       blocks = false unless m.waiting? || !s.queued.empty?
       undoing = s.queued(:x).any? { |e| e.kind == :restore }
-      if !gaps && (in_place?(m, s, blocks) && (EDITS.include?(st.op) || SOUNDS_OPS.include?(st.op) && undoing) || st.op == :again && undoing)
+      if !gaps && (in_place?(m, s, blocks) && (EDITS.include?(st.op) || SOUNDS_OPS.include?(st.op) && undoing) || %i[again stop untrack].include?(st.op) && undoing ||
+                    %i[update revert].include?(st.op) && m.heard && !m.heard.equal?(m.sound) && m.heard.kin?(m.sound))
         lines << '# (to the next bar)'
         settle(s)
+        m.note_graphs(s)
+      end
+      if st.op == :hand && lands_soon?(s)
+        # (a hand's three steps stay on one side of a landing: one that a
+        # landing cuts in two is in session/sounds_spec.rb)
+        play(s, 5)
         m.note_graphs(s)
       end
       line, act = line_for(st, m, s)
@@ -443,7 +451,7 @@ module HistoryFuzz
       else
         act&.call
         m.note_graphs(s)
-        blocks ||= m.playing && line.start_with?('track(:x') || in_place?(m, s, blocks)
+        blocks ||= m.playing && line.start_with?('track(:x')
       end
       @seen_graphs = players(s).map(&:input) + s.instance_variable_get(:@changes).filter_map(&:graph) if SOUNDS_OPS.include?(st.op)
 
@@ -493,21 +501,24 @@ module HistoryFuzz
   end
 
   # What isn't built yet, with why.  Another instrument has knobs of its own
-  # (Session::Sounds); a patch block typed over a sound that plays still
-  # changes that sound's in place, so until it lands the two share them.
+  # (Session::Sounds); a patch block typed over a sound that plays, and the
+  # same line again, still change that sound in place, so until it lands the
+  # two share them.
   # Checked with HISTORY_KNOWN=1 (.run's +gaps+).
   KNOWN = {
     gaps: 'while a block typed over the sound heard waits: a knob only the sound heard has is out of reach; a line that edits the ' \
           'newest sound changes the knob both read; a new sound typed while an undo waits is dropped with the graph it carried from; ' \
-          'the same line again typed while an undo waits loses a turn typed since',
+          'the same line again typed while an undo waits loses a turn typed since, and `update!` or `revert` before it lands acts on both; `stop` or `untrack` while an undo brings the ' \
+          'track back does nothing to it, and is no undo step; an instrument that waits when its track is untracked plays all the same',
   }.freeze
 
   # True while a block typed again and the sound heard share their knobs in
-  # model +m+ of session +s+ (KNOWN), +blocks+ if one was typed since nothing
-  # waited; also while an undo or a redo of one waits.
+  # model +m+ of session +s+ (KNOWN): +blocks+, one was typed since nothing
+  # waited, or the two the model has are one to the Session (an undo or a redo
+  # of one waits).  An instrument over a block isn't: it has its own.
   def in_place?(m, s, blocks)
     return false unless m.waiting? || !s.queued.empty?
-    blocks || [m.heard, m.sound].compact.any? { |x| x.key.to_s.start_with?('block') }
+    blocks || m.waiting? && s.heard_sound(:x).equal?(s.container?(:x)) && [m.heard, m.sound].compact.any? { |x| x.key.to_s.start_with?('block') }
   end
 
   # The line +st+ types in +s+, and what it does to model +m+ (a Proc run
@@ -584,6 +595,11 @@ module HistoryFuzz
     !s.member_lanes(k).call.empty?
   end
 
+  # True if a change is due within the buffers a hand's turn takes (#hand).
+  def lands_soon?(s)
+    s.instance_variable_get(:@changes).any? { |c| c.time && c.time <= s.now + s.transport.whole_notes_of(5 * 800 / 48000r) }
+  end
+
   # The knob a hand finds at +n+: the sound heard's.
   def heard_knob(s, n) = s.heard_view { s.knob_named(n) }
 
@@ -647,6 +663,8 @@ module HistoryFuzz
         got[:paths] = got[:paths].select { |q, n| n.nil? ? q.to_s.match?(%r{\A(kick|snare)/}) : got[:knobs].key?(n) }
       end
       failed.(:state, differences(Model.state(m.sound), got).reject { |d| side_knobs?(m, d) })
+      # (with nothing waiting, what plays is what a line typed means)
+      failed.(:heard, ["#{m.sound&.key.inspect} is the newest, and another sound plays"]) if relations.include?(:heard) && m.sound && s.sound_waiting?(:x)
     end
     return unless relations.include?(:voices) && m.playing
 

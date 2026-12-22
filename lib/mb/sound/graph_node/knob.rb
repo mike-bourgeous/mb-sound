@@ -1562,7 +1562,7 @@ module MB
 
           source = node.get_sampler
           nodes = [node, *(node.respond_to?(:graph) ? node.graph : [])]
-          @session&.read_by_name([source, *nodes].uniq(&:__id__), @sound&.name)
+          @session&.read_by_name([source, *nodes].uniq(&:__id__))
           nodes = nodes.grep(Sequence::TimelineNode).uniq
           if transport
             nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }

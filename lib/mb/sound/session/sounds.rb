@@ -17,7 +17,8 @@ module MB
       # So a name under a track means one of two knobs:
       #
       # - the newest sound's, for a line typed: it is the instrument just given
-      #   (`turn :"lead/cutoff", 900` is heard when house_bass lands), what
+      #   (`turn :"lead/cutoff", 900` is heard when house_bass lands; canceled,
+      #   it never lands, and the line is for the one heard again: #meant), what
       #   `ruby` and `save` print, and what a patch reads as it builds;
       # - the knob of the sound heard, for hands: a fader, a controller, a
       #   screen (#heard_view), and for a line that runs at a time of its own (a
@@ -63,20 +64,26 @@ module MB
         def names_at(time, &block) = Internal.with_local(:mb_sound_names_mean, time, &block)
 
         # Runs the block, a line that turns, wires, compares, or reverts, with
-        # names meaning what the line means: typed, the newest sound's knobs;
-        # run by a hand (UI.run_line), those of the sound heard; in a scheduled
-        # block or a form's section, those of the sound that plays at its time.
+        # names meaning what the line means: typed, the knobs of the newest sound
+        # (#typed_sound); run by a hand (UI.run_line), those of the sound heard; in
+        # a scheduled block or a form's section, those of the sound that plays at
+        # its time.
         def meant(&block) = Internal.with_local(:mb_sound_names_mean, line_means, &block)
 
         def line_means
-          c = Session.context or return nil
-          c.hand || (c.replaying? ? nil : c.time_for(self))
+          c = Session.context or return :typed
+          c.hand || (c.replaying? ? nil : c.time_for(self)) || :typed
         end
         private :line_means
 
+        # What a hand's line means as a take replays it, at timeline position +at+
+        # (Context#hand): the sound heard until there, also where another one
+        # lands right on it (the hand was on the one before).
+        HandLine = Data.define(:at)
+
         # What a line of a take from before instruments had knobs of their own
-        # means at timeline position +at+ (Context#hand): the sound heard, whose
-        # knobs every line moved then, and the newest for a knob only that has.
+        # means: as a HandLine, the sound heard, whose knobs every line moved then,
+        # and the newest for a knob only that has.
         OldLine = Data.define(:at)
 
         # The sound that names under track +owner+ mean here (see the module), a
@@ -89,7 +96,8 @@ module MB
 
           case at
           when nil then @containers[owner]
-          when OldLine then sound_at(owner, at.at)
+          when :typed then typed_sound(owner)
+          when HandLine, OldLine then sound_at(owner, at.at, before: true)
           else sound_at(owner, at)
           end
         end
@@ -98,10 +106,15 @@ module MB
         # monitor or cue copy), or the newest while none plays.
         def heard_sound(owner) = @heard_sounds[owner] || @containers[owner]
 
+        # The sound a typed line means: track +owner+'s newest while that waits
+        # for its start or nothing plays, else the one heard (they differ where
+        # the start was canceled).
+        def typed_sound(owner) = sound_waiting?(owner) && sound_start(owner).nil? ? heard_sound(owner) : @containers[owner]
+
         # The sound track +owner+ plays at timeline position +time+, with what
-        # waits to land by then.
-        def sound_at(owner, time)
-          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.container && x.subject == owner && x.time <= time && !warm_held?(x) } }
+        # waits to land by then (+before+: before then).
+        def sound_at(owner, time, before: false)
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.container && x.subject == owner && (before ? x.time < time : x.time <= time) && !warm_held?(x) } }
           c ? c.container : heard_sound(owner)
         end
 
@@ -138,6 +151,8 @@ module MB
             sound ? @containers[name] = sound : @containers.delete(name)
             o
           }
+          # (those it shares with the one after it: #share_knob)
+          @knob_lock.synchronize { sound.table.each_value { |k| k.sound = sound } } if sound
           sounds_changed!
           old
         end
@@ -329,21 +344,33 @@ module MB
         def land_lines(track)
           @doc_lines.keys.select { |n| Name[n].owner == track }.each do |n|
             k, value, spec = @doc_lines.delete(n)
-            mine = @knob_lock.synchronize { @knobs[n].equal?(k) && @knobs.delete(n) } or next
-            @names.release(n)
+            drop_loose_knob(n, k) or next
             redefine_knob(n, value, **spec)
-            mine.redirect(knob_named(n)) if knob_named(n)
+            k.redirect(knob_named(n)) if knob_named(n)
           end
         end
 
-        # The document is loaded: no line waits for its track any more.
-        def lines_done! = @doc_lines.clear
+        # Takes knob +k+ out of the Session's own as +name+; true if it was there.
+        def drop_loose_knob(name, k)
+          @knob_lock.synchronize { @knob_generation += 1; @knobs[name].equal?(k) && @knobs.delete(name) } or return false
+          @names.release(name)
+          true
+        end
+        private :drop_loose_knob
+
+        # The document is loaded: no line waits for its track any more.  Where it
+        # failed to load (+failed+), those that still did go, so that they aren't
+        # the next instrument's.
+        def lines_done!(failed: false)
+          @doc_lines.each { |n, (k, _, _)| drop_loose_knob(n, k) } if failed
+          @doc_lines.clear
+        end
 
         # Has +sound+ go on with knob +k+ of the sound before it, by its name
         # (one that more than the sound uses: Arrangement#outside_knobs).
-        # Both have the very knob.
+        # Both have the very knob, which is the newest one's.
         def share_knob(k, sound)
-          @knob_lock.synchronize { sound.table[k.name] = k; @knob_generation += 1 }
+          @knob_lock.synchronize { sound.table[k.name] = k; k.sound = sound; @knob_generation += 1 }
           k
         end
 

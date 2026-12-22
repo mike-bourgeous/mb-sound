@@ -576,13 +576,31 @@ module MB
           }
         end
 
-        # Restores a player name (see #restore_player).
+        # Restores a player name (see #restore_player): to what it was before
+        # change +original+, or, where a graph queued before that has started
+        # since (`mute :x` while another instrument waits for its bar, then
+        # `undo`), to that graph as the mute and solo flags were.  Before,
+        # undoing the mute also undid the instrument.
         def restore_player_change(subject, original, time)
           state = original.before
+          later = started_since(subject.name, original)
           starts = state.is_a?(PlayerState) && state.player ? state.player.timeline_nodes : nil
           change(:restore, subject.name, time, data: {}, undoes: original.seq, starts: starts) { |t|
-            restore_player(subject.name, original.before, t, spill: !!original.spill)
-          }.tap { |c| c.container = state.player&.container if state.is_a?(PlayerState) }
+            before = original.before
+            if later&.lands && later.after.is_a?(PlayerState) && before.is_a?(PlayerState)
+              before = later.after.dup.tap { |st| st.muted, st.soloed = before.muted, before.soloed }
+            end
+            restore_player(subject.name, before, t, spill: !!original.spill)
+          }.tap { |c| c.container = (later ? later.container : state.player&.container) if state.is_a?(PlayerState) }
+        end
+
+        # The start of a graph of player +name+ that was queued before change
+        # +original+ and landed after it, or waits to (a Change), or nil.
+        def started_since(name, original)
+          return nil if original.lands.nil?
+          list = undo_steps.flat_map(&:changes).select { |c| c.subject == name && Changes::START_KINDS.include?(c.kind) && c.graph && c.seq < original.seq }
+          list = list.map { |c| current_issue(c) }.reject { |c| c.entry&.status == :cancelled }
+          list.select { |c| c.lands.nil? || c.lands.frame > original.lands.frame }.max_by(&:seq)
         end
 
         # Puts a player name back to +state+ at +time+ (applied by the change

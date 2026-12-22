@@ -142,7 +142,10 @@ module MB
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
           if cable.member? then cable.attach! # (its lanes: Knob::MemberCable)
-          else @session&.read_by_name([cable.source, *cable.source.graph].uniq(&:__id__), @sound&.name)
+          else
+            # (also a knob of this very sound: the same source moves the cable of
+            # the sound after it, Session::Container#copy_cable)
+            @session&.read_by_name([cable.source, *cable.source.graph].uniq(&:__id__))
           end
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
