@@ -128,6 +128,15 @@ module MB
             MB::Sound::Param.declare(@name, d, description: @description, **@options)
           end
 
+          # The same declaration read and written on another object (a
+          # builder's Setting node, for its section).
+          def on(reader:, writer:)
+            dup.tap { |d|
+              d.instance_variable_set(:@reader, reader)
+              d.instance_variable_set(:@writer, writer)
+            }
+          end
+
           # Where call +word+ takes this parameter (#place; `filter(:lp4,
           # cutoff: 800)` takes by keyword what `lp4(800)` takes first): a
           # Hash place says it by word (nil: this call has no place for it,
@@ -349,6 +358,11 @@ module MB
           h
         end
 
+        # The declared parameter that input +port+ (a #sources key) feeds,
+        # or nil for a signal input: a node there is named under it
+        # (Session::Container::Routes).
+        def port_parameter(port) = declared.key?(port) ? port : nil
+
         # Other names of this node's parameters ({ other name => name }):
         # the declarations' +aliases:+; a class whose names depend on the
         # node overrides it (Envelope).
@@ -360,7 +374,7 @@ module MB
         # declared.  (Multiplier, Mixer, and Channels keep their own #[]:
         # none of them declares parameters yet.)
         def [](name)
-          d = declared[name.to_sym] || declared[declared_aliases[name.to_sym]] if name.respond_to?(:to_sym)
+          d = declared[declared_aliases[name.to_sym]] || declared[name.to_sym] if name.respond_to?(:to_sym)
           unless d
             raise ArgumentError, "#{graph_node_name} has no parameter #{name.inspect} (it has #{declared.keys.map(&:inspect).join(', ')})"
           end
@@ -414,7 +428,11 @@ module MB
             from.undeliver(self)
             to.deliver_to(self, name)
           elsif found.empty? then return false
-          else found.each { |r| r.rebind(to) }
+          else
+            found.each { |r|
+              r.rebind(to)
+              GraphNode.structure_changed(r, only: true) # (its #sources: the knob it reads)
+            }
           end
           @declared_cells[name] = to if @declared_cells&.key?(name)
           slot = instance_variable_defined?(:@slot_cells) && @slot_cells&.[](name)

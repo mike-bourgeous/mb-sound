@@ -94,14 +94,14 @@ module MB
             end
             if @keyable.call(n)
               key, own = key_of(n, sc, pre, counts)
-              params = n.declared.keys
               rel = own ? [own] : key.drop(sc.length)
               through = own ? [own] : pre
               map = n.is_a?(GraphNode::MapNode)
               return srcs.map { |port, x|
                 # (a parameter's input routes through it; a signal input,
                 # and a map node's base, are transparent)
-                [x, sc, params.include?(port) && !(map && port == :base) ? rel + [port.to_s] : through, false]
+                param = map && port == :base ? nil : n.port_parameter(port)
+                [x, sc, param ? rel + param.to_s.split('/') : through, false]
               }
             end
             if !root && (own = Container.anchor_name(n, @tops))
@@ -166,7 +166,7 @@ module MB
             outer = [@only, @member, @shared]
             begin
               copies.each_with_index do |c, i|
-                @only = reach[i].select { |x, _| times[x] == 1 }.compare_by_identity
+                @only = reach[i].select { |x, _| times[x] == 1 && (outer[0].nil? || outer[0].key?(x)) }.compare_by_identity
                 @shared = shared
                 # (nested: the outer copy is the member; the inner copies
                 # are named by it, one of them for all)

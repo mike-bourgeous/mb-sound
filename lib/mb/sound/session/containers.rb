@@ -332,7 +332,10 @@ module MB
         # setting the builder's call can't turn as written
         # (BuilderSection#off).
         def cell_at(path)
-          k = entry(path)&.knob || member_knob(path)
+          k = entry(path)&.knob
+          # (an entry of a build that is gone keeps its knob)
+          k = nil unless k && @session.knob_named(k.name).equal?(k)
+          k ||= member_knob(path)
           return k if k
           why = @lock.synchronize { @offs[relative(path)] } or return nil
           raise ArgumentError, "#{Name.join(@name, relative(path)).inspect} doesn't turn as the code wrote it: #{why}"
@@ -344,6 +347,15 @@ module MB
         def aliases
           @lock.synchronize { @aliases.dup }
         end
+
+        # True if +rest+ is only the setting of a family's or a unison's
+        # member in +path+ (`gain` in `eq/band[3]/gain`): too little to name
+        # it.
+        def inside_member?(path, rest)
+          word = path.delete_suffix("/#{rest}")[/([A-Za-z_]\w*)\[\d+\]\z/, 1]
+          !word.nil? && Container.member_word?(word)
+        end
+        private :inside_member?
 
         # +path+ relative to the container (:"filter/drive"), with `[0]`
         # dropped (the first of a kind is its word alone).
@@ -906,9 +918,10 @@ module MB
           all = paths.map(&:to_s)
           all += all.filter_map { |p| p.sub(/\.(amount|level)\z/, '') if p.match?(/\.(amount|level)\z/) }
           # (an alias's ending is the ending of the path it names)
-          named = aliases.select { |a, _| a.to_s.end_with?("/#{rest}") }.map { |_, p| p.to_s }
-          return named.uniq if named.any? && all.none? { |p| p.end_with?("/#{rest}") }
-          all.uniq.select { |p| p != rest && p.end_with?("/#{rest}") }
+          ends = ->(p) { p != rest && p.end_with?("/#{rest}") && !inside_member?(p, rest) }
+          found = all.uniq.select(&ends)
+          return found unless found.empty?
+          aliases.select { |a, _| ends.(a.to_s) }.map { |_, p| p.to_s }.uniq
         end
 
         # 's' if knob +k+ is passed straight into a declared time of its
@@ -1215,7 +1228,7 @@ module MB
         def adopt_param(node, d, path, kind, done, replan, split, param: nil)
           v = node.declared_value(d.name)
           return if v.nil?
-          v = tone_cable(node, d, v) || v if @inner && !node.is_a?(GraphNode::BuilderSection)
+          v = tone_cable(node, d, v) || v if @inner
 
           note_candidate(path)
           o = take_override(path)

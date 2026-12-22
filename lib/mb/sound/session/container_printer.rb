@@ -424,7 +424,7 @@ module MB
           if slot
             k, f, exposed, w = slot
             return nil unless k.cell&.container.equal?(self) || k.cell.nil?
-            @shown&.add(k)
+            @shown&.add(k) unless k.name.to_s.include?('[') && member_group(k.name)
             v = (@defined || k.follow_source) && k.cell ? k.cell.defined : k.latest_value
             return nil unless v.is_a?(Numeric)
             v = f == 1.0 && w == exposed ? v : w + (v - exposed) / f
@@ -554,6 +554,9 @@ module MB
         # which prints as its param's name).
         def print_value(o, name)
           k = o.cell_of(name) or return nil
+          # (one copy of a unison turned on its own: its block prints once,
+          # at the numbers the copies share, and the copy as a line)
+          k = member_group(k.name) || k if k.name.to_s.include?('[')
           c = k.cell
           return nil unless c&.container.equal?(self) && c.kind != :panel
           # (a knob following a node prints its definition here and the
@@ -568,7 +571,7 @@ module MB
         # exactly +v+ (a Decibels or a range's ends may not).
         def placed!(o, name, v, printed)
           k = o.cell_of(name) or return
-          @shown&.add(k)
+          @shown&.add(k) unless k.name.to_s.include?('[') && member_group(k.name)
           return unless @defined
           back = read_back(printed)
           @defined << k if !back.nil? && v.is_a?(Numeric) && back == v.to_f

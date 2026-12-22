@@ -117,16 +117,18 @@ module MB
             center = cells.live(:delay, center)
             octaves = cells.live(:range, octaves)
           end
+          # (a knob or param given, checked at its number: live itself)
+          given = ->(name, number) { cells.live? && s[name].respond_to?(:sample) ? s[name] : number }
           feedback = GraphNode.build_setting(s[:feedback])
           if feedback.is_a?(Numeric) && !(feedback.real? && feedback.abs <= MAX_FEEDBACK)
             raise ArgumentError, "flanger feedback: is within -#{MAX_FEEDBACK}..#{MAX_FEEDBACK} (got #{feedback.inspect})"
           end
           feedback = feedback.to_f if feedback.is_a?(Numeric)
           still = feedback.is_a?(Numeric) && feedback == 0
-          still ? cells.off(:feedback, 'feedback: 0 builds no loop') : feedback = cells.live(:feedback, feedback)
+          still ? cells.off(:feedback, 'feedback: 0 builds no loop') : feedback = cells.live(:feedback, given.(:feedback, feedback))
 
           mix = s[:mix]
-          mix = cells.live(:mix, BlendMethods.amount(GraphNode.build_setting(mix))) unless mix.nil?
+          mix = cells.live(:mix, given.(:mix, BlendMethods.amount(GraphNode.build_setting(mix)))) unless mix.nil?
           dry, wet = level(s[:dry], 'dry'), level(s[:wet], 'wet')
           if mix
             dg, wg = BlendMethods.gains(mix, :linear)
@@ -148,9 +150,9 @@ module MB
             raise ArgumentError, "flanger noise: is a level above 0 (a number or a node; got #{noise.inspect})"
           end
           raise ArgumentError, 'flanger noise: rides the feedback loop, so it needs feedback: (not 0)' if noise && still
-          noise = noise ? cells.live(:noise, noise) : cells.off(:noise, 'noise: 0 adds no hiss to the loop')
+          noise = noise ? cells.live(:noise, given.(:noise, noise)) : cells.off(:noise, 'noise: 0 adds no hiss to the loop')
           depth = GraphNode.build_setting(s[:depth])
-          depth = cells.live(:depth, depth)
+          depth = cells.live(:depth, given.(:depth, depth))
           rate = s[:rate]
           rate = cells.live(:rate, rate) if sweep.nil?
           seed = noise ? (GraphNode.build_setting(s[:seed]) || MB::Sound.next_seed) : nil

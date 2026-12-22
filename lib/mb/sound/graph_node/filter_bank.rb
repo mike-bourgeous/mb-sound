@@ -268,6 +268,22 @@ module MB
           s
         end
 
+        # The band setting that parameter input +port+ (:param_3) feeds.
+        def port_parameter(port)
+          i = port.to_s[/\Aparam_(\d+)\z/, 1] or return nil
+          branch = @signals[i.to_i - 1]
+          @bands.each_with_index do |b, k|
+            next if k >= own_bands
+            { frequency: b[:frequency], width: b[:width].value, gain: b[:gain], pan: b[:pan] }.each { |n, v| return :"band[#{k}]/#{n}" if v.equal?(branch) }
+          end
+          nil
+        end
+
+        # (the bands' cells are inside the bank: #declared lists them)
+        def param_info
+          super.reject { |name, _| (d = port_parameter(name)) && cell_of(d)&.cell&.literal? }.freeze
+        end
+
         # Clears the bands' states.
         def reset
           @state.fill(0)

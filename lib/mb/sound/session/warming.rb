@@ -294,6 +294,7 @@ module MB
             # (and whether it may leave its range: a cell at the code's
             # attack of 0 on its exponential range from 0.1 ms, clamp:
             # false; live knobs M3b, every track's inner numbers)
+            next box.knob(name, sp.choice(k.value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
             box.knob(name, k.value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth, clamp: sp.param ? sp.param.clamp : true)
           end
           # (the named racks too, the same Rack values: a graph copy's

@@ -174,6 +174,25 @@ module MB
         end
       end
 
+      # The declared parameter that input +port+ (#sources) feeds: a
+      # segment list's by its segment, any curve by its own.
+      def port_parameter(port)
+        return port if %i[attack decay sustain release].include?(port) && !multi?
+        @names.each_with_index do |n, i|
+          return :"segment[#{i}]/curve" if port == :"#{n}_curve"
+          return :"segment[#{i}]/time" if port == n
+          return :"segment[#{i}]/level" if port == level_key(n)
+        end
+        nil
+      end
+
+      # Parameters as panels list them: the curves only where the code or a
+      # hand moves them (a signal bends one, or its cell was turned), since
+      # every envelope has as many as it has segments (#declared has all).
+      def param_info
+        super.reject { |name, _| name.end_with?('_curve') && (k = cell_of(port_parameter(name) || name)) && k.cell&.literal? && !k.edited? }.freeze
+      end
+
       # Call +c+ (`v.env(...)`, `.curve(...)`, `.shape(...)`) with the curves
       # and shapes of an ADSR envelope that turned (+values+: { parameter
       # name => dB, or a shape }) in its arguments, for printing
@@ -1087,10 +1106,19 @@ module MB
       # The shortest the segment named +name+ can be, in samples, or nil if
       # unknown (see #busy_through?): its fixed length.
       def min_segment_samples(name)
-        time = @times[name]
-        return nil if time.nil? || time.node?
+        time = @times[name] or return nil
+        return time.constant_samples(@sample_rate) unless time.node?
 
-        time.constant_samples(@sample_rate)
+        held = resting_time(name)
+        held && held * @sample_rate
+      end
+
+      # The seconds segment +name+'s time cell holds while it rests (its
+      # number can't move within the block), or nil: any other node.
+      def resting_time(name)
+        return nil if @declared_cells.nil?
+        c = cell_of(port_parameter(name))
+        c && !c.awake? && c.spec.param.type != :duration && c.latest_value.is_a?(Numeric) ? c.latest_value : nil
       end
 
       # True when a one-shot has finished (see the class description).

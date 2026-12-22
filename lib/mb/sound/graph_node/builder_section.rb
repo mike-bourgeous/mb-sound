@@ -47,17 +47,21 @@ module MB
           # The section, and the setting's name in it.
           attr_reader :section, :setting
 
+          # +value+ is a number, or a node passed through (a knob, an LFO).
           def initialize(section, setting, value, sample_rate:)
-            super(value, smoothing: false, sample_rate: sample_rate)
+            super(value.is_a?(Numeric) ? value : 0.0, smoothing: false, sample_rate: sample_rate)
             @section = section
             @setting = setting
             @through = nil
+            @declared = nil
+            read_from(value) unless value.is_a?(Numeric)
           end
 
-          # { setting => Declaration } (its one setting, as the section
-          # declares it), so a cable into it lands here.
+          # { setting => Declaration }: its one setting, as the section
+          # declares it, read and written here, so a cable into it lands
+          # on this node.
           def declared
-            { @setting => @section.declared.fetch(@setting) }
+            @declared ||= { @setting => @section.declared.fetch(@setting).on(reader: -> { declared_value }, writer: ->(node) { read_from(node) }) }.freeze
           end
 
           def declared_value(_name = nil)
@@ -131,14 +135,20 @@ module MB
           @output = nil
         end
 
-        # +value+ of setting +name+ for the inner nodes: a Setting node for
-        # a number where settings are live, else +value+ itself (a node, a
-        # knob, a word, nil).
+        # True if this call's settings are live (BuilderSection.live?).
+        def live? = @live
+
+        # +value+ of setting +name+ for the inner nodes: where settings are
+        # live, a Setting node for a number, a knob, or a signal (so a
+        # `param` of the instrument moves it without a rebuild, and an LFO's
+        # range is a cable's), else +value+ itself (nil or a word, and
+        # anything elsewhere).
         def live(name, value)
           return value unless @live
 
           raise ArgumentError, "#{@word} #{name}: no param line declares it (param #{name.inspect}, ... in #{@builder})" unless declared.key?(name)
-          @values[name] = value.is_a?(Numeric) && value.real? ? Setting.new(self, name, value, sample_rate: @sample_rate) : value
+          held = (value.is_a?(Numeric) && value.real? && !value.is_a?(Decibels)) || (value.is_a?(GraphNode) && !value.is_a?(Pitch))
+          @values[name] = held ? Setting.new(self, name, value, sample_rate: @sample_rate) : value
         end
 
         # Notes that setting +name+ can't turn as this call was written (a
@@ -180,8 +190,8 @@ module MB
             o = builder.param_settings(n)
             opt = p.choices? || p.type == :boolean
             [n, Declaration.new(name: n, declaration: p, kind: opt ? :option : :param, tier: o[:tier] || (opt ? :swap : :live), role: o[:role] || :mod, off: o[:off],
-                                reader: -> { @values[n].is_a?(Setting) ? @values[n].declared_value : @values[n] },
-                                writer: ->(node) { @values.fetch(n).read_from(node) }, description: p.description, place: o[:place], owner: builder)]
+                                reader: -> { setting(n) ? setting(n).declared_value : @values[n] },
+                                writer: ->(node) { setting(n).read_from(node) }, description: p.description, place: o[:place], owner: builder)]
           }.freeze
         end
 
@@ -192,9 +202,10 @@ module MB
         end
 
         # The nodes given for settings ({ name => node }: an LFO into
-        # `depth:`), Settings left out.
+        # `depth:`), numbers and knobs left out.
         def given_nodes
-          @values.select { |_, v| v.respond_to?(:sample) && !v.is_a?(Setting) }.transform_values { |v| GraphNode.climb_tee_tree(v) }
+          @values.transform_values { |v| GraphNode.climb_tee_tree(v.is_a?(Setting) ? v.declared_value : v) if v.respond_to?(:sample) }
+            .select { |_, v| v.respond_to?(:sample) && !v.is_a?(Knob) && !v.is_a?(Knob::Reader) }
         end
 
         # (see #block)

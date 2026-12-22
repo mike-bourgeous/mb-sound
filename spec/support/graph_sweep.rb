@@ -973,6 +973,14 @@ module GraphSweep
         }
       }],
 
+      # A builder's numbers as live settings (live knobs M5:
+      # GraphNode::BuilderSection::Setting), as a track's build makes them
+      ['flanger with its settings as cells (BuilderSection)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          c.sig.flanger(:jet, rate: 9, depth: 0.7) + c.stereo_sig.flanger(:orbit, feedback: 0.4, mix: 0.6).mixdown
+        }
+      }],
+
       # A strip's offset added after its wires (knobs fixes 2: the printer
       # read a Mixer's constant there, 0 for a strip, so night_bus's
       # `sig4 + 1` and tunnel_vision's `... + lfo * 1.5 + 3.5` saved as
