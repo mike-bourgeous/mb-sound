@@ -447,7 +447,10 @@ module MB
             def voice_setting(v, s, declared, rows)
               k = Session::Name.join(@info.track, v, s)
               return k if declared.include?(k) || rows.include?(k)
-              return nil if @instrument && (declared + rows).any? { |x| !detail?(x) && !bound?(x) && (@own.key?(x) || @entry[x]&.state == :live) }
+              # (+rows+' too: while a swap waits the knobs of the sound playing
+              # are no longer the track's)
+              mine = declared + rows.select { |x| @entry[x]&.state == :live && voice_of(Session::Name[@entry[x].name]) == v }
+              return nil if @instrument && mine.any? { |x| !detail?(x) && !bound?(x) }
 
               declared.find { |x| @drum[x] == [v, s] } ||
                 rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }
