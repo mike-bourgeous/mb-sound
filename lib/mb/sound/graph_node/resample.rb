@@ -8,7 +8,10 @@ module MB
       class Resample
         include GraphNode
         include BufferHelper
-        node_traits memory: :short, fresh: 'a resampler\'s filter history (not moved yet)'
+        # (long: it reads ahead of its voice, at another rate, so a voice that
+        # slept missed the next note's trigger inside, and with an envelope
+        # there fell behind its note stream until the player stopped)
+        node_traits memory: :long, fresh: 'a resampler\'s filter history (not moved yet)'
 
         # Resampling modes supported by the class (pass to constructor's
         # +:mode+ parameter).

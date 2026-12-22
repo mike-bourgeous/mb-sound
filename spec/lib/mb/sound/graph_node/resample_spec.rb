@@ -352,4 +352,58 @@ RSpec.describe(MB::Sound::GraphNode::Resample, :aggregate_failures) do
       expect(result).to all_be_within(-40.db).of_array(expected)
     end
   end
+
+  # (a voice that slept missed the next note's trigger inside, and with an
+  # envelope there the player stopped after 2.4 s)
+  it 'plays a voice inside .oversample as one that never sleeps does' do
+    render = ->(sleeps) {
+      MB::Sound.rewind
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      riff = MB::Sound.seq(MB::Sound::A3, nil, MB::Sound::E4, nil).n8.loop.named(:riff)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:x, riff) { |c|
+          MB::Sound.synth(c, voices: 2, skip_idle: sleeps) { |v| (v.hz.saw * v.env(0.01, 0.04, 0.5, 0.05)).oversample(2) * v.amp_env(0.01, 0.05, 0.6, 0.05) }
+        }
+        MB::Sound.bg(:x, riff)
+      end
+      200.times { s.process_buffer }
+      expect(s.players.keys).to include(:x)
+      s.close
+      MB::Sound.rewind
+      Numo::DFloat.cast(out.captured[0])
+    }
+    awake = render.(false)
+    expect(awake[-24000..].abs.max).to be > 0.05
+    expect((render.(true) - awake).abs.max).to eq(0)
+  end
+
+  # (the plan was given a view of the knob's samples, which its C refuses)
+  it 'plays on when a number inside .oversample is turned, planned as unplanned' do
+    was = MB::Sound::Plan.enabled
+    sounds = [true, false].map { |planned|
+      MB::Sound::Plan.enabled = planned
+      MB::Sound.rewind
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      riff = MB::Sound.seq(MB::Sound::A3, MB::Sound::E4).n8.loop.named(:riff)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:x, riff) { |c| MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.lp4(733).oversample(2) * v.amp_env(0.01, 0.05, 0.6, 0.05) } }
+        MB::Sound.bg(:x, riff)
+      end
+      10.times { s.process_buffer }
+      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:'x/lp4/cutoff', 3000) }
+      10.times { s.process_buffer }
+      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:'x/lp4/cutoff', 300, over: 1.n4) }
+      40.times { s.process_buffer }
+      expect(s.players.keys).to include(:x)
+      s.close
+      Numo::DFloat.cast(out.captured[0])
+    }
+    expect(sounds[0][-8000..].abs.max).to be > 0.01
+    expect((sounds[0] - sounds[1]).abs.max).to be < 1e-5
+  ensure
+    MB::Sound::Plan.enabled = was
+    MB::Sound.rewind
+  end
 end
