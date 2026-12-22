@@ -814,6 +814,7 @@ module MB
           case node
           when GraphNode::FourPole then node.kernel_filter.mode == :diode ? 'diode' : 'lp4'
           when GraphNode::MapNode then 'around'
+          when GraphNode::PitchShifter then 'pitch_shift'
           when MB::Sound::Envelope then 'env'
           # (an anonymous class, a spec's or a script's own node: no name to
           # make a word of; every track's sums have wires named so since

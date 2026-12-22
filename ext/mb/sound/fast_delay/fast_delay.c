@@ -5,7 +5,8 @@
  * windowed-sinc interpolation, and delay networks (lines, taps, and a gain
  * matrix one sample at a time).  The Ruby versions are DelayLine#read_ruby
  * and .network_ruby, and specs check that both give exactly the same
- * values.  (Single delays with feedback are feedback loops, fast_loop,
+ * values.  Also the spliced pitch shifter (GraphNode::PitchShifter), one
+ * delay tap that jumps where the waveform matches (mb_pitch_shift.h).  (Single delays with feedback are feedback loops, fast_loop,
  * since smoothing-1.)
  * (C)2026 Mike Bourgeous
  */
@@ -20,6 +21,7 @@
 
 #include "mb_delay_interp.h"
 #include "mb_biquad.h"
+#include "mb_pitch_shift.h"
 
 // Casts *narray to a contiguous 1D SFloat NArray.
 static void ensure_sfloat(VALUE *narray)
@@ -554,6 +556,125 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 	return result;
 }
 
+// The data of +v+, which must be a contiguous 1D NArray of class +cls+ with
+// at least +least+ values.
+static void *pitch_shift_array(VALUE v, VALUE cls, size_t least, const char *name)
+{
+	if (CLASS_OF(v) != cls || RNARRAY_NDIM(v) != 1 || !RTEST(nary_check_contiguous(v)) || RNARRAY_SHAPE(v)[0] < least) {
+		rb_raise(rb_eArgError, "The pitch shifter's %s must be a contiguous 1D %s of at least %zu values", name, rb_class2name(cls), least);
+	}
+	return nary_get_pointer_for_write(v) + nary_get_offset(v);
+}
+
+// The mask of a ring of +length+ samples in all over +channels+ channels.
+static long pitch_shift_mask(VALUE ring, long channels, const char *name)
+{
+	long each = (long)RNARRAY_SIZE(ring) / channels;
+	if (each < 2 || (each & (each - 1)) != 0 || each * channels != (long)RNARRAY_SIZE(ring)) {
+		rb_raise(rb_eArgError, "The pitch shifter's %s needs a power of two samples per channel", name);
+	}
+	return each - 1;
+}
+
+/*
+ * Shifts the pitch of +ins+ (an Array of SFloats, one per channel, or nils
+ * for silence) into +outs+ (an Array of SFloats of one length, the block's)
+ * by +amount+ semitones, mixed with the input by +mix+ (numbers or per-sample
+ * NArrays), with the rings, state, settings, and filter of a
+ * GraphNode::PitchShifter (see mb_pitch_shift.h).  Returns how many samples
+ * of the block hold sound: all of them until the input ended and played out.
+ * MB::Sound::FastDelay.pitch_shift; the Ruby version is
+ * GraphNode::PitchShifter::RubyKernel.
+ */
+static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, VALUE mix, VALUE ring, VALUE copy, VALUE state, VALUE settings, VALUE fir, VALUE kernel)
+{
+	Check_Type(outs, T_ARRAY);
+	Check_Type(ins, T_ARRAY);
+	long channels = RARRAY_LEN(outs);
+	if (channels < 1 || channels > MB_PS_MAX_CHANNELS || RARRAY_LEN(ins) != channels) {
+		rb_raise(rb_eArgError, "A pitch shifter needs 1..%d channels, each with an input and an output", MB_PS_MAX_CHANNELS);
+	}
+
+	struct mb_ps s;
+	s.channels = channels;
+	s.x = pitch_shift_array(ring, numo_cSFloat, 2, "ring");
+	s.d = pitch_shift_array(copy, numo_cSFloat, 2, "search copy");
+	s.st = pitch_shift_array(state, numo_cDFloat, PS_STATES, "state");
+	s.set = pitch_shift_array(settings, numo_cDFloat, PS_SETTINGS, "settings");
+	s.fir = pitch_shift_array(fir, numo_cDFloat, 1, "filter");
+	s.fir_length = (long)RNARRAY_SIZE(fir);
+	s.mask = pitch_shift_mask(ring, channels, "ring");
+	s.dmask = pitch_shift_mask(copy, channels, "search copy");
+	s.decimate = (long)s.set[PS_DECIMATE];
+	read_sinc_kernel(kernel, &s.k);
+	s.last_amount = 0;
+	s.ratio = 1;
+
+	if (!(s.k.half >= 1 && s.k.max_rate >= 1 && 2 * s.k.half * s.k.max_rate + 2 <= MB_PS_TAPS_MAX) || s.k.table_length < 2) {
+		rb_raise(rb_eArgError, "The pitch shifter's sinc kernel is too wide");
+	}
+	double reach = s.set[PS_MAX_DELAY] + s.set[PS_FINE] + s.k.half * s.k.max_rate + 2;
+	if (s.decimate < 1 || 2 * s.decimate + 1 > MB_PS_FINE_MAX || !(reach <= (double)s.mask) || !(s.set[PS_MAX_DELAY] >= 1) ||
+			!(s.set[PS_LATE] >= 0 && s.set[PS_LATE] <= s.set[PS_MAX_DELAY]) || !(s.set[PS_MIN_FADE] >= 1) || !(s.set[PS_GRID] >= 1) || !(s.set[PS_FINE] >= 4) ||
+			!(s.set[PS_TEMPLATE] >= 1 && s.set[PS_TEMPLATE] <= 1024) || !(s.set[PS_WINDOW] >= 1 && s.set[PS_WINDOW] <= s.set[PS_MAX_DELAY]) ||
+			!(s.set[PS_MAX_DELAY] / s.decimate + s.set[PS_TEMPLATE] + 2 <= (double)s.dmask) || s.fir_length > s.mask) {
+		rb_raise(rb_eArgError, "The pitch shifter's settings don't fit its rings");
+	}
+	if (!(s.st[PS_N] >= 0 && s.st[PS_N] < 9e15) || !(s.st[PS_DELAY] >= 0 && s.st[PS_DELAY] <= s.set[PS_MAX_DELAY]) ||
+			!(s.st[PS_OLD] >= 0 && s.st[PS_OLD] <= s.set[PS_MAX_DELAY])) {
+		rb_raise(rb_eArgError, "The pitch shifter's state is out of range");
+	}
+
+	float *op[MB_PS_MAX_CHANNELS];
+	const float *ip[MB_PS_MAX_CHANNELS];
+	VALUE in_values[MB_PS_MAX_CHANNELS];
+	size_t count = 0;
+	for (long c = 0; c < channels; c++) {
+		VALUE o = rb_ary_entry(outs, c);
+		if (c == 0 && rb_obj_is_kind_of(o, numo_cNArray)) {
+			count = RNARRAY_SIZE(o);
+		}
+		op[c] = pitch_shift_array(o, numo_cSFloat, count, "output");
+		in_values[c] = rb_ary_entry(ins, c);
+		ip[c] = NULL;
+		if (RTEST(in_values[c])) {
+			ensure_sfloat(&in_values[c]);
+			if ((size_t)RNARRAY_SHAPE(in_values[c])[0] < count) {
+				rb_raise(rb_eArgError, "Pitch shifter inputs must be at least as long as the block");
+			}
+			ip[c] = (const float *)(nary_get_pointer_for_read(in_values[c]) + nary_get_offset(in_values[c]));
+		}
+	}
+	struct control_input actl, mctl;
+	read_control_input(&amount, count, "Shift", &actl);
+	read_control_input(&mix, count, "Mix", &mctl);
+
+	double in[MB_PS_MAX_CHANNELS];
+	double out[MB_PS_MAX_CHANNELS];
+	size_t valid = count;
+	for (size_t i = 0; i < count; i++) {
+		for (long c = 0; c < channels; c++) {
+			in[c] = ip[c] ? ip[c][i] : 0.0;
+		}
+		_Bool more = mb_ps_step(&s, in, (float)creal(control_value(&actl, i)), creal(control_value(&mctl, i)), out);
+		for (long c = 0; c < channels; c++) {
+			op[c][i] = (float)out[c];
+		}
+		if (!more) {
+			valid = i;
+			break;
+		}
+	}
+
+	RB_GC_GUARD(amount);
+	RB_GC_GUARD(mix);
+	RB_GC_GUARD(kernel);
+	for (long c = 0; c < channels; c++) {
+		RB_GC_GUARD(in_values[c]);
+	}
+	return SIZET2NUM(valid);
+}
+
 void Init_fast_delay(void)
 {
 	VALUE mb = rb_define_module("MB");
@@ -562,4 +683,5 @@ void Init_fast_delay(void)
 
 	rb_define_module_function(fast_delay, "read", ruby_delay_read, 7);
 	rb_define_module_function(fast_delay, "network", ruby_delay_network, 12);
+	rb_define_module_function(fast_delay, "pitch_shift", ruby_pitch_shift, 10);
 }

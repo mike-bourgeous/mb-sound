@@ -40,6 +40,7 @@ module MB
         include MasteringMethods
         include ModulationMethods
         include FreqShiftMethods
+        include PitchShiftMethods
         include TremoloMethods
         include SlotMethods
         include SignalEventMethods
