@@ -60,7 +60,7 @@ RSpec.describe('the front pages', :aggregate_failures) do
       c = name.split('::').inject(MB::Sound) { |m, n| m&.const_get(n, false) if m&.const_defined?(n, false) }
       next name if c.nil?
       # (a builder's module holds its param lines; a class whose builder has them doesn't)
-      name if c.is_a?(Class) && !c.respond_to?(:declared) && MB::Sound::GraphNode.const_defined?("#{name.split('::').last}Settings", false)
+      name if (!c.respond_to?(:declared) || c.declared.empty?) && MB::Sound::GraphNode.const_defined?("#{name.split('::').last}Settings", false)
     }
     expect(gone).to eq([])
   end
