@@ -80,6 +80,18 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:bleep, 'sine', :frequency] => 'vibrato internals', [:bleep, 'sine', :phase] => 'vibrato internals',
     [:bleep, 'width', :amount] => 'ping_pong spread internals', [:dub_chord, 'width', :amount] => 'ping_pong spread internals',
     [:rumble, 'highpass', :cutoff] => 'mono_below internals', [:rumble, 'highpass', :quality] => 'mono_below internals',
+    # The studio voices (library-pack-1): vibratos, a Juno chorus's LFOs,
+    # voice LFOs' offsets, and unison copies' phases, as above; the mix of a
+    # unison and the quality of a one-pole, which the calls that made them
+    # don't take.
+    [:solo_cello, 'sine', :frequency] => 'vibrato internals', [:solo_cello, 'sine', :phase] => 'vibrato internals',
+    [:brass_section, 'sine', :frequency] => 'vibrato internals', [:brass_section, 'sine', :phase] => 'vibrato internals',
+    [:chip_lead, 'sine', :frequency] => 'vibrato internals', [:chip_lead, 'sine', :phase] => 'vibrato internals',
+    [:neon_poly, 'triangle', :frequency] => 'chorus LFO internals', [:neon_poly, 'triangle', :phase] => 'chorus LFO internals',
+    [:neon_poly, 'lfo', :constant] => 'Notes#lfo internals', [:tension_pulse, 'lfo', :constant] => 'Notes#lfo internals',
+    [:brass_section, 'ramp', :phase] => 'unison copy phases', [:short_strings, 'ramp', :phase] => 'unison copy phases',
+    [:brass_section, 'unison', :mix] => 'unison mix internals', [:short_strings, 'unison', :mix] => 'unison mix internals',
+    [:chip_lead, 'lowpass1p', :quality] => 'one-pole quality internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells
     # and the LFO's map node is a row of its own: live knobs M3b)
     [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',
