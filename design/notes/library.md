@@ -369,6 +369,27 @@ One playable instrument per synthesis approach ("build some sample library voice
 
 Guards: each document plays bit for bit like its patch, with its tags and params (grain_pad within -100 dB: its asset is 24-bit), in save_presets_spec; every voice plays finite, without DC, at a usable level, and turning any knob changes its sound (library_voices_spec, one example per voice; one spec each for the breath's and the bands' leakage, sync_lead's restarted sweep, and noise_bands' rolloff: a held A3's centroid under 0.7 of rolloff 1's); the shipped-name guard in library_spec keeps `bell` and `glass` out of the tags (struck entries' names).  The inspector guards: the DC blocker is `filter(:highpass, cutoff: 20, quality: 0.7071)`, since `hp1(20)` would show the inspector a quality param that `hp1` can't take (inspect_editability_spec); the vibratos, the Juno chorus's LFOs, Tone#sync's master phasor, and the unison copies' phases are listed gaps there (`KNOWN`); `UI::Inspect::Classify` knows `GraphNode::HarmonicTable` (OSCILLATORS) and `GraphNode::Grains::Output` (PLUMBING's multi-output wiring), which inspect_presets_spec needs for partial_keys and grain_pad.
 
+### Ambient voices
+
+Ten slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/synths/ambient_voices.rb` (`MB::Sound.ambient_voice(midi, :rimmed_bowl, bow: 0.8)`; the script plays them; saved through `LIBRARY_PATCH_TABLES`).  They are dry, so a set gives them one shared room (`bus(:room) { |s| s.reverb(:spin, dry: 0, wet: 1) }`, sends around -18 dB: the reverb is far louder than the dry sound on held tones).  The mod wheel and aftertouch both lean on every one (`ambient_lean`).
+
+| preset | how it is made | knobs | wheel and aftertouch |
+|---|---|---|---|
+| rimmed_bowl | two sines `beat` Hz apart through odd Chebyshev harmonics and a square (so the harmonics grow with the swing), each side swelling four times a turn; noise, chatter, and a tap ring two `:bowl` banks | bow speed attack decay strike beat | press harder |
+| felt_piano | a lowpassed strike into two stretched strings (modal banks `beat` Hz apart), a knock, `ambient_tape` | felt decay beat action wear | lift the dampers |
+| overtone_drone | two saws under lp4, a narrow bandpass on a whole-numbered harmonic that wanders | overtone focus wander cutoff attack release | climb the series |
+| tidal_pad | plain partials detuned by the same Hz at every pitch, three groups on LFOs of 29.9, 23.5, and 19.7 s | beat tide air attack release | more air |
+| pump_organ | three pulse ranks whose pitch, level, and lowpass follow an unsteady wind | beat octave bellows cutoff attack release | open the swell box |
+| bamboo_breath | one gliding voice: a free-running sine with odd harmonics, noise in bands at the harmonics, a scoop, a late shake | breath cutoff scoop vibrato attack release glide | deepen the shake |
+| tongue_drum | a lowpassed strike into two steel banks and a wooden one | mallet wood decay beat | pulse |
+| rain_chord | per key, four `dust` streams into short modal banks at 1, 2, 3, and 4 times the note | rate height tone decay attack release | downpour |
+| wind_harp | noise through 16 harmonic modes, a wide bandpass moved by gusts | wind gusts decay attack release | stronger wind |
+| bowl_cloud | `v.grains` of a bounced bowl; each grain flips a coin for the octave (a stepped drift through `pitch:`) | position size density above attack release | toward the strike |
+
+- `resonate(beat:)` takes a number only, so voices with a `beat` knob ring two banks, one `beat` Hz higher.
+- Struck voices keep their strike going after a clip ends (`.ringdown` in `ambient_mallet`) and end with an envelope (`ambient_last`): banks of different lengths sharing the note's frequency otherwise ended at different times, and the shared Tee overflowed a second later (tongue_drum on the demo phrase, planned).
+- Cost on the Mac container (steady, 4 notes held, whole instrument): 3% to 12% of a core, felt_piano 13% to 17% (one note already 10%), bowl_cloud 17% to 21% (its five clouds all run); the machine was busy.
+
 ### Halftime sounds and the variant knob
 
 N109 is Kez Volta's half-time B-side from the persona panel's third round, in two versions (the second after the producer's listen); its instruments are in the library with a knob to fade between the versions ("add N109 with an option to switch v1/v2, but don't add it to tests other than a basic 'it doesn't crash' test.  Add the instruments from the song to the library").  `bin/synths/halftime.rb` holds its sounds as one method each plus a table (`HALFTIME_PATCHES`: about, tags, knobs as `[default, range, description]`, build), saved in process by bin/save_presets.rb (`LIBRARY_PRESET_HALFTIME`, tags in the header, every knob a param); `bin/songs/n109.rb --version 1|2` (default 2) plays the song from those methods.  Every entry is tagged `halftime dnb n109`.

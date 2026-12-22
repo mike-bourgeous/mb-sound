@@ -46,6 +46,7 @@ require_relative 'synths/song_voices'
 require_relative 'synths/drop_voices'
 require_relative 'synths/jungle_voices'
 require_relative 'synths/club_voices'
+require_relative 'synths/ambient_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -342,6 +343,7 @@ module MB::Sound
     [DROP_VOICES, :drop_voice, 'bin/synths/drop_voices.rb', :drop_voices_description, :drop_voices_origin],
     [JUNGLE_VOICES, :jungle_voice, 'bin/synths/jungle_voices.rb', :jungle_voices_description, :jungle_voices_origin],
     [CLUB_VOICES, :club_voice, 'bin/synths/club_voices.rb', :club_voices_description, :club_voices_origin],
+    [AMBIENT_VOICES, :ambient_voice, 'bin/synths/ambient_voices.rb', :ambient_voices_description, :ambient_voices_origin],
   ].freeze
 
   def self.library_preset_names

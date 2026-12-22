@@ -87,6 +87,11 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.
     [:ambient_harp, 'lowpass', :quality] => 'call key missing on a copy', [:ambient_koto, 'lowpass', :quality] => 'call key missing on a copy',
+    # The ambient voices (library-pack-1): a vibrato, a Notes#lfo's offset,
+    # and a width from .pwm, as above; the tape's lowpass, as ambient_koto's.
+    [:bamboo_breath, 'sine', :frequency] => 'vibrato internals', [:bamboo_breath, 'sine', :phase] => 'vibrato internals',
+    [:tidal_pad, 'lfo', :constant] => 'Notes#lfo internals', [:pump_organ, 'tone', :width] => 'pwm width from a chained call',
+    [:felt_piano, 'lowpass', :quality] => 'call key missing on a copy',
   }.freeze
 
   # One bind line test-built per preset (each a full patch build, about

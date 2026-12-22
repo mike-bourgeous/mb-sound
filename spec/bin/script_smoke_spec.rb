@@ -152,6 +152,7 @@ RSpec.describe('script runner scripts', :smoke) do
   # Synth script => extra arguments; each plays a short MIDI file
   synths = {
     'bin/synths/acid.rb' => [],
+    'bin/synths/ambient_voices.rb' => ['-p', 'tongue_drum', '--wood', '0.8'],
     'bin/synths/ambient.rb' => ['-p', 'koto', '-w', '0.5'], # (bowls and the gong ring past the 10 s check)
     'bin/synths/dnb.rb' => ['-p', 'neuro', '-G', '0.5'],
     'bin/synths/club_voices.rb' => ['-p', 'organ_bass', '--perc', '1'],
