@@ -3,8 +3,8 @@
 graph 37,
   name: "tension_pulse",
   kind: :synth,
-  saved: "2026-12-22T07:02:59Z",
-  mb_sound: "0.12.0.usegit (b812a9c)",
+  saved: "2026-12-22T07:08:26Z",
+  mb_sound: "0.12.0.usegit (41842fe)",
   from: "bin/synths/studio_voices.rb",
   description: "Tension pulse: hold a note and it throbs in sixteenths with the tempo, leaning on each beat, two saws and a low square through a resonant filter that drifts over four bars; the mod wheel opens it",
   tags: [:bass, :film, :rhythmic, :tempo],
@@ -22,7 +22,8 @@ fx = (synth(Notes.new(midi), voices: 4, retrigger: :reuse) { |v|
   sig = 1 - v.lfo(1.n4, shape: :saw, sync: :free, unipolar: true, phase: 0.5)
   fx2 = ((1 - v.lfo(1.n16, shape: :saw, sync: :free, unipolar: true, phase: 0.5) / decay).aclip(0, 1) ** 1.6 * (1 - accent + sig * sig * accent)).smooth(0.003)
   sig2 = v.hz
-  ((sig2.saw.free(true) + sig2.transpose(0.09).saw.free(true) + sig2.transpose(-12).square.free(true) * 0.8) * (drive * 0.3)).lp4((cutoff * 2 ** (v.keytrack * 0.4 + fx2 * (v.velocity * 2.4 + 0.6) + v.lfo(4.n1, shape: :sine, sync: :free) * 0.6 + v.mod * 2.5)).aclip(30, 14000), resonance: reso).softclip(0.4, 0.95) * drive ** (-0.4) * fx2 * v.env(0.01, 0, 1, 0.12, gm: false)
+  sig3 = v.keytrack
+  ((sig2.saw.free(true) + sig2.transpose(0.09).saw.free(true) + sig2.transpose(-12).square.free(true) * 0.8) * (drive * 0.3)).lp4((cutoff * 2 ** (sig3 * 0.4 + fx2 * (v.velocity * 2.4 + 0.6) + v.lfo(4.n1, shape: :sine, sync: :free) * 0.6 + v.mod * 2.5)).aclip(30, 14000), resonance: reso).softclip(0.4, 0.95) * drive ** (-0.4) * 2 ** (sig3 * -0.5) * fx2 * v.env(0.01, 0, 1, 0.12, gm: false)
 } * 2).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.5, 0.95)
 sig = fx.filter(:highpass, cutoff: 200, quality: 0.7) * (1.n8.hz.lfo.square * width * 0.6).smooth(0.004)
-(stereo(fx + sig, fx - sig) * 0.8).at(8.4.db)
+(stereo(fx + sig, fx - sig) * 0.8).at(3.2.db)

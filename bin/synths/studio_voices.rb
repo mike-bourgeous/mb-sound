@@ -289,7 +289,7 @@ module MB::Sound
         hit = ((1 - fall / k[:decay]).aclip(0, 1) ** 1.6 * (1 - k[:accent] + beat * beat * k[:accent])).smooth(0.003)
         osc = v.hz.saw.free + v.hz.transpose(0.09).saw.free + v.hz.transpose(-12).square.free * 0.8
         cut = k[:cutoff] * 2 ** (v.keytrack * 0.4 + hit * (v.velocity * 2.4 + 0.6) + v.lfo(4.n1, shape: :sine, sync: :free) * 0.6 + v.mod * 2.5)
-        (osc * (k[:drive] * 0.3)).lp4(cut.aclip(30, 14000), resonance: k[:reso]).softclip(0.4, 0.95) * (k[:drive] ** -0.4) * hit * v.env(0.01, 0, 1, 0.12, gm: false)
+        (osc * (k[:drive] * 0.3)).lp4(cut.aclip(30, 14000), resonance: k[:reso]).softclip(0.4, 0.95) * (k[:drive] ** -0.4) * 2 ** (v.keytrack * -0.5) * hit * v.env(0.01, 0, 1, 0.12, gm: false)
       },
       out: ->(sig, k, _notes) {
         x = (sig * 2).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.5, 0.95)

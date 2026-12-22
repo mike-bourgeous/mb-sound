@@ -199,7 +199,7 @@ module MB::Sound
     talking_sub: -3.1,
     tape_pad: -10.4,
     tape_pad_high: -8.5,
-    tension_pulse: 8.4,
+    tension_pulse: 3.2,
     tine_crunch: 3.5,
     tine_piano: 2.7,
     vinyl_specks: 12.8,
