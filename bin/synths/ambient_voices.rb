@@ -128,6 +128,34 @@ module MB::Sound
       },
     },
 
+    felt_piano: {
+      about: 'An old upright played softly through felt, close up, on worn tape: every string a pair that beats a little, ' \
+             'the action knocking under the notes.  Harder notes open the felt; the mod wheel lifts the dampers so notes ring on',
+      tags: %i[keys piano felt tape soft warm],
+      voices: 8,
+      knobs: {
+        felt: [0.55, 0.0..1.0, 'Thickness of the felt: 0 bare hammers, 1 a blanket'],
+        decay: [14.0, 0.5..30.0, 'Seconds a held C4 rings (low notes longer, high ones shorter)'],
+        beat: [0.3, 0.0..3.0, 'How far each pair of strings is out of tune, in beats per second'],
+        action: [0.4, 0.0..1.0, 'The knock of the keys and hammers'],
+        wear: [0.4, 0.0..1.0, 'Tape wear: wow, hiss, and a darker top'],
+      },
+      level: 0.084,
+      tape: true,
+      build: ->(v, k) {
+        soft = v.velocity
+        cut = (v.freq * 1.5 + 300) * 2 ** ((1 - k[:felt]) * 2.5 + soft * 2 - 0.8)
+        damp = 0.22 + ambient_lean(v) * 6
+        hammer = ambient_mallet(v, cut.aclip(80, 16000))
+        string = ->(freq) { hammer.resonate(FELT_PIANO_MODES, freq, decay: ambient_ring(v, k[:decay], damp: damp), beat: 0, normalize: false) }
+        one = string.(v.freq)
+        two = string.(v.freq + k[:beat]) * 0.45
+        strings = stereo(one + two * 0.5, one * 0.8 + two)
+        knock = noise(:brown).filter(:bandpass, cutoff: 190, quality: 0.8) * v.env(0.002, 0.07, 0, 0.05, gm: false) * k[:action] * 150
+        (strings * 3 + knock.pan(0)) * ambient_last(v, damp * 1.2)
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
