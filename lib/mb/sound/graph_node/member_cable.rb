@@ -606,6 +606,15 @@ module MB
             l
           end
 
+          # Has an :aftertouch cable start at the channel pressure held now
+          # where its voice reads that itself (`v.pressure`).
+          def start_pressure(l)
+            idx = l.stream.index if l.synth
+            voices = idx && l.synth.lane_graphs&.[](idx)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && l.synth.reads?(idx, n) } or return
+            own = l.map.graph(include_tees: true).find { |n| n.is_a?(MB::Sound::Notes::Pressure) }
+            own.start_from(voices) if own && !own.equal?(voices) && own.stream.equal?(voices.stream)
+          end
+
           # (puts a prepared lane's map node in its place in the lane's chain
           # of cables: found again here, since others may have landed or gone
           # since it was prepared)
@@ -626,6 +635,7 @@ module MB
             at = place(l, inside) or return l.amount.release!
             l.rendered = l.synth&.rendered_frames
             l.synth&.follow_lane(l.stream.index, l.followers, l.root[0])
+            start_pressure(l)
             l.amount.settle! if asleep?(l)
             v = value_at(at)
             unless l.node.equal?(at[0]) && (v.equal?(l.old) || GraphNode.climb_tee_tree(v).equal?(l.old) || v.equal?(@knob))

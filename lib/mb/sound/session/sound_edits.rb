@@ -296,6 +296,7 @@ module MB
                   # (a voice built with cables on: their map nodes read the
                   # knob for them, the voice's own parameter is a root below)
                   next if !node.is_a?(GraphNode::Declared) || (node.is_a?(GraphNode::MapNode) && node.live_cable)
+                  next unless syn.reads?(idx, node)
 
                   node.declared.each do |pname, d|
                     next if d.option? || !d.writer

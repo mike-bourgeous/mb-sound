@@ -732,6 +732,56 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       end
     end
 
+    # A session playing two short notes a bar on track :lead, its voice from
+    # the block.
+    def two_notes(voices, &voice)
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) {
+        track(:lead, events([0r, 1/16r, 48, 0.9], [1/2r, 1/16r, 60, 0.4], length: 1r).loop) { |c| c.synth(voices: voices, seed: 3, &voice) }
+        bg :lead
+      }
+      s
+    end
+
+    # (a glide reads its time itself, asleep too; listed on its own as well,
+    # the knob was read twice as fast)
+    it 'leaves a glide its knob after a cable on its time has come and gone' do
+      moved = [false, true].map { |cabled|
+        s = two_notes(1) { |v| v.hz.glide(0.02).saw.proc { |b| b } * v.amp_env(0.002, 0.15, 0.3, 0.05) * 0.3 }
+        out = 1000.times.map { |i|
+          run(s) { wire :"lead/glide/time", :velocity, 0 } if cabled && i == 60
+          run(s) { unwire :"lead/glide/time/velocity" } if cabled && i == 120
+          run(s) { turn :"lead/glide/time", 0.25, over: 2.bars } if i == 150
+          s.process_buffer[0].dup
+        }
+        s.close
+        @sessions.delete(s)
+        out
+      }
+      expect(moved[1].each_index.find { |i| moved[1][i] != moved[0][i] }).to be_nil
+    end
+
+    # (the voices built with a cable on kept its map node in their graph
+    # once it was unwired, and the next cable went into that one too)
+    it 'puts a cable only where the voice reads the knob, in voices built with one that is gone' do
+      voice = proc { |v| v.hz.saw.lp4(700).proc { |b| b } * v.amp_env(0.002, 0.15, 0.3, 0.05) * 0.3 }
+      s = two_notes(2, &voice)
+      steps = {
+        60 => proc { wire :"lead/lp4/cutoff", :aftertouch, 0.5.oct }, 120 => proc { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice) } },
+        450 => proc { unwire :"lead/lp4/cutoff/aftertouch" }, 500 => proc { wire :"lead/lp4/cutoff", :aftertouch, 0.5.oct },
+      }
+      520.times do |i|
+        run(s, &steps[i]) if steps[i]
+        s.process_buffer
+      end
+      lanes = s.knob_named(:"lead/lp4/cutoff").cables.first.lanes
+      expect(lanes.map { |l| l.node.class }.uniq).to eq([MB::Sound::GraphNode::FourPole])
+      expect(lanes.map { |l| [l.synth, l.stream.index] }.uniq.length).to eq(lanes.length)
+    end
+
     # (on trunk the sleeping voices never read the pressure they share with
     # the one that plays, so it overflowed their branches of its Tee)
     it 'plays an aftertouch cable while one voice holds a note and the others sleep through it, plans off' do
