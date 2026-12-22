@@ -140,6 +140,9 @@ module MB
       # segment, and `decay` `segment[1]/time` when that comes before the
       # release (an attack-release list has no decay; the maintainer's K62).
       include GraphNode::Declared
+      # The place of a setting whose call says it in words of its own
+      # (`sensitivity: 0..1`, `.legato`): it prints as a `turn` line.
+      NO_PLACE = { nil => nil }.freeze
       param :attack, -> { (0.0001.seconds..10.0.seconds).at(0.01.seconds) }, role: :time, clamp: false, place: 0,
         description: 'Attack time', read: -> { multi? ? nil : declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
       param :decay, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: 1,
@@ -161,6 +164,35 @@ module MB
       option :shape, %i[exp s], per: :segment, count: -> { @names.length },
         role: :shape, place: ->(i) { [0, i, 3] }, description: 'Its shape: a curve, or an S with no corners',
         read: ->(i) { @shapes[@names[i]] }, write: ->(shape, i) { switch_shape(i, shape) }
+
+      # How notes play it: read as one starts (a note that sounds goes on as
+      # it is).  A segment's place in the list, and which one ends the note
+      # or loops, are its structure.
+      param :velocity_low, ->(e) { e.velocity_bounds.at(e.velocity_low) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the softest note',
+        read: -> { @velocity.nil? ? nil : @velocity_low }, write: ->(v) { take_setting { @velocity_low = v.to_f } }
+      param :velocity_high, ->(e) { e.velocity_bounds.at(e.velocity_high) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the hardest note',
+        read: -> { @velocity.nil? ? nil : @velocity_high }, write: ->(v) { take_setting { @velocity_high = v.to_f } }
+      option :velocity_scale, %i[linear db], role: :level, tier: :note, place: NO_PLACE, description: 'How velocity runs between them',
+        read: -> { @velocity.nil? ? nil : @velocity_scale }, write: ->(s) { set_velocity_scale(s) }
+      param :octaves, -> { (0.0..8.0).at(2.0) }, role: :mod, deliver: true, description: 'How far it opens a filter, in octaves',
+        read: -> { @octaves.is_a?(Numeric) || @octaves.respond_to?(:sample) ? @octaves : nil }, write: ->(v) { take_setting { @octaves = v.is_a?(Numeric) ? v.to_f : v.get_sampler } }
+      param :hold, -> { (0.001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, description: 'Time from the strike to the release, without a gate',
+        read: -> { fixed_hold }, write: ->(n) { self.hold = n }
+      option :retrigger, -> { RETRIGGER_MODES }, role: :shape, tier: :note, place: NO_PLACE, description: 'What a strike does to a note that still rings',
+        read: -> { @trigger.nil? ? nil : @retrigger }, write: ->(m) { take_setting { @retrigger = m } }
+      option :legato, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'A note played over the last one goes on with it',
+        read: -> { @trigger.nil? || @gate.nil? ? nil : @legato }, write: ->(v) { take_setting { @legato = v } }
+      option :hold_last, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'It stays at its last level', write: ->(v) { take_setting { @hold_last = v } }
+      option :loop, [false, true], role: :shape, tier: :swap, place: NO_PLACE, description: 'Its first segments repeat while the note is held', read: -> { !@loop_node.nil? }
+      option :release_at, -> { (1...MAX_SEGMENTS).to_a }, role: :shape, tier: :swap, place: NO_PLACE, description: 'The segment that ends the note', read: -> { @release_node }
+      exempt :gate, :trigger, :velocity, :choke, :lift, "a note's signals"
+      exempt :sensitivity, :velocity_range, 'velocity_low..velocity_high, by the name the call gives them'
+
+      # The peaks of the softest and hardest notes (gains).
+      attr_reader :velocity_low, :velocity_high
+
+      # How far a hand moves them: in dB where velocity does.
+      def velocity_bounds = @velocity_scale == :db ? (-60.db..12.db) : (0.0..2.0)
 
       # { other name => name } of this envelope's parameters (see the
       # declarations above).
@@ -1920,6 +1952,30 @@ module MB
         Length.seconds(source.length, sample_rate: @sample_rate).to_f
       end
 
+      # Takes a setting between notes' ends: no plan compiles
+      # (Plan::Op::Envelope#live_settings), and a note that sounds keeps its
+      # state.
+      def take_setting
+        yield
+        @args = nil
+      end
+
+      def set_velocity_scale(scale)
+        if scale == :db && !(@velocity_low > 0 && @velocity_high > 0)
+          raise ArgumentError, "dB velocity scaling needs peaks above 0 (they are #{@velocity_low} and #{@velocity_high})"
+        end
+        take_setting { @velocity_scale = scale }
+      end
+
+      # The hold given in seconds where nothing gates the envelope, its node,
+      # or nil.
+      def fixed_hold
+        return nil unless @gate.nil? && @hold
+        t = @hold.length
+        return t if t.respond_to?(:sample) && !t.is_a?(MB::Sound::Length)
+        Length.seconds(t, sample_rate: @sample_rate).to_f if t.is_a?(Numeric) || ((t.is_a?(Length::Seconds) || t.is_a?(Length::Samples)) && t.fixed?)
+      end
+
       # Segment +index+'s time as given for the declared parameters (a
       # NoteEnvelope's before GM2 scaling; see #preview_time_source): a
       # number of seconds, a tempo length (a Sequence::Duration: in a
@@ -1927,10 +1983,9 @@ module MB
       # seconds at the current tempo, GraphNode::Declared#attach_cell), or
       # a node, else nil (a gateless one-shot).
       def declared_time(index)
-        # (a one-shot without a gate releases at a hold computed from its
-        # fixed times: a cell there would hold it only MIN_HOLD; one-shots
-        # wait for M5, with kits and their hold made a parameter too)
-        return nil if @gate.nil?
+        # (without a gate or a hold of its own, it releases at one worked out
+        # from its fixed times: a cell there would hold it only MIN_HOLD)
+        return nil if @gate.nil? && @hold.nil?
         name = @names[index]
         t = respond_to?(:base_times, true) && @base_times&.key?(name) ? @base_times[name] : @times[name].length
         return t.to_f if t.is_a?(Numeric)

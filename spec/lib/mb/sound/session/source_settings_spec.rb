@@ -67,6 +67,11 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     'a PM index' => ['sine/phase_mod/sine.amount', 0.6, 0.6, /\.pm\(.*0\.6/, ->(v) { v.hz.sine.pm(v.hz.sine * 0.2) }],
     'noise in an oscillator' => ['saw/noise', 1e-3, 1e-3, /\.noise\(0\.001, seed: 4\)/, ->(v) { v.hz.saw.noise(1e-5, seed: 4) }],
     'a start phase' => ['saw/phase', 0.3, 0.3, %r{turn :"x/saw/phase", 0\.3}, ->(v) { v.hz.saw.with_phase(0.1) }],
+    "an envelope's hardest peak" => ['env/velocity_high', 0.4, 0.4, %r{turn :"x/env/velocity_high", 0\.4}, ->(v) { v.hz.saw * v.env(0.01, 0.1, 0.5, 0.1) }],
+    "a filter envelope's depth" => ['lp4/cutoff/filter_env/octaves', 5, 5.0, /filter_env\(.*octaves: 5/, ->(v) { v.hz.saw.lp4(v.filter_env(0.01, 0.2, 0.2, 0.1, octaves: 2) * 200) }],
+    "a struck envelope's decay" => ['adsr/decay', 0.3, 0.3, /adsr\(0\.001, 0\.3, /, ->(v) { v.hz.saw * MB::Sound.adsr(0.001, 0.05, 0, 0.01, trigger: v.trigger, velocity: v.trigger, hold: false) }],
+    'a transposition' => ['square/transpose', 12, 12.0, %r{turn :"x/square/transpose", 12}, ->(v) { v.hz.transpose(7.03).square }],
+    "a glide's overshoot" => ['glide/overshoot', 0.8, 0.8, %r{turn :"x/glide/overshoot", 0\.8}, ->(v) { v.hz.glide(0.1, from: 40).saw }],
     "an LFO's rate" => ['lfo/frequency', 11, 11.0, %r{turn :"x/lfo/frequency", 11}, ->(v) { v.hz.saw * 5.hz.lfo }],
     "a drift's rate" => ['lp4/cutoff/drift/rate', 4, 4.0, /drift\(4, range: 0\.3\.\.1/, ->(v) { v.hz.saw.lp4(MB::Sound.drift(9, range: 0.3..1.0, seed: 3) * 1500) }],
     "a drift's lowest value" => ['lp4/cutoff/drift/low', 0.1, 0.1, /drift\(9, range: 0\.1\.\.1/, ->(v) { v.hz.saw.lp4(MB::Sound.drift(9, range: 0.3..1.0, seed: 3) * 1500) }],
@@ -101,5 +106,48 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
       play(s, 3)
       expect(s.knob_named(name)&.latest_value || was).to eq(was)
     end
+  end
+
+  # How notes play an envelope is read as one starts: a turn while a note
+  # sounds must not start it again (the coordinator's ask, 2026-12-22).
+  describe 'a turn while a note sounds' do
+    # One voice, each note struck while the last still rings.
+    def ringing(planned, blocks: 60, **turns)
+      was = MB::Sound::Plan.enabled
+      MB::Sound::Plan.enabled = planned
+      clip = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4).n4.loop.named(:riff)
+      s = session
+      run(s) { track(:x, clip) { |c| synth(c, voices: 1) { |v| v.hz.saw * v.env(0.05, 0.2, 0.5, 0.4) } }; bg :x, clip }
+      play(s, 10) # (a third of the way into the first note)
+      run(s) { turns.each { |n, v| turn :"x/env/#{n}", v } }
+      play(s, blocks - 10)
+      samples
+    ensure
+      MB::Sound::Plan.enabled = was
+    end
+
+    [[:retrigger, :zero, true], [:retrigger, :add, true], [:velocity_high, 0.3, true], [:velocity_scale, :db, true], [:legato, true, true], [:hold_last, true, false]].each do |name, value, heard|
+      it "#{name} #{value.inspect} waits for the next note, planned and unplanned" do
+        still = ringing(true)
+        a, b = [true, false].map { |planned| ringing(planned, name => value) }
+        note = 30 * 800
+        expect((a[0...note] - still[0...note]).abs.max).to eq(0)
+        expect((a - b).abs.max).to be < 1e-3
+        expect((a[note..] - still[note..]).abs.max).to heard ? be > 0.01 : eq(0)
+      end
+    end
+  end
+
+  it "a drum's own envelope turns" do
+    hits = MB::Sound.grid(kick: 'x...').loop.named(:hits)
+    out = [nil, 0.05].map { |decay|
+      s = session
+      run(s) { track(:x, hits) { |c| tr808(c) }; bg :x, hits }
+      play(s, 6)
+      run(s) { turn :'x/kick/env/decay', decay } if decay
+      play(s, 40)
+      samples
+    }
+    expect((out[1] - out[0]).abs.max).to be > 1e-3
   end
 end

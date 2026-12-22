@@ -33,3 +33,7 @@ SettingStates.example('MB::Sound::Notes::ParamControl', 'learn', silent: %w[smoo
 SettingStates.example('MB::Sound::Notes::Pressure', 'pressure', silent: { 'pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.pressure(smooth: 0.03) + 0.5) }
 SettingStates.example('MB::Sound::Notes::FadeIn', 'vibrato/fade_in') { |v| v.hz.vibrato(6, depth: 0.5, delay: 0.05).saw }
 SettingStates.example('MB::Sound::Notes::Accent', 'accent') { |v| v.hz.saw * (v.accent(0.76) + 0.5) }
+SettingStates.example('MB::Sound::Envelope', 'adsr', silent: SettingStates::NOTE_SWITCHES.('adsr')) { |v|
+  v.hz.saw * MB::Sound.adsr(0.01, 0.05, 0.3, 0.05, trigger: v.trigger, velocity: v.velocity, sensitivity: 0.2..1, hold: 0.1)
+}
+SettingStates.example('MB::Sound::Notes::NoteEnvelope', 'lp4/cutoff/filter_env', silent: SettingStates::NOTE_SWITCHES.('lp4/cutoff/filter_env')) { |v| v.hz.saw.lp4(v.filter_env(0.01, 0.1, 0.2, 0.1, octaves: 3) * 200) }

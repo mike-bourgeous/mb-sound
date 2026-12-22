@@ -38,7 +38,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     MB::Sound::GraphNode::FourPole: drive_mode clip normalize self_oscillate compensation resonance_curve tuning drive_makeup
     MB::Sound::GraphNode::MapNode: curve
     MB::Sound::GraphNode::FilterBank: band.ratio band.type band.response band.harmonic band.gains serial normalize pan_law morph channels count fundamental_hz
-    MB::Sound::Envelope: release_at loop hold sensitivity velocity_range velocity_scale legato octaves retrigger hold_last gate trigger velocity choke lift
   YAML
 
   def self.declaring = MB::Sound::GraphNode::Declared.classes.select { |c| c.is_a?(Class) && c.name && c.name.start_with?('MB::Sound') }
