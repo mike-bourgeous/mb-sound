@@ -258,6 +258,15 @@ module MB
         def plan_relevant?(event)
           event.reset_controllers? || plan_updates?(event)
         end
+
+        # Each class has its own #plan_updates?, so its own relevant events
+        # (nodes with settings of their own have a key each, see Control).
+        # As one key, #plan_relevant?'s owner, a one-voice synth's Pressure
+        # took the events its Bend had filtered, none of them pressure:
+        # aftertouch did nothing on a mono bass or lead.
+        def self.plan_relevance_key
+          self
+        end
       end
 
       class Bend
