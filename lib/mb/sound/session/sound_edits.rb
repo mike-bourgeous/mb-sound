@@ -260,6 +260,9 @@ module MB
             land_cable(k, cable, start_time, { cable: cname, source: word, amount: amt, curve: curve }, kept: amount_knob, param: param)
           }
           Name.join(k.name, cname)
+        rescue StandardError
+          cable&.cancel! # (nothing waits for a line that failed)
+          raise
         end
 
         # [the amount knob of a cable named +cname+ on knob +k+ (nil if the
@@ -303,10 +306,11 @@ module MB
             # one at_bar block, is checked against it)
             kept.respec(param: param)
           end
-          change(:wire_param, k.name, start_time, data: data) { |_t|
+          c = change(:wire_param, k.name, start_time, data: data) { |_t|
             k.add_cable(cable) # (first: refused, it leaves the amount alone)
             kept.set(amount, frame: @landing_frame || @frame, smooth: 0) if param # (from its first sample, as a new cable's)
           }
+          c.cable = cable if cable.member? && c.is_a?(Changes::Change)
           # (the state before and this cable: the change may have added it
           # already, and redo! put it back twice; knobs fixes 3)
           note_undo_extra(k, before, before + [[cable, true, false, false]])

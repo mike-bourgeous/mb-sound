@@ -73,10 +73,12 @@ module MB
         # Undo#reissue_change).  +sound+ is [knob, value] for a turn a new
         # sound queued to land with it, and for an undo's restore of a knob:
         # what a line typed before it lands builds on
-        # (SoundEdits#landing_turn).
+        # (SoundEdits#landing_turn).  +cable+ is the member cable a `wire`
+        # line's change lands, prepared for it: canceled with it
+        # (#drop_queued).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound,
+          :reissued, :sound, :cable,
           keyword_init: true
         )
 
@@ -234,8 +236,8 @@ module MB
           seqs = seqs.map { |s| s.respond_to?(:seq) ? s.seq : s }
           @render_lock.synchronize {
             cancelled = @changes.select { |c| seqs.include?(c.seq) }
-            @changes -= cancelled
-            cancelled.map { |c| c.entry = @journal.add(c.entry.with(status: :cancelled)) }
+            drop_queued(cancelled)
+            cancelled.map(&:entry)
           }
         end
 
@@ -249,12 +251,22 @@ module MB
           cancelled, kept = @render_lock.synchronize {
             list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }
             own, mine = list.partition { |c| c.entry&.source == :set }
-            @changes -= mine
-            mine.each { |c| c.entry = @journal.add(c.entry.with(status: :cancelled)) }
+            drop_queued(mine)
             [mine, own]
           }
           push_step(label, [], [], cancelled: cancelled) unless cancelled.empty?
           [cancelled.map(&:entry), kept.map(&:entry)]
+        end
+
+        # Takes +list+ out of the queue, canceled: every cancel passes here
+        # (an undo's, a `cancel`'s, a superseded start's).  Called with
+        # @render_lock held.
+        private def drop_queued(list)
+          @changes -= list
+          list.each do |c|
+            c.entry = @journal.add(c.entry.with(status: :cancelled))
+            c.cable&.cancel!
+          end
         end
 
         # Runs the block under the render lock (between buffers), e.g. to

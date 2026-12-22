@@ -251,8 +251,23 @@ module MB
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
             @lock.synchronize { @prepared = list }
-            @knob.cable_waiting(self)
+            @knob.cable_waiting(self) unless list.empty?
             list.length
+          end
+
+          # Lets go of the lanes prepared for a landing that won't come: the
+          # change was canceled.  (Until then every voice built went on
+          # getting lanes for it, and each lane's amount cost time in every
+          # block.)
+          def cancel!
+            list = @lock.synchronize {
+              was = @prepared
+              @prepared = nil
+              was
+            }
+            list&.each { |l| l.amount.release! }
+            @knob.cable_done(self)
+            self
           end
 
           # Prepares one more lane while the cable waits to land (a voice
@@ -278,6 +293,7 @@ module MB
               @lanes = []
               was
             } || prepare_all(fade_in)
+            @knob.cable_done(self)
             list.each do |l|
               commit_lane(l, inside: inside)
             rescue StandardError
