@@ -602,8 +602,9 @@ module MB
               # their defaults: entries a later slice makes turnable live)
               taken = shown.keys | binds.keys | (entry[:shown][i]&.gone || [])
               # (one of a node's settings that is a knob and no param shown)
+              chained = Settings.chained(obj)
               live = lambda do |name|
-                k = Settings.cell(obj, name) or next false
+                k = Settings.cell(obj, name) || chained[name] or next false
                 next true if seen[k.name]
 
                 seen[k.name] = true

@@ -15,7 +15,8 @@ module ExpectedSlots
       'env/release' => 'sine/phase_mod/env/release', 'env[2]/attack' => 'env/attack', 'env[2]/decay' => 'env/decay', 'env[2]/sustain' => 'env/sustain',
       'env[2]/release' => 'env/release', 'env[1]/attack' => 'sine[1]/phase_mod/env/attack', 'env[1]/decay' => 'sine[1]/phase_mod/env/decay',
       'env[1]/sustain' => 'sine[1]/phase_mod/env/sustain', 'env[1]/release' => 'sine[1]/phase_mod/env/release',
-      'frequency' => 'pan/position/lfo/frequency', 'cutoff' => 'filter/cutoff', 'quality' => 'filter/quality', 'threshold' => 'softclip/threshold',
+      'frequency' => 'pan/position/lfo/frequency', 'amplitude_at' => 'pan/position/lfo/amplitude',
+      'cutoff' => 'filter/cutoff', 'quality' => 'filter/quality', 'threshold' => 'softclip/threshold',
       'mix' => 'reverb/mix', 'limit' => 'softclip/limit',
     },
     acid: {

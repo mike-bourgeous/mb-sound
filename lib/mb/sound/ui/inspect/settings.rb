@@ -51,7 +51,7 @@ module MB
             'GraphNode::Formant' => [%i[morph width], %i[shift]],
 
             'GraphNode::Shaper' => [%i[threshold], %i[limit min max increment]],
-            'GraphNode::Decimator' => [%i[mix rate]],
+            'GraphNode::Decimator' => [%i[mix rate], %i[jitter]],
             'GraphNode::Crusher' => [%i[rate mix], %i[bits]],
             'GraphNode::DbShaper' => [%i[mix]],
             'GraphNode::Chebyshev' => [%i[drive], (1..15).map { |i| :"h#{i}" }],
@@ -96,10 +96,6 @@ module MB
           # A bell's partials are many resonators: what tells one from another
           # doesn't make it a sound of its own (Classify's twins).
           PARTIAL = { 'GraphNode::Resonator' => %i[freq decay] }.freeze
-
-          # The settings of an operator whose amounts are its depth and its
-          # ratio (#yields?).
-          OPERATOR = %w[phase_mod feedback frequency].freeze
 
           # Nodes whose row lists their settings in MAIN's order, as an
           # effect's does (others have their own: Traversable#param_info).
@@ -153,17 +149,24 @@ module MB
             end
 
             # True for inner knob +k+ that gives way to a panel's knobs: a level
-            # on a sum, how far a cable written in the code moves something,
-            # a stage of an envelope.  A sound has many of them and its panel
+            # on a sum or of an oscillator, how far a cable written in the code
+            # moves something, a stage of an envelope.  A sound has many of them and its panel
             # says which matter.  (An FM operator's depth and its ratio are
             # its sound: they keep their places.)
             def yields?(k)
               return false unless inner?(k)
 
               d = declaration(k)
-              return !OPERATOR.include?(k.name.to_s.split('/')[-2]) unless declared?(k)
+              return !operator?(k.name.to_s.split('/')) unless declared?(k)
 
-              d.owner == MB::Sound::Envelope
+              d.owner == MB::Sound::Envelope || d.owner == MB::Sound::Tone && d.role == :level
+            end
+
+            # True for the path +parts+ of an amount that is an operator's depth
+            # (what it adds to a phase, `sine/phase_mod/tone.amount`) or, of
+            # one inside another, its ratio (`.../phase_mod/tone/frequency/...`).
+            def operator?(parts)
+              %w[phase_mod feedback].include?(parts[-2]) || parts[-2] == 'frequency' && parts[0...-2].include?('phase_mod')
             end
 
             def short(owner) = owner.name.to_s.delete_prefix('MB::Sound::')
@@ -211,8 +214,9 @@ module MB
             def apply(n, snap, shown)
               v = snap.values
               out = v
+              written = chained(n)
               v.each do |name, x|
-                next if !x.value.is_a?(Numeric) || x.label.is_a?(Symbol) || (k = cell(n, name)).nil?
+                next if !x.value.is_a?(Numeric) || x.label.is_a?(Symbol) || (k = cell(n, name) || written[name]).nil?
 
                 # (`bandpass_series(200)`'s number, beside the parameter it is)
                 out = v.each_value.any? { |y| y.label == k.name } ? out.except(name) : out.merge(name => GraphNode::Traversable.describe_param(k))
@@ -243,6 +247,26 @@ module MB
               s = shown&.cells && sections_of(n) or return label
               s = [s[0], *s[1]].compact.find { |x| x.builder.equal?(shown.owner) }
               s.nil? || Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : s.graph_node_name.to_s.dup.freeze
+            end
+
+            # { name => knob } of the numbers a chained setter gave node +n+
+            # that are settings of it (`.pwm(0.3)`'s width_pwm, its width).
+            def chained(n)
+              return {} unless n.respond_to?(:declared) && n.respond_to?(:cell_of)
+
+              places = n.declared.filter_map { |name, d| [name, d.place] if d.place.is_a?(Array) && d.place.length == 2 }
+              return {} if places.empty?
+
+              lb = Arrangement::LiteralBinding
+              calls = lb.calls_of(n).to_h { |c| [(c.written || c.name).to_sym, c] }
+              places.filter_map { |name, (word, arg)|
+                c = calls[word] or next
+                arg = (lb.positional_names(c) || [])[arg] if arg.is_a?(Integer)
+                k = arg && cell(n, name)
+                [:"#{arg}_#{word}", k] if k
+              }.to_h
+            rescue StandardError
+              {}
             end
 
             # True for param +v+ of an effect's row that a panel's knob turns:
