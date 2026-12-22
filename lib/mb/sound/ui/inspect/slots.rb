@@ -198,7 +198,8 @@ module MB
               @at = {}
               info.nodes.each { |n| keys(n).each { |k| @at[k] ||= @at.length } }
               params.each { |p| @at[Session::Name.join(info.track, p).to_sym] ||= @at.length }
-              info.knobs.each { |k| @at[k] ||= @at.length }
+              # (the graph is walked from its output: back to the order it was built)
+              info.knobs.reverse_each { |k| @at[k] ||= @at.length }
             end
 
             # { section => [Page, ...] }, updating +memory+.
@@ -320,8 +321,8 @@ module MB
 
             # Where setting +k+ sorts beside others: as the graph has them, row
             # by row in declared order; one on no row as the instrument declares
-            # its params, then as the graph reads them, then (a drum that
-            # doesn't play) node by node; the path the last tie-break.
+            # its params, then in the order the graph was built, then (a drum
+            # that doesn't play) node by node; the path the last tie-break.
             def order(k)
               return [@at[k], '', 0, ''] if @at[k]
 
