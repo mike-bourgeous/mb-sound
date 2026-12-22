@@ -37,3 +37,12 @@ SettingStates.example('MB::Sound::Envelope', 'adsr', silent: SettingStates::NOTE
   v.hz.saw * MB::Sound.adsr(0.01, 0.05, 0.3, 0.05, trigger: v.trigger, velocity: v.velocity, sensitivity: 0.2..1, hold: 0.1)
 }
 SettingStates.example('MB::Sound::Notes::NoteEnvelope', 'lp4/cutoff/filter_env', silent: SettingStates::NOTE_SWITCHES.('lp4/cutoff/filter_env')) { |v| v.hz.saw.lp4(v.filter_env(0.01, 0.1, 0.2, 0.1, octaves: 3) * 200) }
+SettingStates.example('MB::Sound::Synth', 'synth', silent: { 'synth/glide_mode' => 'nothing glides', 'synth/same_key' => 'no key is played while it is down' }) { |v| v.hz.saw }
+SettingStates.example('MB::Sound::GraphNode::SamplerVoice', 'new', silent: { 'new/declick' => 'no note cuts another off' }) { |v|
+  MB::Sound::GraphNode::SamplerVoice.new(MB::Sound.sampler(SettingStates.tone_sample), trigger: v.trigger, number: v.number)
+}
+SettingStates.example('MB::Sound::GraphNode::SignalDetector', 'up/detector/detect', silent: { 'up/detector/detect/hysteresis' => 'a clean wave crosses no level twice' }, leaves: { 'up/detector/detect/holdoff' => 'which crossings count goes on from the last one' }) { |v| v.hz.sine.detect(holdoff: 0.003).up.ping(700, decay: 0.03) }
+SettingStates.example('MB::Sound::Drums::Repeats', 'new', silent: { 'new/repeat_tap[0]/gain' => 'the one hit in each step lands as its turn starts' }) { |v| MB::Sound::Drums::Repeats.new(v.trigger, [[0, 1], [0.03, 0.6]]).ping(300, decay: 0.05) }
+SettingStates.example('MB::Sound::Drums::Flams', 'new') { |v| MB::Sound::Drums::Flams.new(v.trigger, -1.constant, spacing: 0.02).ping(300, decay: 0.05) }
+SettingStates.without('MB::Sound::GraphNode::LoopPlayer', 'new', 'each setting is a rebuild') { |v| MB::Sound::GraphNode::LoopPlayer.new(SettingStates.tone_sample.with(bpm: 120)) }
+SettingStates.without('MB::Sound::GraphNode::RegionPlayer', 'new', 'each setting is a rebuild') { |v| MB::Sound::GraphNode::RegionPlayer.new([[SettingStates.tone_sample, 0]]) }

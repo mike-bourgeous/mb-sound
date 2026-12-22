@@ -15,6 +15,15 @@ module MB
         # (its history of hits moves to a rebuilt kit's: #carry_adopt)
         node_traits memory: :short, idle_check: :idle?, carry: :adopt
 
+        # (a tap's delay is how much history is kept: a rebuild)
+        include GraphNode::Declared
+        param :gain, -> { (0.0..2.0).at(1.0) }, per: :repeat_tap, count: -> { @taps.length }, role: :level, deliver: true, description: 'Level',
+          read: ->(i) { @gains[i] }, write: ->(v, i) { @gains[i] = v.to_f }
+        param :delay, -> { (0.0.seconds..1.0.seconds).at(0.0.seconds) }, per: :repeat_tap, count: -> { @taps.length }, role: :time, tier: :swap, description: 'Time after the hit',
+          read: ->(_) { nil }
+        exempt :trigger, "a hit's signal"
+        exempt :taps, 'the list the taps are declared from'
+
         # The repeats as [seconds, gain] pairs.
         attr_reader :taps
 
@@ -232,6 +241,11 @@ module MB
         include GraphNode::SampleRateHelper
         # (the strokes still to play: #carry_adopt)
         node_traits memory: :short, idle_check: :idle?, carry: :adopt
+
+        include GraphNode::Declared
+        param :spacing, -> { (0.002.seconds..0.2.seconds).at(0.025.seconds) }, role: :time, tier: :note, deliver: true,
+          description: 'Time from the grace hit to the hit', write: ->(v) { @spacing = v.to_f }
+        exempt :trigger, :mark, "a hit's signals"
 
         # The grace stroke's share of the hit's velocity.
         GRACE = 0.6

@@ -194,7 +194,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
   describe 'a builder section' do
     it 'names nothing inside the builder, and says why a setting it left out does not turn' do
       s = playing(:flanger, patch: ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:sweep) })
-      expect(s.container?(:x).entries.keys.grep_v(/amp_env/)).to all(start_with('flanger/').or(match(/\Amix|saw/)))
+      expect(s.container?(:x).entries.keys.grep_v(/amp_env|\Asynth/)).to all(start_with('flanger/').or(match(/\Amix|saw/)))
       expect { run(s) { turn :'x/flanger/noise', 0.2 } }.to raise_error(ArgumentError, /flanger\/noise" doesn't turn as the code wrote it: noise: 0 adds no hiss/)
     end
 

@@ -138,6 +138,21 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     end
   end
 
+  it "one voice's rules turn between notes, and the cut under a synth" do
+    patch = ->(c) { MB::Sound.synth(c, voices: 1, highpass: 30) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+    clip = MB::Sound.seq([MB::Sound::A2, MB::Sound::E4]).n4.loop.named(:chords)
+    out = [{}, { priority: :low }, { highpass: 900 }].map { |turns|
+      s = session
+      run(s) { track(:x, clip, &patch); bg :x, clip }
+      play(s, 10)
+      expect(replans { run(s) { turns.each { |n, v| turn :"x/synth/#{n}", v } }; play(s, 60) }).to eq(0)
+      samples
+    }
+    expect((out[1][24_000..] - out[0][24_000..]).abs.max).to be > 0.1
+    expect((out[1][0...24_000] - out[0][0...24_000]).abs.max).to eq(0)
+    expect((out[2] - out[0]).abs.max).to be > 0.1
+  end
+
   it "a drum's own envelope turns" do
     hits = MB::Sound.grid(kick: 'x...').loop.named(:hits)
     out = [nil, 0.05].map { |decay|

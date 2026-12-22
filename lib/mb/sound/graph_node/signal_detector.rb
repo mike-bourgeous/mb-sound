@@ -57,6 +57,22 @@ module MB
         # Impulse styles (see #initialize).
         IMPULSES = %i[sample bandlimited].freeze
 
+        # Settings (GraphNode::Declared).  The levels an output asks for are
+        # its own, given before the graph starts.
+        include Declared
+        param :hysteresis, -> { (0.0..1.0).at(0.001) }, role: :shape, deliver: true, description: 'How far past a level counts as a crossing',
+          read: -> { @hyst }, write: ->(v) { @hyst = v.to_f; @detectors.each { |d| d.hysteresis = v } }
+        param :holdoff, -> { (0.0.seconds..2.0.seconds).at(0.0.seconds) }, role: :time, deliver: true, description: 'Shortest time between two events of a kind',
+          read: -> { @holdoff_samples / @sample_rate }, write: ->(v) { @holdoff_samples = v * @sample_rate; @detectors.each { |d| d.holdoff = @holdoff_samples } }
+        option :impulse, -> { IMPULSES }, role: :shape, tier: :swap, description: 'One sample, or a band-limited pulse'
+        option :heights, -> { HEIGHTS }, role: :level, tier: :swap, description: 'How high each impulse is'
+        exempt :inputs, :detect, 'what is listened to: signals'
+        exempt :level, :jump, :direction, 'which events an output gives: part of its name'
+        exempt :lookahead, :kinds, 'how the library wires it, not a setting'
+
+        # (GraphNode's: its outputs are the graph's channels, never it)
+        def channel_group = nil
+
         # Event heights (see #initialize): :values (each kind's own, see
         # #initialize), :unit, or an attribute (SignalEvents::ATTRIBUTES,
         # scaled so a full-scale 100 Hz sine gives 1).
