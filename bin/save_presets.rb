@@ -47,6 +47,7 @@ require_relative 'synths/drop_voices'
 require_relative 'synths/jungle_voices'
 require_relative 'synths/club_voices'
 require_relative 'synths/ambient_voices'
+require_relative 'synths/studio_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -135,8 +136,10 @@ module MB::Sound
     bleep: -0.6,
     bowed_glass: -2.9,
     braam: -3.2,
+    brass_section: -1.1,
     breath_vowel: -0.2,
     cheby_bass: -0.8,
+    chip_lead: -3.3,
     chord_riser: 1.0, # (where its climb lands with a triad: the held-note phrase stops halfway up)
     chord_stab: -1.6,
     clack_kit: 4.8,
@@ -155,6 +158,7 @@ module MB::Sound
     drop_pluck: 1.6,
     dub_chord: 1.0,
     dub_siren: -3.9,
+    electric_grand: 1.3,
     fm_bass: -0.4,
     fm_bell_piano: -4.8,
     fm_ep: 1.5,
@@ -170,6 +174,8 @@ module MB::Sound
     ghost_voice: -7.7,
     grain_pad: -0.4,
     growl_bass: -3.2,
+    hammered_dulcimer: 0.4,
+    harpsichord: -2.8,
     hypno_pluck: 1.8,
     init: -5.0,
     jungle_breaks: 0.9,
@@ -183,6 +189,7 @@ module MB::Sound
     log_drum: -4.5,
     low_fifth_pad: -4.3,
     membrane_thud: 10.0,
+    neon_poly: 4.9,
     noise_bands: 5.5,
     notch_reese: 0.8,
     nylon_pluck: 5.3,
@@ -196,7 +203,9 @@ module MB::Sound
     ring_mod_bell: 0.7,
     rumble: 2.0,
     scan_pad: -1.1,
+    short_strings: -1.6,
     sine_sub: -2.1,
+    solo_cello: -3.5,
     sq80_chop: -0.5,
     sq80_classic: -0.9,
     sq80_flutter_pad: -2.0,
@@ -205,11 +214,13 @@ module MB::Sound
     sq80_vox_lead: -2.5,
     square_bass: -2.3,
     square_pluck: 8.1,
+    string_clav: -0.3,
     supersaw: 3.0,
     sync_lead: -1.1,
     talking_sub: -3.1,
     tape_pad: -10.4,
     tape_pad_high: -8.5,
+    tension_pulse: 3.2,
     tine_crunch: 3.5,
     tine_piano: 2.7,
     vinyl_specks: 12.8,
@@ -344,6 +355,7 @@ module MB::Sound
     [JUNGLE_VOICES, :jungle_voice, 'bin/synths/jungle_voices.rb', :jungle_voices_description, :jungle_voices_origin],
     [CLUB_VOICES, :club_voice, 'bin/synths/club_voices.rb', :club_voices_description, :club_voices_origin],
     [AMBIENT_VOICES, :ambient_voice, 'bin/synths/ambient_voices.rb', :ambient_voices_description, :ambient_voices_origin],
+    [STUDIO_VOICES, :studio_voice, 'bin/synths/studio_voices.rb', :studio_voices_description, :studio_voices_origin],
   ].freeze
 
   def self.library_preset_names

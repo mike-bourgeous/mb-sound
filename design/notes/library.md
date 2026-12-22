@@ -505,6 +505,12 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 - **A cable's amount needs a unit.**  `env.around(cut, k[:mwah] * 2.4)` moves the cutoff by 2.4 Hz: a product of a knob has no unit, so the cable is linear.  The knob still turned and still changed the sound (its resonance), so "every knob changes the sound" passed; the spec now measures the movement each description promises.  Give the knob a unit (`JUNGLE_VOICE_UNITS`, `constant(unit: 'oct')`) or the cable a curve (`curve: :pitch`).
 - **A patch that reads a controller outside its voices** wraps its source in one `Notes.new(midi)`: a document saved with a bare `midi.mod` loads for a `Notes` and refuses a clip.
 
+### Studio voices (`bin/synths/studio_voices.rb`)
+
+Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `solo_cello`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`.  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
+
+The struck and plucked strings are modal banks: `MB::Sound.studio_string` makes a mode list for `resonate` (each partial's level from where the string is struck or picked up, its own decay, piano stretch, two-stage decay), the strike is the note's trigger through a lowpass that velocity opens, and a short envelope on the key's release is the damper.  That costs less than a feedback loop per string and stays in tune.  Spec: `spec/bin/synths/studio_voices_spec.rb` (brightness by velocity, both wheels, both ends of every knob).
+
 ### Rules learned
 
 - `from_preset` is the builder wherever a class's `preset` built from a preset (Envelope, ModalResonator, Mastering, and an Envelope subclass inheriting it), so one class method never means two things by argument shape.
