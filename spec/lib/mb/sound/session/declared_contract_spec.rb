@@ -352,6 +352,18 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect((sounds[0] - sounds[1]).abs.max).to be < 1e-5
   end
 
+  it 'reads a builder\'s settings at its rate inside .oversample, cables too' do
+    s = playing(nil, patch: ->(c) { (MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:steel, mix: 0.6, depth: 0.5)).oversample(2) })
+    rates = -> { s.container?(:x).entries[:'flanger/mix'].nodes.map { |sec, _| sec.setting(:mix) }.map { |x| [x.sample_rate, x.declared_value.sample_rate] }.uniq }
+    expect(rates.()).to include([96000.0, 96000.0])
+    run(s) { turn :'x/flanger/mix', 0.2, over: 1.n8 }
+    play(s, 20)
+    run(s) { wire :'x/flanger/mix', 3.hz.lfo, 0.1 }
+    play(s, 10)
+    expect(rates.()).to include([96000.0, 96000.0])
+    expect(s.players.keys).to include(:x)
+  end
+
   it 'turns a bank with pans, whose outputs are behind a router' do
     s = playing(nil, patch: M5_AT_REST['a bank with pans'])
     before = samples

@@ -85,6 +85,7 @@ module MB
               through = @through
               @through = nil
               @follow = reader.is_a?(Knob) ? node.get_sampler : reader
+              @follow.sample_rate = @sample_rate
               @param_state[0] = 0
               Plan.settings_changed!
               Plan.changed(self, structure: true) if through
@@ -95,6 +96,15 @@ module MB
             @derived&.each(&:source_changed)
             self
           end
+
+          # (a builder inside .oversample: what it reads runs at its rate)
+          def at_rate(rate)
+            super
+            src = @through || @follow
+            src.sample_rate = @sample_rate if src.respond_to?(:sample_rate=)
+            self
+          end
+          alias sample_rate= at_rate
 
           # Notes +node+ (a Derived), whose plan changes when this setting
           # starts or stops passing a signal through.
@@ -148,6 +158,7 @@ module MB
           def source_changed
             was = @nodes
             @nodes = @setting.through? ? (@nodes || Recipe.quietly { @number.(@setting) }.get_sampler) : nil
+            @nodes.sample_rate = @sample_rate if @nodes && @nodes.sample_rate != @sample_rate
             Plan.changed(self, structure: true) unless was.equal?(@nodes)
           end
 
@@ -186,6 +197,7 @@ module MB
           def at_rate(rate)
             super
             @reader.sample_rate = @sample_rate if @reader
+            @nodes.sample_rate = @sample_rate if @nodes
             self
           end
           alias sample_rate= at_rate
