@@ -76,27 +76,6 @@ RSpec.describe('live cables where another sound waits for its bar', :aggregate_f
     end
   end
 
-  # (undo issued the wire again and it landed; redo left it on the next sound)
-  it 'leaves again with redo!, once it landed after the undo' do
-    [:velocity, 2.hz.lfo].each do |source|
-      s = playing(:acid)
-      s.wire_param(path, source, 0.3, start_time: s.now.floor + 1)
-      type(s, :ladder_lead)
-      play(s, 130)
-      3.times do
-        run(s) { undo }
-        play(s, 130)
-        expect(s.knob_named(path).cables.length).to eq(1)
-        run(s) { redo! }
-        play(s, 130)
-        expect(s.knobs.values.flat_map(&:cables)).to eq([])
-        expect(s.knobs.keys.grep(/amount\z/).grep(/velocity|lfo/).grep(/sustain/)).to eq([])
-      end
-      2.times { run(s) { undo }; play(s, 130) }
-      expect(s.knob_named(path).cables).to eq([])
-    end
-  end
-
   # (typed twice in the bar, the second build took the lanes of the cable that
   # was to leave: it played on, listed nowhere)
   it 'leaves with the sound where it lands first and the new line is typed twice' do

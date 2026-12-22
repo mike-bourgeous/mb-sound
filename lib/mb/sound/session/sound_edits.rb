@@ -404,7 +404,6 @@ module MB
               change(:drop_cable, Name.join(k.name, cb.name), time, data: { cable: true }, follows: after, knob: k) { |_t| k.set_aside_cable(cb) }
             else
               with_render_lock {
-                c.knob = k # (undone, landed, and redone, it leaves again: #cable_undo_subject)
                 cancel_changes(c)
                 note_command_cancel(c)
               }
@@ -810,13 +809,8 @@ module MB
 
         # (see CableSubject)
         def cable_undo_subject(c)
-          return CableSubject.new(Name.join(c.knob.name, c.cable.name), c.knob) if cable_with_sound?(c)
           c.kind == :drop_cable || (c.kind == :restore && c.entry&.data&.[](:cable)) ? CableSubject.new(c.subject, c.knob) : nil
         end
-
-        # True for a `wire` line that another instrument canceled, or that an
-        # undo of it issued again (#drop_cables).
-        def cable_with_sound?(c) = c.kind == :wire_param && !c.knob.nil?
 
         # The cable +subject+ names on its knob now, or nil.
         def riding(subject) = subject.knob.cable(subject.path.to_s.rpartition('/').last)

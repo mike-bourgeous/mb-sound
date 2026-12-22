@@ -265,10 +265,6 @@ module MB
           [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry), kept.map(&:entry)]
         end
 
-        # True for a change whose subject's state is kept as it lands, for undo
-        # (see NO_SNAPSHOT_KINDS).
-        private def snapshot?(c) = !NO_SNAPSHOT_KINDS.include?(c.kind) || cable_with_sound?(c)
-
         # Takes +list+ out of the queue, canceled: every cancel passes here
         # (an undo's, a `cancel`'s, a superseded start's).  Called with
         # @render_lock held.
@@ -444,7 +440,7 @@ module MB
         def commit_change(c, land_pos:, land_frame:, commits:, immediate:)
           c.lands = stamp(land_pos, frame: land_frame)
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
-          snapshot = snapshot?(c)
+          snapshot = !NO_SNAPSHOT_KINDS.include?(c.kind)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
