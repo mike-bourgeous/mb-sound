@@ -310,6 +310,14 @@ module MB
             @node_stack.pop
           end
 
+          # +input+'s Value, read as its samples even while it rests in a knob
+          # (Plan::Op::Param#as_samples).
+          def samples(input)
+            v = self[input]
+            v.op.as_samples = true if v.is_a?(Plan::Value) && v.op.is_a?(Plan::Op::Param)
+            v
+          end
+
           # Queues +ring+'s input +handle+ to be described after the loop's
           # output (a delay's input may read the loop variable as the
           # current output; see GraphNode::FeedbackLoop).

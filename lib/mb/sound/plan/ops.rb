@@ -213,6 +213,7 @@ module MB
             @constant = constant
             @index = index
             @held = dst.real? && GraphNode::Held.exact?(constant)
+            @as_samples = false
           end
 
           # True if the number this param holds over a block is read as that
@@ -221,6 +222,12 @@ module MB
           def held?
             @held
           end
+
+          # In a feedback loop: a knob at rest here gives the float its
+          # samples hold, as a number written for an input that is a node
+          # does (a filter's `quality: 0.7071`, a Constant;
+          # Plan::Loop::Builder#samples).
+          attr_accessor :as_samples
 
           def expression
             "param #{@index}: #{Plan.node_label(@constant)} (#{@constant.value_string})#{' held' if @held}"
