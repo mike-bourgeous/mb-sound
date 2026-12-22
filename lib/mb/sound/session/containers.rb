@@ -138,6 +138,11 @@ module MB
           @same_sound = false
           @saved = Set.new
           @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
+          # (all of them set here, nil until used, so every container has one
+          # shape)
+          @saved_written = @mismatches = @gone_keys = @uneven = nil
+          @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
+          @shown = @defined = nil # (while it prints: container_printer.rb)
         end
 
         # Notes knobs a set document's knob lines made for this container's
