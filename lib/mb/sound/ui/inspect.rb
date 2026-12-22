@@ -967,7 +967,8 @@ module MB
           # never join a row of the patch's, e.g. an effect document's
           # `input * drive` beside the patch's last row: they show after
           # their effect, as InspectInfo#insert_knobs; fx-knobs-2)
-          insert = Arrangement::Fx.insert_nodes(roots)
+          all = Arrangement::LiteralBinding.nodes(roots)
+          insert = Arrangement::Fx.insert_nodes(roots, all: all)
           own = kept.map { |r| insert.empty? || insert.key?(r.nodes.first) ? r.knobs : r.knobs.reject { |_, rd| insert.key?(rd) } }
           # (an effect's settings are its row's, and a number worked out from
           # a knob shows the knob: Settings)
@@ -1058,7 +1059,7 @@ module MB
           # recorded bundle it is an output of; editability-1)
           code = roots.filter_map { |r| (r = r.respond_to?(:to_ruby) ? r : GraphNode::Recipe.bundle_of(r)) && r.respond_to?(:to_ruby) ? (r.to_ruby rescue nil) : nil }.uniq.join("\n").freeze
           {
-            nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
+            all: all, nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
             shown: rows.map { |r| r[4] }.freeze, twins: rows.map { |r| r[5] }.freeze,
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
             insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,

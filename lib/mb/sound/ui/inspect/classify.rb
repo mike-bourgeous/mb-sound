@@ -192,7 +192,8 @@ module MB
           # numbers) where the class keeps Traversable's.
           def inputs_of(n)
             tr = GraphNode::Traversable
-            unless n.method(:port_info).owner.equal?(tr) && n.method(:input_port_info).owner.equal?(tr)
+            # (GraphNode::Ports only adds outputs)
+            unless [tr, GraphNode::Ports].include?(n.method(:port_info).owner) && n.method(:input_port_info).owner.equal?(tr)
               return n.port_info[:in].filter_map { |p| [p[:name], p[:role], p[:source]] unless p[:source].is_a?(Numeric) || p[:source].nil? }
             end
 

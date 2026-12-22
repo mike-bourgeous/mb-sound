@@ -542,7 +542,7 @@ namespace :spec do
     Rake::Task['spec:parallel'].invoke
   end
 
-  desc 'The big sweeps whole (every setting of every class and library sound in every state; suites run a sample: spec/support/sweep_sample.rb), about 7 min at PARALLEL=12; the soak of merge:batch runs it (SWEEP_SEED=n repeats its draws)'
+  desc 'The big sweeps whole (every setting of every class and library sound in every state; suites run a sample: spec/support/sweep_sample.rb), about 11 min at PARALLEL=12; the soak of merge:batch runs it (SWEEP_SEED=n repeats its draws)'
   task sweeps: :compile do
     require_relative 'spec/parallel_specs'
     require_relative 'spec/support/sweep_sample'
@@ -581,7 +581,7 @@ namespace :merge do
     abort 'merge:gate: FAILED' unless MergeGate.run(merge: args[:merge], theirs: args[:theirs])
   end
 
-  desc 'Batch end, once per batch of merges: spec:full (SLOW=1), smoke, golden:check, and a soak: fuzzers (SOAK_SESSION=48, SOAK_RELATION=400, SOAK_HISTORY=40 seeds, about a minute), then spec:sweeps (about 7 min; SOAK_SWEEPS=0 leaves it out) (SOAK_BASE=n; BATCH_STEPS=suite,smoke,golden,soak; OUT=dir)'
+  desc 'Batch end, once per batch of merges: spec:full (SLOW=1), smoke, golden:check, and a soak: fuzzers (SOAK_SESSION=48, SOAK_RELATION=400, SOAK_HISTORY=40 seeds, about a minute), then spec:sweeps (about 11 min; SOAK_SWEEPS=0 leaves it out) (SOAK_BASE=n; BATCH_STEPS=suite,smoke,golden,soak; OUT=dir)'
   task batch: :compile do
     require_relative 'spec/merge_gate'
     abort 'merge:batch: FAILED' unless MergeGate.batch

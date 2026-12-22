@@ -68,9 +68,8 @@ module MB
         # gives) that a track's effect insert made: reached from the roots
         # but not from the patch's own output (marked by #apply_marked).
         # Empty (by node identity) for a graph without a marked patch
-        # output: no insert.
-        def insert_nodes(roots)
-          all = LiteralBinding.nodes(roots)
+        # output: no insert.  +all+ is their nodes, if the caller has them.
+        def insert_nodes(roots, all: LiteralBinding.nodes(roots))
           outs = all.select { |n| LINKS.key?(n) }.group_by { |n| LINKS[n] }
           found = {}.compare_by_identity
           return found unless outs.key?(0)
