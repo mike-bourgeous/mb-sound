@@ -475,6 +475,9 @@ module MB
         vtype = Param.type_of(default) || (range.is_a?(Range) && Param.type_of(range.begin || range.end)) || (range.is_a?(Array) && Param.type_of(range.first)) || nil
         vtype = :number if vtype.nil? && type.nil? && range.is_a?(Range)
         vtype ||= type if default.nil? && type && !UNIT_TYPES.include?(type) # (a nil default of a declared type)
+        # (a list of choices may mix words with false or nil: any of them is
+        # a default, whatever the first one's type)
+        vtype = type if type && range.is_a?(Array) && range.include?(default)
         if type && vtype && vtype != type && !(vtype == :number && UNIT_TYPES.include?(type))
           raise Error.new("#{name}: type: #{type.inspect} doesn't match the default #{ArgTypes.describe_value(default)}")
         end
