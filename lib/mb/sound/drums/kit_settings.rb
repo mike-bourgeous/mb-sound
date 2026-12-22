@@ -56,7 +56,11 @@ module MB
               range = declared&.range || range(setting, value) or next
               range = numeric_range(range)
               name = Session::Name.join(spec.name, setting)
-              out[name] = MB::Sound::Param.new(name: name, default: value.to_f, range: range, curve: curve(setting, value), unit: unit(setting, value))
+              # (what the voice declared of its curve, unit, and
+              # description, else the setting's usual ones)
+              bent = declared&.curve if declared && declared.curve != :linear
+              out[name] = MB::Sound::Param.new(name: name, default: value.to_f, range: range, curve: bent || curve(setting, value),
+                                               unit: declared&.unit || unit(setting, value), description: declared&.description)
             end
           end
           out
