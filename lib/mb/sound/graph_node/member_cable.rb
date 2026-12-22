@@ -251,7 +251,7 @@ module MB
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
             @lock.synchronize { @prepared = list }
-            @knob.cable_waiting(self) unless list.empty?
+            @knob.cable_waiting(self) # (with no lanes too: its track may come back before the bar)
             list.length
           end
 
@@ -278,7 +278,10 @@ module MB
             return nil unless @prepared
 
             l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return nil
-            @lock.synchronize { @prepared ? (@prepared << l; l) : nil }
+            return l if @lock.synchronize { @prepared && (@prepared << l) }
+
+            l.amount.release! # (landed or canceled meanwhile)
+            nil
           end
 
           # Puts the lanes' map nodes in their places: after the cables on
@@ -291,14 +294,14 @@ module MB
               was = @prepared
               @prepared = nil
               @lanes = []
-              was
+              was unless was&.empty? # (prepared while no voice read the knob)
             } || prepare_all(fade_in)
             @knob.cable_done(self)
             list.each do |l|
               commit_lane(l, inside: inside)
             rescue StandardError
-              # (nothing of it stays in the voices)
-              l.amount.release!
+              # (nothing of it stays in the voices, nor of the lanes to come)
+              list.each { |x| x.amount.release! }
               l.synth&.unfollow_lane(l.stream.index, l.followers)
               detach!
               raise
