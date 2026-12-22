@@ -355,8 +355,8 @@ module MB
 
             # The key of drum voice +v+'s setting +s+ (its tune): its knob, or
             # the one a number in the kit's call makes when first turned
-            # (:"drums/kick_tune"), or nil.  A kit that gives its drums
-            # knobs says with them which settings each drum has.
+            # (:"drums/kick_tune"), or nil.  A library kit that gives its
+            # drums knobs says with them which settings each drum has.
             def voice_setting(v, s, declared, rows)
               k = Session::Name.join(@info.track, v, s)
               return k if declared.include?(k) || rows.include?(k)
@@ -396,8 +396,24 @@ module MB
               return [] if cells.none?
 
               cells.each_slice(COLUMNS).with_index.map { |s, i|
-                Page.new(title: Slots.numbered(title, i), seat: seat, voice: voice, slots: s + [nil] * (COLUMNS - s.length),
+                Page.new(title: Slots.numbered(title, i), seat: seat, voice: voice, slots: distinct(s) + [nil] * (COLUMNS - s.length),
                          detail: i.positive? && s.none? { |x| x && !behind[x.name] })
+              }
+            end
+
+            # A page's +slots+ with no label twice: a later one says whose it
+            # is, by its row's label (a second filter's cutoff, "lp4 cutoff").
+            def distinct(slots)
+              seen = {}
+              slots.map { |s|
+                next s unless s
+                next seen[s.label] = s unless seen.key?(s.label)
+
+                e = @entry[s.name] || @entry[s.id]
+                label = base = "#{e&.row ? @info.nodes[e.row].label : Session::Name[s.name].parts[-2]} #{s.label}".strip
+                n = 1
+                label = "#{base} #{n += 1}" while seen.key?(label)
+                seen[label] = s.with(label: label)
               }
             end
 

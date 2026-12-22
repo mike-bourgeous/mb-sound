@@ -104,4 +104,20 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
       end
     end
   end
+
+  # #places after the line in the block is typed and :lead has played it.
+  def typed(s, &line)
+    run(s, &line)
+    run(s) { bg :lead } if s.ui_graph(:lead).nil?
+    step(s)
+    places(s)
+  end
+
+  it "names two filters' cutoffs apart on one page" do
+    s = session
+    typed(s) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth { |v| v.hz.saw.lp4(800).lp4(knob(:"lead/cut", 500.0, range: 100.0..5000.0)) * v.amp_env } } }
+    labels = info(s).slots.section(:filter)[0].slots.compact.map(&:label)
+    expect(labels.uniq).to eq(labels)
+    expect(labels).to include('cutoff', 'lp4 cutoff')
+  end
 end
