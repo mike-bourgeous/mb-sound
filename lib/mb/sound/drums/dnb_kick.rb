@@ -231,7 +231,10 @@ module MB
           when Decibels then UNITS[name] == 'dB' ? v.db_value : v.to_f
           when Length::Seconds then v.fixed? ? v.to_seconds : v.node
           when Length::Samples then v.fixed? ? v.to_seconds : v.node * (1.0 / 48000)
-          else UNITS[name] == 's' ? Sequence::TempoNode.seconds_source(v) : v
+          else
+            v = Sequence::TempoNode.seconds_source(v) if UNITS[name] == 's'
+            return v if v.is_a?(Numeric) || v.respond_to?(:aclip)
+            raise ArgumentError, "The DnB kick's #{name} is #{UNITS[name] ? "in #{UNITS[name]}" : 'a plain amount'}: a number, a value in that unit, or a node (got #{v.inspect})"
           end
         end
 
@@ -252,7 +255,7 @@ module MB
           noises = [snap(h, k), tick(h, k), beater(h, k)]
           env = amp_env(h, k)
           drive = Drums.exp2(k[:drive] * 2)
-          tone = (body(h, k, bend * tune) + knock(h, k, bend * (tune * k[:knock_tune]))) * env * drive + k[:bias]
+          tone = (body(h, k, bend * tune, env) + knock(h, k, bend * (tune * k[:knock_tune]))) * env * drive + k[:bias]
           shaped = tone.softclip(0.25, 1.0).filter(:highpass1p, cutoff: 12) * (1.25 / (drive * 0.25 + 1))
           gate = (h.env(k[:length], curve: 0, velocity: false) * 8).aclip(0, 1)
           out = Drums.mix(shaped * gate, Drums.mix(noises.reverse) * env)
@@ -269,12 +272,12 @@ module MB
         # The body: a sine ping at +freq+ (a node, Hz).  A sine start and a
         # cosine start mix by +jump+, which makes it a live knob (a
         # Resonator's phase: is read when built).  Every hit swells in from
-        # nothing: the swell's envelope is back at 0 once the gate has
-        # closed.  A hit before that fades the last body out over BODY_FADE
-        # as it swells in.
-        def body(h, k, freq)
+        # nothing: its swell is back at 0 once the gate has closed or the
+        # amp envelope (+env+) is over, whichever is first.  A hit before
+        # that fades the last body out over BODY_FADE as it swells in.
+        def body(h, k, freq, env)
           ring = h.t.ping(freq, decay: k[:decay]) * (1 - k[:jump]) + h.t.ping(freq, decay: k[:decay], phase: 0.25) * k[:jump]
-          open = (h.env(k[:length], curve: 0, velocity: false) * 1000).aclip(0, 1)
+          open = (h.env(k[:length], curve: 0, velocity: false) * 1000).aclip(0, 1) * (env * 1000).aclip(0, 1)
           swell = h.env(30, attack: k[:swell], velocity: false).retrigger(:zero) * open
           ring * swell.clip_rate(1e9, -1 / BODY_FADE) * k[:body_level]
         end

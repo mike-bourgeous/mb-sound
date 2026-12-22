@@ -107,7 +107,7 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
   it 'shapes the volume with its amp envelope, room, and compressor, each neutral when off' do
     off = { env1: 1.0, env2: 1.0, env2_time: 0.5, env3_time: 0.5, room: 0.0, comp_ratio: 1.0 }
     neutral = collect(entry.(one, seed: 1, kick: off))
-    allow(described_class).to receive(:amp_env).and_return(1)
+    allow(described_class).to receive(:amp_env).and_return(1.constant)
     allow(described_class).to receive(:roomed) { |_, x, _| x }
     allow(described_class).to receive(:compressed) { |x, _| x }
     bypassed = collect(entry.(one, seed: 1, kick: off))
@@ -360,13 +360,24 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     end
   end
 
+  it 'opens the room as far as the hit is loud' do
+    k = { tick: 0.0, snap: 0.0, drive: 0.0, bias: 0.0, comp_ratio: 1.0, bits: 16.0, rate: 48000.0 }
+    wet = lambda do |velocity|
+      with, without = [1.0, 0.0].map { |r| collect(entry.(hits([velocity] + [nil] * 15), seed: 1, velocity_curve: :midi, kick: k.merge(room: r))) }
+      10 * Math.log10((Numo::DFloat.cast(with - without)[960...9600]**2).mean)
+    end
+    # (velocity 0.25 is -12 dB, 9 after the soft clip; -21 if it counted twice)
+    expect(wet.(1.0) - wet.(0.25)).to be_between(7, 14)
+  end
+
   # The second review's: the swell started from 0 in one sample over a body
-  # that still rang.
+  # that still rang; and (the recheck's) the amp envelope opened in one
+  # sample over a long ring it had just silenced.
   it 'fades the last body out when a hit lands on it, without a click' do
-    MB::Sound.bpm(174)
     high = ->(x) { MB::Sound::Filter::Cookbook.new(:highpass, 48000, 2500, quality: 0.7).process(x.dup) }
-    [[{ dust: -1.0, bite: -1.0 }, 32], [{ drop: 1.0 }, 16]].each do |k, div|
-      at = (4 * 60.0 / 174 / div * 48000).round
+    [[{ dust: -1.0, bite: -1.0 }, 174, 32], [{ drop: 1.0 }, 174, 16], [{ sustain: 1.0, decay: 2.0 }, 120, 8]].each do |k, tempo, div|
+      MB::Sound.bpm(tempo)
+      at = (4 * 60.0 / tempo / div * 48000).round
       alone, over = [[nil, 0.33], [1.0, 0.33]].map do |v|
         x = high.(collect(entry.(hits(v + [nil] * (div - 2), div), seed: 1, kick: k)))[at...(at + 96)]
         10 * Math.log10((Numo::DFloat.cast(x)**2).mean)
@@ -394,6 +405,11 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
       n = [a.length, b.length].min
       expect((a[0...n] - b[0...n]).abs.max).to be < 1e-3, "node #{k}"
     end
+  end
+
+  it 'says what a setting takes when a value has the wrong unit' do
+    expect { entry.(one, kick: { tune: 1.n16 }) }.to raise_error(ArgumentError, /kick's tune is in Hz/)
+    expect { entry.(one, kick: { length: 0.0625.constant.bars }) }.to raise_error(ArgumentError, /kick's length is in s/)
   end
 
   it 'reads dB the same on the creation line, borrowed, and on a track' do
