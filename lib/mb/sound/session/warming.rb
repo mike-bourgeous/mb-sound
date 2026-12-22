@@ -166,6 +166,7 @@ module MB
 
         @signatures = {}
         @spill_exercised = false
+        @carry_exercised = false
         @signature_lock = Mutex.new
         @always = false
 
@@ -190,7 +191,7 @@ module MB
 
           # Forgets every warmed signature (for specs).
           def forget!
-            @signature_lock.synchronize { @signatures.clear; @spill_exercised = false }
+            @signature_lock.synchronize { @signatures.clear; @spill_exercised = @carry_exercised = false }
           end
 
           # True if the spill exercise ran in this process (and notes that
@@ -199,6 +200,16 @@ module MB
             @signature_lock.synchronize {
               next true if @spill_exercised
               @spill_exercised = true
+              false
+            }
+          end
+
+          # True if the carry exercise ran in this process (and notes that
+          # it has; see Session#warm_carry_exercise).
+          def carry_exercised!
+            @signature_lock.synchronize {
+              next true if @carry_exercised
+              @carry_exercised = true
               false
             }
           end
@@ -362,19 +373,73 @@ module MB
         # known or skipped) runs on its own thread, counted in the hold;
         # returns the hold then, else nil.  +found+: the graph's nodes,
         # when listed already (Session#graph_nodes).
-        def warm_graph(name, nodes, copy, at, background: nil, found: nil)
+        #
+        # With +carry+ (a rebuild that takes over the playing graph's
+        # running state: `fx`, `bind`, a build knob's turn), the copy is
+        # replaced by a second one the same way (kind :carry; see
+        # #warm_carry), so what lands was compiled whichever way it lands.
+        def warm_graph(name, nodes, copy, at, background: nil, found: nil, carry: false)
           return unless warming?
           pname = name.is_a?(Symbol) ? name : :warm
-          w = warm(:graph, name, nodes, at, background: background, spill: ->(box) { warm_spill(box, pname) }, found: found) { |box, land, _, live|
-            built = copy ? copy.call : recipe_copy(nodes)
-            next [:failed, 'no recipe'] if built.nil?
-            graph = Playable.graph(built, sample_rate: box.sample_rate)
-            next :built if warm_shares?(graph.nodes.flat_map { |n| [n, *n.graph] }, live)
+          again = nil
+          land_on = ->(box) {
+            warm_carry(box, pname, again) if again
+            warm_spill(box, pname)
+          }
+          w = warm(carry ? :carry : :graph, name, nodes, at, background: background, spill: land_on, found: found) { |box, land, _, live|
+            again = nil
+            # (both copies built here, where branches they make on live
+            # nodes are collected; from one seed, so the second is the
+            # first's twin, as a carrying rebuild is)
+            made = Array.new(carry ? 2 : 1) {
+              built = Internal.with_private_rng(0) { copy ? copy.call : recipe_copy(nodes) }
+              built && Playable.graph(built, sample_rate: box.sample_rate)
+            }
+            next [:failed, 'no recipe'] unless made.all?
+            next :built if warm_shares?(made.flat_map { |g| g.nodes.flat_map { |n| [n, *n.graph] } }, live)
             box.add(warm_noise, name: :warm_other, start_time: 0r)
-            box.add(graph, name: pname, start_time: land)
+            box.add(made[0], name: pname, start_time: land)
+            again = made[1]
             :played
           }
           w.equal?(background) ? background : nil
+        end
+
+        # Buffers a graph's warm-up plays after its copy's state is carried
+        # (see #warm_carry): the handover's crossfade and what follows it.
+        CARRY_BUFFERS = 6
+
+        # Replaces the copy playing as +name+ in sandbox +box+ by +graph+,
+        # its twin, carrying its running state in the middle of a buffer, as
+        # the live rebuild will (Session::Carry; typed-lines-1: `fx :x, ...`
+        # on a playing track landed in a block that compiled 1,600 blocks of
+        # Carry's and every node class's snapshot code, ~0.1 s on the render
+        # thread, a dropout every time, since warm-ups only ever started and
+        # spilled graphs).  Waits (up to a bar) for a Synth voice to sound,
+        # so there are notes to carry.
+        def warm_carry(box, name, graph)
+          warm_carry_exercise
+          warm_until_sounding(box, name)
+          Session.with_context(session: box) {
+            box.add(graph, name: name, start_time: box.transport.position + warm_mid_buffer(box), carry: true, spill: true)
+          }
+          CARRY_BUFFERS.times { box.process_buffer }
+        end
+
+        # Plays sandbox +box+ until a Synth voice of player +name+ sounds,
+        # for up to a bar.
+        def warm_until_sounding(box, name)
+          bar = (box.transport.frames_of(box.transport.bar_length, box.sample_rate) / box.buffer_size.to_f).ceil
+          bar.times do
+            break if box.send(:voices_sounding?, name)
+            box.process_buffer
+          end
+        end
+
+        # Half a buffer of sandbox +box+, in whole notes (where warm-ups
+        # land their changes: inside a buffer, as bar lines do).
+        def warm_mid_buffer(box)
+          box.transport.whole_notes_of(Rational(box.buffer_size, box.sample_rate)) / 2
         end
 
         # Buffers a graph's warm-up plays after its copy spills (see
@@ -395,13 +460,8 @@ module MB
         def warm_spill(box, name)
           warm_spill_exercise
           return unless box.send(:spillable_name?, name)
-          per_buffer = box.transport.whole_notes_of(Rational(box.buffer_size, box.sample_rate))
-          wait = (box.transport.frames_of(box.transport.bar_length, box.sample_rate) / box.buffer_size.to_f).ceil
-          wait.times do
-            break if box.send(:voices_sounding?, name)
-            box.process_buffer
-          end
-          at = box.transport.position + per_buffer / 2
+          warm_until_sounding(box, name)
+          at = box.transport.position + warm_mid_buffer(box)
           # (with the knobs turning there, as a patch block typed again turns
           # its instrument's param knobs where it lands: TrackKnobs)
           warm_turns(box, at)
@@ -440,25 +500,63 @@ module MB
         # #choke and the CC events to compile in the live landing buffer).
         def warm_spill_exercise
           return if Warming.spill_exercised!
-          box = Session.new(output: NullOutput.new(channels: @channels, sample_rate: sample_rate, buffer_size: buffer_size, sleep: false),
-                            transport: Sequence::Transport.new(bpm: @transport.bpm, bar_length: @transport.bar_length), channels: @channels,
-                            buffer_size: buffer_size, realtime: false, raise_errors: true, master_gain: 1)
-          box.send(:sandbox!)
+          box = exercise_sandbox
           clip = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3], [MB::Sound::D3, MB::Sound::F3, MB::Sound::A3]).n8.loop
           # (param knobs of both scales, read by the voices and turned
           # where each spill lands, as a new instrument's are)
           cut = box.knob(:"warm/cutoff", 2000, range: 20..20_000, curve: :exp)
           mix = box.knob(:"warm/mix", 0.5, range: 0.0..1.0)
           voice = proc { |v| v.hz.saw.lp4(cut, resonance: 0.2).at(0.1) * v.amp_env(0.002, 0.05, 0.6, 0.05) * mix }
-          per_buffer = box.transport.whole_notes_of(Rational(box.buffer_size, box.sample_rate))
           GraphNode::Recipe.quietly {
             box.add(clip.synth(voices: 3, &voice), name: :warm_spill, start_time: 0r)
             4.times { box.process_buffer }
             SPILL_EXERCISES.times do
-              at = box.transport.position + per_buffer / 2
+              at = box.transport.position + warm_mid_buffer(box)
               warm_turns(box, at)
               box.add(clip.synth(voices: 3, &voice), name: :warm_spill, start_time: at, spill: true)
               4.times { box.process_buffer }
+            end
+          }
+        ensure
+          box&.close
+        end
+
+        # A sandbox for an exercise: this session's size, rate, and tempo,
+        # none of its knobs or racks (see #warm_sandbox).
+        def exercise_sandbox
+          box = Session.new(output: NullOutput.new(channels: @channels, sample_rate: sample_rate, buffer_size: buffer_size, sleep: false),
+                            transport: Sequence::Transport.new(bpm: @transport.bpm, bar_length: @transport.bar_length), channels: @channels,
+                            buffer_size: buffer_size, realtime: false, raise_errors: true, master_gain: 1)
+          box.send(:sandbox!)
+          box
+        end
+
+        # Rounds of a process's carry exercise (see #warm_carry_exercise):
+        # past MB::Sound::JIT's call threshold (5), as SPILL_EXERCISES.
+        CARRY_EXERCISES = 6
+
+        # Once per process (the console's MB::Sound.warm_up, else a carrying
+        # graph's first warm-up): a small chord Synth rebuilt in a sandbox
+        # with each kind of handover a carry has (Session#add_now), so the
+        # code that runs once per landing has been called often enough to
+        # compile: an effect added (crossfaded), the same effect again (a
+        # cut), another in its place (the old one spills), and none (its
+        # tail spills).
+        def warm_carry_exercise
+          return if Warming.carry_exercised!
+          box = exercise_sandbox
+          clip = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3], [MB::Sound::D3, MB::Sound::F3, MB::Sound::A3]).n8.loop
+          voice = proc { |v| (v.hz.saw.lp4(1500, resonance: 0.2) + v.hz.sine) * v.amp_env(0.002, 0.05, 0.6, 0.05) * 0.1 }
+          room = ->(g) { g.reverb(:room, mix: 0.2) }
+          effects = [room, room, ->(g) { g.delay(0.01, feedback: 0.3) }, ->(g) { g }]
+          GraphNode::Recipe.quietly {
+            box.add(clip.synth(voices: 3, &voice), name: :warm_carry, start_time: 0r)
+            4.times { box.process_buffer }
+            CARRY_EXERCISES.times do
+              effects.each do |fx|
+                box.add(fx.(clip.synth(voices: 3, &voice)), name: :warm_carry, start_time: box.transport.position + warm_mid_buffer(box), carry: true, spill: true)
+                3.times { box.process_buffer }
+              end
             end
           }
         ensure
@@ -672,7 +770,7 @@ module MB
           result, reason = result if result.is_a?(Array)
           if result == :played
             after = WARM_BUFFERS
-            if kind == :graph && round == 0
+            if (kind == :graph || kind == :carry) && round == 0
               # (a graph's notes: half a bar reaches a clip's next notes,
               # voices reused and released, as Arrangement#warm_up plays;
               # the second round only needs the graph's first buffers)

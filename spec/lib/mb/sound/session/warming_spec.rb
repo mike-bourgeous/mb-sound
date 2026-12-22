@@ -328,4 +328,45 @@ RSpec.describe(MB::Sound::Session::Warming) do
     # knob glide)
     expect(worst[1]).to be < [400, worst[0] / 4].min
   end
+
+  # typed-lines-1: an effect added to a playing track dropped audio in every
+  # run (the maintainer adds effects while playing).  The rebuild carries the
+  # playing graph's state (Session::Carry), and no warm-up had ever carried
+  # anything, so YJIT compiled all of it, and every node class's snapshot
+  # code, in the landing block: 1,600 blocks, ~100 ms on the render thread.
+  # Counted like the bus above, so machine load doesn't matter.
+  it 'leaves almost nothing for YJIT to compile where a rebuild carrying the running state lands' do
+    skip 'needs YJIT' unless defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
+
+    script = <<~'RUBY'
+      require 'mb/sound'
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, channels: 2)
+      s.warm_changes = ENV['WARM'] == '1'
+      compiled = -> { RubyVM::YJIT.runtime_stats[:compiled_block_count] }
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:lead, MB::Sound.seq([MB::Sound::C3, MB::Sound::G3]).n1.loop) { |c|
+          MB::Sound.synth(c, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env(0.005, 0.2, 0.7, 0.1) } * 0.2
+        }
+        MB::Sound.bg(:lead)
+        400.times { s.process_buffer }
+        added = nil
+        [:hall, ->(sig) { sig.lp1(3000) }, :off].each { |fx|
+          MB::Sound.fx(:lead, fx)
+          worst = 400.times.map { c = compiled.call; s.process_buffer; compiled.call - c }.max
+          added ||= worst
+          puts "worst #{worst}"
+        }
+        raise 'nothing carried' unless s.instance_variable_get(:@last_carry)&.matched.to_i > 0
+      end
+      s.close
+    RUBY
+    cold, warm = %w[0 1].map { |w|
+      out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
+      expect(status).to be_success, out
+      out.scan(/worst (\d+)/).map { |(n)| Integer(n) }
+    }
+    puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    expect(cold.first).to be > 800 # (the case is the one that dropped)
+    expect(warm.max).to be < 200
+  end
 end
