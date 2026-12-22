@@ -1546,6 +1546,9 @@ module MB
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
+          # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
+          # resonance: beside it, the same setting twice, which lp4 refuses)
+          kwargs = kwargs.except(:quality) if @old_routes && kwargs.key?(:quality) && kwargs.key?(:resonance)
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 

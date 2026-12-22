@@ -338,6 +338,22 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       end
     end
 
+    # (saved so by every format before 38, and refused by lp4)
+    it 'loads a filter saved with its quality and its resonance' do
+      l = reloaded(<<~SET)
+        graph 37, name: "q", kind: :set
+        knob :"x/lp4/resonance", (0.0..1.0).at(0.7), written: 0.44330448235323305
+        riff = seq(A3).n8.loop
+        track :x, riff do |midi|
+          synth(midi, voices: 1) { |v|
+            v.hz.saw.lp4(800, quality: 4, resonance: 0.44330448235323305) * v.amp_env(0.005, 0.2)
+          }
+        end
+      SET
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(cells(l)[:'lp4/resonance']).to eq(0.7)
+    end
+
     it 'loads an instrument with a stereo filter call, whose word was its class then' do
       l = quietly_loaded('dnb_reese')
       expect(l.container?(:x).mismatches).to eq([])
