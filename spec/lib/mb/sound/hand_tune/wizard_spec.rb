@@ -247,7 +247,7 @@ RSpec.describe(MB::Sound::HandTune::Wizard, :aggregate_failures) do
         S::Session.with_context(session: session) { take.line('turn :"kick/cutoff", 900', b) } if i == 40
         live << session.process_buffer[0].dup
       end
-    }.to output(/fit patch kick_init: 16 knobs.*design :kick: kick_init on track :kick.*ab :kick: hearing the patch/m).to_stdout
+    }.to output(/fit patch kick_init: 17 knobs.*design :kick: kick_init on track :kick.*ab :kick: hearing the patch/m).to_stdout
     expect(w.tuned).to eq(:kick)
     expect(S::Reference.pair(session, :kick).source).to eq(w.ref.path)
     expect(session.knobs[:"kick/cutoff"].value).to eq(900.0)

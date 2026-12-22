@@ -11,19 +11,25 @@
 # envelope (filter, then pitch, then mod) on 1-4; the main filter's cutoff
 # and resonance on FILTER 1-2; everything else in the inspector's order,
 # oscillator phases last; a kit voice's tune, decay, and level first.
+#
+# Inner knobs were named again when paths began to route from names (K40,
+# 2026-12-21): only their names changed here, each column's value compared
+# with the one before.  The init voice's SOURCE is the one row whose settings
+# changed: its `mix` became level1 (OSC1's row, `mix`'s column) and level2
+# (OSC2's row; tune2, am, and glide each one column later; K18).
 module ExpectedSlots
   SYNTHS = {
     init: {
       source: [
-        %w[wave1 mix fm wave2 sync tune2 am glide],
-        ['phase', 'wavetable_phase', nil, nil, nil, nil, nil, nil],
+        %w[wave1 level1 fm wave2 sync level2 tune2 am],
+        ['glide', 'phase', 'wavetable_phase', nil, nil, nil, nil, nil],
       ],
       filter: [['cutoff', 'resonance', 'fenv', 'filter/drive', nil, nil, nil, nil]],
-      amp: [%w[env/attack fdecay env/sustain release attack decay sustain release]],
+      amp: [%w[filter/cutoff/env/attack fdecay filter/cutoff/env/sustain release attack decay sustain release]],
     },
     jungle_keys: {
       source: [
-        ['sum/sine[2].level', 'sum/sine[1].level', 'sum/sine.level', 'env/attack', 'env/decay', 'env/sustain', 'env/release', 'env[2]/attack'],
+        ['mix/sine[2].level', 'mix/sine[1].level', 'mix/sine.level', 'env/attack', 'env/decay', 'env/sustain', 'env/release', 'env[2]/attack'],
         ['env[2]/decay', 'env[2]/sustain', 'env[2]/release', 'phase', 'sine_phase', 'sine2_phase', nil, nil],
       ],
       amp: [['env[1]/attack', 'env[1]/decay', 'env[1]/sustain', 'env[1]/release', 'amp_env/attack', 'decay', 'amp_env/sustain', 'amp_env/release']],
@@ -32,21 +38,21 @@ module ExpectedSlots
     },
     acid: {
       source: [['glide', 'phase', nil, nil, nil, nil, nil, nil]],
-      filter: [['cutoff', 'diode/resonance', 'drive', 'env_mod', 'sum/accent_sweep.level', 'sum/acid_env.level', 'sum[1]/accent.level', nil]],
-      amp: [%w[acid_env/attack acid_env/decay acid_env/sustain acid_env/release env/attack env/decay env/sustain env/release]],
+      filter: [['cutoff', 'diode/resonance', 'drive', 'env_mod', 'diode/cutoff/mix/accent_sweep.level', 'diode/cutoff/mix/acid_env.level', 'mix/accent.level', nil]],
+      amp: [%w[diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/sustain diode/cutoff/acid_env/release env/attack env/decay env/sustain env/release]],
       fx: [['filter_cutoff', 'quality', 'threshold', 'limit', nil, nil, nil, nil]],
     },
     house_bass: {
       source: [['phase', 'sine_phase', nil, nil, nil, nil, nil, nil]],
       filter: [['cutoff', 'lp4/resonance', 'lp4/drive', 'env', nil, nil, nil, nil]],
-      amp: [['env/attack', 'filter_decay', 'env/sustain', 'env/release', 'env[1]/attack', 'env[1]/decay', 'sustain', 'env[1]/release']],
-      fx: [['threshold', 'body', 'sum/sine.level', 'sum/lp4.level', 'limit', nil, nil, nil]],
+      amp: [['lp4/cutoff/env/attack', 'filter_decay', 'lp4/cutoff/env/sustain', 'lp4/cutoff/env/release', 'env/attack', 'env/decay', 'sustain', 'env/release']],
+      fx: [['threshold', 'body', 'mix/sine.level', 'mix/lp4.level', 'limit', nil, nil, nil]],
     },
     # (two amp envelopes, the body's tail with the declared decay first; two
     # index envelopes, the body's with the declared release first)
     fm_ep: {
       source: [
-        ['sine[2]/phase_mod/tone.level', 'tine', 'index', 'sine/phase_mod/tone.level', 'sum/env[1].level', 'sum/env.level', 'env[3]/attack', 'env[3]/decay'],
+        ['sine[1]/phase_mod/tone.level', 'tine', 'index', 'sine/phase_mod/tone.level', 'mix[1]/env[1].level', 'mix[1]/env.level', 'env[3]/attack', 'env[3]/decay'],
         ['env[3]/sustain', 'env[3]/release', 'env[4]/attack', 'env[4]/decay', 'env[4]/sustain', 'env[4]/release', 'phase', nil],
       ],
       amp: [

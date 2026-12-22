@@ -1946,7 +1946,9 @@ module MB
         thing.  A control without a motor picks the value up (it moves
         nothing until it passes where the value is); a motor fader jumps
         and is moved when another hand turns its value.  A switch learned
-        is on while held, or `button: :toggle` on its `assign` line.
+        is on while held, or `button: :toggle` on its `assign` line
+        (`button: :unit_toggle` for a switch that sends on and off at
+        alternate presses by itself, as the KRONOS's panel switches do).
         Play controls (keys, wheels, joystick, pedals, aftertouch) are
         never learned.  `ui.show :midi_cc_history` lists controllers as
         they move, named.  An NRPN or RPN moved is learned as itself at full
@@ -3395,9 +3397,14 @@ module MB
         The panel is the instrument's params (`turn :"lead/cutoff",
         900.hz`), one zoom in the nodes the code names (`turn
         :"lead/filter/drive", 2`: the init voice's lp4 is
-        `.named("filter")`) or by their method (`:"lead/env/attack"`; the
-        second lp4 is `lp4[1]`, counting from 0; one lp4 on a stereo
-        signal is one path for both sides), and a cable written in
+        `.named("filter")`), and every other node by where it sits: the
+        nearest name on its way to the output and the parameters in
+        between (`:"lead/filter/cutoff/env/attack"` is the envelope in the
+        filter's cutoff, `:"drums/kick/mix/resonator.level"` inside a kit's
+        kick; the second lp4 at one place is `lp4[1]`, counting from 0; one
+        lp4 on a stereo signal is one path for both sides).  Type the end
+        of a path while it is the only one (`:"lead/env/attack"`); two
+        that end alike are named back to you.  A cable written in
         the code has its amount (`:"lead/filter/cutoff/env.amount"` is the
         init voice's fenv).  A console player is the same (`bg :wah,
         ...`, then `turn :"wah/lp4/resonance", 0.5`).  `wire

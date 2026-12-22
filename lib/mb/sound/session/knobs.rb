@@ -343,7 +343,36 @@ module MB
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
+          k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # A path that is the end of more than one of a sound's routes
+        # (:"lead/env/attack" with an envelope in the filter's cutoff and
+        # another in its input): the message lists the full routes.
+        class AmbiguousPath < ArgumentError; end
+
+        # The full path a typed path +name+ ends (K40, knobs fixes 3: paths
+        # route from names, `lead/filter/cutoff/env/attack`, and a path may
+        # be typed as the shortest ending that is unique in its sound,
+        # :"lead/env/attack" while one envelope is there), or nil when no
+        # path of +name+'s sound ends so.  Raises AmbiguousPath, listing the
+        # full routes, when more than one does: never a silent pick.  A
+        # path ends another at a segment (`env/attack` ends
+        # `filter/cutoff/env/attack`, not `amp_env/attack`); a cable's path
+        # (:"lead/cutoff/env") ends a cable's.
+        def path_ending(name)
+          return nil unless name.is_a?(Symbol) || name.is_a?(String)
+          owner, rest = name.to_s.split('/', 2)
+          return nil if rest.nil? || rest.empty? || owner.empty?
+          c = container?(owner.to_sym) or return nil
+          rest = Container.normal(rest)
+          found = c.ending_paths(rest)
+          return nil if found.empty?
+          return Name.join(owner, found.first) if found.length == 1
+
+          raise AmbiguousPath, "#{name.to_sym.inspect} could be #{found.map { |f| Name.join(owner, f).inspect }.join(' or ')}: " \
+                               'type more of its route (the full path always works)'
         end
 
         # Parameter names a performer types for resonance (`lead/filter/q`),
@@ -660,7 +689,7 @@ module MB
         # Renames Session knob +k+ to +name+ (a rack's knobs becoming per
         # instance; see #adopt_knobs), keeping its value, readers, and
         # snapshot values.
-        def rename_knob(k, name)
+        def rename_knob(k, name, quiet: false)
           old = k.name
           return if old == name
           raise ArgumentError, "Knob #{name.inspect} exists already" if @knob_lock.synchronize { @knobs.key?(name) }
@@ -676,7 +705,7 @@ module MB
             k.respec(name: name)
           }
           @names.release(old)
-          puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live?
+          puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live? && !quiet
         end
 
         # Makes rack knob +k+ follow the Session knob its +follow:+ names,
@@ -1154,9 +1183,18 @@ module MB
         # nil.  Notes the first use of each short name (knobs are named in
         # full; console commands resolve the name before journaling it, so
         # listings, documents, and takes show the full name).
+        #
+        # A path typed as the shortest unique ending of a sound's route
+        # (:"lead/env/attack") is its full path here too, said nowhere
+        # (#path_ending; raises AmbiguousPath for an ending of two), so
+        # scenes and sections keep and save the full route (review 2 of
+        # K40, finding 3: they saved the ending as typed).
         def full_knob_name(name)
-          full = Name.full_name(name) or return nil
-          return nil unless @knob_lock.synchronize { @knobs.key?(full) }
+          full = Name.full_name(name)
+          unless full && @knob_lock.synchronize { @knobs.key?(full) }
+            e = name.is_a?(Symbol) && !@knob_lock.synchronize { @knobs.key?(name) } ? path_ending(name) : nil
+            return e && @knob_lock.synchronize { @knobs.key?(e) } ? e : nil
+          end
           @alias_noted ||= {}
           unless @alias_noted[name]
             @alias_noted[name] = true

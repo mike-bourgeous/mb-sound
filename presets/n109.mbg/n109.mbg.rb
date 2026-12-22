@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 30,
+graph 37,
   name: "n109",
   kind: :set,
-  saved: "2026-12-14T20:00:57Z",
-  mb_sound: "0.12.0.usegit (f783f22)",
+  saved: "2026-12-21T23:54:23Z",
+  mb_sound: "0.12.0.usegit (7772470)",
   from: "bin/songs/n109.rb",
   description: "Set :n109 (\"N109\", half-time drum & bass at 174 BPM in F Phrygian, its second version): rain, vinyl, the bounced ghost voice and its answer, five clack kit tracks, the talking sub, tape pads, the smear, the grain cloud, the downpour, the stop bell, the notch Reese; hall, plate, and dub buses; scenes weather..last_word; the knob :variant (0 the first version, 1 the second) and the tracks' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.",
   meta: { origin: "From bin/songs/n109.rb (n109-1, 2026-11-22), Kez Volta's half-time B-side in the persona panel's third round." }
@@ -21,12 +21,12 @@ knob :"pad_hi/attack", (0.001..8.0).at(1.2), curve: :exp, description: "Attack i
 knob :"pad_hi/release", (0.01..10.0).at(1.6), curve: :exp, description: "Release in seconds"
 knob :"reese/cutoff", (100.0..8000.0).at(800.0), curve: :exp, description: "lp4 cutoff in Hz (after the softclipper)"
 knob :"reese/drive", (0.5..20.0).at(5.0), description: "Gain into the softclipper"
-asset "assets/bounce.flac", sha256: "04b12c7001d515293f3a62c18ac82c82e1463542fe1c4388b9d879aeac568df2"
-asset "assets/bounce_2.flac", sha256: "e28996df381dd50c49d30bc5ca79da51ea66bbc1a0e5f611241810b3a6f0a7fe"
-asset "assets/bounce_3.flac", sha256: "047d1ccfaafa0815dc818506aef4e63b8d55b1c46ee627a8157f2c3452c5cc37"
-asset "assets/bounce_4.flac", sha256: "7a9370ec920dc9ca1a1f28c668975aec4ea401cbf79e58f4c228823e8b60228b"
-asset "assets/bounce_5.flac", sha256: "e089ec6b83451e5155e93dd8489e7d878687e9f5620aee85d17f13bcacbdff97"
-asset "assets/bounce_6.flac", sha256: "f21644b4e9f2b486c07d79f4442a875bd2fc6af9a5f3898add9cf78dde893610"
+asset "assets/bounce.flac", sha256: "4695997bf81f0981e7a70a30a649244f5e0adb8f890b36a90b671b329847dafb"
+asset "assets/bounce_2.flac", sha256: "bf071d21e8a9d8b2bcac29906d827c921676f027c65ab14b807a219d41bafa1f"
+asset "assets/bounce_3.flac", sha256: "60ef7a44e4cd61709a9d9331e924d4faf83f22f92fd61ba591fbd1dc4c60fefe"
+asset "assets/bounce_4.flac", sha256: "457e6f5ed4f817c94e838a31ca4b91368a08d86092a90762d5d68f92374eb13d"
+asset "assets/bounce_5.flac", sha256: "bdd510d0f096c165effd307243bd8bcc6c5ab8df5dc6455b29461bd12bde1b16"
+asset "assets/bounce_6.flac", sha256: "079ac1f2369c371ddaa2927d4f66a230ef1e90b46b07e5fc3e60bad6587397ab"
 
 bpm 174
 key :f, :phrygian

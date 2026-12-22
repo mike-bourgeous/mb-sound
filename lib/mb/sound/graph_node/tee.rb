@@ -182,6 +182,29 @@ module MB
           end
         end
 
+        class << self
+          # Runs the block, returning the branches it destroyed
+          # (Branch#destroy) without destroying them: the caller destroys
+          # them once nothing reads them (a live member cable on an
+          # envelope time, whose old GM scaling node a running plan still
+          # reads until the worker's rebuild lands; see
+          # Knob::MemberCable).  If the block raises they are destroyed
+          # at once.
+          def keeping_destroyed
+            outer = Thread.current[:mb_sound_tee_kept]
+            kept = Thread.current[:mb_sound_tee_kept] = []
+            done = false
+            begin
+              yield
+              done = true
+              kept
+            ensure
+              Thread.current[:mb_sound_tee_kept] = outer
+              kept.each(&:destroy) unless done
+            end
+          end
+        end
+
         self.branch_changes = 0
         self.shared = ENV['MB_SOUND_SHARED_TEE'] != '0'
         self.shared_check = case ENV['MB_SOUND_CHECK_SHARED']
@@ -270,6 +293,12 @@ module MB
           # be useful for dynamically changing routing (see e.g. how
           # bin/fm_synth.rb interacts with Mixer).
           def destroy
+            if (kept = Thread.current[:mb_sound_tee_kept])
+              # (destroyed later, by the caller: Tee.keeping_destroyed)
+              kept << self unless kept.any? { |b| b.equal?(self) }
+              return nil
+            end
+
             @tee.remove_branch(self)
             @reader.close
             @reader = nil
@@ -499,6 +528,11 @@ module MB
           # needn't rebuild; see Plan::Installation#branch_added)
           Plan.changed(self, structure: :branch)
           Plan.changed(@source, structure: :branch)
+          # (a Tee of a branch: the node behind the branch gained the
+          # reader, and a region may compute it; no installation holds a
+          # branch.  Knobs fixes 3, the round's second adversarial review,
+          # finding 11: its region kept running, read from outside it)
+          Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
 
           branch
         end

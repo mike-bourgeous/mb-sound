@@ -470,7 +470,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       at = ->(t, vs) { vs.each_with_index.flat_map { |v, i| a.messages(v).map { |m| ev.parse(m, time: Rational(t) + i * 0.02r) } } }
       up = (0..20).map { |i| i / 20.0 }
       s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*at.(0.1, [0.0]), *at.(0.5, up), *at.(1.2, up.reverse), *at.(2.0, up)))
-      names = %i[lead/cutoff lead/acid_env/attack lead/glide]
+      names = %i[lead/cutoff lead/diode/cutoff/acid_env/attack lead/glide]
       look = -> (x) { names.map { |n| x.knob_named(n)&.value } }
       live = 160.times.map do |i|
         lines.each { |l| MB::Sound::Session.with_context(session: s) { take.line(l, b) } } if i == 0
@@ -484,7 +484,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       names.each_index { |i| expect(live.map { |v| v[i] }.uniq.length).to be > 3, names[i].to_s }
       cols = take.lines.map(&:code).grep(/columns/)
       expect(cols.length).to eq(3)
-      expect(cols.first).to include('controls.columns("KRONOS", :lead, "AMP ENV", [:"lead/acid_env/attack"')
+      expect(cols.first).to include('controls.columns("KRONOS", :lead, "AMP ENV", [:"lead/diode/cutoff/acid_env/attack"')
 
       again = []
       other = nil
@@ -522,22 +522,22 @@ RSpec.describe('one slot table', :aggregate_failures) do
           other.controls.column_lines
           other.controls.show_page(:lead, [:source, 0], 'SOURCE', [:"lead/glide", *[nil] * 7])
         end
-        %i[lead/cutoff lead/acid_env/attack lead/glide].to_h { |n| [n, other.knob_named(n)&.then { |k| k.spec.position(k.latest_value).to_f.round(2) }] }
+        %i[lead/cutoff lead/diode/cutoff/acid_env/attack lead/glide].to_h { |n| [n, other.knob_named(n)&.then { |k| k.spec.position(k.latest_value).to_f.round(2) }] }
       }
       old = play.(take.replay) # (an offline Session: no columns line)
       expect(take.lines.map(&:code).grep(/controls\.columns/)).to eq([])
       expect(old[:"lead/cutoff"]).to eq(1.0) # (acid's first declared knob)
-      expect(old[:"lead/acid_env/attack"]).not_to eq(1.0)
+      expect(old[:"lead/diode/cutoff/acid_env/attack"]).not_to eq(1.0)
 
       now = take.replay
       list = now.instance_variable_get(:@lines)
       l = list.last.dup
-      names = [:"lead/acid_env/attack", *[nil] * 7]
+      names = [:"lead/diode/cutoff/acid_env/attack", *[nil] * 7]
       l.code = "MB::Sound::Session.current.controls.columns('KRONOS', :lead, 'AMP ENV', #{names.inspect})"
       now.instance_variable_set(:@lines, [*list, l])
       got = nil # (a line written here, so no landing recorded with it)
       expect { got = play.(now, watch: true) }.to output(/columns :KRONOS wasn't in the take/).to_stderr
-      expect(got[:"lead/acid_env/attack"]).to eq(1.0)
+      expect(got[:"lead/diode/cutoff/acid_env/attack"]).to eq(1.0)
       expect(got.values_at(:"lead/cutoff", :"lead/glide")).not_to include(1.0)
     ensure
       MB::Sound::Take.instance_variable_set(:@current, before)

@@ -158,7 +158,7 @@ RSpec.describe('tempo-length envelope times as cells', :aggregate_failures) do
   it 'makes cells of amp_env and filter_env lengths too, and of a release' do
     s, = designed { |v| v.hz.saw.lp4(300.hz * v.filter_env(1.n32, 1.n8, 0.2, 1.n16, depth: 4)) * v.amp_env(1.n64, 1.n4, 0.5, 1.n8) * 0.5 }
     {
-      :"a/filter_env/attack" => 1 / 32r, :"a/filter_env/decay" => 1 / 8r, :"a/filter_env/release" => 1 / 16r,
+      :"a/lp4/cutoff/filter_env/attack" => 1 / 32r, :"a/lp4/cutoff/filter_env/decay" => 1 / 8r, :"a/lp4/cutoff/filter_env/release" => 1 / 16r,
       :"a/amp_env/attack" => 1 / 64r, :"a/amp_env/decay" => 1 / 4r, :"a/amp_env/release" => 1 / 8r,
     }.each do |path, wn|
       k = s.knob_named(path)

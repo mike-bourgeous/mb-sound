@@ -41,8 +41,8 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
   # ENV on each instrument, by hand.
   ENV_OF = {
     jungle_keys: %w[env[1]/attack env[1]/decay env[1]/sustain env[1]/release amp_env/attack decay amp_env/sustain amp_env/release],
-    acid: %w[acid_env/attack acid_env/decay acid_env/sustain acid_env/release env/attack env/decay env/sustain env/release],
-    init: %w[env/attack fdecay env/sustain release attack decay sustain release],
+    acid: %w[diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/sustain diode/cutoff/acid_env/release env/attack env/decay env/sustain env/release],
+    init: %w[filter/cutoff/env/attack fdecay filter/cutoff/env/sustain release attack decay sustain release],
   }.freeze
 
   # Sweeps slider 1 from the bottom to +value+ on the fake KRONOS input
@@ -65,7 +65,7 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
     expect(s.knobs.length).to eq(count) # (the case his swap hit: the same count)
     expect(slots(s)).to eq(ENV_OF[:acid])
 
-    k = s.knob_named(:"lead/acid_env/attack")
+    k = s.knob_named(:"lead/diode/cutoff/acid_env/attack")
     was = k.value
     slide(s, 0.9)
     expect(k.value).not_to eq(was)

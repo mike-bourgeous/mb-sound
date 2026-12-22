@@ -36,7 +36,7 @@ RSpec.describe('a warm-up and the track\'s container', :aggregate_failures) do
 
       text = MB::Sound::RecipeMethods::Named.text(:lead, s)
       names = text.scan(/^\s*(\w+) = param\(/).flatten
-      expect(names.length).to eq(16)
+      expect(names.length).to eq(17) # (the init voice's params; level1 and level2 since K18)
       expect(names.tally.select { |_, n| n > 1 }).to eq({})
     end
   end

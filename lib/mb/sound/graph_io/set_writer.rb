@@ -219,7 +219,22 @@ module MB
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end
-          super(writer, knob, queued: queued, follow: @followed&.include?(knob))
+          super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob))
+        end
+
+        # The number the printed code writes at inner cell +knob+'s path,
+        # which its knob line carries as `written:` (K40 E, knobs fixes 3:
+        # a load that finds the code writing another number there lists
+        # the line and doesn't apply it), else nil (a panel knob, a
+        # session knob): the definition where the code (or a library
+        # track's `with`) prints it, else what the code wrote.
+        def saved_against(knob)
+          c = knob.cell or return nil
+          return nil unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
+          tr = @arrangement.tracks[c.container.name]
+          library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          v = library || @placed.include?(knob) ? c.defined : c.written
+          v.is_a?(Numeric) ? v : nil
         end
 
         # The `turn` lines of library track +name+'s live edits (its

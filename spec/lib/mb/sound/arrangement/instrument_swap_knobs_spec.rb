@@ -63,7 +63,7 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
     run(s, 'track :lead, L.inst.acid')
     expect(panel(s)).to eq([:"lead/cutoff", :"lead/env_mod", :"lead/glide", :"lead/drive"])
     180.times { s.process_buffer }
-    expect(sliders(s, 4)).to eq(%i[lead/acid_env/attack lead/acid_env/decay lead/acid_env/sustain lead/acid_env/release])
+    expect(sliders(s, 4)).to eq(%i[lead/diode/cutoff/acid_env/attack lead/diode/cutoff/acid_env/decay lead/diode/cutoff/acid_env/sustain lead/diode/cutoff/acid_env/release])
 
     # (the swaps' drops are undo steps)
     run(s, 'undo')

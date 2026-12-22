@@ -50,6 +50,9 @@ module MB
           end
           k = full.is_a?(Symbol) && knob_named(full)
           return k if k
+          if (e = path_ending(name)) && (k = knob_named(e) || (c && (en = c.entry(e)) && en.knob))
+            return k
+          end
 
           near = path_suggestions(name, c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys)
           raise ArgumentError, "no parameter #{name.inspect}#{near.empty? ? '' : " (did you mean #{near.map(&:inspect).join(', ')}?)"}"
@@ -378,6 +381,7 @@ module MB
         # parameter :lead/filter").
         def cable_at(path)
           s = Container.normal(path).to_s
+          s = path_ending(s).to_s if knob_named(s.rpartition('/').first.to_sym).nil? && path_ending(s)
           knob_path, cname = s.rpartition('/').values_at(0, 2)
           k = begin
             param_knob(knob_path.to_sym)

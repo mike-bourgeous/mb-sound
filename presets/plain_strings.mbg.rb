@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 30,
+graph 37,
   name: "plain_strings",
   kind: :synth,
-  saved: "2026-12-19T08:15:18Z",
-  mb_sound: "0.12.0.usegit (e515817)",
+  saved: "2026-12-21T23:53:39Z",
+  mb_sound: "0.12.0.usegit (7772470)",
   from: "bin/synths/song_voices.rb",
   description: "Plain strings: two saws 9 cents apart, a slow attack, a gentle filter envelope, and a long release, with no chorus or reverb of their own.",
   tags: [:strings, :pad, :saw],
@@ -14,7 +14,8 @@ inputs midi: :notes
 param :wave1, (0.0..1.0).at(1.0), description: "OSC1 wave: sine 0, triangle 0.33, square 0.67, saw 1 (morphs between)"
 param :wave2, (0.0..1.0).at(1.0), description: "OSC2 wave: sine 0, triangle 0.33, square 0.67, saw 1 (morphs between)"
 param :tune2, (-24.0..24.0).at(0.09), description: "OSC2 pitch in semitones from OSC1 (0.07: 7 cents; sweep it with sync on)"
-param :mix, (0.0..1.0).at(0.5), description: "OSC1 0 .. OSC2 1"
+param :level1, (0.0..1.0).at(0.5), description: "OSC1 level in the mix"
+param :level2, (0.0..1.0).at(0.5), description: "OSC2 level in the mix"
 param :fm, (0.0..4.0).at(0.0), description: "FM index: OSC1 modulates OSC2's frequency (DX7-style: the same sidebands at every note), 0: off"
 param :am, (0.0..1.0).at(0.0), description: "AM: OSC1 multiplies OSC2 (1: ring modulation), 0: off"
 param :sync, (0..1).at(0), description: "Hard sync of OSC2 to OSC1, 0 off or 1 on (read when the voice builds: turning it rebuilds the track)"
@@ -32,7 +33,7 @@ param :glide, (0.0..2.0).at(0.0), description: "Glide between notes in seconds, 
   f = v.hz.glide(glide)
   osc1 = f.wavetable(:basic_norm, scan: wave1).named("osc1")
   osc2 = f.transpose(tune2).wavetable(:basic_norm, scan: wave2).fm(osc1 * v.freq * fm).sync(osc1, enabled: sync).gain(1 - am + osc1 * am).named("osc2")
-  oscs = osc1 * (1 - mix) + osc2 * mix
+  oscs = osc1 * level1 + osc2 * level2
   env = v.env(0.002, fdecay, 0, release)
   amp = v.amp_env(attack, decay, sustain, release)
   oscs.lp4(env.around(v.keytrack.around(cutoff, 0.5.oct), fenv), resonance: reso).named("filter") * amp * 1.8

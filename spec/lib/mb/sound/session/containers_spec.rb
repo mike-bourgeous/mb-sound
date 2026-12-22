@@ -59,13 +59,13 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       c = s.container?(:lead)
       paths = c.entries.keys
       expect(paths).to include(:"filter/drive", :"filter/cutoff", :"filter/cutoff/env.amount", :"filter/cutoff/keytrack.amount",
-                               :"env/attack", :"env/sustain", :"amp_env/release", :cutoff, :glide)
+                               :"filter/cutoff/env/attack", :"filter/cutoff/env/sustain", :"amp_env/release", :cutoff, :glide)
       expect(c.entry(:"filter/cutoff").knob.name).to eq(:"lead/cutoff") # (the panel's knob: one cell)
       expect(c.entry(:"filter/cutoff/env.amount").knob.name).to eq(:"lead/fenv")
       expect(s.knob_named(:"lead/filter/drive").cell).to have_attributes(kind: :named, written: 0.0, defined: 0.0)
-      expect(s.knob_named(:"lead/env/attack").cell.kind).to eq(:role)
+      expect(s.knob_named(:"lead/filter/cutoff/env/attack").cell.kind).to eq(:role)
       expect(s.param_knob(:"lead/filter/cutoff")).to equal(s.knob_named(:"lead/cutoff"))
-      expect(s.param_knob(:"lead/env[0]/attack")).to equal(s.knob_named(:"lead/env/attack"))
+      expect(s.param_knob(:"lead/env[0]/attack")).to equal(s.knob_named(:"lead/filter/cutoff/env/attack"))
       expect { s.param_knob(:"lead/filter/drve") }.to raise_error(ArgumentError, /filter\/drive/)
     end
 
@@ -249,8 +249,8 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       expect(s.knob_named(:"lead/filter/drive").value).to eq(2.0)          # named: kept
       expect(s.knob_named(:"lead/cutoff").cable(:lfo)).not_to be_nil       # the cable's target stays
       s.process_buffer
-      expect(s.knob_named(:"lead/env/attack").value).to eq(0.002)          # unnamed: fresh, listed
-      expect(lines.join("\n")).to include('lead/env/attack', 'turn :"lead/env/attack", 0.01')
+      expect(s.knob_named(:"lead/filter/cutoff/env/attack").value).to eq(0.002)          # unnamed: fresh, listed
+      expect(lines.join("\n")).to include('lead/filter/cutoff/env/attack', 'turn :"lead/filter/cutoff/env/attack", 0.01')
       expect(s.knob_named(:"lead/filter/cutoff/keytrack.amount").value).to eq(0.6)
       lines.clear
       run(s) { instance_eval(changed) }

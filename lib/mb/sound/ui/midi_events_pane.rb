@@ -238,21 +238,38 @@ module MB
 
           # Input name +name+ as a short tag, cut to DEVICE: a JACK
           # "client:port" name's port ("Midi-Bridge:BCF2000 ..." ->
-          # "BCF2000"); else its last word that names something, so the
-          # ports of one interface differ ("mioXL Korg KRONOS" -> "KRONOS",
-          # not the interface's "mioXL": hardware test 2 of live knobs M4,
-          # note 6), with a port number after it ("USB MIDI 2" -> "USB 2");
-          # "midi" for the default input (nil).
+          # "BCF2000"); else, from an ALSA "Client:Port 28:0" name's port
+          # (its client:port numbers left out) or the whole name, its last
+          # word that names something, so the ports of one interface differ
+          # ("mioXL Korg KRONOS" -> "KRONOS", not the interface's "mioXL":
+          # hardware test 2 of live knobs M4, note 6), with a port number
+          # after it, kept whole when the word is cut ("USB MIDI 2" ->
+          # "USB 2", "Korg KRONOS MIDI 1" -> "KRONO 1"; a parenthesized
+          # "(port 2)" counts); "midi" for the default input (nil) or a
+          # blank name.  (Knobs fixes 3, the round's second adversarial
+          # review, findings 17 and 18: a blank name raised at draw time,
+          # and "...MIDI 1 28:0" gave "28:0", "(port 2)" gave "2)", and the
+          # cut dropped the port number.)
           def self.device_tag(name)
-            return 'midi' if name.nil?
+            text = name.to_s.strip
+            return 'midi' if text.empty?
 
-            words = name.to_s.strip.split(/\s+/)
-            first = words.first.to_s
+            words = text.split(/\s+/)
+            first = words.first
             return (first.split(':').reject(&:empty?).last || first)[0, DEVICE] if first.include?(':')
+
+            text = text.sub(/\s+\d+:\d+\z/, '')
+            if (k = text.index(':')) && !text[(k + 1)..].strip.empty?
+              text = text[(k + 1)..]
+            end
+            words = text.tr('()', '  ').split(/\s+/).reject(&:empty?)
+            return 'midi' if words.empty?
 
             i = words.rindex { |w| w !~ GENERIC_WORD } || 0
             num = words[(i + 1)..].reverse.find { |w| w.match?(/\A\d+\z/) }
-            "#{words[i]}#{num ? " #{num}" : ''}"[0, DEVICE]
+            return words[i][0, DEVICE] unless num
+
+            "#{words[i][0, [DEVICE - num.length - 1, 1].max]} #{num}"[0, DEVICE]
           end
 
           # Seconds of dropped-timing counts the rate is measured over
