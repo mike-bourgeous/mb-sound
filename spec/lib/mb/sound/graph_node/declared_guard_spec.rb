@@ -99,10 +99,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     MB::Sound::Boom
     MB::Sound::GraphNode::Chebyshev
     MB::Sound::GraphNode::DbShaper
-    MB::Sound::GraphNode::Phaser
-    MB::Sound::GraphNode::Reverb
-    MB::Sound::GraphNode::Rotary
-    MB::Sound::GraphNode::TapeEcho
     MB::Sound::GraphNode::TornWoofer
     MB::Sound::Sample::Lofi
     MB::Sound::Struck

@@ -7,7 +7,8 @@ require_relative '../../../../support/setting_examples/effects'
 # loaded hold what was turned.  And each builder's `param` line turns or says
 # why it doesn't.
 RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures) do
-  EFFECT_EXAMPLES = SettingStates::EXAMPLES.select { |e| e.patch.source_location[0].end_with?('setting_examples/effects.rb') }.freeze
+  EFFECT_EXAMPLES = SettingStates::EXAMPLES.select { |e| e.patch.source_location[0].end_with?('setting_examples/effects.rb') }
+    .reject { |e| e.key == 'convolve' }.freeze # (an impulse made of samples has no Ruby)
   EFFECT_BLOCKS = 12
 
   before { @sessions = [] }
