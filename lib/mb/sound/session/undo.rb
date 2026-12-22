@@ -298,11 +298,12 @@ module MB
           held_inputs(steps).reject { |i| live.any? { |l| l.equal?(i) } }
         end
 
-        # Distinct graph inputs held by +steps+' snapshots and cancelled
-        # changes.
+        # Distinct graph inputs held by +steps+' snapshots, cancelled changes,
+        # and starts that waited (Change#waiting).
         def held_inputs(steps)
           (steps.flat_map { |s|
-            (s.changes + (s.cancelled || [])).flat_map { |c| [c.before, c.after, c.base] }.grep(PlayerState).flat_map { |st| [st.player&.input, st.stopped&.input] }
+            (s.changes + (s.cancelled || [])).flat_map { |c| [c.before, c.after, c.base, *c.waiting] }
+              .flat_map { |st| st.is_a?(PlayerState) ? [st.player&.input, st.stopped&.input] : st.is_a?(Changes::Change) ? [st.graph] : [] }
           } + cancelled_graphs(steps)).compact.uniq(&:__id__)
         end
 
@@ -419,19 +420,18 @@ module MB
             # superseded, for each player name
             superseded = reissues.select { |c| carrying_rebuild?(c) }.group_by { |c| snapshot_subject(c) }
               .select { |subject, _| subject.is_a?(PlayerSubject) }.transform_values { |list| list.max_by(&:seq) }
-            bring_back = lambda { |subject, k, original, t|
+            bring_back = lambda { |subject, k, list, t|
               reissues.reject! { |c| Changes::START_KINDS.include?(c.kind) && c.seq <= k.seq && snapshot_subject(c) == subject }
-              restores << restore_superseded(subject, k, original, t)
+              restores << restore_superseded(subject, k, list, t)
             }
 
             landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
-              first = list.min_by(&:seq)
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one
                 # the superseded rebuild would carry from)
-                bring_back.call(subject, k, first, time)
+                bring_back.call(subject, k, list, time)
               else
-                restores << restore_change(subject, first, time, redo_of: verb == 'redo')
+                restores << restore_change(subject, list, time)
               end
             end
 
@@ -439,7 +439,7 @@ module MB
             # carries from still plays (the newer definition never landed),
             # else its graph comes back in place of what plays
             superseded.each do |subject, k|
-              bring_back.call(subject, k, nil, point_time.call) unless carry_base_playing?(subject.name, k)
+              bring_back.call(subject, k, [], point_time.call) unless carry_base_playing?(subject.name, k)
             end
 
             # Changes cancelled by the step (or undone by cancelling them)
@@ -518,11 +518,11 @@ module MB
         # landed, Session#add) at +time+: the graph it would have started
         # comes back like an undone graph (a declick crossfade, or the
         # graph replaced spilling over), its notes from that time.  The
-        # mute and solo flags are those from before +original+ (the landed
-        # change of the step being undone), if given, else the name's own.
-        def restore_superseded(subject, superseded, original, time)
-          before = original&.before
-          state = pending_state(superseded, flags: before.is_a?(PlayerState) ? before : nil)
+        # mute and solo flags are the name's own, but those the step being
+        # undone changed (+list+: its landed changes to the name).
+        def restore_superseded(subject, superseded, list, time)
+          original = list.min_by(&:seq)
+          state = pending_state(superseded, flags: changed_state(list))
           spill = !!(original || superseded).spill
           # (+graph+: kept in step with shared nodes while it waits, see
           # Strip#catch_up_waiting)
@@ -563,14 +563,9 @@ module MB
         # Issues a change that puts +subject+ back the way it was before
         # +original+ (its +before+ snapshot, taken when it landed) at +time+,
         # through the subject's registered restore method.
-        def restore_change(subject, original, time, redo_of: false)
-          return restore_player_change(subject, original, time, redo_of: redo_of) if subject.is_a?(PlayerSubject)
-          __send__(Undo.subject_kind(subject).restore, subject, original, time)
-        end
-
-        # True for two PlayerStates with the same graph playing.
-        def same_graph?(a, b)
-          a.is_a?(PlayerState) && b.is_a?(PlayerState) && !a.player.nil? && a.player.input.equal?(b.player&.input)
+        def restore_change(subject, list, time)
+          return restore_player_change(subject, list, time) if subject.is_a?(PlayerSubject)
+          __send__(Undo.subject_kind(subject).restore, subject, list.min_by(&:seq), time)
         end
 
         # A player name's state (see PlayerState).  Called with
@@ -591,38 +586,57 @@ module MB
           }
         end
 
-        # Restores a player name (see #restore_player): to what it was before
-        # change +original+, or, where a graph queued before that has started
-        # since (`mute :x` while another instrument waits for its bar, then
-        # `undo`), to that graph as the mute and solo flags were.  Before,
-        # undoing the mute also undid the instrument.  A change that left the
-        # flags alone leaves them as they are now (undone after that mute was, the
-        # instrument's brought the mute back).
-        def restore_player_change(subject, original, time, redo_of: false)
-          state = original.before
-          later = started_since(subject.name, original, redo_of: redo_of)
-          starts = state.is_a?(PlayerState) && state.player ? state.player.timeline_nodes : nil
-          change(:restore, subject.name, time, data: {}, undoes: original.seq, starts: starts) { |t|
-            before = original.before
-            if later&.lands && later.after.is_a?(PlayerState) && before.is_a?(PlayerState)
-              before = later.after.dup.tap { |st| st.muted, st.soloed = before.muted, before.soloed }
-            end
-            if before.is_a?(PlayerState) && (after = original.after).is_a?(PlayerState) && [before.muted, before.soloed] == [after.muted, after.soloed]
-              before = before.dup.tap { |st| st.muted = st.soloed = nil }
-            end
-            restore_player(subject.name, before, t, spill: !!original.spill)
-          }.tap { |c| c.container = (later ? later.container : state.player&.container) if state.is_a?(PlayerState) }
+        # Restores what a step's changes +list+ to a player name changed (see
+        # #restore_player): a mute's undo is its flag alone, whatever plays by
+        # then.  (It was the whole state from before it: undoing `mute :x` typed
+        # while another instrument waited brought back the one that had played,
+        # and undoing the instrument afterward brought back the mute.)  A graph
+        # that waited as a `stop` landed, and has started since, plays on.
+        def restore_player_change(subject, list, time)
+          first = list.min_by(&:seq)
+          state = first.before
+          known = state.is_a?(PlayerState)
+          swaps = changed_graph?(list)
+          later = swaps ? started_since(first) : nil
+          spill = !!first.spill
+          sound = later ? later.container : state.player&.container if known && swaps
+          c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player)) { |t|
+            state = changed_state(list) || first.before
+            restore_player(subject.name, state, t, spill: spill, graph: changed_graph?(list) && !later&.lands)
+            list = first = state = later = nil # (this change stays in the redo list: no more graphs with it than #held_inputs counts)
+          }
+          c.container = sound
+          c
         end
 
-        # The last start of a graph of player +name+ that was queued before change
-        # +original+ and waited as it landed (Change#waiting), or, in a redo
-        # (+redo_of+) of a change that starts nothing itself (a mute), one that the
-        # redo before it queued and waits; canceled ones aside (a Change), or nil.
-        def started_since(name, original, redo_of: false)
-          list = @render_lock.synchronize {
-            [*original.waiting&.select { |c| c.seq < original.seq }, *(waiting_starts(name) if redo_of && same_graph?(original.before, original.after))]
+        # False if the landed changes +list+ to a player name left its graph as it
+        # was (a mute, a clip); true too where they haven't landed yet.
+        def changed_graph?(list)
+          before = list.min_by(&:seq).before
+          after = list.select { |c| c.after.is_a?(PlayerState) }.max_by(&:seq)&.after
+          !before.is_a?(PlayerState) || after.nil? || !before.player&.input.equal?(after.player&.input)
+        end
+
+        # The PlayerState from before the changes +list+ to a player name, nil
+        # for each flag they left alone, and with the clips they changed where they
+        # left the graph; nil if there is none.
+        def changed_state(list)
+          before = list.min_by(&:seq)&.before
+          return nil unless before.is_a?(PlayerState)
+          after = list.select { |c| c.after.is_a?(PlayerState) }.max_by(&:seq)&.after
+          before.dup.tap { |st|
+            st.muted = nil if after.nil? || after.muted == before.muted
+            st.soloed = nil if after.nil? || after.soloed == before.soloed
+            next if changed_graph?(list)
+            st.stopped = nil if after.stopped.equal?(before.stopped)
+            st.clips = before.clips.reject { |n, clip| after.clips[n].equal?(clip) }
           }
-          list.map { |c| current_issue(c) }.reject { |c| c.entry&.status == :cancelled }.max_by(&:seq)
+        end
+
+        # The start of a graph that waited as change +original+ landed
+        # (Change#waiting), as issued last, or nil if it was canceled.
+        def started_since(original)
+          original.waiting&.map { |c| current_issue(c) }&.reject { |c| c.entry&.status == :cancelled }&.max_by(&:seq)
         end
 
         # Puts a player name back to +state+ at +time+ (applied by the change
@@ -630,14 +644,18 @@ module MB
         # change that spilled over (+spill+: a rebuild, a new instrument),
         # the graph replaced rings out under the one coming back (carry-1:
         # "Undo spills back"; a graph still spilling comes back as it is).
-        def restore_player(name, state, time, spill: false)
+        # Without +graph+ what plays stays, and only the rest of +state+ is put
+        # back.
+        def restore_player(name, state, time, spill: false, graph: true)
           raise "Nothing to restore for #{name.inspect}" unless state.is_a?(PlayerState)
           declick = declick_bars
 
           @mutex.synchronize {
             current = @players.values.select { |p| p.name == name && p.current? }.last
 
-            if state.player
+            if !graph
+              @stopped[name] = state.stopped if state.stopped && current.nil? && !@stopped.key?(name)
+            elsif state.player
               unless current&.input.equal?(state.player.input)
                 @stopped.delete(name) if @stopped[name]&.input.equal?(state.player.input)
                 @players.each_value do |p|

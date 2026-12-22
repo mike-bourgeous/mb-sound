@@ -79,8 +79,8 @@ module MB
         # nobody's.  +cable+ is the member cable a `wire` line's change lands,
         # prepared for it: canceled with it (#drop_queued).  +container+ is the
         # sound whose graph a start (or an undo of one) plays (Sounds), and
-        # +waiting+ the starts queued for its player as it landed
-        # (Undo#started_since).
+        # +waiting+ the starts queued for its player as it landed, where it
+        # stopped it (Undo#started_since).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
           :reissued, :sound, :clip, :knob, :cable, :container, :waiting,
@@ -437,10 +437,10 @@ module MB
           end
         end
 
-        # The queued changes that start player +name+, or nil for none.
+        # The queued changes that start a graph of player +name+, or nil for none.
         # (@render_lock held)
         def waiting_starts(name)
-          list = @changes.select { |x| x.subject == name && START_KINDS.include?(x.kind) }
+          list = @changes.select { |x| x.subject == name && START_KINDS.include?(x.kind) && (x.starts || x.graph || x.kind != :restore) }
           list unless list.empty?
         end
 
@@ -455,13 +455,14 @@ module MB
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
           snapshot = !NO_SNAPSHOT_KINDS.include?(c.kind)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
-          c.waiting = waiting_starts(c.subject) if snapshot && !knob_change?(c)
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
           # so launch-aligned clips keep their anchor, as before the queue
           @landing_change = c
           c.action.call(c.given || c.time || land_pos)
           c.after = undo_snapshot(snapshot_subject(c)) if snapshot
+          # (nothing plays after it, and something waits: a `stop`)
+          c.waiting = waiting_starts(c.subject) if c.after.is_a?(Undo::PlayerState) && c.after.player.nil?
           sounds_changed! if snapshot && !knob_change?(c)
           @landing_frame = @landing_change = nil
 

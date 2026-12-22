@@ -273,21 +273,6 @@ module MB
           Name.join(k.name, cname)
         end
 
-        # The `wire` lines that wait for their bar on +was+'s knobs wait on those of
-        # +sound+ too, the same instrument with other settings, which keeps the
-        # cables (Container#knob_made copies those there).  In the running
-        # command, once +sound+'s voices are built.
-        def wire_again(was, sound)
-          list = with_render_lock { @changes.select { |c| c.kind == :wire_param && c.knob && c.cable && was.table[c.knob.name].equal?(c.knob) } }
-          list.each do |c|
-            k = sound.table[c.knob.name] or next
-            d = c.entry.data
-            wire_param(k.name, c.cable.member? ? c.cable.word : c.cable.origin, d[:amount], curve: d[:curve], start_time: c.time)
-          rescue ArgumentError
-            next # (no voice of the new settings reads it)
-          end
-        end
-
         # A live member-to-member cable (live knobs M4; see
         # GraphNode::Knob::MemberCable): per-note source +word+ (:velocity,
         # :keytrack, :aftertouch) of each voice moves parameter +path+

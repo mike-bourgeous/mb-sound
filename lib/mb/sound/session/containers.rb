@@ -180,9 +180,6 @@ module MB
           take_in!
         end
 
-        # True for the same instrument as the one before it, with other settings.
-        def keeps_cables? = @keeps_cables
-
         # True while it is built, before its line is accepted (#made!).
         def aside? = !@after.nil?
 

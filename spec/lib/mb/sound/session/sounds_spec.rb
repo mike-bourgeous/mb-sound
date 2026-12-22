@@ -255,6 +255,30 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     end
   end
 
+  it "takes back what a step changed of a track's flags, and only that" do
+    flags = ->(s) { [s.muted?(:x), s.soloed?(:x), s.players.key?(:x)] }
+    s = playing('acid')
+    run(s, 'at_bar(3) { stop :x; mute :x }', blocks: 80)
+    expect(flags.(s)).to eq([true, false, false])
+    run(s, 'undo')
+    expect(flags.(s)).to eq([false, false, true])
+
+    # (a mute undone before two definitions typed in one bar stays undone)
+    to_bar(s)
+    run(s, 'house_bass', 'acid', blocks: 1)
+    run(s, 'mute :x')
+    3.times { run(s, 'undo') }
+    expect(flags.(s)).to eq([false, false, true])
+
+    # (a solo typed while the undo of a mute waits)
+    to_bar(s)
+    run(s, 'mute :x', 'undo', 'solo :x', blocks: 1)
+    play(s, 40)
+    expect(flags.(s)).to eq([false, true, true])
+    run(s, 'undo')
+    expect(flags.(s)).to eq([false, false, true])
+  end
+
   describe 'a reader outside the sound' do
     # What plays as :pad, all its output :"x/cutoff" / 10000.
     {
@@ -347,21 +371,6 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     expect(gave(s, knob(s, 'cutoff')).uniq.length).to be > 1
     run(s, 'turn :"x/env_mod", 0.0')
     expect(gave(s, knob(s, 'cutoff')).minmax).to all(be_within(0.01).of(400.0))
-  end
-
-  it 'keeps a cable that waits for its bar, too, on the same instrument with other settings' do
-    [[:velocity, 0.3], [2.hz.lfo, 0.2]].each do |source, amount|
-      s = playing('acid')
-      to_bar(s)
-      s.wire_param(:'x/diode/resonance', source, amount, start_time: (s.now + 2).ceil.to_r)
-      run(s, 'track :x, seq(A2, C3, E3).n8.loop, L.inst.acid.with(cutoff: 500)', blocks: 100)
-      c = heard(s, 'diode/resonance').cables[0]
-      expect(c&.name).to eq(source == :velocity ? :velocity : :lfo)
-      expect([c.amount.latest_value, c.amount.sound]).to eq([amount, s.container?(:x)])
-      expect(c.lanes).not_to be_empty if c.member?
-      run(s, 'undo')
-      expect(heard(s, 'diode/resonance').cables.map(&:name)).to eq([c.name])
-    end
   end
 
   it 'has the amount of a cable wired by hand, while another waits, on a knob that both keep' do
