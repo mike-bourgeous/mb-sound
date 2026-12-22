@@ -134,11 +134,7 @@ module MB
           # plan may still read (Tee.keeping_destroyed), destroyed once it
           # doesn't (Retiring).
           # +followers+ are the source's Notes nodes (see #commit_lane).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers) do
-            # The knob readers its map node reads: the amount's, and the
-            # knob's if no other cable is inside this one.
-            def readers = [amount, map.base].grep(Reader)
-          end
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -283,13 +279,14 @@ module MB
             list.each do |l|
               l.amount.on = false
               l.amount.release!
-              l.synth&.unfollow_lane(l.stream.index, l.followers, readers: l.readers)
-              next unless l.node.declared_value(l.pname).equal?(l.map)
+              l.synth&.unfollow_lane(l.stream.index, l.followers)
+              # (some parameters read what they are given through a Tee:
+              # an envelope's sustain, a filter's drive, a glide's time)
+              next unless GraphNode.climb_tee_tree(l.node.declared_value(l.pname)).equal?(l.map)
 
               kept = Tee.keeping_destroyed {
-                Plan.changes_as(:follow, l.node) { Recipe.quietly { l.node.instance_exec(@knob.get_sampler, &l.node.declared.fetch(l.pname).writer) } }
+                Plan.changes_as(:follow, l.node) { rewire(l, @knob.get_sampler) }
               }
-              l.synth&.lane_rewired(l.stream.index, l.node)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -480,6 +477,12 @@ module MB
             Lane.new(node, pname, reader, m, ar, stream, rate, synth, nil, nil, nil, followers)
           end
 
+          # Has lane +l+'s node read +value+ (see Synth#rewire_lane).
+          def rewire(l, value)
+            write = -> { Recipe.quietly { l.node.instance_exec(value, &l.node.declared.fetch(l.pname).writer) } }
+            l.synth ? l.synth.rewire_lane(l.stream.index, l.node, &write) : write.call
+          end
+
           # (puts a prepared lane's map node in its reader's place)
           #
           # The source starts reading here, where its lane is now, not where
@@ -496,9 +499,9 @@ module MB
           # lane asleep, or its plan rebuilding after an unwire).
           def commit_lane(l, follow: true)
             l.rendered = l.synth&.rendered_frames
-            l.synth&.follow_lane(l.stream.index, l.followers, readers: l.readers)
+            l.synth&.follow_lane(l.stream.index, l.followers, l.node)
             l.amount.settle! if asleep?(l)
-            write = -> { Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) } }
+            write = -> { rewire(l, l.map) }
             if !l.old.is_a?(Reader)
               # (no reader to follow with: the regions computing the node
               # run unfused, reading the map node, until the worker's
@@ -522,7 +525,6 @@ module MB
               write.call
               Plan.changed(l.node)
             end
-            l.synth&.lane_rewired(l.stream.index, l.node)
             @lanes << l
           end
         end
