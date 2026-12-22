@@ -97,6 +97,7 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:bamboo_flute, 'sine', :frequency] => 'vibrato internals', [:bamboo_flute, 'sine', :phase] => 'vibrato internals',
     [:tidal_pad, 'lfo', :constant] => 'Notes#lfo internals',
     [:felt_piano, 'lowpass', :quality] => 'call key missing on a copy',
+    [:overtone_dance, 'lfo', :constant] => 'Notes#lfo internals', [:overtone_dance, 'phasor', :phase] => 'Notes#lfo internals',
   }.freeze
 
   # One bind line test-built per preset (each a full patch build, about

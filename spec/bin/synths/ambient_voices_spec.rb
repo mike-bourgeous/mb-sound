@@ -49,8 +49,8 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
       wheel = render(name, 1.8, source: note.(MB::Sound::MIDI::Event.cc_raw(1, 127, time: 0r)))
       press = render(name, 1.8, source: note.(MB::Sound::MIDI::Event.channel_pressure(1.0, time: 0r)))
       expect(rms_db(soft[0])).to be < rms_db(plain[0]) - 1.5
-      # (the piano's wheel holds its dampers off: nothing until the key is up)
-      next if name == :felt_piano
+      # (the pianos' wheel holds their dampers off: nothing until the key is up)
+      next if %i[felt_piano open_grand].include?(name)
 
       expect(difference_db(plain, wheel)).to be > -30
       expect(difference_db(plain, press)).to be > -30
@@ -101,6 +101,50 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
       expect(data[0].length).to be < 19 * 48000, name.to_s # (the MIDI list's 10 s of patience, then the ring)
       expect(peak_db(data[0][-480..])).to be < -60
     end
+  end
+
+  # The level in dB of +data+ around each of +times+ (0.1 s windows).
+  def levels(data, *times) = times.map { |t| rms_db(seconds(data, t, t + 0.1)) }
+
+  it 'rings the pianos like strings: high notes die fast, then slowly, and stiffer strings run sharper' do
+    low, high = [48, 84].map { |n| render(:open_grand, 2.2, source: patch_notes([n, 0, 9.0, 0.8]), beat: 0)[0] }
+    a, b, c = levels(low, 0.05, 0.6, 2.0)
+    expect(a - b).to be_between(4, 14)
+    x, y, z = levels(high, 0.05, 0.6, 2.0)
+    expect(x - y).to be_between(15, 35) # (the first version, one long ring: about 8)
+    expect(y - z).to be < (x - y) * 1.3 # (over 2.5 times as long: the slow after-sound)
+    expect(b - c).to be > 0
+    # (partial 3 of C6 over 3 times its fundamental, in cents: about 18; it was 3 at every pitch)
+    peak = ->(data, around) {
+      part = seconds(data, 0.02, 0.36)
+      n = 65536
+      spectrum = MB::Sound.real_fft(part.concatenate(Numo::SFloat.zeros(n - part.length))).abs
+      lo, hi = [0.97, 1.06].map { |r| (around * r * n / 48000).round }
+      (lo + spectrum[lo..hi].max_index) * 48000.0 / n
+    }
+    f = 440 * 2**((84 - 69) / 12.0)
+    expect(1200 * Math.log2(peak.(high, 3 * f) / (3 * peak.(high, f)))).to be_between(8, 40)
+  end
+
+  it 'keeps pump_organ from fluttering as its cutoff opens' do
+    data = render(:pump_organ, 5.0, source: patch_notes([50, 0, 9.0, 0.8]), cutoff: 6000.0, bellows: 0)[0]
+    top = MB::Sound::Filter::Cookbook.new(:highpass, 48000, 1500, quality: 0.7).process(Numo::DFloat.cast(data))
+    level = (0...400).map { |i| Math.sqrt((top[(48000 + i * 480)...(48000 + (i + 1) * 480)]**2).mean) }
+    mean = level.sum / level.length
+    flutter = (20..60).map { |k| (level.each_with_index.sum { |l, i| (l / mean - 1) * Complex.polar(1, -2 * Math::PI * k * i / 400) } * 2 / 400).abs }.max
+    expect(flutter).to be < 0.06 # (5 to 15 Hz; the ranks' upper harmonics beat there before)
+  end
+
+  it 'moves tidal_pad to other notes only when evolve asks' do
+    tones = ->(evolve) {
+      data = render(:tidal_pad, 8.0, source: patch_notes([57, 0, 20.0, 0.8]), evolve: evolve, tide: 4.0, air: 0)[0]
+      part = seconds(data, 1.0, 7.8)
+      spectrum = MB::Sound.real_fft(part * Numo::SFloat.new(part.length).seq.map { |i| 0.5 - 0.5 * Math.cos(2 * Math::PI * i / part.length) }).abs
+      # (the ninth, fourth, and fifths that aren't the held note's own harmonics)
+      [2.25, 8 / 3.0, 4.5, 16 / 3.0].map { |r| k = (220 * r * part.length / 48000).round; spectrum[(k - 6)..(k + 6)].max / spectrum.max }.max
+    }
+    expect(tones.(0.0)).to be < 0.01
+    expect(tones.(1.0)).to be > 0.05
   end
 
   it 'takes nodes for knobs and refuses knobs a voice lacks' do
