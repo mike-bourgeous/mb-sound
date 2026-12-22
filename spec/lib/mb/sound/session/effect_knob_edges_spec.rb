@@ -156,4 +156,17 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     points = [[-60.db, -40.db], [-20.db, -18.db], [0.db, -10.db]]
     expect_kept(effect { |x| x.compand(points, max_gain: Float::INFINITY) }, { 'compand/max_gain' => 3.db }, blocks: 60)
   end
+
+  describe 'a number beside a knob or an LFO in a compander' do
+    { 'compress/ratio' => [20, ->(x, v) { x.compress(threshold: MB::Sound.knob(:t, -30.db, range: -60.db..0.db), ratio: v) }, 1.5],
+      'compress/threshold' => [-50.db, ->(x, v) { x.compress(threshold: v, ratio: MB::Sound.knob(:t, 8, range: 1..20)) }, -20.db],
+      'expand/ratio' => [20, ->(x, v) { x.expand(threshold: 1.hz.lfo.at(0.05..0.3), ratio: v) }, 1.5],
+      'noise_gate/threshold' => [-6.db, ->(x, v) { x.noise_gate(threshold: v, ratio: MB::Sound.knob(:t, 8, range: 1..20)) }, -30.db] }.each do |path, (to, patch, from)|
+      it "turns as one written there: #{path}" do
+        turned = heard(effect { |x| patch.call(x, from) }, { path => to }, blocks: 60)
+        expect(apart(turned, heard(effect { |x| patch.call(x, to) }, blocks: 60))).to be < 1e-5
+        expect(apart(turned, heard(effect { |x| patch.call(x, from) }, blocks: 60))).to be > 1e-3
+      end
+    end
+  end
 end

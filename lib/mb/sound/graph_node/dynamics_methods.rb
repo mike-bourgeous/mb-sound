@@ -174,25 +174,30 @@ module MB
         # node gives ratios (+:compress+: 1/ratio, scaled from a flat top;
         # +:expand+: the ratio below the threshold, scaled from 2:1).
         def self.live_curve(threshold, ratio, kind)
-          live_t = threshold.respond_to?(:sample)
+          t, slope = curve_corner(threshold, ratio, kind)
+          shift = threshold.respond_to?(:sample) ? threshold.aclip(Dynamics::FLOOR_LIN, Float::INFINITY).log10 * 20 : 0
+          scale = if !ratio.respond_to?(:sample) then 1
+                  elsif kind == :compress then 1 - 1 / ratio.aclip(1, Float::INFINITY)
+                  else ratio.aclip(1, Float::INFINITY) - 1
+                  end
+          [t, slope, shift, scale]
+        end
+
+        # .live_curve's [threshold dB, slope]: what the curve is built at, a
+        # number's own and a node's reference, so either turns beside a node
+        # for the other.
+        def self.curve_corner(threshold, ratio, kind)
           live_r = ratio.respond_to?(:sample)
-          t = live_t ? 0.0 : level_db(threshold, 'threshold')
-          shift = live_t ? threshold.aclip(Dynamics::FLOOR_LIN, Float::INFINITY).log10 * 20 : 0
+          t = threshold.respond_to?(:sample) ? 0.0 : level_db(threshold, 'threshold')
           case kind
-          when :compress
-            slope = live_r ? 0.0 : ratio_slope(ratio)
-            scale = live_r ? 1 - 1 / ratio.aclip(1, Float::INFINITY) : 1
+          when :compress then [t, live_r ? 0.0 : ratio_slope(ratio)]
           when :expand
             unless live_r || (ratio.is_a?(Numeric) && ratio >= 1 && ratio.finite?)
               raise ArgumentError, "Expander ratio must be at least 1 (got #{ratio.inspect})"
             end
-            slope = live_r ? 2.0 : ratio.to_f
-            scale = live_r ? ratio.aclip(1, Float::INFINITY) - 1 : 1
-          else
-            slope = nil
-            scale = 1
+            [t, live_r ? 2.0 : ratio.to_f]
+          else [t, nil]
           end
-          [t, slope, shift, scale]
         end
 
         # A compressor ratio as a slope above the threshold (1/ratio).
@@ -269,7 +274,7 @@ module MB
           end
 
           DynamicsSettings.compander(self, cells, fixed, values) do |v|
-            t, slope = live ? curve : DynamicsMethods.live_curve(v[:threshold], v[:ratio], :compress)
+            t, slope = DynamicsMethods.curve_corner(v[:threshold], v[:ratio], :compress)
             corners = [[t, 1.0, slope]]
             desc = "#{threshold.respond_to?(:sample) ? 'live' : "#{dyn_fmt_db(t)} dB"} #{ratio.respond_to?(:sample) ? 'live ratio' : dyn_fmt_ratio(v[:ratio])}"
             if upward_threshold
@@ -730,7 +735,6 @@ module MB
 
         # #expand's and #noise_gate's node, with +cells+ for its settings.
         def dyn_expand(cells, threshold:, ratio:, knee:, range:, attack:, release:, hold:, makeup:, sidechain:, detector:, rms:, link:, lookahead:, mix:)
-          live = threshold.respond_to?(:sample) || ratio.respond_to?(:sample)
           curve = DynamicsMethods.live_curve(threshold, ratio, :expand)
           fixed = {
             down: cells.live_time(:release, release), up: cells.live_time(:attack, attack), hold: cells.live_time(:hold, hold), hold_up: false,
@@ -739,7 +743,7 @@ module MB
           }
           values = { threshold: threshold, ratio: ratio, knee: knee, range: range, makeup: makeup, detector: detector }
           DynamicsSettings.compander(self, cells, fixed, values) do |v|
-            t, slope = live ? curve : DynamicsMethods.live_curve(v[:threshold], v[:ratio], :expand)
+            t, slope = DynamicsMethods.curve_corner(v[:threshold], v[:ratio], :expand)
             r = DynamicsMethods.level_db(v[:range], 'range', zero: true)
             raise ArgumentError, 'range must be at most 0 dB' if r > 0
             desc = "expand #{threshold.respond_to?(:sample) ? 'live' : "#{dyn_fmt_db(t)} dB"} #{ratio.respond_to?(:sample) ? 'live ratio' : "1:#{dyn_fmt_ratio(v[:ratio], false)}"}, range #{dyn_fmt_db(r)} dB"
@@ -764,7 +768,7 @@ module MB
           values = { amount: cells.signed(:amount, amount, duck ? -1 : 1), threshold: threshold, knee: knee, detector: detector }
           DynamicsSettings.compander(self, cells, fixed, values) do |v|
             a = duck ? -Decibels.reduction_db(v[:amount], 'amount') : Decibels.boost_db(v[:amount], 'amount')
-            t, = threshold.respond_to?(:sample) ? curve : DynamicsMethods.live_curve(v[:threshold], nil, word)
+            t, = DynamicsMethods.curve_corner(v[:threshold], nil, word)
             desc = "#{word} #{dyn_fmt_db(a)} dB above #{threshold.respond_to?(:sample) ? 'a live threshold' : "#{dyn_fmt_db(t)} dB"}"
             {
               transfer: Dynamics::Transfer.corners(t, [[t, 1.0, duck ? 0.0 : 2.0]], knee: v[:knee], description: desc), detector: v[:detector],
