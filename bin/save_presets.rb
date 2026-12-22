@@ -142,6 +142,7 @@ module MB::Sound
     dnb_pluck: 5.0,
     dnb_reese: 1.0,
     dnb_sub: -5.3,
+    donk: 3.3,
     fm_bass: -0.4,
     fm_bell_piano: -4.8,
     fm_ep: 1.5,
