@@ -105,6 +105,9 @@ module MB
                  else
                    under = entries.values.select { |e| e.path.to_s == rest || e.path.to_s.start_with?("#{rest}/") }
                    if under.empty?
+                     # (a unison's name: its copies', session/copies.rb)
+                     copies = c.copies(rest)
+                     return [c, copies] if copies
                      k = param_knob(name)
                      return [c, [k]]
                    end
@@ -225,6 +228,9 @@ module MB
         # re-plan.  One undo step.  +start_time+ (whole notes; a scheduled
         # block's time) lands it then.  Returns the cable's path.
         def wire_param(path, source, amount, curve: nil, start_time: nil)
+          if (copies = unison_copies(path))
+            return wire_copies(path, copies, source, amount, curve: curve, start_time: start_time)
+          end
           return wire_member(path, source, amount, curve: curve, start_time: start_time) if source.is_a?(Symbol)
 
           # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
@@ -424,6 +430,9 @@ module MB
         # step; +start_time+ as #wire_param's.  Returns its path, or raises
         # naming the cables there are.
         def unwire_param(path, start_time: nil)
+          if (cables = copies_cables(path))
+            return command("unwire #{path.inspect}") { cables.map { |c| unwire_param(c, start_time: start_time) } }
+          end
           k, cb, cname = cable_at(path)
           command("unwire #{path.inspect}") {
             before = k.cables_state

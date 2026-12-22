@@ -143,6 +143,8 @@ module MB
           # and a turned value prints as a line of its own), its nil key
           # the rest.
           def place_in(word)
+            # (`fx[0]`, a channel of a bundle: an index, not a setting's place)
+            return nil if word == :[]
             return @place unless @place.is_a?(Hash)
             @place.key?(word) ? @place[word] : @place.fetch(nil, @name)
           end
