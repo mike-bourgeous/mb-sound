@@ -212,8 +212,8 @@ module MB
 
           when MB::Sound::Filter::SVF
             f = @base_filter
-            gain = @inputs[:gain] || (f.gain || 1.0)
-            p.svf(f, p[@source], cutoff: p[@inputs.fetch(:cutoff)], quality: p[@inputs.fetch(:quality)], gain: p[gain])
+            gain = p[@inputs[:gain] || f.gain || 1.0] # (a number written here is one in C)
+            p.svf(f, p[@source], cutoff: p.samples(@inputs.fetch(:cutoff)), quality: p.samples(@inputs.fetch(:quality)), gain: gain)
 
           when MB::Sound::Filter::Cookbook
             # A direct form biquad (`structure: :biquad`), per sample as its
@@ -221,7 +221,7 @@ module MB
             if (why = plan_unsupported_reason)
               raise Plan::Unsupported.new(self, why)
             end
-            p.biquad(@base_filter, p[@source], cutoff: p[@inputs.fetch(:cutoff)], quality: p[@inputs.fetch(:quality)])
+            p.biquad(@base_filter, p[@source], cutoff: p.samples(@inputs.fetch(:cutoff)), quality: p.samples(@inputs.fetch(:quality)))
 
           else
             raise Plan::Unsupported.new(self, "#{@base_filter.class.name.sub('MB::Sound::', '')} has no loop ops (delays and SVF and biquad filters run inside feedback loops)")

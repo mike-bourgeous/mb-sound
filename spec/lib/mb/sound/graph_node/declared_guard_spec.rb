@@ -30,6 +30,9 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     'MB::Sound::GraphNode::MapNode' => { spelling: nil, arithmetic: nil, branch: nil },
     'MB::Sound::GraphNode::FilterBank' => { bands: nil },
     'MB::Sound::Filter::Delay' => { time: :delay, smoothing: :smooth },
+    'MB::Sound::GraphNode::Integral' => { range: :low },
+    'MB::Sound::GraphNode::Within' => { range: :low },
+    'MB::Sound::GraphNode::SampleHold' => { range: :low },
     'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
     'MB::Sound::Notes::Glide' => { stream: nil, notes: nil },
   }.freeze

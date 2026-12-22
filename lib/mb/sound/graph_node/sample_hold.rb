@@ -22,6 +22,30 @@ module MB
         # (random values are drawn at triggers)
         node_traits memory: :short, random: :events
 
+        # Declared parameters (live knobs M5; GraphNode::Declared): the ends
+        # of the random values, read at each draw.
+        include Declared
+        param :low, ->(node) { node.range_span }, role: :level, deliver: true, place: [0], description: 'One end of the random values',
+          read: -> { @range.begin if @random }, write: ->(v) { @range = v..@range.end }
+        param :high, ->(node) { node.range_span }, role: :level, deliver: true, place: [1], description: 'The other end of the random values',
+          read: -> { @range.end if @random }, write: ->(v) { @range = @range.begin..v }
+        exempt :seed, 'a new seed is a new take'
+        exempt :trigger, 'a signal'
+
+        # The range of the ends' knobs: past the larger one, either way.
+        def range_span
+          m = [@range.begin.abs, @range.end.abs].max
+          m = 1.0 if m == 0
+          (-m..m).at(0.0)
+        end
+
+        # Call +c+ with the range as it draws, for printing
+        # (Session::Container).
+        def print_setting_call(c, _values)
+          return nil unless @random && %i[sample_hold sah].include?(c.name)
+          c.dup.tap { |d| d.kwargs = c.kwargs.merge(range: @range) }
+        end
+
         # The source (a sampler branch), or nil for random values.
         attr_reader :source
 

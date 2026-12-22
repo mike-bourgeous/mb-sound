@@ -399,6 +399,10 @@ module MB
           "#{node_type_name}#{@fallback ? ' (fallback)' : ''}"
         end
 
+        # True if a param of the loop reads +node+ as the exact number it holds:
+        # a knob's reader, or a builder's live setting.
+        def self.exact?(node) = node.is_a?(Knob::Reader) || node.is_a?(BuilderSection::Setting)
+
         # What runs inside a feedback loop, for messages.
         LOOP_OPS = 'delays, arithmetic, shapers, SVF and biquad filters, frequency shifters, and lp4/diode ladders run inside loops'
 
@@ -515,8 +519,9 @@ module MB
             # Tee) or a param's node: fix-batch-1106, a biquad allpass's
             # quality 1.2 and 1.2.constant differed by -50 dB, the loop's
             # pitch latency unwrapping to another period at the double)
-            # (a knob's as its exact number, as one written in its place)
-            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || op.constant.is_a?(Knob::Reader) || op.constant.is_a?(BuilderSection::Setting)
+            # (a knob's as its exact number, as one written in its place,
+            # where a number isn't made a Constant)
+            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || (FeedbackLoop.exact?(op.constant) && !op.as_samples)
             @params[i] = v
             @values[op.dst] = v
           end
