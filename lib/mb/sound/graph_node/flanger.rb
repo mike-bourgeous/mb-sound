@@ -109,7 +109,8 @@ module MB
           raise ArgumentError, "flanger law: is #{LAWS.map(&:inspect).join(' or ')} (got #{law.inspect})" unless LAWS.include?(law)
           center, octaves = sweep_band(s[:delay], s[:range], options.key?(:delay), sample_rate)
           tz = GraphNode.build_flag?(s[:through_zero], default: false)
-          cells = BuilderSection.new(self, :flanger, input)
+          cells = EffectSection.new(self, :flanger, input)
+          { dry: 'turn mix:', wet: 'turn mix:', interpolation: 'another one is a new flanger' }.each { |n, how| cells.off(n, "it is read once, when the flanger is built: #{how}") }
           if tz || law == :linear || s[:range].is_a?(Range)
             why = tz ? 'through_zero: reads its dry copy at a fixed delay' : 'the sweep has fixed ends (law: :linear, or a range: of delay times)'
             %i[delay range].each { |n| cells.off(n, why) }

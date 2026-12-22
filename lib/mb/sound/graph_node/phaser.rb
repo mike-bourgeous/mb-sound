@@ -894,8 +894,12 @@ module MB
           elsif !multi
             c, octaves, tuned = tunings[0]
             cells.off(tuned ? :center : :pitch, tuned ? 'pitch: sets it' : 'center: sets it') if oscillate
-            tunings = [[cells.live(tuned ? :pitch : :center, c), cells.live(:range, octaves), tuned]]
+            name = tuned ? :pitch : :center
+            note = s[name].is_a?(MB::Sound::Pitch) && c.respond_to?(:sample)
+            c = note ? cells.as_written(name, c, c, 'it is a note, which follows the tuning: write Hz to turn it') : cells.live(name, c)
+            tunings = [[c, cells.live(:range, octaves), tuned]]
           end
+          %i[dry wet].each { |n| cells.off(n, 'it is read once, when the phaser is built: turn mix:') }
           dry, wet = level(s[:dry], 'dry'), level(s[:wet], 'wet')
           full = wet
           if mix

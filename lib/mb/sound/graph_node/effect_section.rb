@@ -145,9 +145,11 @@ module MB
             unplaced(name)
             number = MB::Sound::Param.magnitude(declared[name].param.range.end).to_f
           end
-          unless (number.is_a?(Numeric) && number.real?) || number.is_a?(Symbol) || number == true || number == false
+          param = declared[name].param
+          unless param.choices? ? param.range.include?(number) : number.is_a?(Numeric) && number.real?
             given(name, value) if value.respond_to?(:sample)
-            off(name, 'the code gives it no number to turn') unless value.nil?
+            why = value.respond_to?(:sample) ? 'the code gives it no number to turn' : "#{RubyValue.text(value) || value.inspect} isn't #{param.choices? ? "one of #{param.range.map(&:inspect).join(', ')}" : 'a number it can turn from'}"
+            off(name, why) unless value.nil?
             return value
           end
           @values[name] = number
@@ -247,7 +249,8 @@ module MB
         # (a list's setting by its name alone says where its members are)
         def offs
           lists = @templates.to_h { |n| [n, "each has its own: #{@members.keys.select { |k| k.to_s.end_with?("/#{n}") }.join(', ')}"] }
-          super.reject { |n, _| @handed.key?(n) }.merge(lists)
+          # (and what has no param line: a word of the call that #off explained)
+          @offs.except(*declared.keys).merge(super.reject { |n, _| @handed.key?(n) }, lists)
         end
 
         # The builder's declarations, as this call has them.

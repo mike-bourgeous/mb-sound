@@ -212,4 +212,28 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     expect(peak.(heard(code.(), { 'freq_shift/hz' => 100 }, blocks: 90))).to eq(1000)
     expect { heard(code.(), { 'freq_shift/back' => 100 }) }.to raise_error(ArgumentError, /without back: it shifts back by hz/)
   end
+
+  describe 'a setting that turns nothing as the code wrote it' do
+    { 'compress/makeup' => [->(x) { x.compress(makeup: :auto) }, /:auto isn't a number it can turn from/],
+      'compress/auto_makeup' => [->(x) { x.compress(auto_makeup: -10.db) }, /-10\.db isn't one of false, true/],
+      'reverb/modulation' => [->(x) { x.reverb }, /another one is a new reverb/],
+      'flanger/dry' => [->(x) { x.flanger }, /turn mix:/],
+      'flanger/wet' => [->(x) { x.flanger }, /turn mix:/],
+      'flanger/interpolation' => [->(x) { x.flanger }, /another one is a new flanger/],
+      'phaser/dry' => [->(x) { x.phaser }, /turn mix:/],
+      'phaser/wet' => [->(x) { x.phaser }, /turn mix:/],
+      'phaser/center' => [->(x) { x.phaser(center: MB::Sound::C5) }, /it is a note, which follows the tuning: write Hz/],
+      **%w[drive crush shimmer lowpass highpass stretch shift].to_h { |n|
+        ["reverb/#{n}", [->(x) { x.reverb(:room, feedback_enabled: false, damping: nil, lowpass: 5000) }, /without feedback there are no loops for it/]]
+      } }.each do |path, (patch, why)|
+      it "says why: #{path}" do
+        expect { heard(effect(&patch), { path => 0.5 }, blocks: 3) }.to raise_error(ArgumentError, why)
+      end
+    end
+
+    it "still fades a reverb's input with freeze: where it has no feedback" do
+      code = effect { |x| x.reverb(:room, feedback_enabled: false) }
+      expect(apart(heard(code, { 'reverb/freeze' => 1 }), heard(code))).to be > 0.01
+    end
+  end
 end
