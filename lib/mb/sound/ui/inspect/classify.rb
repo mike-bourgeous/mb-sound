@@ -57,6 +57,8 @@ module MB
             'Notes::KeyTrigger' => 'note plumbing', 'Notes::NoteEnvelope::GmTime' => 'note plumbing', 'Notes::Choke' => 'note plumbing',
             'Notes::FadeIn' => 'note plumbing', 'Notes::Gate' => 'note plumbing', 'Notes::PitchMark' => 'note plumbing',
             'Notes::FlamMark' => 'note plumbing', 'Notes::Lift' => 'note plumbing',
+            # (a strike kept going after a clip's end, nothing to turn; library-pack-1)
+            'GraphNode::Ringdown' => 'note plumbing',
             # (the legato trigger and the melodic 808's ring turns; melodic-808-1)
             'Notes::LegatoTrigger' => 'note plumbing', 'Bass808::Turns' => 'note plumbing',
             # (every unison's copy frequencies since gen-midi-2: its detune param is the unison row's)

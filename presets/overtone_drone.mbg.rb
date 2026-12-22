@@ -3,8 +3,8 @@
 graph 37,
   name: "overtone_drone",
   kind: :synth,
-  saved: "2026-12-22T07:21:52Z",
-  mb_sound: "0.12.0.usegit (41bd139)",
+  saved: "2026-12-22T08:02:43Z",
+  mb_sound: "0.12.0.usegit (90ac120)",
   from: "bin/synths/ambient_voices.rb",
   description: "A drone you play like a mouth harp: two old oscillators beating on the note, and one of its overtones ringing out above them like a whistle in the chest.  The overtone knob picks it, wander lets it find its own tune, and the mod wheel and aftertouch climb the series; velocity is how loud it sings.",
   tags: [:pad, :drone, :harmonics, :slow, :evolving],
@@ -24,7 +24,7 @@ synth(midi, voices: 4) { |v|
   sig3 = drift(0.05, range: -0.2..0.2, smooth: :smoothstep, from: 0.0)
   sig4 = (sig + sig2).tone.saw + (sig + 0.43 + sig3).tone.saw
   sig5 = drift(0.35, range: -1..1, smooth: :step, jitter: 0.5)
-  fx = (overtone + sig5 * wander * 4 + (v.mod + v.aftertouch).aclip(0, 1) * 8).aclip(1, 18).round.smooth(0.14, keep_up: false)
+  fx = (overtone + sig5 * wander * 4 + (v.mod + v.aftertouch).aclip(0, 1) * 8).aclip(1, 18).aquantize(1).smooth(0.14, keep_up: false)
   sig6 = sig4.lp4((cutoff * 2 ** ((v.number - 48) / 24.0)).aclip(40, 12000), resonance: 0.08) * 0.5
   sig7 = v.velocity
   sig8 = sig4.filter(:bandpass, cutoff: (sig * fx).aclip(30, 12000), quality: 45) * fx ** 0.6 * focus * 1.6 * (0.4 + 0.6 * sig7)

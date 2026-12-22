@@ -380,7 +380,7 @@ Ten slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/synt
 | overtone_drone | two saws under lp4, a narrow bandpass on a whole-numbered harmonic that wanders | overtone focus wander cutoff attack release | climb the series |
 | tidal_pad | plain partials detuned by the same Hz at every pitch, three groups on LFOs of 29.9, 23.5, and 19.7 s | beat tide air attack release | more air |
 | pump_organ | three pulse ranks whose pitch, level, and lowpass follow an unsteady wind | beat octave bellows cutoff attack release | open the swell box |
-| bamboo_breath | one gliding voice: a free-running sine with odd harmonics, noise in bands at the harmonics, a scoop, a late shake | breath scoop vibrato attack release glide | deepen the shake |
+| bamboo_breath | one gliding voice: a free-running sine with odd harmonics, noise in bands at the harmonics, a scoop, a late shake | breath cutoff scoop vibrato attack release glide | deepen the shake |
 | tongue_drum | a lowpassed strike into two steel banks and a wooden one | mallet wood decay beat | pulse |
 | rain_chord | per key, four `dust` streams into short modal banks at 1, 2, 3, and 4 times the note | rate height tone decay attack release | downpour |
 | wind_harp | noise through 16 harmonic modes, a wide bandpass moved by gusts | wind gusts decay attack release | stronger wind |

@@ -175,7 +175,7 @@ module MB::Sound
         f = v.freq
         old = (f + ambient_drift(0.07, -0.2, 0.2)).tone.saw + (f + 0.43 + ambient_drift(0.05, -0.2, 0.2)).tone.saw
         stray = drift(0.35, range: -1..1, smooth: :step, jitter: 0.5) * k[:wander] * 4
-        which = (k[:overtone] + stray + ambient_lean(v) * 8).aclip(1, 18).round.smooth(0.14, keep_up: false)
+        which = (k[:overtone] + stray + ambient_lean(v) * 8).aclip(1, 18).aquantize(1).smooth(0.14, keep_up: false)
         bed = old.lp4((k[:cutoff] * 2 ** ((v.number - 48) / 24.0)).aclip(40, 12000), resonance: 0.08) * 0.5
         whistle = old.filter(:bandpass, cutoff: (f * which).aclip(30, 12000), quality: 45) * which ** 0.6 * k[:focus] * 1.6 * (0.4 + 0.6 * v.velocity)
         amp = v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
@@ -256,13 +256,14 @@ module MB::Sound
       voices: 1,
       knobs: {
         breath: [0.5, 0.0..1.0, 'Air in the sound'],
+        cutoff: [6000.0, 400.0..16000.0, 'Brightness of the breath: a lowpass on the air in Hz'],
         scoop: [0.8, 0.0..4.0, 'Semitones below the note it starts from'],
         vibrato: [0.2, 0.0..1.0, 'Depth of the shake in semitones, once a note has been held'],
         attack: [0.09, 0.005..2.0, 'Attack in seconds'],
         release: [0.35, 0.02..4.0, 'Release in seconds'],
         glide: [0.09, 0.0..1.0, 'Slide between connected notes in seconds'],
       },
-      level: 0.789,
+      level: 0.885,
       build: ->(v, k) {
         shake = (k[:vibrato] + ambient_lean(v) * 0.7) * v.env(1.1, 0, 1, 0.2, gm: false, curve: :swell).no_velocity
         find = v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato
@@ -275,8 +276,9 @@ module MB::Sound
         swing = pitch.sine.free * blow * hard
         tube = (swing.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + swing * swing * 0.25).filter(:highpass, cutoff: 40, quality: 0.7) * flutter
         rush = v.env(0.02, 0.3, 0.28, k[:release], gm: false).no_velocity
-        air = noise.bandpass_series(f, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6
-        mouth = noise.filter(:bandpass, cutoff: (f * 2.5).aclip(200, 7000), quality: 0.8) * 0.10
+        wind = noise.filter(:lowpass, cutoff: k[:cutoff], quality: 0.6)
+        air = wind.bandpass_series(f, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6
+        mouth = wind.filter(:bandpass, cutoff: (f * 2.5).aclip(200, 7000), quality: 0.8) * 0.10
         tube * 0.7 + (air + mouth) * rush * k[:breath] * hard ** 1.6 * 1.2
       },
     },

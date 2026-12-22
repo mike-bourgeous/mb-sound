@@ -3,8 +3,8 @@
 graph 37,
   name: "bamboo_breath",
   kind: :synth,
-  saved: "2026-12-22T07:36:21Z",
-  mb_sound: "0.12.0.usegit (e903e3d)",
+  saved: "2026-12-22T08:04:53Z",
+  mb_sound: "0.12.0.usegit (90ac120)",
   from: "bin/synths/ambient_voices.rb",
   description: "An end-blown bamboo flute, more breath than tone: the note is found from below through a rush of air, settles, and shakes slowly if you hold it; connected notes slide.  Harder notes speak brighter and airier; the mod wheel and aftertouch deepen the shake.",
   tags: [:lead, :flute, :breath, :wood],
@@ -12,6 +12,7 @@ graph 37,
   options: { patch: :bamboo_breath }
 inputs midi: :notes
 param :breath, (0.0..1.0).at(0.5), description: "Air in the sound"
+param :cutoff, (400.0..16000.0).at(6000.0), description: "Brightness of the breath: a lowpass on the air in Hz"
 param :scoop, (0.0..4.0).at(0.8), description: "Semitones below the note it starts from"
 param :vibrato, (0.0..1.0).at(0.2), description: "Depth of the shake in semitones, once a note has been held"
 param :attack, (0.005..2.0).at(0.09), description: "Attack in seconds"
@@ -25,6 +26,6 @@ synth(midi, voices: 1) { |v|
   sig4 = drift(11, range: 0..0.3)
   sig5 = sig.sine.free(true) * v.env(attack, 0.5, 0.8, release, gm: false).no_velocity.legato * sig3
   osc = noise
-  osc2 = noise
-  ((sig5.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + sig5 * sig5 * 0.25).filter(:highpass, cutoff: 40, quality: 0.7) * (1 - sig4 * breath) * 0.7 + (osc.bandpass_series(sig2, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6 + osc2.filter(:bandpass, cutoff: (sig2 * 2.5).aclip(200, 7000), quality: 0.8) * 0.1) * v.env(0.02, 0.3, 0.28, release, gm: false).no_velocity * breath * sig3 ** 1.6 * 1.2) * 0.789
+  fx = osc.filter(:lowpass, cutoff: cutoff, quality: 0.6)
+  ((sig5.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + sig5 * sig5 * 0.25).filter(:highpass, cutoff: 40, quality: 0.7) * (1 - sig4 * breath) * 0.7 + (fx.bandpass_series(sig2, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6 + fx.filter(:bandpass, cutoff: (sig2 * 2.5).aclip(200, 7000), quality: 0.8) * 0.1) * v.env(0.02, 0.3, 0.28, release, gm: false).no_velocity * breath * sig3 ** 1.6 * 1.2) * 0.885
 }
