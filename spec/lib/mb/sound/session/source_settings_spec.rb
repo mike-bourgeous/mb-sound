@@ -245,6 +245,21 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     expect(printed(s)).to match(/filter\(:lp4.*turn :"x\/filter\/mode", :hp4/m)
   end
 
+  it "keeps a singing filter's level as its drive goes to 0" do
+    s = session
+    run(s) {
+      long = seq(MB::Sound::A3).n1.loop
+      track(:x, long) { |c| c.synth(voices: 2) { |v| v.hz.saw.at(0.1).lp4(800, resonance: 1.0, self_oscillate: true, drive: 2.0) } }
+      bg :x, long
+    }
+    play(s, 60)
+    run(s) { turn :'x/lp4/drive', 0, over: 1.n2 }
+    play(s, 80)
+    levels = samples[-48000..].reshape(20, 2400).abs.max(1)
+    expect(levels.max).to be < 1.2 * levels[-1]
+    expect(MB::Sound::Filter::FourPole.new(self_oscillate: true, drive: 0.3).drive_floor(0.3)).to eq(0.3)
+  end
+
   # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do
