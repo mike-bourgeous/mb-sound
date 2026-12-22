@@ -582,8 +582,12 @@ module MB
 
           # Where this cable's map node goes in lane +l+'s chain: after the
           # cables there, before those of +inside+; nil if the voice's
-          # parameter no longer reads the knob.
+          # parameter no longer reads the knob, or this cable is there
+          # already (a build that ended as the cable landed: its lanes came
+          # through #add_lane, and are in the list #attach! makes too).
           def place(l, inside = [])
+            return nil if chain(l) { |v| cable_map?(v) && v.live_cable.equal?(self) }
+
             at = chain(l) { |v| !cable_map?(v) || inside.any? { |c| c.equal?(v.live_cable) } }
             v = value_at(at)
             cable_map?(v) || Declared.knob_of(v).equal?(@knob) ? at : nil

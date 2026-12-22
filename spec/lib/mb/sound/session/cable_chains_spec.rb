@@ -311,6 +311,34 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     end
   end
 
+  # (its amount counted twice in that voice)
+  it 'is wired once in a voice whose build ends as it lands' do
+    path = :"lead/lp4/cutoff"
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    @sessions << s
+    run(s) { track(:lead, seq(MB::Sound::C3).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(500) * v.amp_env(0.01, 0.1, 0.5, 0.05) } }; bg :lead }
+    4.times { s.process_buffer }
+    s.wire_param(path, :velocity, 1.oct, start_time: 1r)
+    run(s) { untrack :lead }
+    s.cancel_queued(path, kind: :wire_param)
+    run(s) { undo } # (issued again: no voice to prepare)
+    run(s) { undo }
+    cable = s.knob_named(path).waiting_cables[0]
+    # (a build adds a lane once the landing has taken the prepared ones)
+    added = nil
+    allow(cable).to receive(:prepare_all).and_wrap_original do |original, *args, **opts|
+      added = cable.add_lane(*cable.instance_variable_get(:@lanes_of).call.first)
+      original.call(*args, **opts)
+    end
+    400.times { s.process_buffer }
+    expect(added).not_to be_nil
+    roots = cable.lanes.map { |l| [l.root[0].__id__, l.root[1]] }
+    expect(roots.length).to be > 1
+    expect(roots.uniq.length).to eq(roots.length)
+    amount = s.knob_named(:"#{path}/velocity.amount")
+    expect(amount.instance_variable_get(:@state_mirrors).length).to eq(roots.length)
+  end
+
   # (left listed by the refusal, it went into the voices with the re-run)
   it 'keeps nothing of a cable that a voice refuses' do
     render = ->(refused) {
