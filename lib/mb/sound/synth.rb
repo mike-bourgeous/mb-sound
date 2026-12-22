@@ -451,6 +451,44 @@ module MB
         @lane_graphs
       end
 
+      # A live change (a cable landing or leaving) gave +node+ of lane
+      # +idx+ new nodes to read: the branches among them of Tees that others
+      # read are read while the lane is skipped too, in place of those they
+      # replaced.  What a skipped lane reads was found once, as the synth
+      # was built, so a branch of a controller's Tee that a cable on an
+      # envelope's time had replaced was still read while the lane slept,
+      # and stopped the track once it was destroyed; and the one in its
+      # place wasn't read (cable-rest-1).  Walks the new nodes only: the
+      # whole lane took 0.45 ms of the render thread.
+      def lane_rewired(idx, node)
+        return self unless @boundary # (being built: the graphs are walked after this)
+
+        set = @lane_sets[idx]
+        added = []
+        queue = [node]
+        while (n = queue.shift)
+          next unless n.respond_to?(:sources)
+
+          up = n.sources.values
+          up << n.owner_tee if n.is_a?(GraphNode::Tee::Branch)
+          up.each do |s|
+            next if !s.respond_to?(:sample) && !s.is_a?(GraphNode::Tee) || set[s.__id__]
+
+            set[s.__id__] = true
+            added << s
+            queue << s
+          end
+        end
+
+        own, branches, knobs = @boundary[idx]
+        # (one a plan still reads until it is rebuilt stays until it goes)
+        branches = branches.reject(&:destroyed?) + added.grep(GraphNode::Tee::Branch) if @skippable_base[idx]
+        @boundary[idx] = [own, branches, knobs]
+        @boundary_cache[idx] = nil
+        @parts[idx].each { |p| p.lane_rewired(added) }
+        self
+      end
+
       # Each lane's output nodes as the Synth reads them (sampler branches).
       def lane_output_nodes
         @lanes
@@ -930,8 +968,9 @@ module MB
 
         watch = GraphNode::BranchWatch.new(tee_branches.map(&:owner_tee))
         set = @lane_sets[idx]
+        # (a branch that a live cable landing or leaving replaced is gone)
         shared = tee_branches.select { |n|
-          n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
+          !n.destroyed? && n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
         }
         list = own + shared + knobs
         @boundary_cache[idx] = [watch, list]

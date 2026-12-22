@@ -271,6 +271,14 @@ module MB
           self
         end
 
+        # Used by Synth when a live change put +nodes+ into the lane
+        # (Synth#lane_rewired): what to pause and what to keep reading is
+        # found again at the next read.
+        def lane_rewired(nodes)
+          @lane_graph += nodes
+          @analysis[:stale] = true if @analysis
+        end
+
         # Used by Synth when the whole lane sleeps for +count+ samples: keeps
         # the sub-lane's own clock and its envelopes' bookkeeping in step
         # (everything else of the lane is paused with it).
@@ -309,7 +317,7 @@ module MB
         # The pause/keep lists (recomputed when a Tee upstream gains or
         # loses a branch; BranchWatch).
         def analysis
-          analyze if @analysis.nil? || !@analysis[:watch].current?
+          analyze if @analysis.nil? || @analysis[:stale] || !@analysis[:watch].current?
           @analysis
         end
 

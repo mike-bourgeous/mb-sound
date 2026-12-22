@@ -189,4 +189,40 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
     ref, _ = render(-> { clip.synth(voices: 3, skip_idle: false) { |v| inst.play(v) } }, [800], 6 * 48_000)
     expect((got[0] - ref[0]).abs.max).to be < 1e-3
   end
+
+  # (a cable on an envelope's time replaces the branch its GM2 scaling
+  # reads, in a graph the sub-lane found its pauses in before: the track
+  # stopped at the first rest, cable-rest-1)
+  it 'keeps playing when a live cable lands on a layer\'s envelope and leaves again' do
+    old = m::Synth.sub_lanes
+    # (plain envelopes: these times are knobs)
+    smp = m::Sample[Numo::SFloat.cast(Array.new(4000) { |i| Math.sin(i * 0.05) })].looped(1000...3900)
+    inst = m::Sampler::Instrument.layered(
+      m::Sampler::Instrument.new(envelope: [0.002, 0.15, 0, 0.03]) { |i| i.region(smp, keys: 0..59) },
+      m::Sampler::Instrument.new(envelope: [0.002, 0.15, 0, 0.03]) { |i| i.region(smp, keys: 60..127, tune: 12) }
+    )
+    played = [true, false].map { |sub|
+      m::Synth.sub_lanes = sub
+      m.rewind
+      s = m::Session.new(output: m::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      console = ->(&block) { m::Session.with_context(session: s) { m.instance_eval(&block) } }
+      console.call {
+        track(:keys, events([0r, 1/16r, 48, 0.8], [1/2r, 1/16r, 72, 0.8], length: 1r).loop) { |c| c.synth(voices: 2) { |v| inst.play(v) } }
+        bg :keys
+      }
+      out = 900.times.map { |i|
+        console.call { wire :"keys/env[1]/decay", :velocity, 0.1 } if i == 150
+        console.call { unwire :"keys/env[1]/decay/velocity" } if i == 520
+        s.process_buffer[0].dup
+      }
+      s.close
+      out
+    }
+    peaks = [380..400, 565..585, 755..775].map { |r| played[0][r].map { |b| b.abs.max }.max }
+    expect(peaks).to all(be > 0.05)
+    expect(played[0]).to eq(played[1])
+  ensure
+    m::Synth.sub_lanes = old
+    m.rewind
+  end
 end
