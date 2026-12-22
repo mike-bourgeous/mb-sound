@@ -355,7 +355,11 @@ module MB
           if k.nil? && (held = panel_holding(name))
             raise ArgumentError, "#{name.inspect} is held by the panel's #{held.name.inspect}: turn that"
           end
-          k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+          return k if k
+          owner, rest = name.to_s.split('/', 2)
+          why = rest && !owner.empty? && container?(owner.to_sym)&.exempt_reason(rest)
+          raise ArgumentError, "#{name.inspect} has no knob: #{why}" if why
+          raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
         end
 
         # The knob at +name+, a path in a sound that isn't its knob's name

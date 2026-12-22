@@ -67,7 +67,7 @@ module MB
         param :mix, -> { PARAMS[:mix] }, role: :mix, place: { nil => :mix, :[] => nil }, description: 'Linear dry/shifted crossfade'
         option :direction, -> { DIRECTIONS }, role: :pitch, place: { nil => :output, :[] => nil }, description: 'Which way hz shifts',
           write: ->(d) { @direction = d; @sign = d == :down ? -1.0 : 1.0 }
-        exempt :back, "#freq_shift's with a block, a builder with a section (FreqShiftSettings)"
+        exempt :back, "only a freq_shift with a block shifts back"
         exempt :output, 'the direction by its name in the call'
 
         # The input node (a sampler branch).

@@ -530,6 +530,24 @@ module MB
           raise ArgumentError, "#{Name.join(@name, relative(path)).inspect} doesn't turn as the code wrote it: #{why}"
         end
 
+        # Why the setting at relative path +path+ has no knob, or nil: what the
+        # class of the node there says (Declared's exempt), or that its
+        # builder's call takes it once (`turn :"pad/reverb/output_channels", 4`).
+        def exempt_reason(path)
+          at, _, leaf = Container.normal(path).rpartition('/')
+          return nil if at.empty?
+          e = entries.find { |p, _| p.to_s.rpartition('/').first == at }&.last or return nil
+          node = e.nodes.first&.first
+          section = node.is_a?(GraphNode::BuilderSection)
+          holder = section ? node.builder : node.class
+          why = holder.exempt_settings[leaf.to_sym] if holder.respond_to?(:exempt_settings)
+          return why if why || !section || !GraphNode.method_defined?(node.word)
+          m = GraphNode.instance_method(node.word)
+          m = m.super_method || m # (past the wrapper that records calls)
+          return nil unless m.parameters.any? { |t, n| t == :key && n == leaf.to_sym }
+          "#{node.word} reads #{leaf}: once, as the sound is built; change it in the code"
+        end
+
         # The other names of this container's paths ({ alias => path }):
         # an ADSR's :"amp_env/segment[0]/time" for :"amp_env/attack", a
         # segment list's :"env/attack" (GraphNode::Declared's aliases).

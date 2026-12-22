@@ -199,6 +199,13 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       expect { run(s) { turn :'x/flanger/noise', 0.2 } }.to raise_error(ArgumentError, /flanger\/noise" doesn't turn as the code wrote it: noise: 0 adds no hiss/)
     end
 
+    it 'says why a setting has no knob, by the class or the call that has it' do
+      s = playing(:room, patch: ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.reverb(:room, mix: 0.2) })
+      expect { run(s) { turn :'x/reverb/output_channels', 4 } }.to raise_error(ArgumentError, /has no knob: reverb reads output_channels: once, as the sound is built/)
+      expect { run(s) { turn :'x/synth/voices', 4 } }.to raise_error(ArgumentError, /has no knob: how many voices are built/)
+      expect { run(s) { turn :'x/reverb/sise', 4 } }.to raise_error(ArgumentError, /No knob :"x\/reverb\/sise"/)
+    end
+
     it 'takes a cable per voice (wire with a per-note source) and a written one' do
       s = playing(:flanger, patch: ->(c) { MB::Sound.synth(c, voices: 2) { |v| (v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2)).flanger(:sweep, mix: 1.hz.lfo.at(0.2..0.6)) } })
       expect(cells(s)).to include('flanger/mix': be_within(1e-9).of(0.4), 'flanger/mix/lfo.amount': be_within(1e-9).of(0.2))
