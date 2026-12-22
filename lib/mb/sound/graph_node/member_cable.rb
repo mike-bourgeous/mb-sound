@@ -319,10 +319,32 @@ module MB
                 end
                 next false if kept.any? { |b| Plan.reading_installation(b) }
 
+                tees = kept.map(&:owner_tee)
                 Plan.changes_as(:branch) { kept.each(&:destroy) }
+                # (what took their place wasn't read until the rebuild
+                # landed, so it was behind by as long, for good: a moving
+                # controller 10 ms late, and in a one-voice synth, whose
+                # rests pass such a branch by, a rest late)
+                branches_of(l.node, tees).each(&:catch_up)
                 true
               end
               @list.empty?
+            end
+
+            private
+
+            # The branches of +tees+ that +node+ reads through what scales
+            # its parameters (NoteEnvelope#gm_time).
+            def branches_of(node, tees)
+              found = []
+              list = node.sources.values
+              4.times do
+                list = list.flat_map { |n|
+                  found << n if n.is_a?(Tee::Branch) && tees.any? { |t| t.equal?(n.owner_tee) }
+                  n.is_a?(Tee::Branch) ? [n.owner_tee] : (n.respond_to?(:sources) && !n.is_a?(MB::Sound::Notes::Node) ? n.sources.values : [])
+                }
+              end
+              found
             end
           end
 

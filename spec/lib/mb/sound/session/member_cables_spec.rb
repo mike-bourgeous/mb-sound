@@ -609,7 +609,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
   describe 'on an envelope time of voices that rest between notes' do
     # Blocks of two short notes a bar, the decay controller moving in the
     # rests, with +at+ { block index => proc run at the console }.
-    def rests(voices:, plans: true, count: 1150, at: {})
+    def rests(voices:, plans: true, count: 1150, at: {}, resting: true)
       enabled = MB::Sound::Plan.enabled
       MB::Sound::Plan.enabled = plans
       MB::Sound.rewind
@@ -621,7 +621,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         track(:lead, clip) { |c|
           c.synth(voices: voices, seed: 3) { |v|
             # (the proc keeps the lanes out of lane groups, which never sleep)
-            v.hz.saw.proc { |b| b }.lp4(v.env(0.002, 0.1, 0, 0.05).around(500, 2.oct)) * v.amp_env(0.002, 0.15, 0.1, 0.05) * 0.3
+            v.hz.saw.lp4(v.env(0.002, 0.1, 0, 0.05).around(500, 2.oct)).proc { |b| b } * v.amp_env(0.002, 0.15, 0.1, 0.05) * 0.3
           }
         }
         bg :lead
@@ -634,7 +634,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         end
         s.process_buffer.map(&:dup)
       }
-      expect(asleep).to eq(at.length) # (each in a rest)
+      expect(asleep).to eq(at.length) if resting # (each in a rest)
       s.close
       @sessions.delete(s)
       out
@@ -657,6 +657,19 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
           diff = got.zip(plain).map { |a, b| a.zip(b).map { |x, y| (x - y).abs.max }.max }
           first = diff.index { |d| d > 0 }
           expect(first).to be_nil, "#{path}: differs from block #{first}, by #{diff.max} at most"
+        end
+      end
+    end
+
+    # (until the plan's rebuild lands, it reads the controller through the
+    # old branch and nothing reads the new one, which then stayed behind)
+    it 'keeps the controller on time after a cable that landed or left while a note sounds, on one voice' do
+      plain = rests(voices: 1)
+      [190, 194, 202].each do |on|
+        at = { on => proc { wire :"lead/amp_env/decay", :velocity, 0 }, on + 375 => proc { unwire :"lead/amp_env/decay/velocity" } }
+        got = rests(voices: 1, at: at, resting: false)
+        [(on + 100)...(on + 375), (on + 475)...1150].each do |later|
+          expect(later.find { |i| got[i] != plain[i] }).to be_nil, "wired at block #{on}: blocks #{later} differ"
         end
       end
     end
