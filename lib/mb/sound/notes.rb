@@ -336,7 +336,7 @@ module MB
         return @stream unless @sustain || @restrike
 
         s = live(@note_stream)
-        return s if s && !pedals_behind?(s)
+        return s if s
 
         s = @stream
         s = s.restrike if @restrike
@@ -1362,14 +1362,10 @@ module MB
 
       # Returns the node cached under +key+, or makes one with the block and
       # caches it.  The cache holds weak references, so nodes nobody uses
-      # don't keep stream events (each node has its own reader).  A cached
-      # node left behind (a dropped graph's, or one stopped and kept for
-      # undo; see #left_behind?) isn't given out again: it would play late
-      # by the time since it stopped, and whether it was still there
-      # depended on the garbage collector (gc-exact-1).
+      # don't keep stream events (each node has its own reader).
       def memo(key)
         node = live(@nodes[key])
-        return node if node && !left_behind?(node)
+        return node if node
 
         node = yield
         @nodes[key] = WeakRef.new(node)
@@ -1422,36 +1418,11 @@ module MB
       def shared(key)
         cache = @control_nodes || (SHARED[@control_stream] ||= {})
         node = live(cache[key])
-        # (a cable's own, made ahead, join their lanes together)
-        return node if node && (@control_nodes || !left_behind?(node))
+        return node if node
 
         node = yield
         cache[key] = WeakRef.new(node)
         node
-      end
-
-      # True if +node+ (one of this instance's, or made of them, like
-      # #freq) stopped reading its stream while others read on (see
-      # MIDI::Stream#behind?).  Always false before anything has been read
-      # (every graph being built for the first time).
-      def left_behind?(node)
-        return false unless @stream.reading? || @control_stream.reading?
-
-        list = node.is_a?(Node) ? [node] : node.graph(include_tees: true).grep(Node)
-        list.any? { |n| n.stream.behind?(n.cursor) || (!n.stream.equal?(@control_stream) && pedals_behind?(n.stream)) }
-      end
-
-      # True if +stream+ (a #note_stream) is a pedal transform of #stream
-      # that nothing has read while #stream was read on.
-      def pedals_behind?(stream)
-        until stream.equal?(@stream)
-          t = stream.source
-          return false unless t.is_a?(MIDI::Transform)
-          return true if t.behind?
-
-          stream = t.parent
-        end
-        false
       end
 
       # The object behind +ref+ (a WeakRef), or nil if it's gone.

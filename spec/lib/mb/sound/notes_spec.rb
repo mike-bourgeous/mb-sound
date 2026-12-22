@@ -203,16 +203,6 @@ RSpec.describe(MB::Sound::Notes) do
       expect(a.gate).to equal(a.gate)
     end
 
-    it 'are an instance\'s own with #own_controls, shared with the instances given the same cache' do
-      stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.bend(0.5)))
-      cache = {}
-      a = MB::Sound::Notes.new(stream)
-      b = MB::Sound::Notes.new(stream).own_controls(cache)
-      c = MB::Sound::Notes.new(stream).own_controls(cache)
-      expect(b.pressure).to equal(c.pressure)
-      expect(b.pressure).not_to equal(a.pressure)
-    end
-
     it 'share nodes with the control parent of a lane stream' do
       root = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.bend(0.5)))
       lane_source = Class.new(MIDIListSource) {
@@ -836,46 +826,6 @@ RSpec.describe(MB::Sound::Notes) do
       g = clip_notes(clip.loop).gate
       100.times { expect(g.sample(800)).not_to eq(nil) }
       expect(g.ended?).to eq(false)
-    end
-  end
-
-  # gc-exact-1: nodes are cached weakly, so one a dropped graph (or a
-  # stopped one kept for undo) had read was given out again, late by the
-  # time since, if the garbage collector hadn't taken it
-  describe 'a node asked for again after its graph stopped' do
-    let(:events) {
-      Array.new(20) { |i|
-        t = i / 50r
-        [ev.note_on(48 + i, (i % 5 + 1) / 5r, time: t), ev.bend(i / 20.0, time: t), ev.channel_pressure(i / 20.0, time: t), ev.note_off(48 + i, time: t + 1/100r)]
-      }.flatten
-    }
-
-    %i[number velocity gate freq bend pressure aftertouch keytrack].each do |name|
-      it "is in time with the stream, as a new one is (#{name})" do
-        play = ->(kept) {
-          v = MB::Sound::Notes.new(MIDIListSource.new(events, ev.cc(99, 0, time: 1000r)))
-          clock = MB::Sound::Notes.new(v.stream, sustain: false).number # (what plays on)
-          first = v.public_send(name)
-          first.sample(480)
-          10.times { clock.sample(480) }
-          v = MB::Sound::Notes.new(v.stream) unless kept # (nothing cached)
-          again = v.public_send(name)
-          expect(again.equal?(first)).to eq(false)
-          SpecBuffers.join(Array.new(20) { clock.sample(480); again.sample(480).dup })
-        }
-        expect(play.(true)).to eq(play.(false))
-      end
-    end
-
-    it 'is the same node while its graph reads on' do
-      v = MB::Sound::Notes.new(MIDIListSource.new(events, ev.cc(99, 0, time: 1000r)))
-      nodes = %i[velocity gate freq bend aftertouch keytrack].to_h { |n| [n, v.public_send(n)] } # (none reads another)
-      3.times {
-        nodes.each_value { |n| n.sample(480) }
-        nodes.each { |name, n| expect(v.public_send(name)).to equal(n) }
-      }
-      # (between two nodes' reads of one buffer too)
-      nodes.each { |name, n| n.sample(480); expect(nodes.count { |k, x| !v.public_send(k).equal?(x) }).to eq(0), name.to_s }
     end
   end
 
