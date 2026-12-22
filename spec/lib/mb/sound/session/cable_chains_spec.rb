@@ -219,13 +219,12 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     4.times { s.process_buffer }
     expect(readers.()).to eq(0)
 
-    # (a `cancel` and its undo: it waits again, for the voices there are now)
+    # (a `cancel` and its undo: it waits again, and its landing prepares it)
     later.()
     s.cancel_queued(path, kind: :wire_param)
     expect([k.waiting_cables.length, readers.()]).to eq([0, 0])
     run(s) { undo }
-    expect(k.waiting_cables.length).to eq(1)
-    expect(readers.()).to be > lanes
+    expect([k.waiting_cables.length, readers.()]).to eq([1, 0])
 
     # (that one canceled in its turn)
     run(s) { redo! }
@@ -249,31 +248,36 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect(readers.()).to eq(k.cables[0].lanes.length)
   end
 
-  # (it had no lanes, so it landed on none: listed, and moving nothing)
-  it 'lands in the voices of a track that was out of the set as its cable was issued again' do
+  # (it was prepared as it was issued again, for no voices or for a build
+  # that doesn't play: listed, and moving nothing)
+  it 'lands in the voices that play when it was issued again before they came back' do
     path = :"lead/lp4/cutoff"
-    render = ->(cancel) {
+    code = proc { track(:lead) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(500) * v.amp_env(0.01, 0.1, 0.5, 0.05) * 0.3 } } }
+    render = ->(cancel, rerun) {
       MB::Sound.rewind
       MB::Sound.seed(1)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
       @sessions << s
       run(s) { track(:lead, seq(MB::Sound::C3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(500) * v.amp_env(0.01, 0.1, 0.5, 0.05) * 0.3 } }; bg :lead }
+      back = -> { run(s) { undo } }
       steps = {
-        20 => -> { s.wire_param(path, :velocity, 2.oct, start_time: 2r) }, 40 => -> { run(s) { untrack :lead } },
-        **(cancel ? { 60 => -> { s.cancel_queued(path, kind: :wire_param) }, 80 => -> { run(s) { undo } } } : {}), 100 => -> { run(s) { undo } }
+        20 => -> { s.wire_param(path, :velocity, 2.oct, start_time: 3r) }, 40 => -> { run(s) { untrack :lead } },
+        **(cancel ? { 60 => -> { s.cancel_queued(path, kind: :wire_param) }, 80 => back } : {}), 100 => back,
+        **(rerun ? { 400 => -> { run(s, &code) }, 800 => back } : {})
       }
-      out = 1000.times.map { |i|
+      out = 1400.times.map { |i|
         steps[i]&.call
         s.process_buffer[0].dup
       }
-      [s.knob_named(path).cables.map { |c| c.lanes.length }, out.last(150)]
+      [s.knob_named(path).cables.length, out.last(150)]
     }
-    lanes, sound = render.(true)
-    plain_lanes, plain = render.(false)
-    expect(lanes).to eq(plain_lanes)
-    expect(lanes[0]).to be > 0
-    expect(plain.map { |b| b.abs.max }.max).to be > 0.01
-    expect(sound).to eq(plain)
+    [false, true].each do |rerun|
+      cables, sound = render.(true, rerun)
+      _, plain = render.(false, rerun)
+      expect(cables).to eq(1)
+      expect(plain.map { |b| b.abs.max }.max).to be > 0.01
+      expect(sound).to eq(plain), rerun ? 'run again and undone' : 'out of the set'
+    end
   end
 
   # (left listed by the refusal, it went into the voices with the re-run)

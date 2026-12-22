@@ -251,8 +251,18 @@ module MB
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
             @lock.synchronize { @prepared = list }
-            @knob.cable_waiting(self) # (with no lanes too: its track may come back before the bar)
+            wait!
             list.length
+          end
+
+          # Waits to land with no lanes prepared: a canceled change issued
+          # again.  The landing prepares them, for the voices there are then.
+          # (Prepared as it was issued, it landed on none, or on a build
+          # that didn't play, when its track had been out of the set or its
+          # code was run again and undone.)
+          def wait!
+            @knob.cable_waiting(self)
+            self
           end
 
           # Lets go of the lanes prepared for a landing that won't come: the
@@ -294,7 +304,7 @@ module MB
               was = @prepared
               @prepared = nil
               @lanes = []
-              was unless was&.empty? # (prepared while no voice read the knob)
+              was
             } || prepare_all(fade_in)
             @knob.cable_done(self)
             list.each do |l|
