@@ -51,6 +51,8 @@ module MB
             'GraphNode::BinaryOperation' => 'arithmetic', 'GraphNode::QualityResonance' => 'arithmetic', 'GraphNode::NoteFrequency' => 'note plumbing',
             'GraphNode::MapNode' => 'arithmetic', # (a cable written in code: its amount is the parameter's, live knobs M1a)
             'GraphNode::Strip' => 'arithmetic', # (a sum: its levels are the wires', live knobs M3b)
+            # (a voice's own ramp and steps: `integral(reset: v.trigger)`, `.round`; library-pack-1)
+            'GraphNode::Integral' => 'arithmetic', 'GraphNode::MathFunction' => 'arithmetic',
             'GraphNode::Silence' => 'sequencing', 'GraphNode::NodeSequence' => 'sequencing',
             'GraphNode::Ports::Port' => 'ports', 'Notes::EnvelopeInputs' => 'note plumbing', 'Notes::EnvelopeInputs::Port' => 'note plumbing',
             'Notes::Frequency' => 'note plumbing', 'Notes::Number' => 'note plumbing', 'Notes::Trigger' => 'note plumbing',

@@ -81,9 +81,12 @@ files:
   spec/bin/midi/midi_roll_spec.rb:
     file: 24
     reason: 27 examples running bin/midi/midi_roll.rb (8.0-8.8 s alone in the Mac container); 48.4 s in batch 30's idle PARALLEL=8 suite at x2.34 = 20.7 reference seconds against the default 20. No regression from omnibus19 (alternating runs at 065847ce 8.8/8.5 s vs 2c1bd815 8.0/8.0 s, 2026-11-11), so it sits at the default's edge under contention
+  spec/lib/mb/sound/surface/session_side_spec.rb:
+    file: 23
+    reason: first touches on every DESIGN page of every shipped kit and the first 8 instruments, and every shipped effect as an insert; 17.2 and 18.6 s alone on the 7950X container before library-pack-1 and 18.1 and 19.4 s after, 20.30 s in a quick run at PARALLEL=8 against the default 20 (2026-12-22)
   spec/lib/mb/sound/ui/inspect_editability_spec.rb:
-    file: 26
-    reason: the editability guard walks every param the inspector shows on every shipped instrument preset and the tr909 and tr808 kits (85 examples, the longest under 1 s), so it grows with the library (library-additions-1 added 13 presets); 15.4-16.0 s alone, 20.19 s in a busy SLOW suite and 20.10 s in an idle one (other work 0.33 cores) at PARALLEL=12 on the 7950X container against the default 20 (merge trains 69 and 70, 2026-12-13)
+    file: 30
+    reason: the editability guard walks every param the inspector shows on every shipped instrument preset and the tr909 and tr808 kits (85 examples, the longest under 1 s), so it grows with the library (library-additions-1 added 13 presets); 15.4-16.0 s alone, 20.19 s in a busy SLOW suite and 20.10 s in an idle one (other work 0.33 cores) at PARALLEL=12 on the 7950X container against the default 20 (merge trains 69 and 70, 2026-12-13); 26.6 s at PARALLEL=8 in a quick run with 10 more presets (library-pack-1, 2026-12-22)
   spec/lib/mb/sound/ui/inspect_audible_spec.rb:
     example: 12
     reason: the slow tier renders a bar of the instrument once per turnable param to prove each turn is heard or marked (the init voice has the most params); 22.4 s for the init case in the 2026-11-02 batch suite at PARALLEL=8 under load, x2.34 = 9.6 reference seconds (inspector-nav-1)
@@ -104,8 +107,8 @@ files:
     example: 11
     reason: the slow tier plays, turns, saves, and loads every shipped instrument and kit (27.2 s in the SLOW suite at PARALLEL=12 on the idle 7950X, 2026-12-21) and, since knobs-exact-route-1, the instruments whose paths end longer ones a second time (about 3 s)
   spec/lib/mb/sound/ui/inspect_presets_spec.rb:
-    file: 26
-    reason: builds and inspects every shipped preset; 16.0-17.5 s in the 2026-12-17 to 20 suites on the idle 7950X, 21.8 s with live knobs' inner numbers as cells (train 127, 2026-12-21; +0.14 s a build, see carry_sweep_spec)
+    file: 30
+    reason: builds and inspects every shipped preset; 16.0-17.5 s in the 2026-12-17 to 20 suites on the idle 7950X, 21.8 s with live knobs' inner numbers as cells (train 127, 2026-12-21; +0.14 s a build, see carry_sweep_spec); 24.9 s at PARALLEL=8 in a quick run with 10 more presets (library-pack-1, 2026-12-22)
   spec/lib/mb/sound/take/console_replay_spec.rb:
     file: 26
     example: 11

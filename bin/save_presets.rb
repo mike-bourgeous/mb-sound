@@ -13,7 +13,8 @@
 # prototype patches, grit a param), the library voices, and Kez Volta's
 # "N109" sounds (bin/synths/halftime.rb), and instruments from songs
 # (bin/synths/song_voices.rb: converted songs and the persona panel's
-# later rounds); each
+# later rounds), and the drop voices (bin/synths/drop_voices.rb: basses,
+# stabs, leads, and risers for drops, library-pack-1); each
 # document's description says what it sounds like (the scripts'
 # <script>_description) and its metadata where it came from (`meta: {
 # origin: }`, the scripts' <script>_origin; fixes-21: library listings
@@ -42,6 +43,7 @@ require_relative 'synths/init_voice'
 require_relative 'synths/library_voices'
 require_relative 'synths/halftime'
 require_relative 'synths/song_voices'
+require_relative 'synths/drop_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -126,12 +128,15 @@ module MB::Sound
     ambient_koto: 3.4,
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
+    anthem_lead: 2.9,
     bowed_glass: -2.9,
     braam: -3.2,
     breath_vowel: -0.2,
     cheby_bass: -0.8,
+    chord_riser: 1.0, # (where its climb lands with a triad: the held-note phrase stops halfway up)
     clack_kit: 4.8,
     clean_reese: -3.7,
+    color_stab: -1.4,
     digibrass: -3.0,
     dnb_boom: 3.5,
     dnb_drums: -1.4,
@@ -140,9 +145,13 @@ module MB::Sound
     dnb_pluck: 5.0,
     dnb_reese: 1.0,
     dnb_sub: -5.3,
+    donk: 3.3,
+    drop_pluck: 1.6,
+    dub_siren: -3.9,
     fm_bass: -0.4,
     fm_bell_piano: -4.8,
     fm_ep: 1.5,
+    foghorn: 1.0,
     funk_bass: 5.4,
     funk_choir: 1.5,
     funk_clav: 3.6,
@@ -152,6 +161,7 @@ module MB::Sound
     funk_talkbox: -1.7,
     ghost_voice: -7.7,
     grain_pad: -0.4,
+    growl_bass: -3.2,
     init: -5.0,
     jungle_breaks: 0.9,
     jungle_flute: 8.3,
@@ -191,7 +201,9 @@ module MB::Sound
     tine_crunch: 3.5,
     tine_piano: 2.7,
     vinyl_specks: 12.8,
+    warm_sub: -2.6,
     window_rain: 17.0,
+    wobble_bass: -0.8,
   }.freeze
 
   LIBRARY_PRESET_EFFECTS = {
@@ -309,6 +321,10 @@ module MB::Sound
   # halftime sounds.
   LIBRARY_PRESET_SONG_VOICES = SONG_VOICES.keys.freeze
 
+  # Basses, stabs, leads, and risers for drops (bin/synths/drop_voices.rb,
+  # library-pack-1, 2026-12-21), saved in this process like the song voices.
+  LIBRARY_PRESET_DROP_VOICES = DROP_VOICES.keys.freeze
+
   # The patch tables saved in this process with their tags in the header
   # and every knob a param: [table, builder, script, description, origin]
   # (the builder takes the MIDI and the patch name, the description and
@@ -316,11 +332,12 @@ module MB::Sound
   LIBRARY_PATCH_TABLES = [
     [HALFTIME_PATCHES, :halftime_patch, 'bin/synths/halftime.rb', :halftime_description, :halftime_origin],
     [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
+    [DROP_VOICES, :drop_voice, 'bin/synths/drop_voices.rb', :drop_voices_description, :drop_voices_origin],
   ].freeze
 
   def self.library_preset_names
-    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_EFFECTS.keys +
-      LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
+    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_DROP_VOICES +
+      LIBRARY_PRESET_EFFECTS.keys + LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
   end
 
   # Saves library preset +name+ into +dir+ (presets/ by default), returning

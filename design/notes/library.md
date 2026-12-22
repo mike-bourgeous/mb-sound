@@ -419,6 +419,28 @@ Starting points for tuning presets by hand: the synth sounds that came out of co
 - **Names the library refuses**: a knob named `open` saves but never loads (forbidden in graph documents; such an entry is missing from `L.inst`, listed only in `Index#problems`); an effect param named `input` collides with the effect document's input (the bus's gain is `drive`); `fifth_pad` is bin/synths/fifth_pad.rb's method (the pad is `low_fifth_pad`).  No guard catches these (Open and deferred).
 - Not in the library: gong_hit ("I don't think I'd include this one").
 
+### Drop voices
+
+Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the library instruments ... to play with across instrument categories"), each doing what no other entry does.  `bin/synths/drop_voices.rb` holds them as one table (`DROP_VOICES`: about, tags, knobs as `[default, range, description, unit]`, build), saved in process by bin/save_presets.rb like the song voices (`LIBRARY_PATCH_TABLES`).
+
+| entry | what it is | knobs | wheel (and aftertouch) |
+|---|---|---|---|
+| foghorn | two detuned horns swelling open into two fixed resonances, dipping onto each note, over a sub | cutoff reso swell bend drive width release | opens and rasps |
+| growl_bass | an FM pair whose index opens once a note, driven, through vowels that move with it | growl talk vowel cutoff drive width sub | holds the mouth open |
+| wobble_bass | saws and squares through an lp4 wobbling in tempo from each note | rate depth cutoff reso drive width sub | the wheel multiplies the rate by 1 to 4; aftertouch opens |
+| donk | a hollow FM pipe with a pitch knock, for offbeats | bite knock decay body drive release | doubles the bite |
+| warm_sub | a sine whose 2nd to 5th harmonics bloom after the note starts, at constant power | warmth bloom glide attack release | a hum |
+| color_stab | a short FM growl and noise ringing harmonic resonators at every note of a chord, softclipped together | color decay growl cutoff drive width release | growls harder, brighter |
+| anthem_lead | a mono lead: a centered saw in a wide wall of eight, scooping into each note | cutoff detune width scoop glide attack release | vibrato; aftertouch opens |
+| drop_pluck | four detuned saws and a square snapping shut, a blip and a tick at the front | cutoff reso decay snap detune width release | holds the filter open |
+| chord_riser | a played chord climbing to its notes over a count of bars, pulsing faster | bars climb pulse cutoff width release | opens it early |
+| dub_siren | a sound-system siren with its own echoes | rate depth shape cutoff echo release | speeds the swing up to 8 times; aftertouch opens |
+
+- **The sub is separate**: a free-running sine of its own in every bass, never through the drive, the filter, or the width, so it stays clean and mono and has no phase jump at a new note.  The mid is highpassed before its drive (the foghorn) or after it, so the drive makes harmonics instead of flattening the sub; its width is a side signal (`MB::Sound.drop_sides`: the difference of two detuned copies above 250 Hz), so both channels sum to exactly the mid at any width.
+- **Wobble and riser follow the tempo**: wobble_bass's LFO is `v.lfo((0.25 / (rate * speed)).bars, sync: :key)`, so every note starts its own wobble and the wheel steps `speed` 1 to 4; chord_riser's climb is the integral of its `bars` in Hz (`bars.bars.hz.freq.integral(reset: v.trigger, range: 0..1)`), which stops at the played note, since envelope times take no counted bars.
+- **color_stab** rings harmonic modes only (`DROP_COLOR_MODES`), so chords ring in tune; the whole chord shares one softclipper, whose intermodulation is part of the sound.
+- **Levels**: the library level, except chord_riser, whose trim puts the landing of a triad at -12 LUFS momentary (the texture phrase's bar-long notes stop halfway up its two bars).
+
 ### Rules learned
 
 - `from_preset` is the builder wherever a class's `preset` built from a preset (Envelope, ModalResonator, Mastering, and an Envelope subclass inheriting it), so one class method never means two things by argument shape.
