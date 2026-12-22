@@ -303,6 +303,12 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       expect((run_of.(true, false) - ref).abs.max).to be < 1e-5
     end
 
+    it 'saves a node\'s untouched settings as the code wrote them, by another word too' do
+      s = playing(nil, patch: ->(c) { MB::Sound.synth(c) { |v| v.hz.saw.lp4(v.filter_env(0.1, 0.2, 0.3, 0.2, depth: 1.5) * 300) * 0.4 } + MB::Sound.dust(20, min_gap: 100.ms) * 0.01 })
+      expect(dump(s)).to include('depth: 1.5', 'min_gap: 100.ms')
+      expect(dump(s)).not_to include('octaves: 1.5')
+    end
+
     it 'saves an untouched setting as the code wrote it' do
       s = playing(nil, patch: M5_AT_REST['a builder given lengths, dB, and a pitch'])
       expect(dump(s)).to match(/flanger\(:jet, rate: 2\.bars, delay: 1\.n64, noise: -40\.db/)

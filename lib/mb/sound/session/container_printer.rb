@@ -273,9 +273,10 @@ module MB
               changed = true
               next
             end
-            # (a builder's setting where the code has it: as it wrote it,
-            # `delay: 1.n64`, `noise: -40.db`)
-            next placed!(o, d.name, v, v) if o.is_a?(GraphNode::BuilderSection) && print_written?(o, d.name, v)
+            # (a setting where the code has it: as it wrote it, `delay:
+            # 1.n64`, `noise: -40.db`, `min_gap: 1800.ms`, or by another
+            # word, an envelope's octaves as `depth:`)
+            next placed!(o, d.name, v, v) if print_written?(o, d.name, v)
             if o.is_a?(GraphNode::BuilderSection) && !(place.is_a?(Integer) ? args.length > place && args[place].is_a?(Numeric) : kwargs.key?(place))
               # (a setting its preset gave: printed once it isn't that)
               kwargs[d.name] = typed(v, nil, o, d)
