@@ -203,7 +203,7 @@ module MB
         end
 
         # Called by Plan.changed with +structure: :inputs+ (see
-        # Plan.replacing_inputs): +node+'s own inputs were replaced by new
+        # Plan.changes_as): +node+'s own inputs were replaced by new
         # nodes no plan holds (a live cable on an envelope time), or Tee
         # +node+ lost the branch a dropped input read.  Only the region
         # computing +node+, or the regions reading a branch of Tee +node+,

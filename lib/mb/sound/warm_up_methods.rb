@@ -270,8 +270,11 @@ module MB
       # in a 28.7 ms block, drive's aftertouch in 36.3, and `undo` in 15.0
       # (4.7 / 8.5 / 4.5 ms warm), and a first `arm` in 6.1 ms (3.1 warm).
       # The commands' notices don't print (Internal.user_call?) and go to
-      # no take.  +buffer+: the console's default (the :default latency
-      # profile's).
+      # no take.  A velocity cable on the decay, an envelope time that
+      # keeps its knob itself, is wired and unwired too (its writer's own
+      # nodes; knobs fixes 3, the round's second adversarial review,
+      # finding 13).  +buffer+: the console's default (the :default
+      # latency profile's).
       def warm_up_cables(buffer = 256)
         s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: buffer), channels: 2, buffer_size: buffer,
                         transport: Sequence::Transport.new)
@@ -292,6 +295,8 @@ module MB
               play.(20)
               [
                 -> { wire(:"warm_lead/cutoff", :velocity, 2.oct) },
+                -> { wire(:"warm_lead/decay", :velocity, 0.5) },
+                -> { unwire(:"warm_lead/decay/velocity") },
                 -> { wire(:"warm_lead/filter/drive", :aftertouch, 4) },
                 -> { wire(:"warm_lead/filter/drive", :aftertouch, 16) },
                 -> { mute(:"warm_lead/cutoff/velocity") },

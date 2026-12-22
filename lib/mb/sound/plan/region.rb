@@ -592,6 +592,14 @@ module MB
         end
         public :reads_tee?
 
+        # True if a boundary input of this region's program reads +handle+
+        # (a Tee branch; see GraphNode::Knob::MemberCable::Retiring).
+        def reads_handle?(handle)
+          ops = @input_ops or return false
+          ops.any? { |op| op.handles.any? { |h| h.equal?(handle) } }
+        end
+        public :reads_handle?
+
         # The node a region may read directly for boundary input +op+:
         # its handles are every branch of one Tee on that node (so nothing
         # else reads the Tee; unread branches don't count, see

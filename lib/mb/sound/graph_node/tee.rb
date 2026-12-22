@@ -182,6 +182,29 @@ module MB
           end
         end
 
+        class << self
+          # Runs the block, returning the branches it destroyed
+          # (Branch#destroy) without destroying them: the caller destroys
+          # them once nothing reads them (a live member cable on an
+          # envelope time, whose old GM scaling node a running plan still
+          # reads until the worker's rebuild lands; see
+          # Knob::MemberCable).  If the block raises they are destroyed
+          # at once.
+          def keeping_destroyed
+            outer = Thread.current[:mb_sound_tee_kept]
+            kept = Thread.current[:mb_sound_tee_kept] = []
+            done = false
+            begin
+              yield
+              done = true
+              kept
+            ensure
+              Thread.current[:mb_sound_tee_kept] = outer
+              kept.each(&:destroy) unless done
+            end
+          end
+        end
+
         self.branch_changes = 0
         self.shared = ENV['MB_SOUND_SHARED_TEE'] != '0'
         self.shared_check = case ENV['MB_SOUND_CHECK_SHARED']
@@ -270,6 +293,12 @@ module MB
           # be useful for dynamically changing routing (see e.g. how
           # bin/fm_synth.rb interacts with Mixer).
           def destroy
+            if (kept = Thread.current[:mb_sound_tee_kept])
+              # (destroyed later, by the caller: Tee.keeping_destroyed)
+              kept << self unless kept.any? { |b| b.equal?(self) }
+              return nil
+            end
+
             @tee.remove_branch(self)
             @reader.close
             @reader = nil

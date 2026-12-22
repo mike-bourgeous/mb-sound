@@ -120,7 +120,10 @@ module MB
           # Synth#rendered_frames when the cable landed (see #fused?).
           # +plan+ is the map node's own transient plan (see #prepare!), or
           # nil.
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan)
+          # +kept+ lists the Tee branches the writer dropped that the old
+          # plan may still read (Tee.keeping_destroyed), destroyed once it
+          # doesn't (Retiring).
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -248,19 +251,62 @@ module MB
           # over a span (the plan running now keeps the map node until the
           # worker's rebuild lands), then reads the knob again.  Call with
           # the render lock held.
+          #
+          # What the writer replaces or drops (an envelope time's GM scaling
+          # node around the map node, and its branch of the controller's
+          # Tee) stays until no plan reads it (Retiring), so an envelope
+          # time unwires without rebuilding every lane on the render thread
+          # (knobs fixes 3: 51 ms at 8 voices before).
           def detach!
             list = @lanes or return self
 
             @lanes = nil
+            retiring = []
             list.each do |l|
               l.amount.on = false
               l.amount.release!
               next unless l.node.declared_value(l.pname).equal?(l.map)
 
-              Recipe.quietly { l.node.instance_exec(@knob.get_sampler, &l.node.declared.fetch(l.pname).writer) }
-              Plan.changed(l.node, structure: :follow)
+              kept = Tee.keeping_destroyed {
+                Plan.changes_as(:follow, l.node) { Recipe.quietly { l.node.instance_exec(@knob.get_sampler, &l.node.declared.fetch(l.pname).writer) } }
+              }
+              retiring << [l, kept] unless kept.empty?
             end
+            retire(retiring)
             self
+          end
+
+          # The Tee branches lanes' writers dropped (see #commit_lane,
+          # #detach!: an envelope time's old GM scaling node and its branch
+          # of the controller's Tee), destroyed once no plan can read them:
+          # the lane's installation rebuilt after the change (a program
+          # built before may read the old node itself, as a direct source,
+          # or wake with a sleeping lane and read it), and no installed
+          # region reads one as an input.  Polled by the knob each span as
+          # a following cable's #fused? is (Knob#follows_begin); a lane
+          # whose rebuild hasn't started (it sleeps) starts it
+          # (Plan.start_rebuild), as in #fused?.
+          class Retiring
+            # +list+: [lane, branches] pairs.
+            def initialize(list, knob)
+              @list = list
+              @knob = knob
+            end
+
+            def fused?(_frame = nil)
+              @list.reject! do |l, kept|
+                inst = Plan.holding_region(l.node)&.installation
+                if inst && (inst.stale_here? || inst.job)
+                  Plan.start_rebuild(inst, @knob.session&.plan_deferral_now, later: true)
+                  next false
+                end
+                next false if kept.any? { |b| Plan.reading_installation(b) }
+
+                Plan.changes_as(:branch) { kept.each(&:destroy) }
+                true
+              end
+              @list.empty?
+            end
           end
 
           # True once no plan reads the readers the lanes read before the
@@ -316,6 +362,7 @@ module MB
             return false if waiting
 
             list.each { |l| l.old.unfollow! if l.old.follow.equal?(l.map) }
+            retire(list.filter_map { |l| (kept = l.kept) && (l.kept = nil; [l, kept]) })
             @watched = nil
             true
           end
@@ -337,6 +384,39 @@ module MB
 
               locked.call { l.plan = Plan.install(l.map, lanes: false, leaves: leaves, transient: true) }
             end
+          end
+
+          # (the branches lanes' writers dropped, [lane, branches] pairs:
+          # destroyed once no plan can read them; see Retiring)
+          def retire(pairs)
+            @knob.follows_begin(Retiring.new(pairs, @knob)) unless pairs.empty?
+          end
+
+          # (the one reader of the knob below +node+, which a parameter that
+          # keeps the knob itself reads through nodes of its own, e.g. an
+          # envelope time's GM scaling; nil unless there is exactly one;
+          # other cables' map nodes aren't searched)
+          def inner_reader(node)
+            found = nil
+            seen = {}.compare_by_identity
+            todo = node.respond_to?(:sources) ? node.sources.values : []
+            until todo.empty?
+              n = todo.pop
+              next if seen.key?(n)
+
+              seen[n] = true
+              if n.is_a?(Reader)
+                next unless n.knob.equal?(@knob)
+                return nil if found
+
+                found = n
+                next
+              end
+              next if n.is_a?(MapNode) || n.is_a?(Knob) || !n.respond_to?(:sources)
+
+              todo.concat(n.sources.values)
+            end
+            found
           end
 
           # (every lane's new nodes, one fresh Notes per lane)
@@ -361,7 +441,11 @@ module MB
             ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
             m = MapNode.new(src, base: @knob, amount: ar, curve: @curve)
             m.container_path = Session::Name.join(@knob.name, @name)
-            Lane.new(node, pname, GraphNode.climb_tee_tree(old), m, ar, stream, rate, synth)
+            reader = GraphNode.climb_tee_tree(old)
+            # (a parameter that keeps the knob itself: the reader its own
+            # nodes read it through follows the map node instead)
+            reader = inner_reader(node) || reader if reader.equal?(@knob)
+            Lane.new(node, pname, reader, m, ar, stream, rate, synth)
           end
 
           # (puts a prepared lane's map node in its reader's place)
@@ -369,17 +453,24 @@ module MB
             l.rendered = l.synth&.rendered_frames
             write = -> { Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) } }
             if !l.old.is_a?(Reader)
-              # (a parameter that keeps the knob itself and reads it through
-              # nodes of its own, an envelope's time before its GM scaling:
-              # no reader to follow with, so the regions computing the node
+              # (no reader to follow with: the regions computing the node
               # run unfused, reading the map node, until the worker's
-              # rebuild lands; before, every lane rebuilt on the render
-              # thread, a 29 ms block for the init voice's decay)
-              Plan.replacing_inputs(l.node, &write)
+              # rebuild lands)
+              Plan.changes_as(:inputs, l.node, &write)
             elsif follow
+              # The plan running now keeps running, fused, with the cable:
+              # the old reader passes the map node on, and what the writer
+              # replaced or dropped (an envelope time's GM scaling node and
+              # its branch of the controller's Tee) stays until no plan
+              # reads it (#fused?).  Before (knobs fixes 3, the round's
+              # second adversarial review, finding 13), an envelope time
+              # that keeps its knob itself had no reader to follow, and its
+              # writer's structural changes rebuilt every lane on the
+              # render thread (`wire :"lead/decay", :velocity, 0.5` on the
+              # init voice: a 29 ms block).
               l.old.follow!(l.map)
-              write.call
-              Plan.changed(l.node, structure: :follow)
+              l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &write) }
+              l.kept = nil if l.kept.empty?
             else
               write.call
               Plan.changed(l.node)

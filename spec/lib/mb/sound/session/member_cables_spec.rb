@@ -160,7 +160,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
     # lane's plans rebuilt and compiled on the render thread (`wire
     # :"lead/decay", :velocity, 0.5` on the init voice: a 29 ms block,
     # 440 urgent changes)
-    it 'lands on an envelope time without a rebuild on the render thread or a graph walk' do
+    it 'lands and unwires on an envelope time with its plans running fused, without a rebuild on the render thread or a graph walk' do
       MB::Sound.rewind
       MB::Sound.seed(1)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
@@ -173,15 +173,33 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:rebuild).and_wrap_original { |m, **kw| rebuilt += 1; m.call(**kw) }
       walks = 0
       allow(MB::Sound::GraphNode).to receive(:structure_changed_since).and_wrap_original { |m, *a| r = m.call(*a); walks += 1 if r.nil?; r }
+      held = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:held?).and_wrap_original { |m, *a| r = m.call(*a); held += 1 if r; r }
+
       run(s) { wire :"lead/decay", :velocity, 0.5 }
-      blocks(s, 4)
-      expect(structural).to eq(0)
-      expect(rebuilt).to eq(0)
-      expect(walks).to eq(0)
       k = s.knob_named(:"lead/decay")
-      expect(k.cables.first.lanes.length).to be >= 8
+      lanes = k.cables.first.lanes
+      expect(lanes.length).to be >= 8
+      # (the GM time controller's Tee: the old scaling's branch stays
+      # until the plans stop reading it)
+      kept = lanes.first.to_h[:kept] || []
+      expect(kept).not_to be_empty
+      tee = kept.first&.owner_tee
+      # (each lane's writer made a branch and kept its old one)
+      count = tee && tee.branches.length - lanes.sum { |l| l.kept.count { |b| b.owner_tee.equal?(tee) } }
+      blocks(s, 4)
+      expect([structural, rebuilt, walks, held]).to eq([0, 0, 0, 0])
       blocks(s, 40)
       expect(k.resting?).to eq(true)
+      expect(lanes.map { |l| l.to_h[:kept] }.compact).to be_empty
+      expect(tee&.branches&.length).to eq(count)
+
+      run(s) { unwire :"lead/decay/velocity" }
+      blocks(s, 4)
+      expect([structural, rebuilt, walks, held]).to eq([0, 0, 0, 0])
+      blocks(s, 40)
+      expect(k.resting?).to eq(true)
+      expect(tee&.branches&.length).to eq(count)
     end
 
     it 'plays an envelope time\'s cable as the one written in code, bit for bit, once the note it landed in has decayed' do
