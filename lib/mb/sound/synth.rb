@@ -289,6 +289,7 @@ module MB
         @rewire_lock = Mutex.new
         @unread = nil
         @added = nil
+        @retained = nil
         @through = nil
         @clock_node = nil
         @skippable = nil
@@ -489,6 +490,18 @@ module MB
         ret
       end
 
+      # Has lane +idx+ go on keeping +branches+ in step too: a live change
+      # replaced them (#rewire_lane), and the lane's plan reads them until
+      # it is rebuilt and they are destroyed.  (Not kept, a note that woke
+      # the voice before then began with the controller as it was when the
+      # change landed.)
+      def retain_branches(idx, branches)
+        return if branches.empty?
+
+        ((@retained ||= {})[idx] ||= []).concat(branches)
+        @boundary_cache[idx] = nil if @boundary_cache
+      end
+
       # False for a node lane +idx+ was built with or was given
       # (#rewire_lane) and doesn't read any more.
       def reads?(idx, node)
@@ -678,9 +691,10 @@ module MB
       end
 
       # True while +node+ of lane +idx+ isn't computed: the lane is being
-      # skipped, or the sub-lane that +node+ is in.
+      # skipped, or the sub-lane that +node+ is in, or the synth has yet to
+      # render at all (a track that waits for its bar).
       def asleep?(idx, node)
-        !!@skipping&.[](idx) || !!@parts&.[](idx)&.any? { |p| p.asleep? && p.pauses?(node) }
+        @rendered_clock.nil? || !!@skipping&.[](idx) || !!@parts&.[](idx)&.any? { |p| p.asleep? && p.pauses?(node) }
       end
 
       # The indices of the lanes being skipped right now.
@@ -1033,50 +1047,68 @@ module MB
           unread = @unread[idx]
           next if unread[node.__id__] # (it left the lane before this)
 
-          own, branches, knobs = @boundary[idx].map(&:dup)
+          own, branches, knobs = @boundary[idx]
 
           # The nodes it reads now, down to those the lane has.  What the
           # lane's own Notes nodes read (a Glide's time) is read through
           # them, so it is kept in step by them alone.
           here = {}
+          come = nil
           through = @through[idx]
-          queue = after.map { |n| [n, through.key?(node.__id__) || own.any? { |o| o.equal?(node) }] }
-          while (n, inside = queue.shift)
-            here[n.__id__] = true
-            next if set[n.__id__] && !unread[n.__id__]
+          inside = through.key?(node.__id__) || own.any? { |o| o.equal?(node) }
+          after.each { |n| through[n.__id__] = true unless set[n.__id__] } if inside
+          queue = after
+          i = 0
+          while (n = queue[i])
+            i += 1
+            id = n.__id__
+            here[id] = true
+            next if set[id] && !unread[id]
 
-            set[n.__id__] = true
-            unread.delete(n.__id__)
+            set[id] = true
+            unread.delete(id)
             (@added[idx] ||= []) << n
-            if inside
-              through[n.__id__] = true
-            else
-              through.delete(n.__id__)
-              case n
-              when GraphNode::Tee::Branch then branches << n
-              when GraphNode::Knob::Reader then knobs << n
-              when Notes::Node then own << n if (inside = lane_reads?(idx, n))
-              end
+            inside = through[id]
+            if !inside && (n.is_a?(GraphNode::Tee::Branch) || n.is_a?(GraphNode::Knob::Reader) || (n.is_a?(Notes::Node) && (inside = lane_reads?(idx, n))))
+              (come ||= []) << n
             end
-            upstream(n) { |s| queue << [s, inside] }
+            upstream(n) { |s|
+              through[s.__id__] = true if inside
+              queue << s
+            }
           end
 
           # Those it read before, and what only they read.  A node has one
           # reader, or a Tee with a branch for each.
-          queue = before.dup
-          while (n = queue.shift)
-            next if here[n.__id__] || unread[n.__id__]
+          gone = nil
+          queue = before
+          i = 0
+          while (n = queue[i])
+            i += 1
+            id = n.__id__
+            next if here[id] || unread[id]
             next if n.is_a?(GraphNode::Tee) && n.branches.any? { |b| set[b.__id__] && !unread[b.__id__] }
 
-            unread[n.__id__] = true
+            (gone ||= {})[id] = unread[id] = true
+            through.delete(id)
             upstream(n) { |s| queue << s }
           end
 
-          @added[idx]&.reject! { |n| unread[n.__id__] }
-          next unless @skippable_base[idx]
+          @added[idx]&.reject! { |n| gone[n.__id__] } if gone
+          next if !@skippable_base[idx] || (come.nil? && gone.nil?)
 
-          @boundary[idx] = [own, branches, knobs].map { |l| l.reject { |n| unread[n.__id__] } }
-          @boundary_cache[idx] = nil
+          come ||= []
+          left = ->(list) { gone ? list.reject { |n| gone[n.__id__] } : list }
+          own = left.(own) + come.grep(Notes::Node)
+          @boundary[idx] = [own, left.(branches) + come.grep(GraphNode::Tee::Branch), left.(knobs) + come.grep(GraphNode::Knob::Reader)]
+          # (the list found from it stays, with the change, unless a Tee that
+          # others read changed: finding it again took 50 us a lane, a
+          # third of the landing at 32 voices)
+          cache = @boundary_cache[idx]
+          @boundary_cache[idx] =
+            if cache && cache[0].current? && come.none? { |n| n.is_a?(GraphNode::Tee::Branch) && read_elsewhere?(idx, n) }
+              [cache[0], left.(cache[1]) + come.reject { |n| n.is_a?(GraphNode::Tee::Branch) }]
+            end
         end
       end
 
@@ -1120,11 +1152,13 @@ module MB
         cache = @boundary_cache[idx]
         return cache[1] if cache && cache[0].current?
 
+        # (branches a plan reads until it is rebuilt: #retain_branches)
+        if (held = @retained&.[](idx))
+          held.reject! { |b| b.reader.nil? }
+          held.empty? ? @retained.delete(idx) : tee_branches += held
+        end
         watch = GraphNode::BranchWatch.new(tee_branches.map(&:owner_tee))
-        set = @lane_sets[idx]
-        shared = tee_branches.select { |n|
-          n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
-        }
+        shared = tee_branches.select { |n| read_elsewhere?(idx, n) }
         list = own + shared + knobs
         @boundary_cache[idx] = [watch, list]
 
@@ -1135,6 +1169,12 @@ module MB
         shared.each { |n| n.graph(include_tees: true).each { |u| read[u] = true } } unless @catch_base[idx].empty?
         @catch_ups[idx] = read.empty? ? @catch_base[idx] : @catch_base[idx].reject { |n, _| read[n] }.freeze
         list
+      end
+
+      # True if others than lane +idx+ read the Tee of its branch +n+.
+      def read_elsewhere?(idx, n)
+        set = @lane_sets[idx]
+        n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
       end
 
       # True if Tee branch +b+ was made while building the lanes and is in

@@ -674,6 +674,19 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       end
     end
 
+    # (the voice sleeps, its plan not rebuilt yet: the old branch, which
+    # that plan reads when a note wakes it, has to keep up too)
+    it 'plays a note right that starts before the worker has rebuilt the plan' do
+      plain = rests(voices: 3, count: 400)
+      MB::Sound::Plan.rebuilds = :background
+      held = []
+      allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job }
+      # (the controller moves at block 375, with the note)
+      got = rests(voices: 3, count: 400, at: { 270 => proc { wire :"lead/amp_env/decay", :velocity, 0 } })
+      expect(held).not_to be_empty
+      expect(got.each_index.find { |i| got[i] != plain[i] }).to be_nil
+    end
+
     # (the same with voices that share the controller, every one of them
     # with the cable: once the old branches were gone, the controller itself
     # stayed behind, by what of a buffer the voices had slept)

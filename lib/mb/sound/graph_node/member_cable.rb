@@ -133,8 +133,9 @@ module MB
           # +kept+ lists the Tee branches the writer dropped that the old
           # plan may still read (Tee.keeping_destroyed), destroyed once it
           # doesn't (Retiring).
-          # +followers+ are the source's Notes nodes (see #commit_lane).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers)
+          # +followers+ are the source's Notes nodes (see #commit_lane), and
+          # +pressures+ two of them (#pressures).
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :pressures)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -287,6 +288,7 @@ module MB
               kept = Tee.keeping_destroyed {
                 Plan.changes_as(:follow, l.node) { rewire(l, @knob.get_sampler) }
               }
+              l.synth&.retain_branches(l.stream.index, kept)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -505,16 +507,23 @@ module MB
             # nodes read it through follows the map node instead)
             reader = inner_reader(node) || reader if reader.equal?(@knob)
             followers = [src, *src.graph(include_tees: true)].grep(MB::Sound::Notes::Node).uniq
-            Lane.new(node, pname, reader, m, ar, stream, rate, synth, nil, nil, nil, followers)
+            Lane.new(node, pname, reader, m, ar, stream, rate, synth, nil, nil, nil, followers, pressures(followers, stream, synth))
           end
 
-          # Has an :aftertouch cable start at the channel pressure held now
-          # where its voice reads that itself (`v.pressure`).
+          # [an :aftertouch cable's channel pressure node, the one its voice
+          # reads itself (`v.pressure`)], or nil (found off the render
+          # thread, for #start_pressure).
+          def pressures(followers, stream, synth)
+            own = followers.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return nil
+            voices = synth&.lane_graphs&.[](stream.index)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
+            voices && [own, voices]
+          end
+
+          # Has the cable start at the pressure held now where its voice
+          # reads that itself.
           def start_pressure(l)
-            idx = l.stream.index if l.synth
-            voices = idx && l.synth.lane_graphs&.[](idx)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && l.synth.reads?(idx, n) } or return
-            own = l.map.graph(include_tees: true).find { |n| n.is_a?(MB::Sound::Notes::Pressure) }
-            own.start_from(voices) if own && !own.equal?(voices) && own.stream.equal?(voices.stream)
+            own, voices = l.pressures
+            own.start_from(voices) if own && l.synth.reads?(l.stream.index, voices)
           end
 
           # Has lane +l+'s node read +value+ (see Synth#rewire_lane).
@@ -561,6 +570,7 @@ module MB
               # init voice: a 29 ms block).
               l.old.follow!(l.map)
               l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &write) }
+              l.synth&.retain_branches(l.stream.index, l.kept)
               l.kept = nil if l.kept.empty?
             else
               write.call

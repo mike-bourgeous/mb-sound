@@ -239,14 +239,37 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
 
   it 'keeps a muted cable in step, back on at once from a sleeping voice' do
     events = notes([[0xd0, 127], 0.1], [[0xd0, 0], 0.3])
-    w, = render(events, voices: 1, count: 170) { |v| v.aftertouch }
-    at = wire_at(20, :aftertouch).merge(
-      22 => ->(s) { run(s) { mute :"lead/lp4/cutoff/aftertouch" } },
-      110 => ->(s) { run(s) { unmute :"lead/lp4/cutoff/aftertouch" } }
-    )
-    l, = render(events, voices: 1, count: 170, at: at)
-    # (the second note starts at block 120)
-    expect(compare(w, l, 120)[0]).to eq(0)
+    { aftertouch: ->(v) { v.aftertouch }, velocity: ->(v) { v.velocity } }.each do |word, written|
+      w, = render(events, voices: 1, count: 170, &written)
+      at = wire_at(20, word).merge(
+        22 => ->(s) { run(s) { mute :"lead/lp4/cutoff/#{word}" } },
+        110 => ->(s) { run(s) { unmute :"lead/lp4/cutoff/#{word}" } }
+      )
+      l, = render(events, voices: 1, count: 170, at: at)
+      # (the second note starts at block 120; the filter remembers a
+      # little of the first, which played without the cable)
+      expect(compare(w, l, 120)[0]).to be < 1e-3, word.to_s
+    end
+  end
+
+  it 'is on from the first sample of a track that was waiting for its bar as the cable was wired' do
+    clip = MB::Sound.events([0r, 1/8r, 45, 0.3], [1/2r, 1/8r, 52, 0.95], length: 1r).loop
+    renders = [->(v) { v.velocity }, nil].map { |written|
+      s = lead([], voices: 2, clip: clip, &written)
+      run(s) {
+        stop :lead
+        seek 1.2r
+        track(:pad, seq(rest).loop) { |c| c.synth(voices: 1) { |v| v.hz.sine * v.amp_env } }
+        bg :pad
+        bg :lead, at: :bar
+      }
+      10.times { s.process_buffer }
+      run(s) { wire :"lead/lp4/cutoff", :velocity, 2.oct } unless written
+      180.times.map { s.process_buffer[0].dup }
+    }
+    diff, peak = compare(*renders, 0)
+    expect(peak).to be > 0.02
+    expect(diff).to eq(0)
   end
 
   # (the voice is built again, the cable with it: its pressure node was
@@ -298,11 +321,17 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
     # of the voice rings on
     layer = ->(v, sound) { MB::Sound::GraphNode::SubLane.new(sound, notes: v, wake: ->(e) { e.type != :note_on || e.note > 45 }).outputs[0] + v.hz.sine * v.amp_env(0.01, 0.1, 0.5, 2.5) * 0.1 }
     events = notes([[0xd0, 127], 0.1], [[0xd0, 0], 0.3])
-    w, = render(events, voices: 1, count: 170, shape: layer) { |v| v.aftertouch }
-    l, lanes = render(events, voices: 1, count: 170, shape: layer, at: wire_at(20, :aftertouch))
-    slept = lanes.filter_map { |ln| ln.synth.lane_graphs[0].grep(MB::Sound::GraphNode::SubLane).first&.skipped_samples }.max
-    expect(slept).to be > 10_000
-    expect(compare(w, l, 21)[0]).to eq(0)
+    { aftertouch: ->(v) { v.aftertouch }, velocity: ->(v) { v.velocity } }.each do |word, written|
+      w, = render(events, voices: 1, count: 170, shape: layer, &written)
+      # (a cable on the layer's envelope, which changes nothing, has the
+      # layer look again at what it reads)
+      looks = { 60 => ->(s) { run(s) { %w[amp_env amp_env[1]].each { |k| wire :"lead/#{k}/decay", :velocity, 0 } } } }
+      l, lanes = render(events, voices: 1, count: 170, shape: layer, at: wire_at(100, word).merge(looks))
+      slept = lanes.filter_map { |ln| ln.synth.lane_graphs[0].grep(MB::Sound::GraphNode::SubLane).first&.skipped_samples }.max
+      expect(slept).to be > 10_000
+      # (the second note, which the layer wakes for, starts at block 120)
+      expect(compare(w, l, 101)[0]).to be < 1e-3, word.to_s
+    end
   end
 
   # Whole-knob cables (a graph node as the source) are read by the knob

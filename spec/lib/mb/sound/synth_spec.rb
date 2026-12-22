@@ -967,4 +967,15 @@ RSpec.describe(MB::Sound::Synth) do
       expect(peak(data, 0, 0.0099)).to eq(0)
     end
   end
+
+  # (where a live cable's sources join its voices)
+  it 'keeps the time its lanes have played through a change of sample rate' do
+    synth = MB::Sound.seq(MB::Sound::C3).loop.synth(voices: 1) { |v| v.hz.saw * v.amp_env }
+    synth.sample(4800)
+    expect(synth.stream_time).to eq(1/10r)
+    synth.sample_rate = 96000
+    synth.sample(4800)
+    expect(synth.stream_time).to eq(3/20r)
+    expect(synth.lane_graphs[0].grep(MB::Sound::Notes::Node).map(&:cursor).max).to eq(3/20r)
+  end
 end
