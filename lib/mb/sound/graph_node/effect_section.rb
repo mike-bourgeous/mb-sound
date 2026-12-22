@@ -58,6 +58,7 @@ module MB
           @given = {}
           @unplaced = []
           @handed = {}
+          @ranges = {}
           @members = {}
           @templates = [] # (params that stand for a list's members: #members)
           @here = nil
@@ -66,8 +67,10 @@ module MB
         # As BuilderSection#live; a value that differs by channel
         # (`channels(0.2, 0.4)`, a bundle) stays as the code wrote it, and so
         # does a setting of a builder around this one (a squeeze's time in its
-        # compressors' attack), which is that one's to turn.
-        def live(name, value)
+        # compressors' attack), which is that one's to turn.  +range+ is where
+        # it turns in this call, where that depends on the call's others (a
+        # phaser's mode, by its stages).
+        def live(name, value, range: nil)
           return value if !live? || value.is_a?(Setting) || value.is_a?(FromHeld)
           raise ArgumentError, "#{word} #{name}: no param line declares it (param #{name.inspect}, ... in #{builder})" unless declared.key?(name)
           if ChannelDispatch.per_channel?(value)
@@ -85,6 +88,8 @@ module MB
             off(name, "#{RubyValue.text(value) || value.inspect} isn't a number it can turn from") unless value.nil?
             return value
           end
+          @ranges[name] = range if range
+          @here = nil if range
           @values[name] = Live.new(self, name, number || value, sample_rate: @sample_rate)
         end
 
@@ -312,6 +317,9 @@ module MB
           give = @handed[name]
           d = give ? declaration.on(reader: -> { @values[name] }, writer: ->(v) { hand_over(name, v, give) }) : declaration.dup
           d.instance_variable_set(:@deliver, true) if give
+          if (r = @ranges[name])
+            d.instance_variable_set(:@param, declaration.param.with(range: r))
+          end
           d.instance_variable_set(:@place, @unplaced.include?(name) ? [name].freeze : { nil => declaration.place, :[] => nil }.freeze)
           d
         end

@@ -32,9 +32,7 @@ module SettingEnds
   }.freeze
 
   # The ends a knob goes to and the code refuses, with why.
-  REFUSED = {
-    'flanger/feedback' => { 0.0 => 'its noise rides the feedback: a knob at 0 leaves it silent' },
-  }.freeze
+  REFUSED = {}.freeze
 
   # What +table+ says of +path+ at +to+, or nil.
   def self.noted(table, path, to)

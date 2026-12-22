@@ -245,4 +245,21 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       expect(apart(heard(code, { 'reverb/freeze' => 1 }), heard(code))).to be > 0.01
     end
   end
+
+  describe 'code printed after a turn' do
+    it "runs with a phaser's mode at the top its stages have, whatever the feedback's sign" do
+      code = effect { |x| x.phaser(oscillate: 0, stages: 6, feedback: -1.05) }
+      a = heard(code, blocks: 3) { |s| knob(s, 'phaser/oscillate').spec.range }
+      expect(a.out).to eq(0.0..2.0)
+      expect_kept(code, { 'phaser/oscillate' => 2 }, blocks: 120, within: 0.01)
+      [2, 4].each { |n| expect { heard(heard(effect { |x| x.phaser(oscillate: true, stages: n, feedback: -1.05) }, { 'phaser/feedback' => 0.5 }) { |s| printed(s) }.out) }.not_to raise_error }
+      expect { heard(effect { |x| x.phaser(oscillate: true, stages: 2, feedback: -1.05) }, { 'phaser/oscillate' => 1 }) }.to raise_error(ArgumentError, /2 stages have one mode/)
+      expect { heard(effect { |x| x.phaser(oscillate: 5, stages: 6, feedback: -1.05) }) }.to raise_error(/6 stages have 3 modes/)
+    end
+
+    it "runs with a flanger's feedback at 0 where it has noise" do
+      expect_kept(effect { |x| x.flanger(:jet, seed: 3) }, { 'flanger/feedback' => 0 }, blocks: 60, within: 0.02)
+      expect { 110.hz.saw.flanger(:jet, feedback: 0) }.to raise_error(ArgumentError, /rides the feedback loop/)
+    end
+  end
 end

@@ -125,7 +125,9 @@ module MB
             raise ArgumentError, "flanger feedback: is within -#{MAX_FEEDBACK}..#{MAX_FEEDBACK} (got #{feedback.inspect})"
           end
           feedback = feedback.to_f if feedback.is_a?(Numeric)
-          still = feedback.is_a?(Numeric) && feedback == 0
+          # (in a track noise: builds the loop at 0 too, as its knob turned
+          # there leaves it)
+          still = feedback.is_a?(Numeric) && feedback == 0 && !(cells.live? && !(s[:noise].nil? || s[:noise] == 0))
           still ? cells.off(:feedback, 'feedback: 0 builds no loop') : feedback = cells.live(:feedback, given.(:feedback, feedback))
 
           mix = s[:mix]
