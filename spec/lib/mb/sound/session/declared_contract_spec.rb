@@ -195,7 +195,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
   describe 'a builder section' do
     it 'names nothing inside the builder, and says why a setting it left out does not turn' do
       s = playing(:flanger, patch: ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:sweep) })
-      expect(s.container?(:x).entries.keys.grep_v(/amp_env/)).to all(start_with('flanger/').or(match(/\Amix|saw/)))
+      expect(s.container?(:x).entries.keys.grep_v(/amp_env|\Asynth/)).to all(start_with('flanger/').or(match(/\Amix|saw/)))
       expect { run(s) { turn :'x/flanger/noise', 0.2 } }.to raise_error(ArgumentError, /flanger\/noise" doesn't turn as the code wrote it: noise: 0 adds no hiss/)
     end
 
@@ -362,8 +362,11 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
 
     it 'loads an instrument whose sum fed an envelope level, which no class declared then' do
+      # (a boom's settings are the boom's now, live knobs M5: the number the
+      # set turned, how far its punch falls, is inside it, and is listed)
       l = quietly_loaded('trailer')
-      expect(l.container?(:x).mismatches).to eq([])
+      expect(l.container?(:x).mismatches.map(&:path).uniq).to eq([:"x/env[1]/t2_level/punch.level"])
+      expect(cells(l).keys.grep(%r{\Aboom/})).to include('boom/punch').or include(:'boom/punch')
     end
 
     it 'lists what named a node inside a builder, and plays the rest' do

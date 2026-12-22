@@ -518,28 +518,13 @@ module MB
             tone = op.tone
             state = tone.state
             kernel = op.kernel
-            gain, offset = tone.send(:gain_and_offset)
-            fade = tone.instance_variable_get(:@fade_band) || [0.0, 0.0]
             wave = case kernel
                    when :synth then Op::Tone::BL_WAVES.fetch(tone.wave_type)
                    when :wavetable then 0
                    else Op::Tone::WAVES.fetch(tone.wave_type)
                    end
-            width_value = op.width.is_a?(Const) ? Kernels::Arithmetic.f32(op.width.value) : nil # (as Tone#compute reads it)
-
-            sc = scalar(
-              op.frequency.is_a?(Const) ? op.frequency.value : 0,
-              op.phase_mod.is_a?(Const) ? op.phase_mod.value : 0,
-              width_value || 0.5,
-              op.gain.is_a?(Const) ? op.gain.value : 1,
-              tone.advance, tone.random_advance, gain, offset, fade[0], fade[1],
-              tone.instance_variable_get(:@keep_dc) ? 0 : 1,
-              op.width.is_a?(Const) ? 1 : 0,
-              op.gain.nil? ? 0 : (op.gain.is_a?(Const) ? 1 : 2),
-              op.fast ? 1 : 0,
-              op.scan.is_a?(Const) ? op.scan.value : 0,
-              tone.plan_pivot
-            )
+            width_value = op.width_value
+            sc = settings(op)
 
             @objects << [tone, state, op.frequency.is_a?(Const) ? op.frequency.value : nil, width_value].freeze
             [
@@ -555,25 +540,9 @@ module MB
           # writes, so its runs apply (constants of the patch; see
           # mb_envelope.h).
           def encode_envelope(op)
-            config = op.config
             nseg = op.times.length
-            filled = ->(v) { v.is_a?(Value) && v.real? && v.op.is_a?(Op::Fill) && v.op.value.real? }
-            cval = ->(v) {
-              if v.is_a?(Const)
-                v.value.to_f
-              elsif filled.(v)
-                Numo::SFloat[v.op.value.parts[0]][0]
-              else
-                0.0
-              end
-            }
-            value_reg = ->(v) { filled.(v) ? -1 : value_reg(v) }
-            sc = scalar(
-              *config[0...9], config.length > 9 ? config[9] : -1,
-              *op.times.flat_map.with_index { |t, i| [cval.(t), cval.(op.curves[i]), cval.(op.levels[i])] },
-              cval.(op.hold),
-              *Op::Envelope::INPUTS.map { |k| v = op.inputs[k]; v.nil? ? Op::Envelope::NIL_VALUES[k] : cval.(v) }
-            )
+            value_reg = ->(v) { op.filled?(v) ? -1 : value_reg(v) }
+            sc = settings(op)
             @objects << [op.envelope, op.envelope.plan_state].freeze
             shapes = op.shapes
             words = [OPCODES[:envelope], reg(op.dst), @objects.length - 1, sc, nseg]

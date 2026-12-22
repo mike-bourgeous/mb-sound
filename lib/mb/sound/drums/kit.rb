@@ -1,6 +1,49 @@
 module MB
   module Sound
     module Drums
+      # The power a kit's voices raise their velocities to (Drums.accented),
+      # as one node they all read, from the kit's accent and velocity curve.
+      class AccentCurve < GraphNode::Constant
+        attr_reader :accent, :curve
+
+        def initialize(accent, curve, sample_rate: 48000)
+          @accent = @written = accent
+          @curve = curve
+          super(Drums.accent_exponent(accent, curve), smoothing: false, sample_rate: sample_rate)
+        end
+
+        # The curve for a kit whose settings are live (a track's, the
+        # console's), else nil: its voices keep their number.
+        def self.for(accent, curve) = GraphNode::MapNode.operands_here? ? new(accent, curve) : nil
+
+        # (the kit's accent and curve are its settings, not this number)
+        def param_info = {}.freeze
+
+        # (nothing: a number listed here counts as part of the graph, and a
+        # turn as a new graph)
+        def sources = {}
+
+        # True if a voice with +accent+ and +curve+ plays by this one.
+        def holds?(accent, curve) = @accent == accent && @curve == curve
+
+        # The accent as a gain (6.db is 1.995).
+        def gain = Decibels.db_of(@accent, 'accent').db.to_f
+
+        # Plays by an accent of gain +g+: the code's own where it is that (a
+        # gain and back is a rounding off).
+        def gain=(g)
+          set(accent: Decibels.db_of(@written, 'accent').db.to_f == g ? @written : (20 * Math.log10(g)).db)
+        end
+
+        # Plays by another accent (a gain) or curve from the next block on.
+        def set(accent: @accent, curve: @curve)
+          e = Drums.accent_exponent(accent, curve)
+          @accent = accent
+          @curve = curve
+          self.constant = e
+        end
+      end
+
       # A drum machine kit: the mixed sum of its Voices (see Drums).  Ends
       # when every voice has ended (see Voice; never for looping clips or
       # live MIDI).  Index it by voice name for single voices, e.g. to
@@ -13,6 +56,18 @@ module MB
         include GraphNode
         # (a mix of its voices, which keep the state)
         node_traits memory: :none
+
+        # The kit's own settings (GraphNode::Declared); its voices' are the
+        # panel's, and the numbers inside each.  A voice given an accent or a
+        # curve of its own keeps it.
+        include GraphNode::Declared
+        param :accent, -> { (0.db..24.db).at(6.db) }, role: :level, tier: :note, deliver: true, description: 'How much louder an accent plays than a plain hit',
+          read: -> { @accent_curve&.gain }, write: ->(v) { @accent_curve.gain = v.to_f }
+        option :velocity_curve, %i[grid midi], role: :level, tier: :note, description: 'Velocities as a grid writes them, or as keys and pads play them',
+          read: -> { @accent_curve&.curve }, write: ->(c) { @accent_curve.set(curve: c) }
+        exempt :tune, 'a build knob: its turn builds the voices again'
+        exempt :flams, :pitched, :reversed, "whether the clip's notes carry those marks: worked out from it"
+        exempt :machine, :voices, :clip_notes, :silent, :design_voices, :accent_curve, 'what the kit is made of'
 
         # The machine name (e.g. :tr808).
         attr_reader :machine
@@ -38,9 +93,10 @@ module MB
         # the kit's param (#param_info), so the inspector and a control
         # surface's DESIGN page list it with the voices' settings.
         def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], design_voices: nil, sample_rate: 48000,
-                       tune: 0)
+                       tune: 0, accent_curve: nil)
           raise ArgumentError, 'A drum kit needs at least one voice' if voices.empty?
 
+          @accent_curve = accent_curve
           @clip_notes = clip_notes&.uniq&.freeze
           @auto_curve = velocity_curve
           @flams = !!flams

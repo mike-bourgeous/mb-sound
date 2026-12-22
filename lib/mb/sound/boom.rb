@@ -42,41 +42,41 @@ module MB
         apply: ->(name, source = nil, **o) { MB::Sound.boom(source, name, **o) },
         code: ->(e) { "boom(midi, #{e.name.inspect})" }
 
-      param :note, 31, range: 12..72, description: 'The note a one-shot or kit hit lands on (MIDI number; 31 is G1)'
-      param :drop, 2.58, range: 0.0..5.0, description: 'Octaves the body falls onto the note'
-      param :sweep, 0.203, range: 0.005..8.0, curve: :exp, unit: 's', description: 'Seconds the pitch fall takes (to -60 dB of the drop along sweep_curve)'
-      param :sweep_curve, 38.3, range: 0.0..90.0, description: 'Shape of the pitch fall in dB (0 falls evenly in octaves, 60 dives fast and settles)'
-      param :shape, 0.0, range: 0.0..1.0, description: 'Body wave: 0 sine, 1 triangle'
-      param :punch, 0.48, range: 0.0..1.0, description: 'How far the level falls from the strike to the body (0 none)'
-      param :punch_time, 0.0168, range: 0.005..1.0, curve: :exp, unit: 's', description: 'Seconds the strike takes to fall to the body'
-      param :decay, 2.182, range: 0.05..20.0, curve: :exp, unit: 's', description: 'Seconds the body takes to fall silent after the strike'
-      param :curve, 38.56, range: 0.0..90.0, description: 'Shape of the body decay in dB (0 linear, 60 exponential)'
-      param :sub, 0.0, range: 0.0..1.0, description: 'Level of a sine sub on the note (held while the body falls)'
-      param :sub_decay, 3.0, range: 0.05..20.0, curve: :exp, unit: 's', description: 'Seconds the sub takes to fall silent'
-      param :click, 3.17, range: 0.0..4.0, description: 'Height of the click on the strike (a lowpassed impulse after the drive; 1 peaks about as high as a full-velocity body)'
-      param :click_tone, 800.0, range: 200.0..16000.0, curve: :exp, unit: 'Hz', description: 'Lowpass cutoff of the click in Hz (lower: a softer, wider thump)'
-      param :noise, 0.0, range: 0.0..1.0, description: 'Level of a noise burst on the strike (air, hiss, debris)'
-      param :noise_tone, 18000.0, range: 100.0..18000.0, curve: :exp, unit: 'Hz', description: 'Lowpass cutoff of the noise burst in Hz'
-      param :noise_decay, 2.0, range: 0.002..10.0, curve: :exp, unit: 's', description: 'Seconds the noise burst takes to fall 60 dB'
-      param :rumble, 0.715, range: 0.0..1.0, description: 'Level of a low noise tail under the boom'
-      param :rumble_tone, 480.0, range: 40.0..4000.0, curve: :exp, unit: 'Hz', description: 'Lowpass cutoff of the rumble in Hz'
-      param :rumble_decay, 5.6, range: 0.05..20.0, curve: :exp, unit: 's', description: 'Seconds the rumble takes to fall silent (along the body\'s curve)'
-      param :rumble_fall, 0.0, range: 0.0..6.0, description: 'Octaves the rumble\'s lowpass falls over its decay (along the body\'s curve), so it darkens as it fades (0 none)'
-      param :drive, 0.249, range: 0.0..1.0, description: 'Soft clipping of the body and noise burst (0 clean, 1 up to +18 dB into the clipper)'
-      param :vel_depth, 0.5, range: 0.0..1.0, description: 'How much velocity scales the drop (0 none, 1 all)'
-      param :below, 0.0, range: 0.0..4.0, description: 'Octaves under the note the fall lands (0 on the note; with floor, a drop that fades out instead of holding a tone)'
-      param :floor, 0.0, range: 0.0..200.0, unit: 'Hz', description: 'The body fades out as its pitch falls from this frequency to an octave under it (0 never; read when built)'
-      param :vel_bright, 0.5, range: 0.0..1.0, description: 'How much velocity scales the click, noise burst, and drive (0 none, 1 all)'
-      param :tail, 0.605, range: 0.0..2.0, description: 'Reverb tail level (wet gain; the dry boom stays at 1; 0 for none)'
-      param :tail_length, 8.1, range: 0.2..30.0, curve: :exp, unit: 's', description: 'Reverb decay time (RT60) in seconds (read when built)'
-      param :reverb, :hall, range: REVERBS, description: 'The library reverb preset of the tail (:room_size: the room-size form with room; read when built)'
-      param :tail_cut, 0.0, range: 0.0..1000.0, unit: 'Hz', description: 'Low cut inside the reverb in Hz (lows die away sooner; 0 none; read when built)'
-      param :tail_tone, 0.0, range: 0.0..8000.0, unit: 'Hz', description: 'Lowpass inside the reverb in Hz: highs die sooner on every pass, so the tail darkens as it decays (0: the damping filter instead; read when built)'
-      param :room, 0.675, range: 0.0..1.0, description: 'Reverb room size of the room-size form (read when built)'
-      param :damping, 0.95, range: 0.0..1.0, description: 'Reverb high-frequency damping (0 bright, 1 dark; read when built)'
-      param :width, 0.278, range: 0.0..1.0, description: 'Stereo width of the tail (0 mono, 1 the reverb as it is)'
-      param :level, 0.481, range: 0.0..4.0, description: 'Output gain (presets: 6 dB under the library\'s instrument level, about -18 LUFS on a boom phrase before the master)'
-      param :voices, 4, range: 1..16, description: 'Booms that ring at once'
+      param :note, 31, range: 12..72, role: :pitch, tier: :swap, description: 'The note a one-shot or kit hit lands on (MIDI number; 31 is G1)'
+      param :drop, 2.58, range: 0.0..5.0, role: :pitch, description: 'Octaves the body falls onto the note'
+      param :sweep, 0.203, range: 0.005..8.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the pitch fall takes (to -60 dB of the drop along sweep_curve)'
+      param :sweep_curve, 38.3, range: 0.0..90.0, role: :shape, description: 'Shape of the pitch fall in dB (0 falls evenly in octaves, 60 dives fast and settles)'
+      param :shape, 0.0, range: 0.0..1.0, role: :shape, description: 'Body wave: 0 sine, 1 triangle'
+      param :punch, 0.48, range: 0.0..1.0, role: :level, description: 'How far the level falls from the strike to the body (0 none)'
+      param :punch_time, 0.0168, range: 0.005..1.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the strike takes to fall to the body'
+      param :decay, 2.182, range: 0.05..20.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the body takes to fall silent after the strike'
+      param :curve, 38.56, range: 0.0..90.0, role: :shape, description: 'Shape of the body decay in dB (0 linear, 60 exponential)'
+      param :sub, 0.0, range: 0.0..1.0, role: :level, description: 'Level of a sine sub on the note (held while the body falls)'
+      param :sub_decay, 3.0, range: 0.05..20.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the sub takes to fall silent'
+      param :click, 3.17, range: 0.0..4.0, role: :level, description: 'Height of the click on the strike (a lowpassed impulse after the drive; 1 peaks about as high as a full-velocity body)'
+      param :click_tone, 800.0, range: 200.0..16000.0, curve: :exp, unit: 'Hz', role: :tone, description: 'Lowpass cutoff of the click in Hz (lower: a softer, wider thump)'
+      param :noise, 0.0, range: 0.0..1.0, role: :level, description: 'Level of a noise burst on the strike (air, hiss, debris)'
+      param :noise_tone, 18000.0, range: 100.0..18000.0, curve: :exp, unit: 'Hz', role: :tone, description: 'Lowpass cutoff of the noise burst in Hz'
+      param :noise_decay, 2.0, range: 0.002..10.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the noise burst takes to fall 60 dB'
+      param :rumble, 0.715, range: 0.0..1.0, role: :level, description: 'Level of a low noise tail under the boom'
+      param :rumble_tone, 480.0, range: 40.0..4000.0, curve: :exp, unit: 'Hz', role: :tone, description: 'Lowpass cutoff of the rumble in Hz'
+      param :rumble_decay, 5.6, range: 0.05..20.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the rumble takes to fall silent (along the body\'s curve)'
+      param :rumble_fall, 0.0, range: 0.0..6.0, role: :tone, description: 'Octaves the rumble\'s lowpass falls over its decay (along the body\'s curve), so it darkens as it fades (0 none)'
+      param :drive, 0.249, range: 0.0..1.0, role: :tone, description: 'Soft clipping of the body and noise burst (0 clean, 1 up to +18 dB into the clipper)'
+      param :vel_depth, 0.5, range: 0.0..1.0, role: :mod, description: 'How much velocity scales the drop (0 none, 1 all)'
+      param :below, 0.0, range: 0.0..4.0, role: :pitch, description: 'Octaves under the note the fall lands (0 on the note; with floor, a drop that fades out instead of holding a tone)'
+      param :floor, 0.0, range: 0.0..200.0, unit: 'Hz', role: :tone, tier: :swap, description: 'The body fades out as its pitch falls from this frequency to an octave under it (0 never; read when built)'
+      param :vel_bright, 0.5, range: 0.0..1.0, role: :mod, description: 'How much velocity scales the click, noise burst, and drive (0 none, 1 all)'
+      param :tail, 0.605, range: 0.0..2.0, role: :mix, description: 'Reverb tail level (wet gain; the dry boom stays at 1; 0 for none)'
+      param :tail_length, 8.1, range: 0.2..30.0, curve: :exp, unit: 's', role: :time, tier: :swap, description: 'Reverb decay time (RT60) in seconds (read when built)'
+      param :reverb, :hall, range: REVERBS, role: :shape, tier: :swap, description: 'The library reverb preset of the tail (:room_size: the room-size form with room; read when built)'
+      param :tail_cut, 0.0, range: 0.0..1000.0, unit: 'Hz', role: :tone, tier: :swap, description: 'Low cut inside the reverb in Hz (lows die away sooner; 0 none; read when built)'
+      param :tail_tone, 0.0, range: 0.0..8000.0, unit: 'Hz', role: :tone, tier: :swap, description: 'Lowpass inside the reverb in Hz: highs die sooner on every pass, so the tail darkens as it decays (0: the damping filter instead; read when built)'
+      param :room, 0.675, range: 0.0..1.0, role: :shape, tier: :swap, description: 'Reverb room size of the room-size form (read when built)'
+      param :damping, 0.95, range: 0.0..1.0, role: :tone, tier: :swap, description: 'Reverb high-frequency damping (0 bright, 1 dark; read when built)'
+      param :width, 0.278, range: 0.0..1.0, role: :mix, description: 'Stereo width of the tail (0 mono, 1 the reverb as it is)'
+      param :level, 0.481, range: 0.0..4.0, role: :level, description: 'Output gain (presets: 6 dB under the library\'s instrument level, about -18 LUFS on a boom phrase before the master)'
+      param :voices, 4, range: 1..16, role: :mod, tier: :swap, description: 'Booms that ring at once'
 
       # Body attack in seconds (the strike's rise).
       ATTACK = 0.001
@@ -167,9 +167,11 @@ module MB
       # v.freq), with settings +s+ (a Hash of VOICE_KEYS; numbers or nodes).
       def voice(trigger, freq, s)
         s = preset_params.transform_values(&:default).merge(s)
+        cells = GraphNode::BuilderSection.new(self, :boom, trigger)
+        s = live_settings(cells, s)
         vel = (amount?(s[:vel_depth]) || amount?(s[:vel_bright])) ? trigger.sample_hold(trigger) : nil
-        depth = scaled(s[:drop], vel, s[:vel_depth])
-        bright = vel && amount?(s[:vel_bright]) ? (1 - s[:vel_bright]) + vel * s[:vel_bright] : 1
+        depth = scaled(s[:drop], vel, s[:vel_depth], cells)
+        bright = vel && amount?(s[:vel_bright]) ? cells.derive(s[:vel_bright]) { |b| 1 - b } + vel * s[:vel_bright] : 1
 
         f = Drums.hz(freq)
         f = f.constant if f.is_a?(Numeric)
@@ -177,7 +179,8 @@ module MB
         if amount?(s[:below])
           # (the fall passes the note and lands +below+ octaves under it)
           dive = Drums.decay_env(trigger, s[:sweep], attack: 0, curve: s[:sweep_curve], velocity: false)
-          body_freq = f * 2**(dive * (depth + s[:below]) - s[:below])
+          fall = vel && amount?(s[:vel_depth]) && amount?(s[:drop]) ? depth + s[:below] : cells.derive(depth, s[:below]) { |d, b| d + b }
+          body_freq = f * 2**(dive * fall - s[:below])
         elsif amount?(depth)
           dive = Drums.decay_env(trigger, s[:sweep], attack: 0, curve: s[:sweep_curve], velocity: false)
           body_freq = f * 2**(dive * depth)
@@ -186,9 +189,9 @@ module MB
         wave = body_freq.tone.sine.reset(trigger)
         if amount?(s[:shape])
           tri = body_freq.tone.triangle.reset(trigger)
-          wave = wave * (1 - s[:shape]) + tri * s[:shape]
+          wave = wave * cells.derive(s[:shape]) { |x| 1 - x } + tri * s[:shape]
         end
-        body = wave * amp_env(trigger, s)
+        body = wave * amp_env(trigger, s, cells)
         if amount?(s[:floor])
           # (silent an octave under the floor, along a smoothstep)
           floor = Float(s[:floor])
@@ -203,14 +206,20 @@ module MB
         end
 
         # (always on, so a drive knob at 0 plays what a number 0 plays)
-        gain = amount?(s[:drive]) ? 2**(times(s[:drive], bright) * 3) : 1
+        gain = if !amount?(s[:drive]) then 1
+               elsif bright.is_a?(Numeric) then cells.derive(s[:drive]) { |d| 2**(d * 3) }
+               else 2**(times(s[:drive], bright) * 3)
+               end
         hit = (gain == 1 ? hit : hit * gain).softclip(*CLIP)
 
         # The click after the clipper, so its peak stays a peak
         click = nil
         if amount?(s[:click])
           # (scaled so the lowpassed impulse peaks near the setting)
-          height = times(s[:click], bright) * (trigger.sample_rate / CLICK_PEAK) / s[:click_tone]
+          peak = trigger.sample_rate / CLICK_PEAK
+          height = if bright.is_a?(Numeric) then cells.derive(s[:click], s[:click_tone]) { |c, hz| c * peak / hz }
+                   else times(s[:click], bright) * peak / s[:click_tone]
+                   end
           click = (trigger * height).filter(:lowpass, cutoff: s[:click_tone], quality: 0.7)
         end
 
@@ -226,15 +235,36 @@ module MB
           n = white.filter(:lowpass, cutoff: tone, quality: 0.7)
           rumble = n * Drums.decay_env(trigger, s[:rumble_decay], attack: SUB_ATTACK, curve: s[:curve]) * s[:rumble]
         end
-        Drums.mix(hit, click || 0, sub || 0, rumble || 0)
+        cells.built(Drums.mix(hit, click || 0, sub || 0, rumble || 0))
+      end
+
+      # The settings of a part that a 0 leaves out, and what goes with it:
+      # { setting => the others only it reads }.
+      PARTS = { sub: %i[sub_decay], click: %i[click_tone], noise: %i[noise_tone noise_decay], rumble: %i[rumble_tone rumble_decay rumble_fall] }.freeze
+
+      # Settings that are part of the sound only when they aren't 0.
+      OPTIONAL = %i[drop shape drive vel_depth vel_bright below rumble_fall].freeze
+
+      # +s+ with each number a cell of section +cells+ where settings are
+      # live (GraphNode::BuilderSection#live); a 0 that leaves a part out
+      # stays one, and says so.
+      def live_settings(cells, s)
+        out = s.dup
+        left = PARTS.flat_map { |part, rest| amount?(s[part]) ? [] : [part, *rest].each { |n| cells.off(n, "#{part}: 0 leaves it out") } }
+        %i[tail width].each { |n| cells.off(n, "it is applied after the voices: the reverb's and the stereo width's own knobs turn it") }
+        cells.off(:level, "it is applied after the voices: the track's level turns it")
+        (KNOB_PARAMS - left - %i[tail width]).each do |n|
+          OPTIONAL.include?(n) && !amount?(s[n]) ? cells.off(n, "#{n}: 0 leaves it out") : out[n] = cells.live(n, s[n])
+        end
+        out
       end
 
       # The body's amplitude envelope: up to the velocity over ATTACK, down
       # by +punch+ over +punch_time+, then to silence over +decay+ along
       # +curve+ (a fourth segment is the release, so a hit without a gate
       # plays all three and stays at 0).
-      def amp_env(trigger, s)
-        body = 1 - s[:punch]
+      def amp_env(trigger, s, cells)
+        body = cells.derive(s[:punch]) { |p| 1 - p }
         MB::Sound.adsr(
           [[1, ATTACK, 0], [body, s[:punch_time], 30], [0, s[:decay], s[:curve]], [0, ATTACK]],
           trigger: trigger, velocity: trigger, sensitivity: 0..1, hold: false
@@ -304,9 +334,9 @@ module MB
       # +value+ scaled by velocity +vel+ by +amount+ (0..1): value × (1 -
       # amount + amount × vel); +value+ itself without a velocity or with a
       # number amount of 0.
-      def scaled(value, vel, amount)
+      def scaled(value, vel, amount, cells)
         return value if vel.nil? || !amount?(amount) || !amount?(value)
-        value * ((1 - amount) + vel * amount)
+        value * (cells.derive(amount) { |a| 1 - a } + vel * amount)
       end
     end
   end

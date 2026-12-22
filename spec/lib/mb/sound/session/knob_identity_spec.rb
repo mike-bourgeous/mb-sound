@@ -126,7 +126,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       kick = kit_cells(MB::Sound.grid(16, kick: 'X.........x.....'))
       all = kit_cells(MB::Sound.grid(16, kick: 'X...............', snare: '....X...........', clap: '........X.......', rim: '..x.............', hat: 'x.x.x.x.x.x.x.x.'))
       expect(kick).not_to be_empty
-      expect(kick.keys).to all(start_with('kick/'))
+      expect(kick.keys).to all(start_with('kick/').or(start_with('kit/'))) # (the kit's accent and velocity curve)
       expect(kick).to include('kick/mix/resonator.level' => 1.3)
       expect(all.slice(*kick.keys)).to eq(kick)
       expect(all.keys.map { |k| k.split('/').first }.uniq.sort).to include('clap', 'kick', 'snare')
@@ -156,8 +156,9 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       b = voice_cells(K40_VIBRATO)
       expect(a).to include('filter/cutoff/env/attack' => 0.01, 'filter/cutoff/env.amount' => 2.0, 'amp_env/release' => 0.25)
       # (the oscillator is `tone.saw` there, so its wire into the filter
-      # is named by its call, `filter/input/tone.level`)
-      same = a.keys - ['filter/input/saw.level']
+      # is named by its call, `filter/input/tone.level`; and no note restarts it, so
+      # it has no start phase)
+      same = a.keys - ['filter/input/saw.level', 'filter/saw/phase']
       expect(b.slice(*same)).to eq(a.slice(*same))
       expect(b).to include('filter/input/tone.level' => 1.0)
       expect(b).to include('filter/env/attack' => 0.5)

@@ -21,7 +21,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   }.freeze
 
   # Constructor arguments that are wiring in any class.
-  PLUMBING = %i[input source sample_rate].freeze
+  PLUMBING = %i[input source stream notes sample_rate].freeze
 
   # Settings the census knows by another name in the class: { class => {
   # name there or in the constructor => declared name, or nil for the
@@ -39,16 +39,16 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     'MB::Sound::GraphNode::Within' => { range: :low },
     'MB::Sound::GraphNode::SampleHold' => { range: :low },
     'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
-    'MB::Sound::Notes::Glide' => { stream: nil, notes: nil },
+    'MB::Sound::Notes::ParamControl' => { range: :low },
+    'MB::Sound::GraphNode::Drift' => { range: :low },
+    'MB::Sound::GraphNode::Dust' => { range: :low },
+    'MB::Sound::Tone' => { fm_index: :'fm.index' },
   }.freeze
 
   # Not declared yet, by class (live knobs M5's sweep empties this).
   PENDING = YAML.load(<<~YAML).transform_values { |v| v.split.map(&:to_sym) }.freeze
     MB::Sound::GraphNode::DbShaper: point.level
     MB::Sound::GraphNode::Wavesets: shuffle shuffle_span shuffle_max average divide replace interpolate group min max hysteresis stretch
-    MB::Sound::Envelope: release_at loop hold sensitivity velocity_range velocity_scale legato octaves retrigger hold_last gate trigger velocity choke lift
-    MB::Sound::Notes::Glide: from overshoot shape cycles legato resume marks
-    MB::Sound::Tone: wave_type frequency amplitude phase width phase_mod feedback feedback_gain gain reset noise sync sync_ratio soft_sync keep_dc clean free keep_feedback feedback_dc pivot interpolation scan_wrap random_phase start_cycles fm_index seed noise_seed table lock
   YAML
 
   def self.declaring = MB::Sound::GraphNode::Declared.classes.select { |c| c.is_a?(Class) && c.name && c.name.start_with?('MB::Sound') }
@@ -97,16 +97,17 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   # family's sweep spec for its own).  Builders with no `param` lines at all
   # (chorus, compress, ping_pong ...) are in the census only: the sweep
   # writes their lines, which brings them here.
+  # Builders that are one call of another builder, whose section has their
+  # settings (`struck(c, :bar)` is a resonate a note: :"lead/resonate/decay").
+  PASSED_ON = %w[MB::Sound::Struck].freeze
+
   PENDING_BUILDERS = %w[
-    MB::Sound::Bass808
-    MB::Sound::Boom
     MB::Sound::GraphNode::Phaser
     MB::Sound::GraphNode::Reverb
     MB::Sound::GraphNode::RoomSmash
     MB::Sound::GraphNode::Rotary
     MB::Sound::GraphNode::TapeEcho
     MB::Sound::Sample::Lofi
-    MB::Sound::Struck
   ].freeze
 
   def self.builders
@@ -119,7 +120,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   end
 
   it 'every builder with declared settings makes them live, or is pending' do
-    left = self.class.builders.reject { |_, live| live }.keys.sort
+    left = self.class.builders.reject { |_, live| live }.keys.sort - PASSED_ON
     expect(left - PENDING_BUILDERS).to eq([]), "#{(left - PENDING_BUILDERS).inspect}: give their settings a BuilderSection"
     expect(PENDING_BUILDERS - left).to eq([]), "#{(PENDING_BUILDERS - left).inspect}: live now, take them out of PENDING_BUILDERS"
   end

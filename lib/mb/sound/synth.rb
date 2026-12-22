@@ -122,6 +122,31 @@ module MB
       # own, caught up while they sleep: #setup_idle_skipping)
       node_traits memory: :short, carry: :own, random: false
 
+      # Settings (GraphNode::Declared): how notes are given to voices, from
+      # the next note on.  The number of voices and what each one is are the
+      # synth's structure.
+      include GraphNode::Declared
+      option :priority, -> { MIDI::Allocator::PRIORITIES }, role: :pitch, tier: :note, description: 'Which held note one voice plays',
+        read: -> { @allocator.mono? ? @allocator.priority : nil }, write: ->(m) { @allocator.priority = m }
+      option :legato, -> { MIDI::Allocator::LEGATO_MODES }, role: :time, tier: :note, description: 'Which notes one voice ties',
+        read: -> { @allocator.mono? ? @allocator.legato : nil }, write: ->(m) { @allocator.legato = m }
+      option :glide_mode, %i[last voice off], role: :pitch, tier: :note, description: 'Where a note glides from',
+        read: -> { @allocator.mono? ? nil : (@allocator.glide_mode || :off) }, write: ->(m) { @allocator.glide_mode = m }
+      option :same_key, -> { MIDI::Allocator::SAME_KEY_MODES }, role: :time, tier: :note, description: 'What a key played again while it is down does',
+        read: -> { @allocator.same_key }, write: ->(m) { @allocator.same_key = m }
+      param :highpass, -> { (5.0.hz..1000.0.hz).at(20.0.hz) }, role: :tone, deliver: true, description: 'Cut under the voices together',
+        read: -> { @highpass&.first&.cutoff }, write: ->(v) { @highpass.each { |f| f.cutoff = v } }
+      option :retrigger, -> { RETRIGGER_MODES }, role: :shape, tier: :swap, description: 'What a note does to one that still rings'
+      option :mono, [false, true], role: :pitch, tier: :swap, description: 'One voice for all notes', read: -> { @allocator.mono? }
+      option :sustain, [true, false], role: :time, tier: :swap, description: 'The pedal holds notes'
+      exempt :voices, :spares, 'how many voices are built'
+      exempt :steal, :protect, 'lists of rules, not one choice'
+      exempt :bend_range, "the stream's, given to every voice as it is built"
+      exempt :tail, 'how long the end is waited for: not heard'
+      exempt :controls, 'which controllers act on the mix: wiring'
+      exempt :skip_idle, :exact_lanes, 'how idle voices are skipped: a cost'
+      exempt :seed, 'a new seed is a new take'
+
       # Output controls (see the class description).
       CONTROLS = [:volume, :expression, :pan].freeze
 

@@ -51,6 +51,7 @@ module MB
             'GraphNode::BuilderSection::Setting' => 'constants', 'GraphNode::BuilderSection::Derived' => 'constants',
             'GraphNode::Knob::AmountReader' => 'knobs', # (a live cable's amount)
             'GraphNode::FromHeld' => 'arithmetic', # (a number worked out from a knob: MidSide widths, laws)
+            'Drums::AccentCurve' => 'constants', # (a kit's accent as the power its voices read: the kit's setting)
             'GraphNode::Multiplier' => 'arithmetic', 'GraphNode::Mixer' => 'arithmetic', 'GraphNode::ProcNode' => 'arithmetic',
             'GraphNode::BinaryOperation' => 'arithmetic', 'GraphNode::QualityResonance' => 'arithmetic', 'GraphNode::NoteFrequency' => 'note plumbing',
             'GraphNode::MapNode' => 'arithmetic', # (a cable written in code: its amount is the parameter's, live knobs M1a)

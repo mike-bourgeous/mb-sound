@@ -44,6 +44,10 @@ module MB
 
         ALIGNS = [:timeline, :launch].freeze
 
+        include Declared
+        option :align, -> { ALIGNS }, role: :time, tier: :swap, description: 'Starts with the timeline or where it is launched'
+        exempt :regions, :channel, :transport, :data, 'what is played and by which clock'
+
         # Zeros around each source's data, so interpolated reads near and
         # past its ends read silence.
         PAD = 4

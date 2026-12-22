@@ -900,10 +900,12 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       end
     end
 
-    it "binds a playing house bass's phases on their first touches, keeps both on the page, and turns them by rebuilding" do
+    # (a house bass's, until live knobs M5 made the phase notes start at a
+    # knob: a tone that never restarts has a starting phase only its build
+    # reads)
+    it "binds two free oscillators' phases on their first touches, keeps both on the page, and turns them by rebuilding" do
       s = session do
-        # (as the maintainer made it: a library instrument in a track's block)
-        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.track(:bass) { |c| c.synth { |v| (v.hz.sine.free + v.hz.saw.free) * v.amp_env } }
         MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
       end
       run(s, 4)
@@ -945,7 +947,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     # under one step; and encoder 1 its value again)
     it "moves no motor when a rebuild knob's turn lands at the launch point" do
       s = session do
-        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.track(:bass) { |c| c.synth { |v| (v.hz.sine.free + v.hz.saw.free) * v.amp_env } }
         MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
       end
       run(s, 4)

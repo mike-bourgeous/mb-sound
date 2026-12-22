@@ -112,6 +112,14 @@ module MB
             @time_held = nil
             @time_node = n.get_sampler
           }
+        param :overshoot, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'How far past the note a glide goes before it settles',
+          read: -> { @curve.nil? ? @overshoot : nil }, write: ->(v) { @overshoot = v.to_f; @overshoot_k = Glide.overshoot_k(@overshoot) }
+        option :legato, [false, true], role: :time, tier: :note, description: 'Only notes played over the last one glide', write: ->(v) { @legato = v }
+        # (a curve's tables are built for its size and wiggles)
+        option :shape, -> { MB::Sound::Curve::NAMES.keys }, role: :shape, tier: :swap, description: 'The curve a glide follows', read: -> { nil }
+        exempt :cycles, "goes with the shape's tables: a swap once shape is"
+        exempt :from, 'where the first note comes from: used up by it'
+        exempt :resume, :marks, 'how the library wires it, not a setting'
 
         def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, resume: false, notes: nil, sample_rate: 48000, marks: false)
           super(stream, notes: notes, sample_rate: sample_rate, marks: marks)
