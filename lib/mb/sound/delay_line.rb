@@ -360,6 +360,12 @@ module MB
         outs
       end
 
+      # What a delay network's gains add to a line stays within this (the bound
+      # of a feedback loop, Plan::Loop::BOUND; fast_delay.c's NETWORK_BOUND),
+      # and NaN reads as 0 there: gains over 1 saturate, and die away once
+      # turned back.
+      NETWORK_BOUND = 8.0
+
       def self.network_values_ruby(lines, inputs, tap_lines, delays, gains, count, interpolation, states, filters = nil)
         m = lines[0].send(:mode, interpolation)
         lines.each(&:begin_network_block)
@@ -398,6 +404,11 @@ module MB
             gs[j].each_with_index do |g, t|
               next if g.nil? || g == false
               acc += (g.is_a?(Array) ? g[i] : g.to_f) * v[t]
+            end
+            unless acc.abs <= NETWORK_BOUND # (NaN too)
+              x = ins[j] ? ins[j][i] : 0.0
+              back = acc - x
+              acc = x + (back.nan? ? 0.0 : back.clamp(-NETWORK_BOUND, NETWORK_BOUND))
             end
             bufs[j][w[j]] = acc
           end

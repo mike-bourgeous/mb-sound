@@ -642,7 +642,7 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
-          cells.hand(:duck, params[:duck]) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil? || params[:duck] == 0
+          cells.hand(:duck, cells.signed(:duck, params[:duck], -1)) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
 
@@ -661,21 +661,26 @@ module MB
           end
           p[:level] = cells.live(:level, p.fetch(:level, 1))
           p[:freeze] = 1 if p[:freeze] == true
-          { drive: 0, crush: 0, shimmer: 0, freeze: 0, threshold: -30.db }.each { |n, d| p[n] = cells.live(n, p[n] || d) }
+          loops = p[:feedback_enabled] != false
+          none = 'without feedback there are no loops for it'
+          { drive: 0, crush: 0, shimmer: 0 }.each { |n, d| loops ? p[n] = cells.live(n, p[n] || d) : cells.off(n, none) }
+          { freeze: 0, threshold: -30.db }.each { |n, d| p[n] = cells.live(n, p[n] || d) }
 
           at_zero = ->(v) { v.nil? || v == false || (v.is_a?(Numeric) ? v == 0 : v.is_a?(Length) && v.fixed? && v.zero?) }
-          %i[lowpass highpass].each { |n| at_zero.(p[n]) ? cells.off(n, "without #{n}: the loops have none") : p[n] = cells.live(n, p[n]) }
+          %i[lowpass highpass].each { |n| !loops ? cells.off(n, none) : at_zero.(p[n]) ? cells.off(n, "without #{n}: the loops have none") : p[n] = cells.live(n, p[n]) }
           at_zero.(p[:predelay]) ? cells.off(:predelay, 'without predelay: there is no line for it') : p[:predelay] = cells.live_time(:predelay, p[:predelay])
           if at_zero.(p[:gate]) then cells.off(:gate, 'without gate: it has none')
           elsif p[:gate].is_a?(Sequence::Duration) then cells.off(:gate, 'it is a musical length: write seconds to turn it')
           else p[:gate] = cells.live_time(:gate, p[:gate])
           end
-          if p[:stretch].is_a?(Numeric) && !p.key?(:max_stretch) then cells.off(:stretch, 'its lines are as long as the number written needs: give max_stretch: to turn it')
+          if !loops then cells.off(:stretch, none)
+          elsif p[:stretch].is_a?(Numeric) && !p.key?(:max_stretch) then cells.off(:stretch, 'its lines are as long as the number written needs: give max_stretch: to turn it')
           elsif p[:stretch].nil? then cells.off(:stretch, 'without stretch: its lines keep their lengths')
           else p[:stretch] = cells.live(:stretch, p[:stretch])
           end
-          cells.off(:duck, 'without duck: it has none') if at_zero.(p[:duck])
+          cells.off(:duck, 'without duck: it has none') if p[:duck].nil?
           live_shifts(cells, p)
+          %i[modulation diffusion_modulation].each { |n| cells.off(n, 'its LFOs are built with the network, so another one is a new reverb') }
           p
         end
 
@@ -683,7 +688,7 @@ module MB
         # number turns, from 0 too (the kernel fades the shifters in, and at 0
         # skips them); the cuts are coefficients of the network.
         def self.live_shifts(cells, p)
-          idle = { shift: (p[:feedback_enabled] == false && 'without feedback there are no loops to shift'), diffusion_shift: (p[:stages] == 0 && 'without diffusion stages there is nothing to shift') }
+          idle = { shift: (p[:feedback_enabled] == false && 'without feedback there are no loops for it'), diffusion_shift: (p[:stages] == 0 && 'without diffusion stages there is nothing to shift') }
           idle.each do |n, why|
             v = p[n]
             if why then cells.off(n, why)
@@ -845,7 +850,8 @@ module MB
         #             unity small-signal gain); +:drive_mode:+ :soft
         #             (default), :hard, or :fold (see Network::DRIVE_MODES).
         # +:crush:+ - bit depth to quantize the recirculated sound to (0
-        #             off; fractional bits work).
+        #             off; fractional bits work, and between 0 and 1 it goes
+        #             from clean to one bit, so a knob leaves 0 without a hole).
         # +:shimmer:+ - 0..1, how much of the feedback is pitch shifted by
         #               +:shimmer_pitch:+ (an Interval or semitones, default
         #               12) through two-grain shifters of
@@ -1109,7 +1115,8 @@ module MB
             shimmer_window: MB::Sound::Length.seconds(shimmer_window, sample_rate: @sample_rate).to_f,
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
-            dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
+            # (a duck: of 0 dB too, which changes no sample: its knob turns)
+            dynamics: !duck.nil? || gate.is_a?(GraphNode) || !(gate.nil? || gate == false || gate == 0),
             shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut.nil? ? self.class.cut_by_default?(modulation, shift_low_cut) : low_cut),
           )
 

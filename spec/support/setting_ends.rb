@@ -29,12 +29,11 @@ module SettingEnds
     'drift/walk' => { 0.0 => ['the walk goes on from where its first draws left it', 1], 1.0 => ['as at 0', 1] },
     'bass808/cutoff' => { 0.0 => ['the number leaves the lowpass out, a knob turned to 0 closes it (the presets are open at 20 kHz)', 120] },
     'delay/delay' => { 4.0 => ['the time glides there', 20] },
+    'compress/ratio' => { 100.0 => ['where the code wrote Infinity, the top of the knob is that'] },
   }.freeze
 
   # The ends a knob goes to and the code refuses, with why.
-  REFUSED = {
-    'flanger/feedback' => { 0.0 => 'its noise rides the feedback: a knob at 0 leaves it silent' },
-  }.freeze
+  REFUSED = {}.freeze
 
   # What +table+ says of +path+ at +to+, or nil.
   def self.noted(table, path, to)

@@ -111,6 +111,7 @@ module MB
           s[:time] = cells.live_time(:time, s[:time])
           s[:feedback] = cells.live(:feedback, s[:feedback])
           s[:mix] = cells.live(:mix, s[:mix].is_a?(Numeric) && s[:mix].real? ? s[:mix].to_f.clamp(0.0, 1.0) : s[:mix])
+          s[:least_drive] = s[:drive].is_a?(Numeric) ? s[:drive].to_f.clamp(MIN_LIVE_DRIVE, MIN_TURNED_DRIVE) : MIN_LIVE_DRIVE
           { tone: 'lowpass', low_cut: 'highpass', drive: 'saturation' }.each do |n, what|
             v = s[n]
             v.nil? || v == 0 ? cells.off(n, "at 0 there is no #{what} in the loop") : s[n] = cells.live(n, v)
@@ -159,7 +160,14 @@ module MB
 
           echoes = Channels.new([left, right])
           spread = s[:spread]
-          echoes = echoes.width(spread) unless spread.is_a?(Numeric) && spread == 1
+          if spread.is_a?(BuilderSection::Setting) && spread.held_number == 1
+            # (as the code's 1, which leaves the sides alone, each side's last
+            # echo is heard: a width ends with the first of them)
+            near, far = [1, -1].map { |k| s[:cells].derive(spread) { |v| (v * k + 1) * 0.5 } }
+            echoes = Channels.new([[near, far], [far, near]].map { |a, b| DelayMethods.ring_sum(left * a, right * b) })
+          elsif !(spread.is_a?(Numeric) && spread == 1)
+            echoes = echoes.width(spread)
+          end
           StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: 1, wet: 1, mix: s[:mix], cells: s[:cells])
         end
 
@@ -201,6 +209,14 @@ module MB
         # 1), where a number 0 leaves the saturation out.
         MIN_LIVE_DRIVE = 1e-3
 
+        # The least drive a turned setting reaches (unless the code's own is
+        # lower).  The gain up and the gain down are half a sample apart
+        # through the antialiased clipper, so on a ramp toward 0 they miss
+        # each other by half its last step: 1e-3 left a sample of three times
+        # the level.  The clipper is a straight line up to 0.25 / 0.1, so
+        # below this drive changes nothing.
+        MIN_TURNED_DRIVE = 0.1
+
         # The tape's color on +sig+ (one pass): a highpass and a lowpass
         # for its band, then saturation.  Numbers fix a setting when the
         # tape builds (0 or nil leaves that stage out); nodes (knobs) move
@@ -214,11 +230,12 @@ module MB
           drive = s[:drive]
           if drive.is_a?(BuilderSection::Setting)
             # (a live drive that rests plays as its number, as below)
+            floor = s[:least_drive]
             least = ->(d) {
               case d
-              when Numeric then MB::M.max(d.to_f, MIN_LIVE_DRIVE)
-              when Numo::NArray then d.clip(MIN_LIVE_DRIVE, Float::INFINITY)
-              else d.aclip(MIN_LIVE_DRIVE, Float::INFINITY)
+              when Numeric then MB::M.max(d.to_f, floor)
+              when Numo::NArray then d.clip(floor, Float::INFINITY)
+              else d.aclip(floor, Float::INFINITY)
               end
             }
             up = s[:cells].derive(drive, &least)

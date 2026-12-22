@@ -109,7 +109,8 @@ module MB
           raise ArgumentError, "flanger law: is #{LAWS.map(&:inspect).join(' or ')} (got #{law.inspect})" unless LAWS.include?(law)
           center, octaves = sweep_band(s[:delay], s[:range], options.key?(:delay), sample_rate)
           tz = GraphNode.build_flag?(s[:through_zero], default: false)
-          cells = BuilderSection.new(self, :flanger, input)
+          cells = EffectSection.new(self, :flanger, input)
+          { dry: 'turn mix:', wet: 'turn mix:', interpolation: 'another one is a new flanger' }.each { |n, how| cells.off(n, "it is read once, when the flanger is built: #{how}") }
           if tz || law == :linear || s[:range].is_a?(Range)
             why = tz ? 'through_zero: reads its dry copy at a fixed delay' : 'the sweep has fixed ends (law: :linear, or a range: of delay times)'
             %i[delay range].each { |n| cells.off(n, why) }
@@ -124,7 +125,9 @@ module MB
             raise ArgumentError, "flanger feedback: is within -#{MAX_FEEDBACK}..#{MAX_FEEDBACK} (got #{feedback.inspect})"
           end
           feedback = feedback.to_f if feedback.is_a?(Numeric)
-          still = feedback.is_a?(Numeric) && feedback == 0
+          # (in a track noise: builds the loop at 0 too, as its knob turned
+          # there leaves it)
+          still = feedback.is_a?(Numeric) && feedback == 0 && !(cells.live? && !(s[:noise].nil? || s[:noise] == 0))
           still ? cells.off(:feedback, 'feedback: 0 builds no loop') : feedback = cells.live(:feedback, given.(:feedback, feedback))
 
           mix = s[:mix]

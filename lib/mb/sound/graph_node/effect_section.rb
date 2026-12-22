@@ -58,6 +58,7 @@ module MB
           @given = {}
           @unplaced = []
           @handed = {}
+          @ranges = {}
           @members = {}
           @templates = [] # (params that stand for a list's members: #members)
           @here = nil
@@ -66,8 +67,10 @@ module MB
         # As BuilderSection#live; a value that differs by channel
         # (`channels(0.2, 0.4)`, a bundle) stays as the code wrote it, and so
         # does a setting of a builder around this one (a squeeze's time in its
-        # compressors' attack), which is that one's to turn.
-        def live(name, value)
+        # compressors' attack), which is that one's to turn.  +range+ is where
+        # it turns in this call, where that depends on the call's others (a
+        # phaser's mode, by its stages).
+        def live(name, value, range: nil)
           return value if !live? || value.is_a?(Setting) || value.is_a?(FromHeld)
           raise ArgumentError, "#{word} #{name}: no param line declares it (param #{name.inspect}, ... in #{builder})" unless declared.key?(name)
           if ChannelDispatch.per_channel?(value)
@@ -85,6 +88,8 @@ module MB
             off(name, "#{RubyValue.text(value) || value.inspect} isn't a number it can turn from") unless value.nil?
             return value
           end
+          @ranges[name] = range if range
+          @here = nil if range
           @values[name] = Live.new(self, name, number || value, sample_rate: @sample_rate)
         end
 
@@ -134,35 +139,54 @@ module MB
         # A setting that is handed over: +value+, a word or a number, goes to
         # the block at the start of each block it changed in
         # (Declared::Declaration#deliver?), which gives it to the inner nodes.
-        # Returns +value+.
+        # Returns +value+.  An infinite number (`ratio: Float::INFINITY`) is
+        # what plays until a turn; its knob is at the top of its range.
         def hand(name, value, &give)
           return value unless live?
           raise ArgumentError, "#{word} #{name}: no param line declares it (param #{name.inspect}, ... in #{builder})" unless declared.key?(name)
 
           number = value.is_a?(Decibels) ? value.to_f : value
-          unless (number.is_a?(Numeric) && number.real?) || number.is_a?(Symbol) || number == true || number == false
+          if number.is_a?(Numeric) && number.real? && number.to_f.infinite? && number > 0
+            unplaced(name)
+            number = MB::Sound::Param.magnitude(declared[name].param.range.end).to_f
+          end
+          param = declared[name].param
+          unless param.choices? ? param.range.include?(number) : number.is_a?(Numeric) && number.real?
             given(name, value) if value.respond_to?(:sample)
-            off(name, 'the code gives it no number to turn') unless value.nil?
+            why = value.respond_to?(:sample) ? 'the code gives it no number to turn' : "#{RubyValue.text(value) || value.inspect} isn't #{param.choices? ? "one of #{param.range.map(&:inspect).join(', ')}" : 'a number it can turn from'}"
+            off(name, why) unless value.nil?
             return value
           end
           @values[name] = number
-          @handed[name] = give
+          # (back at the code's number, what the code wrote)
+          @handed[name] = ->(v) { give.call(v == number ? value : v) }
           @here = nil
           value
+        end
+
+        # +value+ of setting +name+, a change in dB either sign means the same
+        # of (12 dB of ducking: `12.db` and `-12.db`), as its knob has it:
+        # with +sign+ (-1 or 1), so one number says one thing.
+        def signed(name, value, sign)
+          return value unless live? && value.is_a?(Decibels) && value.db_value * sign < 0
+          unplaced(name)
+          Decibels.new(-value.db_value)
         end
 
         # Declares setting +name+ of each of +count+ members of a list the call
         # gives (a multitap's times), by the builder's param line for one:
         # :"tap[1]/time", as a node class's `per: :tap` does.  +place+ says
-        # where the call has member +i+'s.  Returns their names.
-        def members(word, name, count, &place)
+        # where the call has member +i+'s; +param+ (the declared Param, i) gives
+        # the member's own (a range that depends on the others).  Returns their
+        # names.
+        def members(word, name, count, param: nil, &place)
           return [] unless live?
           Declared.family_words << word.to_s
           one = BuilderSection.declarations(builder).fetch(name)
           keys = Array.new(count) { |i| :"#{word}[#{i}]/#{name}" }
           keys.each_with_index do |key, i|
             @members[key] = Declared::Declaration.new(
-              name: key, declaration: one.param, kind: one.kind, tier: one.tier, role: one.role, off: one.off, place: place.call(i),
+              name: key, declaration: param ? param.(one.param, i) : one.param, kind: one.kind, tier: one.tier, role: one.role, off: one.off, place: place.call(i),
               reader: -> { setting(key) ? setting(key).declared_value : @values[key] }, writer: ->(node) { setting(key).read_from(node) },
               description: one.description && "#{one.description} (#{word} #{i})", owner: builder, family: word, member: name, index: i
             )
@@ -230,7 +254,8 @@ module MB
         # (a list's setting by its name alone says where its members are)
         def offs
           lists = @templates.to_h { |n| [n, "each has its own: #{@members.keys.select { |k| k.to_s.end_with?("/#{n}") }.join(', ')}"] }
-          super.reject { |n, _| @handed.key?(n) }.merge(lists)
+          # (and what has no param line: a word of the call that #off explained)
+          @offs.except(*declared.keys).merge(super.reject { |n, _| @handed.key?(n) }, lists)
         end
 
         # The builder's declarations, as this call has them.
@@ -292,6 +317,9 @@ module MB
           give = @handed[name]
           d = give ? declaration.on(reader: -> { @values[name] }, writer: ->(v) { hand_over(name, v, give) }) : declaration.dup
           d.instance_variable_set(:@deliver, true) if give
+          if (r = @ranges[name])
+            d.instance_variable_set(:@param, declaration.param.with(range: r))
+          end
           d.instance_variable_set(:@place, @unplaced.include?(name) ? [name].freeze : { nil => declaration.place, :[] => nil }.freeze)
           d
         end

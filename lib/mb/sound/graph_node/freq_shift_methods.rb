@@ -119,10 +119,10 @@ module MB
           end
 
           hz = hz.frequency if hz.is_a?(MB::Sound::Pitch)
-          back = back.nil? ? hz : back
+          same = back.nil? # (not told by its number: `back: 300` beside 300 has a knob of its own)
+          back = hz if same
           back = back.frequency if back.is_a?(MB::Sound::Pitch)
           cells = EffectSection.new(FreqShiftSettings, :freq_shift, self)
-          same = back.equal?(hz)
           hz = cells.live(:hz, hz)
           if same then cells.off(:back, 'without back: it shifts back by hz')
           else back = cells.live(:back, back)

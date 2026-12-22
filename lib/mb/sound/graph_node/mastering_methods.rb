@@ -36,7 +36,7 @@ module MB
           target = Mastering.target_of(target).lufs unless target.is_a?(Numeric)
           rider = Rider.new(outputs, target: target, start: start, range: range, down: down, up: up, gate: gate)
           cells.hand(:target, target) { |v| rider.target = v }
-          cells.hand(:range, range) { |v| rider.range = v }
+          cells.hand(:range, cells.signed(:range, range, 1)) { |v| rider.range = v }
           { down: down, up: up, gate: gate }.each { |n, v0| cells.hand_time(n, v0) { |v| rider.time(n, v) } }
           cells.built(rider)
         end

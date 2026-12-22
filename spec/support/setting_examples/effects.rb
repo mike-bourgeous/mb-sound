@@ -76,3 +76,16 @@ SettingStates.example('MB::Sound::GraphNode::MultitapSettings', 'multitap', afte
 SettingStates.example('MB::Sound::GraphNode::MultitapSettings', 'multitap', after: true, leaves: %w[tap[0]/time tap[1]/time interpolation tap[0]/gain tap[1]/gain].to_h { |n| ["multitap/#{n}", ECHO_LEAVES] }) { |x| x.multitap(0.0323, 0.0213, feedback: [0.3, 0.2]).mono }
 SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Bands', 'bands', after: true) { |x| x.bands(210.3, 2503) { |a, b, c| [a, b * 0.3, c.softclip(0.1, 0.2)] } }
 SettingStates.example('MB::Sound::GraphNode::PhaserSettings', 'phaser', after: true, leaves: { 'phaser/rate' => LFO_LEAVES }) { |x| x.phaser(:jet, spread: 0.2) }
+# (numbers written in another form than the knob's, settings that share a
+# curve with a node, and ones that are absent only by what is given: review 6)
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Duck', 'duck', after: true, silent: { 'duck/rms' => RMS_ONLY }) { |x| x.duck(11.hz.sine.at(0..0.05), amount: 3.db, release: 0.05, hold: 0.001) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Compress', 'compress', after: true, silent: { 'compress/rms' => RMS_ONLY }) { |x|
+  x.compress(threshold: -21.db, ratio: Float::INFINITY, attack: 0.001, release: 0.003, makeup: 3.db)
+}
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Compress', 'compress', after: true, silent: { 'compress/rms' => RMS_ONLY }, leaves: { 'compress/threshold/sine/frequency' => LFO_LEAVES }) { |x|
+  x.compress(threshold: 11.hz.sine.at(0.05..0.2), ratio: 2.7, attack: 0.001, release: 0.003)
+}
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Expand', 'expand', after: true, silent: { 'expand/rms' => RMS_ONLY }, leaves: { 'expand/ratio/sine/frequency' => LFO_LEAVES }) { |x| x.expand(threshold: -9.3.db, ratio: 11.hz.sine.at(1.5..4), range: -20.db) }
+SettingStates.example('MB::Sound::GraphNode::ReverbSettings', 'reverb', after: true, leaves: ROOM_LEAVES, silent: { 'reverb/threshold' => 'at 0 dB nothing ducks' }) { |x| x.reverb(room_size: 0.2, decay: 0.3, mix: 0.4, duck: 0.db, threshold: -40.db) }
+SettingStates.example('MB::Sound::GraphNode::FreqShiftSettings', 'freq_shift', after: true, leaves: { 'freq_shift/hz' => LFO_LEAVES, 'freq_shift/back' => LFO_LEAVES }) { |x| x.freq_shift(300, back: 300) { |s| s.softclip(0.2, 0.9) } }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Bands', 'bands', after: true) { |x| x.bands(3000, 200) { |a, b, c| [a, b * 0.3, c * 0.7] } }

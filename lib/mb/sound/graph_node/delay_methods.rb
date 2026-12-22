@@ -196,6 +196,15 @@ module MB
           out
         end
 
+        # The Range each of the +gains+ of a loop's taps turns in (nil for a
+        # node or 0): they share the room up to 1 together, as the levels on
+        # a feedback loop do, so no hand makes the loop grow.
+        def self.gain_room(gains)
+          turning = gains.map { |g| g if g.is_a?(Numeric) && g.real? && g != 0 }
+          room = MB::M.max(1.0 - turning.compact.sum(&:abs), 0.0) / MB::M.max(turning.compact.length, 1)
+          turning.map { |g| next if g.nil?; g < 0 ? (g - room)..0.0 : 0.0..(g + room) }
+        end
+
         # The feedback gains of #multitap's +count+ taps for +feedback+ (see
         # #multitap): an Array as given, one gain shared evenly.
         def self.tap_gains(feedback, count)
@@ -417,7 +426,8 @@ module MB
                     elsif feedback.is_a?(Array)
                       cells.off(:feedback, 'each tap has its own')
                       # (a tap at 0 or nil isn't fed back: it has no gain to turn)
-                      names = cells.members(:tap, :gain, delays.length) { |i| [:feedback, i] }
+                      most = DelayMethods.gain_room(feedback)
+              names = cells.members(:tap, :gain, delays.length, param: ->(d, i) { most[i] ? d.with(range: most[i], default: feedback[i].to_f) : d }) { |i| [:feedback, i] }
                       feedback.zip(names).map { |g, k| g.nil? || g == 0 ? (cells.off(k, 'at 0 the tap is not fed back'); g) : cells.live(k, g) }
                     else
                       cells.off(:gain, 'feedback: is one number for all the taps')

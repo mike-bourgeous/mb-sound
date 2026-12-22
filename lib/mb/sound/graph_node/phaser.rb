@@ -862,7 +862,9 @@ module MB
             if fb.is_a?(Numeric) && !(fb.real? && fb.abs <= limit)
               raise ArgumentError, "phaser feedback: is within -#{limit}..#{limit}#{' (past +-1 with oscillate:)' unless oscillate} (got #{fb.inspect})"
             end
-            check_mode(stages, modes[i], fb) if oscillate
+            # (in a track the feedback turns through 0, and the mode stays: the
+            # kernel plays the nearest there is)
+            check_mode(stages, modes[i], cells.live? && fb.is_a?(Numeric) ? -fb.abs : fb) if oscillate
           end
           raise ArgumentError, 'phaser level: is the oscillating loop\'s level; give oscillate: too' if !oscillate && !s[:level].nil?
           raise ArgumentError, 'phaser pitch: tunes the oscillating loop; give oscillate: too' if !oscillate && !s[:pitch].nil?
@@ -884,7 +886,8 @@ module MB
           depth = scaled ? s[:depth] : cells.live(:depth, s[:depth])
           feedbacks = [cells.live(:feedback, feedbacks[0])] unless scaled || multi
           if oscillate && !multi
-            modes = [cells.live(:oscillate, modes[0])]
+            top = stages.is_a?(Integer) ? stages / 2 - 1 : nil
+            modes = [top == 0 ? (cells.off(:oscillate, "#{stages} stages have one mode"); modes[0]) : cells.live(:oscillate, modes[0], range: top && 0.0..top.to_f)]
             levels = [cells.live(:level, levels[0])]
           elsif !oscillate
             %i[oscillate level pitch].each { |n| cells.off(n, 'without oscillate: the loop has no mode of its own') }
@@ -894,8 +897,12 @@ module MB
           elsif !multi
             c, octaves, tuned = tunings[0]
             cells.off(tuned ? :center : :pitch, tuned ? 'pitch: sets it' : 'center: sets it') if oscillate
-            tunings = [[cells.live(tuned ? :pitch : :center, c), cells.live(:range, octaves), tuned]]
+            name = tuned ? :pitch : :center
+            note = s[name].is_a?(MB::Sound::Pitch) && c.respond_to?(:sample)
+            c = note ? cells.as_written(name, c, c, 'it is a note, which follows the tuning: write Hz to turn it') : cells.live(name, c)
+            tunings = [[c, cells.live(:range, octaves), tuned]]
           end
+          %i[dry wet].each { |n| cells.off(n, 'it is read once, when the phaser is built: turn mix:') }
           dry, wet = level(s[:dry], 'dry'), level(s[:wet], 'wet')
           full = wet
           if mix

@@ -14,6 +14,7 @@ module MB
             PARAM_COUNT = 15 # (then the shift amounts, as rev_process takes them)
             MASK64 = 0xFFFF_FFFF_FFFF_FFFF
             FLUSH = 1e-30
+            CRUSH_OFF_BITS = 23.0 # (fast_reverb.c's)
 
             # A ring buffer of float32 values (Ruby Floats) with a
             # power-of-two capacity, indexed by the stream position.
@@ -269,7 +270,7 @@ module MB
                   end
                   unless bits == @crush_bits
                     @crush_bits = bits
-                    @crush_q = bits > 0 ? 2.0 ** bits : 0.0
+                    @crush_q = bits > 0 ? 2.0 ** (bits < 1 ? 1 + CRUSH_OFF_BITS * (1 - bits) : bits) : 0.0
                   end
                   shim_inc = 0.0
                   shim_dry = 1.0

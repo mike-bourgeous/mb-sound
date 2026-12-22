@@ -206,7 +206,7 @@ module MB
           out = build.(self)
           cells.hand(:law, law) { |v| nodes.each { |t| t.law = v } } if Tremolo::LAWS.include?(law)
           cells.off(:law, 'it is a curve or a blend of the two') unless Tremolo::LAWS.include?(law)
-          cells.hand(:floor, floor) { |v| nodes.each { |t| t.floor = v } }
+          cells.hand(:floor, cells.signed(:floor, floor, -1)) { |v| nodes.each { |t| t.floor = v } }
           return cells.built(out) if amount.nil?
 
           dry = cells.derive(amount) { |m| BlendMethods.gains(m, :linear)[0] }
