@@ -216,6 +216,38 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       end
     end
 
+    it 'works a number out from two settings, at rest, turned, over a length, and with a signal on one' do
+      builder = Module.new { extend MB::Sound::Presettable }
+      builder.module_eval do
+        param :a, 0.6, range: 0.0..2.0
+        param :b, 3.0, range: 1.0..10.0
+        def self.build(input, a, b)
+          cells = MB::Sound::GraphNode::BuilderSection.new(self, :two, input)
+          a = cells.live(:a, a)
+          b = cells.live(:b, b)
+          cells.built(input * cells.derive(a, b) { |x, y| x * 0.7 / y })
+        end
+      end
+      patch = ->(a, b) { ->(c) { builder.build(MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }, a, b) } }
+      MB::Sound::Session::Containers.every_track = false
+      playing(nil, blocks: 40, patch: patch.(0.6, 3.0))
+      still = samples
+      playing(nil, blocks: 40, patch: patch.(1.1, 5.0))
+      ref = samples
+      MB::Sound::Session::Containers.every_track = true
+      [true, false].each do |planned|
+        MB::Sound::Plan.enabled = planned
+        s = playing(nil, blocks: 10, patch: patch.(0.6, 3.0))
+        expect((samples - still[0...8000]).abs.max).to eq(0)
+        run(s) { turn :'x/two/a', 1.1, over: 1.n16; turn :'x/two/b', 5.0 }
+        play(s, 30)
+        expect((samples[-8000..] - ref[-8000..]).abs.max).to eq(0)
+        run(s) { wire :'x/two/a', 3.hz.lfo, 0.3 }
+        play(s, 8)
+        expect(samples[-4800..].isfinite.all?).to be(true)
+      end
+    end
+
     it 'moves what it works out from a setting with it: turned, over a length, wired, and unwired, planned as unplanned' do
       nodes_only = MB::Sound::GraphNode::BuilderSection.instance_method(:derive)
       run_of = ->(planned, derived) {
@@ -306,6 +338,22 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       end
     end
 
+    # (saved so by every format before 38, and refused by lp4)
+    it 'loads a filter saved with its quality and its resonance' do
+      l = reloaded(<<~SET)
+        graph 37, name: "q", kind: :set
+        knob :"x/lp4/resonance", (0.0..1.0).at(0.7), written: 0.44330448235323305
+        riff = seq(A3).n8.loop
+        track :x, riff do |midi|
+          synth(midi, voices: 1) { |v|
+            v.hz.saw.lp4(800, quality: 4, resonance: 0.44330448235323305) * v.amp_env(0.005, 0.2)
+          }
+        end
+      SET
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(cells(l)[:'lp4/resonance']).to eq(0.7)
+    end
+
     it 'loads an instrument with a stereo filter call, whose word was its class then' do
       l = quietly_loaded('dnb_reese')
       expect(l.container?(:x).mismatches).to eq([])
@@ -372,6 +420,29 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     run(s) { turn :'x/f/kind', :c }
     play(s, 3)
     expect(knob.()).to eq([:c, 4])
+  end
+
+  it 'keeps the knobs of a sum into a declared input that is no setting on this node' do
+    klass = Class.new do
+      include MB::Sound::GraphNode
+      include MB::Sound::GraphNode::SampleRateHelper
+      include MB::Sound::GraphNode::Declared
+      node_traits memory: :none
+      param :pull, -> { (0.0..1.0).at(0.5) }, role: :mod, read: -> { nil }, write: ->(n) { @pull = n }
+      attr_reader :sample_rate
+
+      def initialize(input, pull)
+        @input = input.get_sampler
+        @pull = pull.get_sampler
+        @sample_rate = input.sample_rate
+        @node_type_name = 'Pulled'
+      end
+
+      def sources = { input: @input, pull: @pull }
+      def sample(n) = (x = @input.sample(n)) && (y = @pull.sample(n)) && x * y
+    end
+    s = playing(nil, patch: ->(c) { MB::Sound.synth(c, voices: 1) { |v| klass.new(v.hz.saw, v.env(0.01, 0.1, 0.4, 0.1) * 0.6 + v.hz.sine * 0.2).named('p') } })
+    expect(cells(s).keys.map(&:to_s).grep(/pull.*amount/)).to contain_exactly('p/pull/env.amount', 'p/pull/sine.amount')
   end
 
   it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do

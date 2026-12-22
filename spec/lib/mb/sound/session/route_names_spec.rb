@@ -1,5 +1,3 @@
-require 'mb/sound/dsl'
-
 # The names of the numbers inside a sound (Session::Container::Routes) must
 # not depend on which classes declare their settings: declaring one adds
 # knobs, and renames none.  With names that did, a class declared later moved
