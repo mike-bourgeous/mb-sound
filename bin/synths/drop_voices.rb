@@ -345,7 +345,7 @@ module MB::Sound
 
     dub_siren: {
       about: 'A sound-system siren: a hollow tone swinging up and down around the note, from a wail to a two-tone alarm, with ' \
-             'dark ping-pong echoes; the mod wheel speeds the swing up to eight times, and aftertouch opens the filter.  Hold ' \
+             'ping-pong echoes that darken as they fade; the mod wheel speeds the swing up to eight times, and aftertouch opens the filter.  Hold ' \
              'one note and ride the wheel',
       tags: %i[lead dub echo alarm mono],
       knobs: {
@@ -357,15 +357,13 @@ module MB::Sound
         release: [0.15, 0.01..3.0, 'Release in seconds'],
       },
       build: ->(midi, k) {
-        siren = synth(midi, voices: 1) { |v|
+        synth(midi, voices: 1) { |v|
           swing = v.lfo(k[:rate] * 2 ** (v.mod * 3), shape: :triangle, sync: :key)
           turn = swing * (1 - k[:shape]) + (swing * 20).aclip(-1, 1) * k[:shape]
           f = v.hz.glide(0.08).transpose(turn * k[:depth])
           cut = (k[:cutoff] * 2 ** (v.velocity * 1.5 - 1.1 + v.aftertouch * 2)).aclip(20, 18000)
           (f.square.free * 0.5 + f.triangle.free * 0.6).lp4(cut, resonance: 0.3).named('filter') * v.amp_env(0.004, 0.2, 0.9, k[:release], gm: false)
-        }
-        echoes = siren.ping_pong(3.n16, feedback: k[:echo], wet: 1, dry: 0).filter(:lowpass, cutoff: 2600).filter(:highpass, cutoff: 350)
-        siren + echoes * k[:echo]
+        }.ping_pong(3.n16, feedback: k[:echo], wet: k[:echo], low_cut: 350, high_cut: 2600)
       },
     },
   }.freeze
