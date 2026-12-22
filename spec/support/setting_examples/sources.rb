@@ -37,8 +37,8 @@ SettingStates::STILL = 'no controller moves in this riff'
 SettingStates.example('MB::Sound::Notes::Bend', 'lp4/cutoff/bend_semitones', silent: %w[/range /smooth .amount].to_h { |n| ["lp4/cutoff/bend_semitones#{n}", SettingStates::STILL] },
                       written: ->(n, x) { ->(v) { v.hz.saw.lp4(v.bend_semitones(x, smooth: 0.03) * 100 + 900) } if n.end_with?('/range') && x }) { |v| v.hz.saw.lp4(v.bend_semitones(12, smooth: 0.03) * 100 + 900) }
 SettingStates.example('MB::Sound::Notes::Control', 'cc', silent: { 'cc/smooth' => SettingStates::STILL }) { |v| v.hz.saw * v.cc(20, range: 0.2..1.0, default: 90, smooth: 0.03) }
-SettingStates.example('MB::Sound::Notes::ParamControl', 'learn', silent: %w[smooth high curve].to_h { |n| ["learn/#{n}", SettingStates::STILL] },
-                      written: ->(n, x) { ->(v) { v.hz.saw * v.learn(range: n == 'learn/low' ? x..1.0 : 0.3..x, smooth: 0.03) } if %w[learn/low learn/high].include?(n) && x }) { |v| v.hz.saw * v.learn(range: 0.3..1.0, smooth: 0.03) }
+SettingStates.example('MB::Sound::Notes::ParamControl', 'learn', silent: { 'learn/smooth' => SettingStates::STILL },
+                      written: ->(n, x) { ->(v) { v.hz.saw * v.learn(range: n == 'learn/low' ? x..1.0 : 0.3..x, default: 0.6, smooth: 0.03) } if %w[learn/low learn/high].include?(n) && x }) { |v| v.hz.saw * v.learn(range: 0.3..1.0, default: 0.6, smooth: 0.03) }
 SettingStates.example('MB::Sound::Notes::Pressure', 'pressure', silent: { 'pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.pressure(smooth: 0.03) + 0.5) }
 SettingStates.example('MB::Sound::Notes::PolyPressure', 'poly_pressure', silent: { 'poly_pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.poly_pressure(smooth: 0.03) + 0.5) }
 SettingStates.example('MB::Sound::Notes::FadeIn', 'vibrato/fade_in', written: ->(n, x) { ->(v) { v.hz.vibrato(6, depth: 0.5, delay: x).saw } if n.end_with?('/delay') }) { |v| v.hz.vibrato(6, depth: 0.5, delay: 0.05).saw }
