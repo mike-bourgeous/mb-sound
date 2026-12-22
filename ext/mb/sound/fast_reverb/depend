@@ -1,1 +1,1 @@
-fast_reverb.o: $(srcdir)/../include/mb_ext_helpers.h
+fast_reverb.o: $(srcdir)/../include/mb_ext_helpers.h $(srcdir)/../include/mb_svf.h $(srcdir)/../include/mb_freq_shift.h $(srcdir)/../include/mb_biquad.h

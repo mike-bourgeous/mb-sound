@@ -173,7 +173,14 @@ module RelationFuzz
       when 4 then [:asoftclip]
       when 5 then [:clip, (0.2 + rng.rand * 0.6).round(2)]
       when 6 then [:quantize, [0.05, 0.1, 0.25][rng.rand(3)]]
-      when 7 then [:delay, control(rng, 0.0005, 0.004), rng.rand < 0.5 ? (rng.rand * 0.6).round(2) : nil]
+      # (reverb-shift-1: a quarter of the delays are small reverbs whose
+      # lines shift by a constant or a moving amount, through 0 too)
+      when 7
+        if rng.rand < 0.75
+          [:delay, control(rng, 0.0005, 0.004), rng.rand < 0.5 ? (rng.rand * 0.6).round(2) : nil]
+        else
+          [:reverb_shift, control(rng, -40, 60), %i[both up down][rng.rand(3)]]
+        end
       when 8 then [:decimate, control(rng, 800, 9000)]
       # (omnibus19: a third of the gains are a derivative or an integral:
       # per sample, central, leaking, true sums under a range, resets)
@@ -208,7 +215,7 @@ module RelationFuzz
       else [:sample_hold, kid.stereo? && rng.rand < 0.5]
       end
     # (a stereo bundle under a mono-only step: mix it down first)
-    kid = Expr.new(:mixdown, [], [kid]) if kid.stereo? && (%i[pan feedback].include?(op.first) || (op.first == :bank && op[1] == :stereo))
+    kid = Expr.new(:mixdown, [], [kid]) if kid.stereo? && (%i[pan feedback reverb_shift].include?(op.first) || (op.first == :bank && op[1] == :stereo))
     Expr.new(op.first, op.drop(1), [kid])
   end
 
@@ -218,7 +225,7 @@ module RelationFuzz
     c = [:const, 1000]
     [
       [:filter, :lowpass, c, [:const, 1]], [:lp4, c, 0.3], [:diode, c, 0.3], [:softclip], [:asoftclip], [:clip, 0.5],
-      [:quantize, 0.1], [:delay, [:const, 0.001], nil], [:delay, [:const, 0.001], 0.3], [:decimate, [:const, 4000]],
+      [:quantize, 0.1], [:delay, [:const, 0.001], nil], [:delay, [:const, 0.001], 0.3], [:reverb_shift, [:lfo, 3, -20, 20], :both], [:decimate, [:const, 4000]],
       [:at, [:const, 0.5]], [:compress, -12, 4], [:feedback, 30, 0.5], [:ease, :smoothstep], [:formant, :a],
       [:pan, [:const, 0.2]], [:abs], [:until, 0.011], [:period_delay, 110], [:sample_hold, false], [:shape_db, :fuzz],
       [:derivative, :central], [:integral, :reset], [:bank, :mono, c, 3], [:bank, :stereo, c, 2], [:bank, :stereo, c, 3], [:bank, :serial, c, 3],
@@ -260,6 +267,7 @@ module RelationFuzz
     when :clip then "#{k[0]}.clip(-#{a[0]}, #{a[0]})"
     when :quantize then "#{k[0]}.quantize(#{a[0]})"
     when :delay then "#{k[0]}.delay(#{ctl(a[0])}#{a[1] ? ", feedback: #{a[1]}, dry: 1" : ''})"
+    when :reverb_shift then "#{k[0]}.reverb(room_size: 0.1, decay: 0.3, channels: 4, stages: 2, shift: #{ctl(a[0])}, diffusion_shift: 3, shift_direction: #{a[1].inspect}, extra_time: 0)"
     when :decimate then "#{k[0]}.decimate(#{ctl(a[0])})"
     when :at then "#{k[0]}.at(#{ctl(a[0])})"
     when :compress then "#{k[0]}.compress(threshold: #{a[0]}.db, ratio: #{a[1]})"

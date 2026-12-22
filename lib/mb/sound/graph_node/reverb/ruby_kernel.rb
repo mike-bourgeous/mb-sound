@@ -11,13 +11,16 @@ module MB
           # than C; the :reverb_network kernel's mirror (MB::Sound::Kernels).
           class RubyKernel
             LFO_STEP = 16
-            PARAM_COUNT = 15
+            PARAM_COUNT = 17
             MASK64 = 0xFFFF_FFFF_FFFF_FFFF
             FLUSH = 1e-30
 
             # A ring buffer of float32 values (Ruby Floats) with a
             # power-of-two capacity, indexed by the stream position.
             Line = Struct.new(:buf, :mask)
+
+            # When a group of frequency shifters runs (see struct rev_fade).
+            Fade = Struct.new(:running, :k, :idle)
 
             # One LFO's state (see struct rev_lfo).
             Lfo = Struct.new(:phase, :value, :slope, :prev, :next_value, :scale, :rng)
@@ -85,6 +88,46 @@ module MB
               @hold = 0.0
               @duck_db = Float::NAN
               @duck_g = 1.0
+
+              coeffs = c.fetch(:shift_coeffs).map { |v| Float(v) }
+              raise ArgumentError, 'Reverb config :shift_coeffs needs 2 to 32 values (two chains of equal length)' unless coeffs.length.between?(2, 32) && coeffs.length.even?
+              @sh_coeffs = coeffs
+              @sh_sections = coeffs.length / 2
+              @sh_scale = floats(c, :shift_scale, @n)
+              @dsh_scale = floats(c, :diff_shift_scale, sn)
+              @sh_state = Array.new(@n) { shifter_state }
+              @dsh_state = Array.new(sn) { shifter_state }
+              @drain = Array.new(@n, 0.0)
+              drain_hz = Float(c.fetch(:shift_drain))
+              @drain_c = drain_hz > 0 ? 1.0 - Math.exp(-2.0 * Math::PI * drain_hz / @rate) : 0.0
+              top = c.fetch(:shift_top)
+              raise ArgumentError, 'Reverb config :shift_top needs 5 biquad coefficients (b0, b1, b2, a1, a2) or none' unless [0, 5].include?(top.length)
+              @top_c = top.empty? ? nil : top.map { |v| Float(v) }
+              @top_st = Array.new(@n) { [0.0, 0.0, 0.0, 0.0] }
+              low = c.fetch(:shift_low)
+              raise ArgumentError, 'Reverb config :shift_low needs 5 biquad coefficients (b0, b1, b2, a1, a2) or none' unless [0, 5].include?(low.length)
+              @low_c = low.empty? ? nil : low.map { |v| Float(v) }
+              @low_st = Array.new(@n) { [0.0, 0.0, 0.0, 0.0] }
+              @low_always = !!c.fetch(:low_always)
+              @hold_boost = Float(c.fetch(:shift_hold_boost))
+              @hold_limit = Float(c.fetch(:shift_hold_limit))
+              @hold_rate = Float(c.fetch(:shift_hold_rate))
+              @hold_wait = Integer(c.fetch(:shift_hold_wait))
+              unless @hold_boost >= 1 && @hold_limit >= 0 && @hold_rate >= 0 && @hold_wait >= 1
+                raise ArgumentError, 'Reverb shift hold boost must be at least 1, its limit and rate at least 0, and its wait at least 1 sample'
+              end
+              @hold_count = 0
+              @hold_level = 0.0
+              @hold_ref = 0.0
+              @guard = Array.new(@n) { [0.0, 0.0] }
+              guard_s = Float(c.fetch(:shift_guard))
+              raise ArgumentError, 'Reverb shift guard time must be positive' unless guard_s > 0
+              @guard_c = 1.0 - Math.exp(-1.0 / (guard_s * @rate))
+              @sh_fade = Integer(c.fetch(:shift_fade))
+              @sh_hold = Integer(c.fetch(:shift_hold))
+              raise ArgumentError, 'Reverb shift fade must be at least 1 sample and the hold at least 0' if @sh_fade < 1 || @sh_hold < 0
+              @fade = Fade.new(false, 0, 0)
+              @dfade = Fade.new(false, 0, 0)
             end
 
             # See FastReverb::Network#process.
@@ -116,6 +159,9 @@ module MB
                   end
                 end
 
+                dmode = @stages > 0 ? fade_step(@dfade, at(par[16], i)) : 0
+                dpos = @dfade.k.to_f / @sh_fade.to_f
+
                 in_scale = 1.0 - freeze
                 @n.times do |j|
                   x[j] = at(ins[j], i) * @in_gain[j] * in_scale
@@ -130,6 +176,13 @@ module MB
                     d += diff_depth * (1.0 + @dlfo[base + j].value) if @diff_mod
                     d = clamp_delay(d, 0, l)
                     u[j] = read(l, pos, d) * @diff_pol[base + j]
+                    next if dmode == 0
+
+                    st = @dsh_state[base + j]
+                    clear_shifter(st) if dmode == 2
+                    v = u[j]
+                    sv = FrequencyShifter.step_ruby(st, @sh_coeffs, @sh_sections, v, at(par[16], i) * @dsh_scale[base + j], 1.0, 1.0 / @rate)
+                    u[j] = fade_mix(v, sv, dpos)
                   end
 
                   h = 1
@@ -161,6 +214,40 @@ module MB
                   drive = at(par[6], i)
                   shimmer = at(par[7], i)
                   bits = at(par[11], i)
+
+                  shift_hz = at(par[15], i)
+                  shift = fade_step(@fade, shift_hz)
+                  shift_a = @fade.k.to_f / @sh_fade.to_f
+                  if shift == 2
+                    @n.times do |j|
+                      clear_shifter(@sh_state[j])
+                      @drain[j] = 0.0
+                      @top_st[j] = [0.0, 0.0, 0.0, 0.0]
+                      @low_st[j] = [0.0, 0.0, 0.0, 0.0] unless @low_always
+                      @guard[j] = [0.0, 0.0]
+                    end
+                  end
+
+                  # (see the frozen hold in fast_reverb.c)
+                  holding = shift != 0 && freeze >= 1.0
+                  measure = shift != 0 || freeze > 0
+                  hold_m = 1.0
+                  level = 0.0
+                  if holding
+                    if @hold_count < @hold_wait
+                      @hold_count += 1
+                      @hold_ref = @hold_level if @hold_count == @hold_wait
+                    elsif @hold_ref > 0 && @hold_level > 0
+                      hold_m = (@hold_ref / @hold_level) ** @hold_rate
+                      if hold_m > @hold_boost
+                        hold_m = @hold_boost
+                      elsif hold_m * @hold_boost < 1.0
+                        hold_m = 1.0 / @hold_boost
+                      end
+                    end
+                  else
+                    @hold_count = 0
+                  end
 
                   size = 0.0 unless size > 0
                   unless damp_hz == @damp_hz
@@ -206,6 +293,26 @@ module MB
                       v = v * shim_dry + shifted * shim_wet
                     end
 
+                    pw = @guard[j]
+                    # (see the bass cut in fast_reverb.c)
+                    cut = @low_c && (shift != 0 || @low_always)
+                    hi = v
+                    lo = 0.0
+                    if cut
+                      hi = biquad(@low_c, @low_st[j], v)
+                      lo = v - hi
+                    end
+                    if shift != 0
+                      sv = FrequencyShifter.step_ruby(@sh_state[j], @sh_coeffs, @sh_sections, hi, shift_hz * @sh_scale[j], 1.0, 1.0 / @rate)
+                      w = fade_mix(hi, sv, shift_a)
+                      w = lo * (@low_always ? freeze : 1.0 - shift_a) + w if @low_c
+                      pw[0] = onepole(pw[0], @guard_c, v * v)
+                      pw[1] = po = onepole(pw[1], @guard_c, w * w)
+                      v = po > pw[0] ? w * Math.sqrt(pw[0] / po) : w
+                    elsif cut
+                      v = hi + lo * freeze
+                    end
+
                     c = @damp_a ? @damp_a[j] : @damp_c
                     if c < 1.0
                       lp = @lp[j] + c * (v - @lp[j])
@@ -221,6 +328,19 @@ module MB
                       v = v - hp * (1.0 - freeze)
                     end
 
+                    if shift != 0 && @drain_c > 0
+                      dc = @drain[j] + @drain_c * (v - @drain[j])
+                      dc = 0.0 if dc.abs < FLUSH
+                      @drain[j] = dc
+                      v = v - dc * shift_a
+                    end
+                    if shift != 0 && @top_c
+                      y = biquad(@top_c, @top_st[j], v)
+                      v = fade_mix(v, y, shift_a)
+                    end
+                    v = hold_limit(v * hold_m, @hold_limit) if holding
+                    level += v * v if measure
+
                     v = drive_shape(v * drive) / drive if drive > 0
                     if @crush_q > 0
                       t = v * @crush_q
@@ -232,6 +352,8 @@ module MB
                     g += (1.0 - g) * freeze
                     u[j] = x[j] + v * g
                   end
+
+                  @hold_level = onepole(@hold_level, @guard_c, level) if measure
 
                   dot = 0.0
                   @n.times { |j| dot += @normal[j] * u[j] }
@@ -271,6 +393,80 @@ module MB
             end
 
             private
+
+            # A shifter state for FrequencyShifter.step_ruby (allpasses,
+            # phase, flush count).
+            def shifter_state
+              Array.new(4 * @sh_sections, 0.0) + [0.0, 0]
+            end
+
+            # Clears a shifter's allpasses (the phase and flush count stay).
+            def clear_shifter(st)
+              (4 * @sh_sections).times { |k| st[k] = 0.0 }
+            end
+
+            # See fade_step in fast_reverb.c.
+            def fade_step(f, hz)
+              if hz != 0 && !hz.nan?
+                entered = !f.running
+                f.running = true
+                f.idle = 0
+                f.k += 1 if f.k < @sh_fade
+                return entered ? 2 : 1
+              end
+              return 0 unless f.running
+
+              if f.idle < @sh_hold
+                f.idle += 1
+                return 1
+              end
+              f.k -= 1 if f.k > 0
+              if f.k == 0
+                f.running = false
+                return 0
+              end
+              1
+            end
+
+            # See onepole_lp in fast_reverb.c (returns the new state).
+            def onepole(state, c, v)
+              lp = state + c * (v - state)
+              lp.abs < FLUSH ? 0.0 : lp
+            end
+
+            # See double_is_tiny in include/mb_biquad.h.
+            def tiny?(v)
+              v < 1e-18 && v > -1e-18
+            end
+
+            # One sample of mb_biquad.h's biquad_filter with coefficients +k+
+            # (b0, b1, b2, a1, a2) and state +t+ (x1, x2, y1, y2).
+            def biquad(k, t, v)
+              y = k[0] * v + k[1] * t[0] + k[2] * t[1] - k[3] * t[2] - k[4] * t[3]
+              y = 0.0 if tiny?(y) && tiny?(t[2]) && tiny?(t[3])
+              t[1] = t[0]
+              t[0] = v
+              t[3] = t[2]
+              t[2] = y
+              y
+            end
+
+            # See hold_limit in fast_reverb.c.
+            def hold_limit(v, ceiling)
+              knee = 0.5 * ceiling
+              a = v.abs
+              return v if !(ceiling > 0) || a <= knee
+
+              u = (a - knee) / knee
+              s = u >= 3.0 ? 1.0 : u * (27.0 + u * u) / (27.0 + 9.0 * u * u)
+              y = knee + knee * s
+              v < 0 ? -y : y
+            end
+
+            # See fade_mix in fast_reverb.c.
+            def fade_mix(v, shifted, a)
+              a >= 1.0 ? shifted : v + a * (shifted - v)
+            end
 
             # See rev_dynamics in fast_reverb.c.
             def dynamics(ins, par, outs, count)

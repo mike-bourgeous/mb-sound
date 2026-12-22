@@ -408,7 +408,12 @@ module MB
         echoes with presets (`L.fx.delay`: :reel, :slapback, :ping_pong,
         :dub), and feedback loops that run one sample at a time in C.
 
-        The FDN reverb with presets, convolution
+        The FDN reverb with presets; frequency shifters in its lines
+        (`reverb(:hall, shift: 2)` smooths ringing tails, `shift: 30,
+        shift_direction: :up` climbs forever, `diffusion_shift:`, a bass
+        cut while shifting, `shift_low_cut: 100`, frozen shifted tails that
+        hold; presets :spin, :rise, :fall; `low_cut: 100` stops a
+        modulated reverb's lows swelling); convolution
         with impulse responses (`sig.ir('hall.wav')`, alias of `convolve`, zero
         latency, wet -10 dB; `reverb_match('hall.wav')` fits the FDN to one).
 

@@ -670,6 +670,14 @@ module GraphSweep
       ['reverb parameter nodes', ->(c) {
         c.sig.reverb(room_size: 0.2, decay: 0.4, mod: { depth: c.mod(0, 0.001), rate: c.mod(0.2, 2) }, lowpass: c.mod(500, 8000), freeze: c.mod(0, 1), stretch: c.mod(0.8, 1.2), shimmer: c.mod(0, 1), drive: c.mod(0, 3), drive_mode: :fold, duck: c.mod(0, 12), gate: c.mod(0, 0.1))
       }],
+      ['reverb frequency shifts (reverb-shift-1)', ->(c) {
+        c.sig.reverb(room_size: 0.2, decay: 0.4, shift: c.mod(-30, 30), diffusion_shift: c.mod(0, 5), freeze: c.mod(0, 1)) +
+          c.stereo_sig.reverb(:room, shift: 12, shift_direction: :up, shift_dc_block: 20).mixdown +
+          # (frozen half the time: the hold and limiter; another bass cut; reverb-shift-2)
+          c.sig.reverb(:room, shift: 3, freeze: c.mod(0.5, 1.5), shift_low_cut: 200) +
+          # (the always-on low cut under a modulated room; reverb-shift-3)
+          c.sig.reverb(room_size: 0.2, decay: 0.4, mod: :lush, low_cut: 90, freeze: c.mod(0, 1))
+      }],
       ['reverb gain nodes (live mix, wet, dry, level, predelay; delays-2)', ->(c) {
         c.stereo_sig.reverb(:room, mix: c.mod(0, 1), level: c.mod(0.5, 1), predelay: c.mod(0.0005, 0.002)).mixdown + c.sig.reverb(:room, wet: c.mod(0, 1), dry: c.mod(0.2, 1))
       }],

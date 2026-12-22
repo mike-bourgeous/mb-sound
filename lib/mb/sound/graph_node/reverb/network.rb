@@ -46,6 +46,8 @@ module MB
             [:duck, :plain],
             [:gate, :plain],
             [:threshold, :plain],
+            [:shift, :hz],
+            [:diffusion_shift, :hz],
           ].freeze
 
           # The delays, gains, and mixing of a reverb network, all in
@@ -72,6 +74,54 @@ module MB
           # key), per-line rate multipliers and start phases.
           Modulation = Struct.new(:shape, :rate_scales, :phases, :max_depth, keyword_init: true)
 
+          # Frequency shifter settings (Reverb#initialize's +:shift:+ and
+          # +:diffusion_shift:+): signed per-line multipliers of the shift for
+          # the feedback lines (+:scales:+) and the diffusion lines
+          # (+:diffusion_scales:+, stage by stage), the DC drain's cutoff
+          # in Hz (+:drain:+, 0 for none), and the bass cut in Hz
+          # (+:low_cut:+, 0 or nil for none: everything shifts).
+          # +:low_always+ true runs the cut in every pass, shifting or not
+          # (Reverb#initialize's +:low_cut:+).
+          Shift = Struct.new(:scales, :diffusion_scales, :drain, :low_cut, :low_always, keyword_init: true)
+
+          # The shifters' top drain (fast_reverb.c's shift_top): a cookbook
+          # lowpass at SHIFT_TOP Hz (at most SHIFT_TOP_RATIO of the sample
+          # rate), quality SHIFT_TOP_Q, in every feedback line while a shift
+          # runs: flat to -0.05 dB at 18 kHz, -3 dB at 22 kHz, -12 dB at
+          # 23 kHz (48 kHz), where the Hilbert network's sidebands overlap.
+          SHIFT_TOP = 22000.0
+          SHIFT_TOP_RATIO = 22000.0 / 48000
+          SHIFT_TOP_Q = Math.sqrt(0.5)
+
+          # The time constant (seconds) of the shifters' power guard
+          # (fast_reverb.c's shift_guard).
+          SHIFT_GUARD = 0.02
+
+          # The shifters' fade in and out (seconds; see fast_reverb.c's
+          # struct rev_fade): a nonzero shift fades the shifted reads in over
+          # SHIFT_FADE; a shift back at 0 for SHIFT_HOLD fades them out.
+          SHIFT_FADE = 0.01
+          SHIFT_HOLD = 0.05
+
+          # The bass cut's highpass quality (fast_reverb.c's shift_low: a
+          # cookbook highpass at the Shift's +:low_cut:+, 12 dB/octave,
+          # faded in with the shift).
+          SHIFT_LOW_CUT_Q = Math.sqrt(0.5)
+
+          # Frozen shifted loops hold their level (fast_reverb.c's frozen
+          # hold): SHIFT_HOLD_WAIT seconds after freeze reaches 1 with a
+          # shift running, the loop's level is the reference; the makeup
+          # gain then closes the gap over about SHIFT_HOLD_TIME (its
+          # exponent per pass from the mean loop length, at most
+          # SHIFT_HOLD_RATE_MAX), at most SHIFT_HOLD_BOOST either way, and a
+          # soft limiter keeps every line under SHIFT_HOLD_LIMIT (unchanged
+          # up to half of it).
+          SHIFT_HOLD_WAIT = 0.06
+          SHIFT_HOLD_TIME = 0.5
+          SHIFT_HOLD_RATE_MAX = 0.1
+          SHIFT_HOLD_BOOST = 10.0 ** (1.0 / 20)
+          SHIFT_HOLD_LIMIT = 1.0
+
           attr_reader :layout, :sample_rate
 
           # +layout+ - a Layout.
@@ -83,7 +133,10 @@ module MB
           # +seed+ - seeds the random LFO targets.
           # +dynamics+ - true to run the ducking and gate stage (+:duck:+,
           #              +:gate:+, +:threshold:+).
-          def initialize(layout:, params:, sample_rate:, diffusion_mod: nil, feedback_mod: nil, drive_mode: :soft, shimmer_window: 0.05, max_stretch: 1, seed: 0, dynamics: false)
+          # +shift+ - a Shift (per-line frequency shift scales, the DC
+          #           drain) or nil for the defaults (every scale 1, the
+          #           drain at FrequencyShifter::DC_CUTOFF).
+          def initialize(layout:, params:, sample_rate:, diffusion_mod: nil, feedback_mod: nil, drive_mode: :soft, shimmer_window: 0.05, max_stretch: 1, seed: 0, dynamics: false, shift: nil)
             @layout = layout
             @diffusion_mod = diffusion_mod
             @feedback_mod = feedback_mod
@@ -92,6 +145,11 @@ module MB
             @max_stretch = max_stretch.to_f
             @seed = seed
             @dynamics = dynamics
+            @shift = shift || Shift.new(
+              scales: Array.new(layout.lines, 1.0),
+              diffusion_scales: Array.new(layout.lines * layout.diffusion.length, 1.0),
+              drain: FrequencyShifter::DC_CUTOFF
+            )
 
             @params = PARAMS.map { |name, _| params[name] }
             @samplers = @params.map { |p| p.is_a?(GraphNode) ? p.get_sampler : p }
@@ -161,7 +219,37 @@ module MB
               fdn_phase: fmod ? fmod.phases : Array.new(n, 0.0),
               shimmer_phase: Array.new(n) { |i| i.to_f / n },
               dynamics: @dynamics,
+              shift_coeffs: Filter::HilbertIIR.new(sample_rate: rate).allpass_coefficients.to_a,
+              shift_scale: @shift.scales.map(&:to_f),
+              diff_shift_scale: @shift.diffusion_scales.map(&:to_f),
+              shift_drain: @shift.drain.to_f,
+              shift_top: shift_top(rate),
+              shift_low: shift_low(rate),
+              low_always: !!@shift.low_always,
+              shift_hold_boost: SHIFT_HOLD_BOOST,
+              shift_hold_limit: SHIFT_HOLD_LIMIT,
+              shift_hold_rate: [0.5 * loops.sum / loops.length / rate / SHIFT_HOLD_TIME, SHIFT_HOLD_RATE_MAX].min,
+              shift_hold_wait: (SHIFT_HOLD_WAIT * rate).round.clamp(1, nil),
+              shift_guard: SHIFT_GUARD,
+              shift_fade: (SHIFT_FADE * rate).round.clamp(1, nil),
+              shift_hold: (SHIFT_HOLD * rate).round,
             }
+          end
+
+          # The top drain's coefficients at +rate+ (see SHIFT_TOP).
+          def shift_top(rate)
+            f = Filter::Cookbook.new(:lowpass, rate, [SHIFT_TOP, SHIFT_TOP_RATIO * rate].min, quality: SHIFT_TOP_Q)
+            [f.b0, f.b1, f.b2, f.a1, f.a2].map(&:to_f)
+          end
+
+          # The bass cut's highpass coefficients at +rate+ (see
+          # SHIFT_LOW_CUT_Q), or none.
+          def shift_low(rate)
+            hz = @shift.low_cut.to_f
+            return [] unless hz > 0
+
+            f = Filter::Cookbook.new(:highpass, rate, [hz, 0.45 * rate].min, quality: SHIFT_LOW_CUT_Q)
+            [f.b0, f.b1, f.b2, f.a1, f.a2].map(&:to_f)
           end
 
           # Runs +count+ samples of +inputs+ (one signal per line: a
