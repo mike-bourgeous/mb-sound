@@ -401,6 +401,11 @@ module GraphSweep
       ['decimate (Decimator)', ->(c) { c.sig.decimate(c.mod(500, 9000)) + c.sig.lp4(900, resonance: 0.6).decimate(3000.5, jitter: 0.3) + c.sig.srr(c.notes.freq * 3.5) + c.sig.decimate(2500, mix: 0.4) + c.sig.decimate(c.mod(800, 6000), mix: c.mod(0.1, 0.9)) + c.sig.decimate(c.mod(700, 7000), interpolation: :linear, jitter: 0.2) }],
       ['crush (Crusher)', ->(c) { c.sig.crush + c.sig.crush(bits: c.mod(2, 12), rate: c.mod(500, 9000), mix: c.mod(0.1, 0.9)) + c.sig.lp4(900).bitcrush(bits: 3.5, rate: 4100.5, jitter: 0.3, mix: 0.6) + c.sig.crush(bits: 5, rate: nil) + c.sig.crush(bits: nil, rate: c.notes.freq * 3.5, interpolation: :linear) }],
 
+      ['dither (Dither in Crusher, Quantize, and Shaper)', ->(c) {
+        c.sig.crush(dither: 1) + c.sig.crush(bits: c.mod(2, 12), rate: c.mod(500, 9000), dither: c.mod(0, 1), mix: 0.6) + c.sig.crush(bits: 5, rate: 4100.5, jitter: 0.3, interpolation: :linear, dither: 0.5) +
+          c.sig.quantize(0.1, dither: 0.5) + c.sig.quantize(0.05, dither: c.mod(0, 1)) + c.sig.aquantize(0.2, dither: 0.7, seed: 4) + c.sig.quantize(c.mod(0.01, 0.2), dither: c.mod(-0.2, 1.2)) + c.sig.crush(bits: 6, rate: nil, dither: 0.5.constant)
+      }],
+
       # Sampler (SamplerVoice: keys, velocity layers, loops, reverse, chops,
       # stereo samples; CaptureTap)
       ['sampler voices (SamplerVoice)', ->(c) {

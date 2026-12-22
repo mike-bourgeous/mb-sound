@@ -32,6 +32,10 @@ RSpec.describe('Sleeper random catch-up', :aggregate_failures) do
         clips = [Numo::SFloat.cast(Array.new(300) { |i| Math.sin(i * 0.1) }), Numo::SFloat.cast(Array.new(500) { |i| Math.sin(i * 0.02) })]
         m::GraphNode::DataShuffler.new(clips, seed: 3) * e
       },
+      # (dither: per instance, like Tone's noise; the drift keeps the lane unfused)
+      'MB::Sound::GraphNode::Crusher' => ->(m, v, e) { ((v.hz.sine + m.drift(5) * 0.1) * e * 0.3).crush(bits: 6, rate: nil, dither: 1) },
+      'MB::Sound::GraphNode::Quantize' => ->(m, v, e) { ((v.hz.sine + m.drift(5) * 0.1) * e * 0.3).aquantize(0.05, dither: 0.5) },
+      'MB::Sound::GraphNode::Shaper' => ->(m, v, e) { ((v.hz.sine + m.drift(5) * 0.1) * e * 0.3).quantize(0.05, dither: 0.8) },
     }
   end
 
@@ -202,7 +206,7 @@ RSpec.describe('Sleeper random catch-up', :aggregate_failures) do
       c.name&.start_with?('MB::Sound::') && (c.include?(g) || c.include?(g::MultiOutput)) && m::NodeTraits.declaration(c)&.dig(:random).is_a?(Symbol) &&
         m::NodeTraits.for_class(c).catch_up
     }.map(&:name)
-    # (Tone's catch-up is per instance: noise tones)
+    # (Tone's catch-up is per instance: noise tones; so is a dithered quantizer's)
     expect((kinds + ['MB::Sound::Tone']).uniq.sort - self.class.voices.keys).to eq([])
   end
 end
