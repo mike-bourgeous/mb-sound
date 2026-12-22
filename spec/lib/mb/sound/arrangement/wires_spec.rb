@@ -254,6 +254,36 @@ RSpec.describe(MB::Sound::Arrangement::Wires) do
   end
 
   describe 'arm ..., input: stream' do
+    # (two devices into one track raised NoMethodError: a merge has several
+    # roots, and the wire's text walked to the one parent it doesn't have)
+    it 'plays two merged named inputs, and disarm ends the notes of both' do
+      s = new_session
+      s.midi_in('a').input = keyboard([60, 0.1, 0.3], [62, 0.9, 5])
+      s.midi_in('b').input = keyboard([72, 0.5, 0.7], [74, 0.92, 5])
+      gates = 'track(:lead, q: 1) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }'
+      d = perform(s, {
+        0 => [gates, 'arm :lead, input: midi("a").merge(midi("b").transpose(1))'],
+        75 => ['disarm :lead'],
+      }, 96000)
+      expect(d[0.2 * 48000]).to eq(60)
+      expect(d[0.4 * 48000]).to eq(0)
+      expect(d[0.6 * 48000]).to eq(73)
+      expect(d[0.98 * 48000]).to eq(62 + 75)
+      expect(d[-1]).to eq(0)
+      expect(s.arrangement.wires).to eq({})
+      expect(s.midi_log.select { |_, _, _, b| b[0] & 0xF0 == 0x90 }.map { |_, _, _, b| b[1] }).to include(60, 73, 62, 75)
+    end
+
+    it 'names merged inputs in wires' do
+      s = new_session
+      s.midi_in('a').input = keyboard([60, 0.1, 0.3])
+      s.midi_in('b').input = keyboard([72, 0.5, 0.7])
+      perform(s, { 0 => [*setup_lines, 'arm :lead, input: midi("a").merge(midi("b").transpose(1))'] }, 800)
+      expect(s.arrangement.wires).to eq(lead: 'live midi("a").merge(midi("b").transpose(1))')
+      perform(s, { 0 => ['wire :lead, (midi("a") + riff.stream).transpose(2)'] }, 800, binding: MB::Sound::Take.console_binding.tap { |b| b.eval('riff = seq(C4).n4.loop.named(:riff)') })
+      expect(s.arrangement.wires).to eq(lead: 'live midi("a").merge(riff.stream).transpose(2)')
+    end
+
     it 'wires the track now' do
       s = new_session
       d = perform(s, { 0 => setup_lines + ['arm :lead, input: riff.stream'] }, 48000)

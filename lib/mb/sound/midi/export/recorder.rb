@@ -284,7 +284,7 @@ module MB
             8.times do
               src = s.source
               return src unless src.is_a?(Transform)
-              s = src.parent
+              s = src.parent or return nil # (a merge has several roots)
             end
             nil
           end

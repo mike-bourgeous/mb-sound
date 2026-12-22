@@ -30,6 +30,13 @@ RSpec.describe(MB::Sound::MIDI::Export) do
     notes_of(MB::Sound.midi_clip(path, **options)).map { |s, l, v, vel| [s, l, v, (vel * 127).round] }
   end
 
+  # (it raised NoMethodError at the merge, which has several roots)
+  it 'finds no single root source for merged streams' do
+    a = MB::Sound.seq(60).stream
+    expect(MB::Sound::MIDI::Export::Recorder.root_source(a.transpose(1))).to equal(a.source)
+    expect(MB::Sound::MIDI::Export::Recorder.root_source(a.merge(MB::Sound.seq(62).stream).transpose(1))).to be_nil
+  end
+
   describe 'clips' do
     it 'writes notes, rests, chords, and velocities that midi_clip reads back exactly' do
       riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::Rest, [MB::Sound::C3, MB::Sound::E3], MB::Sound::G3.n8, MB::Sound::Tie, MB::Sound::A3).n16.vel(0.6).loop
