@@ -1599,11 +1599,68 @@ static void run_unison(const int32_t *op, size_t pc, const struct regs *R, long 
 // sin of (p + 1) * (float)(pi / 4); 1 (:linear) (1 - p) * 0.5 or (p + 1) *
 // 0.5; 2 (:minus_4_5db) those to the power (float)0.75; 3 (:balance) the
 // :equal_power cos or sin times (float)sqrt(2), clipped to 0..1.
+//
+// The stereo laws' sides are cells of the 2x2 matrix (row times 2 plus
+// column, 0..3; PanLaws.linear_stereo and .stereo): 5, 6, 7 (:balance_0db,
+// _3db, _6db) and 8 (:add_channels), straight lines, and 9 (:constant_power)
+// and 10 (:balance), laws 0 and 3 on the diagonal.  4 is
+// ChannelMixer::Width's gains for a width (side 0: (w + 1) * 0.5, side 1:
+// (1 - w) * 0.5), which isn't clipped.
+//
+// A register that holds a number (GraphNode::Held) gives the gain a written
+// number does: in double, by the same steps, cast once (pan_gain_number).  A law
+// plus PAN_NEVER_HELD reads its samples all the same (a unison's spread,
+// whose gains are then scaled in float32, planned and unplanned).
+#define PAN_NEVER_HELD 16
+
+static double pan_gain_number(int law, int side, double p)
+{
+	const double quarter_pi = M_PI / 4;
+	if (law == 4) {
+		double w = side == 0 ? p + 1.0 : 1.0 - p;
+		return w * 0.5;
+	}
+	if (p < -1.0) p = -1.0;
+	if (p > 1.0) p = 1.0;
+	if (law == 9 || law == 10) {
+		if (side == 1 || side == 2) return 0.0;
+		side = side == 3;
+		law = law == 9 ? 0 : 3;
+	}
+	if (law == 0 || law == 3) {
+		double angle = (p + 1.0) * quarter_pi;
+		double g = side == 0 ? cos(angle) : sin(angle);
+		if (law == 3) {
+			g = g * sqrt(2.0);
+			if (g > 1.0) g = 1.0;
+		}
+		return g;
+	}
+	if (law == 1 || law == 2) {
+		double s = side == 0 ? 1.0 - p : p + 1.0;
+		double g = s * 0.5;
+		return law == 2 ? pow(g, 0.75) : g;
+	}
+
+	double u = p < 0.0 ? 0.0 : p;
+	double v = p > 0.0 ? 0.0 : -p;
+	double keep = side < 2 ? 1.0 - u : 1.0 - v;
+	if (law == 8) return side == 1 ? v : side == 2 ? u : keep;
+	if (side == 1 || side == 2) return 0.0;
+	double c = law == 5 ? 1.0 : law == 6 ? sqrt(0.5) : 0.5;
+	if (c == 1.0) return keep;
+	double near = (side == 0 ? v : u) * (1.0 - c);
+	near = near + c;
+	return near * keep;
+}
+
 static void run_pan_gain(const int32_t *op, size_t pc, const struct regs *R, const double *sc, size_t nscalars, size_t n)
 {
 	if (R->c[op[1]] || R->c[op[2]]) rb_raise(rb_eArgError, "Plan pan gains are real");
 	int law = op[3], side = op[4];
-	if (law < 0 || law > 3 || (side != 0 && side != 1)) rb_raise(rb_eArgError, "Bad plan pan law at word %zu", pc);
+	_Bool number = !(law & PAN_NEVER_HELD);
+	law &= ~PAN_NEVER_HELD;
+	if (law < 0 || law > 10 || side < 0 || side > (law < 5 ? 1 : 3)) rb_raise(rb_eArgError, "Bad plan pan law at word %zu", pc);
 	if (op[5] < 0 || (size_t)op[5] + 2 > nscalars) rb_raise(rb_eArgError, "Bad plan pan scalars at word %zu", pc);
 
 	float *D = R->p[op[1]];
@@ -1614,6 +1671,69 @@ static void run_pan_gain(const int32_t *op, size_t pc, const struct regs *R, con
 	const float half = 0.5f;
 	const float exponent = 0.75f;
 	const float root2 = (float)sqrt(2.0);
+
+	double held;
+	if (number && reg_held(R, op[2], &held)) {
+		if (scaled) held = sc[op[5] + 1] * held;
+		const float gf = (float)pan_gain_number(law, side, held);
+		for (size_t i = 0; i < n; i++) D[i] = gf;
+		return;
+	}
+
+	if (law == 9 || law == 10) {
+		if (side == 1 || side == 2) {
+			memset(D, 0, n * sizeof(float));
+			return;
+		}
+		side = side == 3;
+		law = law == 9 ? 0 : 3;
+	}
+
+	if (law == 4) {
+		for (size_t i = 0; i < n; i++) {
+			float w = scaled ? scale * A[i] : A[i];
+			w = side == 0 ? w + 1.0f : 1.0f - w;
+			w = w * half;
+			D[i] = w;
+		}
+		return;
+	}
+
+	if (law >= 5) {
+		// PanLaws.linear_stereo's float32 steps, one statement each
+		const double c = law == 6 ? sqrt(0.5) : 0.5;
+		const float cf = (float)c;
+		const float rest = (float)(1.0 - c);
+		if (law != 8 && (side == 1 || side == 2)) {
+			memset(D, 0, n * sizeof(float));
+			return;
+		}
+		for (size_t i = 0; i < n; i++) {
+			float p = A[i];
+			if (scaled) p = scale * p;
+			if (p < -1.0f) p = -1.0f;
+			if (p > 1.0f) p = 1.0f;
+			float u = p < 0.0f ? 0.0f : p;
+			float v = p * -1.0f;
+			if (v < 0.0f) v = 0.0f;
+			float g;
+			if (law == 8 && side == 1) {
+				g = v;
+			} else if (law == 8 && side == 2) {
+				g = u;
+			} else {
+				g = (side < 2 ? u : v) * -1.0f;
+				g = g + 1.0f;
+				if (law == 6 || law == 7) {
+					float near = (side == 0 ? v : u) * rest;
+					near = near + cf;
+					g = near * g;
+				}
+			}
+			D[i] = g;
+		}
+		return;
+	}
 
 	for (size_t i = 0; i < n; i++) {
 		float p = A[i];

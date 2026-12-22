@@ -26,16 +26,18 @@ module MB
         # envelope's times, hold, curves, and levels; an SVF's cutoff,
         # quality, and gain; a filter bank's settings; a tone's frequency, phase modulation, gain,
         # and scan; a resonator's frequency and decay; a decimator's rate
-        # and mix; a compander's times and controls; a unison copy's
+        # and mix; a compander's times and controls; a
+        # pan's or balance's position and a width; a unison copy's
         # frequency; a reverb's shifts): every knob and every real Constant ("holding =
         # constant", the maintainer's rule, 2026-12-19), so a knob or
         # Constant at rest plays bit for bit as the number written in its
-        # place.  The plan marks its params' and inputs' registers by this (Plan::Op::
+        # place; and a resonance worked out from one (QualityResonance).  The
+        # plan marks its params' and inputs' registers by this (Plan::Op::
         # Param#held?, Op::Input#held?; FastPlan's REG_HELD and
         # REG_INPUT_HELD), and the nodes read .exact_value, so both sides
         # decide alike.
         def exact?(node)
-          node.is_a?(Constant) || node.is_a?(Knob) || node.is_a?(Knob::Reader)
+          node.is_a?(Constant) || node.is_a?(Knob) || node.is_a?(Knob::Reader) || (node.is_a?(QualityResonance) && node.held_exact?)
         end
 
         # The number +source+ held for the whole of the buffer last read

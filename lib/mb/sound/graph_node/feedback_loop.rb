@@ -516,8 +516,9 @@ module MB
             # Tee) or a param's node: fix-batch-1106, a biquad allpass's
             # quality 1.2 and 1.2.constant differed by -50 dB, the loop's
             # pitch latency unwrapping to another period at the double)
-            # (a knob's as its exact number, as one written in its place)
-            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || op.constant.is_a?(Knob::Reader)
+            # (a knob's as its exact number, as one written in its place,
+            # where a number isn't made a Constant)
+            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || ((op.constant.is_a?(Knob::Reader) || op.constant.is_a?(FromHeld)) && !op.as_samples)
             @params[i] = v
             @values[op.dst] = v
           end

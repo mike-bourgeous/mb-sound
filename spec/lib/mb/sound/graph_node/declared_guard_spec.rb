@@ -14,7 +14,11 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   KNOB_SETTINGS = YAML.load_file(File.expand_path('../../../../support/knob_settings.yml', __dir__)).freeze
 
   # The census's holder for a class, where its name isn't the class's own.
-  HOLDERS = { 'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide' }.freeze
+  HOLDERS = {
+    'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide',
+    'MB::Sound::Filter::SVF' => 'Filter DSL (Filter::SVF via SampleWrapper)',
+    **%w[Pan Balance Width Position Matrix].to_h { |c| ["MB::Sound::GraphNode::ChannelMixer::#{c}", 'Mixing (ChannelMixer kinds)'] },
+  }.freeze
 
   # Constructor arguments that are wiring in any class.
   PLUMBING = %i[input source sample_rate].freeze
@@ -24,17 +28,24 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   # plumbing it isn't a setting }}.
   ALIASES = {
     'MB::Sound::GraphNode::FourPole' => { filter: nil },
+    # (one census entry for all: each has some of these)
+    **{ Pan: %i[position law], Balance: %i[position law], Width: %i[amount], Position: %i[x y law], Matrix: %i[matrix_cell.gain] }.to_h { |c, own|
+      ["MB::Sound::GraphNode::ChannelMixer::#{c}", (%i[inputs matrix complex position x y amount law matrix_cell.gain] - own).to_h { |n| [n, nil] }.merge('matrix_cell.gain': (:'cell.gain' if c == :Matrix))]
+    },
     'MB::Sound::GraphNode::MapNode' => { spelling: nil, arithmetic: nil, branch: nil },
-    'MB::Sound::GraphNode::FilterBank' => { bands: nil },
+    'MB::Sound::GraphNode::FilterBank' => { bands: nil, 'band.ratio': :ratio },
+    'MB::Sound::GraphNode::Integral' => { range: :low },
+    'MB::Sound::GraphNode::Wavesets' => { band: :band_low },
+    'MB::Sound::GraphNode::Within' => { range: :low },
+    'MB::Sound::GraphNode::SampleHold' => { range: :low },
     'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
     'MB::Sound::Notes::Glide' => { stream: nil, notes: nil },
   }.freeze
 
   # Not declared yet, by class (live knobs M5's sweep empties this).
   PENDING = YAML.load(<<~YAML).transform_values { |v| v.split.map(&:to_sym) }.freeze
-    MB::Sound::GraphNode::FourPole: drive_mode clip normalize self_oscillate compensation resonance_curve tuning drive_makeup
-    MB::Sound::GraphNode::MapNode: curve
-    MB::Sound::GraphNode::FilterBank: band.ratio band.type band.response band.harmonic band.gains serial normalize pan_law morph channels count fundamental_hz
+    MB::Sound::GraphNode::DbShaper: point.level
+    MB::Sound::GraphNode::Wavesets: shuffle shuffle_span shuffle_max average divide replace interpolate group min max hysteresis stretch
     MB::Sound::Envelope: release_at loop hold sensitivity velocity_range velocity_scale legato octaves retrigger hold_last gate trigger velocity choke lift
     MB::Sound::Notes::Glide: from overshoot shape cycles legato resume marks
     MB::Sound::Tone: wave_type frequency amplitude phase width phase_mod feedback feedback_gain gain reset noise sync sync_ratio soft_sync keep_dc clean free keep_feedback feedback_dc pivot interpolation scan_wrap random_phase start_cycles fm_index seed noise_seed table lock
@@ -89,14 +100,11 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   PENDING_BUILDERS = %w[
     MB::Sound::Bass808
     MB::Sound::Boom
-    MB::Sound::GraphNode::Chebyshev
-    MB::Sound::GraphNode::DbShaper
     MB::Sound::GraphNode::Phaser
     MB::Sound::GraphNode::Reverb
     MB::Sound::GraphNode::RoomSmash
     MB::Sound::GraphNode::Rotary
     MB::Sound::GraphNode::TapeEcho
-    MB::Sound::GraphNode::TornWoofer
     MB::Sound::Sample::Lofi
     MB::Sound::Struck
   ].freeze
@@ -106,7 +114,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
       m.name&.start_with?('MB::Sound') && m.singleton_class.include?(MB::Sound::Presettable) && m.preset_family_name && !m.preset_params.empty?
     }.to_h { |m|
       file = m.singleton_methods(false).filter_map { |n| m.method(n).source_location&.first }.concat([Object.const_source_location(m.name)&.first]).compact.uniq
-      [m.name, file.any? { |f| File.file?(f) && File.read(f).include?('BuilderSection.new(') }]
+      [m.name, file.any? { |f| File.file?(f) && File.read(f).include?('BuilderSection.new(') } || (m.respond_to?(:declared) && !m.declared.empty?)] # (or the node declares them itself)
     }
   end
 

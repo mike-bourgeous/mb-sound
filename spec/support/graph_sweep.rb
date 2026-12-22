@@ -990,6 +990,19 @@ module GraphSweep
         }
       }],
 
+      ['resonate with its settings as cells (BuilderSection, a turning beat)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          (c.sig * 0.02).resonate(:gong, 131.3, decay: 0.3, spread: 0.7) + (c.sig(220) * 0.02).resonate(:bowl, c.mod(200, 300), glide: 3, glide_time: 0.1)
+        }
+      }],
+
+      # Mixers whose positions rest in Constants, as in knobs (held numbers
+      # in Plan::Op::PanGain)
+      ['mixers at rest in constants (held pans and widths)', ->(c) {
+        l, r = c.stereo_sig.balance(0.3.constant, law: :add_channels).balance(-0.2.constant, law: :balance_3db).width(0.6.constant).to_a
+        c.sig.pan(-0.4.constant, law: :minus_4_5db).mixdown + l + r
+      }],
+
       # A strip's offset added after its wires (knobs fixes 2: the printer
       # read a Mixer's constant there, 0 for a strip, so night_bus's
       # `sig4 + 1` and tunnel_vision's `... + lfo * 1.5 + 3.5` saved as

@@ -314,7 +314,7 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
       expect(g.node_binds(s, :pad, i)[:cutoff].line).to eq('bind :pad, lp1: :cutoff, nth: 1')
       expect(g.node_binds(s, :pad, i)[:cutoff].knob).to eq(:"pad/fx/cutoff")
       j = info.nodes.index { |n| n.section == :filter }
-      expect(g.node_binds(s, :pad, j)[:cutoff].line).to eq('bind :pad, lp1: :cutoff') # (the patch's own: bound as before)
+      expect(g.node_binds(s, :pad, j)[:cutoff]).to be_nil # (the patch's own is a knob already: live knobs M5)
 
       graph = s.arrangement.idle_graph(:pad)
       expect(s.arrangement.idle_graph(:pad)).to equal(graph)

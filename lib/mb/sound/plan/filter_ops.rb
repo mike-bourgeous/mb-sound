@@ -108,6 +108,9 @@ module MB
             Filter::Cookbook::FILTER_TYPE_IDS.fetch(@filter.filter_type)
           end
 
+          # (the type, the op's last word)
+          def live_words = { 6 => type_id }
+
           def run_ruby(env, count)
             env[@dst] = @filter.dynamic_process(Numo::SFloat.cast(env.fetch(@a)).dup, cutoff: env.fetch(@cutoff), quality: env.fetch(@quality))
           end

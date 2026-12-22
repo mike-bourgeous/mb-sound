@@ -68,48 +68,77 @@ module MB
         # (p + 1) * (float)(pi / 4), :linear (1 - p) * 0.5 or (p + 1) * 0.5,
         # :minus_4_5db those to the (float)0.75 power, or :balance
         # (PanLaws.balance) cos or sin of the angle times (float)sqrt(2),
-        # clipped to 0..1.  +side+ is 0 (left) or 1 (right).  Moving pans,
+        # clipped to 0..1.  +side+ is 0 (left) or 1 (right).  A stereo law
+        # (STEREO: ChannelMixer::Balance's, PanLaws.stereo) has a side per cell
+        # of its matrix (row times 2 plus column), and :width
+        # (ChannelMixer::Width) a gain for the same side and one for the other.
+        # A position that holds a number (GraphNode::Held) gives exactly the
+        # gain that number does, unless +held+ is false.  Moving pans,
         # balances, and unison spreads multiply their inputs by these
         # (plan-fusion-2).  The mirror is PanLaws itself.
         class PanGain < Base
           # Law numbers (Kernels.pan's, plus :balance).
-          LAWS = { equal_power: 0, linear: 1, minus_4_5db: 2, balance: 3 }.freeze
+          LAWS = { equal_power: 0, linear: 1, minus_4_5db: 2, balance: 3, width: 4 }.freeze
 
-          attr_reader :a, :law, :side, :scale
+          # Law numbers of the stereo laws (ChannelMixer::Balance's).
+          STEREO = { balance_0db: 5, balance_3db: 6, balance_6db: 7, add_channels: 8, constant_power: 9, balance: 10 }.freeze
 
-          def initialize(dst, node, a, law, side, scale: nil)
+          attr_reader :a, :side, :scale, :stereo
+
+          # The law's name: a mixer's, which may turn (its option :law).
+          def law = @law.is_a?(Symbol) ? @law : @law.option(:law)
+
+          # Added to a law's number for +held: false+ (PAN_NEVER_HELD in C).
+          NEVER_HELD = 16
+
+          def initialize(dst, node, a, law, side, scale: nil, stereo: false, held: true)
             super(dst, node)
             raise Unsupported.new(node, 'a complex pan position') if a.complex?
             raise Unsupported.new(node, 'a constant pan position') unless a.is_a?(Value)
-            raise ArgumentError, "Unknown pan law #{law.inspect}" unless LAWS.include?(law)
-            raise ArgumentError, 'The pan side must be 0 or 1' unless side == 0 || side == 1
+            name = law.is_a?(Symbol) ? law : law.option(:law)
+            raise ArgumentError, "Unknown pan law #{name.inspect}" unless (stereo ? STEREO : LAWS).include?(name)
+            raise ArgumentError, "The pan side must be 0 to #{stereo ? 3 : 1}" unless (0..(stereo ? 3 : 1)).cover?(side)
             raise ArgumentError, 'The pan scale must be a real number' unless scale.nil? || (scale.is_a?(Numeric) && scale.real?)
 
             @a = a
             @law = law
             @side = side
             @scale = scale
+            @stereo = stereo
+            @held = held
           end
 
-          def law_id = LAWS.fetch(@law)
+          def law_id = (@stereo ? STEREO : LAWS).fetch(law) + (@held ? 0 : NEVER_HELD)
+
+          # (the law, the op's third operand: an option of its mixer)
+          def live_words = { 3 => law_id }
 
           def operands = [@a]
 
           def expression
             pos = @scale ? "#{MB::M.sigfigs(@scale, 4)} * #{@a}" : @a.to_s
-            "pan_#{@side == 0 ? 'left' : 'right'}_#{@law}(#{pos})"
+            side = @stereo ? "cell_#{@side / 2}#{@side % 2}" : (@side == 0 ? 'left' : 'right')
+            "pan_#{side}_#{law}(#{pos})"
           end
 
           def opcode = :pan_gain
 
           def run_ruby(env, count)
-            pos = env.fetch(@a)
-            pos = pos[0...count] if pos.length > count
+            pos = (@held && held_number(env, @a)) || env.fetch(@a)
+            pos = pos[0...count] if pos.is_a?(Numo::NArray) && pos.length > count
             pos = @scale * pos if @scale
-            laws = GraphNode::ChannelMixer::PanLaws
-            gains = @law == :balance ? laws.balance(pos) : laws.gains(@law, pos)
-            env[@dst] = Numo::SFloat.cast(gains[@side])
+            g = cell(pos)
+            env[@dst] = g.is_a?(Numo::NArray) ? Numo::SFloat.cast(g) : Numo::SFloat.new(count).fill(g)
           end
+
+          # This side's gain for position +pos+, a number or a buffer.
+          def cell(pos)
+            laws = GraphNode::ChannelMixer::PanLaws
+            return laws.stereo(law, pos)[@side / 2][@side % 2] if @stereo
+            return GraphNode::ChannelMixer::Width.gains(pos)[@side] if law == :width
+            (law == :balance ? laws.balance(pos) : laws.gains(law, pos))[@side]
+          end
+          private :cell
         end
 
         # Output +index+ (1 and up) of a multi-output region (see
@@ -168,8 +197,8 @@ module MB
       class Builder
         # One side's gain (+side+ 0 left, 1 right) of pan law +law+ for the
         # position +a+ (times +scale+ if given); see Op::PanGain.
-        def pan_gain(a, law, side, scale: nil)
-          emit(Op::PanGain.new(value(:real), node, self[a], law, side, scale: scale))
+        def pan_gain(a, law, side, scale: nil, stereo: false, held: true)
+          emit(Op::PanGain.new(value(:real), node, self[a], law, side, scale: scale, stereo: stereo, held: held))
         end
       end
     end
