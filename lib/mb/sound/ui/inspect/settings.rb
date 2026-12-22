@@ -78,7 +78,7 @@ module MB
             'GraphNode::Flanger' => PHASER, 'GraphNode::PhaserSettings' => PHASER,
             'GraphNode::ChorusSettings' => [%i[rate depth mix dry wet]],
             'GraphNode::TremoloSettings' => [%i[rate depth mix]],
-            'GraphNode::Rotary' => [%i[speed mix], %i[horn drum]],
+            'GraphNode::RotarySettings' => [%i[speed mix], %i[horn drum]],
             'GraphNode::FrequencyShifter' => [%i[mix], %i[hz]],
             'GraphNode::FreqShiftSettings' => [%i[mix], %i[hz]],
 

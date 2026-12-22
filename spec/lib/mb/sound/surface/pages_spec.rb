@@ -54,6 +54,17 @@ RSpec.describe('the front pages', :aggregate_failures) do
 
   # (his ambient case: `bow` and `overtone` sat behind the levels of the
   # mixers and the envelopes written before them)
+  # (rotary's settings moved to a module of their own and lost their columns)
+  it 'has main settings for classes and builders that exist' do
+    gone = MB::Sound::UI::Inspect::Settings::MAIN.filter_map { |name, _|
+      c = name.split('::').inject(MB::Sound) { |m, n| m&.const_get(n, false) if m&.const_defined?(n, false) }
+      next name if c.nil?
+      # (a builder's module holds its param lines; a class whose builder has them doesn't)
+      name if c.is_a?(Class) && MB::Sound::GraphNode.const_defined?("#{name.split('::').last}Settings", false)
+    }
+    expect(gone).to eq([])
+  end
+
   it "puts an instrument's bow and overtone before the levels, amounts, and envelopes inside it" do
     make = lambda do
       MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop) do |c|
