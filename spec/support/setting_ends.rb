@@ -227,7 +227,14 @@ module SettingEnds
         goes = k0&.cell && (k0.spec.choices? || k0.spec.range.cover?(number))
         sess.turn(:"x/#{path}", number, smooth: 0) if goes
       }
-      turned = SettingStates.play(code, [[SettingStates::LOOP, turn], STEPS[1]], planned: planned)[0]
+      begin
+        turned = SettingStates.play(code, [[SettingStates::LOOP, turn], STEPS[1]], planned: planned)[0]
+      rescue MB::Sound::Arrangement::PatchCheck::PatchError
+        # (a guessed keyword the call doesn't take beside its others, a clip
+        # without its feedback mode: no code to turn from)
+        raise unless guess
+        goes = false
+      end
       turned = nil unless goes
     end
     Result.new(kind: :played, level: plain[1].abs.max, rest: held.zip(plain).map { |a, b| apart.(a, b) }.max,
