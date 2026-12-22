@@ -350,6 +350,18 @@ RSpec.describe MB::Sound::Library::Generators do
       expect(gens.origin(m).entry.name).to eq(:techno_chain)
     end
 
+    # (live knobs fix round 3: `bg :x, L.gen.beat.house.call.loop` played on
+    # the soft saw, as any transform of a generator's clip did)
+    it 'keep their instrument through clip transforms' do
+      beat = MB::Sound::L.gen.beat.house(seed: 3)
+      expect(gens.instrument(beat)).to eq(:tr909)
+      expect(gens.instrument(beat.loop)).to eq(:tr909)
+      expect(gens.instrument(beat.swing(0.6).loop)).to eq(:tr909)
+      expect(gens.instrument(beat.morph(:rock).loop)).to eq(:tr909)
+      expect(gens.instrument(MB::Sound.seq(MB::Sound::C3).loop)).to be_nil
+      expect(MB::Sound::Playable.graph(beat.loop).description.to_s).to start_with('tr909: ')
+    end
+
     it 'take keywords only, with did-you-mean for typos, and words with arguments call their entry' do
       expect { MB::Sound::L.gen.beat.techno(enrgy: 0.3) }.to raise_error(ArgumentError, /unknown keyword enrgy:.*energy:/m)
       expect { MB::Sound::L.gen.beat.techno.(3) }.to raise_error(ArgumentError, /takes its params as keywords/)
@@ -417,6 +429,12 @@ RSpec.describe MB::Sound::Library::Generators do
       expect(got.abs.max).to be > 0.001
       expect(got).to eq(ref)
       expect(other).not_to eq(got)
+
+      # (a transformed clip too, as `L.gen.beat.house.call.loop`)
+      _, got = run(:drums, -> { MB::Sound.track(:drums, MB::Sound::L.gen.beat.techno.().loop) })
+      _, ref = run(:drums, -> { MB::Sound.track(:drums, MB::Sound::L.gen.beat.techno.().loop, :tr909) })
+      expect(got.abs.max).to be > 0.01
+      expect(got).to eq(ref)
 
       _, got = run(:bass, -> { MB::Sound.track(:bass, MB::Sound::L.gen.acid_rhythm(seed: 2)) })
       _, ref = run(:bass, -> { MB::Sound.track(:bass, MB::Sound::L.gen.acid_rhythm(seed: 2), :acid) })
