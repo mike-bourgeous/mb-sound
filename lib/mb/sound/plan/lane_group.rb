@@ -23,6 +23,13 @@ module MB
       # run alone; members sampled while the group is gathering (a member
       # reading another member's output) run as soon as they're asked for.
       #
+      # A member that ended (gave nil) leaves the runs until its owner
+      # regroups, and runs alone when read.  An ended node keeps no frame, so
+      # each of its readers asks again in the same block; a member read twice
+      # otherwise means a new block, and every such read ran the group again,
+      # moving the members still sounding blocks ahead (unison-crash-1: the
+      # last voices of a unison synth while earlier ones had ended).
+      #
       # With the :plan_lanes kernel in Ruby (MB::Sound::Kernels), each
       # member runs its program's mirror.
       class LaneGroup
@@ -49,6 +56,7 @@ module MB
           @n = Array.new(members.length)
           @results = Array.new(members.length)
           @delivered = Array.new(members.length, true)
+          @alone = Array.new(members.length, false) # ended (see the class description)
           @count = nil
           @running = false
           @dissolved = false
@@ -79,6 +87,9 @@ module MB
         def sample(region, count)
           idx = @index[region]
           return region.sample_alone(count) if idx.nil?
+
+          # (its end is delivered first, if the group computed it)
+          return sample_ended(region, idx, count) if @delivered[idx] && left?(region, idx)
 
           if @running
             return sample_during_run(region, idx, count)
@@ -207,6 +218,25 @@ module MB
 
         private
 
+        # True if member +idx+ (+region+) ended and so left the runs.  Its
+        # region may have ended before this group was made.
+        def left?(region, idx)
+          @alone[idx] ||= region.ended?
+        end
+
+        # A read of a member that left the runs: only it advances, as
+        # unfused.  (Its output buffers alternate as in #run.)
+        def sample_ended(region, idx, count)
+          region.swap_out!
+          note_result(region, region.sample_alone(count))
+        end
+
+        # Notes whether +region+ ended with +result+, which it returns.
+        def note_result(region, result)
+          region.note_ended(result.nil?)
+          result
+        end
+
         # A member asked for while the group is gathering (an input of
         # another member): runs it now.
         def sample_during_run(region, idx, count)
@@ -222,7 +252,7 @@ module MB
             @results[idx] = region.finish(@n[idx], count)
           when nil
             @status[idx] = :done
-            @results[idx] = region.sample_alone(count)
+            @results[idx] = note_result(region, region.sample_alone(count))
           when :gone
             sample_gone(region, idx, count)
           end
@@ -242,7 +272,7 @@ module MB
           @status[idx] = :replacing
           inst = region.installation
           inst.rebuild if inst.stale?
-          @results[idx] = region.installed? ? region.sample_alone(count) : region.root_sample(count)
+          @results[idx] = note_result(region, region.installed? ? region.sample_alone(count) : region.root_sample(count))
           @status[idx] = :done
         end
 
@@ -258,6 +288,14 @@ module MB
           begin
             i = 0
             while i < members.length
+              if left?(members[i], i)
+                status[i] = :done
+                @results[i] = nil
+                @delivered[i] = true
+                i += 1
+                next
+              end
+
               status[i] = nil
               @delivered[i] = false
               # Write this block's outputs into each member's other buffer
@@ -293,7 +331,7 @@ module MB
                     ready << i
                   else
                     status[i] = :done
-                    @results[i] = r.result
+                    @results[i] = note_result(r, r.result)
                   end
                 end
               end

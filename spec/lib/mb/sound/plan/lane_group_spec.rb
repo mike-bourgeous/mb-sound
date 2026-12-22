@@ -214,6 +214,27 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
     MB::Sound::Plan.enabled = true
   end
 
+  # unison-crash-1: an ended node gives nil to each of its readers, and the
+  # group took every such read for a new block, so with one lane over, the
+  # lanes still sounding ran several blocks for each one played.
+  it 'runs once a block after a member ended, however often the ended one is read' do
+    ring = ->(ends) { PlanSpecHelpers::Source.new(seed: 2, ends_at: ends) * PlanSpecHelpers::Source.new(seed: 3) * 0.5 }
+    graphs = [ring.(256), ring.(nil), ring.(nil)]
+    ref = [ring.(256), ring.(nil), ring.(nil)]
+    groups = MB::Sound::Plan::LaneGroups.new(graphs.map { |g| MB::Sound::Plan.install(g, lanes: false) })
+    group = groups.groups.fetch(0)
+    expect(group.members.length).to eq(3)
+    6.times do |i|
+      groups.check
+      # (the first lane read again and again, as by the outputs of a unison)
+      first = graphs[0].sample(128)&.dup
+      expect(first).to eq(ref[0].sample(128)), "block #{i}"
+      3.times { expect(graphs[0].sample(128)).to be_nil } if first.nil?
+      graphs[1..].zip(ref[1..]) { |g, r| expect(g.sample(128)).to eq(r.sample(128)), "block #{i}" }
+    end
+    expect(group.runs).to be <= 6
+  end
+
   describe 'regions of one installation' do
     # A stereo patch whose channels have the same shape (different
     # constants), and a third channel of another shape
