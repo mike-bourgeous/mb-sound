@@ -169,7 +169,6 @@ RSpec.describe(MB::Sound::GraphNode::FrozenView) do
       'plan/installation.rb#watch' => 'compares graph nodes, not buffers',
       'plan/loop.rb#same_value?' => 'compares generations too (FrozenView.generation)',
       'session/racks.rb#used' => 'compares racks, not buffers',
-      'synth.rb#initialize' => 'compares Notes objects, not buffers',
     }.freeze
 
     it 'finds no other method' do
