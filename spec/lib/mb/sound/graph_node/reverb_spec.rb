@@ -867,4 +867,28 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     rev = MB::Sound.silence(0.05).and_then(MB::Sound.silence(0)).reverb(:hall, extra_time: 0)
     expect(Array.new(10) { rev.sample(800) }.last).to be_nil
   end
+
+  # (`reverb(:plate, shimmer: 0.2)` was 300 times full scale after 2 s: below
+  # about 20 Hz the shimmer's grains add to the loop's own sound in step)
+  describe 'a shimmer added to a preset' do
+    # The peak of each of +seconds+ seconds of a struck chord into +options+.
+    peaks = lambda { |seconds, *preset, **options|
+      MB::Sound.seed(5)
+      x = [110.0, 164.8, 220.0].sum { |f| f.hz.saw.at(0.15) } * MB::Sound.adsr(0.005, 0.3, 0.3, 0.2, hold: 0.8)
+      r = x.reverb(*preset, mix: 0.6, **options)
+      Array.new(seconds) { (r.sample(48000) || [0.0]).then { |b| Numo::SFloat.cast(b).abs.max } }
+    }
+
+    # (the ones that ran away soonest every day, every preset in the slow tier)
+    MB::Sound::GraphNode::Reverb.presets.each_key do |name|
+      it "never grows without end: #{name}", slow: !%i[plate hall].include?(name) do
+        still = peaks.(2, name).max
+        [0.05, 0.2, 0.5, 1.0].each do |shimmer|
+          p = peaks.(8, name, shimmer: shimmer)
+          expect(p.max).to be < 3 * [still, 0.1].max, "shimmer #{shimmer}: #{p.map { |x| x.round(3) }}"
+          expect(p.last).to be <= p.first, "shimmer #{shimmer} still grows: #{p.map { |x| x.round(3) }}"
+        end
+      end
+    end
+  end
 end

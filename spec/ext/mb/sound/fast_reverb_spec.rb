@@ -47,7 +47,7 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       diff_shift_scale: Array.new(sn) { |i| (i.even? ? -1.0 : 1.0) * (1 + 0.05 * i) },
       shift_drain: drain,
       shift_top: top ? MB::Sound::Filter::Cookbook.new(:lowpass, 48000, 22000, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
-      shift_low: low ? MB::Sound::Filter::Cookbook.new(:highpass, 48000, low, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
+      low_hz: low.to_f, shift_low: low ? MB::Sound::Filter::Cookbook.new(:highpass, 48000, low, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
       low_always: low_always,
       shift_hold_boost: hold_boost,
       shift_hold_limit: hold_limit,
@@ -114,6 +114,21 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     [0, 1, 2].each do |mode|
       compare(config(fdn_mod: true, drive_mode: mode), params(depth: 2, rate: 50, lowpass: 3000, highpass: 120, drive: 3, shimmer: 0.6, shimmer_ratio: 2.0, crush: 6, stretch: 1.3))
     end
+  end
+
+  it "keeps a shimmer's loop from growing, as its mirror does, and leaves one that dies away alone" do
+    loud = { gain: Array.new(4, 0.995) }
+    # (grains that repeat in step with the loop, from the start and turned up
+    # while a tail plays; modulated; frozen; with a highpass, no drain)
+    ends = [
+      compare(config.merge(loud), params(shimmer: 0.5, shimmer_ratio: 1.0), blocks: [1500] * 6),
+      compare(config.merge(loud), ->(n) { params(shimmer: n == 1500 ? 0 : 0.3, shimmer_ratio: 1.0) }, blocks: [1500] + [1501] * 5),
+      compare(config(fdn_mod: true).merge(loud), params(shimmer: 0.6, shimmer_ratio: 1.0, depth: 1, rate: 3), blocks: [1500] * 6),
+      compare(config.merge(loud), ->(n) { params(shimmer: 0.5, shimmer_ratio: 1.0, freeze: n == 1500 ? 0 : 1) }, blocks: [1500] + [1501] * 5),
+      compare(config.merge(loud), params(shimmer: 0.5, shimmer_ratio: 1.0, highpass: 200), blocks: [1500] * 6),
+    ]
+    # (without the guard they passed 1e6 here)
+    expect(ends.map { |c| c.map { |v| v[-1500..].abs.max }.max }).to all(be < 100)
   end
 
   it 'matches the Ruby mirror with per-line damping, freeze, and parameter buffers' do
