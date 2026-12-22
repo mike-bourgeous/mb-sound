@@ -14,7 +14,10 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   KNOB_SETTINGS = YAML.load_file(File.expand_path('../../../../support/knob_settings.yml', __dir__)).freeze
 
   # The census's holder for a class, where its name isn't the class's own.
-  HOLDERS = { 'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide' }.freeze
+  HOLDERS = {
+    'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide',
+    'MB::Sound::Filter::SVF' => 'Filter DSL (Filter::SVF via SampleWrapper)',
+  }.freeze
 
   # Constructor arguments that are wiring in any class.
   PLUMBING = %i[input source sample_rate].freeze

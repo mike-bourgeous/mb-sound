@@ -177,7 +177,7 @@ module MB
               )
               inputs = { cutoff: cutoff, quality: quality }
               inputs[:gain] = gain_node if gain_node
-              MB::Sound::Filter::SampleWrapper.new(f, self, inputs: inputs)
+              MB::Sound::Filter::SampleWrapper.new(f, self, inputs: inputs, resonance: resonance)
             end
 
           when f.is_a?(MB::Sound::Filter::Cookbook) || f.is_a?(MB::Sound::Filter::SVF)

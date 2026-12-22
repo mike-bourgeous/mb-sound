@@ -130,6 +130,9 @@ module MB
             end
 
             def opcode = :svf
+
+            # The kernel's number for the filter's type.
+            def type_id = @filter.type_id
           end
 
           # A direct form biquad (Filter::Cookbook, `structure: :biquad`) on
@@ -152,6 +155,8 @@ module MB
             end
 
             def opcode = :biquad
+
+            def type_id = Filter::Cookbook::FILTER_TYPE_IDS.fetch(@cookbook.filter_type)
 
             # The Cookbook's state for check mode (see
             # GraphNode::FeedbackLoop#snapshot).
@@ -550,6 +555,7 @@ module MB
             scalars = []
             objects = []
             @setting_places = [] # ([op, its settings' place in the scalars]: #refresh_settings)
+            type_places = [] # ([op, the word of its filter's type, in +body+'s entry])
             sc = ->(*v) { scalars.concat(v.map(&:to_f)); scalars.length - v.length }
             live = ->(op) { sc.(*op.live_settings).tap { |at| @setting_places << [op, at] } }
             reg = ->(v) { @reg.fetch(v) }
@@ -628,8 +634,9 @@ module MB
                 cb = op.cookbook
                 objects << cb
                 params = [op.cutoff, op.quality].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
+                type_places << [op, body.length, 6]
                 body << [OPCODES[:biquad], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
-                         Filter::Cookbook::FILTER_TYPE_IDS.fetch(cb.filter_type), sc.(cb.sample_rate, cb.db_gain.nil? ? Float::NAN : cb.db_gain)]
+                         op.type_id, sc.(cb.sample_rate, cb.db_gain.nil? ? Float::NAN : cb.db_gain)]
               when Plan::Op::FourPole
                 objects << op.filter
                 params = [op.cutoff, op.resonance].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.parts[0].to_f) : reg.(v) }
@@ -644,8 +651,9 @@ module MB
               when Op::Svf
                 objects << op.filter.instance_variable_get(:@state)
                 params = [op.cutoff, op.quality, op.gain].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
+                type_places << [op, body.length, 7]
                 body << [OPCODES[:svf], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
-                         op.filter.type_id, sc.(op.filter.sample_rate)]
+                         op.type_id, sc.(op.filter.sample_rate)]
               when Op::DelayRead
                 body << [OPCODES[:dread], reg.(op.dst), ring_index.fetch(op.ring)]
               when Op::LoopHistory
@@ -660,21 +668,43 @@ module MB
 
             in_regs = @inputs.map { |op| reg.(op.dst) }
             par_regs = @params.map { |op| reg.(op.dst) }
-            words = [@reg.length, reg.(@output), @inputs.length, @params.length, @rings.length, @histories.length,
-                     *in_regs, *par_regs, *@ring_slots, *@hist_slots, *body.flatten]
+            head = [@reg.length, reg.(@output), @inputs.length, @params.length, @rings.length, @histories.length,
+                    *in_regs, *par_regs, *@ring_slots, *@hist_slots]
+            words = [*head, *body.flatten]
+            starts = [head.length]
+            body.each { |b| starts << starts.last + b.length }
+            @type_places = type_places.map { |op, entry, i| [op, starts[entry] + i] }
 
             @fused = fused
             @lowered = [Numo::Int32.cast(words), Numo::DFloat.cast(scalars.empty? ? [0.0] : scalars), objects]
           end
 
           # Writes the ops' settings as their nodes hold them now into the
-          # lowered scalars, as Plan::Program#refresh_settings does for a
-          # region.
+          # lowered scalars and filter types, as Plan::Program#refresh_settings
+          # does for a region.  A filter that now passes something else moves
+          # the loop's pitch: its analysis starts again.
           def refresh_settings
             return if @lowered.nil?
 
-            scalars = @lowered[1]
-            @setting_places.each { |op, at| op.live_settings.each_with_index { |v, i| scalars[at + i] = v.to_f } }
+            words, scalars, = @lowered
+            other = false
+            @setting_places.each do |op, at|
+              op.live_settings.each_with_index { |v, i|
+                next if scalars[at + i] == v.to_f
+                other ||= op.is_a?(Plan::Op::FourPole)
+                scalars[at + i] = v.to_f
+              }
+            end
+            @type_places.each do |op, at|
+              next if words[at] == op.type_id
+              words[at] = op.type_id
+              op.filter.filter_type = op.cookbook.filter_type if op.is_a?(Op::Biquad)
+              other = true
+            end
+            return unless other
+
+            @svf_coefs = @pitch_code = @pc_have = nil
+            @lat_key = @lat_hit = nil
           end
 
           # Runs +count+ samples in C: +inputs+ (SFloat buffers, in #inputs
