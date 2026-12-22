@@ -249,6 +249,36 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       end
     end
 
+    it 'works a number out from several resting settings once, not once a block' do
+      calls = 0
+      derived = nil
+      builder = Module.new do
+        extend MB::Sound::Presettable
+        param :a, 0.5, range: 0.0..2.0, description: 'a number'
+        param :b, 0.5, range: 0.0..8.0, description: 'another'
+        define_singleton_method(:build) do |input|
+          cells = MB::Sound::GraphNode::BuilderSection.new(self, :two, input)
+          a = cells.live(:a, 0.6)
+          b = cells.live(:b, 3.0)
+          derived = cells.derive(a, b) { |x, y| calls += 1; x * 0.7 / y }
+          cells.built(input * derived)
+        end
+      end
+      s = playing(nil, blocks: 10, patch: ->(c) { builder.build(MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }) })
+      expect(derived.plan_param_state.to_a).to eq([1, 0.6 * 0.7 / 3.0])
+      expect { play(s, 10) }.not_to(change { calls })
+      run(s) { turn :'x/two/b', 5.0 }
+      play(s, 4)
+      expect(derived.plan_param_state.to_a).to eq([1, 0.6 * 0.7 / 5.0])
+      expect { play(s, 10) }.not_to(change { calls })
+      run(s) { wire :'x/two/a', 3.hz.lfo, 0.3 }
+      play(s, 2)
+      expect(derived.plan_param_state[0]).to eq(0)
+      run(s) { unwire :'x/two/a/lfo' }
+      play(s, 8)
+      expect(derived.plan_param_state.to_a).to eq([1, 0.6 * 0.7 / 5.0])
+    end
+
     it 'moves what it works out from a setting with it: turned, over a length, wired, and unwired, planned as unplanned' do
       nodes_only = MB::Sound::GraphNode::BuilderSection.instance_method(:derive)
       run_of = ->(planned, derived) {

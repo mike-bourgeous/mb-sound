@@ -8,31 +8,38 @@ module MB
       # While every source rests it is the block's number for theirs, exactly
       # as worked out from written numbers (GraphNode::Held); while one
       # moves, the block on its samples; while a Setting passes a signal
-      # through, the block's nodes.  (BuilderSection::Derived is this for one
-      # Setting.)
+      # through, the block's nodes.  (Nodes alone are a float32 step off at
+      # rest: 1 - 0.6 in float32 isn't 0.4's.)
       #
       #     step = FromHeld.new(bits, sample_rate: rate) { |b| 0.5 ** (b - 1) }
       #
-      # Worked out from one knob, it holds for plans as the knob does: they
-      # read its number in C, with no Ruby call a block (Mirror).
+      # A builder makes one with BuilderSection#derive.  It holds for plans
+      # as its knobs do: while all of them rest they read its number in C,
+      # with no Ruby call a block (Mirror).
       #
       # +sources+ are knobs' readers (this node's alone: one reads each block
       # once), a builder's Settings (BuilderSection#live), or numbers.
       class FromHeld < Constant
         # What a Session's knob tells of its state each span
         # (Knob#add_state_mirror), passed to the node while it lives: a knob
-        # outlives the graphs that read it.
+        # outlives the graphs that read it.  One for each source.
         class Mirror
-          def initialize(node, knob)
+          attr_reader :knob
+
+          def initialize(node, index, knob)
             @node = WeakRef.new(node)
+            @index = index
             @knob = knob
           end
 
           def mirror(state)
-            @node.__getobj__.knob_state(self, state)
+            @node.__getobj__.knob_state(self, @index, state)
           rescue WeakRef::RefError
             @knob.remove_state_mirror(self)
           end
+
+          # True once the node left with its graph.
+          def gone? = !@node.weakref_alive?
         end
 
         def initialize(*sources, sample_rate:, &number)
@@ -44,10 +51,10 @@ module MB
           @readers = sources.map { |s| s if s.is_a?(Knob::Reader) } # (its own reader of a Setting's knob)
           @now = Array.new(sources.length)
           @nodes = nil
-          @param_state[0] = 0 # (asked every block: #plan_param, unless a knob holds: #knob_state)
-          @mirror = nil
-          @mirrored = nil # (the knob @mirror is on)
-          @state_from = nil
+          @param_state[0] = 0 # (asked every block: #plan_param, unless every knob holds: #knob_state)
+          @mirrors = Array.new(sources.length)
+          @states = Array.new(sources.length) # (each source's number while it holds for the span, else nil)
+          @state_from = nil                   # (the numbers @param_state[1] is worked out from)
           sources.each { |s| s.derives(self) if s.is_a?(BuilderSection::Setting) }
           source_changed
         end
@@ -55,7 +62,8 @@ module MB
         # What the block works out changed: it is asked again.
         def changed!
           @from = Array.new(@inputs.length)
-          @param_state[1] = @number.(@state_from).to_f if @param_state[0] == 1
+          @state_from = nil
+          hold_state
         end
 
         def self.number(s)
@@ -73,38 +81,54 @@ module MB
           through = @inputs.any? { |s| s.is_a?(BuilderSection::Setting) && s.through? }
           @nodes = through ? (@nodes || Recipe.quietly { @number.(*@inputs) }.get_sampler) : nil
           @nodes.sample_rate = @sample_rate if @nodes && @nodes.sample_rate != @sample_rate
-          mirror_knob
+          mirror_knobs
           Plan.changed(self, structure: true) unless was.equal?(@nodes)
         end
 
-        # Mirrors its one knob's state (see the class).
-        def mirror_knob
-          s = @inputs.length == 1 && @nodes.nil? ? @inputs[0] : nil
-          k = s.is_a?(Knob::Reader) ? s.knob : s.is_a?(BuilderSection::Setting) ? s.following : nil
-          return if k.equal?(@mirrored)
-          @mirrored&.remove_state_mirror(@mirror)
+        # Mirrors its knobs' states (see the class).
+        def mirror_knobs
           @param_state[0] = 0
-          @mirrored = k
-          @mirror = k && Mirror.new(self, k)
-          k&.add_state_mirror(@mirror)
-        end
-        private :mirror_knob
-
-        # The state of the knob it is worked out from: [1, number] while it
-        # holds for the span, else 0 (Knob#plan_param_state).
-        def knob_state(mirror, state)
-          return unless mirror.equal?(@mirror)
-          if state[0] == 1
-            v = state[1]
-            unless v.eql?(@state_from)
-              @state_from = v
-              @param_state[1] = @number.(v).to_f
+          @inputs.each_with_index do |s, i|
+            k = s.is_a?(Knob::Reader) ? s.knob : s.is_a?(BuilderSection::Setting) ? s.following : nil
+            k = nil if @nodes
+            unless k.equal?(@mirrors[i]&.knob)
+              @mirrors[i]&.then { |m| m.knob.remove_state_mirror(m) }
+              @states[i] = nil
+              @mirrors[i] = k && Mirror.new(self, i, k)
+              k&.add_state_mirror(@mirrors[i])
             end
-            @param_state[0] = 1
-          else
-            @param_state[0] = 0
+            # (a Setting no knob turns is asked every block: its number can be
+            # set from outside)
+            @states[i] = s if s.is_a?(Numeric)
           end
+          hold_state
         end
+        private :mirror_knobs
+
+        # The state of the knob source +index+ reads: [1, number] while it
+        # holds for the span, else 0 (Knob#plan_param_state).
+        def knob_state(mirror, index, state)
+          return unless mirror.equal?(@mirrors[index])
+          @states[index] = state[0] == 1 ? state[1] : nil
+          hold_state
+        end
+
+        # Works out what plans read in C, if every source holds.
+        def hold_state
+          i = 0
+          same = !@state_from.nil?
+          while i < @states.length
+            return @param_state[0] = 0 if @nodes || (v = @states[i]).nil?
+            same &&= v.eql?(@state_from[i])
+            i += 1
+          end
+          unless same
+            @state_from = @states.dup
+            @param_state[1] = @number.(*@state_from).to_f
+          end
+          @param_state[0] = 1
+        end
+        private :hold_state
 
         def sources
           return { value: @nodes } if @nodes
@@ -117,6 +141,10 @@ module MB
         end
 
         def held_value = @held
+
+        # The number it is worked out to now, as a turn left its sources, or
+        # nil while a signal passes through.
+        def held_number = @nodes ? nil : @number.(*@inputs.map { |s| FromHeld.number(s) }).to_f
 
         # What it is worked out from, where that is one thing (for panels:
         # Traversable.what_it_reads), or nil.

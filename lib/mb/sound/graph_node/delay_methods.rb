@@ -187,7 +187,7 @@ module MB
 
           # Levels on the loop itself: mixed in C after each block
           # (FeedbackLoop#output_mix), without a Tee and a Mixer
-          if echoes.equal?(loop) && [wet, dry].all? { |v| level?(v) || v.is_a?(BuilderSection::Setting) || v.is_a?(BuilderSection::Derived) } && loop.output_mix(wet, dry)
+          if echoes.equal?(loop) && [wet, dry].all? { |v| level?(v) || v.is_a?(BuilderSection::Setting) || v.is_a?(FromHeld) } && loop.output_mix(wet, dry)
             return loop
           end
 

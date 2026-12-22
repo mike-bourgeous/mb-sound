@@ -411,7 +411,7 @@ module MB
         # True if a param of the loop reads +node+ as the exact number it holds:
         # a knob's reader, or a builder's live setting or what it works out
         # from one.
-        def self.exact?(node) = node.is_a?(Knob::Reader) || node.is_a?(FromHeld) || node.is_a?(BuilderSection::Setting) || node.is_a?(BuilderSection::Derived)
+        def self.exact?(node) = node.is_a?(Knob::Reader) || node.is_a?(FromHeld) || node.is_a?(BuilderSection::Setting)
 
         # What runs inside a feedback loop, for messages.
         LOOP_OPS = 'delays, arithmetic, shapers, SVF and biquad filters, frequency shifters, and lp4/diode ladders run inside loops'

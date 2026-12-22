@@ -76,7 +76,7 @@ module MB
           end
           dry = 1 - amount
           return [dry, amount] if curve == :linear
-          if amount.is_a?(Numo::NArray) # (a block of samples: BuilderSection::Derived)
+          if amount.is_a?(Numo::NArray) # (a block of samples: FromHeld)
             return [(dry * 2).clip(0, 1), (amount * 2).clip(0, 1)] if curve == :balance
             return [dry.clip(0, 1)**0.5, amount.clip(0, 1)**0.5]
           end

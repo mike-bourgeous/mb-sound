@@ -1086,9 +1086,11 @@ module MB
 
         # Readers made for a cable's amount (Knob::AmountReader) that copy
         # this knob's plan state each span (+reader+ #mirror), so they hold
-        # in C as the knob does yet can fade on their own.
+        # in C as the knob does yet can fade on their own; and numbers worked
+        # out from it (FromHeld::Mirror).  Those whose graph is gone leave
+        # here, since a knob at rest never asks them.
         def add_state_mirror(reader)
-          @lock.synchronize { @state_mirrors = (@state_mirrors || []) + [reader] }
+          @lock.synchronize { @state_mirrors = (@state_mirrors || []).reject { |m| m.is_a?(FromHeld::Mirror) && m.gone? } + [reader] }
           reader.mirror(@param_state)
           self
         end

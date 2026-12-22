@@ -68,7 +68,7 @@ module MB
         # does a setting of a builder around this one (a squeeze's time in its
         # compressors' attack), which is that one's to turn.
         def live(name, value)
-          return value if !live? || value.is_a?(Setting) || value.is_a?(Derived)
+          return value if !live? || value.is_a?(Setting) || value.is_a?(FromHeld)
           raise ArgumentError, "#{word} #{name}: no param line declares it (param #{name.inspect}, ... in #{builder})" unless declared.key?(name)
           if ChannelDispatch.per_channel?(value)
             given(name, value.outputs.first) if value.respond_to?(:outputs)
@@ -101,7 +101,7 @@ module MB
         # samples and a node in a unit of its own stay as written.
         def live_time(name, value)
           return value unless live?
-          return live(name, value) if ChannelDispatch.per_channel?(value) || value.is_a?(Setting) || value.is_a?(Derived)
+          return live(name, value) if ChannelDispatch.per_channel?(value) || value.is_a?(Setting) || value.is_a?(FromHeld)
 
           case value
           when Length::Seconds

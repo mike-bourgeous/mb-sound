@@ -48,7 +48,7 @@ module MB
             'GraphNode::Tee' => 'tees', 'GraphNode::Tee::Branch' => 'tees',
             'GraphNode::Constant' => 'constants', 'GraphNode::Knob' => 'knobs', 'GraphNode::Knob::Reader' => 'knobs',
             # (a builder's settings, shown on the builder; live knobs M5)
-            'GraphNode::BuilderSection::Setting' => 'constants', 'GraphNode::BuilderSection::Derived' => 'constants',
+            'GraphNode::BuilderSection::Setting' => 'constants',
             'GraphNode::Knob::AmountReader' => 'knobs', # (a live cable's amount)
             'GraphNode::FromHeld' => 'arithmetic', # (a number worked out from a knob: MidSide widths, laws)
             'Drums::AccentCurve' => 'constants', # (a kit's accent as the power its voices read: the kit's setting)
