@@ -50,6 +50,7 @@ module MB
             # reverbs, voices, and shapes (the shipped instruments' literals)
             room_size: [0.0..1.0], damping: [0.0..1.0], position: [-1.0..1.0], pan_spread: [0.0..1.0], spread: [0.0..1.0],
             amplitude_at: [0.0..1.0], phase_with_phase: [0.0..1.0], width_pwm: [0.0..1.0], curve: [-60.0..60.0],
+            pitch_spread: [0.0..12.0], # (grains: semitones either way)
             beat: [0.0..20.0], glide: [0.0..24.0], highpass: [20.hz..20000.hz], min_gap: [s.(0.0001)..s.(2), :exp],
             h1: [-1.0..1.0], h2: [-1.0..1.0], h3: [-1.0..1.0], h4: [-1.0..1.0], h5: [-1.0..1.0], h6: [-1.0..1.0], h7: [-1.0..1.0], h8: [-1.0..1.0],
             # shapers
@@ -65,6 +66,8 @@ module MB
             duck: { amount: [-60.db..0.db] }, sidechain_duck: { amount: [-60.db..0.db] },
             ride: { target: [-40.0..0.0], start: [-24.db..24.db], range: [0.db..24.db], down: [0.1..30.0, :exp], up: [0.1..30.0, :exp], gate: [0.0..40.0] },
             squeeze: { time: [0.1..10.0, :exp] },
+            # a voice LFO's offset (Notes#lfo: a unipolar one's 0.5)
+            lfo: { constant: [-1.0..1.0] },
             # a compander's ceiling on gains above full scale (dB)
             compand: { over: [-100.0..12.0] },
           }

@@ -208,10 +208,7 @@ RSpec.describe('Inspector entries sweep (live-params-1)', :aggregate_failures) d
   # Instruments whose idle graph doesn't build (nothing to list), with why.
   NO_ENTRIES = { funk_perc: 'its patch does not build from a test note (an idle track shows an error)' }.freeze
   # Entry labels whose range is a guess, with why.
-  GUESSED = {
-    'constant' => "Notes#lfo's offset: an internal of the voice lfo (inspect_editability_spec's KNOWN)",
-    'lfo constant' => 'the same, labeled with its row', 'lfo2 constant' => 'the same, a second lfo row',
-  }.freeze
+  GUESSED = {}.freeze
 
   after { MB::Sound.rewind }
 
