@@ -527,6 +527,8 @@ module MB
           @graph_origin = old.instance_variable_get(:@graph_origin)
           @carried_early = old.instance_variable_get(:@early)
           @carried_origin = old.instance_variable_get(:@origin)
+          # (how far the old one read: #timeline_start)
+          @carried_position = old.clip_position
           # (its notes in progress, kept past the start's jump: their
           # note-offs, or a later jump's, end them)
           s = old.instance_variable_get(:@sounding)
@@ -550,6 +552,7 @@ module MB
 
           @carried_origin = nil
           @carried_early = nil
+          @carried_position = nil
           if (c = @carried_sounding)
             @carried_sounding = nil
             @sounding = c
@@ -584,7 +587,11 @@ module MB
           # (#carry_adopt): its clip where the old one had it, a swap's
           # timing included (later starts and seeks time the clip as the old
           # one would have); its start's jump ends none of the notes in
-          # progress, which end with their own note-offs (#balance)
+          # progress, which end with their own note-offs (#balance), and it
+          # plays from where the old one had read to (#edges)
+          played = @carried_position
+          @carried_position = nil
+          @played_to = nil
           if (c = @carried_origin)
             @carried_origin = nil
             unless @clip.clocking
@@ -594,6 +601,7 @@ module MB
               @origin = c
               @content_from = nil
               set_clip_position(time - @origin)
+              @played_to = played
               return jumped
             end
           end
@@ -607,6 +615,7 @@ module MB
           if @clip.clocking
             @content_from = nil
             clock_start(time, position, launch: @swap_anchor || timeline_launch || origin, origin: origin, fresh: fresh || @clock_graph.nil?)
+            @played_to = played
             return jumped
           end
           @clock = nil
@@ -756,6 +765,7 @@ module MB
         # +split+), on its clock if it has one.
         def apply_swap(clip, swap_time, split)
           @clip = clip
+          @played_to = nil
           @key_chains&.each_value(&:clear) # (the swap's Jump ends every note)
           note_param_nodes(clip)
           @swap_anchor = clip.launch_aligned? ? swap_time : nil
@@ -1038,10 +1048,20 @@ module MB
           end
           start = @flam_lead && @flam_start
 
-          found = if @clip.steered?
-                    steering { @clip.edges(wn_from, wn_to, early: early, fills: fills) }
+          # A replaced graph had read past the swap where part of it runs
+          # inside `.oversample` (by its resampler's delay, about 100
+          # samples).  Notes it started there are in the states this graph
+          # took over: started here again, each was held twice and ended
+          # once, so it never stopped (a track with `.oversample` in its
+          # voice, its code run again, with a note on the bar).
+          wn_read = @played_to && @played_to > wn_from ? MB::M.min(@played_to, wn_to) : wn_from
+
+          found = if wn_read == wn_to && wn_read > wn_from
+                    []
+                  elsif @clip.steered?
+                    steering { @clip.edges(wn_read, wn_to, early: early, fills: fills) }
                   else
-                    @clip.edges(wn_from, wn_to, early: early, fills: fills)
+                    @clip.edges(wn_read, wn_to, early: early, fills: fills)
                   end
           arm_quiet(to, wn_to, wnps) if @flam_lead.nil? && @clock.nil? && self.class.quiet_reads
           keyed = @follow_key && clip_written_key
