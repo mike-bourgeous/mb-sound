@@ -518,28 +518,13 @@ module MB
             tone = op.tone
             state = tone.state
             kernel = op.kernel
-            gain, offset = tone.send(:gain_and_offset)
-            fade = tone.instance_variable_get(:@fade_band) || [0.0, 0.0]
             wave = case kernel
                    when :synth then Op::Tone::BL_WAVES.fetch(tone.wave_type)
                    when :wavetable then 0
                    else Op::Tone::WAVES.fetch(tone.wave_type)
                    end
-            width_value = op.width.is_a?(Const) ? Kernels::Arithmetic.f32(op.width.value) : nil # (as Tone#compute reads it)
-
-            sc = scalar(
-              op.frequency.is_a?(Const) ? op.frequency.value : 0,
-              op.phase_mod.is_a?(Const) ? op.phase_mod.value : 0,
-              width_value || 0.5,
-              op.gain.is_a?(Const) ? op.gain.value : 1,
-              tone.advance, tone.random_advance, gain, offset, fade[0], fade[1],
-              tone.instance_variable_get(:@keep_dc) ? 0 : 1,
-              op.width.is_a?(Const) ? 1 : 0,
-              op.gain.nil? ? 0 : (op.gain.is_a?(Const) ? 1 : 2),
-              op.fast ? 1 : 0,
-              op.scan.is_a?(Const) ? op.scan.value : 0,
-              tone.plan_pivot
-            )
+            width_value = op.width_value
+            sc = settings(op)
 
             @objects << [tone, state, op.frequency.is_a?(Const) ? op.frequency.value : nil, width_value].freeze
             [

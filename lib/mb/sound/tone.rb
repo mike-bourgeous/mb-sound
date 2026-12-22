@@ -2221,6 +2221,14 @@ module MB
         warped? ? Kernels::Arithmetic.f32(warp_pivot) : 0.0 # (as #compute reads it)
       end
 
+      # For plans (Plan::Op::Tone in C): [gain, offset] of #at, and the band
+      # [low, high] (Hz) over which band-limiting fades in.
+      def plan_gain = gain_and_offset
+      def plan_fade = @fade_band || ALWAYS
+
+      # True if a warp's DC offset stays in the output (#pwm's +dc:+).
+      def keep_dc? = @keep_dc
+
       # For plans (Plan::Op::Tone in C): the phase jump of a reset on the
       # sample where the frequency is +freq+, the phase modulation
       # +phase_mod+, the width +width+ (nil without #pwm), the reset target
