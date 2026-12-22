@@ -319,19 +319,28 @@ module MB
                 end
                 next false if kept.any? { |b| Plan.reading_installation(b) }
 
-                tees = kept.map(&:owner_tee)
-                Plan.changes_as(:branch) { kept.each(&:destroy) }
                 # (what took their place wasn't read until the rebuild
                 # landed, so it was behind by as long, for good: a moving
                 # controller 10 ms late, and in a one-voice synth, whose
                 # rests pass such a branch by, a rest late)
-                branches_of(l.node, tees).each(&:catch_up)
+                branches_of(l.node, kept.map(&:owner_tee)).each { |b| bring_up(b, l.synth) }
+                Plan.changes_as(:branch) { kept.each(&:destroy) }
                 true
               end
               @list.empty?
             end
 
             private
+
+            # Reads branch +b+ of a controller up to where its voice is
+            # (Synth#stream_time).
+            def bring_up(b, synth)
+              src = GraphNode.climb_tee_tree(b)
+              return unless synth && src.is_a?(MB::Sound::Notes::Node)
+
+              behind = ((synth.stream_time - src.cursor) * src.sample_rate.to_r).round + b.unread
+              b.sample(behind) if behind > 0
+            end
 
             # The branches of +tees+ that +node+ reads through what scales
             # its parameters (NoteEnvelope#gm_time).

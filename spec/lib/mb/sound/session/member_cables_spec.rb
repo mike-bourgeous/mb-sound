@@ -674,6 +674,43 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       end
     end
 
+    # (the same with voices that share the controller, every one of them
+    # with the cable: once the old branches were gone, the controller itself
+    # stayed behind, by what of a buffer the voices had slept)
+    it 'keeps the controller on time after a cable that landed as a voice falls asleep inside a buffer, on two voices' do
+      render = ->(at) {
+        MB::Sound.rewind
+        MB::Sound.seed(1)
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+        @sessions << s
+        run(s) {
+          clip = events(
+            [0r, 1/16r, 48, 0.9], [3/16r, 1/16r, 72, 0.4], [1/2r, 1/16r, 50, 0.4], [9/16r, 1/16r, 74, 0.6], length: 1r,
+            controls: { cc75: { points: [[0r, 0.5], [1/4r, 0.8], [3/4r, 0.3]] }, cc74: { points: [[0r, 0.2], [1/2r, 0.8]] }, pressure: { points: [[0r, 0.0], [7/16r, 0.9], [5/8r, 0.1]] } }
+          ).loop
+          track(:lead, clip) { |c|
+            c.synth(voices: 2) { |v|
+              (v.hz.saw.proc { |b| b }.lp4(v.cc(74).at(300..3000), resonance: 0.3) * (v.mod * 0.2 + 0.5) * v.amp_env(0.001, 0.1, 0.0, 0.05) * v.pressure.at(0.2..0.4)).pan(v.mod * 0.5)
+            }
+          }
+          bg :lead
+        }
+        out = 470.times.map { |i|
+          run(s) { wire :"lead/amp_env/decay", :velocity, 0 } if i == at
+          s.process_buffer[0].dup
+        }
+        s.close
+        @sessions.delete(s)
+        out
+      }
+      plain = render.call(nil)
+      [95, 140, 164].each do |at|
+        got = render.call(at)
+        first = (187...470).find { |i| (got[i] - plain[i]).abs.max > 1e-4 }
+        expect(first).to be_nil, "wired at block #{at}: differs from block #{first}"
+      end
+    end
+
     # (a cable's own branches stayed on the list of what a sleeping voice
     # reads once it was unwired: about four seconds on, "Read of Branch 4
     # of 8" overflowed its Tee and stopped the track; and an envelope's

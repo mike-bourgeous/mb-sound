@@ -387,7 +387,7 @@ module MB
           @analysis = {
             watch: watch,
             nodes: nodes,
-            advance: own,
+            advance: @followers ? own.reject { |n| @followers.any? { |f| f.equal?(n) } } : own, # (see #follow)
             branches: branches,
             envelopes: nodes.select { |n| n.is_a?(MB::Sound::Notes::NoteEnvelope) },
             idle: idle,

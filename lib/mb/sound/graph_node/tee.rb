@@ -383,6 +383,12 @@ module MB
             @tee.catch_up(self)
           end
 
+          # The frames its Tee has read from the source that this branch
+          # hasn't given yet (0 for one that has overflowed).
+          def unread
+            @tee.unread(self)
+          end
+
           # The number the Tee's source held for the buffer this branch last
           # read (GraphNode::Held), or nil: the source moved, isn't a
           # settable value, or this branch's last buffer isn't the source's
@@ -666,6 +672,13 @@ module MB
           end
 
           skipped
+        end
+
+        # See Branch#unread.
+        def unread(branch)
+          return branch.reader.overflowed? ? 0 : branch.reader.length if @buffered
+
+          branch.frame < @frame && @frame_data ? @frame_data.length : 0
         end
 
         private
