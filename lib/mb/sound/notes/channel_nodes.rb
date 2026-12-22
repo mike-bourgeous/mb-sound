@@ -12,12 +12,27 @@ module MB
       # followed live when it changes; false or 0 for exact steps on the
       # event samples), so controller steps don't zipper.
       class ChannelNode < Node::Held
+        # Declares a channel node's smoothing time (GraphNode::Declared).  One
+        # that follows the session's has none of its own to turn.
+        def self.declare_smooth
+          include GraphNode::Declared
+          param :smooth, -> { (0.001.seconds..1.0.seconds).at(0.02.seconds) }, role: :time, deliver: true, description: 'Time a move of the controller is smoothed over',
+            read: -> { own_smoothing }, write: ->(v) { @smoother.length = MB::Sound::Length::Seconds.new(v.to_f) }
+        end
+
         # The current value.
         def value
           level
         end
 
         private
+
+        # The smoothing the code gave this node, in seconds, or nil: none, the
+        # session's, or one that adapts.
+        def own_smoothing
+          return nil if @smoother.nil? || @smooth_follow || @smoother.adaptive? || @smoother.off?
+          MB::Sound::Length.seconds(@smoother.length, sample_rate: @sample_rate).to_f
+        end
 
         def handle(event)
           if event.reset_controllers?
@@ -47,6 +62,10 @@ module MB
       # semitones with the stream's bend range (MIDI::Event#bend_semitones)
       # or a fixed range.
       class Bend < ChannelNode
+        declare_smooth
+        param :range, -> { (0.0..48.0).at(2.0) }, role: :pitch, place: { nil => nil }, deliver: true, description: 'Semitones at full bend',
+          read: -> { @range.is_a?(Numeric) ? @range : nil }, write: ->(v) { @range = v.to_f }
+
         # The output unit: nil for -1..1, :stream for semitones with the
         # stream's bend range, or a number of semitones for full bend.
         attr_reader :range
@@ -109,6 +128,9 @@ module MB
       # except values between 7-bit steps (a clip's fitted controller lane
       # sends Float values; midi-import-1), which keep their fraction.
       class Control < ChannelNode
+        declare_smooth
+        exempt :spec, 'the controller and its range: what a knob declares'
+
         # Controllers reset by reset all controllers (RP-15): modulation,
         # expression (to its default, 127), and the pedals 64 to 69.
         RESET_CONTROLLERS = [1, 11, 64, 65, 66, 67, 68, 69].freeze
@@ -165,6 +187,16 @@ module MB
       # Increment/Decrement steps moving it 1/128 of the range each.
       # Reset all controllers leaves it where it is.
       class ParamControl < ChannelNode
+        declare_smooth
+        param :low, ->(n) { n.range_bounds.at(n.range.begin) }, role: :mod, place: { nil => nil }, deliver: true, description: 'Value at the bottom of the controller',
+          read: -> { @range.begin }, write: ->(v) { move_range(v.to_f..@range.end) }
+        param :high, ->(n) { n.range_bounds.at(n.range.end) }, role: :mod, place: { nil => nil }, deliver: true, description: 'Value at the top of the controller',
+          read: -> { @range.end }, write: ->(v) { move_range(@range.begin..v.to_f) }
+        option :curve, -> { MB::Sound::Param::CURVES.values.uniq }, role: :mod, place: { nil => nil }, description: 'How values run between them',
+          read: -> { @scale }, write: ->(c) { @curve = c; @scale = MB::Sound::Param::CURVES[c]; move_range(@range) }
+        exempt :default, 'the value until the controller first moves'
+        exempt :param, 'which controller, not a number'
+
         # Controllers that carry RPNs and NRPNs (Data Entry, Increment,
         # Decrement, and the selections), never learned as themselves.
         CARRIERS = [6, 38, 96, 97, 98, 99, 100, 101].freeze
@@ -224,7 +256,19 @@ module MB
           []
         end
 
+        # How far a hand moves the ends of the range.
+        def range_bounds
+          m = [@range.begin.abs, @range.end.abs, 0.5].max * 2
+          (@range.begin < 0 || @range.end < 0 ? -m : 0.0)..m
+        end
+
         private
+
+        # Values run over +range+ from the next block on.
+        def move_range(range)
+          @range = range
+          @value = position_value(@position)
+        end
 
         def level
           @value
@@ -294,6 +338,8 @@ module MB
 
       # Channel pressure (aftertouch), 0..1 (see Notes#pressure).
       class Pressure < ChannelNode
+        declare_smooth
+
         def initialize(stream, sample_rate: 48000, smooth: nil)
           super(stream, sample_rate: sample_rate)
           smooth_with(smooth, :control)

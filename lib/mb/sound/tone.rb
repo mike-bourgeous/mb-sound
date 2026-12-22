@@ -106,6 +106,8 @@ module MB
       include GraphNode::Declared
       param :frequency, ->(t) { t.lfo? ? (0.01.hz..100.0.hz).at(1.0.hz) : (20.0.hz..20000.0.hz).at(440.0.hz) }, role: :pitch, place: NO_PLACE,
         description: 'Rate of an LFO, or pitch of a fixed tone', read: -> { fixed_frequency }, write: ->(n) { read_setting { set_frequency(setting_source(n)) } }
+      param :transpose, -> { (-48.0..48.0).at(0.0) }, role: :pitch, place: NO_PLACE, description: "Semitones from the note, where the code gave any",
+        read: -> { pitch_node&.transposition }, write: ->(n) { pitch_node.transpose_by(n) }
       param :width, -> { (0.0..1.0).at(0.5) }, role: :shape, place: [:pwm, 0], description: 'Pulse width, or how far the wave leans (0.5 straight)',
         write: ->(n) { read_setting { @width = setting_source(n) } }
       param :phase_mod, -> { (-2.0..2.0).at(0.0) }, role: :mod, off: 0.0, place: NO_PLACE, description: 'Phase modulation, in cycles',
@@ -2549,6 +2551,13 @@ module MB
         return nil if noise_only?
         return (@frequency if @frequency > 0) if @frequency.is_a?(Numeric)
         @frequency if GraphNode::Declared.knob_of(@frequency)
+      end
+
+      # The node of the note's pitch this tone plays (Notes::Frequency), or
+      # nil.  Tones of equal pitch settings share one, and its transposition.
+      def pitch_node
+        f = @frequency.respond_to?(:sample) ? GraphNode.climb_tee_tree(@frequency) : nil
+        f if f.is_a?(MB::Sound::Notes::Frequency)
       end
 
       # Runs the block, which has a declared parameter read a node: at any

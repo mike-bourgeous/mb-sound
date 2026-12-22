@@ -24,3 +24,12 @@ SettingStates.example('MB::Sound::GraphNode::Wavetable', 'phase_table', silent: 
 SettingStates.example('MB::Sound::GraphNode::HarmonicTable', 'harmonics') { |v| v.hz.harmonics([1, 0.5, 0.2]) }
 SettingStates.example('MB::Sound::GraphNode::Sounding', 'sounding') { |v| v.hz.saw * (v.hz.saw * v.env(0.001, 0.03, 0, 0.01)).sounding(hold: 0.05, fade: 0.05) }
 SettingStates.example('MB::Sound::GraphNode::Grains', 'grains', leaves: { 'grains/density' => SettingStates::OTHER_DRAWS, 'grains/jitter' => SettingStates::OTHER_DRAWS, 'grains/scan' => 'the position it moved to stays' }) { |v| SettingStates.tone_sample.grains(density: 60, size: 0.05, position: 0.3, spread: 0.1, pitch_spread: 1, reverse: 0.2, seed: 6).mono }
+SettingStates.example('MB::Sound::Notes::KeyedTone', 'square') { |v| v.hz.transpose(7.03).square }
+SettingStates.example('MB::Sound::Notes::Glide', 'glide', silent: { 'glide/legato' => 'no two notes here overlap in one voice' }) { |v| v.hz.glide(0.05, overshoot: 0.2, legato: false).saw }
+SettingStates::STILL = 'no controller moves in this riff'
+SettingStates.example('MB::Sound::Notes::Bend', 'lp4/cutoff/bend_semitones', silent: %w[/range /smooth .amount].to_h { |n| ["lp4/cutoff/bend_semitones#{n}", SettingStates::STILL] }) { |v| v.hz.saw.lp4(v.bend_semitones(12, smooth: 0.03) * 100 + 900) }
+SettingStates.example('MB::Sound::Notes::Control', 'cc', silent: { 'cc/smooth' => SettingStates::STILL }) { |v| v.hz.saw * v.cc(20, range: 0.2..1.0, default: 90, smooth: 0.03) }
+SettingStates.example('MB::Sound::Notes::ParamControl', 'learn', silent: %w[smooth high curve].to_h { |n| ["learn/#{n}", SettingStates::STILL] }) { |v| v.hz.saw * v.learn(range: 0.3..1.0, smooth: 0.03) }
+SettingStates.example('MB::Sound::Notes::Pressure', 'pressure', silent: { 'pressure/smooth' => SettingStates::STILL }) { |v| v.hz.saw * (v.pressure(smooth: 0.03) + 0.5) }
+SettingStates.example('MB::Sound::Notes::FadeIn', 'vibrato/fade_in') { |v| v.hz.vibrato(6, depth: 0.5, delay: 0.05).saw }
+SettingStates.example('MB::Sound::Notes::Accent', 'accent') { |v| v.hz.saw * (v.accent(0.76) + 0.5) }

@@ -39,7 +39,25 @@ module MB
           @steady_note = nil
           @steady_frequency = nil
           @steady = nil
+          @transposition = nil
           @node_type_name = 'Notes Frequency'
+        end
+
+        # The transposition in semitones the code gave (NotePitch#transpose
+        # with a number), the node that took its place, or nil.
+        def transposition = @transposition || (@constant if @constant != 0)
+
+        # Reads +node+ for the transposition from the next block on
+        # (Tone's declared `transpose`: a frequency has no name of its own).
+        def transpose_by(node)
+          node = GraphNode::Held.source(node, @sample_rate)
+          @transposition ? @nodes[0] = node : @nodes.unshift(node)
+          @transposition = node
+          @constant = 0.0
+          @steady_offsets = @nodes.map { GraphNode::FrozenView::Key.new }
+          @offset_bufs = Array.new(@nodes.length)
+          @steady = nil
+          Plan.changed(self)
         end
 
         # The most recent frequency in Hz (the last sample of the last
@@ -62,6 +80,7 @@ module MB
         def sources
           s = { number: @number }
           @offsets.each_with_index { |o, idx| s[:"offset_#{idx + 1}"] = o }
+          s[:transpose] = @transposition if @transposition
           s
         end
 

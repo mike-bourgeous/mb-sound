@@ -17,7 +17,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   HOLDERS = { 'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide' }.freeze
 
   # Constructor arguments that are wiring in any class.
-  PLUMBING = %i[input source sample_rate].freeze
+  PLUMBING = %i[input source stream notes sample_rate].freeze
 
   # Settings the census knows by another name in the class: { class => {
   # name there or in the constructor => declared name, or nil for the
@@ -27,7 +27,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     'MB::Sound::GraphNode::MapNode' => { spelling: nil, arithmetic: nil, branch: nil },
     'MB::Sound::GraphNode::FilterBank' => { bands: nil },
     'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
-    'MB::Sound::Notes::Glide' => { stream: nil, notes: nil },
+    'MB::Sound::Notes::ParamControl' => { range: :low },
     'MB::Sound::GraphNode::Drift' => { range: :low },
     'MB::Sound::GraphNode::Dust' => { range: :low },
     'MB::Sound::Tone' => { fm_index: :'fm.index' },
@@ -39,7 +39,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     MB::Sound::GraphNode::MapNode: curve
     MB::Sound::GraphNode::FilterBank: band.ratio band.type band.response band.harmonic band.gains serial normalize pan_law morph channels count fundamental_hz
     MB::Sound::Envelope: release_at loop hold sensitivity velocity_range velocity_scale legato octaves retrigger hold_last gate trigger velocity choke lift
-    MB::Sound::Notes::Glide: from overshoot shape cycles legato resume marks
   YAML
 
   def self.declaring = MB::Sound::GraphNode::Declared.classes.select { |c| c.is_a?(Class) && c.name && c.name.start_with?('MB::Sound') }
