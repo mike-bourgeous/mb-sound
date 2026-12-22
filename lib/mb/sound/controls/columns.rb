@@ -67,6 +67,8 @@ module MB
           return unless track
 
           @pages = @pages.merge(track => page.freeze).freeze if page
+          return if @session.midi_replaying? # (the take's columns stay)
+
           @layer.panel_devices.each { |d| put(d, track, title, names) if @layer.device_track(d) == track }
         end
 
@@ -91,7 +93,10 @@ module MB
 
         # Has device +d+'s columns found: now in a Session without a render
         # thread, else soon, on a worker.  +note+: a drum played.
+        # Nothing during a take's replay, whose lines say what the columns
+        # were.
         def look(d, note = nil)
+          return nil if @session.midi_replaying?
           return find!(d, note) unless live?
 
           @want_lock.synchronize do
@@ -99,7 +104,13 @@ module MB
             next if @looking
 
             @looking = true
-            Thread.new { work }.name = 'panel columns'
+            # (started from the render thread it would have that thread's
+            # priority and keep the GVL from it for tens of ms: 50-88 ms
+            # gaps between blocks, measured; it gives way instead)
+            Thread.new {
+              Thread.current.priority = 0
+              Internal.yielding_to_render(@session) { work }
+            }.name = 'panel columns'
           end
           nil
         end
@@ -128,17 +139,32 @@ module MB
         # land as changes); an offline Session finds them where it renders.
         def live? = @session.realtime?
 
+        # Track +t+'s declared knobs in the order they were made, column by
+        # column (the master slider's the ninth): what a keyboard's panel
+        # was before live knobs M5, for the replay of a take from then
+        # (Layer#code_order=).
+        def code_order(t)
+          n = @session.knob_generation
+          return @code_order[1] if @code_order && @code_order[0] == [t, n]
+
+          names = declared(t).freeze
+          cols = Columns.new(track: t, title: 'KNOBS', names: names, serials: ([nil] * names.length).freeze)
+          @code_order = [[t, n].freeze, cols].freeze
+          cols
+        end
+
         private
 
         # The first eight knobs named under +t+, in the order they were made:
         # a panel of knobs that is no track (`knob :"pad/a", ...`, `follow:
         # :pad`).
-        def panel(t)
-          list = @session.knobs.filter_map { |k, v|
+        def panel(t) = declared(t).first(8).then { |list| list + [nil] * (8 - list.length) }
+
+        def declared(t)
+          @session.knobs.filter_map { |k, v|
             nm = Session::Name[k]
             k if nm.owner == t && !nm.plain? && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) && Session::Knobs.panel_knob?(v)
-          }.first(8)
-          list + [nil] * (8 - list.length)
+          }
         end
 
         # (the worker: every look asked for, those asked meanwhile too)
@@ -167,7 +193,9 @@ module MB
           v = note && side.voice_for_note(t, note)
           here = (v && voice_page(pages, v)) || picked(t, pages, side) || @pages[t]
           here = nil unless here && (c = pages[here[0]]&.[](here[1])) && !c.empty?
-          here ||= %i[amp source filter mod fx track_fx].each { |sec| i = pages[sec]&.index { |c| !c.empty? } and break [sec, i] }
+          # (a kit's drums before its own settings)
+          first = pages[:source]&.any?(&:voice) ? %i[source amp] : %i[amp source]
+          here ||= [*first, :filter, :mod, :fx, :track_fx].each { |sec| i = pages[sec]&.index { |c| !c.empty? } and break [sec, i] }
           return nil unless here[0].is_a?(Symbol) && here[1].is_a?(Integer)
 
           @pages = @pages.merge(t => here.freeze).freeze unless @pages[t] == here

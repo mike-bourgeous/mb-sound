@@ -312,8 +312,8 @@ module MB
               kept = @memory[where]
               # (none of what it remembers is here: another patch, started anew)
               kept = nil if kept && (kept & names).empty?
-              kept = @memory[where] = (kept || []) + (names - (kept || []))
               here = names.to_h { |k| [k, true] }
+              kept = @memory[where] = keep(kept || [], names - (kept || []), here, first ? first.length : 0)
               cells = kept.map { |k| slot(k) if here[k] }
               cells.pop while !cells.empty? && cells.last.nil?
               cells = first + cells if first
@@ -322,6 +322,20 @@ module MB
               cells.each_slice(COLUMNS).with_index.map { |s, i|
                 Page.new(title: Slots.numbered(title, i), seat: seat, voice: voice, slots: s + [nil] * (COLUMNS - s.length))
               }
+            end
+
+            # Places +kept+ with the +new+ names after them.  Where one would
+            # start another page while a setting that is gone still has its
+            # column, it takes that one: a patch edited over and over keeps
+            # to the pages its settings need.  +off+: the columns before
+            # these.
+            def keep(kept, new, here, off)
+              kept = kept.dup
+              new.each do |n|
+                hole = kept.index { |k| !here[k] } if ((off + kept.length) % COLUMNS).zero?
+                hole ? kept[hole] = n : kept << n
+              end
+              kept
             end
           end
 

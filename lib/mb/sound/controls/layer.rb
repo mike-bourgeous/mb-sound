@@ -144,6 +144,12 @@ module MB
         # The track device +d+'s panel follows, or nil.
         def device_track(d) = focus_track(d, fresh: true)
 
+        # True while a take from before live knobs M5 replays: no line of it
+        # says what a keyboard's knobs and sliders held, which was the
+        # track's declared knobs in the order its code made them
+        # (Take::Replay#schedule sets it; ColumnFinder#code_order).
+        attr_writer :code_order
+
         # A surface's DESIGN page changed (ColumnFinder#show).
         def show_page(...) = @finder.show(...)
 
@@ -497,13 +503,15 @@ module MB
         # mapper (Surface::Mapper#claim): true if a learn took it (a fader
         # or encoder moved while a learn waits: a set binding on its
         # address), else false.  The surface's frame keys stay its own.
-        def surface_event(name, e)
+        # +master+: the event is one of the frame's own (a track focus's
+        # column 8, SHIFT + fader 8).
+        def surface_event(name, e, master = false)
           l = @learning or return false
           d = @devices[name.to_s] or return false
           return false unless e.type == :move || e.type == :press
-          unless (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
-            once([:learn_surface, name.to_s, e.control&.id, l[4]], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders 1-7 " \
-                                                                       "(fader 8 is the master; its keys are the frame's)") if e.control
+          unless (e.control&.fader? || e.control&.encoder?) && !master
+            once([:learn_surface, name.to_s, e.control&.id, l[4]], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders " \
+                                                                       "(1-7 in PERFORM and MIX, where column 8 is the master; its keys are the frame's)") if e.control
             return false
           end
           return false unless e.type == :move
@@ -728,6 +736,7 @@ module MB
           t = focus_track(d)
           if @session.midi_replaying?
             # (a take's own lines say what they were; DESIGN's track isn't in it)
+            return t && @finder.code_order(t) if @code_order
             return cols if cols.nil? || d.follow == :design || cols.track == t
             return nil
           end

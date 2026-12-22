@@ -404,6 +404,7 @@ module MB
           @menu = nil
           @menu_held = {} # (keys pressed in a menu, until released)
           @menu_lock = Mutex.new
+          @place_lock = Mutex.new # (for @page_index and @sub, one place)
           @shift_at = nil
           @level_from = nil
           @level_hand = nil
@@ -502,9 +503,31 @@ module MB
 
         # Chooses page +n+ (0-based) of the focus, its section's first.
         def page=(n)
-          @page_index = n.clamp(0, [@focus.pages.length - 1, 0].max)
-          @sub = 0
+          place!(n.clamp(0, [@focus.pages.length - 1, 0].max), 0)
           enqueue { refresh }
+        end
+
+        # The page showing: [the focus's page, the page of its section], and
+        # setting it, both numbers at once (the link's thread sets it while
+        # the worker's refresh reads it).
+        def place_now = @place_lock.synchronize { [@page_index, @sub] }
+
+        def place!(i, sub)
+          @place_lock.synchronize do
+            @page_index = i
+            @sub = sub
+          end
+        end
+
+        # The place from +was+ to +to+; false, changing nothing, when it is
+        # another one by now.
+        def move_place(was, to)
+          @place_lock.synchronize do
+            next false unless [@page_index, @sub] == was
+
+            @page_index, @sub = to
+            true
+          end
         end
 
         # The page of its section showing (a SessionSide::Columns: ENV, a
@@ -816,7 +839,7 @@ module MB
         # columns, in place of the page's params.
         def overlay!(faders, encoders)
           return unless @overlay
-          (1..7).each do |n| # (column 8 stays the master's)
+          (1..(@focus.tracks? ? 7 : 8)).each do |n| # (a track focus's column 8 stays the master's)
             [[faders, :"fader#{n}"], [encoders, :"encoder#{n}"]].each do |list, id|
               k = @overlay.call(id) or next
               list[n] = SessionSide::Binding.new(knob: k, label: "#{Session::Name[k].leaf}=", param: nil)
@@ -835,7 +858,8 @@ module MB
           @refreshed_track = @track
           # (a track that isn't playing shows what it will play: the title says so)
           @idle_track = !!(@track && @side.respond_to?(:playing?) && !@side.playing?(@track))
-          p = page
+          pi, sub = was = place_now
+          p = @focus.pages[pi]
           faders = {}
           encoders = {}
           if p && @track
@@ -845,14 +869,18 @@ module MB
               if empty_page?(p) && (i = @focus.pages.index { |q| !empty_page?(q) && q.kind == :section })
                 # (a page with nothing that turns is skipped: the first
                 # page that has something; surface-friction-2)
-                @page_index = i
-                @sub = 0
-                p = page
+                pi = i
+                sub = 0
+                p = @focus.pages[pi]
               end
               list = pages_of(p)
-              @sub = list.index { |c| !c.empty? } || 0 if list[@sub].nil? || list[@sub].empty?
-              @subs[@page_index] = @sub
-              list[@sub]&.bindings&.each_with_index { |b, k| faders[k + 1] = encoders[k + 1] = b }
+              sub = list.index { |c| !c.empty? } || 0 if list[sub].nil? || list[sub].empty?
+              # (another page chosen while this one was worked out: its own
+              # refresh is on the way, and no motor goes to this one)
+              return unless move_place(was, [pi, sub])
+
+              @subs[pi] = sub
+              list[sub]&.bindings&.each_with_index { |b, k| faders[k + 1] = encoders[k + 1] = b }
             else
               label = ->(k) { Session::Name[k].leaf.to_s }
               p.faders.each { |n, k| faders[n] = SessionSide::Binding.new(knob: k, label: label.(k), param: nil) }
@@ -897,7 +925,8 @@ module MB
           # else: another track, page, or view, or the track's pages
           # changed; a refresh that gathers the same again, the 2/s
           # regather, a poll, keeps them said: #refuse)
-          context_changed(:frame, [@focus.name, @track, @page_index, @sub, @across, @sections])
+          context_changed(:frame, [@focus.name, @track, pi, sub, @across, @sections])
+          renew_menu
           @left_off = left_off_line(p)
           publish_texts(faders, encoders)
           show_keyboards(p, list)
@@ -1075,7 +1104,7 @@ module MB
         public :claim, :claim=, :overlay, :overlay=
 
         def handle(e)
-          if @claim && e.type == :move && @claim.call(e)
+          if @claim && e.type == :move && @claim.call(e, masters?(e))
             enqueue { refresh(:focus) } # (the learned control shows its knob)
             return
           end
@@ -1085,13 +1114,28 @@ module MB
           when :press then press(e)
           when :release then release(e)
           when :hold then hold(e)
-          when :hello then enqueue { refresh(:focus) }
+          when :hello
+            # (the unit came back: a page key's release may have been lost)
+            close_menu
+            @menu_held.clear
+            enqueue { refresh(:focus) }
           end
+        end
+
+        # True when move +e+ is the frame's, not a column's: a track focus's
+        # column 8, the listening level (#level_move?), the tempo.
+        def masters?(e)
+          c = e.control
+          return false unless c&.index == 8
+
+          @focus.tracks? || (c.fader? ? level_move?(e) : e.shift)
         end
 
         def move(e)
           c = e.control
           n = c.index
+          # (a fader moved under SHIFT is where the hand left it: #shift_up)
+          @shift_at[c.id] = e.value if n != 8 && @shift_at&.key?(c.id)
           if n == 8 && c.encoder? && e.shift
             tempo_turn(e)
             @enc8 = e.value
@@ -1251,8 +1295,7 @@ module MB
           i = @focus.pages.index { |q| q.kind == :section && q.section == :source }
           j = v && i && pages_of(@focus.pages[i]).index { |c| c.voice == v && !c.empty? } or return false
 
-          @page_index = i
-          @sub = j
+          place!(i, j)
           refresh
           true
         end
@@ -1508,13 +1551,24 @@ module MB
         # letting go without one is a tap (#tap_page).  Nothing moves until
         # then.
         def open_menu(id, i)
-          pages = {}
-          each_menu_page(i) { |key, pi, j| pages[key] ||= [pi, j] }
+          pages = menu_pages(i)
           @menu_lock.synchronize do
-            next if @menu
-
-            @menu = Menu.new(id, pages, MENU_KEYS.select { |k| has?(k) }.to_h { |k| [k, @model.led_state(k)] }, false)
+            # (over another page key's, held with it or its release lost:
+            # the last one pressed has the rows, whose own lights are kept)
+            under = @menu&.under || MENU_KEYS.select { |k| has?(k) }.to_h { |k| [k, @model.led_state(k)] }
+            @menu = Menu.new(id, pages, under, false)
           end
+          menu_lights
+        end
+
+        # { row key id => [page, page of its section] } of page key +i+.
+        def menu_pages(i) = {}.tap { |pages| each_menu_page(i) { |key, pi, j| pages[key] ||= [pi, j] } }
+
+        # An open menu's pages again: another track, or the track's changed.
+        def renew_menu
+          m = @menu or return
+          pages = menu_pages(m.id.to_s.delete_prefix('page').to_i - 1)
+          @menu_lock.synchronize { m.pages = pages }
           menu_lights
         end
 
@@ -1537,24 +1591,33 @@ module MB
         end
 
         def menu_lights
-          m = @menu or return
-          here = [@page_index, @sub]
-          m.under.each_key { |k| @model.led(k, (at = m.pages[k]) ? (at == here ? :slow : :on) : :off) }
+          here = place_now
+          # (all under the lock, as closing it is: a light written late
+          # stayed on, #poll_diff never writing those keys again)
+          @menu_lock.synchronize do
+            m = @menu or next
+            m.under.each_key { |k| @model.led(k, (at = m.pages[k]) ? (at == here ? :slow : :on) : :off) }
+          end
         end
 
         # The rows' own lights again, as they were or were set meanwhile.
         def close_menu
-          m = @menu_lock.synchronize { (x = @menu) && (@menu = nil) || x }
-          m&.under&.each { |k, state| @model.led(k, state) }
-          m
+          @menu_lock.synchronize do
+            m = @menu
+            @menu = nil
+            m&.under&.each { |k, state| @model.led(k, state) }
+            m
+          end
         end
 
         # Key +id+'s light, kept for later while a menu has it.
         def led(id, state)
           return unless has?(id)
 
-          kept = @menu_lock.synchronize { (u = @menu&.under) && u.key?(id) && (u[id] = state; true) }
-          @model.led(id, state) unless kept
+          @menu_lock.synchronize do
+            u = @menu&.under
+            u&.key?(id) ? u[id] = state : @model.led(id, state)
+          end
         end
 
         # A row key pressed while a page key is held: its page.  True when
@@ -1570,7 +1633,7 @@ module MB
             note(menu_missing(id))
             return true
           end
-          @page_index, @sub = at
+          place!(*at)
           menu_lights
           enqueue { refresh; menu_lights }
           true
@@ -1598,21 +1661,22 @@ module MB
           each_menu_page(i) { |_, pi, j| list << [pi, j] }
           return choose_page(i) if list.empty? # (says why)
 
-          at = list.index([@page_index, @sub])
+          at = list.index(place_now)
           if at && list.length == 1
             return refuse(:key, "#{page.name.to_s.upcase.tr('_', ' ')}: one page")
           end
-          @page_index, @sub = at ? list[(at + 1) % list.length] : (list.find { |x| x == [i, @subs[i]] } || list.first)
+          place!(*(at ? list[(at + 1) % list.length] : (list.find { |x| x == [i, @subs[i]] } || list.first)))
           enqueue { refresh }
         end
 
         # SHIFT let go: the unit's motors were off while it was down, so a
-        # fader whose value the session changed meanwhile is sent it again.
+        # fader whose value the session changed meanwhile (not a hand) is
+        # sent it again; with the focus's motors off none is.
         def shift_up
           was = @shift_at
           @shift_at = nil
           @level_from = nil
-          return unless was
+          return unless was && @model.motors?
 
           fader_values.each { |id, v| @model.resend(id) if v && v != was[id] && !(id == :fader8 && @level_hand) }
         end
@@ -1634,13 +1698,15 @@ module MB
         end
 
         # SHIFT + fader 8 in DESIGN: the listening level by as much as the
-        # fader moves from where SHIFT found it.  Past an end it stays there
-        # and comes back at once when the fader turns around.
+        # fader moves from where SHIFT found it, or, without a motor running
+        # (the value it was given says nothing about where it stands), from
+        # its first event.  Past an end it stays there and comes back at once
+        # when the fader turns around.
         def level_turn(e)
           @level_hand = e.time || @clock.call
           return unless e.shift
 
-          @level_from ||= [@shift_at&.[](:fader8) || e.value, @side.level_position]
+          @level_from ||= [(@shift_at&.[](:fader8) if e.control.motor && @model.motors?) || e.value, @side.level_position]
           at, level = @level_from
           v = (level + e.value - at).clamp(0.0, 1.0)
           @level_from = [e.value, v]
@@ -1867,8 +1933,7 @@ module MB
             note("#{q.name.to_s.upcase.tr('_', ' ')}: nothing on it turns#{" (#{n} fixed)" if n > 0}")
             return
           end
-          @page_index = i
-          @sub = @subs[i] || 0
+          place!(i, @subs[i] || 0)
           enqueue { refresh }
         end
 

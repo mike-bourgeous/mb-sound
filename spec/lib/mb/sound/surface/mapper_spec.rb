@@ -108,6 +108,100 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     end
   end
 
+  # (the review of live knobs M5's thin layout: motors off, letting SHIFT go
+  # moved faders, and the level jumped 12 dB at the first touch)
+  it 'moves no motor that is off when SHIFT is let go, nor a fader a hand moved under it, and levels from where fader 8 stands' do
+    mapper
+    at(11.0)
+    model.input(:user4, :press)
+    model.input(:fader3, :value, 0.2)
+    sent.clear
+    model.input(:user4, :release)
+    expect(sent.select { |_, w, _| w == :value }).to eq([])
+
+    model.motors = false
+    at(12.0)
+    side.positions[:"bass/p8"] = 0.1 # (a console turn: fader 8 itself still stands at 0.5)
+    side.positions[:"bass/p4"] = 0.9
+    (1..40).each { |i| at(12.0 + i * 0.05) }
+    model.input(:user4, :press)
+    side.level_position = 0.5
+    [0.5, 0.502].each { |v| model.input(:fader8, :value, v) }
+    expect(side.level).to be_within(1e-9).of(0.502)
+    sent.clear
+    model.input(:user4, :release)
+    expect(sent.select { |_, w, _| w == :value }).to eq([])
+  end
+
+  # A page key's release can be lost (a cable, the unit's dead time), and
+  # two can be down at once.
+  describe 'a page key that is still down' do
+    def rows = described_class::MENU_KEYS.map { |k| model.led_state(k) }
+
+    it 'gives its menu up to the next page key pressed, and the rows get their own lights back' do
+      mapper
+      at(11.0)
+      before = rows
+      model.input(:page2, :press) # (never let go)
+      expect(rows).not_to eq(before)
+      model.input(:page1, :press)
+      model.input(:page1, :release)
+      expect(mapper.title).to start_with('DESIGN  SOURCE')
+      expect(rows).to eq(before)
+      model.input(:page2, :release) # (late: the lit section stays)
+      expect(mapper.title).to start_with('DESIGN  SOURCE')
+    end
+
+    it 'gives it up when the unit comes back' do
+      mapper
+      at(11.0)
+      before = rows
+      model.input(:page2, :press)
+      model.input(nil, :hello)
+      expect(rows).to eq(before)
+      model.input(:page1, :press)
+      model.input(:page1, :release)
+      expect(mapper.title).to start_with('DESIGN  SOURCE')
+    end
+
+    it 'leaves no menu light on when it is let go while they are written' do
+      mapper
+      at(11.0)
+      before = rows
+      t = nil
+      led = model.method(:led)
+      model.define_singleton_method(:led) do |id, st|
+        if t.nil? && st == :slow
+          t = Thread.new { input(:page2, :release) } # (the link's thread)
+          Thread.pass until t.stop?
+        end
+        led.call(id, st)
+      end
+      model.input(:page2, :press)
+      t.join(5)
+      expect(rows).to eq(before)
+    end
+  end
+
+  it 'lands on the page chosen while a refresh was still working out the old one' do
+    mapper
+    at(11.0)
+    chosen = false
+    pages = side.method(:pages)
+    m = mapper
+    side.define_singleton_method(:pages) do |t|
+      list = pages.call(t)
+      unless chosen
+        chosen = true
+        m.send(:place!, 1, 1) # (the link's thread; its own refresh follows)
+      end
+      list
+    end
+    mapper.send(:refresh)
+    mapper.send(:refresh)
+    expect(mapper.title).to eq('DESIGN  FILTER 2/2 (bass)')
+  end
+
   # (knobs-fixes-1, his "it is very quiet" on Linux: fader 8 is the
   # listening level; nothing put it back after the setup's snapshot or a
   # console change, so his first touch set the level where it rested)

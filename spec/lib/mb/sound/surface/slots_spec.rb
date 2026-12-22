@@ -223,6 +223,32 @@ RSpec.describe('one slot table', :aggregate_failures) do
     expect(k.cables.length).to eq(2)
   end
 
+  # Column 8 is a column like the others in DESIGN: `learn` and `assign`
+  # take it (and leave the listening level alone).
+  it 'learns and shows a knob on fader 8 in DESIGN, not under SHIFT and not where column 8 is the master' do
+    s = session
+    run(s) { track(:lead, MB::Sound::L.inst.init); knob(:x, 0.5, smooth: 0) }
+    b = surface(s)
+    b.tap.(:page3)
+    s.controls.device('BCF2000', profile: :bcf2000, surface: true)
+    b.mapper.claim = ->(e, master = false) { s.controls.surface_event('BCF2000', e, master) }
+    b.mapper.overlay = ->(id) { s.controls.surface_target('BCF2000', id) }
+    allow(s).to receive(:controls_say)
+    s.controls.learn(:x)
+    run(s) { b.model.input(:user4, :press); b.model.input(:fader8, :value, 0.6); b.model.input(:user4, :release) }
+    expect(s.controls.learning).not_to be_nil
+    b.tick.(5.0)
+    run(s) { b.model.input(:fader8, :value, 0.3) }
+    expect(s.controls.learning).to be_nil
+    b.tick.()
+    expect(b.mapper.column_knobs[7]).to eq([8, :x, :"lead/release"]) # (its encoder keeps the column's)
+    run(s) { b.mapper.focus = :mix }
+    s.controls.learn(:x)
+    run(s) { b.model.input(:fader8, :value, 0.4) }
+    expect(s.controls.learning).not_to be_nil
+    s.controls.stop_learning
+  end
+
   describe 'stability' do
     # The places of every setting that was there before are the same after.
     def moved(before, after)
@@ -271,6 +297,18 @@ RSpec.describe('one slot table', :aggregate_failures) do
         step.('the swap back') { play.(entry) }
         step.('undo of the swap back, and its redo') { run(s) { undo }; 130.times { s.process_buffer }; run(s) { redo! } }
       end
+    end
+
+    it 'keeps to one page over many edits of a patch that each bring one knob and drop another' do
+      s = session
+      sizes = 30.times.map do |n|
+        run(s) { track(:lead) { |c| c.synth { |v| v.hz.saw * knob(:"lead/keep", 0.5) * knob(:"lead/g#{n}", 0.5) * v.amp_env } } }
+        t = table(s)[:source]
+        expect(t.flatten).to include('keep', "g#{n}")
+        [t.length, t.flatten.index('keep')]
+      end
+      expect(sizes.uniq.length).to eq(1), sizes.uniq.inspect # (one page count, and `keep` never moved)
+      expect(sizes.first.first).to eq(1)
     end
 
     it 'gives a setting that comes with an edit of the patch a column after the others, and leaves a gone one\'s empty' do
@@ -441,6 +479,66 @@ RSpec.describe('one slot table', :aggregate_failures) do
       MB::Sound::Take.instance_variable_set(:@current, before)
     end
 
+    # A take from before live knobs M5 has no line saying what the columns
+    # were: its sliders turn the track's declared knobs in code order again.
+    # And nothing watching a replay (a pane, a surface) changes its columns.
+    it 'turns the knobs of then when an older take replays, and keeps a take\'s own columns whatever watches it' do
+      s = session
+      take = MB::Sound::Take.new(session: s)
+      before = MB::Sound::Take.active
+      MB::Sound::Take.instance_variable_set(:@current, take)
+      b = MB::Sound::Take.console_binding
+      lines = ['track :lead, seq(C3).n4.loop, L.inst.acid', 'bg :lead, on: :now', "surface 'KRONOS', profile: :kronos, follow: :lead"]
+      a = MB::Sound::Controls::Profile.kronos.control(:slider1).address
+      s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new((0..20).flat_map { |i| a.messages(i / 20.0).map { |m| ev.parse(m, time: 0.3r + i * 0.02r) } }))
+      60.times do |i|
+        lines.each { |l| MB::Sound::Session.with_context(session: s) { take.line(l, b) } } if i == 0
+        s.process_buffer
+      end
+      other = nil
+      allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *x, **k| other = m.call(*x, **k) }
+      play = lambda { |r, watch: false|
+        r.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [800], tail: 0) do |_|
+          next unless watch
+
+          other.controls.column_lines
+          other.controls.show_page(:lead, [:source, 0], 'SOURCE', [:"lead/glide", *[nil] * 7])
+        end
+        %i[lead/cutoff lead/acid_env/attack lead/glide].to_h { |n| [n, other.knob_named(n)&.then { |k| k.spec.position(k.latest_value).to_f.round(2) }] }
+      }
+      old = play.(take.replay) # (an offline Session: no columns line)
+      expect(take.lines.map(&:code).grep(/controls\.columns/)).to eq([])
+      expect(old[:"lead/cutoff"]).to eq(1.0) # (acid's first declared knob)
+      expect(old[:"lead/acid_env/attack"]).not_to eq(1.0)
+
+      now = take.replay
+      list = now.instance_variable_get(:@lines)
+      l = list.last.dup
+      names = [:"lead/acid_env/attack", *[nil] * 7]
+      l.code = "MB::Sound::Session.current.controls.columns('KRONOS', :lead, 'AMP ENV', #{names.inspect})"
+      now.instance_variable_set(:@lines, [*list, l])
+      got = nil # (a line written here, so no landing recorded with it)
+      expect { got = play.(now, watch: true) }.to output(/columns :KRONOS wasn't in the take/).to_stderr
+      expect(got[:"lead/acid_env/attack"]).to eq(1.0)
+      expect(got.values_at(:"lead/cutoff", :"lead/glide")).not_to include(1.0)
+    ensure
+      MB::Sound::Take.instance_variable_set(:@current, before)
+    end
+
+    it 'looks for a page on a thread that gives way to the render thread' do
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.acid) }
+      kronos(s)
+      finder = s.controls.instance_variable_get(:@finder)
+      allow(finder).to receive(:live?).and_return(true)
+      seen = []
+      allow(MB::Sound::Internal).to receive(:yielding_to_render).and_wrap_original { |m, *x, &blk| seen << [x, Thread.current.priority]; m.call(*x, &blk) }
+      t = Thread.new { Thread.current.priority = 3; finder.look(s.controls.devices['KRONOS']) } # (as the render thread)
+      t.join
+      expect(wait_until { s.controls.columns_of('KRONOS') || (s.process_buffer; false) }).to be_truthy
+      expect(seen).to eq([[[s], 0]])
+    end
+
     # (his question, not a setting to keep: ENV 1-4 the second envelope, or
     # the filter envelope alone)
     it 'can have the filter envelope alone on ENV 1-4, to try both at the unit' do
@@ -454,6 +552,13 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(sliders(s).first).to eq('env[1]/attack')
     ensure
       slots.second = slots::SECOND
+    end
+
+    it "starts on a kit's first drum, not on the kit's own settings" do
+      s = session
+      run(s) { track(:lead, grid(kick: 'x...').loop, MB::Sound::L.kit.tr808) }
+      kronos(s)
+      expect(sliders(s).first(3)).to eq(%w[kick/tune kick/decay kick/level])
     end
 
     it 'turns a panel of knobs that is no track, in the order they were made' do
