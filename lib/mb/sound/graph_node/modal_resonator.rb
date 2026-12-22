@@ -334,6 +334,7 @@ module MB
           time = ->(name, t) { cells.live(name, t.is_a?(Sequence::Duration) ? t : DeclaredTime.read(t, rate) || t) }
           decay = time.(:decay, decay)
           freq = freq.oscillator_frequency if freq.is_a?(MB::Sound::Pitch)
+          still = freq.is_a?(Numeric)
           freq = cells.live(:freq, freq)
 
           # The pitch, starting high after each strike and settling as the
@@ -343,7 +344,8 @@ module MB
             interval ? cells.off(:glide, 'the code gives an interval, not a number of semitones') : glide = cells.live(:glide, glide)
             level = input.aabs.ping(0, decay: time.(:glide_time, glide_time), phase: 0.25).aclip(0, 1)
             span = ->(st) { 2.0**(st / 12.0) - 1 }
-            still = freq.is_a?(Numeric) || (freq.is_a?(BuilderSection::Setting) && !freq.through?)
+            # (a knob or node given for the frequency multiplies, a number
+            # adds: a float32 step apart, each as it was before the settings)
             freq = if !still then freq * (level * cells.derive(glide, &span) + 1)
                    elsif cells.live? then level * FromHeld.new(freq, glide, sample_rate: rate) { |f, st| f * span.(st) } + freq
                    else level * (freq * span.(glide)) + freq

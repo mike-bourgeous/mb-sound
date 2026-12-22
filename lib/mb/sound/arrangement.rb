@@ -619,7 +619,7 @@ module MB
         # (the knobs named under the track that its new patch doesn't read:
         # dropped with the redefinition, one undo step; take-friction-2)
         unread = had&.patch? && patch ? unread_track_knobs(name, @checked_build&.graph || @checked_graph, clip || had.clip, build_reads, other: other) - made : []
-        unread -= still_drummed(name, unread, @checked_build&.graph || @checked_graph) if playing && !other && !unread.empty?
+        unread -= still_drummed(name, unread, @checked_build&.graph || @checked_graph) unless !playing || other || unread.empty?
         # (and the knobs the new patch made: undo takes them out with it)
         # (its own names only: a knob another thread made meanwhile, a learn
         # or the next scene's, isn't the swap's)
