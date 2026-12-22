@@ -265,7 +265,9 @@ module MB
             list.each do |l|
               l.amount.on = false
               l.amount.release!
-              next unless l.node.declared_value(l.pname).equal?(l.map)
+              # (some parameters read what they are given through a Tee:
+              # an envelope's sustain, a filter's drive, a glide's time)
+              next unless GraphNode.climb_tee_tree(l.node.declared_value(l.pname)).equal?(l.map)
 
               kept = Tee.keeping_destroyed {
                 Plan.changes_as(:follow, l.node) { rewire(l, @knob.get_sampler) }
