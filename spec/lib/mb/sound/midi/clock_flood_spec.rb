@@ -128,8 +128,11 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
       end
     }.to output(/a MIDI loop/).to_stderr
     expect(allocs[:flood].min - allocs[:clean].min).to be < 5, "objects per buffer: #{allocs}"
+    # (reading 160 clocks a buffer costs about 15% in C.  The ratio of two CPU
+    # times moves with what shares the cores: 1.03 to 1.32 over 33 runs on a
+    # busy machine.  0.5 us of Ruby per clock would add another 0.5.)
     ratio = times[:flood].min / times[:clean].min
-    expect(ratio).to be < 1.25, "render time per buffer: flood #{(times[:flood].min * 1e3).round(3)} ms, clean #{(times[:clean].min * 1e3).round(3)} ms"
+    expect(ratio).to be < 1.5, "render time per buffer: flood #{(times[:flood].min * 1e3).round(3)} ms, clean #{(times[:clean].min * 1e3).round(3)} ms"
   end
 
   # The maintainer: "Why not add an automatic pw-dump, debug_dump, and Pry
