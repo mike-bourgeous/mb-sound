@@ -449,10 +449,12 @@ module MB
           end
 
           DynamicsSettings.compander(self, cells, fixed, values) do |v|
+            most = v[:max_gain].nil? ? Float::INFINITY : DynamicsMethods.gain_db(v[:max_gain], 'max_gain')
+            least = v[:min_gain].nil? ? -Float::INFINITY : DynamicsMethods.gain_db(v[:min_gain], 'min_gain', zero: true)
             {
               transfer: curve || Dynamics::Transfer.points(rows, interpolation: v[:interpolation]), detector: v[:detector], makeup: dyn_makeup(v[:makeup]),
-              min_gain: v[:min_gain].nil? ? -Float::INFINITY : DynamicsMethods.gain_db(v[:min_gain], 'min_gain', zero: true),
-              max_gain: v[:max_gain].nil? ? Float::INFINITY : DynamicsMethods.gain_db(v[:max_gain], 'max_gain'),
+              # (in a track the lower stops at the higher, as one turned there does)
+              min_gain: cells.live? ? MB::M.min(least, most) : least, max_gain: most,
               auto_makeup: DynamicsMethods.auto_reference(v[:auto_makeup]),
             }
           end
@@ -759,7 +761,7 @@ module MB
             down: duck ? att : rel, up: duck ? rel : att, hold: cells.live_time(:hold, hold), hold_up: duck,
             rms: cells.live_time(:rms, rms), link: link, sidechain: DynamicsSettings.side(cells, sidechain), lookahead: lookahead, shift: curve[2],
           }
-          values = { amount: amount, threshold: threshold, knee: knee, detector: detector }
+          values = { amount: cells.signed(:amount, amount, duck ? -1 : 1), threshold: threshold, knee: knee, detector: detector }
           DynamicsSettings.compander(self, cells, fixed, values) do |v|
             a = duck ? -Decibels.reduction_db(v[:amount], 'amount') : Decibels.boost_db(v[:amount], 'amount')
             t, = threshold.respond_to?(:sample) ? curve : DynamicsMethods.live_curve(v[:threshold], nil, word)

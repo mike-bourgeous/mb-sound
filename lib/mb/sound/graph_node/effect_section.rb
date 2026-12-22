@@ -146,9 +146,19 @@ module MB
             return value
           end
           @values[name] = number
-          @handed[name] = give
+          # (back at the code's number, what the code wrote)
+          @handed[name] = ->(v) { give.call(v == number ? value : v) }
           @here = nil
           value
+        end
+
+        # +value+ of setting +name+, a change in dB either sign means the same
+        # of (12 dB of ducking: `12.db` and `-12.db`), as its knob has it:
+        # with +sign+ (-1 or 1), so one number says one thing.
+        def signed(name, value, sign)
+          return value unless live? && value.is_a?(Decibels) && value.db_value * sign < 0
+          unplaced(name)
+          Decibels.new(-value.db_value)
         end
 
         # Declares setting +name+ of each of +count+ members of a list the call

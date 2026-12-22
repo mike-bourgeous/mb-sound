@@ -118,4 +118,27 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       end
     end
   end
+
+  describe 'a change in dB that either sign says' do
+    sine = -> { 3.hz.lfo.at(0..1) }
+    { 'duck/amount' => [->(x, v) { x.duck(sine.(), amount: v) }, 12.db, -12.db, -6.db],
+      'swell/amount' => [->(x, v) { x.swell(sine.(), amount: v) }, -12.db, 12.db, 6.db],
+      'reverb/duck' => [->(x, v) { x.reverb(room_size: 0.3, duck: v, threshold: -50.db) }, 12.db, -12.db, -6.db],
+      'tremolo/floor' => [->(x, v) { x.tremolo(6, depth: 60.db, floor: v) }, 30.db, -30.db, -20.db],
+      'ride/range' => [->(x, v) { x.ride(-14, range: v, up: 0.1, down: 0.1) }, -9.db, 9.db, 3.db] }.each do |path, (patch, one, other, to)|
+      it "has one knob, that turns, prints, and loads: #{path}" do
+        a, b = [one, other].map { |v| heard(effect { |x| patch.call(x, v) }) { |s| [knob(s, path).spec.range, knob(s, path).latest_value] } }
+        expect(apart(a, b)).to eq(0)
+        expect(a.out[0]).to eq(b.out[0])
+        expect(a.out[1]).to be_within(1e-12).of(b.out[1])
+        turned = expect_kept(effect { |x| patch.call(x, one) }, { path => to }, written: effect { |x| patch.call(x, to) }, blocks: 160, within: 2e-4)
+        expect(apart(turned, heard(effect { |x| patch.call(x, one) }, blocks: 160))).to be > 1e-3
+      end
+    end
+
+    it "keeps a compander's lower limit under the one turned below it" do
+      points = [[-60.db, -40.db], [-20.db, -18.db], [0.db, -10.db]]
+      expect_kept(effect { |x| x.compand(points, min_gain: 3.db, max_gain: 10.db) }, { 'compand/max_gain' => 0.db }, blocks: 60)
+    end
+  end
 end
