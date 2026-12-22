@@ -65,11 +65,10 @@ module MB::Sound
   # depth, the three a third of a cycle apart, as left, middle, and right.
   # +depth+ scales the sweeps (0: the same delay three times, mono).
   def self.string_ensemble(sig, depth: 1.0)
-    times = 3.times.map { |i|
+    left, middle, right = 3.times.map { |i|
       sweep = 0.62.hz.lfo.with_phase(i / 3.0) * 2.4 + 6.1.hz.lfo.with_phase(i / 3.0) * 0.24
-      (sweep * depth + 8.0) * 0.001
+      sig.delay((sweep * depth + 8.0) * 0.001)
     }
-    left, middle, right = sig.multitap(*times)
     stereo(left + middle * 0.7, right + middle * 0.7) * 0.6
   end
 
@@ -110,7 +109,7 @@ module MB::Sound
              'them into a wide section; brighter with velocity, the mod wheel, and aftertouch',
       tags: %i[strings pad ensemble saw analog],
       voices: 8,
-      level: 0.3972,
+      level: 0.4097,
       knobs: {
         octave: [0.5, 0.0..1.0, 'The upper octave\'s level (the lower one falls to half as it rises)'],
         ensemble: [1.0, 0.0..1.5, 'Depth of the ensemble\'s sweeps (0: one plain, mono voice)'],
@@ -121,8 +120,8 @@ module MB::Sound
       build: ->(v, k) {
         # (free: one bank of dividers runs all the time, so notes never restart a phase)
         saws = v.hz.saw.free * (1 - k[:octave] * 0.5) + v.hz.transpose(12).saw.free * k[:octave]
-        cut = played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 1.5, touch: 1.0).aclip(20, 18_000)
-        saws.filter(:lowpass, cutoff: cut, quality: 0.6) * v.env(k[:attack], 0, 1, k[:release], gm: false)
+        cut = played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 1.5, touch: 1.0)
+        saws.lp4(cut, resonance: 0.0) * v.env(k[:attack], 0, 1, k[:release], gm: false)
       },
       after: ->(out, _notes, k) { string_ensemble(out.filter(:highpass, cutoff: 190, quality: 0.6), depth: k[:ensemble]) },
     },
@@ -318,13 +317,13 @@ module MB::Sound
              'overblow toward the octave and twelfth, the mod wheel deepens the vibrato; one voice with glide',
       tags: %i[flute lead breath wood mono],
       voices: 1,
-      level: 0.4928,
+      level: 0.4896,
       knobs: {
         breath: [0.3, 0.0..1.0, 'Level of the breath'],
         chiff: [0.6, 0.0..1.0, 'How much more breath starts a note'],
         scoop: [1.2, 0.0..7.0, 'Semitones below the note a full-velocity strike starts'],
         vibrato: [0.2, 0.0..1.0, 'Vibrato depth in semitones (it fades in over 0.7 s)'],
-        cutoff: [3600.0, 300.0..12000.0, 'Lowpass cutoff in Hz at C4, over the pipe and its breath'],
+        cutoff: [3600.0, 300.0..12000.0, 'Lowpass cutoff on the breath in Hz at C4'],
         attack: [0.045, 0.002..2.0, 'Attack in seconds'],
         release: [0.18, 0.01..3.0, 'Release in seconds'],
       },
@@ -333,11 +332,11 @@ module MB::Sound
         f = v.hz.glide(0.05, legato: true).transpose(bend).vibrato(4.9, depth: k[:vibrato] + v.mod * 0.6, delay: 0.7)
         over = (v.velocity * 0.5 + v.aftertouch * 0.7).aclip(0, 1)
         pipe = f.sine.free + f.transpose(12).sine.free * (over * 0.35 + 0.1) + f.transpose(19).sine.free * (over * 0.25 + 0.06)
+        cut = played_cutoff(v, k[:cutoff], keys: 0.4, wheel: 0).aclip(20, 18_000)
         # (its bands widen with the pitch, so the breath is turned down up the keys)
         puff = v.env(0.03, 0.4, 0.45, k[:release], gm: false) + v.env(0.004, 0.09, 0, 0.05, gm: false) * k[:chiff] * 4
-        breath = noise.bandpass_series(f.freq, count: 4, quality: [30, 20, 12, 7], normalize: true) * k[:breath] * (puff * 2**(v.keytrack * -0.5))
-        cut = played_cutoff(v, k[:cutoff], keys: 0.4, wheel: 0).aclip(20, 18_000)
-        (pipe * v.env(k[:attack], 0.4, 0.8, k[:release], gm: false).legato * 0.7 + breath * 2.2).filter(:lowpass, cutoff: cut, quality: 0.6)
+        breath = noise.bandpass_series(f.freq, count: 4, quality: [30, 20, 12, 7], normalize: true).filter(:lowpass, cutoff: cut, quality: 0.6) * k[:breath] * (puff * 2**(v.keytrack * -0.5))
+        pipe * v.env(k[:attack], 0.4, 0.8, k[:release], gm: false).legato * 0.7 + breath * 2.2
       },
     },
 
