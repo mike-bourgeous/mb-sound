@@ -1378,6 +1378,15 @@ module MB
       # The map node #range_cable! handed this tone's range to, or nil.
       attr_reader :range_cable
 
+      # A reader made once the range moved out (#range_cable!) reads the map
+      # node that has it: an LFO made outside a synth's voices has one reader
+      # while the first voice is adopted, and the voices after it, or an
+      # effect behind the synth, heard it at full scale, -1..1 (a filter's
+      # cutoff there is silence).
+      def get_sampler
+        @range_cable ? @range_cable.get_sampler : super
+      end
+
       # Multiplies the tone's output by +gain+ (a number or a graph node,
       # e.g. an envelope; nil removes it) inside the oscillator, after #at
       # (its scale and offset) and any band-limited jump steps: the same
