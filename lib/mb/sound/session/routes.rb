@@ -46,6 +46,7 @@ module MB
             @places = {}.compare_by_identity # (every node's that takes a word)
             @seen = {}.compare_by_identity
             @tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
+            @kits = {} # (a voice's anchors => its kit's)
             # (each entry: node, anchor segments (names), route segments below them)
             walk(order.reject { |n| readers.key?(n) }.map { |r| [r, [], [], true] }, Hash.new(0))
           end
@@ -114,7 +115,14 @@ module MB
               # :"drums/kick/mix/resonator.level")
               vs = sc + [n.name.to_s]
               @tops[GraphNode.climb_tee_tree(n.graph)] = true
+              @kits[vs] = sc
               return srcs.map { |_, x| [x, vs, [], false] }
+            end
+            if n.respond_to?(:kit_part) && n.kit_part
+              # (what voices of a kit share, an 808's metal: the kit's, by its
+              # own word, whichever voice is built and reaches it first)
+              sc = (@kits[sc] || sc) + [n.kit_part.to_s]
+              pre = []
             end
             if Routes.settings?(n)
               key, own = key_of(n, sc, pre, counts)

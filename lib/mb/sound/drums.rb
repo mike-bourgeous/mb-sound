@@ -30,6 +30,10 @@ module MB
         midi: MIDI_REFERENCE_VELOCITY,
       }.freeze
 
+      # Parts of a kit that several of its voices share (GraphNode#kit_part):
+      # an 808's metal oscillators, for its hats and cymbal.
+      KIT_PARTS = %i[metal].freeze
+
       module_function
 
       # Returns a Notes for a drum +source+ (a Notes as is; a Clip, Seq,

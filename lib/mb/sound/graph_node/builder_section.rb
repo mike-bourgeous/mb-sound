@@ -312,6 +312,13 @@ module MB
       # The section of the builder this node is an output of, or nil (see
       # BuilderSection).
       attr_accessor :builder_section
+
+      IvarPreset.declare(self, :@kit_part)
+
+      # The word a kit names this node's graph by (:metal), where several of
+      # its voices share it, or nil: its knobs are the kit's
+      # (:"drums/metal/tone[2]/frequency"), whichever voice a scene builds.
+      attr_accessor :kit_part
     end
   end
 end

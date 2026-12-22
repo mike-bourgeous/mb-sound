@@ -242,19 +242,19 @@ sounds:
     closed_hat/env/segment[0]/curve closed_hat/env/segment[0]/shape closed_hat/env/segment[1]/curve closed_hat/env/segment[1]/shape closed_hat/env/segment[2]/curve closed_hat/env/segment[2]/shape closed_hat/env/sustain
     closed_hat/env/velocity_high closed_hat/env/velocity_low closed_hat/env/velocity_scale closed_hat/level closed_hat/sample_wrapper/cutoff closed_hat/sample_wrapper/cutoff/around.amount closed_hat/sample_wrapper/filter_type
     closed_hat/sample_wrapper/quality closed_hat/sample_wrapper/response closed_hat/sample_wrapper[1]/cutoff closed_hat/sample_wrapper[1]/filter_type closed_hat/sample_wrapper[1]/quality closed_hat/sample_wrapper[1]/response
-    closed_hat/shaper/antialias closed_hat/tone closed_hat/tone/amplitude closed_hat/tone/frequency closed_hat/tone[1]/amplitude closed_hat/tone[1]/frequency closed_hat/tone[2]/amplitude closed_hat/tone[2]/frequency
-    closed_hat/tone[3]/amplitude closed_hat/tone[3]/frequency closed_hat/tone[4]/amplitude closed_hat/tone[4]/frequency closed_hat/tone[5]/amplitude closed_hat/tone[5]/frequency cowbell/decay cowbell/level
-    cowbell/tone cowbell/tune cymbal/decay cymbal/level cymbal/tone high_conga/decay high_conga/level high_conga/tone high_conga/tune high_tom/decay high_tom/level high_tom/snappy high_tom/tone high_tom/tune
-    kick/decay kick/env/attack kick/env/decay kick/env/hold_last kick/env/release kick/env/retrigger kick/env/segment[0]/curve kick/env/segment[0]/shape kick/env/segment[1]/curve kick/env/segment[1]/shape
-    kick/env/segment[2]/curve kick/env/segment[2]/shape kick/env/sustain kick/level kick/resonator/decay kick/resonator/phase kick/sample_wrapper/cutoff kick/sample_wrapper/cutoff/around.amount kick/sample_wrapper/filter_type
-    kick/sample_wrapper/quality kick/sample_wrapper/response kick/shaper/antialias kick/shaper/limit kick/shaper/threshold kick/shaper[1]/antialias kick/sigh kick/tone kick/tune low_conga/decay low_conga/level
-    low_conga/tone low_conga/tune low_tom/decay low_tom/level low_tom/snappy low_tom/tone low_tom/tune maracas/decay maracas/level maracas/tone mid_conga/decay mid_conga/level mid_conga/tone mid_conga/tune
-    mid_tom/decay mid_tom/level mid_tom/snappy mid_tom/tone mid_tom/tune open_hat/decay open_hat/level open_hat/tone rimshot/decay rimshot/level rimshot/tone rimshot/tune snare/decay snare/env/attack snare/env/decay
-    snare/env/decay/snappy.amount snare/env/hold_last snare/env/release snare/env/retrigger snare/env/segment[0]/curve snare/env/segment[0]/shape snare/env/segment[1]/curve snare/env/segment[1]/shape snare/env/segment[2]/curve
-    snare/env/segment[2]/shape snare/env/sustain snare/env/velocity_high snare/env/velocity_low snare/env/velocity_scale snare/level snare/resonator/decay snare/resonator/freq snare/resonator/phase snare/resonator[1]/decay
-    snare/resonator[1]/decay/decay.amount snare/resonator[1]/freq snare/resonator[1]/freq/tune.amount snare/resonator[1]/phase snare/sample_wrapper/cutoff snare/sample_wrapper/cutoff/around.amount snare/sample_wrapper/filter_type
-    snare/sample_wrapper/quality snare/sample_wrapper/response snare/sample_wrapper[1]/cutoff snare/sample_wrapper[1]/filter_type snare/sample_wrapper[1]/quality snare/sample_wrapper[1]/response snare/shaper/antialias
-    snare/snappy snare/tone snare/tune tr808/accent tr808/velocity_curve tune
+    closed_hat/shaper/antialias closed_hat/tone cowbell/decay cowbell/level cowbell/tone cowbell/tune cymbal/decay cymbal/level cymbal/tone high_conga/decay high_conga/level high_conga/tone high_conga/tune
+    high_tom/decay high_tom/level high_tom/snappy high_tom/tone high_tom/tune kick/decay kick/env/attack kick/env/decay kick/env/hold_last kick/env/release kick/env/retrigger kick/env/segment[0]/curve kick/env/segment[0]/shape
+    kick/env/segment[1]/curve kick/env/segment[1]/shape kick/env/segment[2]/curve kick/env/segment[2]/shape kick/env/sustain kick/level kick/resonator/decay kick/resonator/phase kick/sample_wrapper/cutoff
+    kick/sample_wrapper/cutoff/around.amount kick/sample_wrapper/filter_type kick/sample_wrapper/quality kick/sample_wrapper/response kick/shaper/antialias kick/shaper/limit kick/shaper/threshold kick/shaper[1]/antialias
+    kick/sigh kick/tone kick/tune low_conga/decay low_conga/level low_conga/tone low_conga/tune low_tom/decay low_tom/level low_tom/snappy low_tom/tone low_tom/tune maracas/decay maracas/level maracas/tone
+    metal/tone/amplitude metal/tone/frequency metal/tone[1]/amplitude metal/tone[1]/frequency metal/tone[2]/amplitude metal/tone[2]/frequency metal/tone[3]/amplitude metal/tone[3]/frequency metal/tone[4]/amplitude
+    metal/tone[4]/frequency metal/tone[5]/amplitude metal/tone[5]/frequency mid_conga/decay mid_conga/level mid_conga/tone mid_conga/tune mid_tom/decay mid_tom/level mid_tom/snappy mid_tom/tone mid_tom/tune
+    open_hat/decay open_hat/level open_hat/tone rimshot/decay rimshot/level rimshot/tone rimshot/tune snare/decay snare/env/attack snare/env/decay snare/env/decay/snappy.amount snare/env/hold_last snare/env/release
+    snare/env/retrigger snare/env/segment[0]/curve snare/env/segment[0]/shape snare/env/segment[1]/curve snare/env/segment[1]/shape snare/env/segment[2]/curve snare/env/segment[2]/shape snare/env/sustain
+    snare/env/velocity_high snare/env/velocity_low snare/env/velocity_scale snare/level snare/resonator/decay snare/resonator/freq snare/resonator/phase snare/resonator[1]/decay snare/resonator[1]/decay/decay.amount
+    snare/resonator[1]/freq snare/resonator[1]/freq/tune.amount snare/resonator[1]/phase snare/sample_wrapper/cutoff snare/sample_wrapper/cutoff/around.amount snare/sample_wrapper/filter_type snare/sample_wrapper/quality
+    snare/sample_wrapper/response snare/sample_wrapper[1]/cutoff snare/sample_wrapper[1]/filter_type snare/sample_wrapper[1]/quality snare/sample_wrapper[1]/response snare/shaper/antialias snare/snappy
+    snare/tone snare/tune tr808/accent tr808/velocity_curve tune
   tr909: >-
     clap/decay clap/level clap/tone closed_hat/decay closed_hat/env/attack closed_hat/env/decay closed_hat/env/hold_last closed_hat/env/release closed_hat/env/retrigger closed_hat/env/segment[0]/curve closed_hat/env/segment[0]/shape
     closed_hat/env/segment[1]/curve closed_hat/env/segment[1]/shape closed_hat/env/segment[2]/curve closed_hat/env/segment[2]/shape closed_hat/env/sustain closed_hat/env/velocity_high closed_hat/env/velocity_low
@@ -335,11 +335,11 @@ sources:
     cymbal/env[1]/release cymbal/env[1]/retrigger cymbal/env[1]/segment[0]/curve cymbal/env[1]/segment[0]/shape cymbal/env[1]/segment[1]/curve cymbal/env[1]/segment[1]/shape cymbal/env[1]/segment[2]/curve
     cymbal/env[1]/segment[2]/shape cymbal/env[1]/sustain cymbal/env[1]/velocity_high cymbal/env[1]/velocity_low cymbal/env[1]/velocity_scale cymbal/sample_wrapper/cutoff cymbal/sample_wrapper/filter_type
     cymbal/sample_wrapper/quality cymbal/sample_wrapper/response cymbal/sample_wrapper[1]/cutoff cymbal/sample_wrapper[1]/filter_type cymbal/sample_wrapper[1]/quality cymbal/sample_wrapper[1]/response cymbal/shaper/antialias
-    cymbal/tone/amplitude cymbal/tone/frequency cymbal/tone[1]/amplitude cymbal/tone[1]/frequency cymbal/tone[2]/amplitude cymbal/tone[2]/frequency cymbal/tone[3]/amplitude cymbal/tone[3]/frequency cymbal/tone[4]/amplitude
-    cymbal/tone[4]/frequency cymbal/tone[5]/amplitude cymbal/tone[5]/frequency kick/env/attack kick/env/decay kick/env/hold_last kick/env/release kick/env/retrigger kick/env/segment[0]/curve kick/env/segment[0]/shape
-    kick/env/segment[1]/curve kick/env/segment[1]/shape kick/env/segment[2]/curve kick/env/segment[2]/shape kick/env/sustain kick/resonator/decay kick/resonator/freq kick/resonator/freq/env.amount kick/resonator/phase
-    kick/sample_wrapper/cutoff kick/sample_wrapper/filter_type kick/sample_wrapper/quality kick/sample_wrapper/response kick/shaper/antialias kick/shaper/limit kick/shaper/threshold kick/shaper[1]/antialias
-    low_conga/env/attack low_conga/env/decay low_conga/env/hold_last low_conga/env/release low_conga/env/retrigger low_conga/env/segment[0]/curve low_conga/env/segment[0]/shape low_conga/env/segment[1]/curve
-    low_conga/env/segment[1]/shape low_conga/env/segment[2]/curve low_conga/env/segment[2]/shape low_conga/env/sustain low_conga/resonator/decay low_conga/resonator/freq low_conga/resonator/freq/env.amount
-    low_conga/resonator/phase low_conga/shaper/antialias tr808/accent tr808/velocity_curve
+    kick/env/attack kick/env/decay kick/env/hold_last kick/env/release kick/env/retrigger kick/env/segment[0]/curve kick/env/segment[0]/shape kick/env/segment[1]/curve kick/env/segment[1]/shape kick/env/segment[2]/curve
+    kick/env/segment[2]/shape kick/env/sustain kick/resonator/decay kick/resonator/freq kick/resonator/freq/env.amount kick/resonator/phase kick/sample_wrapper/cutoff kick/sample_wrapper/filter_type kick/sample_wrapper/quality
+    kick/sample_wrapper/response kick/shaper/antialias kick/shaper/limit kick/shaper/threshold kick/shaper[1]/antialias low_conga/env/attack low_conga/env/decay low_conga/env/hold_last low_conga/env/release
+    low_conga/env/retrigger low_conga/env/segment[0]/curve low_conga/env/segment[0]/shape low_conga/env/segment[1]/curve low_conga/env/segment[1]/shape low_conga/env/segment[2]/curve low_conga/env/segment[2]/shape
+    low_conga/env/sustain low_conga/resonator/decay low_conga/resonator/freq low_conga/resonator/freq/env.amount low_conga/resonator/phase low_conga/shaper/antialias metal/tone/amplitude metal/tone/frequency
+    metal/tone[1]/amplitude metal/tone[1]/frequency metal/tone[2]/amplitude metal/tone[2]/frequency metal/tone[3]/amplitude metal/tone[3]/frequency metal/tone[4]/amplitude metal/tone[4]/frequency metal/tone[5]/amplitude
+    metal/tone[5]/frequency tr808/accent tr808/velocity_curve
   MB::Sound::Filter::NoiseColor noise: mix/noise.level mix/saw.level noise/color saw/phase

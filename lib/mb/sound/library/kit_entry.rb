@@ -113,9 +113,13 @@ module MB
         # True where +k+ => +v+ gives settings of kit +entry+ itself, by the
         # word its track names it with (`tr808: { accent: 9.db }`, as a set
         # saves a turned one): what Drums::Kit declares, under a key that is
-        # no voice (one may have an accent of its own).
+        # no voice (one may have an accent of its own); or of a part its
+        # voices share (`metal: { tone: { frequency: 210 } }`), which the
+        # track checks as it builds.
         def kit_word?(entry, k, v)
-          return false unless v.is_a?(Hash) && !v.empty? && (v.keys.map(&:to_sym) - MB::Sound::Drums::Kit.declared.keys).empty?
+          return false unless v.is_a?(Hash) && !v.empty?
+          part = MB::Sound::Drums::KIT_PARTS.include?(k.to_sym)
+          return false unless part || (v.keys.map(&:to_sym) - MB::Sound::Drums::Kit.declared.keys).empty?
           machine = MB::Sound::Drums.design(entry) rescue nil
           (machine || MB::Sound::Drums::TR808).voice_name(k).nil?
         end
