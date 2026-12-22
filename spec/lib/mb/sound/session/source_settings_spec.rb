@@ -107,14 +107,14 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     end
   end
 
-  # Declaring an input that is only sometimes a setting once took the levels
+  # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do
     {
-      ->(v) { (v.hz.freq + v.env(0.01, 0.1, 0.2, 0.1) * 20).tone.saw } => %w[tone/frequency/env.level],
+      ->(v) { (v.hz.freq + v.env(0.01, 0.1, 0.2, 0.1) * 20).tone.saw } => %w[tone/frequency/env.amount],
       ->(v) { v.hz.sine.pm(v.hz.sine * 0.2 + 5.hz.lfo * 0.1) } => %w[sine/phase_mod/sine.amount sine/phase_mod/lfo.amount],
       ->(v) { v.hz.pulse(v.env(0.01, 0.1, 0.2, 0.1) * 0.3 + 0.2) } => %w[pulse/width pulse/width/env.amount],
-      ->(v) { v.hz.phasor.phase_table(:basic, wrap: 3.hz.lfo * 0.5 + 0.5) } => %w[phase_table/wrap/lfo.level],
+      ->(v) { v.hz.phasor.phase_table(:basic, wrap: 3.hz.lfo * 0.5 + 0.5) } => %w[phase_table/wrap/lfo.amount],
       ->(v) { v.hz.saw * MB::Sound.adsr(0.01, 0.1, 0.5, 0.1, trigger: v.trigger, hold: v.velocity * 0.2 + 0.1) } => %w[adsr/hold adsr/hold/velocity.amount],
     }.each do |patch, names|
       expect(cells(playing(patch, 1)).keys.map(&:to_s)).to include(*names)

@@ -59,7 +59,7 @@ module MB
         end
 
         # The settings of this node (GraphNode::Declared): a signal that picks
-        # the wrap is an input, whose sums keep their levels' names.
+        # the wrap is an input, whose sums keep their knobs.
         def declared = @wrap.is_a?(Symbol) ? super : (@declared_unwrapped ||= super.except(:wrap).freeze)
 
         # +:table+ - Anything MB::Sound::Wavetable.[] accepts (a Wavetable, a

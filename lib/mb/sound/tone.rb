@@ -190,8 +190,8 @@ module MB
       end
 
       # The settings of this tone (GraphNode::Declared): without a frequency
-      # where it isn't one of its own, so the levels of a sum there keep the
-      # names a signal input gives them (:"tone/frequency/env.level").
+      # where it isn't one of its own, so the amounts of a sum there keep
+      # their knobs (:"tone/frequency/env.amount").
       def declared
         all = super
         return all if @declared_cells&.key?(:frequency) || fixed_frequency
