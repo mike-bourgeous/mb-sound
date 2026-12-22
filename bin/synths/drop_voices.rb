@@ -22,7 +22,6 @@
 #   foghorn      a deep horn swelling open over a clean sub; lean on it and it rasps
 #   growl_bass   FM and vowels that open and close once a note; lean on it to hold it open
 #   wobble_bass  a filter wobble in time; the wheel shifts it to x2, x3, x4
-#   donk         a hollow woody FM knock for offbeats; hit it harder, it bites
 #   warm_sub     a clean sine that blooms harmonics; lean on it and it hums
 #   color_stab   a growl ringing tuned resonators; play chords, turn color
 #   anthem_lead  a centered saw in a wide wall, scooping into each note
@@ -38,7 +37,6 @@
 #     bpm 140
 #     track :bass, seq(F1.n2, Ab1.n4, F1.n4).loop, :foghorn; turn :"bass/drive", 12, over: 4.bars
 #     track :bass, seq(F1.n2, F1.n4, Ab1.n4).loop, L.inst.wobble_bass.with(rate: 3)
-#     track :donk, seq(R, F2, R, F2, R, Ab2, C3, F2).n8.loop, :donk
 #     play L.inst.color_stab.(seq([F3, Ab3, C4, Eb4], R, [Db3, F3, Ab3, C4], R).n4)
 #     play L.inst.chord_riser.(seq([F3, Ab3, C4]).n1.stretch(2))
 
@@ -175,31 +173,6 @@ module MB::Sound
           mid = body.filter(:highpass, cutoff: 110, quality: 0.7) * amp * 1.3 + f.sine.free * amp * k[:sub]
           drop_sides(mid, ((l - r) * 0.5).lp4(cut, resonance: k[:reso]) * k[:width] * amp)
         }
-      },
-    },
-
-    donk: {
-      about: 'A donk: a hollow, woody FM pipe with a knock of pitch at the front and a quick decay, for bouncing offbeat bass ' \
-             'lines and short chords; harder notes bite more, and the mod wheel doubles the bite.  C2 to C4 suits it',
-      tags: %i[bass fm bounce wood percussive short],
-      knobs: {
-        bite: [4.0, 0.0..8.0, 'FM index at the strike, in radians (0: a round thump)'],
-        knock: [7.0, 0.0..24.0, 'Semitones the pitch falls onto the note in its first 30 ms'],
-        decay: [0.32, 0.04..2.0, 'Decay in seconds'],
-        body: [0.35, 0.0..1.0, 'Level of the sine an octave down'],
-        drive: [1.5, 0.5..8.0, 'Gain into the softclipper (partly made up after it)'],
-        release: [0.07, 0.01..1.0, 'Release in seconds'],
-      },
-      build: ->(midi, k) {
-        synth(midi, voices: 4) { |v|
-          f = v.hz.transpose(v.env(0.0, 0.03, 0, 0.02, gm: false).no_velocity * k[:knock])
-          bite = k[:bite] * (v.velocity * 0.7 + 0.35) * (1 + v.mod)
-          pipe = f.transpose(12).sine * v.env(0.0, k[:decay] * 0.7, 0.1, 0.05, gm: false).no_velocity * bite
-          tick = f.transpose(DROP_SEVEN).sine * v.env(0.0, 0.025, 0, 0.02, gm: false).no_velocity * bite * 0.35
-          op = f.sine.pm((pipe + tick).radians)
-          amp = v.amp_env(0.001, k[:decay], 0.0, k[:release], gm: false)
-          ((op + f.transpose(-12).sine * k[:body]) * amp * k[:drive]).softclip(0.5, 0.95) * k[:drive] ** -0.6
-        }.softclip(0.8, 1.5) # (a chord's strikes line up: their peaks rounded, a single note untouched)
       },
     },
 

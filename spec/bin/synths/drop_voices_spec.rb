@@ -103,9 +103,8 @@ RSpec.describe('bin/synths/drop_voices.rb') do
   end
 
   it 'plays harder notes brighter on the basses that drive' do
-    %i[foghorn growl_bass wobble_bass donk].select { |n| voices.key?(n) }.each do |name|
-      note = name == :donk ? 48 : 29
-      soft, hard = [0.3, 1.0].map { |v| centroid(held(name, note, velocity: v)[0]) }
+    %i[foghorn growl_bass wobble_bass].select { |n| voices.key?(n) }.each do |name|
+      soft, hard = [0.3, 1.0].map { |v| centroid(held(name, 29, velocity: v)[0]) }
       expect(hard).to be > soft, "#{name}: #{soft.round} Hz soft, #{hard.round} Hz hard"
     end
   end

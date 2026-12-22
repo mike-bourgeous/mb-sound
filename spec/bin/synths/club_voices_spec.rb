@@ -75,7 +75,7 @@ RSpec.describe('bin/synths/club_voices.rb') do
         soft = mid(held(name, velocity: 0.3))
         hard = mid(held(name, velocity: 1.0))
         expect(rms_db(hard) - rms_db(soft)).to be > 1.5
-        expect(brightness(hard)).to be > brightness(soft) * (name == :rumble ? 1.0 : 1.03)
+        expect(brightness(hard)).to be > brightness(soft) * 1.03
       end
 
       it 'does the same thing with the mod wheel and with aftertouch' do
@@ -134,12 +134,12 @@ RSpec.describe('bin/synths/club_voices.rb') do
   end
 
   # (key sync restarting a sounding oscillator steps the wave: a click)
-  %i[garage_bass bleep rumble log_drum].each do |name|
+  %i[garage_bass bleep].each do |name|
     it "glides #{name} between touching notes without a step" do
       # The largest sample-to-sample step around the second of two touching
       # notes, against the same note struck from silence
       b = base(name)
-      still = { rumble: { roll: 0.0, hole: 0.0, noise: 0.0 }, bleep: { echo: 0.0 } }.fetch(name, {})
+      still = { bleep: { echo: 0.0 } }.fetch(name, {})
       step = ->(*notes) {
         d = seconds(mid(render(name, 0.8, source: patch_notes(*notes), **still)), 0.40, 0.44)
         (d[1..] - d[0...-1]).abs.max
@@ -175,17 +175,6 @@ RSpec.describe('bin/synths/club_voices.rb') do
     expect(tone.(major, 4)).to be > tone.(major, 3) * 5
     expect(tone.(minor, 10)).to be > tone.(minor, 11) * 5
     expect(tone.(major, 11)).to be > tone.(major, 10) * 5
-  end
-
-  it 'rolls the rumble in sixteenths and ducks it on the beat' do
-    data = mid(held(:rumble, seconds: 2, roll: 1.0, hole: 0.0, noise: 0.0))
-    level = (0...16).map { |i| t = i * 0.125; [rms_db(seconds(data, t + 0.02, t + 0.06)), rms_db(seconds(data, t + 0.115, t + 0.125))] }
-    expect(level.drop(1)).to all(satisfy { |loud, quiet| loud - quiet > 6 })
-
-    ducked = mid(held(:rumble, seconds: 2, roll: 0.0, hole: 1.0, noise: 0.0))
-    (1..3).each do |b|
-      expect(rms_db(seconds(ducked, b * 0.5, b * 0.5 + 0.03)) - rms_db(seconds(ducked, b * 0.5 - 0.2, b * 0.5 - 0.05))).to be < -10
-    end
   end
 
   it 'gives a repeated note on the hypnotic pluck another brightness each time, and the same without cycle' do

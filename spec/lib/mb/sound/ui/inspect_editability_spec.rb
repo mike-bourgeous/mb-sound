@@ -70,11 +70,9 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:foghorn, 'lfo', :constant] => 'Notes#lfo internals', [:wobble_bass, 'lfo', :constant] => 'Notes#lfo internals',
     [:chord_riser, 'lfo', :constant] => 'Notes#lfo internals', [:dub_siren, 'lfo', :constant] => 'Notes#lfo internals',
     # The club voices (library-pack-1): a lead's vibrato, as above; the
-    # width of an echo's spread; mono_below's own filters, whose cutoff is
-    # its frequency (which binds) and whose quality is its order's.
+    # width of an echo's spread.
     [:bleep, 'sine', :frequency] => 'vibrato internals', [:bleep, 'sine', :phase] => 'vibrato internals',
     [:bleep, 'width', :amount] => 'ping_pong spread internals', [:dub_chord, 'width', :amount] => 'ping_pong spread internals',
-    [:rumble, 'highpass', :cutoff] => 'mono_below internals', [:rumble, 'highpass', :quality] => 'mono_below internals',
     # The studio voices (library-pack-1): vibratos, a Juno chorus's LFOs,
     # voice LFOs' offsets, and unison copies' phases, as above; the mix of a
     # unison and the quality of a one-pole, which the calls that made them
@@ -343,10 +341,10 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
 
   # (written out as two highpasses, each had a cutoff of its own, so a turn
   # moved one of them and the crossover went soft: review of library-pack-1)
-  it 'turns the whole of rumble\'s crossover with one knob' do
+  it 'turns the whole of a mono_below\'s crossover with one knob' do
     session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
     MB::Sound::Session.with_context(session: session) do
-      MB::Sound.track(:t, :rumble)
+      MB::Sound.track(:t) { |c| c.synth(voices: 1) { |v| v.hz.unison(2, detune: 0.1, spread: 1).saw * v.amp_env }.mono_below(130) }
       MB::Sound.bg(:t, EDIT_CLIP)
     end
     2.times { session.process_buffer }

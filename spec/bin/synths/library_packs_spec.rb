@@ -23,7 +23,7 @@ RSpec.describe('the library packs', :aggregate_failures) do
   include_examples 'a pack sound after its clip', :hammered_dulcimer
 
   it 'keeps drive from being a volume knob' do
-    %i[organ_bass log_drum hypno_pluck].each do |name|
+    %i[organ_bass hypno_pluck].each do |name|
       range = MB::Sound::CLUB_VOICES.fetch(name)[:knobs][:drive][1]
       home = rms_db(level(name))
       expect(rms_db(level(name, drive: range.end))).to be_within(5).of(home), name.to_s
@@ -32,7 +32,7 @@ RSpec.describe('the library packs', :aggregate_failures) do
   end
 
   it 'rounds the peaks of a chord whose strikes line up' do
-    %i[donk organ_bass hypno_pluck].each do |name|
+    %i[organ_bass hypno_pluck].each do |name|
       expect(level(name, [48, 55, 63, 70]).abs.max / level(name, [48]).abs.max).to be < 2.5, name.to_s
     end
   end

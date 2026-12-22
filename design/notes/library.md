@@ -422,8 +422,6 @@ House, techno, and garage instruments for playing (`bin/synths/club_voices.rb`, 
 |---|---|---|
 | organ_bass | bass lines low, organ stabs higher | cutoff perc click decay hold drive |
 | garage_bass | hollow FM warp over a clean mono sine, one voice, glides | warp sweep hold sub width glide |
-| log_drum | a bass line played on a drum, one voice, glides | drop knock decay drive cutoff glide |
-| rumble | one held note rolls in sixteenths and ducks on every beat | cutoff roll hole noise drive release |
 | house_piano | bright, squeezed chords | bright hammer decay detune width release |
 | chord_stab | one key plays a four-note chord | cutoff reso third top decay width |
 | dub_chord | chords in a wandering band into their own echoes | cutoff reso decay drift echo hiss |
@@ -467,7 +465,7 @@ Starting points for tuning presets by hand: the synth sounds that came out of co
 The library packs are five tables: drop, jungle, club, ambient, and studio voices, each a script in `bin/synths/` and a row of `LIBRARY_PATCH_TABLES` (bin/save_presets.rb), which saves, checks, and tests them all; a new table is one more row.  Rules they share:
 
 - **A knob is not a volume knob.**  Drive, ring time, bow pressure, and wind take back about half of the level they add (`club_makeup` and the powers beside each), and are exactly 1 at the default.
-- **A polyphonic percussive sound rounds its sum**: strikes line up, so four notes of `donk` peaked at +8 dBTP before the last softclip.
+- **A polyphonic percussive sound rounds its sum**: strikes line up, so four notes of an FM knock peaked at +8 dBTP before the last softclip.
 - **A setting that means "off" at 0 or nil must mean it as a knob too**: on a track every number becomes a node.  `spec/bin/synths/library_packs_slow_spec.rb` plays every pack sound as code and on a track (the same samples), and in a loop that starts with a rest.
 
 Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the library instruments ... to play with across instrument categories"), each doing what no other entry does.  `bin/synths/drop_voices.rb` holds them as one table (`DROP_VOICES`: about, tags, knobs as `[default, range, description, options]`, build), saved in process by bin/save_presets.rb like the song voices (`LIBRARY_PATCH_TABLES`).
@@ -477,7 +475,6 @@ Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the li
 | foghorn | two detuned horns swelling open into two fixed resonances, dipping onto each note, over a sub | cutoff reso swell bend drive width release | opens and rasps |
 | growl_bass | an FM pair whose index opens once a note, driven, through vowels that move with it | growl talk vowel cutoff drive width sub | holds the mouth open |
 | wobble_bass | saws and squares through an lp4 wobbling in tempo from each note | rate depth cutoff reso drive width sub | the wheel multiplies the rate by 1 to 4; aftertouch opens |
-| donk | a hollow FM pipe with a pitch knock, for offbeats | bite knock decay body drive release | doubles the bite |
 | warm_sub | a sine whose 2nd to 5th harmonics bloom after the note starts, at constant power | warmth bloom glide attack release | a hum |
 | color_stab | a short FM growl and noise ringing harmonic resonators at every note of a chord, softclipped together | color decay growl cutoff drive width release | growls harder, brighter |
 | anthem_lead | a mono lead: a centered saw in a wide wall of eight, scooping into each note | cutoff detune width scoop glide attack release | vibrato; aftertouch opens |
