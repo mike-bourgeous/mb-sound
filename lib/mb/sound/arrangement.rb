@@ -777,7 +777,7 @@ module MB
         @session.command("track #{name.inspect}") {
           before = undo_state
           time = Session.context&.time || resolve(tr.q || @quant, tr)
-          result = start_track(tr, tr.clocked_clip(tr.clip), time, tr.fade)
+          result = start_track(tr, tr.clocked_clip(tr.clip), time, tr.fade, numbers: false)
           @session.note_undo_extra(self, before, undo_state)
         }
         result
@@ -2310,7 +2310,7 @@ module MB
 
       # Starts track +tr+ with +clip+ at +time+: builds its patch, or plays
       # its graph (resuming it if it was stopped).
-      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil)
+      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true)
         # A carrying rebuild (a bind's, a build knob's) builds for the clip
         # the playing graph was built for (a launch waiting to land has
         # already set the track's clip, and a kit's rows decide its voices;
@@ -2351,6 +2351,7 @@ module MB
           # (a live cable wired while the track didn't play lets go of the
           # build it was shown on)
           @session.prune_cable_voices(tr.name)
+          land_numbers(tr.name, last_change(tr.name)) if numbers
           @mutex.synchronize { tr.clip = clip } unless carry
         elsif @session.resumable?(tr.name)
           @session.resume(tr.name, start_time: time, fade: fade || 0)
@@ -2362,6 +2363,19 @@ module MB
         @mutex.synchronize { tr.clip = clip } if clip && !carry
         last_change(tr.name)
       end
+
+      # The numbers track +name+'s new graph wrote where its cells have others
+      # (a build knob turned while the track was stopped: a kit's tune, whose
+      # hats stayed at the old pitch), landing with +start+, its Change.
+      def land_numbers(name, start)
+        c = @session.container?(name) or return
+        return unless c.new_numbers?
+
+        sound = c.sound_state
+        c.rebuilt!.land(@session, start&.time, after: start)
+        sound_change(name, sound)
+      end
+      private :land_numbers
 
       # Rebuilds track +tr+'s playing graph (a bind, a build knob's turn, a
       # new instrument, a redefined patch block) at launch point +point+,
@@ -2382,7 +2396,7 @@ module MB
           time = resolve(tr.q || @quant, tr, point)
           now = nil
         end
-        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now)
+        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false)
       end
 
       # True while track +name+ is in sound design (see #rebuild_track).

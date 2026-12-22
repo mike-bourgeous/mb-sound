@@ -34,8 +34,15 @@ module MB
 
           # +order+ lists the graph's nodes (Container.walk); the block says
           # which of them take a key.
-          def initialize(order, &keyable)
+          #
+          # +used+ is a Set of the names other synths of the track hold
+          # (.beginnings), which this one's count on from, and +given+ the
+          # keys of nodes it shares with them, by identity.
+          def initialize(order, used: nil, given: nil, &keyable)
             @keyable = keyable
+            @used = used
+            @given = given
+            @anchors = {}
             @inside = order.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
             readers = {}.compare_by_identity
             order.each do |n|
@@ -46,6 +53,7 @@ module MB
             @places = {}.compare_by_identity # (every node's that takes a word)
             @seen = {}.compare_by_identity
             @tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
+            @kits = {} # (a voice's anchors => its kit's)
             # (each entry: node, anchor segments (names), route segments below them)
             walk(order.reject { |n| readers.key?(n) }.map { |r| [r, [], [], true] }, Hash.new(0))
           end
@@ -76,6 +84,15 @@ module MB
           # True for an audio input, whose cables are levels; a parameter's are
           # amounts.
           def self.audio?(port) = port.match?(GraphNode::Traversable::MAIN_INPUT)
+
+          # Names +names+ (Strings) and every place on the way to them, as a
+          # Set: :"low/lp4" also takes "low".
+          def self.beginnings(names)
+            names.each_with_object(Set.new) { |n, set|
+              set << n
+              set << n while (n = n[/\A(.*)\/[^\/]*\z/, 1]) && !set.include?(n)
+            }
+          end
 
           # The path segments of input +port+ of +n+ where it is a parameter
           # (the declared one's, `segment[0]/time`), or nil.
@@ -114,7 +131,14 @@ module MB
               # :"drums/kick/mix/resonator.level")
               vs = sc + [n.name.to_s]
               @tops[GraphNode.climb_tee_tree(n.graph)] = true
+              @kits[vs] = sc
               return srcs.map { |_, x| [x, vs, [], false] }
+            end
+            if n.respond_to?(:kit_part) && n.kit_part
+              # (what voices of a kit share, an 808's metal: the kit's, by its
+              # own word, whichever voice is built and reaches it first)
+              sc = (@kits[sc] || sc) + [n.kit_part.to_s]
+              pre = []
             end
             if Routes.settings?(n)
               key, own = key_of(n, sc, pre, counts)
@@ -123,7 +147,7 @@ module MB
               through = own ? [own] : pre
               return srcs.map { |port, x| [x, sc, (param = Routes.parameter(n, port)) ? rel + param : through, false] }
             end
-            if !root && (own = Container.anchor_name(n, @tops))
+            if !root && (own = anchor(n, sc))
               # (a node the code named that has no parameters, a library
               # method's named mix: an anchor for what feeds it; the output
               # itself never is, so a named instrument keeps short paths)
@@ -136,8 +160,9 @@ module MB
           # at this place, noted in #keys.
           def key_of(n, sc, pre, counts)
             copy = Container.channel_twin(n, @places)
-            own = Container.anchor_name(n, @tops)
-            key = if copy then @places[copy].split('/')
+            own = anchor(n, sc)
+            key = if (known = @given&.[](n)) then known.split('/')
+                  elsif copy then @places[copy].split('/')
                   elsif own then sc + [own] # (a name is an anchor: never under a route)
                   else sc + pre + [counted(Container.route_word(n), sc + pre, counts)]
                   end
@@ -148,13 +173,34 @@ module MB
           def counted(word, place, counts)
             at = (place + [word]).join('/')
             i = counts[at]
-            counts[at] += 1
+            i += 1 while taken?(at, i)
+            counts[at] = i + 1
             i == 0 ? word : "#{word}[#{i}]"
           end
 
-          # A builder's section: its key, then the nodes given for its
-          # settings (under their names) and its audio inputs and block
-          # (transparent: in its place).
+          # True if another synth holds the +i+th name +at+.
+          def taken?(at, i) = !@used.nil? && @used.include?(i == 0 ? at : "#{at}[#{i}]")
+
+          # The name node +n+ anchors a route with at +sc+
+          # (Container.anchor_name), counted on where another synth of the
+          # track has it: two synths that each name a `filter` have one each.
+          def anchor(n, sc)
+            own = Container.anchor_name(n, @tops)
+            return own if own.nil? || @used.nil?
+
+            at = (sc + [own]).join('/')
+            @anchors[at] ||= begin
+              i = 0
+              i += 1 while taken?(at, i)
+              i == 0 ? own : "#{own}[#{i}]"
+            end
+          end
+
+          # A builder's section: its key, then its audio inputs
+          # (transparent: in its place; first, since a block is handed the
+          # input too, `sig.blend(0.3) { |s| s.reverb }`, and what feeds the
+          # builder isn't inside it), the nodes given for its settings
+          # (under their names), and those its block built.
           def section(sec, sc, pre, counts)
             return [] if @keys.key?(sec)
 
@@ -162,9 +208,9 @@ module MB
             @keys[sec] = @places[sec]
             rel = own ? [own] : key.drop(sc.length)
             through = own ? [own] : pre
-            sec.given_nodes.map { |name, x| [x, sc, rel + [name.to_s], false] } +
-              sec.block_nodes.map { |x| [x, sc, rel, false] } +
-              sec.inputs.map { |x| [x, sc, through, false] }
+            sec.inputs.map { |x| [x, sc, through, false] } +
+              sec.given_nodes.map { |name, x| [x, sc, rel + [name.to_s], false] } +
+              sec.block_nodes.map { |x| [x, sc, rel, false] }
           end
         end
       end

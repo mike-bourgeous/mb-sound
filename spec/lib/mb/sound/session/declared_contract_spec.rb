@@ -512,6 +512,25 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect([knob.spec.param.range.length, knob.spec.choice(knob.latest_value)]).to eq([3, :a])
   end
 
+  it 'plays an LFO made outside the voices with its range in every voice, and in an effect after them' do
+    lp4 = ->(v, l) { v.hz.saw.lp4(l) }
+    { 'lp4' => [lp4, 400..1200], 'its resonance' => [->(v, l) { v.hz.saw.lp4(900, resonance: l) }, 0.2..0.9],
+      'filter' => [->(v, l) { v.hz.saw.filter(:lowpass, cutoff: l) }, 400..1200], 'pwm' => [->(v, l) { v.hz.saw.pwm(l) }, 0.2..0.6] }.each do |what, (f, range)|
+      [false, true].each do |after|
+        patch = ->(c) {
+          l = 2.hz.lfo.at(range)
+          x = MB::Sound.synth(c, voices: 2) { |v| f.(v, l) * v.amp_env(0.001, 0.05, 1, 0.001) }
+          after ? x.filter(:highpass, cutoff: l) : x
+        }
+        renders = [true, false].map { |cells|
+          MB::Sound::Session::Containers.every_track = cells
+          [true, false].map { |planned| MB::Sound::Plan.enabled = planned; playing(nil, blocks: 60, patch: patch); samples }
+        }
+        renders[0].each { |x| expect((x - renders[1][0]).abs.max).to be < 1e-3, "#{what}#{' and an effect' if after}: a track differs from a script by #{(x - renders[1][0]).abs.max}" }
+      end
+    end
+  end
+
   it 'gives a number worked out from a build knob when it turns, but keeps one a hand turned, and undoes both' do
     s = playing(nil, patch: ->(c) {
       hz = MB::Sound::GraphNode.build_value(MB::Sound.knob(:nn, 200, range: 50..900))
@@ -527,6 +546,10 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(cut.()).to eq([333.0, 700.0])
     3.times { line.() { undo } }
     expect(cut.()).to eq([200.0, 200.0])
+    line.() { stop :x }
+    line.() { turn :nn, 600 }
+    line.() { bg :x }
+    expect(cut.()).to eq([600.0, 600.0])
   end
 
   it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do
