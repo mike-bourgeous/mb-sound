@@ -470,9 +470,10 @@ module MB
         # without them (his K102; a script raises DumpError), unless the
         # document it would replace has one of them: then it raises DumpError
         # and changes nothing.  `without: :lead` leaves a track out on purpose,
-        # that one's too.  +left_out+ (a Hash) gets { name => why }.
+        # that one's too, and `leave_out: false` never leaves one out.
+        # +left_out+ (a Hash) gets { name => why }.
         def save(target, graph, bundle: nil, left_out: {}, **opts)
-          opts[:leave_out] = MB::Sound.live? if graph.is_a?(Arrangement) || graph.respond_to?(:to_arrangement)
+          opts[:leave_out] = MB::Sound.live? if !opts.key?(:leave_out) && (graph.is_a?(Arrangement) || graph.respond_to?(:to_arrangement))
           require 'fileutils'
           path = target_path(target)
           name = opts.delete(:name) || File.basename(path).delete_suffix(EXTENSION)

@@ -119,4 +119,80 @@ RSpec.describe('saving a set without a track that has no code', :aggregate_failu
     expect { MB::Sound::GraphIO.save(file(:song), song(odd: true).arrangement) }.to raise_error(MB::Sound::GraphIO::DumpError, /can't save this set yet/)
     expect(Dir.children(@dir)).to eq([])
   end
+
+  # A set with :lead unprintable, playing, and what the block adds.
+  def with_lead(&block)
+    s = session
+    gain = [1].each
+    within(s) do
+      track(:lead, seq(MB::Sound::E3).n4.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(900) * v.amp_env }.proc { |b| b * gain.size } }
+      track :two, seq(MB::Sound::C3).n4.loop, :acid
+      bg :lead
+      bg :two
+    end
+    3.times { s.process_buffer }
+    within(s, &block)
+    3.times { s.process_buffer }
+    s
+  end
+
+  def loaded(text, tracks)
+    MB::Sound.live = false # (a patch that doesn't build raises)
+    q = session
+    MB::Sound::GraphIO.load(text, session: q)
+    within(q) { tracks.each { |t| bg t } }
+    10.times { q.process_buffer }
+    q
+  end
+
+  {
+    'another track' => -> { track(:pad, seq(MB::Sound::C3).n4.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(knob(:'lead/lp4/cutoff')) * v.amp_env } } },
+    'a track\'s effects' => -> { fx :two, ->(x) { x.lp4(knob(:'lead/lp4/cutoff')) } },
+    'the master' => -> { master { |x| x.lp4(knob(:'lead/lp4/cutoff')) } },
+    'a bus' => -> { bus(:b) { |x| x.lp4(knob(:'lead/lp4/cutoff')) }; track :pad, seq(MB::Sound::C3).n4.loop, :acid, send: { b: -6.db } },
+    'a send' => -> { bus(:verb) { |x| x.reverb(:room) }; track :pad, seq(MB::Sound::C3).n4.loop, :acid, send: { verb: :'lead/lp4/cutoff' } },
+  }.each do |what, code|
+    it "keeps a knob of the track that #{what} reads, so the file loads" do
+      s = with_lead { instance_exec(&code) }
+      text = nil
+      expect { text = MB::Sound::GraphIO.dump(s.arrangement, leave_out: true, left_out: {}) }.to output(%r{:"lead/lp4/cutoff" is a knob of track :lead, which is left out}).to_stderr
+      expect(text).to match(%r{^knob :"lead/lp4/cutoff", .*at\((900|0.9)})
+      q = loaded(text, %i[two])
+      expect(q.knobs[:'lead/lp4/cutoff'].value).to be_within(0.01).of(900)
+    end
+  end
+
+  it 'leaves out a scene block that names the track, and says so' do
+    s = with_lead do
+      scene(:x, two: { cutoff: 500 }) { turn :'lead/lp4/cutoff', 500 }
+      scene(:y, two: { cutoff: 500 }) { meter 3, 4 }
+    end
+    text = nil
+    expect { text = MB::Sound::GraphIO.dump(s.arrangement, leave_out: true) }.to output(/scene :x's block.*names track :lead, which is left out/).to_stderr
+    expect(text).to match(/^scene :x, two: \{ cutoff: 500 \}$/)
+    expect(text).to match(/^scene\(:y, .*meter 3, 4/)
+    q = loaded(text, %i[two])
+    within(q) { go :x, on: :now }
+    2.times { q.process_buffer }
+    expect(q.knobs[:'two/cutoff'].value).to be_within(1).of(500)
+  end
+
+  it 'bundles no file only the track reads', leaves_children: 'the patch opens the file each time it builds; the set keeps the builds' do
+    tone = File.join(@dir, 'tone.wav')
+    MB::Sound.write(tone, [Numo::SFloat.zeros(4800)], sample_rate: 48000)
+    gain = [1].each
+    s = session
+    within(s) do
+      track(:lead, seq(MB::Sound::E3).n4.loop) { |c| (c.synth(voices: 1) { |v| v.hz.saw * v.amp_env } * file_input(tone)).proc { |b| b * gain.size } }
+      track :two, seq(MB::Sound::C3).n4.loop, :acid
+    end
+    expect { expect(save!(s)).to end_with('/song.mbg.rb') }.to output(/WITHOUT track :lead/).to_stderr
+    expect(Dir.exist?(File.join(@dir, 'song.mbg'))).to be(false)
+    expect(File.read(file(:song))).not_to match(/^asset/)
+  end
+
+  it 'exports no MIDI file of a song that lacks the track' do
+    s = with_lead { scene :a, two: :on, lead: :on; flow { a 1 } }
+    expect { MB::Sound::MIDI::Export.save_set(s.arrangement) }.to raise_error(MB::Sound::GraphIO::DumpError, /track :lead/)
+  end
 end

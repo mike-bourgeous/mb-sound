@@ -6,7 +6,7 @@ module MB
         extend MB::Sound::Presettable
 
         param :rate, 5.0, range: 0.01..40.0, unit: 'Hz', role: :time, place: 0, description: 'LFO rate'
-        param :depth, -12.db, range: -80.db..0.db, role: :level, description: "The trough's level"
+        param :depth, -12.db, range: -80.db..0.db, either_sign: true, role: :level, description: "The trough's level"
         param :mix, 1.0, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade, linear'
         param :law, :db, range: Tremolo::LAWS, tier: :switch, role: :shape, description: 'How the LFO becomes a gain: evenly in dB, or in amplitude'
         param :floor, Tremolo::DEFAULT_FLOOR.db, range: -120.db..-6.db, either_sign: true, role: :level, description: "The :db law's deepest trough"

@@ -30,6 +30,19 @@ RSpec.describe('MB::Sound::UI::Inspect.shared_walk', :aggregate_failures) do
     expect([b.code, b.knobs, b.hidden]).to eq([a.code, a.knobs, a.hidden])
   end
 
+  it 'shows a second reader the numbers as they are now, on rows it has not picked too' do
+    s = playing
+    shown = -> { inspect::Gatherer.new.call(s, { track: :x }).nodes.flat_map { |n| n.params.values.map { |p, v| [n.label, p, v.value.is_a?(Numeric) ? v.value.round(4) : nil] } } }
+    before = shown.()
+    knobs = s.knobs.values.select { |k| k.cell&.literal? && !k.spec.choices? && k.range.end > k.range.begin }.first(12)
+    MB::Sound::Session.with_context(session: s) { knobs.each { |k| s.turn(k.name, k.spec.value(0.37), smooth: 0) } }
+    3.times { s.process_buffer }
+    after = shown.()
+    allow(inspect).to receive(:shared_walk) { |roots| inspect.walk(roots) }
+    expect(after).to eq(shown.())
+    expect(after).not_to eq(before)
+  end
+
   it 'walks again for another graph, a changed one, and after a second' do
     s = playing
     allow(inspect).to receive(:walk).and_call_original

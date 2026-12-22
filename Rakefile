@@ -544,11 +544,11 @@ namespace :spec do
 
   desc 'The big sweeps whole (every setting of every class and library sound in every state; suites run a sample: spec/support/sweep_sample.rb), about 11 min at PARALLEL=12; the soak of merge:batch runs it (SWEEP_SEED=n repeats its draws)'
   task sweeps: :compile do
-    require_relative 'spec/parallel_specs'
-    require_relative 'spec/support/sweep_sample'
-    ENV['SWEEP'] = 'all'
+    ENV['SWEEP'] = 'all' # (first: the runner picks its file of times as it loads)
     ENV['SLOW'] = '1'
     ENV['MB_SOUND_SPEC_BUDGET'] = 'report' # (the budgets are the samples')
+    require_relative 'spec/parallel_specs'
+    require_relative 'spec/support/sweep_sample'
     abort 'spec:sweeps: failures' unless ParallelSpecs.run_default(patterns: SweepSample::FILES)
   end
 

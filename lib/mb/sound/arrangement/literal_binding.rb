@@ -1077,8 +1077,9 @@ module MB
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
         as ||= Session::Name.param(name, t.param) if saved
         kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: LiteralBinding.other_knobs(@session, tr)).first)).to_sym
-        default = LiteralBinding.knob_ranged(t, range)
         k = @session.knobs[kname]
+        range ||= k.spec.param.range if saved && k && !follow # (its line's: a range the bind gave, or one widened since)
+        default = LiteralBinding.knob_ranged(t, range)
         if k && !follow && !saved && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
           return refuse.(LiteralBinding::Error.new("knob #{kname.inspect} is at #{k.value}, not #{name}'s #{t.param} (#{Param.literal(default.default)}): give as: another name"))
         end

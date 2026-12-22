@@ -14,6 +14,16 @@ RSpec.describe('SweepSample', :aggregate_failures) do
     expect(sample.places(0, 5)).to eq([])
   end
 
+  it 'draws every setting of every row, whatever their lengths have in common' do
+    rows = 12
+    cells = (0...6).to_a
+    seen = (0...400).flat_map { |s|
+      stub_const('SweepSample::SEED', s)
+      sample.places(rows, 2).flat_map { |r| sample.take(cells, 2, r).map { |c| [r, c] } }
+    }
+    expect(seen.uniq.length).to eq(rows * cells.length)
+  end
+
   it 'tags what each tier runs: some every day, more under SLOW=1, the rest in the whole sweep' do
     list = ('a'..'l').to_a
     tiers = rows(list, daily: 2, full: 6).map(&:last)

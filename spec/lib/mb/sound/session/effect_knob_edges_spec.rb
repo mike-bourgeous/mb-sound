@@ -369,7 +369,7 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
   # (his K101: `turn :"x/duck/amount", 6.db` said "limited to 0 dB", no
   # ducking, where `amount: 6.db` is 6 dB down)
   describe 'a change in dB that only goes one way' do
-    settings = { 'duck/amount' => [6, -6], 'swell/amount' => [-6, 6], 'tremolo/floor' => [40, -40], 'reverb/duck' => [12, -12], 'ride/range' => [-5, 5] }
+    settings = { 'duck/amount' => [6, -6], 'swell/amount' => [-6, 6], 'tremolo/floor' => [40, -40], 'tremolo/depth' => [20, -20], 'reverb/duck' => [12, -12], 'ride/range' => [-5, 5] }
 
     def played
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
@@ -394,7 +394,7 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     it 'turns the same way for either sign, as the code reads it' do
       played { |s|
         at = ->(n) { 2.times { s.process_buffer }; s.knobs.fetch(n).latest_value.to_f.to_db.round(3) }
-        expect(settings.keys.map { |n| at.(:"x/#{n}") }).to eq([-12, 3, -30, -6, 4])
+        expect(settings.keys.map { |n| at.(:"x/#{n}") }).to eq([-12, 3, -30, -12, -6, 4])
         settings.each do |n, (typed, means)|
           MB::Sound.turn(:"x/#{n}", typed.db)
           expect(at.(:"x/#{n}")).to be_within(0.01).of(means), n

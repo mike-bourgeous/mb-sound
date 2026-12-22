@@ -37,9 +37,12 @@ module SweepSample
     Array.new(n) { |k| (SEED + salt + k * length / n) % length }
   end
 
-  # +n+ of +list+ in its order (all of it in the whole sweep).
+  # +n+ of +list+ in its order (all of it in the whole sweep), drawn apart
+  # from the row's place (+salt+ the row): both from the seed plus the row,
+  # some settings of some rows never came up.
   def take(list, n, salt = 0)
-    WHOLE ? list : places(list.length, n, salt).sort.map { |i| list[i] }
+    return list if WHOLE
+    (0...list.length).to_a.sample(n, random: Random.new(SEED * 1000 + salt)).sort.map { |i| list[i] }
   end
 
   # Calls the block with each of +list+, its index, and the metadata of its

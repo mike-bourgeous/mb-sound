@@ -1084,12 +1084,19 @@ module MB
             now = MB::U.clock_now
             count = GraphNode.structure_changes
             hit = WALKS[roots.first]
-            next hit.result if hit && now - hit.at < WALK_KEPT && hit.count == count && hit.roots.length == roots.length && hit.roots.zip(roots).all? { |a, b| a.equal?(b) }
+            next refreshed(hit.result) if hit && now - hit.at < WALK_KEPT && hit.count == count && hit.roots.length == roots.length && hit.roots.zip(roots).all? { |a, b| a.equal?(b) }
 
             result = walk(roots)
             WALKS[roots.first] = result[:kept] = Walk.new(roots, now, count, result)
             result
           }
+        end
+
+        # Walk +walked+ with its rows' values read again: a knob may have
+        # turned since.
+        def refreshed(walked)
+          nodes = walked[:nodes].each_with_index.map { |info, i| info.with(params: Inspect.snapshot(walked[:objects][i], walked[:extras][i], walked[:shown][i])) }
+          walked.merge(nodes: nodes.freeze)
         end
 
         WALK_KEPT = 1.0

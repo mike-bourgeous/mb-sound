@@ -80,12 +80,15 @@ module MB
 
         def to_s
           building do
+            files = @assets&.entries&.length
             MB::Sound.keeping_random_state { text }
           rescue TrackProblems => e
-            # (again without them: their knobs, clips, scene values, cables)
+            # (again without them: their knobs, clips, scene values, cables,
+            # and files; each time with fewer tracks)
             @left_out = @left_out.merge(e.tracks)
-            @lost_code = e.code
-            text
+            (@lost_code ||= {}).merge!(e.code)
+            @assets&.drop_after(files)
+            retry
           end
         end
 
@@ -223,6 +226,7 @@ module MB
           body.concat(form)
           body.concat(playing_lines)
           body.concat(meta_lines)
+          lost = lost_knob_lines(body + clocks)
 
           if @leave_out && @problems.empty? && !@track_problems.empty? && (kept_tracks.keys - @track_problems.keys).any?
             why = @track_problems.to_h { |n, list| [n, list.map { |t| t.delete_prefix("track #{n.inspect}: ") }.uniq.join('; ').gsub(/\s+/, ' ')] }
@@ -238,6 +242,7 @@ module MB
           header << '# MB::Sound::GraphIO.load read without running it (no eval).'
           header << graph_line(@lit, {})
           @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) || at_definition?(k) }
+          header.concat(lost)
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
@@ -249,6 +254,23 @@ module MB
         # The first lines of a set without some of its tracks.
         def left_out_lines
           @left_out.map { |n, why| "# LEFT OUT: track #{n.inspect} is not in this file: #{"it can't be written as code, " unless why == ASKED}#{why}" }
+        end
+
+        # The knob lines of tracks left out that the +text+ kept still reads
+        # (another track's filter on `knob(:"lead/lp4/cutoff")`, a send's
+        # level): they stay as knobs of the set, at their values.
+        def lost_knob_lines(text)
+          return [] if @left_out.empty?
+          code = text.reject { |l| l.start_with?('#') }.join("\n")
+          @session.knobs.select { |n, _| left_out?(n) && n.to_s.include?('/') && names?(code, n) }.flat_map { |n, k|
+            @warnings << "#{n.inspect} is a knob of track #{Session::Name[n].parts.first.to_sym.inspect}, which is left out: what reads it keeps it, at the value it had"
+            Writer.instance_method(:knob_lines).bind_call(self, @lit, k)
+          }
+        end
+
+        # True if Ruby +code+ has the Symbol +name+.
+        def names?(code, name)
+          code.match?(/(?<![\w:])#{Regexp.escape(name.inspect)}(?![\w\/])/)
         end
 
         # True if +name+ (a track, or a path under it: :"lead/cutoff") is, or
@@ -1015,12 +1037,16 @@ module MB
               "its source wasn't found"
             elsif !(outer = GraphNode::Recipe.outer_locals(block, src)).empty?
               "it uses #{outer.join(', ')} from the code around it"
+            elsif (gone = @left_out.keys.find { |n| src.match?(/(?::["']?|["'])#{Regexp.escape(n.to_s)}(?!\w)|(?<![\w:])#{Regexp.escape(n.to_s)}: /) })
+              "it names track #{gone.inspect}, which is left out"
             else
               Loader.scene_block_problem(src)
             end
           return dedent(src) unless problem
 
-          MB::Sound.live_error(DumpError.new("scene #{name.inspect}'s block can't be saved: #{problem}"))
+          # (once: a set without some track is made twice)
+          MB::Sound.live_error(DumpError.new("scene #{name.inspect}'s block can't be saved: #{problem}")) unless (@said_scenes ||= {})[name] == problem
+          @said_scenes[name] = problem
           @warnings << "scene #{name.inspect}'s block was left out (#{problem})"
           nil
         end

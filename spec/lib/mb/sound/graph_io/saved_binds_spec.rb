@@ -106,4 +106,22 @@ RSpec.describe('sets with bound numbers', :aggregate_failures) do
     within(s, 3) { turn :'lead/from', 0.01; bg :lead } # (outside its range the build raises)
     expect(s.players).to include(:lead)
   end
+
+  it 'keeps the range a bind gave its knob, or one widened since' do
+    MB::Sound.live = true
+    _, text = saved({ unison: :detune }, { 'lead/detune': 0.1 }, range: 0.0..0.2)
+    s = session
+    expect { MB::Sound::GraphIO.load(text, session: s) }.not_to output(/match/).to_stderr
+    k = s.knobs[:'lead/detune']
+    expect([k.range.begin, k.range.end, k.value.round(3)]).to eq([0.0, 0.2, 0.1])
+    expect(s.arrangement.tracks[:lead].patch.literal_bindings.map(&:last)).to eq([:'lead/detune'])
+  end
+
+  it 'builds at the knob\'s value now while a slow ramp of it starts, not where the ramp ends' do
+    s = session
+    within(s) { knob :q, 0.0, range: 0.0..4.0; turn :q, 4.0, over: 8.bars }
+    expect(s.knobs[:q].build_value).to eq(0.0)
+    within(s) { turn :q, 3.0, smooth: 0 }
+    expect(s.knobs[:q].build_value).to eq(3.0)
+  end
 end
