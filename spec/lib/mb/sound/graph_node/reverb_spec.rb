@@ -292,7 +292,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     end
 
     it 'sounds the same in C and in the Ruby mirror' do
-      params = { room_size: 0.1, decay: 0.2, channels: 4, stages: 2, shift: 0.0.constant.until(0.005).and_then(90.constant), diffusion_shift: 40, shift_direction: :down, freeze: 0.3 }
+      params = { room_size: 0.1, decay: 0.2, channels: 4, stages: 2, shift: 0.0.constant.until(0.005).and_then(90.constant), diffusion_shift: [40, -12, 3], freeze: 0.3 }
       c = impulse(total: 1200, outputs: 2, **params)
       params[:shift] = 0.0.constant.until(0.005).and_then(90.constant)
       r = MB::Sound::Kernels.with(reverb_network: :ruby) { impulse(total: 1200, outputs: 2, **params) }
@@ -318,7 +318,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     end
 
     it 'holds frozen shifted tails steady for 30 s (reverb-shift-2)' do
-      [[:hall, { shift: 2 }], [:hall, { shift: 40, shift_direction: :up }], [:hall, { shift: 30, shift_direction: :down }], [nil, { room_size: 0.1, decay: 1, shift: 300 }]].each do |preset, opts|
+      [[:hall, { shift: 2 }], [:hall, { shift: 28..52 }], [:hall, { shift: -39..-21 }], [nil, { room_size: 0.1, decay: 1, shift: 300 }]].each do |preset, opts|
         src = MB::Sound.noise(seed: 3).at(0.5).until(0.5)
         frozen = src.reverb(preset, dry: 0, wet: 1, extra_time: 40, freeze: 0.constant.until(1.0).and_then(1.constant), **opts)
         e = energy_per_second(frozen, 30)
@@ -331,7 +331,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       end
     end
 
-    it 'cuts the bass while shifting when asked: no kick cancelling itself, no rumble from :down (reverb-shift-2/-3)' do
+    it 'cuts the bass while shifting when asked: no kick cancelling itself, no rumble from shifting down (reverb-shift-2/-3)' do
       # (120 bpm: a kick every 0.5 s)
       kick = -> { MB::Sound.tr808(MB::Sound.grid(16, kick: 'x...x...x...x...').loop).until(2.bars) }
       # The kick's 30-120 Hz level in the 200 ms after each beat, through
@@ -353,7 +353,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       # Hz rumble (here, 10-40 Hz against everything above 10 Hz: above
       # -3 dB without the cut, -5.2 dB at 100 Hz, under -8 dB at 150 Hz)
       rumble = ->(**opts) {
-        rev = kick.().reverb(:hall, shift: 30, shift_direction: :down, dry: 0, wet: 1, **opts)
+        rev = kick.().reverb(:hall, shift: -39..-21, dry: 0, wet: 1, **opts)
         x = Numo::DFloat.cast(SpecBuffers.join(Array.new(240) { rev.sample(800).dup }))
         band_db(x, 10, 40) - band_db(x, 10, 24000)
       }
@@ -376,16 +376,98 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(centroid.(:fall)).to be < centroid.(:rise)
     end
 
-    it 'spreads the lines in +/- pairs (sum 0, mean magnitude 1) or one way' do
-      scales = ->(**o) { 0.constant.reverb(:hall, shift: 1, **o).network.config[:shift_scale] }
-      both = scales.()
+    # The feedback lines' shifts in Hz in line order (numbers only), or the
+    # diffusion lines', stage by stage.
+    def line_shifts(rev, group = nil)
+      sh = rev.network.instance_variable_get(:@shift)
+      from, scales, amounts = group ? [sh.diffusion_from, sh.diffusion_scales, sh.diffusion_amounts] : [sh.from, sh.scales, sh.amounts]
+      from.zip(scales).map { |f, s| amounts[f] * s }
+    end
+
+    it 'spreads a number in +/- pairs around it (sum 0, mean magnitude the number)' do
+      both = line_shifts(0.constant.reverb(:hall, shift: 2))
       expect(both.sum).to eq(0)
-      expect(both.map(&:abs).sum / both.length).to be_within(1e-12).of(1)
-      expect(both.map(&:abs).minmax).to eq([0.7, 1.3])
-      expect(scales.(shift_direction: :up)).to all(be > 0)
-      expect(scales.(shift_direction: :down)).to all(be < 0)
-      expect(scales.(shift_spread: 0).uniq.sort).to eq([-1.0, 1.0])
-      expect(scales.()).to eq(both)
+      expect(both.map(&:abs).sum / both.length).to be_within(1e-12).of(2)
+      expect(both.map(&:abs).minmax).to eq([1.4, 2.6])
+      expect(line_shifts(0.constant.reverb(:hall, shift: 2.hz))).to eq(both)
+      expect(line_shifts(0.constant.reverb(:hall, diffusion_shift: 2), :diffusion).each_slice(both.length).map(&:sum)).to all(eq(0))
+    end
+
+    it 'spreads the lines evenly across a Range, ends included, shuffled (reverb-shift-4)' do
+      [[15..25, 15, 25], [-25..-15, -25, -15], [-2..2, -2, 2], [-1..25, -1, 25], [2.hz..5.hz, 2, 5], [0..0, 0, 0]].each do |range, lo, hi|
+        [[:shift, nil], [:diffusion_shift, :diffusion]].each do |key, group|
+          rev = 0.constant.reverb(:hall, key => range)
+          n = rev.network.config[:lines]
+          line_shifts(rev, group).each_slice(n) do |lines|
+            want = Array.new(n) { |i| lo + (hi - lo) * i / (n - 1.0) }
+            lines.sort.zip(want).each { |a, w| expect(a).to be_within(1e-9).of(w), "#{key}: #{range}: #{lines}" }
+          end
+        end
+      end
+      up = line_shifts(0.constant.reverb(:hall, shift: 14..26))
+      expect(up).not_to eq(up.sort)
+      # (down is up mirrored line for line, and either end may come first)
+      expect(line_shifts(0.constant.reverb(:hall, shift: -26..-14))).to eq(up.map(&:-@))
+      expect(line_shifts(0.constant.reverb(:hall, shift: 26..14))).to eq(up)
+      # A range isn't a number's pairs
+      expect(line_shifts(0.constant.reverb(:hall, shift: -2..2)).map(&:abs).min).to be < 0.7
+      # One line takes the middle
+      expect(line_shifts(0.constant.reverb(:hall, channels: 1, stages: 0, shift: 15..25))).to eq([20.0])
+    end
+
+    it 'gives the lines an Array of amounts in order, repeating (reverb-shift-4)' do
+      n = 0.constant.reverb(:hall).network.config[:lines]
+      expect(line_shifts(0.constant.reverb(:hall, shift: [2, -2]))).to eq([2.0, -2.0] * (n / 2))
+      expect(line_shifts(0.constant.reverb(:hall, shift: [20]))).to eq([20.0] * n)
+      expect(line_shifts(0.constant.reverb(:hall, shift: [1, 0, -3.hz.frequency]))).to eq([1.0, 0.0, -3.0].cycle.first(n))
+      full = Array.new(n) { |i| i - 3.5 }
+      expect(line_shifts(0.constant.reverb(:hall, shift: full))).to eq(full)
+      # (each diffusion stage starts the Array over)
+      rev = 0.constant.reverb(:hall, diffusion_shift: [5, -4, 3])
+      expect(line_shifts(rev, :diffusion)).to eq([5.0, -4.0, 3.0].cycle.first(n) * rev.network.config[:stages])
+
+      expect { 0.constant.reverb(:hall, shift: [1] * (n + 2)) }.to raise_error(ArgumentError, /shift: has #{n + 2} amounts for #{n} feedback lines/)
+      expect { 0.constant.reverb(:hall, diffusion_shift: [1] * (n + 1)) }.to raise_error(ArgumentError, /diffusion_shift: has #{n + 1} amounts for #{n} lines in each diffusion stage/)
+      expect { 0.constant.reverb(:hall, shift: []) }.to raise_error(ArgumentError, /at least one/)
+      expect { 0.constant.reverb(:hall, shift: [1, 'fast']) }.to raise_error(ArgumentError, /shift/)
+      expect { 0.constant.reverb(:hall, shift: [1, 2..3]) }.to raise_error(ArgumentError, /shift/)
+    end
+
+    it 'moves an Array\'s nodes live, each on its own lines, at every buffer size (reverb-shift-4)' do
+      build = -> { { shift: [7.hz.lfo.at(-300..300), 0, -40], diffusion_shift: [3, 0.0.constant.until(0.05).and_then(400.constant)] } }
+      rev = 0.constant.reverb(:room, **build.())
+      expect(rev.sources.keys).to include(:shift_1, :diffusion_shift_2)
+      ref = impulse(:room, block: 800, total: 9000, outputs: 2, **build.())
+      expect(ref[0].abs.max).to be > 0.0001
+      [1, 367].each { |block| expect(impulse(:room, block: block, total: 9000, outputs: 2, **build.())).to eq(ref), "buffer size #{block} differs" }
+      # A node held at the number sounds as the number
+      expect(impulse(:room, total: 6000, outputs: 2, shift: [2.constant, -2])).to eq(impulse(:room, total: 6000, outputs: 2, shift: [2, -2]))
+    end
+
+    it 'is off with every line at 0 in a Range or an Array (reverb-shift-4)' do
+      ref = impulse(:hall, total: 6000, outputs: 2)
+      [{ shift: 0..0 }, { shift: [0, 0.0] }, { shift: [0.constant, 0], diffusion_shift: [0] }].each do |o|
+        expect(impulse(:hall, total: 6000, outputs: 2, **o)).to eq(ref), o.inspect
+      end
+    end
+
+    it 'keeps the network\'s state when the amounts change but not their form (reverb-shift-4)' do
+      rev = ->(**o) { 0.constant.reverb(:hall, **o) }
+      [[2, 5], [14..26, -3..9], [[2, -2], [5, 0]]].each { |a, b| expect(rev.(shift: b).carry_fits?(rev.(shift: a))).to be(true), "#{a} to #{b}" }
+      expect(rev.(shift: [2]).carry_fits?(rev.(shift: 2))).to be(false)
+    end
+
+    it 'prints and loads a Range and an Array as written (reverb-shift-4)' do
+      [
+        '220.hz.saw.reverb(:hall, shift: 15..25)', '220.hz.saw.reverb(:hall, shift: -25..-15, diffusion_shift: -2..2)', '220.hz.saw.reverb(:hall, shift: 2.5.hz..5.hz)',
+        '220.hz.saw.reverb(:hall, shift: [2, -2])', '220.hz.saw.reverb(:hall, shift: [20], diffusion_shift: [3, 0, -1.5])',
+        '220.hz.saw.reverb(:hall, shift: [0.2.hz.lfo.at(-3..3), -2])', '220.hz.saw.reverb(:hall, low_cut: true)',
+      ].each do |code|
+        node = MB::Sound.instance_eval(code)
+        expect(node.to_ruby.strip).to end_with(code)
+        loaded = MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(node))
+        expect(loaded.to_ruby).to eq(node.to_ruby)
+      end
     end
 
     it 'takes the DC drain as true, a cutoff, or false' do
@@ -396,9 +478,13 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     end
 
     it 'raises for bad shift settings' do
-      expect { 0.constant.reverb(:hall, shift: 1, shift_direction: :sideways) }.to raise_error(ArgumentError, /shift_direction.*sideways/)
-      expect { 0.constant.reverb(:hall, shift: 1, shift_spread: 2) }.to raise_error(ArgumentError, /shift_spread/)
       expect { 0.constant.reverb(:hall, shift: 'fast') }.to raise_error(ArgumentError, /shift/)
+      expect { 0.constant.reverb(:hall, shift: 15..) }.to raise_error(ArgumentError, /both ends/)
+      expect { 0.constant.reverb(:hall, shift: ..15) }.to raise_error(ArgumentError, /both ends/)
+      expect { 0.constant.reverb(:hall, shift: 0.1.hz.lfo..0.2.hz.lfo) }.to raise_error(ArgumentError, /both ends.*Array/)
+      expect { 0.constant.reverb(:hall, shift: 0..Float::INFINITY) }.to raise_error(ArgumentError, /both ends/)
+      expect { 0.constant.reverb(:hall, shift: 'a'..'c') }.to raise_error(ArgumentError, /both ends/)
+      expect { 0.constant.reverb(:hall, shift: 1, shift_direction: :up) }.to raise_error(ArgumentError, /shift_direction/)
       expect { 0.constant.reverb(:hall, shift: 1, shift_dc_block: -3) }.to raise_error(ArgumentError, /dc_block/)
       expect { 0.constant.reverb(:hall, shift: 1, shift_low_cut: -3) }.to raise_error(ArgumentError, /shift_low_cut/)
       expect { 0.constant.reverb(:hall, shift: 1, shift_low_cut: 'deep') }.to raise_error(ArgumentError, /shift_low_cut/)
@@ -421,7 +507,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
 
     it 'takes the bass cut in Hz, as a Pitch, or true, and has none by default (reverb-shift-2/-3)' do
       low = ->(v) { 0.constant.reverb(:hall, shift: 1, shift_low_cut: v).network.config[:shift_low] }
-      # (opt-in since reverb-shift-3; true is 100 Hz)
+      # (opt-in since reverb-shift-3; true is 100 Hz while shifting, 80 Hz always)
       expect(0.constant.reverb(:hall, shift: 1).network.config[:shift_low]).to eq([])
       expect(low.(true)).to eq(low.(100))
       expect(low.(false)).to eq([])
@@ -430,8 +516,8 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(low.(110)).not_to eq(low.(150))
       cfg = ->(**o) { 0.constant.reverb(:hall, **o).network.config.values_at(:shift_low, :low_always) }
       expect(cfg.()).to eq([[], false])
-      expect(cfg.(low_cut: true)).to eq([low.(100), true])
-      expect(cfg.(low_cut: 80.hz)).to eq([low.(80), true])
+      expect(cfg.(low_cut: true)).to eq([low.(80), true])
+      expect(cfg.(low_cut: 110.hz)).to eq([low.(110), true])
       expect { cfg.(low_cut: 80, shift_low_cut: 100) }.to raise_error(ArgumentError, /not both/)
       expect { cfg.(low_cut: -1) }.to raise_error(ArgumentError, /low_cut/)
     end

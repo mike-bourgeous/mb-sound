@@ -11,7 +11,7 @@ module MB
           # than C; the :reverb_network kernel's mirror (MB::Sound::Kernels).
           class RubyKernel
             LFO_STEP = 16
-            PARAM_COUNT = 17
+            PARAM_COUNT = 15 # (then the shift amounts, as rev_process takes them)
             MASK64 = 0xFFFF_FFFF_FFFF_FFFF
             FLUSH = 1e-30
 
@@ -93,6 +93,13 @@ module MB
               raise ArgumentError, 'Reverb config :shift_coeffs needs 2 to 32 values (two chains of equal length)' unless coeffs.length.between?(2, 32) && coeffs.length.even?
               @sh_coeffs = coeffs
               @sh_sections = coeffs.length / 2
+              @sh_amounts = Integer(c.fetch(:shift_amounts))
+              @dsh_amounts = Integer(c.fetch(:diff_shift_amounts))
+              unless @sh_amounts.between?(1, @n) && @dsh_amounts.between?(1, [sn, 1].max)
+                raise ArgumentError, 'Reverb shift amounts must be 1 to the number of lines they shift'
+              end
+              @sh_from = indices(c, :shift_from, @n, @sh_amounts)
+              @dsh_from = indices(c, :diff_shift_from, sn, @dsh_amounts)
               @sh_scale = floats(c, :shift_scale, @n)
               @dsh_scale = floats(c, :diff_shift_scale, sn)
               @sh_state = Array.new(@n) { shifter_state }
@@ -133,10 +140,13 @@ module MB
             # See FastReverb::Network#process.
             def process(inputs, outputs, params, count)
               raise ArgumentError, "Need #{@n} inputs and outputs" unless inputs.length == @n && outputs.length == @n
-              raise ArgumentError, "Need #{PARAM_COUNT} parameters" unless params.length == PARAM_COUNT
+              pcount = PARAM_COUNT + @sh_amounts + @dsh_amounts
+              raise ArgumentError, "Need #{pcount} parameters" unless params.length == pcount
 
               ins = inputs.map { |v| signal(v) }
               par = params.map { |v| signal(v) }
+              shift_par = par[PARAM_COUNT, @sh_amounts]
+              dshift_par = par[PARAM_COUNT + @sh_amounts, @dsh_amounts]
               outs = outputs.map { |o| Array.new(count, 0.0) }
               x = Array.new(@n, 0.0)
               u = Array.new(@n, 0.0)
@@ -159,7 +169,7 @@ module MB
                   end
                 end
 
-                dmode = @stages > 0 ? fade_step(@dfade, at(par[16], i)) : 0
+                dmode = @stages > 0 ? fade_step(@dfade, fade_amount(dshift_par, i)) : 0
                 dpos = @dfade.k.to_f / @sh_fade.to_f
 
                 in_scale = 1.0 - freeze
@@ -181,7 +191,7 @@ module MB
                     st = @dsh_state[base + j]
                     clear_shifter(st) if dmode == 2
                     v = u[j]
-                    sv = FrequencyShifter.step_ruby(st, @sh_coeffs, @sh_sections, v, at(par[16], i) * @dsh_scale[base + j], 1.0, 1.0 / @rate)
+                    sv = FrequencyShifter.step_ruby(st, @sh_coeffs, @sh_sections, v, at(dshift_par[@dsh_from[base + j]], i) * @dsh_scale[base + j], 1.0, 1.0 / @rate)
                     u[j] = fade_mix(v, sv, dpos)
                   end
 
@@ -215,8 +225,7 @@ module MB
                   shimmer = at(par[7], i)
                   bits = at(par[11], i)
 
-                  shift_hz = at(par[15], i)
-                  shift = fade_step(@fade, shift_hz)
+                  shift = fade_step(@fade, fade_amount(shift_par, i))
                   shift_a = @fade.k.to_f / @sh_fade.to_f
                   if shift == 2
                     @n.times do |j|
@@ -303,7 +312,7 @@ module MB
                       lo = v - hi
                     end
                     if shift != 0
-                      sv = FrequencyShifter.step_ruby(@sh_state[j], @sh_coeffs, @sh_sections, hi, shift_hz * @sh_scale[j], 1.0, 1.0 / @rate)
+                      sv = FrequencyShifter.step_ruby(@sh_state[j], @sh_coeffs, @sh_sections, hi, at(shift_par[@sh_from[j]], i) * @sh_scale[j], 1.0, 1.0 / @rate)
                       w = fade_mix(hi, sv, shift_a)
                       w = lo * (@low_always ? freeze : 1.0 - shift_a) + w if @low_c
                       pw[0] = onepole(pw[0], @guard_c, v * v)
@@ -403,6 +412,15 @@ module MB
             # Clears a shifter's allpasses (the phase and flush count stay).
             def clear_shifter(st)
               (4 * @sh_sections).times { |k| st[k] = 0.0 }
+            end
+
+            # See fade_amount in fast_reverb.c.
+            def fade_amount(sigs, i)
+              sigs.each do |sig|
+                hz = at(sig, i)
+                return hz if hz != 0 && !hz.nan?
+              end
+              0.0
             end
 
             # See fade_step in fast_reverb.c.
@@ -521,6 +539,15 @@ module MB
               v = c.fetch(key)
               raise ArgumentError, "Reverb config :#{key} needs #{len} values, got #{v.length}" unless v.length == len
               v.map { |f| Float(f) }
+            end
+
+            def indices(c, key, len, limit)
+              v = c.fetch(key)
+              raise ArgumentError, "Reverb config :#{key} needs #{len} values, got #{v.length}" unless v.length == len
+              v = v.map { |i| Integer(i) }
+              bad = v.find { |i| !i.between?(0, limit - 1) }
+              raise ArgumentError, "Reverb config :#{key} index #{bad} out of range" if bad
+              v
             end
 
             def line(need)

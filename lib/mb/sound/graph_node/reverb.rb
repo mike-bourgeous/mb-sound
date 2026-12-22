@@ -82,12 +82,10 @@ module MB
           seasick: { depth: 0.002, rate: 0.4, shape: :smooth, spread: 0.5 },
         }.freeze
 
-        # The default per-line spread of the frequency shifts (see
-        # #initialize's +:shift_spread:+), as the modulation rates'.
+        # How far a plain number's frequency shifts spread around it (see
+        # #initialize's +:shift:+: lines in +/- pairs from 0.7 to 1.3 times
+        # the number), as the modulation rates' default.
         SHIFT_SPREAD = 0.3
-
-        # Directions of the frequency shifts (+:shift_direction:+).
-        SHIFT_DIRECTIONS = %i[both up down].freeze
 
         # A bass cut for the frequency shifts when one is asked for without
         # a frequency (+shift_low_cut: true+; see #initialize's
@@ -95,6 +93,10 @@ module MB
         # 2026-12-14: "Bass cut useful, should be an option"; he picked 100
         # Hz for the ringing room).
         SHIFT_LOW_CUT = 100.0
+
+        # The bass cut of +low_cut: true+ (the maintainer's pick with :lush,
+        # 2026-12-19).
+        LOW_CUT = 80.0
 
         # The largest modulation depth (seconds) the lines are sized for
         # when a depth is a node (pass +max_depth:+ in the modulation Hash
@@ -164,13 +166,33 @@ module MB
           [(s[:dry] || 1).to_f, (s[:wet] || 1).to_f]
         end
 
+        # The size in Hz of a +:shift:+ or +:diffusion_shift:+ Range or Array
+        # (a Range's middle, or its end when the middle is 0; an Array's
+        # largest amount), for a knob that turns it (TrackKnobs::INSERT_SHAPE);
+        # nil for 0, for anything else, and with elements that aren't
+        # numbers.
+        def self.shift_size(v)
+          list = v.is_a?(Range) ? [v.begin, v.end] : (v if v.is_a?(Array))
+          return nil unless list && !list.empty? && list.all? { |x| x.is_a?(Numeric) && x.real? }
+
+          size = v.is_a?(Range) ? (list.sum / 2.0).abs : 0.0
+          size = list.map { |x| x.to_f.abs }.max if size == 0
+          size == 0 ? nil : size
+        end
+
+        # Shift Range or Array +v+ scaled so its .shift_size is +size+.
+        def self.shift_at(v, size)
+          k = size.to_f / shift_size(v)
+          v.is_a?(Range) ? (v.begin * k)..(v.end * k) : v.map { |x| x * k }
+        end
+
         # Keyword arguments of #reverb and Reverb.reverb besides +preset+
         # and +input+ (all nil by default, meaning the preset's value).
         OPTIONS = %i[
           extra_time channels stages diffusion_range feedback_range feedback_gain feedback_enabled
           predelay wet dry mix level seed loop_extra tuned_loop_extra decay room_size damping damping_design lowpass highpass drive drive_mode
           crush shimmer shimmer_pitch shimmer_window freeze stretch max_stretch modulation diffusion_modulation duck gate threshold
-          diffusion_delays feedback_delays shift diffusion_shift shift_spread shift_direction shift_dc_block shift_low_cut low_cut
+          diffusion_delays feedback_delays shift diffusion_shift shift_dc_block shift_low_cut low_cut
         ].freeze
 
         # The reverb's presets (Presettable: `sig.reverb(:hall)`,
@@ -201,8 +223,8 @@ module MB
         param :decay, 2.0, range: 0.1..60.0, curve: :exp, unit: 's', description: 'Decay time (RT60) in seconds'
         param :damping, 0.6, range: 0.0..1.0, description: 'High-frequency damping'
         param :mix, 0.5, description: 'Dry/wet mix'
-        param :shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the feedback lines (Hz, spread up and down; 0 off)'
-        param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the diffusion lines (Hz, spread up and down; 0 off)'
+        param :shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the feedback lines (Hz, lines in +/- pairs; 0 off)'
+        param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the diffusion lines (Hz, lines in +/- pairs; 0 off)'
 
         preset :room, about: 'Subtle in-room reverb', tags: %i[small subtle],
           channels: 8,
@@ -333,23 +355,21 @@ module MB
           modulation: false,
           seed: 8
 
-        preset :rise, about: 'An endless tail that climbs: every pass is shifted up 20 Hz', tags: %i[endless shift dreamy],
+        preset :rise, about: 'An endless tail that climbs: every pass is shifted up 14 to 26 Hz', tags: %i[endless shift dreamy],
           room_size: 0.8,
           decay: 8,
           damping: 0.6,
           highpass: 60,
-          shift: 20,
-          shift_direction: :up,
+          shift: 14..26,
           modulation: :subtle,
           seed: 9
 
-        preset :fall, about: 'An endless tail that sinks: every pass is shifted down 20 Hz', tags: %i[endless shift dark],
+        preset :fall, about: 'An endless tail that sinks: every pass is shifted down 14 to 26 Hz', tags: %i[endless shift dark],
           room_size: 0.8,
           decay: 8,
           damping: 0.35,
           highpass: 80,
-          shift: 20,
-          shift_direction: :down,
+          shift: -26..-14,
           modulation: :subtle,
           seed: 10
 
@@ -763,23 +783,32 @@ module MB
         #               node, else the number).
         #
         # Frequency shifters (reverb-shift-1):
-        # +:shift:+ - Hz (a number, Pitch, or node, read every sample) by
-        #             which each feedback line's loop is shifted per pass:
-        #             under a few Hz the modes never settle (smoother tails,
-        #             less ringing), tens of Hz make the tail climb or sink
-        #             endlessly.  0 (or a node at 0) is off: no shifter runs
-        #             and the samples are those without shifters; leaving
-        #             0 fades the shifters in over 10 ms, and 50 ms back at
-        #             0 fades them out.
-        # +:diffusion_shift:+ - the same for every diffusion line (a
-        #             spread of shifted copies of the input: beating,
-        #             tremolo-like smears at small values).
-        # +:shift_spread:+ - 0..1 (default SHIFT_SPREAD): each line's shift
-        #             is the amount times a scale from 1 - spread to 1 +
-        #             spread (shuffled from the seed).
-        # +:shift_direction:+ - :both (default: lines in +/- pairs, summing
-        #             to 0, so the sound doesn't drift), :up, or :down
-        #             (every line the same way: rising or sinking tails).
+        # +:shift:+ - Hz by which each feedback line's loop is shifted per
+        #             pass: under a few Hz the modes never settle (a small
+        #             shift, 2, is the cure for a metallic small room), tens
+        #             of Hz make the tail climb or sink endlessly.
+        #             - A number, Pitch, or node (read every sample) goes
+        #               both ways: lines in +/- pairs from 0.7 to 1.3 times
+        #               the amount (SHIFT_SPREAD, shuffled from the seed),
+        #               summing to 0 so the sound doesn't drift.
+        #             - A Range of numbers or Pitches spreads the lines
+        #               evenly across it, ends included (shuffled from the
+        #               seed): 15..25 every line up, -25..-15 every line
+        #               down, -2..2 both ways.  -2..2 isn't 2: some of its
+        #               lines sit near 0 Hz, where they still ring.
+        #             - An Array gives the feedback lines (not the output
+        #               channels) their signed amounts in order, repeating
+        #               when it is shorter: [2, -2] alternates, [20] moves
+        #               every line up exactly 20.  Its elements are numbers,
+        #               Pitches, or nodes, at most one per line.
+        #             0 (every amount at 0) is off: no shifter runs and the
+        #             samples are those without shifters; leaving 0 fades
+        #             the shifters in over 10 ms, and 50 ms back at 0 fades
+        #             them out.
+        # +:diffusion_shift:+ - the same for the diffusion lines, stage by
+        #             stage (an Array starts over in each stage): a spread
+        #             of shifted copies of the input, beating, tremolo-like
+        #             smears at small values.
         # +:shift_dc_block:+ - true (default; 5 Hz), a cutoff in Hz, or
         #             false: the DC drain in every feedback line while a
         #             shift runs (energy shifted down otherwise collects
@@ -795,7 +824,7 @@ module MB
         #             doesn't beat and cancel against itself and energy
         #             shifted down leaves the loop there instead of folding
         #             into rumble at 0-30 Hz.
-        # +:low_cut:+ - Hz, true (100 Hz), or false (default): the same
+        # +:low_cut:+ - Hz, true (LOW_CUT, 80 Hz), or false (default): the same
         #             12 dB/octave cut in every feedback line in every pass,
         #             shifting or not (kept in freeze, like +:highpass:+): a
         #             delay modulation (+:modulation:+ :lush, :chorus,
@@ -807,7 +836,7 @@ module MB
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
-                       shift: nil, diffusion_shift: nil, shift_spread: SHIFT_SPREAD, shift_direction: :both, shift_dc_block: true,
+                       shift: nil, diffusion_shift: nil, shift_dc_block: true,
                        shift_low_cut: false, low_cut: false)
           @random = Random.new(seed)
           @seed = seed
@@ -981,8 +1010,6 @@ module MB
               duck: duck_db(duck),
               gate: gate.is_a?(GraphNode) ? gate : MB::Sound::Length.seconds(gate || 0, sample_rate: @sample_rate).to_f,
               threshold: threshold,
-              shift: shift_hz(shift, 'shift'),
-              diffusion_shift: shift_hz(diffusion_shift, 'diffusion_shift'),
               **modulation_params(modulation, MODULATION, ''),
               **modulation_params(diffusion_modulation, DIFFUSION_MODULATION, 'diffusion_'),
             },
@@ -993,7 +1020,7 @@ module MB
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
             dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
-            shift: shift_settings(shift_spread, shift_direction, shift_dc_block, shift_low_cut, low_cut),
+            shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut),
           )
 
           @parameters = {
@@ -1465,8 +1492,8 @@ module MB
           { :"#{prefix}depth" => depth, :"#{prefix}rate" => rate }
         end
 
-        # A frequency shift (Hz number, Pitch, or node) for the kernel, 0 if
-        # nil or false.
+        # A frequency shift amount (Hz number, Pitch, or node) for the kernel,
+        # 0 if nil or false.
         def shift_hz(v, name)
           v = 0 if v.nil? || v == false
           v = hz(v)
@@ -1474,58 +1501,96 @@ module MB
           return v.to_f if v.is_a?(Numeric) && v.real? && v.finite?
           return v if v.respond_to?(:sample)
 
-          raise ArgumentError, "Reverb #{name}: is a frequency shift in Hz, a Pitch, or a node (got #{v.inspect})"
+          raise ArgumentError, "Reverb #{name}: is a frequency shift in Hz, a Pitch, a node, a Range, or an Array of amounts (got #{v.inspect})"
         end
 
-        # The frequency shifters' per-line scales and DC drain (see
-        # #initialize's +:shift:+): with +direction+ :both, +/- pairs of
-        # magnitudes spread evenly over 1 +/- +spread+ (so they sum to 0 and
-        # their mean magnitude is 1), shuffled from the reverb's seed; with
-        # :up or :down every line one way.  Diffusion lines get the same law
-        # stage by stage.
-        def shift_settings(spread, direction, dc_block, shift_low_cut = false, always_low_cut = false)
-          cut_hz = ->(v, name) {
-            v = 0 if v.nil? || v == false
-            v = SHIFT_LOW_CUT if v == true
-            v = hz(v)
-            unless v.is_a?(Numeric) && v.real? && v.finite? && v >= 0
-              raise ArgumentError, "Reverb #{name}: is Hz (a number or Pitch), true (#{SHIFT_LOW_CUT.round} Hz), or false (got #{v.inspect})"
-            end
-            v
-          }
-          shift_low_cut = cut_hz.(shift_low_cut, 'shift_low_cut')
-          always_low_cut = cut_hz.(always_low_cut, 'low_cut')
-          if shift_low_cut > 0 && always_low_cut > 0
-            raise ArgumentError, 'Reverb low_cut: already cuts while shifting too; give it or shift_low_cut:, not both'
+        # The ends of frequency shift Range +range+ in Hz, the end nearer 0
+        # first (so a range means the same written either way round, and
+        # -26..-14 is 14..26 mirrored line for line).
+        def shift_ends(range, name)
+          ends = [range.begin, range.end].map { |v| v.is_a?(MB::Sound::Pitch) ? hz(v) : v }
+          unless ends.all? { |v| v.is_a?(Numeric) && v.real? && v.finite? }
+            raise ArgumentError, "Reverb #{name}: a Range needs a number (Hz) or a steady Pitch at both ends (got #{range.inspect}; " \
+              "for amounts that move give an Array: #{name}: [0.1.hz.lfo.at(1..3), -2])"
           end
-          low_always = always_low_cut > 0
-          low_cut = low_always ? always_low_cut : shift_low_cut
-          spread = Float(spread)
-          raise ArgumentError, "Reverb shift_spread: is 0..1 (got #{spread})" unless spread.between?(0, 1)
-          unless SHIFT_DIRECTIONS.include?(direction)
-            raise ArgumentError, "Reverb shift_direction: is #{SHIFT_DIRECTIONS.map(&:inspect).join(', ')} (got #{direction.inspect})"
+          ends.map(&:to_f).sort_by.with_index { |v, i| [v.abs, i] }
+        end
+
+        # The frequency shifts of +stages+ groups of @channels lines from
+        # setting +v+ (see #initialize's +:shift:+): the amounts, the index
+        # of the amount each line reads, and each line's scale of it.  Drawn
+        # from +rng+ (the order of its shuffles is part of a seed's sound).
+        def shift_lines(v, name, stages, rng)
+          n = @channels
+          count = n * stages
+          case v
+          when Range
+            a, b = shift_ends(v, name)
+            mid = (a + b) / 2
+            half = (b - a) / 2
+            # (around the middle as a plain number's pairs are, 1 +/- a
+            # share of it)
+            spot = mid == 0 ? ->(x) { half * x } : ->(x) { mid * (1.0 + half / mid * x) }
+            amounts = Array.new(stages) {
+              Array.new(n) { |i| spot.(n == 1 ? 0 : 2.0 * i / (n - 1) - 1) }.shuffle(random: rng)
+            }.flatten
+            [amounts.empty? ? [0.0] : amounts, Array.new(count) { |i| i }, Array.new(count, 1.0)]
+
+          when Array
+            raise ArgumentError, "Reverb #{name}: an Array needs at least one amount" if v.empty?
+            if v.length > n
+              lines = name == 'shift' ? "#{n} feedback lines" : "#{n} lines in each diffusion stage"
+              raise ArgumentError, "Reverb #{name}: has #{v.length} amounts for #{lines} (at most one per line; fewer repeat)"
+            end
+            amounts = stages == 0 ? [0.0] : v.map { |x| shift_hz(x, name) }
+            [amounts, Array.new(count) { |i| i % n % v.length }, Array.new(count, 1.0)]
+
+          else
+            scales = Array.new(stages) {
+              half = n / 2
+              mags = Array.new(half) { |i| 1.0 + SHIFT_SPREAD * (half == 1 ? 0 : (2.0 * i / (half - 1) - 1)) }
+              list = mags.flat_map { |m| [m, -m] }
+              list << 1.0 if n.odd?
+              list.shuffle(random: rng)
+            }.flatten
+            [[shift_hz(v, name)], Array.new(count, 0), scales]
+          end
+        end
+
+        # A bass cut's Hz (0 for none) from setting +v+, true meaning
+        # +default+.
+        def cut_hz(v, name, default)
+          v = 0 if v.nil? || v == false
+          v = default if v == true
+          v = hz(v)
+          return v if v.is_a?(Numeric) && v.real? && v.finite? && v >= 0
+
+          raise ArgumentError, "Reverb #{name}: is Hz (a number or Pitch), true (#{default.round} Hz), or false (got #{v.inspect})"
+        end
+
+        # The frequency shifters' Network::Shift (see #initialize's +:shift:+
+        # and what follows it).
+        def shift_settings(shift, diffusion_shift, dc_block, shift_low_cut, low_cut)
+          shift_low_cut = cut_hz(shift_low_cut, 'shift_low_cut', SHIFT_LOW_CUT)
+          low_cut = cut_hz(low_cut, 'low_cut', LOW_CUT)
+          if shift_low_cut > 0 && low_cut > 0
+            raise ArgumentError, 'Reverb low_cut: already cuts while shifting too; give it or shift_low_cut:, not both'
           end
 
           rng = Random.new((@seed || 0) * 7919 + 303)
-          scales = ->(count) {
-            if direction == :both && count >= 2
-              half = count / 2
-              mags = Array.new(half) { |i| 1.0 + spread * (half == 1 ? 0 : (2.0 * i / (half - 1) - 1)) }
-              list = mags.flat_map { |m| [m, -m] }
-              list << 1.0 if count.odd?
-            else
-              sign = direction == :down ? -1.0 : 1.0
-              list = Array.new(count) { |i| sign * (1.0 + spread * (count == 1 ? 0 : (2.0 * i / (count - 1) - 1))) }
-            end
-            list.shuffle(random: rng)
-          }
+          amounts, from, scales = shift_lines(shift, 'shift', 1, rng)
+          diffusion_amounts, diffusion_from, diffusion_scales = shift_lines(diffusion_shift, 'diffusion_shift', @stages, rng)
 
           Network::Shift.new(
-            scales: scales.(@channels),
-            diffusion_scales: Array.new(@stages) { scales.(@channels) }.flatten,
+            amounts: amounts,
+            from: from,
+            scales: scales,
+            diffusion_amounts: diffusion_amounts,
+            diffusion_from: diffusion_from,
+            diffusion_scales: diffusion_scales,
             drain: FrequencyShifter.dc_cutoff(dc_block) || 0,
-            low_cut: low_cut.to_f,
-            low_always: low_always
+            low_cut: (low_cut > 0 ? low_cut : shift_low_cut).to_f,
+            low_always: low_cut > 0
           )
         end
 

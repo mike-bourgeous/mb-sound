@@ -29,8 +29,11 @@
  *   5. With dynamics on, a peak follower on the inputs ducks or gates the
  *      outputs (see rev_dynamics).
  *
- * Frequency shifters (reverb-shift-1): P_SHIFT moves each FDN line's loop
- * read by P_SHIFT * shift_scale[j] Hz (after shimmer, before damping) with
+ * Frequency shifters (reverb-shift-1): line j's loop read moves by
+ * amount[shift_from[j]] * shift_scale[j] Hz (after shimmer, before damping),
+ * where the amounts are shift_amounts signals that follow the rev_param
+ * ones in #process's params (one for a plain number, one per line for a
+ * range, one per element for an array), with
  * the shared single-sideband step of include/mb_freq_shift.h, one state per
  * line, plus drains after the highpass: a one-pole DC drain (shift_drain
  * Hz) and a lowpass biquad near Nyquist (shift_top, include/mb_biquad.h's
@@ -65,9 +68,10 @@
  * a soft limiter (hold_limit) keeps the line under shift_hold_limit.  (A
  * per-line hold matching each line's power after the drains to its power
  * before them, tried first, drifted up: averages lag a rising level, so
- * it read growth as loss and fed it, +25 dB in 20 s.)  And
- * P_DIFF_SHIFT each diffusion line's read (before its polarity).  Off is
- * decided by value, per sample: while a shift has been 0 for longer than
+ * it read growth as loss and fed it, +25 dB in 20 s.)  And the diffusion
+ * lines' reads (after their polarity) the same way, from diff_shift_amounts
+ * more signals, diff_shift_from, and diff_shift_scale.  Off is decided by
+ * value, per sample: while every amount has been 0 for longer than
  * shift_hold samples and its fade is out, its shifters don't run at all (the
  * samples are those of a network without them).  A nonzero value starts
  * them from cleared allpass states and fades the shifted read in over
@@ -122,9 +126,7 @@ enum rev_param {
 	P_DUCK, // wet reduction in dB while the input is above the threshold
 	P_GATE, // gate hold time in seconds after the input falls below the threshold (<= 0 off)
 	P_THRESHOLD, // input level (linear peak) for ducking and the gate
-	P_SHIFT, // feedback line frequency shift (Hz, times each line's scale; 0 off)
-	P_DIFF_SHIFT, // diffusion line frequency shift (Hz, times each line's scale; 0 off)
-	P_COUNT
+	P_COUNT // (then the frequency shift amounts, see struct rev_net's sh_amounts)
 };
 
 // LFO shapes.
@@ -200,11 +202,34 @@ static inline int fade_step(struct rev_fade *f, double hz, long fade, long hold)
 	return 1;
 }
 
-// True when +f+ is off and +sig+ is a constant 0 (or NaN): fade_step
-// would return 0 for every sample of the block, so callers skip it.
-static inline int fade_idle(const struct rev_fade *f, const struct mb_signal *sig)
+// The shift amount fade_step reads for a group of shifters with +k+ amounts
+// +sig+ at sample +i+: the first that isn't 0 (or NaN), else 0, so the group
+// runs while any line is shifted.
+static inline double fade_amount(const struct mb_signal *sig, long k, long i)
 {
-	return !f->running && sig->ptr == NULL && (sig->scalar == 0 || isnan(sig->scalar));
+	for (long a = 0; a < k; a++) {
+		double hz = mb_signal_at(&sig[a], i);
+		if (hz != 0 && !isnan(hz)) {
+			return hz;
+		}
+	}
+	return 0;
+}
+
+// True when +f+ is off and its +k+ amounts +sig+ are all constant 0s (or
+// NaN): fade_step would return 0 for every sample of the block, so callers
+// skip it.
+static inline int fade_idle(const struct rev_fade *f, const struct mb_signal *sig, long k)
+{
+	if (f->running) {
+		return 0;
+	}
+	for (long a = 0; a < k; a++) {
+		if (sig[a].ptr != NULL || !(sig[a].scalar == 0 || isnan(sig[a].scalar))) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 // The crossfade from +v+ to +shifted+ at fade position +a+ (0..1).
@@ -290,6 +315,11 @@ struct rev_net {
 	// sh_sections + 2 doubles each, as mb_freq_shift.h keeps them)
 	long sh_sections;
 	double *sh_coeffs;
+	long sh_amounts; // the feedback lines' shift amounts (signals in #process's params)
+	long dsh_amounts; // the diffusion lines'
+	long *sh_from; // n: the amount each feedback line reads
+	long *dsh_from; // stages * n: the amount each diffusion line reads
+	struct mb_signal *par; // P_COUNT + sh_amounts + dsh_amounts: #process's parameters
 	double *sh_scale; // n
 	double *sh_state; // n * (4 sections + 2)
 	double *dsh_scale; // stages * n
@@ -363,6 +393,9 @@ static void rev_free(void *p)
 	free(r->raw);
 	free(r->raw_d);
 	free(r->sh_coeffs);
+	free(r->sh_from);
+	free(r->dsh_from);
+	free(r->par);
 	free(r->sh_scale);
 	free(r->sh_state);
 	free(r->dsh_scale);
@@ -831,6 +864,14 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 	}
 	r->sh_sections = shn / 2;
 	r->sh_coeffs = cfg_doubles(config, "shift_coeffs", shn);
+	r->sh_amounts = NUM2LONG(cfg(config, "shift_amounts"));
+	r->dsh_amounts = NUM2LONG(cfg(config, "diff_shift_amounts"));
+	if (r->sh_amounts < 1 || r->sh_amounts > n || r->dsh_amounts < 1 || r->dsh_amounts > (sn ? sn : 1)) {
+		rb_raise(rb_eArgError, "Reverb shift amounts must be 1 to the number of lines they shift");
+	}
+	r->sh_from = cfg_indices(config, "shift_from", n, r->sh_amounts);
+	r->dsh_from = cfg_indices(config, "diff_shift_from", sn, r->dsh_amounts);
+	r->par = rev_calloc((size_t)(P_COUNT + r->sh_amounts + r->dsh_amounts), sizeof(struct mb_signal));
 	r->sh_scale = cfg_doubles(config, "shift_scale", n);
 	r->dsh_scale = cfg_doubles(config, "diff_shift_scale", sn);
 	long sts = 4 * r->sh_sections + 2;
@@ -991,7 +1032,8 @@ static void rev_dynamics(struct rev_net *r, const struct mb_signal *in, const st
  * +inputs+ is an Array of one signal per line (a Numeric, nil, or an NArray
  * of at least +count+ samples, read as float32), +outputs+ an Array of one
  * contiguous Numo::SFloat per line (written), +params+ an Array of
- * P_COUNT signals (see enum rev_param).
+ * P_COUNT signals (see enum rev_param), then the config's shift_amounts
+ * feedback shift amounts and diff_shift_amounts diffusion ones (Hz).
  */
 static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, VALUE vcount)
 {
@@ -1007,8 +1049,9 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 	if (RARRAY_LEN(inputs) != n || RARRAY_LEN(outputs) != n) {
 		rb_raise(rb_eArgError, "Need %ld inputs and outputs", n);
 	}
-	if (RARRAY_LEN(params) != P_COUNT) {
-		rb_raise(rb_eArgError, "Need %d parameters", P_COUNT);
+	long pcount = P_COUNT + r->sh_amounts + r->dsh_amounts;
+	if (RARRAY_LEN(params) != pcount) {
+		rb_raise(rb_eArgError, "Need %ld parameters", pcount);
 	}
 
 	// Signals (cast copies, if any, are kept alive in these Arrays, made
@@ -1017,7 +1060,9 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 	VALUE in_vals = Qnil;
 	VALUE par_vals = Qnil;
 	struct mb_signal *in = ALLOCA_N(struct mb_signal, n);
-	struct mb_signal par[P_COUNT];
+	struct mb_signal *par = r->par;
+	const struct mb_signal *shift_par = par + P_COUNT;
+	const struct mb_signal *dshift_par = shift_par + r->sh_amounts;
 	float **out = ALLOCA_N(float *, n);
 	for (long j = 0; j < n; j++) {
 		VALUE v0 = rb_ary_entry(inputs, j);
@@ -1031,7 +1076,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 		}
 		out[j] = out_ptr(outputs, j, count);
 	}
-	for (long k = 0; k < P_COUNT; k++) {
+	for (long k = 0; k < pcount; k++) {
 		VALUE v0 = rb_ary_entry(params, k);
 		VALUE v = v0;
 		mb_signal_input(&v, count, "Parameter", &par[k]);
@@ -1072,9 +1117,9 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 	// line by line below, so the fade is stepped once here)
 	long sts = 4 * r->sh_sections + 2;
 	int dshift = 0;
-	if (stages > 0 && !fade_idle(&r->dfade, &par[P_DIFF_SHIFT])) {
+	if (stages > 0 && !fade_idle(&r->dfade, dshift_par, r->dsh_amounts)) {
 		for (long i = 0; i < count; i++) {
-			int m = fade_step(&r->dfade, mb_signal_at(&par[P_DIFF_SHIFT], i), r->sh_fade, r->sh_hold);
+			int m = fade_step(&r->dfade, fade_amount(dshift_par, r->dsh_amounts, i), r->sh_fade, r->sh_hold);
 			r->dmode[i] = (signed char)m;
 			r->dpos[i] = (double)r->dfade.k / (double)r->sh_fade;
 			dshift |= m;
@@ -1130,6 +1175,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			if (dshift) {
 				double *st = r->dsh_state + (s * n + j) * sts;
 				double scale = r->dsh_scale[s * n + j];
+				const struct mb_signal *amount = &dshift_par[r->dsh_from[s * n + j]];
 				struct mb_freq_shift fsh;
 				mb_freq_shift_open(&fsh, r->sh_coeffs, st, r->sh_sections, 1.0, fs);
 				for (long i = 0; i < count; i++) {
@@ -1140,7 +1186,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 					if (m == 2) {
 						memset(st, 0, 4 * r->sh_sections * sizeof(double));
 					}
-					double hz = mb_signal_at(&par[P_DIFF_SHIFT], i);
+					double hz = mb_signal_at(amount, i);
 					double v = tj[i];
 					double sv = mb_freq_shift_step(&fsh, v, hz * scale, 1.0);
 					tj[i] = fade_mix(v, sv, r->dpos[i]);
@@ -1209,7 +1255,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 
 	// The feedback lines' frequency shifters, opened for the block (none of
 	// this runs while the shift is a number 0 and they are off)
-	int shift_idle = fade_idle(&r->fade, &par[P_SHIFT]);
+	int shift_idle = fade_idle(&r->fade, shift_par, r->sh_amounts);
 	struct mb_freq_shift *fsh = ALLOCA_N(struct mb_freq_shift, n);
 	for (long j = 0; !shift_idle && j < n; j++) {
 		mb_freq_shift_open(&fsh[j], r->sh_coeffs, r->sh_state + j * sts, r->sh_sections, 1.0, fs);
@@ -1219,11 +1265,10 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 	for (long i = 0; i < count; i++) {
 		uint64_t pos = pos0 + i;
 
-		double shift_hz = 0, shift_a = 0;
+		double shift_a = 0;
 		int shift = 0;
 		if (!shift_idle) {
-			shift_hz = mb_signal_at(&par[P_SHIFT], i);
-			shift = fade_step(&r->fade, shift_hz, r->sh_fade, r->sh_hold);
+			shift = fade_step(&r->fade, fade_amount(shift_par, r->sh_amounts, i), r->sh_fade, r->sh_hold);
 			shift_a = (double)r->fade.k / (double)r->sh_fade;
 		}
 		if (shift == 2) {
@@ -1364,7 +1409,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 				lo = v - hi;
 			}
 			if (shift) {
-				double sv = mb_freq_shift_step(&fsh[j], hi, shift_hz * r->sh_scale[j], 1.0);
+				double sv = mb_freq_shift_step(&fsh[j], hi, mb_signal_at(&shift_par[r->sh_from[j]], i) * r->sh_scale[j], 1.0);
 				double w = fade_mix(hi, sv, shift_a);
 				if (r->low) {
 					w = lo * (r->low_always ? freeze : 1.0 - shift_a) + w;

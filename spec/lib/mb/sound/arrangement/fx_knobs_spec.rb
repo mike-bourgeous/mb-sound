@@ -80,6 +80,25 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     expect(10 * Math.log10(((spin - spin_ref)**2).sum / (spin_ref**2).sum + 1e-300)).to be < -96
   end
 
+  it "turns a reverb preset's Range or Array of shifts by its size, keeping its shape (reverb-shift-4)" do
+    specs = ->(e) { tk.insert_specs(e).to_h { [_1.name, _1] } }
+    rise = specs.(lib.fx.rise)[:shift]
+    expect([rise.mode, rise.start]).to eq([:moved, 20.0])
+    expect(rise.convert.call(10)).to eq(7.0..13.0)
+    fall = specs.(lib.fx.fall)[:shift]
+    expect([fall.start, fall.convert.call(40)]).to eq([20.0, -52.0..-28.0])
+    reverb = MB::Sound::GraphNode::Reverb
+    expect([reverb.shift_size(-2..2), reverb.shift_at(-2..2, 5)]).to eq([2.0, -5.0..5.0])
+    expect([reverb.shift_size([1, -4, 0]), reverb.shift_at([1, -4, 0], 2)]).to eq([4.0, [0.5, -2.0, 0.0]])
+    [2, nil, [0], 0..0, [0.constant], [1, 0.constant]].each { |v| expect(reverb.shift_size(v)).to be_nil, v.inspect }
+
+    _, ref = run(pad(->(sig) { lib.fx.rise.(sig) }), buffers: 40)
+    s, turned = run(pad(lib.fx.rise, q: 1/16r), buffers: 40, acts: { 4 => ->(_s) { MB::Sound.turn(:"pad/fx/shift", 60) } })
+    expect(s.knobs[:"pad/fx/shift"].value).to eq(60)
+    expect(turned[0...3200]).to eq(ref[0...3200])
+    expect((turned - ref).abs.max).to be > 0.001
+  end
+
   # (reverb-mix-1; the maintainer: "Derive initial mix from wet/dry and vice
   # versa depending on which was specified, so knobs bound to either don't
   # jump": until then a reverb preset's mix knob started at the family's

@@ -46,8 +46,6 @@ module MB
             [:duck, :plain],
             [:gate, :plain],
             [:threshold, :plain],
-            [:shift, :hz],
-            [:diffusion_shift, :hz],
           ].freeze
 
           # The delays, gains, and mixing of a reverb network, all in
@@ -75,14 +73,17 @@ module MB
           Modulation = Struct.new(:shape, :rate_scales, :phases, :max_depth, keyword_init: true)
 
           # Frequency shifter settings (Reverb#initialize's +:shift:+ and
-          # +:diffusion_shift:+): signed per-line multipliers of the shift for
+          # +:diffusion_shift:+): the +amounts+ (Hz: numbers or GraphNodes,
+          # read per sample like PARAMS), the index of the amount each line
+          # reads (+from+), and signed per-line multipliers (+scales+), for
           # the feedback lines (+:scales:+) and the diffusion lines
           # (+:diffusion_scales:+, stage by stage), the DC drain's cutoff
           # in Hz (+:drain:+, 0 for none), and the bass cut in Hz
           # (+:low_cut:+, 0 or nil for none: everything shifts).
           # +:low_always+ true runs the cut in every pass, shifting or not
           # (Reverb#initialize's +:low_cut:+).
-          Shift = Struct.new(:scales, :diffusion_scales, :drain, :low_cut, :low_always, keyword_init: true)
+          Shift = Struct.new(:amounts, :from, :scales, :diffusion_amounts, :diffusion_from, :diffusion_scales,
+                             :drain, :low_cut, :low_always, keyword_init: true)
 
           # The shifters' top drain (fast_reverb.c's shift_top): a cookbook
           # lowpass at SHIFT_TOP Hz (at most SHIFT_TOP_RATIO of the sample
@@ -133,9 +134,9 @@ module MB
           # +seed+ - seeds the random LFO targets.
           # +dynamics+ - true to run the ducking and gate stage (+:duck:+,
           #              +:gate:+, +:threshold:+).
-          # +shift+ - a Shift (per-line frequency shift scales, the DC
-          #           drain) or nil for the defaults (every scale 1, the
-          #           drain at FrequencyShifter::DC_CUTOFF).
+          # +shift+ - a Shift (frequency shift amounts, which line reads
+          #           which, per-line scales, the DC drain) or nil for no
+          #           shift.
           def initialize(layout:, params:, sample_rate:, diffusion_mod: nil, feedback_mod: nil, drive_mode: :soft, shimmer_window: 0.05, max_stretch: 1, seed: 0, dynamics: false, shift: nil)
             @layout = layout
             @diffusion_mod = diffusion_mod
@@ -145,13 +146,16 @@ module MB
             @max_stretch = max_stretch.to_f
             @seed = seed
             @dynamics = dynamics
+            sn = layout.lines * layout.diffusion.length
             @shift = shift || Shift.new(
-              scales: Array.new(layout.lines, 1.0),
-              diffusion_scales: Array.new(layout.lines * layout.diffusion.length, 1.0),
+              amounts: [0.0], from: Array.new(layout.lines, 0), scales: Array.new(layout.lines, 1.0),
+              diffusion_amounts: [0.0], diffusion_from: Array.new(sn, 0), diffusion_scales: Array.new(sn, 1.0),
               drain: FrequencyShifter::DC_CUTOFF
             )
 
-            @params = PARAMS.map { |name, _| params[name] }
+            # (the shift amounts follow PARAMS, as the kernel takes them)
+            @param_names = PARAMS.map(&:first) + amount_names(:shift, @shift.amounts) + amount_names(:diffusion_shift, @shift.diffusion_amounts)
+            @params = PARAMS.map { |name, _| params[name] } + @shift.amounts + @shift.diffusion_amounts
             @samplers = @params.map { |p| p.is_a?(GraphNode) ? p.get_sampler : p }
             @param_values = Array.new(@samplers.length) # (reused by #process)
             @outputs = []
@@ -161,7 +165,7 @@ module MB
 
           # Live parameters that are GraphNodes, for graph traversal.
           def sources
-            PARAMS.each_with_index.map { |(name, _), idx| [name, @samplers[idx]] }.select { |_, v| v.is_a?(GraphNode) }.to_h
+            @param_names.each_with_index.map { |name, idx| [name, @samplers[idx]] }.select { |_, v| v.is_a?(GraphNode) }.to_h
           end
 
           # Rebuilds the kernel at +rate+ (the network starts silent).
@@ -220,6 +224,10 @@ module MB
               shimmer_phase: Array.new(n) { |i| i.to_f / n },
               dynamics: @dynamics,
               shift_coeffs: Filter::HilbertIIR.new(sample_rate: rate).allpass_coefficients.to_a,
+              shift_amounts: @shift.amounts.length,
+              diff_shift_amounts: @shift.diffusion_amounts.length,
+              shift_from: @shift.from,
+              diff_shift_from: @shift.diffusion_from,
               shift_scale: @shift.scales.map(&:to_f),
               diff_shift_scale: @shift.diffusion_scales.map(&:to_f),
               shift_drain: @shift.drain.to_f,
@@ -234,6 +242,14 @@ module MB
               shift_fade: (SHIFT_FADE * rate).round.clamp(1, nil),
               shift_hold: (SHIFT_HOLD * rate).round,
             }
+          end
+
+          # Source names for shift +amounts+: +name+, or +name+_1, _2, ... for
+          # an Array's.
+          def amount_names(name, amounts)
+            return [name] if amounts.length == 1
+
+            amounts.each_index.map { |i| :"#{name}_#{i + 1}" }
           end
 
           # The top drain's coefficients at +rate+ (see SHIFT_TOP).
@@ -266,7 +282,7 @@ module MB
                 return nil if v.nil?
 
                 v = MB::M.zpad(v, count) if v.length < count
-                params[idx] = PARAMS[idx][1] == :seconds ? v * @sample_rate : v
+                params[idx] = idx < PARAMS.length && PARAMS[idx][1] == :seconds ? v * @sample_rate : v
               else
                 params[idx] = s
               end

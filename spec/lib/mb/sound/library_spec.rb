@@ -162,6 +162,18 @@ RSpec.describe MB::Sound::Library do
       RUBY
     end
 
+    it "loads a reverb preset's Range and Array of shifts (reverb-shift-4)" do
+      write('fx/shifts.rb', <<~RUBY)
+        library 1
+        reverb :climber, room_size: 0.6, decay: 2, shift: 15..25, seed: 2
+        reverb :twoway, room_size: 0.6, decay: 2, shift: [2, -2], diffusion_shift: -3..3, seed: 2
+      RUBY
+      { climber: { shift: 15..25 }, twoway: { shift: [2, -2], diffusion_shift: -3..3 } }.each do |name, o|
+        expect(MB::Sound::GraphNode::Reverb.preset_settings(name)).to include(o)
+        expect(render(220.hz.saw.reverb(name))).to eq(render(220.hz.saw.reverb(room_size: 0.6, decay: 2, seed: 2, **o)))
+      end
+    end
+
     it 'adds class presets, instruments, chains, and clips, found by name and used' do
       write('fx/mine.rb', file)
       expect(MB::Sound::GraphNode::Reverb.preset_names).to include(:big_plate)

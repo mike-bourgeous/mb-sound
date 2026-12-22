@@ -39,6 +39,10 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       shimmer_phase: Array.new(lines) { |i| i.to_f / lines },
       dynamics: dynamics,
       shift_coeffs: MB::Sound::Filter::HilbertIIR.new(sample_rate: 48000).allpass_coefficients.to_a,
+      shift_amounts: 1,
+      diff_shift_amounts: 1,
+      shift_from: Array.new(lines, 0),
+      diff_shift_from: Array.new(sn, 0),
       shift_scale: Array.new(lines) { |i| (i.even? ? 1.0 : -1.0) * (1 + 0.1 * i) },
       diff_shift_scale: Array.new(sn) { |i| (i.even? ? -1.0 : 1.0) * (1 + 0.05 * i) },
       shift_drain: drain,
@@ -61,7 +65,8 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       diffusion_depth: 0, diffusion_rate: 0, depth: 0, rate: 0, lowpass: 0, highpass: 0,
       drive: 0, shimmer: 0, shimmer_ratio: 2.0, freeze: 0, stretch: 1.0, crush: 0, duck: 0, gate: 0, threshold: 0.1, shift: 0, diffusion_shift: 0,
     }.merge(over)
-    MB::Sound::GraphNode::Reverb::Network::PARAMS.map { |name, _| p.fetch(name) }
+    # (then the shift amounts, one of each unless by_line says otherwise)
+    MB::Sound::GraphNode::Reverb::Network::PARAMS.map { |name, _| p.fetch(name) } + [p[:shift], p[:diffusion_shift]]
   end
 
   def run(klass, cfg, blocks, par, lines)
@@ -139,6 +144,50 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     compare(config(stages: 0), params(shift: 2000))
     compare(config(feedback: false), params(diffusion_shift: 700))
     compare(config(fdn_mod: true), params(shift: 500, depth: 2, rate: 50, lowpass: 3000, highpass: 120, drive: 3, shimmer: 0.6, crush: 6, freeze: 0.5))
+  end
+
+  # Line by line amounts (reverb-shift-4): +cfg+ with its lines reading
+  # +count+ feedback and +dcount+ diffusion amounts in turn, unscaled.
+  def by_line(cfg, count, dcount)
+    sn = cfg[:lines] * cfg[:stages]
+    cfg.merge(
+      shift_amounts: count, diff_shift_amounts: dcount,
+      shift_from: Array.new(cfg[:lines]) { |i| i % count }, diff_shift_from: Array.new(sn) { |i| i % dcount },
+      shift_scale: Array.new(cfg[:lines], 1.0), diff_shift_scale: Array.new(sn, 1.0)
+    )
+  end
+
+  # params with the two shift values replaced by lists of amounts.
+  def amounts(shift, diffusion, **opts)
+    params(**opts)[0...-2] + shift + diffusion
+  end
+
+  it 'matches the Ruby mirror with an amount per line (reverb-shift-4)' do
+    compare(by_line(config(lines: 8), 8, 1), amounts([1, -2, 300, 0, -40, 7.5, 900, -900], [0]))
+    compare(by_line(config, 2, 8), amounts([500, -500], [3, -3, 0, 40, -700, 1, 2, 9]))
+    compare(by_line(config(stages: 0), 3, 1), amounts([500, 0, -2], [0]))
+    # (one moving amount beside still ones and a 0)
+    clock = 0
+    par = ->(count) { v = Numo::SFloat.cast(Array.new(count) { |i| (clock + i) % 700 - 350 }); clock += count; amounts([v, 0, 20], [v * -1, 0]) }
+    cfg = by_line(config(low: 150), 3, 2)
+    out = [described_class, MB::Sound::GraphNode::Reverb::Network::RubyKernel].map { |k|
+      clock = 0
+      Numo::NArray.srand(5)
+      run(k, cfg, [37, 64, 1, 200, 333], par, cfg[:lines]).map(&:to_a)
+    }
+    expect(out[0]).to eq(out[1])
+  end
+
+  it 'runs every line of a group while any of its amounts is not 0, and none while all are (reverb-shift-4)' do
+    cfg = by_line(config(lines: 4), 4, 4)
+    out = ->(shift, diffusion) {
+      Numo::NArray.srand(5)
+      run(described_class, cfg, [400, 77], amounts(shift, diffusion), 4).map(&:to_a)
+    }
+    off = out.([0, 0, 0, 0], [0, 0, 0, 0])
+    expect(out.([0, -0.0, Float::NAN, 0], [0, 0, 0, 0])).to eq(off)
+    expect(out.([0, 0, 0, 5], [0, 0, 0, 0])).not_to eq(off)
+    expect(out.([0, 0, 0, 0], [0, 0, 5, 0])).not_to eq(off)
   end
 
   it 'matches the Ruby mirror with the always-on low cut, shifting or not (reverb-shift-3)' do
@@ -368,6 +417,15 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     expect { described_class.new(config.merge(shift_coeffs: [0.5] * 3)) }.to raise_error(ArgumentError, /shift_coeffs/)
     expect { described_class.new(config.merge(shift_scale: [1.0])) }.to raise_error(ArgumentError, /shift_scale/)
     expect { described_class.new(config.merge(shift_fade: 0)) }.to raise_error(ArgumentError, /fade/)
+    [described_class, MB::Sound::GraphNode::Reverb::Network::RubyKernel].each do |k|
+      expect { k.new(config.merge(shift_amounts: 0)) }.to raise_error(ArgumentError, /amounts/)
+      expect { k.new(config.merge(shift_amounts: 5)) }.to raise_error(ArgumentError, /amounts/)
+      expect { k.new(config.merge(diff_shift_amounts: 9)) }.to raise_error(ArgumentError, /amounts/)
+      expect { k.new(config.merge(shift_from: [0, 0, 0, 1])) }.to raise_error(ArgumentError, /shift_from/)
+      expect { k.new(config.merge(diff_shift_from: Array.new(8, -1))) }.to raise_error(ArgumentError, /diff_shift_from/)
+      net = k.new(by_line(config, 2, 1))
+      expect { net.process([0] * 4, Array.new(4) { Numo::SFloat.zeros(10) }, params, 10) }.to raise_error(ArgumentError, /18 parameters/)
+    end
     expect { described_class.new(config.merge(lines: 3)) }.to raise_error(ArgumentError, /power of two/)
     expect { described_class.new(config.merge(diff_order: [9] * 8)) }.to raise_error(ArgumentError, /out of range/)
     expect { described_class.new(config.reject { |k, _| k == :gain }) }.to raise_error(ArgumentError, /gain/)
