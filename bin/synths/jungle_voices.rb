@@ -263,7 +263,7 @@ module MB::Sound
       knobs: {
         chord: [0.66, 0.0..1.0, 'The chord: 0 a fifth, 0.33 minor, 0.66 minor seventh, 1 minor ninth (notes fade in between)'],
         cutoff: [1100.0, 80.0..8000.0, 'Lowpass cutoff in Hz at C4 once the envelope has fallen'],
-        reso: [0.2, 0.0..0.95, 'Resonance 0..1'],
+        reso: [0.2, 0.0..0.8, 'Resonance 0..1'],
         fenv: [2.0, 0.0..5.0, 'Octaves the envelope opens the filter at the strike'],
         decay: [0.35, 0.02..4.0, 'Seconds the filter takes to close (the level falls to half over twice as long)'],
         release: [0.12, 0.01..3.0, 'Release in seconds'],
