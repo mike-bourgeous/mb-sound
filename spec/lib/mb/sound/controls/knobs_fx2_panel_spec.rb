@@ -40,7 +40,7 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
 
   # ENV on each instrument, by hand.
   ENV_OF = {
-    jungle_keys: %w[env[1]/attack env[1]/decay env[1]/sustain env[1]/release amp_env/attack decay amp_env/sustain amp_env/release],
+    jungle_keys: %w[sine[1]/phase_mod/env/attack sine[1]/phase_mod/env/decay sine[1]/phase_mod/env/sustain sine[1]/phase_mod/env/release amp_env/attack decay amp_env/sustain amp_env/release],
     acid: %w[diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/sustain diode/cutoff/acid_env/release env/attack env/decay env/sustain env/release],
     init: %w[filter/cutoff/env/attack fdecay filter/cutoff/env/sustain release attack decay sustain release],
   }.freeze
@@ -55,14 +55,19 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
   end
 
   it 'turns the same column after one instrument replaces another with as many knobs' do
+    # (the case his swap hit: the same count.  Which two have it changes with
+    # every number that becomes a knob, so knobs of no track make up what the
+    # second has fewer)
+    few = session.tap { |x| run(x, 'track :lead, seq(R).loop, L.inst.acid') }.knobs.length
     s = session
-    run(s, 'track :lead, seq(R).loop, L.inst.cheby_bass')
+    run(s, 'track :lead, seq(R).loop, L.inst.jungle_keys')
     s.controls.device('KRONOS', profile: kronos, follow: :lead)
     expect(slots(s)).to eq(ENV_OF[:jungle_keys])
     count = s.knobs.length
 
-    run(s, 'track :lead, seq(R).loop, L.inst.acid')
-    expect(s.knobs.length).to eq(count) # (the case his swap hit: the same count)
+    expect(count).to be >= few
+    run(s, "track :lead, seq(R).loop, L.inst.acid; #{count - few}.times { |i| knob :\"other/k\#{i}\", 0.5 }")
+    expect(s.knobs.length).to eq(count)
     expect(slots(s)).to eq(ENV_OF[:acid])
 
     k = s.knob_named(:"lead/diode/cutoff/acid_env/attack")

@@ -59,12 +59,15 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(g.entries(s, :x)).to eq(es)
   end
 
-  it 'reads defaults a node does not show from its DSL method (a compressor\'s knee), with ranges' do
+  it 'reads defaults a node does not show from its DSL method (a compressor\'s lookahead), and an effect\'s knobs (its knee), with ranges' do
     _s, _g, es = setup(->(c) { c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.2) }.compress(threshold: -20.db) })
     knee = es.find { |e| e.label.end_with?('knee') }
-    expect(knee).to have_attributes(kind: :default, state: :rebuild, value: 6.0, range_from: :setting)
+    expect(knee).to have_attributes(name: :"x/compress/knee", state: :live, value: 6.0, line: nil) # (a knob: live knobs M5)
     expect(MB::Sound::Param.magnitude(knee.param.range.end).to_f).to eq(24.0)
-    expect(knee.line).to match(/\Abind :x, compress: :knee/)
+    look = es.find { |e| e.label.end_with?('lookahead') }
+    expect(look).to have_attributes(kind: :default, state: :rebuild)
+    expect(look.param.range).not_to be_nil
+    expect(look.line).to match(/\Abind :x, compress: :lookahead/)
   end
 
   # (a reverb's wet sat 8th on its FX page at relevance 2)

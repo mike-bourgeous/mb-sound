@@ -114,7 +114,10 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       expect(s.knob_named(:"lead/lp4/cutoff")&.cell).not_to be_nil # (an inner number, a cell)
       expect(s.controls.slot_of('KRONOS', :slider1)).to eq(:"lead/a")
       expect(s.controls.slot_of('KRONOS', :knob2)).to eq(:"lead/b")
-      expect(s.controls.slot_of('KRONOS', :slider3)).to be_nil
+      # (the oscillator's phase, a main setting, after the panel's; what is
+      # no main one, the filter's passband compensation, on no page here)
+      expect(s.controls.slot_of('KRONOS', :slider3)).to eq(:"lead/saw/phase")
+      expect((4..8).map { |i| s.controls.slot_of('KRONOS', i == 5 ? :knob5 : :"slider#{i}") }).to eq([nil] * 5)
     end
   end
 

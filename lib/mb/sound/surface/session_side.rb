@@ -46,7 +46,9 @@ module MB
 
         # One page of a DESIGN section (UI::Inspect::Slots::Page) with its
         # columns as Bindings (nil an empty one).
-        Columns = Data.define(:title, :seat, :voice, :bindings) do
+        Columns = Data.define(:title, :seat, :voice, :bindings, :detail) do
+          def initialize(detail: false, **) = super
+
           def empty? = bindings.none?
         end
 
@@ -231,7 +233,7 @@ module MB
           end
           pages = info.slots.pages.transform_values { |list|
             list.map { |p|
-              Columns.new(title: p.title, seat: p.seat, voice: p.voice, bindings: p.slots.map { |x|
+              Columns.new(title: p.title, seat: p.seat, voice: p.voice, detail: p.detail, bindings: p.slots.map { |x|
                 next nil unless x
 
                 (b = by_id[x.id]) ? (b.label == x.label ? b : b.with(label: x.label)) : knob_binding(x)

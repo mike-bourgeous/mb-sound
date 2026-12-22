@@ -202,6 +202,10 @@ module MB
                 moved = Inspect.param_knobs(n).filter_map { |name, k| name if shown.hide.key?(k) } # (a time in beats, through the tempo)
                 out = out.reject { |name, x| shown.hide.key?(x.label) || moved.include?(name) }
                 if shown.cells
+                  # (a number of the node inside, no setting of the effect's:
+                  # its DC blocker's cutoff, offered and refused)
+                  words = GraphNode::BuilderSection.declarations(shown.owner)
+                  out = out.reject { |name, x| x.value.is_a?(Numeric) && x.label.nil? && x.detail != Inspect::LITERAL && !words.key?(name) }
                   out = shown.cells.transform_values { |k| GraphNode::Traversable.describe_param(k) }.merge(out.except(*shown.gone, *shown.cells.keys))
                 end
               end

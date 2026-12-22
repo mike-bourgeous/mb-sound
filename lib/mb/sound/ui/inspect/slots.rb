@@ -55,8 +55,11 @@ module MB
 
           # A page of a section: +title+ ("ENV", "FILTER 2", "KICK"), +voice+
           # a kit's drum voice and +seat+ its key (1-16; else nil: a page's
-          # key is its number), +slots+ eight Slots or nils.
-          Page = Data.define(:title, :seat, :voice, :slots) do
+          # key is its number), +slots+ eight Slots or nils, +detail+ true for
+          # a page behind the front ones (nothing but detail on it).
+          Page = Data.define(:title, :seat, :voice, :slots, :detail) do
+            def initialize(detail: false, **) = super
+
             def empty? = slots.none?
 
             # The column (1-8) of knob +name+, or nil.
@@ -353,13 +356,15 @@ module MB
               here = names.to_h { |k| [k, true] }
               kept = rename(kept || [], names, here)
               kept = @memory[where] = keep(kept, names - kept, here, first ? first.length : 0, detail: names.select { |k| detail?(k) }, first: !first.nil? && first.any?)
+              behind = names.select { |k| detail?(k) }.to_h { |k| [@entry[k]&.name || k, true] }
               cells = kept.map { |k| slot(k) if here[k] }
               cells.pop while !cells.empty? && cells.last.nil?
               cells = first + cells if first
               return [] if cells.none?
 
               cells.each_slice(COLUMNS).with_index.map { |s, i|
-                Page.new(title: Slots.numbered(title, i), seat: seat, voice: voice, slots: s + [nil] * (COLUMNS - s.length))
+                Page.new(title: Slots.numbered(title, i), seat: seat, voice: voice, slots: s + [nil] * (COLUMNS - s.length),
+                         detail: i.positive? && s.none? { |x| x && !behind[x.name] })
               }
             end
 

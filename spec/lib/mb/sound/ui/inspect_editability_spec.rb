@@ -40,24 +40,18 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:funk_choir, 'sine', :frequency] => 'vibrato internals', [:funk_choir, 'sine', :phase] => 'vibrato internals',
     [:funk_talkbox, 'sine', :frequency] => 'vibrato internals', [:funk_talkbox, 'sine', :phase] => 'vibrato internals',
     [:jungle_flute, 'sine', :frequency] => 'vibrato internals', [:jungle_flute, 'sine', :phase] => 'vibrato internals',
-    [:jungle_pad, 'triangle', :frequency] => 'vibrato internals', [:jungle_pad, 'triangle', :phase] => 'vibrato internals',
     # Notes#lfo's offset (`v.lfo(2.bars, depth: 0.8)`): an internal of
     # the voice lfo, not one of its keywords.
     [:dnb_neuro, 'lfo', :constant] => 'Notes#lfo internals', [:dnb_reese, 'lfo', :constant] => 'Notes#lfo internals',
     [:funk_talkbox, 'lfo', :constant] => 'Notes#lfo internals',
     [:dnb_neuro, 'phasor', :phase] => 'Notes#lfo internals',
-    # The library voices (library-voices-1): their vibratos as above; a
-    # Juno chorus's triangle LFOs (the chorus mode sets them, as in
-    # jungle_pad's chorus, listed above as its vibrato); Tone#sync's master
+    # The library voices (library-voices-1): their vibratos as above;
+    # Tone#sync's master
     # phasor; unison copies' phases (random per copy by design).
     [:breath_vowel, 'sine', :frequency] => 'vibrato internals', [:breath_vowel, 'sine', :phase] => 'vibrato internals',
     [:sync_lead, 'sine', :frequency] => 'vibrato internals', [:sync_lead, 'sine', :phase] => 'vibrato internals',
     [:sync_lead, 'phasor', :phase] => 'sync master internals',
-    [:pwm_strings, 'triangle', :frequency] => 'chorus LFO internals', [:pwm_strings, 'triangle', :phase] => 'chorus LFO internals',
     [:supersaw, 'ramp', :phase] => 'unison copy phases',
-    # The halftime tape pads (n109-1): their Juno chorus's triangle LFOs, as pwm_strings'.
-    [:tape_pad, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad, 'triangle', :phase] => 'chorus LFO internals',
-    [:tape_pad_high, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad_high, 'triangle', :phase] => 'chorus LFO internals',
     # The song voices (library-additions-1): the pulse bass as its song
     # wrote it, a square given its width by `.pwm(0.3)`.  (Its decay of a
     # dotted eighth, a tempo length, binds since take-friction-3: a knob of
@@ -70,14 +64,6 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.
     [:ambient_harp, 'lowpass', :quality] => 'call key missing on a copy', [:ambient_koto, 'lowpass', :quality] => 'call key missing on a copy',
-    # An effect's settings are its section's knobs (:"lead/delay/delay",
-    # :"lead/ping_pong/spread"; live knobs M5), and the row of its `time:`
-    # binds as before; the node inside that reads one shows it a second
-    # time.  They go when the inspector lists sections.
-    [:jungle_flute, 'delay', :delay] => "a section's setting", [:funk_choir, 'delay', :delay] => "a section's setting",
-    [:funk_talkbox, 'delay', :delay] => "a section's setting", [:funk_talkbox, 'delay', :wet] => "a section's setting",
-    [:dnb_pluck, 'delay', :delay] => "a section's setting", [:dnb_pluck, 'delay', :wet] => "a section's setting",
-    [:window_rain, 'width', :amount] => "a section's setting",
   }.freeze
 
   # One bind line test-built per preset (each a full patch build, about

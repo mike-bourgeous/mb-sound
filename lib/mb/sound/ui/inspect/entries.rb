@@ -113,7 +113,7 @@ module MB
 
           # Entries ([[section, row label, voice, link, Entry], ...]) with
           # their labels made short and unique within each section (and drum
-          # voice): a kit
+          # voice; detail gives way to a front setting): a kit
           # voice's prefix dropped (`kick_level` is `level` on the kick's
           # row), then a label that repeats gets its row's label first
           # (`highpass quality`), a track insert's its effect's number
@@ -131,10 +131,16 @@ module MB
             rows.each_index.group_by { |i| [rows[i][0], rows[i][2]] }.each_value do |idx|
               dup = idx.group_by { |i| out[i] }.select { |_, v| v.length > 1 }
               dup.each_value do |list|
+                # (a front setting keeps its short label beside detail of the
+                # same one: a snare's decay, its resonator's decay behind it)
+                front = list.reject { |i| rows[i][4].relevance == DETAIL }
+                list -= front if front.length == 1
                 list.each { |i| out[i] = rows[i][3] ? "#{rows[i][3]} #{base[i]}" : "#{rows[i][1]} #{base[i]}" }
               end
               again = idx.group_by { |i| out[i] }.select { |_, v| v.length > 1 }
               again.each_value do |list|
+                front = list.reject { |i| rows[i][4].relevance == DETAIL }
+                list = front + (list - front)
                 list.each_with_index { |i, k| out[i] = k == 0 ? out[i] : "#{rows[i][1]}#{k + 1} #{base[i]}" }
               end
             end

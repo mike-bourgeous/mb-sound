@@ -47,7 +47,9 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
 
     wide = draw(118, 24)
     expect(wide[0]).to start_with('B-Control BCF2000  motors on  in 12 out 34')
-    expect(wide[1]).to eq('DESIGN  SOURCE KICK 1/2 (kick, not playing)')
+    expect(wide[1]).to match(%r{\ADESIGN  SOURCE KICK 1/(\d+) \(kick, not playing\)\z}) # (its inner numbers on the pages behind: live knobs M5)
+    pages = wide[1][%r{1/(\d+)}, 1].to_i
+    expect(pages).to be > 2
     enc = wide.index { |l| l.start_with?('encoders') }
     # (the kick's page, tune, decay, and level first as on every drum's;
     # the kit's own tune is on AMP: live knobs M5)
@@ -63,15 +65,14 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # (the same rows as surface.map)
     expect(MB::Sound::Surface::PanelMap.text(mapper, width: 118).lines.map(&:rstrip)).to eq(wide[1, MB::Sound::Surface::PanelMap.rows(mapper, width: 118).length])
 
-    # (FILTER and AMP: settings fixed in the kit's code, off the controls
-    # and skipped, named on one line; surface-friction-2)
-    # (what turns in the kick's filters and envelopes is on its own second
-    # page: live knobs M5)
-    expect(wide).to include(match(/\Afixed: .*nothing turns on FILTER \(\d+ fixed\)/))
+    # (what turns in the kick's filters and envelopes is on its own pages
+    # behind the first; the numbers of its filters were fixed on FILTER
+    # before they were knobs: live knobs M5)
+    expect(wide).to include('fixed: name')
     MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page1, a) } }
     more = draw(118, 24)
-    expect(more[1]).to eq('DESIGN  SOURCE KICK 2/2 (kick, not playing)')
-    expect(more.find { |l| l.start_with?('encoders') }).to start_with('encoders  env sus')
+    expect(more[1]).to eq("DESIGN  SOURCE KICK 2/#{pages} (kick, not playing)")
+    expect(more.find { |l| l.start_with?('encoders') }).to match(/env att +env dec +env sus +env rel/)
   ensure
     s&.close
     MB::Sound.rewind
