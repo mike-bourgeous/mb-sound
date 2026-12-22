@@ -203,14 +203,13 @@ RSpec.describe(MB::Sound::Notes) do
       expect(a.gate).to equal(a.gate)
     end
 
-    it 'are an instance\'s own with #own_controls, shared with the instances given the same cache' do
+    it 'are an instance\'s own with #own_controls' do
       stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.bend(0.5)))
-      cache = {}
       a = MB::Sound::Notes.new(stream)
-      b = MB::Sound::Notes.new(stream).own_controls(cache)
-      c = MB::Sound::Notes.new(stream).own_controls(cache)
-      expect(b.pressure).to equal(c.pressure)
+      b = MB::Sound::Notes.new(stream).own_controls
+      expect(b.pressure).to equal(b.pressure)
       expect(b.pressure).not_to equal(a.pressure)
+      expect(b.pressure.stream).to equal(a.pressure.stream)
     end
 
     it 'share nodes with the control parent of a lane stream' do
@@ -856,22 +855,6 @@ RSpec.describe(MB::Sound::Notes) do
       expect([vel.sample(480)[0], num.sample(480)[0]]).to eq([1, 52])
       expect(vel.cursor).to eq(16/100r)
       expect([vel.sample(4800)[-1], num.sample(4800)[-1]]).to eq([0.75, 67])
-    end
-
-    it 'catches up by its clock on the first read only, if nothing has read it since' do
-      missed = 9600
-      vel, num = notes.velocity, notes.number
-      [vel, num].each { |n| n.join(1/20r, -> { missed }) }
-      expect(vel.sample(480)[0]).to eq(0.75) # (the note at 0.2 s was in what it missed)
-      expect(vel.cursor).to eq(1/20r + 10_080/48000r)
-      vel.sample(480)
-      expect(vel.cursor).to eq(1/20r + 10_560/48000r)
-
-      missed = 0
-      num.sample(480)
-      missed = 9600
-      num.sample(480)
-      expect(num.cursor).to eq(1/20r + 960/48000r)
     end
   end
 

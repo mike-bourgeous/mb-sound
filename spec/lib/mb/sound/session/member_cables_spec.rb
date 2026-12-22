@@ -358,6 +358,11 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       out
     end
 
+    # The largest difference between blocks +a+ and +b+ (a filter keeps
+    # some 1e-5 of what a voice played before its first note after a
+    # landing; a source out of time is 0.01 off).
+    def off(a, b) = a.zip(b).map { |x, y| (x - y).abs.max }.max
+
     path = :"lead/lp4/cutoff"
 
     %i[velocity aftertouch].each do |word|
@@ -440,6 +445,47 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       end
     end
 
+    # (each asked some reader of the voice's notes where the voice was)
+    {
+      # a click nobody reads after 0.2 s: its trigger stays there
+      'a layer that has ended' => ->(v, cut) { v.hz.saw.lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3 + v.trigger.ping(3000, decay: 0.01).for(0.2).ringdown * 0.05 },
+      # everything before the filter is read ahead by the resampler
+      'only read-ahead nodes before the filter' => ->(v, cut) { (v.hz.saw * v.amp_env(0.01, 0.1, 0.7, 0.05) * 0.3).oversample(2).lp4(cut) },
+    }.each do |what, voice|
+      it "plays a cable in time on a voice with #{what}" do
+        %i[velocity aftertouch].each do |word|
+          written = line(760, written: word, voice: voice)
+          wire = ->(s) { run(s) { wire path, word, 0.5.oct } }
+          once = line(760, voice: voice, at: { 200 => wire })
+          again = line(760, voice: voice, at: { 60 => wire, 200 => ->(s) { run(s) { unwire :"#{path}/#{word}" }; wire.(s) } })
+          expect(off(once[570..], written[570..])).to be < 1e-4, word.to_s
+          expect(off(again[570..], written[570..])).to be < 1e-4, word.to_s
+        end
+      end
+    end
+
+    # (a rebuild takes over the old Synth's idle bookkeeping, its frame
+    # count with it: a cable on the waiting build caught up by the old
+    # Synth's whole age where it landed, a dropout, and stayed ahead)
+    it 'plays a cable wired while a redefined track waits for its bar in time from the bar on' do
+      redefine = ->(s) {
+        run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(600) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.25 } } }
+      }
+      wire = ->(s) { run(s) { wire path, :velocity, 0.5.oct } }
+      read = 0
+      renders = [{ 750 => wire, 800 => redefine }, { 800 => redefine, 850 => wire }].map { |at|
+        line(1700, at: at.merge(1690 => ->(s) {
+          # (the cable's nodes are where the voice is: none ahead)
+          s.knob_named(path).cables.first.lanes.select { |l| l.synth.rendered_lately? }.each { |l|
+            read += 1
+            expect(l.followers.map(&:cursor).uniq).to eq([l.synth.stream_time]) if l.followers.all? { |n| n.cursor > 1 }
+          }
+        }))
+      }
+      expect(read).to be > 0
+      expect(off(renders[1][1500..], renders[0][1500..])).to be < 1e-4
+    end
+
     it 'plays two cables on one knob, both wired again before the unwires\' rebuild has landed, in time' do
       both = ->(s) { run(s) { wire path, :velocity, 0.5.oct; wire path, :keytrack, 0.3.oct } }
       again = ->(s) { run(s) { unwire :"#{path}/velocity"; unwire :"#{path}/keytrack" }; both.(s) }
@@ -447,20 +493,11 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(line(760, at: { 10 => both, 140 => again })[570..]).to eq(once[570..])
     end
 
-    it 'leaves the voice\'s own pressure alone as an aftertouch cable lands, and shares one node among a Synth\'s lanes' do
+    it 'leaves the voice\'s own pressure alone as an aftertouch cable lands' do
       voice = ->(v, cut) { v.hz.saw.lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * (v.pressure * 0.3 + 0.05) }
-      cable = nil
       plain = line(200, voice: voice)
-      live = line(200, voice: voice, at: {
-        80 => ->(s) { run(s) { wire path, :aftertouch, 0.oct } }, # (the pressure is held at 1 here)
-        81 => ->(s) { cable = s.knob_named(path).cables.first },
-      })
+      live = line(200, voice: voice, at: { 80 => ->(s) { run(s) { wire path, :aftertouch, 0.oct } } }) # (the pressure is held at 1 here)
       expect(live).to eq(plain)
-      # (the patch's check build has a Synth of its own)
-      cable.lanes.group_by(&:synth).each_value do |lanes|
-        expect(lanes.length).to be >= 2
-        expect(lanes.flat_map { |l| l.followers.grep(MB::Sound::Notes::Pressure) }.uniq.length).to eq(1)
-      end
     end
   end
 

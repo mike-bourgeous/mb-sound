@@ -268,7 +268,10 @@ module MB
         @skip_generation = nil
         @lane_runs = nil
         @skip_position = nil
-        @lane_at = @lane_at_index = nil # (#lane_frame)
+        # (see #stream_time: its base, and the frames since at the current rate)
+        @time_start = nil
+        @time_frames = 0
+        @followers = nil # (#follow_lane: each lane's nodes, or nil)
         @rendered_clock = nil
         @grid_offset = nil
         @zeros = nil
@@ -328,6 +331,7 @@ module MB
           priority: priority, glide_mode: glide_mode, retrigger: ALLOCATOR_RETRIGGER.fetch(retrigger, retrigger),
           same_key: same_key, legato: legato
         )
+        @time_start = @allocator.position
 
         @notes = []
         @exact_lanes = !!exact_lanes
@@ -482,6 +486,10 @@ module MB
       # GraphNode::SampleRateHelper), and of its highpass filters
       # (+:highpass+).
       def sample_rate=(rate)
+        if @time_start
+          @time_start = stream_time # (the frames so far were at the old rate)
+          @time_frames = 0
+        end
         super
         @highpass&.each { |f| f.sample_rate = @sample_rate }
         self
@@ -560,11 +568,43 @@ module MB
         @skip_position
       end
 
-      # The frame of the synth's own time (#rendered_frames) lane +idx+ is
-      # being read from, or will be next: inside a buffer, a lane that woke
-      # partway through it reads from there.
-      def lane_frame(idx)
-        @lane_at_index == idx ? @skip_position + @lane_at : @skip_position
+      # The time on the lanes' streams (Rational seconds) this synth has
+      # rendered up to: where its lanes started plus what it has rendered.
+      #
+      # The one answer to "where are the voices now?" for nodes joining
+      # them as they play (#follow_lane).  Asking the lanes' readers
+      # instead gave where a resampler had read ahead to, or where a click
+      # layer or a swapped slot had stopped; and the frame counts of idle
+      # skipping (#rendered_frames) go from synth to synth with a carried
+      # rebuild (Session::Carry), where this stays the synth's own
+      # (gc-exact-1).
+      def stream_time
+        @time_start + @time_frames / @sample_rate.to_r
+      end
+
+      # Has +nodes+ (Notes nodes on lane +idx+'s stream, or on the stream
+      # its controllers come from, that nothing else reads) follow the lane
+      # from here on: they start at #stream_time (Notes::Node#join), and
+      # every buffer leaves them where the synth is, whether the lane read
+      # them, slept (#skip_span), or runs a plan that doesn't know them yet
+      # (#keep_followers).  For the sources of a live cable
+      # (GraphNode::Knob::MemberCable), which aren't in the lane's graph as
+      # it was built.  Call between buffers.
+      def follow_lane(idx, nodes)
+        now = stream_time
+        nodes.each { |n| n.join(now) }
+        list = (@followers ||= Array.new(@allocator.lanes.length))
+        list[idx] = [*list[idx], *nodes].uniq
+        self
+      end
+
+      # Lets +nodes+ of lane +idx+ go (see #follow_lane).
+      def unfollow_lane(idx, nodes)
+        list = @followers or return self
+        list[idx] = (list[idx] || []).reject { |n| nodes.any? { |x| x.equal?(n) } }
+        list[idx] = nil if list[idx].empty?
+        @followers = nil if list.none?
+        self
       end
 
       # True if this Synth rendered a buffer in the last +within+ seconds
@@ -1151,6 +1191,9 @@ module MB
           end
         end
 
+        # (where a lane waking inside the buffer reads them from)
+        @followers&.[](idx)&.each { |n| n.advance(count) }
+
         parts = @parts[idx]
         i = 0
         while i < parts.length
@@ -1336,11 +1379,29 @@ module MB
           shared&.end_block
         end
         @skip_position += count
-        @lane_at_index = nil
+        @time_frames += count
+        keep_followers if @followers
         record_cells if cells? && (@skip_position + @grid_offset) % SKIP_GRID == 0
         check_end(any ? data : nil, @skip_position - count, @skip_position) if @last_event_frame
 
         any ? data : nil
+      end
+
+      # At a piece's end: moves the nodes following lanes (#follow_lane)
+      # that nothing read in it on to where the synth is.
+      def keep_followers
+        now = stream_time
+        @followers.each do |list|
+          next unless list
+
+          i = 0
+          while i < list.length
+            n = list[i]
+            behind = n.cursor < now
+            n.advance(((now - n.cursor) * n.sample_rate.to_r).round) if behind
+            i += 1
+          end
+        end
       end
 
       # At a grid point: records each lane's level and quiet state over the
@@ -1438,8 +1499,6 @@ module MB
           got.clear
           window = o != 0 || stop != count
           ended = false
-          @lane_at = o
-          @lane_at_index = idx
           with_piece(idx, pos + o, piece) {
             outs.each do |out|
               buf = window ? sample_window(out, o, piece) : out.sample(count)

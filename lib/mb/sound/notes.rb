@@ -308,13 +308,12 @@ module MB
       # The stream read by channel-wide nodes (see .control_stream).
       attr_reader :control_stream
 
-      # Has this instance make its channel-wide nodes in +cache+ (a Hash,
-      # shared with other instances on the same control stream that are
-      # given it) instead of sharing them with every Notes on the control
-      # stream.  For internal use (a live member cable's sources, which join
-      # a playing voice: GraphNode::Knob::MemberCable).  Returns self.
-      def own_controls(cache)
-        @control_nodes = cache
+      # Has this instance make its own channel-wide nodes instead of sharing
+      # them with every Notes on the control stream.  For internal use (a
+      # live member cable's sources, which join a playing voice:
+      # GraphNode::Knob::MemberCable).  Returns self.
+      def own_controls
+        @control_nodes = {}
         self
       end
 
@@ -1414,7 +1413,7 @@ module MB
       end
 
       # Like #memo, but shared by every Notes instance on the same control
-      # stream (see .control_stream), or those given the same #own_controls.
+      # stream (see .control_stream; not with #own_controls).
       def shared(key)
         cache = @control_nodes || (SHARED[@control_stream] ||= {})
         node = live(cache[key])

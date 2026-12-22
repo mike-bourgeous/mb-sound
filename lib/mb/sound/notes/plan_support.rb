@@ -17,7 +17,7 @@ module MB
           :@step, :@step_count, :@step_rate, :@rate_r, :@outs, :@bufs,
           :@node_type_name, :@graph_node_name, :@named, :@graph_recipe, :@graph_io_document, :@channel_group,
           :@feedback_sources, :@internal_tee, :@handled_spies, :@curve, :@gm_time,
-          :@joined, :@delay, :@delay_buf, :@time_node, :@time_buf, :@time_held, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
+          :@delay, :@delay_buf, :@time_node, :@time_buf, :@time_held, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
           :@glide_bufs, # (scratch, see Glide#fill)
           :@curves, # (Glide's list of curves, fixed)
           :@declared_cells, :@container_path, # (live knobs: cells a container attached, knobs and paths, not state)
@@ -82,7 +82,6 @@ module MB
         # the class description).  A FeedGroup reads the events once for
         # all the nodes of a region on one stream.
         def plan_feed(count)
-          catch_up_joined if @joined
           from = @reader.cursor
           to = @stream.advance(from, count, @sample_rate)
           plan_feed_events(count, from, to, plan_relevant(@reader.events(from, to)), ended?)
@@ -377,7 +376,6 @@ module MB
         def initialize(nodes)
           @plan_nodes = nodes
           @lead = nodes[0]
-          @fed = false
         end
 
         def plan_finished?(count)
@@ -387,12 +385,6 @@ module MB
         end
 
         def plan_feed(count)
-          unless @fed
-            # (nodes of cables that landed since they were last read, late
-            # by the same time, are in step with each other: Node#join)
-            @fed = true
-            @plan_nodes.each(&:catch_up_joined)
-          end
           return @plan_nodes.each { |n| n.plan_feed(count) } unless in_step?
 
           reader = @lead.plan_reader
