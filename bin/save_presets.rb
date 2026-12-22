@@ -155,6 +155,7 @@ module MB::Sound
     funk_talkbox: -1.7,
     ghost_voice: -7.7,
     grain_pad: -0.4,
+    growl_bass: -3.2,
     init: -5.0,
     jungle_breaks: 0.9,
     jungle_flute: 8.3,

@@ -14,6 +14,7 @@
 #
 # Patches (-p):
 #   foghorn      a deep horn swelling open over a clean sub; lean on it and it rasps
+#   growl_bass   FM and vowels that open and close once a note; lean on it to hold it open
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -35,6 +36,9 @@ module MB::Sound
     side = side.filter(:highpass, cutoff: above, quality: 0.7)
     stereo(mid + side, mid - side)
   end
+
+  # Exactly three times a pitch, in semitones.
+  DROP_THREE = 12 * Math.log2(3)
 
   # The patches: +:about+ (the preset's description), +:tags+, +:knobs+ ({
   # name => [default, range, description, unit] }: the preset's params; the
@@ -73,6 +77,42 @@ module MB::Sound
           rasp = 1 - v.lfo(27, shape: :triangle, unipolar: true, sync: :free) * lean * 0.7
           mid = bell * rasp * 1.3 * amp + f.sine.free * 0.45 * amp
           drop_sides(mid, ((l - r) * 0.45).lp4(cut, resonance: k[:reso]) * k[:width] * amp * 1.6)
+        }
+      },
+    },
+
+    growl_bass: {
+      about: 'A growling, talking bass: an FM pair an octave up whose index opens and closes once per note, driven and spoken ' \
+             'through vowels that move with it, over a clean mono sub; harder notes growl more, and the mod wheel or ' \
+             'aftertouch holds the mouth open',
+      tags: %i[bass dubstep fm formant vocal mono],
+      knobs: {
+        growl: [5.0, 0.0..12.0, 'FM index at each note\'s peak, in radians (0: only a tone)'],
+        talk: [0.28, 0.03..2.0, 'Seconds a note\'s mouth takes to close (it opens in 0.4 of that)'],
+        vowel: [0.35, 0.0..1.0, 'Vowel the mouth moves around: 0 oo, 0.25 oh, 0.5 ah, 0.75 eh, 1 ee'],
+        cutoff: [5000.0, 300.0..16000.0, 'Lowpass cutoff in Hz (after the drive and the vowels)'],
+        drive: [3.0, 0.5..12.0, 'Gain into the softclipper (before the vowels)'],
+        width: [0.4, 0.0..1.0, 'Stereo width of the FM pair above 250 Hz (0: mono)'],
+        sub: [0.5, 0.0..1.0, 'Level of the clean sine under it'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 1, legato: :touching) { |v|
+          f = v.hz.glide(0.04, legato: true)
+          amp = v.amp_env(0.004, 0.3, 0.85, 0.07, gm: false).legato
+          move = v.env(k[:talk] * 0.4, k[:talk], 0.35, 0.1, gm: false)
+          lean = (v.mod + v.aftertouch).aclip(0, 1)
+          index = k[:growl] * (move + lean * 0.7)
+          pair = ->(p) {
+            throat = p.transpose(DROP_THREE).sine.free * index * 0.6
+            p.transpose(12).sine.free.pm((p.sine.free.pm(throat.radians) * index).radians)
+          }
+          l = pair.(f.transpose(0.06))
+          r = pair.(f.transpose(-0.06))
+          raw = ((l + r) * k[:drive] * 0.5).softclip(0.25, 0.85)
+          vowel = (k[:vowel] + move * 0.5 + lean * 0.2 - 0.15).aclip(0, 1)
+          mouth = raw.formant(:u, :o, :a, :e, :i, voice: :bass, morph: vowel, shift: (v.number - 36) * 0.25, width: 1.6)
+          mid = (mouth * 2.0 + raw * 0.5).softclip(0.7, 1.0).lp4(k[:cutoff], resonance: 0.1).named('filter').filter(:highpass, cutoff: 110, quality: 0.7) * amp
+          drop_sides(mid + f.sine.free * amp * k[:sub], ((l - r) * k[:width] * 0.6 * amp).lp4(k[:cutoff], resonance: 0.1))
         }
       },
     },
