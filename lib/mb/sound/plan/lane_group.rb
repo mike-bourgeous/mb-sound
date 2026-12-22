@@ -23,6 +23,22 @@ module MB
       # run alone; members sampled while the group is gathering (a member
       # reading another member's output) run as soon as they're asked for.
       #
+      # A member read a second time means a new block, except once it ended:
+      # an ended node keeps no frame, so each of its readers asks again in
+      # the same block, and a Tee asks again to fill a short last buffer.
+      # Running the group for such a read moved the members still sounding
+      # blocks ahead (unison-crash-1: the last voices of a unison synth, once
+      # earlier ones had ended).  So a member that ended (Region#left_runs?,
+      # kept across rebuilds) leaves the runs, and each of its reads advances
+      # it alone, as unfused.  If it sounds again it rejoins at the next
+      # block boundary its owner tells (#end_block): between boundaries its
+      # reads don't say which block they are for.
+      #
+      # An ended member asks its own inputs again too, and they may be
+      # members still sounding (a voice's moving frequency).  With an owner
+      # that tells its blocks, such a second read after the block's run also
+      # goes alone (#extra_read?), and the member rejoins at the next block.
+      #
       # With the :plan_lanes kernel in Ruby (MB::Sound::Kernels), each
       # member runs its program's mirror.
       class LaneGroup
@@ -51,6 +67,8 @@ module MB
           @delivered = Array.new(members.length, true)
           @count = nil
           @running = false
+          @told = false # its owner tells block boundaries (#end_block)
+          @ran = false # ran since the last one
           @dissolved = false
           @runs = 0
           @lane_runs = 0
@@ -79,6 +97,8 @@ module MB
         def sample(region, count)
           idx = @index[region]
           return region.sample_alone(count) if idx.nil?
+
+          return sample_left(region, count) if @delivered[idx] && (region.left_runs? || extra_read?(region))
 
           if @running
             return sample_during_run(region, idx, count)
@@ -170,6 +190,10 @@ module MB
           case @status[idx]
           when :done
             @delivered[idx] = true
+            region.note_ended(@results[idx], count)
+            # (marked again, delivered now: a group made later in this
+            # block must leave it out; see #hand_off)
+            hand_off(region) unless skip_ok
             @results[idx]
           when :ready
             @running ? sample_during_run(region, idx, count) : NO_HANDOFF
@@ -196,7 +220,12 @@ module MB
         # (knobs-m4's install slice landed a Synth's lanes over two spans;
         # rebuild_spec's :background example).
         def end_block
-          @delivered.fill(true) unless @running
+          unless @running
+            @delivered.fill(true)
+            @members.each(&:rejoin_runs)
+            @told = true
+            @ran = false
+          end
           nil
         end
 
@@ -206,6 +235,25 @@ module MB
         end
 
         private
+
+        # True if a read of +region+, already delivered, is a second one in
+        # the block by a reader that ended (see the class description); the
+        # region then leaves the runs until the next block.  (Without
+        # anything ended in its graph, a node may read its input in several
+        # pieces, and the group runs once for each.)
+        def extra_read?(region)
+          return false unless @told && @ran && region.installation.any_ended?
+
+          region.leave_runs
+          true
+        end
+
+        # A read of a member that left the runs (see the class description).
+        # Its output buffers alternate as in #run.
+        def sample_left(region, count)
+          region.swap_out!
+          region.sample_alone(count)
+        end
 
         # A member asked for while the group is gathering (an input of
         # another member): runs it now.
@@ -251,6 +299,7 @@ module MB
           members = @members
           status = @status
           @running = true
+          @ran = true
           @count = count
           @runs += 1
           ready = @ready
@@ -258,6 +307,14 @@ module MB
           begin
             i = 0
             while i < members.length
+              if members[i].left_runs?
+                status[i] = :done
+                @results[i] = nil
+                @delivered[i] = true
+                i += 1
+                next
+              end
+
               status[i] = nil
               @delivered[i] = false
               # Write this block's outputs into each member's other buffer
@@ -294,6 +351,9 @@ module MB
                   else
                     status[i] = :done
                     @results[i] = r.result
+                    # (noted unread too: a Synth reads no channel of a lane
+                    # after the first that ended)
+                    r.note_ended(r.result, count)
                   end
                 end
               end
@@ -464,6 +524,8 @@ module MB
           return false unless @installations.any?(&:stale?) || generations_changed? || @groups.any?(&:dissolved?)
 
           refresh
+          # (the new groups start at this boundary too: LaneGroup#extra_read?)
+          @groups.each(&:end_block)
           true
         end
 
