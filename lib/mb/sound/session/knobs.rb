@@ -1439,8 +1439,9 @@ module MB
           list = @awake_knobs
           if all || !@walked_knobs.equal?(@knobs) || @walked_generation != @knob_generation
             # (the queue first: a knob woken from here on is found awake
-            # below, waits in the queue, or both)
-            @woken_knobs.clear
+            # below, waits in the queue, or both; one taken out of the
+            # Session since it woke is in neither)
+            let_go_woken_knobs
             @knob_lock.synchronize {
               @walked_knobs = all ? nil : @knobs
               @walked_generation = @knob_generation
@@ -1454,6 +1455,18 @@ module MB
             }
           end
           list_woken_knobs unless @woken_knobs.empty?
+        end
+
+        # Empties the queue before the list is made again: the knobs still in
+        # the Session are found awake there; one that has left it (`turn
+        # :"lead/cutoff", 4000.hz` and a swap in the same gap between blocks)
+        # ends here, so the graph still playing it reads it in Ruby and the
+        # turn lands.
+        def let_go_woken_knobs
+          until @woken_knobs.empty?
+            k = @woken_knobs.pop
+            k.end_span unless @knob_lock.synchronize { @knobs[k.name].equal?(k) }
+          end
         end
 
         # Puts the knobs woken since the last look in their places.

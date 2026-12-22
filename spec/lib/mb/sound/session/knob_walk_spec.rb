@@ -170,6 +170,24 @@ RSpec.describe('the knob walk', :aggregate_failures) do
     end
   end
 
+  # (review 3: the list made again emptied the queue, and a knob woken and
+  # taken out between two blocks was in neither)
+  it 'lands a turn whose knob leaves the Session before the next block' do
+    %i[woken all].each do |walk|
+      s = session(walk)
+      play(s)
+      3.times { s.process_buffer }
+      k = s.knob_named(:a)
+      expect(k.plan_param_state[0]).to eq(1), walk.to_s # (at rest: plans read it in C)
+      k.set(0.9, frame: s.frame, smooth: 0)
+      s.drop_knobs([:a])
+      run(s) { knob :later, 0.5 } # (the list is made again)
+      20.times { s.process_buffer }
+      expect(k.value).to eq(0.9), walk.to_s
+      expect(k.plan_param_state[0]).to eq(0), "#{walk}: still read in C"
+    end
+  end
+
   it 'lets the only knob go the same way, and keeps no knobs once there are none' do
     s = session(:woken)
     run(s) { knob :a, 0.5, range: 0.0..1.0; bg :p, 110.hz.sine * knob(:a), on: :now }
