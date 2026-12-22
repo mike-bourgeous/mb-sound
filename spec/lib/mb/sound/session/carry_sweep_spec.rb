@@ -77,6 +77,7 @@ RSpec.describe('Session::Carry over the shipped presets', :aggregate_failures) d
     delay: ->(x) { x.delay(0.3, feedback: 0.6) },
     reverb: ->(x) { x.reverb(:hall, mix: 0.5) },
     reverb_predelay: ->(x) { x.reverb(:plate, mix: 0.5, predelay: 0.03) },
+    reverb_shift: ->(x) { x.reverb(:spin, mix: 0.5, diffusion_shift: 2) }, # (reverb-shift-1: the shifters' states move with the kernel)
     stereo_reverb: ->(x) { MB::Sound.stereo(x, x * 0.7).reverb(:room, mix: 0.4) },
     chorus: ->(x) { x.chorus(:juno2) },
     tape_echo: ->(x) { x.tape_echo(:dub) },

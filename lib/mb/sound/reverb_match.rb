@@ -52,6 +52,9 @@ module MB
         lofi: 'wobbly, dark, and bit crushed',
         gated: 'cut off 0.25 s after the hit',
         drone: 'an endless 30 s wash',
+        spin: 'frequency-shifted lines (modes that never settle): not a static room',
+        rise: 'a tail shifted up 20 Hz every pass (endless climb)',
+        fall: 'a tail shifted down 20 Hz every pass (endless fall)',
       }.freeze
 
       # The comparable preset (COMPARABLE_PRESETS) whose mid-band T60 (500

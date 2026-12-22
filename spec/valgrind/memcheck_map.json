@@ -435,6 +435,9 @@
         "FastReverb::Network#initialize",
         "FastReverb::Network#process"
       ],
+      "fast_sound": [
+        "FastSound.cookbook"
+      ],
       "fast_ui": [
         "FastUI::GVLYield.priority"
       ]
@@ -680,9 +683,6 @@
       ]
     },
     "spec/ext/mb/sound/jack_server_loss_spec.rb": {
-      "fast_audio": [
-        "FastAudio.jack_close"
-      ],
       "fast_midi": [
         "FastMIDI::Output#close",
         "FastMIDI::Output.new"
@@ -1328,6 +1328,9 @@
       "fast_delay": [
         "FastDelay.read"
       ],
+      "fast_dynamics": [
+        "FastDynamics.limit"
+      ],
       "fast_filter": [
         "FastFilter.freq_shift",
         "FastFilter.svf"
@@ -1352,6 +1355,9 @@
       ]
     },
     "spec/lib/mb/sound/graph_node/harmonic_table_spec.rb": {
+      "fast_audio": [
+        "FastAudio.jack_lost?"
+      ],
       "fast_sound": [
         "FastSound.oscillate"
       ],
@@ -1752,10 +1758,12 @@
         "FastAudio.jack_generation",
         "FastAudio.jack_graph_changes",
         "FastAudio.jack_info",
+        "FastAudio.jack_lost?",
         "FastAudio.jack_open",
         "FastAudio.jack_period_changes",
         "FastAudio.jack_ports",
         "FastAudio.jack_server?",
+        "FastAudio.jack_wait_graph",
         "FastAudio.jack_wake_graph",
         "FastAudio::Capture#backend",
         "FastAudio::Capture#close",
@@ -1775,6 +1783,7 @@
         "FastAudio::JackMIDIOutput#initialize",
         "FastAudio::Playback#backend",
         "FastAudio::Playback#close",
+        "FastAudio::Playback#closed?",
         "FastAudio::Playback#device_name",
         "FastAudio::Playback#device_rate",
         "FastAudio::Playback#initialize",
@@ -1786,6 +1795,7 @@
         "FastAudio::Playback#repeated",
         "FastAudio::Playback#resampling?",
         "FastAudio::Playback#sample_rate",
+        "FastAudio::Playback#stopped?",
         "FastAudio::Playback#underruns",
         "FastAudio::Playback#write"
       ],
@@ -2417,6 +2427,8 @@
         "FastSampler.play"
       ],
       "fast_sound": [
+        "FastSound.biquad_narray",
+        "FastSound.cookbook",
         "FastSound.fast_math=",
         "FastSound.oscillate"
       ],
@@ -2520,8 +2532,6 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
-        "FastWavetable.half_means",
-        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -2597,6 +2607,8 @@
         "FastSampler.play"
       ],
       "fast_sound": [
+        "FastSound.cookbook",
+        "FastSound.matrix_mix",
         "FastSound.number_to_freq",
         "FastSound.oscillate"
       ],
@@ -3263,11 +3275,17 @@
         "FastReverb"
       ],
       "includes": [
-        "ext/mb/sound/include/mb_ext_helpers.h"
+        "ext/mb/sound/include/mb_biquad.h",
+        "ext/mb/sound/include/mb_ext_helpers.h",
+        "ext/mb/sound/include/mb_freq_shift.h",
+        "ext/mb/sound/include/mb_svf.h"
       ],
       "depend": {
         "fast_reverb.o": [
-          "ext/mb/sound/include/mb_ext_helpers.h"
+          "ext/mb/sound/include/mb_biquad.h",
+          "ext/mb/sound/include/mb_ext_helpers.h",
+          "ext/mb/sound/include/mb_freq_shift.h",
+          "ext/mb/sound/include/mb_svf.h"
         ]
       }
     },
