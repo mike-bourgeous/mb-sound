@@ -1184,6 +1184,7 @@ module MB
             n.sources.each do |port, x|
               a = affine_root(x) or next
               param = yield(n, port)
+              next if param.nil? && words.equal?(Container) && !Routes.input_levels?(n, port)
               roots << [a, "#{key}/#{param || port}", param ? 'amount' : 'level']
             end
           end
@@ -1888,7 +1889,7 @@ module MB
           # too; his answer, live knobs M3b)
           node.input_strip! if @inner && node.respond_to?(:input_strip!) && !affine_root(node.sources[:input])
           node.sources.each do |input, src|
-            next if node.declared.key?(input)
+            next if node.declared.key?(input) || !Routes.input_levels?(node, input)
             a = affine_root(src) or next
             next if done.key?(a)
             adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true)
