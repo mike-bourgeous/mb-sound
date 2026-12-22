@@ -70,6 +70,7 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:anthem_lead, 'ramp', :phase] => 'unison copy phases',
     [:foghorn, 'lfo', :constant] => 'Notes#lfo internals',
     [:wobble_bass, 'lfo', :constant] => 'Notes#lfo internals',
+    [:chord_riser, 'lfo', :constant] => 'Notes#lfo internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells
     # and the LFO's map node is a row of its own: live knobs M3b)
     [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',

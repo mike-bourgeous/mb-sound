@@ -21,6 +21,7 @@
 #   color_stab   a growl ringing tuned resonators; play chords, turn color
 #   anthem_lead  a centered saw in a wide wall, scooping into each note
 #   drop_pluck   a snappy wide saw pluck; the wheel holds the filter open
+#   chord_riser  hold the chord you will land on: it climbs there in 2 bars
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -32,6 +33,7 @@
 #     track :bass, seq(F1.n2, F1.n4, Ab1.n4).loop, L.inst.wobble_bass.with(rate: 3)
 #     track :donk, seq(R, F2, R, F2, R, Ab2, C3, F2).n8.loop, :donk
 #     play L.inst.color_stab.(seq([F3, Ab3, C4, Eb4], R, [Db3, F3, Ab3, C4], R).n4)
+#     play L.inst.chord_riser.(seq([F3, Ab3, C4]).n1.stretch(2))
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -303,6 +305,33 @@ module MB::Sound
           ((stereo(l, r).width(k[:width]) + blip) * 0.5).lp4(cut, resonance: k[:reso]) *
             v.amp_env(0.001, k[:decay] * 1.6 * key, 0, k[:release], gm: false) + tick * 0.5
         }.softclip(0.8, 1.5) # (a chord's strikes line up: their peaks rounded, the body untouched)
+      },
+    },
+
+    chord_riser: {
+      about: 'A riser you play as a chord: hold the notes the drop lands on and they climb up to them over a few bars, opening, ' \
+             'getting louder, and pulsing faster and faster; let go on the drop.  Harder notes are louder, and the mod wheel opens it early',
+      tags: %i[build tempo wide saw transition],
+      knobs: {
+        bars: [2.0, 0.25..8.0, 'Bars the climb takes to land on the played notes'],
+        climb: [12.0, 0.0..36.0, 'Semitones it starts below them'],
+        pulse: [0.6, 0.0..1.0, 'How deep it pulses (eighths at first, then faster up to 32nds)'],
+        cutoff: [350.0, 80.0..4000.0, 'Lowpass cutoff in Hz at the start, at C4 (it opens five octaves)'],
+        width: [0.8, 0.0..1.0, 'Stereo width (0: mono)'],
+        release: [0.4, 0.01..4.0, 'Release in seconds'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 5, spares: 1) { |v|
+          rise = k[:bars].bars.hz.freq.integral(reset: v.trigger, range: 0..1)
+          f = v.hz.transpose((rise - 1) * k[:climb])
+          center = f.transpose(0.02).saw
+          saws = stereo(f.transpose(0.12).saw.with_phase(0.1) + center, f.transpose(-0.12).saw.with_phase(0.85) + center).width(k[:width]) * 0.5
+          air = noise.filter(:bandpass, cutoff: (f.freq * 4).aclip(100, 9000), quality: 2.5) * rise * 0.6
+          beat = v.lfo((0.125 * 2 ** ((rise * 3).aclip(0, 2.99).floor * -1)).bars, shape: :triangle, unipolar: true, sync: :key)
+          chop = 1 - beat * k[:pulse] * (rise * 0.5 + 0.5)
+          cut = (rise + v.mod * 0.3).around(v.keytrack.around(k[:cutoff], 0.7.oct), 5.oct).aclip(20, 17000)
+          (saws + air).lp4(cut, resonance: 0.25) * chop * v.amp_env(0.05, 0, 1, k[:release], gm: false) * (rise * 0.7 + 0.3)
+        }.filter(:highpass, cutoff: 150, quality: 0.7)
       },
     },
   }.freeze

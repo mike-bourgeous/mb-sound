@@ -433,10 +433,12 @@ Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the li
 | color_stab | a short FM growl and noise ringing harmonic resonators at every note of a chord, softclipped together | color decay growl cutoff drive width release | growls harder, brighter |
 | anthem_lead | a mono lead: a centered saw in a wide wall of eight, scooping into each note | cutoff detune width scoop glide attack release | vibrato; aftertouch opens |
 | drop_pluck | four detuned saws and a square snapping shut, a blip and a tick at the front | cutoff reso decay snap detune width release | holds the filter open |
+| chord_riser | a played chord climbing to its notes over a count of bars, pulsing faster | bars climb pulse cutoff width release | opens it early |
 
 - **The sub is separate**: a free-running sine of its own in every bass, never through the drive, the filter, or the width, so it stays clean and mono and has no phase jump at a new note.  The mid is highpassed before its drive (the foghorn) or after it, so the drive makes harmonics instead of flattening the sub; its width is a side signal (`MB::Sound.drop_sides`: the difference of two detuned copies above 250 Hz), so both channels sum to exactly the mid at any width.
-- **The wobble follows the tempo**: wobble_bass's LFO is `v.lfo((0.25 / (rate * speed)).bars, sync: :key)`, so every note starts its own wobble and the wheel steps `speed` 1 to 4.
+- **Wobble and riser follow the tempo**: wobble_bass's LFO is `v.lfo((0.25 / (rate * speed)).bars, sync: :key)`, so every note starts its own wobble and the wheel steps `speed` 1 to 4; chord_riser's climb is the integral of its `bars` in Hz (`bars.bars.hz.freq.integral(reset: v.trigger, range: 0..1)`), which stops at the played note, since envelope times take no counted bars.
 - **color_stab** rings harmonic modes only (`DROP_COLOR_MODES`), so chords ring in tune; the whole chord shares one softclipper, whose intermodulation is part of the sound.
+- **Levels**: the library level, except chord_riser, whose trim puts the landing of a triad at -12 LUFS momentary (the texture phrase's bar-long notes stop halfway up its two bars).
 
 ### Rules learned
 
