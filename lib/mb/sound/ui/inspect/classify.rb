@@ -529,6 +529,17 @@ module MB
             out.compact
           end
 
+          # The knob each setting of the drum voices among +nodes+ reads:
+          # { voice => { setting => knob name } }, in the settings' order
+          # (Drums::Voice#knobs).
+          def voice_settings(nodes)
+            nodes.each_with_object({}) { |n, h|
+              next unless short_class(n) == 'Drums::Voice' && n.knobs.is_a?(Hash)
+
+              h[n.name] ||= n.knobs.filter_map { |s, x| (k = x.is_a?(GraphNode) && ValueSource.knob_of(x)) && k.name && [s, k.name] }.to_h.freeze
+            }.freeze
+          end
+
           # What tells copies apart (settings, not identity).
           def settings_sig(n)
             info = n.respond_to?(:param_info) ? (n.param_info rescue {}) : {}

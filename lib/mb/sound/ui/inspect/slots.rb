@@ -135,11 +135,13 @@ module MB
           # The Table for +info+ (an InspectInfo with entries) of a track in
           # +session+.  +design_voices+: a kit's voices, in its definition's
           # order (all of them, playing or not; nil for a synth).
+          # +voice_settings+: the knob each setting of each voice reads
+          # ({ voice => { setting => knob name } }).
           # +instrument+: what the places are remembered for.  +own+ false
           # leaves the instrument's knobs that no row shows out (the ones
           # there are the next patch's).
-          def build(info, session, design_voices: nil, instrument: nil, own: true)
-            b = Builder.new(info, session, design_voices, own)
+          def build(info, session, design_voices: nil, voice_settings: {}, instrument: nil, own: true)
+            b = Builder.new(info, session, design_voices, voice_settings, own)
             pages = LOCK.synchronize do
               all = MEMORY[session] ||= {}
               b.pages((all[info.track] ||= {})[instrument] ||= {})
@@ -163,10 +165,14 @@ module MB
             # The row of the envelope on ENV's columns 1-4 (#env_page).
             attr_reader :second
 
-            def initialize(info, session, design_voices, own)
+            def initialize(info, session, design_voices, voice_settings, own)
               @info = info
               @session = session
               @voices = design_voices
+              # (whose drum a knob is, by what reads it, whatever its name: a
+              # number of the kit's call that a first touch made a knob; one
+              # that several drums read by its name)
+              @drum = voice_settings.flat_map { |v, list| list.map { |s, k| [k, [v, s.to_s]] } }.group_by(&:first).select { |_, l| l.length == 1 }.transform_values { |l| l[0][1] }
               # (a live cable's amount is the cable's, on the MOD page)
               amounts = session.knobs.each_value.flat_map { |k| k.cables.filter_map { |c| c.amount.name if c.amount.is_a?(GraphNode::Knob) } }.to_h { |n| [n, true] }
               # (each setting by its knob's name, one that would make a knob
@@ -321,8 +327,11 @@ module MB
               list.partition { |k| !detail?(k) }.flatten(1) # (no effect's detail before the next one's settings)
             end
 
-            # The drum voice a kit knob is of (:"drums/kick/decay"), or nil.
+            # The drum voice a kit knob is of, or nil: the one whose setting it
+            # is, else the one it is named after (:"drums/kick/tone[1]/phase").
             def voice_of(name)
+              return @drum[name.to_sym]&.first if @drum.key?(name.to_sym)
+
               parts = name.parts
               v = parts.length > 2 ? parts[1].to_sym : nil
               v && @voices.include?(v) ? v : nil
@@ -339,20 +348,34 @@ module MB
                 declared = own[v] || []
                 first = Entries::KIT_FIRST.map { |s| voice_setting(v, s, declared, rows) }
                 list = (declared + rows).uniq - first.compact
-                fill([:source, v], v.to_s.upcase.tr('_', ' '), list.partition { |k| !detail?(k) }.flatten(1), first: first.map { |k| k && slot(k) }, seat: seat, voice: v)
+                fill([:source, v], v.to_s.upcase.tr('_', ' '), list.partition { |k| !detail?(k) }.flatten(1), first: first.map { |k| k && slot(k, setting_of(k)) }, seat: seat, voice: v)
               end
               lists.filter_map(&:first) + lists.flat_map { |l| l.drop(1) }
             end
 
             # The key of drum voice +v+'s setting +s+ (its tune): its knob, or
             # the one a number in the kit's call makes when first turned
-            # (:"drums/kick_tune"), or nil.
+            # (:"drums/kick_tune"), or nil.  A kit that gives its drums
+            # knobs says with them which settings each drum has.
             def voice_setting(v, s, declared, rows)
               k = Session::Name.join(@info.track, v, s)
               return k if declared.include?(k) || rows.include?(k)
-              return nil unless declared.all? { |x| detail?(x) } # (a kit with knobs of its own says which it has)
+              return nil if declared.any? { |x| !detail?(x) && !bound?(x) }
 
-              rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }
+              declared.find { |x| @drum[x] == [v, s] } ||
+                rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }
+            end
+
+            # The setting of its drum knob +k+ is ("tune"), or nil.
+            def setting_of(k) = @drum[k]&.last
+
+            # True for a knob that a first touch made of a number in the code.
+            def bound?(k)
+              @bound ||= begin
+                patch = @session.arrangement.tracks[@info.track]&.patch
+                patch.respond_to?(:literal_bindings) ? patch.literal_bindings.to_h { |_, kn| [kn, true] } : {}
+              end
+              @bound.key?(k)
             end
 
             # Pages of the settings +names+ (keys) after columns +first+ (page 1's, nil an empty
@@ -367,7 +390,7 @@ module MB
               kept = rename(kept || [], names, here)
               kept = @memory[where] = keep(kept, names - kept, here, first ? first.length : 0, detail: names.select { |k| detail?(k) }, first: !first.nil? && first.any?)
               behind = names.select { |k| detail?(k) }.to_h { |k| [@entry[k]&.name || k, true] }
-              cells = kept.map { |k| slot(k) if here[k] }
+              cells = kept.map { |k| slot(k, setting_of(k)) if here[k] }
               cells.pop while !cells.empty? && cells.last.nil?
               cells = first + cells if first
               return [] if cells.none?

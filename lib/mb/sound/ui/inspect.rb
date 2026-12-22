@@ -462,7 +462,7 @@ module MB
               if !waiting || hit.nil?
                 patch = session.arrangement.tracks[track]&.patch
                 instrument = waiting ? :waiting : Arrangement::InstrumentPatch.entry_of(patch)&.head_path&.to_s
-                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], instrument: instrument, own: !waiting)]
+                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings], instrument: instrument, own: !waiting)]
                 entry[:slots] = hit unless waiting
               end
             end
@@ -1050,6 +1050,7 @@ module MB
             insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
             code: code.empty? ? nil : code, capped: capped, voice_knobs: cls.voice_knobs, build_knobs: build_knobs.freeze,
             # (a kit's voices as its design has them, playing or not: Slots)
+            voice_settings: Classify.voice_settings(cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)),
             design_voices: (cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)).filter_map { |n| n.design_voices if n.respond_to?(:design_voices) }.flatten.uniq.then { |v| v.empty? ? nil : v.freeze },
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }
