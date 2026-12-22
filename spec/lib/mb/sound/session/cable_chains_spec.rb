@@ -210,14 +210,17 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
 
     later.()
     expect(k.waiting_cables.length).to eq(1)
-    lanes = readers.()
-    expect(lanes).to be > 0
+    expect(readers.()).to be > 0
     run(s) { undo }
     expect(k.waiting_cables).to be_empty
     expect(readers.()).to eq(0)
     run(s, &code)
     4.times { s.process_buffer }
     expect(readers.()).to eq(0)
+    # (held here: how many lanes there are in all depends on which synths of
+    # earlier builds have been collected)
+    streams = s.container_track(:lead).synths.flat_map(&:lanes)
+    expect(streams.length).to be >= 4
 
     # (a `cancel` and its undo: it waits again, for the voices there are now)
     later.()
@@ -225,7 +228,9 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect([k.waiting_cables.length, readers.()]).to eq([0, 0])
     run(s) { undo }
     expect(k.waiting_cables.length).to eq(1)
-    expect(readers.()).to be > lanes
+    prepared = k.waiting_cables[0].instance_variable_get(:@prepared).map(&:stream)
+    expect(streams.reject { |l| prepared.any? { |x| x.equal?(l) } }).to be_empty
+    expect(readers.()).to eq(prepared.length)
 
     # (that one canceled in its turn)
     run(s) { redo! }
