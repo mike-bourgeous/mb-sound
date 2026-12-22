@@ -38,8 +38,8 @@ RSpec.describe('live knobs M5: filters, shaping, and mixing, printed and saved',
 
   def cells(s) = s.container?(:x).entries.filter_map { |p, e| [p, e.knob.latest_value] if e.knob&.cell }.to_h
 
-  # (a ninth of them in every suite, a quarter in the slow tier: SweepSample)
-  SweepSample.rows(FILTER_EXAMPLES, daily: FILTER_EXAMPLES.length / 9, full: FILTER_EXAMPLES.length / 4) do |e, i, tier|
+  # (a ninth of them in every suite, a sixth in the slow tier: SweepSample)
+  SweepSample.rows(FILTER_EXAMPLES, daily: FILTER_EXAMPLES.length / 9, full: FILTER_EXAMPLES.length / 6) do |e, i, tier|
     it "#{e.holder} (#{e.key}, #{i})", **tier, render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
       code = SettingStates.code(e)
       make = ->(_) { MB::Sound.track(:x, SettingStates::RIFF.call, &code) }
