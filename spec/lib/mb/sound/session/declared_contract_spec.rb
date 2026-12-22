@@ -216,6 +216,38 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       end
     end
 
+    it 'works a number out from two settings, at rest, turned, over a length, and with a signal on one' do
+      builder = Module.new { extend MB::Sound::Presettable }
+      builder.module_eval do
+        param :a, 0.6, range: 0.0..2.0
+        param :b, 3.0, range: 1.0..10.0
+        def self.build(input, a, b)
+          cells = MB::Sound::GraphNode::BuilderSection.new(self, :two, input)
+          a = cells.live(:a, a)
+          b = cells.live(:b, b)
+          cells.built(input * cells.derive(a, b) { |x, y| x * 0.7 / y })
+        end
+      end
+      patch = ->(a, b) { ->(c) { builder.build(MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }, a, b) } }
+      MB::Sound::Session::Containers.every_track = false
+      playing(nil, blocks: 40, patch: patch.(0.6, 3.0))
+      still = samples
+      playing(nil, blocks: 40, patch: patch.(1.1, 5.0))
+      ref = samples
+      MB::Sound::Session::Containers.every_track = true
+      [true, false].each do |planned|
+        MB::Sound::Plan.enabled = planned
+        s = playing(nil, blocks: 10, patch: patch.(0.6, 3.0))
+        expect((samples - still[0...8000]).abs.max).to eq(0)
+        run(s) { turn :'x/two/a', 1.1, over: 1.n16; turn :'x/two/b', 5.0 }
+        play(s, 30)
+        expect((samples[-8000..] - ref[-8000..]).abs.max).to eq(0)
+        run(s) { wire :'x/two/a', 3.hz.lfo, 0.3 }
+        play(s, 8)
+        expect(samples[-4800..].isfinite.all?).to be(true)
+      end
+    end
+
     it 'moves what it works out from a setting with it: turned, over a length, wired, and unwired, planned as unplanned' do
       nodes_only = MB::Sound::GraphNode::BuilderSection.instance_method(:derive)
       run_of = ->(planned, derived) {

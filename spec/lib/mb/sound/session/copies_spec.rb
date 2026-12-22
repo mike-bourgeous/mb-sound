@@ -1,5 +1,3 @@
-require 'mb/sound/dsl'
-
 # One name turns every copy of a unison, each keeping its distance (live knobs
 # M5; the maintainer's K90 a, "all move and keep their spacing", and K91 a:
 # a name that turns each copy's own knob, as a rack's name does).

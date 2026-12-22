@@ -142,27 +142,29 @@ module MB
         # block's nodes.  (Nodes alone are a float32 step off at rest: 1 -
         # 0.6 in float32 isn't 0.4's.)
         class Derived < Constant
-          def initialize(setting, &number)
-            super(number.(setting.held_number), smoothing: false, sample_rate: setting.sample_rate)
-            @setting = setting
+          # +values+ are Settings, or plain numbers beside one.
+          def initialize(*values, &number)
+            @values = values
+            @settings = values.grep(Setting)
+            super(number.(*values.map { |v| v.is_a?(Setting) ? v.held_number : v }), smoothing: false, sample_rate: @settings.first.sample_rate)
             @number = number
             @from = nil
             @held = nil
-            @reader = nil # (its own reader of the setting's knob)
+            @readers = Array.new(values.length) # (its own readers of the settings' knobs)
             @nodes = nil
             @param_state[0] = 0 # (asked every block: #plan_param)
             source_changed
           end
 
-          # The setting started or stopped passing a signal through.
+          # A setting started or stopped passing a signal through.
           def source_changed
             was = @nodes
-            @nodes = @setting.through? ? (@nodes || Recipe.quietly { @number.(@setting) }.get_sampler) : nil
+            @nodes = @settings.any?(&:through?) ? (@nodes || Recipe.quietly { @number.(*@values) }.get_sampler) : nil
             @nodes.sample_rate = @sample_rate if @nodes && @nodes.sample_rate != @sample_rate
             Plan.changed(self, structure: true) unless was.equal?(@nodes)
           end
 
-          def sources = { value: @nodes || @setting }
+          def sources = @nodes ? { value: @nodes } : @settings.each_with_index.to_h { |x, i| [i == 0 ? :value : :"value_#{i}", x] }
 
           def sample(count)
             v = plan_param(count)
@@ -171,43 +173,48 @@ module MB
 
           def held_value = @held
 
-          # This block's number while the setting rests, else its samples.
+          # This block's number while the settings rest, else its samples.
           def plan_param(count)
-            v = @nodes ? nil : read_setting(count)
-            unless v.is_a?(Numeric)
+            if @nodes
               @held = nil
-              return @nodes ? @nodes.sample(count) : @number.(v)
+              return @nodes.sample(count)
             end
-            unless v.eql?(@from)
-              @from = v
-              @constant = @number.(v)
+            now = @values.each_with_index.map { |v, i| read_value(v, i, count) }
+            unless now.all?(Numeric)
+              @held = nil
+              return @number.(*now)
+            end
+            unless now == @from
+              @from = now
+              @constant = @number.(*now)
             end
             @held = @constant.to_f
           end
 
           def plan_describe(p) = @nodes ? p[@nodes] : super
           def plan_inputs = @nodes ? [@nodes] : super
-          def plan_snapshot = [@constant, @from, @reader&.plan_snapshot]
+          def plan_snapshot = [@constant, @from, @readers.map { |r| r&.plan_snapshot }]
 
           def plan_restore(snapshot)
-            @constant, @from, reader = snapshot
-            @reader&.plan_restore(reader)
+            @constant, @from, readers = snapshot
+            @readers.zip(readers) { |r, st| r&.plan_restore(st) }
           end
 
           def at_rate(rate)
             super
-            @reader.sample_rate = @sample_rate if @reader
-            @nodes.sample_rate = @sample_rate if @nodes
+            [*@readers.compact, *@nodes].each { |r| r.sample_rate = @sample_rate }
             self
           end
           alias sample_rate= at_rate
 
           private
 
-          def read_setting(count)
-            k = @setting.following or return @setting.constant
-            @reader = k.get_sampler.tap { |r| r.sample_rate = @sample_rate } unless @reader && @reader.knob.equal?(k)
-            @reader.plan_param(count)
+          def read_value(v, i, count)
+            return v unless v.is_a?(Setting)
+            k = v.following or return v.constant
+            r = @readers[i]
+            r = @readers[i] = k.get_sampler.tap { |x| x.sample_rate = @sample_rate } unless r && r.knob.equal?(k)
+            r.plan_param(count)
           end
         end
 
@@ -284,9 +291,16 @@ module MB
         # The block takes a number, a node, or a block of samples (Numo), and
         # gives the same: at rest a cell plays the number the written one
         # would.
-        def derive(value, &block)
-          return block.(value) unless value.is_a?(Setting)
-          value.derives(Derived.new(value, &block))
+        #
+        # From several settings, `cells.derive(level, drive) { |l, d| l / d }`:
+        # the block takes them in order, numbers and samples mixed.
+        def derive(*values, &block)
+          settings = values.grep(Setting)
+          return block.(*values) if settings.empty?
+          raise ArgumentError, "#{@word}: derive takes settings and numbers (got #{values.map(&:class).join(', ')})" unless values.all? { |v| v.is_a?(Setting) || v.is_a?(Numeric) }
+          d = Derived.new(*values, &block)
+          settings.each { |x| x.derives(d) }
+          d
         end
 
         # Notes that setting +name+ can't turn as this call was written (a
