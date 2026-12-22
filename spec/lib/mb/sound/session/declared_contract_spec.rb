@@ -20,9 +20,10 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     flanger: ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:jet, depth: 0.8) },
   }.freeze
 
-  before { @sessions = [] }
+  before { @sessions = []; @planned = MB::Sound::Plan.enabled }
 
   after do
+    MB::Sound::Plan.enabled = @planned
     MB::Sound::Session::Containers.every_track = true
     @sessions.each(&:close)
     MB::Sound.rewind
@@ -307,6 +308,46 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       expect(cells(l).keys.grep(/lp4\[1\]/)).not_to be_empty
       expect(quietly_loaded('section_copy').container?(:x).mismatches).to eq([])
     end
+  end
+
+  it 'turns what is inside .oversample, planned as unplanned' do
+    patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.lp4(733).oversample(2) * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+    sounds = [true, false].map { |on|
+      MB::Sound::Plan.enabled = on
+      s = playing(nil, patch: patch)
+      still = samples
+      run(s) { turn :'x/lp4/cutoff', 2000 }
+      play(s, 4)
+      run(s) { wire :'x/lp4/cutoff', 3.hz.lfo, 1.oct }
+      play(s, 6)
+      expect(s.players.keys).to include(:x)
+      expect((samples[-4800..] - still[-4800..]).abs.max).to be > 0.01
+      samples
+    }
+    expect((sounds[0] - sounds[1]).abs.max).to be < 1e-5
+  end
+
+  it 'turns a bank with pans, whose outputs are behind a router' do
+    s = playing(nil, patch: M5_AT_REST['a bank with pans'])
+    before = samples
+    run(s) { turn :'x/filter_bank/band[0]/gain', 4 }
+    play(s, 6)
+    expect(cells(s)).to include('filter_bank/band[0]/gain': 4.0)
+    expect(samples[-4800..].abs.max).to be > before.abs.max
+  end
+
+  it 'gives every node its choice when one of them raises, and says each error once' do
+    k = MB::Sound::GraphNode::Knob.new(:mode, param: MB::Sound::Param.new(name: :mode, range: [true, false], default: false))
+    expect(k.spec.choice(Float::NAN)).to eq(false)
+    nodes = Array.new(3) { |i|
+      Object.new.tap { |n|
+        n.define_singleton_method(:got) { @got }
+        n.define_singleton_method(:deliver_setting) { |_, v| i == 1 && @got == false ? raise('no') : @got = v }
+      }
+    }
+    nodes.each { |n| k.deliver_to(n, :mode) }
+    expect { [0.0, 1.0, 0.0].each { |v| k.send(:deliver, v) } }.to output(/no; what it sets stays as it was\n\z/).to_stderr
+    expect(nodes.map(&:got)).to eq([true, false, true])
   end
 
   it 'keeps a setting as it is, and everything playing, when what sets it raises or gets a NaN' do

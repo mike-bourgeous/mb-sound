@@ -219,7 +219,7 @@ module MB
           # choices (#choices?).
           def choice(v)
             list = param.range
-            return param.default || list[0] unless v.finite?
+            return param.default.nil? ? list[0] : param.default unless v.finite?
             list[v.round.clamp(0, list.length - 1)]
           end
 
@@ -441,7 +441,7 @@ module MB
             end
             @held = nil
             idx = (Numo::DFloat.new(count).seq * (v.length.to_f / count)).floor.clip(0, v.length - 1)
-            v[Numo::Int32.cast(idx)]
+            v[Numo::Int32.cast(idx)].dup # (a view, else: a plan's C takes none)
           end
 
           # Port type of the output (see GraphNode::Traversable#port_type).
@@ -493,7 +493,10 @@ module MB
           # block) or its buffer.
           def plan_param(count)
             return follow_read(count) if @follow
-            return sample_at_rate(count) if @rate
+            if @rate
+              buf = sample_at_rate(count)
+              return @held || buf
+            end
             @knob.read(next_frame_for(count), count)
           end
 
@@ -1045,14 +1048,18 @@ module MB
           @delivered = v
           x = delivered_value(v)
           list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
-          list.each { |node, name| node.deliver_setting(name, x) }
+          list.each { |node, name| deliver_one(node, name, x) }
+        end
+
+        # (this runs in the Session's knob walk, before any player: an error
+        # here would stop everything that plays.  The node keeps the setting
+        # it has, the others get theirs, and each error is said once.)
+        private def deliver_one(node, name, x)
+          node.deliver_setting(name, x)
         rescue StandardError => e
-          # (this runs in the Session's knob walk, before any player: an
-          # error here would stop everything that plays.  The node keeps the
-          # setting it has.)
           raise if @session.respond_to?(:raise_errors?) && @session.raise_errors?
-          return if @deliver_failed
-          @deliver_failed = true
+          return if (@deliver_failed ||= []).include?(e.message)
+          @deliver_failed << e.message
           warn "#{self.name.inspect} at #{x.inspect}: #{e.class}: #{e.message}; what it sets stays as it was"
         end
 
