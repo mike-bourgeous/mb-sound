@@ -531,17 +531,27 @@ module MB
         def bands(*frequencies, order: 4)
           frequencies = frequencies.flatten
           chans = outputs
-          splits = chans.map { |c| Dynamics::Crossover.new(c, frequencies, order: order) }
+          cells = EffectSection.new(DynamicsSettings::Bands, :bands, self)
+          wanted = frequencies.map { |f| Dynamics::Crossover.hz(f) }
+          # (in a track they may cross, as edges turned past each other do:
+          # the code printed of that loads)
+          crossed = cells.live? && wanted.all? { |f| f.is_a?(Numeric) && f > 0 } && wanted.each_cons(2).any? { |a, b| a >= b }
+          splits = chans.map { |c|
+            next Dynamics::Crossover.new(c, wanted, order: order) unless crossed
+            Dynamics::Crossover.new(c, wanted.each_index.map { |i| i + 1.0 }, order: order).tap { |s| s.retune(wanted) }
+          }
           band_nodes = Array.new(frequencies.length + 1) { |b|
             nodes = splits.map { |s| s.outputs[b] }
             nodes.length == 1 ? nodes[0] : Channels.new(nodes)
           }
           # (the section is on the bands, not on their sum: what the block
           # makes of them keeps its own names)
-          cells = EffectSection.new(DynamicsSettings::Bands, :bands, self)
           if cells.live?
             cells.members(:edge, :frequency, frequencies.length) { |i| i }.each_with_index do |key, i|
-              cells.hand(key, splits[0].frequencies[i]) { |hz| splits.each { |s| s.retune(i, hz) } }
+              cells.hand(key, wanted[i]) { |hz|
+                wanted[i] = hz
+                splits.each { |s| s.retune(wanted) }
+              }
             end
             cells.built(Channels.new(splits.flat_map(&:outputs)))
           end
@@ -683,8 +693,7 @@ module MB
             }
           }
           cells.members(:split, :frequency, 2) { |i| [:split, i] }.each_with_index do |key, i|
-            f = split[i]
-            cells.hand(key, f.respond_to?(:oscillator_frequency) ? f.oscillator_frequency : f) { |hz| edges.give(:"edge[#{i}]/frequency", hz) }
+            cells.hand(key, Dynamics::Crossover.hz(split[i])) { |hz| edges.give(:"edge[#{i}]/frequency", hz) }
           end
           bands_of = settings[:bands]
           cells.hand(:upward, upward) { |v| squeezed.each_with_index { |sec, i| sec.give(:upward_ratio, ratio.(v, bands_of[i][:up_ratio])) } }

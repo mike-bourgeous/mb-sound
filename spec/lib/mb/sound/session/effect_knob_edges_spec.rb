@@ -18,7 +18,7 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
   # for +blocks+ of 800 samples, +turns+ ({ path => number }, or an Array of
   # such Hashes, a block apart) turned after the second; +out+ is what the
   # block gives with the Session at the end.
-  def heard(code, turns = {}, blocks: 40, block: 800, planned: true, **turn)
+  def heard(code, turns = {}, blocks: 40, block: 800, planned: true, **how)
     console = $stdout
     $stdout = StringIO.new
     was = MB::Sound::Plan.enabled
@@ -39,7 +39,7 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     2.times { s.process_buffer }
     list = turns.is_a?(Hash) ? [turns] : turns
     list.each do |t|
-      within.() { t.each { |path, v| s.turn(:"x/#{path}", v, smooth: 0, **turn) } }
+      within.() { t.each { |path, v| s.turn(:"x/#{path}", v, smooth: 0, **how) } }
       s.process_buffer
     end
     (blocks - 2 - list.length).times { s.process_buffer }
@@ -167,6 +167,28 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
         expect(apart(turned, heard(effect { |x| patch.call(x, to) }, blocks: 60))).to be < 1e-5
         expect(apart(turned, heard(effect { |x| patch.call(x, from) }, blocks: 60))).to be > 1e-3
       end
+    end
+  end
+
+  describe 'crossovers turned past each other' do
+    { 'bands' => ['bands/edge[%d]/frequency', ->(x, a, b) { x.bands(a, b) { |lo, mid, hi| lo + mid * 0.1 + hi } }, [200, 2000]],
+      'squeeze' => ['squeeze/split[%d]/frequency', ->(x, a, b) { x.squeeze(split: [a, b]) }, [120, 2500]] }.each do |word, (path, patch, from)|
+      it "sounds the same whichever moved first, printed and saved too: #{word}" do
+        code = effect { |x| patch.call(x, *from) }
+        low, high = [0, 1].map { |i| format(path, i) }
+        [[5000, 9000], [9000, 3000], [400, 100], [700, 700]].each do |a, b|
+          first = expect_kept(code, [{ low => a }, { high => b }], written: effect { |x| patch.call(x, a, b) }, blocks: 90, within: 2e-5)
+          expect(apart(first, heard(code, [{ high => b }, { low => a }], blocks: 90))).to be < 2e-5
+        end
+        # (the knobs hold what was turned)
+        r = heard(code, [{ low => 9000 }, { high => 3000 }], blocks: 6) { |s| [low, high].map { |p| knob(s, p).latest_value } }
+        expect(r.out).to eq([9000, 3000])
+      end
+    end
+
+    it 'still refuses falling frequencies in a script, and takes a note' do
+      expect { 110.hz.saw.bands(2000, 200) }.to raise_error(ArgumentError, /must increase/)
+      expect(110.hz.saw.bands(MB::Sound::C5)[0].sample(100).length).to eq(100)
     end
   end
 end

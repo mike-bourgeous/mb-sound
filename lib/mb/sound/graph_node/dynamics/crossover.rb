@@ -100,7 +100,7 @@ module MB
           def initialize(input, frequencies, order: 4)
             raise ArgumentError, "Crossover input must be a graph node (got #{input.class})" unless input.respond_to?(:sample)
             raise ArgumentError, "Linkwitz-Riley order must be one of #{ORDERS.keys.join(', ')} (got #{order.inspect})" unless ORDERS.include?(order)
-            freqs = frequencies.map { |f| f.is_a?(MB::Sound::Pitch) ? f.oscillator_frequency.to_f : f }
+            freqs = frequencies.map { |f| Crossover.hz(f) }
             unless !freqs.empty? && freqs.all? { |f| f.is_a?(Numeric) && f > 0 }
               raise ArgumentError, "Crossover frequencies must be positive numbers or Pitches (got #{frequencies.inspect})"
             end
@@ -125,15 +125,26 @@ module MB
             [index > 0 ? @frequencies[index - 1] : nil, @frequencies[index]]
           end
 
-          # Moves edge +index+ (from 0, the lowest) to +hz+ from the next block
-          # on, the filters keeping their states; it stops short of the edges
-          # beside it and of Nyquist.
-          def retune(index, hz)
-            lo = index > 0 ? @frequencies[index - 1] * 1.01 : 1.0
-            hi = (@frequencies[index + 1] || @sample_rate * 0.49) * 0.99
-            hz = hz.to_f.clamp(lo, MB::M.max(lo, hi))
-            return if hz == @frequencies[index]
-            @frequencies = @frequencies.dup.tap { |f| f[index] = hz }.freeze
+          # +f+ (a number or a Pitch, a note at its frequency now) in Hz.
+          def self.hz(f)
+            return f unless f.is_a?(MB::Sound::Pitch)
+            hz = f.oscillator_frequency
+            hz.is_a?(Numeric) ? hz.to_f : f.frequency
+          end
+
+          # The edges that +frequencies+ (Hz) give in any order: the lowest
+          # is the first, each below Nyquist at +rate+.  So edges turned past
+          # each other sound the same whichever moved first, and one that
+          # passes another takes its place.
+          def self.edges(frequencies, rate) = frequencies.map { |f| f < rate / 2 ? f.to_f : rate * 0.49 }.sort
+
+          # Moves the edges to +frequencies+ (as many; .edges) from the next
+          # block on, the filters keeping their states.
+          def retune(frequencies)
+            raise ArgumentError, "Crossover: needs #{@frequencies.length} frequencies (got #{frequencies.length})" unless frequencies.length == @frequencies.length
+            edges = Crossover.edges(frequencies, @sample_rate)
+            return if edges == @frequencies
+            @frequencies = edges.freeze
             build(keep_state: true)
           end
 
