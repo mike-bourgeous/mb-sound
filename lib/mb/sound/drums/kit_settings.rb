@@ -56,14 +56,20 @@ module MB
               range = declared&.range || range(setting, value) or next
               range = numeric_range(range)
               name = Session::Name.join(spec.name, setting)
-              # (what the voice declared of its curve, unit, and
-              # description, else the setting's usual ones)
+              # (what the voice declared of its unit, description, and
+              # curve if not linear, else the setting's usual ones)
               bent = declared&.curve if declared && declared.curve != :linear
-              out[name] = MB::Sound::Param.new(name: name, default: value.to_f, range: range, curve: bent || curve(setting, value),
+              out[name] = MB::Sound::Param.new(name: name, default: number(value, declared&.unit), range: range, curve: bent || curve(setting, value),
                                                unit: declared&.unit || unit(setting, value), description: declared&.description)
             end
           end
           out
+        end
+
+        # +value+ (a number) as a knob in +unit+ holds it: -3.db is -3 on a
+        # knob in dB, else a Decibels is its gain.
+        def number(value, unit)
+          unit == 'dB' && value.is_a?(MB::Sound::Decibels) ? value.db_value : value.to_f
         end
 
         # A knob range for a kit voice's +setting+ at +value+ (a number),
