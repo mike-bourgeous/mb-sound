@@ -16,7 +16,11 @@ RSpec.describe('one slot table', :aggregate_failures) do
     MB::Sound::UI::Inspect.target = nil
   end
 
+  # (fader 8 as the master turns the process's listening level)
+  before { @monitor_gain = MB::Sound::Session.monitor_gain }
+
   after do
+    MB::Sound::Session.monitor_gain = @monitor_gain
     MB::Sound::UI::Inspect.target = nil
     MB::Sound::UI::Design.close
     MB::Sound::Session.instance_variable_set(:@default, nil)

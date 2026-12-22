@@ -894,18 +894,23 @@ module MB
             if p.kind == :section
               @sections = @side.sections(@track)
               @pages = @side.pages(@track)
-              want = @lost && (at = place_of(@lost)) && !hand_on? ? @lost : @key
-              lost = nil if want.equal?(@lost)
-              if want && (at = place_of(want))
+              want = @key
+              if lost && place_of(lost) && !hand_on?
+                want = lost # (it's back)
+                lost = nil
+              end
+              at = want && place_of(want)
+              if want && at.nil?
+                # (the page went under a hand, with its kit or its instrument:
+                # nothing else comes under it until it lets go: #tick)
+                return (go_blank(want) if place_now == was) if hand_on? && !another
+
+                lost ||= want unless another
+                at = near_place(want)
+              end
+              if at
                 pi, sub = at
                 p = @focus.pages[pi]
-              elsif want && !another && hand_on?
-                # (the page went under a hand, with a scene that has no such
-                # drum: nothing else comes under it until it lets go: #tick)
-                return go_blank(want)
-              else
-                lost ||= want unless another
-                at = want && near_place(want) and (pi, sub = at) && p = @focus.pages[pi]
               end
               if empty_page?(p) && (i = @focus.pages.index { |q| !empty_page?(q) && q.kind == :section })
                 # (a page with nothing that turns is skipped: the first
