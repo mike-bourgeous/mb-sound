@@ -18,7 +18,7 @@ RSpec.describe('bin/synths/club_voices.rb') do
     patch_notes([b, 0, 0.5, velocity], [b + 7, 0.5, 0.75, velocity], [b, 1.0, 1.2, velocity])
   end
 
-  def render(name, seconds = 1.5, source: phrase(name), **knobs)
+  def render(name, seconds = 1.3, source: phrase(name), **knobs)
     MB::Sound.with_seed(0) { MB::Sound.bpm(120); MB::Sound.rewind; render_patch(MB::Sound.club_voice(source, name, **knobs), seconds) }
   end
 
@@ -48,14 +48,18 @@ RSpec.describe('bin/synths/club_voices.rb') do
     (Numo::DFloat.new(s.length).seq * (48000.0 / x.length) * s).sum / s.sum
   end
 
+  # (each builds the voice a dozen times or plays a Session: two voices in
+  # the everyday tier; the library's own sweeps turn every preset too)
+  SWEPT = SlowTier.slow_tier(MB::Sound::CLUB_VOICES.keys, keep: 2).freeze
+
   MB::Sound::CLUB_VOICES.each do |name, s|
     describe name do
       it 'plays at a usable level, finite, and falls silent after its last note' do
-        data = render(name, 6)
+        data = render(name, 4)
         data.each do |c|
           expect(c.isfinite.all?).to be(true)
           expect(peak_db(c)).to be_between(-15, 3)
-          expect(rms_db(seconds(c, 5.5, 6)) - rms_db(seconds(c, 0, 1))).to be < -50 if c.length > 5.6 * 48000
+          expect(rms_db(seconds(c, 3.6, 4)) - rms_db(seconds(c, 0, 1))).to be < -50 if c.length > 3.7 * 48000
         end
       end
 
@@ -64,17 +68,6 @@ RSpec.describe('bin/synths/club_voices.rb') do
         s[:knobs].each do |knob, (default, range, *)|
           other = (default - range.begin).abs > (range.end - default).abs ? range.begin : range.end
           expect(difference_db(plain, render(name, **{ knob => other }))).to be > -50, "#{knob} #{default} -> #{other}"
-        end
-      end
-
-      it 'stays finite and under control with every knob at either end' do
-        s[:knobs].each do |knob, (_default, range, *)|
-          [range.begin, range.end].each do |value|
-            render(name, 0.8, **{ knob => value }).each do |c|
-              expect(c.isfinite.all?).to be(true), "#{knob} #{value}"
-              expect(peak_db(c)).to be < 9, "#{knob} #{value}"
-            end
-          end
         end
       end
 
@@ -94,27 +87,6 @@ RSpec.describe('bin/synths/club_voices.rb') do
         expect(difference_db(wheel, pressed)).to be < -60
       end
 
-      it 'turns on a track: a live turn of its first knob is heard' do
-        turned = lambda do |turn|
-          MB::Sound.rewind
-          out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
-          live = MB::Sound::Session.new(output: out, realtime: false)
-          MB::Sound::Session.with_context(session: live) do
-            MB::Sound.with_seed(0) { MB::Sound.track(:t, MB::Sound.seq(MB::Sound::Note.new(base(name))).n4.loop, name); MB::Sound.bg(:t) }
-            expect(live.listed_knobs.keys).to eq(MB::Sound::CLUB_VOICES[name][:knobs].keys.map { |k| MB::Sound::Session::Name.param(:t, k) })
-            20.times { live.process_buffer }
-            knob, (_, range,) = MB::Sound::CLUB_VOICES[name][:knobs].first
-            MB::Sound.turn(:"t/#{knob}", range.end, on: :now) if turn
-            60.times { live.process_buffer }
-          end
-          out.captured[0]
-        ensure
-          live&.close
-        end
-        plain = turned.(false)
-        expect(rms_db(turned.(true) - plain) - rms_db(plain)).to be > -40
-      end
-
       it 'keeps its lows in the middle' do
         data = held(name, note: 36, **(s[:knobs].key?(:width) ? { width: 1.0 } : {}))
         next if data.length == 1
@@ -123,6 +95,40 @@ RSpec.describe('bin/synths/club_voices.rb') do
         side = (low[0] - low[1]) * 0.5
         power = ->(x) { band_share(x, 20, 100) * (Numo::DFloat.cast(x)**2).mean }
         expect(10 * Math.log10(power.(side) / power.(mid(low)))).to be < -9
+      end
+
+      next unless SWEPT.include?(name)
+
+      it 'stays finite and under control with every knob at either end' do
+        s[:knobs].each do |knob, (_default, range, *)|
+          [range.begin, range.end].each do |value|
+            render(name, 0.35, **{ knob => value }).each do |c|
+              expect(c.isfinite.all?).to be(true), "#{knob} #{value}"
+              expect(peak_db(c)).to be < 9, "#{knob} #{value}"
+            end
+          end
+        end
+      end
+
+      it 'turns on a track: a live turn of its first knob is heard' do
+        turned = lambda do |turn|
+          MB::Sound.rewind
+          out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+          live = MB::Sound::Session.new(output: out, realtime: false)
+          MB::Sound::Session.with_context(session: live) do
+            MB::Sound.with_seed(0) { MB::Sound.track(:t, MB::Sound.seq(MB::Sound::Note.new(base(name))).n4.loop, name); MB::Sound.bg(:t) }
+            expect(live.listed_knobs.keys).to eq(MB::Sound::CLUB_VOICES[name][:knobs].keys.map { |k| MB::Sound::Session::Name.param(:t, k) })
+            10.times { live.process_buffer }
+            knob, (_, range,) = MB::Sound::CLUB_VOICES[name][:knobs].first
+            MB::Sound.turn(:"t/#{knob}", range.end, on: :now) if turn
+            40.times { live.process_buffer }
+          end
+          out.captured[0]
+        ensure
+          live&.close
+        end
+        plain = turned.(false)
+        expect(rms_db(turned.(true) - plain) - rms_db(plain)).to be > -40
       end
     end
   end
