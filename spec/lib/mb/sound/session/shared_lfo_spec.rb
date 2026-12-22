@@ -38,4 +38,35 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
       end
     end
   end
+
+  voices = ->(c, n = 3, &f) { MB::Sound.synth(c, voices: n) { |v| v.hz.saw.lp4(f.()) * v.amp_env(0.001, 0.05, 1, 0.001) } }
+  lfo = -> { 2.hz.lfo.at(400..1200) }
+
+  it 'has its range in every voice that writes it' do
+    patch = ->(c) { l = 2.hz.lfo; voices.(c) { l.at(400..1200) } }
+    expect((render(patch, cells: true) - render(patch, cells: false)).abs.max).to be < 1e-3
+  end
+
+  # (a script's later #at or #gain would change the filter's LFO too)
+  { 'another range' => ->(l) { l.at(0.2..0.9) }, 'a level' => ->(l) { l.at(0.5) }, 'a gain' => ->(l) { l.gain(0.001) },
+    'a gain node' => ->(l) { l.at(3.hz.lfo.at(0.0001..0.001)) } }.each do |what, reader|
+    it "gives a reader after the voices #{what} of its own" do
+      shared = ->(c) { l = lfo.(); voices.(c) { l } * reader.(l) }
+      apart = ->(c) { voices.(c) { lfo.() } * reader.(lfo.()) }
+      [true, false].each { |planned| expect((render(shared, cells: true, planned: planned) - render(apart, cells: false)).abs.max).to be < 1e-3 }
+    end
+  end
+
+  # (a plan that fused the oscillator before its port was used ran it twice)
+  it 'runs once a block with a port first used after the voices' do
+    [1, 3].each do |n|
+      { wraps: ->(l) { l.wraps * 0.1 }, sync: ->(l) { 333.hz.saw.sync(l) * 0.2 } }.each do |port, reader|
+        patch = ->(c) { l = 150.hz.saw.at(400..1200); voices.(c, n) { l } + reader.(l) }
+        script = render(patch, cells: false, planned: false)
+        [[true, true], [true, false], [false, true]].each do |cells, planned|
+          expect((render(patch, cells: cells, planned: planned) - script).abs.max).to be < 1e-3, "#{port}, #{n} voices, cells #{cells}, planned #{planned}"
+        end
+      end
+    end
+  end
 end

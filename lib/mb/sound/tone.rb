@@ -1209,6 +1209,7 @@ module MB
       #
       #     play 220.hz.saw.at(adsr(0.01, 0.3, 0.5, 0.4, hold: 1))
       def at(amplitude)
+        return cable_reader_at(amplitude) if @range_cable
         if amplitude.is_a?(Range) && (mapped = GraphNode::MapNode.at_range(self, amplitude))
           return mapped
         end
@@ -1298,6 +1299,20 @@ module MB
         @range_cable ? @range_cable.get_sampler : super
       end
 
+      # #at once the range moved out (#range_cable!): the range the tone has
+      # changes nothing (every voice of `synth(c) { |v|
+      # v.hz.saw.lp4(l.at(400..1200)) }` says it), and another one, or a
+      # level, is that reader's own (`... * l.at(0.2..0.9)` leaves the
+      # filter's 400..1200 alone), read from the tone at full scale.
+      def cable_reader_at(amplitude)
+        return @range_cable.get_sampler.at(amplitude) if amplitude.is_a?(GraphNode)
+        written = GraphNode::Recipe.config_of(self).reverse.find { |c| c.name == :at }
+        return self if amplitude == written&.args&.first
+
+        GraphNode.instance_method(:get_sampler).bind_call(self).at(amplitude)
+      end
+      private :cable_reader_at
+
       # Multiplies the tone's output by +gain+ (a number or a graph node,
       # e.g. an envelope; nil removes it) inside the oscillator, after #at
       # (its scale and offset) and any band-limited jump steps: the same
@@ -1319,6 +1334,8 @@ module MB
         unless gain.nil? || gain.is_a?(Numeric) || gain.respond_to?(:sample)
           raise ArgumentError, "Gain must be nil, a Numeric, or a graph node (got #{gain.inspect})"
         end
+        # (its range moved out: the gain comes after it, for this reader)
+        return gain.nil? ? self : @range_cable.get_sampler * gain if @range_cable
 
         configure do
           @out_gain = gain.is_a?(Numeric) || gain.nil? ? gain : fixup_source(gain)
