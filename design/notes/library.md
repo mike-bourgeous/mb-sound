@@ -464,6 +464,12 @@ Starting points for tuning presets by hand: the synth sounds that came out of co
 
 ### Drop voices
 
+The library packs are five tables: drop, jungle, club, ambient, and studio voices, each a script in `bin/synths/` and a row of `LIBRARY_PATCH_TABLES` (bin/save_presets.rb), which saves, checks, and tests them all; a new table is one more row.  Rules they share:
+
+- **A knob is not a volume knob.**  Drive, ring time, bow pressure, and wind take back about half of the level they add (`club_makeup` and the powers beside each), and are exactly 1 at the default.
+- **A polyphonic percussive sound rounds its sum**: strikes line up, so four notes of `donk` peaked at +8 dBTP before the last softclip.
+- **A setting that means "off" at 0 or nil must mean it as a knob too**: on a track every number becomes a node.  `spec/bin/synths/library_packs_slow_spec.rb` plays every pack sound as code and on a track (the same samples), and in a loop that starts with a rest.
+
 Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the library instruments ... to play with across instrument categories"), each doing what no other entry does.  `bin/synths/drop_voices.rb` holds them as one table (`DROP_VOICES`: about, tags, knobs as `[default, range, description, unit]`, build), saved in process by bin/save_presets.rb like the song voices (`LIBRARY_PATCH_TABLES`).
 
 | entry | what it is | knobs | wheel (and aftertouch) |
@@ -507,7 +513,7 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 
 ### Studio voices (`bin/synths/studio_voices.rb`)
 
-Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `solo_cello`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`.  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
+Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `solo_cello`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`, `chant_lead` (a sung syllable a note).  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
 
 The struck and plucked strings are modal banks: `MB::Sound.studio_string` makes a mode list for `resonate` (each partial's level from where the string is struck or picked up, its own decay, piano stretch, two-stage decay), the strike is the note's trigger through a lowpass that velocity opens, and a short envelope on the key's release is the damper.  That costs less than a feedback loop per string and stays in tune.  Spec: `spec/bin/synths/studio_voices_spec.rb` (brightness by velocity, both wheels, both ends of every knob).
 
