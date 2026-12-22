@@ -59,7 +59,7 @@ SettingStates.example('MB::Sound::Drums::Kit', 'tr808', after: :track, silent: {
 # (a filter's settings are cells once the wrapper around it hosts them, the
 # filters' family's: this one joins with it)
 if MB::Sound::Filter::SampleWrapper.include?(MB::Sound::GraphNode::Declared)
-  SettingStates.example('MB::Sound::Filter::NoiseColor', 'filter') { |v| v.hz.saw * 0.1 + MB::Sound.noise(:pink, seed: 3) }
+  SettingStates.example('MB::Sound::Filter::NoiseColor', 'noise') { |v| v.hz.saw * 0.1 + MB::Sound.noise(:pink, seed: 3) }
 else
-  SettingStates.without('MB::Sound::Filter::NoiseColor', 'filter', 'its wrapper hosts no settings yet') { |v| v.hz.saw * 0.1 + MB::Sound.noise(:pink, seed: 3) }
+  SettingStates.without('MB::Sound::Filter::NoiseColor', 'noise', 'its wrapper hosts no settings yet') { |v| v.hz.saw * 0.1 + MB::Sound.noise(:pink, seed: 3) }
 end
