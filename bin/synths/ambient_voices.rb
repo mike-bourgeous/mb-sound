@@ -8,7 +8,9 @@
 # Patches (-p):
 #   rimmed_bowl    a singing bowl rubbed around its rim, waking slowly
 #   felt_piano     an old upright through felt, on worn tape
+#   open_grand     a grand piano with the lid up
 #   overtone_drone a drone whose overtones you play, like a mouth harp
+#   overtone_dance a drone whose overtones dance away from home and back
 #   tidal_pad      plain tones beating at one rate from bottom to top
 #   pump_organ     a small reed organ with tired bellows
 #   bamboo_flute   a bamboo flute, from a clear pipe to a windy one (mono)
@@ -66,14 +68,117 @@ module MB::Sound
     v.trigger.ringdown.filter(:lowpass, cutoff: cutoff, quality: 0.6)
   end
 
-  # Partials of a felted piano string: [ratio, amplitude, decay share, beat
-  # multiple] for ModalResonator.  Stiffness stretches them (n sqrt(1 + B
-  # n^2)) and the hammer strikes an eighth along (no 8th partial).  The
-  # voice rings two such strings a hair apart, so partial n beats n times
-  # as fast as the fundamental, as a tuner hears it.
-  FELT_PIANO_MODES = (1..14).map { |n|
-    [(n * Math.sqrt(1 + 0.0004 * n * n)).round(5), (Math.sin(n * Math::PI / 8).abs / n**0.6 + 0.004).round(4), (1.0 / (1 + 0.22 * (n - 1))).round(3)]
+  # +node+ (0..1) choosing among +values+ (numbers, in order), a step for
+  # each, as a node.
+  def self.ambient_choose(node, values)
+    last = values.length - 1
+    slot = (node * values.length - 0.5).aclip(0, last).aquantize(1)
+    steps = values.each_cons(2).each_with_index.map { |(a, b), i| (slot - i).aclip(0, 1) * (b - a) }
+    steps.reduce(:+) + values.first
+  end
+
+  # A drone's overtones from settled to restless: octaves, fifths, and
+  # thirds over the drone, then the seventh and ninth, then the ones between
+  # the keys.
+  DRONE_TENSION = [4, 6, 8, 5, 10, 12, 9, 7, 15, 14, 11, 13, 17].freeze
+
+  # Notes over a held one that sit in most chords and scales, as ratios: its
+  # fourth, fifth, and ninth in two octaves.
+  TIDAL_TONES = [2.0, 2.25, 8 / 3.0, 3.0, 4.0, 4.5, 16 / 3.0, 6.0].freeze
+
+  # A piano's strings in five parts of the keyboard (library-pack-2; the
+  # maintainer on the first felt_piano: "pretty synthy and has the wrong
+  # timbre and attack shape on the higher notes"), for .ambient_piano:
+  # [lowest key, highest, middle, inharmonicity, partials, partials that
+  # ring on, how steeply the partials fall].  A mode bank's ratios are fixed,
+  # and a real string's stiffness, partials, and ring all change up the
+  # keyboard, so each part has its own banks and a note strikes one.  The
+  # numbers are rounded from measurements of recorded grands (stiffness
+  # about 2.6 times as much an octave) and set here by comparing pictures.
+  PIANO_ZONES = [
+    [0, 43, 36, 0.8e-4, 46, 16, 0.1], [44, 56, 50, 1.2e-4, 30, 12, 0.25], [57, 68, 62, 3.6e-4, 22, 9, 0.5],
+    [69, 80, 75, 1.1e-3, 13, 4, 0.9], [81, 127, 88, 2.6e-3, 8, 1, 2.1],
+  ].freeze
+
+  # Each zone's two banks of modes [ratio, amplitude, decay share]: the
+  # quick first sound and the slow one after it.  The hammer strikes about an
+  # eighth along the string (a tenth up high), so partials near a multiple
+  # of 8 are missing; every partial is a few dB off the curve (seeded), as
+  # no two are alike on a real string.
+  PIANO_STRINGS = PIANO_ZONES.each_with_index.map { |(_lo, _hi, middle, stiff, count, ringing, fall), zone|
+    dice = Random.new(41 + zone)
+    f0 = 440 * 2**((middle - 69) / 12.0)
+    point = zone < 3 ? 0.122 : 0.095
+    loud = [1, 1, 1.4, 1.9, 2.4][zone] # (fewer partials: about as loud as the zone below)
+    [[count, 3.0, 0.08], [ringing, 4.0, 0.12]].map { |partials, spread, shortest|
+      (1..partials).map { |n|
+        [(n * Math.sqrt((1 + stiff * n * n) / (1 + stiff))).round(5),
+         ((Math.sin(n * Math::PI * point).abs + 0.03) * 10**(dice.rand(-spread..spread) / 20.0) / n**fall * loud).round(4),
+         [(1 + (n - 1) * f0 / 4000.0)**-1.2, shortest].max.round(3)]
+      }.freeze
+    }.freeze
   }.freeze
+
+  # A soundboard's modes for the left and right ears, [Hz, amplitude, seconds
+  # to -60 dB]: sixty from 58 Hz to 4.2 kHz, unevenly spaced, short, falling
+  # off above 400 Hz.
+  PIANO_BOARD = begin
+    dice = Random.new(7)
+    modes = Array.new(60) { |i|
+      f = 58 * (4200 / 58.0)**(i / 59.0) * (1 + dice.rand(-0.03..0.03))
+      [f, 10**(dice.rand(-4.0..4.0) / 20) / (1 + (90 / f)**4) / (1 + f / 420.0)**0.8 * (i.odd? ? -1 : 1), 0.26 * (100 / f)**0.25, dice.rand(-0.8..0.8)]
+    }
+    [-1, 1].map { |ear| modes.map { |f, a, t, side| [f.round(2), (a * (1 + ear * side)).round(4), t.round(3)] }.freeze }.freeze
+  end
+
+  # The strings that ring along when the dampers are up: C2 to B6.
+  PIANO_OPEN_STRINGS = (36..95).map { |n| [(440 * 2**((n - 69) / 12.0)).round(3), (0.5 + (n * 0.618) % 1).round(3), (2 ** ((60 - n) / 30.0)).round(3)] }.freeze
+
+  # A piano's voice for +v+, three channels: left, right, and what drives
+  # the soundboard (.ambient_piano_board).  +hammer+ (Hz) is the felt: the
+  # force's bandwidth at C4 and medium velocity, wider up the keyboard and
+  # for harder notes, as the hammer is on the string for about 4 ms in the
+  # bass and under 1 ms at the top, less when it is played hard.  +decay+
+  # seconds the after-sound rings at C4; the first sound is quicker, much
+  # quicker up high.  +beat+ Hz between the two sounds' strings; +action+
+  # the knock and the dampers' landing; +body+ the soundboard.
+  def self.ambient_piano(v, hammer:, decay:, beat:, action:, body:)
+    key = v.keytrack
+    high = key.aclip(0, 5)
+    up = v.gate
+    lifted = (ambient_lean(v) * 6 + 0.16) * 2 ** (key * -0.5)
+    cut = (hammer * 2 ** (key * 0.62 + v.velocity * 2.2 - 1.5)).aclip(60, 15000)
+    force = v.trigger.ringdown.filter(:lowpass, cutoff: cut, quality: 0.55).filter(:lowpass, cutoff: cut * 1.7, quality: 0.6)
+    first = decay / (high * 3.7 + 1.4) * up + lifted * (1 - up)
+    after = decay / (high * 0.4 + 1) * up + lifted * (1 - up)
+    number = v.number
+    pairs = PIANO_ZONES.zip(PIANO_STRINGS).map { |(low, top, *), (quick, slow)|
+      here = force * ((number - low + 0.5) * 1000).aclip(0, 1) * ((number * -1 + top + 0.5) * 1000).aclip(0, 1)
+      [here.resonate(quick, v.freq, decay: first, beat: 0, normalize: false), here.resonate(slow, v.freq + beat, decay: after, beat: 0, normalize: false)]
+    }
+    one = pairs.map(&:first).reduce(:+)
+    two = pairs.map(&:last).reduce(:+) * (2 ** (key.aclip(-2, 4) * -0.2) * 0.32)
+    knock = noise.filter(:bandpass, cutoff: (key * 300 + 900).aclip(300, 2500), quality: 0.35) * v.env(0.0005, 0.03, 0, 0.02, gm: false) * 0.1
+    last = ambient_last(v, lifted * 1.3)
+    side = (key * 0.13).aclip(-0.3, 0.3)
+    hit = action * 2 ** (high * 0.75)
+    even = 2 ** ((key + 0.4).aclip(0, 3) * 0.37) * last
+    channels(
+      (one + two * 0.6 + knock * hit) * (1 - side) * even,
+      (one * 0.8 + two + knock * hit) * (side + 1) * even,
+      ((one + two) * body * 0.0007 + force * hit * 0.045) * even
+    )
+  end
+
+  # The strings of .ambient_piano and the soundboard they share: +piano+'s
+  # third channel rings PIANO_BOARD's modes and, as far as +open+ (0..1, the
+  # dampers up), every string that isn't being played.
+  def self.ambient_piano_board(piano, open:)
+    strings = piano.matrix([[1, 0, 0], [0, 1, 0]])
+    bridge = piano.matrix([[0, 0, 1]])
+    along = (bridge * open).resonate(PIANO_OPEN_STRINGS, 1.0, decay: 5.0, beat: 0, normalize: false) * 0.12
+    strings + stereo(*PIANO_BOARD.map { |modes| bridge.resonate(modes, 1.0, decay: 1.0, beat: 0, normalize: false) + along })
+  end
 
   # A tongue drum's partials (steel tongues are tuned to the octave and the
   # twelfth), and a hollow wooden tongue's (a clamped bar, short).
@@ -129,31 +234,43 @@ module MB::Sound
     },
 
     felt_piano: {
-      about: 'An old upright played softly through felt, close up, on worn tape: every string a pair that beats a little, ' \
-             'the action knocking under the notes.  Harder notes open the felt; the mod wheel lifts the dampers so notes ring on',
+      about: 'An old upright played softly through felt, close up, on worn tape: the hammers\' soft knock, strings that ring quick and ' \
+             'then slow, longer in the bass and short up high, and a wooden soundboard around them.  Harder notes open ' \
+             'the felt; the mod wheel lifts the dampers so notes ring on and the other strings ring along, as the pedal does',
       tags: %i[keys piano felt tape soft warm],
       voices: 8,
+      retrigger: :string,
       knobs: {
-        felt: [0.7, 0.0..1.0, 'Thickness of the felt: 0 bare hammers, 1 a blanket'],
-        decay: [14.0, 0.5..30.0, 'Seconds a held C4 rings (low notes longer, high ones shorter)'],
-        beat: [0.3, 0.0..3.0, 'How far each pair of strings is out of tune, in beats per second'],
-        action: [0.4, 0.0..1.0, 'The knock of the keys and hammers'],
-        wear: [0.4, 0.0..1.0, 'Tape wear: wow, hiss, and a darker top'],
+        felt: [0.6, 0.0..1.0, 'Thickness of the felt: 0 bare hammers, 1 a blanket'],
+        decay: [9.0, 0.5..30.0, 'Seconds a held C4 rings (high notes shorter)'],
+        beat: [0.35, 0.0..3.0, 'How far each note\'s strings are out of tune, in beats per second'],
+        action: [0.8, 0.0..2.0, 'The knock of the keys and hammers'],
+        body: [1.0, 0.0..3.0, 'The soundboard: how much wood is around the strings'],
+        wear: [0.3, 0.0..1.0, 'Tape wear: wow, hiss, and a darker top'],
       },
-      level: 0.125,
+      level: 0.372,
       tape: true,
-      build: ->(v, k) {
-        soft = v.velocity
-        cut = (v.freq * 1.5 + 300) * 2 ** ((1 - k[:felt]) * 4 + soft * 2 - 2.6)
-        damp = 0.22 + ambient_lean(v) * 6
-        hammer = ambient_mallet(v, cut.aclip(80, 16000))
-        string = ->(freq) { hammer.resonate(FELT_PIANO_MODES, freq, decay: ambient_ring(v, k[:decay], damp: damp), beat: 0, normalize: false) }
-        one = string.(v.freq)
-        two = string.(v.freq + k[:beat]) * 0.45
-        strings = stereo(one + two * 0.5, one * 0.8 + two)
-        knock = noise(:brown).filter(:bandpass, cutoff: 190, quality: 0.8) * v.env(0.002, 0.07, 0, 0.05, gm: false) * k[:action] * 150
-        (strings * 3 + knock.pan(0)) * ambient_last(v, damp * 1.2)
+      build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:felt] * -3) * 1700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) },
+      out: ->(sig, _k, notes) { ambient_piano_board(sig, open: (notes.cc(1) + notes.cc(64)).aclip(0, 1)) },
+    },
+
+    open_grand: {
+      about: 'A grand piano with the lid up: bright, long bass strings, a singing middle, and a top that is mostly knock, each ' \
+             'note a quick sound and a slow one after it, over a soundboard.  Harder notes are much brighter; the mod wheel lifts the ' \
+             'dampers so notes ring on and the other strings ring along, as the pedal does',
+      tags: %i[keys piano grand bright],
+      voices: 10,
+      retrigger: :string,
+      knobs: {
+        hammer: [0.5, 0.0..1.0, 'Hardness of the hammers: 0 soft and round, 1 hard and glassy'],
+        decay: [9.0, 0.5..30.0, 'Seconds a held C4 rings (high notes shorter)'],
+        beat: [0.3, 0.0..3.0, 'How far each note\'s strings are out of tune, in beats per second (3: a honky-tonk)'],
+        action: [0.8, 0.0..2.0, 'The knock of the keys and hammers'],
+        body: [1.0, 0.0..3.0, 'The soundboard: how much wood is around the strings'],
       },
+      level: 0.161,
+      build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:hammer] * 3) * 700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) },
+      out: ->(sig, _k, notes) { ambient_piano_board(sig, open: (notes.cc(1) + notes.cc(64)).aclip(0, 1)) },
     },
 
     overtone_drone: {
@@ -183,16 +300,57 @@ module MB::Sound
       },
     },
 
+    overtone_dance: {
+      about: 'A drone whose overtones dance: up to five of them whistle over the same two old oscillators, stepping in turn, ' \
+             'resting on octaves, fifths, and thirds, then straying to sevenths, ninths, and notes between the keys and coming ' \
+             'home.  The tension knob is how far they stray at the top of each arc, and the mod wheel and aftertouch push them ' \
+             'there; velocity is how loud they sing',
+      tags: %i[pad drone harmonics evolving generative],
+      voices: 3,
+      knobs: {
+        tension: [0.6, 0.0..1.0, 'How far from consonant the overtones stray before they come home: 0 never'],
+        arc: [16.0, 2.0..90.0, 'Seconds from home, away, and back', { curve: :exp, unit: 's' }],
+        dancers: [2.0, 1.0..5.0, 'How many overtones dance (between whole numbers the next one fades in)'],
+        pace: [1.4, 0.1..12.0, 'Steps per second, all the dancers together', { curve: :exp }],
+        focus: [0.6, 0.0..1.0, 'How far the overtones stand out of the drone'],
+        cutoff: [400.0, 80.0..6000.0, 'Lowpass on the drone under them in Hz, at C3', { curve: :exp, unit: 'Hz' }],
+        release: [3.5, 0.05..15.0, 'Release in seconds', { curve: :exp, unit: 's' }],
+      },
+      level: 0.461,
+      build: ->(v, k) {
+        f = v.freq
+        old = (f + ambient_drift(0.07, -0.2, 0.2)).tone.saw + (f + 0.43 + ambient_drift(0.05, -0.2, 0.2)).tone.saw
+        bed = old.lp4((k[:cutoff] * 2 ** ((v.number - 48) / 24.0)).aclip(40, 12000), resonance: 0.08) * 0.5
+        # (away in two thirds of the arc, home in the last: a slow lean, then a release)
+        away = v.lfo(k[:arc] ** -1, shape: :triangle, skew: 0.67, phase: 0.665, unipolar: true)
+        stray = (k[:tension] * away + ambient_lean(v) * 0.8).aclip(0, 1)
+        reach = stray * (1 - 4.0 / DRONE_TENSION.length) + 4.0 / DRONE_TENSION.length
+        singers = 5.times.map { |i|
+          here = (k[:dancers] - i).aclip(0, 1)
+          pick = drift(k[:pace] / k[:dancers], range: 0..1, smooth: :step, jitter: 0.6)
+          # (the more restless, the more a pick leans to the far end of what it may reach)
+          which = ambient_choose((pick ** (1 - stray * 0.5)) * reach, DRONE_TENSION).smooth(0.09, keep_up: false)
+          old.filter(:bandpass, cutoff: (f * which).aclip(30, 12000), quality: 45) * which ** 0.6 * here
+        }
+        choir = k[:focus] * 1.4 * (0.4 + 0.6 * v.velocity) * k[:dancers] ** -0.4
+        left = singers[0] + singers[2] + singers[4] * 0.7 + singers[1] * 0.35 + singers[3] * 0.35
+        right = singers[1] + singers[3] + singers[4] * 0.7 + singers[0] * 0.35 + singers[2] * 0.35
+        amp = v.env(1.8, 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
+        stereo(bed + left * choir, bed + right * choir) * amp * (0.5 + 0.5 * v.velocity)
+      },
+    },
+
     tidal_pad: {
       about: 'A pad of plain tones that beat instead of chorusing: every note is the same few beats a second wide from bottom ' \
              'to top, as a tuner would set it, and its root, middle, and air rise and fall on tides of their own that never ' \
-             'line up.  Velocity and the mod wheel or aftertouch bring up the air',
+             'line up.  Velocity and the mod wheel or aftertouch bring up the air; the evolve knob lets other notes drift through each one',
       tags: %i[pad slow evolving soft warm],
       voices: 6,
       knobs: {
         beat: [0.8, 0.0..6.0, 'Beats per second between left and right (the same at every pitch)'],
         tide: [1.0, 0.0..8.0, 'Speed of the tides (1: twenty to thirty seconds each)'],
         air: [0.4, 0.0..1.0, 'Level of the high partials'],
+        evolve: [0.0, 0.0..1.0, 'How much other notes come and go inside each held one: its fourth, fifth, and ninth, every ten to twenty seconds'],
         attack: [1.6, 0.01..12.0, 'Attack in seconds'],
         release: [4.0, 0.05..20.0, 'Release in seconds'],
       },
@@ -205,16 +363,24 @@ module MB::Sound
         middle = swell.(23.5, 0.15..1.0)
         top = swell.(19.7, 0.0..1.0)
         air = (k[:air] * (0.15 + 1.1 * v.velocity ** 1.5) + ambient_lean(v) * 0.8) * 0.5
+        # Two soft voices, each choosing a new note while it is silent
+        wander = [[13.7, 0.0], [9.1, 0.5]].map { |period, start|
+          breath = v.lfo(k[:tide] / period, shape: :sine, phase: (start + 0.75) % 1).at(0..1)
+          turn = v.lfo(k[:tide] / period, shape: :sine, phase: start) # (rises through 0 where the breath is 0)
+          tone = ambient_choose(noise.abs.sample_hold(turn), TIDAL_TONES)
+          (f * tone).tone.triangle * breath ** 2 * k[:evolve] * 0.55
+        }
+        still = 1 - k[:evolve] * 0.6
         side = ->(s) {
           low = (f + b * 0.5 * s).tone.triangle * root
-          mid = ((f * 2 - b * 0.5 * s).tone.sine * 0.3 + (f * 3 + b * 0.35 * s).tone.sine * 0.22) * middle
+          mid = still * ((f * 2 - b * 0.5 * s).tone.sine * 0.3 + (f * 3 + b * 0.35 * s).tone.sine * 0.22) * middle
           high = ((f * 4 + b * 0.8 * s).tone.sine * 0.8 + (f * 6 - b * 0.6 * s).tone.sine * 0.6) * top * air
           low * 0.32 + mid + high
         }
         ninth = (f * 9).tone.sine * 0.35 * top * air
         # (the middle string in both ears: the pad keeps its body in mono)
         middle_string = f.tone.triangle * root * 0.7
-        stereo(side.(1) + middle_string + ninth, side.(-1) + middle_string + ninth) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle)
+        stereo(side.(1) + middle_string + ninth + wander[0] + wander[1] * 0.4, side.(-1) + middle_string + ninth + wander[0] * 0.4 + wander[1]) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle)
       },
     },
 
@@ -225,21 +391,23 @@ module MB::Sound
       tags: %i[keys organ reed warm],
       voices: 8,
       knobs: {
-        beat: [1.3, 0.0..8.0, 'Beats per second between the two ranks of reeds'],
+        beat: [0.7, 0.0..8.0, 'Beats per second between the two ranks of reeds, at the note itself (its overtones beat faster)'],
         octave: [0.25, 0.0..1.0, 'Level of the reeds an octave up'],
         bellows: [0.4, 0.0..1.0, 'How unsteady the wind is'],
         cutoff: [1100.0, 200.0..8000.0, 'Brightness: the case\'s lowpass in Hz'],
         attack: [0.09, 0.005..4.0, 'Seconds a reed takes to speak'],
         release: [0.35, 0.02..6.0, 'Release in seconds'],
       },
-      level: 0.318,
+      level: 0.297,
       build: ->(v, k) {
         speak = v.env(k[:attack] * (1.6 - v.velocity), 0, 1, k[:release], gm: false).no_velocity
         wind = speak * (1 - k[:bellows] * (0.23.hz.lfo.sine.at(0..0.22) + drift(1.7, range: 0..0.16)))
         f = v.freq * (0.992 + 0.008 * wind)
         one = f.tone.square.pwm(0.24)
-        two = (f + k[:beat]).tone.square.pwm(0.3)
-        four = (f * 2 + 0.4).tone.square.pwm(0.2) * k[:octave] * 0.6
+        # (the second rank is a round one: beating grows with each harmonic, and
+        # at 1.3 Hz the tenth ones fluttered at 13 as the cutoff opened)
+        two = (f + k[:beat]).tone.square.pwm(0.3).filter(:lowpass, cutoff: f * 1.5, quality: 0.6) * 1.2
+        four = (f * 2 + 0.12).tone.square.pwm(0.2) * k[:octave] * 0.6
         reeds = stereo(one * 0.6 + two * 0.35 + four, one * 0.35 + two * 0.6 + four)
         light = k[:cutoff] * (0.35 + 0.65 * wind) * 2 ** ((v.number - 60) / 30.0 + ambient_lean(v) * 1.8 + v.velocity * 1.2 - 0.9)
         boxed = reeds.filter(:lowpass, cutoff: light.aclip(60, 14000), quality: 0.7).filter(:highpass, cutoff: 70, quality: 0.6)
@@ -325,7 +493,7 @@ module MB::Sound
       tags: %i[pad pluck drops weather generative],
       voices: 6,
       knobs: {
-        rate: [2.2, 0.1..30.0, 'Drops per second on each held key'],
+        rate: [2.2, 0.1..400.0, 'Drops per second on each held key: a drip, a shower, then a sizzle', { curve: :exp }],
         height: [0.5, 0.0..1.0, 'How many land high: 0 all on the note, 1 mostly above it'],
         tone: [0.45, 0.0..1.0, 'Hardness of the drops: 0 moss, 1 tin'],
         decay: [1.6, 0.05..12.0, 'Seconds each drop rings'],
@@ -344,7 +512,7 @@ module MB::Sound
         }
         first = ambient_mallet(v, cut).resonate(:marimba, v.freq, decay: k[:decay], normalize: false).pan(0) * 0.6
         h = k[:height]
-        (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * (k[:rate] * storm / 2.2) ** -0.25) * (k[:decay] / 1.6) ** -0.3 * ambient_last(v, k[:release] + k[:decay])
+        (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * (k[:rate] * storm / 2.2) ** -0.25 * (k[:rate] * storm / 60 + 1) ** -0.25) * (k[:decay] / 1.6) ** -0.3 * ambient_last(v, k[:release] + k[:decay])
       },
     },
 
@@ -417,12 +585,16 @@ module MB::Sound
     extra = knobs.keys - s[:knobs].keys
     raise ArgumentError, "Ambient voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
 
-    k = s[:knobs].to_h { |name, (default, _range, _description)|
+    k = s[:knobs].to_h { |name, (default, *)|
       value = knobs[name].nil? ? default : knobs[name]
       [name, value.is_a?(Numeric) ? value.to_f.constant.named(name.to_s) : value]
     }
     k = k.merge(s[:prepare].call) if s[:prepare]
-    out = synth(midi, voices: voices || s[:voices]) { |v| s[:build].call(v, k) * s[:level] }
+    # (one Notes for the voices and what follows them, so a saved document
+    # reads the wheel from any MIDI source it is given)
+    notes = Notes.new(midi)
+    out = synth(notes, voices: voices || s[:voices], retrigger: s[:retrigger] || :reuse) { |v| s[:build].call(v, k) * s[:level] }
+    out = s[:out].call(out, k, notes) if s[:out]
     s[:tape] ? ambient_tape(out.stereo, wear: k[:wear]) : out
   end
 
