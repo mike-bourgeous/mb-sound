@@ -122,7 +122,7 @@ module MB
         def control_target(name)
           k = knob_named(name) || (name.to_s.include?('/') && begin
             param_knob(name)
-          rescue AmbiguousPath
+          rescue Knobs::AmbiguousPath
             raise
           rescue ArgumentError
             nil

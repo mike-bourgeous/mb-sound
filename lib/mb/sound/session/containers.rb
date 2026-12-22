@@ -155,7 +155,7 @@ module MB
         # A new instrument (#reset!) ends it.  This is exactly as right as
         # the old load was: the old lines were written from the live build.
         def legacy!
-          @lock.synchronize { @legacy = true; @legacy_map ||= {} }
+          @lock.synchronize { @legacy = true; @legacy_map ||= {}; @legacy_build ||= {} }
           self
         end
 
@@ -233,6 +233,8 @@ module MB
             @seen = []
             @overrides = {}
             @candidates = []
+            @legacy_build = {}
+            @legacy_overrides_done = nil
           }
         end
 
@@ -247,19 +249,44 @@ module MB
         def end_build
           panel_scan
           missed = nil
+          routed = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
             @seen = nil
             missed = @overrides.reject { |_, o| o[:used] }
+            routed = @overrides.select { |_, o| o[:route] }
             @overrides = {}
           }
-          return if missed.empty?
-
           have = @lock.synchronize { @candidates.dup }
           have = entries.keys if have.empty?
+          have = have.map(&:to_s)
+          routed.each do |p, o|
+            ends = have.select { |c| c == p || c.end_with?("/#{p}") }.uniq
+            next if ends.length <= 1
+            raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+                                        'give more of its route'
+          end
+          return if missed.empty?
+
           p = missed.keys.first
+          near = Container.ending_suggestions(p, have)
+          hint = near.empty? ? GraphIO.suggest(p.to_s, have) : " (did you mean #{near.map { |n| Container.nested_text(n) }.join(', or ')}?)"
           raise ArgumentError, "#{@name}: with(...) names #{Container.nested_text(p)}, which #{@name}'s sound doesn't have" \
-                               "#{GraphIO.suggest(p.to_s, have.map(&:to_s))} (a node named in its code takes a Hash: filter: { drive: 6.db })"
+                               "#{hint} (a node named in its code takes a Hash: filter: { drive: 6.db })"
+        end
+
+        # Up to 3 of paths +have+ whose last segments are near +path+ (as
+        # many segments as it has: `env/atack` is near
+        # `filter/cutoff/env/attack`), the nearest first.
+        def self.ending_suggestions(path, have, max: 3)
+          p = path.to_s
+          n = p.count('/') + 1
+          limit = [1, p.length / 4].max
+          have.filter_map { |c|
+            tail = c.split('/').last(n).join('/')
+            d = DidYouMean::Levenshtein.distance(p, tail)
+            [d, c.length, c] if d <= limit && c != p
+          }.sort.first(max).map(&:last)
         end
 
         # Values a `with` writes into this build by path ({ "filter/drive"
@@ -934,24 +961,57 @@ module MB
 
           old = legacy_keys_for(order).to_h { |n, k| [n, k] }.compare_by_identity
           map = {}
-          keys.each { |n, k| map[Container.normal(old[n])] = k if old[n] }
+          keys.each { |n, k| map[Container.normal(old[n])] ||= k if old[n] }
           renames = []
           @lock.synchronize {
-            @legacy_map.merge!(map)
-            @overrides = @overrides.to_h { |p, o| [Container.translated(p, map) || p, o] }
-            @saved.to_a.each do |name|
+            # (one map per build, the first node of an old key winning: a
+            # synth's voice and the chain after it shared one key under the
+            # old rule, and the voice adopts first; a later build's map
+            # stands for #translate; review 2, finding 6)
+            @legacy_build.merge!(map) { |_, a, _| a }
+            @legacy_map = @legacy_map.merge(@legacy_build)
+            done = (@legacy_overrides_done ||= Set.new)
+            prior = done.dup
+            @overrides = @overrides.to_h { |p, o|
+              next [p, o] if prior.include?(p)
+              t = Container.translated(p, @legacy_build) || p
+              done << t
+              [t, o]
+            }
+            # (each line's name once, all at once: a line already given its
+            # route keeps it, and the renames form a permutation; review 2,
+            # finding 2: renamed one after another, a pair of old keys that
+            # swapped landed both lines on one node)
+            translated = (@legacy_translated ||= Set.new)
+            before = translated.dup
+            @saved = @saved.to_set.map { |name|
+              next name if before.include?(name)
               rel = name.delete_prefix("#{@name}/")
-              t = Container.translated(rel, map) or next
+              t = Container.translated(rel, @legacy_build) or next name
               to = "#{@name}/#{t}"
-              @saved.delete(name)
-              @saved << to
+              translated << to
               renames << [name, to]
-            end
+              to
+            }.to_set
+            renames.each { |from, to| @saved_written[to] = @saved_written.delete(from) if @saved_written&.key?(from) }
           }
-          renames.each do |from, to|
-            k = @session.knob_named(from.to_sym) or next
-            next if @session.knob_named(to.to_sym)
-            @session.rename_knob(k, to.to_sym, quiet: true)
+          rename_permutation(renames)
+        end
+
+        # Renames Session knobs by +renames+ ([[from, to], ...]) all at
+        # once, through names of their own first, so a swap or a chain of
+        # names (a -> b, b -> c) moves each knob to its own new name.  A
+        # name a knob outside the renames holds already keeps that knob, and
+        # the renamed one stays where it was.
+        def rename_permutation(renames)
+          moving = renames.filter_map { |from, to| (k = @session.knob_named(from.to_sym)) && [k, from.to_sym, to.to_sym] }
+          return if moving.empty?
+          leaving = moving.map { |_, from, _| from }.to_set
+          moving.each_with_index { |(k, from, _), i| @session.rename_knob(k, :"#{from}~legacy#{i}", quiet: true) }
+          moving.each do |k, from, to|
+            held = @session.knob_named(to)
+            target = held && !leaving.include?(to) ? from : to
+            @session.rename_knob(k, target, quiet: true)
           end
         end
 
@@ -1221,6 +1281,14 @@ module MB
               next
             end
             next unless v.is_a?(Numeric)
+            if (tw = twin_cell(n, nm))
+              # (a level another strip shares, folded from or into this one:
+              # its cell, review 2 of K40, finding 14)
+              k, f2, exposed = tw
+              attach_slot([n, nm, f2], k, exposed)
+              note(k.name.to_s.delete_prefix("#{@name}/"), k.cell&.kind || kind, k, n, n.declared[nm])
+              next
+            end
             # (a slot an earlier root adopted already, a nested strip keyed
             # before the strip that wires it in, `tone + (a * h2 + b * h3)`:
             # it reads that root's cell, so a second cell here would be a
@@ -1234,6 +1302,19 @@ module MB
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
           end
+        end
+
+        # [knob, factor, exposed] of the cell the twin of strip +n+'s level
+        # +nm+ reads (GraphNode::Strip#twin_of), where it has one already and
+        # writes the same number; else nil.
+        def twin_cell(n, nm)
+          return nil unless n.respond_to?(:twin_of)
+          tw = n.twin_of(nm) or return nil
+          other, onm = tw
+          m = other.instance_variable_get(:@slot_cells)&.[](onm) or return nil
+          k, f, exposed, written = m
+          return nil unless k.cell&.container.equal?(self) && same?(written, slot_number(n, nm))
+          [k, f, exposed]
         end
 
         # Walks written arithmetic +n+ (scaled by +f+): its numbers added
@@ -1562,7 +1643,15 @@ module MB
         def take_override(path, put_back: nil)
           key = Container.normal(path).to_s
           @lock.synchronize {
-            o = @overrides[key] or return nil
+            unless (o = @overrides[key])
+              # (a path given as the shortest ending of a route, with(env: {
+              # attack: 0.3 }) for filter/cutoff/env/attack, as turns take
+              # it; the first route it ends claims it, and #end_build
+              # refuses one that ends two: review 2 of K40, finding 5)
+              _, o = @overrides.find { |kk, oo| key.end_with?("/#{kk}") && (oo[:route].nil? || oo[:route] == key) }
+              return nil unless o
+              o[:route] = key
+            end
             o[:used] = put_back.nil?
             put_back.nil? ? o[:value] : nil
           }
