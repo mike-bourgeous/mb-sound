@@ -154,7 +154,7 @@ filters:
     chebyshev/h9 sine/phase
   MB::Sound::GraphNode::BlendMethods blend: >-
     blend/lp4/compensation blend/lp4/cutoff blend/lp4/drive blend/lp4/drive_makeup blend/lp4/drive_mode blend/lp4/input/saw.level blend/lp4/mode blend/lp4/resonance blend/lp4/resonance_curve blend/lp4/self_oscillate
-    blend/lp4/tuning blend/mix blend/saw/phase
+    blend/lp4/tuning blend/mix saw/phase
   MB::Sound::GraphNode::Wavesets wavesets: saw/phase wavesets/multiply wavesets/omit_chance wavesets/repeat wavesets/reverse_chance
   MB::Sound::GraphNode::Wavesets wavesets 2: >-
     saw/phase wavesets/band_high wavesets/band_low wavesets/envelope wavesets/envelope_units wavesets/multiply wavesets/omit_chance wavesets/quirk wavesets/repeat wavesets/reverse_chance wavesets/substitute

@@ -155,7 +155,7 @@ module MB
           @builder = builder
           @word = word
           list = BuilderSection.channels(input)
-          @inputs = list.map { |x| GraphNode.climb_tee_tree(x) }
+          @inputs = list.map { |x| BuilderSection.past_tees(x) }
           @sample_rate = list.first.sample_rate
           @live = BuilderSection.live?
           @values = {}
@@ -243,6 +243,14 @@ module MB
           output
         end
 
+        # The node a graph has for +x+: past Tees only.  A compressor's output
+        # reads its channel's input itself, so the graph has that output (and
+        # its section) and not the compressor.
+        def self.past_tees(x)
+          x = x.original_source while x.is_a?(Tee::Branch)
+          x
+        end
+
         # The nodes of +x+, a node or a bundle.
         def self.channels(x) = x.is_a?(MultiOutput) ? x.outputs.to_a : [x]
 
@@ -276,7 +284,7 @@ module MB
         end
 
         # (see #block)
-        def block_nodes = @blocks.map { |b| GraphNode.climb_tee_tree(b) }
+        def block_nodes = @blocks.map { |b| BuilderSection.past_tees(b) }
 
         # The name the code gave the builder's output (`.named('wash')`).
         def named?

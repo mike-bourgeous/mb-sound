@@ -152,9 +152,11 @@ module MB
             i == 0 ? word : "#{word}[#{i}]"
           end
 
-          # A builder's section: its key, then the nodes given for its
-          # settings (under their names) and its audio inputs and block
-          # (transparent: in its place).
+          # A builder's section: its key, then its audio inputs
+          # (transparent: in its place; first, since a block is handed the
+          # input too, `sig.blend(0.3) { |s| s.reverb }`, and what feeds the
+          # builder isn't inside it), the nodes given for its settings
+          # (under their names), and those its block built.
           def section(sec, sc, pre, counts)
             return [] if @keys.key?(sec)
 
@@ -162,9 +164,9 @@ module MB
             @keys[sec] = @places[sec]
             rel = own ? [own] : key.drop(sc.length)
             through = own ? [own] : pre
-            sec.given_nodes.map { |name, x| [x, sc, rel + [name.to_s], false] } +
-              sec.block_nodes.map { |x| [x, sc, rel, false] } +
-              sec.inputs.map { |x| [x, sc, through, false] }
+            sec.inputs.map { |x| [x, sc, through, false] } +
+              sec.given_nodes.map { |name, x| [x, sc, rel + [name.to_s], false] } +
+              sec.block_nodes.map { |x| [x, sc, rel, false] }
           end
         end
       end
