@@ -584,6 +584,14 @@ module MB
         end
         public :refresh_direct
 
+        # True if a boundary input of this region's program reads a branch
+        # of +tee+ (see Installation#inputs_replaced).
+        def reads_tee?(tee)
+          ops = @input_ops or return false
+          ops.any? { |op| op.handles.any? { |h| h.is_a?(GraphNode::Tee::Branch) && h.owner_tee.equal?(tee) } }
+        end
+        public :reads_tee?
+
         # The node a region may read directly for boundary input +op+:
         # its handles are every branch of one Tee on that node (so nothing
         # else reads the Tee; unread branches don't count, see

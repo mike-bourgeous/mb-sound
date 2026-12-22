@@ -367,13 +367,23 @@ module MB
           # (puts a prepared lane's map node in its reader's place)
           def commit_lane(l, follow: true)
             l.rendered = l.synth&.rendered_frames
-            # (a parameter that keeps the knob itself and reads it through
-            # nodes of its own, an envelope's time before its GM scaling: no
-            # reader to follow with, so its plan is made again at once)
-            follow &&= l.old.is_a?(Reader)
-            l.old.follow!(l.map) if follow
-            Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) }
-            Plan.changed(l.node, structure: follow ? :follow : true)
+            write = -> { Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) } }
+            if !l.old.is_a?(Reader)
+              # (a parameter that keeps the knob itself and reads it through
+              # nodes of its own, an envelope's time before its GM scaling:
+              # no reader to follow with, so the regions computing the node
+              # run unfused, reading the map node, until the worker's
+              # rebuild lands; before, every lane rebuilt on the render
+              # thread, a 29 ms block for the init voice's decay)
+              Plan.replacing_inputs(l.node, &write)
+            elsif follow
+              l.old.follow!(l.map)
+              write.call
+              Plan.changed(l.node, structure: :follow)
+            else
+              write.call
+              Plan.changed(l.node)
+            end
             @lanes << l
           end
         end

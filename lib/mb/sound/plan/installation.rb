@@ -202,6 +202,30 @@ module MB
           note_change(node)
         end
 
+        # Called by Plan.changed with +structure: :inputs+ (see
+        # Plan.replacing_inputs): +node+'s own inputs were replaced by new
+        # nodes no plan holds (a live cable on an envelope time), or Tee
+        # +node+ lost the branch a dropped input read.  Only the region
+        # computing +node+, or the regions reading a branch of Tee +node+,
+        # rebuild (elsewhere where a realtime render defers it), and they
+        # run unfused until the new layout lands (#held?): the new inputs
+        # are read by the nodes themselves, and no program reads the
+        # dropped branch.  An installation that only reaches +node+ has
+        # nothing to rebuild, as for #inputs_ended.
+        def inputs_replaced(node)
+          if node.is_a?(GraphNode::Tee) && @regions
+            readers = @regions.select { |r| r.reads_tee?(node) }
+            unless readers.empty?
+              note_change(node)
+              readers.each { |r| @held[r] = true }
+              return nil
+            end
+          end
+          return if !@region_of&.key?(node) && planned_elsewhere?(node)
+
+          note_change(node)
+        end
+
         # Called by Plan.changed with +structure: :follow+: an input of
         # +node+ was replaced by a node the old input passes on until the
         # plans follow (Knob::Reader#follow!), so the region holding +node+

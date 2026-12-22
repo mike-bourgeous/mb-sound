@@ -226,17 +226,30 @@ module MB
         # +structure: :branch+ says that Tee +node+ (or a Tee's source)
         # gained a branch (Tee#add_branch): installations that read it only
         # at their boundary recompute their shared inputs and nothing else
-        # (see Installation#branch_added).
+        # (see Installation#branch_added).  +structure: :inputs+ says that
+        # +node+'s own inputs were replaced by nodes no plan holds yet (a
+        # live cable written into a parameter the node keeps itself; see
+        # .replacing_inputs): installations rebuild only the regions
+        # computing or reading it, which run unfused until then (see
+        # Installation#inputs_replaced).
         def changed(node, structure: true)
+          if structure == true && (local = Thread.current[:mb_sound_plan_replacing])
+            # (gathered into one region-only change: .replacing_inputs)
+            local[node] = true
+            return nil
+          end
+
           # (a new branch changes no node's #sources: the node sets follow
           # it as they follow a :follow change)
-          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch) if structure
+          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch || structure == :inputs) if structure
           list = watch[node]
           return nil unless list
 
           list.keys.each do |inst|
             if structure == :ended
               inst.inputs_ended(node)
+            elsif structure == :inputs
+              inst.inputs_replaced(node)
             elsif structure == :follow
               inst.input_followed(node)
             elsif structure == :branch
@@ -248,6 +261,39 @@ module MB
             end
           end
           nil
+        end
+
+        # Runs the block, which replaces inputs of +node+ with new nodes
+        # (a live member cable's map node written into a parameter that
+        # +node+ keeps itself and reads through nodes of its own: an
+        # envelope's time before its GM scaling, Knob::MemberCable), and
+        # announces the structural changes the block made (Plan.changed:
+        # +node+'s, and those of the nodes it dropped, e.g. a GM time
+        # controller's Tee losing the old scaling's branch) as changes to
+        # those nodes' own inputs (+structure: :inputs+): only the regions
+        # computing or reading them rebuild, elsewhere where a realtime
+        # render defers it, running unfused until the new layout lands.
+        # New readers of planned nodes announce themselves as before
+        # (Tee#add_branch, +structure: :branch+).
+        #
+        # Before (knobs fixes 3, the round's second adversarial review,
+        # finding 13): such a cable announced a structural change for every
+        # lane, so each lane's installation rebuilt and compiled every
+        # region on the render thread (`wire :"lead/decay", :velocity,
+        # 0.5` on the init voice: a 29 ms block, 440 urgent changes).
+        def replacing_inputs(node)
+          outer = Thread.current[:mb_sound_plan_replacing]
+          local = Thread.current[:mb_sound_plan_replacing] = {}.compare_by_identity
+          done = false
+          begin
+            yield
+            done = true
+          ensure
+            Thread.current[:mb_sound_plan_replacing] = outer
+            local[node] = true
+            # (a block that raised announces what it changed as before)
+            local.each_key { |n| changed(n, structure: done ? :inputs : true) }
+          end
         end
 
         # The installed Region that computes +node+ (holds it as a member
