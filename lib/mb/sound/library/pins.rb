@@ -75,12 +75,26 @@ module MB
           elsif entry.family == :machine && Drums::Fits::DESIGNS.key?(entry.name)
             # (a fitted design: its method's source, the fitted numbers)
             method_source(Drums::Fits, entry.name)
+          elsif entry.family == :machine && Drums::DnbKick::DESIGNS.key?(entry.name)
+            family_text(Drums::DnbKick)
           elsif %i[generator flow].include?(entry.family)
             # (a shipped generator: its definition and its params' defaults)
             "#{definition_source(entry.location)}\n#{entry.params.values.map(&:to_ruby).join("\n")}\n#{settings_text(s)}"
           elsif s.is_a?(Hash)
             settings_text(s)
           end
+        end
+
+        # What a genre family model (Drums::DnbKick) plays: its constants
+        # without their descriptions, and its methods' sources.
+        def family_text(mod)
+          numbers = (mod.constants(false) - [:DESIGNS]).sort.map { |c|
+            v = mod.const_get(c)
+            v = v.transform_values { |range, center, _| [range, center] } if c == :RAW
+            v = v.transform_values { |macro| macro.except(:about) } if c == :MACROS
+            "#{c}: #{v.inspect}"
+          }
+          (numbers + mod.singleton_methods(false).sort.map { |m| method_source(mod, m) }).join("\n")
         end
 
         # +settings+ as sorted `key: literal` lines.

@@ -1,0 +1,246 @@
+# The drum-and-bass kick family model (Drums::DnbKick): a kit entry and a
+# borrowable design whose raw knobs span a measured family, whose defaults
+# are its center, and whose macro knobs move along it while it stays a DnB
+# kick.
+RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
+  let(:entry) { MB::Sound::L.kit.dnb_kick }
+  let(:one) { MB::Sound.grid(16, kick: 'X...............') }
+
+  # The samples of +node+ for +seconds+, in 800-frame buffers.
+  def collect(node, seconds: 0.5, buffer: 800)
+    out = []
+    total = 0
+    while total < seconds * 48000 && (buf = node.sample(buffer))
+      out << buf.dup
+      total += buf.length
+    end
+    Numo::SFloat.hstack(out)
+  end
+
+  # Coarse genre traits of one hit (the research checks' library version):
+  # the level 250 ms after the hit, the share of the first 80 ms under 50
+  # Hz, and the strongest frequency 20-50 ms in (the body; the family's
+  # shortest kicks are gone by 60 ms).
+  def traits(x)
+    on = (0...x.length).find { |i| x[i].abs > 0.1 * x.abs.max }
+    pk = x.abs.max
+    tail = x[(on + 12000)..].abs.max / pk
+    first = Numo::DFloat.cast(x[on...(on + 3840)])
+    spec = Numo::Pocketfft.rfft(first).abs**2
+    f = Numo::DFloat.new(spec.length).seq * (48000.0 / 3840)
+    sub = spec[f < 50].sum / spec.sum
+    seg = Numo::DFloat.cast(x[(on + 960)...(on + 2400)])
+    m = Numo::Pocketfft.rfft(seg * Numo::DFloat.new(1440).seq.map { |i| Math.sin(Math::PI * i / 1440)**2 }).abs
+    fm = Numo::DFloat.new(m.length).seq * (48000.0 / 1440)
+    body = fm[(fm > 30) & (fm < 400)][m[(fm > 30) & (fm < 400)].max_index]
+    { tail_db: 20 * Math.log10(tail + 1e-12), sub: sub, body: body }
+  end
+
+  it 'is a kit entry with ranged params, the center as defaults, and a code form' do
+    expect(entry).to be_a(MB::Sound::Library::Entry)
+    expect(entry.kind).to eq(:kit)
+    expect(entry.family).to eq(:machine)
+    expect(entry.tags).to include(:dnb, :kick)
+    expect(entry.head_path).to eq('L.kit.dnb_kick')
+    expect(entry.location).to match(%r{\Alib/mb/sound/drums/dnb_kick\.rb:\d+\z})
+
+    params = entry.params
+    expect(params.keys).to eq([:tune, *(described_class::MACROS.keys + described_class::RAW.keys).map { |k| :"kick/#{k}" }, :"kick/level"])
+    params.each_value { |prm| expect(prm.range).to cover(prm.default), prm.name.inspect }
+    described_class::RAW.each do |k, (range, center, about)|
+      expect(range).to cover(center), k.inspect
+      expect(about).to be_a(String)
+    end
+    described_class::MACROS.each do |m, spec|
+      expect(params[:"kick/#{m}"].range).to eq(-1.0..1.0)
+      expect(params[:"kick/#{m}"].default).to eq(0.0)
+      expect(spec[:low]).to be < 0
+      expect(spec[:high]).to be > 0
+      expect(spec[:about]).to be_a(String)
+      expect(spec[:loadings].keys - described_class::RAW.keys).to be_empty
+    end
+
+    # The center has no click (the maintainer: "Basically no click on the kick")
+    expect(described_class::RAW[:attack][1]).to eq(0.0)
+
+    # Songs pin it by its numbers and code
+    text = MB::Sound::Library::Pins.fingerprint_text(entry)
+    expect(text).to include('def layers', '0.9259', 'sustain')
+    expect(text).not_to include('level of the body against the knock')
+    expect(MB::Sound::Library::Pins.fingerprint(entry)).to match(/\A\h{16}\z/)
+
+    expect(MB::Sound::Library.index.find('dnb kick').hits.map(&:entry)).to include(entry)
+    expect(MB::Sound::Library::Audition.kit_rows(entry, MB::Sound::Library::Audition::KIT_DEMO)).to eq(kick: 'x...x...x...x...')
+  end
+
+  it 'plays a short DnB kick at its center, the same through the entry, borrowed, and as the design' do
+    ref = collect(entry.(one, seed: 1))
+    expect(ref.abs.max).to be > 0.2
+    [MB::Sound.kit(one, seed: 1) { borrow :dnb_kick }, described_class.dnb_kick.kit(one, seed: 1)].each do |k|
+      expect((collect(k) - ref).abs.max).to eq(0)
+    end
+    t = traits(ref)
+    expect(t[:tail_db]).to be < -30
+    expect(t[:sub]).to be < 0.4
+    expect(t[:body]).to be_between(40, 180)
+  end
+
+  it 'stays a DnB kick across every macro, and each macro changes the sound' do
+    center = collect(entry.(one, seed: 1))
+    described_class::MACROS.each_key do |m|
+      ends = [-1.0, 1.0].map do |pos|
+        x = collect(entry.(one, seed: 1, kick: { m => pos }))
+        t = traits(x)
+        expect(t[:tail_db]).to be < -30, "#{m} #{pos} tail"
+        expect(t[:sub]).to be < 0.45, "#{m} #{pos} sub"
+        expect(t[:body]).to be_between(35, 200), "#{m} #{pos} body"
+        x
+      end
+      n = [center.length, *ends.map(&:length)].min
+      ends.each { |x| expect((x[0...n] - center[0...n]).abs.max).to be > 0.01, m.inspect }
+    end
+  end
+
+  # Round 8 (the maintainer's "the volume curve is not just a simple
+  # adsr"): an amp envelope, a room, and a compressor, each leaving the
+  # sound alone at its neutral setting.
+  it 'shapes the volume with its amp envelope, room, and compressor, each neutral when off' do
+    off = { env1: 1.0, env2: 1.0, env2_time: 0.5, env3_time: 0.5, room: 0.0, comp_ratio: 1.0 }
+    neutral = collect(entry.(one, seed: 1, kick: off))
+    allow(described_class).to receive(:amp_env).and_return(1)
+    allow(described_class).to receive(:roomed) { |_, x, _| x }
+    allow(described_class).to receive(:compressed) { |x, _| x }
+    bypassed = collect(entry.(one, seed: 1, kick: off))
+    expect((neutral - bypassed).abs.max).to eq(0)
+    RSpec::Mocks.space.reset_all
+
+    rms = ->(x, a, b) { Math.sqrt((Numo::DFloat.cast(x[(a * 48)...(b * 48)])**2).mean) }
+    db = ->(a, b) { 20 * Math.log10(a / b) }
+
+    # a transient falling onto a body 20 dB down (undriven: round 10 put
+    # the envelope before the soft clip, so a driven body is squeezed back
+    # up, as below)
+    clean = off.merge(drive: 0.0)
+    neutral_clean = collect(entry.(one, seed: 1, kick: clean))
+    env = collect(entry.(one, seed: 1, kick: clean.merge(env1: 0.1, env1_time: 0.004, env2: 0.1)))
+    expect(db.(rms.(env, 20, 40), rms.(neutral_clean, 20, 40))).to be < -15
+    expect(db.(rms.(env, 0, 2), rms.(neutral_clean, 0, 2))).to be > -3
+
+    # the room rings past the gate
+    room = collect(entry.(one, seed: 1, kick: off.merge(room: 1.0, room_decay: 0.8)))
+    expect(db.(rms.(room, 150, 250), rms.(neutral, 150, 250) + 1e-9)).to be > 20
+
+    # the compressor lets the first 2 ms through and holds the body down
+    # (measured: 12.8 dB more transient over the body than the center)
+    punch = ->(x) { db.(rms.(x, 0, 2), rms.(x, 10, 30)) }
+    comp = collect(entry.(one, seed: 1, kick: off.merge(comp_ratio: 20.0, comp_threshold: -30.0, comp_attack: 0.0005)))
+    expect(punch.(comp) - punch.(neutral)).to be > 8
+  end
+
+  # Round 11: no compressor makeup (round 8's half makeup lifted the
+  # center's one-shots to 1.35), and a transient shaper on the combined
+  # layers, neutral at 0 dB.
+  it 'stays under full scale at the center and every macro end' do
+    ([{}] + described_class::MACROS.keys.flat_map { |m| [{ m => -1.0 }, { m => 1.0 }] }).each do |k|
+      expect(collect(entry.(one, seed: 1, kick: k)).abs.max).to be < 1.0, k.inspect
+    end
+  end
+
+  it 'shapes the combined attack with shape_attack and leaves the sound alone at 0 dB' do
+    neutral = collect(entry.(one, seed: 1))
+    allow(described_class).to receive(:reshaped) { |x, _| x }
+    bypassed = collect(entry.(one, seed: 1))
+    RSpec::Mocks.space.reset_all
+    expect((neutral - bypassed).abs.max).to eq(0)
+
+    rms = ->(x, a, b) { Math.sqrt((Numo::DFloat.cast(x[(a * 48)...(b * 48)])**2).mean) }
+    punch = ->(x) { 20 * Math.log10(rms.(x, 0, 5) / rms.(x, 30, 60)) }
+    up = collect(entry.(one, seed: 1, kick: { shape_attack: 9.0 }))
+    down = collect(entry.(one, seed: 1, kick: { shape_attack: -9.0 }))
+    expect(punch.(up) - punch.(neutral)).to be > 3
+    expect(punch.(down) - punch.(neutral)).to be < -3
+  end
+
+  # Round 10 (his note: the clipped-sine body after the attack "seems a
+  # bit detached ... like it's unnatural and couldn't have been caused by
+  # the attack"): the amp envelope comes before the soft clip, so a driven
+  # body's harmonics fall with its level instead of keeping the attack's
+  # clipped timbre.
+  it 'drives the soft clip through the amp envelope, so a fading body cleans up' do
+    k = { drive: 2.0, knock: 0.0, snap: 0.0, tick: 0.0, room: 0.0, comp_ratio: 1.0, glide: 0.0, tune: 60.0, decay: 2.0, length: 0.5, jump: 0.0,
+          bits: 16.0, rate: 48000.0, env1: 1.0, env1_time: 0.01, env2: 0.05, env2_time: 0.2, env3_time: 0.2 }
+    x = Numo::DFloat.cast(collect(entry.(one, seed: 1, kick: k)))
+    harm = lambda do |a, b|
+      seg = x[(a * 48)...(b * 48)]
+      p = Numo::Pocketfft.rfft(seg * Numo::DFloat.new(seg.length).seq.map { |i| Math.sin(Math::PI * i / seg.length)**2 }).abs**2
+      f = Numo::DFloat.new(p.length).seq * (48000.0 / seg.length)
+      10 * Math.log10(p[(f > 150) & (f < 1500)].sum / p[(f > 40) & (f < 90)].sum)
+    end
+    # the third and higher harmonics of the 60 Hz body: strong while loud,
+    # down once faded (measured: 7.5 dB; with the envelope after the clip,
+    # round 9's order, they held within 0.2 dB)
+    expect(harm.(5, 25) - harm.(150, 200)).to be > 5
+  end
+
+  # Round 10: room_tone highpasses the room ("a deep kick high-passed into
+  # a higher-pitched room tone").
+  it 'highpasses its room with room_tone' do
+    k = { room: 1.0, room_decay: 0.8, length: 0.05, snap: 0.0, tick: 0.0, comp_ratio: 1.0, bits: 16.0, rate: 48000.0 }
+    low = ->(x) { y = MB::Sound::Filter::Cookbook.new(:lowpass, 48000, 150, quality: 0.7).process(x.dup)[(100 * 48)...(300 * 48)]; Math.sqrt((Numo::DFloat.cast(y)**2).mean) }
+    whole = collect(entry.(one, seed: 1, kick: k))
+    thin = collect(entry.(one, seed: 1, kick: k.merge(room_tone: 800.0)))
+    expect(20 * Math.log10(low.(thin) / low.(whole))).to be < -15
+  end
+
+  # Round 9 (his note on a hit: "none of them reproduced the sharp
+  # click/beater hit"): the beater click is a band-passed noise burst that
+  # lands attack_delay after the hit and is gone a few ms later.
+  it 'plays its beater click attack_delay after the hit, band-passed, and nothing at attack 0' do
+    dry = { snap: 0.0, tick: 0.0, room: 0.0, comp_ratio: 1.0, bits: 16.0, rate: 48000.0 }
+    hi = ->(x) { MB::Sound::Filter::Cookbook.new(:highpass, 48000, 2500, quality: 0.7).process(x.dup) }
+    rms = ->(x, a, b) { Math.sqrt((Numo::DFloat.cast(x[(a * 48).round...(b * 48).round])**2).mean) }
+    off = collect(entry.(one, seed: 1, kick: dry.merge(attack: 0.0)))
+    on = collect(entry.(one, seed: 1, kick: dry.merge(attack: 0.8, attack_tone: 0.6, attack_decay: 0.002, attack_delay: 0.004)))
+    n = [off.length, on.length].min
+    diff = on[0...n] - off[0...n]
+    # nothing before the delay, a burst right after it, gone 20 ms later
+    expect(rms.(diff, 0, 3.5)).to be < 1e-6
+    expect(rms.(hi.(diff), 4, 6)).to be > 0.05
+    expect(rms.(diff, 25, 40)).to be < rms.(diff, 4, 6) * 0.01
+    # attack 0 leaves the body alone, whatever the beater's other settings
+    other = collect(entry.(one, seed: 1, kick: dry.merge(attack: 0.0, attack_tone: 0.9, attack_decay: 0.01, attack_delay: 0.006)))
+    expect((other[0...n] - off[0...n]).abs.max).to eq(0)
+  end
+
+  # Round 9: his short knocks are a quiet low fundamental under a loud,
+  # short upper mode; body_level sets the body against the knock.
+  it 'scales the body against the knock with body_level' do
+    base = { knock: 0.0, snap: 0.0, tick: 0.0, room: 0.0, comp_ratio: 1.0, drive: 0.0, bias: 0.0, bits: 16.0, rate: 48000.0 }
+    full = collect(entry.(one, seed: 1, kick: base))
+    quiet = collect(entry.(one, seed: 1, kick: base.merge(body_level: 0.1)))
+    ratio = Math.sqrt((Numo::DFloat.cast(quiet)**2).sum / (Numo::DFloat.cast(full)**2).sum)
+    expect(ratio).to be_within(0.03).of(0.1)
+  end
+
+  it 'keeps macro moves inside each raw knob range, numbers and nodes alike' do
+    hit = Struct.new(:knobs) do
+      def [](k) = knobs.fetch(k)
+    end
+    defaults = described_class::RAW.to_h { |k, (_, c, _)| [k, c] }
+    described_class::MACROS.each_key do |m|
+      [-1.0, 1.0].each do |pos|
+        s = described_class.settings(hit.new(defaults.merge(described_class::MACROS.to_h { |k, _| [k, k == m ? pos : 0.0] })))
+        s.each { |k, v| expect(described_class::RAW[k][0]).to cover(v), "#{m} #{pos} #{k}" }
+      end
+    end
+    s = described_class.settings(hit.new(defaults.merge(described_class::MACROS.to_h { |k, _| [k, 0.0] })))
+    expect(s).to eq(defaults)
+  end
+
+  it 'records, saves, and loads as kit { borrow :dnb_kick }' do
+    k = entry.(one, seed: 1)
+    expect(k.to_ruby).to include('{ borrow :dnb_kick }')
+    loaded = MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(k))
+    expect((collect(loaded) - collect(entry.(one, seed: 1))).abs.max).to eq(0)
+  end
+end
