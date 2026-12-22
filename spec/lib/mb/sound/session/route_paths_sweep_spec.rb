@@ -6,8 +6,8 @@
 # each holding the value it was turned to.  A kit names a voice's cells
 # alike whichever voices a scene builds.
 #
-# The quick tier runs a few entries; the slow tier (SLOW=1) every shipped
-# instrument and kit.
+# The quick tier runs a few entries; the slow tier (SLOW=1) a sample of every
+# shipped instrument and kit, rake spec:sweeps all of them (SweepSample).
 RSpec.describe('route paths: every library entry names its cells alike by script and by document', :aggregate_failures) do
   ROUTE_RIFF = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop.named(:riff)
   ROUTE_GRID = MB::Sound.grid(16, kick: 'x...x...', snare: '....x...', closed_hat: 'x.x.x.x.').loop.named(:beat)
@@ -60,54 +60,53 @@ RSpec.describe('route paths: every library entry names its cells alike by script
 
   [[true, {}], [false, { slow: true }]].each do |quick, tags|
     describe(quick ? 'a few entries' : 'every shipped instrument and kit', **tags) do
-      entries(quick).uniq(&:name).each do |entry|
-        [0.37, 0.63].each do |at|
-          it "#{entry.head_path}: by script and by document, turned to #{at}" do
-            clip = clip_for(entry)
-            s = session
-            begin
-              MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, clip, entry); MB::Sound.bg(:x, clip) }
-              8.times { s.process_buffer }
-            rescue MB::Sound::Arrangement::PatchCheck::PatchError => e
-              raise unless e.message.include?('SourceMismatch')
-              skip "#{entry.head_path} plays drum voices a note clip can't reach"
-            end
-            script = cells(s)
-            # (every cell turned to +at+ of its range, or held at the code's
-            # number where its range is one point)
-            turned = {}
-            MB::Sound::Session.with_context(session: s) do
-              script.each_key do |p|
-                k = s.knob_named(:"x/#{p}")
-                v = k.spec.value(at) rescue next
-                next unless v.is_a?(Numeric) && v.finite?
-                begin
-                  s.turn(k.name, v, smooth: 0)
-                rescue MB::Sound::Param::Error
-                  s.turn(k.name, 5.n16, smooth: 0) # (a tempo-length time takes lengths)
-                  v = 5 / 16.0
-                end
-                turned[p] = k.stepped_value(k.spec.clamp(v))
-              end
-            end
-            4.times { s.process_buffer }
-            text = MB::Sound::GraphIO.dump(s.arrangement, name: 'route_sweep')
-            s.close
-
-            l = session
-            MB::Sound::Session.with_context(session: l) { MB::Sound::GraphIO.load(text, session: l) }
-            MB::Sound::Session.with_context(session: l) { MB::Sound.bg(:x, clip) }
-            8.times { l.process_buffer }
-            loaded = cells(l)
-            expect(l.container?(:x).mismatches.map(&:to_s)).to eq([]), entry.head_path
-            expect(loaded.keys.sort).to eq(script.keys.sort), entry.head_path
-            loaded.each do |p, (w, v)|
-              next unless script.key?(p)
-              expect(w).to be_within(1e-9 * [w.abs, 1].max).of(script[p][0]), "#{entry.head_path} x/#{p} written"
-              expect(v).to be_within(1e-6 * [v.abs, 1].max).of(turned[p]), "#{entry.head_path} x/#{p} value" if turned.key?(p)
-            end
-            l.close
+      rows = entries(quick).uniq(&:name).product([0.37, 0.63])
+      SweepSample.rows(rows, daily: quick ? rows.length : 0, full: 40) do |(entry, at), _i, tier|
+        it "#{entry.head_path}: by script and by document, turned to #{at}", **tier do
+          clip = clip_for(entry)
+          s = session
+          begin
+            MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, clip, entry); MB::Sound.bg(:x, clip) }
+            8.times { s.process_buffer }
+          rescue MB::Sound::Arrangement::PatchCheck::PatchError => e
+            raise unless e.message.include?('SourceMismatch')
+            skip "#{entry.head_path} plays drum voices a note clip can't reach"
           end
+          script = cells(s)
+          # (every cell turned to +at+ of its range, or held at the code's
+          # number where its range is one point)
+          turned = {}
+          MB::Sound::Session.with_context(session: s) do
+            script.each_key do |p|
+              k = s.knob_named(:"x/#{p}")
+              v = k.spec.value(at) rescue next
+              next unless v.is_a?(Numeric) && v.finite?
+              begin
+                s.turn(k.name, v, smooth: 0)
+              rescue MB::Sound::Param::Error
+                s.turn(k.name, 5.n16, smooth: 0) # (a tempo-length time takes lengths)
+                v = 5 / 16.0
+              end
+              turned[p] = k.stepped_value(k.spec.clamp(v))
+            end
+          end
+          4.times { s.process_buffer }
+          text = MB::Sound::GraphIO.dump(s.arrangement, name: 'route_sweep')
+          s.close
+
+          l = session
+          MB::Sound::Session.with_context(session: l) { MB::Sound::GraphIO.load(text, session: l) }
+          MB::Sound::Session.with_context(session: l) { MB::Sound.bg(:x, clip) }
+          8.times { l.process_buffer }
+          loaded = cells(l)
+          expect(l.container?(:x).mismatches.map(&:to_s)).to eq([]), entry.head_path
+          expect(loaded.keys.sort).to eq(script.keys.sort), entry.head_path
+          loaded.each do |p, (w, v)|
+            next unless script.key?(p)
+            expect(w).to be_within(1e-9 * [w.abs, 1].max).of(script[p][0]), "#{entry.head_path} x/#{p} written"
+            expect(v).to be_within(1e-6 * [v.abs, 1].max).of(turned[p]), "#{entry.head_path} x/#{p} value" if turned.key?(p)
+          end
+          l.close
         end
       end
 
@@ -117,7 +116,7 @@ RSpec.describe('route paths: every library entry names its cells alike by script
       # alone, the short one must still load as itself: train 127)
       it 'a path that ends a longer one, turned alone, loads as itself' do
         found = 0
-        instruments.each do |entry|
+        SweepSample.take(instruments, quick ? 99 : 25).each do |entry|
           s = session
           begin
             MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, ROUTE_RIFF, entry); MB::Sound.bg(:x, ROUTE_RIFF) }
@@ -150,7 +149,7 @@ RSpec.describe('route paths: every library entry names its cells alike by script
           want.each { |p, (_, v)| expect(got.fetch(p)[1]).to be_within(1e-6 * [v.abs, 1].max).of(v), "#{entry.head_path} x/#{p}" }
           l.close
         end
-        expect(found).to be > (quick ? 2 : 15)
+        expect(found).to be > (quick || !SweepSample::WHOLE ? 2 : 15)
       end
 
       entries(quick).select { |e| e.kind == :kit && e.params.keys.any? { |k| k.to_s.start_with?('snare/') } }.uniq(&:name).each do |entry|
@@ -200,8 +199,8 @@ RSpec.describe('route paths: every library entry names its cells alike by script
     end
 
     require File.expand_path('../../../../../bin/save_presets.rb', __dir__)
-    MB::Sound::LIBRARY_PRESET_SETS.each do |name, (script, setup, form, form_options, _)|
-      it "#{name}: the same cells on the same nodes", **(name == :night_bus ? {} : { slow: true }) do
+    SweepSample.rows(MB::Sound::LIBRARY_PRESET_SETS.to_a, daily: 0, full: 1) do |(name, (script, setup, form, form_options, _)), _i, tier|
+      it "#{name}: the same cells on the same nodes", **(name == :night_bus ? { swept: true } : tier) do
         require File.expand_path("../../../../../#{script}", __dir__)
         file = MB::Sound.library_preset_file(MB::Sound::GraphIO.library_presets_dir, name)
         direct = set_cells(->(_s) { MB::Sound.public_send(setup); MB::Sound.public_send(form, **form_options) })

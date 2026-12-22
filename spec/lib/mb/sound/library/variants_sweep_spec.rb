@@ -89,8 +89,9 @@ RSpec.describe('with on every library entry: its paths resolve', :aggregate_fail
 
   [[true, {}], [false, { slow: true }]].each do |quick, tags|
     describe(quick ? 'a few entries' : 'every shipped instrument and kit', **tags) do
-      entries(quick).uniq(&:name).each do |entry|
-        it "#{entry.head_path}: with names its panel and named nodes, playing as the entry" do
+      rows = entries(quick).uniq(&:name)
+      SweepSample.rows(rows, daily: quick ? rows.length : 0, full: 40) do |entry, _i, tier|
+        it "#{entry.head_path}: with names its panel and named nodes, playing as the entry", **tier do
           begin
             paths = paths_of(entry)
           rescue MB::Sound::Arrangement::PatchCheck::PatchError => e
