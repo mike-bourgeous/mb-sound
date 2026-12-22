@@ -196,6 +196,7 @@ module MB::Sound
     tine_crunch: 3.5,
     tine_piano: 2.7,
     vinyl_specks: 12.8,
+    warm_sub: -2.6,
     window_rain: 17.0,
     wobble_bass: -0.8,
   }.freeze

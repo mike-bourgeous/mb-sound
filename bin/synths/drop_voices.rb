@@ -17,6 +17,7 @@
 #   growl_bass   FM and vowels that open and close once a note; lean on it to hold it open
 #   wobble_bass  a filter wobble in time; the wheel shifts it to x2, x3, x4
 #   donk         a hollow woody FM knock for offbeats; hit it harder, it bites
+#   warm_sub     a clean sine that blooms harmonics; lean on it and it hums
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -43,6 +44,9 @@ module MB::Sound
 
   # Exactly three times a pitch, in semitones.
   DROP_THREE = 12 * Math.log2(3)
+
+  # Exactly five times a pitch, in semitones.
+  DROP_FIVE = 12 * Math.log2(5)
 
   # Exactly seven times a pitch, in semitones.
   DROP_SEVEN = 12 * Math.log2(7)
@@ -175,6 +179,32 @@ module MB::Sound
           op = f.sine.pm((pipe + tick).radians)
           amp = v.amp_env(0.001, k[:decay], 0.0, k[:release], gm: false)
           ((op + f.transpose(-12).sine * k[:body]) * amp * k[:drive]).softclip(0.5, 0.95) * k[:drive] ** -0.6
+        }
+      },
+    },
+
+    warm_sub: {
+      about: 'A warm sub: one clean sine whose second to fifth harmonics bloom after the note starts, so it speaks on small ' \
+             'speakers while the low end stays pure; it keeps its power as it warms, harder notes are warmer, and the mod ' \
+             'wheel or aftertouch turns it into a hum',
+      tags: %i[bass sub mono warm clean],
+      knobs: {
+        warmth: [0.5, 0.0..1.0, 'Level of the harmonics (0: a pure sine)'],
+        bloom: [0.12, 0.005..1.5, 'Seconds the harmonics take to rise after a note starts'],
+        glide: [0.05, 0.0..0.5, 'Glide in seconds into a note that overlaps or touches the last one'],
+        attack: [0.006, 0.002..0.5, 'Attack in seconds'],
+        release: [0.08, 0.01..2.0, 'Release in seconds'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 1, legato: :touching) { |v|
+          f = v.hz.glide(k[:glide], legato: true)
+          amp = v.amp_env(k[:attack], 0.4, 0.9, k[:release], gm: false).legato
+          rise = v.env(k[:bloom], 0.9, 0.6, k[:release], gm: false).no_velocity
+          lean = (v.mod + v.aftertouch).aclip(0, 1)
+          hum = (k[:warmth] * (v.velocity * 0.8 + 0.4) + lean * 0.6) * rise
+          upper = f.transpose(12).sine.free * 0.8 + f.transpose(DROP_THREE).sine.free * 0.6 +
+                  (f.transpose(24).sine.free * 0.6 + f.transpose(DROP_FIVE).sine.free * 0.45) * hum
+          (f.sine.free + upper * hum) * (hum * hum + 1) ** -0.5 * amp
         }
       },
     },
