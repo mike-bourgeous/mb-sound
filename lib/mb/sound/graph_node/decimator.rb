@@ -48,6 +48,20 @@ module MB
         # (a jittered decimator draws per held step: #node_traits)
         node_traits memory: :short, random: false
 
+        # Declared parameters (live knobs M5; GraphNode::Declared).
+        include Declared
+        param :rate, -> { (20.0.hz..48000.0.hz).at(8000.0.hz) }, role: :tone, place: { nil => 0, crush: :rate, bitcrush: :rate }, description: 'Hold rate',
+          write: ->(n) { @rate = setting_node(n) }
+        param :mix, -> { (0.0..1.0).at(1.0) }, role: :mix, description: 'Crushed share (1: all crushed)', write: ->(n) { @mix = setting_node(n) }
+        param :jitter, -> { (0.0..MAX_JITTER).at(0.0) }, role: :mod, deliver: true, description: 'Random variation of each hold period',
+          read: -> { @jitter if holds? }, write: ->(v) { @jitter = v }
+        option :interpolation, -> { INTERPOLATION.keys }, role: :tone, description: 'Holds each sample, or a line to the next',
+          read: -> { @interpolation if holds? }, write: ->(m) { @interpolation = m; @mode = INTERPOLATION[m] }
+        exempt :seed, 'a new seed is a new take'
+
+        # True if it holds samples (a Crusher may only round them).
+        def holds? = true
+
         # The largest jitter (each period may shrink or grow by this
         # fraction).
         MAX_JITTER = 0.95
@@ -112,7 +126,8 @@ module MB
           @mix = mix.is_a?(Numeric) ? mix.to_f : mix.get_sampler
           @rate = rate.is_a?(Numeric) ? rate.to_f : rate.get_sampler
           @jitter = jitter.to_f
-          @seed = @jitter > 0 ? (seed.nil? ? MB::Sound.next_seed : Integer(seed)) : nil
+          @draws = @jitter > 0 # (#node_traits: as the code gave it, whatever turns)
+          @seed = seed.nil? ? (MB::Sound.next_seed if @jitter > 0) : Integer(seed) # (a given one waits for the jitter to turn up)
           @sample_rate = (sample_rate || input.sample_rate).to_f
           @buf = nil
           @node_type_name = 'Decimator'
@@ -161,6 +176,14 @@ module MB
 
         # +data+ (a setting read from +node+ for +n+ samples), or the number
         # +node+ held for the whole buffer (Held.exact_value).
+        # Node +n+ for a setting: a cell's reader as it is (a plan reads it as
+        # its number).
+        private def setting_node(n)
+          n = n.get_sampler unless n.is_a?(Knob::Reader)
+          n.sample_rate = @sample_rate if n.sample_rate != @sample_rate
+          n
+        end
+
         private def held_or(data, node, n)
           return data unless data.is_a?(Numo::NArray) && data.length >= n
 
@@ -198,7 +221,7 @@ module MB
         # rendering, so it keeps sleepers awake (+random: :blocks+;
         # delay-sleep-1).  Without jitter it draws nothing.
         def node_traits
-          @jitter > 0 ? NodeTraits.variant(self.class, random: :blocks) : self.class.node_traits
+          @draws ? NodeTraits.variant(self.class, random: :blocks) : self.class.node_traits
         end
 
         # Plan layer (see MB::Sound::Plan and Plan::Op::Decimate): the hold
