@@ -1653,6 +1653,15 @@ module MB
         # takes this span's controls)
         dispatch_controls(@frame, count) unless @knobs.empty?
 
+        # (a reused copy, taken under the lock: every span; dropouts-2)
+        players = (@span_player_list ||= [])
+        @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
+        @span_players = players # for Strip#asleep_reads
+        @span_graphs = nil
+        # Graphs waiting to start keep in step with shared nodes (see Strip;
+        # before the knobs, whose cables read some)
+        catch_up_waiting(players)
+
         # Knobs move before anything reads them (see Knobs)
         advance_knobs(@frame, count) unless @knobs.empty?
         # Clocks: tempo points and variable-speed cells (see Clocks)
@@ -1668,14 +1677,6 @@ module MB
 
         # Held places stay held, graphs started meanwhile too
         hold_timeline_nodes if paused
-
-        # (a reused copy, taken under the lock: every span; dropouts-2)
-        players = (@span_player_list ||= [])
-        @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
-        @span_players = players # for Strip#asleep_reads
-        @span_graphs = nil
-        # Graphs waiting to start keep in step with shared nodes (see Strip)
-        catch_up_waiting(players)
 
         mix = span_mix(count)
         begin_cue_span(count)

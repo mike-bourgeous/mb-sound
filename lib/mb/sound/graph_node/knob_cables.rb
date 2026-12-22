@@ -197,6 +197,13 @@ module MB
           set
         end
 
+        # Brings the cables up to where their sources are (Cable#catch_up) if
+        # this knob missed spans before +frame+: it was gone from the Session
+        # (`untrack`, then `undo`).  Called between spans.
+        def catch_up_cables(frame)
+          @broadcast.each(&:catch_up) if @broadcast && @next_frame && @next_frame < frame
+        end
+
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
           unless cable.member?
@@ -292,6 +299,7 @@ module MB
           b = @cables&.reject(&:member?)
           @broadcast = b.nil? || b.empty? ? nil : b
           @span_frame = nil
+          Knob.cable_changes += 1
         end
 
         # +out+ (a span's value: a Float or a frozen buffer) moved by the

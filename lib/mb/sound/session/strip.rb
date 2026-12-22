@@ -206,6 +206,7 @@ module MB
           @mute_groups = {}
           @landing_frame = nil
           @landing = nil
+          @cable_reads = nil
           @kept_graphs = {}.compare_by_identity
           @waiting_graphs = {}.compare_by_identity
           @graph_node_sets = {}.compare_by_identity # (#graph_node_set)
@@ -358,7 +359,8 @@ module MB
           graphs = span_graphs
           structure = GraphNode.structure_changes
           cache = p.asleep_reads
-          return cache[5] if cache && cache[0].equal?(graphs) && cache[1] == structure && cache[2].current?
+          cables = cable_reads(structure)
+          return cache[6] if cache && cache[0].equal?(graphs) && cache[1] == structure && cache[2].current? && cache[5].equal?(cables)
 
           input = p.input
           counts, members = asleep_index(graphs, structure)
@@ -375,8 +377,8 @@ module MB
           # `x * 0.1 + lfo * 0.1` while another played `x` left its own
           # `lfo` branch unread, and unmuting it after a second raised
           # BranchBufferOverflow
-          qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) } }
-          followed = cache && cache[0].equal?(graphs) && followed_asleep_reads(cache, input, structure)
+          qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) } }
+          followed = cache && cache[0].equal?(graphs) && cache[5].equal?(cables) && followed_asleep_reads(cache, input, structure)
           if followed
             branches, watch, tees, gone = followed
             candidates = cache[4].reject { |n| gone&.key?(n) || tees.key?(n.owner_tee) }
@@ -403,7 +405,7 @@ module MB
           end
 
           # (shared last: specs read it as #last)
-          p.asleep_reads = [graphs, structure, watch, branches, candidates, shared]
+          p.asleep_reads = [graphs, structure, watch, branches, candidates, cables, shared]
           shared
         end
 
@@ -420,6 +422,23 @@ module MB
           set.empty? ? counts : counts.merge(set.each_key.to_h { |b| [b.__id__, 1] })
         end
         public :read_now
+
+        # The Tee branches that knobs' live cables read (identity Hash): their
+        # sources are in no player's graph.  A track that read an LFO also
+        # wired to a knob of another stopped reading it while muted, and
+        # stopped the player as it came back.  The same Hash while nothing
+        # changed.
+        def cable_reads(structure)
+          c = @cable_reads
+          changes = GraphNode::Knob.cable_changes
+          return c[3] if c && c[0] == structure && c[1] == changes && c[2] == @knob_generation
+
+          set = {}.compare_by_identity
+          @knob_lock.synchronize { @knobs.each_value { |k| k.cable_branches(set) } }
+          set = c[3] if c && c[3].length == set.length && set.each_key.all? { |b| c[3].key?(b) }
+          @cable_reads = [structure, changes, @knob_generation, set]
+          set
+        end
 
         # For #asleep_reads: what changed for +cache+ (a graph's last
         # [graphs, structure, watch, branches, candidates, shared]) if the
@@ -632,6 +651,7 @@ module MB
           holders.select! { |p| (c = p.asleep_reads) && c[0].equal?(graphs) && c[1] == structure && c[2].current? }
           return if holders.empty?
 
+          cables = cable_reads(structure)
           walk = ->(g) { walked[g] ||= g.graph(include_tees: true) }
           members = {}.compare_by_identity
           graphs.each { |g| members[g] = true }
@@ -649,12 +669,12 @@ module MB
             mine = members.key?(input)
             other = ->(n) { id = n.__id__; (counts[id] || 0) - (mine && own_set[id] ? 1 : 0) > 0 }
             shared = own.select { |n|
-              n.is_a?(GraphNode::Tee::Branch) && n.reader && !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) }
+              n.is_a?(GraphNode::Tee::Branch) && n.reader && !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) }
             }
             upstream = {}
             shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
             shared.reject! { |n| upstream[n.__id__] }
-            cached = p.asleep_reads[5]
+            cached = p.asleep_reads[6]
             next if cached.map(&:__id__).sort == shared.map(&:__id__).sort
 
             raise UnannouncedStructureChange,

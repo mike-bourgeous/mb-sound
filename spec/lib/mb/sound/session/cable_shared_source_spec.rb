@@ -127,4 +127,59 @@ RSpec.describe 'live cables that share a source', :aggregate_failures do
     cable.catch_up
     expect(b.unread).to eq(2400)
   end
+
+  # (a new track moves to where the cable is before the cable reads the block)
+  it 'starts a track and a cable at one place in an LFO' do
+    s = session
+    count = 0
+    ramp = MB::Sound::GraphNode::ProcNode.new(0.constant, sample_rate: 48000) { |b| (Numo::DFloat.new(b.length).seq + count).tap { count += b.length } }
+    half = ramp * 1.0
+    place = {}
+    run(s, -> { bg :l, (ramp * 1e-12).proc { |b| place[:l] = (b.to_a.last * 1e12).round; b } })
+    run(s, -> { wire :a, half, 1e-9 })
+    allow(s.knob_named(:a).cables[0].source).to receive(:sample).and_wrap_original { |m, n| m.call(n).tap { |b| place[:a] = b.to_a.last.round } }
+    play(s, 5)
+    expect(place).to eq(l: 3999, a: 3999)
+  end
+
+  # (what a knob's cable reads is in no player's graph: the muted track read
+  # the LFO no more, and overflowed as it came back; the knob of an untracked
+  # one read nothing)
+  rests = {
+    'the track that reads it muted' => ['mute :p, fade: 0', 'unmute :p, fade: 0'],
+    'its track muted, then the cable' => ["mute :k; mute :'k/lp4/cutoff/lfo'", "unmute :'k/lp4/cutoff/lfo'; unmute :k"],
+    'both tracks and the cable muted' => ["mute :p, fade: 0; mute :k; mute :'k/lp4/cutoff/lfo'", "unmute :p, fade: 0; unmute :k; unmute :'k/lp4/cutoff/lfo'"],
+    'the track with the cable untracked, then back with undo' => ['untrack :k', 'undo'],
+  }
+  rests.each do |name, (rest, back)|
+    it "plays an LFO in step in a track and a cable after two seconds with #{name}" do
+      # (a plan that fused the LFO says so as it is wired, and is made again)
+      enabled = MB::Sound::Plan.enabled
+      MB::Sound::Plan.enabled = false
+      heard = [0.3, 2.0].map { |seconds|
+        MB::Sound.rewind
+        MB::Sound.seed(1)
+        s = @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, raise_errors: true)
+        lfo = 1.7.hz.lfo
+        # (each place in the LFO, as numbers: p's buffer and the cable's)
+        places = {}
+        run(s, -> { track(:k, seq(48).loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(700) * v.amp_env(0.01, 0.1, 0.5, 0.05) } }; bg :k })
+        run(s, -> { bg :p, (lfo * 0.02).proc { |b| places[:p] = b.to_a.last / 0.02; b } })
+        play(s, 5)
+        run(s, -> { wire :'k/lp4/cutoff', lfo, 1.oct })
+        cable = s.knob_named(:'k/lp4/cutoff').cables[0]
+        allow(cable.source).to receive(:sample).and_wrap_original { |m, n| m.call(n).tap { |b| places[:cable] = b.to_a.last } }
+        play(s, 10)
+        MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(rest) }
+        play(s, (seconds * 60).round)
+        MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(back) }
+        play(s, 150) # (untrack's undo starts at the bar)
+        s.close
+        places
+      }
+      heard.each { |h| expect(h[:p]).to be_within(1e-4).of(h[:cable]) }
+    ensure
+      MB::Sound::Plan.enabled = enabled
+    end
+  end
 end
