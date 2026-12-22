@@ -35,6 +35,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     'MB::Sound::GraphNode::MapNode' => { spelling: nil, arithmetic: nil, branch: nil },
     'MB::Sound::GraphNode::FilterBank' => { bands: nil, 'band.ratio': :ratio },
     'MB::Sound::GraphNode::Integral' => { range: :low },
+    'MB::Sound::GraphNode::Wavesets' => { band: :band_low },
     'MB::Sound::GraphNode::Within' => { range: :low },
     'MB::Sound::GraphNode::SampleHold' => { range: :low },
     'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
@@ -44,6 +45,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   # Not declared yet, by class (live knobs M5's sweep empties this).
   PENDING = YAML.load(<<~YAML).transform_values { |v| v.split.map(&:to_sym) }.freeze
     MB::Sound::GraphNode::DbShaper: point.level
+    MB::Sound::GraphNode::Wavesets: shuffle shuffle_span shuffle_max average divide replace interpolate group min max hysteresis stretch
     MB::Sound::Envelope: release_at loop hold sensitivity velocity_range velocity_scale legato octaves retrigger hold_last gate trigger velocity choke lift
     MB::Sound::Notes::Glide: from overshoot shape cycles legato resume marks
     MB::Sound::Tone: wave_type frequency amplitude phase width phase_mod feedback feedback_gain gain reset noise sync sync_ratio soft_sync keep_dc clean free keep_feedback feedback_dc pivot interpolation scan_wrap random_phase start_cycles fm_index seed noise_seed table lock
@@ -103,7 +105,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     MB::Sound::GraphNode::RoomSmash
     MB::Sound::GraphNode::Rotary
     MB::Sound::GraphNode::TapeEcho
-    MB::Sound::GraphNode::TornWoofer
     MB::Sound::Sample::Lofi
     MB::Sound::Struck
   ].freeze

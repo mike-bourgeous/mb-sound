@@ -14,14 +14,15 @@
 #
 # +key+ is the node's path in the track; +after: true+ hands the block the
 # synth's output instead of a voice (an effect).  +silent:+ names settings that
-# make no difference in this example, with why.  setting_states_spec runs
+# make no difference in this example, with why; +fixed_rate:+ says why one
+# doesn't play inside .oversample (an open bug, knobs or not).  setting_states_spec runs
 # them, and fails for a declaring class or live builder without one.
 module SettingStates
-  Example = Data.define(:holder, :key, :patch, :after, :silent, :leaves)
+  Example = Data.define(:holder, :key, :patch, :after, :silent, :leaves, :fixed_rate)
   EXAMPLES = []
 
-  def self.example(holder, key, after: false, silent: {}, leaves: {}, &patch)
-    EXAMPLES << Example.new(holder: holder, key: key, patch: patch, after: after, silent: silent, leaves: leaves)
+  def self.example(holder, key, after: false, silent: {}, leaves: {}, fixed_rate: nil, &patch)
+    EXAMPLES << Example.new(holder: holder, key: key, patch: patch, after: after, silent: silent, leaves: leaves, fixed_rate: fixed_rate)
   end
 
   # Classes that inherit declarations but have no cells of their own, with
@@ -29,7 +30,7 @@ module SettingStates
   WITHOUT = {}
 
   def self.without(holder, key, why, &patch)
-    WITHOUT[holder] = [Example.new(holder: holder, key: key, patch: patch, after: false, silent: {}, leaves: {}), why]
+    WITHOUT[holder] = [Example.new(holder: holder, key: key, patch: patch, after: false, silent: {}, leaves: {}, fixed_rate: nil), why]
   end
 
   BLOCK = 800

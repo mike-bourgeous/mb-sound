@@ -30,7 +30,7 @@ RSpec.describe('every declared setting, in every state a live number has', :aggr
 
   examples.each do |e|
     # (in a voice, plain; inside .oversample; planned and unplanned)
-    [false, true].each do |over|
+    [false, *(true unless e.fixed_rate)].each do |over|
       it "#{e.holder} (#{e.key})#{' inside .oversample' if over}", slow: over, render_budget: { seconds: 900, reason: 'every setting through every state, three times' } do
         code = SettingStates.code(e, oversample: over)
         (ref,), = SettingStates.play(code, [[SettingStates::LOOP, nil]], cells: false)
