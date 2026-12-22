@@ -59,8 +59,10 @@ module MB
           end
 
           # A track's pages by section: { section => [Page, ...] }, frozen.
-          # +index+ the places of each knob (#places).
-          Table = Data.define(:pages, :index) do
+          # +index+ the places of each knob (#places); +second+ the row (an
+          # index of the info's nodes) whose settings ENV's columns 1-4 are,
+          # or nil.
+          Table = Data.define(:pages, :index, :second) do
             # Section +sec+'s pages ([] for none).
             def section(sec) = pages.fetch(sec, NO_PAGES)
 
@@ -73,7 +75,7 @@ module MB
           end
 
           NO_PAGES = [].freeze
-          EMPTY = Table.new(pages: {}.freeze, index: {}.freeze)
+          EMPTY = Table.new(pages: {}.freeze, index: {}.freeze, second: nil)
 
           # The envelope stages, by column.
           STAGES = %i[attack decay sustain release].freeze
@@ -136,7 +138,7 @@ module MB
             end
             index = {}
             pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
-            Ractor.make_shareable(Table.new(pages: pages, index: index))
+            Ractor.make_shareable(Table.new(pages: pages, index: index, second: b.second))
           end
 
           # A page's +title+ with its section's before it ("AMP ENV"; FILTER's
@@ -150,6 +152,9 @@ module MB
 
           # Works a track's Table out (see Slots).
           class Builder
+            # The row of the envelope on ENV's columns 1-4 (#env_page).
+            attr_reader :second
+
             def initialize(info, session, design_voices, own)
               @info = info
               @session = session
@@ -235,6 +240,7 @@ module MB
               amp = pick_row(rows.select { |n| n.what == 'amp env' }, STAGES, @memory[:amp_env])
               second = nil
               Slots.second.each { |w| second ||= pick_row(rows.select { |n| n.what == w }, STAGES, @memory[:second_env]) }
+              @second = second && @info.nodes.index { |n| n.equal?(second) }
               return nil if amp.nil? && second.nil?
 
               a = STAGES.map { |p| amp && knob_for(amp, p) }

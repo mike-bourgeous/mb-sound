@@ -466,15 +466,16 @@ module MB
               end
             end
             table = hit[3]
-            rows = (hit[4] ||= info.nodes.map { |x| x.section.nil? || x.section == :plumbing ? nil : row_columns(x, table) })
+            rows = (hit[4] ||= info.nodes.each_with_index.map { |x, i| x.section.nil? || x.section == :plumbing ? nil : row_columns(x, table, i) })
             info.with(slots: table, nodes: info.nodes.each_with_index.map { |x, i| rows[i] ? with_columns(x, *rows[i]) : x }.freeze)
           end
 
           # [section, { param => [page, column] }] of row +n+: the columns of
           # the params it shows, in the section whose page has them (the
-          # second envelope is AMP's, beside the amp envelope), or nil
-          # without any.
-          def row_columns(n, table)
+          # second envelope, row Table#second, is AMP's, beside the amp
+          # envelope; another that shares one of its knobs stays where it
+          # is), or nil without any.  +i+: the row's index.
+          def row_columns(n, table, i)
             at = {}
             n.params.values.each_key do |p|
               e = n.entries.find { |x| x.label.to_s == p.to_s || x.label.to_s.split.last == p.to_s }
@@ -485,7 +486,7 @@ module MB
             at.compact!
             return nil if at.empty?
 
-            sec = Slots.second.include?(n.what) && at.any? { |p, (s, i, c)| s == :amp && i.zero? && Slots::STAGES[c - 1] == p } ? :amp : n.section
+            sec = i == table.second ? :amp : n.section
             [sec, at.select { |_, (s, _, _)| s == sec }.transform_values { |_, i, c| [i + 1, c].freeze }.freeze]
           end
 

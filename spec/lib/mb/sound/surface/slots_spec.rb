@@ -176,6 +176,18 @@ RSpec.describe('one slot table', :aggregate_failures) do
     end
   end
 
+  # (partial_keys: two mod envelopes with one `decay` between them; both rows
+  # moved beside the amp envelope, "mod attack" twice)
+  it 'has one row beside the amp envelope, another that shares its knob staying where it was' do
+    s = session
+    run(s) { track(:lead, MB::Sound::L.inst.partial_keys) }
+    i = info(s)
+    envs = i.nodes.select { |n| n.what == 'mod env' }
+    expect(envs.length).to be > 1
+    expect(envs.map(&:section).tally).to eq(amp: 1, envs.map(&:section).find { |x| x != :amp } => envs.length - 1)
+    expect(i.nodes[i.slots.second].section).to eq(:amp)
+  end
+
   # A param on two columns (nine shipped presets share a release between
   # their envelopes): both turn it, both follow it.
   it "puts the init voice's shared release on both envelopes' columns, and both faders follow it" do

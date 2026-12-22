@@ -517,13 +517,13 @@ module MB
         # mapper (Surface::Mapper#claim): true if a learn took it (a fader
         # or encoder moved while a learn waits: a set binding on its
         # address), else false.  The surface's frame keys stay its own.
-        # +master+: the event is one of the frame's own (a track focus's
+        # +frame+: the event is one of the frame's own (a track focus's
         # column 8, SHIFT + fader 8).
-        def surface_event(name, e, master = false)
+        def surface_event(name, e, frame = false)
           l = @learning or return false
           d = @devices[name.to_s] or return false
           return false unless e.type == :move || e.type == :press
-          unless (e.control&.fader? || e.control&.encoder?) && !master
+          unless (e.control&.fader? || e.control&.encoder?) && !frame
             once([:learn_surface, name.to_s, e.control&.id, l[4]], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders " \
                                                                        "(1-7 in PERFORM and MIX, where column 8 is the master; its keys are the frame's)") if e.control
             return false
