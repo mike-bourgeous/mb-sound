@@ -74,28 +74,17 @@ module MB
             PanLaws.stereo(option(:law), position)
           end
 
-          # A moving position: the trigonometric laws' gains
-          # (Plan::Op::PanGain) times each channel, or the straight-line
-          # laws' matrix built from the plan's Values by
-          # PanLaws.linear_stereo (the code the unplanned mixer runs), each
-          # output summed as #mix sums it.
+          # A moving position: the law's matrix (Plan::Op::PanGain, a cell
+          # each) times each channel, each output summed as #mix sums it.
           def plan_moving_reason = nil
 
           def plan_describe_moving(p, terms)
             pos = p[@param_values[:position]]
             law = option(:law)
+            gain = ->(cell) { p.pan_gain(pos, law, cell, stereo: true) * terms[cell % 2] }
+            return [gain.(0), gain.(3)] unless law == :add_channels
 
-            case law
-            when :balance, :constant_power
-              pan_law = law == :balance ? :balance : :equal_power
-              [p.pan_gain(pos, pan_law, 0) * terms[0], p.pan_gain(pos, pan_law, 1) * terms[1]]
-
-            else
-              rows = PanLaws.linear_stereo(law, p.clip(pos, -1, 1)) { |x, lo, hi| p.clip(x, lo, hi) }
-              rows.map { |row|
-                row.each_with_index.reject { |g, _| g.is_a?(Numeric) && g == 0 }.map { |g, i| g * terms[i] }.reduce(:+)
-              }
-            end
+            [gain.(0) + gain.(1), gain.(2) + gain.(3)]
           end
         end
 
@@ -110,9 +99,23 @@ module MB
           param :amount, default: 1
 
           def gains_for(amount:)
-            same = (amount + 1) * 0.5
-            other = (1 - amount) * 0.5
+            same, other = Width.gains(amount)
             [[same, other], [other, same]]
+          end
+
+          # A side's own gain and the other's at width +amount+ (a number or
+          # NArray).
+          def self.gains(amount)
+            [(amount + 1) * 0.5, (1 - amount) * 0.5]
+          end
+
+          # A moving width: its gains (Plan::Op::PanGain) times the channels.
+          def plan_moving_reason = nil
+
+          def plan_describe_moving(p, terms)
+            amount = p[@param_values[:amount]]
+            same, other = [0, 1].map { |side| p.pan_gain(amount, :width, side) }
+            [same * terms[0] + other * terms[1], other * terms[0] + same * terms[1]]
           end
         end
 
