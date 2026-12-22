@@ -82,6 +82,7 @@ module MB
           @rebuilds = 0
           @shared = nil
           @retired = {}.compare_by_identity
+          @ended_roots = {}.compare_by_identity # (see #left_root?)
 
           # The layout (see #find_layout)
           @readers = nil
@@ -118,6 +119,30 @@ module MB
           @transient = false
           # plan_inputs per consumer while #assign runs (see #edge_inputs)
           @edge_inputs = nil
+        end
+
+        # For internal use by Region#left_runs?, #note_ended, #leave_runs,
+        # and #rejoin_runs: the roots out of their lane groups' runs, each
+        # with whether it ended (gave nothing more in its last block).
+        def left_root?(root)
+          !@ended_roots.empty? && @ended_roots.key?(root)
+        end
+
+        def note_ended_root(root, ended)
+          @ended_roots[root] = ended if ended || left_root?(root)
+        end
+
+        def leave_root(root)
+          @ended_roots[root] = false unless left_root?(root)
+        end
+
+        # True if some root of this installation ended.
+        def any_ended?
+          !@ended_roots.empty? && @ended_roots.value?(true)
+        end
+
+        def rejoin_root(root)
+          @ended_roots.delete(root) if left_root?(root) && !@ended_roots[root]
         end
 
         # Blocks run planned and unfused by every region this installation
