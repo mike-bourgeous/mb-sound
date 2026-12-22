@@ -137,7 +137,7 @@ module MB
         def crossfade_round_trip(wet, mix)
           count = ChannelDispatch.channel_count(wet, [mix], {})
           lag = BlendMethods.latency_of(wet, self)
-          dry = lag > 0 ? delay(lag.samples) : self
+          dry = lag > 0 ? DelayMethods.latency(self, lag) : self
           dry_outs = dry.outputs
           wet_outs = wet.outputs
           results = Array.new(count) { |i|

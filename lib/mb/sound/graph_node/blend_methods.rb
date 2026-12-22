@@ -39,7 +39,7 @@ module MB
           raise ArgumentError, "blend's block must return the effect (a graph node; got #{wet.class})" unless wet.respond_to?(:sample) || wet.is_a?(Channels)
 
           lag = compensate ? BlendMethods.latency_of(wet, self) : 0
-          dry = lag > 0 ? delay(lag.samples) : self
+          dry = lag > 0 ? DelayMethods.latency(self, lag) : self
           dry_gain, wet_gain = BlendMethods.gains(amount, curve)
           dry * dry_gain + wet * wet_gain
         end

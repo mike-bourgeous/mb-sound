@@ -241,9 +241,15 @@ module MB
             @read = nil
             @compensated = false
             ds = @delay.delay_samples
-            # (a builder's live time, at rest: as the number it holds)
-            s = GraphNode.climb_tee_tree(ds) unless ds.is_a?(Numeric)
-            ds = s.held_number * @delay.sample_rate if s.is_a?(GraphNode::BuilderSection::Setting) && !s.through?
+            # (a time in the code that became a cell: the number it holds)
+            unless ds.is_a?(Numeric)
+              s = GraphNode.climb_tee_tree(ds)
+              k = GraphNode::Declared.knob_of(s)
+              now = if s.is_a?(GraphNode::BuilderSection::Setting) then s.through? ? nil : s.held_number
+                    elsif k&.cell then k.latest_value
+                    end
+              ds = now * @delay.sample_rate if now
+            end
             @constant_samples = ds.is_a?(Numeric) ? ds.to_f : nil
           end
 

@@ -11,6 +11,27 @@ module MB
         # that holds only silence: #sleep_ready?)
         node_traits memory: :long, idle_check: :sleep_ready?, carry: :adopt
 
+        # Declared parameters (live knobs M5; their Procs run on the
+        # SampleWrapper around the delay: SampleWrapper#declared).  Inside a
+        # feedback loop a delay is its echo alone, so its levels aren't
+        # settings there (#in_loop!).
+        extend GraphNode::Declared::ClassMethods
+        param :delay, -> { (0.001..4.0).at(0.3) }, unit: 's', role: :time, clamp: false, place: { nil => 0, :[] => nil }, aliases: [:time], description: 'Delay time (glides there as smooth: says)',
+          read: -> { @base_filter.written_delay }, write: ->(n) { @base_filter.delay = n }
+        param :dry, -> { (0.0..2.0).at(0.0) }, role: :level, description: 'Level of the input',
+          place: { nil => :dry, :[] => nil }, read: -> { @base_filter.written_level(:dry) }, write: ->(n) { @base_filter.dry = n }
+        param :wet, -> { (0.0..2.0).at(1.0) }, role: :level, description: 'Level of the delayed signal',
+          place: { nil => :wet, :[] => nil }, read: -> { @base_filter.written_level(:wet) }, write: ->(n) { @base_filter.wet = n }
+        param :smooth, -> { (0.01..10.0).at(DEFAULT_SMOOTHING_RATE) }, role: :time, deliver: true, description: 'How fast the time glides (seconds a second)',
+          place: { nil => :smooth, :[] => nil }, read: -> { @base_filter.smooth_rate }, write: ->(v) { @base_filter.smooth_rate = v }
+        option :interpolation, -> { MB::Sound::DelayLine::INTERPOLATION.keys }, default: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, role: :tone, description: 'How delays between samples are read',
+          place: { nil => :interpolation, :[] => nil }, read: -> { @base_filter.interpolation if @base_filter.settings? }, write: ->(m) { @base_filter.interpolation = m }
+        exempt :delay_buffer_size, :max_delay, 'the first size of its buffer, which grows'
+        exempt :ring_out, 'whether the graph ends with its input'
+        exempt :sample_rate, :seconds, 'wiring'
+        exempt :feedback, :mix, "GraphNode#delay's: an echo is a builder with a section (DelaySettings)"
+        exempt :side, :level, "GraphNode#haas's (HaasSettings)"
+
         # The default delay-time smoothing rate in seconds per second.
         DEFAULT_SMOOTHING_RATE = 0.5
 
@@ -69,6 +90,8 @@ module MB
           @smooth_limit = nil
           @filter = nil
           @seed_node = false # (see #reset_delay)
+          @settings = true
+          @in_loop = false
 
           self.delay = delay
 
@@ -99,6 +122,56 @@ module MB
           @loop_offset = nil
           @longest_read = 0.0 # (see #sleep_ready?)
           @longest_range = [0.0, 0.0]
+        end
+
+        # True unless the library wired this delay for itself (a latency made
+        # up for): then it has no knobs.
+        def settings? = @settings
+
+        # Takes its settings away (see #settings?).
+        def no_settings!
+          @settings = false
+          self
+        end
+
+        # Notes that it runs inside a feedback loop, as its echo alone.
+        def in_loop!
+          @in_loop = true
+        end
+
+        # The time as the code gave it: seconds, a musical length, or a node
+        # (a count of samples is none of these: nil).
+        def written_delay
+          return nil unless @settings
+          case @delay
+          when MB::Sound::Length::Seconds then @delay.fixed? ? MB::Sound::Length.seconds(@delay, sample_rate: @sample_rate).to_f : @delay.node
+          when MB::Sound::Length::Samples then nil
+          else @delay
+          end
+        end
+
+        # The dry or wet level, or nil where it is no setting.
+        def written_level(name)
+          return nil if @in_loop || !@settings
+          v = name == :wet ? @wet : @dry
+          v unless v.is_a?(Complex)
+        end
+
+        # The most the time may change, in seconds a second (nil without
+        # smoothing, or with a filter for it).
+        def smooth_rate
+          return nil if !@settings || !@smoothing || @smooth_limit.nil?
+          @smoothing_setting.is_a?(Numeric) ? @smoothing_setting.to_f : DEFAULT_SMOOTHING_RATE
+        end
+
+        # Another #smooth_rate, from where the time is now.
+        def smooth_rate=(rate)
+          return if @smooth_limit.nil? || @smooth_limit == @sample_rate * rate
+          @smoothing_setting = rate
+          @smooth_limit = @sample_rate * rate
+          now = @filter.peek
+          @filter = MB::Sound::DelayLine.smoother(rate, @sample_rate)
+          @filter.reset(now)
         end
 
         # The size of the delay buffer in samples.

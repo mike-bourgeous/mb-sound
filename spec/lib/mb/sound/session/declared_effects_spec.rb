@@ -1,0 +1,132 @@
+require_relative '../../../../support/setting_states'
+require_relative '../../../../support/setting_examples/effects'
+
+# Live knobs M5, the effects family.  Each setting of its examples
+# (spec/support/setting_examples/effects.rb; setting_states_spec runs them
+# through every state) turned, printed, and saved: the code printed and the set
+# loaded hold what was turned.  And each builder's `param` line turns or says
+# why it doesn't.
+RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures) do
+  EFFECT_EXAMPLES = SettingStates::EXAMPLES.select { |e| e.patch.source_location[0].end_with?('setting_examples/effects.rb') }.freeze
+  EFFECT_BLOCKS = 12
+
+  before { @sessions = [] }
+
+  after do
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  def session
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    @out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+    MB::Sound::Session.new(output: @out, realtime: false, buffer_size: 800).tap { |s| @sessions << s }
+  end
+
+  # A Session after +make+ ran in it and played, and its samples.
+  def played(blocks = EFFECT_BLOCKS, &make)
+    s = session
+    console = $stdout
+    $stdout = StringIO.new
+    MB::Sound::Session.with_context(session: s) { make.call(s); MB::Sound.bg(:x) }
+    blocks.times { s.process_buffer }
+    [s, Numo::DFloat.cast(@out.captured[0])]
+  ensure
+    $stdout = console
+  end
+
+  def track(code) = ->(_ = nil) { MB::Sound.track(:x, SettingStates::RIFF.call, &code) }
+  def effect(&patch) = SettingStates.code(SettingStates::Example.new(holder: nil, key: nil, patch: patch, after: true, silent: {}, leaves: {}))
+  def cells(s) = s.container?(:x).entries.filter_map { |p, e| [p, e.knob.latest_value] if e.knob&.cell }.to_h
+  def saved(s) = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'm5') }
+
+  EFFECT_EXAMPLES.each_with_index do |e, i|
+    it "#{e.holder} (#{e.key}, #{i})", render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
+      make = track(SettingStates.code(e))
+      s, = played(1, &make)
+      list = s.container?(:x).entries.filter_map { |p, x| [p, x.knob.spec, x.knob.cell.written] if x.knob&.cell && p.to_s.match?(%r{\A#{Regexp.escape(e.key)}[/.]}) }
+      expect(list).not_to be_empty
+
+      sec = MB::Sound.const_get(e.holder)
+      (sec.is_a?(Class) ? [] : sec.preset_params.keys).each do |n|
+        expect(s.cell_at(:"x/#{e.key}/#{n}")).to be_a(MB::Sound::GraphNode::Knob), "#{e.key}/#{n} neither turns nor says why"
+      rescue ArgumentError => err
+        expect(err.message).to match(/doesn't turn as the code wrote it: \S/)
+      end
+
+      list.each do |path, spec, was|
+        to = spec.choices? ? (was == 0 ? 1.0 : 0.0) : spec.value(0.6)
+        s, = played { |x| make.(x); x.turn(:"x/#{path}", to, smooth: 0) }
+        printed = MB::Sound::Session.with_context(session: s) { s.container?(:x).to_ruby }
+        held = cells(s)
+
+        # (printed with six digits; the numbers are compared, since a time
+        # that turned glides where one written starts)
+        again, sound = played { MB::Sound.instance_eval(printed.sub('track :x do', 'track :x, SettingStates::RIFF.call do')) }
+        expect(cells(again).keys).to eq(held.keys)
+        cells(again).each { |n, v| expect(v).to be_within(2e-5 * v.abs).of(held[n]), "#{path}: #{n} is #{v} as printed, not #{held[n]}\n#{printed}" }
+        expect(sound.isfinite.all?).to be(true)
+        text = saved(s)
+        l, loaded = played { |x| MB::Sound::GraphIO.load(text, session: x) }
+        expect(l.container?(:x).mismatches).to eq([])
+        expect(cells(l).keys).to eq(held.keys)
+        cells(l).each { |n, v| expect(v).to be_within(1e-9 * v.abs).of(held[n]), "#{path}: #{n} loaded as #{v}, not #{held[n]}" }
+        expect(loaded.isfinite.all?).to be(true)
+      end
+    end
+  end
+
+  describe 'an echo' do
+    it 'plays a musical length as its cell, at rest as written, turned as a length, and at another tempo' do
+      [1.n16, 1.n32.triplet, 1.n16.dotted].each do |len|
+        code = effect { |x| x.delay(len, feedback: 0.37, dry: 0.7) }
+        MB::Sound::Session::Containers.every_track = false
+        _, plain = played(30, &track(code))
+        MB::Sound::Session::Containers.every_track = true
+        _, still = played(30, &track(code))
+        expect((plain - still).abs.max).to be <= 1e-6, len.to_s
+      end
+      code = effect { |x| x.delay(1.n16, feedback: 0.37, dry: 0.7) }
+      s, turned = played(40) { |x| track(code).(x); x.turn(:'x/delay/time', 1.n32) }
+      expect(s.container?(:x).to_ruby).to include('.delay(1.n32, feedback: 0.37')
+      _, wrote = played(40, &track(effect { |x| x.delay(1.n32, feedback: 0.37, dry: 0.7) }))
+      expect((turned[-8000..] - wrote[-8000..]).abs.max).to be < 0.05
+      l, = played { |x| MB::Sound::GraphIO.load(saved(s), session: x) }
+      expect(l.knob_named(:'x/delay/delay').latest_value).to eq(1 / 32.0)
+    ensure
+      MB::Sound::Session::Containers.every_track = true
+    end
+
+    it 'has one set of knobs for both sides of a stereo signal, and prints its call only' do
+      s, = played(&track(effect { |x| x.stereo.delay(0.05, feedback: 0.37) }))
+      expect(cells(s).keys.grep(/feedback/)).to eq([:'delay/feedback'])
+      MB::Sound::Session.with_context(session: s) { s.turn(:'x/delay/time', 0.07); s.process_buffer }
+      expect(s.container?(:x).to_ruby).to include('.delay(0.07, feedback: 0.37)').and include('[fx[0], fx[1]]')
+    end
+
+    it 'names what its insert block built, and nothing the library wired' do
+      s, = played(&track(effect { |x| x.lp4(500).delay(0.05, feedback: 0.37) { |d| d.lp4(900) } }))
+      expect(cells(s).keys.grep(/cutoff|level/)).to contain_exactly(:'delay/lp4/cutoff', :'delay/lp4/input/sample_wrapper.level', :'lp4/cutoff', :'lp4/input/synth.level')
+    end
+
+    it 'says why a setting it left out does not turn' do
+      s, = played(&track(effect { |x| x.delay(0.05, mix: 0.3) }))
+      expect { s.turn(:'x/delay/feedback', 0.2) }.to raise_error(ArgumentError, /builds no loop/)
+      expect { s.turn(:'x/delay/dry', 0.2) }.to raise_error(ArgumentError, /mix: sets the balance/)
+      s, = played(&track(effect { |x| x.stereo.delay(MB::Sound.channels(0.05, 0.07), feedback: 0.3) }))
+      expect { s.turn(:'x/delay/delay', 0.2) }.to raise_error(ArgumentError, /each channel has its own/)
+    end
+
+    it 'gives numbers back outside a track, so scripts build the graph they did' do
+      g = 110.hz.saw.delay(0.05, feedback: 0.37, mix: 0.3)
+      expect(g.graph.grep(MB::Sound::GraphNode::BuilderSection::Setting)).to eq([])
+      expect(g.builder_section).to be_nil
+    end
+  end
+
+  it 'gives a delay the library wires for itself no knobs' do
+    s, = played(&track(effect { |x| x.blend(0.3) { |w| w.limit(ceiling: -3.db) } }))
+    expect(cells(s).keys.grep(/delay|sample_wrapper\//)).to eq([])
+  end
+end
