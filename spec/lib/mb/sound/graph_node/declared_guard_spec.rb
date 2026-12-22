@@ -97,7 +97,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     MB::Sound::GraphNode::DbShaper
     MB::Sound::GraphNode::Phaser
     MB::Sound::GraphNode::Reverb
-    MB::Sound::GraphNode::RoomSmash
     MB::Sound::GraphNode::Rotary
     MB::Sound::GraphNode::TapeEcho
     MB::Sound::GraphNode::TornWoofer
@@ -110,7 +109,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
       m.name&.start_with?('MB::Sound') && m.singleton_class.include?(MB::Sound::Presettable) && m.preset_family_name && !m.preset_params.empty?
     }.to_h { |m|
       file = m.singleton_methods(false).filter_map { |n| m.method(n).source_location&.first }.concat([Object.const_source_location(m.name)&.first]).compact.uniq
-      [m.name, file.any? { |f| File.file?(f) && File.read(f).include?('BuilderSection.new(') }]
+      [m.name, file.any? { |f| File.file?(f) && File.read(f).match?(/(Builder|Effect)Section\.new\(/) }]
     }
   end
 

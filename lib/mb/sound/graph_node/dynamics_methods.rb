@@ -472,7 +472,9 @@ module MB
         #     # would pump on (the maintainer's pick on the dynamics bench)
         #     master { |mix| mix.softclip(0.7, 1).limit(ceiling: -1.db, release: 60.ms) }
         def limit(ceiling: -1.db, lookahead: 0.0015, release: 0.1, true_peak: true, link: true)
-          finish_dynamics(Dynamics::Limiter.new(outputs, ceiling: ceiling, lookahead: lookahead, release: release, true_peak: true_peak, link: link))
+          cells = EffectSection.new(DynamicsSettings::Limit, :limit, self)
+          node = Dynamics::Limiter.new(outputs, ceiling: ceiling, lookahead: lookahead, release: release, true_peak: true_peak, link: link)
+          DynamicsSettings.turning(node, cells, { ceiling: ceiling, release: release })
         end
         alias limiter limit
         alias brickwall limit
@@ -501,9 +503,9 @@ module MB
         #     play drums.transients(attack: -6.db, sustain: 6.db)  # softer hits, longer tails
         #     play room_mic.transients(sustain: -12.db)            # less room
         def transients(attack: 0.db, sustain: 0.db, attack_time: 0.01, sustain_time: 0.3, release: 0.05, link: true)
-          finish_dynamics(Dynamics::TransientShaper.new(
-            outputs, attack: attack, sustain: sustain, attack_time: attack_time, sustain_time: sustain_time, release: release, link: link
-          ))
+          cells = EffectSection.new(DynamicsSettings::Transients, :transients, self)
+          values = { attack: attack, sustain: sustain, attack_time: attack_time, sustain_time: sustain_time, release: release }
+          DynamicsSettings.turning(Dynamics::TransientShaper.new(outputs, **values, link: link), cells, values)
         end
         alias transient_shaper transients
 
@@ -576,9 +578,11 @@ module MB
           # LR2 is one critically damped section (a first-order Butterworth
           # squared), LR4 and LR8 each Butterworth section twice
           dampings = order == 2 ? dampings : dampings + dampings
+          cells = EffectSection.new(DynamicsSettings::MonoBelow, :mono_below, self)
+          frequency = cells.live(:frequency, frequency)
           mid, side = Channels.new(chans).mid_side.outputs
           dampings.each { |k| side = side.filter(:highpass, cutoff: frequency, quality: 1.0 / k) }
-          Channels.new([mid, side]).from_mid_side
+          cells.built(Channels.new([mid, side]).from_mid_side)
         end
 
         # Presets for #squeeze: crossovers (Hz), depth (the parallel mix),
@@ -595,6 +599,15 @@ module MB
             about: 'Three-band upward + downward compression: sig.squeeze(:eleven)',
             apply: ->(name, input, **options) { input.squeeze(name, **options) },
             code: ->(e) { "sig.squeeze(#{e.name.inspect})" }
+
+          param :depth, 0.5, range: 0.0..1.0, role: :mix, description: 'How much of the squeezed sound is mixed in'
+          param :time, 1.0, range: 0.1..10.0, curve: :exp, role: :time, description: 'Scale on every attack and release'
+          param :upward, 1.0, range: 0.0..1.0, role: :level, description: 'How much quiet sounds are raised'
+          param :downward, 1.0, range: 0.0..1.0, role: :level, description: 'How much loud sounds are held down'
+          param :gain, 0.db, range: -24.db..24.db, role: :level, description: 'Level after'
+          param :max_gain, 24.db, range: 0.db..48.db, role: :level, description: 'Most gain of the upward side'
+          param :lookahead, 0.002, range: 0.0..0.05, unit: 's', tier: :swap, role: :time, description: 'How far it looks ahead (delays the sound as long)'
+          param :auto_makeup, false, tier: :swap, description: 'Makes up all the gain the curves take, not half'
 
           preset :default, tags: %i[glue gentle], about: 'Gentle glue: 3:1 down, 1.5:1 up, half depth',
             split: [120, 2500].freeze, depth: 0.5, upward_attack: 0.002,
@@ -635,7 +648,6 @@ module MB
         def squeeze(preset = :default, depth: nil, time: 1.0, upward: 1.0, downward: 1.0, split: nil, gain: 0.db, max_gain: 24.db, lookahead: 0.002,
                     auto_makeup: false)
           settings = Squeeze.preset_settings(preset)
-          # (params and knobs are read once while building)
           depth, time, upward, downward = [depth, time, upward, downward].map { |v| GraphNode.build_setting(v) }
           depth ||= settings[:depth]
           split ||= settings[:split]
@@ -644,21 +656,31 @@ module MB
           raise ArgumentError, "Squeeze time must be above 0 (got #{time.inspect})" unless time.is_a?(Numeric) && time > 0
           [upward, downward].each { |v| raise ArgumentError, "Squeeze upward/downward must be 0..1 (got #{v.inspect})" unless v.is_a?(Numeric) && (0..1).cover?(v) }
 
+          cells = EffectSection.new(Squeeze, :squeeze, self)
+          depth = cells.live(:depth, depth)
+          time = cells.live(:time, time)
+          ratio = ->(amount, full) { 1.0 / (1.0 - amount * (1.0 - 1.0 / full)) }
+          squeezed = []
           out = bands(*split) { |*bs|
             bs.each_with_index.map { |b, i|
               s = settings[:bands][i]
-              ratio_down = 1.0 / (1.0 - downward * (1.0 - 1.0 / s[:down_ratio]))
-              ratio_up = 1.0 / (1.0 - upward * (1.0 - 1.0 / s[:up_ratio]))
               b.compress(
-                threshold: s[:down], ratio: ratio_down, knee: 6, attack: s[:attack] * time, release: s[:release] * time,
-                upward_threshold: s[:up], upward_ratio: ratio_up, upward_attack: settings[:upward_attack] * time,
+                threshold: s[:down], ratio: ratio.(downward, s[:down_ratio]), knee: 6,
+                attack: cells.derive(time) { |t| s[:attack] * t }, release: cells.derive(time) { |t| s[:release] * t },
+                upward_threshold: s[:up], upward_ratio: ratio.(upward, s[:up_ratio]), upward_attack: cells.derive(time) { |t| settings[:upward_attack] * t },
                 max_gain: max_gain, mix: depth, lookahead: lookahead,
                 **(auto_makeup ? { auto_makeup: auto_makeup } : { makeup: :auto }),
-              )
+              ).tap { |c| squeezed << c.outputs[0].builder_section }
             }
           }
-          gain = DynamicsMethods.gain_db(gain, 'gain')
-          gain == 0 ? out : out * (10.0 ** (gain / 20.0))
+          bands_of = settings[:bands]
+          cells.hand(:upward, upward) { |v| squeezed.each_with_index { |sec, i| sec.give(:upward_ratio, ratio.(v, bands_of[i][:up_ratio])) } }
+          cells.hand(:downward, downward) { |v| squeezed.each_with_index { |sec, i| sec.give(:ratio, ratio.(v, bands_of[i][:down_ratio])) } }
+          cells.hand(:max_gain, max_gain) { |v| squeezed.each { |sec| sec.give(:max_gain, v) } }
+
+          gain = 10.0 ** (DynamicsMethods.gain_db(gain, 'gain') / 20.0)
+          return out if gain == 1 && !cells.live?
+          cells.built(out * cells.live(:gain, gain))
         end
 
         # Drum smash: wet room, deep compressor, softclip.

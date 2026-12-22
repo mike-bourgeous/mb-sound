@@ -125,6 +125,17 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
     end
   end
 
+  it 'rides up and down as fast as it is turned to' do
+    { up: [-10, 0.1, 5.0], down: [-40, 0.1, 5.0] }.each do |name, (target, fast, slow)|
+      wrote = ->(t) { effect { |x| x.ride(target, range: 20.db, name => t) } }
+      _, a = played(20, &track(wrote.(fast)))
+      _, b = played(20, &track(wrote.(slow)))
+      _, turned = played(20) { |s| track(wrote.(slow)).(s); s.turn(:"x/ride/#{name}", fast, smooth: 0) }
+      expect((a - b).abs.max).to be > 0.05, name.to_s
+      expect((turned - a).abs.max).to be < 1e-6, name.to_s
+    end
+  end
+
   it 'gives a delay the library wires for itself no knobs' do
     s, = played(&track(effect { |x| x.blend(0.3) { |w| w.limit(ceiling: -3.db) } }))
     expect(cells(s).keys.grep(/delay|sample_wrapper\//)).to eq([])

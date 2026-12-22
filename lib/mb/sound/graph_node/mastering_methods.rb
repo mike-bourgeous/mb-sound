@@ -18,7 +18,9 @@ module MB
         #     master { |mix| mix.reverb(:hall, wet: -12.db).master(:club) }
         #     play file_input('mix.flac').master(:streaming, platform: :apple)
         def master(preset = :club, **options)
-          Mastering.build(Mastering.from_preset(preset, **options), self)
+          # (a section of its own, so its stages' numbers aren't knobs of the
+          # sound: a preset's chain is one thing)
+          EffectSection.new(Mastering, :master, self).built(Mastering.build(Mastering.from_preset(preset, **options), self))
         end
         alias mastering master
 
@@ -29,8 +31,14 @@ module MB
         #
         #     master { |mix| mix.ride(-14).limit(ceiling: -1.db) }
         def ride(target, start: 0.db, range: 9.db, down: 3.0, up: 10.0, gate: 10.0)
+          cells = EffectSection.new(DynamicsSettings::Ride, :ride, self)
+          cells.unplaced(:target) unless target.is_a?(Numeric)
           target = Mastering.target_of(target).lufs unless target.is_a?(Numeric)
-          Rider.new(outputs, target: target, start: start, range: range, down: down, up: up, gate: gate)
+          rider = Rider.new(outputs, target: target, start: start, range: range, down: down, up: up, gate: gate)
+          cells.hand(:target, target) { |v| rider.target = v }
+          cells.hand(:range, range) { |v| rider.range = v }
+          { down: down, up: up, gate: gate }.each { |n, v0| cells.hand_time(n, v0) { |v| rider.time(n, v) } }
+          cells.built(rider)
         end
       end
     end

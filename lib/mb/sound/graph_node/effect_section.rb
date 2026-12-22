@@ -18,6 +18,18 @@ module MB
           def delivered_cells = @section.delivered_cells
         end
 
+        # What an output answers for its section when all of its settings are
+        # handed over, so no node inside reads one (#built; see Live).
+        module Answers
+          include Declared
+
+          def declared = NONE
+          def declared_aliases = NONE
+          def port_parameter(_port) = nil
+          def delivered_cells = builder_section&.delivered_cells || []
+          NONE = {}.freeze
+        end
+
         # A time written as a musical length (`1.n8.dotted`): the setting
         # plays it at the current tempo, and its cell holds the length, as a
         # declared node's does (Session::Container.length_param).
@@ -50,9 +62,11 @@ module MB
         end
 
         # As BuilderSection#live; a value that differs by channel
-        # (`channels(0.2, 0.4)`, a bundle) stays as the code wrote it.
+        # (`channels(0.2, 0.4)`, a bundle) stays as the code wrote it, and so
+        # does a setting of a builder around this one (a squeeze's time in its
+        # compressors' attack), which is that one's to turn.
         def live(name, value)
-          return value unless live?
+          return value if !live? || value.is_a?(Setting) || value.is_a?(Derived)
           raise ArgumentError, "#{word} #{name}: no param line declares it (param #{name.inspect}, ... in #{builder})" unless declared.key?(name)
           if ChannelDispatch.per_channel?(value)
             given(name, value.outputs.first) if value.respond_to?(:outputs)
@@ -85,7 +99,7 @@ module MB
         # samples and a node in a unit of its own stay as written.
         def live_time(name, value)
           return value unless live?
-          return live(name, value) if ChannelDispatch.per_channel?(value)
+          return live(name, value) if ChannelDispatch.per_channel?(value) || value.is_a?(Setting) || value.is_a?(Derived)
 
           case value
           when Length::Seconds
@@ -133,6 +147,44 @@ module MB
           @handed[name] = give
           @here = nil
           value
+        end
+
+        # #hand for a time a kernel reads once a block: seconds as a number, a
+        # musical length as one (the block takes it so).
+        def hand_time(name, value, &give)
+          case value
+          when Length::Seconds, Length::Samples
+            return value unless live? && value.fixed?
+            unplaced(name)
+            hand(name, Length.seconds(value, sample_rate: @sample_rate).to_f, &give)
+          when Sequence::Duration
+            return value unless live?
+            unplaced(name)
+            @values[name] = value
+            @handed[name] = ->(v) { give.call(Sequence::Duration.new(v)) }
+          else hand(name, value, &give)
+          end
+          value
+        end
+
+        # Gives handed setting +name+ the value +v+: a builder around this
+        # one turning what it built with it.
+        def give(name, v) = hand_over(name, v, @handed.fetch(name))
+
+        # Notes that the code wrote +name+'s argument as something else than
+        # the number its cell holds (`250.ms`, `ride(:spotify)`), so the
+        # section writes a turned one itself (#print_setting_call).
+        def unplaced(name)
+          @unplaced << name
+          @here = nil
+        end
+
+        def built(output)
+          if live? && !@handed.empty? && @values.each_value.none?(Live)
+            o = EffectSection.channels(output).first
+            o.extend(Answers) unless o.is_a?(Declared) || @inputs.any? { |i| i.equal?(o) }
+          end
+          super
         end
 
         # (see BuilderSection#built)  Marks a node inside the builder that
@@ -183,7 +235,8 @@ module MB
         # Gives the inner nodes +v+ of handed setting +name+; an error there
         # leaves it as it was.
         def hand_over(name, v, give)
-          return if v == @values[name]
+          was = @values[name]
+          return if v == (was.is_a?(Sequence::Duration) ? was.whole_notes.to_f : was)
           give.call(v)
           @values[name] = v
         end

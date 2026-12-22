@@ -55,6 +55,24 @@ module MB
           cells.built(node.channel_count == 1 ? node.outputs[0] : node)
         end
 
+        # The section's output over +node+, whose settings +values+ (numbers and
+        # nodes by name) are handed to its #turn, all of them each time.
+        def self.turning(node, cells, values)
+          values.each do |name, value|
+            cells.hand_time(name, value) { |v|
+              was = values[name]
+              begin
+                node.turn(**values, name => v)
+                values[name] = v
+              rescue StandardError
+                node.turn(**values, name => was)
+                raise
+              end
+            }
+          end
+          cells.built(node.channel_count == 1 ? node.outputs[0] : node)
+        end
+
         # The nodes of sidechain +side+ (a node, a bundle, or several), named
         # where the input's are.
         def self.side(cells, side)
@@ -128,6 +146,45 @@ module MB
           knee_line(6.0)
           time_lines(attack: 0.001, release: 0.125, hold: 0.02)
           detector_lines
+        end
+
+        # :"x/limit".
+        module Limit
+          extend MB::Sound::Presettable
+          param :ceiling, -1.db, range: -36.db..0.db, role: :level, description: 'The level nothing passes'
+          param :release, 0.1, range: 0.001..2.0, unit: 's', clamp: false, role: :time, description: 'How fast it lets go'
+          param :lookahead, 0.0015, range: 0.0..0.05, unit: 's', tier: :swap, role: :time, description: 'How far it looks ahead (delays the sound as long)'
+          param :true_peak, true, tier: :swap, description: 'Measures the peaks between samples'
+          param :link, true, tier: :swap, description: 'One gain for every channel'
+        end
+
+        # :"x/transients".
+        module Transients
+          extend MB::Sound::Presettable
+          param :attack, 0.db, range: -24.db..24.db, role: :level, description: 'Level of the attacks'
+          param :sustain, 0.db, range: -24.db..24.db, role: :level, description: 'Level of the tails'
+          param :attack_time, 0.01, range: 0.001..0.2, unit: 's', clamp: false, role: :time, description: 'How long an attack is'
+          param :sustain_time, 0.3, range: 0.01..3.0, unit: 's', clamp: false, role: :time, description: 'How long a tail is'
+          param :release, 0.05, range: 0.001..1.0, unit: 's', clamp: false, role: :time, description: 'How fast its level followers fall'
+          param :link, true, tier: :swap, description: 'One gain for every channel'
+        end
+
+        # :"x/mono_below".
+        module MonoBelow
+          extend MB::Sound::Presettable
+          param :frequency, 120.0, range: 20.0..1000.0, unit: 'Hz', role: :tone, place: 0, description: 'Everything below is mono'
+          param :order, 4, tier: :swap, description: 'How steep the split is'
+        end
+
+        # :"x/ride".
+        module Ride
+          extend MB::Sound::Presettable
+          param :target, -14.0, range: -36.0..-5.0, role: :level, place: 0, description: 'Loudness it rides to (LUFS)'
+          param :range, 9.db, range: 0.db..24.db, role: :level, description: 'The most it moves from its start, up or down'
+          param :down, 3.0, range: 0.1..60.0, role: :time, description: 'Seconds to turn down'
+          param :up, 10.0, range: 0.1..60.0, role: :time, description: 'Seconds to turn up'
+          param :gate, 10.0, range: 0.0..40.0, role: :level, description: 'Leaves passages this many LU under the program alone'
+          param :start, 0.db, range: -24.db..24.db, tier: :note, role: :level, description: 'The gain it starts from'
         end
 
         # :"x/compand".

@@ -127,6 +127,18 @@ module MB
             self
           end
 
+          # Other amounts and times from the next block on
+          # (GraphNode#transients' live settings); an amount that is a node
+          # stays.
+          def turn(attack:, sustain:, attack_time:, sustain_time:, release:)
+            @attack = amount(attack, 'attack') if @attack.is_a?(Float)
+            @sustain = amount(sustain, 'sustain') if @sustain.is_a?(Float)
+            @attack_time = attack_time
+            @sustain_time = sustain_time
+            @release = release
+            @params = nil
+          end
+
           # Settings as the kernel reads them (see FastDynamics.transient).
           def kernel_params
             Numo::DFloat[

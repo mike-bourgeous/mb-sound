@@ -28,3 +28,18 @@ SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Swell', 'swell', 
 SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Compand', 'compand', after: true, silent: { 'compand/rms' => RMS_ONLY }) { |x|
   x.compand([[-60.db, -40.db], [-20.db, -18.db], [0.db, -10.db]], makeup: 3.db, min_gain: -2.db, max_gain: 8.db, upward_attack: 0.003, hold: 0.001)
 }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Limit', 'limit', after: true) { |x| x.limit(ceiling: -12.3.db, release: 30.ms) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Transients', 'transients', after: true) { |x| x.transients(attack: 6.3.db, sustain: -5.1.db, attack_time: 0.012) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::MonoBelow', 'mono_below', after: true) { |x| x.haas(0.0043).mono_below(310.3) }
+RIDE_LEAVES = %w[target range down up gate].to_h { |n| ["ride/#{n}", 'the gain rides on from where the turn left it'] }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Ride', 'ride', after: true, leaves: RIDE_LEAVES,
+                      silent: { 'ride/gate' => 'the notes are all as loud', 'ride/range' => 'it never moves that far', 'ride/up' => 'it has settled (declared_effects_spec)', 'ride/down' => 'as up' }) { |x|
+  x.ride(-14, range: 14.db, up: 0.05, down: 0.07)
+}
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Ride', 'ride', after: true, leaves: RIDE_LEAVES,
+                      silent: %w[target down up gate].to_h { |n| ["ride/#{n}", 'the gain stays at the end of its range'] }) { |x| x.ride(-9, range: 2.db, up: 0.05, down: 0.07) }
+SettingStates.example('MB::Sound::GraphNode::DynamicsMethods::Squeeze', 'squeeze', after: true, silent: { 'squeeze/max_gain' => 'its bands never ask for so much' }) { |x|
+  x.squeeze(depth: 0.6, upward: 0.2, downward: 0.8, gain: 2.3.db, max_gain: 9.db)
+}
+SettingStates.example('MB::Sound::GraphNode::DynamicsMethods::Squeeze', 'squeeze', after: true, silent: { 'squeeze/upward' => 'max_gain: holds it' }) { |x| x.squeeze(time: 0.7, max_gain: 2.db) }
+SettingStates.example('MB::Sound::GraphNode::RoomSmash', 'room_smash', after: true, leaves: { 'room_smash/room' => 'the room rings on' }) { |x| x.room_smash(smash: 0.67, room: 0.7) }
