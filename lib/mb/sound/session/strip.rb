@@ -375,7 +375,7 @@ module MB
           # `lfo` branch unread, and unmuting it after a second raised
           # BranchBufferOverflow
           qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) } }
-          followed = cache && cache[0].equal?(graphs) && followed_asleep_reads(cache, input, structure)
+          followed = cache && followed_asleep_reads(cache, input, structure)
           if followed
             branches, watch, tees, gone = followed
             candidates = cache[4].reject { |n| gone&.key?(n) || tees.key?(n.owner_tee) }
@@ -417,17 +417,21 @@ module MB
           return nil unless Strip.follow_structure && cache[4]
 
           index = @asleep_index
-          return nil unless index && index[1] == structure && index[3] == cache[1]
+          return nil unless index && index[1] == structure && index[3] == cache[1] && index[5].equal?(cache[0])
 
-          entry = @graph_node_sets[input]
-          return nil unless entry && entry[0] == structure && entry[3] == cache[1]
+          added = removed = NO_NODES
+          unless structure == cache[1] # (else only the Session's graphs changed)
+            entry = @graph_node_sets[input]
+            return nil unless entry && entry[0] == structure && entry[3] == cache[1]
+
+            added = entry[4]
+            removed = entry[5]
+          end
 
           branches = cache[3]
           watch = cache[2]
           tees = index[4]
           gone = nil
-          added = entry[4]
-          removed = entry[5]
           # Tees of this graph that gained or lost a branch (a live cable's
           # new Notes#aftertouch reading the channel pressure Tee every
           # lane reads; knobs-fixes-3, cause D): only their branches are
@@ -464,38 +468,28 @@ module MB
           [branches, watch, tees, gone]
         end
 
+        # (an empty list of nodes gained or lost; see #followed_asleep_reads)
+        NO_NODES = [].freeze
+
         # How many of +graphs+ (#span_graphs) hold each node (by __id__),
         # and the graphs as an identity Hash: [counts, members], kept while
         # the graphs and +structure+ (GraphNode.structure_changes) stay.
-        # When every graph's node set followed the changes since the last
-        # index (#graph_node_set), the counts change by what each set
-        # gained and lost, and the index keeps the Tees with a branch among
-        # those for #asleep_reads.
+        #
+        # When one changes, the counts change by what did (see
+        # #follow_asleep_index); listing every graph again is for a node
+        # set that couldn't be followed.
+        #
+        # @asleep_index is [graphs, structure, [counts, members], then, for
+        # #followed_asleep_reads: the structure it followed from (nil if
+        # counted afresh), the Tees with a branch whose count changed, the
+        # graphs it followed from].
         def asleep_index(graphs, structure)
           index = @asleep_index
           return index[2] if index && index[0].equal?(graphs) && index[1] == structure
 
-          if index && index[0].equal?(graphs) && Strip.follow_structure
-            counts, members = index[2]
-            entries = members.each_key.map { |g| node_set_entry(g, structure) }
-            if entries.all? { |e| e[0] == structure && e[3] == index[1] }
-              tees = {}.compare_by_identity
-              entries.each do |e|
-                e[4].each do |n|
-                  id = n.__id__
-                  counts[id] = (counts[id] || 0) + 1
-                  tees[n.owner_tee] = true if n.is_a?(GraphNode::Tee::Branch)
-                end
-                e[5].each do |n|
-                  id = n.__id__
-                  c = (counts[id] || 0) - 1
-                  c > 0 ? counts[id] = c : counts.delete(id)
-                  tees[n.owner_tee] = true if n.is_a?(GraphNode::Tee::Branch)
-                end
-              end
-              @asleep_index = [graphs, structure, [counts, members], index[1], tees]
-              return [counts, members]
-            end
+          if index && Strip.follow_structure && (followed = follow_asleep_index(index, graphs, structure))
+            @asleep_index = followed
+            return followed[2]
           end
 
           members = {}.compare_by_identity
@@ -506,8 +500,53 @@ module MB
           end
           # Forget node sets of graphs that left (waiting graphs ask again)
           @graph_node_sets.select! { |g, _| members.key?(g) || @waiting_graphs.key?(g) }
-          @asleep_index = [graphs, structure, [counts, members], nil, nil]
+          @asleep_index = [graphs, structure, [counts, members], nil, nil, nil]
           [counts, members]
+        end
+
+        # +index+ (@asleep_index) brought to +graphs+ and +structure+: the
+        # nodes each graph's set gained and lost (#graph_node_set) are
+        # counted, and the nodes of graphs that joined or left the Session
+        # (typed-lines-1: each typed line's graph joins when it lands and
+        # leaves when undo forgets it, and every graph undo keeps was
+        # listed and counted again then, 5-20 ms of the render thread after
+        # a few `fx` lines).  Returns the new index, or nil (+index+
+        # untouched) if a graph's set couldn't be followed.
+        def follow_asleep_index(index, graphs, structure)
+          counts, members = index[2]
+          moved = index[1] != structure
+          entries = nil
+          if moved
+            entries = members.each_key.map { |g| node_set_entry(g, structure) }
+            return nil unless entries.all? { |e| e[0] == structure && e[3] == index[1] }
+          end
+          joined = left = NO_NODES
+          unless index[0].equal?(graphs)
+            now = {}.compare_by_identity
+            graphs.each { |g| now[g] = true }
+            joined = now.each_key.reject { |g| members.key?(g) }
+            left = members.each_key.reject { |g| now.key?(g) }
+            return nil unless moved || left.all? { |g| (e = @graph_node_sets[g]) && e[0] == structure }
+          end
+
+          tees = {}.compare_by_identity
+          count = ->(id, n, by) {
+            c = (counts[id] || 0) + by
+            c > 0 ? counts[id] = c : counts.delete(id)
+            tees[n.owner_tee] = true if n.is_a?(GraphNode::Tee::Branch)
+          }
+          entries&.each do |e|
+            e[4].each { |n| count.(n.__id__, n, 1) }
+            e[5].each { |n| count.(n.__id__, n, -1) }
+          end
+          joined.each { |g| graph_node_ids(g, structure).each { |id, n| count.(id, n, 1) } }
+          left.each { |g| graph_node_ids(g, structure).each { |id, n| count.(id, n, -1) } }
+          unless index[0].equal?(graphs)
+            members = {}.compare_by_identity
+            graphs.each { |g| members[g] = true }
+            left.each { |g| @graph_node_sets.delete(g) unless @waiting_graphs.key?(g) }
+          end
+          [graphs, structure, [counts, members], index[1], tees, index[0]]
         end
 
         # The nodes of +graph+ (with Tees) and a Hash of their __ids__:
