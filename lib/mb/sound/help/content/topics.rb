@@ -493,8 +493,8 @@ module MB
         `dither:` (0..1, a number, node, or knob) on `crush`, `quantize`,
         and `aquantize` is triangular noise added before the rounding,
         peaking at that many steps: 1, a full step, is the least that turns
-        every aliased tone of the rounding into even hiss, and 0.5 leaves
-        some of the aliasing (`crush(bits: 8, dither: 0.5)`).  The hiss
+        every aliased tone of the rounding into hiss, and 0.5 leaves some
+        of the aliasing (`crush(bits: 8, dither: 0.5)`).  The hiss
         stops with the sound.
       TEXT
       dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :freq_shift, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :crush, :quantize, :ease, :oversample, :ring

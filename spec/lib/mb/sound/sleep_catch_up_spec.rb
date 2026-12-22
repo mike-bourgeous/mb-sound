@@ -74,6 +74,15 @@ RSpec.describe('Sleeper random catch-up', :aggregate_failures) do
       end
     end
 
+    it 'keeps a crusher with its dither at 0 the same as one without dither, asleep too' do
+      m = self.m
+      voice = ->(**o) { ->(v, _i = nil) { ((v.hz.sine + m.drift(5) * 0.1) * env(v) * 0.3).crush(bits: 6, **o) } }
+      ref, slept = render_synth(true, &voice.())
+      expect(slept).to be > 20
+      got, = render_synth(true, &voice.(dither: 0.constant, seed: 3))
+      expect_same(ref, got, 'dither at 0')
+    end
+
     it 'catches up the same at any buffer size' do
       m = self.m
       voice = ->(v, _i = nil) { m.noise * env(v) + m.dust(500) * env(v) + m.drift(9) * env(v) * 0.1 }

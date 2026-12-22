@@ -74,12 +74,14 @@ module MB
         # one] and the random counter.
         attr_reader :state, :rng
 
-        # The options of a dithered call on several channels: with one drawn
-        # seed for all of them, so the call prints with it (graph documents
-        # write a call's seed only if it drew one).  Calls with jitter draw a
-        # seed for each channel's hold clock, as without dither.
-        def self.channel_options(options)
+        # The options of a dithered call on several channels (+args+ its
+        # positional arguments): with one drawn seed for all of them, so the
+        # call prints with it (graph documents write a call's seed only if it
+        # drew one).  Calls with jitter draw a seed for each channel's hold
+        # clock, as without dither, and calls that round nothing draw none.
+        def self.channel_options(args, options)
           return options if options[:seed] || !given?(options[:dither]) || (options[:jitter] || 0) != 0
+          return options if args[0] == 0 || (options.key?(:bits) && options[:bits].nil?)
 
           options.merge(seed: MB::Sound.next_seed)
         end

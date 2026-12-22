@@ -140,7 +140,7 @@ module MB
           end
 
           dithered = Dither::METHODS.include?(name)
-          kwargs = Dither.channel_options(kwargs) if dithered
+          kwargs = Dither.channel_options(args, kwargs) if dithered
           inputs = receiver.outputs
           channel_inputs = []
           picked = []

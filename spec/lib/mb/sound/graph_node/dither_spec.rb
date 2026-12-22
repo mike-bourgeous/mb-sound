@@ -163,6 +163,7 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
     after = ->(&b) { m.seed(5); b.(); m.next_seed }
     none = after.() {}
     expect(after.() { saw.crush; saw.quantize(0.1, dither: 0); saw.aquantize(0.1); saw.crush(bits: nil, dither: 1) }).to eq(none)
+    expect(after.() { m.stereo(saw, saw).crush(bits: nil, dither: 1); m.stereo(saw, saw).quantize(0, dither: 1) }).to eq(none)
     expect(after.() { saw.crush(dither: 0.5) }).not_to eq(none)
     expect(after.() { saw.crush(dither: 0.5, jitter: 0.1) }).to eq(after.() { saw.crush(jitter: 0.1) })
     m.seed(8)
@@ -277,6 +278,25 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
         end
       end
     end
+  end
+
+  it 'carries what a sleeping crusher last read, and catches up on complex settings by their real parts' do
+    make = ->(x) { x.crush(bits: 5, rate: 7000, dither: 1, seed: 1) }
+    source = collect(saw, 2000)
+    old = make.(array(source[0...1000]))
+    collect(old, 1000)
+    fresh = make.(array(source[1000...2000]))
+    fresh.plan_restore(old.plan_snapshot)
+    fresh.catch_up_draws(500)
+    same = make.(array(source))
+    collect(same, 1000)
+    same.catch_up_draws(500)
+    expect(collect(fresh, 1000)).to eq(collect(same, 1000))
+
+    complex = ->(v) { m::ArrayInput.new(data: Numo::SComplex.new(1000).fill(v)) }
+    node = saw.crush(rate: complex.(7000), dither: complex.(0.5), seed: 1)
+    node.sample(800)
+    expect { node.catch_up_draws(500) }.not_to raise_error
   end
 
   describe 'the kernels' do

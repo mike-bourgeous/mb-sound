@@ -137,11 +137,11 @@ module MB
           if @dither
             step = b.is_a?(Numo::NArray) ? steps_of(b, n) : @step
             r = nil unless @hold
-            held = NodeTraits.held(x)
-            (@held ||= Array.new(4))[0] = held.is_a?(Complex) ? held.real : held
-            @held[1] = NodeTraits.held(r)
-            @held[2] = NodeTraits.held(step)
-            @held[3] = NodeTraits.held(a)
+            @held ||= Array.new(4)
+            @held[0] = held_real(x)
+            @held[1] = held_real(r)
+            @held[2] = held_real(step)
+            @held[3] = held_real(a)
             out = Kernels.crush(@buf, x, r, step, a, @state, @rng, @dither.state, @dither.rng, @sample_rate, @jitter, @mode)
             return m == 1.0 ? out : Decimator.mix(out, x, m)
           end
@@ -235,11 +235,16 @@ module MB
 
         # NodeTraits' catch-up: renders (and drops) +frames+ samples of the
         # values last read, so the hold clock and its random numbers are
-        # where they would be if the voice had stayed awake.
+        # where they would be if the voice had stayed awake.  At an amount of
+        # 0 only the noise moves on: the hold clock stops while asleep, as
+        # an undithered crusher's does, so a knob at 0 stays the same as no
+        # dither.
         def catch_up_draws(frames)
           return if @dither.nil? || @held.nil?
 
           x, rate, step, amount = @held
+          return @dither.skip(frames) unless amount && amount > 0
+
           Kernels.crush(NodeTraits.scratch(frames), x, rate, step, amount, @state, @rng, @dither.state, @dither.rng, @sample_rate, @jitter, @mode)
           nil
         end
@@ -257,6 +262,13 @@ module MB
         end
 
         private
+
+        # The last value of input +v+ (NodeTraits.held), its real part as the
+        # kernel reads it.
+        def held_real(v)
+          v = NodeTraits.held(v)
+          v.is_a?(Complex) ? v.real : v
+        end
 
         # Rounds +out+ in place to steps of 0.5 ** (bits - 1), +bits+ an
         # array of bit depths (one per sample; below MIN_BITS reads as
