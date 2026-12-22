@@ -250,7 +250,7 @@ module MB
             roots = Inspect.roots(graph)
             entry = @cache[track]
             unless entry && entry[:roots].length == roots.length && entry[:roots].zip(roots).all? { |a, b| a.equal?(b) }
-              entry = @cache[track] = { roots: roots, **Inspect.walk(roots) }
+              entry = @cache[track] = { roots: roots, **Inspect.shared_walk(roots) }
             end
             @cache.select! { |k, _| tracks.include?(k) }
 
@@ -1070,6 +1070,32 @@ module MB
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }
         end
+
+        # .walk of +roots+, or the one another gatherer made of the same graph
+        # within the last WALK_KEPT seconds: `design :x` reads the track, then
+        # its screen does, and a control surface's DESIGN (50 ms each for
+        # jungle_keys).  Held weakly, by the graph and by the gatherers that
+        # show it.
+        def shared_walk(roots)
+          return walk(roots) if roots.empty?
+
+          WALK_LOCK.synchronize {
+            now = MB::U.clock_now
+            count = GraphNode.structure_changes
+            hit = WALKS[roots.first]
+            next hit.result if hit && now - hit.at < WALK_KEPT && hit.count == count && hit.roots.length == roots.length && hit.roots.zip(roots).all? { |a, b| a.equal?(b) }
+
+            result = walk(roots)
+            WALKS[roots.first] = result[:kept] = Walk.new(roots, now, count, result)
+            result
+          }
+        end
+
+        WALK_KEPT = 1.0
+        WALK_LOCK = Mutex.new
+        WALKS = ObjectSpace::WeakMap.new # { a graph's first root => Walk }
+        Walk = Struct.new(:roots, :at, :count, :result)
+        private_constant :WALK_KEPT, :WALK_LOCK, :WALKS, :Walk
 
         # Params the sound panes leave out while a node feeds them (note
         # plumbing: a voice's gate, frequency, phase, ...).
