@@ -11,8 +11,9 @@ RSpec.shared_examples 'every setting in every state' do |family, part|
       [false, *(true unless e.fixed_rate)].each do |over|
         it "#{e.holder} (#{e.key})#{' inside .oversample' if over}", slow: over, render_budget: { seconds: 900, reason: 'every setting through every state, three times' } do
           code = SettingStates.code(e, oversample: over)
-          (ref,), = SettingStates.play(code, [[SettingStates::LOOP, nil]], cells: false)
-          (still,), c = SettingStates.play(code, [[SettingStates::LOOP, nil]])
+          # (twice round: a voice that slept wakes as one given numbers does)
+          (ref,), = SettingStates.play(code, [[SettingStates::LOOP * 2, nil]], cells: false)
+          (still,), c = SettingStates.play(code, [[SettingStates::LOOP * 2, nil]])
           expect((ref - still).abs.max).to eq(0), "#{e.key}: a cell at rest isn't the number in the code"
           cells = c.entries.filter_map { |p, x| [p.to_s, x.knob] if x.knob&.cell && (p.to_s == e.key || p.to_s.start_with?("#{e.key}/", "#{e.key}.")) }
           expect(cells).not_to be_empty, "#{e.key} has no cell here: #{c.entries.keys}"

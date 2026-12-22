@@ -156,6 +156,9 @@ module MB
           return MB::Sound::Filter::FourPole.quality_to_resonance(quality, curve: curve, diode: diode, tuning: tuning) if quality.is_a?(Numeric)
           raise ArgumentError, "Quality must be a number or graph node (got #{quality.inspect})" unless quality.respond_to?(:sample)
 
+          held = from_knob(quality) { |q| MB::Sound::Filter::FourPole.quality_to_resonance(q, curve: curve, diode: diode, tuning: tuning) }
+          return held if held
+
           QualityResonance.new(quality, curve: curve, diode: diode, tuning: tuning)
         end
 
@@ -169,8 +172,26 @@ module MB
           return MB::Sound::Filter::FourPole.resonance_to_quality(resonance, diode: diode, tuning: tuning) if resonance.is_a?(Numeric)
           raise ArgumentError, "Resonance must be a number or graph node (got #{resonance.inspect})" unless resonance.respond_to?(:sample)
 
-          QualityResonance.new(resonance, diode: diode, tuning: tuning, function: :resonance_quality)
+          held = from_knob(resonance) { |r| MB::Sound::Filter::FourPole.resonance_to_quality(r, diode: diode, tuning: tuning) }
+          held || QualityResonance.new(resonance, diode: diode, tuning: tuning, function: :resonance_quality)
         end
+
+        # What the block works out from the knob +node+ is or reads
+        # (FromHeld), which plans fuse as they do a number: a voice whose
+        # filter was given a knob sleeps, or doesn't, as one given its number
+        # does, so its oscillators start each note from the same place.  Nil
+        # for other nodes.
+        def self.from_knob(node, &number)
+          knob = case node
+                 when Knob then node
+                 when Knob::Reader then node.knob
+                 end
+          return nil unless knob
+          reader = knob.get_sampler
+          reader.sample_rate = node.sample_rate if reader.sample_rate != node.sample_rate
+          FromHeld.new(reader, sample_rate: node.sample_rate, &number)
+        end
+        private_class_method :from_knob
 
         def sources
           { input: @source, cutoff: @cutoff, resonance: @resonance, drive: @drive }.select { |_, v| v.respond_to?(:sample) }
