@@ -788,6 +788,26 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect { play(s, 3) }.not_to raise_error
   end
 
+  # (`turn :"x/integral/high", -0.0012` was refused: with the low already in
+  # the printed call the knob went -0.001..0.001; SWEEP_SEED=4711)
+  it 'prints both of two settings the call would refuse together as turns, each within its range in the printed code' do
+    code = ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.integral(range: -0.0006..0.0005) * 500 * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+    s = session
+    run(s) { track(:x, M5_RIFF, &code); bg :x, M5_RIFF }
+    play(s, 4)
+    run(s) { turn :'x/integral/low', 0.0002; turn :'x/integral/high', -0.0012 }
+    play(s, 4)
+    text = MB::Sound::GraphIO::SetWriter.new(s.arrangement).piece(:x)
+    expect(text).to include('range: -0.0006..0.0005', 'turn :"x/integral/low", 0.0002', 'turn :"x/integral/high", -0.0012')
+
+    again = session
+    run(again) { riff = M5_RIFF; track(:x, riff, &code); bg :x, riff }
+    play(again, 4)
+    run(again) { text.lines.grep(/\Aturn/).each { |l| instance_eval(l) } } # (raises for a turn past its range)
+    play(again, 4)
+    expect(%w[low high].map { |n| again.knob_named(:"x/integral/#{n}").value.round(6) }).to eq([0.0002, -0.0012])
+  end
+
   it 'every declaration builds its Param, and every class says its settings by an address no other has' do
     addresses = MB::Sound::GraphNode::Declared.classes.flat_map { |c| c.declared.values + c.declared_families.values.map { |f| f.at(0) } }.uniq(&:__id__).map(&:address) # (a subclass has its parent's)
     expect(addresses.tally.select { |_, n| n > 1 }).to eq({})
