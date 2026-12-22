@@ -19,7 +19,9 @@
 # doesn't play inside .oversample (an open bug, knobs or not).  setting_states_spec runs
 # them, and fails for a declaring class or live builder without one.
 module SettingStates
-  Example = Data.define(:holder, :key, :patch, :after, :silent, :leaves, :fixed_rate)
+  Example = Data.define(:holder, :key, :patch, :after, :silent, :leaves, :fixed_rate) do
+    def initialize(holder: nil, key: nil, after: false, silent: {}, leaves: {}, fixed_rate: nil, **rest) = super
+  end
   EXAMPLES = []
 
   def self.example(holder, key, after: false, silent: {}, leaves: {}, fixed_rate: nil, &patch)

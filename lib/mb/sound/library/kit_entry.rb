@@ -66,8 +66,11 @@ module MB
           return with(entry, kwargs) if args.empty? && block.nil?
 
           source, *rest = args
-          merged = merge(MB::Sound::Drums::KitSettings.nest(entry.given.except(*OWN)), MB::Sound::Drums::KitSettings.nest(kwargs))
-          merged, inner = inner_paths(merged) { |k, v| kit_word?(entry, k, v) }
+          # (each split before they merge: a track's knob for a hat's `tone`
+          # would take the place of `tone: { ... }`, its oscillators')
+          parts = [entry.given.except(*OWN), kwargs].map { |x| inner_paths(MB::Sound::Drums::KitSettings.nest(x)) { |k, v| kit_word?(entry, k, v) } }
+          merged = merge(parts[0][0], parts[1][0])
+          inner = parts[0][1].merge(parts[1][1])
           unless inner.empty?
             c = MB::Sound::Session::Container.current
             unless c
@@ -179,7 +182,9 @@ module MB
           return params if given.empty?
 
           params.each_with_object({}) do |(name, prm), out|
-            next out[name] = prm unless given.key?(name)
+            # (a Hash is for the node of that name: a hat's `tone` is its
+            # setting and its oscillators, `tone: { amplitude: 0.2 }`)
+            next out[name] = prm if !given.key?(name) || given[name].is_a?(Hash)
 
             v = given[name]
             v = v.semitones if v.is_a?(MB::Sound::Interval)

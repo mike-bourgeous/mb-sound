@@ -58,6 +58,14 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
   # The kick grid every kick test plays.
   def kick_grid = MB::Sound.grid(4, kick: 'x')
 
+  it 'keeps a voice\'s setting where a node inside has its name (a hat\'s tone, and its oscillators)' do
+    g = MB::Sound.grid(16, closed_hat: 'x.x.').loop
+    s, = run(-> { MB::Sound.track(:drums, g, l.kit.tr808.with(closed_hat: { tone: { amplitude: 0.1 } })) }, g, buffers: 4)
+    expect(s.knob_named(:"drums/closed_hat/tone").latest_value).to eq(0.5)
+    expect(s.knob_named(:"drums/closed_hat/tone/amplitude").latest_value).to eq(0.1)
+    expect(s.knob_named(:"drums/closed_hat/sample_wrapper/cutoff/around.amount").latest_value).to eq(6000.0)
+  end
+
   it "plays each spelling the maintainer tried, or names the one that works" do
     g = MB::Sound.grid(16, kick: 'x...x...').loop
     # (the plain kits on a track)

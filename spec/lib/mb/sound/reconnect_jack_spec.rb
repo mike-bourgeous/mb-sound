@@ -199,7 +199,7 @@ RSpec.describe(MB::Sound::Reconnector, 'across a JACK server restart', :aggregat
     expect(lines[4]).to eq('midi in ' + ["\x90<d".b].inspect)
     expect(heard).to eq(["\x90>d".b].inspect)
     # (no buffer lost or repeated, and the ramp went on from its last sample)
-    expect(lines[5]).to eq('frames [256] steps [1.0] set [:keys, :ramp] [:cut, :"keys/sine/amplitude"] error nil')
+    expect(lines[5]).to eq('frames [256] steps [1.0] set [:keys, :ramp] [:cut, :"keys/sine/amplitude", :"keys/sine/phase"] error nil')
     expect(lines[6]).to eq('threads []')
 
     # (one line when audio goes, one when it is back: the child's warnings)

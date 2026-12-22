@@ -56,7 +56,7 @@ module MB
           unless v.eql?(@from) && @steady.length == count
             @from = v
             @held = apply(v)
-            @steady = Numo::SFloat.new(count).fill(@held).freeze
+            @steady = BufferHelper.fill(Numo::SFloat.new(count), @held).freeze
           end
           @steady
         end
