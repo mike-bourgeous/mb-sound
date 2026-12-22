@@ -280,8 +280,8 @@ module MB
         # GraphNode::Knob::MemberCable#prepare!): a callable returning
         # [node, parameter name, the lane's note stream, its sample rate,
         # the Synth] for every declared parameter of a voice of +k+'s container that
-        # reads +k+, the map nodes of member cables already on +k+
-        # included (their base: a second cable nests around the first).
+        # reads +k+, or did before the member cables already on +k+ (each
+        # new one finds its place inside them: MemberCable#place).
         def member_lanes(k)
           owner = k.name.to_s.split('/', 2).first.to_sym
           ->() {
@@ -304,8 +304,8 @@ module MB
                 end
               end
             end
-            k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [l.map, :base, l.stream, l.rate, l.synth] } }
-            out
+            k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [*l.root, l.stream, l.rate, l.synth] } }
+            out.uniq { |node, pname, *_| [node.__id__, pname] }
           }
         end
 

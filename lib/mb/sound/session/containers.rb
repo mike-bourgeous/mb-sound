@@ -550,13 +550,9 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
-              at = [node, pname]
               kn.cables.each do |cb|
-                next unless cb.member? && cb.attached?
-
-                # (a second cable on the knob nests around the first: on its map node's base)
-                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
-                at = [l.map, :base] if l
+                # (a second cable on the knob goes inside the first's map node: MemberCable#place)
+                cb.add_lane(node, pname, synth.lanes[idx], synth.sample_rate, synth) if cb.member? && cb.attached?
               end
             end
           end

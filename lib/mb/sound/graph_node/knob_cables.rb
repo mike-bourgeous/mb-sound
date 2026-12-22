@@ -166,12 +166,14 @@ module MB
         def restore_cables(state)
           # (member cables wire their lanes in and out: Knob::MemberCable)
           (@cables || []).each { |c| c.detach! if c.member? && c.attached? && state.none? { |x, _, _| x.equal?(c) } }
-          state.each { |c, _, _| c.attach! if c.member? && !c.attached? }
           @lock.synchronize {
             @cables = state.map { |c, on, defined, muted| c.muted = !!muted; c.on = on; c.defined = defined; c }
             @cables = nil if @cables.empty?
             cables_changed
           }
+          # (listed first: each finds the lanes the ones before it took, and
+          # goes in its place among the others, the ones after it inside)
+          state.each_with_index { |(c, _, _), i| c.attach!(inside: state.drop(i + 1).map(&:first)) if c.member? && !c.attached? }
         end
 
         # Undo of a command that wired or unwired (Session#note_undo_extra
