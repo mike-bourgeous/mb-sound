@@ -304,9 +304,6 @@ module MB
             @reader = nil
           end
 
-          # True once the branch is destroyed (see #destroy).
-          def destroyed? = @reader.nil?
-
           # Retrieves the next buffer for this branch.
           #
           # Raises BranchBufferOverflow if the read would not fit in the tee's

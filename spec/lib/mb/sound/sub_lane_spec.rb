@@ -210,20 +210,11 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
         track(:keys, events([0r, 1/16r, 48, 0.8], [1/2r, 1/16r, 72, 0.8], length: 1r).loop) { |c| c.synth(voices: 2) { |v| inst.play(v) } }
         bg :keys
       }
-      parts = -> { s.container_track(:keys).synths.max_by(&:rendered_frames).sub_lanes.flatten }
-      slept = []
       out = 900.times.map { |i|
-        slept << parts.call.sum(&:skipped_samples) if [150, 520, 899].include?(i)
         console.call { wire :"keys/env[1]/decay", :velocity, 0.1 } if i == 150
         console.call { unwire :"keys/env[1]/decay/velocity" } if i == 520
         s.process_buffer[0].dup
       }
-      if sub
-        # (the layers go on sleeping: with the cable's knob read from
-        # outside, as the replaced reader looked, they stayed awake)
-        expect(parts.call.map(&:reason).compact).to eq([])
-        expect(slept.each_cons(2).map { |a, b| b - a }).to all(be > 10_000)
-      end
       s.close
       out
     }

@@ -195,8 +195,6 @@ module MB
           @label = name
           @synth = nil
           @lane = nil
-          @tops = nil # (the lane's nodes nothing in it reads: see #drop_replaced)
-          @replaced = false
           @reason = 'not in a Synth lane'
           @analysis = nil
           @asleep = false
@@ -265,22 +263,12 @@ module MB
           @rate_r = @rate.to_r
           @lane_graph = lane_graph
           @unread = unread
-          @replaced = false
-          @tops = readers(lane_graph).then { |r| lane_graph.reject { |n| r.key?(n) } }.to_h { |n| [n, true] }.compare_by_identity
           @reader&.close
           @reader = lane.reader
           @generation = lane.generation
           @analysis = nil
           analyze
           self
-        end
-
-        # Used by Synth when a live change put +nodes+ into the lane
-        # (Synth#lane_rewired): what to pause and what to keep reading is
-        # found again at the next read.
-        def lane_rewired(nodes)
-          @lane_graph += nodes
-          @replaced = true
         end
 
         # Used by Synth when the whole lane sleeps for +count+ samples: keeps
@@ -321,14 +309,13 @@ module MB
         # The pause/keep lists (recomputed when a Tee upstream gains or
         # loses a branch; BranchWatch).
         def analysis
-          analyze if @analysis.nil? || @replaced || !@analysis[:watch].current?
+          analyze if @analysis.nil? || !@analysis[:watch].current?
           @analysis
         end
 
         # See #attach.
         def analyze
           catch_up_random(@analysis) if @analysis # (the frames slept so far go to the nodes that slept them)
-          drop_replaced if @replaced
           # (before reading the Tees' branches)
           watch = BranchWatch.new(GraphNode.graph(self, include_tees: true).select { |n| n.is_a?(Tee) })
           lane_set = {}.compare_by_identity
@@ -405,7 +392,11 @@ module MB
         def exclusive(lane_graph, unread)
           lane_set = {}.compare_by_identity
           lane_graph.each { |n| lane_set[n] = true }
-          readers = readers(lane_graph)
+          readers = Hash.new { |h, k| h[k] = [] }.compare_by_identity
+          lane_graph.each do |m|
+            next unless m.respond_to?(:sources)
+            m.sources.each_value { |s| readers[s] << m if lane_set[s] }
+          end
 
           excl = {}.compare_by_identity
           excl[self] = true
@@ -416,39 +407,12 @@ module MB
                    !live.empty? && live.all? { |b| excl[b] }
                  else
                    r = readers[n]
-                   !r.nil? && r.all? { |m| excl[m] }
+                   !r.empty? && r.all? { |m| excl[m] }
                  end
             excl[n] = true if ok
           end
           excl.delete(self)
           excl
-        end
-
-        # Who reads each node of +graph+ in it (an identity Hash of node to
-        # nodes, without those nothing in it reads).
-        def readers(graph)
-          set = {}.compare_by_identity
-          graph.each { |n| set[n] = true }
-          list = {}.compare_by_identity
-          graph.each do |m|
-            next unless m.respond_to?(:sources)
-            m.sources.each_value { |s| (list[s] ||= []) << m if set[s] }
-          end
-          list
-        end
-
-        # Takes the nodes a live change replaced (#lane_rewired) out of the
-        # lane's graph: those nothing in it reads any more, and what only
-        # they read.  (Left in, a knob's old reader counted as a reader of
-        # the knob outside the sub-lane, which then never slept again.)
-        def drop_replaced
-          @replaced = false
-          loop do
-            r = readers(@lane_graph)
-            n = @lane_graph.length
-            @lane_graph = @lane_graph.select { |x| r.key?(x) || @tops[x] }
-            break if @lane_graph.length == n
-          end
         end
 
         # Renders +count+ samples from synth sample +pos+ into @out (see the

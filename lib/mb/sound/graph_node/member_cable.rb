@@ -268,9 +268,8 @@ module MB
               next unless l.node.declared_value(l.pname).equal?(l.map)
 
               kept = Tee.keeping_destroyed {
-                Plan.changes_as(:follow, l.node) { Recipe.quietly { l.node.instance_exec(@knob.get_sampler, &l.node.declared.fetch(l.pname).writer) } }
+                Plan.changes_as(:follow, l.node) { rewire(l, @knob.get_sampler) }
               }
-              l.synth&.lane_rewired(l.stream.index, l.node)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -449,10 +448,16 @@ module MB
             Lane.new(node, pname, reader, m, ar, stream, rate, synth)
           end
 
+          # Has lane +l+'s node read +value+ (see Synth#rewire_lane).
+          def rewire(l, value)
+            write = -> { Recipe.quietly { l.node.instance_exec(value, &l.node.declared.fetch(l.pname).writer) } }
+            l.synth ? l.synth.rewire_lane(l.stream.index, l.node, &write) : write.call
+          end
+
           # (puts a prepared lane's map node in its reader's place)
           def commit_lane(l, follow: true)
             l.rendered = l.synth&.rendered_frames
-            write = -> { Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) } }
+            write = -> { rewire(l, l.map) }
             if !l.old.is_a?(Reader)
               # (no reader to follow with: the regions computing the node
               # run unfused, reading the map node, until the worker's
@@ -476,7 +481,6 @@ module MB
               write.call
               Plan.changed(l.node)
             end
-            l.synth&.lane_rewired(l.stream.index, l.node)
             @lanes << l
           end
         end
