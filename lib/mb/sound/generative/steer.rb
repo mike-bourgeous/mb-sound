@@ -257,14 +257,20 @@ module MB
         # cycle's start, gen-ux-1).
         def read(cycle, length, origin, u = 0)
           pos = cycle * length + u * @unit
+          # (the key as it was known where the reading clip decides: a
+          # replayed take's lines run ahead of where they were typed)
+          reader = Thread.current[:mb_steer_reader]
+          as_of = reader&.decided_at(pos)
           if origin == :clocked
             # A clip on its own clock: read at the timeline's position now
-            # (the session key at now + lead, where the unit starts)
+            # (the session key a lead after the generator's decision point,
+            # where the unit starts)
             tl = (Session.span&.session || Session.existing)&.transport&.position || pos
-            return @params.transform_values { |v| ValueSource.value_at(v, v.is_a?(KeyFollow::Param) ? tl + @lead : tl) }.freeze
+            at = (reader ? reader.read_timeline(pos - @lead) : tl) + @lead
+            return @params.transform_values { |v| v.is_a?(KeyFollow::Param) ? v.value_at(at, as_of: as_of) : ValueSource.value_at(v, tl) }.freeze
           end
           tl = pos + origin
-          @params.transform_values { |v| ValueSource.value_at(v, tl) }.freeze
+          @params.transform_values { |v| v.is_a?(KeyFollow::Param) ? v.value_at(tl, as_of: as_of) : ValueSource.value_at(v, tl) }.freeze
         end
       end
     end

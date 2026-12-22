@@ -75,10 +75,16 @@ module MB
         # what a line typed before it lands builds on
         # (SoundEdits#landing_turn).  +cable+ is the member cable a `wire`
         # line's change lands, prepared for it: canceled with it
-        # (#drop_queued).
+        # (#drop_queued).  +restores+ is the change whose +before+ an undo of
+        # the session key puts back (KeyChanges#planned_key_at reads the key
+        # it will bring while both still wait).  +known_at+ is, for a change
+        # a replayed take line made, where the line was typed ([epoch,
+        # position]): the line runs ahead of it, and what read the queue
+        # ahead live before then didn't know the change
+        # (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :cable,
+          :reissued, :sound, :cable, :restores, :known_at,
           keyword_init: true
         )
 
@@ -146,7 +152,7 @@ module MB
         #
         # With +hold+ (a Warming::WarmHold), the change waits in the queue
         # until the hold is released, even if its time comes first.
-        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, &action)
+        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, restores: nil, &action)
           raise IOError, 'Session is closed' if @closed
           raise ArgumentError, 'Pass a block to apply the change' unless action
 
@@ -186,7 +192,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows)
+                           follows: follows, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,
@@ -263,6 +269,7 @@ module MB
         # @render_lock held.
         private def drop_queued(list)
           @changes -= list
+          note_replayed_cancel(list)
           list.each do |c|
             c.entry = @journal.add(c.entry.with(status: :cancelled))
             c.cable&.cancel!
@@ -415,6 +422,7 @@ module MB
           c.lands = stamp(land_pos, frame: land_frame)
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
           snapshot = !NO_SNAPSHOT_KINDS.include?(c.kind)
+          @landing = c # (for what is mapped to the timeline: KeyChanges)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
@@ -439,6 +447,8 @@ module MB
           @journal.note_landed(c.seq, commits: commits, lands: c.lands, error: e.message)
           raise if @raise_errors
           warn "#{c.kind} #{c.subject.inspect} at #{c.lands} failed: #{e.class}: #{e.message}"
+        ensure
+          @landing = nil
         end
 
         # A change made by a scheduled block that runs after its time (see
