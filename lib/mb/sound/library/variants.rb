@@ -56,10 +56,13 @@ module MB
           entry.copy(given: Library.deep_freeze(KitEntry.merge(entry.given, given)))
         end
 
-        # +v+ checked as a value for +name+ (a number or a unit value).
-        def value(entry, name, v)
+        # +v+ checked as a value for +name+ (a number or a unit value; with
+        # +inner:+, a parameter inside the sound, a tempo length too, where
+        # the code wrote one: house_bass's `env: { decay: 3.n16 }`).
+        def value(entry, name, v, inner: false)
           return v if v.is_a?(Numeric) && v.real?
           return v if v.is_a?(MB::Sound::Interval) || v.is_a?(MB::Sound::Pitch)
+          return v if inner && v.is_a?(MB::Sound::Sequence::Duration)
           raise ArgumentError, "#{entry.head_path}.with(#{name}: ...) takes a number or a unit value (900.hz, -6.db, 0.5.oct; got #{v.inspect})"
         end
 
@@ -86,7 +89,7 @@ module MB
 
         # +h+ (a node's settings, nested for nodes inside nodes) checked.
         def nested(entry, name, h)
-          h.to_h { |k, v| [k.to_sym, v.is_a?(Hash) ? nested(entry, MB::Sound::Session::Name.join(name, k), v) : value(entry, MB::Sound::Session::Name.join(name, k), v)] }
+          h.to_h { |k, v| [k.to_sym, v.is_a?(Hash) ? nested(entry, MB::Sound::Session::Name.join(name, k), v) : value(entry, MB::Sound::Session::Name.join(name, k), v, inner: true)] }
         end
 
         # [panel, inner] of instrument +entry+'s given settings: panel
@@ -157,9 +160,11 @@ module MB
           out
         end
 
-        # +v+ as a plain number in +param+'s base unit.
+        # +v+ as a plain number in +param+'s base unit (a tempo length as it
+        # is: the container knows if the parameter takes one).
         def number(v, param)
           case v
+          when MB::Sound::Sequence::Duration then v
           when MB::Sound::Interval then param&.unit == 'oct' ? v.semitones / 12.0 : v.semitones.to_f
           else MB::Sound::Param.magnitude(v).to_f
           end
@@ -198,7 +203,10 @@ module MB
               # :"env/attack", since every track's inner numbers are cells
               # and values never go unsaved: live knobs M3b, his K16; a new
               # instrument's value landing at its launch isn't an edit)
-              settings[leaf] = cell.defined unless same?(cell.defined, b) && !Variants.edited?(k, session)
+              next if same?(cell.defined, b) && !Variants.edited?(k, session)
+              # (a tempo length's cell holds whole notes; a plain number
+              # there doesn't load)
+              settings[leaf] = k.spec.param&.type == :duration ? MB::Sound::Session::Container.length(cell.defined) : cell.defined
             end
           end
           return nil if settings.empty? && own.empty?

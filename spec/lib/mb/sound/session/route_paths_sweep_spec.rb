@@ -83,7 +83,8 @@ RSpec.describe('route paths: every library entry names its cells alike by script
               begin
                 s.turn(k.name, v, smooth: 0)
               rescue MB::Sound::Param::Error
-                next # (a tempo-length time takes lengths: left at its code's)
+                s.turn(k.name, 5.n16, smooth: 0) # (a tempo-length time takes lengths)
+                v = 5 / 16.0
               end
               turned[p] = k.spec.clamp(v)
             end
@@ -131,7 +132,8 @@ RSpec.describe('route paths: every library entry names its cells alike by script
               s.turn(k.name, k.spec.value(0.37), smooth: 0)
               found += 1
             rescue MB::Sound::Param::Error
-              next # (a tempo-length time takes lengths: left at its code's)
+              s.turn(k.name, 5.n16, smooth: 0) # (a tempo-length time takes lengths)
+              found += 1
             end
           end
           2.times { s.process_buffer }

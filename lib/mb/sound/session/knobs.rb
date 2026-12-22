@@ -326,7 +326,21 @@ module MB
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
+          if k.nil? && (held = panel_holding(name))
+            raise ArgumentError, "#{name.inspect} is held by the panel's #{held.name.inspect}: turn that"
+          end
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # The panel's knob that holds path +name+ of a sound
+        # (:"pad/env/release", where the code gave the envelope the
+        # instrument's release), or nil.
+        def panel_holding(name)
+          return nil unless name.is_a?(Symbol)
+          owner, rest = name.to_s.split('/', 2)
+          return nil if rest.nil? || owner.empty?
+          k = container?(owner.to_sym)&.entry(rest)&.knob
+          k if k && k.name != name && knob_named(k.name).equal?(k)
         end
 
         # A path that is the end of more than one of a sound's routes
