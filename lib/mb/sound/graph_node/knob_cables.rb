@@ -108,6 +108,10 @@ module MB
           # reader the same (Knob::MemberCable moves each member's).
           def member? = false
 
+          # (its `wire` line was canceled, as MemberCable#cancel!: nothing of it
+          # is anywhere yet)
+          def cancel! = self
+
           # The amount in its units ("1.0 oct", "3.0 dB", "800.0").
           def amount_text
             n = Knob.number(amount_value)

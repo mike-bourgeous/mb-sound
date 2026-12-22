@@ -164,14 +164,17 @@ module MB
           # (a SOURCES key), +amount+ its amount knob, +curve+ :linear,
           # :pitch, or :db, +lanes+ a callable returning [node, param name,
           # the lane's note stream, its sample rate] for each lane's node
+          # (+builds+: a callable returning the ids of the builds there are)
           # to wire (see #attach!).
-          def initialize(knob:, name:, word:, amount:, curve:, lanes:)
+          def initialize(knob:, name:, word:, amount:, curve:, lanes:, builds: nil)
             @knob = knob
             @name = name.to_sym
             @word = word.to_sym
             @amount = amount
             @curve = curve
             @lanes_of = lanes
+            @builds_of = builds
+            @builds = nil # (those looked in: #new_builds?)
             @lanes = nil
             @prepared = nil # (built lanes that wait to land: #prepare!)
             @lock = Mutex.new # (@prepared: a build may add to it)
@@ -255,6 +258,7 @@ module MB
           # an undo before the bar.  (Those built from now on come through
           # #prepare_more, also while the cable lands.)
           def prepare!(fade_in: true, locked: nil, again: false)
+            @builds = @builds_of&.call
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
             @lock.synchronize {
@@ -288,7 +292,13 @@ module MB
             return nil unless @prepared
 
             l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return nil
-            return l if @lock.synchronize { @prepared && (@prepared << l) }
+            added = @lock.synchronize {
+              next unless @prepared
+
+              @builds |= [synth.__id__] if @builds
+              @prepared << l
+            }
+            return l if added
 
             l.amount.release! # (landed or canceled meanwhile)
             nil
@@ -306,7 +316,7 @@ module MB
               @lanes = []
               was
             }
-            list = @again && list ? list + prepare_all(fade_in, except: list, all: true) : list || prepare_all(fade_in)
+            list = @again && list && new_builds? ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
             @knob.cable_done(self)
             list.each do |l|
               commit_lane(l, inside: inside)
@@ -562,16 +572,21 @@ module MB
           end
 
           # (every lane's new nodes, one fresh Notes per lane; not those of
-          # the lanes in +except+; +all+: Session#member_lanes)
-          def prepare_all(fade_in, except: [], all: false)
+          # the lanes in +except+)
+          def prepare_all(fade_in, except: [])
             have = except.to_h { |l| [[l.root[0].__id__, l.root[1]], true] }
             notes = {}.compare_by_identity
-            @lanes_of.call(all).filter_map { |node, pname, stream, rate, synth|
+            @lanes_of.call.filter_map { |node, pname, stream, rate, synth|
               next if have.key?([node.__id__, pname])
 
               prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
             }
           end
+
+          # (true unless every build of the sound there is now was there as the
+          # lanes were prepared, or gave its own since: looking again takes
+          # the render thread 3-5 ms at 8 voices)
+          def new_builds? = @builds.nil? || !(@builds_of.call - @builds).empty?
 
           # (a Notes of its own on a lane's note stream: the lane's own
           # source nodes may be fused in its plan, where a second reader

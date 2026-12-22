@@ -34,7 +34,10 @@ RSpec.describe('MB::Sound::Session::Container::SharedLane') do
         }
       }
     }
-    entries = s.container(:x).entries.to_h { |path, e| [path, [e.kind, e.knob&.name, e.knob&.latest_value, e.nodes.length]] }
+    # (an entry's nodes in those voices: a check's build is there until it is
+    # collected)
+    mine = synths.flat_map(&:lane_graphs).flatten.to_h { |n| [n.__id__, true] }
+    entries = s.container(:x).entries.to_h { |path, e| [path, [e.kind, e.knob&.name, e.knob&.latest_value, e.nodes.count { |n| mine[n.__id__] }]] }
     [entries, lanes]
   ensure
     s&.close
