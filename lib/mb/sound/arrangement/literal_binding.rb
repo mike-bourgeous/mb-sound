@@ -219,11 +219,19 @@ module MB
         def bundle_calls(node)
           out = []
           c = call_of(node)
-          while c && (r = c.receiver) && !r.is_a?(GraphNode) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
+          while c && (r = c.receiver) && (!r.is_a?(GraphNode) || waiting_call(c)) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
             out << rc
             c = rc
           end
           out
+        end
+
+        # The `unison` call whose copies +call+ gave their wave
+        # (`v.hz.unison(3, detune: 0.12).saw`: the unison waits for it), which
+        # takes the unison's own numbers; nil for any other call.
+        def waiting_call(call)
+          r = call&.receiver
+          own_call_of(r) if r.is_a?(MB::Sound::Unison::Pending) || r.is_a?(MB::Sound::Unison::PendingChannels)
         end
 
         # The recorded calls of +node+: the call that made it, then its
@@ -259,6 +267,8 @@ module MB
           # shown apart, it was one number on two rows until a bind made
           # them one, and a surface's page lost a param)
           arg = param
+          made = call # (the call that made the node)
+          call = made = waiting_call(call) || call unless slot_of(call, param)
           unless slot_of(call, param)
             setters = calls_of(node).drop(1)
             if param == :width && node.is_a?(Tone) && (cc = setters.reverse_each.find { |c| WIDTH_CALLS.include?((c.written || c.name).to_sym) && slot_of(c, :width) })
@@ -274,7 +284,7 @@ module MB
               break
             end
           end
-          target_of_call(roots, call, param, arg, all: all, node: call.equal?(call_of(node)) ? node : nil)
+          target_of_call(roots, call, param, arg, all: all, node: call.equal?(made) ? node : nil)
         end
 
         # The Target for argument +arg+ of recorded +call+ (named +param+;
@@ -577,7 +587,7 @@ module MB
           # mixer has its spread; editability-1)
           shows = ->(n) { (n.respond_to?(:param_info) && n.param_info.key?(param)) rescue false }
           nodes(roots).each do |n|
-            if (c = calls_of(n).find { |cc| GraphNode::Recipe.key_of(cc) == key })
+            if (c = [*calls_of(n), waiting_call(call_of(n))].compact.find { |cc| GraphNode::Recipe.key_of(cc) == key })
               if node.nil? || bundled || (!shows.(node) && shows.(n))
                 node, call, bundled = n, c, false
               end
@@ -589,7 +599,7 @@ module MB
           if bundled
             return target_of_call(roots, call, param)
           end
-          return target(roots, node, param) if call.equal?(call_of(node))
+          return target(roots, node, param) if call.equal?(call_of(node)) || call.equal?(waiting_call(call_of(node)))
           # (a chained setter's argument, named after it: .curve(release:) is
           # :release_curve; inside a graph document too, as #target finds it:
           # editability-1, tine_piano's `lfo.at(0.3)`)

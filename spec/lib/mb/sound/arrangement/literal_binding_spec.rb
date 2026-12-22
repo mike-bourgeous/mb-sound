@@ -551,6 +551,24 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures, ever
     expect((detune - plain).abs.max).to eq(0)
   end
 
+  # (`v.hz.unison(3).saw`: the saw's call made the mixer, and the unison's
+  # numbers are the call before it; the inspector offered `saw: :mix`, and
+  # bind refused it)
+  { 'mono' => {}, 'stereo' => { spread: 0.5 } }.each do |name, opts|
+    it "binds the detune and mix of a #{name} unison that waited for its wave, by the unison's name" do
+      patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.3, **opts).saw.lp4(1200.hz) * v.amp_env } }
+      _, plain, = play(REBUILD, patch: patch)
+      s, detune, = play(->(_) { MB::Sound.bind(:lead, unison: :detune) }, patch: patch)
+      expect(code_of(s)).to include('knob(:"lead/detune")')
+      expect((detune - plain).abs.max).to eq(0)
+
+      _, mix, = play(->(_) { MB::Sound.bind(:lead, unison: :mix) }, patch: patch)
+      expect((mix - plain).abs.max).to eq(0)
+      _, turned, = play(->(x) { MB::Sound.bind(:lead, unison: :mix); 4.times { x.process_buffer }; MB::Sound.turn(:'lead/mix', 0.2) }, patch: patch)
+      expect((turned[0...plain.length] - plain).abs.max).to be > 0.01
+    end
+  end
+
   it 'lets the inspector bind a picked literal param with Enter, naming what it rebuilds first' do
     ui = MB::Sound::UI
     s, = play(nil, buffers: 2)
