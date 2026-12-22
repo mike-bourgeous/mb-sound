@@ -537,11 +537,35 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
         lv = (4...32).map { |k| band_db(x[(k * 12000)...((k + 1) * 12000)], 30, 120) }
         lv.max - lv.min
       }
-      expect(swing.()).to be > 7
+      expect(swing.(low_cut: false)).to be > 7
       expect(swing.(low_cut: true)).to be < 4
+      # (built into :lush since reverb-cut-1)
+      expect(swing.()).to be < 4
     end
 
-    it 'takes the bass cut in Hz, as a Pitch, or true, and has none by default (reverb-shift-2/-3)' do
+    it 'cuts at 80 Hz by default with the deep modulations, unless told otherwise (reverb-cut-1)' do
+      cfg = ->(preset = :hall, **o) { 0.constant.reverb(preset, **o).network.config.values_at(:shift_low, :low_always) }
+      cut = cfg.(low_cut: 80)
+      expect(cut[1]).to be(true)
+      %i[lush chorus seasick].each do |m|
+        expect(cfg.(mod: m)).to eq(cut), m.inspect
+        expect(cfg.(mod: { preset: m, depth: 0.0005 })).to eq(cut), m.inspect
+        expect(cfg.(mod: m, low_cut: false)).to eq([[], false]), m.inspect
+        expect(cfg.(mod: m, low_cut: 150)).to eq(cfg.(low_cut: 150)), m.inspect
+        # (a reverb runs one cut: the one asked for)
+        expect(cfg.(mod: m, shift: 2, shift_low_cut: true)).to eq(cfg.(shift: 2, shift_low_cut: true)), m.inspect
+        [false, 0, 0.0, 0.hz].each { |none| expect(cfg.(mod: m, shift_low_cut: none)).to eq(cut), "#{m} #{none.inspect}" }
+        # (the table's own entry is a Hash without a name: no cut, as before)
+        expect(cfg.(mod: described_class::MODULATION[m])).to eq([[], false]), m.inspect
+        expect { cfg.(mod: m, low_cut: true, shift_low_cut: true) }.to raise_error(ArgumentError, /not both/)
+      end
+      [{}, { mod: true }, { mod: false }, { mod: :subtle }, { mod: 0.001 }, { mod: { depth: 0.001 } }, { mod: 0.001.constant }, { diffusion_mod: :lush }].each do |o|
+        expect(cfg.(**o)).to eq([[], false]), o.inspect
+      end
+      expect(described_class.preset_names.select { |n| cfg.(n)[1] }).to contain_exactly(:shimmer, :lofi, :drone)
+    end
+
+    it 'takes the bass cut in Hz, as a Pitch, or true, and has none without a deep modulation (reverb-shift-2/-3)' do
       low = ->(v) { 0.constant.reverb(:hall, shift: 1, shift_low_cut: v).network.config[:shift_low] }
       # (opt-in since reverb-shift-3; true is 100 Hz while shifting, 80 Hz always)
       expect(0.constant.reverb(:hall, shift: 1).network.config[:shift_low]).to eq([])
@@ -842,5 +866,29 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
   it 'returns nil when its input ends' do
     rev = MB::Sound.silence(0.05).and_then(MB::Sound.silence(0)).reverb(:hall, extra_time: 0)
     expect(Array.new(10) { rev.sample(800) }.last).to be_nil
+  end
+
+  # (`reverb(:plate, shimmer: 0.2)` was 300 times full scale after 2 s: below
+  # about 20 Hz the shimmer's grains add to the loop's own sound in step)
+  describe 'a shimmer added to a preset' do
+    # The peak of each of +seconds+ seconds of a struck chord into +options+.
+    peaks = lambda { |seconds, *preset, **options|
+      MB::Sound.seed(5)
+      x = [110.0, 164.8, 220.0].sum { |f| f.hz.saw.at(0.15) } * MB::Sound.adsr(0.005, 0.3, 0.3, 0.2, hold: 0.8)
+      r = x.reverb(*preset, mix: 0.6, **options)
+      Array.new(seconds) { (r.sample(48000) || [0.0]).then { |b| Numo::SFloat.cast(b).abs.max } }
+    }
+
+    # (the ones that ran away soonest every day, every preset in the slow tier)
+    MB::Sound::GraphNode::Reverb.presets.each_key do |name|
+      it "never grows without end: #{name}", slow: !%i[plate hall].include?(name) do
+        still = peaks.(2, name).max
+        [0.05, 0.2, 0.5, 1.0].each do |shimmer|
+          p = peaks.(8, name, shimmer: shimmer)
+          expect(p.max).to be < 3 * [still, 0.1].max, "shimmer #{shimmer}: #{p.map { |x| x.round(3) }}"
+          expect(p.last).to be <= p.first, "shimmer #{shimmer} still grows: #{p.map { |x| x.round(3) }}"
+        end
+      end
+    end
   end
 end

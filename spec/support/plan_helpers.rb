@@ -112,6 +112,52 @@ module PlanSpecHelpers
     list.freeze
   end
 
+  # Rebuilds that land some blocks after they were asked for, as a busy
+  # worker thread's do live (Plan.rebuilds :background), but repeatably:
+  # each job runs and lands 0 to +most+ blocks later, by +seed+.  Regions
+  # that changed run unfused until then, which inline rebuilds never show.
+  # Use it through PlanSpecHelpers.late_rebuilds.
+  class LateRebuilds < MB::Sound::Plan::Deferral
+    # Jobs that landed.
+    attr_reader :landed
+
+    def initialize(seed, most: 5)
+      super(Monitor.new, mode: :next_span)
+      @rng = Random.new(seed)
+      @most = most
+      @waiting = []
+      @landed = 0
+    end
+
+    def submit(job)
+      @waiting << [job, @rng.rand(0..@most)]
+    end
+
+    # Call between blocks.
+    def apply(*)
+      ready, @waiting = @waiting.partition { |_, left| left <= 0 }
+      @waiting.each { |w| w[1] -= 1 }
+      ready.each do |job, _|
+        next if job.cancelled?
+
+        job.run
+        next if job.cancelled?
+
+        job.installation.adopt(job)
+        @landed += 1
+      end
+    end
+  end
+
+  # Yields a LateRebuilds that plan rebuilds in the block go through (call
+  # its #apply before each block rendered).
+  def self.late_rebuilds(seed, most: 5)
+    old = Thread.current[:mb_sound_plan_deferral]
+    yield(Thread.current[:mb_sound_plan_deferral] = LateRebuilds.new(seed, most: most))
+  ensure
+    Thread.current[:mb_sound_plan_deferral] = old
+  end
+
   # Per-copy context for #plan_compare's build block: register actions to
   # run before given blocks (parameter changes, structural changes).
   class Copy

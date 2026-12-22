@@ -52,7 +52,8 @@ module MB
         # sound as it does: a graph document's text (a bundle's files;
         # without the `saved:` and `mb_sound:` header lines, which change on
         # every save), a class preset's settings (a struck instrument's with
-        # its resonator preset's), a genre patch's or fitted kit design's
+        # its resonator preset's, a reverb's with the bass cut its
+        # modulation brings), a genre patch's or fitted kit design's
         # method source; nil for entries with none of those (tr808, tr909:
         # pinned by version only).
         def fingerprint(entry)
@@ -70,6 +71,9 @@ module MB
           elsif entry.family == :struck
             res = GraphNode::ModalResonator.preset_entry(s[:resonator] || entry.name)
             "#{settings_text(s)}\n#{settings_text(res.settings)}"
+          elsif entry.family == :reverb && GraphNode::Reverb.cut_by_default?(s[:modulation], s[:shift_low_cut]) && s[:low_cut].nil?
+            # (a bass cut its modulation brings, which its settings don't show)
+            "#{settings_text(s)}\n(low_cut: #{Param.literal(GraphNode::Reverb::LOW_CUT)})"
           elsif entry.family == :genre_patch
             method_source(Genre::Patches, entry.name)
           elsif entry.family == :machine && Drums::Fits::DESIGNS.key?(entry.name)

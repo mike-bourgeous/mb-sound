@@ -304,6 +304,117 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     end
   end
 
+  # (found by the filters family of live knobs M5 in ambient_harp)
+  it 'plays both channels of a stereo filter whose cutoff is written with a knob, 9000 - knob * 7800' do
+    sounds = [false, true].map { |cells|
+      MB::Sound::Session::Containers.every_track = cells
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      @sessions << s
+      run(s) {
+        knob :wear, 0.5, range: 0..1
+        track(:lead, CONTAINER_RIFF) { |c| synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2, spread: 0.6) { |p| p.saw }.lp4(9000 - knob(:wear) * 7800) * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+        bg :lead, CONTAINER_RIFF
+      }
+      14.times { s.process_buffer }
+      out.captured.map { |c| Numo::DFloat.cast(c) }
+    }
+    sounds[0].zip(sounds[1]).each do |code, cell|
+      expect(code.abs.max).to be > 0.01
+      expect((code - cell).abs.max).to eq(0)
+    end
+  ensure
+    MB::Sound::Session::Containers.every_track = true
+  end
+
+  # (dawn_pad's aftertouch: both channels read the one cable, and the second
+  # took the knob the first had made for the panel's, so the set was refused)
+  it 'saves and loads the turned amounts and base of a stereo filter\'s cable' do
+    old = ENV['MB_SOUND_PRESETS']
+    ENV['MB_SOUND_PRESETS'] = tmp_path('presets')
+    fresh = -> {
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false, buffer_size: 800).tap { |s| @sessions << s }
+    }
+    midi = MB::Sound::Notes.new(CONTAINER_RIFF)
+    patch = MB::Sound.synth(midi, voices: 2) { |v|
+      v.hz.unison(3, detune: 0.2, spread: 0.6) { |p| p.saw }.lp4(v.aftertouch.around(v.velocity.around(900.0, 1.oct), 1.5.oct)) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+    }
+    MB::Sound::GraphIO.save('stereo_cable', patch, inputs: { midi: midi }, kind: :synth)
+    [
+      { 'lp4/cutoff/aftertouch.amount': 0.5 }, { 'lp4/cutoff': 400.0 },
+      { 'lp4/cutoff': 400.0, 'lp4/cutoff/aftertouch.amount': 0.5, 'lp4/cutoff/velocity.amount': 0.25 },
+    ].each do |turns|
+      a = fresh.()
+      run(a) { track :lead, CONTAINER_RIFF, :stereo_cable; bg :lead, CONTAINER_RIFF }
+      a.process_buffer
+      run(a) { turns.each { |path, v| turn :"lead/#{path}", v, smooth: 0 } }
+      4.times { a.process_buffer }
+      text = MB::Sound::GraphIO.dump(a.arrangement, name: 'stereo_cable_set')
+      b = fresh.()
+      MB::Sound::Session.with_context(session: b) { MB::Sound::GraphIO.load(text, session: b) }
+      expect(b.container?(:lead).mismatches.map(&:to_s)).to eq([])
+      turns.each { |path, v| expect(b.knob_named(:"lead/#{path}").latest_value).to be_within(1e-6).of(v), "#{path} of #{turns}" }
+    end
+  ensure
+    old ? ENV['MB_SOUND_PRESETS'] = old : ENV.delete('MB_SOUND_PRESETS')
+    MB::Sound::Library.reload!
+  end
+
+  # (the same refusal met a `with` typed by hand, and any source: found in the
+  # review of the fix above)
+  it 'takes a typed with for a stereo filter\'s cable, by its route or its ending, whatever its source' do
+    old = ENV['MB_SOUND_PRESETS']
+    ENV['MB_SOUND_PRESETS'] = tmp_path('presets')
+    midi = MB::Sound::Notes.new(CONTAINER_RIFF)
+    {
+      velocity: ->(v) { v.velocity }, cc: ->(v) { v.cc(1) }, aftertouch: ->(v) { v.aftertouch },
+      env: ->(v) { v.env(0.01, 0.2, 0.3, 0.2) }, lfo: ->(_) { 3.hz.lfo },
+    }.each do |word, source|
+      name = :"stereo_#{word}"
+      patch = MB::Sound.synth(midi, voices: 2) { |v|
+        v.hz.unison(3, detune: 0.2, spread: 0.6) { |p| p.saw }.lp4(source.(v).around(900.0, 1.5.oct)) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+      }
+      MB::Sound::GraphIO.save(name.to_s, patch, inputs: { midi: midi }, kind: :synth)
+      cable = { "#{word}.amount": 0.5 }
+      [{ lp4: { cutoff: cable } }, { cutoff: cable }].each do |given|
+        MB::Sound.rewind
+        s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false, buffer_size: 800)
+        @sessions << s
+        run(s) { track :lead, CONTAINER_RIFF, MB::Sound::L.inst[name].with(**given); bg :lead, CONTAINER_RIFF }
+        2.times { s.process_buffer }
+        expect(s.knob_named(:"lead/lp4/cutoff/#{word}.amount").latest_value).to eq(0.5), "#{word}: #{given}"
+        expect(s.knob_named(:'lead/lp4/cutoff').latest_value).to eq(900.0), "#{word}: #{given}"
+      end
+    end
+  ensure
+    old ? ENV['MB_SOUND_PRESETS'] = old : ENV.delete('MB_SOUND_PRESETS')
+    MB::Sound::Library.reload!
+  end
+
+  # (each filter's own number of one shared `env * 3000`: review of the fix
+  # above, which first took the second's away)
+  it 'gives each reader of one written number its own knobs' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false, buffer_size: 800)
+    @sessions << s
+    run(s) {
+      track(:lead, CONTAINER_RIFF) { |c|
+        synth(c, voices: 2) { |v|
+          x = v.env(0.01, 0.1, 0.3, 0.2) * 3000
+          v.hz.saw.lp4(9000 - x).lp4(5000 - x) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+        }
+      }
+      track(:wide, CONTAINER_RIFF, MB::Sound::L.inst.roller)
+    }
+    amounts = s.container?(:lead).entries.filter_map { |p, e| p if e.knob && p.end_with?('.amount') }
+    expect(amounts).to contain_exactly(:'lp4/cutoff/env.amount', :'lp4[1]/cutoff/env.amount')
+    expect(s.container?(:wide).entries.keys.grep(/mix.*synth\.level/)).not_to be_empty
+  end
+
   describe 'a time of 0 s in the code (knobs-fixes-1, his "attack curve jumps too quickly at the start from the kronos control")' do
     it 'keeps the attack knob exponential from 0.1 ms, holding the code\'s 0 exactly, and ramps out of it without NaN' do
       MB::Sound.rewind

@@ -135,6 +135,10 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
       # printed as -6.db, which its plain range refused on load)
       g = described_class::Spec.new(name: :g, default: -6.db.to_f, range: 0.0..4.0)
       expect(g.to_ruby).to eq('knob :g, (0.0..4.0).at(0.5011872336272722)')
+      # (and the same for its range's ends: (0.0..10.3.db) was refused)
+      g = described_class::Spec.new(name: :g, default: 1.2, range: 0.0..10.3.db.to_f)
+      expect(g.to_ruby).to eq('knob :g, (0.0..3.273406948788382).at(1.2)')
+      expect(eval(g.to_ruby[/\(.*\z/]).range.end).to eq(10.3.db.to_f)
       expect(described_class::Spec.new(name: :cut, default: 800, range: 100.hz..8000.hz).to_ruby).to eq('knob :cut, (100.hz..8000.hz).at(800.hz)') # (units once, omnibus15)
       expect { described_class::Spec.new(name: :cut, default: 2.seconds, range: 100.hz..8000.hz) }.to raise_error(ArgumentError, /isn't a frequency|mixes/)
     end
