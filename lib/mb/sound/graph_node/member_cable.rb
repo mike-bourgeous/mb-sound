@@ -457,6 +457,15 @@ module MB
             Lane.new(node, pname, reader, m, ar, stream, rate, synth)
           end
 
+          # Has an :aftertouch cable start at the channel pressure held now
+          # where its voice reads that itself (`v.pressure`).
+          def start_pressure(l)
+            idx = l.stream.index if l.synth
+            voices = idx && l.synth.lane_graphs&.[](idx)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && l.synth.reads?(idx, n) } or return
+            own = l.map.graph(include_tees: true).find { |n| n.is_a?(MB::Sound::Notes::Pressure) }
+            own.start_from(voices) if own && !own.equal?(voices) && own.stream.equal?(voices.stream)
+          end
+
           # Has lane +l+'s node read +value+ (see Synth#rewire_lane).
           def rewire(l, value)
             write = -> { Recipe.quietly { l.node.instance_exec(value, &l.node.declared.fetch(l.pname).writer) } }
@@ -466,6 +475,7 @@ module MB
           # (puts a prepared lane's map node in its reader's place)
           def commit_lane(l, follow: true)
             l.rendered = l.synth&.rendered_frames
+            start_pressure(l)
             write = -> { rewire(l, l.map) }
             if !l.old.is_a?(Reader)
               # (no reader to follow with: the regions computing the node
