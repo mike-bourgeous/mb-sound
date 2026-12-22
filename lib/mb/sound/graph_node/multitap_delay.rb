@@ -31,9 +31,6 @@ module MB
           # The index of this tap in the parent MultitapDelay.
           attr_reader :index
 
-          # The MultitapDelay it reads.
-          def multitap_delay = @mtd
-
           def_delegators :@mtd, :sample_rate
 
           # Called by MultitapDelay to create an output node for each delay tap.
