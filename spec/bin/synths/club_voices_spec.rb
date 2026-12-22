@@ -169,6 +169,18 @@ RSpec.describe('bin/synths/club_voices.rb') do
     end
   end
 
+  it 'gives a repeated note on the hypnotic pluck another brightness each time, and the same without cycle' do
+    notes = -> { patch_notes(*Array.new(10) { |i| [57, i * 0.125, i * 0.125 + 0.06, 0.8] }) }
+    each = ->(cycle) {
+      data = mid(render(:hypno_pluck, 1.25, source: notes.(), cycle: cycle, width: 0.0))
+      (1...10).map { |i| brightness(seconds(data, i * 0.125, i * 0.125 + 0.08)) }
+    }
+    moving = each.(1.0)
+    still = each.(0.0)
+    expect(moving.max / moving.min).to be > 1.5
+    expect(still.max / still.min).to be < 1.1
+  end
+
   it 'echoes the dub chord a dotted eighth later, and not with echo at 0' do
     %i[dub_chord].each do |name|
       note = -> { patch_notes([69, 0, 0.1, 0.9]) }

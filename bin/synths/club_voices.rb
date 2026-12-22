@@ -26,6 +26,8 @@
 #   chord_stab   one key plays a four-note chord (minor seventh; two knobs
 #                pick others), a filtered stab to move in parallel
 #   dub_chord    a chord through a wandering band into its own dark echoes
+#   hypno_pluck  an FM pluck whose brightness and length swing in 5 and 7
+#                sixteenths: one repeated note keeps changing
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -277,6 +279,35 @@ module MB::Sound
         even = (k[:cutoff] * (1.0 / 650)) ** 0.5 * (k[:reso] * 1.2 + 0.6) * 3.6
         (dry * even).filter(:highpass, cutoff: 110, quality: 0.7).softclip(0.35, 0.9)
           .ping_pong(3.n16, feedback: k[:echo] * 0.75, wet: k[:echo] * 0.9, spread: 0.85, low_cut: 220, high_cut: 2400)
+      },
+    },
+
+    hypno_pluck: {
+      about: 'A hypnotic pluck: an FM tone whose brightness swings every five sixteenths and whose length and place ' \
+             'swing every seven, in time with the tempo, so a plain repeated pattern keeps changing; a soft octave below',
+      tags: %i[pluck techno fm sequence polymeter],
+      knobs: {
+        bright: [2.2, 0.0..6.0, 'Modulation at the strike: soft to glassy'],
+        ratio: [3.0, 1.0..9.0, 'Modulator over the note, rounded to halves: whole numbers hollow or glassy, halves clangy'],
+        cycle: [0.6, 0.0..1.0, 'How far brightness and length swing around the bar (0: every note alike)'],
+        decay: [0.5, 0.06..4.0, 'Seconds a note rings', CLUB_SECONDS],
+        width: [0.5, 0.0..1.0, 'How far the notes wander left and right'],
+        drive: [1.4, 0.5..6.0, 'Gain into the soft clipper', CLUB_RATIO],
+      },
+      build: ->(midi, k) {
+        five = 5.n16.lfo.sine
+        seven = 7.n16.lfo.sine
+        synth(midi, voices: 4) { |v|
+          hand = club_hand(v)
+          length = k[:decay] * 2 ** (seven * k[:cycle] * 0.8 + hand * 1.5)
+          index = k[:bright] * 2 ** (five * k[:cycle] * 1.3 + hand + (60 - v.number) / 36.0)
+          strike = v.env(0.0005, length * 0.9, 0, 0.05, gm: false).sensitivity(0.2..1)
+          modulator = (v.freq * k[:ratio].aquantize(0.5)).tone.sine * index * strike
+          amp = v.env(0.001, length, 0, 0.08, gm: false).sensitivity(0.4..1) * k[:drive]
+          high = (v.hz.sine.pm(modulator.radians) * amp * 0.6).softclip(0.5, 0.95).pan(seven * k[:width] * 0.7)
+          low = (v.hz.transpose(-12).triangle * amp * 0.2).softclip(0.5, 0.95)
+          high + channels(low, low)
+        }
       },
     },
   }.freeze
