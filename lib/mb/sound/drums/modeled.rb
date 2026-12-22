@@ -63,7 +63,7 @@ module MB
         # hit is as loud as its velocity says: a band 40 Hz wide holds one
         # level for 25 ms, most of a hit, and with new noise each time equal
         # hits came out 6 to 8 dB apart.  A share of its power is new at every
-        # hit: BODY_FRESH's first at +vary+ 0 (within about 2 dB), its second
+        # hit: BODY_FRESH's first at +vary+ 0 (within 2.4 to 3 dB), its second
         # at 1 (about twice that, a looser player).  The seeds
         # are ones whose hit has the average of many (level, octaves, and
         # fall), all over the tune's range, and that ride evenly over the

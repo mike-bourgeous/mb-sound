@@ -205,9 +205,12 @@ module MB
           [15943.5, 0.193, 0.364, 3, 0.1141],
         ].freeze
 
-        # The doubled rows that stand out of its tail as beating pairs, the
-        # loudest first, and how many of them it plays without: the two that
-        # sounded out of place.  8 leaves them all out, 0 none.
+        # The doubled rows that stood out of the tail as beating pairs in the
+        # strike the maintainer listened to, and how many of them, from the
+        # front, it plays without: the two that sounded out of place.  8
+        # leaves them all out, 0 none.  (Each strike's noise rings them by
+        # other amounts: over many, 2015.6 and 2557.9 are as loud as 1711.2,
+        # and 1574.3 is 5 dB under them.)
         CRASH_PAIRS = [1711.2, 1574.3, 3696.9, 3865.6, 2015.6, 2557.9, 4264.6, 3299.0].freeze
         CRASH_PAIRS_OUT = 2
 

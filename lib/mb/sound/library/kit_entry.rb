@@ -150,7 +150,7 @@ module MB
           case x
           when MB::Sound::Pitch then %w[Hz]
           when MB::Sound::Length, MB::Sound::Sequence::Duration then %w[s]
-          when MB::Sound::Interval then %w[semitones st oct Hz]
+          when MB::Sound::Interval then %w[semitones st oct]
           end
         end
 

@@ -134,8 +134,8 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   # basically turn into noise"), and asked for its beating pairs one at a
   # time: "isolate the tone pairs that were beating ... to figure out the
   # actual frequency I'm hearing as out of place".  Then he marked it good
-  # without the two loudest pairs, and without all eight.
-  it 'rings the crash without its two loudest beating pairs, the other doubled modes as pairs' do
+  # without two of the pairs, and without all eight.
+  it 'rings the crash without the two pairs that sounded out of place, the other doubled modes as pairs' do
     rows = described_class::CRASH_ROWS
     pair = rows.find { |hz, *| hz == 1711.2 }
     only = ->(metal) {
@@ -269,7 +269,10 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
       expect(hit(voice, seconds: 0.1, **s).abs.max).to be < 3, voice.inspect
     end
     expect(hit(:snare, seconds: 0.1, tune: 0)).to eq(hit(:snare, seconds: 0.1, tune: 90.0))
-    expect { hit(:snare, tune: 5.st) }.to raise_error(ArgumentError, /in Hz, not semitones/)
+    expect { hit(:snare, tune: 5.st) }.to raise_error(ArgumentError, %r{snare/tune is in Hz})
+    # (100.st was 100 Hz on the creation line)
+    expect { entry.with(snare: { tune: 100.st }) }.to raise_error(ArgumentError, %r{snare/tune is in Hz})
+    expect { MB::Sound.kit(design.grid(4, snare: 'x'), snare: { tune: 5.st }) { borrow :modeled } }.to raise_error(ArgumentError, /in Hz/)
   end
 
   # (the review: loading the kit on a track printed the plan layer's
