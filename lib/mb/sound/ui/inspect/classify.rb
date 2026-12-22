@@ -103,7 +103,8 @@ module MB
           SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper GraphNode::DbShaper].freeze
           EFFECTS = %w[
             GraphNode::Reverb GraphNode::Chorus GraphNode::MultitapDelay GraphNode::FeedbackLoop GraphNode::Dynamics
-            GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::Limiter GraphNode::DelayNetwork
+            GraphNode::Dynamics::Limiter GraphNode::Dynamics::TransientShaper
+            GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::DelayNetwork
           ].freeze
           ARITHMETIC = %w[GraphNode::Multiplier GraphNode::Mixer GraphNode::Strip GraphNode::ProcNode GraphNode::BinaryOperation GraphNode::MapNode].freeze
           TRIGGERS = %w[Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger GraphNode::Dust].freeze
@@ -122,7 +123,7 @@ module MB
             'GraphNode::Resonator' => 'ping', 'Notes::Glide' => 'glide', 'GraphNode::Decimator' => 'decimate',
             'GraphNode::ChannelMixer::Pan' => 'pan', 'GraphNode::Drift' => 'drift', 'GraphNode::SampleHold' => 'sample_hold',
             'GraphNode::Dust' => 'dust', 'GraphNode::MultitapDelay' => 'multitap', 'GraphNode::FeedbackLoop' => 'feedback',
-            'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Limiter' => 'limit',
+            'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Dynamics::Limiter' => 'limit',
             'GraphNode::Dynamics::Crossover::Band' => 'bands', 'Drums::Repeats' => 'bursts', 'Drums::ChokeGate' => 'choke',
           }.freeze
 
@@ -159,15 +160,27 @@ module MB
             s
           end
 
+          # What node +n+ reads when it reads +s+: a compressor's or a limiter's
+          # output stands for its owner, which has the settings and which no
+          # reader of an output reaches (the owner reads its outputs).
+          def read_by(n, s)
+            s = resolve(s)
+            s.is_a?(GraphNode::Dynamics::Output) && !s.original_source.equal?(n) ? s.original_source : s
+          end
+
           # +n+'s inputs as [[name, role, source], ...] (numbers left out).
           def ins(n)
             if n.respond_to?(:port_info)
               list = (n.port_info[:in] rescue [])
-              return list.reject { |p| p[:source].is_a?(Numeric) || p[:source].nil? }.map { |p| [p[:name], p[:role], resolve(p[:source])] }
+              return list.reject { |p| p[:source].is_a?(Numeric) || p[:source].nil? }.map { |p|
+                s = read_by(n, p[:source])
+                # (an output's owner is what it plays, whatever its name for it: a multitap's tap)
+                [p[:name], p[:role] == :param && Settings.outputs_of(s).any? { |o| o.equal?(n) } ? :main : p[:role], s]
+              }
             end
             return [] unless n.respond_to?(:sources)
             (n.sources rescue {}).reject { |_, s| s.is_a?(Numeric) || s.nil? }.map { |name, s|
-              [name, name.to_s.match?(GraphNode::Traversable::MAIN_INPUT) ? :main : :param, resolve(s)]
+              [name, name.to_s.match?(GraphNode::Traversable::MAIN_INPUT) ? :main : :param, read_by(n, s)]
             }
           end
 
@@ -230,6 +243,7 @@ module MB
               next if n.nil? || n.is_a?(Numeric) || seen[n.__id__]
               seen[n.__id__] = true
               out << n
+              stack << n.original_source if n.is_a?(GraphNode::Dynamics::Output)
               (n.sources rescue {}).each_value { |x| stack << x } if n.respond_to?(:sources)
               (n.feedback_sources rescue {}).each_value { |x| stack << x } if n.respond_to?(:feedback_sources)
             end
@@ -397,8 +411,9 @@ module MB
               [n, sec, what, texts]
             end
 
-            # Copies with the same settings are one row
-            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], parts[n.__id__], n.class, settings_sig(n)] }
+            # Copies with the same settings are one row (a synth's lanes, whose
+            # knobs are the same; two effects alike in a row are two)
+            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], parts[n.__id__], n.class, Settings.whose(n), settings_sig(n)] }
             lanes = [all.count { |n| short_class(n) == 'MIDI::Allocator::Lane' }, 1].max
             rows = groups.map { |(sec, lab, what, dest, voice, part), list|
               nodes = list.map(&:first)

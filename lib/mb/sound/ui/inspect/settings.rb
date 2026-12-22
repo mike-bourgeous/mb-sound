@@ -369,6 +369,27 @@ module MB
               src
             end
 
+            # Whose settings node +n+ has: the knobs of its first number and of
+            # the first of each effect it is part of, by name (nil without any).
+            def whose(n)
+              out, read = sections_of(n)
+              names = [out, *read].compact.uniq(&:__id__).filter_map { |s| cells_of(s).each_value.first&.name }
+              name = n.respond_to?(:declared) && n.respond_to?(:cell_of) ? n.declared.each_key.lazy.filter_map { |k| n.cell_of(k)&.name }.first : nil
+              names << name if name
+              names.empty? ? nil : names
+            rescue StandardError
+              nil
+            end
+
+            # The outputs of multi-output node +n+ ([] for others).
+            def outputs_of(n)
+              return n.taps if n.is_a?(GraphNode::MultitapDelay)
+
+              n.respond_to?(:outputs) ? n.outputs.to_a : []
+            rescue NotImplementedError, StandardError
+              []
+            end
+
             private
 
             # { row index => section } of the effects no row's node is an
@@ -440,8 +461,9 @@ module MB
               out = n.respond_to?(:builder_section) ? n.builder_section : nil
               out ||= outputs_of(n).lazy.filter_map { |o| o.builder_section if o.respond_to?(:builder_section) }.first
               read = []
-              # (a multitap's times are its taps')
-              [n, *(outputs_of(n) if n.is_a?(GraphNode::MultitapDelay))].flat_map { |x| x.respond_to?(:sources) ? x.sources.values : [] }.each do |src|
+              # (a multitap's times are its taps', a compressor's are read by its
+              # outputs)
+              [n, *(outputs_of(n) if n.is_a?(GraphNode::MultitapDelay) || n.is_a?(GraphNode::Dynamics))].flat_map { |x| x.respond_to?(:sources) ? x.sources.values : [] }.each do |src|
                 next if src.is_a?(Numeric)
 
                 s = GraphNode.climb_tee_tree(src)
@@ -450,15 +472,6 @@ module MB
               [out, read.uniq(&:__id__)]
             rescue StandardError
               [nil, []]
-            end
-
-            # The outputs of multi-output node +n+ ([] for others).
-            def outputs_of(n)
-              return n.taps if n.is_a?(GraphNode::MultitapDelay)
-
-              n.respond_to?(:outputs) ? n.outputs.to_a : []
-            rescue NotImplementedError, StandardError
-              []
             end
 
             def short_builder(s) = s.builder.respond_to?(:name) ? s.builder.name.to_s.delete_prefix('MB::Sound::') : ''
