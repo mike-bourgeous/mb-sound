@@ -254,7 +254,7 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
     said { run(s, 'track :lead, L.inst.jungle_keys') }
     run(s, 'design :lead')
     render(s, 0.5)
-    run(s, 'turn :"lead/env[1]/attack", 8.33486')
+    run(s, 'turn :"lead/sine[1]/phase_mod/env/attack", 8.33486')
     run(s, 'turn :"lead/decay", 15.025')
     render(s, 0.5)
     said { run(s, 'track :lead, L.inst.acid') }
