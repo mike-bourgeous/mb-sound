@@ -197,6 +197,22 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     expect(described_class::MACROS[:sustain][:loadings].keys & %i[tune glide glide_time tail knock_tune]).to be_empty
   end
 
+  # The maintainer heard no difference on the first lofi knob (16 kHz and
+  # 10.7 bits at +1, 37 kHz and 13 bits at -1).
+  it 'goes from clean to an audibly crushed sampler with lofi' do
+    quiet = { snap: 0.0, tick: 0.0 }
+    clean = collect(entry.(one, seed: 1, kick: quiet.merge(bits: 16.0, rate: 48000.0)))
+    # how far the body stands over what the lo-fi does to it, 20-60 ms in
+    over = lambda do |pos|
+      x = collect(entry.(one, seed: 1, kick: quiet.merge(lofi: pos)))
+      a, b = [clean, x - clean].map { |y| Numo::DFloat.cast(y[960...2880]) }
+      10 * Math.log10((a**2).mean / ((b**2).mean + 1e-20))
+    end
+    expect(over.(-1.0)).to be > 80
+    expect(over.(0.0) - over.(1.0)).to be > 12
+    expect(over.(1.0)).to be < 25
+  end
+
   # Round 10 (his note: the clipped-sine body after the attack "seems a
   # bit detached ... like it's unnatural and couldn't have been caused by
   # the attack"): the amp envelope comes before the soft clip, so a driven

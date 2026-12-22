@@ -63,8 +63,8 @@ module MB
           snap: [0.0..3.0, 0.2417, 'level of the snap: a highpassed noise burst on the attack (the punch above 1.7 kHz)'],
           snap_tone: [1000.0..8000.0, 2276.0, 'Hz of the snap\'s highpass'],
           snap_decay: [0.002..0.05, 0.01413, 'seconds the snap falls 60 dB over'],
-          bits: [6.0..16.0, 11.69, 'bit depth of the lo-fi quantizer (16 clean)'],
-          rate: [16000.0..48000.0, 22860.0, 'Hz of the lo-fi sample-rate reduction (48000 clean)'],
+          bits: [4.0..16.0, 11.69, 'bit depth of the lo-fi quantizer (16 clean)'],
+          rate: [4000.0..48000.0, 22860.0, 'Hz of the lo-fi sample-rate reduction (48000 clean)'],
           weight: [-24.0..6.0, 0.9169, 'dB of the 180 Hz low shelf'],
           env1: [0.0..1.0, 0.6129, 'level the amp envelope\'s first segment falls to (of the peak): the transient'],
           env1_time: [0.001..0.1, 0.00646, 'seconds of the amp envelope\'s first segment'],
@@ -105,7 +105,9 @@ module MB
         # ratio.  drop and bite are the first two principal directions of
         # the family's fitted points; sustain and dust are its main
         # directions inside a few knobs, so each moves only what its name
-        # says, with the room's decay following sustain.  Only drop moves a
+        # says, with the room's decay following sustain.  lofi is set by
+        # hand: the family's own spread there (16-37 kHz, 10.7-13 bits) was
+        # too small to hear.  Only drop moves a
         # tuning knob, and no macro moves drive or bias (a macro shouldn't
         # end in clipping).
         MACROS = {
@@ -114,7 +116,7 @@ module MB
             loadings: { tune: -0.3463, glide: 0.4401, glide_time: 0.342, tail: -0.1342, swell: -0.1585, body_level: 0.0829, jump: -0.0336,
                         decay: 0.0642, length: 0.194, knock: -0.1993, knock_tune: 0.3079, knock_decay: -0.2097, attack: -0.1069, attack_tone: 0.2528,
                         attack_decay: -0.0463, attack_delay: 0.0482, tick: 0.1213, tick_tone: 0.0199, tick_decay: 0.1079, snap: -0.0935,
-                        snap_tone: 0.2839, snap_decay: -0.1833, bits: -0.0876, rate: 0.0631, weight: 0.0497, env1: 0.111, env1_time: 0.0978,
+                        snap_tone: 0.2839, snap_decay: -0.1833, bits: -0.073, rate: 0.0279, weight: 0.0497, env1: 0.111, env1_time: 0.0978,
                         env1_curve: -0.1485, env2: 0.0109, env2_time: 0.0446, env2_curve: 0.0007, env3_time: 0.0317, env3_curve: -0.1788,
                         room: 0.2905, room_size: -0.2183, room_decay: -0.5321, room_tone: 0.0995, comp_threshold: -0.1086, comp_ratio: 0.2408,
                         comp_attack: -0.1935, comp_release: 0.0087 },
@@ -128,7 +130,7 @@ module MB
             low: -0.5599, high: 0.3003, about: 'soft to bite, at the same pitch: -1 a soft 31 ms transient, a darker noise tick, no snap or room; +1 a snap on the attack, cleaner, a small room, a quicker compressor release',
             loadings: { swell: -0.3424, body_level: 0.0535, jump: -0.5564, decay: 0.114, length: -0.0951, knock: -0.0063, knock_decay: 0.5025,
                         attack: 0.1774, attack_tone: 0.1226, attack_decay: -0.1519, attack_delay: 0.2446, tick: -0.1903, tick_tone: 0.4315,
-                        tick_decay: 0.1753, snap: 0.2839, snap_tone: -0.0384, snap_decay: -0.4467, bits: 0.4361, rate: 0.1636, weight: -0.0014,
+                        tick_decay: 0.1753, snap: 0.2839, snap_tone: -0.0384, snap_decay: -0.4467, bits: 0.36342, rate: 0.07233, weight: -0.0014,
                         env1: 0.053, env1_time: -0.604, env1_curve: 0.1036, env2: -0.1016, env2_time: -0.1197, env2_curve: -0.0517,
                         env3_time: 0.0031, env3_curve: 0.2323, room: 0.5582, room_size: -0.1029, room_decay: 0.0863, room_tone: 0.2538,
                         comp_threshold: 0.0518, comp_ratio: -0.1659, comp_attack: 0.0682, comp_release: -0.6012 },
@@ -138,8 +140,8 @@ module MB
             loadings: { tick: 0.849, tick_tone: 1.3838, tick_decay: 2.6655, snap: 0.3083, snap_decay: -1.6777 },
           },
           lofi: {
-            low: -0.1621, high: 0.1193, about: 'clean to lo-fi: -1 clean (37 kHz, 13 bits, a brighter tick), +1 lo-fi (16 kHz, 10.7 bits, a darker tick); only the lo-fi and the noise color move, never the body',
-            loadings: { tick: -0.0518, tick_tone: -0.8951, snap: 0.1299, snap_tone: -0.4294, bits: -0.8622, rate: -2.766 },
+            low: -1.0, high: 1.0, about: 'clean to an old sampler: -1 clean and open (48 kHz, 16 bits, a brighter tick), +1 crushed (6 kHz, 5.7 bits, a darker tick); the pitch and the envelope stay',
+            loadings: { tick_tone: -0.3, bits: -0.5, rate: -0.54 },
           },
         }.freeze
 
