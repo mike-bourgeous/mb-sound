@@ -983,7 +983,7 @@ module GraphSweep
 
       ['resonate with its settings as cells (BuilderSection, a turning beat)', ->(c) {
         MB::Sound::GraphNode::MapNode.knob_operands {
-          c.sig.at(0.02).resonate(:gong, 131.3, decay: 0.3, spread: 0.7) + c.sig(220).at(0.02).resonate(:bowl, c.mod(200, 300), glide: 3, glide_time: 0.1)
+          (c.sig * 0.02).resonate(:gong, 131.3, decay: 0.3, spread: 0.7) + (c.sig(220) * 0.02).resonate(:bowl, c.mod(200, 300), glide: 3, glide_time: 0.1)
         }
       }],
 

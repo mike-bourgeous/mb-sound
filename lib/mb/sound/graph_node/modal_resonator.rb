@@ -67,13 +67,14 @@ module MB
 
         # The settings of `resonate` (live knobs M5; BuilderSection).  The
         # frequency has no place in the call as it prints (it may come first
-        # or second): a turned one is a `turn` line.
-        param :freq, 440.0, range: 20.0..20000.0, unit: 'Hz', curve: :exp, role: :pitch, place: { nil => nil }, description: 'The pitch of mode ratio 1'
-        param :decay, 2.0, range: 0.01..60.0, unit: 's', curve: :exp, role: :time, description: 'Time to -60 dB of the longest-ringing modes'
-        param :beat, 0.0, range: 0.0..20.0, unit: 'Hz', role: :mod, description: 'Beating between the halves of each doublet'
-        param :spread, 0.0, range: 0.0..1.0, role: :mix, description: 'Modes alternating between the sides (1: hard left and right)'
-        param :glide, 0.0, range: -24.0..24.0, unit: 'semitones', role: :pitch, description: 'How much higher a strike starts'
-        param :glide_time, 1.0, range: 0.01..20.0, unit: 's', curve: :exp, role: :time, description: 'Time the pitch takes to settle (to -60 dB)'
+        # or second): a turned one is a `turn` line.  The defaults are the
+        # resonator's own.
+        param :freq, nil, range: 20.0..20000.0, unit: 'Hz', curve: :exp, role: :pitch, place: { nil => nil }, description: 'The pitch of mode ratio 1'
+        param :decay, nil, range: 0.01..60.0, unit: 's', curve: :exp, role: :time, description: 'Time to -60 dB of the longest-ringing modes'
+        param :beat, nil, range: 0.0..20.0, unit: 'Hz', role: :mod, description: 'Beating between the halves of each doublet'
+        param :spread, nil, range: 0.0..1.0, role: :mix, description: 'Modes alternating between the sides (1: hard left and right)'
+        param :glide, nil, range: -24.0..24.0, unit: 'semitones', role: :pitch, description: 'How much higher a strike starts'
+        param :glide_time, nil, range: 0.01..20.0, unit: 's', curve: :exp, role: :time, description: 'Time the pitch takes to settle (to -60 dB)'
         param :normalize, true, role: :level, description: 'The modes summing to 1 at most'
 
         preset :bowl, tags: %i[metal ringing],
@@ -240,6 +241,7 @@ module MB
           @beat_shares = beat_shares
           @beat_hz = beat&.held_number
           beat&.derives(self)
+          source_changed if beat&.following || beat&.through?
         end
 
         # The beating rate's setting reads something else now: a knob hands
@@ -306,14 +308,22 @@ module MB
           rate = input.sample_rate
           interval = glide.is_a?(MB::Sound::Interval)
           glide = glide.semitones if interval
-          raise ArgumentError, "Resonate glide must be semitones (a number or Interval; got #{glide.inspect})" unless glide.is_a?(Numeric) && glide.real?
+          # (a knob or param given for one: its number now says what is built)
+          rates = [beat, glide].map { |v| GraphNode.build_setting(v) }
+          normalize = GraphNode.build_setting(normalize)
+          normalize = normalize != 0 if normalize.is_a?(Numeric)
+          rise = rates[1]
+          raise ArgumentError, "Resonate glide must be semitones (a number or Interval; got #{glide.inspect})" unless rise.is_a?(Numeric) && rise.real?
+          glide = rise unless cells.live?
+          pulse = rates[0].respond_to?(:sample) && cells.live? ? 1.0 : rates[0]
+          beat = pulse unless cells.live?
           if glide_time.is_a?(Numeric) && !(glide_time.real? && glide_time > 0)
             raise ArgumentError, "Resonate glide_time must be above 0 (seconds, a Length, or a Duration; got #{glide_time.inspect})"
           end
 
-          groups = expand_groups(modes, beat)
-          gain = normalize ? 1.0 / expand(modes, beat, bloom: false).sum { |r| r[2].abs } : 1.0
-          shares = expand_groups(modes, 1.0) if cells.live? && beat != 0
+          groups = expand_groups(modes, pulse)
+          gain = normalize ? 1.0 / expand(modes, pulse, bloom: false).sum { |r| r[2].abs } : 1.0
+          shares = expand_groups(modes, 1.0) if cells.live? && pulse != 0
           beat = shares ? cells.live(:beat, beat) : cells.off(:beat, 'beat: 0 builds no doublets')
 
           # (a tempo length stays as written: it follows the tempo)
@@ -325,7 +335,7 @@ module MB
           # The pitch, starting high after each strike and settling as the
           # strikes' sum (a leaky integrator: a 0 Hz ping at phase 1/4)
           # decays
-          if glide != 0
+          if rise != 0
             interval ? cells.off(:glide, 'the code gives an interval, not a number of semitones') : glide = cells.live(:glide, glide)
             level = input.aabs.ping(0, decay: time.(:glide_time, glide_time), phase: 0.25).aclip(0, 1)
             span = ->(st) { 2.0**(st / 12.0) - 1 }

@@ -207,6 +207,14 @@ module MB
         end
         private :follow_settings
 
+        # The plain curves with a kernel of their own (0 linear, 1
+        # smoothstep), or nil.
+        def plain_kind
+          return nil if @antialias || @symmetric || !%i[clamp raw none].include?(@edges)
+          @curve.equal?(MB::Sound::Curve.linear) ? 0 : (@curve.equal?(MB::Sound::Curve.smoothstep) ? 1 : nil)
+        end
+        private :plain_kind
+
         # The numbers the kernels read, from the settings as they are now.
         def refresh
           if @symmetric
@@ -225,8 +233,7 @@ module MB
           end
 
           @params = CurveShaper.kernel_params(@curve, @edges, [@in_lo, @in_scale, @out_lo, @out_scale], symmetric: @symmetric) if @antialias
-          @ease_kind = !@antialias && !@symmetric && %i[clamp raw none].include?(@edges) ?
-            (@curve.equal?(MB::Sound::Curve.linear) ? 0 : (@curve.equal?(MB::Sound::Curve.smoothstep) ? 1 : nil)) : nil
+          @ease_kind = plain_kind
           @steady_in&.clear
           @steady_out = nil
         end
