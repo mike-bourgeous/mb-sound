@@ -207,6 +207,10 @@ module MB
           @landing_frame = nil
           @landing = nil
           @cable_reads = nil
+          @cable_reads_frame = nil
+          @left_knobs = [] # (#note_left_knobs)
+          @knobs_were = []
+          @knobs_seen = nil
           @kept_graphs = {}.compare_by_identity
           @waiting_graphs = {}.compare_by_identity
           @graph_node_sets = {}.compare_by_identity # (#graph_node_set)
@@ -418,23 +422,64 @@ module MB
           structure = GraphNode.structure_changes
           counts, = asleep_index(span_graphs, structure)
           set = {}.compare_by_identity
-          @knob_lock.synchronize { @knobs.each_value { |k| k.cable_branches(set, now: @frame, except: except) } }
+          each_cabled_knob { |k| k.cable_branches(set, now: @frame, except: except) }
           set.empty? ? counts : counts.merge(set.each_key.to_h { |b| [b.__id__, 1] })
         end
         public :read_now
+
+        # Calls the block with the Session's knobs, and with those that left it
+        # but are still read (#note_left_knobs).
+        def each_cabled_knob(&block)
+          @knob_lock.synchronize { @knobs.each_value(&block) }
+          @left_knobs.each(&block)
+        end
+
+        # Keeps the knobs with cables that left the Session as long as a graph
+        # reads them: a track whose code was run again without the knob plays
+        # on to its bar.  Without them a muted track read, beside the cable,
+        # what the cable reads, twice as fast as the rest.
+        def note_left_knobs
+          if @knobs_seen != @knob_generation
+            now = @knob_lock.synchronize { @knobs_seen = @knob_generation; @knobs.values }
+            here = {}.compare_by_identity
+            now.each { |k| here[k] = true }
+            was = @left_knobs
+            @left_knobs = (was + @knobs_were).uniq(&:__id__).reject { |k| here.key?(k) }
+            @knobs_were = now
+            GraphNode::Knob.cable_changes += 1 unless was.empty? && @left_knobs.empty?
+          end
+          return if @left_knobs.empty?
+
+          n = @left_knobs.length
+          @left_knobs = @left_knobs.select { |k| k.cables_read_to?(@frame) }
+          GraphNode::Knob.cable_changes += 1 if @left_knobs.length != n
+        end
+
+        # What cables read in the span that starts, for #cable_reads.  Called
+        # after its changes, before anything reads.
+        def note_cables
+          note_left_knobs
+          @cable_reads_frame = nil
+          cable_reads(GraphNode.structure_changes)
+          @cable_reads_frame = @frame
+        end
 
         # The Tee branches that knobs' live cables read (identity Hash): their
         # sources are in no player's graph.  A track that read an LFO also
         # wired to a knob of another stopped reading it while muted, and
         # stopped the player as it came back.  The same Hash while nothing
-        # changed.
+        # changed, and one for a whole span, taken before the knobs read it
+        # (#note_cables): a cable that fades out as it is muted reads that
+        # span, and is off after it.
         def cable_reads(structure)
           c = @cable_reads
+          return c[3] if @cable_reads_frame == @frame
+
           changes = GraphNode::Knob.cable_changes
           return c[3] if c && c[0] == structure && c[1] == changes && c[2] == @knob_generation
 
           set = {}.compare_by_identity
-          @knob_lock.synchronize { @knobs.each_value { |k| k.cable_branches(set) } }
+          each_cabled_knob { |k| k.cable_branches(set) }
           set = c[3] if c && c[3].length == set.length && set.each_key.all? { |b| c[3].key?(b) }
           @cable_reads = [structure, changes, @knob_generation, set]
           set
@@ -646,12 +691,12 @@ module MB
         # already walked).
         def check_asleep_reads!(structure, walked)
           graphs = span_graphs
+          cables = cable_reads(structure)
           holders = @mutex.synchronize { @players.values }
           holders.concat(@kept_graphs.values).concat(@waiting_graphs.values)
-          holders.select! { |p| (c = p.asleep_reads) && c[0].equal?(graphs) && c[1] == structure && c[2].current? }
+          holders.select! { |p| (c = p.asleep_reads) && c[0].equal?(graphs) && c[1] == structure && c[2].current? && c[5].equal?(cables) }
           return if holders.empty?
 
-          cables = cable_reads(structure)
           walk = ->(g) { walked[g] ||= g.graph(include_tees: true) }
           members = {}.compare_by_identity
           graphs.each { |g| members[g] = true }

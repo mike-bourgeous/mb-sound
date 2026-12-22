@@ -182,4 +182,73 @@ RSpec.describe 'live cables that share a source', :aggregate_failures do
       MB::Sound::Plan.enabled = enabled
     end
   end
+
+  # Tracks :p (what is made from the LFO) and :q (the LFO), and :k with a cable
+  # from what is made from it.  +place+ gets where each is.
+  def three_tracks(place)
+    s = @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, raise_errors: true)
+    lfo = 1.7.hz.lfo
+    half = lfo * 0.5
+    at = ->(name, by) { proc { |b| place[name] = b.to_a.last * by; b } }
+    run(s, -> { track(:k, seq(48).loop) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(700) * v.amp_env(0.01, 0.1, 0.5, 0.05) } }; bg :k })
+    run(s, -> { bg :p, (half * 0.02).proc(&at.(:p, 100)); bg :q, (lfo * 0.02).proc(&at.(:q, 50)) })
+    play(s, 5)
+    run(s, -> { wire :'k/lp4/cutoff', half, 1.oct })
+    play(s, 10)
+    s
+  end
+
+  context 'with plans off' do
+    around do |ex|
+      enabled = MB::Sound::Plan.enabled
+      MB::Sound::Plan.enabled = false
+      ex.run
+    ensure
+      MB::Sound::Plan.enabled = enabled
+    end
+
+    # (the old sound plays to its bar and reads the cable of a knob that the
+    # Session has no more; the muted track read what is behind the cable too,
+    # and the LFO ran twice as fast)
+    { 'run again without the knob' => -> { track(:k) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) } } },
+      'untracked' => -> { untrack :k } }.each do |name, line|
+      it "keeps tracks in step while one is muted and the track with the cable is #{name}" do
+        s = three_tracks(place = {})
+        run(s, -> { mute :p, fade: 0 })
+        play(s, 20)
+        run(s, line)
+        play(s, 200)
+        run(s, -> { unmute :p, fade: 0 })
+        play(s, 5)
+        expect(place[:p]).to be_within(1e-3).of(place[:q])
+        expect(s.instance_variable_get(:@left_knobs)).to be_empty
+      end
+    end
+
+    it 'keeps its list of what a muted track reads in step with an unwired cable' do
+      s = three_tracks({})
+      run(s, -> { mute :p, fade: 0; mute :q, fade: 0 })
+      play(s, 5)
+      run(s, -> { unwire s.knob_named(:'k/lp4/cutoff').cables[0].then { |c| :"k/lp4/cutoff/#{c.name}" } })
+      expect { s.send(:check_structure!) }.not_to raise_error
+      play(s, 2)
+      expect { s.send(:check_structure!) }.not_to raise_error
+    end
+
+    # (as before cables counted: takes with these lines play the same)
+    it 'rests an LFO that only a muted track and a muted cable read' do
+      s = three_tracks(place = {})
+      run(s, -> { bg :q, 0.constant })
+      cable = :"k/lp4/cutoff/#{s.knob_named(:'k/lp4/cutoff').cables[0].name}"
+      play(s, 130) # (:q changes on its bar)
+      run(s, -> { mute cable })
+      play(s, 3)
+      was = place[:p]
+      run(s, -> { mute :p, fade: 0 })
+      play(s, 40)
+      run(s, -> { unmute :p, fade: 0 })
+      play(s, 1)
+      expect(place[:p]).to be_within(0.3).of(was)
+    end
+  end
 end

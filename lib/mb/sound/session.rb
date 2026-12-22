@@ -1660,6 +1660,7 @@ module MB
         @span_graphs = nil
         # Graphs waiting to start keep in step with shared nodes (see Strip;
         # before the knobs, whose cables read some)
+        note_cables
         catch_up_waiting(players)
 
         # Knobs move before anything reads them (see Knobs)

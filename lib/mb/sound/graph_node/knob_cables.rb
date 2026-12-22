@@ -48,6 +48,7 @@ module MB
           # Switches it on or off, fading over the next span.
           def on=(v)
             catch_up if v && !active?
+            Knob.cable_changes += 1
             @on = !!v
             @target = @on ? 1.0 : 0.0
           end
@@ -90,6 +91,7 @@ module MB
               t.inplace!
               t = (t * ramp).not_inplace!
               @level = @target
+              Knob.cable_changes += 1 if @level == 0 # (it reads no more)
             end
             out[true] = base
             case @curve
@@ -184,17 +186,23 @@ module MB
 
         # Adds the Tee branches that this knob's own cables read (not the
         # voices' MemberCables, which are in their graphs) to +set+, an
-        # identity Hash.  With +now+ (the Session's frame, between spans) only
-        # of those that read up to there, and not those of the cable +except+.
+        # identity Hash: those of cables that are on (or fading), but not of
+        # +except+.  With +now+ (the Session's frame, between spans) only if
+        # the knob has been read up to there.
         def cable_branches(set, now: nil, except: nil)
-          return set if @broadcast.nil? || (now && (@next_frame.nil? || @next_frame < now))
+          return set if @broadcast.nil? || (now && !cables_read_to?(now))
 
           @broadcast.each { |c|
-            next if c.equal?(except) || (now && !c.active?)
+            next if c.equal?(except) || !c.active?
 
             [c.source, *c.source.graph].each { |n| set[n] = true if n.is_a?(Tee::Branch) }
           }
           set
+        end
+
+        # True if it has cables of its own and was read up to +frame+.
+        def cables_read_to?(frame)
+          !@broadcast.nil? && !@next_frame.nil? && @next_frame >= frame
         end
 
         # Brings the cables up to where their sources are (Cable#catch_up) if
