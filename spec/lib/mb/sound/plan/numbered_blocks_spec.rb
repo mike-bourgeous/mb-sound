@@ -180,6 +180,82 @@ RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
     [128, 367, 800].each { |size| expect(play.(true, size) == play.(false, size)).to eq(true), "blocks of #{size}" }
   end
 
+  # The same however the level is made, and however it is split.
+  {
+    'a block' => ->(l) { [l.proc { |b| b }] * 2 },
+    'a delay' => ->(l) { [l.delay(0.004)] * 2 },
+    '#tee' => ->(l) { l.tee(2) },
+    'the sides of a pan' => ->(l) { l.pan(0.3).outputs },
+  }.each do |name, split|
+    it "moves a shared input once a block when a level made from it is heard outside through #{name}" do
+      play = ->(planned) {
+        MB::Sound::Plan.enabled = planned
+        MB::Sound.rewind
+        s = 3.hz.lfo.sine * 0.3 + 0.5
+        inside, outside = split.(s * 0.5 + 0.2)
+        synth = notes(:C3, :E3, :G3).loop.synth(voices: 3) { |v| v.hz.saw * 0.4 * env.(v, 0.1) * inside * s }
+        g = 200.hz.sine * outside * 0.3 + synth
+        MB::Sound::Plan.install(g)
+        Array.new(30) { g.sample(367).to_a }
+      }
+      expect(play.(true) == play.(false)).to eq(true)
+    end
+  end
+
+  # A shared level of the voices' own shape is computed before the voices
+  # that read it, also after its lane left it out of the plans and took it
+  # back: the other lanes, laid out meanwhile, kept a list without it.
+  it 'keeps a shared level before the voices that read it, whoever was laid out when' do
+    play = ->(planned) {
+      MB::Sound::Plan.enabled = planned
+      MB::Sound.rewind
+      lfo = 3.hz.lfo.sine * 0.3 + 0.5
+      level = (lfo * 0.5).lp4(900)
+      outs = notes(:C3, :E3, :G3).loop.synth(voices: 3) { |v|
+        # (read twice, so the filter is a region by itself, as the level is)
+        x = (level * 0.5).lp4(700)
+        e = env.(v, 0.1)
+        [v.hz.saw * x * e * lfo, v.hz.sine * x * e]
+      }.outputs
+      s = outs[0].graph.grep(MB::Sound::Synth).first
+      plans = planned ? s.plans.compact : []
+      owner = plans.find { |i| i.regions.any? { |r| r.root.equal?(level) } }
+      if planned
+        shape = ->(root) { plans.flat_map(&:regions).find { |r| r.root.equal?(root) }.program.signature }
+        same = plans.flat_map(&:regions).count { |r| r.program.signature == shape.(level) }
+        expect(same).to be > 1 # (the voices' filters have the level's shape)
+      end
+      Array.new(40) { |b|
+        if planned && b == 5
+          owner.exclude(level, 'the spec')
+        elsif planned && b == 8
+          plans.each { |i| i.note_change(nil) unless i.equal?(owner) }
+        elsif planned && b == 11
+          owner.instance_variable_get(:@excluded).delete(level)
+          owner.send(:unmark_excluded, level)
+          owner.note_change(level)
+        end
+        outs.map { |o| o.sample(367).to_a }.tap {
+          next unless planned && b >= 12
+
+          group = s.lane_groups.groups.find { |g| g.members.any? { |r| r.root.equal?(level) } }
+          expect(group).to be_nil, "block #{b}: the level is grouped with its readers"
+        }
+      }
+    }
+    expect(play.(true) == play.(false)).to eq(true)
+  end
+
+  it 'ends its block when a shared input raises, and plays on' do
+    s = notes(:C3, :E3).loop.synth(voices: 2) { |v| v.hz.saw.lp4(900) * env.(v, 0.1) }
+    s.sample(128)
+    allow(s.shared_inputs).to receive(:begin_block).and_raise('the spec')
+    expect { s.sample(128) }.to raise_error('the spec')
+    expect(s.lane_groups.groups.map { |g| g.block.open? }).to all(eq(false))
+    allow(s.shared_inputs).to receive(:begin_block).and_call_original
+    expect(s.sample(128).length).to eq(128)
+  end
+
   # A rebuild between two voices can take a root whose block is computed and
   # waiting into a bigger region, which computed that block again: the voice
   # played a block ahead from then on.
@@ -233,6 +309,16 @@ RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
       expect(kept.length).to eq(1)
       expect(kept.take(1).map(&:to_a)).to eq([[4], [8]])
       expect(kept.left?).to eq(false)
+    end
+
+    it 'is finished by what the node computes when a read wants more' do
+      node = Object.new
+      MB::Sound::Plan.kept(node).put([left, right], 4)
+      asked = []
+      more = ->(n) { asked << n; [Numo::SFloat.new(n).fill(9), Numo::SFloat.new(n).fill(10)] }
+      expect(MB::Sound::Plan.take_kept(node, 3, &more).map(&:to_a)).to eq([[1, 2, 3], [5, 6, 7]])
+      expect(MB::Sound::Plan.take_kept(node, 3, &more).map(&:to_a)).to eq([[4, 9, 9], [8, 10, 10]])
+      expect(asked).to eq([2])
     end
 
     it 'gives a block that ended short as it is, and an end once' do

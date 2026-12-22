@@ -371,7 +371,7 @@ RSpec.describe(MB::Sound::GraphNode::Tee, aggregate_failures: true) do
       'with_buffer' => ->(a, b) { a * b.with_buffer(200) },
       'with_buffer behind a gain' => ->(a, b) { a + (b * 0.5).with_buffer(200) },
       'with_buffer, a filter in between' => ->(a, b) { 110.hz.saw.lp4(a * 300 + 900) * b.with_buffer(200) },
-      'until, cut inside a block' => ->(a, b) { a.until(0.0201).and_then(MB::Sound.silence(1)) + b * 0.5 },
+      'until, cut inside a block' => ->(a, b) { a.until(0.0201) + b * 0.5 },
       'oversample' => ->(a, b) { a + b.oversample(2) },
       'oversample, a filter in between' => ->(a, b) { 110.hz.saw.lp4(a * 300 + 900) + b.oversample(4) },
       'resample' => ->(a, b) { a + b.resample(96000).resample(48000) },

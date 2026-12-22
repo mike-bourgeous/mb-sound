@@ -47,6 +47,11 @@ module MB
         # touched, landing together; see Plan::Worker), or nil.
         attr_accessor :batch
 
+        # True for one of several installations whose regions are grouped
+        # together (a Synth's lanes): the layout notes what it reads of the
+        # others' (#outside_roots).
+        attr_accessor :lane
+
         # True for a plan that runs its nodes only until another
         # installation plans them (a live member cable's map node, in C,
         # while its lane's plan follows it; Knob::MemberCable#prepare!):
@@ -118,6 +123,9 @@ module MB
           @outside = nil
           @waiting = nil
           @rebuffers = false
+          @open_tees = nil
+          @other_outputs = nil
+          @lane = false
           # Nodes a build elsewhere found unsupported (see #commit)
           @found = nil
           @batch = nil
@@ -154,13 +162,22 @@ module MB
           @bits[root]
         end
 
+        # The Tees this layout reads with a branch it doesn't: a reader in
+        # another lane, or outside (SharedInputs#drop_read_outside).
+        def open_tees
+          return EMPTY_LIST unless @open_tees
+
+          @open_tees.filter_map { |t| t.is_a?(GraphNode::Tee) ? t : t.instance_variable_get(:@internal_tee) }.uniq(&:__id__)
+        end
+
         # True if something in this layout reads +branch+.
         def reads?(branch)
           !!@seen&.key?(branch)
         end
 
-        # The roots of other installations' regions this layout reads (inputs
-        # all voices of a Synth share).
+        # The nodes this layout reads that other installations' regions may
+        # compute, now or after a rebuild of theirs (inputs all voices of a
+        # Synth share).
         def outside_roots
           @outside || EMPTY_LIST
         end
@@ -342,6 +359,9 @@ module MB
           r = @region_of&.[](node)
           if r.nil? || Plan.following? || (@transient && @roots.any? { |o| o.equal?(node) })
             @branch_generation += 1
+            # (a node's first branch comes before its Tee is kept in it)
+            tee = node.is_a?(GraphNode::Tee) ? node : node.instance_variable_get(:@internal_tee) || node
+            (@open_tees ||= []) << tee unless @open_tees&.any? { |t| t.equal?(tee) }
             # (a region reading the source itself, the Tee skipped, reads
             # its branch again: Region#refresh_direct)
             @regions&.each { |reg| reg.refresh_direct(node) }
@@ -712,6 +732,7 @@ module MB
         # #snapshot) somewhere else, with +slicer+ called between steps.
         def shadow_of(live, snapshot, slicer)
           @owner = live
+          @lane = live.lane
           @excluded = snapshot[:excluded]
           @unsupported = snapshot[:unsupported]
           @changed = snapshot[:changed]
@@ -813,6 +834,13 @@ module MB
             @outside = src.layout_part(:@outside)
             @waiting = src.layout_part(:@waiting)
             @rebuffers = src.layout_part(:@rebuffers)
+            # (and those that gained a reader while the build ran)
+            @other_outputs = src.layout_part(:@other_outputs)
+            open = @open_tees&.select { |t|
+              n = t.is_a?(GraphNode::Tee) ? t.sources[:input] : t
+              @seen.key?(t) || @seen.key?(n) || @other_outputs&.any? { |o| o.equal?(n) }
+            }
+            @open_tees = [*src.layout_part(:@open_tees), *open].uniq(&:__id__)
             # Nodes the build found unsupported
             src.layout_part(:@found)&.each do |n|
               next if @excluded.key?(n)
@@ -908,6 +936,8 @@ module MB
           bits = @bits = {}.compare_by_identity
           below = @below = {}.compare_by_identity
           @outside = nil
+          @open_tees = nil
+          @other_outputs = nil
           @regions.each { |r| bits[r.root] = -1 }
           masks = {}.compare_by_identity
           sequences = false
@@ -920,7 +950,8 @@ module MB
             @rebuffers ||= n.is_a?(GraphNode::BufferAdapter)
             mask = masks[n] || 0
             own = bits.key?(n)
-            if own || (n.is_a?(Describing) && !@region_of.key?(n) && n.instance_variable_get(:@plan_region))
+            note_open_tee(n)
+            if own || (@lane && n.is_a?(Describing) && !@region_of.key?(n))
               (@outside ||= []) << n unless own
               bits[n] = i
               below[n] = mask
@@ -933,6 +964,27 @@ module MB
           end
 
           @waiting = sequences ? waiting_nodes : nil
+        end
+
+        # Adds +node+, or the Tee kept in it, to #open_tees if a branch of it
+        # isn't read here.
+        def note_open_tee(node)
+          return unless @lane
+
+          if node.is_a?(GraphNode::MultiOutput) && !node.is_a?(GraphNode::Tee)
+            # (an output only others read isn't in this layout: #watch)
+            node.outputs.each { |o|
+              next if @seen.key?(o)
+
+              (@other_outputs ||= []) << o
+              note_open_tee(o)
+            }
+          end
+
+          tee = node.is_a?(GraphNode::Tee) ? node : node.instance_variable_get(:@internal_tee)
+          return if tee.nil? || tee.branches.all? { |b| @seen.key?(b) }
+
+          (@open_tees ||= []) << tee unless @open_tees&.any? { |t| t.equal?(tee) }
         end
 
         # The nodes only the later parts of a NodeSequence read, as a Hash.
@@ -1177,6 +1229,7 @@ module MB
         # only the nodes that came or went change their lists.
         def watch
           seen = @seen
+          seen = seen.merge(@other_outputs.to_h { |o| [o, true] }).compare_by_identity if @other_outputs
           watched = @watched
           unless watched.empty?
             watched.each_key { |obj| Plan.watch[obj]&.delete(self) unless seen.key?(obj) }

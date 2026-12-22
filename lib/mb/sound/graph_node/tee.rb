@@ -102,10 +102,20 @@ module MB
           # reader may still hold (`x + x.oversample(2)` read parts of the
           # next piece, up to 0.5 off).
           def read_at(reader, upstream)
-            return unless upstream.respond_to?(:graph)
+            stack = [upstream]
+            seen = {}.compare_by_identity
+            while (n = stack.pop)
+              next if seen[n] || !n.respond_to?(:sources)
 
-            upstream.graph(include_tees: true).each do |n|
-              n.sized_by ||= reader if n.is_a?(Branch)
+              seen[n] = true
+              if n.is_a?(Branch)
+                # (its reader marked everything above it when it was made)
+                next if n.sized_by
+
+                n.sized_by = reader
+              end
+              srcs = n.sources
+              srcs.each_value { |v| v.is_a?(Array) ? stack.concat(v) : stack << v } if srcs.respond_to?(:each_value)
             end
           end
 

@@ -299,24 +299,23 @@ module MB
 
         private
 
-        # Takes out of +shared+ what a planned node of these lanes reads that
-        # is itself read from elsewhere (a level made from the LFO, heard in
-        # another track too): that reader makes the source move outside this
+        # Takes out of +shared+ what something is made from that these lanes
+        # read and something else reads too (a level made from the LFO, heard
+        # in another track): that reader makes the source move outside this
         # block, through its Tee, and sampling it here once more ran it at
-        # twice its speed.
+        # twice its speed.  Whatever kind of node the level is, and however it
+        # was split (#tee, a multi-output node's outputs), it shows as a Tee
+        # with a branch no lane reads.
         def drop_read_outside(shared, insts)
           return if shared.empty?
 
           reached = nil
-          check = ->(inst, n) {
-            tee = n.instance_variable_get(:@internal_tee)
-            next if tee.nil? || tee.branches.all? { |b| inst.reads?(b) || insts.any? { |i| i.reads?(b) || i.unread&.call(b) } }
-
-            (reached ||= []) << n
-          }
           insts.each do |inst|
-            inst.regions.each { |r| check.(inst, r.root) }
-            inst.outside_roots.each { |n| check.(inst, n) }
+            inst.open_tees.each do |tee|
+              next if tee.branches.all? { |b| insts.any? { |i| i.reads?(b) || i.unread&.call(b) } }
+
+              (reached ||= []) << tee
+            end
           end
           return unless reached
 
