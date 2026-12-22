@@ -3,8 +3,8 @@
 graph 37,
   name: "organ_bass",
   kind: :synth,
-  saved: "2026-12-22T07:03:05Z",
-  mb_sound: "0.12.0.usegit (01d1e5a)",
+  saved: "2026-12-22T07:15:46Z",
+  mb_sound: "0.12.0.usegit (b8219ba)",
   from: "bin/synths/club_voices.rb",
   description: "An organ bass: drawbars through a lowpass, the twelfth pinging at the strike, a key click, a soft clip; four voices, so it plays bass lines low down and organ stabs higher up.",
   tags: [:bass, :organ, :house, :garage],
@@ -27,6 +27,6 @@ synth(midi, voices: 4) { |v|
   strike = v.env(0.001, 0.25, 0, 0.05, gm: false).sensitivity(0..1)
   cut = cutoff * 2 ** ((v.number - 36) / 24.0 + strike * 1.6 + vel * 1.2 - 0.9 + hand * 2)
   amp = v.env(0.002, decay, hold, 0.07, gm: false).sensitivity(0.35..1)
-  tone = (sig.wavetable(wavetable_of([1.0, 0.85, 0.25, 0.5, 0, 0.28, 0, 0.32, 0, 0.12, 0, 0.14, 0, 0.04, 0, 0.12, 0, 0, 0, 0.05, 0, 0, 0, 0.06])) + perc2) * amp * 1.1 + click2
-  (tone * drive * (hand + 1)).lp4(cut.aclip(40, 16000), resonance: 0.1).softclip(0.45, 0.95)
+  tone = (sig.wavetable(wavetable_of([1.0, 0.85, 0.25, 0.5, 0, 0.28, 0, 0.32, 0, 0.12, 0, 0.14, 0, 0.04, 0, 0.12, 0, 0, 0, 0.05, 0, 0, 0, 0.06])) + perc2) * 1.1 + click2
+  (tone.lp4(cut.aclip(40, 16000), resonance: 0.1) * amp * drive * (hand + 1)).softclip(0.45, 0.95)
 }.at(-3.8.db)

@@ -169,7 +169,7 @@ module MB::Sound
     jungle_reese: 6.2,
     jungle_sub: 4.4,
     ladder_lead: 0.2,
-    log_drum: -2.7,
+    log_drum: -4.5,
     low_fifth_pad: -4.3,
     membrane_thud: 10.0,
     noise_bands: 5.5,

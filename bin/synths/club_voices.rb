@@ -100,8 +100,8 @@ module MB::Sound
           strike = v.env(0.001, 0.25, 0, 0.05, gm: false).sensitivity(0..1)
           cut = k[:cutoff] * 2 ** ((v.number - 36) / 24.0 + strike * 1.6 + vel * 1.2 - 0.9 + hand * 2)
           amp = v.env(0.002, k[:decay], k[:hold], 0.07, gm: false).sensitivity(0.35..1)
-          tone = (v.hz.wavetable(bars) + perc) * amp * 1.1 + click
-          (tone * k[:drive] * (hand + 1)).lp4(cut.aclip(40, 16000), resonance: 0.1).softclip(0.45, 0.95)
+          tone = (v.hz.wavetable(bars) + perc) * 1.1 + click
+          (tone.lp4(cut.aclip(40, 16000), resonance: 0.1) * amp * k[:drive] * (hand + 1)).softclip(0.45, 0.95)
         }
       },
     },
@@ -146,7 +146,7 @@ module MB::Sound
         knock: [0.6, 0.0..1.5, 'Wooden knock at the strike'],
         decay: [1.2, 0.15..5.0, 'Seconds a note rings', CLUB_SECONDS],
         drive: [2.6, 0.5..10.0, 'Gain into the soft clipper: the hollow buzz', CLUB_RATIO],
-        cutoff: [2600.0, 150.0..9000.0, 'Lowpass in Hz', CLUB_HZ],
+        cutoff: [2600.0, 150.0..9000.0, 'Lowpass in Hz before the clipper: the knock and the ring, not the buzz', CLUB_HZ],
         glide: [0.07, 0.0..0.5, 'Glide between touching notes in seconds'],
       },
       build: ->(midi, k) {
@@ -159,7 +159,7 @@ module MB::Sound
           drum = falling.sine.reset(start).pm((falling.transpose(19.02).sine.reset(start) * index).radians)
           knock = f.transpose(31).sine.reset(start) * v.env(0.001, 0.07, 0, 0.01, gm: false).sensitivity(0..1) * k[:knock]
           amp = v.env(0.0015, k[:decay], 0, 0.09, gm: false).sensitivity(0.25..1)
-          ((drum + knock) * amp * k[:drive]).softclip(0.35, 0.9).lp4(k[:cutoff] * 2 ** hand, resonance: 0.15)
+          ((drum + knock).lp4(k[:cutoff] * 2 ** hand, resonance: 0.15) * amp * k[:drive]).softclip(0.35, 0.9)
         }
       },
     },
@@ -277,7 +277,7 @@ module MB::Sound
           wander = drift(0.7) * k[:drift] * 1.2
           band = (k[:cutoff] * 2 ** ((v.number - 60) / 36.0 + opening + wander + club_hand(v) * 1.8)).aclip(80, 12000)
           amp = v.env(0.003, k[:decay], 0, 0.2, gm: false).sensitivity(0.15..1)
-          ((osc * 0.3 + noise * k[:hiss] * 0.35) * amp).filter(:bandpass, cutoff: band, quality: k[:reso] * 3.5 + 0.5)
+          (osc * 0.3 + noise * k[:hiss] * 0.35).filter(:bandpass, cutoff: band, quality: k[:reso] * 3.5 + 0.5) * amp
         }
         # (narrower and higher bands pass less of the chord: evened out)
         even = (k[:cutoff] * (1.0 / 650)) ** 0.5 * (k[:reso] * 1.2 + 0.6) * 3.6
