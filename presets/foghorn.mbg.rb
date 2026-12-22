@@ -3,8 +3,8 @@
 graph 37,
   name: "foghorn",
   kind: :synth,
-  saved: "2026-12-22T20:51:44Z",
-  mb_sound: "0.12.0.usegit (80ec699)",
+  saved: "2026-12-22T21:11:08Z",
+  mb_sound: "0.12.0.usegit (d724d61)",
   from: "bin/synths/drop_voices.rb",
   description: "A foghorn bass: two detuned horns (a sine bent by its octave and a saw) that dip in pitch and swell open on each note, driven into two fixed resonances like the bell of a horn, wide above a clean mono sub.  Long low notes suit it; the mod wheel or aftertouch opens it and adds a rasp.",
   tags: [:bass, :dnb, :horn, :dark, :mono],
@@ -33,7 +33,7 @@ synth(midi, voices: 1, legato: :touching) { |v|
   cut = (swell2 * 3.2 + lean * 1.5 + (v.number - 36) / 30).around(cutoff, 1.oct).aclip(20, 16000)
   body = ((l + r) * 0.45).filter(:highpass, cutoff: 150, quality: 0.7).lp4(cut, resonance: reso).named("filter")
   bell = body.bands(220) { |low, high|
-    [((low + high) * drive).softclip(0.2, 0.8).peq(420.hz => 7.db, 1300.hz => 6.db) * (1 - bands) + (low * 1.4 + (high * drive * 3.5).softclip(0.12, 0.7).peq(420.hz => 5.db, 1300.hz => 7.db) * 0.62 + ((high * drive * 3.5).softclip(0.12, 0.7).peq(420.hz => 5.db, 1300.hz => 7.db).filter(:highpass, cutoff: 2500, quality: 0.7) * 6).softclip(0.1, 0.5) * 0.6) * bands]
+    [((low + high) * drive).softclip(0.2, 0.8).peq(420.hz => 7.db, 1300.hz => 6.db) * (1 - bands) + (low * 1.4 + (high * drive * 3.5).softclip(0.12, 0.7).peq(420.hz => 5.db, 1300.hz => 7.db) * 0.62 + ((high * drive * 3.5).softclip(0.12, 0.7).peq(420.hz => 5.db, 1300.hz => 7.db).filter(:highpass, cutoff: 2500, quality: 0.7) * 6).softclip(0.1, 0.5) * 0.6) * (drive * 0.25) ** 0.18 * bands]
   }.filter(:highpass, cutoff: 110, quality: 0.7)
   rasp = 1 - v.lfo(27, shape: :triangle, unipolar: true, sync: :free) * lean * 0.7
   mid = bell * rasp * 1.3 * amp + f.sine.free(true) * 0.45 * amp

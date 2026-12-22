@@ -125,7 +125,9 @@ module MB::Sound
       build: ->(midi, k) {
         synth(midi, voices: 4) { |v|
           low = v.hz.triangle
-          high = (v.freq * k[:upper].aquantize(1)).tone.pulse(0.2)
+          above = v.freq * k[:upper].aquantize(1)
+          # (faded out where it would pass what a sample rate holds)
+          high = above.tone.pulse(0.2) * ((20_000 - above) / 4000).aclip(0, 1)
           strike = v.env(0.002, 0.3, 0, 0.1, gm: false).no_velocity
           cut = k[:cutoff] * 2 ** ((v.number - 36) / 24.0 + strike * 0.8 + v.velocity * 1.2 - 0.9 + club_hand(v) * 2)
           (low + high * k[:mix] * 0.8).filter(:lowpass, cutoff: cut.aclip(40, 16000), quality: 0.7) *

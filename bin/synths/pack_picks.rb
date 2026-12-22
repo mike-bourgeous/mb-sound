@@ -44,7 +44,9 @@ module MB::Sound
       lower = f.transpose(-11.93).square.pwm((rate * 0.77).tone.sine.lfo.with_phase(0.35) * depth + 0.5).free
       oscs = (upper + lower) * 0.8 + f.transpose(0.11).saw.free * 0.7 + f.transpose(-24.05).square.free * 0.35
       cut = played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 0)
-      cut = v.env(k[:fall] * 0.8, 0, 1, k[:release], gm: false, curve: :linear).no_velocity.around(cut * 2**-2.5, 2.5.oct) if dark
+      # (falling, as the dive does: an envelope that rises to 1 stays there
+      # when the next note touches it, and only the first note was dark)
+      cut = v.env(0, k[:fall] * 0.8, 0, 0.05, gm: false, curve: :linear).no_velocity.around(cut, -2.5.oct) if dark
       (oscs * 0.35).lp4(cut, resonance: 0.12) * v.env(k[:attack], 0.4, 0.85, k[:release], gm: false).legato
     }
   }

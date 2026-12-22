@@ -3,8 +3,8 @@
 graph 37,
   name: "club_organ",
   kind: :synth,
-  saved: "2026-12-22T20:51:45Z",
-  mb_sound: "0.12.0.usegit (80ec699)",
+  saved: "2026-12-22T21:11:09Z",
+  mb_sound: "0.12.0.usegit (d724d61)",
   from: "bin/synths/club_voices.rb",
   description: "A plain organ bass: a round triangle with one thin, bright wave a few harmonics above it, and nothing else; it speaks at once and settles, short lines low down or stabs higher up.",
   tags: [:bass, :organ, :house, :garage, :simple],
@@ -20,7 +20,8 @@ param :release, (0.02..2.0).at(0.2), curve: :exp, unit: "s", description: "Relea
 
 synth(midi, voices: 4) { |v|
   low = v.hz.triangle
-  high = (v.freq * upper.aquantize(1)).tone.pulse(0.2)
+  above = v.freq * upper.aquantize(1)
+  high = above.tone.pulse(0.2) * ((20000 - above) / 4000).aclip(0, 1)
   strike = v.env(0.002, 0.3, 0, 0.1, gm: false).no_velocity
   cut = cutoff * 2 ** ((v.number - 36) / 24.0 + strike * 0.8 + v.velocity * 1.2 - 0.9 + (v.cc(1) + v.aftertouch).aclip(0, 1) * 2)
   (low + high * mix * 0.8).filter(:lowpass, cutoff: cut.aclip(40, 16000), quality: 0.7) * v.env(0.002, decay, hold, release, gm: false).sensitivity(0.35..1)

@@ -380,7 +380,7 @@ Ten slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/synt
 | overtone_drone | two saws under lp4, a narrow bandpass on a whole-numbered harmonic that wanders | overtone focus wander cutoff attack release | climb the series |
 | tidal_pad | plain partials detuned by the same Hz at every pitch, three groups on LFOs of 29.9, 23.5, and 19.7 s | beat tide air attack release | more air |
 | pump_organ | three pulse ranks whose pitch, level, and lowpass follow an unsteady wind | beat octave bellows cutoff attack release | open the swell box |
-| bamboo_flute | one gliding voice from a clear pipe to a windy one on `blend`, at one loudness (one fundamental, two sets of harmonics), noise in bands at the harmonics, a soft start, a late shake | blend breath cutoff scoop vibrato attack release glide |
+| bamboo_flute | one gliding voice from a clear pipe to a windy one on `blend`, at one loudness (one fundamental, two sets of harmonics), noise in bands at the harmonics, a soft start, a late shake | blend breath scoop vibrato attack release glide |
 | tongue_drum | a lowpassed strike into two steel banks and a wooden one | mallet wood decay beat | pulse |
 | rain_chord | per key, four `dust` streams into short modal banks at 1, 2, 3, and 4 times the note | rate height tone decay attack release | downpour |
 | wind_harp | noise through 16 harmonic modes, a wide bandpass moved by gusts | wind gusts decay attack release | stronger wind |
@@ -473,7 +473,7 @@ Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the li
 
 | entry | what it is | knobs | wheel (and aftertouch) |
 |---|---|---|---|
-| foghorn | two detuned horns swelling open into two fixed resonances, dipping onto each note, over a sub | cutoff reso swell bend drive width release | opens and rasps |
+| foghorn | two detuned horns swelling open into two fixed resonances, dipping onto each note, over a sub, on one drive or split into clean lows and hard mids | cutoff reso swell bend drive bands width release | opens and rasps |
 | growl_bass | an FM pair whose index opens once a note, driven, through vowels that move with it | growl talk vowel cutoff drive width sub | holds the mouth open |
 | wobble_bass | saws and squares through an lp4 wobbling in tempo from each note | rate depth cutoff reso drive width sub | the wheel multiplies the rate by 1 to 4; aftertouch opens |
 | warm_sub | a sine whose 2nd to 5th harmonics bloom after the note starts, at constant power | warmth bloom glide attack release | a hum |

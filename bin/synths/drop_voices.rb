@@ -59,9 +59,6 @@ module MB::Sound
   # Exactly five times a pitch, in semitones.
   DROP_FIVE = 12 * Math.log2(5)
 
-  # Exactly seven times a pitch, in semitones.
-  DROP_SEVEN = 12 * Math.log2(7)
-
   # color_stab's resonators: harmonics of the note only, so a chord rings in
   # tune (no metallic partials), the lowest three turned down to leave
   # room for the bass, higher ones shorter: [ratio, level, decay].
@@ -112,7 +109,7 @@ module MB::Sound
             one = ((low + high) * k[:drive]).softclip(0.2, 0.8).peq(420.hz => 7.db, 1300.hz => 6.db)
             grind = (high * k[:drive] * 3.5).softclip(0.12, 0.7).peq(420.hz => 5.db, 1300.hz => 7.db)
             bite = (grind.filter(:highpass, cutoff: 2500, quality: 0.7) * 6).softclip(0.1, 0.5)
-            [one * (1 - k[:bands]) + (low * 1.4 + grind * 0.62 + bite * 0.6) * k[:bands]]
+            [one * (1 - k[:bands]) + (low * 1.4 + grind * 0.62 + bite * 0.6) * (k[:drive] * 0.25) ** 0.18 * k[:bands]]
           }.filter(:highpass, cutoff: 110, quality: 0.7)
           rasp = 1 - v.lfo(27, shape: :triangle, unipolar: true, sync: :free) * lean * 0.7
           mid = bell * rasp * 1.3 * amp + f.sine.free * 0.45 * amp
