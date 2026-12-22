@@ -218,6 +218,36 @@ module MB::Sound
       },
     },
 
+    pump_organ: {
+      about: 'A small reed organ with tired bellows: two ranks of reeds a slow beat apart and one an octave up, the pitch ' \
+             'and the light sagging whenever the wind does.  Harder notes speak sooner and brighter; the mod wheel and aftertouch ' \
+             'open the swell box',
+      tags: %i[keys organ reed warm],
+      voices: 8,
+      knobs: {
+        beat: [1.3, 0.0..8.0, 'Beats per second between the two ranks of reeds'],
+        octave: [0.25, 0.0..1.0, 'Level of the reeds an octave up'],
+        bellows: [0.4, 0.0..1.0, 'How unsteady the wind is'],
+        cutoff: [1100.0, 200.0..8000.0, 'Brightness: the case\'s lowpass in Hz'],
+        attack: [0.09, 0.005..4.0, 'Seconds a reed takes to speak'],
+        release: [0.35, 0.02..6.0, 'Release in seconds'],
+      },
+      level: 0.318,
+      build: ->(v, k) {
+        speak = v.env(k[:attack] * (1.6 - v.velocity), 0, 1, k[:release], gm: false).no_velocity
+        wind = speak * (1 - k[:bellows] * (0.23.hz.lfo.sine.at(0..0.22) + drift(1.7, range: 0..0.16)))
+        f = v.freq * (0.992 + 0.008 * wind)
+        one = f.tone.square.pwm(0.24)
+        two = (f + k[:beat]).tone.square.pwm(0.3)
+        four = (f * 2 + 0.4).tone.square.pwm(0.2) * k[:octave] * 0.6
+        reeds = stereo(one * 0.6 + two * 0.35 + four, one * 0.35 + two * 0.6 + four)
+        light = k[:cutoff] * (0.35 + 0.65 * wind) * 2 ** ((v.number - 60) / 30.0 + ambient_lean(v) * 1.8 + v.velocity * 1.2 - 0.9)
+        boxed = reeds.filter(:lowpass, cutoff: light.aclip(60, 14000), quality: 0.7).filter(:highpass, cutoff: 70, quality: 0.6)
+        leak = noise(:pink).filter(:bandpass, cutoff: 1400, quality: 0.7) * speak * k[:bellows] * 0.012
+        (boxed * wind + leak.pan(0)) * (0.65 + 0.35 * v.velocity)
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
