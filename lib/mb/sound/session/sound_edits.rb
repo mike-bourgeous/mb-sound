@@ -32,6 +32,7 @@ module MB
         # ({ knob => number }), of track +name+: one change (#start_numbers)
         # whose undo subject this is.
         NumbersSubject = Data.define(:name, :numbers) do
+          include MB::Sound::OneLinePrint
           def inspect = ":\"#{name}/*\""
           alias_method :to_s, :inspect
         end

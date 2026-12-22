@@ -1,12 +1,9 @@
-# A redefinition queued for a later bar must not change what plays until it
-# lands.  It does: the build writes the new code's number to the track's cell
-# at once, and the sound still playing reads the same cell.  undo_spec has
-# these examples with `.filter`, whose cutoff was no cell; with lp4 they fail
-# on master-ai since every track's inner numbers became cells (live knobs M3b),
-# 5 of 5 on dd1b6095a, 2 of 5 on the declaration contract (aa8126df4).
-#
-# For knobs-swap-holes: a sound that owns its definition and its knobs passes.
-RSpec.describe('a redefinition queued with lp4 (failing, for knobs-swap-holes)') do
+# A redefinition queued for a later bar doesn't change what plays until it
+# lands: the new code's number is a turn that lands with its graph
+# (SoundEdits#turn_with_sound), not a write to the cell that the sound still
+# playing reads.  undo_spec has these examples with `.filter`, whose cutoff was
+# no cell; with lp4 it is one in every track.
+RSpec.describe('a redefinition queued for a later bar') do
   let(:transport) { MB::Sound::Sequence::Transport.new(bpm: 120) }
   let(:null_output) { MB::Sound::NullOutput.new(channels: 1, sleep: false) }
   let(:session) { MB::Sound::Session.new(master_gain: 1, output: null_output, transport: transport, channels: 1, buffer_size: 800, realtime: false, raise_errors: true) }
@@ -88,7 +85,7 @@ RSpec.describe('a redefinition queued with lp4 (failing, for knobs-swap-holes)')
           within { MB::Sound.redo! }
           bars(1)
           expect(playing).to eq([1202]) # (1203, undo 1202, undo 1201, redo 1202)
-          expect(session.journal.changes.last.to_s).to match(/bg :t landed 3:1/) # (the re-queued rebuild, carrying from 1200)
+          expect(session.journal.changes.last(2).map(&:to_s)).to match([/bg :t landed 3:1/, /turn :"t\/lp4\/cutoff" landed 3:1/]) # (the re-queued rebuild, carrying from 1200, and its number)
 
           within { MB::Sound.undo }
           bars(2)
