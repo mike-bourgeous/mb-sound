@@ -156,6 +156,33 @@ module MB::Sound
       },
     },
 
+    overtone_drone: {
+      about: 'A drone you play like a mouth harp: two old oscillators beating on the note, and one of its overtones ringing ' \
+             'out above them like a whistle in the chest.  The overtone knob picks it, wander lets it find its own tune, and ' \
+             'the mod wheel and aftertouch climb the series; velocity is how loud it sings',
+      tags: %i[pad drone harmonics slow evolving],
+      voices: 4,
+      knobs: {
+        overtone: [6.0, 1.0..16.0, 'Which overtone sings (whole numbers; 4 two octaves up, 5 a third, 6 a fifth, 7 a flat seventh)'],
+        focus: [0.6, 0.0..1.0, 'How far the overtone stands out of the drone'],
+        wander: [0.35, 0.0..1.0, 'How far the overtone strays by itself, a step every few seconds'],
+        cutoff: [500.0, 80.0..6000.0, 'Lowpass on the drone under it in Hz, at C3'],
+        attack: [1.8, 0.01..10.0, 'Attack in seconds'],
+        release: [3.5, 0.05..15.0, 'Release in seconds'],
+      },
+      level: 0.393,
+      build: ->(v, k) {
+        f = v.freq
+        old = (f + ambient_drift(0.07, -0.2, 0.2)).tone.saw + (f + 0.43 + ambient_drift(0.05, -0.2, 0.2)).tone.saw
+        stray = drift(0.35, range: -1..1, smooth: :step, jitter: 0.5) * k[:wander] * 4
+        which = (k[:overtone] + stray + ambient_lean(v) * 8).aclip(1, 18).round.smooth(0.14, keep_up: false)
+        bed = old.lp4((k[:cutoff] * 2 ** ((v.number - 48) / 24.0)).aclip(40, 12000), resonance: 0.08) * 0.5
+        whistle = old.filter(:bandpass, cutoff: (f * which).aclip(30, 12000), quality: 45) * which ** 0.6 * k[:focus] * 1.6 * (0.4 + 0.6 * v.velocity)
+        amp = v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
+        stereo(bed + whistle * 0.8, bed + whistle.delay(0.011) * 0.8) * amp * (0.5 + 0.5 * v.velocity)
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
