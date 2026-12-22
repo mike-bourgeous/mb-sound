@@ -180,37 +180,76 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
   end
 
   # (the first landed at the bar, over the second, for good)
-  it 'puts an undo of an older line in the place of one that waits for the bar' do
+  it 'brings an undo that waits for the bar forward to one of an older line' do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     s.unwire_param(:"#{path}/velocity")
     run { undo on: :bar }
     expect(listed).to eq([:'velocity waits'])
     expect(undo).to eq([])
-    # (redo! goes back to where it waited)
-    expect(redo!).to eq([:'velocity waits'])
-    blocks(200)
-    expect(listed).to eq([:velocity])
-    expect(undo).to eq([])
-    2.times { redo! }
+    expect(s.queued).to be_empty
+    expect(redo!).to eq([:velocity])
+    expect(redo!).to eq([])
+    2.times { run { undo on: :bar } }
     blocks(200)
     expect(listed).to eq([])
-    expect(undo).to eq([:velocity])
+    # (at bars of their own: each at its own)
+    2.times { redo! }
+    run { undo on: :bar }
+    bar = (s.now / 1r).floor + 3
+    run { undo at: bar(bar + 1) }
+    blocks(200)
+    expect(listed).to eq([:velocity])
+    blocks(400)
+    expect(listed).to eq([])
   end
 
-  # (the newer line's undo waited too, and landed after the one it was typed under)
-  it 'leaves an undo that waits for the bar to land after one of a line typed since' do
-    %i[now bar].each do |at|
+  # (two cables that had the name, one after the other)
+  it 'takes back a cable wired in the place of another, at once or at the bar' do
+    [%i[bar now], %i[bar bar], %i[now now], %i[now bar]].each do |first, second|
+      s = started
+      s.wire_param(path, :velocity, 1.oct)
+      s.unwire_param(:"#{path}/velocity")
+      s.wire_param(path, :velocity, 300)
+      run { undo on: first }
+      run { undo on: second }
+      blocks(200)
+      k = s.knob_named(path)
+      expect(k.cables.map { |c| [c.name, c.curve] }).to eq([[:velocity, :pitch]]), "#{first}, #{second}: #{listed}"
+      expect(k.waiting_cables).to be_empty
+      expect(undo).to eq([])
+    end
+  end
+
+  # (undone at that bar or after it, the newer line put the cable back)
+  it 'leaves the last word to an undo that waited as a line was typed' do
+    %i[now bar after].each do |at|
       s = started
       s.wire_param(path, :velocity, 1.oct)
       run { undo on: :bar }
       run { mute :"lead/lp4/cutoff/velocity" }
-      run { undo on: at }
-      expect(listed).to eq([at == :now ? :velocity : :'velocity muted'])
-      blocks(200)
+      if at == :after
+        blocks(200)
+        undo
+      else
+        run { undo on: at }
+        expect(listed).to eq([at == :now ? :velocity : :'velocity muted'])
+        blocks(200)
+      end
       expect(listed).to eq([])
       expect(s.queued).to be_empty
     end
+  end
+
+  it 'leaves a cable out that was unwired while the undo of its mute waited' do
+    s = started
+    s.wire_param(path, :velocity, 1.oct)
+    run { mute :"lead/lp4/cutoff/velocity" }
+    run { undo on: :bar }
+    s.unwire_param(:"#{path}/velocity")
+    blocks(200)
+    expect(listed).to eq([])
+    expect(undo).to eq([:velocity])
   end
 
   it 'keeps one set of lanes for a cable that two undos bring back' do

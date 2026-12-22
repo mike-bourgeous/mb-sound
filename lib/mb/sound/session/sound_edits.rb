@@ -546,25 +546,32 @@ module MB
           subject.knob.cable_state(subject.cable)
         end
 
-        # Puts the cable back to before +original+ at +time+.  An undo of a
-        # line typed before it that still waits for its bar lands after this
-        # one (undo of a line typed since: that one takes back more).
+        # Puts the cable back to before +original+ at +time+.  Undos of it
+        # that still wait for their bar take back newer lines: they land
+        # before this one, brought forward to its time.  Those that waited as
+        # +original+'s line was typed take back older ones: once one of them
+        # has landed, the cable goes where that one was to put it.  One that a
+        # line typed since has unwired stays out.
         def restore_cable_change(subject, original, time)
           k = subject.knob
+          waiting_restores(subject).each { |w| again_at(w, time) if w.seq > original.seq && (time.nil? || w.time > time) }
           state = original.before
           back = state&.first
           back = nil unless back&.member? && !back.attached?
           back&.prepare!(locked: method(:with_render_lock), again: true) # (not on the render thread)
           c = change(:restore, Name.join(k.name, subject.cable), time, data: { knob: true, cable: subject.cable }, undoes: original.seq, knob: k) { |_t|
-            k.restore_cable(subject.cable, state, now: original.after&.first, compared: !state.nil? && compared_cable?(state.first))
-          }
-          c.cable = back if c.is_a?(Changes::Change)
-          waiting_restores(subject).each { |w|
-            next if w.equal?(c) || time.nil? || w.time > time
+            left = original.after&.first
+            last = original.under&.map { |w| current_issue(w) }&.select(&:lands)&.last
+            to = last ? last.target : state
+            back&.cancel! if to.nil?
+            next back&.cancel! if last.nil? && left && to && !k.cable(subject.cable).equal?(left)
 
-            cancel_changes(w)
-            reissue_change(w, w.time)
+            k.restore_cable(subject.cable, to, now: left, compared: !to.nil? && compared_cable?(to.first))
           }
+          if c.is_a?(Changes::Change)
+            c.cable = back
+            c.target = state
+          end
           c
         rescue StandardError
           back&.cancel!
@@ -576,11 +583,10 @@ module MB
           @render_lock.synchronize { @changes.select { |c| c.kind == :restore && cable_change?(c) && cable_undo_subject(c) == subject } }
         end
 
-        # Cancels the undos of the cable of +original+ that wait and were
-        # issued after it: an undo of an older line takes back all they would.
-        # Returns them, for redo to issue again.
-        def supersede_restores(original)
-          waiting_restores(cable_undo_subject(original)).select { |w| w.seq > original.seq }.tap { |list| cancel_changes(*list) }
+        # Queues waiting change +c+ again, at +time+, behind what waits for it.
+        def again_at(c, time)
+          cancel_changes(c)
+          reissue_change(c, time)
         end
 
         # True if knob +k+ has a cable named +cname+, or one waits for its bar

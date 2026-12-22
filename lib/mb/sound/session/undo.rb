@@ -361,7 +361,6 @@ module MB
             live.reject! { |c| cable_change?(c) && c.lands && (c.failed || c.before == c.after) }
             l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || c.time <= logical_now }
             cancel_changes(*w)
-            w += l.select { |c| cable_change?(c) }.flat_map { |c| supersede_restores(c) }
             [l, w]
           }
           # (the launch point: restores land there, and changes issued again
@@ -441,7 +440,7 @@ module MB
         # lands it at once by default.
         def knob_step?(step)
           !step.changes.empty? && step.extras.all? { |participant, _, _| participant.is_a?(SoundEdits::KeptAmount) } &&
-            (step.cancelled || []).all? { |c| cable_change?(c) } && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
+            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
         end
 
         # The change +c+ is now: itself, or the change an undo or redo
@@ -462,6 +461,8 @@ module MB
           c.reissued.carries = c.carries
           c.reissued.base = c.base
           c.reissued.cable = c.cable
+          c.reissued.under = c.under
+          c.reissued.target = c.target
           c.reissued
         end
 

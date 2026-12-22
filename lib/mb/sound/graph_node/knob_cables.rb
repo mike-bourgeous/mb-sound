@@ -222,13 +222,13 @@ module MB
             @cables.drop(@cables.index { |x| x.equal?(c) } + 1)
           }
           # (listed first: a voice being built on another thread finds it)
-          begin
-            c.attach!(inside: later) if c.member? && !c.attached?
-          rescue StandardError
-            remove_cable(cname) # (refused by a voice: #add_cable)
-            raise
-          end
+          c.attach!(inside: later) if c.member? && !c.attached?
           c
+        rescue StandardError
+          # (refused, by a voice or its name: #add_cable)
+          remove_cable(cname) if cable(cname).equal?(c)
+          c.cancel! if c&.member? && !c.attached?
+          raise
         end
 
         private

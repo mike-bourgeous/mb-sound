@@ -78,10 +78,12 @@ module MB
         # (#drop_queued).  +knob+ is the
         # knob a cable's change is on: its name may be another's by the time
         # the change lands or is undone.  +failed+ is true once its action
-        # raised.
+        # raised.  +under+ are the undos of its cable that waited for their
+        # bar as it was issued, and +target+ the state such an undo puts its
+        # cable in (SoundEdits#restore_cable_change).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :cable, :knob, :failed,
+          :reissued, :sound, :cable, :knob, :failed, :under, :target,
           keyword_init: true
         )
 
@@ -198,6 +200,7 @@ module MB
               lands: stamp(time.nil? || time < pos ? pos : time),
               status: :queued, source: source, line: line, data: data.freeze, undoes: undoes
             ))
+            c.under = waiting_restores(cable_undo_subject(c)) if SoundEdits::CABLE_KINDS.include?(kind)
 
             now = (time.nil? || time <= pos) && !hold && !behind && !held?(c)
             # (a seek or its undo takes the playing form's lock without
