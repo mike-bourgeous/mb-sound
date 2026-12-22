@@ -29,8 +29,8 @@ module SettingEnds
     'drift/walk' => { 0.0 => ['the walk goes on from where its first draws left it', 1], 1.0 => ['as at 0', 1] },
     'bass808/cutoff' => { 0.0 => ['the number leaves the lowpass out, a knob turned to 0 closes it (the presets are open at 20 kHz)', 120] },
     'delay/delay' => { 4.0 => ['the time glides there', 20] },
-    **%w[learn/low learn/high].to_h { |n|
-      [n, [0.0, 2.0].to_h { |v| [v, ['the controller stays where it is as its range moves; a default in the code is a value in the new range', 20]] }]
+    **{ 'learn/low' => [0.0, 2.0], 'learn/high' => [0.0, 2.0], 'learn/curve' => %i[linear exp switch fader] }.transform_values { |ends|
+      ends.to_h { |v| [v, ['the controller stays where it is as its range and curve change; a default in the code is a value on the new ones', 20]] }
     },
   }.freeze
 
