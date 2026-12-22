@@ -142,6 +142,7 @@ module MB::Sound
     chip_lead: -3.3,
     chord_riser: 1.0, # (where its climb lands with a triad: the held-note phrase stops halfway up)
     chord_stab: -1.6,
+    chant_lead: 6.4,
     clack_kit: 4.8,
     clang: 2.7,
     clean_reese: -3.7,

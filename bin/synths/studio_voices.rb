@@ -349,6 +349,32 @@ module MB::Sound
         sig.filter(:highpass, cutoff: 120, quality: 0.7).lp1(10000).delay(3.n16, feedback: k[:echo] * 0.6, dry: 1, wet: k[:echo])
       },
     },
+
+    chant_lead: {
+      about: 'Chant lead: a sung syllable on every note, opening from oo toward the vowel on the mouth knob (wah, weh, ' \
+             'wee), scooping up into pitch; size makes the singer smaller or larger, harder notes open wider',
+      tags: %i[lead vocal formant syllable],
+      voices: 4,
+      level: 0.4,
+      knobs: {
+        mouth: [0.5, 0.0..1.0, 'Vowel each note opens to: 0 oo, 0.25 oh, 0.5 ah, 0.75 eh, 1 ee'],
+        speed: [0.09, 0.02..1.5, 'Seconds the mouth takes to open'],
+        size: [0.0, -7.0..7.0, 'Formants up or down in semitones: down a larger singer, up a smaller one'],
+        scoop: [1.5, 0.0..7.0, 'How far under the note each one starts, in semitones'],
+        breath: [0.25, 0.0..1.0, 'Breath on the front of each note'],
+        release: [0.12, 0.02..2.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        depth = v.env(0.6, 0, 1, 0.1, gm: false).no_velocity * 0.12 + v.mod * 0.4
+        slide = v.env(0, 0.11, 0, 0.05, gm: false).no_velocity * (k[:scoop] * -1)
+        f = v.hz.transpose(slide).vibrato(5.5, depth: depth)
+        open = v.env(k[:speed], 0.6, 0.8, k[:release], gm: false).no_velocity * (v.velocity * 0.5 + 0.55)
+        puff = v.env(0.002, 0.09, 0.2, 0.05, gm: false).no_velocity
+        cords = f.saw * 0.6 + f.pulse(0.14) * 0.5 + noise.filter(:bandpass, cutoff: 3000, quality: 0.5) * k[:breath] * puff
+        cords.formant(:u, :o, :a, :e, :i, voice: :alto, morph: (k[:mouth] * open).aclip(0, 1), shift: k[:size] + v.keytrack * 2) * v.env(0.012, 0.35, 0.8, k[:release], gm: false) * (v.velocity * 0.6 + 0.4)
+      },
+      out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 130, quality: 0.7).compress(threshold: -14.db, ratio: 3, attack: 0.008, release: 0.12, makeup: 0.db) },
+    },
   }.freeze
 
   # Studio voice +patch+ playing +midi+ (Notes, a Clip, a MIDI file, or a
