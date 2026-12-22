@@ -130,6 +130,7 @@ module MB
 
         # +value+ (seconds or a length) as a window in seconds.
         def self.window_seconds(value)
+          value = GraphNode.build_setting(value) # (a param or knob: its number, read once)
           s = Length.seconds(value) if value.is_a?(Numeric) || value.is_a?(Length)
           return s.to_f if s.is_a?(Numeric) && s.real? && WINDOWS.cover?(s)
 
@@ -249,14 +250,14 @@ module MB
         def setting(value, name, takes, range)
           value = value.to_semitones if value.is_a?(Interval)
           value = GraphNode.build_setting(value) unless value.respond_to?(:sample) || value.is_a?(Numeric)
-          note = value.is_a?(Pitch) && !value.is_a?(Tone)
-          return value.get_sampler if value.respond_to?(:sample) && !value.is_a?(Array) && !note
+          written = value.is_a?(Pitch) && !value.is_a?(Tone) # (C4, a note)
+          return value.get_sampler if !written && value.respond_to?(:sample) && !value.is_a?(Array)
           return value.to_f if value.is_a?(Numeric) && value.real? && range.cover?(value.to_f)
 
-          hint = if note then '; a shift is an interval, not a note: pitch_shift(7) is a fifth up'
+          hint = if written then '; a shift is an interval, not a note: pitch_shift(7) is a fifth up'
                  elsif range.end == LIMIT && value.is_a?(Numeric) && value.real? then '; for more, shift twice: pitch_shift(24).pitch_shift(12)'
                  end
-          raise ArgumentError, "pitch_shift takes #{name}#{takes} (got #{note ? value : value.inspect})#{hint}"
+          raise ArgumentError, "pitch_shift takes #{name}#{takes} (got #{written ? value : value.inspect})#{hint}"
         end
 
         # Runs the kernel for the nodes of one bundle: the first node read in

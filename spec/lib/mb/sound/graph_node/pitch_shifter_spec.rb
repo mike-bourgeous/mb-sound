@@ -103,6 +103,12 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       expect { 440.hz.sine.pitch_shift(7).oversample(9).sample(8) }.to raise_error(ArgumentError, /up to 8 times/)
     end
 
+    it 'takes a knob or a param as its window, read once' do
+      knob = 0.02.constant.named('window')
+      expect(440.hz.saw.pitch_shift(7, window: knob).window).to eq(0.02)
+      expect { 440.hz.saw.pitch_shift(7, window: 2.0.constant) }.to raise_error(ArgumentError, /0.01 to 0.1 seconds/)
+    end
+
     it 'works at other sample rates' do
       [8000, 44100, 96000].each do |rate|
         y = collect(play(sine(300, 2 * rate, rate) * 0.5, rate).pitch_shift(7), 2 * rate)[rate..]
