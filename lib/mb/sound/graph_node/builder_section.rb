@@ -68,6 +68,13 @@ module MB
             @through || @follow || @constant
           end
 
+          # The number it holds now (a knob's, followed), or 0 while a signal
+          # passes through.
+          def held_number
+            return 0.0 if @through
+            (@follow ? @follow.knob.latest_value : @constant).to_f
+          end
+
           # Reads +node+ from its next block on: a cell's reader, which
           # plans read in place of the number with no re-plan, or a
           # cable's map node (a cable written as the sound builds, or a live
@@ -85,8 +92,19 @@ module MB
               @through = node.get_sampler
               Plan.changed(self, structure: true)
             end
+            @derived&.each(&:source_changed)
             self
           end
+
+          # Notes +node+ (a Derived), whose plan changes when this setting
+          # starts or stops passing a signal through.
+          def derives(node)
+            (@derived ||= []) << node
+            node
+          end
+
+          # True while it passes a signal through.
+          def through? = !@through.nil?
 
           # The knob followed, or nil.
           def following = @through ? nil : super
@@ -105,6 +123,80 @@ module MB
           def plan_inputs = @through ? [@through] : super
 
           def to_s = "#{@section.word} #{@setting} (#{@through || @follow || @constant})"
+        end
+
+        # A number worked out from a Setting (`1 - mix`; BuilderSection#derive).
+        # While the setting rests it is the block's number for it, as the
+        # builder works it out from a written number; while a turn moves it,
+        # the block on its samples; while a signal passes through it, the
+        # block's nodes.  (Nodes alone are a float32 step off at rest: 1 -
+        # 0.6 in float32 isn't 0.4's.)
+        class Derived < Constant
+          def initialize(setting, &number)
+            super(number.(setting.held_number), smoothing: false, sample_rate: setting.sample_rate)
+            @setting = setting
+            @number = number
+            @from = nil
+            @held = nil
+            @reader = nil # (its own reader of the setting's knob)
+            @nodes = nil
+            @param_state[0] = 0 # (asked every block: #plan_param)
+            source_changed
+          end
+
+          # The setting started or stopped passing a signal through.
+          def source_changed
+            was = @nodes
+            @nodes = @setting.through? ? (@nodes || Recipe.quietly { @number.(@setting) }.get_sampler) : nil
+            Plan.changed(self, structure: true) unless was.equal?(@nodes)
+          end
+
+          def sources = { value: @nodes || @setting }
+
+          def sample(count)
+            v = plan_param(count)
+            v.is_a?(Numeric) ? steady_buffer(count) : v
+          end
+
+          def held_value = @held
+
+          # This block's number while the setting rests, else its samples.
+          def plan_param(count)
+            v = @nodes ? nil : read_setting(count)
+            unless v.is_a?(Numeric)
+              @held = nil
+              return @nodes ? @nodes.sample(count) : @number.(v)
+            end
+            unless v.eql?(@from)
+              @from = v
+              @constant = @number.(v)
+            end
+            @held = @constant.to_f
+          end
+
+          def plan_describe(p) = @nodes ? p[@nodes] : super
+          def plan_inputs = @nodes ? [@nodes] : super
+          def plan_snapshot = [@constant, @from, @reader&.plan_snapshot]
+
+          def plan_restore(snapshot)
+            @constant, @from, reader = snapshot
+            @reader&.plan_restore(reader)
+          end
+
+          def at_rate(rate)
+            super
+            @reader.sample_rate = @sample_rate if @reader
+            self
+          end
+          alias sample_rate= at_rate
+
+          private
+
+          def read_setting(count)
+            k = @setting.following or return @setting.constant
+            @reader = k.get_sampler.tap { |r| r.sample_rate = @sample_rate } unless @reader && @reader.knob.equal?(k)
+            @reader.plan_param(count)
+          end
         end
 
         # True where a builder's numbers become Settings: where written
@@ -170,6 +262,19 @@ module MB
             return value
           end
           @values[name] = Setting.new(self, name, number || value, sample_rate: @sample_rate)
+        end
+
+        # What the block works out from +value+ (#live's result), for a
+        # number that is a setting's by arithmetic:
+        #
+        #     dry = cells.derive(mix) { |m| 1 - m }
+        #
+        # The block takes a number, a node, or a block of samples (Numo), and
+        # gives the same: at rest a cell plays the number the written one
+        # would.
+        def derive(value, &block)
+          return block.(value) unless value.is_a?(Setting)
+          value.derives(Derived.new(value, &block))
         end
 
         # Notes that setting +name+ can't turn as this call was written (a

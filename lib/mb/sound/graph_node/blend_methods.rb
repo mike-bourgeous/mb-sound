@@ -57,7 +57,8 @@ module MB
           end
         end
 
-        # [dry gain, wet gain] for +amount+ (a number or a node).
+        # [dry gain, wet gain] for +amount+ (a number, a node, or a block of
+        # samples).
         def self.gains(amount, curve)
           if amount.is_a?(Numeric)
             return [1 - amount, amount] if curve == :linear
@@ -66,6 +67,10 @@ module MB
           end
           dry = 1 - amount
           return [dry, amount] if curve == :linear
+          if amount.is_a?(Numo::NArray) # (a block of samples: BuilderSection::Derived)
+            return [(dry * 2).clip(0, 1), (amount * 2).clip(0, 1)] if curve == :balance
+            return [dry.clip(0, 1)**0.5, amount.clip(0, 1)**0.5]
+          end
           return [(dry * 2).aclip(0, 1), (amount * 2).aclip(0, 1)] if curve == :balance
           [dry.aclip(0, 1) ** 0.5, amount.aclip(0, 1) ** 0.5]
         end

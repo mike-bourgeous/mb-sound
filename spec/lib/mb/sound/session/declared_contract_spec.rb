@@ -125,6 +125,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     'one name in every copy' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p, i| p.saw.lp4(700 + i * 100).named('filt') } * v.amp_env(0.01, 0.2, 0.5, 0.2) } },
     'two unisons' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| (v.hz.unison(2, detune: 0.2) { |p| p.saw.lp4(700) } + v.hz.unison(2, detune: 0.1) { |p, i| p.square.lp4(900 + i * 100) }) * v.amp_env(0.01, 0.2, 0.5, 0.2) } },
     'a bank with pans' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.filter_bank([300, 811], width: 2.0, pan: [-0.5, 0.5]) },
+    'a builder that works a number out from a setting (1 - mix)' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:jet, mix: 0.6) },
     'a builder given lengths, dB, and a pitch' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:jet, rate: 2.bars, delay: 1.n64, noise: -40.db) },
   }.freeze
 
@@ -213,6 +214,30 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       rescue ArgumentError => e
         expect(e.message).to match(/flanger\/#{n}" doesn't turn as the code wrote it: \S/)
       end
+    end
+
+    it 'moves what it works out from a setting with it: turned, over a length, wired, and unwired, planned as unplanned' do
+      nodes_only = MB::Sound::GraphNode::BuilderSection.instance_method(:derive)
+      run_of = ->(planned, derived) {
+        MB::Sound::Plan.enabled = planned
+        allow_any_instance_of(MB::Sound::GraphNode::BuilderSection).to(receive(:derive) { |sec, v, &b| derived ? nodes_only.bind_call(sec, v, &b) : b.call(v) })
+        s = playing(nil, patch: M5_AT_REST['a builder that works a number out from a setting (1 - mix)'])
+        n = replans { run(s) { turn :'x/flanger/mix', 0.3 }; play(s, 4) }
+        expect(n).to eq(0) if planned
+        run(s) { turn :'x/flanger/mix', 0.9, over: 1.n4 }
+        play(s, 12)
+        run(s) { wire :'x/flanger/mix', 3.hz.lfo, 0.2 }
+        play(s, 8)
+        run(s) { unwire :'x/flanger/mix/lfo' }
+        play(s, 8)
+        run(s) { turn :'x/flanger/mix', 0.0 }
+        play(s, 6)
+        samples
+      }
+      ref = run_of.(false, false)
+      expect((run_of.(false, true) - ref).abs.max).to be < 1e-6
+      expect((run_of.(true, true) - ref).abs.max).to be < 1e-5
+      expect((run_of.(true, false) - ref).abs.max).to be < 1e-5
     end
 
     it 'saves an untouched setting as the code wrote it' do

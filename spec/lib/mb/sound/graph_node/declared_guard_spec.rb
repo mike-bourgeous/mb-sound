@@ -11,7 +11,7 @@ require 'yaml'
 # A new constructor argument of such a class fails here until it is one of
 # the three.  Declaring a pending setting fails too, until it leaves PENDING.
 RSpec.describe('declared parameters: every setting is declared, exempt, or pending', :aggregate_failures) do
-  SETTINGS = YAML.load_file(File.expand_path('../../../../support/knob_settings.yml', __dir__)).freeze
+  KNOB_SETTINGS = YAML.load_file(File.expand_path('../../../../support/knob_settings.yml', __dir__)).freeze
 
   # The census's holder for a class, where its name isn't the class's own.
   HOLDERS = { 'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide' }.freeze
@@ -50,7 +50,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
 
   def self.settings(klass)
     args = constructor(klass).parameters.filter_map { |kind, n| n if %i[key keyreq opt req].include?(kind) }
-    census = SETTINGS.fetch(HOLDERS.fetch(klass.name) { klass.name.delete_prefix('MB::Sound::') }, {}).keys.map(&:to_sym)
+    census = KNOB_SETTINGS.fetch(HOLDERS.fetch(klass.name) { klass.name.delete_prefix('MB::Sound::') }, {}).keys.map(&:to_sym)
     (args + census).uniq
   end
 
@@ -75,7 +75,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   # so its class must be in the census, which lists them.
   it 'finds the census entry of a class whose constructor takes any keyword' do
     open = self.class.declaring.select { |c| self.class.constructor(c).parameters.any? { |kind, _| kind == :keyrest } }
-    expect(open.reject { |c| SETTINGS.key?(HOLDERS.fetch(c.name) { c.name.delete_prefix('MB::Sound::') }) }).to eq([])
+    expect(open.reject { |c| KNOB_SETTINGS.key?(HOLDERS.fetch(c.name) { c.name.delete_prefix('MB::Sound::') }) }).to eq([])
   end
 
   # Builders (Presettable modules that wire nodes) whose settings aren't live

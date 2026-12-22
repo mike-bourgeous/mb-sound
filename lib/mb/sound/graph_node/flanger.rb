@@ -131,7 +131,8 @@ module MB
           mix = cells.live(:mix, given.(:mix, BlendMethods.amount(GraphNode.build_setting(mix)))) unless mix.nil?
           dry, wet = level(s[:dry], 'dry'), level(s[:wet], 'wet')
           if mix
-            dg, wg = BlendMethods.gains(mix, :linear)
+            dg = cells.derive(mix) { |m| BlendMethods.gains(m, :linear)[0] }
+            wg = mix
             dry = StereoDelayMethods.level_product(dry, dg)
             wet = StereoDelayMethods.level_product(wet, wg)
           end

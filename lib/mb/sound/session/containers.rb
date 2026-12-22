@@ -723,8 +723,10 @@ module MB
         def self.route_word(node)
           return 'mix' if node.is_a?(GraphNode::Strip)
           return node.word.to_s if node.is_a?(GraphNode::BuilderSection)
-          # (a node with several outputs: its record is its bundle's)
-          call = (GraphNode::Recipe.record_of(node) || ((b = GraphNode::Recipe.bundle_of(node)) && GraphNode::Recipe.record_of(b)))&.call
+          rec = GraphNode::Recipe.record_of(node)
+          # (a node behind a router, .holder: the call is its bundle's)
+          rec ||= (b = GraphNode::Recipe.bundle_of(node)) && GraphNode::Recipe.record_of(b) unless Container.holder(node).equal?(node)
+          call = rec&.call
           call = Arrangement::LiteralBinding.call_of(node.channel_group.bundle) if call&.name == :[] && node.channel_group&.bundle
           call&.name&.to_s || Container.word_of(node)
         end
