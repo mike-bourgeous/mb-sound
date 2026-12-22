@@ -131,7 +131,7 @@ RSpec.describe(MB::Sound::NodeTraits, :aggregate_failures) do
       long = classes.select { |c| c.node_traits.memory == :long }.map(&:name)
       expect(long).to include(
         'MB::Sound::GraphNode::Reverb', 'MB::Sound::GraphNode::MultitapDelay', 'MB::Sound::GraphNode::DelayNetwork',
-        'MB::Sound::GraphNode::FeedbackLoop', 'MB::Sound::Filter::Delay', 'MB::Sound::Filter::FIR'
+        'MB::Sound::GraphNode::FeedbackLoop', 'MB::Sound::Filter::Delay', 'MB::Sound::Filter::FIR', 'MB::Sound::GraphNode::Resample'
       )
     end
   end
