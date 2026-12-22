@@ -197,12 +197,11 @@ module MB
         @consumer = Thread.new { consume }
         @consumer.name = 'latency-consumer'
         self
-      rescue StandardError
-        unless @consumer
+      ensure
+        unless @consumer # (it raised, or Ctrl-C while a slow folder answered)
           @ticker&.stop
           @probe.stop
         end
-        raise
       end
 
       def running?

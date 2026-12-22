@@ -255,7 +255,15 @@ module MB
         @gc_log = GCLog.new(@started_mono, @gc_count)
         @yjit0 = @yjit_last = yjit_ns
         if @options[:system]
-          @latency_probe = LatencyProbe.start(dir: latency_dir, ruby: @options[:ticker], flush_every: 86_400)
+          begin
+            @latency_probe = LatencyProbe.start(dir: latency_dir, ruby: @options[:ticker], flush_every: 86_400)
+          ensure
+            unless @latency_probe # (its folder couldn't be made)
+              @output.trace_stop if @traced
+              @output = nil
+              @traced = false
+            end
+          end
         end
         FastUI::GVLProbe.log_start(@options[:gvl_threshold], @options[:gc_threshold])
         watch_threads
