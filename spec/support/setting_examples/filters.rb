@@ -15,10 +15,10 @@ SettingStates.example('MB::Sound::Filter::Butterworth', 'filter') { |v| v.hz.saw
 SettingStates.example('MB::Sound::Filter::LinearFollower', 'clip_rate') { |v| v.hz.square.clip_rate(300, -600) }
 SettingStates.example('MB::Sound::Filter::Smooth', 'smooth') { |v| v.hz.square.smooth(1.ms) }
 SettingStates.example('MB::Sound::Filter::Smooth', 'smooth') { |v| v.hz.square.smooth(2.ms, curve: :elastic) }
-SettingStates.example('MB::Sound::GraphNode::Shaper', 'softclip') { |v| (v.hz.saw * 1.3).softclip(0.4, 0.83) }
+SettingStates.example('MB::Sound::GraphNode::Shaper', 'softclip', written: ->(n, x) { ->(v) { (v.hz.saw * 1.3).public_send(x ? :softclip : :asoftclip, 0.4, 0.83) } if n.end_with?('antialias') }) { |v| (v.hz.saw * 1.3).softclip(0.4, 0.83) }
 SettingStates.example('MB::Sound::GraphNode::Shaper', 'asoftclip') { |v| (v.hz.saw * 1.3).asoftclip }
-SettingStates.example('MB::Sound::GraphNode::Shaper', 'clip') { |v| v.hz.saw.clip(-0.3, 0.45) }
-SettingStates.example('MB::Sound::GraphNode::Shaper', 'quantize') { |v| v.hz.saw.quantize(0.13) }
+SettingStates.example('MB::Sound::GraphNode::Shaper', 'clip', written: ->(n, x) { ->(v) { v.hz.saw.public_send(x ? :clip : :aclip, -0.3, 0.45) } if n.end_with?('antialias') }) { |v| v.hz.saw.clip(-0.3, 0.45) }
+SettingStates.example('MB::Sound::GraphNode::Shaper', 'quantize', written: ->(n, x) { ->(v) { v.hz.saw.public_send(x ? :quantize : :aquantize, 0.13) } if n.end_with?('antialias') }) { |v| v.hz.saw.quantize(0.13) }
 SettingStates.example('MB::Sound::GraphNode::Decimator', 'decimate', leaves: %w[rate jitter].to_h { |n| ["decimate/#{n}", 'its holds go on from where the turn left them'] }) { |v| v.hz.saw.decimate(6100.7, jitter: 0.2, seed: 5) }
 SettingStates.example('MB::Sound::GraphNode::Decimator', 'decimate', leaves: %w[rate jitter].to_h { |n| ["decimate/#{n}", 'its holds go on from where the turn left them'] }) { |v| v.hz.saw.decimate(6100, mix: 0.7, seed: 5) }
 SettingStates.example('MB::Sound::GraphNode::Crusher', 'crush', leaves: %w[rate jitter].to_h { |n| ["crush/#{n}", 'its holds go on from where the turn left them'] }) { |v| v.hz.saw.crush(bits: 4.3, rate: 6100.7, mix: 0.7, seed: 5) }
@@ -30,7 +30,7 @@ SettingStates.example('MB::Sound::GraphNode::Integral', 'integral') { |v| v.hz.s
 SettingStates.example('MB::Sound::GraphNode::Within', 'within', leaves: %w[low high].to_h { |n| ["within/#{n}", 'the oscillator goes on from where the turn left it'] }) { |v| v.hz.freq.within(MB::Sound::E2..MB::Sound::E3).tone.saw }
 SettingStates.example('MB::Sound::GraphNode::SampleHold', 'lp4/cutoff/sample_hold') { |v| v.hz.saw.lp4(40.hz.square.sample_hold(range: 200..3000, seed: 3)) }
 SettingStates.example('MB::Sound::GraphNode::Quantize', 'aquantize') { |v| v.hz.saw.aquantize(0.13) }
-SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate') { |v| v.trigger.resonate(:bowl, 330.7, decay: 0.3) }
+SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate', written: ->(n, x) { ->(v) { v.trigger.resonate(:bowl, x, decay: 0.3) } if n == 'resonate/freq' && x }) { |v| v.trigger.resonate(:bowl, 330.7, decay: 0.3) }
 SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate', after: true) { |x| (x * 0.02).resonate(:gong, 131.3, decay: 0.3, spread: 0.7, glide_time: 0.1) }
 SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate') { |v| v.trigger.resonate(v.freq, :membrane, glide: 7, glide_time: 0.12) }
 SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Pan', 'pan', after: true) { |x| x.pan(0.31) }
@@ -44,7 +44,7 @@ SettingStates.example('MB::Sound::GraphNode::FourPole', 'diode') { |v| v.hz.saw.
 SettingStates.example('MB::Sound::GraphNode::FourPole', 'filter', silent: { 'filter/drive_makeup' => 'the drive is 0' }) { |v| v.hz.saw.filter(:lp2, cutoff: 800, resonance: 0.7) }
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'filter_bank', after: true) { |x| x.filter_bank([310, 870], width: 1.3, gain: [1, 0.6], pan: [-0.4, 0.55], normalize: true) }
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'bandpass_series') { |v| v.hz.saw.bandpass_series(331, count: 3, ratio: 1.5, width: 3) }
-SettingStates.example('MB::Sound::GraphNode::FilterBank', 'peq') { |v| v.hz.saw.peq(400 => 9.db, 1300 => [-9.db, 0.5]) }
+SettingStates.example('MB::Sound::GraphNode::FilterBank', 'peq', written: ->(n, x) { ->(v) { v.hz.saw.peq(400 => n.end_with?('gain') ? x : [9.db, x], 1300 => [-9.db, 0.5]) } if n.match?(/\[0\]\/(gain|width)/) && x }) { |v| v.hz.saw.peq(400 => 9.db, 1300 => [-9.db, 0.5]) }
 SettingStates.example('MB::Sound::GraphNode::Formant', 'formant') { |v| v.hz.saw.formant(:a, :i, morph: 0.31, shift: 1.3) }
 SettingStates.example('MB::Sound::GraphNode::CurveShaper', 'ease') { |v| v.hz.saw.ease(:sine, in: -0.9..0.8, out: -0.6..0.7) }
 SettingStates.example('MB::Sound::GraphNode::CurveShaper', 'aease') { |v| v.hz.saw.aease(:back, in: -0.8..0.7, overshoot: 0.3, edges: :mirror) }

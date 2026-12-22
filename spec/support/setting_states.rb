@@ -16,16 +16,19 @@
 # synth's output instead of a voice (an effect), +after: :track+ the clip
 # itself (a kit, an instrument that is its own synth).  +silent:+ names settings that
 # make no difference in this example, with why; +fixed_rate:+ says why one
-# doesn't play inside .oversample (an open bug, knobs or not).  setting_states_spec runs
+# doesn't play inside .oversample (an open bug, knobs or not).  +written:+
+# (see SettingEnds) gives the patch with a setting's number written in it,
+# ->(name, x) { patch }, where `ruby :x` prints a turned one as a line of its
+# own.  setting_states_spec runs
 # them, and fails for a declaring class or live builder without one.
 module SettingStates
-  Example = Data.define(:holder, :key, :patch, :after, :silent, :leaves, :fixed_rate) do
-    def initialize(holder: nil, key: nil, after: false, silent: {}, leaves: {}, fixed_rate: nil, **rest) = super
+  Example = Data.define(:holder, :key, :patch, :after, :silent, :leaves, :fixed_rate, :written) do
+    def initialize(holder: nil, key: nil, after: false, silent: {}, leaves: {}, fixed_rate: nil, written: nil, **rest) = super
   end
   EXAMPLES = []
 
-  def self.example(holder, key, after: false, silent: {}, leaves: {}, fixed_rate: nil, &patch)
-    EXAMPLES << Example.new(holder: holder, key: key, patch: patch, after: after, silent: silent, leaves: leaves, fixed_rate: fixed_rate)
+  def self.example(holder, key, after: false, silent: {}, leaves: {}, fixed_rate: nil, written: nil, &patch)
+    EXAMPLES << Example.new(holder: holder, key: key, patch: patch, after: after, silent: silent, leaves: leaves, fixed_rate: fixed_rate, written: written)
   end
 
   # { family => files its states run in } (spec/support/setting_examples/).
@@ -66,10 +69,10 @@ module SettingStates
     end
   end
 
-  # Plays +code+ for the +steps+ ([[blocks, action or nil], ...], an action
+  # Plays +code+ (a track's block, or a library instrument) on +riff+ for the +steps+ ([[blocks, action or nil], ...], an action
   # called with the Session before its blocks); returns [each step's
   # samples, the Session's track container, the player still there?].
-  def self.play(code, steps, planned: true, cells: true)
+  def self.play(code, steps, planned: true, cells: true, riff: RIFF.call)
     was = MB::Sound::Plan.enabled
     console = $stdout
     $stdout = StringIO.new # (a re-run says what it dropped)
@@ -79,8 +82,7 @@ module SettingStates
     MB::Sound.seed(1)
     out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: BLOCK)
     s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: BLOCK)
-    riff = RIFF.call
-    MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, riff, &code); MB::Sound.bg(:x, riff) }
+    MB::Sound::Session.with_context(session: s) { code.is_a?(Proc) ? MB::Sound.track(:x, riff, &code) : MB::Sound.track(:x, riff, code); MB::Sound.bg(:x, riff) }
     at = [0]
     steps.each do |blocks, act|
       MB::Sound::Session.with_context(session: s) { act.call(s) } if act
