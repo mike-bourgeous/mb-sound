@@ -360,6 +360,37 @@ module MB::Sound
       },
     },
 
+    bowl_cloud: {
+      about: 'A struck bowl held still: long grains from inside its ring, hanging over each other and tuned to the key, some ' \
+             'of them an octave up.  The mod wheel and aftertouch move through the bowl, from its afterglow back toward ' \
+             'the strike; harder notes are louder and brighter',
+      tags: %i[pad granular grains cloud metal slow],
+      voices: 5,
+      knobs: {
+        position: [0.6, 0.0..1.0, 'Where in the bowl\'s ring the grains come from: 0 the strike, 1 the last of it'],
+        size: [0.45, 0.02..2.0, 'Grain length in seconds'],
+        density: [18.0, 1.0..40.0, 'Grains per second'],
+        above: [0.25, 0.0..1.0, 'Share of the grains an octave up'],
+        attack: [1.4, 0.005..10.0, 'Attack in seconds'],
+        release: [3.5, 0.02..15.0, 'Release in seconds'],
+      },
+      level: 0.066,
+      # (bounced once per build, so the voices share one Sample; a saved
+      # document keeps it as a FLAC asset in its bundle)
+      prepare: -> {
+        { source: bounce(4.seconds, root: A3, name: 'bowl_source') {
+          impulse(4).filter(:lowpass, cutoff: 2500, quality: 0.6).resonate(:bowl, 220, decay: 40, beat: 1.1, normalize: false) * 4
+        } }
+      },
+      build: ->(v, k) {
+        where = (k[:position] - ambient_lean(v) * 0.55).aclip(0.02, 0.9)
+        # (each grain flips a coin as it starts: up an octave or not)
+        up = ((k[:above] - drift(200, range: 0..1, smooth: :step)) * 1e6).aclip(0, 12)
+        cloud = v.grains(k[:source], density: k[:density], size: k[:size], position: where, spread: 0.08, pitch: up, pitch_spread: 0.05, pan_spread: 0.8)
+        light = (v.freq * 2 ** (1 + v.velocity * 3)).aclip(100, 14000)
+        cloud.filter(:lowpass, cutoff: light, quality: 0.6) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle)
+      },
+    },
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
