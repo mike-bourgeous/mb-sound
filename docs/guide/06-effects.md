@@ -53,6 +53,8 @@ before it.
   room that rings like metal: add `shift: 2` to its reverb, the cure.
 - Movement: `chorus`, `phaser(:swirl)`, `flanger(:jet)`, `rotary(:whirl)`
   (a spinning speaker), `tremolo`.
+- Pitch: `pitch_shift(-5)` (everything stays in tune), `freq_shift(30)`
+  (nothing does: metal and bells).
 - Color: `softclip` (warm drive), `clip`, `shape_db(:fuzz)`,
   `chebyshev(h2: 0.5)`, `decimate(8000)` and `quantize(6.bits)` for lo-fi.
 - Dynamics: `compress`, `limit`, `duck`, `transients(attack: 6.db)`,
@@ -68,6 +70,33 @@ chain of them, `blend` mixes it in:
 <!-- check: bars=2 -->
 ```ruby
 bg :pluck, pluck.blend(0.3) { |s| s.tape_echo(:dub).reverb(:hall, mix: 1) }
+```
+
+## A higher or lower copy
+
+`pitch_shift(7)` plays any sound seven semitones (a fifth) higher, at the
+same speed.  Add it to the sound for a second voice that follows along:
+
+<!-- check: bars=2 -->
+```ruby
+bg :pluck, pluck + pluck.pitch_shift(7).at(-3.db)
+```
+
+It takes a whole mix as well as a note, so drums can be tuned:
+
+<!-- check: bars=2 -->
+```ruby
+bg :drums, tr808(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...').loop).at(-16.db).pitch_shift(-5)
+```
+
+Give it something that moves and the pitch moves too: `pitch_shift(-12)` is
+an octave down, `pitch_shift(5.hz.lfo.at(-0.3..0.3))` a vibrato for a sound
+that has none.
+
+<!-- check: bars=2 -->
+```ruby
+stop :drums, fade: 0
+bg :pluck, pluck.pitch_shift(5.hz.lfo.at(-0.3..0.3))
 ```
 
 ## Drive and a moving filter
