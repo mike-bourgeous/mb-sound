@@ -380,7 +380,7 @@ Ten slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/synt
 | overtone_drone | two saws under lp4, a narrow bandpass on a whole-numbered harmonic that wanders | overtone focus wander cutoff attack release | climb the series |
 | tidal_pad | plain partials detuned by the same Hz at every pitch, three groups on LFOs of 29.9, 23.5, and 19.7 s | beat tide air attack release | more air |
 | pump_organ | three pulse ranks whose pitch, level, and lowpass follow an unsteady wind | beat octave bellows cutoff attack release | open the swell box |
-| bamboo_breath | one gliding voice: a free-running sine with odd harmonics, noise in bands at the harmonics, a scoop, a late shake | breath cutoff scoop vibrato attack release glide | deepen the shake |
+| bamboo_flute | one gliding voice from a clear pipe to a windy one on `blend`, at one loudness (one fundamental, two sets of harmonics), noise in bands at the harmonics, a soft start, a late shake | blend breath cutoff scoop vibrato attack release glide |
 | tongue_drum | a lowpassed strike into two steel banks and a wooden one | mallet wood decay beat | pulse |
 | rain_chord | per key, four `dust` streams into short modal banks at 1, 2, 3, and 4 times the note | rate height tone decay attack release | downpour |
 | wind_harp | noise through 16 harmonic modes, a wide bandpass moved by gusts | wind gusts decay attack release | stronger wind |
@@ -421,6 +421,7 @@ House, techno, and garage instruments for playing (`bin/synths/club_voices.rb`, 
 | entry | for | knobs |
 |---|---|---|
 | organ_bass | bass lines low, organ stabs higher | cutoff perc click decay hold drive |
+| club_organ | a triangle and one thin wave at a harmonic the knob picks (4, 6, 8), nothing else | upper mix cutoff decay hold release |
 | garage_bass | hollow FM warp over a clean mono sine, one voice, glides | warp sweep hold sub width glide |
 | house_piano | bright, squeezed chords | bright hammer decay detune width release |
 | chord_stab | one key plays a four-note chord | cutoff reso third top decay width |
@@ -501,7 +502,6 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 | steel_pan | upper partials that bloom after the strike | bright thunk roll width decay release | the wheel rolls the mallets and holds the note |
 | rave_stab | one key plays a chord, a fifth to a minor ninth on a knob | chord cutoff reso fenv decay release grit | velocity, wheel, aftertouch open it |
 | hoover | two swirling pulses diving onto the note, mono | dive fall swirl cutoff glide attack release | the wheel speeds the swirl, aftertouch opens it |
-| bamboo_flute | breath in bands at the note's harmonics, a chiff, a scoop, overblowing, mono | breath chiff scoop vibrato cutoff attack release | hard notes and aftertouch overblow, the wheel deepens the vibrato |
 | fretless_bass | a filter that plucks, closes, and opens again (the mwah), over a sine the filter leaves alone, mono | cutoff mwah sub glide decay release | the wheel is finger vibrato, aftertouch opens it |
 
 - **`MB::Sound.played_cutoff`** gives each filter its cutoff: cables (`#around`) for the keys, velocity around 0.75, the mod wheel, and aftertouch, so the inspector shows each as an amount.

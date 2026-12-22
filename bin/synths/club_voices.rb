@@ -16,6 +16,8 @@
 # Patches (-p):
 #   organ_bass   drawbars through a lowpass, a twelfth pinging at the strike
 #                and a key click; low for bass lines, higher for stabs
+#   club_organ   a plainer one: a triangle and one thin wave some harmonics
+#                above it
 #   garage_bass  a hollow FM warp over a clean sine sub, one voice with
 #                glide: short 2-step lines, and long bending ones
 #   house_piano  a bright, hard, squeezed piano for chords that push
@@ -104,6 +106,30 @@ module MB::Sound
           amp = v.env(0.002, k[:decay], k[:hold], 0.07, gm: false).sensitivity(0.35..1)
           tone = (v.hz.wavetable(bars) + perc) * 1.1 + click
           (tone.lp4(cut.aclip(40, 16000), resonance: 0.1) * amp * k[:drive] * (hand + 1)).softclip(0.45, 0.95) * club_makeup(k[:drive], 1.5)
+        }.softclip(0.95, 1.6) # (a chord's strikes line up: their peaks rounded)
+      },
+    },
+
+    club_organ: {
+      about: 'A plain organ bass: a round triangle with one thin, bright wave a few harmonics above it, and nothing else; ' \
+             'it speaks at once and settles, short lines low down or stabs higher up',
+      tags: %i[bass organ house garage simple],
+      knobs: {
+        upper: [4.0, 2.0..8.0, 'Which harmonic the bright wave plays, rounded: 4 two octaves up, 6 a fifth above that, 8 three octaves'],
+        mix: [0.35, 0.0..1.0, 'Level of the bright wave against the round one'],
+        cutoff: [1800.0, 150.0..9000.0, 'Lowpass at C2 (follows the keys by half; the strike opens it a little)', CLUB_HZ],
+        decay: [1.9, 0.1..6.0, 'Seconds the level takes to fall to its held share', CLUB_SECONDS],
+        hold: [0.4, 0.0..1.0, 'Level kept while the key is held: 0 a pluck, 1 an organ'],
+        release: [0.2, 0.02..2.0, 'Release in seconds', CLUB_SECONDS],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 4) { |v|
+          low = v.hz.triangle
+          high = (v.freq * k[:upper].aquantize(1)).tone.pulse(0.2)
+          strike = v.env(0.002, 0.3, 0, 0.1, gm: false).no_velocity
+          cut = k[:cutoff] * 2 ** ((v.number - 36) / 24.0 + strike * 0.8 + v.velocity * 1.2 - 0.9 + club_hand(v) * 2)
+          (low + high * k[:mix] * 0.8).filter(:lowpass, cutoff: cut.aclip(40, 16000), quality: 0.7) *
+            v.env(0.002, k[:decay], k[:hold], k[:release], gm: false).sensitivity(0.35..1)
         }.softclip(0.95, 1.6) # (a chord's strikes line up: their peaks rounded)
       },
     },

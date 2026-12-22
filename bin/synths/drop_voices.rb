@@ -85,6 +85,7 @@ module MB::Sound
         swell: [0.09, 0.002..1.0, 'Seconds each note takes to open'],
         bend: [2.0, 0.0..12.0, 'Semitones each new note starts below its pitch'],
         drive: [4.0, 1.0..16.0, 'Gain into the softclipper (before the horn\'s resonances)'],
+        bands: [0.5, 0.0..1.0, 'Multiband drive: the mids pushed hard and their top bitten again, over clean lows (0: one drive for all)'],
         width: [0.5, 0.0..1.0, 'Stereo width of the horns above 250 Hz (0: mono)'],
         release: [0.18, 0.02..2.0, 'Release in seconds'],
       },
@@ -102,7 +103,17 @@ module MB::Sound
           # (the horns' own lows off before the drive, or the clipper would
           # only square the sub)
           body = ((l + r) * 0.45).filter(:highpass, cutoff: 150, quality: 0.7).lp4(cut, resonance: k[:reso]).named('filter')
-          bell = (body * k[:drive]).softclip(0.2, 0.8).peq(420.hz => 7.db, 1300.hz => 6.db).filter(:highpass, cutoff: 110, quality: 0.7)
+          # Two drives, blended by the bands knob: one for the whole horn, and
+          # one that lets the lows by clean, pushes everything above them much
+          # harder, and clips what that makes above 2.5 kHz once more, at a
+          # level of its own.  (Both from the split's sum, so their phases
+          # agree.)
+          bell = body.bands(220) { |low, high|
+            one = ((low + high) * k[:drive]).softclip(0.2, 0.8).peq(420.hz => 7.db, 1300.hz => 6.db)
+            grind = (high * k[:drive] * 3.5).softclip(0.12, 0.7).peq(420.hz => 5.db, 1300.hz => 7.db)
+            bite = (grind.filter(:highpass, cutoff: 2500, quality: 0.7) * 6).softclip(0.1, 0.5)
+            [one * (1 - k[:bands]) + (low * 1.4 + grind * 0.62 + bite * 0.6) * k[:bands]]
+          }.filter(:highpass, cutoff: 110, quality: 0.7)
           rasp = 1 - v.lfo(27, shape: :triangle, unipolar: true, sync: :free) * lean * 0.7
           mid = bell * rasp * 1.3 * amp + f.sine.free * 0.45 * amp
           drop_sides(mid, ((l - r) * 0.45).lp4(cut, resonance: k[:reso]) * k[:width] * amp * 1.6)

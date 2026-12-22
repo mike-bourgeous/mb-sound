@@ -76,8 +76,8 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
     expect([0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0].max_by(&swing)).to eq(2.0)
   end
 
-  it 'connects bamboo_breath\'s notes without a click' do
-    data = render(:bamboo_breath, 1.5, source: patch_notes([62, 0, 0.5], [65, 0.5, 1.0], [67, 1.0, 1.5]), breath: 0)[0]
+  it 'connects bamboo_flute\'s notes without a click' do
+    data = render(:bamboo_flute, 1.5, source: patch_notes([62, 0, 0.5], [65, 0.5, 1.0], [67, 1.0, 1.5]), breath: 0)[0]
     # (the third difference: a jump stands far over a smooth tone; restarted phases gave -20 dB, running ones -58)
     edge = data[3..] - data[2...-1] * 3 + data[1...-2] * 3 - data[0...-3]
     [0.5, 1.0].each { |t| expect(peak_db(seconds(edge, t - 0.05, t + 0.05))).to be < -45 }

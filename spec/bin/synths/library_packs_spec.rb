@@ -37,6 +37,39 @@ RSpec.describe('the library packs', :aggregate_failures) do
     end
   end
 
+  it 'blends the bamboo flute from clear to windy at one loudness' do
+    treble = ->(x) { rms_db(x[1..] - x[0..-2]) - rms_db(x) }
+    plays = [0.0, 0.25, 0.5, 0.75, 1.0].map { |b| level(:bamboo_flute, [69], blend: b) }
+    levels = plays.map { |x| rms_db(x) }
+    expect(levels.max - levels.min).to be < 1.5
+    expect(plays.map(&treble).each_cons(2)).to all(satisfy { |a, b| b > a })
+  end
+
+  it 'gives the foghorn a rougher top on the bands knob, at one loudness' do
+    treble = ->(x) { rms_db(x[1..] - x[0..-2]) - rms_db(x) }
+    one, split = [0.0, 1.0].map { |b| level(:foghorn, [29], bands: b, width: 0.0) }
+    expect(rms_db(split)).to be_within(1.5).of(rms_db(one))
+    expect(treble.(split)).to be > treble.(one) + 3
+  end
+
+  it 'holds more of each pulse as the tension pulse\'s curve rises' do
+    levels = [-1.0, 0.0, 1.0].map { |c| rms_db(level(:tension_pulse, [38], curve: c)) }
+    expect(levels.each_cons(2)).to all(satisfy { |a, b| b > a + 1 })
+  end
+
+  it 'plays the plain organ\'s bright wave at the harmonic it is asked for' do
+    power = ->(x, n) {
+      p = Numo::Pocketfft.rfft(x * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(x.length).seq * (2 * Math::PI / x.length)))).abs
+      bin = (n * 440 * 2**((36 - 69) / 12.0) * x.length / 48_000).round
+      p[(bin - 2)..(bin + 2)].max
+    }
+    [4.0, 6.0, 8.0].each do |u|
+      with, without = [0.5, 0.0].map { |m| level(:club_organ, [36], upper: u, mix: m, cutoff: 6000.0) }
+      # (a triangle has no even harmonics)
+      expect(power.(with, u)).to be > power.(without, u) * 10, u.to_s
+    end
+  end
+
   it 'opens the harpsichord\'s quill over the whole knob' do
     treble = ->(x) { rms_db(x[1..] - x[0..-2]) - rms_db(x) }
     leather, home, hard = [0.0, 0.6, 1.0].map { |b| treble.(level(:harpsichord, [60], bright: b)) }

@@ -278,8 +278,9 @@ module MB::Sound
       level: 0.8,
       knobs: {
         cutoff: [480.0, 40.0..6000.0, 'Lowpass cutoff in Hz at C4 between the pulses'],
-        reso: [0.3, 0.0..0.9, 'Resonance 0..1'],
+        reso: [0.12, 0.0..0.9, 'Resonance 0..1'],
         decay: [0.6, 0.1..1.0, 'Length of each pulse as a share of a sixteenth'],
+        curve: [0.0, -1.0..1.0, 'Shape of each pulse\'s fall: -1 quick at first, 0 a straight line, 1 fat, holding on to the end'],
         accent: [0.5, 0.0..1.0, 'How much each beat stands out from the sixteenths after it'],
         drive: [2.0, 0.5..8.0, 'Drive into the filter and clipper'],
         width: [0.4, 0.0..1.0, 'How far the pulses alternate between the sides (the lows stay in the middle)'],
@@ -287,7 +288,7 @@ module MB::Sound
       build: ->(v, k) {
         fall = v.lfo(1.n16, shape: :saw, sync: :free, unipolar: true, phase: 0.5)
         beat = 1 - v.lfo(1.n4, shape: :saw, sync: :free, unipolar: true, phase: 0.5)
-        hit = ((1 - fall / k[:decay]).aclip(0, 1) ** 1.6 * (1 - k[:accent] + beat * beat * k[:accent])).smooth(0.003)
+        hit = ((1 - fall / k[:decay]).aclip(0, 1) ** (2 ** (k[:curve] * -1)) * (1 - k[:accent] + beat * beat * k[:accent])).smooth(0.003)
         osc = v.hz.saw.free + v.hz.transpose(0.09).saw.free + v.hz.transpose(-12).square.free * 0.8
         cut = k[:cutoff] * 2 ** (v.keytrack * 0.4 + hit * (v.velocity * 2.4 + 0.6) + v.lfo(4.n1, shape: :sine, sync: :free) * 0.6 + v.mod * 2.5)
         (osc * (k[:drive] * 0.3)).lp4(cut.aclip(30, 14000), resonance: k[:reso]).softclip(0.4, 0.95) * (k[:drive] ** -0.4) * 2 ** (v.keytrack * -0.5) * hit * v.env(0.01, 0, 1, 0.12, gm: false)

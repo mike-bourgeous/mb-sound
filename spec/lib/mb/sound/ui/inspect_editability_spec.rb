@@ -61,7 +61,6 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # The jungle voices (library-pack-1): the same internals.
     [:dawn_pad, 'ramp', :phase] => 'unison copy phases', [:velvet_keys, 'ramp', :phase] => 'unison copy phases',
     [:hoover, 'triangle', :frequency] => 'chorus LFO internals', [:hoover, 'triangle', :phase] => 'chorus LFO internals',
-    [:bamboo_flute, 'sine', :frequency] => 'vibrato internals', [:bamboo_flute, 'sine', :phase] => 'vibrato internals',
     [:fretless_bass, 'sine', :frequency] => 'vibrato internals', [:fretless_bass, 'sine', :phase] => 'vibrato internals',
     # The drop voices (library-pack-1): a lead's vibrato and unison copies'
     # phases, and one-sided voice LFOs, as above.
@@ -95,7 +94,7 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:ambient_harp, 'lowpass', :quality] => 'call key missing on a copy', [:ambient_koto, 'lowpass', :quality] => 'call key missing on a copy',
     # The ambient voices (library-pack-1): a vibrato and a Notes#lfo's offset,
     # as above; the tape's lowpass, as ambient_koto's.
-    [:bamboo_breath, 'sine', :frequency] => 'vibrato internals', [:bamboo_breath, 'sine', :phase] => 'vibrato internals',
+    [:bamboo_flute, 'sine', :frequency] => 'vibrato internals', [:bamboo_flute, 'sine', :phase] => 'vibrato internals',
     [:tidal_pad, 'lfo', :constant] => 'Notes#lfo internals',
     [:felt_piano, 'lowpass', :quality] => 'call key missing on a copy',
   }.freeze

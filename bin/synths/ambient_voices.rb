@@ -11,7 +11,7 @@
 #   overtone_drone a drone whose overtones you play, like a mouth harp
 #   tidal_pad      plain tones beating at one rate from bottom to top
 #   pump_organ     a small reed organ with tired bellows
-#   bamboo_breath  an end-blown bamboo flute, more breath than tone (mono)
+#   bamboo_flute   a bamboo flute, from a clear pipe to more breath than tone (mono)
 #   tongue_drum    tuned steel tongues under soft mallets, or wooden ones
 #   rain_chord     rain falling on the chord you hold
 #   wind_harp      a harp the wind plays, its harmonics coming and going
@@ -248,13 +248,14 @@ module MB::Sound
       },
     },
 
-    bamboo_breath: {
-      about: 'An end-blown bamboo flute, more breath than tone: the note is found from below through a rush of air, settles, ' \
-             'and shakes slowly if you hold it; connected notes slide.  Harder notes speak brighter and airier; the mod wheel ' \
-             'and aftertouch deepen the shake',
+    bamboo_flute: {
+      about: 'A bamboo flute from clear to windy on one knob: a round, nearly pure pipe at one end, more breath than tone at the ' \
+             'other, with a slow shake.  The note is found softly from below, settles, and shakes if you hold it; connected notes slide.  Harder notes ' \
+             'speak brighter and airier; the mod wheel and aftertouch deepen the shake',
       tags: %i[lead flute breath wood],
       voices: 1,
       knobs: {
+        blend: [0.6, 0.0..1.0, 'From a clear pipe (0) to a windy one (1), at one loudness'],
         breath: [0.5, 0.0..1.0, 'Air in the sound'],
         cutoff: [6000.0, 400.0..16000.0, 'Brightness of the breath: a lowpass on the air in Hz'],
         scoop: [0.8, 0.0..4.0, 'Semitones below the note it starts from'],
@@ -263,23 +264,30 @@ module MB::Sound
         release: [0.35, 0.02..4.0, 'Release in seconds'],
         glide: [0.09, 0.0..1.0, 'Slide between connected notes in seconds'],
       },
-      level: 0.885,
+      level: 0.97,
       build: ->(v, k) {
         shake = (k[:vibrato] + ambient_lean(v) * 0.7) * v.env(1.1, 0, 1, 0.2, gm: false, curve: :swell).no_velocity
         find = v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato
-        pitch = v.hz.glide(k[:glide], legato: true).transpose(find * k[:scoop] * -1).vibrato(4.3, depth: shake)
+        pitch = v.hz.glide(k[:glide], legato: true).transpose(find * k[:scoop] * -1).vibrato(4.6 - k[:blend] * 0.3, depth: shake)
         f = pitch.freq
         blow = v.env(k[:attack], 0.5, 0.8, k[:release], gm: false).no_velocity.legato
         hard = 0.35 + 0.65 * v.velocity
-        flutter = 1 - drift(11, range: 0..0.3) * k[:breath]
+        windy = k[:blend]
+        flutter = 1 - drift(11, range: 0..0.3) * k[:breath] * windy
         # (free: a connected note that restarted the phase clicked)
         swing = pitch.sine.free * blow * hard
-        tube = (swing.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + swing * swing * 0.25).filter(:highpass, cutoff: 40, quality: 0.7) * flutter
+        # The clear pipe adds a little octave and twelfth, more when blown
+        # hard; the windy one the odd harmonics of an end-blown edge.  Their
+        # fundamentals are the same wave, so the blend never doubles it.
+        over = v.velocity * 0.5
+        clear = swing + (pitch.transpose(12).sine.free * (over * 0.35 + 0.1) + pitch.transpose(19).sine.free * (over * 0.25 + 0.06)) * blow * hard
+        edge = (swing.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + swing * swing * 0.25).filter(:highpass, cutoff: 40, quality: 0.7)
+        tube = (clear * 0.56 * (1 - windy) + edge * windy) * flutter # (the edge is quieter: evened out)
         rush = v.env(0.02, 0.3, 0.28, k[:release], gm: false).no_velocity
-        wind = noise.filter(:lowpass, cutoff: k[:cutoff], quality: 0.6)
+        wind = noise.filter(:lowpass, cutoff: k[:cutoff] * 2 ** (windy - 1), quality: 0.6)
         air = wind.bandpass_series(f, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6
-        mouth = wind.filter(:bandpass, cutoff: (f * 2.5).aclip(200, 7000), quality: 0.8) * 0.10
-        tube * 0.7 + (air + mouth) * rush * k[:breath] * hard ** 1.6 * 1.2
+        mouth = wind.filter(:bandpass, cutoff: (f * 2.5).aclip(200, 7000), quality: 0.8) * 0.10 * windy
+        tube * 0.7 + (air + mouth) * rush * k[:breath] * (windy * 0.6 + 0.4) * hard ** 1.6 * 1.2
       },
     },
 
