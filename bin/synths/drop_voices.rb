@@ -1,0 +1,129 @@
+#!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby
+# Drop voices: instruments for basses and drops in fast, heavy dance music (library-pack-1, 2026-12-21).  Each patch is also a library preset (bin/save_presets.rb saves it with its knobs as params), so `L.inst.foghorn`, `track :bass, :foghorn`, and `preset :foghorn, midi: clip, drive: 8` all play it, and on a track every knob is a track knob (:"bass/drive").
+#
+# How the basses are built (so another one can follow):
+#   - the sub is its own free-running sine: clean, mono, never through the
+#     drive or the filter, and with no phase jump at a new note;
+#   - the mid is highpassed before or after its drive, so the drive makes
+#     harmonics instead of flattening the sub;
+#   - width is a side signal only (the difference of two detuned copies,
+#     highpassed: .drop_sides), so both channels sum to exactly the mid;
+#   - harder notes are brighter, and the mod wheel and aftertouch do what a
+#     player would want in the middle of a note (the end of each
+#     description).
+#
+# Patches (-p):
+#   foghorn      a deep horn swelling open over a clean sub; lean on it and it rasps
+#
+# Usage:
+#     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
+#     bin/synths/drop_voices.rb -p foghorn song.mid out.flac
+#
+# Snippets (bin/sound.rb):
+#     bpm 140
+#     track :bass, seq(F1.n2, Ab1.n4, F1.n4).loop, :foghorn; turn :"bass/drive", 12, over: 4.bars
+
+require 'bundler/setup'
+require 'mb-sound'
+
+module MB::Sound
+  # A mono +mid+ made stereo by +side+ (the difference of two detuned
+  # copies): left is mid + side, right mid - side, with the side highpassed
+  # at +above+ Hz, so the low end stays mono and the two channels sum to
+  # exactly the mid.
+  def self.drop_sides(mid, side, above: 250)
+    side = side.filter(:highpass, cutoff: above, quality: 0.7)
+    stereo(mid + side, mid - side)
+  end
+
+  # The patches: +:about+ (the preset's description), +:tags+, +:knobs+ ({
+  # name => [default, range, description, unit] }: the preset's params; the
+  # unit, 'oct', only where a cable reads it), and +:build+, a Proc of the
+  # MIDI source and the knobs (named Constants or nodes).
+  DROP_VOICES = {
+    foghorn: {
+      about: 'A foghorn bass: two detuned horns (a sine bent by its octave and a saw) that dip in pitch and swell open on each ' \
+             'note, driven into two fixed resonances like the bell of a horn, wide above a clean mono sub.  Long low notes suit ' \
+             'it; the mod wheel or aftertouch opens it and adds a rasp',
+      tags: %i[bass dnb horn dark mono],
+      knobs: {
+        cutoff: [380.0, 60.0..2500.0, 'Lowpass cutoff in Hz at C2 before the swell opens it (about three octaves)'],
+        reso: [0.3, 0.0..0.9, 'lp4 resonance 0..1'],
+        swell: [0.09, 0.002..1.0, 'Seconds each note takes to open'],
+        bend: [2.0, 0.0..12.0, 'Semitones each new note starts below its pitch'],
+        drive: [4.0, 1.0..16.0, 'Gain into the softclipper (before the horn\'s resonances)'],
+        width: [0.5, 0.0..1.0, 'Stereo width of the horns above 250 Hz (0: mono)'],
+        release: [0.18, 0.02..2.0, 'Release in seconds'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 1, legato: :touching) { |v|
+          dip = v.env(0.0, 0.18, 0, 0.05, gm: false).legato.no_velocity
+          f = v.hz.glide(0.06, legato: true).transpose(dip * k[:bend] * -1)
+          amp = v.amp_env(0.008, 0.6, 0.85, k[:release], gm: false).legato
+          swell = v.env(k[:swell], 1.4, 0.5, 0.2, gm: false)
+          lean = (v.mod + v.aftertouch).aclip(0, 1)
+          horn = ->(p) { p.sine.free.pm((p.transpose(12).sine.free * 0.6 + p.saw.free * 1.1).radians) + p.saw.free * 0.6 }
+          l = horn.(f.transpose(0.06))
+          r = horn.(f.transpose(-0.06))
+          cut = (swell * 3.2 + lean * 1.5 + (v.number - 36) / 30).around(k[:cutoff], 1.oct).aclip(20, 16000)
+          # (the horns' own lows off before the drive, or the clipper would
+          # only square the sub)
+          body = ((l + r) * 0.45).filter(:highpass, cutoff: 150, quality: 0.7).lp4(cut, resonance: k[:reso]).named('filter')
+          bell = (body * k[:drive]).softclip(0.2, 0.8).peq(420.hz => 7.db, 1300.hz => 6.db).filter(:highpass, cutoff: 110, quality: 0.7)
+          rasp = 1 - v.lfo(27, shape: :triangle, unipolar: true, sync: :free) * lean * 0.7
+          mid = bell * rasp * 1.3 * amp + f.sine.free * 0.45 * amp
+          drop_sides(mid, ((l - r) * 0.45).lp4(cut, resonance: k[:reso]) * k[:width] * amp * 1.6)
+        }
+      },
+    },
+  }.freeze
+
+  # Drop voice +patch+ (a DROP_VOICES name) playing +midi+ (Notes, a Clip,
+  # a MIDI file, or a Stream), its knobs from +knobs+ (numbers or nodes;
+  # numbers become Constants named after the knob, so a saved document has
+  # them as params).
+  def self.drop_voice(midi, patch = :foghorn, **knobs)
+    s = DROP_VOICES.fetch(patch) { raise ArgumentError, "Unknown drop voice #{patch.inspect} (#{DROP_VOICES.keys.join(', ')})" }
+    extra = knobs.keys - s[:knobs].keys
+    raise ArgumentError, "Drop voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
+
+    k = s[:knobs].to_h { |name, (default, _range, _description, unit)|
+      value = knobs[name].nil? ? default : knobs[name]
+      [name, value.is_a?(Numeric) ? value.to_f.constant(unit: unit).named(name.to_s) : value]
+    }
+    s[:build].call(midi, k)
+  end
+
+  # The description of +patch+ (the preset's).
+  def self.drop_voices_description(patch)
+    "#{DROP_VOICES.fetch(patch.to_sym)[:about]}."
+  end
+
+  # Where the voices came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.drop_voices_origin(_patch = nil)
+    'From bin/synths/drop_voices.rb (library-pack-1, 2026-12-21).'
+  end
+
+  if main_script?(__FILE__)
+    knob_names = DROP_VOICES.values.flat_map { |s| s[:knobs].keys }.uniq
+    synth_script(
+      description: ->(p) { drop_voices_description(p.patch) },
+      origin: method(:drop_voices_origin),
+      patch: [:foghorn, Symbol, '-p', 'Patch to play', DROP_VOICES.keys],
+      **knob_names.to_h { |n|
+        users = DROP_VOICES.select { |_, s| s[:knobs].key?(n) }
+        specs = users.values.map { |s| s[:knobs][n] }
+        lo = specs.map { |s| s[1].begin }.min
+        hi = specs.map { |s| s[1].end }.max
+        [n, [nil, Float, "#{specs.first[2]} (#{users.map { |name, s| "#{name} #{s[:knobs][n][0]}" }.join(', ')})", lo..hi]]
+      },
+    ) { |midi, p|
+      s = DROP_VOICES.fetch(p.patch)
+      bad = knob_names.reject { |n| p[n].nil? || s[:knobs].key?(n) }
+      raise ScriptRunner::InputError, "#{p.patch} has no #{bad.map { |n| "--#{n.to_s.tr('_', '-')}" }.join(', ')} (its knobs: #{s[:knobs].keys.join(', ')})" unless bad.empty?
+
+      drop_voice(midi, p.patch, **s[:knobs].keys.to_h { |n| [n, p[n]] })
+    }
+  end
+end
