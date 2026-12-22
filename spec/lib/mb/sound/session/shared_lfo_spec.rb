@@ -47,13 +47,13 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
     expect((render(patch, cells: true) - render(patch, cells: false)).abs.max).to be < 1e-3
   end
 
-  # (a script's later #at or #gain would change the filter's LFO too)
+  # (its range moves out once the whole graph is built, so a later #at or
+  # #gain is for every reader, as in a script)
   { 'another range' => ->(l) { l.at(0.2..0.9) }, 'a level' => ->(l) { l.at(0.5) }, 'a gain' => ->(l) { l.gain(0.001) },
     'a gain node' => ->(l) { l.at(3.hz.lfo.at(0.0001..0.001)) } }.each do |what, reader|
-    it "gives a reader after the voices #{what} of its own" do
-      shared = ->(c) { l = lfo.(); voices.(c) { l } * reader.(l) }
-      apart = ->(c) { voices.(c) { lfo.() } * reader.(lfo.()) }
-      [true, false].each { |planned| expect((render(shared, cells: true, planned: planned) - render(apart, cells: false)).abs.max).to be < 1e-3 }
+    it "plays as a script does with #{what} given after the voices" do
+      patch = ->(c) { l = lfo.(); voices.(c) { l } * reader.(l) }
+      [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - render(patch, cells: false)).abs.max).to be < 1e-3 }
     end
   end
 

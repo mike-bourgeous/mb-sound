@@ -237,7 +237,10 @@ module MB
       # :"lead/lp4/mode", :hp4, range: [...], written: :lp4`).  Older
       # mb-sound refuses a knob holding a choice; format 37's paths are given
       # their new ones at load as format 36's are (Container#legacy!), and a
-      # line for a node now inside a builder is listed, not applied.
+      # line for a node now inside a builder is listed, not applied.  And a
+      # track's second synth has names of its own (`lead/lp4[1]/cutoff`),
+      # where older sets' lines for a name both had move both
+      # (Session::Container#twins).
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this

@@ -3426,8 +3426,9 @@ module MB
         nearest name on its way to the output and the parameters in
         between (`:"lead/filter/cutoff/env/attack"` is the envelope in the
         filter's cutoff, `:"drums/kick/mix/resonator.level"` inside a kit's
-        kick; the second lp4 at one place is `lp4[1]`, counting from 0; one
-        lp4 on a stereo signal is one path for both sides).  Type the end
+        kick; the second lp4 at one place is `lp4[1]`, counting from 0, and
+        so is a second synth's lp4, `synth(c) { ... } + synth(c) { ... }`;
+        one lp4 on a stereo signal is one path for both sides).  Type the end
         of a path while it is the only one (`:"lead/env/attack"`); two
         that end alike are named back to you.  A cable written in
         the code has its amount (`:"lead/filter/cutoff/env.amount"` is the

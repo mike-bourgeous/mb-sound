@@ -127,7 +127,7 @@ module MB
           # (weak: a container never keeps a build alive; research-knobs-s1
           # found every build's synth kept, 430 KB a lane each)
           @lane_keys = ObjectSpace::WeakKeyMap.new
-          @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted as they built; live knobs M4 wires member cables into their lanes)
+          @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
           @comparing = nil
@@ -138,6 +138,7 @@ module MB
           # (all of them set here, nil until used, so every container has one
           # shape)
           @saved_written = @mismatches = @gone_keys = @uneven = nil
+          @twins = @lined = nil # (#twin_of)
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @kit = nil
           @copies = nil # (#note_copies)
@@ -209,6 +210,25 @@ module MB
           path.is_a?(Symbol) ? t.to_sym : t
         end
 
+        # The other paths +path+ (as #translate gave it) named in an old set,
+        # those of the second synth in a track (#legacy_paths!).
+        def twins(path)
+          s = path.to_s
+          rel = Container.normal(s.delete_prefix("#{@name}/"))
+          heads = @lock.synchronize { @twins ? @twins.dup : EMPTY_TWINS }
+          return [] if heads.empty?
+          known = route_paths
+          rel = ending_paths(rel).then { |e| e.length == 1 ? e[0] : rel } unless known.include?(rel)
+          heads.filter_map { |n, first|
+            next unless rel == first || rel.start_with?("#{first}/")
+            t = "#{n}#{rel[first.length..]}"
+            next unless known.include?(t) && @lock.synchronize { twin_of(t) } == rel
+            Name.join(@name, t)
+          }.uniq
+        end
+        EMPTY_TWINS = {}.freeze
+        private_constant :EMPTY_TWINS
+
         # +rel+ (a relative path by the rule before format 37) with its
         # node key (its first segment) given its route from +map+ ({ old
         # key => new key }), or nil when +map+ has no such key or it maps
@@ -254,16 +274,32 @@ module MB
           Thread.current[:mb_sound_container]
         end
 
-        # Runs the block with +container+ adopting what builds in it: a
-        # Synth's lanes as it makes them (#adopt_lane), and the block's
-        # result (#adopt).  Returns the block's value.
+        # Runs the block with +container+ adopting the graph it returns, and
+        # the lanes of the Synths built for it (#adopt).  Returns the block's
+        # value.
+        #
+        # The Synths wait for the finished graph (.wait), which alone knows
+        # which of them the track has: a build may try several and keep one,
+        # and names counted as they were built gave a redefined track
+        # :"t/lp4[4]/drive" (synth-names-1).
         def self.adopting(container)
           return yield if container.nil?
           container.building {
-            result = Internal.with_local(:mb_sound_container, container) { yield }
-            container.adopt(result) if result.respond_to?(:sample) || result.is_a?(Array) || result.respond_to?(:outputs)
+            waiting = []
+            result = Internal.with_local(:mb_sound_container, container) {
+              Internal.with_local(:mb_sound_waiting_synths, waiting) { yield }
+            }
+            graph = result if result.respond_to?(:sample) || result.is_a?(Array) || result.respond_to?(:outputs)
+            container.adopt(graph || [], waiting)
             result
           }
+        end
+
+        # Has Synth +synth+ wait for its names and its plans until the build
+        # under way on this thread is over (see .adopting).  False, with
+        # nothing done, outside one.
+        def self.wait(synth)
+          !!Thread.current[:mb_sound_waiting_synths]&.push(synth)
         end
 
         # Runs the block as one build of the container's sound.  One that
@@ -411,11 +447,12 @@ module MB
           routed = missed.filter_map { |p, o|
             ends = late.keys.select { |c| ends?(c, p) }
             next if ends.empty?
-            if ends.length > 1
-              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+            firsts = own_paths(ends)
+            if firsts.length > 1
+              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{firsts.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
                                           'give more of its route'
             end
-            [p, ends.first, o[:value]]
+            [p, ends, o[:value]]
           }
           missed = missed.except(*routed.map(&:first))
           if legacy?
@@ -424,7 +461,7 @@ module MB
             missed = {}
           end
           if missed.empty?
-            routed.each { |_, route, v| late[route].each { |place| place.call(v) } }
+            routed.each { |_, routes, v| routes.each { |route| late[route].each { |place| place.call(v) } } }
             held.each_value(&:call)
             return
           end
@@ -534,34 +571,62 @@ module MB
         end
 
         # Adopts +graph+ (a node, an Array of nodes, or a bundle): every
-        # declared node in it that a Synth's lanes don't already hold gets
-        # its cells (see the class description).  Synths built outside a
-        # container (a console player's) have their lanes adopted here, and
-        # their plans told (Plan.changed).
-        def adopt(graph)
+        # declared node in it gets its cells (see the class description), the
+        # lanes of the Synths +waiting+ (.wait) among them, which then
+        # install their plans.
+        #
+        # Each synth has names of its own.  The first in the graph, from the
+        # output, has the ones it would have alone; the chain after them
+        # counts on from what each would have alone (#past_lanes); and
+        # another synth's names count on where one is taken (`synth(c) {
+        # ...lp4(9000) } + synth(c) { ...lp4(500) }`: :"lead/lp4/cutoff" and
+        # :"lead/lp4[1]/cutoff").  So adding a synth never renames another's
+        # numbers, and code printed from the graph names it alike (a chain
+        # after them does count past a word only the new one has).  A synth
+        # built inside another's voices is one synth, a copy in each voice.
+        def adopt(graph, waiting = [])
           roots = graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)
           roots = roots.select { |r| r.respond_to?(:sample) }
-          return self if roots.empty?
-
-          order = Container.walk(roots)
+          order = roots.empty? ? [] : Container.walk(roots)
           synths = order.grep(MB::Sound::Synth)
           @kit ||= order.any? { |n| n.is_a?(MB::Sound::Drums::Kit) } # (its voices build as they play: #list_unplaced!)
-          inside = {}.compare_by_identity
+          unless @inner || overriding?
+            waiting.each(&:prepare_lanes)
+            return self
+          end
+
+          # (one the graph doesn't have was built and thrown away; where it
+          # has none of them, what the patch returned may hide them, so they
+          # are named too, after everything it shows)
+          here = synths.each_with_object({}.compare_by_identity) { |s, h| h[s] = true }
+          mine = waiting.select { |s| here.key?(s) }
+          mine = waiting if (hidden = mine.empty?)
+          mine.each(&:release_lanes)
+          lanes = VoiceLanes.new(self, mine)
+          inside = lanes.nodes
           # (a Synth built outside a container, a console player's: its
           # lanes stay as they are; changing a built Synth's lanes under its
           # idle-skipping and plan bookkeeping broke it (wavetable_song: a
           # NoteEnvelope's GM time branch destroyed while read).  Its voices
           # get cells when a designed track builds them, as M1b does for
           # every track.)
-          synths.each do |syn|
-            graphs = syn.lane_graphs
-            graphs.each { |g| g.each { |n| inside[n] = true } }
-          end
-          return self unless @inner || overriding?
-          lanes = synths.flat_map { |syn| (@lane_keys[syn] || []).map(&:last) }
-          adopt_nodes(order.reject { |n| inside.key?(n) }, nil, replan: true, taken: lanes)
+          synths.each { |s| s.lane_graphs.each { |g| g.each { |n| inside[n] = true } } if s.prepared? }
+          chain = order.reject { |n| inside.key?(n) }
+          routes = routes_of(chain)
+          keys = past_lanes(keys_for(chain, routes), hidden ? [] : lanes.alone)
+          lanes.name(routes.places.keys.grep(MB::Sound::Synth) | mine, keys, hidden: hidden)
+          # (every synth's old names before any takes a line by its new one)
+          lanes.keys.each { |s, list| legacy_paths!(list, lanes.orders(s)[0], whole: lanes.whole(s)) if lanes.first?(s) }
+          legacy_paths!(keys, chain, after: true)
+          adopt_lanes(lanes)
+          adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
+          # (the rest too, if something the graph doesn't show plays one)
+          waiting.each(&:prepare_lanes)
           self
         end
+
+        # The Routes of the nodes +order+ (see #keys_for).
+        def routes_of(order, **others) = Routes.new(order, **others) { |n| keyable?(n) }
 
         # +keys+ ([[node, key], ...]) with each unnamed node's key that a
         # Synth's voice already holds (+taken+: lane 0's keys) numbered on
@@ -595,38 +660,37 @@ module MB
           @lock.synchronize { !@overrides.empty? }
         end
 
-        # Adopts lane +idx+ of +synth+ (its outputs +outputs+, as the Synth
-        # builds it): lane 0 names the declared nodes, and every lane's
-        # nodes read the same cells, matched by build order (the same
-        # recorded calls in the same order; a lane of another shape raises,
-        # the guard over the library's synths).
-        def adopt_lane(synth, outputs, idx, replan: false)
-          return unless @inner || overriding?
-          @adopted[synth] = true
-          order = Container.walk(Array(outputs))
-          keys = keys_for(order)
-          lane0 = (@lane_keys[synth] ||= keys.map { |n, k| [n.class, k] }) if idx == 0
-          lane0 ||= @lane_keys[synth]
-          if lane0 && idx > 0
-            mine = keys.map { |n, k| [n.class, k] }
-            unless mine == lane0
-              if mine.map(&:first) == lane0.map(&:first)
-                # (the same nodes in the same order, counted from another
-                # place: a lane built after the patch's counting ended, a
-                # live monitor's, numbers its calls on; voice 0's keys)
-                keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
-              else
-                # (a voice of another shape keeps its numbers: its knobs
-                # can't be shared with voice 0's, and since every track's
-                # inner numbers are cells (live knobs M3b) a refusal would
-                # refuse the track; the other voices turn)
-                @lock.synchronize { (@uneven ||= Set.new) << idx }
-                return
-              end
-            end
+        # Adopts every lane of the Synths of +lanes+ (a VoiceLanes, named), in
+        # the order of their names, then has each install its plans, one in
+        # another's voices first, as they were built.
+        def adopt_lanes(lanes)
+          lanes.keys.each do |synth, keys|
+            @adopted[synth] = true
+            lane0 = @lane_keys[synth] = keys.map { |n, k| [n.class, k] }
+            made = GraphNode::Tee.collect_branches {
+              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, idx, lane0) }
+            }
+            synth.built_branches(made)
           end
-          legacy_paths!(keys, order) if idx == 0
-          adopt_keyed(keys, replan: replan, order: order)
+          lanes.synths.each(&:prepare_lanes)
+        end
+
+        # Adopts lane +idx+ of +synth+ (its nodes +order+): +lane0+ ([class,
+        # key] of each declared node) is the first lane's, and every lane's
+        # nodes read the same cells, matched by build order (the same
+        # recorded calls in the same order).
+        def adopt_lane(synth, order, idx, lane0)
+          keys = keys_for(order)
+          unless keys.map { |n, _| n.class } == lane0.map(&:first)
+            # (a voice of another shape keeps its numbers: its knobs
+            # can't be shared with voice 0's, and since every track's
+            # inner numbers are cells (live knobs M3b) a refusal would
+            # refuse the track; the other voices turn)
+            @lock.synchronize { (@uneven ||= Set.new) << idx }
+            return
+          end
+          keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
+          adopt_keyed(keys, replan: false, order: order)
           wire_member_cables(synth, idx, order)
         end
 
@@ -705,8 +769,10 @@ module MB
         #
         # A builder's section stands for the nodes it built
         # (`flanger/depth`): see Routes.
-        def keys_for(order)
-          routes = Routes.new(order) { |n| keyable?(n) }
+        #
+        # +routes+ are the nodes' Routes when they are there already
+        # (#routes_of).
+        def keys_for(order, routes = routes_of(order))
           sections = {}.compare_by_identity
           order.flat_map { |n|
             sec = n.respond_to?(:builder_section) ? n.builder_section : nil
@@ -925,7 +991,7 @@ module MB
         # before it plays on until then, a hand may move them
         # (Session#start_numbers).
         def reset!
-          seen, made = @lock.synchronize { @legacy = false; [@last_seen.to_set, @made.dup] }
+          seen, made = @lock.synchronize { @legacy = false; @twins = @lined = nil; [@last_seen.to_set, @made.dup] }
           turns = []
           starts = {}.compare_by_identity
           entries.each_value do |e|
@@ -1111,10 +1177,18 @@ module MB
         # is the ending of, at a segment (Session::Knobs#path_ending).
         def ending_paths(rest)
           found = route_paths.select { |p| p != rest && ends?(p, rest) }
-          return found unless found.empty?
+          return own_paths(found) unless found.empty?
           # (an alias's ending is the ending of the path it names)
           aliases.select { |a, _| a.to_s != rest && ends?(a.to_s, rest) }.map { |_, p| p.to_s }.uniq
         end
+
+        # +paths+ without those an old set named by another's line, when it
+        # is among them (#twin_of): there one name stood for both.
+        def own_paths(paths)
+          return paths unless @twins
+          @lock.synchronize { paths.reject { |p| (t = twin_of(p)) && paths.include?(t) } }
+        end
+        private :own_paths
 
         # True if +rest+ is a path of this container itself (see
         # #ending_paths).
@@ -1167,22 +1241,26 @@ module MB
           nil
         end
 
-        def adopt_nodes(order, _lane, replan:, taken: [])
-          keys = past_lanes(keys_for(order), taken)
-          legacy_paths!(keys, order, after: true)
-          adopt_keyed(keys, replan: replan, order: order)
-        end
-
         # For a #legacy? container: maps the old keys of +order+'s nodes
         # (#legacy_keys_for) to their routes (+keys+), and renames the set's
         # knob lines (#saved!) and the build's `with` paths by it.
         #
         # +after+: +order+ is the chain after a synth, whose keys count on
         # from its voices' (#past_lanes), then as now.
-        def legacy_paths!(keys, order, after: false)
+        # +whole+ is the graph the old rule counted in where it is more than
+        # +order+ (a voice with a synth in it).
+        #
+        # Synths added in one track shared their names then, a line of one
+        # moving both: the second one's names here are noted as twins of the
+        # first's (#twin_of), and take its lines too.
+        def legacy_paths!(keys, order, after: false, whole: order)
           return unless legacy?
 
-          list = legacy_keys_for(order)
+          list = legacy_keys_for(whole)
+          unless whole.equal?(order)
+            here = order.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
+            list = list.select { |n, _| here.key?(n) }
+          end
           after ? list = past_lanes(list, @old_lanes, apart: true) : @old_lanes.concat(list.map(&:last))
           old = list.to_h { |n, k| [n, k] }.compare_by_identity
           map = {}
@@ -1205,6 +1283,7 @@ module MB
             # synth's voice and the chain after it shared one key under the
             # old rule, and the voice adopts first; a later build's map
             # stands for #translate; review 2, finding 6)
+            map.each { |o, n| (@twins ||= {})[n] = @legacy_build[o] if @legacy_build.fetch(o, n) != n } unless after
             @legacy_build.merge!(map) { |_, a, _| a }
             @legacy_map = @legacy_map.merge(@legacy_build)
             done = (@legacy_overrides_done ||= Set.new)
@@ -1237,16 +1316,65 @@ module MB
           rename_permutation(one_line_each(renames))
         end
 
+        # The path (relative) whose line in an old set moved the number at
+        # +path+ too, or nil (#legacy_paths!).  (+@lock+ held)
+        def twin_of(path)
+          twins = @twins or return nil
+          head = path.to_s
+          rest = ''
+          until twins.key?(head)
+            at = head.rindex('/') or return nil
+            rest = "#{head[at..]}#{rest}"
+            head = head[0...at]
+          end
+          "#{twins[head]}#{rest}"
+        end
+
+        # The knob of an old set's line for the twin of +path+ that nothing
+        # there took (the first synth has no such number), renamed +kname+;
+        # or nil.
+        def twin_line(path, kname)
+          from = @lock.synchronize {
+            t = twin_of(path) or return nil
+            next if @entries.key?(t.to_sym)
+            from = Name.join(@name, t).to_s
+            next unless @saved.delete?(from)
+            @saved << kname.to_s
+            (@lined ||= {})[t] = path
+            @saved_written[kname.to_s] = @saved_written.delete(from) if @saved_written&.key?(from)
+            from
+          } or return
+          @session.knob_named(from.to_sym)&.tap { |k| @session.rename_knob(k, kname.to_sym, quiet: true) }
+        end
+
+        # Starts new cell +k+ at +path+ where its twin is, with its range: in
+        # the old set the two were one, whatever the second synth's code said
+        # (a default it left out, :amp_env's attack, was the first's).
+        def start_as_twin(k, path, param)
+          twin = @lock.synchronize { (t = twin_of(path)) && (@lined&.[](t) || t) } or return
+          t = @session.knob_named(Name.join(@name, twin)) or return
+          v = t.latest_value
+          old = t.spec.param
+          @session.respec_sound(k, range: old.range, curve: old.curve) if !param.choices? && old.type == param.type
+          if param.choices?
+            v = (t.spec.choices? && param.range.index(t.spec.choice(v))&.to_f) or return
+          else
+            fit!(k, v)
+          end
+          k.start_at(v)
+        end
+
         # { old path => path } of the numbers inside written sums
         # (`mix/saw.level`) that are named by what the sum feeds, where that
         # is another place now: an input that wasn't a parameter then
         # (`env/t2_level/punch.level` is `env/segment[1]/level/punch.amount`),
         # a node that had no key (a sum into a formant), or a sum inside one
-        # of those.
+        # of those.  Those named alike now are there too: another synth's number
+        # of the same old name isn't the first to claim it (#legacy_paths!).
         def slot_moves(order, old, keys)
           was = slot_paths(order, old, OldNames) { |n, port| (OldNames.settings(n) || []).include?(port) ? port : nil }
           now = slot_paths(order, keys.each_with_object({}.compare_by_identity) { |(n, k), h| h[n] = k }, Container) { |n, port| n.port_parameter(port) }
-          was.filter_map { |slot, path| [Container.normal(path), now[slot]] if now[slot] && now[slot] != path }.to_h
+          was.filter_map { |slot, path| [Container.normal(path), now[slot]] if now[slot] }.to_h
         end
 
         # { [a sum's or map node's id, its number] => path } for nodes keyed
@@ -2111,7 +2239,7 @@ module MB
         def cell(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
-          k = @session.knob_named(kname)
+          k = @session.knob_named(kname) || twin_line(path, kname)
           if k
             c = k.cell
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
@@ -2172,6 +2300,7 @@ module MB
           k.start_at(written)
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           @lock.synchronize { @made[path] = :new if @made }
+          start_as_twin(k, path, param)
           k
         end
 
@@ -2266,7 +2395,7 @@ module MB
         def take_override(path, put_back: nil, late: nil)
           key = Container.normal(path).to_s
           @lock.synchronize {
-            unless (o = @overrides[key])
+            unless (o = @overrides[key] || ((t = twin_of(key)) && @overrides[t]))
               (@late[key] ||= []) << late if late && ending_of?(key)
               return nil
             end
