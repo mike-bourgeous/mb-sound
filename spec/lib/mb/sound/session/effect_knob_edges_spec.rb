@@ -191,4 +191,13 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       expect(110.hz.saw.bands(MB::Sound::C5)[0].sample(100).length).to eq(100)
     end
   end
+
+  it "turns a reverb's duck: written as 0 dB or a full cut" do
+    [0.db, 1.0, 0].each do |d|
+      patch = ->(x, v) { x.reverb(room_size: 0.4, decay: 1, duck: v, threshold: -40.db) }
+      turned = expect_kept(effect { |x| patch.call(x, d) }, { 'reverb/duck' => -30.db }, blocks: 160, within: 2e-4)
+      expect(apart(turned, heard(effect { |x| patch.call(x, d) }, blocks: 160))).to be > 0.01
+    end
+    expect { heard(effect { |x| x.reverb(room_size: 0.4) }, { 'reverb/duck' => 0.5 }) }.to raise_error(ArgumentError, /without duck: it has none/)
+  end
 end

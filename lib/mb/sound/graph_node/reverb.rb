@@ -642,7 +642,7 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
-          cells.hand(:duck, cells.signed(:duck, params[:duck], -1)) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil? || params[:duck] == 0
+          cells.hand(:duck, cells.signed(:duck, params[:duck], -1)) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
 
@@ -674,7 +674,7 @@ module MB
           elsif p[:stretch].nil? then cells.off(:stretch, 'without stretch: its lines keep their lengths')
           else p[:stretch] = cells.live(:stretch, p[:stretch])
           end
-          cells.off(:duck, 'without duck: it has none') if at_zero.(p[:duck])
+          cells.off(:duck, 'without duck: it has none') if p[:duck].nil?
           live_shifts(cells, p)
           p
         end
@@ -1110,7 +1110,8 @@ module MB
             shimmer_window: MB::Sound::Length.seconds(shimmer_window, sample_rate: @sample_rate).to_f,
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
-            dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
+            # (a duck: of 0 dB too, which changes no sample: its knob turns)
+            dynamics: !duck.nil? || gate.is_a?(GraphNode) || !(gate.nil? || gate == false || gate == 0),
             shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut.nil? ? self.class.cut_by_default?(modulation, shift_low_cut) : low_cut),
           )
 
