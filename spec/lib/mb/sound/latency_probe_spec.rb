@@ -126,6 +126,28 @@ RSpec.describe(MB::Sound::LatencyProbe, :aggregate_failures) do
     expect { described_class.new(work: [:disk]) }.to raise_error(ArgumentError, /disk/)
   end
 
+  # (hardware test 2 of live knobs M4: `dropouts` raised from its folder's
+  # mkdir and left the probe's and the ticker's threads running)
+  it 'leaves no thread running when its folder cannot be made, and starts once it can' do
+    dir = tmp_path('latency_blocked')
+    FileUtils.mkdir_p(File.dirname(dir))
+    File.write(dir, 'a file in the way')
+    before = Thread.list
+    probe = described_class.new(memory: 4 << 20, memory_touch: 16_384, cpu_iterations: 2000, dir: dir)
+    probes << probe
+    expect { probe.start }.to raise_error(SystemCallError)
+    expect(probe.running?).to eq(false)
+    expect(probe.stats[:running]).to eq(false)
+    expect((Thread.list - before).map(&:name)).to eq([])
+
+    File.delete(dir)
+    probe.start
+    expect(probe.running?).to eq(true)
+    expect(probe.stats[:running]).to eq(true)
+    probe.stop
+    expect(File.file?(File.join(dir, 'seconds.csv'))).to eq(true)
+  end
+
   it 'starts, snapshots, and stops, with per-second rows from every series' do
     probe = start_probe
     expect(probe.running?).to eq(true)

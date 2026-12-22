@@ -38,7 +38,7 @@ RSpec.describe(MemcheckSelection) do
 
   describe '.header_users' do
     it 'finds the users of a shared header' do
-      expect(MemcheckSelection.header_users('ext/mb/sound/include/mb_svf.h')).to contain_exactly('fast_filter', 'fast_loop', 'fast_plan')
+      expect(MemcheckSelection.header_users('ext/mb/sound/include/mb_svf.h')).to contain_exactly('fast_filter', 'fast_loop', 'fast_plan', 'fast_reverb') # (fast_reverb through mb_freq_shift.h, reverb-shift-1)
     end
 
     it 'follows includes through other headers' do
@@ -133,7 +133,7 @@ RSpec.describe(MemcheckSelection) do
 
     it 'selects the users of a shared header' do
       sel = select('ext/mb/sound/include/mb_svf.h')
-      expect(sel.extensions.keys).to eq(['fast_filter', 'fast_loop', 'fast_plan'])
+      expect(sel.extensions.keys).to eq(['fast_filter', 'fast_loop', 'fast_plan', 'fast_reverb'])
       expect(sel.specs).to include('spec/lib/mb/sound/filter/svf_spec.rb', 'spec/ext/mb/sound/fast_loop_spec.rb')
     end
 

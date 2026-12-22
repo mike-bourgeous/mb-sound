@@ -408,7 +408,20 @@ module MB
         echoes with presets (`L.fx.delay`: :reel, :slapback, :ping_pong,
         :dub), and feedback loops that run one sample at a time in C.
 
-        The FDN reverb with presets, convolution
+        The FDN reverb with presets; frequency shifters in its lines.  A
+        small room that rings metallic: `shift: 2` is the cure.  `shift:
+        2` sends the lines both ways in +/- pairs; a Range spreads them
+        evenly (`15..25` climbs forever, `-25..-15` sinks; `-2..2` leaves
+        lines near 0 Hz that still ring, so it isn't `2`: a small room's
+        tail measures 0.40 flat against 0.46, with 0.01 unshifted and
+        0.56 for noise); an Array gives each feedback line (not output
+        channel) its own amount, repeating: `[2, -2]`.
+        `diffusion_shift:` takes the same.
+        `shift_low_cut: true` cuts the bass while shifting (100 Hz); frozen
+        shifted tails hold; presets :spin, :rise, :fall.  `low_cut: true`
+        (80 Hz) stops a modulated reverb's lows swelling; `mod: :lush`,
+        `:chorus`, and `:seasick` have it built in (`low_cut: false`
+        takes it out).  Convolution
         with impulse responses (`sig.ir('hall.wav')`, alias of `convolve`, zero
         latency, wet -10 dB; `reverb_match('hall.wav')` fits the FDN to one).
 
@@ -526,6 +539,9 @@ module MB
         clip = seq(E4, rest, B4, rest).n8.loop
         notes = clip.tone.saw.at(-16.db) * clip.amp_env
         bg :try, stereo(notes, notes).reverb(:plate)
+      end
+      example 'a small metallic room and its cure: a 2 Hz shift in every pass (try shift: 0)' do
+        bg :try, tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2, mix: 0.4).at(-10.db).until(2.bars)
       end
     end
 
@@ -3152,6 +3168,12 @@ module MB
         Up/Down (within half a second) works where Alt-arrows don't arrive;
         off a number, the first press moves the cursor onto the nearest one.  Keys pressed together
         run the line once; history keeps one entry for the run.
+
+        Alt-Enter starts a new line in the command (with or without a
+        screen), and Enter runs all of it.  Shift-Enter does too if the
+        terminal sends it as Alt-Enter: in Konsole, Settings > Edit Current
+        Profile > Keyboard, edit the key bindings and set Return+Shift to
+        `\\E\\r` (it is `\\EOM`).
 
         `ui :tiles` (or `:studio`, `:keys`, `:wall`) takes the whole screen:
         panes tiled around the console, which keeps a 10 000-line scrollback

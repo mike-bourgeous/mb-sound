@@ -49,7 +49,8 @@ before it.
 - Echoes: `delay`, `ping_pong` (bouncing left and right), `dual_delay`,
   `tape_echo(:reel)` (also `:slapback`, `:dub`), `haas` (a widener).
 - Space: `reverb(:hall)` (also `:room`, `:plate`, ...; `L.fx.reverb`
-  lists them), `convolve('space.wav')` for a recorded space.
+  lists them), `convolve('space.wav')` for a recorded space.  A small
+  room that rings like metal: add `shift: 2` to its reverb, the cure.
 - Movement: `chorus`, `phaser(:swirl)`, `flanger(:jet)`, `rotary(:whirl)`
   (a spinning speaker), `tremolo`.
 - Color: `softclip` (warm drive), `clip`, `shape_db(:fuzz)`,

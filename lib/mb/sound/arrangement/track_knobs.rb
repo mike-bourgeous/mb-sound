@@ -67,9 +67,19 @@ module MB
 
         # Start values of params whose preset value isn't a number on the
         # knob's scale ({ family => { param => ->(preset value) { number } } }):
-        # a barber pole's :up and :down.
+        # a barber pole's :up and :down, the size of a reverb's Range or
+        # Array of shifts (INSERT_SHAPE).
         INSERT_START = {
           phaser: { direction: ->(v) { { up: 1.0, down: -1.0 }.fetch(v, 1.0) } },
+          reverb: { shift: ->(v) { GraphNode::Reverb.shift_size(v) }, diffusion_shift: ->(v) { GraphNode::Reverb.shift_size(v) } },
+        }.freeze
+
+        # The value a moved knob gives in place of a preset's Range or Array
+        # ({ family => { param => ->(preset value, number) { value } } }):
+        # the same shape at another size (the :rise reverb's 14..26 turned
+        # from 20 to 10 is 7..13, still all up).
+        INSERT_SHAPE = {
+          reverb: { shift: ->(v, x) { GraphNode::Reverb.shift_at(v, x) }, diffusion_shift: ->(v, x) { GraphNode::Reverb.shift_at(v, x) } },
         }.freeze
 
         # Families whose presets give wet:/dry: levels and whose mix: param
@@ -251,7 +261,9 @@ module MB
           rescue ArgumentError, MB::Sound::Param::Error
             return nil
           end
-          InsertParam.new(name: n, param: kp, mode: :moved, start: MB::Sound::Param.magnitude(kp.default).to_f, convert: count)
+          shape = INSERT_SHAPE.dig(family, n) if v.is_a?(Range) || v.is_a?(Array)
+          InsertParam.new(name: n, param: kp, mode: :moved, start: MB::Sound::Param.magnitude(kp.default).to_f,
+                          convert: shape ? ->(x) { shape.call(v, x) } : count)
         end
 
         # True if +a+ and +b+ are the same value (as numbers in their
