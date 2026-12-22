@@ -474,8 +474,8 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
     # read ran the new group, which computed the left channel's next block
     # early, reading the pan's left output again, so the pan computed a new
     # frame and the right channel got it a block early (off by 0.5 from
-    # sample 0, C and Ruby mirror alike).  The new group now leaves out
-    # members delivered in the block still in progress.
+    # sample 0, C and Ruby mirror alike).  A new group now
+    # leaves out members read in this block (LaneGroup#joins?).
     [:c, :ruby].each do |engine|
       it "leaves a member delivered before a rebuild out of the new group's block (#{engine})" do
         trig = -> { MB::Sound.seq(MB::Sound::C4.n64, MB::Sound::E4.n64).loop.notes.trigger }

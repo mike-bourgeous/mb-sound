@@ -82,7 +82,6 @@ module MB
           @rebuilds = 0
           @shared = nil
           @retired = {}.compare_by_identity
-          @ended_roots = {}.compare_by_identity # (see #left_root?)
 
           # The layout (see #find_layout)
           @readers = nil
@@ -126,28 +125,10 @@ module MB
           @order&.reverse_each(&block)
         end
 
-        # For internal use by Region#left_runs?, #note_ended, #leave_runs,
-        # and #rejoin_runs: the roots out of their lane groups' runs, each
-        # with whether it ended (gave nothing more in its last block).
-        def left_root?(root)
-          !@ended_roots.empty? && @ended_roots.key?(root)
-        end
-
-        def note_ended_root(root, ended)
-          @ended_roots[root] = ended if ended || left_root?(root)
-        end
-
-        def leave_root(root)
-          @ended_roots[root] = false unless left_root?(root)
-        end
-
-        # True if some root of this installation ended.
-        def any_ended?
-          !@ended_roots.empty? && @ended_roots.value?(true)
-        end
-
-        def rejoin_root(root)
-          @ended_roots.delete(root) if left_root?(root) && !@ended_roots[root]
+        # For internal use by LaneGroups: yields what the layout says +node+
+        # reads (inputs, Tees, multi-output nodes).
+        def layout_sources(node, &block)
+          sources_of(node).each(&block)
         end
 
         # Blocks run planned and unfused by every region this installation
@@ -447,9 +428,6 @@ module MB
 
           @rebuilds += 1
           @shared&.guard!
-          # (between blocks: no block of the old regions' groups is still
-          # to be read; see LaneGroup#end_block)
-          @regions.each { |r| r.lane_group&.end_block }
           commit(layout, job.since, @regions)
           @lane_groups&.refresh
           true
@@ -483,9 +461,6 @@ module MB
         def uninstall
           @job&.cancel
           @job = nil
-          # Blocks lane groups computed for these regions and not yet read
-          # go to the regions' roots (see LaneGroup#hand_off)
-          @regions.each { |r| r.lane_group&.hand_off(r) }
           @regions.each(&:uninstall)
           # Counts carry over to the regions on the same roots after a
           # rebuild (see #build)
@@ -777,9 +752,6 @@ module MB
           kept = {}.compare_by_identity
           src.regions.each { |r| kept[r] = true if r.installation.equal?(self) && r.installed? }
 
-          # Blocks lane groups computed for these regions and not yet read
-          # go to the regions' roots (see LaneGroup#hand_off)
-          old.each { |r| r.lane_group&.hand_off(r) }
           old.each do |r|
             next if kept.key?(r)
 

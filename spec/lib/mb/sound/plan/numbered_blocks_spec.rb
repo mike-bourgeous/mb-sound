@@ -1,0 +1,181 @@
+# A voice group's blocks are numbered by its Synth, and what a run computed
+# waits on each region's root until it is read (Plan::Block, Plan::Kept), so
+# no read of one part moves another.  Each voice here once played wrong
+# samples, or stopped its player, with lane groups on: a second read, or a
+# read of another size, was taken for the next block.
+RSpec.describe('Lane groups with numbered blocks', :aggregate_failures) do
+  around do |ex|
+    old = [MB::Sound::Plan.enabled, MB::Sound::Plan.lanes, MB::Sound::Plan.rebuilds]
+    ex.run
+  ensure
+    MB::Sound::Plan.enabled, MB::Sound::Plan.lanes, MB::Sound::Plan.rebuilds = old
+  end
+
+  after { MB::Sound.rewind }
+
+  # [the channels of +seconds+ of the synth the block builds, read in blocks
+  # of +size+ (a number, or a list taken in turn), lanes run together].
+  def render(planned, size, seconds)
+    MB::Sound::Plan.enabled = planned
+    MB::Sound::Plan.lanes = true
+    MB::Sound.rewind
+    MB::Sound.with_seed(1) {
+      g = yield
+      outs = g.respond_to?(:outputs) ? g.outputs : [g]
+      synth = outs[0].graph.grep(MB::Sound::Synth).first
+      got = outs.map { [] }
+      sizes = Array(size).cycle
+      together = 0
+      while got[0].length < seconds * 48000
+        n = sizes.next
+        bufs = outs.map { |o| o.sample(n)&.to_a }
+        break if bufs.any?(&:nil?)
+
+        bufs.each_with_index { |b, c| got[c].concat(b) }
+        # (a rebuild makes new groups, which start over)
+        together = [together, synth.lane_groups&.groups.to_a.sum(&:lane_runs)].max
+      end
+      [got, together]
+    }
+  end
+
+  def notes(*names, length: :n8)
+    MB::Sound.seq(*names.map { |n| MB::Sound.const_get(n) }).public_send(length)
+  end
+
+  env = ->(v, release) { v.env(0.005, 0.1, 0.6, release, gm: false) }
+
+  # name => [seconds, the synth]
+  synths = {
+    # The second level ran in the first one's group, before what it reads
+    'a level all voices share, made from another' => [0.6, -> {
+      a = (2.hz.lfo.sine * 0.3 + 0.5).until(0.5) * 0.5 + 0.2
+      b = a * 0.5 + 0.2
+      notes(:C3, :E3, :G3, :B3).loop.synth(voices: 4) { |v| (v.hz.saw * 0.5 + a * 0.1) * env.(v, 0.3) * b }
+    }],
+    # The same: every voice ended within three blocks
+    'a level made from another, with exact lanes' => [0.6, -> {
+      a = (2.hz.lfo.sine * 0.3 + 0.5).until(0.5) * 0.5 + 0.2
+      b = a * 0.5 + 0.2
+      notes(:C3, :E3, :G3, :B3).loop.synth(voices: 4, exact_lanes: true) { |v| (v.hz.saw * 0.5 + a * 0.1) * env.(v, 0.3) * b }
+    }],
+    # Its end inside a block made the sum ask for a piece of the block
+    'a part cut by #until inside a block' => [0.8, -> {
+      notes(:C4, :E4, :G4, :C5, length: :n16).loop.synth(voices: 3) { |v| (v.hz.saw.lp4(900) + (v.hz.saw * 0.5).until(0.05)) * env.(v, 0.05) }
+    }],
+    # A voice that ended read the frequency again, moving the others' ahead
+    'a vibrato that drives two bells' => [2, -> {
+      notes(:C4, :E4, :G4, :C5).synth(voices: 3) { |v|
+        f = v.freq * (5.hz.lfo.sine * 0.05 + 1)
+        v.trigger.ping(f, decay: 0.1).lp4(f * 3).pan(-0.5) + v.trigger.ping(f, decay: 0.6).lp4(f * 3).pan(0.3)
+      }
+    }],
+    # The last block's level was off
+    'a panned voice times an LFO and a riser that ends' => [0.6, -> {
+      riser = (2.hz.lfo.sine * 0.3 + 0.5).until(0.31)
+      lfo = 5.hz.lfo.sine * 0.3 + 0.5
+      notes(:C3, :E3, :G3).loop.synth(voices: 4) { |v| (v.hz.saw * 0.4).pan(lfo - 0.4) * env.(v, 0.2) * riser }
+    }],
+    # The second part ran with the first while nothing read it, and played
+    # as far ahead as the first one was long
+    'a part that starts when another of its shape ends' => [0.8, -> {
+      notes(:C4, :E4, :G4).loop.synth(voices: 3) { |v|
+        a, b = [4, 3].map { |k| v.hz.saw.lp4(v.freq * k * env.(v, 0.1)) }
+        a.until(0.2).and_then(b) * env.(v, 0.05)
+      }
+    }],
+    # A shared input gave the start of its block to every read
+    'a shared level read through #with_buffer' => [0.8, -> {
+      l = 2.hz.lfo.sine * 0.3 + 0.5
+      notes(:C3, :E3, :G3).loop.synth(voices: 3) { |v| ((v.hz.saw * l).with_buffer(300) + v.hz.sine * l) * env.(v, 0.1) }
+    }],
+  }
+
+  synths.each do |name, (seconds, synth)|
+    it "plays the unplanned samples: #{name}" do
+      [64, 128, 333, 512, 800, 1000, [1, 367, 800, 90]].each do |size|
+        ref, = render(false, size, seconds) { instance_exec(&synth) }
+        got = together = nil
+        play = -> { got, together = render(true, size, seconds) { instance_exec(&synth) } }
+        # (a planned voice ending inside a block warns, with lane groups off too)
+        name.include?('bells') ? expect(&play).to(output(/more data than requested|\A\z/).to_stderr) : play.call
+        expect(got.map(&:length)).to eq(ref.map(&:length)), "blocks of #{size}"
+        expect(got == ref).to eq(true), "blocks of #{size}"
+        # (voices with an adapter may sleep, so they form no groups)
+        expect(together).to be > 0, "blocks of #{size}: nothing ran together" unless name.include?('#with_buffer')
+      end
+    end
+  end
+
+  # The left side of a voice whose clip had ended asked again, and the right
+  # one got a whole block for the rest of one: RangeError, the player stopped.
+  it 'plays a stereo unison with a knob for its cutoff and level past the end of its clip' do
+    play = ->(planned, size) {
+      MB::Sound::Plan.enabled = planned
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      clip = notes(:E3, :G3, :B3, :C4, length: :n16)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: size)
+      MB::Sound.render(out, bars: 1, buffer_size: size, channels: 2) {
+        MB::Sound.track(:lead) { |c|
+          level = MB::Sound.knob(:lv, 0.6, range: 0.0..1.0)
+          c.synth(voices: 4) { |v|
+            v.hz.unison(3, spread: 0.5) { |p| p.saw }.lp4(level * 1000 + 600) * env.(v, 0.03) * level
+          }
+        }
+        MB::Sound.bg(:lead, clip)
+      }
+      out.captured.map(&:to_a)
+    }
+    MB::Sound::Plan.rebuilds = :inline
+    [64, 128, 333, 512, 800].each { |size|
+      got = play.(true, size)
+      expect(got[1].map(&:abs).max).to be > 0.1
+      expect(got == play.(false, size)).to eq(true), "blocks of #{size}"
+    }
+  end
+
+  # A part that waits isn't computed until it starts, so it hears what it
+  # reads as it is then.
+  it 'computes a waiting part when it starts, not ahead' do
+    play = ->(grouped) {
+      MB::Sound::Plan.lanes = grouped
+      cut = 300.constant
+      MB::Sound.rewind
+      g = notes(:C4, length: :n1).loop.synth(voices: 3) { |v|
+        a, b = [1, 2].map { |k| v.hz.saw.lp4(cut * k) }
+        a.until(0.1).and_then(b) * env.(v, 0.05)
+      }
+      Array.new(75) { |i|
+        cut.constant = 3000 if i == 20
+        g.sample(128).to_a
+      }
+    }
+    MB::Sound::Plan.enabled = true
+    expect(play.(true) == play.(false)).to eq(true)
+  end
+
+  describe MB::Sound::Plan::Kept do
+    let(:kept) { described_class.new }
+    let(:left) { Numo::SFloat[1, 2, 3, 4] }
+    let(:right) { Numo::SFloat[5, 6, 7, 8] }
+
+    it 'gives every output once, in order, in pieces of any size' do
+      kept.put([left, right], 4)
+      expect(kept.covers?(3)).to eq(true)
+      expect(kept.take(3).map(&:to_a)).to eq([[1, 2, 3], [5, 6, 7]])
+      expect(kept.covers?(2)).to eq(false)
+      expect(kept.length).to eq(1)
+      expect(kept.take(1).map(&:to_a)).to eq([[4], [8]])
+      expect(kept.left?).to eq(false)
+    end
+
+    it 'gives a block that ended short as it is, and an end once' do
+      kept.put([left], 6)
+      expect(kept.covers?(6)).to eq(true)
+      expect(kept.take(6)).to eq([left])
+      kept.put(nil, 6)
+      expect([kept.left?, kept.covers?(6), kept.take(6), kept.left?]).to eq([true, true, nil, false])
+    end
+  end
+end
