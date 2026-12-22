@@ -333,7 +333,7 @@ module MB
           when MB::Sound::Length::Seconds then MB::Sound::Length::Seconds.new(number.to_f)
           when MB::Sound::Length::Samples then MB::Sound::Length::Samples.new(number)
           when MB::Sound::Decibels then MB::Sound::Decibels.new((20 * Math.log10(number.to_f)).round(9))
-          when MB::Sound::Sequence::Duration then MB::Sound::Sequence::Duration.new(number.to_r)
+          when MB::Sound::Sequence::Duration then MB::Sound::Sequence::Duration.new(number.is_a?(Float) ? number.rationalize : number.to_r) # (1/12, not a Float's 56-bit fraction, which prints as no length)
           when MB::Sound::Interval then number.to_f.semitones
           when MB::Sound::Phase then number.to_f.cycles
           when MB::Sound::Tempo then number.to_f.bpm

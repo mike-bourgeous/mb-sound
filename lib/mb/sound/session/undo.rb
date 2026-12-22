@@ -368,9 +368,18 @@ module MB
           # have moved the knob since, and a bar later the undo would land
           # over them; knobs M3b item 9, his answer of 2026-12-19.
           # Structural steps keep the bar.)
-          default = knob_step?(step) ? :now : :bar
+          # (so does one whose changes are all knobs while nothing plays, a
+          # track given an instrument while stopped: no bar is coming, and
+          # the set saved meanwhile held the undone sound's numbers)
+          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
+
+          # (the knobs' kinds and ranges first: a value turned back within
+          # the other sound's range was limited to it, acid's decay of 3.5 s
+          # to house_bass's 1 whole note)
+          first_back = step.extras.select { |participant, _, _| participant.is_a?(Container::SoundStep) }
+          first_back.each { |participant, before, _| participant.restore_undo_state(before) }
 
           restores = []
           reissues = step.cancelled ? step.cancelled.dup : []
@@ -411,7 +420,7 @@ module MB
           end
 
           extras = step.extras.map { |participant, before, after|
-            participant.restore_undo_state(before)
+            participant.restore_undo_state(before) unless participant.is_a?(Container::SoundStep)
             [participant, after, before]
           }
 
