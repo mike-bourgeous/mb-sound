@@ -18,17 +18,38 @@ module MB
         #   copies share already (an envelope read by all of them) has no
         #   index.  A second unison at one place is `unison2`.
         #
-        # +groups: false+ names as sets before format 38 did: no sections,
-        # and each copy's nodes counted apart (`lp4`, `lp4[1]`, ...).
+        # +old: true+ names nodes as sets before format 38 did: no sections,
+        # each copy's nodes counted apart (`lp4`, `lp4[1]`, ...), and only
+        # what OLD_SETTINGS lists.
         class Routes
+          # The classes that took a key before format 38, and the inputs of
+          # each that a route went through by name.  What a class declares
+          # today must never change what an old set's paths meant, so this
+          # list never changes (a new class joins only today's rule).
+          OLD_SETTINGS = {
+            'MB::Sound::GraphNode::FourPole' => %i[cutoff resonance drive],
+            'MB::Sound::GraphNode::MapNode' => %i[base amount],
+            'MB::Sound::GraphNode::Strip' => %i[offset],
+            'MB::Sound::Envelope' => %i[attack decay sustain release],
+            'MB::Sound::Notes::Glide' => %i[time],
+            'MB::Sound::Tone' => %i[scan],
+          }.freeze
+
+          # The OLD_SETTINGS inputs of +node+'s class (or the one it
+          # descends from), or nil.
+          def self.old_settings(node)
+            node.class.ancestors.each { |c| (list = OLD_SETTINGS[c.name]) && (return list) }
+            nil
+          end
+
           # { node (or section) => key }, by identity.
           attr_reader :keys
 
           # +order+ lists the graph's nodes (Container.walk); the block says
           # which of them take a key.
-          def initialize(order, groups: true, &keyable)
-            @keyable = keyable
-            @groups = groups
+          def initialize(order, old: false, &keyable)
+            @keyable = old ? ->(n) { Routes.old_settings(n) && keyable.call(n) } : keyable
+            @old = old
             @inside = order.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
             readers = {}.compare_by_identity
             order.each do |n|
@@ -64,10 +85,10 @@ module MB
 
           # Keys +n+ and returns the entries below it.
           def place(n, sc, pre, root, counts)
-            if @groups && n.respond_to?(:builder_section) && (sec = n.builder_section)
+            if !@old && n.respond_to?(:builder_section) && (sec = n.builder_section)
               return section(sec, sc, pre, counts)
             end
-            return unison(n, sc, pre, counts) if @groups && n.is_a?(GraphNode::ChannelMixer::Unison)
+            return unison(n, sc, pre, counts) if !@old && n.is_a?(GraphNode::ChannelMixer::Unison)
 
             srcs = n.respond_to?(:sources) ? n.sources.to_a.reject { |_, x| x.is_a?(Numeric) } : []
             if n.is_a?(MB::Sound::Drums::Voice)
@@ -85,7 +106,10 @@ module MB
               return srcs.map { |port, x|
                 # (a parameter's input routes through it; a signal input,
                 # and a map node's base, are transparent)
-                param = map && port == :base ? nil : n.port_parameter(port)
+                param = if map && port == :base then nil
+                        elsif @old then (port if Routes.old_settings(n).include?(port))
+                        else n.port_parameter(port)
+                        end
                 [x, sc, param ? rel + param.to_s.split('/') : through, false]
               }
             end

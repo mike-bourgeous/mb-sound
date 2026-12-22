@@ -61,6 +61,11 @@ module MB
           def to_s = "#{path}: #{reason} (#{line} puts it back)"
         end
 
+        # One line of an old set that names nothing now: no line puts it back.
+        Lost = Data.define(:path, :was, :now, :reason, :line) do
+          def to_s = "#{path}: #{reason}"
+        end
+
         # What a re-run kept (paths of edited cells it carried) and what it
         # couldn't keep (Dropped); #lines says it at the console.
         Rerun = Data.define(:name, :kept, :dropped, :turns) do
@@ -118,6 +123,8 @@ module MB
           @offs = {} # (settings that can't turn as their builder's call was written: BuilderSection#off)
           @own_paths = ObjectSpace::WeakKeyMap.new # (a node => { its parameter => its own path, a unison copy's by index })
           @first_numbers = {} # (this build's: a path the copies of a unison share => the first copy's number)
+          @set_apart = {} # (this build's: a copy's path => whether it keeps a cell of its own)
+          @old_lanes = [] # (this build's voices' keys by an old set's rule: #legacy_paths!)
           @lock = Mutex.new
           # (weak: a container never keeps a build alive; research-knobs-s1
           # found every build's synth kept, 430 KB a lane each)
@@ -199,11 +206,17 @@ module MB
         # key => new key }), or nil when +map+ has no such key or it maps
         # to itself.
         def self.translated(rel, map)
-          head, rest = rel.split('/', 2)
-          return nil if rest.nil?
-          head = normal(head)
-          to = map[head] or return nil
-          to == head ? nil : "#{to}/#{rest}"
+          rel = normal(rel)
+          return map[rel] == rel ? nil : map[rel] if map.key?(rel)
+          # (the longest beginning the map knows: a key may be a route,
+          # :"lp4/cutoff/env")
+          head = rel
+          while (at = head.rindex('/'))
+            head = head[0...at]
+            next unless map.key?(head)
+            return map[head] == head ? nil : "#{map[head]}#{rel[head.length..]}"
+          end
+          nil
         end
 
         # Runs the block (a save playing the entry it just wrote,
@@ -252,6 +265,8 @@ module MB
             @overrides = {}
             @candidates = []
             @first_numbers = {}
+            @set_apart = {}
+            @old_lanes = []
             @legacy_build = {}
             @legacy_overrides_done = nil
           }
@@ -285,6 +300,11 @@ module MB
             next if ends.length <= 1
             raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
                                         'give more of its route'
+          end
+          if legacy?
+            # (an old set's: the track plays without it, and says so)
+            missed.each { |path, o| not_placed!(Name.join(@name, path), GraphNode::Knob.number(o[:value]), o[:value]) }
+            return
           end
           return if missed.empty?
 
@@ -394,9 +414,10 @@ module MB
         end
 
         # +path+ as the copies of a unison share it: without their indexes
-        # (:"unison[3]/lp4/cutoff" is :"unison/lp4/cutoff").
+        # (:"unison[3]/lp4/cutoff" is :"unison/lp4/cutoff"; a second wire's
+        # word, `input/unison[1].level`, is no copy).
         def self.group_of(path)
-          path.to_s.gsub(/([A-Za-z_]\w*)\[\d+\]/) { group_word?($1) ? $1 : $& }
+          path.to_s.gsub(/([A-Za-z_]\w*)\[\d+\](?=\/|\z)/) { group_word?($1) ? $1 : $& }
         end
 
         # The paths that name +path+'s place among a unison's copies, its own
@@ -598,7 +619,7 @@ module MB
 
         # The indexes of the unison copies key +key+ is in, outer first.
         def copy_indexes(key)
-          key.scan(/([A-Za-z_]\w*)\[(\d+)\]/).filter_map { |w, i| i.to_i if Container.group_word?(w) }
+          key.scan(/([A-Za-z_]\w*)\[(\d+)\](?=\/|\z)/).filter_map { |w, i| i.to_i if Container.group_word?(w) }
         end
         private :copy_indexes
 
@@ -653,13 +674,13 @@ module MB
         # wired inside apart (`lp4[3]`); format 38 groups them.
         def legacy_keys_for(order)
           if legacy_rule == :ungrouped
-            keys = Routes.new(order, groups: false) { |n| keyable?(n) }.keys
+            keys = Routes.new(order, old: true) { |n| keyable?(n) }.keys
             return order.filter_map { |n| [n, keys[n]] if keys.key?(n) }
           end
           counts = Hash.new(0)
           keyed = {}.compare_by_identity
           order.filter_map { |n|
-            next unless keyable?(n)
+            next unless keyable?(n) && Routes.old_settings(n)
             twin = channel_copies(n).find { |m| keyed.key?(m) }
             keyed[n] = twin ? keyed[twin] : key_of(n, counts)
             [n, keyed[n]]
@@ -1005,17 +1026,22 @@ module MB
 
         def adopt_nodes(order, _lane, replan:, taken: [])
           keys = past_lanes(keys_for(order), taken)
-          legacy_paths!(keys, order)
+          legacy_paths!(keys, order, after: true)
           adopt_keyed(keys, replan: replan, order: order)
         end
 
         # For a #legacy? container: maps the old keys of +order+'s nodes
         # (#legacy_keys_for) to their routes (+keys+), and renames the set's
         # knob lines (#saved!) and the build's `with` paths by it.
-        def legacy_paths!(keys, order)
+        #
+        # +after+: +order+ is the chain after a synth, whose keys count on
+        # from its voices' (#past_lanes), then as now.
+        def legacy_paths!(keys, order, after: false)
           return unless legacy?
 
-          old = legacy_keys_for(order).to_h { |n, k| [n, k] }.compare_by_identity
+          list = legacy_keys_for(order)
+          after ? list = past_lanes(list, @old_lanes) : @old_lanes.concat(list.map(&:last))
+          old = list.to_h { |n, k| [n, k] }.compare_by_identity
           map = {}
           # (a unison copy's old key was its own, and so is its new one; copies
           # that shared a name shared a cell, and share one now)
@@ -1024,6 +1050,7 @@ module MB
             news = list.map { |_, k| k }.uniq
             map[o] = news.length > 1 && news.map { |k| Container.group_of(k) }.uniq.length == 1 ? Container.group_of(news[0]) : news[0]
           }
+          slot_moves(order, old, keys).each { |o, n| map[o] ||= n }
           renames = []
           @lock.synchronize {
             # (one map per build, the first node of an old key winning: a
@@ -1036,7 +1063,9 @@ module MB
             prior = done.dup
             @overrides = @overrides.to_h { |p, o|
               next [p, o] if prior.include?(p)
-              t = Container.translated(p, @legacy_build) || p
+              # (one no node here has waits for the rest of the build: the
+              # chain after a synth)
+              t = Container.translated(p, @legacy_build) or next [p, o]
               done << t
               [t, o]
             }
@@ -1061,6 +1090,54 @@ module MB
           inside_builders!(order, keys, old)
         end
 
+        # { old path => path } of the numbers inside written sums
+        # (`mix/saw.level`) that are named by what the sum feeds, where that
+        # is another place now: an input that wasn't a parameter then
+        # (`env/t2_level/punch.level` is `env/segment[1]/level/punch.amount`),
+        # a node that had no key (a sum into a formant), or a sum inside one
+        # of those.
+        def slot_moves(order, old, keys)
+          was = slot_paths(order, old) { |n, port| (Routes.old_settings(n) || []).include?(port) ? port : nil }
+          now = slot_paths(order, keys.each_with_object({}.compare_by_identity) { |(n, k), h| h[n] = k }) { |n, port| n.port_parameter(port) }
+          was.filter_map { |slot, path| [Container.normal(path), now[slot]] if now[slot] && now[slot] != path }.to_h
+        end
+
+        # { [a sum's or map node's id, its number] => path } for nodes keyed
+        # by +keys+, in the order #adopt_keyed takes them (the first to reach
+        # a number names it); the block gives the parameter an input feeds,
+        # or nil.
+        def slot_paths(order, keys)
+          roots = []
+          order.each do |n|
+            key = keys[n] or next
+            next if n.is_a?(GraphNode::MapNode) || n.is_a?(GraphNode::Strip) || !n.respond_to?(:sources)
+            n.sources.each do |port, x|
+              a = affine_root(x) or next
+              param = yield(n, port)
+              roots << [a, "#{key}/#{param || port}", param ? 'amount' : 'level']
+            end
+          end
+          order.each { |n| roots << [n, keys[n], 'level'] if n.is_a?(GraphNode::Strip) && keys[n] }
+          out = {}
+          done = {}.compare_by_identity
+          roots.each do |sum, place, leaf|
+            next if done.key?(sum)
+            terms = []
+            affine_walk(sum, 1.0, [], terms, done)
+            seen = Hash.new(0)
+            terms.each do |src, n, name, _|
+              w = Container.source_word(src)
+              i = seen[w]
+              seen[w] += 1
+              # (a level two sums share, one folded into the other, is one
+              # cell: the first one's)
+              twin = n.respond_to?(:twin_of) && n.twin_of(name)
+              out[[n.__id__, name]] ||= (twin && out[[twin[0].__id__, twin[1]]]) || "#{place}/#{i == 0 ? w : "#{w}[#{i}]"}.#{leaf}"
+            end
+          end
+          out
+        end
+
         # Lists the set's lines for nodes a builder now holds inside (+old+:
         # { node => its key then }; format 38): the builder's own settings
         # are its cells, so such a line lands nowhere, and the code's
@@ -1071,18 +1148,37 @@ module MB
           gone -= keys.map { |n, _| old[n] && Container.normal(old[n]) }
           return if gone.empty?
 
+          @lock.synchronize { (@gone_keys ||= Set.new).merge(gone) }
           lost = @lock.synchronize {
             @saved.to_a.select { |name| gone.any? { |g| name.start_with?("#{@name}/#{g}/") } }.each { |name| @saved.delete(name); @saved_written&.delete(name) }
           }
           lost.each do |name|
             k = @session.knob_named(name.to_sym) or next
-            d = Dropped.new(path: name.to_sym, was: k.latest_value, now: nil, line: "turn #{Name.join(@name, 'effect', 'setting').inspect}, ...",
-                            reason: "the set's #{number(k.latest_value, k)} turned a number inside an effect, whose own settings are the knobs now: not applied")
-            @lock.synchronize { (@mismatches ||= []) << d }
+            not_placed!(name.to_sym, number(k.latest_value, k), k.latest_value)
             @session.forget_knobs([name.to_sym])
-            Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
           end
         end
+
+        # Lists a line of an old set for +path+ (at +shown+, its value as
+        # typed) that names nothing in the sound now (#mismatches), saying so
+        # once at the console.
+        def not_placed!(path, shown, was = nil)
+          own = knobs.filter_map { |k| k.name if k.cell&.container.equal?(self) }.first(3)
+          d = Lost.new(path: path, was: was, now: nil, line: nil,
+                       reason: "the set's #{shown} was for a number inside this sound that has no path of its own any more: not applied" \
+                               "#{own.empty? ? '' : " (knobs #{@name.inspect}, :all lists what turns)"}")
+          @lock.synchronize { (@mismatches ||= []) << d }
+          Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
+        end
+        public :not_placed!
+
+        # True if +path+ (relative or full) is one a set before format 38 gave
+        # a node that has none now.
+        def gone?(path)
+          rel = Container.normal(path.to_s.delete_prefix("#{@name}/"))
+          @lock.synchronize { (@gone_keys || []).any? { |g| rel.start_with?("#{g}/") } } && translate(rel) == rel
+        end
+        public :gone?
 
         # Renames Session knobs by +renames+ ([[from, to], ...]) all at
         # once, through names of their own first, so a swap or a chain of
@@ -1715,7 +1811,11 @@ module MB
           first = @lock.synchronize { @first_numbers.key?(group) ? @first_numbers[group] : (@first_numbers[group] = written) }
           alike = same?(first, written)
           own = Container.own_paths(path)[0..-2].find { |p| own_cell?(p) }
-          own = nil if own && alike && !turned_alone?(own)
+          # (decided once a build: every voice's copy reads the same cell)
+          if own && alike
+            apart = @set_apart.fetch(own) { @set_apart[own] = turned_alone?(own) }
+            own = nil unless apart
+          end
           shared = cell_at_path(group, param, first, kind, base: base) if alike
           own || !alike ? cell_at_path(own || path, param, written, kind, base: base) : shared
         end

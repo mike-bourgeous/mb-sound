@@ -954,7 +954,10 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
-          args, kwargs = legacy_paths(name, args, kwargs) if @old_routes
+          if @old_routes
+            return if gone_line(name, args)
+            args, kwargs = legacy_paths(name, args, kwargs)
+          end
           if @legacy_paths && name == :wire && (wires = legacy_mix_wire(args))
             begin
               wires.each { |w| MB::Sound.wire(*w, **kwargs) }
@@ -1063,6 +1066,8 @@ module MB
           when :scene, :section
             out = {}
             kwargs.each do |k, v|
+              next if k.is_a?(Symbol) && gone_path(k, v)
+              v = v.reject { |p, x| gone_path(Session::Name.join(k, p), x) } if v.is_a?(Hash) && k.is_a?(Symbol)
               if v.is_a?(Hash) && k.is_a?(Symbol)
                 # (a track hash: its keys are paths under the track)
                 h = {}
@@ -1086,6 +1091,24 @@ module MB
             [args, out]
           else [args, kwargs]
           end
+        end
+
+        # True for a `turn`, `wire`, `assign`, or `mute` line of an old set
+        # whose path names a node that has none now (inside a builder): it is
+        # listed, and the rest of the set loads.
+        def gone_line(name, args)
+          return false unless %i[wire turn mute unmute unwire assign].include?(name)
+          args.grep(Symbol).any? { |p| gone_path(p, name == :turn ? args[1] : "#{name} line") }
+        end
+
+        # Lists path +p+ of an old set, given +value+, if it names nothing now
+        # (Session::Container#gone?).
+        def gone_path(p, value)
+          return false unless p.to_s.include?('/')
+          c = @session.container?(Session::Name[p].owner.to_sym)
+          return false unless c&.legacy? && c.gone?(p)
+          c.not_placed!(p, value.is_a?(Numeric) ? GraphNode::Knob.number(value) : (value.is_a?(String) ? value : 'line'))
+          true
         end
 
         # Inner path +p+ (a Symbol) of a set before format 37 as its route
@@ -1216,7 +1239,10 @@ module MB
             check_limits(st, MB::Sound, name, args, kwargs)
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
-            args, kwargs = legacy_paths(name, args, kwargs) if @old_routes
+            if @old_routes
+              next if gone_line(name, args)
+              args, kwargs = legacy_paths(name, args, kwargs)
+            end
             begin
               MB::Sound.public_send(name, *args, **kwargs)
             rescue GraphIO::LoadError
