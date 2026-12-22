@@ -23,6 +23,11 @@ module MB
           :@declared_cells, :@container_path, # (live knobs: cells a container attached, knobs and paths, not state)
         ].freeze
 
+        # Whether an instance variable name is left out of a snapshot
+        # (PLAN_SKIP, or a plan's own), by name, kept: a carry snapshots
+        # hundreds of nodes where it lands.
+        PLAN_SKIPS = Hash.new { |h, iv| h[iv] = PLAN_SKIP.include?(iv) || iv.start_with?('@plan_') }
+
         def plan_inputs
           []
         end
@@ -155,7 +160,7 @@ module MB
 
         def plan_snapshot
           ivars = instance_variables.reject { |iv|
-            PLAN_SKIP.include?(iv) || iv.start_with?('@plan_') || instance_variable_get(iv).respond_to?(:sample)
+            PLAN_SKIPS[iv] || instance_variable_get(iv).respond_to?(:sample)
           }
           Plan::Snapshot.capture(self, ivars, [@reader.cursor, @smoother&.plan_snapshot])
         end

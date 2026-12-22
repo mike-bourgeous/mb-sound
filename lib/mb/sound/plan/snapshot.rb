@@ -41,14 +41,32 @@ module MB
         # A snapshot of +node+'s instance variables named in +ivars+, plus
         # +extra+ (a plain value compared too, e.g. a reader's cursor).
         def self.capture(node, ivars, extra = nil)
-          data = ivars.to_h { |iv| [iv, node.instance_variable_get(iv)] }
-          data = Marshal.load(Marshal.dump(data))
-          new(data, extra)
+          new(copy(ivars.to_h { |iv| [iv, node.instance_variable_get(iv)] }), extra)
         end
 
         # Restores the instance variables of a #capture.
         def restore(node)
-          Marshal.load(Marshal.dump(@data)).each { |iv, v| node.instance_variable_set(iv, v) }
+          Snapshot.copy(@data).each { |iv, v| node.instance_variable_set(iv, v) }
+        end
+
+        # A deep copy of Hash +data+.  Values that can't change (numbers,
+        # Symbols, true, false, nil: most of a node's state) are used as
+        # they are; the others are copied together through Marshal, so two
+        # that are one object stay one.
+        def self.copy(data)
+          deep = nil
+          data.each { |k, v| (deep ||= {})[k] = v unless plain_value?(v) }
+          return data.dup unless deep
+
+          data.merge(Marshal.load(Marshal.dump(deep)))
+        end
+
+        # True for a value #copy needn't copy.
+        def self.plain_value?(v)
+          case v
+          when Float, Integer, Rational, Symbol, true, false, nil then true
+          else false
+          end
         end
 
         # A comparable plain form of +v+: Arrays, Hashes, numbers, Symbols,
