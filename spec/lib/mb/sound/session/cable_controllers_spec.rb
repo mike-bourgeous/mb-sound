@@ -120,6 +120,9 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
     rounds.(50)
     # (two voices, a map node each a round: 100 when all were held)
     expect(alive.() - before).to be < 20
+    # (nor does the build of the track that never plays hold the branches)
+    open = s.container_track(:held).synths.flat_map { |syn| (syn.instance_variable_get(:@handovers) || []).compact.map(&:length) }
+    expect(open.max || 0).to be <= 2
   ensure
     s&.close
   end
@@ -351,9 +354,10 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
     expect_unchanged(controlled(at, **opts, &voice), controlled(**opts, &voice))
   end
 
-  # Runs for #controlled: a cable of amount 0 on +path+ at block +on+, the
-  # plan worker held back from then until block +release+.
-  def wired_with_late_worker(path, on, release)
+  # Runs for #controlled: a cable of amount 0 on +path+ at block +on+ (or,
+  # with +off+, one there since block 20 taken out), the plan worker held
+  # back from then until block +release+.
+  def wired_with_late_worker(path, on, release, off: false)
     MB::Sound::Plan.rebuilds = :background
     held = []
     hold = -> { allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job } }
@@ -362,8 +366,13 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
       allow(MB::Sound::Plan::Worker).to receive(:submit).and_call_original
       held.each { |job| MB::Sound::Plan::Worker.submit(job) }
     }
-    at = { on => proc { hold.call; wire path, :velocity, 0 }, release => proc { let_go.call } }
-    (1..20).each { |i| at[release + i] = proc { sleep 0.01 } } # (blocks render faster than the worker builds)
+    at = { on => proc { hold.call; off ? unwire(:"#{path}/velocity") : wire(path, :velocity, 0) }, release => proc { let_go.call } }
+    # (blocks render faster than the worker builds)
+    (1..20).each { |i| at[release + i] = proc { sleep 0.01 } }
+    if off
+      at[20] = proc { wire path, :velocity, 0 }
+      (21..30).each { |i| at[i] = proc { sleep 0.01 } }
+    end
     at
   end
 
@@ -394,8 +403,10 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
       opts = { count: block.(900), notes: notes, voices: voices, size: size, decay: 64.times.map { |i| [Rational(i, 64), i.even? ? 0.1 : 0.9] } }
       plain = controlled(**opts, &voice)
       # (375 blocks of 256 are 2 s)
-      at = wired_with_late_worker(path, block.(100), block.(475))
-      expect_unchanged(controlled(at, **opts, &voice), plain, label)
+      { wire: false, unwire: true }.each do |what, off|
+        at = wired_with_late_worker(path, block.(100), block.(475), off: off)
+        expect_unchanged(controlled(at, **opts, &voice), plain, "#{label}, #{what}")
+      end
     end
   end
 

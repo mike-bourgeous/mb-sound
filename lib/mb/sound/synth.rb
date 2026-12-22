@@ -675,7 +675,9 @@ module MB
       # in between played with an old value, and a worker a second late
       # stopped the Session.
       def follow_handover(idx, node, old, new)
-        ((@handovers ||= Array.new(@allocator.lanes.length))[idx] ||= []) << [node, old, new]
+        list = ((@handovers ||= Array.new(@allocator.lanes.length))[idx] ||= [])
+        drop_handed_over(list) # (a synth that doesn't render never comes to #keep_handovers)
+        list << [node, old, new]
         self
       end
 
@@ -1618,10 +1620,15 @@ module MB
           next if list.nil?
 
           move_handovers(list, now)
-          list.reject! { |_, old, _| old.all? { |b| b.reader.nil? } }
+          drop_handed_over(list)
           @handovers[idx] = nil if list.empty?
         end
         @handovers = nil if @handovers.none?
+      end
+
+      # (lets go of those in +list+ whose old branches are destroyed)
+      def drop_handed_over(list)
+        list.reject! { |_, old, _| old.all? { |b| b.reader.nil? } }
       end
 
       # (reads the branches in +list+, #follow_handover's, that are behind
