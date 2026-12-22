@@ -10,7 +10,7 @@
 #   hoover_both        hoover with both
 #
 # In the console:
-#     load 'bin/synths/pack_picks.rb'
+#     require './bin/synths/pack_picks'
 #     track(:lead, seq(D4.n2, F4.n4, D4.n4).loop) { |c| pack_pick(c, :hoover_dark) }; bg :lead
 
 require 'bundler/setup'
