@@ -103,10 +103,11 @@ module MB
         # family's furthest score below (low) and above (high) the center; a
         # unit step is a linear knob's whole range, or a LOG knob's range
         # ratio.  drop and bite are the first two principal directions of
-        # the family's fitted points; the others are its main directions
-        # inside a few knobs, so each moves only what its name says.  bite,
-        # sustain, dust, and lofi move no tuning knob, and no macro moves
-        # drive or bias (a macro shouldn't end in clipping).
+        # the family's fitted points; sustain and dust are its main
+        # directions inside a few knobs, so each moves only what its name
+        # says, with the room's decay following sustain.  Only drop moves a
+        # tuning knob, and no macro moves drive or bias (a macro shouldn't
+        # end in clipping).
         MACROS = {
           drop: {
             low: -0.5684, high: 0.6949, about: 'knock to drop: -1 a short knock (about 110 Hz, a 2-semitone drop, -20 dB by 47 ms), +1 a long classic drop (58 Hz, 23 semitones, -20 dB by 127 ms, more compressed, a small room)',
@@ -119,8 +120,9 @@ module MB
                         comp_attack: -0.1935, comp_release: 0.0087 },
           },
           sustain: {
-            low: -0.2852, high: 0.4489, about: 'short to sustained, at the same pitch: -1 the body 30 dB under the peak by 50 ms (a short gate), +1 the body held (21 dB under the peak at 100 ms where the center is 41 dB under: a longer gate and envelope)',
-            loadings: { decay: -0.1317, length: 0.9238, env2: 0.2573, env2_time: -0.3229, env2_curve: -0.3284, env3_time: 0.1459, env3_curve: 0.3811 },
+            low: -0.2852, high: 0.4489, about: 'short to sustained, at the same pitch: -1 a short gate and a short room (31 dB under the peak by 50 ms), +1 the body held and the room ringing on under it (17 dB under the peak at 100 ms, 33 at 200, where the center is 35 and 51 under)',
+            loadings: { decay: -0.1317, length: 0.9238, env2: 0.2573, env2_time: -0.3229, env2_curve: -0.3284, env3_time: 0.1459, env3_curve: 0.3811,
+                        room_decay: 0.4 },
           },
           bite: {
             low: -0.5599, high: 0.3003, about: 'soft to bite, at the same pitch: -1 a soft 31 ms transient, a darker noise tick, no snap or room; +1 a snap on the attack, cleaner, a small room, a quicker compressor release',

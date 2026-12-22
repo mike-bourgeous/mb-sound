@@ -183,6 +183,20 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     expect(punch.(down) - punch.(neutral)).to be < -3
   end
 
+  # The maintainer on the sustain knob: "Maybe also bind the knob to the
+  # room decay time".  Without it, +1's tail was within 3 dB of the center's
+  # from 200 ms on.
+  it 'lengthens the body and the room with sustain, at the same pitch' do
+    level = ->(x, ms) { s = Numo::DFloat.cast(x[((ms - 5) * 48)...((ms + 5) * 48)]); 10 * Math.log10((s**2).mean / Numo::DFloat.cast(x**2).max + 1e-12) }
+    short, center, long = [-1.0, 0.0, 1.0].map { |pos| collect(entry.(one, seed: 1, kick: { sustain: pos })) }
+    expect(level.(long, 100) - level.(center, 100)).to be > 10
+    expect(level.(long, 200) - level.(center, 200)).to be > 10
+    expect(level.(long, 300) - level.(center, 300)).to be > 20
+    expect(level.(short, 50) - level.(center, 50)).to be < -10
+    expect(level.(short, 150) - level.(center, 150)).to be < -6
+    expect(described_class::MACROS[:sustain][:loadings].keys & %i[tune glide glide_time tail knock_tune]).to be_empty
+  end
+
   # Round 10 (his note: the clipped-sine body after the attack "seems a
   # bit detached ... like it's unnatural and couldn't have been caused by
   # the attack"): the amp envelope comes before the soft clip, so a driven
