@@ -20,7 +20,9 @@ module MB
         #   1-2;
         # - a kit: a page a drum voice on SOURCE, each voice on the key it
         #   has in every kit (SEATS), its tune, decay, and level on 1-3; the
-        #   voices' inner numbers on pages after all of those.
+        #   voices' inner numbers on pages after all of those, then a page
+        #   for what several voices share (METAL, an 808's hats' and
+        #   cymbal's oscillators).
         #
         # The rest of a section fills its free columns in the inspector's
         # order (a relevance of 1 first, oscillator phases last), ENV's
@@ -35,7 +37,9 @@ module MB
         # A place is kept for as long as the Session lasts (Memory): a
         # setting that comes back after a rebuild has the column it had, a
         # new one goes after the others, one that is gone leaves its column
-        # empty.  Nothing of it is saved.
+        # empty.  So while the track lasts a kept place wins over the panel's
+        # knobs first: his hands know it.  Nothing of it is saved: a set
+        # loaded, like any sound built fresh, is laid out by the rule.
         #
         # Built from the inspector's rows and entries (Gatherer#call); the
         # rules that find a meaning are here alone, so that declarations of
@@ -43,6 +47,8 @@ module MB
         # their only caller).
         module Slots
           COLUMNS = 8
+
+          NO_PAGES = [].freeze
 
           # Where a setting on no column sorts (NodeInfo#columns' [page,
           # column]): after the others.
@@ -56,14 +62,42 @@ module MB
           # A page of a section: +title+ ("ENV", "FILTER 2", "KICK"), +voice+
           # a kit's drum voice and +seat+ its key (1-16; else nil: a page's
           # key is its number), +slots+ eight Slots or nils, +detail+ true for
-          # a page behind the front ones (nothing but detail on it).
-          Page = Data.define(:title, :seat, :voice, :slots, :detail) do
-            def initialize(detail: false, **) = super
+          # a page behind the front ones (nothing but detail on it), +part+
+          # what several of a kit's voices share (:metal, else nil) and
+          # +drums+ those that play it now, +nth+ which of its drum's, its
+          # part's, or else its section's pages it is, from 0.
+          Page = Data.define(:title, :seat, :voice, :slots, :detail, :part, :drums, :nth) do
+            def initialize(detail: false, part: nil, drums: NO_PAGES, **) = super
 
             def empty? = slots.none?
 
             # The column (1-8) of knob +name+, or nil.
             def column(name) = (i = slots.index { |s| s && s.name == name }) && i + 1
+          end
+
+          # The number of page +i+ (from 0) of its section, as the inspector,
+          # a control surface, and a keyboard's title all say it.
+          def self.number(i) = i + 1
+
+          # A page by what it is, whatever its number: [section, drum or
+          # shared part or nil, which of its pages].  +page+: a Page, or a
+          # control surface's (Surface::SessionSide::Columns).
+          def self.key(sec, page) = [sec, page.voice || page.part, page.nth].freeze
+
+          # Where the page +key+ is in +pages+ ({ section => pages }):
+          # [section, index], or nil when it's gone.
+          def self.find(pages, key)
+            sec, whose, nth = key
+            i = pages[sec]&.index { |p| p.nth == nth && (p.voice || p.part) == whose } and [sec, i]
+          end
+
+          # The page to show in place of +key+, which is gone or empty: the
+          # first of its drum that has something, else of its section; or nil.
+          def self.near(pages, key)
+            sec, whose, = key
+            list = pages[sec] or return nil
+            i = list.index { |p| !p.empty? && (p.voice || p.part) == whose } || list.index { |p| !p.empty? }
+            i && [sec, i]
           end
 
           # A track's pages by section: { section => [Page, ...] }, frozen.
@@ -82,7 +116,6 @@ module MB
             def voice_page(v) = section(:source).index { |p| p.voice == v }
           end
 
-          NO_PAGES = [].freeze
           EMPTY = Table.new(pages: {}.freeze, index: {}.freeze, second: nil)
 
           # The envelope stages, by column.
@@ -125,8 +158,8 @@ module MB
           }.freeze
 
           # The places given to a track's settings so far, per Session:
-          # { track => { instrument => { section or meaning => [knob names by
-          # place] } } }.
+          # { track => { sounds: { instrument => { section or meaning => [knob
+          # names by place] } }, playing: [graph, instrument] } }.
           MEMORY = Session::PerSession.new(:slot_memory)
           LOCK = Mutex.new
 
@@ -135,18 +168,32 @@ module MB
           # The Table for +info+ (an InspectInfo with entries) of a track in
           # +session+.  +design_voices+: a kit's voices, in its definition's
           # order (all of them, playing or not; nil for a synth).
-          # +instrument+: what the places are remembered for.  +own+ false
-          # leaves the instrument's knobs that no row shows out (the ones
-          # there are the next patch's).
-          def build(info, session, design_voices: nil, instrument: nil, own: true)
-            b = Builder.new(info, session, design_voices, own)
-            pages = LOCK.synchronize do
-              all = MEMORY[session] ||= {}
-              b.pages((all[info.track] ||= {})[instrument] ||= {})
+          # +voice_settings+: the knob each setting of each voice reads
+          # ({ voice => { setting => knob name or nil } }).  +part_voices+:
+          # the voices that play each part they share.  +params+: the
+          # instrument's params in the order it declares them.
+          # +instrument+: what the places are remembered for, +graph+: what
+          # says which graph plays (its first root's id).  +own+ false while
+          # another sound waits for its launch point: the graph playing has
+          # the places it was given, in a view opened now too, nothing is
+          # remembered, and the instrument's knobs that no row shows are left
+          # out (the ones there are the next patch's).
+          def build(info, session, design_voices: nil, voice_settings: {}, part_voices: {}, params: [], instrument: nil, graph: nil, own: true)
+            pages, second = LOCK.synchronize do
+              all = (MEMORY[session] ||= {})[info.track] ||= { sounds: {}, playing: nil }
+              if own
+                all[:playing] = [graph, instrument].freeze
+                memory = all[:sounds][instrument] ||= {}
+              else
+                instrument = all[:playing]&.first == graph ? all[:playing].last : nil
+                memory = (all[:sounds][instrument] || {}).transform_values(&:dup)
+              end
+              b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own)
+              [b.pages(memory), b.second]
             end
             index = {}
             pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
-            Ractor.make_shareable(Table.new(pages: pages, index: index, second: b.second))
+            Ractor.make_shareable(Table.new(pages: pages, index: index, second: second))
           end
 
           # A page's +title+ with its section's before it ("AMP ENV"; FILTER's
@@ -156,17 +203,30 @@ module MB
             title.start_with?(s) ? title : "#{s} #{title}"
           end
 
-          def numbered(title, i) = i.zero? ? title : "#{title} #{i + 1}"
+          def numbered(title, i) = i.zero? ? title : "#{title} #{Slots.number(i)}"
+
+          # The title of page +key+ ("SOURCE CYMBAL 2"), there or not.
+          def key_title(key)
+            sec, whose, nth = key
+            full_title(sec, numbered((whose || SECTION_TITLES[sec]).to_s.upcase.tr('_', ' '), nth))
+          end
 
           # Works a track's Table out (see Slots).
           class Builder
             # The row of the envelope on ENV's columns 1-4 (#env_page).
             attr_reader :second
 
-            def initialize(info, session, design_voices, own)
+            def initialize(info, session, design_voices, voice_settings, part_voices, params, instrument, own)
               @info = info
               @session = session
               @voices = design_voices
+              @instrument = instrument
+              # (whose drum a knob is, by what reads it, whatever its name: a
+              # number of the kit's call that a first touch made a knob; one
+              # that several drums read by its name)
+              @settings = voice_settings
+              @part_voices = part_voices
+              @drum = voice_settings.flat_map { |v, list| list.filter_map { |s, k| k && [k, [v, s.to_s]] } }.group_by(&:first).select { |_, l| l.length == 1 }.transform_values { |l| l[0][1] }
               # (a live cable's amount is the cable's, on the MOD page)
               amounts = session.knobs.each_value.flat_map { |k| k.cables.filter_map { |c| c.amount.name if c.amount.is_a?(GraphNode::Knob) } }.to_h { |n| [n, true] }
               # (each setting by its knob's name, one that would make a knob
@@ -184,6 +244,15 @@ module MB
               end
               @own = !own ? {} : session.knobs.select { |k, _| (nm = Session::Name[k]).owner == info.track && !nm.plain? && !amounts[k] }
               @placed = {}
+              # (the order of settings on a page, never when a knob was made:
+              # a saved set makes the ones he turned first)
+              @at = {}
+              # (a drum's by its own graph, the same whichever others play)
+              @rank = {}
+              info.nodes.each { |n| keys(n).each { |k| @at[k] ||= @at.length; @rank[k] ||= n.rank } }
+              params.each { |p| @at[Session::Name.join(info.track, p).to_sym] ||= @at.length }
+              # (the graph is walked from its output: back to the order it was built)
+              info.knobs.reverse_each { |k| @at[k] ||= @at.length }
             end
 
             # { section => [Page, ...] }, updating +memory+.
@@ -197,7 +266,7 @@ module MB
               amp = rest(:amp)
               # (a kit's own settings, its tune: SOURCE's keys are its voices')
               amp = rest(:source) { |list| loose(list) } + amp if @voices
-              out[:amp] = @voices ? fill(:amp, 'AMP', amp) : [env || Page.new(title: 'ENV', seat: nil, voice: nil, slots: [nil] * COLUMNS), *fill(:amp, 'AMP', amp)]
+              out[:amp] = @voices ? fill(:amp, 'AMP', amp) : [env || Page.new(title: 'ENV', seat: nil, voice: nil, nth: 0, slots: [nil] * COLUMNS), *fill(:amp, 'AMP', amp).map { |p| p.with(nth: p.nth + 1) }]
               out[:mod] = fill(:mod, 'MOD', rest(:mod))
               out[:fx] = fill(:fx, 'FX', rest(:fx))
               out[:track_fx] = fill(:track_fx, 'TRACK FX', insert)
@@ -257,7 +326,7 @@ module MB
               @memory[:second_env] = b
               word = second && second.what.delete_suffix(' env')
               columns = b.each_with_index.map { |k, i| k && slot(k, "#{word} #{STAGES[i]}") } + a.each_with_index.map { |k, i| k && slot(k, STAGES[i].name) }
-              Page.new(title: 'ENV', seat: nil, voice: nil, slots: columns)
+              Page.new(title: 'ENV', seat: nil, voice: nil, nth: 0, slots: columns)
             end
 
             # FILTER's columns 1-2, or nil without a filter that has a
@@ -303,13 +372,33 @@ module MB
               e ? e.relevance == Entries::DETAIL : (v = @own[k]) && Settings.inner?(v)
             end
 
+            # Where setting +k+ sorts beside others: as the graph has them, row
+            # by row in declared order; one on no row as the instrument declares
+            # its params, then in the order the graph was built, then (a drum
+            # that doesn't play) node by node; the path the last tie-break.
+            def order(k)
+              return [@at[k], '', 0, ''] if @at[k]
+
+              d = Settings.declaration(@session.knob_named(k))
+              i = d.owner.declared.keys.index(d.member) if d.respond_to?(:owner) && d.owner.respond_to?(:declared)
+              [@at.length, k.to_s.rpartition('/').first, i || 99, k.to_s]
+            end
+
+            # The same for a front setting of drum +v+: the drum's own knobs,
+            # then its numbers, each in its settings' order.
+            def drum_order(v, k)
+              s = setting_of(k) || (@entry[k] ? leaf(@entry[k].name || k).delete_prefix("#{v}_") : leaf(k))
+              list = @settings[v]&.keys || []
+              [@own.key?(k) && !bound?(k) ? 0 : 1, list.index(s.to_sym) || list.length, *order(k)]
+            end
+
             # +list+ and the instrument's own knobs that no row shows.
             def loose(list)
               list + @own.select { |k, v|
                 nm = Session::Name[k]
                 !@entry.key?(k) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
                   !@info.insert_knobs.key?(k) && (@voices.nil? || voice_of(nm).nil?)
-              }.keys
+              }.keys.sort_by { |k| order(k) }
             end
 
             # TRACK FX, in chain order: each effect's rows by relevance,
@@ -321,8 +410,11 @@ module MB
               list.partition { |k| !detail?(k) }.flatten(1) # (no effect's detail before the next one's settings)
             end
 
-            # The drum voice a kit knob is of (:"drums/kick/decay"), or nil.
+            # The drum voice a kit knob is of, or nil: the one whose setting it
+            # is, else the one it is named after (:"drums/kick/tone[1]/phase").
             def voice_of(name)
+              return @drum[name.to_sym]&.first if @drum.key?(name.to_sym)
+
               parts = name.parts
               v = parts.length > 2 ? parts[1].to_sym : nil
               v && @voices.include?(v) ? v : nil
@@ -330,35 +422,57 @@ module MB
 
             # A page a voice, each on its seat, playing or not; after them,
             # in the same order, the pages behind each (more than eight
-            # settings, its inner numbers), so no drum's page depends on how
-            # many another has.
+            # settings, its inner numbers), so no drum's front page depends
+            # on how many another has; then those of the parts they share.
             def voice_pages
               own = @own.keys.group_by { |k| voice_of(Session::Name[k]) }
               lists = Slots.seats(@voices).map do |v, seat|
                 rows = @info.nodes.select { |n| n.voice == v }.flat_map { |n| keys(n) }
                 declared = own[v] || []
                 first = Entries::KIT_FIRST.map { |s| voice_setting(v, s, declared, rows) }
-                list = (declared + rows).uniq - first.compact
-                fill([:source, v], v.to_s.upcase.tr('_', ' '), list.partition { |k| !detail?(k) }.flatten(1), first: first.map { |k| k && slot(k) }, seat: seat, voice: v)
+                front, behind = ((declared + rows).uniq - first.compact).partition { |k| !detail?(k) }
+                list = front.sort_by { |k| drum_order(v, k) } + behind.sort_by { |k| [@rank[k] || Float::INFINITY, *order(k)] }
+                fill([:source, v], v.to_s.upcase.tr('_', ' '), list, first: first.map { |k| k && slot(k, setting_of(k)) }, seat: seat, voice: v)
               end
-              lists.filter_map(&:first) + lists.flat_map { |l| l.drop(1) }
+              shared = @info.nodes.select(&:part).group_by(&:part).sort.flat_map { |w, rows|
+                fill([:source, w], w.to_s.upcase.tr('_', ' '), rows.flat_map { |n| keys(n) }, part: w)
+              }
+              lists.filter_map(&:first) + lists.flat_map { |l| l.drop(1) } + shared
             end
 
             # The key of drum voice +v+'s setting +s+ (its tune): its knob, or
             # the one a number in the kit's call makes when first turned
-            # (:"drums/kick_tune"), or nil.
+            # (:"drums/kick_tune"), or nil.  A library kit that gives its
+            # drums knobs says with them which settings each drum has.
             def voice_setting(v, s, declared, rows)
               k = Session::Name.join(@info.track, v, s)
               return k if declared.include?(k) || rows.include?(k)
-              return nil unless declared.all? { |x| detail?(x) } # (a kit with knobs of its own says which it has)
+              # (+rows+' too: while a swap waits the knobs of the sound playing
+              # are no longer the track's)
+              mine = declared + rows.select { |x| @entry[x]&.state == :live && voice_of(Session::Name[@entry[x].name]) == v }
+              return nil if @instrument && mine.any? { |x| !detail?(x) && !bound?(x) }
 
-              rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }
+              declared.find { |x| @drum[x] == [v, s] } ||
+                rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }
+            end
+
+            # The setting of its drum knob +k+ is ("tune"), or nil.
+            def setting_of(k) = @drum[k]&.last
+
+            # True for a knob that a first touch made of a number in the code.
+            def bound?(k)
+              @bound ||= begin
+                patch = @session.arrangement.tracks[@info.track]&.patch
+                patch.respond_to?(:literal_bindings) ? patch.literal_bindings.to_h { |_, kn| [kn, true] } : {}
+              end
+              @bound.key?(k)
             end
 
             # Pages of the settings +names+ (keys) after columns +first+ (page 1's, nil an empty
             # one), titled +title+: each name where +where+ remembers it,
-            # new ones after the rest.  +seat+ and +voice+ a drum voice's.
-            def fill(where, title, names, first: nil, seat: nil, voice: nil)
+            # new ones after the rest.  +seat+ and +voice+ a drum voice's,
+            # +part+ a shared part's.
+            def fill(where, title, names, first: nil, seat: nil, voice: nil, part: nil)
               names = names.reject { |k| @placed[k] }
               kept = @memory[where]
               # (none of what it remembers is here: another patch, started anew)
@@ -367,14 +481,30 @@ module MB
               kept = rename(kept || [], names, here)
               kept = @memory[where] = keep(kept, names - kept, here, first ? first.length : 0, detail: names.select { |k| detail?(k) }, first: !first.nil? && first.any?)
               behind = names.select { |k| detail?(k) }.to_h { |k| [@entry[k]&.name || k, true] }
-              cells = kept.map { |k| slot(k) if here[k] }
+              cells = kept.map { |k| slot(k, setting_of(k)) if here[k] }
               cells.pop while !cells.empty? && cells.last.nil?
               cells = first + cells if first
               return [] if cells.none?
 
               cells.each_slice(COLUMNS).with_index.map { |s, i|
-                Page.new(title: Slots.numbered(title, i), seat: seat, voice: voice, slots: s + [nil] * (COLUMNS - s.length),
-                         detail: i.positive? && s.none? { |x| x && !behind[x.name] })
+                Page.new(title: Slots.numbered(title, i), seat: seat, voice: voice, slots: distinct(s) + [nil] * (COLUMNS - s.length),
+                         part: part, drums: @part_voices.fetch(part, NO_PAGES), nth: i, detail: (i.positive? || part) && s.none? { |x| x && !behind[x.name] })
+              }
+            end
+
+            # A page's +slots+ with no label twice: a later one says whose it
+            # is, by its row's label (a second filter's cutoff, "lp4 cutoff").
+            def distinct(slots)
+              seen = {}
+              slots.map { |s|
+                next s unless s
+                next seen[s.label] = s unless seen.key?(s.label)
+
+                e = @entry[s.name] || @entry[s.id]
+                label = base = "#{e&.row ? @info.nodes[e.row].label : Session::Name[s.name].parts[-2]} #{s.label}".strip
+                n = 1
+                label = "#{base} #{n += 1}" while seen.key?(label)
+                seen[label] = s.with(label: label)
               }
             end
 

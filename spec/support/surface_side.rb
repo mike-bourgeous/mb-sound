@@ -29,7 +29,7 @@ module MapperSpec
     def pages(t)
       sections(t).to_h { |sec, list|
         [sec, list.each_slice(8).with_index.map { |x, i|
-          MB::Sound::Surface::SessionSide::Columns.new(title: "#{sec.to_s.upcase}#{" #{i + 1}" if i > 0}", seat: nil, voice: nil, bindings: x + [nil] * (8 - x.length))
+          MB::Sound::Surface::SessionSide::Columns.new(title: "#{sec.to_s.upcase}#{" #{i + 1}" if i > 0}", seat: nil, voice: nil, nth: i, bindings: x + [nil] * (8 - x.length))
         }]
       }
     end

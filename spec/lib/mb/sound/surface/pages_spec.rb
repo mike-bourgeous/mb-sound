@@ -91,6 +91,35 @@ RSpec.describe('the front pages', :aggregate_failures) do
     end
   end
 
+  # (`delay(0.3)` alone is one node, with no builder around it, whose time is
+  # its delay: touching the second one took the first away)
+  it 'offers no number whose first touch would take a knob away' do
+    code = {
+      delay: ->(x) { x.delay(0.3) }, delay2: ->(x) { x.delay(0.3, smooth: 0.1) }, delay3: ->(x) { x.delay(0.3, feedback: 0.4) },
+      haas: ->(x) { x.haas(0.01) }, clip: ->(x) { x.clip(-0.5, 0.5) }, quantize: ->(x) { x.quantize(0.1) }, crush: ->(x) { x.crush(bits: 6, rate: 9000) },
+      decimate: ->(x) { x.decimate(9000) }, chebyshev: ->(x) { x.chebyshev(1.0, 0.5) }, smooth: ->(x) { x.smooth(0.001) }, peq: ->(x) { x.peq({ 500 => 3.0 }) },
+      lp1: ->(x) { x.lp1(900) }, hp1: ->(x) { x.hp1(90) }, lp4: ->(x) { x.lp4(900, resonance: 0.3) }, diode: ->(x) { x.diode(900) }, filter: ->(x) { x.filter(:lowpass, cutoff: 900, quality: 2) },
+      formant: ->(x) { x.formant(:a, :e, morph: 0.3) }, width: ->(x) { x.stereo.width(0.5) }, pan: ->(x) { x.pan(0.2) }, tremolo: ->(x) { x.tremolo(5) },
+      phaser: ->(x) { x.phaser(0.3) }, freq_shift: ->(x) { x.freq_shift(5) }, softclip: ->(x) { x.softclip(0.4) }, inertia: ->(x) { x.inertia(900) },
+    }
+    code.each do |word, fx|
+      typed = -> { MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| fx.call(c.synth(voices: 1) { |v| v.hz.saw * v.amp_env }) } }
+      lines = played(typed) { |i, _| expect(i.error).to be_nil; i.nodes.flat_map(&:entries).filter_map { |e| [e.label, e.line] if e.state == :bind && e.line } }
+      lines.each do |label, line|
+        played(typed) do |i, s|
+          turns = i.slots.index.keys.select { |n| s.knob_named(n) }
+          MB::Sound.instance_eval(line)
+          i = inspect::Gatherer.new.call(s, { track: :lead })
+          expect(turns - i.slots.index.keys).to eq([]), "#{word}'s #{label} (#{line}) took #{turns - i.slots.index.keys} away"
+        end
+      end
+    end
+    played(-> { MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.amp_env }.delay(0.3) } }) do |i, _|
+      expect(i.slots.section(:fx)[0].slots.compact.map(&:label).first(3)).to eq(%w[delay wet dry])
+      expect(i.nodes.flat_map(&:entries).map(&:label)).not_to include('time')
+    end
+  end
+
   it 'offers every number of an effect once, never as one to bind that is a knob already' do
     code = {
       delay: ->(x) { x.delay(0.3, feedback: 0.4, mix: 0.3) }, compress: ->(x) { x.compress(threshold: -20.db, ratio: 4) },

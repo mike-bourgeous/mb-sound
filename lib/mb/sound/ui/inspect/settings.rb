@@ -65,7 +65,7 @@ module MB
             'GraphNode::ChannelMixer::Position' => [[], %i[x y]],
             'GraphNode::ChannelMixer::Width' => [%i[amount]],
 
-            'Filter::Delay' => [%i[delay wet]],
+            'Filter::Delay' => [%i[delay wet dry]],
             'GraphNode::DelaySettings' => [%i[delay feedback wet dry mix]],
             'GraphNode::PingPongSettings' => [%i[time feedback wet dry mix], %i[spread]],
             'GraphNode::DualDelaySettings' => [%i[left right feedback level wet dry mix]],
@@ -186,9 +186,11 @@ module MB
               return [name] if PARTIAL[short(n.class)]&.include?(name)
 
               k = v.label.is_a?(Symbol) && n.respond_to?(:cell_of) ? n.cell_of(name) : nil
-              k&.cell && inner?(k) ? [name, k.cell.defined, nil] : [name, v.value, v.label]
+              return [name, k.cell.defined, nil] if k&.cell && inner?(k)
+
+              v.label.is_a?(Symbol) ? [name, nil, v.label] : [name, v.value, v.label]
             rescue StandardError
-              [name, v.value, v.label]
+              [name, nil, v.label]
             end
 
             # [Shown or nil] for each of +rows+ (Classify::Row).  +hidden+: the
@@ -259,21 +261,30 @@ module MB
               Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : s.graph_node_name.to_s.dup.freeze
             end
 
-            # { name => knob } of the numbers a chained setter gave node +n+
-            # that are settings of it (`.pwm(0.3)`'s width_pwm, its width).
+            # { name => knob } of the numbers the code gave node +n+ that are
+            # settings of it by another name: a chained setter's (`.pwm(0.3)`'s
+            # width_pwm, its width), and the arguments of the call that made it
+            # (`delay(0.3)`'s time, its delay).
             def chained(n)
               return {} unless n.respond_to?(:declared) && n.respond_to?(:cell_of)
 
-              places = n.declared.filter_map { |name, d| [name, d.place] if d.place.is_a?(Array) && d.place.length == 2 }
-              return {} if places.empty?
-
               lb = Arrangement::LiteralBinding
-              calls = lb.calls_of(n).to_h { |c| [(c.written || c.name).to_sym, c] }
-              places.filter_map { |name, (word, arg)|
-                c = calls[word] or next
-                arg = (lb.positional_names(c) || [])[arg] if arg.is_a?(Integer)
-                k = arg && cell(n, name)
-                [:"#{arg}_#{word}", k] if k
+              calls = nil
+              made = lb.call_of(n)
+              names = nil
+              n.declared.filter_map { |name, d|
+                if d.place.is_a?(Array) && d.place.length == 2
+                  word, arg = d.place
+                  c = (calls ||= lb.calls_of(n).to_h { |x| [(x.written || x.name).to_sym, x] })[word] or next
+                  arg = (lb.positional_names(c) || [])[arg] if arg.is_a?(Integer)
+                  as = arg && :"#{arg}_#{word}"
+                elsif made && !d.option?
+                  at = d.place_in((made.written || made.name).to_sym)
+                  as = at.is_a?(Integer) ? (names ||= lb.positional_names(made) || [])[at] : nil
+                  as = nil if as == name || n.declared.key?(as)
+                end
+                k = as && cell(n, name)
+                [as, k] if k
               }.to_h
             rescue StandardError
               {}

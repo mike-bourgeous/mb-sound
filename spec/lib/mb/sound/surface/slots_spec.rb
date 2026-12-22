@@ -16,7 +16,11 @@ RSpec.describe('one slot table', :aggregate_failures) do
     MB::Sound::UI::Inspect.target = nil
   end
 
+  # (fader 8 as the master turns the process's listening level)
+  before { @monitor_gain = MB::Sound::Session.monitor_gain }
+
   after do
+    MB::Sound::Session.monitor_gain = @monitor_gain
     MB::Sound::UI::Inspect.target = nil
     MB::Sound::UI::Design.close
     MB::Sound::Session.instance_variable_set(:@default, nil)
@@ -136,7 +140,9 @@ RSpec.describe('one slot table', :aggregate_failures) do
           expect(p&.seat).to eq(seat), "#{kit} #{v} with #{rows.inspect}: seat #{p&.seat.inspect}"
           expect(bare(p.slots.map { |x| x&.name }).first(first.length)).to eq(first), "#{kit} #{v} with #{rows.inspect}"
         end
-        expect(t.section(:source).map(&:voice).uniq).to match_array(voices.keys)
+        # (and a page of the kit's: the oscillators an 808's hats and cymbal share)
+        expect(t.section(:source).reject(&:part).map(&:voice).uniq).to match_array(voices.keys)
+        expect(t.section(:source).filter_map(&:part)).to eq(kit == :tr808 && rows&.key?(:closed_hat) ? %i[metal] : [])
       end
     end
   end
@@ -394,6 +400,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
         here = table(s)
         expect(moved(away, here)).to eq({})
         expect(away.values.flatten - here.values.flatten).to eq([])
+        expect((here.values.flatten - away.values.flatten).grep_v(/curve/)).to eq([])
         130.times { s.process_buffer }
         expect(table(s)).to eq(before)
       end
@@ -597,8 +604,8 @@ RSpec.describe('one slot table', :aggregate_failures) do
       live = 160.times.map do |i|
         lines.each { |l| MB::Sound::Session.with_context(session: s) { take.line(l, b) } } if i == 0
         # (the BCF2000 goes to FILTER at 1.1 s, to SOURCE at 1.9 s)
-        s.controls.show_page(:lead, [:filter, 0], 'FILTER', [:"lead/cutoff", *[nil] * 7]) if i == 66
-        s.controls.show_page(:lead, [:source, 0], 'SOURCE', [:"lead/glide", *[nil] * 7]) if i == 114
+        s.controls.show_page(:lead, [:filter, nil, 0], 'FILTER', [:"lead/cutoff", *[nil] * 7]) if i == 66
+        s.controls.show_page(:lead, [:source, nil, 0], 'SOURCE', [:"lead/glide", *[nil] * 7]) if i == 114
         s.process_buffer
         expect(wait_until { s.controls.columns_of('KRONOS') }).to be_truthy if i == 8 # (the first move at 0.1 s asked for them)
         look.(s)
@@ -642,7 +649,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
           next unless watch
 
           other.controls.column_lines
-          other.controls.show_page(:lead, [:source, 0], 'SOURCE', [:"lead/glide", *[nil] * 7])
+          other.controls.show_page(:lead, [:source, nil, 0], 'SOURCE', [:"lead/glide", *[nil] * 7])
         end
         %i[lead/cutoff lead/diode/cutoff/acid_env/attack lead/glide].to_h { |n| [n, other.knob_named(n)&.then { |k| k.spec.position(k.latest_value).to_f.round(2) }] }
       }
@@ -696,7 +703,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       kronos(s)
       finder = s.controls.instance_variable_get(:@finder)
       allow(finder).to receive(:pick).and_wrap_original do |m, *a|
-        m.call(*a).tap { s.controls.show_page(:lead, [:filter, 0], 'FILTER', [:"lead/cutoff", *[nil] * 7]) } # (the mapper's thread, meanwhile)
+        m.call(*a).tap { s.controls.show_page(:lead, [:filter, nil, 0], 'FILTER', [:"lead/cutoff", *[nil] * 7]) } # (the mapper's thread, meanwhile)
       end
       finder.look(s.controls.devices['KRONOS'])
       expect(s.controls.columns_of('KRONOS').title).to eq('FILTER')

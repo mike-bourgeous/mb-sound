@@ -23,7 +23,7 @@ ambient_harp fx FX: time | wet | delay_wet | decay | reverb/dry | reverb/wet | s
 ambient_koto source SOURCE: wear | noise[3]/gain | noise[2]/gain/aease.amount | noise[2]/gain | pm/phase_mod/sine[1]/amplitude | pm/phase_mod/env/attack | pm/phase_mod/env/decay | pm/phase_mod/env/sustain
 ambient_koto amp ENV: pm/phase_mod/env[1]/attack | pm/phase_mod/env[1]/decay | pm/phase_mod/env[1]/sustain | pm/phase_mod/env[1]/release | env/attack | decay | env/sustain | env/release
 ambient_koto mod MOD: sample_wrapper[1]/delay/drift/rate | sample_wrapper[1]/delay/lfo/frequency | from | phase | - | - | - | -
-ambient_koto fx FX: reverb_decay | reverb/dry | reverb/wet | space | mix[3]/noise[1].level | mix[3]/noise.level | sample_wrapper[1]/wet | sample_wrapper/cutoff
+ambient_koto fx FX: reverb_decay | reverb/dry | reverb/wet | space | mix[3]/noise[1].level | mix[3]/noise.level | sample_wrapper[1]/wet | sample_wrapper[1]/dry
 ambient_rainstick source SOURCE: dust/rate | ping/decay | ping/phase | - | - | - | - | -
 ambient_rainstick amp ENV: attack | decay | pan/position/adsr/sustain | release | tip | env/decay | env/sustain | env/release
 ambient_rainstick fx FX: pan/position | - | - | - | - | - | - | -
@@ -82,7 +82,7 @@ dirty_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 dnb_boom source SOURCE: drop | phase | - | - | - | - | - | -
 dnb_boom amp ENV: env/attack | env/decay | env/sustain | env/release | env[1]/attack | decay | env[1]/sustain | env[1]/release
 dnb_boom fx FX: softclip/threshold | reverb/mix | softclip/limit | reverb/highpass | - | - | - | -
-dnb_drums source KICK: - | - | - | kick/shaper[1]/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
+dnb_drums source KICK: - | - | - | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release | kick/env/retrigger
 dnb_drums source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 dnb_drums source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
 dnb_neuro source SOURCE: mix | detune | pulse/width | mix[2]/lfo.level | mix[2]/env.level | glide/time | spread | phase
@@ -190,7 +190,7 @@ jungle_pad filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 jungle_pad amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
 jungle_pad mod MOD: chorus/rate | chorus/dry | chorus/wet | - | - | - | - | -
 jungle_pad fx FX: filter[1]/cutoff | filter[1]/quality | reverb/mix | - | - | - | - | -
-jungle_perc source KICK: - | - | - | kick/shaper[1]/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
+jungle_perc source KICK: - | - | - | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release | kick/env/retrigger
 jungle_perc source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 jungle_perc source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
 jungle_perc fx FX: filter/cutoff | filter/quality | - | - | - | - | - | -
@@ -300,12 +300,12 @@ tape_pad source SOURCE: triangle/phase | saw[1]/phase | - | - | - | - | - | -
 tape_pad filter FILTER: cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 tape_pad amp ENV: - | - | - | - | attack | amp_env/decay | amp_env/sustain | release
 tape_pad mod MOD: delay/delay/drift/rate | delay/delay/lfo/frequency | delay/delay/lfo/amplitude | chorus/rate | chorus/dry | chorus/wet | phase | -
-tape_pad fx FX: delay/delay/lfo.amount | delay/wet | filter/cutoff | filter/quality | max_delay | - | - | -
+tape_pad fx FX: delay/delay/lfo.amount | delay/wet | delay/dry | filter/cutoff | filter/quality | max_delay | - | -
 tape_pad_high source SOURCE: saw/phase | triangle/phase | - | - | - | - | - | -
 tape_pad_high filter FILTER: cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 tape_pad_high amp ENV: - | - | - | - | attack | amp_env/decay | amp_env/sustain | release
 tape_pad_high mod MOD: delay/delay/drift/rate | delay/delay/lfo/frequency | delay/delay/lfo/amplitude | chorus/rate | chorus/dry | chorus/wet | phase | -
-tape_pad_high fx FX: delay/delay/lfo.amount | delay/wet | max_delay | - | - | - | - | -
+tape_pad_high fx FX: delay/delay/lfo.amount | delay/wet | delay/dry | max_delay | - | - | - | -
 tine_crunch source SOURCE: bark | pickup | mix/sine[2].level | mix/sine[1].level | mix/sine.level | sine/phase_mod/env/attack | sine/phase_mod/env/decay | sine/phase_mod/env/sustain
 tine_crunch amp ENV: sine[1]/phase_mod/env/attack | sine[1]/phase_mod/env/decay | sine[1]/phase_mod/env/sustain | sine[1]/phase_mod/env/release | amp_env/attack | decay | amp_env/sustain | release
 tine_crunch mod MOD: pan/position/lfo/frequency | pan/position/lfo/amplitude | lfo_phase | - | - | - | - | -

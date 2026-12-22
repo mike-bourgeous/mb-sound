@@ -169,6 +169,16 @@ module MB
           panel_devices.each { |d| @finder.look(d) if @finder.stale?(d, device_track(d)) }
         end
 
+        # True while a hand is on device +name+'s panel at frame +f+: it moved
+        # one of its controls less than ColumnFinder::HELD seconds ago.
+        def hand_on?(name, f = @session.run_frame)
+          at = @moved_frame[name]
+          !at.nil? && f - at < ColumnFinder::HELD * @session.output.sample_rate
+        end
+
+        # True if one of device +name+'s controls moved after frame +f+.
+        def moved_since?(name, f) = (at = @moved_frame[name]) ? at > f : false
+
         # What device +name+'s knobs and sliders turn (ColumnFinder::Columns),
         # as last landed, or nil.
         def columns_of(name) = @columns[name]
@@ -446,7 +456,7 @@ module MB
           # the page is there by the time a hand reaches a slider)
           return @finder.look(dev, e.note) if @finder.stale?(dev, focus_track(dev))
           return unless cols && @finder.kit?(dev, cols.track, e.note)
-          return if (at = @moved_frame[dev.name]) && f - at < ColumnFinder::HELD * @session.output.sample_rate
+          return if hand_on?(dev.name, f)
 
           @finder.look(dev, e.note)
         end
