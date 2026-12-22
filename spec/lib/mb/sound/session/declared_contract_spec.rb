@@ -29,11 +29,11 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     MB::Sound.rewind
   end
 
-  def session
+  def session(block = 800)
     MB::Sound.rewind
     MB::Sound.seed(1)
-    @out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
-    MB::Sound::Session.new(output: @out, realtime: false, buffer_size: 800).tap { |s| @sessions << s }
+    @out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: block)
+    MB::Sound::Session.new(output: @out, realtime: false, buffer_size: block).tap { |s| @sessions << s }
   end
 
   def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
@@ -686,6 +686,23 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     nodes.each { |n| k.deliver_to(n, :mode) }
     expect { [0.0, 1.0, 0.0].each { |v| k.send(:deliver, v) } }.to output(/no; what it sets stays as it was\n\z/).to_stderr
     expect(nodes.map(&:got)).to eq([true, false, true])
+  end
+
+  # (each value of an overshoot is a curve worked out again: 10 ms of the
+  # render thread's time a block, before)
+  it "gives a paced setting a moving knob's value now and then, and where it lands at once" do
+    s = session(80)
+    run(s) { track(:x, M5_RIFF) { |c| c.synth(voices: 1) { |v| v.hz.saw.ease(:elastic, in: -1..1, overshoot: 0.1) } }; bg :x, M5_RIFF }
+    play(s, 6)
+    got = Hash.new { |h, k| h[k] = [] }
+    allow_any_instance_of(MB::Sound::GraphNode::CurveShaper).to receive(:turn_curve).and_wrap_original { |m, *a| got[m.receiver] << a[1]; m.call(*a) }
+    run(s) { turn :'x/ease/overshoot', 0.6, over: 1.n4 }
+    play(s, 320) # (300 blocks of the ramp, 10 ms being 6)
+    expect(got.values.map(&:last).uniq).to eq([0.6])
+    expect(got.values.map(&:length)).to all(be_between(40, 53))
+    # (a spring that can't swing so far with so few cycles goes as far as it can)
+    run(s) { turn :'x/ease/overshoot', 1.0 }
+    expect { play(s, 4) }.not_to output.to_stderr
   end
 
   it 'keeps a setting as it is, and everything playing, when what sets it raises or gets a NaN' do

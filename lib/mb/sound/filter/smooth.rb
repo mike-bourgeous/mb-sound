@@ -43,7 +43,7 @@ module MB
         extend GraphNode::Declared::ClassMethods
         param :length, -> { (0.0001.seconds..10.0.seconds).at(0.1.seconds) }, role: :time, clamp: false, deliver: true, place: 0, description: 'Time a step takes',
           read: -> { GraphNode::DeclaredTime.read(@base_filter.length, @base_filter.sample_rate) }, write: ->(v) { @base_filter.length = GraphNode::DeclaredTime.write(v, @base_filter.length) }
-        option :curve, -> { MB::Sound::Curve.names }, role: :shape, description: "A step's shape",
+        option :curve, -> { MB::Sound::Curve.names }, role: :shape, description: "A step's shape", prepare: -> { MB::Sound::Curve.prepare_names },
           read: -> { @base_filter.curve_name }, write: ->(c) { @base_filter.curve = c }
         option :keep_up, [true, false], role: :shape, description: 'Lands on every step, or lags behind fast ones',
           read: -> { @base_filter.keep_up unless @base_filter.curve || @base_filter.length.is_a?(Range) }, write: ->(v) { @base_filter.keep_up = v }

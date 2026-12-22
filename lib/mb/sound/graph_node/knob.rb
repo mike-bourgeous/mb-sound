@@ -715,6 +715,7 @@ module MB
           @delivered = nil
           @deliver_failed = nil
           @taken = nil # (the last value every node took: #put_back)
+          @paced_at = nil # (the frame a moving knob's paced settings last took: #in_pace)
           @awake = true # (see #wake; its first span puts its number into its plan state)
           @walk_order = 0
         end
@@ -1038,7 +1039,7 @@ module MB
             @param_state[0] = 1
           end
           @state_mirrors&.each { |m| m.mirror(@param_state) }
-          deliver(out.is_a?(Numo::NArray) ? out[0].to_f : out.to_f) if @deliveries
+          deliver(out.is_a?(Numo::NArray) ? out[0].to_f : out.to_f, moving: out.is_a?(Numo::NArray) ? frame : nil) if @deliveries
         end
 
         # Hands this knob's value to +node+'s setting +name+ at the start
@@ -1063,17 +1064,31 @@ module MB
         end
 
         # Gives the nodes of #deliver_to value +v+, if it isn't what they
-        # have.
-        private def deliver(v)
+        # have.  While the knob moves, +moving+ is the block's first frame,
+        # and a setting with a pace (Declared::Declaration#pace) waits for it.
+        private def deliver(v, moving: nil)
           return if v == @delivered || (v.is_a?(Float) && v.nan?)
 
           @delivered = v
           x = delivered_value(v)
           list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
+          list = in_pace(list, moving)
           refused = false
           list.each { |node, name| refused = true if takes_list?(node, name) && !deliver_one(node, name, x) }
           return @taken = v unless refused
           put_back(@taken || @cell&.written)
+        end
+
+        # Those of +list+ (#deliver) that take a value on this block.
+        private def in_pace(list, moving)
+          return list.tap { @paced_at = nil } if moving.nil?
+          due = list.reject { |node, name|
+            pace = node.respond_to?(:declared) ? node.declared[name]&.pace : nil
+            pace && @paced_at && moving - @paced_at < pace * @sample_rate
+          }
+          # (one that waits has yet to take where the knob lands)
+          due.length == list.length ? @paced_at = moving : @delivered = nil
+          due
         end
 
         # A switch some node refused goes back to +was+, the choice it had,
