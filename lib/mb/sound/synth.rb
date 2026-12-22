@@ -675,7 +675,6 @@ module MB
       # in between played with an old value, and a worker a second late
       # stopped the Session.
       def follow_handover(idx, node, old, new)
-        (@followed ||= Array.new(@allocator.lanes.length, 0))[idx] = @time_frames if @followers&.[](idx).nil?
         ((@handovers ||= Array.new(@allocator.lanes.length))[idx] ||= []) << [node, old, new]
         self
       end
@@ -1581,7 +1580,8 @@ module MB
         end
         @skip_position += count
         @time_frames += count
-        keep_followers if @followers || @handovers
+        keep_followers if @followers
+        keep_handovers if @handovers
         record_cells if cells? && (@skip_position + @grid_offset) % SKIP_GRID == 0
         check_end(any ? data : nil, @skip_position - count, @skip_position) if @last_event_frame
 
@@ -1596,27 +1596,36 @@ module MB
       def keep_followers
         now = nil
         idx = 0
-        while idx < @lanes.length
-          list = @followers&.[](idx)
-          hand = @handovers&.[](idx)
-          if (list || hand) && (!@skipping&.[](idx) || @time_frames - @followed[idx] >= NodeTraits::CATCH_UP_CHUNK)
-            now ||= stream_time
-            move_followers(list, now) if list
-            if hand
-              move_handovers(hand, now)
-              @handovers[idx] = nil if hand.empty?
-            end
+        while idx < @followers.length
+          list = @followers[idx]
+          if list && (!@skipping[idx] || @time_frames - @followed[idx] >= NodeTraits::CATCH_UP_CHUNK)
+            move_followers(list, now ||= stream_time)
             @followed[idx] = @time_frames
           end
           idx += 1
         end
-        @handovers = nil if @handovers&.none?
+      end
+
+      # At a piece's end: moves the branches of #follow_handover to where
+      # the synth is, and lets go of those handed over.  After every piece,
+      # for sleeping lanes too (there are some only until a plan is
+      # rebuilt): what is left behind here can't be told once the next
+      # piece has begun, when SharedInputs has read the controllers ahead
+      # for all of it.
+      def keep_handovers
+        now = stream_time
+        @handovers.each_with_index do |list, idx|
+          next if list.nil?
+
+          move_handovers(list, now)
+          list.reject! { |_, old, _| old.all? { |b| b.reader.nil? } }
+          @handovers[idx] = nil if list.empty?
+        end
+        @handovers = nil if @handovers.none?
       end
 
       # (reads the branches in +list+, #follow_handover's, that are behind
-      # stream time +time+ up to there, then drops those handed over: a
-      # voice that fell asleep inside a buffer left its new branch some
-      # frames behind, which only this makes up)
+      # stream time +time+ up to there)
       def move_handovers(list, time)
         list.each do |_, old, new|
           [old, new].each do |branches|
@@ -1629,7 +1638,6 @@ module MB
             end
           end
         end
-        list.reject! { |_, old, _| old.all? { |b| b.reader.nil? } }
       end
 
       # (moves the nodes in +list+ that are behind stream time +time+ there)
