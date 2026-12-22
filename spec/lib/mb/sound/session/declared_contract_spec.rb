@@ -503,6 +503,23 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect([knob.spec.param.range.length, knob.spec.choice(knob.latest_value)]).to eq([3, :a])
   end
 
+  it 'gives a number worked out from a build knob when it turns, but keeps one a hand turned, and undoes both' do
+    s = playing(nil, patch: ->(c) {
+      hz = MB::Sound::GraphNode.build_value(MB::Sound.knob(:nn, 200, range: 50..900))
+      MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.lp4(hz, resonance: 0.3) * v.amp_env(0.01, 0.2, 0.5, 0.2) }
+    })
+    cut = -> { k = s.knob_named(:'x/lp4/cutoff'); [k.latest_value, k.cell.written] }
+    line = ->(&b) { run(s, &b); play(s, 130) } # (past the next bar)
+    expect(cut.()).to eq([200.0, 200.0])
+    line.() { turn :nn, 500 }
+    expect(cut.()).to eq([500.0, 500.0])
+    line.() { turn :'x/lp4/cutoff', 333 }
+    line.() { turn :nn, 700 }
+    expect(cut.()).to eq([333.0, 700.0])
+    3.times { line.() { undo } }
+    expect(cut.()).to eq([200.0, 200.0])
+  end
+
   it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do
     env = ->(v) { v.amp_env(0.01, 0.2, 0.5, 0.2) }
     {

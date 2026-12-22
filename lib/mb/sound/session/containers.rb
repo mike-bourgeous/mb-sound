@@ -952,6 +952,30 @@ module MB
           Rerun.new(name: @name, kept: [], dropped: [], turns: turns, starts: starts)
         end
 
+        # The track was built again by a build knob's turn
+        # (Arrangement#turn_build_knobs): a cell nobody turned takes the
+        # number the new build wrote (`tune` read once, and an oscillator's
+        # frequency worked out from it: turning tune did nothing, the cell
+        # holding its first number); a turned one keeps its value, with the
+        # new number to go back to.  Returns a Rerun, to land with the graph.
+        def rebuilt!
+          turns = []
+          entries.each_value do |e|
+            k = e.knob
+            c = k&.cell
+            next unless c&.container.equal?(self) && !c.next_written.nil?
+            new = c.next_written
+            now = sound_value(k)
+            still = c.literal? && same?(now, c.written) && same?(c.defined, c.written)
+            c.written = c.defined = new
+            c.next_written = nil
+            next unless still && new.is_a?(Numeric) && !same?(now, new)
+            fit!(k, new)
+            turns << [k, new]
+          end
+          Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
+        end
+
         # Has entry +e+'s cell be named or not as the latest build's node is: a
         # new instrument's plain filter in the place of one the code named
         # `filter` starts fresh at a re-run, as its own does (Cell#kept?).
