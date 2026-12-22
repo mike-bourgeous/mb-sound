@@ -11,6 +11,7 @@
 #   string_machine  a divide-down string machine through a three-phase ensemble
 #   crystal_pad     a digital pad with a glassy strike over a soft swelling body
 #   glass_bell      a clear FM bell on whole-number ratios
+#   velvet_keys     an electric piano whose held notes bloom into strings
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -175,6 +176,40 @@ module MB::Sound
         near = 1 - k[:width]
         middle = body + tick
         stereo(middle + a + b * near, middle + b + a * near)
+      },
+    },
+
+    velvet_keys: {
+      about: 'A mellow electric piano with a halo: a soft FM body that barks when played hard, and a quiet string voice an ' \
+             'octave up that swells in behind held notes, so chords bloom into a pad; the mod wheel deepens a slow ' \
+             'side-to-side tremolo',
+      tags: %i[keys electric_piano warm fm soft],
+      voices: 8,
+      level: 0.3366,
+      knobs: {
+        bark: [1.6, 0.0..5.0, 'FM index at the strike (velocity squared scales it)'],
+        halo: [0.35, 0.0..1.0, 'Level of the strings behind held notes'],
+        swell: [1.6, 0.05..6.0, 'Seconds the strings take to swell in'],
+        cutoff: [1050.0, 80.0..8000.0, 'The strings\' lowpass cutoff in Hz at C4'],
+        decay: [3.5, 0.1..12.0, 'The piano\'s decay in seconds at C4 (shorter up the keys)'],
+        release: [0.45, 0.02..6.0, 'Release in seconds (the strings take twice as long)'],
+      },
+      build: ->(v, k) {
+        vel = v.velocity
+        keyed = 2**(v.keytrack * -0.5)
+        fade = v.env(0.001, 0.6, 0.18, k[:release], gm: false).no_velocity
+        body = v.hz.sine.pm((v.hz.sine * (k[:bark] * (vel * vel * 1.3 + 0.15) * fade * keyed)).radians)
+        tine = v.hz.transpose(24).sine * v.env(0.001, 0.22, 0, 0.1, gm: false).no_velocity * vel * 0.22
+        saws = v.hz.transpose(12).unison(3, detune: 0.12, detune_mode: :interp).saw
+        strings = saws.lp4(played_cutoff(v, k[:cutoff], velocity: 0.5, wheel: 0), resonance: 0.05)
+        halo = strings * v.env(k[:swell], 0, 1, k[:release] * 2 + 0.2, gm: false) * k[:halo] * 0.5
+        (body + tine) * v.env(0.003, k[:decay] * keyed, 0, k[:release], gm: false) + halo
+      },
+      after: ->(out, notes, _k) {
+        # (a sine modulating itself has a DC offset)
+        keys = out.filter(:highpass, cutoff: 20, quality: 0.7071)
+        sway = 4.3.hz.lfo * (notes.mod * 0.45 + 0.06)
+        stereo(keys * (1 - sway), keys * (sway + 1))
       },
     },
   }.freeze
