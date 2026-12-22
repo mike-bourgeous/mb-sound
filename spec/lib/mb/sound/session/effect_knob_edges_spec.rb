@@ -282,4 +282,39 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     wide = effect { |x| x.tape_echo(:ping_pong, time: 0.0213, seed: 5) }
     expect_kept(wide, { 'tape_echo/spread' => 0.4 }, written: effect { |x| x.tape_echo(:ping_pong, time: 0.0213, seed: 5, spread: 0.4) }, blocks: 80, within: 1e-4)
   end
+
+  describe "a reverb's shimmer" do
+    it 'keeps its loop from growing wherever a hand turns it, and comes back with undo' do
+      plate = effect { |x| x.reverb(:plate) }
+      rest = heard(plate, blocks: 120).left.abs.max
+      [{ 'reverb/shimmer' => 0.05 }, { 'reverb/shimmer' => 0.2 }, { 'reverb/shimmer' => 0.5, 'reverb/stretch' => 2 }].each do |turns|
+        code = turns.key?('reverb/stretch') ? effect { |x| x.reverb(:plate, stretch: 1, max_stretch: 2) } : plate
+        a = heard(code, turns, blocks: 480).left
+        expect(a.abs.max).to be < 3 * rest, "#{turns}: #{a.abs.max}"
+      end
+      frozen = heard(effect { |x| x.reverb(:shimmer) }, { 'reverb/freeze' => 1 }, blocks: 480).left
+      expect(frozen[-48000..].abs.max).to be < 2 * rest
+
+      back = heard(plate, [{ 'reverb/shimmer' => 0.5 }, *Array.new(180) { {} }, { 'reverb/shimmer' => 0 }], blocks: 480).left
+      expect(back[-48000..].abs.max).to be < 1.5 * rest
+    end
+
+    ends = { shimmer: [0.2, 1.0], freeze: [1.0], shift: [0.5, 100.0], stretch: [0.25, 2.0] }
+    MB::Sound::GraphNode::Reverb.presets.each_key do |preset|
+      it "grows in :#{preset} with no two of its loop's knobs at their ends", slow: true, render_budget: { seconds: 200, reason: 'growth takes seconds to show, 18 pairs of 8 s' } do
+        code = effect { |x| x.reverb(preset, stretch: 1, max_stretch: 2, decay: 20) }
+        rest = heard(code, blocks: 240).left.abs.max
+        ends.keys.combination(2).each do |a, b|
+          # (a Range of shifts, one a line, doesn't turn)
+          next if [a, b].include?(:shift) && %i[rise fall].include?(preset)
+
+          ends[a].product(ends[b]).each do |x, y|
+            l = heard(code, { "reverb/#{a}" => x, "reverb/#{b}" => y }, blocks: 480).left
+            early, late = l[96000...192000].abs.max, l[-96000..].abs.max
+            expect(late).to be < [2 * early, 4 * rest, 1].max, "#{a} #{x} #{b} #{y}: #{early} then #{late}"
+          end
+        end
+      end
+    end
+  end
 end

@@ -238,6 +238,7 @@ module MB
               shift_drain: @shift.drain.to_f,
               shift_top: shift_top(rate),
               shift_low: shift_low(rate),
+              low_hz: @shift.low_cut.to_f,
               low_always: !!@shift.low_always,
               shift_hold_boost: SHIFT_HOLD_BOOST,
               shift_hold_limit: SHIFT_HOLD_LIMIT,
