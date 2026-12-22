@@ -25,22 +25,22 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
 
   # Where a cable goes: [its path, the parameter's number, the voice, each
   # source's amount, the amount's unit]
-  OCT = { velocity: 0.7, keytrack: 0.45, aftertouch: 0.9, lfo: 0.6 }.freeze
-  PLAIN = { velocity: 0.3, keytrack: 0.2, aftertouch: 0.25, lfo: 0.35 }.freeze
+  CABLE_OCTAVES = { velocity: 0.7, keytrack: 0.45, aftertouch: 0.9, lfo: 0.6 }.freeze
+  CABLE_AMOUNTS = { velocity: 0.3, keytrack: 0.2, aftertouch: 0.25, lfo: 0.35 }.freeze
   CABLE_PLACES = {
-    cutoff: [:"lead/lp4/cutoff", 600.0, ->(v, x) { v.hz.saw.lp4(x) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, OCT, :oct],
+    cutoff: [:"lead/lp4/cutoff", 600.0, ->(v, x) { v.hz.saw.lp4(x) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, CABLE_OCTAVES, :oct],
     # (inside a cable the code wrote)
-    inside_written: [:"lead/lp4/cutoff", 600.0, ->(v, x) { v.hz.saw.lp4(v.env(0.01, 0.05, 0.3, 0.02).around(x, 1.oct)) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, OCT, :oct],
-    stereo: [:"lead/lp4/cutoff", 600.0, ->(v, x) { v.hz.saw.stereo.lp4(x) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, OCT, :oct],
-    resonance: [:"lead/lp4/resonance", 0.2, ->(v, x) { v.hz.saw.lp4(900, resonance: x) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, PLAIN, nil],
-    base: [:"lead/around/base", 0.3, ->(v, x) { v.hz.saw * 0.5.constant.around(x, 0.1) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, PLAIN, nil],
+    inside_written: [:"lead/lp4/cutoff", 600.0, ->(v, x) { v.hz.saw.lp4(v.env(0.01, 0.05, 0.3, 0.02).around(x, 1.oct)) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, CABLE_OCTAVES, :oct],
+    stereo: [:"lead/lp4/cutoff", 600.0, ->(v, x) { v.hz.saw.stereo.lp4(x) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, CABLE_OCTAVES, :oct],
+    resonance: [:"lead/lp4/resonance", 0.2, ->(v, x) { v.hz.saw.lp4(900, resonance: x) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, CABLE_AMOUNTS, nil],
+    base: [:"lead/around/base", 0.3, ->(v, x) { v.hz.saw * 0.5.constant.around(x, 0.1) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, CABLE_AMOUNTS, nil],
     # (an envelope keeps its time itself and reads it through a node of its own)
     decay: [:"lead/amp_env/decay", 0.06, ->(v, x) { v.hz.saw.lp4(900) * v.amp_env(0.005, x, 0.1, 0.02) }, { velocity: 0.05, keytrack: -0.02, aftertouch: 0.04, lfo: 0.03 }, nil],
   }.freeze
 
   # A filter's plain input, which gets a strip with a level as the voice is
   # adopted (the code has nowhere to write a cable on it).
-  LONE_LEVEL = [:"lead/lp4/input/saw.level", 1.0, ->(v, _) { v.hz.saw.lp4(900) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, PLAIN, nil].freeze
+  CABLE_LONE_LEVEL = [:"lead/lp4/input/saw.level", 1.0, ->(v, _) { v.hz.saw.lp4(900) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, CABLE_AMOUNTS, nil].freeze
 
   def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
 
@@ -48,7 +48,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
   # ({ block => [[op, source], ...] }) ran before its block, with the
   # +written+ sources' cables in the code.
   def play(place, ops, voices:, written: [], count: 200)
-    path, base, voice, amounts, unit = CABLE_PLACES.fetch(place, LONE_LEVEL)
+    path, base, voice, amounts, unit = CABLE_PLACES.fetch(place, CABLE_LONE_LEVEL)
     amount = ->(w) { unit ? amounts[w].oct : amounts[w] }
     lfo = -> { 0.5.constant.named('lfo') }
     MB::Sound.rewind
@@ -142,8 +142,8 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
   end
 
   # The same around a run of the track's code again, which lands on the
-  # next bar, block 375 (REBUILT blocks in all).
-  REBUILT = 560
+  # next bar, block 375 (CABLE_REBUILT_BLOCKS blocks in all).
+  CABLE_REBUILT_BLOCKS = 560
   def rebuilt(a, b)
     {
       'first, rebuilt, second' => [{ 10 => [[:wire, a]], 40 => [[:rebuild]], 400 => [[:wire, b]] }, [a, b]],
@@ -180,19 +180,163 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
   # nodes in the graph it was built with, where the next cable took them
   # for one more place that reads the knob, and landed twice)
   it 'plays each cable once in voices built with some of them' do
-    rebuilt(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(:cutoff, ops, want, voices: 2, label: label, count: REBUILT) }
+    rebuilt(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(:cutoff, ops, want, voices: 2, label: label, count: CABLE_REBUILT_BLOCKS) }
   end
 
   it 'plays them after a re-run on the level of the one oscillator in a filter' do
     wires = { 10 => [[:wire, :velocity]], 14 => [[:wire, :aftertouch]] }
-    want = play(:lone_level, wires, voices: 1, count: REBUILT)
-    expect(play(:lone_level, {}, voices: 1, count: REBUILT)).not_to eq(want)
-    expect(play(:lone_level, wires.merge(40 => [[:rebuild]]), voices: 1, count: REBUILT)).to eq(want)
+    want = play(:lone_level, wires, voices: 1, count: CABLE_REBUILT_BLOCKS)
+    expect(play(:lone_level, {}, voices: 1, count: CABLE_REBUILT_BLOCKS)).not_to eq(want)
+    expect(play(:lone_level, wires.merge(40 => [[:rebuild]]), voices: 1, count: CABLE_REBUILT_BLOCKS)).to eq(want)
   end
 
   it 'keeps the amount of a cable that waits for its bar while the code is run again' do
     ops = { 10 => [[:wire_later, :aftertouch]], 40 => [[:rebuild]], 400 => [[:zero, :aftertouch]] }
-    expect_cables(:cutoff, ops, [], voices: 1, label: 'turned to 0', count: REBUILT)
+    expect_cables(:cutoff, ops, [], voices: 1, label: 'turned to 0', count: CABLE_REBUILT_BLOCKS)
+  end
+
+  # (each voice built later still got its lanes, and each lane's amount cost
+  # time in every block, for as long as undo or redo! remembered it)
+  it 'forgets a cable that waits for its bar once it is canceled, fails, or lands' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    @sessions << s
+    path = :"lead/amp_env/decay"
+    code = proc { track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) } } }
+    run(s) { track(:lead, seq(MB::Sound::C3).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) } }; bg :lead }
+    4.times { s.process_buffer }
+    k = s.knob_named(path)
+    later = -> { s.wire_param(path, :velocity, 0.2, start_time: 2r) }
+    readers = -> { (s.knob_named(:"#{path}/velocity.amount").instance_variable_get(:@state_mirrors) || []).length }
+
+    later.()
+    expect(k.waiting_cables.length).to eq(1)
+    lanes = readers.()
+    expect(lanes).to be > 0
+    run(s) { undo }
+    expect(k.waiting_cables).to be_empty
+    expect(readers.()).to eq(0)
+    run(s, &code)
+    4.times { s.process_buffer }
+    expect(readers.()).to eq(0)
+
+    # (a `cancel` and its undo: it waits again, for the voices there are now)
+    later.()
+    s.cancel_queued(path, kind: :wire_param)
+    expect([k.waiting_cables.length, readers.()]).to eq([0, 0])
+    run(s) { undo }
+    expect(k.waiting_cables.length).to eq(1)
+    expect(readers.()).to be > lanes
+
+    # (that one canceled in its turn)
+    run(s) { redo! }
+    expect([k.waiting_cables.length, readers.()]).to eq([0, 0])
+    run(s) { undo }
+    expect(k.waiting_cables.length).to eq(1)
+
+    # (a line that fails after its cable was prepared)
+    allow(s).to receive(:land_cable).and_raise(ArgumentError, 'no')
+    held = readers.()
+    expect { later.() }.to raise_error(ArgumentError, 'no')
+    expect([k.waiting_cables.length, readers.()]).to eq([1, held])
+    allow(s).to receive(:land_cable).and_call_original
+
+    # (a second one of its name, refused as it lands)
+    later.()
+    expect(k.waiting_cables.length).to eq(2)
+    expect { 800.times { s.process_buffer } }.to output(/has a cable named :velocity already/).to_stderr
+    expect(k.cables.length).to eq(1)
+    expect(k.waiting_cables).to be_empty
+    expect(readers.()).to eq(k.cables[0].lanes.length)
+  end
+
+  # (it was prepared as it was issued again, for no voices or for a build
+  # that doesn't play: listed, and moving nothing)
+  it 'lands in the voices that play when it was issued again before they came back' do
+    path = :"lead/lp4/cutoff"
+    code = proc { track(:lead) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(500) * v.amp_env(0.01, 0.1, 0.5, 0.05) * 0.3 } } }
+    render = ->(cancel, rerun) {
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) { track(:lead, seq(MB::Sound::C3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(500) * v.amp_env(0.01, 0.1, 0.5, 0.05) * 0.3 } }; bg :lead }
+      back = -> { run(s) { undo } }
+      steps = {
+        20 => -> { s.wire_param(path, :velocity, 2.oct, start_time: 3r) }, 40 => -> { run(s) { untrack :lead } },
+        **(cancel ? { 60 => -> { s.cancel_queued(path, kind: :wire_param) }, 80 => back } : {}), 100 => back,
+        **(rerun ? { 400 => -> { run(s, &code) }, 800 => back } : {})
+      }
+      out = 1400.times.map { |i|
+        steps[i]&.call
+        s.process_buffer[0].dup
+      }
+      [s.knob_named(path).cables.length, out.last(150)]
+    }
+    [false, true].each do |rerun|
+      cables, sound = render.(true, rerun)
+      _, plain = render.(false, rerun)
+      expect(cables).to eq(1)
+      expect(plain.map { |b| b.abs.max }.max).to be > 0.01
+      expect(sound).to eq(plain), rerun ? 'run again and undone' : 'out of the set'
+    end
+  end
+
+  # (the voices of a build under way are in no list yet)
+  it 'reaches the voices being built as it lands, wired once or issued again' do
+    path = :"lead/amp_env/decay"
+    [false, true].product([1, 7]).each do |again, lane|
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      code = proc { track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) } } }
+      run(s) { track(:lead, seq(MB::Sound::C3).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) } }; bg :lead }
+      4.times { s.process_buffer }
+      s.wire_param(path, :velocity, 0.2, start_time: 1r)
+      if again
+        s.cancel_queued(path, kind: :wire_param)
+        run(s) { undo }
+      end
+      # (the bar, at block 375, passes on another thread once the re-run has
+      # built lane +lane+)
+      built = -1
+      container = s.container_track(:lead)
+      allow(container).to receive(:wire_member_cables).and_wrap_original do |original, *args|
+        original.call(*args)
+        Thread.new { 400.times { s.process_buffer } }.join(20) if (built += 1) == lane
+      end
+      run(s, &code)
+      expect(built).to be >= lane
+      lanes = s.knob_named(path).cables.sum { |c| c.lanes.length }
+      expect(lanes).to eq(container.synths.sum { |y| y.lanes.length }), "#{again ? 'issued again' : 'wired once'}, landed after lane #{lane}: #{lanes} lanes"
+    end
+  end
+
+  # (its amount counted twice in that voice)
+  it 'is wired once in a voice whose build ends as it lands' do
+    path = :"lead/lp4/cutoff"
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    @sessions << s
+    run(s) { track(:lead, seq(MB::Sound::C3).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(500) * v.amp_env(0.01, 0.1, 0.5, 0.05) } }; bg :lead }
+    4.times { s.process_buffer }
+    s.wire_param(path, :velocity, 1.oct, start_time: 1r)
+    run(s) { untrack :lead }
+    s.cancel_queued(path, kind: :wire_param)
+    run(s) { undo } # (issued again: no voice to prepare)
+    run(s) { undo }
+    cable = s.knob_named(path).waiting_cables[0]
+    # (a build adds a lane once the landing has taken the prepared ones)
+    added = nil
+    allow(cable).to receive(:prepare_all).and_wrap_original do |original, *args, **opts|
+      added = cable.add_lane(*cable.instance_variable_get(:@lanes_of).call.first)
+      original.call(*args, **opts)
+    end
+    400.times { s.process_buffer }
+    expect(added).not_to be_nil
+    roots = cable.lanes.map { |l| [l.root[0].__id__, l.root[1]] }
+    expect(roots.length).to be > 1
+    expect(roots.uniq.length).to eq(roots.length)
+    amount = s.knob_named(:"#{path}/velocity.amount")
+    expect(amount.instance_variable_get(:@state_mirrors).length).to eq(roots.length)
   end
 
   # (left listed by the refusal, it went into the voices with the re-run)
@@ -209,6 +353,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
           2.times { expect { run(s) { wire :"lead/amp_env/decay", :velocity, 0.3 } }.to raise_error(ArgumentError, /another rate/) }
           k = s.knob_named(:"lead/amp_env/decay")
           expect(k.cables).to be_empty
+          expect(s.knob_named(:"lead/amp_env/decay/velocity.amount").instance_variable_get(:@state_mirrors) || []).to be_empty
           expect(s.container_track(:lead).synths.flat_map { |y| (y.instance_variable_get(:@followers) || []).compact.flatten }).to be_empty
         end
         run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice.(1)) } } if i == 80
@@ -316,7 +461,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       end
 
       it "on #{place}, in voices built with some of them" do
-        rebuilt(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(place, ops, want, voices: 3, label: label, count: REBUILT) }
+        rebuilt(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(place, ops, want, voices: 3, label: label, count: CABLE_REBUILT_BLOCKS) }
       end
     end
 

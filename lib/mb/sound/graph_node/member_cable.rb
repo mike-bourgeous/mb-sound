@@ -247,12 +247,36 @@ module MB
           # follow cost +37% a block at 16 and 32 voices and made 30
           # objects a lane a block, a minor GC every ~100 blocks; this one
           # +17-30% and about none).
-          def prepare!(fade_in: true, locked: nil)
+          #
+          # With +again+ (a canceled change issued again), the landing adds
+          # the lanes missing here: the voices there are now may be out of
+          # the set, or a build that doesn't play, and others come back with
+          # an undo before the bar.  (Those built from now on come through
+          # #prepare_more, also while the cable lands.)
+          def prepare!(fade_in: true, locked: nil, again: false)
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
-            @lock.synchronize { @prepared = list }
+            @lock.synchronize {
+              @prepared = list
+              @again = again
+            }
             @knob.cable_waiting(self)
             list.length
+          end
+
+          # Lets go of the lanes prepared for a landing that won't come: the
+          # change was canceled.  (Until then every voice built went on
+          # getting lanes for it, and each lane's amount cost time in every
+          # block.)
+          def cancel!
+            list = @lock.synchronize {
+              was = @prepared
+              @prepared = nil
+              was
+            }
+            list&.each { |l| l.amount.release! }
+            @knob.cable_done(self)
+            self
           end
 
           # Prepares one more lane while the cable waits to land (a voice
@@ -263,7 +287,10 @@ module MB
             return nil unless @prepared
 
             l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return nil
-            @lock.synchronize { @prepared ? (@prepared << l; l) : nil }
+            return l if @lock.synchronize { @prepared && (@prepared << l) }
+
+            l.amount.release! # (landed or canceled meanwhile)
+            nil
           end
 
           # Puts the lanes' map nodes in their places: after the cables on
@@ -277,12 +304,14 @@ module MB
               @prepared = nil
               @lanes = []
               was
-            } || prepare_all(fade_in)
+            }
+            list = @again && list ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
+            @knob.cable_done(self)
             list.each do |l|
               commit_lane(l, inside: inside)
             rescue StandardError
-              # (nothing of it stays in the voices)
-              l.amount.release!
+              # (nothing of it stays in the voices, nor of the lanes to come)
+              list.each { |x| x.amount.release! }
               l.synth&.unfollow_lane(l.stream.index, l.followers)
               detach!
               raise
@@ -510,10 +539,14 @@ module MB
             found
           end
 
-          # (every lane's new nodes, one fresh Notes per lane)
-          def prepare_all(fade_in)
+          # (every lane's new nodes, one fresh Notes per lane; not those of
+          # the lanes in +except+)
+          def prepare_all(fade_in, except: [])
+            have = except.to_h { |l| [[l.root[0].__id__, l.root[1]], true] }
             notes = {}.compare_by_identity
             @lanes_of.call.filter_map { |node, pname, stream, rate, synth|
+              next if have.key?([node.__id__, pname])
+
               prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
             }
           end
@@ -549,8 +582,12 @@ module MB
 
           # Where this cable's map node goes in lane +l+'s chain: after the
           # cables there, before those of +inside+; nil if the voice's
-          # parameter no longer reads the knob.
+          # parameter no longer reads the knob, or this cable is there
+          # already (a build that ended as the cable landed: its lanes came
+          # through #add_lane, and are in the list #attach! makes too).
           def place(l, inside = [])
+            return nil if chain(l) { |v| cable_map?(v) && v.live_cable.equal?(self) }
+
             at = chain(l) { |v| !cable_map?(v) || inside.any? { |c| c.equal?(v.live_cable) } }
             v = value_at(at)
             cable_map?(v) || Declared.knob_of(v).equal?(@knob) ? at : nil

@@ -127,17 +127,25 @@ module MB
           @cables || []
         end
 
-        # Member cables built for this knob that may still land (for a later
+        # Member cables built for this knob that wait to land (for a later
         # bar): a voice built meanwhile gets their lanes too
-        # (Session::Container#wire_member_cables).
+        # (Session::Container#wire_member_cables), and their amounts' knobs
+        # are kept.
         def waiting_cables
-          @waiting_cables ? @waiting_cables.keys.select(&:prepared?) : []
+          @lock.synchronize { @waiting_cables.dup } || []
         end
 
-        # Notes that +cable+ waits to land (see #waiting_cables; weakly: one
-        # canceled is simply forgotten).
+        # Notes that +cable+ waits to land, until #cable_done.
         def cable_waiting(cable)
-          (@waiting_cables ||= ObjectSpace::WeakMap.new)[cable] = true
+          @lock.synchronize { @waiting_cables = [*@waiting_cables, cable].uniq(&:__id__) }
+        end
+
+        # +cable+ landed, or was canceled (MemberCable#cancel!).
+        def cable_done(cable)
+          @lock.synchronize {
+            @waiting_cables = @waiting_cables&.reject { |c| c.equal?(cable) }
+            @waiting_cables = nil if @waiting_cables&.empty?
+          }
         end
 
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
@@ -163,6 +171,9 @@ module MB
             raise
           end
           cable
+        rescue StandardError
+          cable.cancel! if cable.member? # (it waits no longer)
+          raise
         end
 
         # Removes the cable named +cname+, returning it (nil if none).

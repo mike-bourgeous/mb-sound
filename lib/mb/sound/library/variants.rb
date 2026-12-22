@@ -214,7 +214,7 @@ module MB
           nest = own.dup
           settings.sort_by { |p, _| p.count('/') }.each do |path, v|
             *nodes, leaf = MB::Sound::Session::Name[path.to_sym].parts
-            h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym] : {} }
+            h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym].dup : {} } # (the entry's own are frozen)
             h[leaf.to_sym] = number_text(v)
           end
           head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path
