@@ -356,6 +356,9 @@ module MB
           landed, waiting = @render_lock.synchronize {
             live = step.changes.map { |c| current_issue(c) }
             live.select! { |c| c.entry&.status != :cancelled || (c.before ||= c.base) }
+            # (a cable refused at its bar, or unwired by another line before
+            # it, changed nothing: the one that has its name is another line's)
+            live.reject! { |c| cable_change?(c) && c.lands && (c.failed || c.before == c.after) }
             l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || c.time <= logical_now }
             cancel_changes(*w)
             [l, w]
@@ -393,7 +396,10 @@ module MB
               restores << restore_superseded(subject, k, original, t)
             }
 
-            landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
+            # (cables last: a take saved before their undo was a change of
+            # its own has the others' landings in this order)
+            landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.sort_by.with_index { |c, i| [cable_change?(c) ? 1 : 0, i] }
+              .group_by { |c| snapshot_subject(c) }.each do |subject, list|
               first = list.min_by(&:seq)
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one
@@ -428,12 +434,13 @@ module MB
           Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id)
         end
 
-        # True if +step+ changes knobs and nothing else (turns and their
-        # undos; no Set-level extras, no cancelled changes of other
-        # commands): #revert_step lands it at once by default.
+        # True if +step+ changes knobs and their cables and nothing else
+        # (turns, `wire` lines, and their undos; no Set-level extras but an
+        # amount's, no cancelled changes of other commands): #revert_step
+        # lands it at once by default.
         def knob_step?(step)
-          !step.changes.empty? && step.extras.empty? && (step.cancelled.nil? || step.cancelled.empty?) &&
-            step.changes.all? { |c| knob_change?(c) }
+          !step.changes.empty? && step.extras.all? { |participant, _, _| participant.is_a?(SoundEdits::KeptAmount) } &&
+            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
         end
 
         # The change +c+ is now: itself, or the change an undo or redo
@@ -450,10 +457,12 @@ module MB
           follows = c.follows && current_issue(c.follows)
           c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable && !c.cable.attached?
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, &c.action)
+                              follows: follows, knob: c.knob, restores: c.restores, &c.action)
           c.reissued.carries = c.carries
           c.reissued.base = c.base
           c.reissued.cable = c.cable
+          c.reissued.under = c.under
+          c.reissued.target = c.target
           c.reissued
         end
 
