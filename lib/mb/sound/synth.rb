@@ -355,6 +355,7 @@ module MB
         # walking every lane again; load-lag-1)
         walks = []
         changes = 0
+        made = Tone.serial # (tones made before the voices: Session::Container#adopt_lane)
         @built_branches = GraphNode::Tee.collect_branches {
           @lanes = @allocator.lanes.each_with_index.map { |lane, idx|
             v = Notes.new(lane, sustain: false, sample_rate: @sample_rate)
@@ -372,7 +373,7 @@ module MB
             raw = lane_outputs(graph, idx)
             # (a track's or player's container gives the lane's declared
             # parameters their cells before plans install: Session::Container)
-            Session::Container.current&.adopt_lane(self, raw, idx)
+            Session::Container.current&.adopt_lane(self, raw, idx, made: @allocator.lanes.length > 1 ? made : nil)
             outs = raw.map(&:get_sampler)
             if skip_idle
               g, changed = prepare_skipping(outs, v)
