@@ -204,12 +204,12 @@ module MB
         end
 
         # Puts the cable named +cname+ back to +state+ (#cable_state's; nil:
-        # takes it out), leaving the knob's other cables as they are, off with
-        # +compared+ (COMPARE has it off now).  One that comes back goes among
-        # them in the order they were wired: where it was, which can be heard
-        # (an amount in octaves under a linear one).
-        def restore_cable(cname, state, compared: false)
-          return remove_cable(cname) if state.nil?
+        # takes +now+ out, if it is here), leaving the knob's other cables as
+        # they are, off with +compared+ (COMPARE has it off now).  One that
+        # comes back goes among them in the order they were wired: where it
+        # was, which can be heard (an amount in octaves under a linear one).
+        def restore_cable(cname, state, now: nil, compared: false)
+          return (remove_cable(cname) if now && cable(cname).equal?(now)) if state.nil?
 
           c, muted = state
           later = @lock.synchronize {

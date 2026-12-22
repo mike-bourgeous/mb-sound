@@ -179,31 +179,85 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     expect(listed).to eq([])
   end
 
-  # (the first undo of the cable landed at the bar, over the second)
-  it 'undoes a wire after an undo of its unwire that waits for the bar' do
+  # (the first landed at the bar, over the second, for good)
+  it 'puts an undo of an older line in the place of one that waits for the bar' do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     s.unwire_param(:"#{path}/velocity")
     run { undo on: :bar }
-    undo
-    # (a new one is named beside the one that waits to come back)
-    expect(s.wire_param(path, :velocity, 300)).to eq(:"#{path}/velocity[1]")
-    blocks(200)
-    expect(listed).to eq([:'velocity[1]'])
+    expect(listed).to eq([:'velocity waits'])
     expect(undo).to eq([])
+    # (redo! goes back to where it waited)
+    expect(redo!).to eq([:'velocity waits'])
+    blocks(200)
+    expect(listed).to eq([:velocity])
+    expect(undo).to eq([])
+    2.times { redo! }
+    blocks(200)
+    expect(listed).to eq([])
+    expect(undo).to eq([:velocity])
   end
 
-  it 'leaves a cable alone whose name a line for a later bar had taken' do
+  # (the newer line's undo waited too, and landed after the one it was typed under)
+  it 'leaves an undo that waits for the bar to land after one of a line typed since' do
+    %i[now bar].each do |at|
+      s = started
+      s.wire_param(path, :velocity, 1.oct)
+      run { undo on: :bar }
+      run { mute :"lead/lp4/cutoff/velocity" }
+      run { undo on: at }
+      expect(listed).to eq([at == :now ? :velocity : :'velocity muted'])
+      blocks(200)
+      expect(listed).to eq([])
+      expect(s.queued).to be_empty
+    end
+  end
+
+  it 'keeps one set of lanes for a cable that two undos bring back' do
     s = started
-    allow(s).to receive(:warn)
-    s.instance_variable_set(:@raise_errors, false)
-    # (refused at its bar)
-    s.wire_param(path, :velocity, 300, start_time: 2r)
     s.wire_param(path, :velocity, 1.oct)
+    blocks(2)
+    lanes = s.knob_named(path).cables[0].lanes.length
+    run { mute :"lead/lp4/cutoff/velocity" }
+    s.unwire_param(:"#{path}/velocity")
+    amount = s.knob_named(:"#{path}/velocity.amount")
+    readers = -> { (amount.instance_variable_get(:@state_mirrors) || []).length }
+    3.times do
+      2.times { run { undo on: :bar } }
+      expect(readers.()).to be <= lanes
+      run { redo! 2 }
+      expect([listed, readers.()]).to eq([[], 0])
+    end
+  end
+
+  it 'names a cable beside one that waits, its own wire or an undo' do
+    s = started
+    s.wire_param(path, :velocity, 300, start_time: 2r)
+    expect(s.wire_param(path, :velocity, 1.oct)).to eq(:"#{path}/velocity[1]")
+    s.unwire_param(:"#{path}/velocity[1]")
+    run { undo on: :bar }
+    expect(s.wire_param(path, :velocity, 2.oct)).to eq(:"#{path}/velocity[2]")
     blocks(400)
-    expect(s).to have_received(:warn).with(/has a cable named :velocity already/)
+    expect(listed.sort).to eq(%i[velocity velocity[1] velocity[2]])
+    3.times { undo }
+    expect(listed).to eq([])
+  end
+
+  it 'leaves a cable alone that a line for a later bar no longer means' do
+    # (refused at its bar)
+    s = started
+    s.instance_variable_set(:@raise_errors, false)
+    s.wire_param(path, :velocity, 1.oct)
+    s.wire_param(path, :velocity, 300, start_time: 2r)
+    asked = 0
+    allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:follow!).and_wrap_original do |original, node|
+      raise ArgumentError, 'refused' if (asked += 1) == 1
+
+      original.call(node)
+    end
+    expect { blocks(400) }.to output(/refused/).to_stderr
     expect(listed).to eq([:velocity])
-    expect([undo, undo]).to eq([[], []])
+    expect([undo, undo]).to eq([[:velocity], []])
 
     # (unwired by another line before its bar, and one of its name wired)
     started
@@ -286,6 +340,24 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     expect { run { redo! } }.to raise_error(ArgumentError, 'refused')
     expect(listed).to eq([])
     expect(s.knob_named(:"#{path}/velocity.amount").instance_variable_get(:@state_mirrors) || []).to be_empty
+  end
+
+  # (a take from before a cable's undo was a change of its own has one
+  # landing for a knob's cables in `revert`, and none in an undo: they come
+  # where they were, and after the rest)
+  it 'changes the cables after the rest of a line, where an older take has no landing for them' do
+    s = started
+    s.wire_param(:"lead/amp_env/attack", :velocity, 0.01)
+    s.wire_param(:"lead/amp_env/attack", :keytrack, 0.01)
+    run { turn :"lead/lp4/cutoff", 1500 }
+    blocks(2)
+    news = ->(&b) {
+      last = s.journal.changes.last.seq
+      run(&b)
+      s.journal.changes.select { |e| e.seq > last }.map { |e| [e.kind, e.subject.to_s.delete_prefix('lead/')] }
+    }
+    expect(news.() { revert :lead }).to eq([[:unwire_param, 'amp_env/attack'], [:turn, 'lp4/cutoff'], [:unwire_param, 'amp_env/attack']])
+    expect(news.() { undo }.map(&:last)).to eq(%w[lp4/cutoff amp_env/attack/velocity amp_env/attack/keytrack])
   end
 
   it 'replays from a take, with undo and redo! of wires that waited' do

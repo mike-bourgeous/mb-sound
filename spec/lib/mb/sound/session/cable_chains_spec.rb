@@ -240,10 +240,16 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect([k.waiting_cables.length, readers.()]).to eq([1, held])
     allow(s).to receive(:land_cable).and_call_original
 
-    # (a second one of its name, refused as it lands)
+    # (a second one, refused by a voice as it lands)
     later.()
     expect(k.waiting_cables.length).to eq(2)
-    expect { 800.times { s.process_buffer } }.to output(/has a cable named :velocity already/).to_stderr
+    asked = 0
+    allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:follow!).and_wrap_original do |original, node|
+      raise ArgumentError, 'refused' if node.live_cable.name == :'velocity[1]' && (asked += 1) == 3
+
+      original.call(node)
+    end
+    expect { 800.times { s.process_buffer } }.to output(/refused/).to_stderr
     expect(k.cables.length).to eq(1)
     expect(k.waiting_cables).to be_empty
     expect(readers.()).to eq(k.cables[0].lanes.length)
@@ -365,12 +371,11 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect(render.(true)).to eq(plain)
   end
 
-  it 'refuses one source twice for one bar, and lets the one go' do
+  # (the second was refused at the bar)
+  it 'lands one source twice for one bar, each beside the other, and lets one go' do
     twice = { 10 => [[:wire_later, :velocity], [:wire_later, :velocity]] }
-    expect {
-      expect_cables(:cutoff, twice, [:velocity], voices: 1, label: 'twice')
-      expect_cables(:cutoff, twice.merge(120 => [[:unwire, :velocity]]), [], voices: 1, label: 'twice, unwired')
-    }.to output(/has a cable named :velocity already/).to_stderr
+    expect_cables(:cutoff, twice, %i[velocity velocity], voices: 1, label: 'twice')
+    expect_cables(:cutoff, twice.merge(120 => [[:unwire, :velocity]]), [:velocity], voices: 1, label: 'twice, unwired')
   end
 
   # (an envelope reads its time through a node of its own, so the inner
