@@ -95,11 +95,14 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
 
   # What a clip plays first is read where it starts, when every key typed
   # before then is known, however far ahead of that a replay's buffer begins.
-  # (nil: a bar two clips cross over in)
+  # (nil: a bar a fade falls in)
   other = 'motifs(scale, 8, step: 1.n8, form: [:a], density: 1, vary: 0, mutate: 0, legato: 0.5, seed: 4).number * 0.001'
   {
     'a clip launched' => [{ 1.2r => ["bg :b, #{other}, on: 2; stop :a, on: 2"], 1.97r => ['key :fs'] }, %i[c c fs fs]],
     'a clip replaced' => [{ 1.97r => ["key :fs, on: :bar; bg :a, #{other}, on: :bar"] }, [:c, :c, nil, :fs]],
+    'a clip muted for a bar' => [{ 1.3r => ['mute :a, on: :bar'], 2.4r => ['unmute :a, on: :bar'], 2.97r => ['key :fs'] }, [:c, :c, :c, nil, :fs]],
+    'a clip swapped away for a bar and back' => [{ 1.3r => ["swap :a, #{other.delete_suffix('.number * 0.001')}, on: :bar"], 2.4r => ['undo'], 2.97r => ['key :fs'] },
+                                                 [:c, :c, :c, :fs, :fs]],
     'a seek back over a canceled key' => [{ 1.5r => ['key :fs, on: :bar'], 1.8r => ['undo'], 3.3r => ['seek 1, on: :bar'] }, %i[c c fs c c c c]],
   }.each do |name, (lines, keys)|
     it "#{name} right after a key typed in the last beat replays as it played" do
@@ -109,6 +112,11 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
         expect((replay(take, sizes, data.length) - data).abs.max).to eq(0), "replay at #{sizes}"
       end
     end
+  end
+
+  it 'replays an undo typed late over a clip on its own clock' do
+    data, take = perform("#{generator}.clocked(240.bpm)", { 1.3r => ['key :fs, on: :bar'], 2.8r => ['undo'] }, bars: 5, size: 800)
+    [[4096], [16384], [30000]].each { |sizes| expect((replay(take, sizes, data.length) - data).abs.max).to eq(0), "replay at #{sizes}" }
   end
 
   it 'undoes and redoes a mode a knob moves' do
