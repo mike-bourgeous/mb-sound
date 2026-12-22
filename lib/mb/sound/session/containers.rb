@@ -144,6 +144,7 @@ module MB
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @kit = nil
           @copies = nil # (#note_copies)
+          @build_lanes = [] # (the names of this build's synths so far: #adopt_lane)
           @loops = nil # (the feedback loops of the graph being adopted)
           @shown = @defined = nil # (while it prints: container_printer.rb)
         end
@@ -353,6 +354,7 @@ module MB
           @lock.synchronize {
             @prior = prior
             @seen = []
+            @build_lanes = []
             @overrides = {}
             @late = {}
             @made = {}
@@ -592,7 +594,11 @@ module MB
           @adopted[synth] = true
           order = Container.walk(Array(outputs))
           keys = keys_for(order)
-          lane0 = (@lane_keys[synth] ||= keys.map { |n, k| [n.class, k] }) if idx == 0
+          # (another synth in this build, `synth { ... } + synth { ... }`:
+          # counted on from the ones before it, as a chain after a synth is;
+          # sharing names, both played the first one's numbers)
+          keys = past_lanes(keys, @build_lanes) if idx == 0 && !@lane_keys[synth]
+          lane0 = (@lane_keys[synth] ||= keys.map { |n, k| [n.class, k] }.tap { |l| @build_lanes += l.map(&:last) }) if idx == 0
           lane0 ||= @lane_keys[synth]
           if lane0 && idx > 0
             mine = keys.map { |n, k| [n.class, k] }

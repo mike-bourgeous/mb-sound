@@ -466,6 +466,26 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(s.players.keys).to include(:x)
   end
 
+  it "gives each of two synths in one track its own knobs, at its own numbers" do
+    env = ->(v) { v.amp_env(0.01, 0.2, 0.5, 0.2) }
+    patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.lp4(9000) * env.(v) } + MB::Sound.synth(c, voices: 2) { |v| v.hz.square.lp4(500) * env.(v) } }
+    MB::Sound::Session::Containers.every_track = false
+    playing(nil, blocks: 14, patch: patch)
+    ref = samples
+    MB::Sound::Session::Containers.every_track = true
+    s = playing(nil, blocks: 14, patch: patch)
+    expect((samples - ref).abs.max).to eq(0)
+    expect(cells(s)).to include('lp4/cutoff': 9000.0, 'lp4[1]/cutoff': 500.0)
+    run(s) { turn :'x/lp4[1]/cutoff', 3000 }
+    play(s, 2)
+    l = reloaded(dump(s))
+    expect(cells(l)).to include('lp4/cutoff': 9000.0, 'lp4[1]/cutoff': 3000.0)
+    # (run again, the names stay)
+    run(s) { track(:x, M5_RIFF, &patch) }
+    play(s, 130)
+    expect(cells(s).keys.grep(/lp4.*cutoff/)).to contain_exactly(:'lp4/cutoff', :'lp4[1]/cutoff')
+  end
+
   it 'prints the channels of a stereo effect as the code picked them, with a turned setting on a line' do
     s = playing(nil, patch: ->(c) {
       fx = MB::Sound.synth(c, voices: 1) { |v| v.hz.saw * v.amp_env }.pan(0.3).filter(:lowpass, cutoff: 500, slope: 24)
