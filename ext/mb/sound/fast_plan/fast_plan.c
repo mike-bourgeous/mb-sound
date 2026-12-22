@@ -1901,7 +1901,7 @@ static void run_op(const int32_t *op, size_t pc, const struct regs *R, long nreg
 
 		case OP_TONE: {
 			if (op[2] < 0 || op[2] >= RARRAY_LEN(objects)) rb_raise(rb_eArgError, "Bad plan tone object at word %zu", pc);
-			if (op[12] < 0 || (size_t)op[12] + 15 > nscalars) rb_raise(rb_eArgError, "Bad plan tone scalars at word %zu", pc);
+			if (op[12] < 0 || (size_t)op[12] + 16 > nscalars) rb_raise(rb_eArgError, "Bad plan tone scalars at word %zu", pc);
 			for (int k = 5; k <= 11; k++) {
 				if (op[k] >= nregs) rb_raise(rb_eArgError, "Bad plan tone input at word %zu", pc);
 			}
