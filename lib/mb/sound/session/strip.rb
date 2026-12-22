@@ -407,6 +407,20 @@ module MB
           shared
         end
 
+        # What is read now or keeps its place, by __id__, for a live cable that
+        # starts again (Knob::Cable#catch_up): the nodes of the Session's
+        # graphs (#span_graphs: also asleep and kept ones, which read on),
+        # and the branches that cables other than +except+ read, but not
+        # those of cables that are off.  Called between spans.
+        def read_now(except: nil)
+          structure = GraphNode.structure_changes
+          counts, = asleep_index(span_graphs, structure)
+          set = {}.compare_by_identity
+          @knob_lock.synchronize { @knobs.each_value { |k| k.cable_branches(set, now: @frame, except: except) } }
+          set.empty? ? counts : counts.merge(set.each_key.to_h { |b| [b.__id__, 1] })
+        end
+        public :read_now
+
         # For #asleep_reads: what changed for +cache+ (a graph's last
         # [graphs, structure, watch, branches, candidates, shared]) if the
         # index and the graph's own node set followed exactly the changes

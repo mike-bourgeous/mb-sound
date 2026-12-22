@@ -25,8 +25,9 @@ module MB
         # (`update!`; a cable written in code is a map node instead).
         class Cable
           attr_reader :name, :source, :amount, :curve
-          # +wired+ is its number in the order its knob's cables were wired.
-          attr_accessor :defined, :wired
+          # +wired+ is its number in the order its knob's cables were wired,
+          # +knob+ the knob it is on.
+          attr_accessor :defined, :wired, :knob
 
           def initialize(name:, source:, amount:, curve:, defined: false)
             @name = name.to_sym
@@ -46,6 +47,7 @@ module MB
 
           # Switches it on or off, fading over the next span.
           def on=(v)
+            catch_up if v && !active?
             @on = !!v
             @target = @on ? 1.0 : 0.0
           end
@@ -104,6 +106,35 @@ module MB
             end
           end
 
+          # Reads its source from where that is now, after spans in which it moved
+          # nothing: it waited for its bar, was muted, or was out with an unwire
+          # or its sound.  Where another cable or a track reads the same LFO
+          # (`$l`, or a `$l * 0.5` made earlier), it would play it late, and
+          # after a second stop the player (Tee::BranchBufferOverflow).  Called
+          # between spans.  Only what nothing else reads now moves on
+          # (Session::Strip#read_now): a graph that plays has branches that
+          # wait for others on purpose (beside `.oversample`, `.with_buffer`),
+          # and other cables of the same source may rest too, or be gone.
+          def catch_up
+            read = @knob&.session&.read_now(except: self)
+            catch_up_from(@source, read || {}, {}.compare_by_identity)
+          end
+
+          # #catch_up for +node+ and what it is made from; +read+ holds the
+          # branches that something reads now.
+          def catch_up_from(node, read, seen)
+            return if seen[node] || !node.respond_to?(:sources)
+            seen[node] = true
+            if node.is_a?(Tee::Branch)
+              node.catch_up
+              node = node.owner_tee
+              # (what it is made from is up to date)
+              return if node.branches.any? { |b| read.key?(b.__id__) }
+            end
+            node.sources.each_value { |s| (s.is_a?(Array) ? s : [s]).each { |n| catch_up_from(n, read, seen) } }
+          end
+          private :catch_up_from
+
           # False: a broadcast cable moves the knob's own value, every
           # reader the same (Knob::MemberCable moves each member's).
           def member? = false
@@ -149,8 +180,27 @@ module MB
           }
         end
 
+        # Adds the Tee branches that this knob's own cables read (not the
+        # voices' MemberCables, which are in their graphs) to +set+, an
+        # identity Hash.  With +now+ (the Session's frame, between spans) only
+        # of those that read up to there, and not those of the cable +except+.
+        def cable_branches(set, now: nil, except: nil)
+          return set if @broadcast.nil? || (now && (@next_frame.nil? || @next_frame < now))
+
+          @broadcast.each { |c|
+            next if c.equal?(except) || (now && !c.active?)
+
+            [c.source, *c.source.graph].each { |n| set[n] = true if n.is_a?(Tee::Branch) }
+          }
+          set
+        end
+
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
+          unless cable.member?
+            cable.knob = self
+            cable.catch_up
+          end
           # (listed before it goes into the voices: two wires of one source
           # for the same bar leave nothing of the second there, and a voice
           # being built on another thread finds it waiting or listed)
@@ -212,6 +262,7 @@ module MB
           return (remove_cable(cname) if now && cable(cname).equal?(now)) if state.nil?
 
           c, muted = state
+          c.catch_up unless c.member? || cable(cname).equal?(c)
           later = @lock.synchronize {
             other = cable(cname)
             raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
