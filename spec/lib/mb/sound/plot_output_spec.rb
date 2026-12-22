@@ -131,4 +131,46 @@ RSpec.describe(MB::Sound::PlotOutput) do
       po_freq.write(long_data.values)
     end
   end
+
+  describe 'keeping graphical plots with the sound' do
+    # Writes 800-sample buffers to a device that holds 0.3 s (a write
+    # waits for room) on a stubbed clock, and returns how many of +count+
+    # were drawn.
+    def drawn(po, count)
+      n = 0
+      allow(plot).to receive(:plot) { n += 1 }
+      count.times { po.write([Numo::SFloat.zeros(800)] * 4) }
+      n
+    end
+
+    let(:output) { MB::Sound::NullOutput.new(channels: 4, sleep: false) }
+    let(:po) { MB::Sound::PlotOutput.new(output, window_size: 800, plot: plot) }
+
+    before do
+      @now = @played = 1000.0
+      allow(output).to receive(:write) {
+        @played = [@played, @now].max + 800.0 / 48000
+        @now = [@now, @played - 0.3].max
+      }
+      allow(MB::U).to receive(:clock_now) { @now }
+      allow(Kernel).to receive(:sleep) { |t| @now += t }
+    end
+
+    # (it counted from the first write ever, so after a pause between two
+    # `play`s it thought itself seconds late and drew one buffer in five
+    # until it caught up, ten times the pause)
+    it 'plays after a pause as it did at first' do
+      first = drawn(po, 60)
+      @now += 30
+      expect(drawn(po, 60)).to eq(first)
+    end
+
+    it 'keeps its timing through a gap shorter than a pause' do
+      drawn(po, 60)
+      due = po.instance_variable_get(:@next_time)
+      @now += 0.1
+      drawn(po, 1)
+      expect(po.instance_variable_get(:@next_time)).to be_within(0.005).of(due + 800.0 / 48000)
+    end
+  end
 end

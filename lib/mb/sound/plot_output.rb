@@ -15,6 +15,10 @@ module MB
     class PlotOutput
       extend Forwardable
 
+      # Seconds between two writes after which graphical plots start their
+      # timing again (the output's queue has played out: a new sound).
+      PAUSE = 0.5
+
       def_delegators :@output, :sample_rate, :channels, :buffer_size
 
       # If true, a graphical PlotOutput tries to keep audio and pictures in
@@ -57,6 +61,7 @@ module MB
         @min = -0.1
         @max = 0.1
         @next_time = nil
+        @last_write = nil
         @frame = 0
         @sleep = true
       end
@@ -64,9 +69,13 @@ module MB
       # Writes the data to the output and shows it (see the class comment).
       def write(data)
         dw = data.map { |c| c.respond_to?(:real) ? c.real : c }
+        # (else the first writes after a pause count as late by its length,
+        # and only every fifth is drawn until they catch up)
+        @next_time = nil if @last_write && ::MB::U.clock_now - @last_write > PAUSE
         @output.write(dw)
         @feed.push(dw)
         @graphical ? plot_in_time(data) : start_band
+        @last_write = ::MB::U.clock_now
       end
 
       # Closes the output stream and stops showing it.
