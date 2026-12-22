@@ -244,7 +244,7 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
       }
       bg :lead
     }
-    decays = s.instance_variable_get(:@knobs).keys.select { |k| k.end_with?('decay') }
+    decays = s.knobs.keys.select { |k| k.end_with?('decay') }
     expect(decays.length).to eq(2)
     out = 1500.times.map { |i|
       console.call { decays.each { |k| wire k, :velocity, 0.05 } } if i == 60
