@@ -91,12 +91,15 @@ RSpec.describe('the front pages', :aggregate_failures) do
     end
   end
 
-  it 'offers no number of an effect twice, nor as one to bind that is a knob already' do
+  it 'offers every number of an effect once, never as one to bind that is a knob already' do
     code = {
       delay: ->(x) { x.delay(0.3, feedback: 0.4, mix: 0.3) }, compress: ->(x) { x.compress(threshold: -20.db, ratio: 4) },
       ping_pong: ->(x) { x.ping_pong(0.3, feedback: 0.4) }, tape_echo: ->(x) { x.tape_echo(time: 0.3, feedback: 0.4) },
       flanger: ->(x) { x.flanger(0.5, depth: 0.7, mix: 0.5) }, softclip: ->(x) { x.softclip(0.4, 0.9) },
       bandpass_series: ->(x) { x.bandpass_series(200, count: 4, ratio: 1.5) },
+      # (settings on taps, behind a product, and in a node no section takes)
+      multitap: ->(x) { x.multitap(0.1, 0.2) }, squeeze: ->(x) { x.squeeze(depth: 0.5, time: 1.0) }, convolve: ->(x) { x.convolve(MB::Sound.noise.bounce(0.1)) },
+      rotary: ->(x) { x.rotary(mix: 0.8) }, chorus: ->(x) { x.chorus(:juno1) }, tremolo: ->(x) { x.tremolo(5, depth: 0.4) },
     }
     code.each do |word, fx|
       played(-> { MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| fx.call(c.synth(voices: 1) { |v| v.hz.saw * v.amp_env }) } }) do |i, s|
@@ -106,6 +109,10 @@ RSpec.describe('the front pages', :aggregate_failures) do
         twice = es.select { |e| e.line && own.include?(e.label.split.last) }
         expect(twice.map(&:name)).to eq([]), word.to_s
         expect(own).not_to be_empty
+        # (every number of the effect turns on some page)
+        on = i.slots.index.keys
+        numbers = s.knobs.select { |n, k| n.to_s.start_with?("lead/#{word}/") && !k.cell.container.entry(k.cell.path).declaration.option? }.keys
+        expect(numbers - on).to eq([]), word.to_s
       end
     end
   end

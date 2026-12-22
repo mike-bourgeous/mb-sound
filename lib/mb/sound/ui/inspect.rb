@@ -957,7 +957,7 @@ module MB
           own = kept.map { |r| insert.empty? || insert.key?(r.nodes.first) ? r.knobs : r.knobs.reject { |_, rd| insert.key?(rd) } }
           # (an effect's settings are its row's, and a number worked out from
           # a knob shows the knob: Settings)
-          shown_of = Settings.shown(kept)
+          shown_of = Settings.shown(kept, cls.plumbing.map(&:last))
           own = own.each_with_index.map { |list, i|
             (Settings.worked_from(kept[i].nodes.first) + Settings.more_amounts(kept[i].nodes.first) + list).uniq { |_, rd| rd.knob.name }.reject { |_, rd| shown_of[i]&.hide&.key?(rd.knob.name) }
           }

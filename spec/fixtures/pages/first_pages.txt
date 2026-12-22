@@ -90,7 +90,7 @@ dnb_neuro filter FILTER: cutoff | diode/resonance | filter[2]/cutoff | filter[2]
 dnb_neuro amp ENV: - | - | - | - | diode/cutoff/env/attack | decay | diode/cutoff/env/sustain | diode/cutoff/env/release
 dnb_neuro amp AMP: softclip/threshold | mix/filter[1].level | mix/filter.level | mix/formant.level | softclip/limit | - | - | -
 dnb_neuro mod MOD: depth | lfo_depth | delay | from | lfo_delay | lfo_from | - | -
-dnb_neuro fx FX: grit | decimate/rate | filter[3]/cutoff | filter[3]/quality | decimate/jitter | - | - | -
+dnb_neuro fx FX: grit | decimate/rate | squeeze/depth | squeeze/time | filter[3]/cutoff | filter[3]/quality | decimate/jitter | -
 dnb_pad source SOURCE: mix | detune | spread | phase | - | - | - | -
 dnb_pad filter FILTER: cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 dnb_pad amp ENV: - | - | - | - | attack | env/decay | env/sustain | release

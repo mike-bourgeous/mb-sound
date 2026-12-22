@@ -106,12 +106,19 @@ module MB
           # AMP).
           VOICES = %w[Bass808 Boom].freeze
 
+          # Builders around effects of the user's own, which have rows of
+          # their own: `.blend(0.4) { ... }`'s mix has none yet.
+          AROUND = %w[GraphNode::BlendMethods].freeze
+
           # How one row shows its settings: +cells+ those of the effect whose
           # row it is ({ setting => knob }, in MAIN's order; nil for others),
           # +gone+ the names its builder's call has for them (`delay(0.3)`'s
           # time, its section's delay), +hide+ the knobs shown on an effect's
-          # row instead of this one, +owner+ the builder.
-          Shown = Data.define(:cells, :gone, :hide, :owner)
+          # row instead of this one, +owner+ the builder, +section+ its
+          # section (nil for others).
+          Shown = Data.define(:cells, :gone, :hide, :section) do
+            def owner = section&.builder
+          end
 
           class << self
             # True if +k+ is a sound's inner number (a cell no panel shows:
@@ -151,9 +158,9 @@ module MB
 
             # True for inner knob +k+ that gives way to a panel's knobs: a level
             # on a sum or of an oscillator, how far a cable written in the code
-            # moves something, a stage of an envelope.  A sound has many of them and its panel
-            # says which matter.  (An FM operator's depth and its ratio are
-            # its sound: they keep their places.)
+            # moves something, a stage of an envelope.  A sound has many of
+            # them and its panel says which matter.  (An FM operator's depth
+            # and its ratio are its sound: they keep their places.)
             def yields?(k)
               return false unless inner?(k)
 
@@ -184,26 +191,29 @@ module MB
               [name, v.value, v.label]
             end
 
-            # [Shown or nil] for each of +rows+ (Classify::Row).
-            def shown(rows)
+            # [Shown or nil] for each of +rows+ (Classify::Row).  +hidden+: the
+            # nodes on no row, for effects whose output is one of them (a
+            # squeeze's product).
+            def shown(rows, hidden = [])
               reads = rows.map { |r| sections_of(r.nodes.first) }
+              behind_hidden(rows, reads, hidden).each { |i, s| reads[i] = [reads[i][0] || s, [*reads[i][1], s]] }
               homes = {}.compare_by_identity
               reads.each_with_index { |(out, read), i|
                 homes[out] = i if out
                 read.each { |s| homes[s] ||= nil }
               }
               homes.each_key { |s| homes[s] ||= reads.rindex { |_, read| read.include?(s) } }
-              homes.select! { |s, _| !VOICES.include?(short_builder(s)) }
+              homes.select! { |s, i| i && !VOICES.include?(short_builder(s)) && !AROUND.include?(short_builder(s)) }
               cells = homes.to_h { |s, _| [s, cells_of(s)] }.compare_by_identity
               # (an inner number of an effect on no other row; a panel's knob
               # that feeds an effect and a filter on both)
               inner = cells.each_value.flat_map(&:values).select { |k| inner?(k) }.to_h { |k| [k.name, true] }.freeze
               reads.each_with_index.map { |(out, read), i|
                 all = [out, *read].compact.uniq(&:__id__).select { |s| cells[s] && !cells[s].empty? }
-                next (Shown.new(cells: nil, gone: [].freeze, hide: inner, owner: nil) unless inner.empty?) if all.empty?
+                next (Shown.new(cells: nil, gone: [].freeze, hide: inner, section: nil) unless inner.empty?) if all.empty?
 
                 mine = all.find { |s| homes[s] == i }
-                Shown.new(cells: mine && cells[mine], gone: mine ? gone(mine, rows[i].nodes.first) : [].freeze, owner: mine&.builder,
+                Shown.new(cells: mine && cells[mine], gone: mine ? gone(mine, rows[i].nodes.first) : [].freeze, section: mine,
                           hide: inner.merge(all.flat_map { |s| cells[s].values.map(&:name) }.to_h { |k| [k, true] }).freeze)
               }
             end
@@ -245,9 +255,8 @@ module MB
             # The label of node +n+'s row: the builder's word on an effect's
             # row whose node no call of that word made (a ping-pong's width).
             def label(n, shown, label)
-              s = shown&.cells && sections_of(n) or return label
-              s = [s[0], *s[1]].compact.find { |x| x.builder.equal?(shown.owner) }
-              s.nil? || Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : s.graph_node_name.to_s.dup.freeze
+              s = shown&.section or return label
+              Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : s.graph_node_name.to_s.dup.freeze
             end
 
             # { name => knob } of the numbers a chained setter gave node +n+
@@ -351,6 +360,35 @@ module MB
 
             private
 
+            # { row index => section } of the effects no row's node is an
+            # output of or reads: the row nearest their output.
+            def behind_hidden(rows, reads, hidden)
+              known = reads.flatten(2).compact.to_h { |s| [s.builder, true] }
+              found = hidden.filter_map { |n| n.builder_section if n.respond_to?(:builder_section) }.uniq(&:__id__)
+              found.reject! { |s| known[s.builder] || cells_of(s).empty? }
+              return {} if found.empty?
+
+              row_of = {}
+              rows.each_with_index { |r, i| r.nodes.each { |n| row_of[n.__id__] = i } }
+              found.each_with_object({}) { |s, h| (i = nearest(s, row_of)) && h[i] ||= s }
+            end
+
+            # The row nearest section +s+'s output, going back to its inputs.
+            def nearest(s, row_of)
+              seen = s.inputs.to_h { |n| [n.__id__, true] }
+              queue = GraphNode::BuilderSection.channels(s.output).map { |n| GraphNode.climb_tee_tree(n) }
+              until queue.empty?
+                n = queue.shift
+                next if n.nil? || seen[n.__id__]
+
+                seen[n.__id__] = true
+                return row_of[n.__id__] if row_of[n.__id__]
+
+                Classify.ins(n).each { |_, role, x| queue << x unless role == :param }
+              end
+              nil
+            end
+
             # The readers of the amounts of map node chain +s+.
             def amount_readers(s)
               out = []
@@ -391,7 +429,8 @@ module MB
               out = n.respond_to?(:builder_section) ? n.builder_section : nil
               out ||= outputs_of(n).lazy.filter_map { |o| o.builder_section if o.respond_to?(:builder_section) }.first
               read = []
-              (n.respond_to?(:sources) ? n.sources : {}).each_value do |src|
+              # (a multitap's times are its taps')
+              [n, *(outputs_of(n) if n.is_a?(GraphNode::MultitapDelay))].flat_map { |x| x.respond_to?(:sources) ? x.sources.values : [] }.each do |src|
                 next if src.is_a?(Numeric)
 
                 s = GraphNode.climb_tee_tree(src)
@@ -404,6 +443,8 @@ module MB
 
             # The outputs of multi-output node +n+ ([] for others).
             def outputs_of(n)
+              return n.taps if n.is_a?(GraphNode::MultitapDelay)
+
               n.respond_to?(:outputs) ? n.outputs.to_a : []
             rescue NotImplementedError, StandardError
               []
