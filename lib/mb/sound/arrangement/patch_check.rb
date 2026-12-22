@@ -67,8 +67,19 @@ module MB
         # through +chain+ (take-channel-counts-1: an insert that can't
         # process what the patch makes used to fail in the rebuild, after
         # the track had stored it).  True for no change or no effects.
-        def check_fx(tr, chain, what:)
+        #
+        # With +rebuild+ (the track plays: its rebuild follows), the check's
+        # build is the rebuild's where it can be (#check_build, #carry_check:
+        # from the playing build's clip and seeds), so `fx` builds the
+        # instrument once, not twice: half the line's time, and half the
+        # garbage that starts a collection while it runs (typed-lines-1).
+        # Not for a patch without a knob owner, whose insert's params
+        # Track#build makes no knobs of.
+        def check_fx(tr, chain, what:, rebuild: false)
           return true if chain.nil? || chain.empty? || (tr.fx || []) == chain
+          if rebuild && tr.patch.respond_to?(:knob_owner) && tr.patch.knob_owner && (again = carry_check(tr.name, tr.clip))
+            return carry_reach(tr.name) { check_build(tr.name, tr.patch, again[0], what: what, fx: chain, carry: again[1]) }
+          end
           check_patch(tr.name, tr.patch, tr.clip, what: what, fx: chain)
         end
 

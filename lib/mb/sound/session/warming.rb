@@ -78,6 +78,13 @@ module MB
         # compiles them (hall bus landing: 23 -> ms with two).
         WARM_ROUNDS = 2
 
+        # Rounds of a carrying graph's warm-up: each lands two copies, and
+        # the carry exercise runs what happens once a landing, so a second
+        # round would only build two more (about 100,000 objects each for a
+        # full instrument, whose garbage starts the collections that stop
+        # the render thread while the change waits).
+        CARRY_ROUNDS = 1
+
         # Bars a graph's warm-up plays after it lands, at least (see
         # #warm_round).
         GRAPH_BARS = 1/2r
@@ -702,7 +709,7 @@ module MB
             GCQuiet.during {
               Internal.strictly {
                 Internal.with_private_rng(0) {
-                  WARM_ROUNDS.times do |round|
+                  (kind == :carry ? CARRY_ROUNDS : WARM_ROUNDS).times do |round|
                     result, reason = warm_round(kind, at, round, live, stale, spill) { |*a| yield(*a) }
                     break unless result == :played
                   end
