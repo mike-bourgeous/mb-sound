@@ -23,12 +23,16 @@ module MB
       # run alone; members sampled while the group is gathering (a member
       # reading another member's output) run as soon as they're asked for.
       #
-      # A member that ended (gave nil) leaves the runs until its owner
-      # regroups, and runs alone when read.  An ended node keeps no frame, so
-      # each of its readers asks again in the same block; a member read twice
-      # otherwise means a new block, and every such read ran the group again,
-      # moving the members still sounding blocks ahead (unison-crash-1: the
-      # last voices of a unison synth while earlier ones had ended).
+      # A member read a second time means a new block, except once it ended:
+      # an ended node keeps no frame, so each of its readers asks again in
+      # the same block, and a Tee asks again to fill a short last buffer.
+      # Running the group for such a read moved the members still sounding
+      # blocks ahead (unison-crash-1: the last voices of a unison synth, once
+      # earlier ones had ended).  So a member that ended (Region#left_runs?,
+      # kept across rebuilds) leaves the runs, and each of its reads advances
+      # it alone, as unfused.  If it sounds again it rejoins at the next
+      # block boundary its owner tells (#end_block): between boundaries its
+      # reads don't say which block they are for.
       #
       # With the :plan_lanes kernel in Ruby (MB::Sound::Kernels), each
       # member runs its program's mirror.
@@ -56,7 +60,6 @@ module MB
           @n = Array.new(members.length)
           @results = Array.new(members.length)
           @delivered = Array.new(members.length, true)
-          @alone = Array.new(members.length, false) # ended (see the class description)
           @count = nil
           @running = false
           @dissolved = false
@@ -88,8 +91,7 @@ module MB
           idx = @index[region]
           return region.sample_alone(count) if idx.nil?
 
-          # (its end is delivered first, if the group computed it)
-          return sample_ended(region, idx, count) if @delivered[idx] && left?(region, idx)
+          return sample_left(region, count) if @delivered[idx] && region.left_runs?
 
           if @running
             return sample_during_run(region, idx, count)
@@ -181,6 +183,10 @@ module MB
           case @status[idx]
           when :done
             @delivered[idx] = true
+            region.note_ended(@results[idx], count)
+            # (marked again, delivered now: a group made later in this
+            # block must leave it out; see #hand_off)
+            hand_off(region) unless skip_ok
             @results[idx]
           when :ready
             @running ? sample_during_run(region, idx, count) : NO_HANDOFF
@@ -207,7 +213,10 @@ module MB
         # (knobs-m4's install slice landed a Synth's lanes over two spans;
         # rebuild_spec's :background example).
         def end_block
-          @delivered.fill(true) unless @running
+          unless @running
+            @delivered.fill(true)
+            @members.each(&:rejoin_runs)
+          end
           nil
         end
 
@@ -218,23 +227,11 @@ module MB
 
         private
 
-        # True if member +idx+ (+region+) ended and so left the runs.  Its
-        # region may have ended before this group was made.
-        def left?(region, idx)
-          @alone[idx] ||= region.ended?
-        end
-
-        # A read of a member that left the runs: only it advances, as
-        # unfused.  (Its output buffers alternate as in #run.)
-        def sample_ended(region, idx, count)
+        # A read of a member that left the runs (see the class description).
+        # Its output buffers alternate as in #run.
+        def sample_left(region, count)
           region.swap_out!
-          note_result(region, region.sample_alone(count))
-        end
-
-        # Notes whether +region+ ended with +result+, which it returns.
-        def note_result(region, result)
-          region.note_ended(result.nil?)
-          result
+          region.sample_alone(count)
         end
 
         # A member asked for while the group is gathering (an input of
@@ -252,7 +249,7 @@ module MB
             @results[idx] = region.finish(@n[idx], count)
           when nil
             @status[idx] = :done
-            @results[idx] = note_result(region, region.sample_alone(count))
+            @results[idx] = region.sample_alone(count)
           when :gone
             sample_gone(region, idx, count)
           end
@@ -272,7 +269,7 @@ module MB
           @status[idx] = :replacing
           inst = region.installation
           inst.rebuild if inst.stale?
-          @results[idx] = note_result(region, region.installed? ? region.sample_alone(count) : region.root_sample(count))
+          @results[idx] = region.installed? ? region.sample_alone(count) : region.root_sample(count)
           @status[idx] = :done
         end
 
@@ -288,7 +285,7 @@ module MB
           begin
             i = 0
             while i < members.length
-              if left?(members[i], i)
+              if members[i].left_runs?
                 status[i] = :done
                 @results[i] = nil
                 @delivered[i] = true
@@ -331,7 +328,10 @@ module MB
                     ready << i
                   else
                     status[i] = :done
-                    @results[i] = note_result(r, r.result)
+                    @results[i] = r.result
+                    # (noted unread too: a Synth reads no channel of a lane
+                    # after the first that ended)
+                    r.note_ended(r.result, count)
                   end
                 end
               end

@@ -235,6 +235,68 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
     expect(group.runs).to be <= 6
   end
 
+  # Random graphs of one shape grouped by one installation, read in random
+  # orders and block sizes, against the same graphs unplanned: some end (on
+  # a block or inside one), some go quiet (nil) and come back, an ended one
+  # is read again up to twice, and a structural change comes between two
+  # reads or inside one.  (unison-crash-1's review: a change in a block
+  # while an ended member waited lost the others a block.)
+  describe 'members that end, return, and change in the middle of a block' do
+    # Gives nil for +pause+[1] reads from sample +pause+[0], and calls
+    # +hook+ once, inside its next read.
+    pausing = Class.new(PlanSpecHelpers::Source) {
+      attr_accessor :pause, :hook
+
+      def sample(count)
+        h = @hook
+        @hook = nil
+        h&.call
+        if @pause && @position >= @pause[0] && @pause[1] > 0
+          @pause[1] -= 1
+          return nil
+        end
+        super
+      end
+    }
+
+    define_method(:play) do |seed, planned|
+      rng = Random.new(seed)
+      sources = []
+      graphs = Array.new(rng.rand(2..4)) { |i|
+        ends = rng.rand < 0.4 ? rng.rand(1..6) * 64 + [0, 0, 20].sample(random: rng) : nil
+        a = pausing.new(seed: 2 + i, ends_at: ends)
+        a.pause = [rng.rand(1..6) * 64, rng.rand(1..4)] if rng.rand < 0.3
+        sources << pausing.new(seed: 7 + i)
+        (a * sources.last * 0.5).filter(:lowpass, cutoff: 900, quality: 2)
+      }
+      inst = planned ? MB::Sound::Plan.install(*graphs) : nil
+      expect(inst.lane_groups.groups.length).to eq(1) if planned
+      Array.new(14) {
+        size = [64, 64, 64, 32, 17].sample(random: rng)
+        order = [*graphs.each_index].shuffle(random: rng)
+        change_at = rng.rand < 0.35 ? rng.rand(graphs.length) : nil
+        changed = rng.rand(graphs.length)
+        inside = rng.rand < 0.5
+        again = rng.rand(0..2)
+        order.each_with_index.map { |i, k|
+          if k == change_at
+            change = -> { MB::Sound::Plan.changed(graphs[changed]) if planned }
+            inside ? sources[changed].hook = change : change.call
+          end
+          bufs = [graphs[i].sample(size)&.to_a]
+          again.times { bufs << graphs[i].sample(size)&.to_a } if bufs[0].nil?
+          [i, bufs]
+        }
+      }
+    end
+
+    seeds = ENV['SLOW'] ? 1000 : 60
+    it "gives the unplanned samples (#{seeds} seeds)" do
+      bad = (0...seeds).reject { |seed| play(seed, true) == play(seed, false) }
+      expect(bad).to eq([])
+    end
+  end
+
   describe 'regions of one installation' do
     # A stereo patch whose channels have the same shape (different
     # constants), and a third channel of another shape

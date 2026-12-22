@@ -100,7 +100,6 @@ module MB
           @param_states = nil # (see #gather_params)
           @param_todo = nil
           @ended = nil
-          @ended_out = false # (see #ended?)
           @read = nil
           @want = nil
           @direct = nil
@@ -306,24 +305,29 @@ module MB
         # region's LaneGroup if it has one, else alone.
         def sample(count)
           group = @lane_group
-          return group.sample(self, count) if group
-
-          sample_alone(count)
+          out = group ? group.sample(self, count) : sample_alone(count)
+          note_ended(out, count)
+          out
         end
 
-        # True if the region's last block in a LaneGroup gave nil (see
-        # LaneGroup).
-        def ended?
-          @ended_out
+        # True once the root's graph ended (gave nil or a short buffer), until
+        # #rejoin_runs: a LaneGroup leaves it out of its runs.  The
+        # installation keeps this by root, so a region a rebuild puts there
+        # knows it.
+        def left_runs?
+          @installation.left_root?(@root)
         end
 
-        # For internal use by LaneGroup: notes whether the root's graph
-        # +ended+ in the last block, also on the region a rebuild in that
-        # block put on the root.
-        def note_ended(ended)
-          @ended_out = ended
-          now = @root.instance_variable_get(:@plan_region)
-          now.note_ended(ended) if now && !now.equal?(self) && now.ended? != ended
+        # For internal use: notes whether the root's graph ended with +out+,
+        # its last block of +count+ samples (see #left_runs?).
+        def note_ended(out, count)
+          @installation.note_ended_root(@root, out.nil? || out.length < count)
+        end
+
+        # For internal use by LaneGroup, at a block boundary: a root that
+        # ended and sounds again joins the runs again.
+        def rejoin_runs
+          @installation.rejoin_root(@root)
         end
 
         # Runs one block of a multi-output region (see MultiDescribable),
