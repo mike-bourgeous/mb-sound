@@ -401,7 +401,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire assign turn captures scene mutes section flow playing meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track bind sidechain wire assign turn captures scene mutes section flow playing meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -1001,6 +1001,12 @@ module MB
               MB::Sound.master(*args, **kwargs, &(b && build_proc(b, scope)))
             when :track
               MB::Sound.track(*args, **kwargs, &(b && build_proc(b, scope)))
+            when :bind
+              # (format 39: a number of a library instrument's code read from a knob)
+              unless args.length.between?(1, 2) && args.all?(Symbol) && (args.length == 2) ^ !(kwargs.keys - %i[nth as]).empty? && kwargs.values.all? { |v| v.is_a?(Symbol) || v.is_a?(Integer) || v.is_a?(Hash) }
+                raise error(node, 'bind in a set document takes a track and a method and its number (bind :lead, saw: :phase, nth: 1, as: :"lead/warp")')
+              end
+              saved_bind(args, kwargs)
             when :sidechain
               unless args.length == 1 && args[0].is_a?(Symbol) && (kwargs.keys - %i[q fade nudge]).empty? && b
                 raise error(node, 'sidechain takes a name, q:, fade:, nudge:, and a block in set documents (sidechain(:pump) { |clip| clip.trigger })')
@@ -1050,6 +1056,20 @@ module MB
             raise error(node, "#{name} raised #{e.class}: #{e.message}") unless gone_path?(name, args[0])
             @session.container?(Session::Name[args[0]].owner.to_sym).not_placed!(args[0], "#{name} line", why: 'names no knob of the sound')
           end
+        end
+
+        # Binds what a set's `bind` line says (ArrangementMethods#bind) to the
+        # knob its `knob` line made.  Where the library's sound has no such
+        # number now, the line is said and left out, as a knob line for a path
+        # that is gone is.
+        def saved_bind(args, kwargs)
+          track, what = args
+          what ||= kwargs.except(:nth, :as)
+          @session.arrangement.bind_literal(track, what, nth: kwargs[:nth] || 0, as: kwargs[:as], saved: true)
+        rescue Arrangement::LiteralBinding::Error => e
+          c = @session.container?(track) or raise
+          knob = kwargs[:as] || (Session::Name.param(track, what.is_a?(Hash) ? what.values.first : what))
+          c.not_placed!(knob.to_sym, 'bind line', why: e.message)
         end
 
         # True where a set's line +name+ failed because its path +path+ is of

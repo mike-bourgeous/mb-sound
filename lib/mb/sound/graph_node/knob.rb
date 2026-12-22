@@ -612,9 +612,12 @@ module MB
         # The value a graph building now reads (GraphNode.build_value): the
         # value a turn of a build knob is heading to (#build_value=, set by
         # Session#turn before the rebuild it causes, which may build before
-        # the turn lands), else #value.
+        # the turn lands), else #value with a turn landing with the next
+        # block (#settled_value: `turn :"lead/sync", 1; start` in a console
+        # that has rendered nothing yet built the value before the turn).
         def build_value
-          @build_value.nil? ? @value : @build_value
+          return @build_value unless @build_value.nil?
+          settled_value || @value
         end
 
         # True while a turn of this build knob rebuilds its tracks

@@ -241,6 +241,11 @@ module MB
       # track's second synth has names of its own (`lead/lp4[1]/cutoff`),
       # where older sets' lines for a name both had move both
       # (Session::Container#twins).
+      # Format 39 (his K100, 2026-12-22): a library instrument with numbers
+      # bound to knobs (`bind :lead, saw: :phase`) saves as its name with a
+      # `bind` line after its track line, so it loads as the library's sound
+      # with its panel; before, it saved as its code, its panel's knobs
+      # moving nothing.  Older mb-sound refuses `bind`; nothing older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -283,6 +288,7 @@ module MB
         36 => :playing_state,
         37 => :route_paths,
         38 => :builder_paths,
+        39 => :saved_binds,
       }.freeze
       FORMAT = FORMATS.keys.max
 

@@ -207,7 +207,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
         expect(l.knobs.key?(:"a/env[1]/attack")).to eq(false)
         again = MB::Sound::GraphIO.dump(l.arrangement, name: 'k40_old')
         expect(again).to include('knob :"a/filter/cutoff/env/attack"')
-        expect(again).to match(/^graph 38,/)
+        expect(again).to match(/^graph #{MB::Sound::GraphIO::FORMAT},/)
       end
     ensure
       s&.close

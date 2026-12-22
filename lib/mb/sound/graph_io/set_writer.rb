@@ -220,6 +220,9 @@ module MB
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end
+          # (a turn waiting to rebuild the tracks that read the knob as they
+          # build: `bind :lead, saw: :phase, as: :warp`, then `turn :warp, 0.25`)
+          queued ||= @session.queued_turn_value(knob) if c.nil? && @arrangement.build_knob?(knob.name)
           super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob), spec: @session.sound_spec(knob))
         end
 
@@ -474,7 +477,7 @@ module MB
               # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
               opts[:trigger] = true if tr.trigger
               sym = sym.is_a?(Symbol) ? sym.inspect : sym
-              ["track #{[name.inspect, *clip_text, sym, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}"]
+              ["track #{[name.inspect, *clip_text, sym, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}", *bind_lines(name, tr.patch)]
             elsif tr.patch && !tr.patch.respond_to?(:literal_bindings) && (voice = Arrangement::InstrumentPatch.voice_of(tr.patch))
               # A sampler instrument playing the track's clips (`track
               # :drums, sf2(...)`; InstrumentPatch.voice?): printed as given,
@@ -489,6 +492,18 @@ module MB
               opts[:trigger] = true if tr.trigger
               graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name), copies: held_copies(name))
             end
+          }
+        end
+
+        # The `bind` lines of library track +name+'s bound numbers
+        # (`bind :lead, saw: :phase`; format 39, his K100), which give its
+        # sound's code the knobs again: the knob lines hold their values.
+        def bind_lines(name, patch)
+          return [] unless patch.respond_to?(:literal_bindings)
+          patch.literal_bindings.map { |t, knob|
+            own = Session::Name.param(name, t.param).to_sym == knob
+            next "bind #{name.inspect}, #{t.param}: #{knob.inspect}" if t.kind == :document && !own
+            Arrangement::LiteralBinding.line(name, t, as: own ? nil : knob)
           }
         end
 
@@ -639,8 +654,9 @@ module MB
         end
 
         # The Symbol naming the library instrument +patch+ plays (see
-        # Arrangement::InstrumentPatch), if it names it back; nil for patch
-        # blocks and bound literals (printed as their blocks).
+        # Arrangement::InstrumentPatch), if it names it back, its bound
+        # numbers in lines of their own (#bind_lines); nil for patch blocks
+        # (printed as their blocks, bound numbers and all).
         # A kit entry given settings that the track's knobs don't hold (a
         # transpose, a shuffle) gives its Ruby instead (a String:
         # `L.kit.tr909.transpose(2)`; Library::KitEntry.saved_text), or nil
@@ -651,7 +667,6 @@ module MB
         # `L.inst.init.with(cutoff: 900.0, filter: { drive: 1.99526 })`;
         # Library::Variants.text, live knobs M1b).
         def instrument_symbol(patch, name = nil)
-          return nil if patch.respond_to?(:literal_bindings)
           entry = Arrangement::InstrumentPatch.entry_of(patch) or return nil
           if name && (variant = Library::Variants.text(entry, @session, name))
             return variant
