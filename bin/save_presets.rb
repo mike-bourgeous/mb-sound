@@ -37,6 +37,7 @@ require_relative 'synths/dnb' # (its patches' knobs, DNB_KNOBS; the same for the
 require_relative 'synths/jungle'
 require_relative 'synths/funk'
 require_relative 'synths/ambient'
+require_relative 'synths/ambient_voices'
 require_relative 'synths/electric_pianos'
 require_relative 'synths/init_voice'
 require_relative 'synths/library_voices'
@@ -309,6 +310,11 @@ module MB::Sound
   # halftime sounds.
   LIBRARY_PRESET_SONG_VOICES = SONG_VOICES.keys.freeze
 
+  # Slow instruments for quiet music (bin/synths/ambient_voices.rb,
+  # library-pack-1, 2026-12-21), saved in this process like the halftime
+  # sounds.
+  LIBRARY_PRESET_AMBIENT_VOICES = AMBIENT_VOICES.keys.freeze
+
   # The patch tables saved in this process with their tags in the header
   # and every knob a param: [table, builder, script, description, origin]
   # (the builder takes the MIDI and the patch name, the description and
@@ -316,10 +322,11 @@ module MB::Sound
   LIBRARY_PATCH_TABLES = [
     [HALFTIME_PATCHES, :halftime_patch, 'bin/synths/halftime.rb', :halftime_description, :halftime_origin],
     [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
+    [AMBIENT_VOICES, :ambient_voice, 'bin/synths/ambient_voices.rb', :ambient_voices_description, :ambient_voices_origin],
   ].freeze
 
   def self.library_preset_names
-    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_EFFECTS.keys +
+    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_AMBIENT_VOICES + LIBRARY_PRESET_EFFECTS.keys +
       LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
   end
 

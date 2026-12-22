@@ -1,0 +1,183 @@
+#!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby
+# Ambient voices: slow instruments for quiet music (library-pack-1,
+# 2026-12-21), each also a library preset (bin/save_presets.rb saves it with
+# its knobs as params, its tags, and its description).  On a track every
+# knob is a track knob (:"bowl/bow").  The mod wheel and aftertouch both
+# lean on the sound: each voice's description says what they do.
+#
+# Patches (-p):
+#   rimmed_bowl    a singing bowl rubbed around its rim, waking slowly
+#   felt_piano     an old upright through felt, on worn tape
+#   overtone_drone a drone whose overtones you play, like a mouth harp
+#   tidal_pad      plain tones beating at one rate from bottom to top
+#   pump_organ     a small reed organ with tired bellows
+#   bamboo_breath  an end-blown bamboo flute, more breath than tone (mono)
+#   tongue_drum    tuned steel tongues under soft mallets, or wooden ones
+#   rain_chord     rain falling on the chord you hold
+#   wind_harp      a harp the wind plays, its harmonics coming and going
+#   bowl_cloud     long grains from inside a struck bowl's ring
+#
+# They are dry, so several can share one room: a :room bus with
+# L.fx.spin suits all of them (snippets below).
+#
+# Usage:
+#     bin/synths/ambient_voices.rb -p rimmed_bowl                  # live MIDI
+#     bin/synths/ambient_voices.rb -p wind_harp --wind 0.8 song.mid harp.flac
+#
+# Snippets (bin/sound.rb):
+#     bpm 60
+#     bus :room, L.fx.spin
+#     track :bowl, seq(D3.n1, A2.n1, R.n1).loop, :rimmed_bowl, send: { room: -8.db }
+#     track :rain, seq([D3, A3, E4]).len(2.n1).loop, :rain_chord, send: { room: -10.db }
+#     bg :bowl; bg :rain
+#     turn :"bowl/bow", 0.1 => 0.9, 4.bars                 # press harder as it circles
+
+require 'bundler/setup'
+require 'mb-sound'
+require_relative 'ambient' # (ambient_tape, ambient_drift; guarded by main_script?)
+
+module MB::Sound
+  # How far +v+'s player leans on the sound, 0..1: the mod wheel plus
+  # aftertouch (of either kind), so a keyboard with only one of them has it.
+  def self.ambient_lean(v)
+    (v.mod + v.aftertouch).aclip(0, 1)
+  end
+
+  # Seconds to -60 dB for a ringing thing: +decay+ at C4, +per_octave+
+  # times as long an octave up (long low notes, short high ones), and
+  # +damp+ seconds once the key is up (nil: it rings on).
+  def self.ambient_ring(v, decay, per_octave: 0.7, damp: nil)
+    keyed = decay * per_octave ** ((v.number - 60) / 12.0)
+    damp ? keyed * v.gate + damp * (1 - v.gate) : keyed
+  end
+
+  # An envelope that lets a ringing voice ring and says when it is over: 1
+  # while the key is down, then falling over +ring+ seconds, late (so what is
+  # left of the ringing falls by itself first).
+  def self.ambient_last(v, ring)
+    v.env(0, 0, 1, ring, gm: false, curve: [12, 60, -30]).no_velocity
+  end
+
+  # The strike of voice +v+'s note (its trigger, the velocity its height)
+  # through a lowpass at +cutoff+ Hz: a soft mallet.  It never ends by
+  # itself (Ringdown), so resonators of different lengths sharing the note
+  # keep in step after a clip's last note; .ambient_last ends the voice.
+  def self.ambient_mallet(v, cutoff)
+    v.trigger.ringdown.filter(:lowpass, cutoff: cutoff, quality: 0.6)
+  end
+
+  # Partials of a felted piano string: [ratio, amplitude, decay share, beat
+  # multiple] for ModalResonator.  Stiffness stretches them (n sqrt(1 + B
+  # n^2)) and the hammer strikes an eighth along (no 8th partial).  The
+  # voice rings two such strings a hair apart, so partial n beats n times
+  # as fast as the fundamental, as a tuner hears it.
+  FELT_PIANO_MODES = (1..14).map { |n|
+    [(n * Math.sqrt(1 + 0.0004 * n * n)).round(5), (Math.sin(n * Math::PI / 8).abs / n**0.6 + 0.004).round(4), (1.0 / (1 + 0.22 * (n - 1))).round(3)]
+  }.freeze
+
+  # A tongue drum's partials (steel tongues are tuned to the octave and the
+  # twelfth), and a hollow wooden tongue's (a clamped bar, short).
+  TONGUE_STEEL_MODES = [[1.0, 1.0, 1.0], [2.0, 0.5, 0.6], [3.0, 0.4, 0.42], [5.42, 0.3, 0.2], [8.2, 0.25, 0.12]].freeze
+  TONGUE_WOOD_MODES = [[1.0, 1.0, 1.0], [2.71, 0.3, 0.5], [6.27, 0.14, 0.25]].freeze
+
+  # A wind harp's string: harmonics 1..16, all ringing about alike (the wind
+  # chooses among them).
+  WIND_HARP_MODES = (1..16).map { |n| [n * Math.sqrt(1 + 0.00006 * n * n), 1.0, (1.0 / n**0.25).round(3), 0.5 * n**0.5] }.freeze
+
+  AMBIENT_VOICES = {
+    rimmed_bowl: {
+      about: 'A singing bowl rubbed around its rim: the note wakes slowly under the stick, sings louder and wider as it ' \
+             'circles, and rings on by itself when the key lets go; each turn of the stick swells four times, moving ' \
+             'across the stereo field.  Harder notes tap the rim and wake it sooner; the mod wheel and aftertouch press harder ' \
+             '(brighter, then chattering)',
+      tags: %i[pad bowed metal ringing slow],
+      voices: 4,
+      knobs: {
+        bow: [0.45, 0.0..1.0, 'How hard the stick presses: 0 a pure hum, 1 bright, with the stick chattering on the rim'],
+        speed: [0.3, 0.02..2.0, 'Turns of the stick per second (each turn swells four times)'],
+        attack: [1.8, 0.05..12.0, 'Seconds the bowl takes to sing'],
+        decay: [14.0, 0.5..40.0, 'Seconds the bowl rings to -60 dB after the stick lifts'],
+        strike: [0.2, 0.0..1.0, 'A tap on the rim as the note starts (velocity is its force)'],
+        beat: [0.7, 0.0..6.0, 'Beats per second between the bowl\'s two halves (never quite one note)'],
+      },
+      level: 0.627,
+      build: ->(v, k) {
+        rub = v.env(k[:attack] * (1.75 - v.velocity), 0, 1, k[:decay], gm: false, curve: [-14, 60, 60]).no_velocity * (0.55 + 0.45 * v.velocity)
+        hand = v.env(0.25, 0, 1, 0.6, gm: false).no_velocity
+        press = (k[:bow] + ambient_lean(v) * 0.6).aclip(0, 1.2)
+        # The stick drags the pitch down a hair; it rises as the stick lifts
+        f = v.freq * (1 - 0.0025 * press * hand)
+        drive = rub * (0.45 + 0.55 * press)
+        pair = f.tone.sine * 0.68 + (f + k[:beat]).tone.sine * 0.32
+        # Harmonics of the stick's grip and slip, growing with the swing (the
+        # square's offset grows with it too, and the highpass takes it out)
+        swing = pair * drive
+        sung = (swing.chebyshev(h1: 1, h3: 0.16, h5: 0.05) + swing * swing * 0.45).filter(:highpass, cutoff: 25, quality: 0.7)
+        # The pattern of four nodes follows the stick around; it stops where the stick lifts
+        turn = (k[:speed] * 4 * hand).tone.sine.lfo
+        other = (k[:speed] * 4 * hand).tone.sine.lfo.with_phase(0.25)
+        depth = 0.25 * hand
+        rough = noise.filter(:bandpass, cutoff: f * 3, quality: 0.5) * hand * rub * press * 0.008
+        chatter = dust(90, range: 0.2..1.0) * hand * rub * (press - 0.45).aclip(0, 1) ** 2 * 0.5
+        tap = ambient_mallet(v, 1800) * k[:strike] * 1.4
+        rubbed = rough + chatter + tap
+        metal = ->(half) { rubbed.resonate(:bowl, half, decay: k[:decay], beat: 0) }
+        near = metal.(f)
+        far = metal.(f + k[:beat])
+        stereo(sung * (1 - depth + depth * turn) + near + far * 0.4, sung * (1 - depth + depth * other) + far + near * 0.4) * ambient_last(v, k[:decay])
+      },
+    },
+
+  }.freeze
+
+  # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
+  # Clip, a MIDI file, or a Stream), its knobs from +knobs+ (numbers become
+  # Constants named after the knob, so a saved document has them as params;
+  # nodes such as a console knob are used as they are).  +voices+ overrides
+  # its polyphony.
+  def self.ambient_voice(midi, patch = :rimmed_bowl, voices: nil, **knobs)
+    s = AMBIENT_VOICES.fetch(patch) { raise ArgumentError, "Unknown ambient voice #{patch.inspect} (#{AMBIENT_VOICES.keys.join(', ')})" }
+    extra = knobs.keys - s[:knobs].keys
+    raise ArgumentError, "Ambient voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
+
+    k = s[:knobs].to_h { |name, (default, _range, _description)|
+      value = knobs[name].nil? ? default : knobs[name]
+      [name, value.is_a?(Numeric) ? value.to_f.constant.named(name.to_s) : value]
+    }
+    k = k.merge(s[:prepare].call) if s[:prepare]
+    out = synth(midi, voices: voices || s[:voices]) { |v| s[:build].call(v, k) * s[:level] }
+    s[:tape] ? ambient_tape(out.stereo, wear: k[:wear]) : out
+  end
+
+  # The description of +patch+ (the preset's).
+  def self.ambient_voices_description(patch)
+    "#{AMBIENT_VOICES.fetch(patch)[:about]}."
+  end
+
+  # Where the voices came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.ambient_voices_origin(_patch = nil)
+    'From bin/synths/ambient_voices.rb, library-pack-1, 2026-12-21.'
+  end
+
+  if main_script?(__FILE__)
+    knob_names = AMBIENT_VOICES.values.flat_map { |s| s[:knobs].keys }.uniq
+    synth_script(
+      description: ->(p) { ambient_voices_description(p.patch) },
+      origin: method(:ambient_voices_origin),
+      patch: [:rimmed_bowl, Symbol, '-p', 'Patch to play', AMBIENT_VOICES.keys],
+      voices: [nil, Integer, 'Voices (default: the patch\'s)', 1..16],
+      **knob_names.to_h { |n|
+        users = AMBIENT_VOICES.select { |_, s| s[:knobs].key?(n) }
+        lo = users.values.map { |s| s[:knobs][n][1].begin }.min
+        hi = users.values.map { |s| s[:knobs][n][1].end }.max
+        [n, [nil, Float, "#{users.values.first[:knobs][n][2]} (#{users.map { |name, s| "#{name} #{s[:knobs][n][0]}" }.join(', ')})", lo..hi]]
+      },
+    ) { |midi, p|
+      s = AMBIENT_VOICES.fetch(p.patch)
+      bad = knob_names.reject { |n| p[n].nil? || s[:knobs].key?(n) }
+      raise ScriptRunner::InputError, "#{p.patch} has no #{bad.map { |n| "--#{n.to_s.tr('_', '-')}" }.join(', ')} (its knobs: #{s[:knobs].keys.join(', ')})" unless bad.empty?
+      ambient_voice(midi, p.patch, voices: p.voices, **s[:knobs].keys.to_h { |n| [n, p[n]] })
+    }
+  end
+end
