@@ -578,13 +578,11 @@ module MB
           sound = insert_link ? nil : Session::Container.current
           sound = nil unless sound&.session.equal?(session) && sound.name == track
           existing = session.knob_named(kname)
-          # (another sound's of that name, which other tracks still read: this
-          # one makes its own)
-          existing = nil if sound && existing&.sound && !sound.table[kname].equal?(existing)
+          existing = sound.usable(kname, existing) if sound
           # (a knob the loading document's knob line made keeps its line's
           # value and spec: .owning)
           if existing && owned?(kname)
-            existing.of_track = true unless sound || existing.sound
+            sound ? sound.wants(existing) : existing.of_track = existing.sound.nil?
             return existing
           end
           default = knob_default(param)

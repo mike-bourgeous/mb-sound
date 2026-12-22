@@ -119,11 +119,6 @@ module MB
         # knob lock guards it.)
         attr_reader :table
 
-        # Those of them that were the Session's before ({ name => knob }; #own!):
-        # they go back to it where the line that gave them here is refused or
-        # undone (Sounds#take_sound).
-        attr_reader :taken_in
-
         # +after+ is the sound the track has when it gets this one: a controller
         # a knob of its name follows comes along, and with +cables+ (the same
         # instrument with other settings) its live cables do (#knob_made).
@@ -134,7 +129,7 @@ module MB
           @name = name.to_sym
           @inner = inner
           @table = {}
-          @taken_in = {}
+          @wanted = nil # (see #wants)
           @after = after
           @keeps_cables = cables
           @overrides = {}
@@ -177,14 +172,50 @@ module MB
         # one before.
         def made!
           @after = nil
+          take_in!
+        end
+
+        # True while it is built, before its line is accepted (#made!).
+        def aside? = !@after.nil?
+
+        # The knob +k+ of name +n+ that a build of this sound goes on with, or
+        # nil where it makes its own: a set document's line, and the Session's
+        # knobs once the sound is the track's.  Another sound's of the name, and
+        # one of the user's while this sound is built aside (it is there again
+        # when the line is undone), aren't.
+        def usable(n, k)
+          return k if k.nil? || @table[n].equal?(k)
+          return nil if k.sound || aside? && !Arrangement::TrackKnobs.owned?(n)
+          k
+        end
+
+        # A build of this sound reads knob +k+ as one of its own (its panel's, from
+        # a set document's line): #take_in! takes it.
+        def wants(k)
+          @lock.synchronize { (@wanted ||= []) << k } unless k.sound
+          k
+        end
+
+        # The Session's knobs that are cells of this sound (a set document's lines
+        # for it, a bound number, one of the user's that its code reads) are its
+        # own from here: called once a build of it is accepted.
+        def take_in!
+          prefix = "#{@name}/"
+          wanted = @lock.synchronize { @wanted.tap { @wanted = nil } } || []
+          @session.loose_knobs.each { |k|
+            next unless k.name.to_s.start_with?(prefix) && !k.of_track
+            @session.own_knob(k, self) if k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
+          }
           self
         end
 
         # Knob +k+ is new in this sound (Session#knob): it follows the
-        # controller the knob of its name followed in the sound before, and its
-        # live cables ride on it too when the instrument is the same.
+        # controller the knob of its name followed in the sound before (or the
+        # user's of that name), and its live cables ride on it too when the
+        # instrument is the same.
         def knob_made(k)
-          was = @after&.table&.[](k.name) or return k
+          return k unless @after
+          was = @after.table[k.name] || @session.loose_knob(k.name) or return k
           k.take_controller(was)
           return k unless @keeps_cables
           was.cables.each { |cb| copy_cable(cb, k) }
@@ -200,7 +231,7 @@ module MB
           mine = if cb.member?
                    GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k)).attach_unbuilt!
                  else
-                   GraphNode::Knob::Cable.new(name: cb.name, source: cb.source, amount: amount, curve: cb.curve)
+                   GraphNode::Knob::Cable.new(name: cb.name, source: cb.origin, amount: amount, curve: cb.curve)
                  end
           k.add_cable(mine)
           mine.defined = cb.defined
@@ -393,7 +424,7 @@ module MB
         # review of knobs-exact-route-1, finding 4).  Nothing when that is
         # done already.
         def abandon_build
-          prior = @lock.synchronize { @prior.tap { @prior = @seen = nil } } or return
+          prior = @lock.synchronize { @wanted = nil; @prior.tap { @prior = @seen = nil } } or return
           restore_sound(prior)
         end
 
@@ -1519,7 +1550,7 @@ module MB
           heads = kit ? paths.map { |q| q.to_s[/\A[^\/]+/] }.uniq : []
           names.each do |n|
             k = @session.knob_named(n.to_sym) or next
-            own!(k) # (a line of this sound's, whatever comes to read it)
+            @session.own_knob(k, self) unless k.sound || k.of_track # (a line of this sound's, whatever comes to read it)
             next if k.cell || read.include?(k.name) || Arrangement::TrackKnobs.written_value(k)
             next if kit && !heads.include?(n.delete_prefix("#{@name}/")[/\A[^\/]+/])
             not_placed!(n.to_sym, k.typed_text, k.latest_value, why: 'names nothing the sound has built')
@@ -2285,7 +2316,9 @@ module MB
         # effects or its clip stays while its sounds change, so its cell is in
         # whichever is there (Sounds::TrackSound).
         def panel_cell(k)
-          return if k.cell || (k.sound && !k.sound.equal?(self))
+          return if k.sound && !k.sound.equal?(self)
+          # (the cell of a build that was refused is nobody's)
+          return if k.cell && (k.sound || k.of_track || k.cell.container.equal?(self))
           return unless k.name.to_s.start_with?("#{@name}/")
           w = Arrangement::TrackKnobs.written_value(k)
           # (a knob deeper than the panel's top level is the panel's only
@@ -2294,17 +2327,6 @@ module MB
 
           w = k.latest_value if w.nil?
           k.cell = GraphNode::Knob::Cell.new(container: k.of_track ? Sounds::TrackSound.new(session: @session, name: @name) : self, path: k.name, kind: :panel, written: w, defined: w)
-          own!(k)
-        end
-
-        # Knob +k+, the Session's until now (a set document's line for one of
-        # this sound's numbers, a knob of the user's that its code reads), is
-        # this sound's: from the line that makes it the track's, while it is
-        # built aside (Sounds#with_new_sound).
-        def own!(k)
-          return k if k.sound || k.of_track
-          @session.adopt_knob(k, self)
-          k
         end
 
         # Stands for the place of a choice a list no longer has.
@@ -2317,10 +2339,7 @@ module MB
         def cell(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
-          k = @session.knob_named(kname)
-          # (one of another sound: this one makes its own)
-          k = nil if k&.sound && !@table[kname].equal?(k)
-          k ||= twin_line(path, kname)
+          k = usable(kname, @session.knob_named(kname)) || twin_line(path, kname)
           if k
             c = k.cell
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
@@ -2339,7 +2358,6 @@ module MB
               if at.nil?
                 k.start_at(written)
                 k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
-                own!(k)
                 not_placed!(kname, was.inspect, k.latest_value, why: "isn't one of its choices any more (#{param.range.map(&:inspect).join(', ')})")
                 return k
               end
@@ -2366,7 +2384,6 @@ module MB
               # unnamed node's too when the set saved the track designed,
               # ux-test of live knobs M3, bugs 2-3)
               k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
-              own!(k)
               @lock.synchronize { @made[path] = :saved if @made }
               return k
             end
@@ -2423,7 +2440,6 @@ module MB
         def mismatch!(k, kname, path, param, written, saved, kind, base)
           was = k.latest_value
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
-          own!(k)
           retype(k, param, written)
           fit!(k, written)
           @session.turn(kname, written) unless same?(was, written)
@@ -2604,9 +2620,7 @@ module MB
         # it; Arrangement#track), unless `design` opened it.
         def forget_container(name)
           name = name.to_sym
-          return if @containers_lock.synchronize { @container_tracks.include?(name) }
-          c = newest_sound!(name, nil)
-          give_back_knobs(c) if c
+          newest_sound!(name, nil) unless @containers_lock.synchronize { @container_tracks.include?(name) }
         end
 
         # Takes the container named +name+ out, designed or not (#untrack:

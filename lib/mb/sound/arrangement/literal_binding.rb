@@ -1090,7 +1090,7 @@ module MB
           entry = rebuild_track(tr, point, fade, carry: true) if playing
           @session.note_undo_extra(self, before, undo_state)
         }
-        @session.container_track(name)&.panel_scan
+        @session.container_track(name)&.then { |c| c.panel_scan; c.take_in! }
         return entry && @session.journal[entry.seq] if playing
 
         "bind #{name.inspect}: #{t.param} is knob #{kname.inspect} (#{name} isn't playing: its next launch plays it)"

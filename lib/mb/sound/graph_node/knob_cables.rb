@@ -29,6 +29,7 @@ module MB
 
           def initialize(name:, source:, amount:, curve:, defined: false)
             @name = name.to_sym
+            @origin = source
             @source = source.get_sampler
             @amount = amount
             @curve = curve
@@ -39,6 +40,11 @@ module MB
             @target = 1.0
             @buf = nil
           end
+
+          # The node it was wired from: another cable from it reads a branch of
+          # its own, in step with this one's (@source; a sampler of that would
+          # take this one's samples).
+          attr_reader :origin
 
           # True while it moves the knob (or fades out).
           def on? = @on

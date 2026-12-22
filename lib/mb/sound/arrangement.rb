@@ -655,6 +655,9 @@ module MB
           tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || old&.clip, lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
                                          fx: kept)
         }
+        # (accepted: what the build made of the Session's knobs is its sound's; a
+        # new sound's with its command: Session::Sounds#take_sound)
+        @session.container?(name)&.take_in! unless sound
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
         graph_container(name, graph) if graph && !patch
         # (an armed track's monitor and a cued track's copy are rebuilt by
@@ -2371,7 +2374,7 @@ module MB
           playing = carry ? @session.timeline_nodes_of(tr.name).grep(MIDI::ClipSource).flat_map { |n| [n.ring_clip, n.pending_clip, n.clip].compact } : []
           sound = @session.container?(tr.name)&.sound_state if numbers
           graph = Sampler::Reach.covering(playing) { landing_builds(tr.name, time) { build_patch(tr, clip, carry) } }
-          container = @session.container?(tr.name)
+          container = @session.container?(tr.name)&.take_in!
           @mutex.synchronize { (@built ||= {})[tr.name] = graph }
           set_ahead(tr, graph)
           time = early(tr, musical) # (an attack lead is measured on the new graph)
