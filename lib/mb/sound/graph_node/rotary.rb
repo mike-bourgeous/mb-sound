@@ -111,8 +111,7 @@ module MB
           mix = BlendMethods.amount(GraphNode.build_setting(mix)) unless mix.nil?
 
           raise ArgumentError, "rotary doppler: #{doppler} reaches past the tail" if CENTER + HORN_DOPPLER * doppler > TAIL / 2
-          cells = EffectSection.new(self, :rotary, input)
-          cells.off(:speed, 'a fixed speed: write speed: knob(:speed) to switch it as it plays') unless speed.respond_to?(:sample)
+          cells = EffectSection.new(RotarySettings, :rotary, input)
           crossover = cells.live(:crossover, crossover)
           horn_level = cells.live(:horn, horn_level)
           drum_level = cells.live(:drum, drum_level)
@@ -121,6 +120,19 @@ module MB
           zero = 'at 0 the rotors are built without it'
           doppler == 0 ? cells.off(:doppler, zero) : doppler = cells.live(:doppler, doppler)
           tremolo == 0 ? cells.off(:tremolo, zero) : tremolo = cells.live(:tremolo, tremolo)
+          word = GraphNode.build_setting(s[:speed]) unless speed.respond_to?(:sample)
+          rotors = nil
+          if doppler == 0 && tremolo == 0 then cells.off(:speed, 'without doppler and tremolo no turning is heard')
+          elsif word.is_a?(Symbol) && cells.live?
+            speeds = ->(w) { SPEEDS[w] == :stop ? [0.0, 0.0] : [HORN_SPEEDS, DRUM_SPEEDS].map { |slow, fast| slow + (fast - slow) * SPEEDS[w] } }
+            rotors = speeds.(word).zip([HORN_SPEEDS, DRUM_SPEEDS], [HORN_RAMP, DRUM_RAMP]).map { |hz, (slow, fast), (up, down)|
+              RotorSpeed.new(hz, rise: (fast - slow) / (up * ramp), fall: (fast - slow) / (down * ramp), sample_rate: sample_rate)
+            }
+            of = { chorale: :slow, tremolo: :fast }[word]
+            cells.unplaced(:speed) if of
+            cells.hand(:speed, of || word) { |w| rotors.zip(speeds.(w)) { |r, hz| r.turn(hz) } }
+          elsif !word.nil? then cells.off(:speed, "a number between the words: write speed: knob(:speed, #{speed}) to turn it as it plays")
+          end
           part = ->(setting, scale) { setting.is_a?(Numeric) ? scale * setting : cells.derive(setting) { |v| v * scale } }
 
           l, r = StereoDelayMethods.sides(input, 'rotary')
@@ -133,8 +145,8 @@ module MB
           lo, hi = split(mono, crossover)
           mics = [0.0, spread]
 
-          horn = rotor(hi, speed, HORN_SPEEDS, HORN_RAMP, ramp, part.(doppler, HORN_DOPPLER), part.(tremolo, HORN_AM), mics, sample_rate, 'horn', cells)
-          drum = rotor(lo, speed, DRUM_SPEEDS, DRUM_RAMP, ramp, part.(doppler, DRUM_DOPPLER), part.(tremolo, DRUM_AM), mics, sample_rate, 'drum', cells)
+          horn = rotor(hi, rotors ? rotors[0] : speed, HORN_SPEEDS, HORN_RAMP, ramp, part.(doppler, HORN_DOPPLER), part.(tremolo, HORN_AM), mics, sample_rate, 'horn', cells)
+          drum = rotor(lo, rotors ? rotors[1] : speed, DRUM_SPEEDS, DRUM_RAMP, ramp, part.(doppler, DRUM_DOPPLER), part.(tremolo, DRUM_AM), mics, sample_rate, 'drum', cells)
           # (sums that read every input to the end: both bands of the
           # crossover end on one frame, and a Mixer stopping at its first
           # ended input left the other band unread)
@@ -195,6 +207,7 @@ module MB
         # (linear in Hz, starting at the slow speed).
         def self.rotor_rate(speed, slow, fast, ramps, sample_rate)
           return 0.0 if speed == :stop
+          return speed if speed.is_a?(RotorSpeed)
           return slow + (fast - slow) * speed if speed.is_a?(Numeric)
 
           rise = (fast - slow) / ramps[0]
@@ -207,6 +220,76 @@ module MB
         def self.rotation(rate, phase, sample_rate)
           return Math.cos(2 * Math::PI * (phase - 0.25)).constant if rate.is_a?(Numeric) && rate == 0
           ModulationLfo.tone(rate, shape: :sine, phase: phase, sample_rate: sample_rate, what: 'rotary')
+        end
+
+        # A rotor's speed in Hz: a Constant that glides, at most +rise+ and
+        # +fall+ Hz per second, to each speed it is given.  Settled it is
+        # its number (GraphNode::Held), so a fixed speed plays as the number
+        # does; one given before the first block is where it starts.
+        class RotorSpeed < Constant
+          node_traits memory: :short
+
+          def initialize(hz, rise:, fall:, sample_rate:)
+            super(hz, smoothing: false, sample_rate: sample_rate)
+            @glide = Filter::LinearFollower.new(sample_rate: sample_rate, max_rise: rise, max_fall: fall)
+            @target = nil # (the speed it glides to, or nil: settled)
+            @started = false
+          end
+
+          # (its number moves as it plays, and is no node's)
+          def sources = {}
+
+          # Turns to +hz+ from the next block on.
+          def turn(hz)
+            @glide.reset(@constant) if @target.nil?
+            @target = @started ? hz : nil
+            @constant = hz unless @started
+            hold
+          end
+
+          def plan_param(count)
+            @started = true
+            return @held = @constant.to_f if @target.nil?
+
+            @held = nil
+            goal = Numo::SFloat.new(count).fill(@target)
+            landing = goal[0]
+            out = @glide.process(goal)
+            if (@constant = @glide.peek) == landing
+              @constant = @target
+              @target = nil
+              hold
+            end
+            out
+          end
+
+          def sample(count)
+            return nil if count == 0
+            v = plan_param(count)
+            v.is_a?(Numeric) ? steady_buffer(count) : v
+          end
+
+          def at_rate(rate)
+            @glide.sample_rate = rate
+            super
+          end
+          alias sample_rate= at_rate
+
+          def plan_snapshot = [@constant, @target, @glide.peek, @started]
+
+          def plan_restore(snapshot)
+            @constant, @target, at, @started = snapshot
+            @glide.reset(at)
+            hold
+          end
+
+          private
+
+          # Tells plans whether it holds (Constant#plan_param_state).
+          def hold
+            @param_state[0] = @target.nil? ? 1 : 0
+            @param_state[1] = @constant.to_f
+          end
         end
 
         # The +speed+ setting as 0..1 (a number), :stop, or a node of 0..1.

@@ -38,7 +38,7 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
   end
 
   def track(code) = ->(_ = nil) { MB::Sound.track(:x, SettingStates::RIFF.call, &code) }
-  def effect(&patch) = SettingStates.code(SettingStates::Example.new(holder: nil, key: nil, patch: patch, after: true, silent: {}, leaves: {}))
+  def effect(&patch) = SettingStates.code(SettingStates::Example.new(holder: nil, key: nil, patch: patch, after: true, silent: {}, leaves: {}, fixed_rate: false))
   def cells(s) = s.container?(:x).entries.filter_map { |p, e| [p, e.knob.latest_value] if e.knob&.cell }.to_h
   def saved(s) = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'm5') }
 
@@ -135,6 +135,50 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
       expect((a - b).abs.max).to be > 0.05, name.to_s
       expect((turned - a).abs.max).to be < 1e-6, name.to_s
     end
+  end
+
+  it "glides a rotor to each speed at its ramp, and holds that speed's exact number there" do
+    r = MB::Sound::GraphNode::Rotary::RotorSpeed.new(0.8, rise: 59.0, fall: 30.0, sample_rate: 48000)
+    r.turn(0.67)
+    expect(r.plan_param(800)).to eq(0.67) # (nothing played yet: it starts there)
+    r.turn(6.7)
+    up = Array.new(8) { r.plan_param(800) }
+    moving = up.grep(Numo::NArray).flat_map(&:to_a)
+    expect(moving.each_cons(2).map { |x, y| y - x }.max).to be_within(1e-6).of(59.0 / 48000)
+    expect(moving.length).to be_within(800).of((6.7 - 0.67) / 59.0 * 48000)
+    expect(up.last).to eql(6.7)
+    expect([r.plan_param_state[0], r.plan_param_state[1]]).to eq([1, 6.7])
+    r.turn(0.0)
+    r.turn(6.7)
+    expect(r.sample(100).to_a.uniq).to eq([6.7.to_f.then { |x| Numo::SFloat[x][0] }])
+  end
+
+  it 'turns a rotary by its words, and says why a number does not' do
+    code = ->(w) { effect { |x| x.rotary(speed: w, ramp: 0.05) } }
+    _, slow = played(40, &track(code.(:slow)))
+    s, turned = played(40) { |x| track(code.(:chorale)).(x); x.turn(:'x/rotary/speed', :fast) }
+    expect((turned - slow).abs.max).to be > 0.01
+    expect(s.container?(:x).to_ruby).to include('speed: :fast')
+    s, = played(&track(code.(0.3)))
+    expect { s.turn(:'x/rotary/speed', :fast) }.to raise_error(ArgumentError, /a number between the words: write speed: knob\(:speed, 0\.3\)/)
+    s, = played(&track(effect { |x| x.rotary(speed: MB::Sound.knob(:speed, 0.3)) })) # (what it suggests)
+    expect { s.turn(:speed, 1) }.not_to raise_error
+  end
+
+  it "turns a reverb's shifts from 0 as from a number, and says why a list, a Range, and the cuts don't" do
+    code = ->(**o) { effect { |x| x.reverb(room_size: 0.2, decay: 0.4, **o) } }
+    _, written = played(20, &track(code.(shift: 7.3, diffusion_shift: 0.7)))
+    _, turned = played(20) { |x| track(code.()).(x); x.turn(:'x/reverb/shift', 7.3, smooth: 0); x.turn(:'x/reverb/diffusion_shift', 0.7, smooth: 0) }
+    _, without = played(20, &track(code.()))
+    expect((written - without).abs.max).to be > 0.01
+    expect((turned - written).abs.max).to be < 1e-6
+    s, = played(&track(code.(shift: 14..26, diffusion_shift: [2, -2], low_cut: 90)))
+    expect { s.turn(:'x/reverb/shift', 3) }.to raise_error(ArgumentError, /its own shift in the code \(a Range\): write one number/)
+    expect { s.turn(:'x/reverb/diffusion_shift', 3) }.to raise_error(ArgumentError, /\(an Array\)/)
+    %i[low_cut shift_low_cut].each { |n| expect { s.turn(:"x/reverb/#{n}", 50) }.to raise_error(ArgumentError, /highpass: cuts the loops' bass as it plays/) }
+    expect { s.turn(:'x/reverb/shift_dc_block', 9) }.to raise_error(ArgumentError, /built into the loops/)
+    # (what the message suggests)
+    expect { played(&track(effect { |x| x.reverb(room_size: 0.2, shift: [MB::Sound.knob(:up, 3, range: 0..9), -2]) })) }.not_to raise_error
   end
 
   it 'gives a delay the library wires for itself no knobs' do
