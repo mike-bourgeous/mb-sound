@@ -22,6 +22,7 @@
 #   anthem_lead  a centered saw in a wide wall, scooping into each note
 #   drop_pluck   a snappy wide saw pluck; the wheel holds the filter open
 #   chord_riser  hold the chord you will land on: it climbs there in 2 bars
+#   dub_siren    hold one note, ride the wheel: a sound-system siren with echoes
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -332,6 +333,32 @@ module MB::Sound
           cut = (rise + v.mod * 0.3).around(v.keytrack.around(k[:cutoff], 0.7.oct), 5.oct).aclip(20, 17000)
           (saws + air).lp4(cut, resonance: 0.25) * chop * v.amp_env(0.05, 0, 1, k[:release], gm: false) * (rise * 0.7 + 0.3)
         }.filter(:highpass, cutoff: 150, quality: 0.7)
+      },
+    },
+
+    dub_siren: {
+      about: 'A sound-system siren: a hollow tone swinging up and down around the note, from a wail to a two-tone alarm, with ' \
+             'dark ping-pong echoes; the mod wheel speeds the swing up to eight times, and aftertouch opens the filter.  Hold ' \
+             'one note and ride the wheel',
+      tags: %i[lead dub echo alarm mono],
+      knobs: {
+        rate: [3.0, 0.1..20.0, 'Swings per second with the mod wheel down (up: eight times)'],
+        depth: [5.0, 0.0..24.0, 'Semitones it swings either side of the note'],
+        shape: [0.0, 0.0..1.0, 'The swing: 0 a wail (triangle), 1 two tones (square)'],
+        cutoff: [2500.0, 400.0..12000.0, 'Lowpass cutoff in Hz (velocity moves it about an octave)'],
+        echo: [0.35, 0.0..0.9, 'Level and feedback of the dotted-eighth echoes (0: dry)'],
+        release: [0.15, 0.01..3.0, 'Release in seconds'],
+      },
+      build: ->(midi, k) {
+        siren = synth(midi, voices: 1) { |v|
+          swing = v.lfo(k[:rate] * 2 ** (v.mod * 3), shape: :triangle, sync: :key)
+          turn = swing * (1 - k[:shape]) + (swing * 20).aclip(-1, 1) * k[:shape]
+          f = v.hz.glide(0.08).transpose(turn * k[:depth])
+          cut = (k[:cutoff] * 2 ** (v.velocity * 1.5 - 1.1 + v.aftertouch * 2)).aclip(20, 18000)
+          (f.square.free * 0.5 + f.triangle.free * 0.6).lp4(cut, resonance: 0.3).named('filter') * v.amp_env(0.004, 0.2, 0.9, k[:release], gm: false)
+        }
+        echoes = siren.ping_pong(3.n16, feedback: k[:echo], wet: 1, dry: 0).filter(:lowpass, cutoff: 2600).filter(:highpass, cutoff: 350)
+        siren + echoes * k[:echo]
       },
     },
   }.freeze
