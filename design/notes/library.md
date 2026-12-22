@@ -419,6 +419,27 @@ Starting points for tuning presets by hand: the synth sounds that came out of co
 - **Names the library refuses**: a knob named `open` saves but never loads (forbidden in graph documents; such an entry is missing from `L.inst`, listed only in `Index#problems`); an effect param named `input` collides with the effect document's input (the bus's gain is `drive`); `fifth_pad` is bin/synths/fifth_pad.rb's method (the pad is `low_fifth_pad`).  No guard catches these (Open and deferred).
 - Not in the library: gong_hit ("I don't think I'd include this one").
 
+### Jungle voices
+
+Instruments for jungle, liquid drum & bass, and late-90s game music (library-pack-1, 2026-12-21; "build out the library instruments ... to play with across instrument categories"), each doing what no earlier entry does.  `bin/synths/jungle_voices.rb` holds them in one table (`JUNGLE_VOICES`: about, tags, voices, level, knobs as `[default, range, description]`, `build` a voice, `after` what the sum goes through), saved through `LIBRARY_PATCH_TABLES`; the table's level is the library level, so they have no LIBRARY_LEVELS rows.
+
+| preset | what is new in it | knobs | playing it |
+|---|---|---|---|
+| dawn_pad | three saws a note, each note's filter climbing while held | cutoff bloom rise detune width attack release | velocity, wheel, aftertouch open it |
+| string_machine | a free-running saw and its octave through a three-phase ensemble (`string_ensemble`: 0.62 and 6.1 Hz sweeps a third of a cycle apart, around 8 ms) | octave ensemble cutoff attack release | velocity, wheel, aftertouch open it |
+| crystal_pad | an FM chime and tuned air at the strike over a wavetable body that swells in | chime air color width attack release | the wheel and aftertouch make the body glassy |
+| glass_bell | FM at three times the note, so the strike is glassy and in tune | bright tick shimmer width decay release | velocity and the wheel brighten it |
+| velvet_keys | an electric piano whose held notes bloom into strings an octave up | bark halo swell cutoff decay release | the wheel deepens the tremolo, aftertouch opens the strings |
+| steel_pan | upper partials that bloom after the strike | bright thunk roll width decay release | the wheel rolls the mallets and holds the note |
+| rave_stab | one key plays a chord, a fifth to a minor ninth on a knob | chord cutoff reso fenv decay release grit | velocity, wheel, aftertouch open it |
+| hoover | two swirling pulses diving onto the note, mono | dive fall swirl cutoff glide attack release | the wheel speeds the swirl, aftertouch opens it |
+| bamboo_flute | breath in bands at the note's harmonics, a chiff, a scoop, overblowing, mono | breath chiff scoop vibrato cutoff attack release | hard notes and aftertouch overblow, the wheel deepens the vibrato |
+| fretless_bass | a filter that plucks, closes, and opens again (the mwah), over a sine the filter leaves alone, mono | cutoff mwah sub glide decay release | the wheel is finger vibrato, aftertouch opens it |
+
+- **`MB::Sound.played_cutoff`** gives each filter its cutoff: cables (`#around`) for the keys, velocity around 0.75, the mod wheel, and aftertouch, so the inspector shows each as an amount.
+- **A cable's amount needs a unit.**  `env.around(cut, k[:mwah] * 2.4)` moves the cutoff by 2.4 Hz: a product of a knob has no unit, so the cable is linear.  The knob still turned and still changed the sound (its resonance), so "every knob changes the sound" passed; the spec now measures the movement each description promises.  Give the knob a unit (`JUNGLE_VOICE_UNITS`, `constant(unit: 'oct')`) or the cable a curve (`curve: :pitch`).
+- **A patch that reads a controller outside its voices** wraps its source in one `Notes.new(midi)`: a document saved with a bare `midi.mod` loads for a `Notes` and refuses a clip.
+
 ### Rules learned
 
 - `from_preset` is the builder wherever a class's `preset` built from a preset (Envelope, ModalResonator, Mastering, and an Envelope subclass inheriting it), so one class method never means two things by argument shape.
