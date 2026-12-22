@@ -215,7 +215,7 @@ module MB
         # stay in range by themselves.
         def settings(h, name)
           SETTINGS.fetch(name).to_h { |k, (range, _, unit, _)|
-            v = Drums.plain(h[k], unit)
+            v = Drums.plain(h[k], unit, name: "#{name} #{k}".tr('_', ' '))
             v = v.clamp(range.begin, range.end) if v.is_a?(Numeric)
             v = v.aclip(range.begin, range.end) if !v.is_a?(Numeric) && (%i[full vary].include?(k) || k == :tune && unit == 'Hz')
             [k, v]

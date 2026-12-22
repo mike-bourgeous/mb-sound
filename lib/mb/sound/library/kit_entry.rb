@@ -159,8 +159,9 @@ module MB
         # 0.3, and `weight: 3.db` 3.0 for a setting in dB.  A level's
         # Decibels stays the gain it is, an Interval the semitones it is, a
         # tempo length follows the tempo, and a setting without a unit gets
-        # what was given (a level of 4.hz is a 4 Hz tremolo).  Raises ArgumentError for a
-        # value in another unit (200.ms for a decay that is a multiple).
+        # what was given (a level of 4.hz is a 4 Hz tremolo).  Raises
+        # ArgumentError for a value in another unit (200.ms for a decay that
+        # is a multiple).
         def held_numbers(entry, settings)
           typed = ->(x) { x.is_a?(MB::Sound::Decibels) || typed_units(x) }
           return settings unless settings.any? { |_, v| v.is_a?(Hash) && v.any? { |_, x| typed.(x) } }

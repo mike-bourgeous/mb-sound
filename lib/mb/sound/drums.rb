@@ -229,24 +229,29 @@ module MB
       end
 
       # A voice setting's value +v+ as a number or a node in +unit+: a Pitch
-      # in Hz, a Length or Duration in seconds (a Duration follows the
-      # tempo), an Interval in semitones, and a Decibels as its dB for a
-      # setting in 'dB' (else its gain).  An Interval for a setting in Hz
-      # raises (5.st would be 5 Hz), as does a length for a multiple ('x').
-      def plain(v, unit = nil)
+      # in Hz, a Length or Duration in seconds (Durations and nodes in note
+      # lengths follow the tempo; samples count at 48 kHz), an Interval in
+      # semitones, and a Decibels as its dB for a setting in 'dB' (else its
+      # gain).  Raises ArgumentError, calling the setting +name+, for an
+      # Interval for a setting in Hz (5.st would be 5 Hz), a length for a
+      # multiple ('x'), and any other value that isn't the unit's.
+      def plain(v, unit = nil, name: nil)
+        what = name ? "The #{name}" : 'This setting'
         if unit == 'x' && (v.is_a?(Length) || v.is_a?(Sequence::Duration))
-          raise ArgumentError, "This setting is a multiple, not a length (got #{v.inspect}); 1 is as it is, 0.5 half as long"
+          raise ArgumentError, "#{what} is a multiple, not a length (got #{v.inspect}); 1 is as it is, 0.5 half as long"
         end
         case v
         when Interval
-          raise ArgumentError, "This setting is in Hz, not semitones (got #{v.inspect}); a kit's tune: takes semitones" if unit == 'Hz'
+          raise ArgumentError, "#{what} is in Hz, not semitones (got #{v.inspect}); a kit's tune: takes semitones" if unit == 'Hz'
           v.semitones.to_f
         when Pitch then hz(v)
         when Decibels then unit == 'dB' ? v.db_value : v.to_f
-        when Sequence::Duration then Sequence::TempoNode.new(v, mode: :seconds)
         when Length::Seconds then v.fixed? ? v.to_seconds : v.node
         when Length::Samples then v.fixed? ? v.to_seconds : v.node * (1.0 / 48000)
-        else v
+        else
+          v = Sequence::TempoNode.seconds_source(v) if unit == 's'
+          return v if v.is_a?(Numeric) || v.respond_to?(:aclip)
+          raise ArgumentError, "#{what} is #{unit ? "in #{unit}" : 'a plain amount'}: a number, a value in that unit, or a node (got #{v.inspect})"
         end
       end
 
@@ -296,5 +301,6 @@ require_relative 'drums/machine'
 require_relative 'drums/tr909'
 require_relative 'drums/fits'
 require_relative 'drums/kit_settings'
+require_relative 'drums/dnb_kick'
 require_relative 'drums/modeled'
 require_relative 'drums/installed_kits'
