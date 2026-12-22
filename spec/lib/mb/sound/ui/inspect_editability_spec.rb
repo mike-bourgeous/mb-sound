@@ -74,6 +74,12 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:anthem_lead, 'ramp', :phase] => 'unison copy phases',
     [:foghorn, 'lfo', :constant] => 'Notes#lfo internals', [:wobble_bass, 'lfo', :constant] => 'Notes#lfo internals',
     [:chord_riser, 'lfo', :constant] => 'Notes#lfo internals', [:dub_siren, 'lfo', :constant] => 'Notes#lfo internals',
+    # The club voices (library-pack-1): a lead's vibrato, as above; the
+    # width of an echo's spread; the
+    # crossover of mono_below.
+    [:bleep, 'sine', :frequency] => 'vibrato internals', [:bleep, 'sine', :phase] => 'vibrato internals',
+    [:bleep, 'width', :amount] => 'ping_pong spread internals', [:dub_chord, 'width', :amount] => 'ping_pong spread internals',
+    [:rumble, 'highpass', :cutoff] => 'mono_below internals', [:rumble, 'highpass', :quality] => 'mono_below internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells
     # and the LFO's map node is a row of its own: live knobs M3b)
     [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',

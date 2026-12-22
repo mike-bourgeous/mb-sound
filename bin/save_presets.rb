@@ -45,6 +45,7 @@ require_relative 'synths/halftime'
 require_relative 'synths/song_voices'
 require_relative 'synths/drop_voices'
 require_relative 'synths/jungle_voices'
+require_relative 'synths/club_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -130,12 +131,15 @@ module MB::Sound
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
     anthem_lead: 2.9,
+    bleep: -0.6,
     bowed_glass: -2.9,
     braam: -3.2,
     breath_vowel: -0.2,
     cheby_bass: -0.8,
     chord_riser: 1.0, # (where its climb lands with a triad: the held-note phrase stops halfway up)
+    chord_stab: -1.6,
     clack_kit: 4.8,
+    clang: 2.7,
     clean_reese: -3.7,
     color_stab: -1.4,
     digibrass: -3.0,
@@ -148,6 +152,7 @@ module MB::Sound
     dnb_sub: -5.3,
     donk: 3.3,
     drop_pluck: 1.6,
+    dub_chord: 1.0,
     dub_siren: -3.9,
     fm_bass: -0.4,
     fm_bell_piano: -4.8,
@@ -160,9 +165,11 @@ module MB::Sound
     funk_kit: 1.5,
     funk_perc: 5.9,
     funk_talkbox: -1.7,
+    garage_bass: -1.7,
     ghost_voice: -7.7,
     grain_pad: -0.4,
     growl_bass: -3.2,
+    hypno_pluck: 1.8,
     init: -5.0,
     jungle_breaks: 0.9,
     jungle_flute: 8.3,
@@ -172,11 +179,13 @@ module MB::Sound
     jungle_reese: 6.2,
     jungle_sub: 4.4,
     ladder_lead: 0.2,
+    log_drum: -4.5,
     low_fifth_pad: -4.3,
     membrane_thud: 10.0,
     noise_bands: 5.5,
     notch_reese: 0.8,
     nylon_pluck: 5.3,
+    organ_bass: -3.8,
     organ_reso: 0.2,
     partial_keys: -0.7,
     plain_strings: 9.1,
@@ -184,6 +193,7 @@ module MB::Sound
     pwm_strings: -0.3,
     reed_piano: -0.9,
     ring_mod_bell: 0.7,
+    rumble: 2.0,
     scan_pad: -1.1,
     sine_sub: -2.1,
     sq80_chop: -0.5,
@@ -331,6 +341,7 @@ module MB::Sound
     [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
     [DROP_VOICES, :drop_voice, 'bin/synths/drop_voices.rb', :drop_voices_description, :drop_voices_origin],
     [JUNGLE_VOICES, :jungle_voice, 'bin/synths/jungle_voices.rb', :jungle_voices_description, :jungle_voices_origin],
+    [CLUB_VOICES, :club_voice, 'bin/synths/club_voices.rb', :club_voices_description, :club_voices_origin],
   ].freeze
 
   def self.library_preset_names
@@ -408,7 +419,7 @@ module MB::Sound
       MB::Sound.with_seed(0) do
         Dir.chdir(root) do
           midi = Notes.new(LIBRARY_PRESET_MIDI)
-          params = s[:knobs].to_h { |k, (value, range, about)| [k, { value: value, range: range, description: about }] }
+          params = s[:knobs].to_h { |k, (value, range, about, options)| [k, { value: value, range: range, description: about, **options.to_h }] }
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(public_send(builder, midi, name), name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: script, kind: :synth,
