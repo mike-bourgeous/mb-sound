@@ -24,3 +24,5 @@ Musical references inform, never copy: list your choices against the reference. 
 ## After he listens
 
 When he says "listened" or "notes are in", read his notes on the newest sets: act on clear bugs and preferences at once, and turn real decisions into questions.
+
+Reading one note: `marks` (`{ version label in lower case: "good" | "bad" }`) has every version he marked, any number of each; a version not in it was left alone, and all of them bad means none was good.  `verdict` is one word for the whole item: `good` (all good), `same` (no clear difference), `problem` (something's wrong; read the text), else the first good version (its label in lower case, or its role in an item of two).  Notes without `marks` are older, and `verdict` is all there is.  `blind: true` means he marked it without seeing the names.  `letters` (`{ "X": version label in lower case }`) says which version a letter in his text means.
