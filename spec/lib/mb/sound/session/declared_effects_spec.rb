@@ -45,7 +45,7 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
     it "#{e.holder} (#{e.key}, #{i})", render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
       make = track(SettingStates.code(e))
       s, = played(1, &make)
-      list = s.container?(:x).entries.filter_map { |p, x| [p, x.knob.spec, x.knob.cell.written] if x.knob&.cell && p.to_s.match?(%r{\A#{Regexp.escape(e.key)}[/.]}) }
+      list = s.container?(:x).entries.filter_map { |p, x| [p, x.knob.spec, x.knob.cell.written] if x.knob&.cell && p.to_s.match?(%r{\A#{Regexp.escape(e.key)}/[^/]+\z}) }
       expect(list).not_to be_empty
 
       sec = MB::Sound.const_get(e.holder)

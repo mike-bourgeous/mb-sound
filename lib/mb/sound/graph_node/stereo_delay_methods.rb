@@ -169,7 +169,7 @@ module MB
           time = cells.live_time(:time, time)
           feedback = cells.live(:feedback, feedback)
           dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
-          cells.off(:spread, 'the echoes\' width is fixed when it is built')
+          spread = cells.live(:spread, spread)
           cuts = StereoDelayMethods.cut_filters(low_cut, high_cut, l.sample_rate, 'ping_pong')
 
           if input == :stereo && !l.equal?(r)
@@ -258,13 +258,7 @@ module MB
           left = cells.live_time(:left, left)
           right = cells.live_time(:right, right)
           fbs = StereoDelayMethods.per_side(cells.live_side(:feedback, feedback), :feedback)
-          if level.is_a?(Numeric) && pan != [-1, 1]
-            # (one matrix of numbers holds both: apart they round otherwise)
-            cells.off(:level, 'with pan: it is part of the pan\'s fixed gains')
-          else
-            level = cells.live_side(:level, level)
-          end
-          levels = StereoDelayMethods.per_side(level, :level)
+          levels = StereoDelayMethods.per_side(cells.live_side(:level, level), :level)
           dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
           lows = StereoDelayMethods.per_side(low_cut, :low_cut)
           highs = StereoDelayMethods.per_side(high_cut, :high_cut)
@@ -283,7 +277,7 @@ module MB
           )
           StereoDelayMethods.hand_network(cells, net, low_cut, high_cut, interpolation)
 
-          wet_sides = StereoDelayMethods.pan_echoes(net.taps, levels, pan, pan_law)
+          wet_sides = StereoDelayMethods.pan_echoes(net.taps, levels, pan, pan_law, cells: cells)
           cells.built(StereoDelayMethods.wet_dry([l, r], wet_sides, dry: dry, wet: wet, mix: mix, law: mix_law, cells: cells))
         end
         alias stereo_delay dual_delay
@@ -447,10 +441,10 @@ module MB
         # echo on both channels of a stereo law's matrix).  Number positions
         # make one ChannelMixer::Matrix reading both taps (none for hard
         # left and right at level 1), node positions a Balance per echo.
-        def self.pan_echoes(taps, levels, pan, law)
+        def self.pan_echoes(taps, levels, pan, law, cells: nil)
           if pan.all? { |p| p.is_a?(Numeric) }
             echoes = taps
-            if levels.all? { |v| v.is_a?(Numeric) }
+            if levels.all? { |v| v.is_a?(Numeric) || v.is_a?(BuilderSection::Setting) }
               gains = levels
             else
               echoes = taps.each_with_index.map { |tap, t| Chorus.scale(tap, levels[t]) || tap * 0 }
@@ -458,7 +452,11 @@ module MB
             end
             cols = pan.each_with_index.map { |p, t|
               m = ChannelMixer::PanLaws.stereo(law, p.to_f)
-              [(m[0][0] + m[0][1]) * gains[t], (m[1][0] + m[1][1]) * gains[t]]
+              [m[0][0] + m[0][1], m[1][0] + m[1][1]].map { |g|
+                next g * gains[t] if gains[t].is_a?(Numeric)
+                # (a live level: each number of the matrix worked out from it)
+                g == 0 ? 0 : cells.derive(gains[t]) { |v| v * g }
+              }
             }
             matrix = [[cols[0][0], cols[1][0]], [cols[0][1], cols[1][1]]]
             return echoes if matrix == [[1, 0], [0, 1]]
