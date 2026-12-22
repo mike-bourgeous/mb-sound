@@ -759,7 +759,7 @@ module MB
             if shared && shared.key?(op.source)
               # Read once for every installation sharing it (a Synth's
               # lanes; see SharedInputs)
-              buf = shared[op.source]
+              buf = @installation.shared.read(op.source, op.handles)
               read << buf
               @via_shared[i] = true
             elsif (direct = @direct[i])

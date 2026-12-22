@@ -128,16 +128,54 @@ module MB
           @cables || []
         end
 
+        # Member cables built for this knob that wait to land (for a later
+        # bar): a voice built meanwhile gets their lanes too
+        # (Session::Container#wire_member_cables), and their amounts' knobs
+        # are kept.
+        def waiting_cables
+          @lock.synchronize { @waiting_cables.dup } || []
+        end
+
+        # Notes that +cable+ waits to land, until #cable_done.
+        def cable_waiting(cable)
+          @lock.synchronize { @waiting_cables = [*@waiting_cables, cable].uniq(&:__id__) }
+        end
+
+        # +cable+ landed, or was canceled (MemberCable#cancel!).
+        def cable_done(cable)
+          @lock.synchronize {
+            @waiting_cables = @waiting_cables&.reject { |c| c.equal?(cable) }
+            @waiting_cables = nil if @waiting_cables&.empty?
+          }
+        end
+
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
-          cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
+          # (listed before it goes into the voices: two wires of one source
+          # for the same bar leave nothing of the second there, and a voice
+          # being built on another thread finds it waiting or listed)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
             cable.wired ||= (@cables_wired = (@cables_wired || 0) + 1)
             @cables = (@cables || []) + [cable]
             cables_changed
           }
+          begin
+            cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
+          rescue StandardError
+            # (refused by a voice, inside `.oversample`: left listed, it
+            # went into the voices as the track's code was run again)
+            @lock.synchronize {
+              @cables = (@cables || []).reject { |c| c.equal?(cable) }
+              @cables = nil if @cables.empty?
+              cables_changed
+            }
+            raise
+          end
           cable
+        rescue StandardError
+          cable.cancel! if cable.member? # (it waits no longer)
+          raise
         end
 
         # Removes the cable named +cname+, returning it (nil if none).
@@ -171,15 +209,17 @@ module MB
         # others in the order they were wired.
         def put_back_cable(cable, was)
           on, defined, muted = was
-          cable.attach! if cable.member? && !cable.attached?
-          @lock.synchronize {
+          later = @lock.synchronize {
             next if @cables&.any? { |c| c.equal?(cable) || c.name == cable.name }
             cable.muted = !!muted
             cable.on = on
             cable.defined = defined
             @cables = ((@cables || []) + [cable]).sort_by { |c| c.wired || 0 }
             cables_changed
+            @cables.drop_while { |c| !c.equal?(cable) }.drop(1)
           }
+          # (listed first, and in its place among them: #restore_cables)
+          cable.attach!(inside: later || []) if cable.member? && !cable.attached?
           self
         end
 
@@ -203,12 +243,14 @@ module MB
         def restore_cables(state)
           # (member cables wire their lanes in and out: Knob::MemberCable)
           (@cables || []).each { |c| c.detach! if c.member? && c.attached? && state.none? { |x, _, _| x.equal?(c) } }
-          state.each { |c, _, _| c.attach! if c.member? && !c.attached? }
           @lock.synchronize {
             @cables = state.map { |c, on, defined, muted| c.muted = !!muted; c.on = on; c.defined = defined; c }
             @cables = nil if @cables.empty?
             cables_changed
           }
+          # (listed first: each finds the lanes the ones before it took, and
+          # goes in its place among the others, the ones after it inside)
+          state.each_with_index { |(c, _, _), i| c.attach!(inside: state.drop(i + 1).map(&:first)) if c.member? && !c.attached? }
         end
 
         # Undo of a command that wired or unwired (Session#note_undo_extra

@@ -20,7 +20,9 @@ RSpec.describe('MB::Sound::Session::Container::SharedLane') do
       voice.is_a?(Symbol) ? MB::Sound.track(:x, clip, MB::Sound::L.inst.public_send(voice)) : MB::Sound.track(:x, clip, &voice)
       MB::Sound.bg(:x) unless over
     end
-    synths = s.container(:x).synths.sort_by(&:__id__).last(1)
+    # (those that play or will)
+    held = s.send(:held_synths, kept: false)
+    synths = s.container(:x).synths.select { |syn| held.key?(syn) }
     lanes = synths.map { |syn|
       syn.lane_graphs.map { |g|
         g.grep(MB::Sound::GraphNode::Declared).map { |n|

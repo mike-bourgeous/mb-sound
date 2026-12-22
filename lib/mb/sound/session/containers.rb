@@ -740,7 +740,9 @@ module MB
           end
           keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
           adopt_keyed(keys, replan: false, order: order, shared: shared)
-          wire_member_cables(synth, idx, order)
+          # (adopting gave a filter's plain input a strip with a level)
+          strips = order.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
+          wire_member_cables(synth, idx, order | strips)
         end
 
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
@@ -758,15 +760,16 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
-              at = [node, pname]
-              kn.cables.each do |cb|
-                next unless cb.member? && cb.attached?
+              at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
+              waiting = kn.waiting_cables
+              # (one that lands meanwhile is attached by now)
+              late = waiting.reject { |cb| cb.prepare_more(*at) }
+              (kn.cables + late).uniq.each do |cb|
                 # (one that leaves with the sound still playing)
                 next if @session.cable_leaving?(kn, cb)
 
-                # (a second cable on the knob nests around the first: on its map node's base)
-                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
-                at = [l.map, :base] if l
+                # (a second cable on the knob goes inside the first's map node: MemberCable#place)
+                cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
               end
             end
           end

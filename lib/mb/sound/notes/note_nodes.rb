@@ -101,8 +101,7 @@ module MB
           super(stream, notes: notes, sample_rate: sample_rate)
           @marks = marks
           @chase = chase
-          first = stream.first_note
-          @number = first ? marked_number(first) : DEFAULT_NUMBER
+          first_value
           @node_type_name = 'Notes Number'
         end
 
@@ -118,6 +117,11 @@ module MB
         end
 
         private
+
+        def first_value
+          first = @stream.first_note
+          @number = first ? marked_number(first) : DEFAULT_NUMBER
+        end
 
         def level
           @number
@@ -155,7 +159,7 @@ module MB
       class Velocity < NoteNode
         def initialize(stream, notes: nil, sample_rate: 48000)
           super
-          @velocity = stream.first_note&.velocity.to_f
+          first_value
           @node_type_name = 'Notes Velocity'
         end
 
@@ -164,6 +168,10 @@ module MB
         end
 
         private
+
+        def first_value
+          @velocity = @stream.first_note&.velocity.to_f
+        end
 
         def level
           @velocity
