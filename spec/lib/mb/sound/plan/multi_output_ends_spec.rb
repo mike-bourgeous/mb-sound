@@ -32,8 +32,15 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
   }
 
   # The channels of +blocks+ blocks of a synth playing +voice+, joined, and
-  # the Synth.
-  def render(voice, planned, bend: false, release: 1.0, voices: 6, notes: nil, blocks: 110, size: 800)
+  # the Synth.  With +late+ (a seed) rebuilds land some blocks later, as
+  # the live worker's do (PlanSpecHelpers.late_rebuilds).
+  def render(voice, planned, bend: false, release: 1.0, voices: 6, notes: nil, blocks: 110, size: 800, late: nil)
+    if late
+      return PlanSpecHelpers.late_rebuilds(late) { |r|
+        render(voice, planned, bend: bend, release: release, voices: voices, notes: notes, blocks: blocks, size: size) { r.apply }
+      }
+    end
+
     MB::Sound::Plan.enabled = planned
     MB::Sound::Plan.lanes = true
     MB::Sound.rewind
@@ -45,6 +52,7 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
       }
       out = Array.new(g.outputs.length) { [] }
       blocks.times do
+        yield if block_given?
         bufs = g.outputs.map { |o| o.sample(size) }
         break if bufs.any?(&:nil?)
 
@@ -65,6 +73,11 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
         expect(ref[0].abs.max).to be > 0.05, label
         expect(got.map(&:length)).to eq(ref.map(&:length)), label
         ref.each_index { |c| expect(got[c]).to eq(ref[c]), "#{label}: channel #{c} differs" }
+
+        2.times do |seed|
+          late, = render(voice, true, bend: bend, release: release, late: seed)
+          ref.each_index { |c| expect(late[c]).to eq(ref[c]), "#{label}, rebuilt late (#{seed}): channel #{c} differs" }
+        end
       end
     end
   end

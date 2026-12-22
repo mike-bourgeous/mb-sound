@@ -1123,12 +1123,14 @@ module MB
       # only a lane waking inside the block needs them advanced to its
       # wake (research-knobs-s1's idle gap: 4 cells on 10 sleeping lanes
       # made 40 reader advances, about 630 Ruby calls, every block).
-      def skip_span(idx, count, to_end: false)
+      # +offset+ is where the span starts in the block: a shared controller
+      # may have ended before it.
+      def skip_span(idx, count, offset: 0, to_end: false)
         shared = @shared_inputs
         boundary(idx, readers: !to_end).each do |n|
           # Shared controllers were read for every lane (Plan::SharedInputs)
           if shared && n.is_a?(GraphNode::Tee::Branch) && shared.shared_tee?(n.owner_tee)
-            if shared.buffers[n.owner_tee.sources[:input]].nil?
+            if shared.over?(n.owner_tee.sources[:input], offset)
               lane_ended(idx)
               return :ended
             end
@@ -1407,7 +1409,7 @@ module MB
             wake = wake_offset(idx, o, count)
             stop = wake || count
             if stop > o
-              return nil if skip_span(idx, stop - o, to_end: wake.nil?) == :ended
+              return nil if skip_span(idx, stop - o, offset: o, to_end: wake.nil?) == :ended
 
               if o == 0 && wake.nil?
                 whole = :zeros
