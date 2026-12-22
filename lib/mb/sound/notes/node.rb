@@ -81,6 +81,7 @@ module MB
           @grid_end = nil
           @grid_generation = nil
           @carried = false # (#skip_start_chase!)
+          @joined = nil # (#join)
 
           # Set later (here so every node has one instance variable layout;
           # see GraphNode::IvarPreset)
@@ -112,6 +113,7 @@ module MB
         # Tee.shared_check on, a modified buffer raises or warns).
         def sample(count)
           count = count.round
+          catch_up_joined if @joined
           return keep_time(count) if finished?
 
           from = @reader.cursor
@@ -163,13 +165,29 @@ module MB
         # Starts this node's reading at stream time +time+, as a node made
         # there: events before it, and content jumps so far, are left out.
         # For a node built ahead that hasn't been read yet, when it joins a
-        # playing graph (a live member cable landing).  Returns self.
-        def join(time)
+        # playing graph (a live member cable landing).  With +clock+ (a
+        # callable returning the frames, at this node's rate, the graph has
+        # played since) the node's first read starts with what it missed if
+        # nothing read it from then on (the graph's running plan doesn't
+        # know it yet).  Returns self.
+        def join(time, clock = nil)
           @reader.cursor = time
           @generation = @reader.generation
           @pending_chase = nil
           first_value
+          @joined = clock && [time, clock]
           self
+        end
+
+        # The first read after #join with a clock: reads the frames played
+        # since the join, if nothing has read this node in that time.
+        def catch_up_joined
+          time, clock = @joined || return
+          @joined = nil
+          return unless @reader.cursor == time
+
+          missed = clock.call
+          advance(missed) if missed > 0
         end
 
         # True once the stream's source has ended and this node has read

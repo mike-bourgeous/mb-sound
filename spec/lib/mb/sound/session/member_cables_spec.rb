@@ -331,7 +331,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
   describe 'where its sources start reading' do
     # A line with note velocities and a pressure curve, with
     # +at+ as #render's; +written+ a word for a cable in the code.
-    def line(count, written: nil, at: {})
+    def line(count, written: nil, at: {}, voice: nil)
       MB::Sound.rewind
       MB::Sound.seed(1)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
@@ -342,7 +342,9 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         }).loop
         track(:lead, clip) { |c|
           c.synth(voices: 2, seed: 3) { |v|
-            v.hz.saw.lp4(written ? v.public_send(written).around(600, 0.5.oct) : 600) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3
+            cut = written ? v.public_send(written).around(600, 0.5.oct) : 600
+            next voice.(v, cut) if voice
+            v.hz.saw.lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3
           }
         }
         bg :lead
@@ -400,6 +402,64 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         redone = line(560, at: { 10 => ->(s) { run(s) { wire path, word, 0.5.oct } }, 60 => ->(s) { run(s) { undo } }, 140 => ->(s) { run(s) { redo! } } })
         expect(redone[380..]).to eq(written[380..])
         expect(redone[70...140]).not_to eq(written[70...140])
+      end
+
+      # (until the unwire's rebuild lands the running plan reads neither
+      # cable, so the second one's first read comes later than its landing:
+      # late by that for good, by as many blocks as the plan worker took)
+      it "plays a cable wired again before the unwire's rebuild has landed in time with its source (#{word})" do
+        written = line(760, written: word)
+        wire = ->(s) { run(s) { wire path, word, 0.5.oct } }
+        at_once = line(760, at: { 10 => wire, 140 => ->(s) { run(s) { undo }; run(s) { redo! } } })
+        # (from block 570: until then a voice may play the velocity its new
+        # node starts at, before its next note)
+        expect(at_once[570..]).to eq(written[570..])
+
+        # (a busy plan worker: it runs nothing from block 140 to 190)
+        MB::Sound::Plan.rebuilds = :background
+        jobs = []
+        most = 0
+        allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| jobs << job }
+        work = ->(_) {
+          most = [most, jobs.length].max
+          jobs.shift(jobs.length).each { |job| MB::Sound::Plan::Worker.send(:run, job) }
+        }
+        at = [*0...140, *190...760].to_h { |i| [i, work] }
+        slow = line(760, at: at.merge(10 => wire, 140 => ->(s) { run(s) { unwire :"#{path}/#{word}" } }, 150 => wire))
+        expect(most).to be > 0
+        expect(slow[570..]).to eq(written[570..])
+      end
+
+      # (the voice's resampler reads the oscillator's notes ahead of the
+      # filter beside it, so the furthest reader isn't where the lane is)
+      it "plays a cable in time with its source on a voice that reads ahead (#{word})" do
+        voice = ->(v, cut) { v.hz.saw.oversample(2).lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3 }
+        written = line(560, written: word, voice: voice)
+        live = line(560, voice: voice, at: { 100 => ->(s) { run(s) { wire path, word, 0.5.oct } } })
+        expect(live[380..]).to eq(written[380..])
+      end
+    end
+
+    it 'plays two cables on one knob, both wired again before the unwires\' rebuild has landed, in time' do
+      both = ->(s) { run(s) { wire path, :velocity, 0.5.oct; wire path, :keytrack, 0.3.oct } }
+      again = ->(s) { run(s) { unwire :"#{path}/velocity"; unwire :"#{path}/keytrack" }; both.(s) }
+      once = line(760, at: { 10 => both })
+      expect(line(760, at: { 10 => both, 140 => again })[570..]).to eq(once[570..])
+    end
+
+    it 'leaves the voice\'s own pressure alone as an aftertouch cable lands, and shares one node among a Synth\'s lanes' do
+      voice = ->(v, cut) { v.hz.saw.lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * (v.pressure * 0.3 + 0.05) }
+      cable = nil
+      plain = line(200, voice: voice)
+      live = line(200, voice: voice, at: {
+        80 => ->(s) { run(s) { wire path, :aftertouch, 0.oct } }, # (the pressure is held at 1 here)
+        81 => ->(s) { cable = s.knob_named(path).cables.first },
+      })
+      expect(live).to eq(plain)
+      # (the patch's check build has a Synth of its own)
+      cable.lanes.group_by(&:synth).each_value do |lanes|
+        expect(lanes.length).to be >= 2
+        expect(lanes.flat_map { |l| l.followers.grep(MB::Sound::Notes::Pressure) }.uniq.length).to eq(1)
       end
     end
   end

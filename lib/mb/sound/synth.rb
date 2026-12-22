@@ -268,6 +268,7 @@ module MB
         @skip_generation = nil
         @lane_runs = nil
         @skip_position = nil
+        @lane_at = @lane_at_index = nil # (#lane_frame)
         @rendered_clock = nil
         @grid_offset = nil
         @zeros = nil
@@ -557,6 +558,13 @@ module MB
       # whose Synth isn't playing by it (Knob::MemberCable#fused?).
       def rendered_frames
         @skip_position
+      end
+
+      # The frame of the synth's own time (#rendered_frames) lane +idx+ is
+      # being read from, or will be next: inside a buffer, a lane that woke
+      # partway through it reads from there.
+      def lane_frame(idx)
+        @lane_at_index == idx ? @skip_position + @lane_at : @skip_position
       end
 
       # True if this Synth rendered a buffer in the last +within+ seconds
@@ -1328,6 +1336,7 @@ module MB
           shared&.end_block
         end
         @skip_position += count
+        @lane_at_index = nil
         record_cells if cells? && (@skip_position + @grid_offset) % SKIP_GRID == 0
         check_end(any ? data : nil, @skip_position - count, @skip_position) if @last_event_frame
 
@@ -1429,6 +1438,8 @@ module MB
           got.clear
           window = o != 0 || stop != count
           ended = false
+          @lane_at = o
+          @lane_at_index = idx
           with_piece(idx, pos + o, piece) {
             outs.each do |out|
               buf = window ? sample_window(out, o, piece) : out.sample(count)
