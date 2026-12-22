@@ -212,6 +212,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(entry.params[:"closed_hat/full"].description).to include('a swell (3)')
     expect(entry.params[:"steel_snare/tone"].unit).to eq('dB')
     expect(entry.params[:"closed_hat/decay"].unit).to eq('x') # (a multiple, not seconds)
+    expect(entry.(steel_snare: { tone: 3.db }).params[:"steel_snare/tone"].default).to eq(3.0) # (not its gain)
   end
 
   # (the review: every hat went almost silent under .oversample, since a
