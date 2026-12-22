@@ -416,6 +416,10 @@ module MB
           "or .matrix(rows) (#{@channels} row#{'s' unless @channels == 1} of #{count} gains)"
       end
 
+      # True if errors in what plays are raised (specs, offline renders)
+      # rather than reported (+raise_errors:+).
+      def raise_errors? = @raise_errors
+
       # Creates a session.  If +:output+ is nil, a new (unshared) output from
       # MB::Sound.output is opened when the first graph is added.
       #

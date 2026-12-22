@@ -154,6 +154,7 @@ module MB
           depth = GraphNode.build_setting(s[:depth])
           depth = cells.live(:depth, given.(:depth, depth))
           rate = s[:rate]
+          raise ArgumentError, "flanger rate: must not be negative (got #{rate})" if rate.is_a?(Numeric) && rate.real? && rate < 0
           rate = cells.live(:rate, rate) if sweep.nil?
           seed = noise ? (GraphNode.build_setting(s[:seed]) || MB::Sound.next_seed) : nil
           raise ArgumentError, "flanger seed: is an Integer (got #{seed.inspect})" unless seed.nil? || seed.is_a?(Integer)

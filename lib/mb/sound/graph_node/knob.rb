@@ -219,6 +219,7 @@ module MB
           # choices (#choices?).
           def choice(v)
             list = param.range
+            return param.default || list[0] unless v.finite?
             list[v.round.clamp(0, list.length - 1)]
           end
 
@@ -704,6 +705,7 @@ module MB
           @state_mirrors = nil
           @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
           @delivered = nil
+          @deliver_failed = nil
           @awake = true # (see #wake; its first span puts its number into its plan state)
           @walk_order = 0
         end
@@ -1039,12 +1041,20 @@ module MB
         # Gives the nodes of #deliver_to value +v+, if it isn't what they
         # have.
         private def deliver(v)
-          return if v == @delivered
+          return if v == @delivered || (v.is_a?(Float) && v.nan?)
 
           @delivered = v
           x = delivered_value(v)
           list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
           list.each { |node, name| node.deliver_setting(name, x) }
+        rescue StandardError => e
+          # (this runs in the Session's knob walk, before any player: an
+          # error here would stop everything that plays.  The node keeps the
+          # setting it has.)
+          raise if @session.respond_to?(:raise_errors?) && @session.raise_errors?
+          return if @deliver_failed
+          @deliver_failed = true
+          warn "#{self.name.inspect} at #{x.inspect}: #{e.class}: #{e.message}; what it sets stays as it was"
         end
 
         # +v+ as #deliver_to gives it: a knob of choices' choice.
@@ -1305,6 +1315,8 @@ module MB
         def ramp_to(value, frames:, frame:, curve: nil, from: nil)
           frames = frames.round
           return add_segment(Hold.new(frame, @spec.clamp(value))) if frames <= 1
+          # (a switch over a length lands at its end)
+          return add_segment(Hold.new(frame + frames, @spec.clamp(value))) if @spec.choices?
 
           curve = MB::Sound::Curve[curve] unless curve.nil? || curve.is_a?(MB::Sound::Curve)
           curve = nil if curve.respond_to?(:name) && curve.name == :linear

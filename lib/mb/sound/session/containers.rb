@@ -407,7 +407,7 @@ module MB
         # Words whose `[n]` names a member: the declared families'
         # (GraphNode::Declared.family_words) and the unisons'
         # (Routes; `unison2` is a second one).
-        GROUP_WORDS = %w[unison swarm].freeze
+        GROUP_WORDS = %w[unison].freeze
 
         def self.member_word?(word)
           GraphNode::Declared.family_words.include?(word) || group_word?(word)
@@ -607,7 +607,7 @@ module MB
           sections = {}.compare_by_identity
           keys = order.flat_map { |n|
             sec = n.respond_to?(:builder_section) ? n.builder_section : nil
-            next [[n, routes.keys[n]]] if keyable?(n) && routes.keys.key?(n) && sec.nil?
+            next [[Container.holder(n), routes.keys[n]]] if keyable?(n) && routes.keys.key?(n) && sec.nil?
             next [] if sec.nil? || sections.key?(sec) || !routes.keys.key?(sec)
             sections[sec] = true
             [[sec, routes.keys[sec]]]
@@ -623,10 +623,16 @@ module MB
         end
         private :copy_indexes
 
+        # The node that declares node +n+'s settings: itself, or the one
+        # behind a router (a filter bank with pans plays through its
+        # FilterBank::Router; #declared_node).
+        def self.holder(n) = n.respond_to?(:declared_node) ? n.declared_node : n
+
         # True for a node this container keys: a declared node that isn't a
         # derived map node (a slot this container made: never a path) or
         # another container's.
         def keyable?(n)
+          n = Container.holder(n)
           n.is_a?(GraphNode::Declared) && !n.is_a?(GraphNode::BuilderSection::Setting) &&
             !(n.is_a?(GraphNode::MapNode) && n.derived?) &&
             !(n.container_path && !n.container_path.to_s.start_with?("#{@name}/"))
@@ -659,7 +665,8 @@ module MB
         def self.route_word(node)
           return 'mix' if node.is_a?(GraphNode::Strip)
           return node.word.to_s if node.is_a?(GraphNode::BuilderSection)
-          call = GraphNode::Recipe.record_of(node)&.call
+          # (a node with several outputs: its record is its bundle's)
+          call = (GraphNode::Recipe.record_of(node) || ((b = GraphNode::Recipe.bundle_of(node)) && GraphNode::Recipe.record_of(b)))&.call
           call = Arrangement::LiteralBinding.call_of(node.channel_group.bundle) if call&.name == :[] && node.channel_group&.bundle
           call&.name&.to_s || Container.word_of(node)
         end
@@ -1162,11 +1169,8 @@ module MB
         # Lists a line of an old set for +path+ (at +shown+, its value as
         # typed) that names nothing in the sound now (#mismatches), saying so
         # once at the console.
-        def not_placed!(path, shown, was = nil)
-          own = knobs.filter_map { |k| k.name if k.cell&.container.equal?(self) }.first(3)
-          d = Lost.new(path: path, was: was, now: nil, line: nil,
-                       reason: "the set's #{shown} was for a number inside this sound that has no path of its own any more: not applied" \
-                               "#{own.empty? ? '' : " (knobs #{@name.inspect}, :all lists what turns)"}")
+        def not_placed!(path, shown, was = nil, why: "was for a number inside this sound that has no path of its own any more (knobs #{@name.inspect}, :all lists what turns)")
+          d = Lost.new(path: path, was: was, now: nil, line: nil, reason: "the set's #{shown} #{why}: not applied")
           @lock.synchronize { (@mismatches ||= []) << d }
           Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
         end
@@ -1793,6 +1797,9 @@ module MB
           k.cell = GraphNode::Knob::Cell.new(container: self, path: k.name, kind: :panel, written: w, defined: w)
         end
 
+        # Stands for the place of a choice a list no longer has.
+        NO_CHOICE = -1.0
+
         # The cell for +path+: the Session knob :"name/path" (made at
         # +written+ with the declaration's range, widened to hold it), or
         # the existing one (another member's, or an earlier build's: its
@@ -1845,7 +1852,22 @@ module MB
             c = k.cell
             saved = c.nil? && @lock.synchronize { @saved.delete?(kname.to_s) }
             sw = @lock.synchronize { @saved_written&.delete(kname.to_s) } if saved
-            sw = param.range.index(sw)&.to_f if param.choices? && !sw.nil? && !sw.is_a?(Numeric)
+            if param.choices? && k.spec.choices? && c.nil? && saved
+              # (a switch's line: by its choices, whatever order or list the
+              # class has now; one it no longer has is listed, not applied)
+              was = k.spec.choice(k.latest_value)
+              at = param.range.index(was)
+              wrote = sw.nil? || sw.is_a?(Numeric) ? sw : param.range.index(sw)&.to_f || NO_CHOICE
+              k.respec(range: param.range, default: param.range[(at || written).round])
+              if at.nil?
+                k.start_at(written)
+                k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+                not_placed!(kname, was.inspect, k.latest_value, why: "isn't one of its choices any more (#{param.range.map(&:inspect).join(', ')})")
+                return k
+              end
+              k.start_at(at.to_f)
+              sw = wrote
+            end
             if sw && written.is_a?(Numeric) && !same?(sw, written)
               # (the code writes another number here than the line was
               # saved against: the line was turned on another node, or the
@@ -1887,7 +1909,7 @@ module MB
           @session.turn(kname, written) unless same?(was, written)
           line = "turn #{kname.inspect}, #{number(was, k)}"
           d = Dropped.new(path: kname, was: was, now: written,
-                          reason: "the set's #{number(was, k)} was saved where the code wrote #{number(saved, k)}, and the code here writes #{number(written, k)}: not applied",
+                          reason: "the set's #{number(was, k)} was saved where the code wrote #{saved == NO_CHOICE ? 'a choice it no longer has' : number(saved, k)}, and the code here writes #{number(written, k)}: not applied",
                           line: line)
           @lock.synchronize { (@mismatches ||= []) << d }
           Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))

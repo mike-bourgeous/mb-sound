@@ -895,6 +895,9 @@ module MB
           # The bank whose channels this router computes.
           attr_reader :bank
 
+          # The node whose settings this one plays (Session::Container.holder).
+          def declared_node = @bank
+
           # The channel outputs (FilterBank::Output nodes).
           attr_reader :outputs
 

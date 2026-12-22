@@ -23,6 +23,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
   before { @sessions = [] }
 
   after do
+    MB::Sound::Session::Containers.every_track = true
     @sessions.each(&:close)
     MB::Sound.rewind
   end
@@ -114,6 +115,31 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
   end
 
+  # What a cell at rest must not change: the sound of the same code with no
+  # cell anywhere (Containers.every_track off), patch by patch where a
+  # shared cell could play the wrong number.
+  M5_AT_REST = {
+    **M5_PATCHES,
+    'offsets inside a cable' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p, i| p.saw.lp4((v.env(0.01, 0.1, 0.3, 0.2) + i * 0.1) * 900 + 300) } * v.amp_env(0.01, 0.2, 0.5, 0.2) } },
+    'nested unisons' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(2, detune: 0.2) { |p| p.unison(3, detune: 0.1) { |q, i| q.saw.lp4(600 + i * 300) } } * v.amp_env(0.01, 0.2, 0.5, 0.2) } },
+    'one name in every copy' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p, i| p.saw.lp4(700 + i * 100).named('filt') } * v.amp_env(0.01, 0.2, 0.5, 0.2) } },
+    'two unisons' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| (v.hz.unison(2, detune: 0.2) { |p| p.saw.lp4(700) } + v.hz.unison(2, detune: 0.1) { |p, i| p.square.lp4(900 + i * 100) }) * v.amp_env(0.01, 0.2, 0.5, 0.2) } },
+    'a bank with pans' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.filter_bank([300, 811], width: 2.0, pan: [-0.5, 0.5]) },
+    'a builder given lengths, dB, and a pitch' => ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:jet, rate: 2.bars, delay: 1.n64, noise: -40.db) },
+  }.freeze
+
+  M5_AT_REST.each do |what, patch|
+    it "at rest plays the code's numbers bit for bit: #{what}" do
+      s = playing(nil, blocks: 14, patch: patch)
+      with = samples
+      expect(s.container?(:x).entries).not_to be_empty
+      MB::Sound::Session::Containers.every_track = false
+      playing(nil, blocks: 14, patch: patch)
+      expect((with - samples).abs.max).to eq(0)
+      expect(with.abs.max).to be > 0.01
+    end
+  end
+
   describe 'aliases (his K62 a)' do
     it 'answers to segment names on an ADSR and to ADSR names on a list, one cell each' do
       s = playing(:segments)
@@ -176,6 +202,67 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       expect(l.container?(:x).mismatches).to eq([])
       expect(cells(l)).to include('unison[1]/lp4/cutoff': 900.0, 'unison[2]/lp4/cutoff': 1200.0)
     end
+
+    # The knob copy +i+ reads for its filter's cutoff, or for its map node's
+    # base where a cable drives it (the group's, for a copy that follows it).
+    def cutoff_knob(s, i)
+      c = s.container?(:x)
+      n = c.synths.flat_map { |syn| syn.lane_graphs.flat_map { |g| c.keys_for(g.reverse) } }.find { |_, k| k == "unison[#{i}]/lp4" }[0]
+      v = MB::Sound::GraphNode.climb_tee_tree(n.declared_value(:cutoff))
+      v = MB::Sound::GraphNode.climb_tee_tree(v.base) if v.is_a?(MB::Sound::GraphNode::MapNode)
+      v.knob.joined_group || v.knob
+    end
+
+    it 'turns one copy whose cutoff a cable drives, its amount, and its wire, and loads all three' do
+      s = playing(nil, patch: M5_AT_REST['offsets inside a cable'].then { |_|
+        ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p| p.saw.lp4(v.env(0.01, 0.1, 0.3, 0.2) * 1500 + 300) } * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+      })
+      base = samples
+      run(s) { turn :'x/unison[1]/lp4/cutoff', 4000; turn :'x/unison[1]/lp4/cutoff/env.amount', 200; turn :'x/unison[2]/lp4/input/saw.level', 0.2 }
+      play(s, 10)
+      expect(cutoff_knob(s, 1).latest_value).to eq(4000)
+      expect(cutoff_knob(s, 0).name).to eq(:'x/unison/lp4/cutoff')
+      expect(base).not_to be_nil
+      l = reloaded(dump(s))
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(cells(l)).to include('unison[1]/lp4/cutoff': 4000.0, 'unison[1]/lp4/cutoff/env.amount': 200.0, 'unison[2]/lp4/input/saw.level': 0.2)
+      expect(cutoff_knob(l, 1).latest_value).to eq(4000)
+    end
+
+    it 'comes back to its group through any mix of undo, redo, and revert, and moves with it after' do
+      steps = {
+        'turn, revert, undo, undo' => %i[copy revert undo undo], 'turn, group, revert, undo x3' => %i[copy group revert undo undo undo],
+        'turn, undo, redo, undo' => %i[copy undo redo! undo], 'turn, revert all' => %i[copy group revert_all],
+      }
+      steps.each do |what, list|
+        s = playing(:unison)
+        list.each do |step|
+          run(s) {
+            case step
+            when :copy then turn :'x/unison[1]/lp4/cutoff', 5000
+            when :group then turn :'x/unison/lp4/cutoff', 700
+            when :revert then revert :'x/unison[1]/lp4/cutoff'
+            when :revert_all then revert :x
+            else public_send(step)
+            end
+          }
+          play(s, 3)
+        end
+        expect(cutoff_knob(s, 1).name).to eq(:'x/unison/lp4/cutoff'), what
+        expect(cutoff_knob(s, 1).latest_value).to eq(900), what
+        run(s) { turn :'x/unison/lp4/cutoff', 2000 }
+        play(s, 3)
+        expect(s.knob_named(:'x/unison[1]/lp4/cutoff')&.latest_value || 2000).to eq(2000), what
+      end
+    end
+
+    it 'is named by scenes and sections before anything turned it' do
+      s = playing(:unison)
+      run(s) { scene :bright, x: M5_RIFF, 'x/unison[1]/lp4/cutoff': 3000; go :bright, on: :now }
+      play(s, 4)
+      expect(cutoff_knob(s, 1).latest_value).to eq(3000)
+      expect(cutoff_knob(s, 0).latest_value).to eq(900)
+    end
   end
 
   describe 'a builder section' do
@@ -191,6 +278,24 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       run(s) { wire :'x/flanger/depth', :velocity, 0.2 }
       play(s, 6)
       expect(s.knob_named(:'x/flanger/depth').cables.map(&:name)).to eq([:velocity])
+    end
+
+    it 'turns every setting its builder declares, or says why not' do
+      s = playing(:flanger)
+      MB::Sound::GraphNode::Flanger.preset_params.each_key do |n|
+        k = s.cell_at(:"x/flanger/#{n}")
+        expect(k).to be_a(MB::Sound::GraphNode::Knob), n.to_s
+      rescue ArgumentError => e
+        expect(e.message).to match(/flanger\/#{n}" doesn't turn as the code wrote it: \S/)
+      end
+    end
+
+    it 'saves an untouched setting as the code wrote it' do
+      s = playing(nil, patch: M5_AT_REST['a builder given lengths, dB, and a pitch'])
+      expect(dump(s)).to match(/flanger\(:jet, rate: 2\.bars, delay: 1\.n64, noise: -40\.db/)
+      run(s) { turn :'x/flanger/delay', 0.004 }
+      play(s, 2)
+      expect(s.container?(:x).to_ruby).to match(/delay: 0\.004/)
     end
 
     it 'gives numbers back outside a track and the console, so scripts build the graph they did' do
@@ -209,6 +314,63 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(l.container?(:x).mismatches).to eq([])
     expect(cells(l)).to include('unison[3]/lp4/resonance': 0.1, 'unison/lp4/resonance': 0.4)
     expect(l.knobs.keys.grep(/lp4\[3\]/)).to eq([])
+  end
+
+  describe 'sets written by format 37 code (spec/fixtures/graph_io/format37)' do
+    def fixture(name) = File.read(File.expand_path("../../../../fixtures/graph_io/format37/#{name}.mbg.rb", __dir__))
+
+    # (the listed lines print at the console too)
+    def quietly_loaded(name)
+      l = nil
+      expect { l = reloaded(fixture(name)) }.to output(/.*/m).to_stdout
+      l
+    end
+
+    def saved(name) = fixture(name).scan(/^knob :"x\/([^"]+)", .*?\.at\(([\d.e+-]+)/).to_h { |p, v| [p, v.to_f] }
+
+    it 'puts every line of a unison with cables, and of an envelope into a bank, where it was' do
+      { 'uni_env' => ->(p) { p.sub(/\Alp4(?:\[(\d)\])?/) { "unison[#{$1 || 0}]/lp4" } }, 'bank_env' => ->(p) { p } }.each do |name, _|
+        l = quietly_loaded(name)
+        expect(l.container?(:x).mismatches).to eq([]), name
+        lost = l.knobs.values.select { |k| k.name.start_with?('x/') && k.cell.nil? && k.name !~ /\.amount\z/ }
+        expect(lost).to eq([]), name
+        expect((saved(name).values - cells(l).values.map(&:to_f)).select { |v| cells(l).values.none? { |w| (w - v).abs <= 1e-9 * [v.abs, 1].max } }).to eq([]), name
+      end
+    end
+
+    it 'loads an instrument whose sum fed an envelope level, which no class declared then' do
+      l = quietly_loaded('trailer')
+      expect(l.container?(:x).mismatches).to eq([])
+    end
+
+    it 'lists what named a node inside a builder, and plays the rest' do
+      %w[fl follow_fl scene_fl].each do |name|
+        l = quietly_loaded(name)
+        expect(l.container?(:x).mismatches).not_to be_empty, name
+        expect(l.container?(:x).mismatches.map(&:to_s)).to all(include('not applied')), name
+        expect(cells(l).keys.grep(/flanger/)).not_to be_empty, name
+      end
+    end
+
+    it 'plays a scene and a section that name one copy' do
+      l = quietly_loaded('scene_copy')
+      run(l) { go :a, on: :now }
+      play(l, 4)
+      expect(l.knobs.keys.grep(/unison\[1\]/)).not_to be_empty
+      expect(quietly_loaded('section_copy').container?(:x).mismatches).to eq([])
+    end
+  end
+
+  it 'keeps a setting as it is, and everything playing, when what sets it raises or gets a NaN' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, raise_errors: false, buffer_size: 800).tap { |x| @sessions << x }
+    run(s) { track(:x, M5_RIFF, &M5_PATCHES[:lp4]); bg :x, M5_RIFF }
+    play(s, 4)
+    k = s.knob_named(:'x/lp4/mode')
+    allow_any_instance_of(MB::Sound::Filter::FourPole).to receive(:mode=).and_raise('boom')
+    run(s) { turn :'x/lp4/mode', :hp4 }
+    expect { play(s, 3) }.to output(/x\/lp4\/mode.*boom.*stays as it was/).to_stderr
+    expect(k.spec.choice(Float::NAN)).to be_a(Symbol)
+    expect { play(s, 3) }.not_to raise_error
   end
 
   it 'every declaration builds its Param, and every class says its settings by an address no other has' do

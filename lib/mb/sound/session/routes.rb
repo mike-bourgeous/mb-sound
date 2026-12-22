@@ -108,7 +108,7 @@ module MB
                 # and a map node's base, are transparent)
                 param = if map && port == :base then nil
                         elsif @old then (port if Routes.old_settings(n).include?(port))
-                        else n.port_parameter(port)
+                        else Container.holder(n).port_parameter(port)
                         end
                 [x, sc, param ? rel + param.to_s.split('/') : through, false]
               }

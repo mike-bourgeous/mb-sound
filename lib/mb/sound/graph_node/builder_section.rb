@@ -116,8 +116,12 @@ module MB
         # (extends Presettable), and its audio inputs (nodes).
         attr_reader :word, :builder, :inputs
 
-        # The numbers dropped at build ({ setting => why }; see #off).
-        attr_reader :offs
+        # Why each setting without a cell has none ({ setting => why }; see
+        # #off): what the builder said, else that nothing here moves it, so
+        # every declared setting turns or says why.
+        def offs
+          declared.keys.to_h { |n| [n, @offs[n] || "#{@word} reads #{n}: once, when it is built"] }.reject { |n, _| setting(n) }
+        end
 
         def initialize(builder, word, input)
           @builder = builder
@@ -138,17 +142,34 @@ module MB
         # True if this call's settings are live (BuilderSection.live?).
         def live? = @live
 
-        # +value+ of setting +name+ for the inner nodes: where settings are
-        # live, a Setting node for a number, a knob, or a signal (so a
-        # `param` of the instrument moves it without a rebuild, and an LFO's
-        # range is a cable's), else +value+ itself (nil or a word, and
-        # anything elsewhere).
+        # +value+ of setting +name+ for the inner nodes, where settings are
+        # live, by what it is:
+        #
+        # - a number, a gain in dB (its gain), a frequency (`0.5.hz`, its Hz):
+        #   a Setting holding that number;
+        # - a knob, a `param` of the instrument, or a signal: a Setting
+        #   passing it on, so it moves without a rebuild and an LFO's range is
+        #   a cable's;
+        # - anything else (a musical length whose number means something
+        #   else here, `rate: 2.bars`; a word; nil): the value itself, and no
+        #   cell.  A length that is a time is the builder's to turn into
+        #   seconds first.
+        #
+        # Elsewhere the value itself, always.
         def live(name, value)
           return value unless @live
 
           raise ArgumentError, "#{@word} #{name}: no param line declares it (param #{name.inspect}, ... in #{@builder})" unless declared.key?(name)
-          held = (value.is_a?(Numeric) && value.real? && !value.is_a?(Decibels)) || (value.is_a?(GraphNode) && !value.is_a?(Pitch))
-          @values[name] = held ? Setting.new(self, name, value, sample_rate: @sample_rate) : value
+          number = case value
+                   when Pitch then value.constant? ? value.frequency.to_f : nil
+                   when Decibels then value.to_f
+                   when Numeric then value.real? ? value : nil
+                   end
+          unless number || (value.is_a?(GraphNode) && !value.is_a?(Pitch))
+            off(name, "#{RubyValue.text(value) || value.inspect} isn't a number it can turn from") unless value.nil?
+            return value
+          end
+          @values[name] = Setting.new(self, name, number || value, sample_rate: @sample_rate)
         end
 
         # Notes that setting +name+ can't turn as this call was written (a
@@ -169,7 +190,7 @@ module MB
         # Gives +output+ (the node or bundle the builder returns) this
         # section, and returns it.
         def built(output)
-          return output unless @live && (@values.any? || @offs.any?)
+          return output unless @live
 
           BuilderSection.channels(output).each { |o| o.builder_section = self unless @inputs.any? { |i| i.equal?(o) } }
           @output = WeakRef.new(output)

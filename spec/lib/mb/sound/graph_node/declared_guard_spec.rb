@@ -26,7 +26,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     'MB::Sound::Envelope' => { segments: nil, sample_rate: nil, curve: :'segment.curve', shape: :'segment.shape' },
     'MB::Sound::Notes::Glide' => { stream: nil, notes: nil, sample_rate: nil },
     'MB::Sound::Tone' => { sample_rate: nil },
-    'MB::Sound::GraphNode::Strip' => { wires: nil, offset_at: nil, sample_rate: nil, stop_early: nil, branches: nil, lone: nil },
   }.freeze
 
   # Not declared yet, by class (live knobs M5's sweep empties this).
@@ -64,12 +63,54 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   declaring.each do |klass|
     it klass.name do
       done = klass.declared.keys + klass.declared_families.keys.map { |word, n| :"#{word}.#{n}" } + klass.exempt_settings.keys
-      done += klass.allocate.then { |x| x.is_a?(MB::Sound::GraphNode::Strip) ? %i[offset wire.level] : [] }
       names = ALIASES.fetch(klass.name, {})
       pending = PENDING.fetch(klass.name, [])
       left = self.class.settings(klass).filter_map { |n| names.key?(n) ? names[n] : n }.uniq - done
       expect(left - pending).to eq([]), "#{klass}: #{(left - pending).inspect} neither declared (param, option) nor exempt (exempt :name, 'why')"
       expect(pending - left).to eq([]), "#{klass}: #{(pending - left).inspect} done now: take out of PENDING"
     end
+  end
+
+  # A constructor that takes `**options` hides its settings from this guard,
+  # so its class must be in the census, which lists them.
+  it 'finds the census entry of a class whose constructor takes any keyword' do
+    open = self.class.declaring.select { |c| self.class.constructor(c).parameters.any? { |kind, _| kind == :keyrest } }
+    expect(open.reject { |c| SETTINGS.key?(HOLDERS.fetch(c.name) { c.name.delete_prefix('MB::Sound::') }) }).to eq([])
+  end
+
+  # Builders (Presettable modules that wire nodes) whose settings aren't live
+  # yet: no BuilderSection.  One that has it turns each of its `param` lines or
+  # says why not (declared_contract_spec does it for the flanger; each
+  # family's sweep spec for its own).  Builders with no `param` lines at all
+  # (chorus, compress, ping_pong ...) are in the census only: the sweep
+  # writes their lines, which brings them here.
+  PENDING_BUILDERS = %w[
+    MB::Sound::Bass808
+    MB::Sound::Boom
+    MB::Sound::GraphNode::Chebyshev
+    MB::Sound::GraphNode::DbShaper
+    MB::Sound::GraphNode::Phaser
+    MB::Sound::GraphNode::Reverb
+    MB::Sound::GraphNode::RoomSmash
+    MB::Sound::GraphNode::Rotary
+    MB::Sound::GraphNode::TapeEcho
+    MB::Sound::GraphNode::TornWoofer
+    MB::Sound::Sample::Lofi
+    MB::Sound::Struck
+  ].freeze
+
+  def self.builders
+    ObjectSpace.each_object(Module).select { |m|
+      m.name&.start_with?('MB::Sound') && m.singleton_class.include?(MB::Sound::Presettable) && m.preset_family_name && !m.preset_params.empty?
+    }.to_h { |m|
+      file = m.singleton_methods(false).filter_map { |n| m.method(n).source_location&.first }.concat([Object.const_source_location(m.name)&.first]).compact.uniq
+      [m.name, file.any? { |f| File.file?(f) && File.read(f).include?('BuilderSection.new(') }]
+    }
+  end
+
+  it 'every builder with declared settings makes them live, or is pending' do
+    left = self.class.builders.reject { |_, live| live }.keys.sort
+    expect(left - PENDING_BUILDERS).to eq([]), "#{(left - PENDING_BUILDERS).inspect}: give their settings a BuilderSection"
+    expect(PENDING_BUILDERS - left).to eq([]), "#{(PENDING_BUILDERS - left).inspect}: live now, take them out of PENDING_BUILDERS"
   end
 end

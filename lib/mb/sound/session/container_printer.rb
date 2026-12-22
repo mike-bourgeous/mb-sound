@@ -251,7 +251,9 @@ module MB
             place = d.place_in(c.name) or next
             if d.option?
               next if place.is_a?(Array) && !(place[0].is_a?(Integer) ? args[place[0]] : kwargs[place[0]]).is_a?(Array)
-              was = print_option(o, d, v, place, args, kwargs) and next placed!(o, d.name, v, was)
+              was = print_option(o, d, v, place, args, kwargs)
+              placed!(o, d.name, v, v)
+              next if was
               changed = true
               next
             end
@@ -266,9 +268,11 @@ module MB
               changed = true
               next
             end
+            # (a builder's setting where the code has it: as it wrote it,
+            # `delay: 1.n64`, `noise: -40.db`)
+            next placed!(o, d.name, v, v) if o.is_a?(GraphNode::BuilderSection) && print_written?(o, d.name, v)
             if o.is_a?(GraphNode::BuilderSection) && !(place.is_a?(Integer) ? args.length > place && args[place].is_a?(Numeric) : kwargs.key?(place))
               # (a setting its preset gave: printed once it isn't that)
-              next placed!(o, d.name, v, v) if print_written?(o, d.name, v)
               kwargs[d.name] = typed(v, nil, o, d)
               placed!(o, d.name, v, kwargs[d.name])
               changed = true
@@ -328,7 +332,10 @@ module MB
         # builder's call returned) carries, or nil.
         def section_of(o)
           n = o.is_a?(GraphNode::Channels) ? o.outputs.first : o
-          n.respond_to?(:builder_section) ? n.builder_section : nil
+          return n.builder_section if n.respond_to?(:builder_section) && n.builder_section
+          return nil unless o.is_a?(GraphNode::Channels)
+          top = GraphNode.climb_tee_tree(n)
+          top.respond_to?(:declared_node) ? top.declared_node : nil
         end
 
         # Writes option +d+ of +o+ at value +v+ (its choice's place) into
@@ -619,7 +626,10 @@ module MB
             # (a definition prints as a gain where its dB don't read back exactly)
             db && (!@defined || db.to_f == v.to_f) ? db : v.to_f
           when MB::Sound::Pitch then v.to_f.hz
-          when MB::Sound::Sequence::Duration then Container.length(v)
+          when MB::Sound::Sequence::Duration
+            # (a cell of seconds, where the builder read the length once,
+            # prints seconds)
+            o.cell_of(d.name)&.spec&.param&.type == :duration ? Container.length(v) : v.to_f
           else
             if o.is_a?(GraphNode::MapNode) && d.name == :amount && o.curve == :pitch then v.to_f.oct
             else v.to_f
