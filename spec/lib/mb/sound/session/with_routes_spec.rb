@@ -224,6 +224,16 @@ RSpec.describe('with(...) paths: routes and endings', :aggregate_failures) do
       expect(cells(reload(s))['env/decay'].first(2)).to eq([0.125, 0.1875])
     end
 
+    it 'loads at any length, a triplet or between two where a fader left it' do
+      { 1.n12 => 'at(1.n12)', (10 / 81r).n1 => 'at((10/81r).n1)' }.each do |v, text|
+        s = play(lib.house_bass)
+        within(s) { s.turn(:'x/env/decay', v, smooth: 0) }
+        s.process_buffer
+        expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'with_routes')).to include(text)
+        expect(cells(reload(s))['env/decay'].first).to eq(v.whole_notes.to_f)
+      end
+    end
+
     it 'is a with value where the code wrote one, and only there' do
       expect(cells(play(lib.house_bass.with(env: { decay: 1.n8 })))['env/decay'].first(2)).to eq([0.125, 0.125])
       expect { play(lib.house_bass.with(env: { decay: 0.2 })) }.to raise_error(/takes lengths/)
