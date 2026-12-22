@@ -60,6 +60,35 @@ module MB
           role: :mix, place: ->(i) { { nil => [:pan, i], peq: nil } }, description: 'Band pan (-1 left, 1 right)',
           read: ->(i) { @bands[i][:pan] }, write: ->(n, i) { set_band(i, :pan, n) }
 
+        option :type, ->(node, i) { node.type_choices(i) }, per: :band, count: -> { own_bands },
+          role: :tone, place: ->(i) { { nil => [:type, i], peq: nil } }, description: 'What the band passes',
+          read: ->(i) { @bands[i][:type] }, write: ->(t, i) { turn_band(i, :type, t) }
+        option :response, -> { Filter::SVF::RESPONSES }, per: :band, count: -> { own_bands },
+          role: :tone, place: ->(i) { { nil => [:response, i], peq: nil } }, description: 'Bilinear, or matched to the analog response up to the top',
+          read: ->(i) { @bands[i][:response] if Filter::SVF::MATCHED_TYPES.include?(@code_types[i]) }, write: ->(r, i) { turn_band(i, :response, r) }
+
+        # A bank on harmonics of one frequency (`peq_series`,
+        # `bandpass_series`): one knob for what its bands share, read once
+        # for all.
+        param :fundamental_hz, -> { (20.0.hz..5000.0.hz).at(100.0.hz) }, role: :pitch, place: 0, description: 'The frequency its bands are harmonics of',
+          read: -> { shared(:frequency) }, write: ->(n) { set_bands(:frequency, n) }
+        param :ratio, -> { (0.0..4.0).at(1.0) }, role: :tone, description: 'Distance between bands, in fundamentals',
+          read: -> { shared(:ratio) }, write: ->(n) { set_bands(:ratio, n) }
+        param :width, ->(node) { node.width_declaration(0) }, role: :tone, description: 'Width of every band (as given: a Q, octaves, or Hz)',
+          read: -> { shared(:width) }, write: ->(n) { set_bands(:width, n) }
+        param :gain, -> { (-60.db..24.db).at(0.db) }, role: :level, clamp: false, description: 'Gain of every band',
+          read: -> { shared(:gain) }, write: ->(n) { set_bands(:gain, n) }
+
+        option :normalize, [false, true], role: :level, description: "Keeps pink noise's power whatever the widths (bandpass bands)",
+          read: -> { @normalize if @snapshots == 0 && !@serial && (@code_types - NORMALIZE_TYPES).empty? }, write: ->(on) { @normalize = on; refresh_config }
+        option :pan_law, -> { PAN_LAWS.keys }, role: :mix, description: 'How loud a band is on the way across',
+          read: -> { @pan_law if @bands.any? { |b| b[:pan] } }, write: ->(law) { @pan_law = law; refresh_config }
+        option :serial, [false, true], role: :tone, tier: :swap, description: 'Bands in a chain, or side by side'
+        exempt :channels, :count, 'how many there are'
+        exempt :'band.gains', 'no DSL word gives them: a pan places a band'
+        exempt :'band.harmonic', "a band's place in its series"
+        exempt :morph, "a Formant's tables, which has knobs of its own for them"
+
         # A band's width: +mode+ :q, :octaves, or :hz, and +value+ a Float
         # or a node.
         Width = Data.define(:mode, :value) do
@@ -148,6 +177,7 @@ module MB
           @signals = []
           @signal_index = {}.compare_by_identity
           @bands = bands.map { |b| band_spec(b) }.freeze
+          @code_types = @bands.map { |b| b[:type] }.freeze # (what the code gave: which settings it has never depends on a turn)
 
           explicit = @bands.map { |b| b[:gains]&.length }.compact.uniq
           raise ArgumentError, "Bands give gains for different channel counts (#{explicit.join(', ')})" if explicit.length > 1
@@ -202,6 +232,14 @@ module MB
           when :hz then MB::Sound::Param.declare(:width, (1.0.hz..10000.0.hz).at((v || 100.0).clamp(1.0, 10000.0).hz), description: 'Band width in Hz')
           else MB::Sound::Param.declare(:width, (0.1..50.0).at((v || 1.0).clamp(0.1, 50.0)), curve: :exp, description: 'Band width as a Q (higher is narrower)')
           end
+        end
+
+        # The types band +i+ can turn to, keeping its state: of the same
+        # order.  (A type without a matched design plays its bilinear one, and
+        # one that isn't a bandpass suspends normalize: true, while it is on.)
+        def type_choices(i)
+          first = Filter::SVF::FIRST_ORDER_TYPES
+          Filter::SVF::FILTER_TYPES.select { |t| first.include?(t) == first.include?(@bands[i][:type]) }
         end
 
         # The output nodes: this bank for one channel, else the Router's.
@@ -780,19 +818,49 @@ module MB
         # (a cell's reader, a cable's map node): the settings laid out
         # again, the bands' states kept.
         def set_band(i, key, node)
+          set_bands(key, node, i..i)
+        end
+
+        # Reads +node+ for setting +key+ of the bands +which+.
+        def set_bands(key, node, which = 0..)
           branch = node.get_sampler
-          bands = @bands.map(&:dup)
-          bands[i][key] = key == :width ? Width.new(bands[i][:width].mode, branch) : branch
-          @bands = bands.each(&:freeze).freeze
+          @bands = @bands.each_with_index.map { |b, i|
+            next b unless which.cover?(i)
+            b.merge(key => key == :width ? Width.new(b[:width].mode, branch) : branch).freeze
+          }.freeze
           @signals = []
           @signal_index = {}.compare_by_identity
           @bands.each { |b| [b[:frequency], b[:ratio], b[:width].value, b[:gain], b[:pan]].each { |v| keep_signal(v) if v.respond_to?(:sample) } }
-          @signal_data = Array.new(@signals.length)
-          head = @config[0...HEADER].to_a
-          head[6] = @signals.length
-          @config = Numo::DFloat.cast(head + @bands.flat_map { |b| band_config(b) }).freeze
+          refresh_config
           Plan.changed(@router || self)
           Plan.changed(self) if @router
+        end
+
+        # Another type or response for band +i+, from the next block on.
+        def turn_band(i, key, choice)
+          @bands = @bands.each_with_index.map { |b, k| k == i ? b.merge(key => choice).freeze : b }.freeze
+          refresh_config
+        end
+
+        # What every band of a series holds for +key+ (a number or a node),
+        # or nil: they differ, or the bands were given one by one.
+        def shared(key)
+          return nil if @snapshots > 0 || own_bands > 0
+          v = key == :width ? @bands[0][:width].value : @bands[0][key]
+          return nil if key == :width && @bands.any? { |b| b[:width].mode != @bands[0][:width].mode }
+          v if @bands.all? { |b| (key == :width ? b[:width].value : b[key]).equal?(v) || (v.is_a?(Numeric) && (key == :width ? b[:width].value : b[key]) == v) }
+        end
+
+        # The settings as the kernel reads them, from the bands as they are
+        # now; a normalization waits while a band isn't a bandpass.
+        def refresh_config
+          @signal_data = Array.new(@signals.length)
+          head = @config[0...HEADER].to_a
+          normalize = @normalize == true && !@bands.all? { |b| NORMALIZE_TYPES.include?(b[:type]) } ? false : @normalize
+          head[4] = NORMALIZE_MODES.fetch(normalize)
+          head[5] = PAN_LAWS.fetch(@pan_law)
+          head[6] = @signals.length
+          @config = Numo::DFloat.cast(head + @bands.flat_map { |b| band_config(b) }).freeze
         end
 
         # Gives sampler branch +branch+ a slot as it is.
@@ -844,7 +912,7 @@ module MB
         # The config values of band +b+ (see mb_filter_bank.h).
         def band_config(b)
           slot_of = ->(v) { v.is_a?(Numeric) ? [-1.0, v.to_f] : [@signal_index.fetch(v).to_f, 0.0] }
-          type_id = Filter::SVF::FILTER_TYPE_IDS.fetch(b[:type]) + (b[:response] == :matched ? Filter::SVF::MATCHED : 0)
+          type_id = Filter::SVF::FILTER_TYPE_IDS.fetch(b[:type]) + (b[:response] == :matched && Filter::SVF::MATCHED_TYPES.include?(b[:type]) ? Filter::SVF::MATCHED : 0)
           pan_slot = b[:pan].nil? || b[:pan].is_a?(Numeric) ? [-1.0, 0.0] : slot_of.(b[:pan])
           [
             type_id, *slot_of.(b[:frequency]), *slot_of.(b[:ratio]), b[:harmonic],
@@ -896,7 +964,22 @@ module MB
           attr_reader :bank
 
           # The node whose settings this one plays (Session::Container.holder).
+          # A graph holds the router, not the bank, so what a track asks its
+          # nodes (which knobs they read) is asked here.
           def declared_node = @bank
+
+          include Declared
+          def declared = @bank.declared
+          def declared_value(name) = @bank.declared_value(name)
+          def cell_of(name) = @bank.cell_of(name)
+          def attach_cell(...) = @bank.attach_cell(...)
+          def delivered_cells = @bank.delivered_cells
+          def deliver_setting(...) = @bank.deliver_setting(...)
+          def port_parameter(port) = @bank.port_parameter(port)
+          def container_path = @bank.container_path
+          def container_path=(path)
+            @bank.container_path = path
+          end
 
           # The channel outputs (FilterBank::Output nodes).
           attr_reader :outputs

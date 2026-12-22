@@ -38,3 +38,11 @@ SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Balance', 'balance', 
 SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Width', 'width', after: true) { |x| MB::Sound.stereo(x, x.lp4(700)).width(0.61) }
 SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Position', 'position', after: true) { |x| x.place(x: -0.3, y: 0.41) }
 SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Matrix', 'matrix', after: true) { |x| MB::Sound.stereo(x, x.lp4(700)).matrix([[0.7, 0.31], [-1, 1]]).mono }
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4', silent: { 'lp4/drive_makeup' => 'the drive is 0' }) { |v| v.hz.saw.lp4(800, quality: 4) }
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4', silent: { 'lp4/drive_makeup' => 'saturated feedback needs no makeup' }) { |v| v.hz.saw.lp4(800, resonance: 0.71, drive: 2.3, drive_mode: :feedback, clip: :hard) }
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'diode') { |v| v.hz.saw.diode(800, resonance: 0.71, drive: 12) }
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'filter', silent: { 'filter/drive_makeup' => 'the drive is 0' }) { |v| v.hz.saw.filter(:lp2, cutoff: 800, resonance: 0.7) }
+SettingStates.example('MB::Sound::GraphNode::FilterBank', 'filter_bank', after: true) { |x| x.filter_bank([310, 870], width: 1.3, gain: [1, 0.6], pan: [-0.4, 0.55], normalize: true) }
+SettingStates.example('MB::Sound::GraphNode::FilterBank', 'bandpass_series') { |v| v.hz.saw.bandpass_series(331, count: 3, ratio: 1.5, width: 3) }
+SettingStates.example('MB::Sound::GraphNode::FilterBank', 'peq') { |v| v.hz.saw.peq(400 => 9.db, 1300 => [-9.db, 0.5]) }
+SettingStates.example('MB::Sound::GraphNode::Formant', 'formant') { |v| v.hz.saw.formant(:a, :i, morph: 0.31, shift: 1.3) }

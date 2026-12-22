@@ -331,6 +331,54 @@ module MB
           @tuning_number = Tuning.number(mode, @tuning)
         end
 
+        # The filter's other settings, each from the next block on, keeping its
+        # state (GraphNode::FourPole declares them).
+        def drive_mode=(drive_mode)
+          raise ArgumentError, "Unknown drive mode #{drive_mode.inspect}" unless DRIVE_MODES.include?(drive_mode)
+          raise ArgumentError, 'The diode ladder takes drive_mode: :input, :feedback, :output, or :bias' if diode? && drive_mode == :stages
+          @drive_mode = drive_mode
+        end
+
+        def clip=(clip)
+          raise ArgumentError, "Unknown clip #{clip.inspect} (use :soft or :hard)" unless CLIPS.include?(clip)
+          @clip = clip
+        end
+
+        def resonance_curve=(curve)
+          raise ArgumentError, "Unknown resonance curve #{curve.inspect} (use :db or :linear)" unless RESONANCE_CURVES.include?(curve)
+          @resonance_curve = curve
+        end
+
+        def tuning=(tuning)
+          raise ArgumentError, "Unknown tuning #{tuning.inspect} (use :musical or :hardware)" unless TUNINGS.include?(tuning)
+          @tuning = tuning
+          @tuning_number = Tuning.number(@mode, tuning)
+        end
+
+        def self_oscillate=(on)
+          @self_oscillate = !!on
+          @k_max = @self_oscillate ? SELF_OSCILLATE_K : MAX_K
+        end
+
+        # (nil for the mode's own)
+        def compensation=(share)
+          @given_compensation = share && Float(share)
+          @compensation = @given_compensation || (LOWPASS_MODES.include?(@mode) ? COMPENSATION : 0.0)
+        end
+
+        def given_compensation? = !@given_compensation.nil?
+
+        attr_writer :normalize, :drive_makeup
+
+        # A live drive as this filter plays it now: where it needs saturation
+        # a 0 is the 1 a number 0 means, and nothing is below MIN_LIVE_DRIVE.
+        # +d+ is a number or a block.
+        def drive_floor(d)
+          return d unless self.class.needs_saturation?(@drive_mode, @self_oscillate)
+          return d == 0 ? 1.0 : [d, MIN_LIVE_DRIVE].max if d.is_a?(Numeric)
+          d.clip(MIN_LIVE_DRIVE, nil)
+        end
+
         # Whether the resonance may reach self-oscillation.
         def self_oscillate?
           @self_oscillate

@@ -511,7 +511,7 @@ module MB
             # pitch latency unwrapping to another period at the double)
             # (a knob's as its exact number, as one written in its place,
             # where a number isn't made a Constant)
-            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || (op.constant.is_a?(Knob::Reader) && !op.as_samples)
+            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || ((op.constant.is_a?(Knob::Reader) || op.constant.is_a?(FromHeld)) && !op.as_samples)
             @params[i] = v
             @values[op.dst] = v
           end

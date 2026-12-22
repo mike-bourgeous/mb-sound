@@ -17,29 +17,74 @@ module MB
         include SampleRateHelper
         node_traits memory: :short
 
-        # Declared parameters (live knobs M1a; see GraphNode::Declared): in a
-        # container each is a cell the filter reads per sample, turned
-        # without a re-plan.  The drive is the saturation level (0 linear;
-        # Filter::FourPole), a cell in the kernel's live-drive mode, kept at
-        # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
-        # keeps a live drive.
+        # Declared parameters (live knobs M1a, M5; see GraphNode::Declared): in
+        # a container each is a cell the filter reads per sample, turned
+        # without a re-plan; the switches and the compensation land at the
+        # next block, the filter keeping its state.  `filter(:lp4, ...)` takes
+        # only the cutoff, resonance, and mode: the rest print as turn lines.
         include Declared
         param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: { nil => 0, filter: :cutoff }, description: 'Cutoff frequency'
-        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
-        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
-          description: 'Saturation at about the same level (0 linear)',
-          read: -> { @drive || @filter.drive.to_f },
-          write: ->(node) {
-            if MB::Sound::Filter::FourPole.needs_saturation?(@filter.drive_mode, @filter.self_oscillate?)
-              node = node.aclip(MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE, Float::INFINITY)
-            end
-            # (a knob's own reader as it is, as the cutoff's: a plan or loop
-            # reads it as its number)
-            @drive = node.is_a?(Knob::Reader) ? node : node.get_sampler
-            check_rate(@drive)
-          }
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, place: [:resonance], description: 'Resonance (1 at the edge of self-oscillation)' # (#print_setting_call)
+        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0, place: { nil => :drive, filter: nil },
+          description: 'Saturation at about the same level (0 linear)', read: -> { @drive_cell || @drive || @filter.drive.to_f }, write: ->(node) { read_drive(node) }
+        param :compensation, -> { (0.0..1.0).at(MB::Sound::Filter::FourPole::COMPENSATION) }, role: :tone, deliver: true, place: { nil => :compensation, filter: nil },
+          description: 'How much bass the resonance leaves', read: -> { @filter.compensation }, write: ->(v) { @filter.compensation = (v unless v == @code_compensation) }
         option :mode, -> { MB::Sound::Filter::FourPole::LADDER_MODES }, role: :tone, place: { filter: 0 }, description: 'What the filter passes: low, band, or high, 2 or 4 poles',
           read: -> { @filter.diode? ? nil : @filter.mode }, write: ->(mode) { @filter.mode = mode }
+        option :drive_mode, ->(node) { node.drive_modes }, role: :tone, place: [:drive_mode], description: 'Where the drive saturates',
+          read: -> { @filter.drive_mode }, write: ->(m) { @filter.drive_mode = m; drive_changed }
+        option :clip, -> { MB::Sound::Filter::FourPole::CLIPS.keys }, role: :tone, place: [:clip], description: 'How the feedback saturates',
+          read: -> { @filter.clip if @code_drive_mode == :feedback }, write: ->(c) { @filter.clip = c }
+        option :self_oscillate, [false, true], role: :tone, place: { nil => :self_oscillate, filter: nil }, description: 'Whether the top of the resonance sings',
+          read: -> { @filter.self_oscillate? if saturates_freely? }, write: ->(on) { @filter.self_oscillate = on; drive_changed }
+        option :resonance_curve, -> { %i[db linear] }, role: :tone, place: [:resonance_curve], description: 'How the peak rises: even in dB, or the loop gain itself',
+          read: -> { @filter.resonance_curve }, write: ->(c) { @filter.resonance_curve = c }
+        option :tuning, -> { MB::Sound::Filter::FourPole::TUNINGS }, role: :tone, place: [:tuning], description: 'What the cutoff means: the peak, or the stages',
+          read: -> { @filter.tuning }, write: ->(t) { @filter.tuning = t }
+        option :drive_makeup, [true, false], role: :level, place: { nil => :drive_makeup, filter: nil }, description: 'Keeps the level as the drive rises',
+          read: -> { @filter.drive_makeup? }, write: ->(on) { @filter.drive_makeup = on }
+        option :normalize, [true, false], role: :level, place: { nil => :normalize, filter: nil }, description: "The diode ladder's bass and level matched to lp4's",
+          read: -> { @filter.normalize? if @filter.diode? }, write: ->(on) { @filter.normalize = on }
+
+        # True if the drive has the floor a saturating filter needs whatever
+        # turns: any but a node the code gave a filter that didn't need it.
+        def saturates_freely? = @drive.nil? || @drive.is_a?(FromHeld) || !@drive_clip.nil? || MB::Sound::Filter::FourPole.needs_saturation?(@filter.drive_mode, @filter.self_oscillate?)
+
+        # The drive modes it can turn to.
+        def drive_modes
+          list = MB::Sound::Filter::FourPole::DRIVE_MODES.keys
+          list -= MB::Sound::Filter::FourPole::SATURATING_DRIVE_MODES unless saturates_freely?
+          @filter.diode? ? list - [:stages] : list
+        end
+
+        CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder filter].freeze
+        private_constant :CALLS
+
+        # Call +c+ (`lp4(800, ...)`, `filter(:lp4, ...)`) with the settings
+        # that hang together as they play, for printing (Session::Container):
+        # a clip only where the feedback saturates; a resonance in place of a
+        # quality the code gave, once it, the curve, or the tuning turned
+        # (they say what a quality means).  Nil for a `filter` call that has
+        # no place for one that turned.
+        def print_setting_call(c, values)
+          return nil unless CALLS.include?(c.name)
+          kwargs = c.kwargs.dup
+          turned = SWITCH_DEFAULTS.filter_map { |n, default| n if values[n] && values[n] != (c.kwargs[n] || default) }
+          return nil if c.name == :filter && !turned.empty?
+          turned.each { |n| kwargs[n] = values[n] }
+          kwargs.delete(:clip) unless @filter.drive_mode == :feedback
+          if (r = values[:resonance])
+            was = cell_of(:resonance)&.cell&.written
+            moved = !(was.is_a?(Numeric) && (r - was).abs <= 1e-9)
+            if moved || (c.kwargs[:quality] && turned.intersect?(%i[resonance_curve tuning]))
+              kwargs.delete(:quality)
+              kwargs[:resonance] = r
+            end
+          end
+          c.dup.tap { |d| d.kwargs = kwargs }
+        end
+        SWITCH_DEFAULTS = { drive_mode: :input, clip: :soft, resonance_curve: :db, tuning: :musical }.freeze
+        private_constant :SWITCH_DEFAULTS
 
         # The MB::Sound::Filter::FourPole holding the state and options (not
         # +filter+, which is the DSL method that adds another filter).
@@ -69,6 +114,11 @@ module MB
 
           @cutoff = self.class.coerce_param(cutoff, 'Cutoff', pitch: true)
           @resonance = self.class.coerce_param(resonance, 'Resonance')
+          @drive_cell = @drive_clip = nil # (#read_drive)
+          # (what the code gave, whatever turns: a clip is a setting where it
+          # acts, and a compensation left out is the mode's own)
+          @code_drive_mode = filter.drive_mode
+          @code_compensation = filter.given_compensation? ? nil : filter.compensation
           @drive = drive.nil? ? nil : self.class.coerce_param(drive, 'Drive')
           if @drive.is_a?(Numeric)
             @filter.drive = @drive
@@ -253,6 +303,33 @@ module MB
         end
 
         private
+
+        # Reads +node+ as the drive: a cell's reader through the least drive
+        # the filter needs now (FromHeld: exact while it rests), another node
+        # clipped to it.
+        def read_drive(node)
+          @drive_cell = node
+          @drive_clip = nil
+          if node.is_a?(Knob::Reader)
+            check_rate(node)
+            @drive = FromHeld.new(node, sample_rate: @sample_rate) { |d| @filter.drive_floor(d) }
+          else
+            @drive_clip = node.aclip(least_drive, Float::INFINITY)
+            @drive = @drive_clip.get_sampler
+          end
+          check_rate(@drive)
+        end
+
+        def least_drive
+          MB::Sound::Filter::FourPole.needs_saturation?(@filter.drive_mode, @filter.self_oscillate?) ? MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE : 0.0
+        end
+
+        # The filter needs saturation now, or no longer: the drive is worked
+        # out again.
+        def drive_changed
+          @drive.changed! if @drive.is_a?(FromHeld)
+          @drive_clip&.set_param(0, least_drive)
+        end
 
         # A parameter as a number or a Value (its real part), keeping its
         # last sample in @last as #read does (see #plan_describe).

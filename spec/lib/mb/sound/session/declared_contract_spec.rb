@@ -174,7 +174,8 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     it 'keeps numbers its copies differ in as written where they share one name, and turns the rest' do
       patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2) { |p, i| (p.saw * (0.5 + i * 0.1)).lp4(700 + i * 100, resonance: 0.4).named('filt') } * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
       s = playing(nil, patch: patch)
-      expect(cells(s).keys.grep(/filt/)).to contain_exactly(:'filt/resonance', :'filt/drive', :'filt/mode')
+      expect(cells(s).keys.grep(/filt/)).to include(:'filt/resonance', :'filt/drive', :'filt/mode')
+      expect(cells(s).keys).not_to include(:'filt/cutoff')
       run(s) { turn :'x/filt/resonance', 0.8 }
       play(s, 4)
       expect(cells(s)[:'filt/resonance']).to eq(0.8)
@@ -513,7 +514,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
   end
 
   it 'every declaration builds its Param, and every class says its settings by an address no other has' do
-    addresses = MB::Sound::GraphNode::Declared.classes.flat_map { |c| c.declared.values + c.declared_families.values.map { |f| f.at(0) } }.map(&:address)
+    addresses = MB::Sound::GraphNode::Declared.classes.flat_map { |c| c.declared.values + c.declared_families.values.map { |f| f.at(0) } }.uniq(&:__id__).map(&:address) # (a subclass has its parent's)
     expect(addresses.tally.select { |_, n| n > 1 }).to eq({})
     MB::Sound::GraphNode::Declared.classes.each do |c|
       (c.declared.values + c.declared_families.values.map { |f| f.at(0) }).reject(&:per_node?).each { |d| expect(d.param).to be_a(MB::Sound::Param), "#{c} #{d.name}" }

@@ -244,7 +244,7 @@ module MB
         # The same for the mix: the crushed share and the rest.
         def read_mix(node)
           @mix = setting_node(node)
-          @wet_node, @dry_node = @mix.is_a?(Knob::Reader) ? [:itself.to_proc, ->(m) { 1.0 - m }].map { |f| FromHeld.new(@mix, sample_rate: @sample_rate, &f) } : nil
+          @wet_node, @dry_node = @mix.is_a?(Knob::Reader) ? [FromHeld.new(@mix, sample_rate: @sample_rate, &:itself), FromHeld.new(@mix.knob.get_sampler, sample_rate: @sample_rate) { |m| 1.0 - m }] : nil
         end
 
         # Rounds +out+ in place to steps of 0.5 ** (bits - 1), +bits+ an

@@ -11,8 +11,8 @@ module MB
       #
       #     step = FromHeld.new(bits, sample_rate: rate) { |b| 0.5 ** (b - 1) }
       #
-      # +sources+ are knobs' readers, a builder's Settings
-      # (BuilderSection#live), or numbers.
+      # +sources+ are knobs' readers (this node's alone: one reads each block
+      # once), a builder's Settings (BuilderSection#live), or numbers.
       class FromHeld < Constant
         def initialize(*sources, sample_rate:, &number)
           @from = sources.map { |s| FromHeld.number(s) }
@@ -20,12 +20,17 @@ module MB
           @inputs = sources
           @number = number
           @held = nil
-          @readers = Array.new(sources.length) # (its own reader of each knob)
+          @readers = sources.map { |s| s if s.is_a?(Knob::Reader) } # (its own reader of a Setting's knob)
           @now = Array.new(sources.length)
           @nodes = nil
           @param_state[0] = 0 # (asked every block: #plan_param)
           sources.each { |s| s.derives(self) if s.is_a?(BuilderSection::Setting) }
           source_changed
+        end
+
+        # What the block works out changed: it is asked again.
+        def changed!
+          @from = Array.new(@inputs.length)
         end
 
         def self.number(s)
@@ -107,10 +112,11 @@ module MB
         def read(i, count)
           s = @inputs[i]
           return s if s.is_a?(Numeric)
-          k = s.is_a?(BuilderSection::Setting) ? s.following : s.knob
-          return s.constant if k.nil?
           r = @readers[i]
-          r = @readers[i] = k.get_sampler.tap { |x| x.sample_rate = @sample_rate } unless r && r.knob.equal?(k)
+          if s.is_a?(BuilderSection::Setting)
+            k = s.following or return s.constant
+            r = @readers[i] = k.get_sampler.tap { |x| x.sample_rate = @sample_rate } unless r && r.knob.equal?(k)
+          end
           r.plan_param(count)
         end
       end
