@@ -3,8 +3,8 @@
 graph 37,
   name: "harpsichord",
   kind: :synth,
-  saved: "2026-12-22T07:00:10Z",
-  mb_sound: "0.12.0.usegit (b812a9c)",
+  saved: "2026-12-22T09:52:22Z",
+  mb_sound: "0.12.0.usegit (5ae96ae)",
   from: "bin/synths/studio_voices.rb",
   description: "Harpsichord: quills on two sets of strings a hair apart, partials fanned across the stereo field, an octave stop on a knob and the mod wheel, and the wooden drop of the jacks as keys lift; velocity shades it gently, as the plectrum hardly does",
   tags: [:keys, :plucked, :bright, :baroque],
@@ -20,7 +20,7 @@ param :width, (0.0..1.0).at(0.5), description: "Stereo spread of the partials"
 
 (synth(Notes.new(midi), voices: 8, retrigger: :string) { |v|
   sig = v.velocity
-  fx = v.trigger.filter(:lowpass, cutoff: 1600 * 2 ** (bright * 3 + sig * 1.4), quality: 0.6)
+  fx = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (bright * 5.36 + sig * 1.4), quality: 0.6)
   sig2 = decay * 2 ** (v.keytrack * -0.45)
   sig3 = v.freq
   sig4 = v.env(0, 0, 1, release, gm: false).no_velocity * (0.3 / (sig + 0.3) + 0.35)

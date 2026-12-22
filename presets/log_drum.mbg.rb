@@ -3,8 +3,8 @@
 graph 37,
   name: "log_drum",
   kind: :synth,
-  saved: "2026-12-22T07:16:32Z",
-  mb_sound: "0.12.0.usegit (b8219ba)",
+  saved: "2026-12-22T09:52:21Z",
+  mb_sound: "0.12.0.usegit (5ae96ae)",
   from: "bin/synths/club_voices.rb",
   description: "A log drum: a hollow wooden knock falling onto a low, softly clipped tone that rings like a drum; a bass line and its percussion in one, one voice, gliding between touching notes.",
   tags: [:bass, :house, :pitched, :wooden],
@@ -27,5 +27,5 @@ synth(midi, voices: 1, legato: :touching) { |v|
   drum = falling.sine.reset(start, to: nil, keep_feedback: nil).pm((falling.transpose(19.02).sine.reset(start, to: nil, keep_feedback: nil) * index).radians)
   knock2 = f.transpose(31).sine.reset(start, to: nil, keep_feedback: nil) * v.env(0.001, 0.07, 0, 0.01, gm: false).sensitivity(0..1) * knock
   amp = v.env(0.0015, decay, 0, 0.09, gm: false).sensitivity(0.25..1)
-  ((drum + knock2).lp4(cutoff * 2 ** hand, resonance: 0.15) * amp * drive).softclip(0.35, 0.9)
+  ((drum + knock2).lp4(cutoff * 2 ** hand, resonance: 0.15) * amp * drive).softclip(0.35, 0.9) * (drive * 0.3846153846153846) ** (-0.5)
 }.at(-4.5.db)

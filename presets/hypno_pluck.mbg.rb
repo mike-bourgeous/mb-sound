@@ -3,8 +3,8 @@
 graph 37,
   name: "hypno_pluck",
   kind: :synth,
-  saved: "2026-12-22T07:03:05Z",
-  mb_sound: "0.12.0.usegit (01d1e5a)",
+  saved: "2026-12-22T09:52:22Z",
+  mb_sound: "0.12.0.usegit (5ae96ae)",
   from: "bin/synths/club_voices.rb",
   description: "A hypnotic pluck: an FM tone whose brightness swings every five sixteenths and whose length and place swing every seven, in time with the tempo, so a plain repeated pattern keeps changing; a soft octave below.",
   tags: [:pluck, :techno, :fm, :sequence, :polymeter],
@@ -30,5 +30,5 @@ synth(midi, voices: 4) { |v|
   sig = v.hz
   high = (sig.sine.pm(modulator.radians) * amp * 0.6).softclip(0.5, 0.95).pan(lfo2 * width * 0.7)
   low = (sig.transpose(-12).triangle * amp * 0.2).softclip(0.5, 0.95)
-  high + channels(low, low)
-}.at(1.8.db)
+  (high + channels(low, low)) * (drive * 0.7142857142857143) ** (-0.5)
+}.softclip(0.8, 1.5).at(1.8.db)

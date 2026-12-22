@@ -106,7 +106,7 @@ module MB::Sound
       level: 0.8,
       knobs: {
         pickup: [0.6, 0.0..1.0, 'Pickup: 0 the neck (round, hollow), 1 the bridge (thin, nasal)'],
-        cutoff: [6500.0, 400.0..16000.0, 'Lowpass cutoff in Hz'],
+        cutoff: [6500.0, 1000.0..16000.0, 'Lowpass cutoff in Hz'],
         wah: [0.0, 0.0..1.0, 'Envelope wah: 0 off, 1 deep and resonant (harder notes open it more)'],
         decay: [4.0, 0.1..10.0, 'Seconds the strings ring at C4 (short: the mute slider)'],
         drive: [1.5, 0.5..8.0, 'Preamp drive'],
@@ -145,7 +145,7 @@ module MB::Sound
       },
       build: ->(v, k) {
         key = v.keytrack
-        hit = v.trigger.filter(:lowpass, cutoff: 1600 * 2 ** (k[:bright] * 3 + v.velocity * 1.4), quality: 0.6)
+        hit = v.trigger.filter(:lowpass, cutoff: 600 * 2 ** (k[:bright] * 5.36 + v.velocity * 1.4), quality: 0.6)
         d = k[:decay] * 2 ** (key * -0.45)
         eight = hit.resonate(studio_string(36, point: 0.14, slope: 0.1, stiff: 0.00004, fade: 0.45, beat: 10), v.freq, decay: d, beat: 0.45, spread: k[:width], normalize: false)
         four = hit.resonate(studio_string(18, point: 0.17, slope: 0.2, stiff: 0.00005, fade: 0.45), v.freq * 1.9985, decay: d * 0.7, normalize: false) * ((k[:octave] + v.mod).aclip(0, 1) * 1.3)

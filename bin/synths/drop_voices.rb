@@ -199,7 +199,7 @@ module MB::Sound
           op = f.sine.pm((pipe + tick).radians)
           amp = v.amp_env(0.001, k[:decay], 0.0, k[:release], gm: false)
           ((op + f.transpose(-12).sine * k[:body]) * amp * k[:drive]).softclip(0.5, 0.95) * k[:drive] ** -0.6
-        }
+        }.softclip(0.8, 1.5) # (a chord's strikes line up: their peaks rounded, a single note untouched)
       },
     },
 
@@ -252,7 +252,8 @@ module MB::Sound
           # before them, on the growl and the puff)
           puff = noise.filter(:lowpass, cutoff: cut, quality: 0.7) * v.env(0.001, 0.09, 0.0, 0.05, gm: false)
           ring = (raw * 0.004 + puff * 0.02).resonate(DROP_COLOR_MODES, v.freq, decay: k[:decay] * 1.6, spread: k[:width])
-          ring * v.env(0.001, k[:decay] * 2, 0, k[:release], gm: false) * k[:color] * 6 + raw * (1 - k[:color]) * 0.4
+          # (a longer ring gathers more: evened out, so decay isn't a volume knob)
+          ring * v.env(0.001, k[:decay] * 2, 0, k[:release], gm: false) * k[:color] * 6 * (k[:decay] * (1 / 0.7)) ** -0.4 + raw * (1 - k[:color]) * 0.4
         }
         (chord * k[:drive]).softclip(0.3, 0.9).filter(:highpass, cutoff: 200, quality: 0.7) * k[:drive] ** -0.5 * 2
       },

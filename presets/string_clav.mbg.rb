@@ -3,8 +3,8 @@
 graph 37,
   name: "string_clav",
   kind: :synth,
-  saved: "2026-12-22T07:00:10Z",
-  mb_sound: "0.12.0.usegit (b812a9c)",
+  saved: "2026-12-22T09:52:23Z",
+  mb_sound: "0.12.0.usegit (5ae96ae)",
   from: "bin/synths/studio_voices.rb",
   description: "String clav: short struck strings under two pickups, damped the moment the key lifts with a small click; a wah that velocity opens on a knob and the mod wheel",
   tags: [:keys, :electric, :percussive, :bright],
@@ -12,7 +12,7 @@ graph 37,
   options: { patch: :string_clav }
 inputs midi: :notes
 param :pickup, (0.0..1.0).at(0.6), description: "Pickup: 0 the neck (round, hollow), 1 the bridge (thin, nasal)"
-param :cutoff, (400.0..16000.0).at(6500.0), description: "Lowpass cutoff in Hz"
+param :cutoff, (1000.0..16000.0).at(6500.0), description: "Lowpass cutoff in Hz"
 param :wah, (0.0..1.0).at(0.0), description: "Envelope wah: 0 off, 1 deep and resonant (harder notes open it more)"
 param :decay, (0.1..10.0).at(4.0), description: "Seconds the strings ring at C4 (short: the mute slider)"
 param :drive, (0.5..8.0).at(1.5), description: "Preamp drive"

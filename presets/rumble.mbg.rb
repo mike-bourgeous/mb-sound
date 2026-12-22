@@ -3,8 +3,8 @@
 graph 37,
   name: "rumble",
   kind: :synth,
-  saved: "2026-12-22T07:03:05Z",
-  mb_sound: "0.12.0.usegit (01d1e5a)",
+  saved: "2026-12-22T09:52:21Z",
+  mb_sound: "0.12.0.usegit (5ae96ae)",
   from: "bin/synths/club_voices.rb",
   description: "A techno rumble: hold one low note and it rolls in sixteenths, ducking on every beat to leave room for the kick; a sine and rough noise around the note, driven, then darkened, mono below 130 Hz; one voice.",
   tags: [:bass, :sub, :techno, :rolling],
@@ -32,5 +32,5 @@ synth(midi, voices: 1, legato: :touching) { |v|
   sig4 = f.freq
   osc2 = noise()
   sig5 = osc2 * noise
-  channels(((sub + (sig3.filter(:bandpass, cutoff: sig4, quality: 9) * 5 + sig3.filter(:bandpass, cutoff: sig4 * 2, quality: 7) * 4.5 + sig3.filter(:bandpass, cutoff: sig4 * 3, quality: 6) * 3.5)) * drive).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * sig * sig2), ((sub + (sig5.filter(:bandpass, cutoff: sig4, quality: 9) * 5 + sig5.filter(:bandpass, cutoff: sig4 * 2, quality: 7) * 4.5 + sig5.filter(:bandpass, cutoff: sig4 * 3, quality: 6) * 3.5)) * drive).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * sig * sig2))
+  channels(((sub + (sig3.filter(:bandpass, cutoff: sig4, quality: 9) * 5 + sig3.filter(:bandpass, cutoff: sig4 * 2, quality: 7) * 4.5 + sig3.filter(:bandpass, cutoff: sig4 * 3, quality: 6) * 3.5)) * drive).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * sig * sig2 * (drive * 0.5) ** (-0.5)), ((sub + (sig5.filter(:bandpass, cutoff: sig4, quality: 9) * 5 + sig5.filter(:bandpass, cutoff: sig4 * 2, quality: 7) * 4.5 + sig5.filter(:bandpass, cutoff: sig4 * 3, quality: 6) * 3.5)) * drive).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * sig * sig2 * (drive * 0.5) ** (-0.5)))
 }.mono_below(130).at(2.0.db)

@@ -57,6 +57,12 @@ module MB::Sound
     (v.cc(1) + v.aftertouch).aclip(0, 1)
   end
 
+  # The level that keeps a clipper's +drive+ from being a volume knob: 1 at
+  # the patch's +home+ drive, about half the drive's dB taken back off it.
+  def self.club_makeup(drive, home)
+    (drive * (1.0 / home)) ** -0.5
+  end
+
   # organ_bass's drawbars (harmonics of the note) and its percussion.
   CLUB_ORGAN_BARS = [1.0, 0.85, 0.25, 0.5, 0, 0.28, 0, 0.32, 0, 0.12, 0, 0.14, 0, 0.04, 0, 0.12, 0, 0, 0, 0.05, 0, 0, 0, 0.06].freeze
   CLUB_ORGAN_PING = [0, 0, 1.0, 0, 0, 0.6, 0, 0, 0.3, 0, 0, 0.35].freeze
@@ -101,8 +107,8 @@ module MB::Sound
           cut = k[:cutoff] * 2 ** ((v.number - 36) / 24.0 + strike * 1.6 + vel * 1.2 - 0.9 + hand * 2)
           amp = v.env(0.002, k[:decay], k[:hold], 0.07, gm: false).sensitivity(0.35..1)
           tone = (v.hz.wavetable(bars) + perc) * 1.1 + click
-          (tone.lp4(cut.aclip(40, 16000), resonance: 0.1) * amp * k[:drive] * (hand + 1)).softclip(0.45, 0.95)
-        }
+          (tone.lp4(cut.aclip(40, 16000), resonance: 0.1) * amp * k[:drive] * (hand + 1)).softclip(0.45, 0.95) * club_makeup(k[:drive], 1.5)
+        }.softclip(0.95, 1.6) # (a chord's strikes line up: their peaks rounded)
       },
     },
 
@@ -159,7 +165,7 @@ module MB::Sound
           drum = falling.sine.reset(start).pm((falling.transpose(19.02).sine.reset(start) * index).radians)
           knock = f.transpose(31).sine.reset(start) * v.env(0.001, 0.07, 0, 0.01, gm: false).sensitivity(0..1) * k[:knock]
           amp = v.env(0.0015, k[:decay], 0, 0.09, gm: false).sensitivity(0.25..1)
-          ((drum + knock).lp4(k[:cutoff] * 2 ** hand, resonance: 0.15) * amp * k[:drive]).softclip(0.35, 0.9)
+          ((drum + knock).lp4(k[:cutoff] * 2 ** hand, resonance: 0.15) * amp * k[:drive]).softclip(0.35, 0.9) * club_makeup(k[:drive], 2.6)
         }
       },
     },
@@ -191,7 +197,7 @@ module MB::Sound
             air = noise * k[:noise]
             rough = air.filter(:bandpass, cutoff: f.freq, quality: 9) * 5 + air.filter(:bandpass, cutoff: f.freq * 2, quality: 7) * 4.5 +
                     air.filter(:bandpass, cutoff: f.freq * 3, quality: 6) * 3.5
-            ((sub + rough) * k[:drive]).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * duck * roll)
+            ((sub + rough) * k[:drive]).softclip(0.3, 0.9).lp4(cut, resonance: 0.1) * (amp * duck * roll * club_makeup(k[:drive], 2.0))
           }
           channels(side.(), side.())
         }.mono_below(130)
@@ -310,8 +316,8 @@ module MB::Sound
           amp = v.env(0.001, length, 0, 0.08, gm: false).sensitivity(0.4..1) * k[:drive]
           high = (v.hz.sine.pm(modulator.radians) * amp * 0.6).softclip(0.5, 0.95).pan(seven * k[:width] * 0.7)
           low = (v.hz.transpose(-12).triangle * amp * 0.2).softclip(0.5, 0.95)
-          high + channels(low, low)
-        }
+          (high + channels(low, low)) * club_makeup(k[:drive], 1.4)
+        }.softclip(0.8, 1.5) # (a chord's strikes line up: their peaks rounded)
       },
     },
 

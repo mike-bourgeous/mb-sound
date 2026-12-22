@@ -3,8 +3,8 @@
 graph 37,
   name: "donk",
   kind: :synth,
-  saved: "2026-12-22T07:07:09Z",
-  mb_sound: "0.12.0.usegit (edb0b78)",
+  saved: "2026-12-22T09:52:20Z",
+  mb_sound: "0.12.0.usegit (5ae96ae)",
   from: "bin/synths/drop_voices.rb",
   description: "A donk: a hollow, woody FM pipe with a knock of pitch at the front and a quick decay, for bouncing offbeat bass lines and short chords; harder notes bite more, and the mod wheel doubles the bite.  C2 to C4 suits it.",
   tags: [:bass, :fm, :bounce, :wood, :percussive, :short],
@@ -26,4 +26,4 @@ synth(midi, voices: 4) { |v|
   op = f.sine.pm((pipe + tick).radians)
   amp = v.amp_env(0.001, decay, 0.0, release, gm: false)
   ((op + f.transpose(-12).sine * body) * amp * drive).softclip(0.5, 0.95) * drive ** (-0.6)
-}.at(3.3.db)
+}.softclip(0.8, 1.5).at(3.3.db)

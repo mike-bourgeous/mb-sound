@@ -3,8 +3,8 @@
 graph 37,
   name: "rimmed_bowl",
   kind: :synth,
-  saved: "2026-12-22T07:21:52Z",
-  mb_sound: "0.12.0.usegit (41bd139)",
+  saved: "2026-12-22T09:52:22Z",
+  mb_sound: "0.12.0.usegit (5ae96ae)",
   from: "bin/synths/ambient_voices.rb",
   description: "A singing bowl rubbed around its rim: the note wakes slowly under the stick, sings louder and wider as it circles, and rings on by itself when the key lets go; each turn of the stick swells four times, moving across the stereo field.  Harder notes tap the rim and wake it sooner; the mod wheel and aftertouch press harder (brighter, then chattering).",
   tags: [:pad, :bowed, :metal, :ringing, :slow],
@@ -32,5 +32,5 @@ synth(midi, voices: 4) { |v|
   sig7 = osc.filter(:bandpass, cutoff: sig3 * 3, quality: 0.5) * env * sig2 * fx * 0.008 + sig6 * env * sig2 * (fx - 0.45).aclip(0, 1) ** 2 * 0.5 + v.trigger.ringdown.filter(:lowpass, cutoff: 1800, quality: 0.6) * strike * 1.4
   sig8 = sig7.resonate(:bowl, sig3, decay: decay, beat: 0)
   sig9 = sig7.resonate(:bowl, sig3 + beat, decay: decay, beat: 0)
-  stereo(fx2 * (1 - sig5 + sig5 * (speed * 4 * env).tone.sine.lfo) + sig8 + sig9 * 0.4, fx2 * (1 - sig5 + sig5 * (speed * 4 * env).tone.sine.lfo.with_phase(0.25)) + sig9 + sig8 * 0.4) * v.env(0, 0, 1, decay, gm: false, curve: [12, 60, -30]).no_velocity * 0.627
+  stereo(fx2 * (1 - sig5 + sig5 * (speed * 4 * env).tone.sine.lfo) + sig8 + sig9 * 0.4, fx2 * (1 - sig5 + sig5 * (speed * 4 * env).tone.sine.lfo.with_phase(0.25)) + sig9 + sig8 * 0.4) * 2 ** ((fx - 0.45).aclip(0, 1) * -1.3) * v.env(0, 0, 1, decay, gm: false, curve: [12, 60, -30]).no_velocity * 0.627
 }

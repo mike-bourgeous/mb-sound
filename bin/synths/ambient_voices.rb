@@ -124,7 +124,7 @@ module MB::Sound
         metal = ->(half) { rubbed.resonate(:bowl, half, decay: k[:decay], beat: 0) }
         near = metal.(f)
         far = metal.(f + k[:beat])
-        stereo(sung * (1 - depth + depth * turn) + near + far * 0.4, sung * (1 - depth + depth * other) + far + near * 0.4) * ambient_last(v, k[:decay])
+        stereo(sung * (1 - depth + depth * turn) + near + far * 0.4, sung * (1 - depth + depth * other) + far + near * 0.4) * 2 ** ((press - 0.45).aclip(0, 1) * -1.3) * ambient_last(v, k[:decay]) # (pressing hard is brighter more than louder)
       },
     },
 
@@ -336,7 +336,7 @@ module MB::Sound
         }
         first = ambient_mallet(v, cut).resonate(:marimba, v.freq, decay: k[:decay], normalize: false).pan(0) * 0.6
         h = k[:height]
-        (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * (k[:rate] * storm / 2.2) ** -0.25) * ambient_last(v, k[:release] + k[:decay])
+        (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * (k[:rate] * storm / 2.2) ** -0.25) * (k[:decay] / 1.6) ** -0.3 * ambient_last(v, k[:release] + k[:decay])
       },
     },
 
@@ -361,7 +361,8 @@ module MB::Sound
         chosen = string.filter(:bandpass, cutoff: (v.freq * (1 + w * 7)).aclip(40, 14000), quality: 1.4)
         # (the string's own note under whichever harmonics the wind picks)
         root = string.filter(:lowpass, cutoff: v.freq * 1.2, quality: 0.8) * 0.8
-        (chosen + root) * (0.35 + w) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
+        # (a gale lets more of the string through already)
+        (chosen + root) * (0.55 + w * 0.3) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
       },
     },
 
