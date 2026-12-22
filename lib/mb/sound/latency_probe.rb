@@ -176,7 +176,9 @@ module MB
         @final_stats = nil
       end
 
-      # Starts the probe thread, the Ruby ticker, and the consumer.
+      # Starts the probe thread, the Ruby ticker, and the consumer.  If it
+      # raises (e.g. +dir+ can't be made), nothing is left running and it
+      # can be called again.
       def start
         raise 'Latency probe already started' if @consumer
 
@@ -195,6 +197,12 @@ module MB
         @consumer = Thread.new { consume }
         @consumer.name = 'latency-consumer'
         self
+      rescue StandardError
+        unless @consumer
+          @ticker&.stop
+          @probe.stop
+        end
+        raise
       end
 
       def running?
