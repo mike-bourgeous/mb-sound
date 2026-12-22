@@ -37,6 +37,8 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         c.synth(voices: 4, seed: 3) { |v|
           if target == :lp4
             v.hz.saw.lp4(written ? v.velocity.around(900, 2.oct) : 900) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.1
+          elsif target == :decay
+            v.hz.saw.lp4(900) * v.amp_env(0.01, written ? v.velocity.around(0.1, 0.05) : 0.1, 0.2, 0.2) * 0.1
           else
             v.hz.saw * 2.hz.lfo.around(written ? v.velocity.around(0.5, 0.2) : 0.5, 0.1) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.1
           end
@@ -150,6 +152,61 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(k.resting?).to eq(true)
       energy = ->(bs) { bs.sum { |b| (b.first**2).sum } }
       expect(energy.(wired)).to be > energy.(plain) * 1.05 # (a longer decay)
+    end
+
+    # Knobs fixes 3 (the round's second adversarial review, finding 13):
+    # an envelope time keeps its knob itself, so the cable had no reader
+    # to follow and announced a structural change for every lane: each
+    # lane's plans rebuilt and compiled on the render thread (`wire
+    # :"lead/decay", :velocity, 0.5` on the init voice: a 29 ms block,
+    # 440 urgent changes)
+    it 'lands and unwires on an envelope time with its plans running fused, without a rebuild on the render thread or a graph walk' do
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) { track(:lead, seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n16.loop, MB::Sound::L.inst.init); bg :lead }
+      blocks(s, 10)
+      structural = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:note_change).and_wrap_original { |m, node| structural += 1 if node.nil?; m.call(node) }
+      rebuilt = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:rebuild).and_wrap_original { |m, **kw| rebuilt += 1; m.call(**kw) }
+      walks = 0
+      allow(MB::Sound::GraphNode).to receive(:structure_changed_since).and_wrap_original { |m, *a| r = m.call(*a); walks += 1 if r.nil?; r }
+      held = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:held?).and_wrap_original { |m, *a| r = m.call(*a); held += 1 if r; r }
+
+      run(s) { wire :"lead/decay", :velocity, 0.5 }
+      k = s.knob_named(:"lead/decay")
+      lanes = k.cables.first.lanes
+      expect(lanes.length).to be >= 8
+      # (the GM time controller's Tee: the old scaling's branch stays
+      # until the plans stop reading it)
+      kept = lanes.first.to_h[:kept] || []
+      expect(kept).not_to be_empty
+      tee = kept.first&.owner_tee
+      # (each lane's writer made a branch and kept its old one)
+      count = tee && tee.branches.length - lanes.sum { |l| l.kept.count { |b| b.owner_tee.equal?(tee) } }
+      blocks(s, 4)
+      expect([structural, rebuilt, walks, held]).to eq([0, 0, 0, 0])
+      blocks(s, 40)
+      expect(k.resting?).to eq(true)
+      expect(lanes.map { |l| l.to_h[:kept] }.compact).to be_empty
+      expect(tee&.branches&.length).to eq(count)
+
+      run(s) { unwire :"lead/decay/velocity" }
+      blocks(s, 4)
+      expect([structural, rebuilt, walks, held]).to eq([0, 0, 0, 0])
+      blocks(s, 40)
+      expect(k.resting?).to eq(true)
+      expect(tee&.branches&.length).to eq(count)
+    end
+
+    it 'plays an envelope time\'s cable as the one written in code, bit for bit, once the note it landed in has decayed' do
+      w = render(:decay, written: true, count: 140)
+      l = render(:decay, written: false, count: 140, at: { 20 => ->(s) { run(s) { wire :"lead/amp_env/decay", :velocity, 0.05 } } })
+      expect(l[40..]).to eq(w[40..])
+      expect(l[0...20]).not_to eq(w[0...20]) # (no cable before it lands)
     end
 
     it 'refuses a source that isn\'t per-note, and a path no voice reads' do

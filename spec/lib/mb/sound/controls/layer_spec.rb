@@ -192,11 +192,10 @@ RSpec.describe(MB::Sound::Controls::Layer) do
   describe 'a toggle switch after the knob moved another way' do
     def press(a, *times) = times.flat_map { |t| [sent(a, 1.0, t), sent(a, 0.0, t + 0.002)] }
 
-    it 'flips from where the knob is: after a console turn, after a rebind, and twice within one block' do
+    it 'flips from where the knob is: after a console turn, and twice within one block' do
       prof = controls::Profile.kronos
       s = new_session
       k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
-      k2 = s.knob(:"t/b", 0.0, range: 0.0..1.0, smooth: 0)
       s.controls.device('KRONOS', profile: prof)
       a = prof.control(:switch9).address
       s.assign(:"t/sw", a, input: 'KRONOS', button: :toggle)
@@ -206,9 +205,47 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       s.turn(:"t/sw", 0.0)
       render(s, 14400) # 0.4 s: the second press (0.31 s), after the knob went back to 0
       expect(k.value).to eq(1.0)
+      render(s, 19200) # 0.8 s: two presses within one block (0.61 s)
+      expect(k.value).to eq(1.0)
+    end
+
+    # (the second review, finding 23: with two presses after the rebind,
+    # this step passed with the toggle's state kept apart from the knob too;
+    # one press reads the new knob's 0, where the switch's last press set 1)
+    it 'flips the knob it is bound to now after a rebind' do
+      prof = controls::Profile.kronos
+      s = new_session
+      k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
+      k2 = s.knob(:"t/b", 0.0, range: 0.0..1.0, smooth: 0)
+      s.controls.device('KRONOS', profile: prof)
+      a = prof.control(:switch9).address
+      s.assign(:"t/sw", a, input: 'KRONOS', button: :toggle)
+      s.midi_in('KRONOS').input = device_input(press(a, 0.01, 0.31))
+      render(s, 4800) # 0.1 s: the first press
+      expect(k.value).to eq(1.0)
       s.assign(:"t/b", a, input: 'KRONOS', button: :toggle)
-      render(s, 19200) # 0.8 s: two presses within one block (0.61 s) on the new knob
-      expect(k2.value).to eq(0.0)
+      render(s, 14400) # 0.4 s: one press on the new knob
+      expect(k2.value).to eq(1.0)
+      expect(k.value).to eq(1.0)
+    end
+
+    # (the second review, finding 21: the last press was kept per switch,
+    # so a second switch's press in the same block read the knob, which
+    # the first hadn't reached yet, and flipped it the same way)
+    it 'flips a knob twice when two switches bound to it are pressed in one block' do
+      prof = controls::Profile.kronos
+      s = new_session
+      k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
+      s.controls.device('KRONOS', profile: prof)
+      a = prof.control(:switch9).address
+      b = controls::Address.from(cc: 20, channel: 1)
+      s.assign(:"t/sw", a, input: 'KRONOS', button: :toggle)
+      s.assign(:"t/sw", b, input: 'pads', button: :toggle)
+      s.midi_in('KRONOS').input = device_input(press(a, 0.21, 0.61))
+      s.midi_in('pads').input = device_input(press(b, 0.6105))
+      render(s, 14400) # 0.3 s: one press
+      expect(k.value).to eq(1.0)
+      render(s, 19200) # 0.7 s: one press on each switch, in one block
       expect(k.value).to eq(1.0)
     end
   end
