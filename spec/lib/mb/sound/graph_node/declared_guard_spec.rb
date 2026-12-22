@@ -17,6 +17,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   HOLDERS = {
     'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide',
     'MB::Sound::Filter::SVF' => 'Filter DSL (Filter::SVF via SampleWrapper)',
+    **%w[Pan Balance Width Position Matrix].to_h { |c| ["MB::Sound::GraphNode::ChannelMixer::#{c}", 'Mixing (ChannelMixer kinds)'] },
   }.freeze
 
   # Constructor arguments that are wiring in any class.
@@ -27,6 +28,10 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   # plumbing it isn't a setting }}.
   ALIASES = {
     'MB::Sound::GraphNode::FourPole' => { filter: nil },
+    # (one census entry for all: each has some of these)
+    **{ Pan: %i[position law], Balance: %i[position law], Width: %i[amount], Position: %i[x y law], Matrix: %i[matrix_cell.gain] }.to_h { |c, own|
+      ["MB::Sound::GraphNode::ChannelMixer::#{c}", (%i[inputs matrix complex position x y amount law matrix_cell.gain] - own).to_h { |n| [n, nil] }.merge('matrix_cell.gain': (:'cell.gain' if c == :Matrix))]
+    },
     'MB::Sound::GraphNode::MapNode' => { spelling: nil, arithmetic: nil, branch: nil },
     'MB::Sound::GraphNode::FilterBank' => { bands: nil },
     'MB::Sound::GraphNode::Integral' => { range: :low },

@@ -83,7 +83,10 @@ module MB
           # Law numbers of the stereo laws (ChannelMixer::Balance's).
           STEREO = { balance_0db: 5, balance_3db: 6, balance_6db: 7, add_channels: 8, constant_power: 9, balance: 10 }.freeze
 
-          attr_reader :a, :law, :side, :scale, :stereo
+          attr_reader :a, :side, :scale, :stereo
+
+          # The law's name: a mixer's, which may turn (its option :law).
+          def law = @law.is_a?(Symbol) ? @law : @law.option(:law)
 
           # Added to a law's number for +held: false+ (PAN_NEVER_HELD in C).
           NEVER_HELD = 16
@@ -92,7 +95,8 @@ module MB
             super(dst, node)
             raise Unsupported.new(node, 'a complex pan position') if a.complex?
             raise Unsupported.new(node, 'a constant pan position') unless a.is_a?(Value)
-            raise ArgumentError, "Unknown pan law #{law.inspect}" unless (stereo ? STEREO : LAWS).include?(law)
+            name = law.is_a?(Symbol) ? law : law.option(:law)
+            raise ArgumentError, "Unknown pan law #{name.inspect}" unless (stereo ? STEREO : LAWS).include?(name)
             raise ArgumentError, "The pan side must be 0 to #{stereo ? 3 : 1}" unless (0..(stereo ? 3 : 1)).cover?(side)
             raise ArgumentError, 'The pan scale must be a real number' unless scale.nil? || (scale.is_a?(Numeric) && scale.real?)
 
@@ -104,7 +108,7 @@ module MB
             @held = held
           end
 
-          def law_id = (@stereo ? STEREO : LAWS).fetch(@law) + (@held ? 0 : NEVER_HELD)
+          def law_id = (@stereo ? STEREO : LAWS).fetch(law) + (@held ? 0 : NEVER_HELD)
 
           # (the law, the op's third operand: an option of its mixer)
           def live_words = { 3 => law_id }
@@ -114,7 +118,7 @@ module MB
           def expression
             pos = @scale ? "#{MB::M.sigfigs(@scale, 4)} * #{@a}" : @a.to_s
             side = @stereo ? "cell_#{@side / 2}#{@side % 2}" : (@side == 0 ? 'left' : 'right')
-            "pan_#{side}_#{@law}(#{pos})"
+            "pan_#{side}_#{law}(#{pos})"
           end
 
           def opcode = :pan_gain
@@ -130,9 +134,9 @@ module MB
           # This side's gain for position +pos+, a number or a buffer.
           def cell(pos)
             laws = GraphNode::ChannelMixer::PanLaws
-            return laws.stereo(@law, pos)[@side / 2][@side % 2] if @stereo
-            return GraphNode::ChannelMixer::Width.gains(pos)[@side] if @law == :width
-            (@law == :balance ? laws.balance(pos) : laws.gains(@law, pos))[@side]
+            return laws.stereo(law, pos)[@side / 2][@side % 2] if @stereo
+            return GraphNode::ChannelMixer::Width.gains(pos)[@side] if law == :width
+            (law == :balance ? laws.balance(pos) : laws.gains(law, pos))[@side]
           end
           private :cell
         end

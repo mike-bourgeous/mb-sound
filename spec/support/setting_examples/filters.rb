@@ -33,3 +33,8 @@ SettingStates.example('MB::Sound::GraphNode::Quantize', 'aquantize') { |v| v.hz.
 SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate') { |v| v.trigger.resonate(:bowl, 330.7, decay: 0.3) }
 SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate', after: true) { |x| (x * 0.02).resonate(:gong, 131.3, decay: 0.3, spread: 0.7, glide_time: 0.1) }
 SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate') { |v| v.trigger.resonate(v.freq, :membrane, glide: 7, glide_time: 0.12) }
+SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Pan', 'pan', after: true) { |x| x.pan(0.31) }
+SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Balance', 'balance', after: true) { |x| MB::Sound.stereo(x, x.lp4(700)).balance(0.31) }
+SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Width', 'width', after: true) { |x| MB::Sound.stereo(x, x.lp4(700)).width(0.61) }
+SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Position', 'position', after: true) { |x| x.place(x: -0.3, y: 0.41) }
+SettingStates.example('MB::Sound::GraphNode::ChannelMixer::Matrix', 'matrix', after: true) { |x| MB::Sound.stereo(x, x.lp4(700)).matrix([[0.7, 0.31], [-1, 1]]).mono }

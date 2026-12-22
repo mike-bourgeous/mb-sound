@@ -140,6 +140,57 @@ module MB
           end
         end
 
+        # The declaration words of mixer classes (.param, .option).
+        module Settings
+          # Declares a parameter: a number or graph node, given to #gains_for
+          # by name.  +range+ documents (and checks, for numbers) the
+          # expected values.  Builds an MB::Sound::Param (the record every
+          # declaration form builds; checked where declared).
+          #
+          # A class that includes Turns gives a +role:+ too, and its
+          # setting is a knob in every track (live knobs M5): +knob:+ its
+          # range there where +range+ checks nothing (a width), +place:+
+          # where the DSL call takes it.
+          def param(name, default:, range: nil, role: nil, knob: nil, place: nil, description: nil)
+            own_params[name] = MB::Sound::Param.declare(name, default, range: range)
+            return unless role
+            declare_setting(name, :param, MB::Sound::Param.declare(name, default.to_f, range: knob || range, description: description), role: role, place: place,
+                            read: -> { @param_values[name] }, write: ->(node) { read_param(name, node) }, tier: :live)
+          end
+
+          # Declares an option: a fixed setting chosen when the mixer is
+          # created, one of +values+ if given.  Builds an MB::Sound::Param
+          # (its range the list of choices), as .param does.
+          # With +role:+, a switch in every track (see .param).
+          def option(name, default:, values: nil, role: nil, place: nil, description: nil)
+            own_options[name] = MB::Sound::Param.declare(name, default, range: values)
+            return unless role
+            declare_setting(name, :option, MB::Sound::Param.declare(name, default, range: values, description: description), role: role, place: place,
+                            read: -> { @options[name] }, write: ->(v) { turn_option(name, v) }, tier: :switch)
+          end
+
+          private
+
+          def declare_setting(name, kind, param, role:, place:, read:, write:, tier:)
+            note_declares
+            own_declared[name] = Declared::Declaration.new(
+              name: name, declaration: param, kind: kind, tier: tier, role: role, off: nil, reader: read, writer: write,
+              description: param.description, place: place, owner: self
+            )
+          end
+        end
+        extend Settings
+
+        # Included by the mixers whose settings are knobs in every track (live
+        # knobs M5; GraphNode::Declared), before they declare them with the
+        # words above.
+        module Turns
+          def self.included(base)
+            base.include(Declared)
+            base.singleton_class.prepend(Settings) # (over Declared's own words)
+          end
+        end
+
         class << self
           # Declares the channel counts as `inputs => outputs`: an Integer, or
           # :any for any number of channels (Integer outputs only).
@@ -149,21 +200,6 @@ module MB
               @channels = spec.first
             end
             @channels || superclass.instance_variable_get(:@channels)
-          end
-
-          # Declares a parameter: a number or graph node, given to #gains_for
-          # by name.  +range+ documents (and checks, for numbers) the
-          # expected values.  Builds an MB::Sound::Param (the record every
-          # declaration form builds; checked where declared).
-          def param(name, default:, range: nil)
-            own_params[name] = MB::Sound::Param.declare(name, default, range: range)
-          end
-
-          # Declares an option: a fixed setting chosen when the mixer is
-          # created, one of +values+ if given.  Builds an MB::Sound::Param
-          # (its range the list of choices), as .param does.
-          def option(name, default:, values: nil)
-            own_options[name] = MB::Sound::Param.declare(name, default, range: values)
           end
 
           # The parameters declared by this class and its superclasses.
@@ -219,6 +255,8 @@ module MB
           # Set lazily or only in some configurations; nil here keeps one
           # object shape per class
           @fast_gains = nil
+          @declared_cells = nil # (Declared's, for the classes that include it)
+          @container_path = nil
           @held_values = @held_gains = @held_fast = nil # (#mix_held)
           @data_list = nil
           @value_list = nil
@@ -269,6 +307,13 @@ module MB
           @sampled = Set.new
           @output_data = nil
         end
+
+        # (the settings of a bundle of these outputs, for printing:
+        # Session::Container)
+        def declared_node = self
+
+        # (a mixer is one node whatever its channels)
+        def channel_group = nil
 
         # The value of option +name+.
         def option(name)
@@ -530,6 +575,31 @@ module MB
             raise ArgumentError, "#{name} must be a number or a graph node (got #{value.inspect})"
           end
         end
+
+        # Reads +node+ for parameter +name+ from the next block on: a cell's
+        # reader as it is (a plan reads it as its number).
+        def read_param(name, node)
+          node = node.get_sampler unless node.is_a?(Knob::Reader)
+          node.sample_rate = @sample_rate if node.sample_rate != @sample_rate
+          @param_values[name] = node
+          @gains = @fast_gains = nil
+        end
+
+        # Another choice for option +name+ from the next block on.  (Gains
+        # that move ask for it each block; fixed ones are worked out again.)
+        def turn_option(name, value)
+          return if @options[name] == value
+          @options[name] = value
+          @held_values = nil
+          return if @gains.nil?
+          @gains = gains_for(**@param_values)
+          @fast_gains = fast_gains_of(@gains)
+          Plan.changed(self, structure: true)
+        end
+
+        # True once a track may turn option +name+: its plan then has what
+        # every choice needs.
+        def turns?(name) = @declared_cells&.key?(name)
 
         def numeric_params?
           @param_values.values.all?(Numeric)

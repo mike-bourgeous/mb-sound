@@ -8,9 +8,10 @@ module MB
         #
         # Created with GraphNode#pan on a single-channel node.
         class Pan < ChannelMixer
+          include Turns
           channels 1 => 2
-          param :position, default: 0, range: -1.0..1.0
-          option :law, default: :equal_power, values: PanLaws::LAWS
+          param :position, default: 0, range: -1.0..1.0, role: :mix, place: 0, description: 'Where it sits (-1 left, 1 right)'
+          option :law, default: :equal_power, values: PanLaws::LAWS, role: :mix, description: 'How loud it is on the way across'
 
           def gains_for(position:)
             left, right = PanLaws.gains(option(:law), position)
@@ -23,8 +24,7 @@ module MB
 
           def plan_describe_moving(p, terms)
             pos = p[@param_values[:position]]
-            law = option(:law)
-            [p.pan_gain(pos, law, 0) * terms[0], p.pan_gain(pos, law, 1) * terms[0]]
+            [p.pan_gain(pos, self, 0) * terms[0], p.pan_gain(pos, self, 1) * terms[0]]
           end
 
           private
@@ -66,9 +66,10 @@ module MB
         #
         # Created with Channels#balance (and Channels#pan on stereo bundles).
         class Balance < ChannelMixer
+          include Turns
           channels 2 => 2
-          param :position, default: 0, range: -1.0..1.0
-          option :law, default: :balance, values: PanLaws::STEREO_LAWS
+          param :position, default: 0, range: -1.0..1.0, role: :mix, place: 0, description: 'Which side is favored (-1 left, 1 right)'
+          option :law, default: :balance, values: PanLaws::STEREO_LAWS, role: :mix, description: 'What the other side does'
 
           def gains_for(position:)
             PanLaws.stereo(option(:law), position)
@@ -80,9 +81,8 @@ module MB
 
           def plan_describe_moving(p, terms)
             pos = p[@param_values[:position]]
-            law = option(:law)
-            gain = ->(cell) { p.pan_gain(pos, law, cell, stereo: true) * terms[cell % 2] }
-            return [gain.(0), gain.(3)] unless law == :add_channels
+            gain = ->(cell) { p.pan_gain(pos, self, cell, stereo: true) * terms[cell % 2] }
+            return [gain.(0), gain.(3)] unless option(:law) == :add_channels || turns?(:law)
 
             [gain.(0) + gain.(1), gain.(2) + gain.(3)]
           end
@@ -95,8 +95,9 @@ module MB
         #
         # Created with Channels#width.
         class Width < ChannelMixer
+          include Turns
           channels 2 => 2
-          param :amount, default: 1
+          param :amount, default: 1, role: :mix, knob: 0.0..2.0, place: 0, description: 'Stereo width (0 mono, 1 as it is)'
 
           def gains_for(amount:)
             same, other = Width.gains(amount)
