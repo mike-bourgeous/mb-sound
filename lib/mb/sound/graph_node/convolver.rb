@@ -187,9 +187,19 @@ module MB
         end
 
         # True when everything the inputs played has rung out (the engine is
-        # silent until they sound again).
+        # silent until they sound again), or for a #brief? impulse, which
+        # colors its input as a filter does: noise through one under an
+        # envelope would keep a drum voice awake forever.
         def sleep_ready?
-          @engine.quiet?
+          @brief || @engine.quiet?
+        end
+
+        # True for an impulse that starts at once and is over within a cell
+        # of the grid sleepers fall asleep on (Synth::SKIP_GRID): whatever it
+        # holds has already sounded, or been silenced after it, in the silent
+        # cell before a sleep.
+        def brief?
+          @brief
         end
 
         # Session::Carry: same impulse layout (the state must fit).
@@ -250,6 +260,7 @@ module MB
         # Makes the engine for the impulse, silent, at its first sample.
         def start_engine
           @length = @impulse.map(&:length).max
+          @brief = @length <= Synth::SKIP_GRID && @impulse.all? { |c| c[0].abs > c.abs.max * 1e-3 }
           @runner = Convolution::Runner.new(@impulse, inputs: @inputs.length, outputs: @output_count, paths: @paths, partition: @partition)
           @plan = @runner.plan
           @engine = @runner.engine

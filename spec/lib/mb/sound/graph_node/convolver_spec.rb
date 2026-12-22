@@ -343,13 +343,33 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
 
   describe 'node behavior' do
     it 'may sleep once its input has been silent for the impulse length' do
-      h = impulse(300, 13)
+      h = impulse(900, 13) # (longer than a brief? one)
       conv = input(noise(200, 14).concatenate(Numo::SFloat.zeros(3000))).convolve(h, wet: 1)
       expect(conv.sleep_ready?).to eq(false)
       conv.sample(400)
       expect(conv.sleep_ready?).to eq(false)
       conv.sample(1600)
       expect(conv.sleep_ready?).to eq(true)
+    end
+
+    # (the modeled drums' snares and hats, noise through a 512-sample impulse
+    # under envelopes, never slept: 3% of realtime each between hits)
+    it 'lets a voice sleep that plays noise through a short impulse, and not one through a long or late one' do
+      brief = ->(h, **o) { 1.constant.convolve(h, wet: 1, **o).brief? }
+      expect(brief.(impulse(512, 1))).to eq(true)
+      expect(brief.(impulse(512, 1), predelay: 0.005)).to eq(false)
+      expect(brief.(impulse(3000, 1))).to eq(false)
+
+      h = impulse(512, 1)
+      design = MB::Sound.kit { voice(:snare) { |v| v.noise(decay: 0.05, color: MB::Sound.noise.convolve(h, wet: 1)) } }
+      beat = MB::Sound.grid(4, snare: 'X..X').loop
+      asleep, awake = [true, false].map { |skip| design.kit(beat, seed: 1, skip_idle: skip) }
+      quiet = 0
+      asleep.voices[:snare].define_singleton_method(:zeros) { |n| super(n).tap { quiet += n } }
+      x, y = [asleep, awake].map { |k| Numo::DFloat.hstack(Array.new(90) { Numo::DFloat.cast(k.sample(800)) }) }
+      expect(quiet).to be > 24_000
+      # (what the sleep left out is under -90 dB, and the noise after it the same)
+      expect((x - y).abs.max).to be < 3e-4
     end
 
     # (a drum kit with a convolver in it raised under .oversample: the
