@@ -43,7 +43,7 @@ module MB
           class Band
             include GraphNode
             include GraphNode::NodeOutput
-            node_traits memory: :none
+            node_traits memory: :none, slept: :slept
 
             # The band index (0 lowest).
             attr_reader :index
@@ -57,6 +57,9 @@ module MB
             def sample(count)
               @owner.sample_internal(count, @index)
             end
+
+            # (see Dynamics::Output#slept)
+            def slept(_frames) = @owner.forget_played
 
             def sample_rate
               @owner.sample_rate
@@ -139,6 +142,12 @@ module MB
           # each other sound the same whichever moved first, and one that
           # passes another takes its place.
           def self.edges(frequencies, rate) = frequencies.map { |f| f < rate / 2 ? f.to_f : rate * 0.49 }.sort
+
+          # (After a sleep there is nothing to glide from: Dynamics::Output#slept.)
+          def forget_played
+            @from = nil
+            @playing = false
+          end
 
           # Moves the edges to +frequencies+ (as many; .edges) from the next
           # block on, the filters keeping their states and gliding there over it.

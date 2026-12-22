@@ -41,7 +41,7 @@ module MB
         class Output
           include GraphNode
           include GraphNode::NodeOutput
-          node_traits memory: :short
+          node_traits memory: :short, slept: :slept
 
           # The index of this output.
           attr_reader :index
@@ -55,6 +55,12 @@ module MB
 
           def sample(count)
             @owner.sample_internal(count, @index)
+          end
+
+          # (NodeTraits' +slept+: a turn made meanwhile is there from the next
+          # sample, with no ramp from what played before)
+          def slept(_frames)
+            @owner.forget_played if @owner.respond_to?(:forget_played)
           end
 
           def sample_rate
@@ -614,6 +620,11 @@ module MB
           @plan_curve = transfer.table
           @turns += 1 # (the next block ramps to the new makeup)
           @params = kernel_params
+        end
+
+        # See Output#slept.
+        def forget_played
+          @state[@detectors * 3 + 1] = Float::NAN
         end
 
         # Settings as the kernel reads them.

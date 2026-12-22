@@ -348,4 +348,21 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     }
     expect(steps[1]).to be < 2.5 * steps[0]
   end
+
+  describe 'a turn made while a voice sleeps' do
+    { 'limit/ceiling' => [->(x) { x.limit(ceiling: -30.db) }, 0.316], 'compress/makeup' => [->(x) { x.compress(threshold: -20.db, makeup: 0.db) }, 4],
+      'bands/edge[0]/frequency' => [->(x) { x.bands(200, 3000) { |a, b, c| a + b * 0.5 + c * 0.8 } }, 1500] }.each do |path, (fx, to)|
+      it "is there from the next note's first sample: #{path}" do
+        ends = [true, false].map { |skip|
+          # (a note, silence for seconds, a note)
+          code = ->(c) { MB::Sound.synth(MB::Sound.seq(MB::Sound::A3, *[nil] * 31).n8.loop, voices: 1, skip_idle: skip) { |v| fx.(v.hz.saw.at(0.2) * v.amp_env(0.001, 0.05, 0.0, 0.01)) } }
+          heard(code, [*Array.new(200) { {} }, { path => to }], blocks: 490).left
+        }
+        expect(ends[0][-60000..].abs.max).to be > 0.01
+        # (a limiter's gain was still letting go when the voice fell asleep:
+        # 0.0004 without a turn)
+        expect((ends[0] - ends[1]).abs.max).to be < 2e-3, "#{(ends[0] - ends[1]).abs.max}"
+      end
+    end
+  end
 end

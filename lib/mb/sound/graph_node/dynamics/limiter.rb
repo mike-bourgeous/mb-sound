@@ -138,6 +138,11 @@ module MB
             @params = nil
           end
 
+          # See Dynamics::Output#slept.
+          def forget_played
+            @state[@detectors + @inputs.length + 1] = Float::NAN
+          end
+
           # Settings as the kernel reads them.
           def kernel_params
             release = Length.samples(@release, sample_rate: @sample_rate)
