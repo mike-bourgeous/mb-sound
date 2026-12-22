@@ -13,6 +13,7 @@
 #   glass_bell      a clear FM bell on whole-number ratios
 #   velvet_keys     an electric piano whose held notes bloom into strings
 #   steel_pan       a steel pan, the mod wheel rolling the mallets
+#   rave_stab       one key plays a whole rave chord, through an old sampler's output
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -27,6 +28,7 @@
 # Snippets (bin/sound.rb):
 #     bpm 168
 #     play L.inst.dawn_pad.(seq([D3, F3, A3, C4, E4], [Bb2, D3, F3, A3, C4]).n1.legato(0.98))
+#     play L.inst.rave_stab.(seq(D3, R, D3, R, R, F3, R, C3).n8, decay: 0.5)     # one key, a whole chord
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -245,6 +247,35 @@ module MB::Sound
       },
       # (every note under the same two hands)
       after: ->(out, notes, k) { out * (1 - (k[:roll] + notes.mod).aclip(0, 1) * 13.hz.ramp.lfo.at(0..0.6)) },
+    },
+
+    rave_stab: {
+      about: 'A rave stab: every key plays a whole chord, moved in parallel like a sampled one, from a bare fifth through ' \
+             'minor and minor seventh to minor ninth on a knob, its saws snapping shut through a resonant four-pole and ' \
+             'then an old sampler\'s 16 kHz output; velocity, the mod wheel, and aftertouch open it',
+      tags: %i[chord rave saw keys],
+      voices: 4,
+      level: 0.96,
+      knobs: {
+        chord: [0.66, 0.0..1.0, 'The chord: 0 a fifth, 0.33 minor, 0.66 minor seventh, 1 minor ninth (notes fade in between)'],
+        cutoff: [1100.0, 80.0..8000.0, 'Lowpass cutoff in Hz at C4 once the envelope has fallen'],
+        reso: [0.2, 0.0..0.95, 'Resonance 0..1'],
+        fenv: [2.0, 0.0..5.0, 'Octaves the envelope opens the filter at the strike'],
+        decay: [0.35, 0.02..4.0, 'Seconds the filter takes to close (the level falls to half over twice as long)'],
+        release: [0.12, 0.01..3.0, 'Release in seconds'],
+        grit: [0.35, 0.0..1.0, 'How much of the sound plays at 16 kHz, aliasing like an old sampler'],
+      },
+      build: ->(v, k) {
+        third, seventh, ninth = 3.times.map { |i| (k[:chord] * 3 - i).aclip(0, 1) }
+        # (hundredths of a semitone off, as a chord played on a real synth was)
+        saws = [[0, 1.0], [0.1, 0.8], [7.03, 0.8], [2.97, third * 0.8], [10.04, seventh * 0.75], [13.95, ninth * 0.7]]
+          .map { |st, level| v.hz.transpose(st).saw * level }.sum
+        snap = v.env(0.001, k[:decay], 0, k[:release], gm: false).no_velocity
+        cut = snap.around(played_cutoff(v, k[:cutoff]), k[:fenv])
+        ((saws + v.hz.transpose(12).square * 0.4) * 0.3).lp4(cut, resonance: k[:reso]) *
+          v.env(0.001, k[:decay] * 2, 0.45, k[:release], gm: false)
+      },
+      after: ->(out, _notes, k) { out.filter(:highpass, cutoff: 130, quality: 0.7071).decimate(16_000, mix: k[:grit]) },
     },
   }.freeze
 
