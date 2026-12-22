@@ -88,7 +88,7 @@ module MB
       # The layout of an envelope snapshot (#plan_snapshot's extra; nil
       # for a snapshot without one, read as this envelope's own).
       def self.snapshot_layout(snapshot)
-        x = snapshot.plain[1]
+        x = snapshot.extra
         x.is_a?(Array) && x.length == 3 && x[0].is_a?(Integer) ? x : nil
       end
 

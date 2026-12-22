@@ -162,8 +162,8 @@ module MB
 
         def plan_restore(snapshot)
           snapshot.restore(self)
-          @reader.cursor = snapshot.plain[1][0]
-          @smoother&.plan_restore(snapshot.plain[1][1])
+          @reader.cursor = snapshot.extra[0]
+          @smoother&.plan_restore(snapshot.extra[1])
         end
 
         # True if +event+ may change this node's output or state (events

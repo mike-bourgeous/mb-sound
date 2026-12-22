@@ -4,26 +4,33 @@ module MB
       # A node's state for check mode (Describable#plan_snapshot): #plain is
       # a plain-value form that check mode compares (==), and #data what
       # #restore puts back (deep copies of the instance variables listed).
+      # The plain form is made when first asked for: a Session::Carry takes
+      # a snapshot of every node with state on the render thread, where a
+      # rebuild lands, and only restores them (typed-lines-1).
       class Snapshot
-        attr_reader :plain, :data
+        attr_reader :data, :extra
 
-        def initialize(plain, data)
-          @plain = plain
+        def initialize(data, extra)
           @data = data
+          @extra = extra
+        end
+
+        def plain
+          @plain ||= [Snapshot.plain(@data), @extra]
         end
 
         def ==(other)
-          other.is_a?(Snapshot) && other.plain == @plain
+          other.is_a?(Snapshot) && other.plain == plain
         end
 
         def inspect
-          @plain.inspect
+          plain.inspect
         end
 
         # The instance variables (and extras) that differ from +other+'s, as
         # a String for check mode messages.
         def diff(other)
-          a, ax = @plain
+          a, ax = plain
           b, bx = other.plain
           keys = (a.keys | b.keys).reject { |k| a[k] == b[k] }
           parts = keys.map { |k| "#{k}: #{a[k].inspect[0, 120]} vs #{b[k].inspect[0, 120]}" }
@@ -36,7 +43,7 @@ module MB
         def self.capture(node, ivars, extra = nil)
           data = ivars.to_h { |iv| [iv, node.instance_variable_get(iv)] }
           data = Marshal.load(Marshal.dump(data))
-          new([Snapshot.plain(data), extra], data)
+          new(data, extra)
         end
 
         # Restores the instance variables of a #capture.
