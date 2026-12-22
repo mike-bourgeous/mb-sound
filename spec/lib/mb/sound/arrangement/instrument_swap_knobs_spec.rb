@@ -50,8 +50,9 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
     expect(before).to include(:"lead/sync", :"lead/cutoff/velocity.amount", :"lead/filter/drive/aftertouch[1].amount")
 
     run(s, 'track :lead, L.inst.jungle_keys')
-    expect(panel(s)).to eq([:"lead/decay"])
+    expect(panel(s)).to eq(before) # (the init voice is heard until its bar)
     180.times { s.process_buffer } # (it plays: past the launch point)
+    expect(panel(s)).to eq([:"lead/decay"])
     # (the sliders: ENV, attack to release of the second envelope and the amp's)
     keys = %i[sine[1]/phase_mod/env/attack sine[1]/phase_mod/env/decay sine[1]/phase_mod/env/sustain sine[1]/phase_mod/env/release amp_env/attack decay amp_env/sustain amp_env/release].map { |k| :"lead/#{k}" }
     expect(sliders(s, 8).values_at(0, 1, 2, 3, 5, 6, 7)).to eq(keys.values_at(0, 1, 2, 3, 5, 6, 7)) # (slider 5 is silent on the unit)
@@ -62,16 +63,17 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
     expect(panel(s)).to eq([:"lead/decay"])
 
     run(s, 'track :lead, L.inst.acid')
-    expect(panel(s)).to eq([:"lead/cutoff", :"lead/env_mod", :"lead/glide", :"lead/drive"])
     180.times { s.process_buffer }
+    expect(panel(s)).to eq([:"lead/cutoff", :"lead/env_mod", :"lead/glide", :"lead/drive"])
     expect(sliders(s, 4)).to eq(%i[lead/diode/cutoff/acid_env/attack lead/diode/cutoff/acid_env/decay lead/diode/cutoff/acid_env/sustain lead/diode/cutoff/acid_env/release])
 
-    # (the swaps' drops are undo steps)
+    # (the swaps are undo steps; the same knobs, in their order)
     run(s, 'undo')
+    180.times { s.process_buffer }
     expect(panel(s)).to eq([:"lead/decay"])
     run(s, 'undo')
-    # (the same knobs; restored ones follow lead/decay, which both read)
-    expect(panel(s).sort).to eq(before.sort)
+    180.times { s.process_buffer }
+    expect(panel(s)).to eq(before)
   end
 
   it 'keeps a build knob and a cable the new instrument reads (the init voice again)' do

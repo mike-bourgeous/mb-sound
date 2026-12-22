@@ -130,6 +130,7 @@ module MB
           @inner = inner
           @table = {}
           @wanted = nil # (see #wants)
+          @lines = nil # (see #take_lines)
           @after = after
           @keeps_cables = cables
           @overrides = {}
@@ -184,6 +185,7 @@ module MB
         # one of the user's while this sound is built aside (it is there again
         # when the line is undone), aren't.
         def usable(n, k)
+          return @lines[n] if @lines&.key?(n)
           return k if k.nil? || @table[n].equal?(k)
           return nil if k.sound || aside? && !Arrangement::TrackKnobs.owned?(n)
           k
@@ -201,7 +203,8 @@ module MB
         # own from here: called once a build of it is accepted.
         def take_in!
           prefix = "#{@name}/"
-          wanted = @lock.synchronize { @wanted.tap { @wanted = nil } } || []
+          wanted, lines = @lock.synchronize { [@wanted || [], @lines || {}].tap { @wanted = @lines = nil } }
+          lines.each { |n, k| @session.share_knob(k, self) unless @table.key?(n) }
           @session.loose_knobs.each { |k|
             next unless k.name.to_s.start_with?(prefix) && !k.of_track
             @session.own_knob(k, self) if k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
@@ -241,8 +244,10 @@ module MB
         private :copy_cable
 
         # Takes what a set document's lines say of the track's inner numbers
-        # (#saved!, #legacy!), noted before its track line made this sound.
+        # (#saved!, #legacy!), noted before its track line made this sound, and
+        # the knobs its lines gave the sound of an earlier track line of it.
         def take_lines(from)
+          @lines = from.table.select { |n, _| Arrangement::TrackKnobs.owned?(n) && @session.loose_knob(n).nil? }
           from.instance_exec { @lock.synchronize { [@saved, @saved_written, @legacy].tap { @saved = Set.new; @saved_written = @legacy = nil } } }.then { |saved, written, legacy|
             @saved = saved
             @saved_written = written
@@ -831,7 +836,7 @@ module MB
 
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
         # the knobs lane +idx+ of +synth+ reads reach it as it builds
-        # (a re-run, a new instrument with the same parameter), before its
+        # (a re-run, the same instrument with other settings), before its
         # plans install.
         def wire_member_cables(synth, idx, order)
           order.each do |node|

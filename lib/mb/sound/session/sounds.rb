@@ -82,12 +82,13 @@ module MB
         # The sound that names under track +owner+ mean here (see the module), a
         # Container, or nil.
         def sound_meant(owner)
+          at = Thread.current[:mb_sound_names_mean]
+          return heard_sound(owner) if at == :heard
           b = Thread.current[:mb_sound_new_sound]
           return b if b && b.name == owner && b.session.equal?(self)
 
-          case (at = Thread.current[:mb_sound_names_mean])
+          case at
           when nil then @containers[owner]
-          when :heard then @heard_sounds[owner] || @containers[owner]
           when OldLine then sound_at(owner, at.at)
           else sound_at(owner, at)
           end
@@ -228,7 +229,7 @@ module MB
         def knobs
           view = Thread.current[:mb_sound_names_mean]
           new = Thread.current[:mb_sound_new_sound]
-          keep = (view.nil? || view == :heard) && new.nil?
+          keep = view == :heard || view.nil? && new.nil?
           n = knob_generation
           hit = keep && @knob_lists[view]
           return hit[1].dup if hit && hit[0] == n
@@ -244,6 +245,7 @@ module MB
           names = @containers_lock.synchronize { @containers.keys }
           c = Thread.current[:mb_sound_new_sound]
           names |= [c.name] if c && c.session.equal?(self)
+          names |= @heard_sounds.keys
           names.filter_map { |n| sound_meant(n) }
         end
         private :sounds_meant
@@ -331,7 +333,7 @@ module MB
         def lines_done! = @doc_lines.clear
 
         # Has +sound+ go on with knob +k+ of the sound before it, by its name
-        # (one that more than the sound uses: Arrangement#keep_outside_knobs).
+        # (one that more than the sound uses: Arrangement#outside_knobs).
         # Both have the very knob.
         def share_knob(k, sound)
           @knob_lock.synchronize { sound.table[k.name] = k; @knob_generation += 1 }
@@ -374,7 +376,8 @@ module MB
         # master's chain, what a knob follows) that read a knob of another
         # track's sound read it by name: from where that track gets another
         # sound, they read its knob of the name, or go on with theirs if it has
-        # none.  +own+ is the name of the track whose graph it is.
+        # none.  A track's level and an effect's knobs aren't a sound's.  +own+ is
+        # the name of the track whose graph it is.
         def read_by_name(nodes, own = nil)
           held = nil
           nodes.each do |r|
@@ -382,7 +385,7 @@ module MB
             next unless r.is_a?(GraphNode::Knob::Reader) && !r.by_name?
             k = r.knob
             next unless k.session.equal?(self) && (owner = sound_owner(k.name)) && owner != own
-            next unless k.sound || k.implicit
+            next if k.of_track || track_strip_knob?(k.name)
             r.by_name!
             @knob_lock.synchronize { @outside_readers[r] = true }
           end
@@ -394,8 +397,7 @@ module MB
         def outside_readers_go_on(frame)
           list = @knob_lock.synchronize { @outside_readers.keys }
           list.each do |r|
-            c = heard_sound(sound_owner(r.knob.name)) or next
-            k = c.table[r.knob.name]
+            k = heard_view { knob_named(r.knob.name) }
             r.go_on_to(k, frame) if k && !k.equal?(r.knob)
           end
         end

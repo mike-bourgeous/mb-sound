@@ -124,6 +124,17 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     end
   end
 
+  it 'keeps a knob that a controller moves, with it, through an instrument that has none of the name' do
+    s = playing('acid')
+    s.bind_cc(:'x/env_mod', 74)
+    k = knob(s, 'env_mod')
+    run(s, 'house_bass')
+    expect(knob(s, 'env_mod')).to equal(k)
+    run(s, 'acid')
+    expect(knob(s, 'env_mod')).not_to equal(k)
+    expect([knob(s, 'env_mod').cc, knob(s, 'env_mod').sound]).to eq([74, s.container?(:x)])
+  end
+
   describe 'a hand' do
     it 'finishes its turn on the sound it began on, and begins another on the one that lands' do
       s = playing('acid')
@@ -210,9 +221,20 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
       end
     end
 
+    it 'goes on from a knob of the user\'s to the one of the instrument that has the name' do
+      s = playing('acid')
+      run(s, 'mute :x', 'knob :"x/body", 0.4, range: 0.0..2.0', 'bg :pad, knob(:"x/body") * 0.5')
+      play(s, 40)
+      scale = out(s) / 0.4
+      run(s, 'house_bass')
+      expect(out(s)).to be_within(1e-3 * scale).of(0.7 * scale)
+      run(s, 'undo')
+      expect(out(s)).to be_within(1e-3 * scale).of(0.4 * scale)
+    end
+
     it 'keeps the knob it reads when the new sound has none of the name' do
       s = playing('acid')
-      run(s, 'mute :x', 'bg :pad, knob(:"x/env_mod")')
+      run(s, 'mute :x', 'bg :pad, knob(:"x/env_mod") * 0.5')
       play(s, 40)
       was = out(s)
       k = knob(s, 'env_mod')

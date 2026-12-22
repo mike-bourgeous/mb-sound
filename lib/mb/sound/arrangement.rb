@@ -553,8 +553,7 @@ module MB
           return MB::Sound.live_error(Session::WideGraph.new(@session.wide_graph_message("track #{name.inspect}", graph.outputs.length) + '; nothing was changed'))
         end
         patch = Arrangement.counted(patch, track: name, session: @session) if patch
-        # (a playing track's patch block typed again: the knobs its params
-        # reuse take their new values at its launch point; TrackKnobs)
+        # (a playing track given an instrument is built for its rebuild)
         playing = entry && @mutex.synchronize { @tracks[name] }&.patch? && @session.playing_after_queue?(name)
         landings = {}
         had = @mutex.synchronize { @tracks[name] }
@@ -674,7 +673,7 @@ module MB
           settled = true
           settle_cells(name, time: time, after: after)
         }
-        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, same: same)
+        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh)
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, change, &settle) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
@@ -902,13 +901,12 @@ module MB
       end
 
       # What a track's line makes of its sound (see #track): the new +sound+ (a
-      # Session::Container with knobs of its own) in place of +was+, for +same+
-      # when it is the same instrument with other settings; or, +sound+ nil, the
-      # one there changed in place, +state+ what it was (Container#sound_state)
-      # and +landings+ ({ knob => value } from TrackKnobs.deferring) the numbers
-      # its panel takes.  +unread+ are the names of the Session's knobs that the
+      # Session::Container with knobs of its own) in place of +was+; or, +sound+
+      # nil, the one there changed in place, +state+ what it was
+      # (Container#sound_state) and +landings+ ({ knob => value } from
+      # TrackKnobs.deferring) the numbers its panel takes.  +unread+ are the names of the Session's knobs that the
       # new patch doesn't read, +fresh+ of those it made.
-      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :same)
+      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh)
 
       # Track +tr+, playing, was given a new instrument (+entry+): built
       # again with its clip at its launch point, keeping its routing (one
@@ -954,7 +952,7 @@ module MB
       def outside_knobs(name, knobs)
         return [] if knobs.empty?
         used = knobs_used_outside(name)
-        kept = knobs.keys.select { |n| used.include?(n) || controlled?(n) }
+        kept = knobs.keys.select { |n| used.include?(n) || controlled?(knobs[n]) }
         kept | kept.flat_map { |n| @session.cable_amounts(knobs[n].cables) }.select { |n| knobs.key?(n) }
       end
       private :outside_knobs
@@ -1014,7 +1012,7 @@ module MB
         # (the user's: a set document's knob lines while it loads, and
         # knobs that follow a MIDI controller, learned, bound, or waiting
         # to learn; take-friction-3)
-        kept = ->(kn) { read.include?(kn) || TrackKnobs.owned?(kn) || controlled?(kn) }
+        kept = ->(kn) { read.include?(kn) || TrackKnobs.owned?(kn) || controlled?(@session.knob_named(kn)) }
         # (a live cable's amount rides on the knob the cable moves: kept
         # while that knob is; live knobs M1a)
         amounts = own.select(&kept).flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
@@ -1036,12 +1034,9 @@ module MB
       end
       private :still_drummed
 
-      # True if Session knob +name+ follows a MIDI controller (learned,
-      # bound, or declared) or is waiting to learn one.
-      def controlled?(name)
-        k = @session.knob_named(name) or return false
-        !k.cc.nil? || k.learning?
-      end
+      # True if knob +k+ follows a MIDI controller (learned, bound, or
+      # declared) or is waiting to learn one.
+      def controlled?(k) = !k.nil? && (!k.cc.nil? || k.learning?)
 
       # The names of the Session knobs read by +nodes+ and the graphs
       # behind them.
