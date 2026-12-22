@@ -72,8 +72,8 @@ module MB::Sound
   }.freeze
 
   # The patches: +:about+ (the preset's description), +:tags+, +:knobs+ ({
-  # name => [default, range, description, unit] }: the preset's params; the
-  # unit, 'oct', only where a cable reads it), and +:build+, a Proc of the
+  # name => [default, range, description, options] }: the preset's params;
+  # the options are a Param's, such as the unit 'oct' a cable reads), and +:build+, a Proc of the
   # MIDI source and the knobs (named Constants or nodes).
   DROP_VOICES = {
     foghorn: {
@@ -155,7 +155,7 @@ module MB::Sound
       tags: %i[bass dubstep wobble mono tempo],
       knobs: {
         rate: [2.0, 0.25..8.0, 'Wobbles per beat (2: eighths, 3: triplets, 4: sixteenths; the mod wheel multiplies it by 1 to 4)'],
-        depth: [3.5, 0.0..6.0, 'Octaves each wobble opens the filter', 'oct'],
+        depth: [3.5, 0.0..6.0, 'Octaves each wobble opens the filter', { unit: 'oct' }],
         cutoff: [160.0, 40.0..2000.0, 'Lowpass cutoff in Hz with the wobble closed'],
         reso: [0.35, 0.0..0.95, 'lp4 resonance 0..1'],
         drive: [2.5, 0.5..12.0, 'Gain into the filter and the softclipper after it'],
@@ -378,9 +378,9 @@ module MB::Sound
     extra = knobs.keys - s[:knobs].keys
     raise ArgumentError, "Drop voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
 
-    k = s[:knobs].to_h { |name, (default, _range, _description, unit)|
+    k = s[:knobs].to_h { |name, (default, _range, _description, options)|
       value = knobs[name].nil? ? default : knobs[name]
-      [name, value.is_a?(Numeric) ? value.to_f.constant(unit: unit).named(name.to_s) : value]
+      [name, value.is_a?(Numeric) ? value.to_f.constant(unit: options&.fetch(:unit)).named(name.to_s) : value]
     }
     s[:build].call(midi, k)
   end

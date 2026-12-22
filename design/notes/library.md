@@ -470,7 +470,7 @@ The library packs are five tables: drop, jungle, club, ambient, and studio voice
 - **A polyphonic percussive sound rounds its sum**: strikes line up, so four notes of `donk` peaked at +8 dBTP before the last softclip.
 - **A setting that means "off" at 0 or nil must mean it as a knob too**: on a track every number becomes a node.  `spec/bin/synths/library_packs_slow_spec.rb` plays every pack sound as code and on a track (the same samples), and in a loop that starts with a rest.
 
-Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the library instruments ... to play with across instrument categories"), each doing what no other entry does.  `bin/synths/drop_voices.rb` holds them as one table (`DROP_VOICES`: about, tags, knobs as `[default, range, description, unit]`, build), saved in process by bin/save_presets.rb like the song voices (`LIBRARY_PATCH_TABLES`).
+Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the library instruments ... to play with across instrument categories"), each doing what no other entry does.  `bin/synths/drop_voices.rb` holds them as one table (`DROP_VOICES`: about, tags, knobs as `[default, range, description, options]`, build), saved in process by bin/save_presets.rb like the song voices (`LIBRARY_PATCH_TABLES`).
 
 | entry | what it is | knobs | wheel (and aftertouch) |
 |---|---|---|---|

@@ -297,8 +297,9 @@ RSpec.describe('bin/save_presets.rb') do
   end
 
   it 'finds the presets up to date (a real run of the script)' do
-    text = `bin/save_presets.rb --check ambient_tape 2>&1`
+    # (one of each table, wobble_bass and organ_bass for their knobs' options)
+    text = `bin/save_presets.rb --check ambient_tape wobble_bass dawn_pad organ_bass tongue_drum chant_lead 2>&1`
     expect($?).to be_success, text
-    expect(text).to include('1 preset up to date')
+    expect(text).to include('6 presets up to date')
   end
 end
