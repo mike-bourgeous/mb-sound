@@ -68,6 +68,8 @@ module MB
             squeeze: { time: [0.1..10.0, :exp] },
             # a voice LFO's offset (Notes#lfo: a unipolar one's 0.5)
             lfo: { constant: [-1.0..1.0] },
+            # a reverb's network (as ReverbSettings has them)
+            reverb: { shimmer: [0.0..1.0], crush: [0.0..16.0], freeze: [0.0..1.0], drive: [0.0..10.0], level: [0.0..2.0] },
             # a compander's ceiling on gains above full scale (dB)
             compand: { over: [-100.0..12.0] },
           }

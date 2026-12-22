@@ -281,10 +281,11 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     end
   end
 
-  # (the voices of a build under way are in no list yet)
+  # (the voices of a build under way are in no list yet; two voices and two
+  # spares, and a line's check that never plays has let go of its own)
   it 'reaches the voices being built as it lands, wired once or issued again' do
     path = :"lead/amp_env/decay"
-    [false, true].product([1, 7]).each do |again, lane|
+    [false, true].product([1, 3]).each do |again, lane|
       MB::Sound.rewind
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
       @sessions << s
@@ -307,7 +308,8 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       run(s, &code)
       expect(built).to be >= lane
       lanes = s.knob_named(path).cables.sum { |c| c.lanes.length }
-      expect(lanes).to eq(container.synths.sum { |y| y.lanes.length }), "#{again ? 'issued again' : 'wired once'}, landed after lane #{lane}: #{lanes} lanes"
+      held = s.send(:held_synths)
+      expect(lanes).to eq(container.synths.sum { |y| held.key?(y) ? y.lanes.length : 0 }), "#{again ? 'issued again' : 'wired once'}, landed after lane #{lane}: #{lanes} lanes"
     end
   end
 

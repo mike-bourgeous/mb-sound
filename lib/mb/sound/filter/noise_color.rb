@@ -21,6 +21,13 @@ module MB
       class NoiseColor < Filter
         node_traits memory: :short, carry: :adopt
 
+        # (live knobs M5: read and written on the SampleWrapper around it, as
+        # every filter's settings are.  White noise has nothing to keep
+        # across the change, so another color starts its filters afresh.)
+        extend GraphNode::Declared::ClassMethods
+        option :color, -> { COLORS }, role: :tone, place: { nil => nil }, description: 'Slope of the noise: 3 dB an octave (pink) or 6 (brown)',
+          read: -> { @base_filter.color }, write: ->(c) { @base_filter.color = c }
+
         COLORS = [:pink, :brown].freeze
         ALIASES = { red: :brown }.freeze
 
@@ -56,10 +63,8 @@ module MB
         # Redesigns the filter for +rate+ (state reset).
         def sample_rate=(rate)
           @sample_rate = rate.to_f
-          @chain = Filter::FilterChain.new(*design)
-          key = [@color, @sample_rate].freeze
-          e = ENERGIES_LOCK.synchronize { ENERGIES[key] } || energy.tap { |v| ENERGIES_LOCK.synchronize { ENERGIES[key] = v } }
-          @gain = TARGET_RMS / (WHITE_RMS * Math.sqrt(e))
+          @others = nil
+          @chain, @gain = build
         end
         alias at_rate sample_rate=
 
@@ -99,7 +104,30 @@ module MB
           "#{@color} noise color"
         end
 
+        # Plays color +c+ from the next block on.  The first call (a cell's, as
+        # the sound builds) makes every color's filters, so a turn while it
+        # plays builds nothing.
+        def color=(c)
+          @others ||= COLORS.to_h { |x| [x, x == @color ? [@chain, @gain] : build(x)] }
+          return if c == @color
+          @color = c
+          @chain, @gain = @others.fetch(c)
+          @chain.reset(0)
+        end
+
         private
+
+        # [the filters of color +color+, the gain that levels them].
+        def build(color = @color)
+          was = [@color, @chain]
+          @color = color
+          @chain = Filter::FilterChain.new(*design)
+          key = [@color, @sample_rate].freeze
+          e = ENERGIES_LOCK.synchronize { ENERGIES[key] } || energy.tap { |v| ENERGIES_LOCK.synchronize { ENERGIES[key] = v } }
+          [@chain, TARGET_RMS / (WHITE_RMS * Math.sqrt(e))]
+        ensure
+          @color, @chain = was
+        end
 
         # Biquads for the color (unnormalized).
         def design

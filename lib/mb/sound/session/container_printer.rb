@@ -17,7 +17,7 @@ module MB
           nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
           return nil if nodes.nil? || Array(nodes).empty?
           nodes = Array(nodes)
-          root = nodes.length == 1 ? nodes[0] : nodes
+          root = nodes.length == 1 ? nodes[0] : (bundle_of(nodes) || nodes)
           return player_ruby(root) unless @session.arrangement.tracks.key?(@name)
 
           panel = panel_knobs
@@ -38,7 +38,8 @@ module MB
           src ||= call.receiver if call && !call.receiver.nil? && !call.receiver.is_a?(MB::Sound::Synth)
           inputs = src ? { midi: src } : {}
 
-          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values))
+          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values), copies: method(:copies_hold?))
+          @shown = Set.new.compare_by_identity
           body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
           lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k))}" } + body
           # (a muted cable on the panel too: code has no muted cable, so
@@ -77,12 +78,21 @@ module MB
 
         private
 
+        # The bundle whose outputs are +nodes+ (what `sig.filter_bank(...,
+        # pan: ...)` gave the track), or nil: printed as its call, which a
+        # track's code gives back; a list of its channels has no knobs.
+        def bundle_of(nodes)
+          b = GraphNode::Recipe.bundle_of(nodes[0])
+          b if b.respond_to?(:outputs) && b.outputs.length == nodes.length && b.outputs.zip(nodes).all? { |x, y| x.equal?(y) }
+        end
+
         # A console player's code (`bg :pad, ...`): its graph with every
         # cell's value in place, and its live cables as the `wire` lines
         # that make them.  Statements before the graph's last expression
         # (its local variables) come first, as the console takes them.
         def player_ruby(root)
           writer = GraphNode::Recipe::RubyWriter.new(root, values: method(:print_values))
+          @shown = Set.new.compare_by_identity
           body = writer.to_s.lines(chomp: true)
           # (the last expression starts on the last line at the left edge
           # that doesn't close a block)
@@ -99,6 +109,29 @@ module MB
         # printed as one sampled number).  A follow through a map (an
         # xfade, a rack knob's) has no `turn`: a comment says so.
         def follow_lines
+          unshown_lines + following_lines
+        end
+
+        # The `turn` lines of the cells away from what the code wrote whose
+        # value the code printed doesn't hold (+@shown+): one band of a bank
+        # given one width for all, one copy of a unison (its block prints
+        # once, at the first copy's numbers).
+        def unshown_lines
+          shown = @shown or return []
+          entries.values.filter_map { |e| e.knob if e.knob&.cell&.container.equal?(self) }.uniq.filter_map { |k|
+            c = k.cell
+            first = first_copy(k)
+            unless first && k.latest_value.is_a?(Numeric) && !same?(k.latest_value, first.latest_value) # (printed at the first copy's)
+              next if shown.include?(k) || !c.written.is_a?(Numeric) || same?(k.latest_value, c.written)
+            end
+            next if c.kind == :panel || k.follow_source
+            "turn #{k.name.inspect}, #{k.typed_text}"
+          }
+        ensure
+          @shown = nil
+        end
+
+        def following_lines
           knobs.select { |k| k.cell&.container.equal?(self) }.filter_map { |k|
             node, map = k.follow_source
             next unless node
@@ -191,6 +224,9 @@ module MB
         def print_values_of(o, c, config)
           return c if o.is_a?(PrintedCall)
           if config
+            if o.respond_to?(:print_setting_call) && (d = setting_call(o, c))
+              return d
+            end
             # (a configuring call: only a tone's `at(lo..hi)` whose range a
             # cable took, Tone#range_cable!)
             return c unless c.name == :at && o.respond_to?(:range_cable) && (m = o.range_cable)
@@ -198,6 +234,12 @@ module MB
           end
           if (o.is_a?(GraphNode::MapNode) || o.is_a?(GraphNode::Strip)) && arithmetic_print?(o)
             return print_arithmetic(o, c)
+          end
+          if (section = section_of(o))
+            # (a builder called as a plain method, Bass808.voice: the call here
+            # is the last one it made, whose words aren't its)
+            return c if section.is_a?(GraphNode::BuilderSection) && c.name != section.word
+            o = section
           end
           return c unless o.is_a?(GraphNode::Declared) && o.container_path&.to_s&.start_with?("#{@name}/")
 
@@ -222,9 +264,39 @@ module MB
             return c
           end
           o.declared.each_value do |d|
-            next if d.option?
             v = print_value(o, d.name) or next
-            place = d.place
+            place = d.place_in(c.name) or next
+            if d.option?
+              next if place.is_a?(Array) && !(place[0].is_a?(Integer) ? args[place[0]] : kwargs[place[0]]).is_a?(Array)
+              was = print_option(o, d, v, place, args, kwargs)
+              next if was == :other # (a `turn` line says it)
+              placed!(o, d.name, v, v)
+              next if was
+              changed = true
+              next
+            end
+            if place.is_a?(Array)
+              # (a place inside an argument, a list's element: `env([[1,
+              # 0.01], ...])`'s [0, 0, 1])
+              next unless (place[0].is_a?(Integer) ? args[place[0]] : kwargs[place[0]]).is_a?(Array)
+              was = dig_place(args, kwargs, place)
+              next placed!(o, d.name, v, v) if written_same?(was, v) || (was.nil? && print_written?(o, d.name, v))
+              put_place(args, kwargs, place, typed(v, was, o, d))
+              placed!(o, d.name, v, dig_place(args, kwargs, place))
+              changed = true
+              next
+            end
+            # (a setting where the code has it: as it wrote it, `delay:
+            # 1.n64`, `noise: -40.db`, `min_gap: 1800.ms`, or by another
+            # word, an envelope's octaves as `depth:`)
+            next placed!(o, d.name, v, v) if print_written?(o, d.name, v)
+            if o.is_a?(GraphNode::BuilderSection) && !(place.is_a?(Integer) ? args.length > place && args[place].is_a?(Numeric) : kwargs.key?(place))
+              # (a setting its preset gave: printed once it isn't that)
+              kwargs[d.name] = typed(v, nil, o, d)
+              placed!(o, d.name, v, kwargs[d.name])
+              changed = true
+              next
+            end
             if place.is_a?(Integer)
               if args.length > place
                 next placed!(o, d.name, v, v) if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
@@ -253,13 +325,83 @@ module MB
             changed = true
           end
           c = c.dup.tap { |d| d.args = args; d.kwargs = kwargs } if changed
+          c = setting_call(o, c) || c if o.respond_to?(:print_setting_call)
           lone_level(o, c)
+        end
+
+        # Call +c+ of +o+ with the settings the node itself writes into it
+        # (Envelope#print_setting_call), once any is away from the code's,
+        # or nil.  The node writes the +values+ it is given (a definition's,
+        # or what plays), never its own numbers, and takes out of them those
+        # the call has no way to say: they print as lines.
+        def setting_call(o, c)
+          values = {}
+          moved = false
+          o.declared.each_value do |d|
+            next unless d.place.is_a?(Array)
+            v = print_value(o, d.name) or next
+            moved ||= !print_written?(o, d.name, v)
+            values[d.name] = d.option? ? d.param_for(o).range[v.round] : v
+            placed!(o, d.name, v, v) if print_written?(o, d.name, v)
+          end
+          return nil unless moved && (r = o.print_setting_call(c, values))
+          values.each { |n, _| (v = print_value(o, n)) && placed!(o, n, v, v) }
+          r
+        end
+
+        # The builder's section printed object +o+ (the bundle or node a
+        # builder's call returned) carries, or nil.
+        def section_of(o)
+          n = o.is_a?(GraphNode::Channels) ? o.outputs.first : o
+          return n.builder_section if n.respond_to?(:builder_section) && n.builder_section
+          return nil unless o.is_a?(GraphNode::Channels)
+          top = GraphNode.climb_tee_tree(n)
+          top.respond_to?(:declared_node) ? top.declared_node : nil
+        end
+
+        # Writes option +d+ of +o+ at value +v+ (its choice's place) into
+        # the call's arguments, or returns +v+ when they say it already.
+        def print_option(o, d, v, place, args, kwargs)
+          choice = d.param_for(o).range[v.round]
+          was = place.is_a?(Array) ? dig_place(args, kwargs, place) : (place.is_a?(Integer) ? args[place] : kwargs[place])
+          return v if was == choice || (was.nil? && print_written?(o, d.name, v))
+          # (the code says it in a word of its own, `filter(:lowpass, slope: 24)`)
+          return print_written?(o, d.name, v) ? v : :other unless was.nil? || d.param_for(o).range.include?(was)
+          if place.is_a?(Array) then put_place(args, kwargs, place, choice)
+          elsif place.is_a?(Integer) && args.length > place then args[place] = choice
+          else kwargs[place.is_a?(Integer) ? d.name : place] = choice
+          end
+          nil
+        end
+
+        # True if +o+'s parameter +name+ is at the number the code (or the
+        # preset it named) gave.
+        def print_written?(o, name, v)
+          w = o.cell_of(name)&.cell&.written
+          w.is_a?(Numeric) && same?(w, v)
+        end
+
+        # What the call's arguments hold at +place+ ([argument, index, ...]).
+        def dig_place(args, kwargs, place)
+          head, *rest = place
+          rest.reduce(head.is_a?(Integer) ? args[head] : kwargs[head]) { |x, i| x.respond_to?(:[]) && !x.is_a?(Numeric) ? x[i] : nil }
+        end
+
+        # Writes +v+ there, in copies of the lists on the way.
+        def put_place(args, kwargs, place, v)
+          head, *rest = place
+          top = head.is_a?(Integer) ? args : kwargs
+          x = top[head] = top[head].dup
+          rest[0..-2].each { |i| x = x[i] = x[i].dup }
+          x << nil while x.is_a?(Array) && x.length < rest.last
+          x[rest.last] = v
         end
 
         # Call +c+ of a node whose audio input is a strip of one wire (a
         # level the code didn't write: FourPole#input_strip!) with the
         # level on its receiver once it isn't 1 (`(saw * 0.5).lp4(900)`).
         def lone_level(o, c)
+          return c unless o.respond_to?(:sources)
           src = o.sources[:input] or return c
           st = GraphNode.climb_tee_tree(src)
           return c unless st.is_a?(GraphNode::Strip) && st.lone? && c.receiver.equal?(st.wires[0])
@@ -276,7 +418,7 @@ module MB
           return false if o.is_a?(GraphNode::MapNode) && !(o.arithmetic? && o.curve == :linear) && o.spelling != :ops
           f = final_of(o)
           f[0].instance_variable_get(:@slot_cells)&.any? { |_, m| m[0].cell&.container.equal?(self) } ||
-            (f[0].is_a?(GraphNode::Declared) && f[0].container_path&.to_s&.start_with?("#{@name}/"))
+            [f[0], o].any? { |n| n.is_a?(GraphNode::Declared) && n.container_path&.to_s&.start_with?("#{@name}/") }
         end
 
         # The node +o+'s numbers went into (a strip it is a wire of, the map
@@ -312,12 +454,14 @@ module MB
           if slot
             k, f, exposed, w = slot
             return nil unless k.cell&.container.equal?(self) || k.cell.nil?
+            @shown&.add(k)
             v = (@defined || k.follow_source) && k.cell ? k.cell.defined : k.latest_value
             return nil unless v.is_a?(Numeric)
             v = f == 1.0 && w == exposed ? v : w + (v - exposed) / f
             return v * fc
           end
           v = print_value(n, name)
+          (k = n.cell_of(name)) && @shown&.add(k) if v
           v && v * fc
         end
 
@@ -453,8 +597,9 @@ module MB
         # or unit value; a range's end read back), when it reads back as
         # exactly +v+ (a Decibels or a range's ends may not).
         def placed!(o, name, v, printed)
-          return unless @defined
           k = o.cell_of(name) or return
+          @shown&.add(k)
+          return unless @defined
           back = read_back(printed)
           @defined << k if !back.nil? && v.is_a?(Numeric) && back == v.to_f
         rescue StandardError
@@ -501,7 +646,10 @@ module MB
             # (a definition prints as a gain where its dB don't read back exactly)
             db && (!@defined || db.to_f == v.to_f) ? db : v.to_f
           when MB::Sound::Pitch then v.to_f.hz
-          when MB::Sound::Sequence::Duration then Container.length(v)
+          when MB::Sound::Sequence::Duration
+            # (a cell of seconds, where the builder read the length once,
+            # prints seconds)
+            o.cell_of(d.name)&.spec&.param&.type == :duration ? Container.length(v) : v.to_f
           else
             if o.is_a?(GraphNode::MapNode) && d.name == :amount && o.curve == :pitch then v.to_f.oct
             else v.to_f

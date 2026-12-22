@@ -58,6 +58,8 @@ RSpec.describe('weak maps in lib/') do
     'ui/picker.rb DETAILS', 'generative/key_follow.rb CACHE', 'arrangement/literal_binding.rb KEYS_BY_NODES',
     'plan/installation.rb Plan.watch[obj]', 'reconnector.rb @devices', 'arrangement/fx.rb LINKS', 'session/containers.rb refs',
     'session/containers.rb @adopted', # (synths whose lanes a container adopted, enumerated for live member cables: live knobs M4)
+    'graph_node/knob.rb @deliveries', # (nodes a switch's cell hands its choice to: live knobs M5)
+    'ui/inspect.rb WALKS', # (a graph's first root to its last walk, which the gatherers showing it hold)
   ].freeze
 
   # The weak maps lib/ makes: { 'WeakKeyMap' => ["path NAME", ...], 'WeakMap' => [...] }, named by

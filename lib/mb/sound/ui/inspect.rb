@@ -51,16 +51,18 @@ module MB
         # +notes+ (frozen Strings): the node's commentary (`meta.notes`,
         # Meta::Carrier#note), shown quoted as text (metadata-2).
         NodeInfo = Data.define(:key, :label, :role, :count, :params, :preview, :knobs, :live, :binds, :section, :what, :dest, :voice, :channels, :param_knobs,
-                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries) do
+                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries, :columns, :part, :rank) do
           # (+link+: for a TRACK FX row, the number of the insert's effect
           # it belongs to, 1 for the first; Arrangement::Fx.insert_nodes)
           # (+entries+: the row's settings as Entry records, in the
           # inspector's order, defaults included: live-params-1's gatherer
           # view for sound design screens and control surfaces; empty for
           # plumbing rows)
+          # (+columns+: { param => [page, column] }, both from 1, for the
+          # params the section's pages hold: Slots)
           def initialize(key:, label:, role:, count:, params:, preview:, knobs:, live: nil, binds: {}.freeze, section: nil, what: nil, dest: [].freeze,
                          voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil,
-                         entries: [].freeze)
+                         entries: [].freeze, columns: {}.freeze, part: nil, rank: nil)
             super
           end
 
@@ -123,15 +125,17 @@ module MB
         # +idle+ is true when the track is not playing: the info is of
         # what it will play (Arrangement#idle_graph).
         InspectInfo = Data.define(:track, :tracks, :knobs, :nodes, :node, :code, :error, :loose, :hidden, :voices, :voice, :unfit, :document, :voice_knobs,
-                                  :build_knobs, :instrument, :idle, :insert_knobs) do
+                                  :build_knobs, :instrument, :idle, :insert_knobs, :slots) do
           # (+insert_knobs+: { knob name => effect number } for the +loose+
           # knobs a track's effect insert reads, TRACK FX's, such as a
           # delay's feedback amount read through arithmetic)
+          # (+slots+: where each control belongs, on every page and device: a
+          # Slots::Table)
           def initialize(track:, tracks:, knobs:, nodes:, node:, code:, error:, loose: nil, hidden: {}.freeze, voices: [].freeze, voice: nil, unfit: 0, document: nil,
-                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false, insert_knobs: {}.freeze)
+                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false, insert_knobs: {}.freeze, slots: Slots::EMPTY)
             super(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: node, code: code, error: error, loose: loose || knobs,
                   hidden: hidden, voices: voices, voice: voice, unfit: unfit, document: document, voice_knobs: voice_knobs, build_knobs: build_knobs,
-                  instrument: instrument, idle: idle, insert_knobs: insert_knobs)
+                  instrument: instrument, idle: idle, insert_knobs: insert_knobs, slots: slots)
           end
 
           # The selected NodeInfo, or nil.
@@ -145,6 +149,13 @@ module MB
               n = nodes[i]
               (plumbing || n.section != :plumbing) && (voice.nil? || n.voice.nil? || n.voice == voice) && (f.nil? || Inspect.row_matches?(n, f))
             }
+          end
+
+          # The shown rows of section +sec+ in their columns' order (Slots):
+          # as a control surface pages through them, then those without a
+          # column.
+          def section_rows(sec, rows = shown)
+            rows.select { |i| nodes[i].section == sec }.sort_by { |i| [nodes[i].columns.each_value.min || Slots::NO_COLUMN, i] }
           end
 
           # True when the nodes are in sections (data from Classify).
@@ -191,7 +202,17 @@ module MB
           # player name or nil: the clip matrix's track, else the first)
           # and +node:+ (an index or nil: the first node with a preview),
           # set by the inspector pane's keys on the painter thread.
-          attr_accessor :target
+          attr_reader :target
+
+          # (a keyboard's panel may follow the row picked:
+          # Controls::ColumnFinder)
+          def target=(t)
+            @target = t
+            s = Session.current
+            s.controls.look_again if s.respond_to?(:controls) && !s.controls.devices.empty?
+          rescue StandardError
+            nil
+          end
         end
 
         # Gathers InspectInfos, keeping what only changes when the graph
@@ -229,7 +250,7 @@ module MB
             roots = Inspect.roots(graph)
             entry = @cache[track]
             unless entry && entry[:roots].length == roots.length && entry[:roots].zip(roots).all? { |a, b| a.equal?(b) }
-              entry = @cache[track] = { roots: roots, **Inspect.walk(roots) }
+              entry = @cache[track] = { roots: roots, **Inspect.shared_walk(roots) }
             end
             @cache.select! { |k, _| tracks.include?(k) }
 
@@ -247,7 +268,7 @@ module MB
               nodes = nodes.dup
               binds = binds_of(session, track, entry, sel, n)
               pk = build_bound(session, track, binds)
-              nodes[sel] = nodes[sel].with(params: Inspect.snapshot(n, entry[:extras][sel]), live: live_of(entry[:groups][sel]), binds: binds,
+              nodes[sel] = nodes[sel].with(params: Inspect.snapshot(n, entry[:extras][sel], entry[:shown][sel]), live: live_of(entry[:groups][sel]), binds: binds,
                                            param_knobs: pk.empty? ? nodes[sel].param_knobs : nodes[sel].param_knobs.merge(pk).freeze,
                                            recipe_key: n.is_a?(Tone) ? (entry[:tone_keys] ||= {}).fetch(sel) { entry[:tone_keys][sel] = ToneCycle.key_of(n) } : nil)
               nodes[sel] = nodes[sel].with(masked: Inspect.masked_of(nodes, sel, n, clip: clip_of(session, track), knobs: session.knobs))
@@ -259,10 +280,11 @@ module MB
             unread = unread_insert_knobs(session, track, entry)
             knobs, loose, ins = unread.empty? ? [entry[:knobs], entry[:loose], entry[:insert_knobs]] :
                                   [(entry[:knobs] + unread.keys).freeze, (entry[:loose] + unread.keys).freeze, entry[:insert_knobs].merge(unread).freeze]
-            InspectInfo.new(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: sel, code: entry[:code], error: nil,
-                            loose: loose, hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
-                            voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
-                            idle: idle, insert_knobs: ins)
+            info = InspectInfo.new(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: sel, code: entry[:code], error: nil,
+                                   loose: loose, hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
+                                   voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
+                                   idle: idle, insert_knobs: ins)
+            with_slots(session, track, entry, info)
           rescue StandardError => e
             info = InspectInfo.new(track: track, tracks: tracks || [].freeze, knobs: entry&.[](:knobs) || [].freeze, nodes: entry&.[](:nodes) || [].freeze,
                                    node: nil, code: entry&.[](:code), error: "#{e.class}: #{e.message}".freeze)
@@ -423,6 +445,66 @@ module MB
             nodes
           end
 
+          # +info+ with its Slots::Table (kept with the graph's entries until
+          # they, or which knobs the Session has, change) and each row's
+          # columns.
+          def with_slots(session, track, entry, info)
+            return info unless session.respond_to?(:knob_generation) && entry[:entries]
+
+            n = session.knob_generation
+            hit = entry[:slots]
+            unless hit && hit[0].equal?(entry[:entries]) && hit[1] == n && hit[2] == info.insert_knobs
+              # (another sound waiting for its launch point, a new patch or
+              # one an undo or redo brings back (:restore): the graph
+              # playing keeps the places it has, and the other one's knobs,
+              # made already, get theirs once it plays)
+              waiting = !info.idle && session.queued(track).any? { |e| e.kind == :bg || e.kind == :restore }
+              if !waiting || hit.nil?
+                patch = session.arrangement.tracks[track]&.patch
+                source = waiting ? nil : Arrangement::InstrumentPatch.entry_of(patch)
+                instrument = source&.head_path&.to_s
+                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings], part_voices: entry[:part_voices],
+                                                                                      params: source&.params&.keys || [], instrument: instrument, graph: entry[:roots][0].object_id, own: !waiting)]
+                entry[:slots] = hit unless waiting
+              end
+            end
+            table = hit[3]
+            rows = (hit[4] ||= info.nodes.each_with_index.map { |x, i| x.section.nil? || x.section == :plumbing ? nil : row_columns(x, table, i) })
+            info.with(slots: table, nodes: info.nodes.each_with_index.map { |x, i| rows[i] ? with_columns(x, *rows[i]) : x }.freeze)
+          end
+
+          # [section, { param => [page, column] }] of row +n+: the columns of
+          # the params it shows, in the section whose page has them (the
+          # second envelope, row Table#second, is AMP's, beside the amp
+          # envelope; another that shares one of its knobs stays where it
+          # is), or nil without any.  +i+: the row's index.
+          def row_columns(n, table, i)
+            at = {}
+            n.params.values.each_key do |p|
+              e = n.entries.find { |x| x.label.to_s == p.to_s || x.label.to_s.split.last == p.to_s }
+              places = table.places(e&.name || n.knob_of(p))
+              # (a knob on both envelopes: this one's column)
+              at[p] = places.find { |_, _, c| places.length > 1 && (n.what == 'amp env') == (c > 4) } || places.first
+            end
+            at.compact!
+            return nil if at.empty?
+
+            sec = i == table.second ? :amp : n.section
+            # (all of a drum's settings are on SOURCE's pages, its filter's too)
+            on = n.voice || n.part ? :source : sec
+            [sec, at.select { |_, (s, _, _)| s == on }.transform_values { |_, i, c| [Slots.number(i), c].freeze }.freeze]
+          end
+
+          # Row +n+ in section +sec+ with its +columns+ (#row_columns); one
+          # moved there says whose its settings are ("filter attack", beside
+          # the amp envelope's "attack").
+          def with_columns(n, sec, columns)
+            return n.with(columns: columns) if sec == n.section
+
+            word = n.what.delete_suffix(' env')
+            n.with(section: sec, columns: columns, entries: n.entries.map { |e| e.with(label: "#{word} #{e.label.split.last}".freeze) }.freeze)
+          end
+
           # The Entries of +entry+'s rows (UI::Inspect::Entry), kept per
           # graph and patch (a bind changes the patch before its rebuild
           # lands): each row's params as the inspector and DESIGN pages
@@ -457,8 +539,18 @@ module MB
               end
               written = (lb.literals(cnode).to_h rescue {})
               shown = n.params.values
-              add = ->(e) { rows << [n.section, n.label, n.voice, n.link, e.with(row: i, relevance: Inspect::Entries.relevance(e.label, e.kind, call, n.voice))] }
-              (shown.keys | binds.keys).each do |name|
+              own = entry[:shown][i]&.owner
+              # (a setting of a second node like the first, unless a signal of
+              # its own moves it)
+              twin = false
+              param = nil
+              add = ->(e) { rows << [n.section, n.label, n.voice, n.link, e.with(row: i, relevance: relevance_of(session, e, call, n.voice, twin, own, Settings.own(obj, param), twin && copied?(entry, i, e.name)))] }
+              names = shown.keys | binds.keys
+              # (a second node like the first gives its panel's knobs first)
+              names = names.partition { |name| (k = n.knob_of(name)) && (k = session.knob_named(k)) && !Settings.inner?(k) }.flatten(1) if entry[:twins][i] && session.respond_to?(:knob_named)
+              names.each do |name|
+                param = name
+                twin = entry[:twins][i] && !(shown[name] && shown[name].value.nil?)
                 b = binds[name]
                 kn = n.knob_of(name)
                 # (a literal bound while building: the graph shows its number,
@@ -476,12 +568,10 @@ module MB
 
                   seen[kn] = true
                   t = bound[kn]
-                  k = session.respond_to?(:knob_named) ? session.knob_named(kn) : nil
                   kind = t ? (written.key?(t.arg) ? :written : :default) : :declared
-                  label = t ? name : ((Session::Name[kn].leaf rescue nil) || kn)
-                  add.(Entry.new(id: [:knob, kn].freeze, name: kn, label: label.to_s, kind: kind,
-                                 state: arr.respond_to?(:build_knob?) && arr.build_knob?(kn) ? :rebuild : :live,
-                                 value: k&.value || shown[name]&.value, param: k&.spec&.param, range_from: :declared, relevance: 1))
+                  # (a member of an effect's list by its number: tap[1]/time)
+                  label = t || name.to_s.include?('[') ? name : ((Session::Name[kn].leaf rescue nil) || kn)
+                  add.(knob_entry(session, arr, kn, label, kind, shown[name]&.value))
                   next
                 end
                 next unless b
@@ -511,11 +601,22 @@ module MB
               end
               next unless call && n.voice.nil? && tr&.patch?
 
+              twin = entry[:twins][i]
               # (choices and flags the code wrote, and settings left at
               # their defaults: entries a later slice makes turnable live)
-              taken = shown.keys | binds.keys
+              taken = shown.keys | binds.keys | (entry[:shown][i]&.gone || [])
+              # (one of a node's settings that is a knob and no param shown)
+              chained = Settings.chained(obj)
+              live = lambda do |name|
+                k = Settings.cell(obj, name) || chained[name] or next false
+                next true if seen[k.name]
+
+                seen[k.name] = true
+                add.(knob_entry(session, arr, k.name, name, :declared, k.value))
+              end
               written.each do |name, v|
                 next unless name.is_a?(Symbol) && !taken.include?(name) && !INTERNAL_SETTINGS.include?(name)
+                next if live.(name)
 
                 if v.is_a?(Symbol) || v.equal?(true) || v.equal?(false) || (v.is_a?(Integer) && lb.count?(name, v))
                   add.(structural_entry(n, name, v, :written, call))
@@ -530,7 +631,7 @@ module MB
                 end
               end
               lb.dsl_defaults(call).each do |name, v|
-                next if taken.include?(name) || written.key?(name) || call.kwargs.key?(name) || INTERNAL_SETTINGS.include?(name)
+                next if taken.include?(name) || written.key?(name) || call.kwargs.key?(name) || INTERNAL_SETTINGS.include?(name) || live.(name)
 
                 if v.is_a?(Symbol) || v.equal?(true) || v.equal?(false) || (v.is_a?(Integer) && lb.count?(name, v))
                   add.(structural_entry(n, name, v, :default, call))
@@ -555,6 +656,46 @@ module MB
             }.map { |e| Inspect::Entries.shareable(e) }.freeze
             entry[:entries] = [patch, list]
             list
+          end
+
+          # The Entry of a setting knob +kn+ turns.
+          def knob_entry(session, arr, kn, label, kind, value)
+            k = session.respond_to?(:knob_named) ? session.knob_named(kn) : nil
+            Entry.new(id: [:knob, kn].freeze, name: kn, label: label.to_s, kind: kind, state: arr.respond_to?(:build_knob?) && arr.build_knob?(kn) ? :rebuild : :live,
+                      value: k&.value || value, param: k&.spec&.param, range_from: :declared, relevance: 1)
+          end
+
+          # Entry +e+'s relevance: an inner number's by what it is
+          # (Settings), a setting of an effect's row (built by +owner+) too,
+          # others' by name (Entries.relevance).  +twin+: its row's node is
+          # like one before it.
+          # +own+: the Declaration of the node's own setting it is, or nil.
+          # +copied+: that one has a level or an amount like this too.
+          def relevance_of(session, e, call, voice, twin, owner, own, copied = false)
+            k = e.name && session.respond_to?(:knob_named) ? session.knob_named(e.name) : nil
+            # (its knob gone from the Session already, while an undo of the
+            # sound that has it waits)
+            return voice || twin ? Inspect::Entries::DETAIL : Settings.relevance_of(own.owner, own.member) if k.nil? && e.state == :live && own
+            if k&.cell && Settings.inner?(k)
+              return Inspect::Entries::DETAIL if voice || twin && (Settings.declared?(k) || copied)
+
+              return Settings.relevance(k)
+            end
+            return Inspect::Entries::DETAIL if k.nil? && twin && e.state != :fixed
+
+            r = Inspect::Entries.relevance(e.label, e.kind, call, voice)
+            return r if owner.nil? || r == 3 || e.state == :fixed || !GraphNode::BuilderSection.declarations(owner).key?(e.label.to_sym)
+
+            k ? r : Settings.relevance_of(owner, e.label.to_sym)
+          end
+
+          # True if knob +kn+, which joins row +i+ (a twin), is one the row it is
+          # like has too: a level of the same name that the code gave the same
+          # number (the other channel's mixer).
+          def copied?(entry, i, kn)
+            at = entry[:extras][i]&.find { |_, rd| rd.knob.name == kn }&.last&.knob&.cell or return false
+            leaf = Session::Name[kn].leaf
+            entry[:extras][entry[:twins][i]].any? { |_, rd| (c = rd.knob.cell) && c.defined == at.defined && Session::Name[rd.knob.name].leaf == leaf }
           end
 
           # DSL arguments that are plumbing, not settings (a filter call's
@@ -638,7 +779,7 @@ module MB
               insert = entry[:nodes][sel]&.section == :track_fx
               # (the Session's knobs: one of a literal's name at another value is taken; LiteralBinding.knob_name)
               knobs = tr&.patch? && session.respond_to?(:knobs) ? lb.other_knobs(session, tr) : nil
-              Inspect.snapshot(n).values.each_with_object({}) { |(name, v), h|
+              Inspect.snapshot(n, nil, entry[:shown][sel]).values.each_with_object({}) { |(name, v), h|
                 next if v.label.is_a?(Symbol) || !v.value.is_a?(Numeric)
                 h[name] =
                   if insert
@@ -826,15 +967,24 @@ module MB
           # never join a row of the patch's, e.g. an effect document's
           # `input * drive` beside the patch's last row: they show after
           # their effect, as InspectInfo#insert_knobs; fx-knobs-2)
-          insert = Arrangement::Fx.insert_nodes(roots)
+          all = Arrangement::LiteralBinding.nodes(roots)
+          insert = Arrangement::Fx.insert_nodes(roots, all: all)
           own = kept.map { |r| insert.empty? || insert.key?(r.nodes.first) ? r.knobs : r.knobs.reject { |_, rd| insert.key?(rd) } }
+          # (an effect's settings are its row's, and a number worked out from
+          # a knob shows the knob: Settings)
+          shown_of = Settings.shown(kept, cls.plumbing.map(&:last))
+          own = own.each_with_index.map { |list, i|
+            (Settings.worked_from(kept[i].nodes.first) + Settings.more_amounts(kept[i].nodes.first) + list).uniq { |_, rd| rd.knob.name }.reject { |_, rd| shown_of[i]&.hide&.key?(rd.knob.name) }
+          }
           unseen = kept.each_with_index.map { |r, i| unshown_knobs(r.nodes.first, own[i]) }
           seen = kept.each_with_index.flat_map { |r, i| Inspect.knobs_read(r.nodes.first) - unseen[i] + own[i].map { |_, rd| rd.knob.name } }.uniq
           claimed = seen.to_h { |kn| [kn, true] }
+          shown_of.each { |x| claimed.merge!(x.hide) if x }
           rows = kept.each_with_index.map { |r, i|
             n = r.nodes.first
             label = r.label
             pk = Inspect.param_knobs(n)
+            pk = pk.reject { |_, kn| shown_of[i].hide.key?(kn) }.freeze if shown_of[i]
             pf = Inspect.param_feeds(n)
             extras = own[i]
             mine = unseen[i].reject { |kn| claimed[kn] }
@@ -842,15 +992,19 @@ module MB
               extras = own[i] + mine.filter_map { |kn| readers[kn] && [Session::Name[kn].leaf, readers[kn]] }
               mine.each { |kn| claimed[kn] = true }
             end
-            snap = Inspect.snapshot(n, extras)
-            read = (Inspect.knobs_read(n) + extras.map { |_, rd| rd.knob.name }).uniq.freeze
+            snap = Inspect.snapshot(n, extras, shown_of[i])
+            read = (Inspect.knobs_read(n) + extras.map { |_, rd| rd.knob.name } + (shown_of[i]&.cells&.values&.map(&:name) || [])).uniq.freeze
+            label = Settings.label(n, shown_of[i], label)
             info = NodeInfo.new(key: 0, label: label, role: role_of(n, label), count: r.copies, params: snap, preview: preview?(n), knobs: read,
                                 # (a node no section fits shows in MOD, marked: a row the
                                 # sections view leaves out can't be reached by Up and Down,
                                 # inspector-nav-1; the guard keeps Classify#unfit empty)
-                                section: r.section == :other ? :mod : r.section, what: r.section == :other ? 'unsorted'.freeze : r.what, dest: r.dest, voice: r.voice, channels: r.channels, param_knobs: pk,
+                                section: r.section == :other ? :mod : r.section, what: r.section == :other ? 'unsorted'.freeze : r.what, dest: r.dest, voice: r.voice, part: r.part, rank: r.rank, channels: r.channels, param_knobs: pk,
                                 param_feeds: pf, notes: Inspect.notes_of(n))
-            [n, info, r.nodes, extras]
+            # (a node inside an effect with nothing of its own to show: its
+            # settings are the effect's)
+            info = info.with(section: :plumbing, what: 'effect internals') if shown_of[i] && shown_of[i].cells.nil? && snap.values.empty? && !info.preview
+            [n, info, r.nodes, extras, shown_of[i], r.twin]
           }
 
           # (hidden nodes with settings, for the p key: grouped by settings)
@@ -887,9 +1041,9 @@ module MB
               outs = (n.outputs.to_a rescue [])
               outs.filter_map { |o| insert[o] }.min
             end
-            rows = rows.map { |n, info, list, ex|
+            rows = rows.map { |n, info, list, ex, *more|
               l = info.section == :plumbing ? nil : link_of.(n)
-              [n, l ? info.with(section: :track_fx, link: l) : info, list, ex]
+              [n, l ? info.with(section: :track_fx, link: l) : info, list, ex, *more]
             }
           end
           nodes = rows.each_with_index.map { |(_, info, _, _), i| info.with(key: i) }.freeze
@@ -905,13 +1059,51 @@ module MB
           # recorded bundle it is an output of; editability-1)
           code = roots.filter_map { |r| (r = r.respond_to?(:to_ruby) ? r : GraphNode::Recipe.bundle_of(r)) && r.respond_to?(:to_ruby) ? (r.to_ruby rescue nil) : nil }.uniq.join("\n").freeze
           {
-            nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map(&:last).freeze,
+            all: all, nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
+            shown: rows.map { |r| r[4] }.freeze, twins: rows.map { |r| r[5] }.freeze,
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
             insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
             code: code.empty? ? nil : code, capped: capped, voice_knobs: cls.voice_knobs, build_knobs: build_knobs.freeze,
+            # (a kit's voices as its design has them, playing or not: Slots)
+            voice_settings: Classify.voice_settings(cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)),
+            part_voices: Classify.part_voices(cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)),
+            design_voices: (cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)).filter_map { |n| n.design_voices if n.respond_to?(:design_voices) }.flatten.uniq.then { |v| v.empty? ? nil : v.freeze },
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }
         end
+
+        # .walk of +roots+, or the one another gatherer made of the same graph
+        # within the last WALK_KEPT seconds: `design :x` reads the track, then
+        # its screen does, and a control surface's DESIGN (50 ms each for
+        # jungle_keys).  Held weakly, by the graph and by the gatherers that
+        # show it.
+        def shared_walk(roots)
+          return walk(roots) if roots.empty?
+
+          WALK_LOCK.synchronize {
+            now = MB::U.clock_now
+            count = GraphNode.structure_changes
+            hit = WALKS[roots.first]
+            next refreshed(hit.result) if hit && now - hit.at < WALK_KEPT && hit.count == count && hit.roots.length == roots.length && hit.roots.zip(roots).all? { |a, b| a.equal?(b) }
+
+            result = walk(roots)
+            WALKS[roots.first] = result[:kept] = Walk.new(roots, now, count, result)
+            result
+          }
+        end
+
+        # Walk +walked+ with its rows' values read again: a knob may have
+        # turned since.
+        def refreshed(walked)
+          nodes = walked[:nodes].each_with_index.map { |info, i| info.with(params: Inspect.snapshot(walked[:objects][i], walked[:extras][i], walked[:shown][i])) }
+          walked.merge(nodes: nodes.freeze)
+        end
+
+        WALK_KEPT = 1.0
+        WALK_LOCK = Mutex.new
+        WALKS = ObjectSpace::WeakMap.new # { a graph's first root => Walk }
+        Walk = Struct.new(:roots, :at, :count, :result)
+        private_constant :WALK_KEPT, :WALK_LOCK, :WALKS, :Walk
 
         # Params the sound panes leave out while a node feeds them (note
         # plumbing: a voice's gate, frequency, phase, ...).
@@ -1013,7 +1205,7 @@ module MB
             # at the bottom; the cables' amounts join the row as its other
             # knobs; live knobs M3b, every track's chains are cells)
             if (k = chain_base_knob(s))
-              h[name] = k.name
+              h[name] = (Settings.amounts(node, name, s).first || k).name
               next
             end
             found = knobs_in(s, 3, arithmetic: true, nearest: true)
@@ -1149,7 +1341,10 @@ module MB
         # +extras+ ([[param, knob reader], ...]: knobs read only through
         # hidden arithmetic that join this node's row, Classify) are added
         # as knob params (detail "knob"), after the node's own.
-        def snapshot(node, extras = nil)
+        #
+        # +shown+: what the row leaves to an effect's row, or shows of an
+        # effect's (Settings::Shown), or nil.
+        def snapshot(node, extras = nil, shown = nil)
           snap =
             if node.respond_to?(:param_snapshot) then node.param_snapshot
             else GraphNode::Traversable::Params.new(node_class: node.class, name: nil, values: node.respond_to?(:param_info) ? node.param_info : {}.freeze, preview: nil)
@@ -1162,12 +1357,12 @@ module MB
             dead = %i[frequency phase].select { |k| (v = snap.values[k]) && v.detail.nil? && v.value.is_a?(Numeric) }
             snap = snap.with(values: snap.values.except(*dead).freeze) unless dead.empty?
           end
-          return snap if extras.nil? || extras.empty?
+          return Settings.apply(node, snap, shown) if extras.nil? || extras.empty?
           more = extras.each_with_object({}) { |(name, rd), h|
             key = snap.values.key?(name) ? rd.knob.name : name
             h[key] = GraphNode::Traversable.describe_param(rd).with(detail: KNOB)
           }
-          snap.with(values: snap.values.merge(more).freeze)
+          Settings.apply(node, snap.with(values: snap.values.merge(more).freeze), shown)
         end
 
         # The detail of a knob param joined to a row (see .snapshot).
@@ -1225,7 +1420,7 @@ module MB
             break if nearest && !out.empty?
             nxt = []
             frontier.each do |s|
-              s = GraphNode.climb_tee_tree(s)
+              s = Settings.unwrap(s)
               k = ValueSource.knob_of(s)
               if k
                 out << k.name if k.name && !out.include?(k.name)
@@ -1317,3 +1512,5 @@ end
 require_relative 'inspect/classify'
 require_relative 'inspect/entries'
 require_relative 'inspect/filter'
+require_relative 'inspect/settings'
+require_relative 'inspect/slots'

@@ -58,6 +58,17 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
   # The kick grid every kick test plays.
   def kick_grid = MB::Sound.grid(4, kick: 'x')
 
+  it 'keeps a voice\'s setting where a node inside has its name (a cowbell\'s tone, and its oscillators)' do
+    g = MB::Sound.grid(16, cowbell: 'x.x.', closed_hat: 'x.x.').loop
+    s, = run(-> { MB::Sound.track(:drums, g, l.kit.tr808.with(cowbell: { tone: { amplitude: 0.1 } }, metal: { 'tone[1]': { frequency: 310 } })) }, g, buffers: 4)
+    value = ->(n) { s.knob_named(:"drums/#{n}").latest_value }
+    expect(value.('cowbell/tone')).to eq(0.5)
+    expect(value.('cowbell/tone/amplitude')).to eq(0.1)
+    # (what the hats and the cymbal share is the kit's, whichever plays)
+    expect(value.('metal/tone[1]/frequency')).to eq(310.0)
+    expect { run(-> { MB::Sound.track(:drums, g, l.kit.tr808.with(metal: { toen: { frequency: 310 } })) }, g, buffers: 1) }.to raise_error(ArgumentError, /metal: \{ toen/)
+  end
+
   it "plays each spelling the maintainer tried, or names the one that works" do
     g = MB::Sound.grid(16, kick: 'x...x...').loop
     # (the plain kits on a track)

@@ -278,9 +278,20 @@ RSpec.describe(MB::Sound::DelayLine, :aggregate_failures) do
       end
     end
 
+    it 'keeps what gains over 1 add within its bound, and NaN out of the lines, as its Ruby mirror does' do
+      nan = Numo::SFloat.new(600).fill(3)
+      nan[100] = Float::NAN
+      make = ->(ls) { [ls, [input, nil], [0, 1], [17, 23], [[2.5, nan], [1.5, -3]], 600] }
+      l1, l2 = Array.new(2) { Array.new(2) { MB::Sound::DelayLine.new(300).tap { |l| l.prepare(600, 60) } } }
+      out = Array.new(2) { Numo::SFloat.zeros(600) }
+      MB::Sound::DelayLine.network_c(*make.(l1), outs: out)
+      expect(out).to eq(MB::Sound::DelayLine.network_ruby(*make.(l2)))
+      expect(out.map { |o| o.abs.max }.max).to be_between(MB::Sound::DelayLine::NETWORK_BOUND, MB::Sound::DelayLine::NETWORK_BOUND + 1)
+    end
+
     it 'raises for malformed tap filters' do
       l = MB::Sound::DelayLine.new(100)
-      args = ->(f) { [[l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3], [[0.5]], 0, nil, nil, f, 10] }
+      args = ->(f) { [[l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3], [[0.5]], 0, nil, nil, f, 8, 10] }
       expect { MB::Sound::FastDelay.network(*args.([nil, nil])) }.to raise_error(ArgumentError, /one filter entry/)
       expect { MB::Sound::FastDelay.network(*args.([[Numo::DFloat.zeros(4), Numo::DFloat.zeros(4)]])) }.to raise_error(ArgumentError, /5 coefficients/)
       expect { MB::Sound::FastDelay.network(*args.([[Numo::SFloat.zeros(5), Numo::DFloat.zeros(4)]])) }.to raise_error(ArgumentError, /DFloats/)
@@ -294,10 +305,10 @@ RSpec.describe(MB::Sound::DelayLine, :aggregate_failures) do
 
       l = MB::Sound::DelayLine.new(100)
       expect {
-        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3, 4], [[0.5]], 0, nil, nil, nil, 10)
+        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3, 4], [[0.5]], 0, nil, nil, nil, 8, 10)
       }.to raise_error(ArgumentError, /lengths/)
       expect {
-        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [1], [3], [[0.5]], 0, nil, nil, nil, 10)
+        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [1], [3], [[0.5]], 0, nil, nil, nil, 8, 10)
       }.to raise_error(ArgumentError, /line 1/)
     end
   end

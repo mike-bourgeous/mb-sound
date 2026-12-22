@@ -426,12 +426,25 @@ module MB
         # The mono mode note priority.
         attr_reader :priority
 
+        # Changes a rule between notes, for the next one: held and sounding
+        # notes stay where they are.
+        attr_writer :priority, :legato, :same_key
+
+        def glide_mode=(mode)
+          mode = nil if mode == :off || mode == false
+          raise ArgumentError, "Unknown glide mode #{mode.inspect} (use #{GLIDE_MODES} or :off)" unless GLIDE_MODES.include?(mode)
+          @glide_mode = mode
+        end
+
         # The polyphonic glide mode (:last, :voice, or nil).
         attr_reader :glide_mode
 
         # The mono mode legato mode (:overlap or :touching; see the class
         # description).
         attr_reader :legato
+
+        # How a note on a key that is down plays (SAME_KEY_MODES).
+        attr_reader :same_key
 
         # The same-note retrigger mode (:reuse, :louder, or :new_voice).
         attr_reader :retrigger
@@ -477,11 +490,7 @@ module MB
             raise ArgumentError, "Unknown note priority #{priority.inspect} (use #{PRIORITIES})"
           end
 
-          glide_mode = nil if glide_mode == :off || glide_mode == false
-          unless GLIDE_MODES.include?(glide_mode)
-            raise ArgumentError, "Unknown glide mode #{glide_mode.inspect} (use #{GLIDE_MODES} or :off)"
-          end
-          @glide_mode = glide_mode
+          self.glide_mode = glide_mode
 
           unless RETRIGGER_MODES.include?(retrigger)
             raise ArgumentError, "Unknown retrigger mode #{retrigger.inspect} (use #{RETRIGGER_MODES})"

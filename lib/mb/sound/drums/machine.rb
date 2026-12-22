@@ -210,8 +210,8 @@ module MB
         # numbers, Lengths, or nodes), each voice's own knobs plus +level+,
         # +accent+, +velocity_curve+, and +flam+.  For the whole kit:
         # - +accent:+ how much louder (6.db) a grid X is than an x (or MIDI 127 than 64;
-        #   see Drums.accented), +velocity_curve:+ :grid or :midi (by
-        #   default from the source);
+        #   see Drums.accented), +velocity_curve:+ :grid or :midi (:source,
+        #   the default, by what plays);
         # - +shuffle:+ swing for grid and clip sources: 0..6 like a TR-909
         #   (each step delays every second 16th by 1/48 of a beat; 4 is
         #   about a triplet feel) or a Float swing amount (see Clip#swing);
@@ -256,6 +256,9 @@ module MB
           flams = Drums.flams?(source)
           pitched = Drums.pitched?(source)
           reversed = Drums.reversed?(source)
+          velocity_curve = nil if velocity_curve == :source
+          curve = velocity_curve || Drums.velocity_curve(source)
+          accents = AccentCurve.for(accent, velocity_curve, Drums.velocity_curve(source))
           voices = {}
           @voices.each_value.with_index do |spec, idx|
             next unless sources.key?(spec.name)
@@ -265,7 +268,7 @@ module MB
             voices[spec.name] = MB::Sound.with_seed(seed + 1 + idx) {
               build_voice(
                 spec, sources[spec.name], chokers,
-                accent: accent, velocity_curve: velocity_curve || Drums.velocity_curve(source), flam: flam, flams: flams,
+                accent: accent, velocity_curve: curve, accents: accents, flam: flam, flams: flams,
                 pitched: pitched, reversed: reversed, skip_idle: skip_idle, kit_tune: kit_tune, **knobs
               )
             }
@@ -275,7 +278,7 @@ module MB
           if outputs == :mix
             clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
             k = Kit.new(voices, machine: @name, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: flams,
-                                pitched: pitched, reversed: reversed, silent: silent, design_voices: names, tune: tune)
+                                pitched: pitched, reversed: reversed, silent: silent, design_voices: names, tune: tune, accent_curve: accents)
             # (a copy for the RENDER pane: the same design, knobs, and seeds
             # from another source; hand-tune-1)
             k.copier = ->(src, names) {
@@ -303,7 +306,7 @@ module MB
         # several grid rows play keeps its pitch and plays forwards).
         # +kit_tune+ is the whole kit's tune in semitones (see #kit).
         def build_voice(spec, source, chokers, accent:, velocity_curve:, flam:, flams: false, pitched: false, reversed: false, skip_idle: true, kit_tune: 0,
-                        **knobs)
+                        accents: nil, **knobs)
           own = knobs.slice(*COMMON_KNOBS)
           k = Drums.knobs(spec.name, spec.defaults, knobs.except(*COMMON_KNOBS))
           accent = own.fetch(:accent, accent)
@@ -322,7 +325,7 @@ module MB
           }
 
           tap = Voice::Tap.new('trigger')
-          trigger = Drums.accented(tap, accent, curve: velocity_curve)
+          trigger = Drums.accented(tap, accent, curve: velocity_curve, shared: accents)
           # (the hits' marks reach the graph through Taps the voice fills,
           # like the trigger: one Notes source only)
           marks = played.length == 1 ? played[0][0] : nil

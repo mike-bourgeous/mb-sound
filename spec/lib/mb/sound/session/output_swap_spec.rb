@@ -143,7 +143,8 @@ RSpec.describe(MB::Sound::Session::OutputSwap, :aggregate_failures) do
     lines = [
       [0r, [0r], "bg :hum, 330.hz.triangle.at(-20.db)\n"],
       [1/4r, [], "latency :low\n"],
-      [1/2r, [1/2r], "bg :hum, 440.hz.triangle.at(-20.db)\n"],
+      # (the player, then its pitch's cell turning to the new code's number)
+      [1/2r, [1/2r, 1/2r], "bg :hum, 440.hz.triangle.at(-20.db)\n"],
     ]
     render = ->(list) {
       replay = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1, master_gain: 0.5, fade_in: 0, fade_out: 0, rng: nil, ends: 1r) do |r|

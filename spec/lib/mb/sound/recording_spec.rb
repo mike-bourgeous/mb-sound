@@ -172,6 +172,9 @@ RSpec.describe(MB::Sound::RecordMethods) do
       live_snare, loop_snare = [144000, 336000].map { |f| d[f...(f + 48000)] }
       expect(peak_db(live_kick)).to be > -20
       expect(peak_db(loop_kick)).to be_within(0.01).of(peak_db(live_kick))
+      # (and as the kit plays those hits outside a track, by the keys' curve:
+      # the pads and the track's clip read one knob, which says :source)
+      expect(peak_db(MB::Sound.tr808(pads([36, 0r, 100])).sample(48000))).to be_within(0.01).of(peak_db(live_kick))
       rms_db = ->(x) { 10 * Math.log10((x.cast_to(Numo::DFloat) ** 2).mean) }
       expect(rms_db.(loop_snare)).to be_within(0.5).of(rms_db.(live_snare)) # (the snare's noise differs)
       expect(peak_db(d[480000...(480000 + 48000)])).to be_within(0.01).of(peak_db(live_kick))

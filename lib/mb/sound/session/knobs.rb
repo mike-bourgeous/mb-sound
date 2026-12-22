@@ -1,3 +1,5 @@
+require 'delegate'
+
 require_relative 'per_session'
 
 module MB
@@ -10,17 +12,37 @@ module MB
       # undoable, replayed exactly by takes).  Knob names share the
       # Session's namespace with tracks and mute groups (see Names).
       #
-      # The Session advances every knob once per buffer, before its players
-      # render, so readers in any number of graphs (asleep or not) see the
-      # same values, and ramps land on the same frames at any buffer size.
+      # The Session advances the knobs that move once per buffer (those at
+      # rest sleep; see #advance_knobs), before its players render, so
+      # readers in any number of graphs (asleep or not) see the same values,
+      # and ramps land on the same frames at any buffer size.
       #
       # Snapshots (#snap, #recall, #xfade) remember and morph between the
       # values of every knob.
       module Knobs
+        # Which knobs a Session looks at each block (#advance_knobs):
+        # :woken, those something woke (GraphNode::Knob#wake); :check, the
+        # same, raising when a sleeping knob doesn't rest (a missed wake) or
+        # the walk lost one (the specs run so); :all, every knob, to compare
+        # against.  Env MB_SOUND_KNOB_WALK.
+        WALKS = %i[woken check all].freeze
+
+        class << self
+          attr_reader :walk
+
+          def walk=(mode)
+            raise ArgumentError, "a knob walk is one of #{WALKS.map(&:inspect).join(', ')} (got #{mode.inspect})" unless WALKS.include?(mode)
+            @walk = mode
+          end
+        end
+        self.walk = (ENV['MB_SOUND_KNOB_WALK'] || 'woken').to_sym
+
         # The subject of a knob change for undo snapshots (knob names share
         # the namespace with tracks, but a raw `bg :name` player could use
         # one).
-        KnobSubject = Data.define(:name)
+        # Undo subject of knob +name+'s changes: the +knob+ they moved (Change's;
+        # nil for whichever has the name).
+        KnobSubject = Data.define(:name, :knob)
         Undo.subject KnobSubject, snapshot: :knob_snapshot, restore: :restore_knob_change
 
         # Knob names turned this session (#turn), per Session: the patch
@@ -54,8 +76,10 @@ module MB
         EMPTY_TOUCHED = Set.new.freeze
         Undo.claim :knob_undo_subject, order: 40
 
-        # A knob's state around a change, for undo (see Knob#state_at).
-        KnobState = Struct.new(:mode, :value, keyword_init: true)
+        # A knob's state around a change, for undo (see Knob#state_at): what
+        # it holds or follows, and its +spec+, put back only where the change
+        # landed another (SoundEdits::Landing).
+        KnobState = Struct.new(:mode, :value, :spec, keyword_init: true)
 
         # A live knob gesture (a held key in the racks pane; see
         # #preview_turn): the knob's name, the frame and timeline position
@@ -325,11 +349,24 @@ module MB
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
+          # (a path's other name, an envelope's :"segment[0]/time")
+          k ||= cell_at(name) unless panel_holding(name)
           k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
           if k.nil? && (held = panel_holding(name))
             raise ArgumentError, "#{name.inspect} is held by the panel's #{held.name.inspect}: turn that"
           end
-          k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+          return k if k
+          owner, rest = name.to_s.split('/', 2)
+          why = rest && !owner.empty? && container?(owner.to_sym)&.exempt_reason(rest)
+          raise ArgumentError, "#{name.inspect} has no knob: #{why}" if why
+          raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # The knob at +name+, a path in a sound that isn't its knob's name
+        # (Container#cell_at), or nil.
+        def cell_at(name)
+          owner, rest = name.to_s.split('/', 2)
+          rest && !owner.empty? && container?(owner.to_sym)&.cell_at(rest) || nil
         end
 
         # The panel's knob that holds path +name+ of a sound
@@ -339,8 +376,9 @@ module MB
           return nil unless name.is_a?(Symbol)
           owner, rest = name.to_s.split('/', 2)
           return nil if rest.nil? || owner.empty?
-          k = container?(owner.to_sym)&.entry(rest)&.knob
-          k if k && k.name != name && knob_named(k.name).equal?(k)
+          e = container?(owner.to_sym)&.entry(rest)
+          k = e&.knob
+          k if k && (e.kind == :alias || k.cell&.kind == :panel) && k.name != name && knob_named(k.name).equal?(k)
         end
 
         # A path that is the end of more than one of a sound's routes
@@ -473,6 +511,13 @@ module MB
         # knobs; the hardware test of live knobs M4, bug 4).
         def knob_generation
           @knob_lock.synchronize { @knob_generation }
+        end
+
+        # Puts knob +k+ back in the walk (GraphNode::Knob#wake; any thread,
+        # with the knob's lock held, so this takes no other lock).
+        def knob_woken(k)
+          @woken_knobs << k
+          nil
         end
 
         # Notes a change #knob_generation counts that happened outside this
@@ -691,9 +736,11 @@ module MB
             @knobs[name] = k
             @knob_generation += 1
             @snapshots.transform_values! { |snap| snap.key?(old) ? snap.to_h { |n, v| [n == old ? name : n, v] }.freeze : snap }
+            # (with its place in the Hash: a wake in between looked for it
+            # under the old name and dropped it, #list_woken_knobs)
+            k.respec(name: name)
           }
           @names.release(old)
-          k.respec(name: name)
           puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live? && !quiet
         end
 
@@ -748,6 +795,11 @@ module MB
             offset = binding.local_variable_get(:in)
             return members.map { |k| turn(k.name, value, at: at, on: on, in: offset, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: start_time, **keys) }
           end
+          if name.is_a?(Symbol) && (copies = unison_copies(name))
+            offset = binding.local_variable_get(:in)
+            raise ArgumentError, "turn #{name.inspect} takes a value, not keyframes or from:/follow: (it turns #{copies.length} copies)" unless keys.empty? && from.nil? && follow.nil?
+            return turn_copies(name, copies, value, at: at, on: on, in: offset, over: over, curve: curve, smooth: smooth, start_time: start_time)
+          end
           check_turn_keywords(keys)
           point = LaunchPoint.of(binding) or return nil
           k = knob!(name)
@@ -759,6 +811,10 @@ module MB
               "turn #{k.name.inspect} takes a value: it is at #{knob_info(:all)[k.name]} now (turn #{k.name.inspect}, #{GraphNode::Knob.number(k.range.end)} sets it)"
             ))
           end
+          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          # (as it is where the turn lands: a scheduled block that gives a
+          # track house_bass, then turns its decay, 1.n8, means house_bass's)
+          here = knob_at(k, time)
           if !build && @arrangement&.build_knob?(k.name) && !(rebuilds = @arrangement.build_knob_tracks(k.name)).empty?
             # (3000.hz for a build knob's cutoff: its number; see #knob_value)
             typed = value.is_a?(MB::Sound::Pitch) || !(value.nil? || value.is_a?(Numeric) || value.respond_to?(:sample))
@@ -771,10 +827,11 @@ module MB
             check_turn_value(k, value)
             warn_clamp(k, value)
             # (to the value it has: a plain turn, nothing to rebuild)
-            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == k.value
+            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == (landing_turn(k)&.first || k.value)
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
+            keys = keys.transform_values { |v| v.is_a?(MB::Sound::Decibels) ? knob_value(k, v) : v }
             return turn_keys(k, keys, curve, point, start_time)
           end
           # (a tempo-length cell's gesture line gives a length: #gesture_line)
@@ -783,15 +840,15 @@ module MB
           asked = !follow.nil?
           value = follow if asked
           given = value
-          value = knob_value(k, value, follow: asked)
+          value = knob_value(here, value, follow: asked)
           return nil if value.nil? && !given.nil? # (a unit value it can't read, refused live)
-          value = k.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
+          value = here.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
           raise ArgumentError, "from: must be a number (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real?)
-          warn_clamp(k, value) if value.is_a?(Numeric)
+          from = knob_value(here, from) if from
+          warn_clamp(here, value) if value.is_a?(Numeric)
 
-          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
           if over == :section
             # (to the end of the form section playing where it lands:
             # form-knobs-1; #section_over)
@@ -805,13 +862,39 @@ module MB
           knob_change(k, time, data) { |kn, frame, t|
             # (a take replaying a level gesture's line, `level :drums,
             # -10.0.db`: the raw steps it recorded; see #gesture_line)
-            raw = over.nil? && value.is_a?(Numeric) ? replayed_gesture(k.name, t) : nil
+            raw = over.nil? && value.is_a?(Numeric) ? replayed_gesture(k.name, t, value.to_f) : nil
             if raw
               raw.each { |off, v| kn.set(v, frame: frame + off) }
             else
               apply_turn(kn, value, frame, t, over: over, curve: curve, smooth: smooth, from: from)
             end
           }
+        end
+
+        # Knob +k+ as a turn landing at +time+ (nil: now) finds it: with the
+        # kind, unit, and range of a new sound that lands by then (#Ahead), else
+        # itself.
+        def knob_at(k, time)
+          return k if time.nil?
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.sound&.spec && x.knob.equal?(k) && x.time <= time } }
+          c ? Ahead.new(k, c.sound.spec, sound_number(k)) : k
+        end
+
+        # A knob read as it will be once a new sound lands (#knob_at): its Spec
+        # and number there.
+        class Ahead < SimpleDelegator
+          attr_reader :spec, :latest_value
+
+          def initialize(knob, spec, value)
+            super(knob)
+            @spec = spec
+            @latest_value = value
+          end
+
+          def range = @spec.range
+          def stepped_value(v, from: nil) = steps? ? @spec.stepped_value(v, from: from) : v
+          def steps? = !cell.nil? && @spec.stepped?
+          def typed_text(v = @latest_value) = v.is_a?(Numeric) ? GraphNode::Knob.typed_text(v, Param.implied_unit(@spec, name)) : v.inspect
         end
 
         # Turns several knobs to plain values as one change (+pairs+: {
@@ -842,7 +925,7 @@ module MB
               check_turn_value(k, v)
               warn_clamp(k, v)
               v = k.spec.clamp(v)
-              next if v == k.value
+              next if v == (landing_turn(k)&.first || k.value)
               build[k] = v
               tracks |= rebuilds
             end
@@ -877,14 +960,16 @@ module MB
           g = @render_lock.synchronize { @knob_gestures[k.name] }
           per_sample = g&.per_sample || @transport.whole_notes_per_frame(clock_rate)
           gesture = Gesture.from_hash(keys, curve: curve, per_sample: per_sample, rate: clock_rate, bar_length: @transport.bar_length)
-          gesture.keys.each { |_, v| warn_clamp(k, v) }
+          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          here = knob_at(k, time)
+          gesture.keys.each { |_, v| warn_clamp(here, v) }
           data = { value: gesture.keys.last[1], keys: gesture.keys.length }
 
           if g && g.fitted && g.fitted.keys == gesture.keys && g.fitted.curve == gesture.curve
             begin
               @committing_gesture = g
               raw = g.steps.map(&:dup).freeze
-              return change(:turn, k.name, g.pos, data: data.merge(gesture: true, raw: raw, epoch: epoch, pos: g.pos)) { |_t|
+              return change(:turn, k.name, g.pos, data: data.merge(gesture: true, raw: raw, epoch: epoch, pos: g.pos), knob: k) { |_t|
                 @knob_gestures.delete(k.name) if @knob_gestures[k.name].equal?(g)
               }
             ensure
@@ -892,7 +977,6 @@ module MB
             end
           end
 
-          time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
           knob_change(k, time, data) { |kn, frame, t|
             # (a take replaying a gesture's line: the raw steps it recorded,
             # at the gesture's time, which the take gives the action)
@@ -1263,7 +1347,10 @@ module MB
         def init_knobs
           @knobs = {}
           @knob_generation = 0 # (see #knob_generation)
-          @knob_list = [] # (see #advance_knobs)
+          @awake_knobs = [] # (see #advance_knobs)
+          @woken_knobs = Thread::Queue.new # (see #knob_woken)
+          @walked_knobs = nil # (the @knobs Hash and generation @awake_knobs was made from)
+          @walked_generation = nil
           @snapshots = {}
           @knob_lock = Mutex.new
           @knob_frame = nil
@@ -1349,25 +1436,127 @@ module MB
 
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
         # block with the knob, its landing frame, and the landing position.
-        def knob_change(k, time, data, &apply)
-          change(:turn, k.name, time, data: data) { |t|
+        def knob_change(k, time, data, follows: nil, &apply)
+          change(:turn, k.name, time, data: data, follows: follows, knob: k) { |t|
             apply.call(k, @landing_frame || @frame, t)
           }
         end
 
-        # Advances every knob over the span [+frame+, +frame+ + +count+)
+        # Advances the knobs over the span [+frame+, +frame+ + +count+)
         # before players read them (called by #render_span).  Nodes that
         # knobs follow keep their own time across seeks (they count from
         # the turn; see GraphNode::Knob#follow).
-        def end_knob_spans
-          @knob_list.each(&:end_span)
-        end
-
+        #
+        # Only the knobs awake are looked at: one at rest keeps its number
+        # in its plan state, which plans read in C, and sleeps until a turn,
+        # a controller, a cable, or anything else that could move it wakes
+        # it (GraphNode::Knob#wake, #knob_woken).  So a set pays for what
+        # moves, not for what it holds.
         def advance_knobs(frame, count)
           @knob_frame = frame
-          list = @knob_list # (a reused copy, taken under the lock; dropouts-2)
-          @knob_lock.synchronize { list.clear; @knobs.each_value { |k| list << k } }
-          list.each { |k| k.begin_span(frame, count) }
+          Knobs.walk == :check ? check_awake_knobs : list_awake_knobs(Knobs.walk == :all)
+          list = @awake_knobs
+          i = 0
+          while i < list.length
+            k = list[i]
+            k.begin_span(frame, count)
+            # (a knob woken by what this one reads begins too if its turn is
+            # still to come)
+            list_woken_knobs unless @woken_knobs.empty?
+            i += 1
+            i += 1 while (x = list[i]) && x.walk_order <= k.walk_order
+          end
+        end
+
+        # Ends the span of the knobs that began it, ones taken out of the
+        # Session meanwhile too (a graph may still play them, and plans would
+        # go on reading their number in C), and of those woken since: plans
+        # read them in Ruby until the next span.  Those that came to rest
+        # leave the walk.
+        def end_knob_spans
+          list_woken_knobs unless @woken_knobs.empty?
+          list = @awake_knobs
+          return if list.empty?
+
+          kept = 0
+          list.each do |k|
+            next if k.end_span
+            list[kept] = k
+            kept += 1
+          end
+          list.pop while list.length > kept
+          return unless @knobs.empty?
+
+          # (nothing begins until there are knobs again: none kept for it)
+          list.clear
+          @walked_knobs = nil
+        end
+
+        # Brings @awake_knobs (the render thread's, in the order of the
+        # knobs Hash) up to date: made again when knobs came or went, else
+        # the knobs woken since.
+        def list_awake_knobs(all = false)
+          list = @awake_knobs
+          if all || !@walked_knobs.equal?(@knobs) || @walked_generation != @knob_generation
+            # (the queue first: a knob woken from here on is found awake
+            # below, waits in the queue, or both; one taken out of the
+            # Session since it woke is in neither)
+            let_go_woken_knobs
+            @knob_lock.synchronize {
+              @walked_knobs = all ? nil : @knobs
+              @walked_generation = @knob_generation
+              list.clear
+              i = 0
+              @knobs.each_value { |k|
+                k.walk_order = i
+                i += 1
+                list << k if all || k.awake?
+              }
+            }
+          end
+          list_woken_knobs unless @woken_knobs.empty?
+        end
+
+        # Empties the queue before the list is made again: the knobs still in
+        # the Session are found awake there; one that has left it (`turn
+        # :"lead/cutoff", 4000.hz` and a swap in the same gap between blocks)
+        # ends here, so the graph still playing it reads it in Ruby and the
+        # turn lands.
+        def let_go_woken_knobs
+          until @woken_knobs.empty?
+            k = @woken_knobs.pop
+            k.end_span unless @knob_lock.synchronize { @knobs[k.name].equal?(k) }
+          end
+        end
+
+        # Puts the knobs woken since the last look in their places.
+        def list_woken_knobs
+          list = @awake_knobs
+          until @woken_knobs.empty?
+            k = @woken_knobs.pop
+            unless @knob_lock.synchronize { @knobs[k.name].equal?(k) }
+              # (taken out of the Session: a graph still playing it reads it
+              # in Ruby from here on)
+              k.end_span
+              next
+            end
+            at = list.bsearch_index { |x| x.walk_order >= k.walk_order } || list.length
+            list.insert(at, k) unless list[at].equal?(k)
+          end
+        end
+
+        # #list_awake_knobs, checked against every knob (Knobs.walk =
+        # :check).
+        def check_awake_knobs
+          knobs, generation = @knob_lock.synchronize { [@knobs.values, @knob_generation] }
+          awake = knobs.select { |k|
+            raise "Knob #{k.name.inspect} doesn't rest but sleeps: what changed it didn't call GraphNode::Knob#wake" if k.missed_wake?
+            k.awake?
+          }
+          list_awake_knobs
+          lost = awake.reject { |k| @awake_knobs.any? { |x| x.equal?(k) } }
+          return if lost.empty? || generation != @walked_generation
+          raise "The knob walk lost #{lost.map { |k| k.name.inspect }.join(', ')} (Session::Knobs#list_awake_knobs)"
         end
 
         def check_turn_value(k, value)
@@ -1429,7 +1618,20 @@ module MB
         # names table's for its name) matches, Hz for a Pitch, seconds for
         # a Length; else refused through MB::Sound.live_error (nil live).
         # +follow+ (a turn's follow:) follows it as a signal instead.
+        #
+        # A dB value of the wrong sign for a setting whose sign says nothing
+        # (`amount: 6.db` of ducking is 6 dB down in the code) means what it
+        # does in the code (Declared::Declaration#signed; his K101).
         def knob_value(k, value, follow: false)
+          value = k.cell&.container&.entry(k.name)&.declaration&.signed(value) || value if value.is_a?(MB::Sound::Decibels)
+          if k.spec.choices? && !follow
+            # (an option's cell: the choice, :lp2 or true, or its place)
+            return value if value.is_a?(Numeric) || value.respond_to?(:sample)
+            v = k.spec.choice_value(value)
+            return v if v
+            k.spec.param.check(value, what: "turn #{k.name.inspect}")
+            return nil
+          end
           if k.cell&.literal? && k.spec.param&.type == :duration && !follow
             # (a tempo-length time's cell, `env(0.002, 1.n8, ...)`, takes
             # lengths only: whether a time may cross between seconds and
@@ -1578,9 +1780,9 @@ module MB
           # (a live gesture's change, landing now: the state from before its first step)
           g = @committing_gesture
           return g.before.dup if g && g.name == subject.name && @knob_gestures[g.name].equal?(g)
-          k = @knob_lock.synchronize { @knobs[subject.name] } or return nil
+          k = subject.knob || @knob_lock.synchronize { @knobs[subject.name] } or return nil
           mode, value = k.state_at(@landing_frame || @frame)
-          KnobState.new(mode: mode, value: value)
+          KnobState.new(mode: mode, value: value, spec: k.spec)
         end
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
@@ -1589,10 +1791,12 @@ module MB
         # it may have left the Session since (the undo of a new instrument
         # takes out the knobs it made at once, and the graph playing to the
         # bar still reads them), and a knob a later line made by its name
-        # isn't the undo's.
-        def restore_knob(name, state, knob = nil)
-          k = knob || knob!(name)
+        # isn't the undo's.  +spec+ is its Spec from before the change, when
+        # the change landed another.
+        def restore_knob(name, state, knob = nil, spec = nil)
           return if state.nil?
+          k = knob || knob!(name)
+          k.land_spec(spec) if spec
           frame = @landing_frame || @frame
           if state.mode == :follow
             k.refollow(state.value, frame: frame)
@@ -1608,7 +1812,7 @@ module MB
 
         # The undo subject of a knob change (see Undo#snapshot_subject).
         def knob_undo_subject(c)
-          knob_change?(c) ? KnobSubject.new(c.subject) : nil
+          knob_change?(c) ? KnobSubject.new(c.subject, c.knob) : nil
         end
 
         # Puts the knob back to before +original+ at +time+, or later, with an
@@ -1617,11 +1821,12 @@ module MB
         # (review 4 of knobs-exact-route-1).
         def restore_knob_change(subject, original, time)
           state = original.before
-          k = knob_named(subject.name)
-          waiting = k && landing_turn(k, undo: true)&.last
+          k = subject.knob || knob_named(subject.name)
+          waiting = k && landing_turn(k, undo: true)&.[](1)
           time = waiting if waiting && (time.nil? || time < waiting)
-          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
-          c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
+          spec = state&.spec if original.sound&.spec
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t| restore_knob(subject.name, state, k, spec) }
+          c.sound = SoundEdits::Landing.new(knob: k, value: state.mode == :follow ? nil : state.value, spec: spec) if c.is_a?(Changes::Change) && k && state
           c
         end
       end

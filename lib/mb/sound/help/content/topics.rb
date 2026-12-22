@@ -2416,19 +2416,22 @@ module MB
         67, expression 4), and whatever else it sends (joysticks change per
         program) play the track armed on it (`arm :lead,
         input: 'KRONOS'`), as sources (`v.mod`, `midi.cc(1)`); its knobs and
-        sliders turn that track's panel, slider N and knob N on column N
-        (the track's knobs in the order its code made them), picking a
-        value up (no motors: nothing moves until the control passes the
-        value); its sixteen switches are learned (`learn`).  `surface
+        sliders 1-8 turn the eight columns of a page of that track, the one
+        the surface's DESIGN shows for it, else the last one shown or
+        picked in the inspector, else ENV (the amp envelope's attack,
+        decay, sustain, release on 5-8), picking a value up (no motors:
+        nothing moves until the control passes the value); a drum played on
+        it brings that drum's page.  `surface 'KRONOS'` and the :surface
+        pane say what each one holds.  Its sixteen switches are learned (`learn`).  `surface
         'KRONOS', follow: :design` turns DESIGN's track instead (or a
         track's name); `roles: { ribbon: :panel }` re-roles a control.  A
         set binding (`learn`, `assign`) wins over the sound's own `cc:`,
         which wins over a device's columns: one move turns one thing.  On
-        the BCF2000 `learn :x` then a fader or encoder (columns 1-7)
+        the BCF2000 `learn :x` then a fader or encoder (in PERFORM and MIX columns 1-7)
         binds it, and that column shows and turns :x from then on.  The
         KRONOS profile is his External Setup 126, made for mb-sound (not
         yet seen in a take): knobs 1-8 send cc 22-29; sliders 1-8 cc 14,
-        15, 30, 31, 85, 86, 87, 89, the master slider cc 90 (column 9);
+        15, 30, 31, 85, 86, 87, 89, the master slider cc 90 (for `learn`);
         switches cc 102-117.  `profile: :kronos_127` is the earlier
         Setup 127, checked on the unit; `surface` lists its controls that
         turn nothing, with why.  Pedals merged in by a MIDI interface:
@@ -2436,17 +2439,32 @@ module MB
         `arm :lead, input: 'mioXL'`).
         DESIGN, the first focus: the track `design :bass` shows (or
         `surface.focus :design, track: :bass`) on the controls, one
-        inspector section a page (page keys 1-4: SOURCE FILTER AMP MOD,
-        SHIFT + 4 FX; the lit key again: the page wide, faders params 1-7
-        and encoders 8-14).  Column N: the fader coarse, the encoder fine
-        on one param; the upper key turns it back to the saved value (lit:
-        it differs).  Lower row: previous and next preset of the shelf,
-        compare (held), audition, revert all, A/B, hold 1 s to save as a
-        new preset (SHIFT: over the loaded one).  Column 8: fader the
-        listening level, encoder the phones, lower key DIM.  A move is
-        one console line (one undo step) when the control stops.  A page
-        is the inspector's settings for that section that turn, most used
-        first (phases last); the FX page goes on into TRACK FX.  Settings
+        inspector section a page key (1-4: SOURCE FILTER AMP MOD, SHIFT + 4
+        FX), eight settings a page.  Tap the lit key for the section's next
+        page; hold a page key and the two rows of keys are its pages (lit:
+        there is one, blinking: showing; under key 4 the upper row is MOD's,
+        the lower FX's): press one to jump.  Column N: the fader coarse,
+        the encoder fine on one param; the upper key turns it back to the
+        saved value (lit: it differs).  A setting has the same column on
+        every sound, the one the inspector shows beside it: AMP's first
+        page, ENV, has the amp envelope's attack, decay, sustain, release
+        on 5-8 and a second envelope's (the filter's, else the pitch's,
+        else a modulator's) on 1-4; FILTER has cutoff and resonance on 1-2;
+        an empty column stays empty.  A kit has a page a drum, each on the
+        same key in every kit (kick, snare, clap, rimshot, closed hat, open
+        hat, cymbal, cowbell or ride; lower row: toms, congas, claves,
+        maracas), tune, decay, and level first; its own settings are on AMP.
+        The front pages have the panel's knobs and the main settings of
+        what is inside; every other number is on the pages after them (a
+        drum's: hold page 1 and press its key again).
+        Lower row: previous and next preset of the shelf, compare (held),
+        audition, revert all, A/B, hold 1 s to save as a new preset
+        (SHIFT: over the loaded one), DIM (SHIFT: motors on or off, in
+        every focus).  SHIFT + fader 8 moves the listening level by as much
+        as it moves, without its motor; let go of SHIFT and the fader goes
+        back to its setting.  A move is one console line (one undo step)
+        when the control stops.  The other settings of a section follow,
+        most used first (phases last); key 4 goes on into TRACK FX.  Settings
         fixed in the patch's code stay off the controls, named on the
         pane's "fixed:" line; a page with nothing that turns is skipped.
         Marks: `*` no knob yet (the first touch makes one), `~` each turn
@@ -2455,7 +2473,7 @@ module MB
         /tune|pitch/; nothing clears) narrows the pages, shared with the
         inspector's /; `surface.across :decay` puts one setting of every
         drum voice on the columns; on a kit, a note you play shows its
-        voice's pages (`surface.follow_notes = false` keeps the page).
+        voice's page (`surface.follow_notes = false` keeps the page).
         MOD (SHIFT + page 3 in DESIGN; again: the next seven, then off):
         the track's live cables on the encoders, each turning its amount
         (`wire`), the faders staying on their page; push N mutes or
@@ -2471,8 +2489,9 @@ module MB
         cue; again: launch; MIX: cue), lower keys mute (SHIFT: solo), SHIFT
         + upper the bank's scenes, SHIFT + page keys the banks.  Every
         focus: PLAY (user bottom-left) starts, pauses, unpauses (SHIFT: panic), SHIFT +
-        FOCUS keys undo and redo, upper row 8 watches (faders show what is heard;
-        moving one by hand takes it out of watch), SHIFT + upper row 8 motors on or
+        FOCUS keys undo and redo; in PERFORM and MIX fader 8 is the listening
+        level and upper row 8 watches (faders show what is heard;
+        moving one by hand takes it out of watch), SHIFT + lower row 8 motors on or
         off, SHIFT + encoder 8 the tempo (its push: `tap_tempo`).  The
         surface comes back by itself when its port does.
         `surface.map` draws the controls by group and position with what
@@ -2841,6 +2860,11 @@ module MB
         one it plays (on your shelf: the shipped one stays).
         `master.save_rack :glue` saves the master chain as a rack document
         (`master :glue` or `fx :drums, :glue` plays it again).
+        A set with a track that can't be written as code (a block reading an
+        object from outside it) saves without that track and says so, at
+        the console and at the top of the file; it never replaces a set
+        that has the track (`save! :gig, set, without: :lead` does, and
+        leaves out any track you name).
         A saved set keeps what was playing, the clips `capture` made
         (`captures`), and knobs following an LFO (as their `turn` lines);
         `preset :gig` loads it stopped and says what starts it: `play`
@@ -3407,8 +3431,9 @@ module MB
         nearest name on its way to the output and the parameters in
         between (`:"lead/filter/cutoff/env/attack"` is the envelope in the
         filter's cutoff, `:"drums/kick/mix/resonator.level"` inside a kit's
-        kick; the second lp4 at one place is `lp4[1]`, counting from 0; one
-        lp4 on a stereo signal is one path for both sides).  Type the end
+        kick; the second lp4 at one place is `lp4[1]`, counting from 0, and
+        so is a second synth's lp4, `synth(c) { ... } + synth(c) { ... }`;
+        one lp4 on a stereo signal is one path for both sides).  Type the end
         of a path while it is the only one (`:"lead/env/attack"`); two
         that end alike are named back to you.  A cable written in
         the code has its amount (`:"lead/filter/cutoff/env.amount"` is the

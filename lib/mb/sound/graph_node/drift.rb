@@ -84,6 +84,18 @@ module MB
         # (DRIFT_MIN_LENGTH).
         MIN_LENGTH = 1e-3
 
+        # (the kernel keeps four points whatever joins them, so #smooth
+        # switches in place)
+        param :walk, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'How far each step goes from the last (0 anywhere)',
+          write: ->(v) { @walk = v.to_f }
+        param :hold, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'Share of each step it stays still',
+          read: -> { hold_share_set }, write: ->(v) { read_hold(v) }
+        param :jitter, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'How uneven the steps are',
+          read: -> { @jitter_node || @jitter || 0.0 }, write: ->(v) { read_jitter(v) }
+        option :smooth, -> { SMOOTH.keys }, role: :shape, default: :cubic, description: 'How the points are joined',
+          read: -> { @curve ? nil : @smooth }, write: ->(m) { @smooth = m; @mode = SMOOTH[m] }
+        exempt :from, 'the first value of a take'
+
         # The random seed.
         attr_reader :seed
 
@@ -98,8 +110,8 @@ module MB
           init_smooth(smooth)
 
           walk = GraphNode.build_setting(walk) # (read once while building)
-          unless walk.nil? || (walk.is_a?(Numeric) && walk.real? && walk > 0 && walk <= 1)
-            raise ArgumentError, "Drift walk must be nil or a share of the range above 0, at most 1 (got #{walk.inspect})"
+          unless walk.nil? || (walk.is_a?(Numeric) && walk.real? && walk >= 0 && walk <= 1)
+            raise ArgumentError, "Drift walk must be nil or a share of the range from 0 (no walk) to 1 (got #{walk.inspect})"
           end
           @walk = walk.to_f
 
@@ -117,6 +129,12 @@ module MB
           @held_inputs = [nil, nil, nil, nil] # (rate, holds, jitter last read, for #catch_up_draws)
           @node_type_name = 'Drift'
           reset
+        end
+
+        # Another range from the next buffer on, the walk going on in it from
+        # where it is (a tape echo's live wow).
+        def range=(range)
+          @range = range.begin.to_f..range.end.to_f
         end
 
         # Restarts from the seed: the first four points drawn again (the
@@ -258,6 +276,25 @@ module MB
             raise ArgumentError, 'Drift hold must be a share of each step (0..1), a Length or Duration, a Range of either, ' \
                                  "or a node of shares (got #{hold.inspect})"
           end
+        end
+
+        # The hold as one share, 0 for none, or nil (a time, a range, a node of
+        # shares).
+        def hold_share_set
+          return 0.0 if @hold_kind.nil?
+          return (@hold_lo.respond_to?(:sample) ? @hold_lo : nil) unless @hold_lo.is_a?(Numeric)
+          @hold_lo if @hold_kind == :share && @hold_lo == @hold_hi
+        end
+
+        def read_hold(v)
+          @hold_lo = @hold_hi = v.is_a?(Numeric) ? v.to_f : Held.source(v, @sample_rate)
+          @hold_kind = v == 0 ? nil : :share
+          @hold_text = v.is_a?(Numeric) ? MB::M.sigfigs(v, 3).to_s : 'node'
+        end
+
+        def read_jitter(v)
+          @jitter_node = v.is_a?(Numeric) ? nil : Held.source(v, @sample_rate)
+          @jitter = v.is_a?(Numeric) && v > 0 ? v.to_f : nil
         end
 
         # +count+ samples of the hold range as the kernel reads it: [lo, hi]

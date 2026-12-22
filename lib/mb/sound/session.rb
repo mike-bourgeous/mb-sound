@@ -24,6 +24,11 @@ require_relative 'session/scheduler'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/containers'
+require_relative 'session/routes'
+require_relative 'session/voice_lanes'
+require_relative 'session/shared_lane'
+require_relative 'session/old_names'
+require_relative 'session/copies'
 require_relative 'session/container_printer'
 require_relative 'session/sound_edits'
 require_relative 'session/clocks'
@@ -414,6 +419,10 @@ module MB
           "or .matrix(rows) (#{@channels} row#{'s' unless @channels == 1} of #{count} gains)"
       end
 
+      # True if errors in what plays are raised (specs, offline renders)
+      # rather than reported (+raise_errors:+).
+      def raise_errors? = @raise_errors
+
       # Creates a session.  If +:output+ is nil, a new (unshared) output from
       # MB::Sound.output is opened when the first graph is added.
       #
@@ -596,10 +605,29 @@ module MB
       # progress.
       CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp]).freeze
 
-      # The clip the current graph named +name+ was built for (Session#add's
-      # +:clip+, a track's patch's; nil if none was given): a carrying
-      # rebuild builds for it again (Arrangement#start_track).
+      # The change of the running command that starts +name+ (its last), or
+      # nil.
+      def last_start(name)
+        Session.context&.command&.changes&.reverse_each&.find { |c| c.subject == name && c.kind == :bg }
+      end
+
+      # When the graph heard as +name+ stops by a queued stop (whole notes),
+      # or nil: until then it is what a hand turns, though nothing plays the
+      # name after it.
+      def stopping_at(name)
+        @render_lock.synchronize { @changes.find { |x| x.kind == :stop && x.subject == name }&.time }
+      end
+
+      # The clip the graph a rebuild of +name+ carries from was built for
+      # (Session#add's +:clip+, a track's patch's; nil if none was given): a
+      # carrying rebuild builds for it again (Arrangement#start_track).  That
+      # is the last one queued to start (after a kit, an instrument's line
+      # twice in a bar built the instrument for the kit's beat, and raised),
+      # else the one playing.
       def built_clip(name)
+        waiting = @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && c.kind == :bg && c.graph } }
+        return waiting.clip if waiting
+
         @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.clip }
       end
 
@@ -833,7 +861,7 @@ module MB
             pending&.kind == :bg && pending.graph ? pending : nil
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes) if follows || old
+          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
@@ -863,6 +891,7 @@ module MB
             add_now(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: t, fade: fade, explicit_fade: explicit_fade,
                     carry: carried, clip: clip, spill: spill)
           }
+          c.clip = clip
           if carried # (see Undo#revert_step)
             c.carries = carried.old_input
             # (queued: what plays now, or the graph the start it follows plays)
@@ -1741,7 +1770,7 @@ module MB
         # (knobs hold for plans' C reads only while this span renders: a
         # copy read between spans, the render pane's, reads them in Ruby;
         # Knob#plan_param_state)
-        end_knob_spans unless @knobs.empty?
+        end_knob_spans
         Thread.current[:mb_sound_span] = old_span
         Thread.current[:mb_sound_plan_deferral] = old_deferral
       end

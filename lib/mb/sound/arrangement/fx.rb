@@ -68,9 +68,8 @@ module MB
         # gives) that a track's effect insert made: reached from the roots
         # but not from the patch's own output (marked by #apply_marked).
         # Empty (by node identity) for a graph without a marked patch
-        # output: no insert.
-        def insert_nodes(roots)
-          all = LiteralBinding.nodes(roots)
+        # output: no insert.  +all+ is their nodes, if the caller has them.
+        def insert_nodes(roots, all: LiteralBinding.nodes(roots))
           outs = all.select { |n| LINKS.key?(n) }.group_by { |n| LINKS[n] }
           found = {}.compare_by_identity
           return found unless outs.key?(0)
@@ -341,6 +340,7 @@ module MB
         # launch point, as a new instrument's do)
         playing = tr.clip && @session.playing_after_queue?(name)
         landings = {}
+        specs = @session.start_ahead(@session.knobs.keys) if playing
         resets = TrackKnobs.insert_resets(name, tr.fx, chain)
         defer = ->(&b) { TrackKnobs.insert_resetting(resets) { playing ? TrackKnobs.deferring(landings) { b.call } : b.call } }
         # (built on the track's patch first, so an insert that fails on
@@ -355,11 +355,14 @@ module MB
           if playing
             entry = defer.() { rebuild_track(tr, point, nil, carry: true, spill: true) }
             time = entry&.time || resolve(tr.q || @quant, tr, point)
-            TrackKnobs.land(@session, landings, time)
+            TrackKnobs.land(@session, landings, time, after: entry)
+            @session.land_specs(time, after: entry)
           end
           @session.note_undo_extra(self, before, undo_state)
         }
         playing ? entry && @session.journal[entry.seq] : name
+      ensure
+        @session.stop_ahead(specs) if specs
       end
     end
   end

@@ -196,6 +196,13 @@ RSpec.describe(MB::Sound::Param) do
     end
   end
 
+  it 'takes any of a mixed list of choices as its default, declared or made again' do
+    p = described_class.declare(:normalize, :power, range: [:power, :amplitude, false])
+    expect(p.with(default: false).default).to eq(false)
+    expect(p.with(default: false).with(default: :amplitude).default).to eq(:amplitude)
+    expect { p.with(default: 3) }.to raise_error(described_class::Error)
+  end
+
   describe 'ArgTypes' do
     it 'is the record ArgTypes signatures take' do
       expect(MB::Sound::ArgTypes::Param).to equal(described_class)

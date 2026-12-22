@@ -156,21 +156,25 @@ module MB
           }.freeze
 
           attr_reader :name, :word, :amount, :curve, :knob
-          attr_accessor :defined
+          # +wired+ is its number in the order its knob's cables were wired.
+          attr_accessor :defined, :wired
 
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's
           # (a SOURCES key), +amount+ its amount knob, +curve+ :linear,
           # :pitch, or :db, +lanes+ a callable returning [node, param name,
           # the lane's note stream, its sample rate] for each lane's node
+          # (+builds+: a callable returning the ids of the builds there are)
           # to wire (see #attach!).
-          def initialize(knob:, name:, word:, amount:, curve:, lanes:)
+          def initialize(knob:, name:, word:, amount:, curve:, lanes:, builds: nil)
             @knob = knob
             @name = name.to_sym
             @word = word.to_sym
             @amount = amount
             @curve = curve
             @lanes_of = lanes
+            @builds_of = builds
+            @builds = nil # (those looked in: #new_builds?)
             @lanes = nil
             @prepared = nil # (built lanes that wait to land: #prepare!)
             @lock = Mutex.new # (@prepared: a build may add to it)
@@ -254,6 +258,7 @@ module MB
           # an undo before the bar.  (Those built from now on come through
           # #prepare_more, also while the cable lands.)
           def prepare!(fade_in: true, locked: nil, again: false)
+            @builds = @builds_of&.call
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
             @lock.synchronize {
@@ -287,7 +292,13 @@ module MB
             return nil unless @prepared
 
             l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return nil
-            return l if @lock.synchronize { @prepared && (@prepared << l) }
+            added = @lock.synchronize {
+              next unless @prepared
+
+              @builds |= [synth.__id__] if @builds
+              @prepared << l
+            }
+            return l if added
 
             l.amount.release! # (landed or canceled meanwhile)
             nil
@@ -305,7 +316,7 @@ module MB
               @lanes = []
               was
             }
-            list = @again && list ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
+            list = @again && list && new_builds? ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
             @knob.cable_done(self)
             list.each do |l|
               commit_lane(l, inside: inside)
@@ -332,6 +343,27 @@ module MB
             l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return
             commit_lane(l, follow: false)
             l
+          end
+
+          # Lets go of the lanes the block is false for (a build nothing plays
+          # any more, or never will: Session::SoundEdits#prune_cable_voices):
+          # their graph is left as it is.  Call with the render lock held.
+          def keep_lanes
+            # (those prepared for a landing to come: #prepare_more)
+            left = @lock.synchronize {
+              keep, gone = (@prepared || []).partition { |l| yield l }
+              @prepared = keep unless gone.empty?
+              gone
+            }
+            left.each { |l| l.amount.release! }
+            return unless @lanes
+            gone = @lanes.reject { |l| yield l }
+            return if gone.empty?
+
+            gone.each { |l| l.amount.release! }
+            ids = gone.to_h { |l| [l.__id__, true] }
+            @lanes = @lanes.reject { |l| ids.key?(l.__id__) }
+            @watched = @watched&.reject { |l| ids.key?(l.__id__) }
           end
 
           # Takes the map nodes out: each lane fades to the knob's value
@@ -550,6 +582,11 @@ module MB
               prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
             }
           end
+
+          # (true unless every build of the sound there is now was there as the
+          # lanes were prepared, or gave its own since: looking again takes
+          # the render thread 3-5 ms at 8 voices)
+          def new_builds? = @builds.nil? || !(@builds_of.call - @builds).empty?
 
           # (a Notes of its own on a lane's note stream: the lane's own
           # source nodes may be fused in its plan, where a second reader

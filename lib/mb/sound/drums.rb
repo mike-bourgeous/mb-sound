@@ -30,6 +30,10 @@ module MB
         midi: MIDI_REFERENCE_VELOCITY,
       }.freeze
 
+      # Parts of a kit that several of its voices share (GraphNode#kit_part):
+      # an 808's metal oscillators, for its hats and cymbal.
+      KIT_PARTS = %i[metal].freeze
+
       module_function
 
       # Returns a Notes for a drum +source+ (a Notes as is; a Clip, Seq,
@@ -56,16 +60,28 @@ module MB
       # +accent+ is a gain (`6.db`; a bare number is a linear gain, so 2 is
       # about 6 dB; see Decibels.db_of).  An accent of 0.db makes every hit
       # full level.  See .velocity_curve.
-      def accented(trigger, accent = DEFAULT_ACCENT, curve: :grid)
+      #
+      # +shared+ (an AccentCurve, a kit's) gives the power instead where it
+      # holds this accent and curve, so a turn of the kit's reaches the voice.
+      def accented(trigger, accent = DEFAULT_ACCENT, curve: :grid, shared: nil)
+        exponent = accent_exponent(accent, curve)
+        name = "accent #{MB::M.sigfigs(Decibels.db_of(accent, 'accent'), 3)} dB"
+        return (trigger.aabs ** shared).named(name) if shared&.holds?(accent, curve)
+        return trigger if exponent == 1
+
+        (trigger.aabs ** exponent).named(name)
+      end
+
+      # The power .accented raises velocities to (a Float of 0.001 or more).
+      def accent_exponent(accent, curve)
         reference = VELOCITY_REFERENCES.fetch(curve) {
           raise ArgumentError, "Unknown velocity curve #{curve.inspect} (curves: #{VELOCITY_REFERENCES.keys.map(&:inspect).join(', ')})"
         }
         accent_db = Decibels.db_of(accent, 'accent')
         exponent = accent_db / -(20 * Math.log10(reference))
         raise ArgumentError, "Accent must be 0 dB or more (got #{accent.inspect})" if exponent < 0
-        return trigger if exponent == 1
 
-        (trigger.aabs ** [exponent, 1e-3].max).named("accent #{MB::M.sigfigs(accent_db, 3)} dB")
+        [exponent, 1e-3].max.to_f
       end
 
       # The velocity curve (see .accented) for drum +sources+ (one or an
@@ -138,7 +154,7 @@ module MB
         if early && (src = notes.stream.source).is_a?(MIDI::ClipSource)
           src.play_flams_early(flam, sample_rate: notes.sample_rate)
         end
-        Flams.new(notes.trigger, notes.flam_mark, spacing: flam)
+        Flams.new(notes.trigger, notes.flam_mark, spacing: flam, notes: notes)
       end
 
       # +notes+ (a Notes) read again through MIDI::Transform::Swell: its

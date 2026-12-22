@@ -70,12 +70,14 @@ RSpec.describe('with on every library entry: its paths resolve', :aggregate_fail
   end
 
   # The settings Hash naming every path of +paths+ ({ "filter/drive" =>
-  # v } as { filter: { drive: v } }).
+  # v } as { filter: { drive: v } }); a cable into a parameter that has a
+  # value beside it by its path ({ gain: 1, 'gain/lfo.amount': v }).
   def nest(paths)
-    paths.each_with_object({}) do |(path, v), h|
+    paths.sort_by { |path, _| path.count('/') }.each_with_object({}) do |(path, v), h|
       *nodes, leaf = path.split('/')
-      at = nodes.reduce(h) { |acc, n| acc[n.to_sym] ||= {} }
-      at[leaf.to_sym] = v
+      at = h
+      at = (at[nodes.shift.to_sym] ||= {}) while !nodes.empty? && !at[nodes.first.to_sym].is_a?(Numeric)
+      at[[*nodes, leaf].join('/').to_sym] = v
     end
   end
 
@@ -87,8 +89,9 @@ RSpec.describe('with on every library entry: its paths resolve', :aggregate_fail
 
   [[true, {}], [false, { slow: true }]].each do |quick, tags|
     describe(quick ? 'a few entries' : 'every shipped instrument and kit', **tags) do
-      entries(quick).uniq(&:name).each do |entry|
-        it "#{entry.head_path}: with names its panel and named nodes, playing as the entry" do
+      rows = entries(quick).uniq(&:name)
+      SweepSample.rows(rows, daily: quick ? rows.length : 0, full: 40) do |entry, _i, tier|
+        it "#{entry.head_path}: with names its panel and named nodes, playing as the entry", **tier do
           begin
             paths = paths_of(entry)
           rescue MB::Sound::Arrangement::PatchCheck::PatchError => e

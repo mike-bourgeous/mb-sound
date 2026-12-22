@@ -140,6 +140,57 @@ module MB
           end
         end
 
+        # The declaration words of mixer classes (.param, .option).
+        module Settings
+          # Declares a parameter: a number or graph node, given to #gains_for
+          # by name.  +range+ documents (and checks, for numbers) the
+          # expected values.  Builds an MB::Sound::Param (the record every
+          # declaration form builds; checked where declared).
+          #
+          # A class that includes Turns gives a +role:+ too, and its
+          # setting is a knob in every track (live knobs M5): +knob:+ its
+          # range there where +range+ checks nothing (a width), +place:+
+          # where the DSL call takes it.
+          def param(name, default:, range: nil, role: nil, knob: nil, place: nil, description: nil)
+            own_params[name] = MB::Sound::Param.declare(name, default, range: range)
+            return unless role
+            declare_setting(name, :param, MB::Sound::Param.declare(name, default.to_f, range: knob || range, description: description), role: role, place: place,
+                            read: -> { @param_values[name] }, write: ->(node) { read_param(name, node) }, tier: :live)
+          end
+
+          # Declares an option: a fixed setting chosen when the mixer is
+          # created, one of +values+ if given.  Builds an MB::Sound::Param
+          # (its range the list of choices), as .param does.
+          # With +role:+, a switch in every track (see .param).
+          def option(name, default:, values: nil, role: nil, place: nil, description: nil)
+            own_options[name] = MB::Sound::Param.declare(name, default, range: values)
+            return unless role
+            declare_setting(name, :option, MB::Sound::Param.declare(name, default, range: values, description: description), role: role, place: place,
+                            read: -> { @options[name] }, write: ->(v) { turn_option(name, v) }, tier: :switch)
+          end
+
+          private
+
+          def declare_setting(name, kind, param, role:, place:, read:, write:, tier:)
+            note_declares
+            declare_own name, Declared::Declaration.new(
+              name: name, declaration: param, kind: kind, tier: tier, role: role, off: nil, reader: read, writer: write,
+              description: param.description, place: place, owner: self
+            )
+          end
+        end
+        extend Settings
+
+        # Included by the mixers whose settings are knobs in every track (live
+        # knobs M5; GraphNode::Declared), before they declare them with the
+        # words above.
+        module Turns
+          def self.included(base)
+            base.include(Declared)
+            base.singleton_class.prepend(Settings) # (over Declared's own words)
+          end
+        end
+
         class << self
           # Declares the channel counts as `inputs => outputs`: an Integer, or
           # :any for any number of channels (Integer outputs only).
@@ -149,21 +200,6 @@ module MB
               @channels = spec.first
             end
             @channels || superclass.instance_variable_get(:@channels)
-          end
-
-          # Declares a parameter: a number or graph node, given to #gains_for
-          # by name.  +range+ documents (and checks, for numbers) the
-          # expected values.  Builds an MB::Sound::Param (the record every
-          # declaration form builds; checked where declared).
-          def param(name, default:, range: nil)
-            own_params[name] = MB::Sound::Param.declare(name, default, range: range)
-          end
-
-          # Declares an option: a fixed setting chosen when the mixer is
-          # created, one of +values+ if given.  Builds an MB::Sound::Param
-          # (its range the list of choices), as .param does.
-          def option(name, default:, values: nil)
-            own_options[name] = MB::Sound::Param.declare(name, default, range: values)
           end
 
           # The parameters declared by this class and its superclasses.
@@ -219,6 +255,9 @@ module MB
           # Set lazily or only in some configurations; nil here keeps one
           # object shape per class
           @fast_gains = nil
+          @declared_cells = nil # (Declared's, for the classes that include it)
+          @container_path = nil
+          @held_values = @held_gains = @held_fast = nil # (#mix_held)
           @data_list = nil
           @value_list = nil
           @last_gains = nil
@@ -260,9 +299,7 @@ module MB
 
           # Real numeric gains mix single-precision inputs in C
           # (MB::FastSound.matrix_mix)
-          if @gains && !@complex && @gains.flatten.all? { |g| g.is_a?(Numeric) && g.real? }
-            @fast_gains = Numo::DFloat.cast(@gains)
-          end
+          @fast_gains = fast_gains_of(@gains)
 
           output_count = out_spec.is_a?(Integer) ? out_spec : output_channels
           @outputs = Array.new(output_count) { |idx| Output.new(mixer: self, index: idx) }.freeze
@@ -270,6 +307,13 @@ module MB
           @sampled = Set.new
           @output_data = nil
         end
+
+        # (the settings of a bundle of these outputs, for printing:
+        # Session::Container)
+        def declared_node = self
+
+        # (a mixer is one node whatever its channels)
+        def channel_group = nil
 
         # The value of option +name+.
         def option(name)
@@ -427,9 +471,16 @@ module MB
           return nil if ended
 
           values = (@value_list ||= {})
+          rest = true # (every parameter a number, or at rest)
           @param_values.each do |name, v|
-            v = v.sample(count) if v.respond_to?(:sample)
-            values[name] = v
+            held = nil
+            if v.respond_to?(:sample)
+              node = v
+              v = v.sample(count)
+              held = held_param(node) if v.is_a?(Numo::NArray) && v.length >= count
+            end
+            values[name] = held || v
+            rest = false if held.nil? && v.is_a?(Numo::NArray)
             if v.nil?
               ended = true
             elsif v.is_a?(Numo::NArray) && v.length < length
@@ -443,10 +494,10 @@ module MB
             values = values.transform_values { |v| v.is_a?(Numo::NArray) && v.length > length ? v[0...length] : v }
           end
 
-          (@gains.nil? && mix_params(values, data)) || begin
-            gains = @gains || (@last_gains = gains_for(**values))
-            mix(gains, data)
-          end
+          return mix(@gains, data) if @gains
+          return mix_held(values, data) if rest
+
+          mix_params(values, data) || mix(@last_gains = gains_for(**values), data)
         end
 
         # A description with the mixing law, options, and parameters.
@@ -472,6 +523,28 @@ module MB
         # must be exactly those of #gains_for and #mix.
         def mix_params(values, data)
           nil
+        end
+
+        # The number parameter node +node+ held for the whole of the buffer
+        # last read from it, as every number operand reads a knob or Constant
+        # at rest (GraphNode::Held), or nil.
+        def held_param(node) = Held.exact_value(node)
+
+        # Mixes with every parameter at rest: the gains of its numbers, worked
+        # out once while they hold, as those of numbers written in the code.
+        def mix_held(values, data)
+          unless values == @held_values
+            @held_values = values.dup
+            @held_gains = gains_for(**values)
+            @held_fast = fast_gains_of(@held_gains)
+          end
+          @last_gains = @held_gains
+          mix(@held_gains, data, @held_fast)
+        end
+
+        # Real number gains as the matrix the C mixer takes, or nil.
+        def fast_gains_of(gains)
+          Numo::DFloat.cast(gains) if gains && !@complex && gains.flatten.all? { |g| g.is_a?(Numeric) && g.real? }
         end
 
         # The number of outputs, for classes declaring :any outputs.
@@ -503,6 +576,31 @@ module MB
           end
         end
 
+        # Reads +node+ for parameter +name+ from the next block on: a cell's
+        # reader as it is (a plan reads it as its number).
+        def read_param(name, node)
+          node = node.get_sampler unless node.is_a?(Knob::Reader)
+          node.sample_rate = @sample_rate if node.sample_rate != @sample_rate
+          @param_values[name] = node
+          @gains = @fast_gains = nil
+        end
+
+        # Another choice for option +name+ from the next block on.  (Gains
+        # that move ask for it each block; fixed ones are worked out again.)
+        def turn_option(name, value)
+          return if @options[name] == value
+          @options[name] = value
+          @held_values = nil
+          return if @gains.nil?
+          @gains = gains_for(**@param_values)
+          @fast_gains = fast_gains_of(@gains)
+          Plan.changed(self, structure: true)
+        end
+
+        # True once a track may turn option +name+: its plan then has what
+        # every choice needs.
+        def turns?(name) = @declared_cells&.key?(name)
+
         def numeric_params?
           @param_values.values.all?(Numeric)
         end
@@ -511,8 +609,8 @@ module MB
         # skipping zero gains, as real parts unless an input was complex.
         # Real numeric gains with single-precision inputs mix in C, into the
         # previous output buffers when they fit.
-        def mix(gains, data)
-          if @fast_gains && data.all? { |d| d.is_a?(Numo::SFloat) }
+        def mix(gains, data, fast = @fast_gains)
+          if fast && data.all? { |d| d.is_a?(Numo::SFloat) }
             # (no Arrays when every input is contiguous: every buffer)
             length = nil
             data.each { |d| length = d.length if length.nil? || d.length < length }
@@ -520,10 +618,10 @@ module MB
             # (into the buffers of the frame before last; see #compute_frame)
             into = @spare_output
             @spare_output = @own_output
-            if into.nil? || into.length != @fast_gains.shape[0] || into.any? { |o| !o.is_a?(Numo::SFloat) || o.length != length }
-              into = Array.new(@fast_gains.shape[0]) { Numo::SFloat.zeros(length) }
+            if into.nil? || into.length != fast.shape[0] || into.any? { |o| !o.is_a?(Numo::SFloat) || o.length != length }
+              into = Array.new(fast.shape[0]) { Numo::SFloat.zeros(length) }
             end
-            return @own_output = MB::Sound::Kernels.matrix_mix(@fast_gains, data, into)
+            return @own_output = MB::Sound::Kernels.matrix_mix(fast, data, into)
           end
 
           real_out = @complex && @inputs.none? { |inp| inp.complex_input? }

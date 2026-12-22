@@ -165,6 +165,9 @@ module MB
           # (documents before format 37: names, else call ordinals; see
           # #legacy_tracks)
           @legacy_paths = false
+          # The rule a set's inner paths follow (see #legacy_tracks): nil
+          # for today's, :calls before format 37, :routes for 37
+          @old_routes = nil
           # Whether scales without a root are fixed on the key at load
           # (documents before format 12, whose rootless scales didn't follow
           # the session key; see GraphIO::FORMAT)
@@ -204,6 +207,11 @@ module MB
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
           @arg_comments = nil
+          # (set as the document loads; here first, so every loader has one
+          # order of variables: Ruby warns about a class with 8 orders, and
+          # reads its variables slower)
+          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = nil
+          @started = @header = @bound = @file_context = nil
           raise ArgumentError, "trust: must be nil or :code (got #{trust.inspect})" unless trust.nil? || trust == :code
         end
 
@@ -393,7 +401,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire assign turn captures scene mutes section flow playing meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track bind sidechain wire assign turn captures scene mutes section flow playing meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -413,7 +421,7 @@ module MB
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
             bind_params
-            legacy_tracks(body) if @legacy_paths
+            legacy_tracks(body) if @old_routes
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
@@ -439,7 +447,10 @@ module MB
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
             legacy_osc_levels if @legacy_paths
+            @reopened&.each(&:list_unplaced!)
           end
+          # (a set saved without a track says so again: SetWriter#left_out_lines)
+          @comments.each { |_, text| puts "#{@label}: #{text.delete_prefix('# ')}" if text.start_with?('# LEFT OUT: track ') }
           @document.knob_nodes = @knob_nodes
           @document.session = @session
           @loaded = true
@@ -468,14 +479,14 @@ module MB
           end
         end
 
-        # Marks every track's container of a set before format 37 as
-        # naming its inner cells by the rule before K40
+        # Marks every track's container of a set before format 38 as
+        # naming its inner cells by its format's rule
         # (Session::Container#legacy!), before anything builds.
         def legacy_tracks(body)
           body.each do |s|
             next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
             arg = s.arguments&.arguments&.first
-            @session.container_track(arg.unescaped).legacy! if arg.is_a?(Prism::SymbolNode)
+            @session.container_track(arg.unescaped).legacy!(@old_routes) if arg.is_a?(Prism::SymbolNode)
           end
         end
 
@@ -513,6 +524,7 @@ module MB
             # the code's, and the line is listed; K40 E)
             written = cells.to_h { |n| [n, @document.params.dig(n.to_sym, :written)] }.compact
             c.saved!(cells, written: written)
+            (@reopened ||= []) << c
           end
         end
 
@@ -671,6 +683,7 @@ module MB
               @old_shift = !GraphIO.since?(version, :clip_shift)
               @old_tempo = !GraphIO.since?(version, :tempo_live)
               @legacy_paths = !GraphIO.since?(version, :route_paths)
+              @old_routes = @legacy_paths ? :calls : (:routes unless GraphIO.since?(version, :builder_paths))
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
@@ -714,7 +727,7 @@ module MB
               name, value = args
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
-              raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value)
+              raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value) || (kwargs[:range].is_a?(Array) && kwargs[:range].include?(value))
               keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : []) + (@document.kind == :set ? Document::SET_KNOB_KEYS : [])
               unknown = kwargs.keys - keys
               raise error(node, "unknown knob option#{'s' if unknown.length > 1} #{unknown.join(', ')} (#{keys.join(', ')}#{'; share: and follow: are for rack documents\' knobs' if (unknown & Document::RACK_KNOB_KEYS).any?})") unless unknown.empty?
@@ -724,7 +737,7 @@ module MB
               rescue ArgumentError => e
                 raise error(node, "knob #{name}: #{e.message}")
               end
-              @document.params[name] = kwargs.merge(value: base_number(spec.param.default.nil? ? spec.default : spec.param.default), knob: true, param: spec.param)
+              @document.params[name] = kwargs.merge(value: spec.choices? || spec.param.default.nil? ? spec.default : base_number(spec.param.default), knob: true, param: spec.param)
             when :slot
               # (rack documents: the rack's slots, declared; the body's
               # slot calls hold their defaults; racks-r3-2)
@@ -871,7 +884,7 @@ module MB
               # One GraphNode::Knob per knob line, read by every use (each
               # consumer gets its own Knob::Reader)
               opts = spec.slice(*Document::KNOB_KEYS)
-              typed = decl ? decl.typed(value) : value
+              typed = decl ? (decl.choices? ? decl.range[value.round] : decl.typed(value)) : value
               @knob_nodes[name] = [set? ? session_knob(name, typed, opts) : GraphNode::Knob.new(name, typed, **opts)]
             end
           end
@@ -950,7 +963,10 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
-          args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
+          if @old_routes
+            return if gone_line(name, args)
+            args, kwargs = legacy_paths(name, args, kwargs)
+          end
           if @legacy_paths && name == :wire && (wires = legacy_mix_wire(args))
             begin
               wires.each { |w| MB::Sound.wire(*w, **kwargs) }
@@ -987,6 +1003,12 @@ module MB
               MB::Sound.master(*args, **kwargs, &(b && build_proc(b, scope)))
             when :track
               MB::Sound.track(*args, **kwargs, &(b && build_proc(b, scope)))
+            when :bind
+              # (format 39: a number of a library instrument's code read from a knob)
+              unless args.length.between?(1, 2) && args.all?(Symbol) && (args.length == 2) ^ !(kwargs.keys - %i[nth as]).empty? && kwargs.values.all? { |v| v.is_a?(Symbol) || v.is_a?(Integer) || v.is_a?(Hash) }
+                raise error(node, 'bind in a set document takes a track and a method and its number (bind :lead, saw: :phase, nth: 1, as: :"lead/warp")')
+              end
+              saved_bind(args, kwargs)
             when :sidechain
               unless args.length == 1 && args[0].is_a?(Symbol) && (kwargs.keys - %i[q fade nudge]).empty? && b
                 raise error(node, 'sidechain takes a name, q:, fade:, nudge:, and a block in set documents (sidechain(:pump) { |clip| clip.trigger })')
@@ -1029,16 +1051,42 @@ module MB
             else
               MB::Sound.public_send(name, *args, **kwargs)
             end
+            twin_lines(name, args).each { |a| MB::Sound.public_send(name, *a, **kwargs) }
           rescue GraphIO::LoadError
             raise
           rescue StandardError => e
-            raise error(node, "#{name} raised #{e.class}: #{e.message}")
+            raise error(node, "#{name} raised #{e.class}: #{e.message}") unless gone_path?(name, args[0])
+            @session.container?(Session::Name[args[0]].owner.to_sym).not_placed!(args[0], "#{name} line", why: 'names no knob of the sound')
           end
         end
 
+        # Binds what a set's `bind` line says (ArrangementMethods#bind) to the
+        # knob its `knob` line made.  Where the library's sound has no such
+        # number now, the line is said and left out, as a knob line for a path
+        # that is gone is.
+        def saved_bind(args, kwargs)
+          track, what = args
+          what ||= kwargs.except(:nth, :as)
+          @session.arrangement.bind_literal(track, what, nth: kwargs[:nth] || 0, as: kwargs[:as], saved: true)
+        rescue Arrangement::LiteralBinding::Error => e
+          c = @session.container?(track) or raise
+          knob = kwargs[:as] || (Session::Name.param(track, what.is_a?(Hash) ? what.values.first : what))
+          c.not_placed!(knob.to_sym, 'bind line', why: e.message)
+        end
+
+        # True where a set's line +name+ failed because its path +path+ is of
+        # a sound that no longer has it (a cable onto a filter whose shared LFO
+        # has no knob now): that line is said and left out, as a `knob` line
+        # for such a path is, and the rest of the set loads.
+        def gone_path?(name, path)
+          return false unless %i[turn wire assign].include?(name) && path.is_a?(Symbol) && path.to_s.include?('/')
+          c = @session.container?(Session::Name[path].owner.to_sym) or return false
+          @session.knob_named(path).nil? && c.entry(path)&.knob.nil?
+        end
+
         # The arguments of set command +name+ with the inner paths a set
-        # before format 37 (:route_paths) wrote by the rule before K40
-        # (:"a/env[1]/attack") as their routes now
+        # before format 38 wrote by its own rule (:"a/env[1]/attack" before
+        # 37, :"a/lp4[3]/cutoff" in 37) as their routes now
         # (Session::Container#translate, against the track's build): a
         # `wire`, `assign`, or `turn` line's path (a turn's source knob
         # too), and scene and section values by path.
@@ -1048,7 +1096,7 @@ module MB
           when :wire, :turn, :mute, :unmute, :unwire then [args.map(&tr), kwargs]
           when :assign
             args = args.map(&tr)
-            if args[0].is_a?(Symbol) && (lv = old_mix_levels(args[0]))
+            if @legacy_paths && args[0].is_a?(Symbol) && (lv = old_mix_levels(args[0]))
               # (one controller moved the old crossfade: it moves OSC2's
               # level now, OSC1's holding 1 - mix as loaded; review 2,
               # finding 4b)
@@ -1059,6 +1107,8 @@ module MB
           when :scene, :section
             out = {}
             kwargs.each do |k, v|
+              next if k.is_a?(Symbol) && gone_path(k, v)
+              v = v.reject { |p, x| gone_path(Session::Name.join(k, p), x) } if v.is_a?(Hash) && k.is_a?(Symbol)
               if v.is_a?(Hash) && k.is_a?(Symbol)
                 # (a track hash: its keys are paths under the track)
                 h = {}
@@ -1069,6 +1119,7 @@ module MB
                     h[Session::Name[lv[1]].leaf.to_sym] = x
                   else
                     h[full == Session::Name.join(k, p) ? p : full.to_s.delete_prefix("#{k}/").to_sym] = x
+                    twin_paths(full).each { |t| h[t.to_s.delete_prefix("#{k}/").to_sym] = x }
                   end
                 end
                 out[k] = h
@@ -1077,6 +1128,7 @@ module MB
                 out[lv[1]] = v
               else
                 out[tr.(k)] = v
+                twin_paths(tr.(k)).each { |t| out[t] = v }
               end
             end
             [args, out]
@@ -1084,12 +1136,56 @@ module MB
           end
         end
 
+        # True for a `turn`, `wire`, `assign`, or `mute` line of an old set
+        # whose path names a node that has none now (inside a builder): it is
+        # listed, and the rest of the set loads.
+        def gone_line(name, args)
+          return false unless %i[wire turn mute unmute unwire assign].include?(name)
+          args.grep(Symbol).any? { |p| gone_path(p, name == :turn ? args[1] : "#{name} line") }
+        end
+
+        # Lists path +p+ of an old set, given +value+, if it names nothing now
+        # (Session::Container#gone?).
+        def gone_path(p, value)
+          return false unless p.to_s.include?('/')
+          c = @session.container?(Session::Name[p].owner.to_sym)
+          return false unless c&.legacy? && c.gone?(p)
+          c.not_placed!(p, value.is_a?(Numeric) ? GraphNode::Knob.number(value) : (value.is_a?(String) ? value : 'line'))
+          true
+        end
+
         # Inner path +p+ (a Symbol) of a set before format 37 as its route
         # now (Session::Container#translate); anything else as it is.
         def legacy_path(p)
           return p unless p.is_a?(Symbol) && p.to_s.include?('/')
           c = @session.container?(Session::Name[p].owner.to_sym)
-          c&.legacy? ? c.translate(p) : p
+          return p unless c&.legacy?
+          t = c.translate(p)
+          # (a number only the track's second synth has)
+          rel = c.relative(t).to_s
+          c.path?(rel) || c.ending_paths(rel).any? ? t : (c.twins(t).first || t)
+        end
+
+        # The other numbers path +p+ (as #legacy_path gave it) moved in an old
+        # set: the second synth's in a track, which has its own now
+        # (Session::Container#twins).
+        def twin_paths(p)
+          return [] unless @old_routes && p.is_a?(Symbol) && p.to_s.include?('/')
+          c = @session.container?(Session::Name[p].owner.to_sym)
+          c&.legacy? ? c.twins(p) : []
+        end
+
+        # The arguments of an old set's line +name+ again for each of its
+        # path's #twin_paths.
+        def twin_lines(name, args)
+          return [] unless @old_routes && %i[wire turn mute unmute unwire assign].include?(name)
+          twins = twin_paths(args[0])
+          if name == :assign && !twins.empty?
+            # (one controller moves one knob)
+            say_legacy("assign #{args[0].inspect} moves the first synth's now; #{twins.map(&:inspect).join(', ')} #{twins.length == 1 ? 'is a knob' : 'are knobs'} of #{twins.length == 1 ? 'its' : 'their'} own")
+            return []
+          end
+          twins.map { |t| [t, *args[1..]] }
         end
 
         # [level1, level2] of the track whose old init voice crossfade
@@ -1194,11 +1290,35 @@ module MB
           params << [:rest, rest] if rest
           pr.define_singleton_method(:arity) { arity }
           pr.define_singleton_method(:parameters) { |**| params }
-          pr.define_singleton_method(:graph_io_source) { source }
+          old = !!@old_routes
+          pr.define_singleton_method(:graph_io_source) { old ? loader.new_scene_text(b) : source }
           pr
         end
 
         public
+
+        # The text of an old set's scene block +b+ with its commands' paths as
+        # they are named now, so it saves as it plays (#legacy_paths): a line
+        # that moved two synths' numbers once for each.
+        def new_scene_text(b)
+          text = b.slice
+          start = b.location.start_offset
+          put = ->(s, from, len, with) { s.byteslice(0, from) + with + s.byteslice(from + len..) }
+          (b.body&.body || []).grep(Prism::CallNode).reverse_each do |st|
+            next unless %i[turn mute unmute].include?(st.name)
+            node = st.arguments&.arguments&.first
+            next unless node.is_a?(Prism::SymbolNode)
+            path = node.unescaped.to_sym
+            now = legacy_path(path)
+            others = twin_paths(now)
+            next if now == path && others.empty?
+            loc = st.location
+            nl = node.location
+            lines = [now, *others].map { |p| put.(st.slice, nl.start_offset - loc.start_offset, nl.length, p.inspect) }
+            text = put.(text, loc.start_offset - start, loc.length, lines.join('; '))
+          end
+          text
+        end
 
         # Runs a scene block's statements (see #scene_proc).
         def run_scene(body, scope)
@@ -1212,9 +1332,13 @@ module MB
             check_limits(st, MB::Sound, name, args, kwargs)
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
-            args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
+            if @old_routes
+              next if gone_line(name, args)
+              args, kwargs = legacy_paths(name, args, kwargs)
+            end
             begin
               MB::Sound.public_send(name, *args, **kwargs)
+              twin_lines(name, args).each { |a| MB::Sound.public_send(name, *a, **kwargs) }
             rescue GraphIO::LoadError
               raise
             rescue StandardError => e
@@ -1514,6 +1638,9 @@ module MB
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
+          # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
+          # resonance: beside it, the same setting twice, which lp4 refuses)
+          kwargs = kwargs.except(:quality) if @old_routes && kwargs.key?(:quality) && kwargs.key?(:resonance)
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 

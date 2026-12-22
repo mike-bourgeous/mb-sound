@@ -28,11 +28,19 @@ module MB
           # ["lp4 cutoff"]), +count+ (every copy: synth lanes, unison copies,
           # channels), +copies+ (the copies one voice has in one channel),
           # +channels+ (2 for nodes after a stereo mixer), +nodes+ (the
-          # copies), +voice+ (a drum voice's name, or nil), +stage+ (signal
+          # copies), +voice+ (a drum voice's name, or nil), +part+ (the word
+          # of a part a kit's voices share, :metal, or nil), +rank+ (where a
+          # drum voice's row comes in the voice's own graph, as it was built,
+          # whatever else plays), +stage+ (signal
           # order from the source, for sorting), +knobs+ (knob readers read
           # only through hidden arithmetic that reach this row, as
-          # [[param name, reader], ...]: see .attach_knobs).
-          Row = Data.define(:section, :label, :what, :dest, :count, :copies, :channels, :nodes, :voice, :stage, :knobs)
+          # [[param name, reader], ...]: see .attach_knobs), +twin+ (the index of
+          # an earlier row with a node like it, apart only by whose knobs its
+          # numbers are, or nil: a stereo filter's right side, a bell's
+          # second partial).
+          Row = Data.define(:section, :label, :what, :dest, :count, :copies, :channels, :nodes, :voice, :part, :rank, :stage, :knobs, :twin) do
+            def initialize(twin: nil, part: nil, rank: nil, **) = super
+          end
 
           # The result of .call: +rows+, +hidden+ ({ reason => count }),
           # +plumbing+ ([[reason, node], ...] of the hidden nodes), +unfit+
@@ -47,6 +55,13 @@ module MB
           PLUMBING = {
             'GraphNode::Tee' => 'tees', 'GraphNode::Tee::Branch' => 'tees',
             'GraphNode::Constant' => 'constants', 'GraphNode::Knob' => 'knobs', 'GraphNode::Knob::Reader' => 'knobs',
+            # (a builder's settings, shown on the builder; live knobs M5)
+            'GraphNode::BuilderSection::Setting' => 'constants',
+            # (an effect's: a number, and a time written as a musical length)
+            'GraphNode::EffectSection::Live' => 'constants', 'GraphNode::EffectSection::LengthSetting' => 'constants',
+            'GraphNode::Knob::AmountReader' => 'knobs', # (a live cable's amount)
+            'GraphNode::FromHeld' => 'arithmetic', # (a number worked out from a knob: MidSide widths, laws)
+            'Drums::AccentCurve' => 'constants', # (a kit's accent as the power its voices read: the kit's setting)
             'GraphNode::Multiplier' => 'arithmetic', 'GraphNode::Mixer' => 'arithmetic', 'GraphNode::ProcNode' => 'arithmetic',
             'GraphNode::BinaryOperation' => 'arithmetic', 'GraphNode::QualityResonance' => 'arithmetic', 'GraphNode::NoteFrequency' => 'note plumbing',
             'GraphNode::MapNode' => 'arithmetic', # (a cable written in code: its amount is the parameter's, live knobs M1a)
@@ -92,7 +107,8 @@ module MB
           SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper GraphNode::DbShaper].freeze
           EFFECTS = %w[
             GraphNode::Reverb GraphNode::Chorus GraphNode::MultitapDelay GraphNode::FeedbackLoop GraphNode::Dynamics
-            GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::Limiter GraphNode::DelayNetwork
+            GraphNode::Dynamics::Limiter GraphNode::Dynamics::TransientShaper
+            GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::DelayNetwork
           ].freeze
           ARITHMETIC = %w[GraphNode::Multiplier GraphNode::Mixer GraphNode::Strip GraphNode::ProcNode GraphNode::BinaryOperation GraphNode::MapNode].freeze
           TRIGGERS = %w[Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger GraphNode::Dust].freeze
@@ -111,16 +127,20 @@ module MB
             'GraphNode::Resonator' => 'ping', 'Notes::Glide' => 'glide', 'GraphNode::Decimator' => 'decimate',
             'GraphNode::ChannelMixer::Pan' => 'pan', 'GraphNode::Drift' => 'drift', 'GraphNode::SampleHold' => 'sample_hold',
             'GraphNode::Dust' => 'dust', 'GraphNode::MultitapDelay' => 'multitap', 'GraphNode::FeedbackLoop' => 'feedback',
-            'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Limiter' => 'limit',
+            'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Dynamics::Limiter' => 'limit',
             'GraphNode::Dynamics::Crossover::Band' => 'bands', 'Drums::Repeats' => 'bursts', 'Drums::ChokeGate' => 'choke',
           }.freeze
 
           module_function
 
-          # The class name without MB::Sound::.
+          # The class name without MB::Sound:: (kept by class: a graph of a
+          # thousand nodes asks for it about thirty thousand times).
           def short_class(n)
-            n.class.name.to_s.delete_prefix('MB::Sound::')
+            c = n.class
+            SHORT[c] || (c.name ? SHORT[c] = c.name.delete_prefix('MB::Sound::').freeze : '')
           end
+          SHORT = {}.compare_by_identity
+          private_constant :SHORT
 
           # The recorded call's method name of +n+, or nil.
           def call_name(n)
@@ -148,16 +168,43 @@ module MB
             s
           end
 
+          # What node +n+ reads when it reads +s+: a compressor's or a limiter's
+          # output stands for its owner, which has the settings and which no
+          # reader of an output reaches (the owner reads its outputs).
+          def read_by(n, s)
+            s = resolve(s)
+            s.is_a?(GraphNode::Dynamics::Output) && !s.original_source.equal?(n) ? s.original_source : s
+          end
+
           # +n+'s inputs as [[name, role, source], ...] (numbers left out).
           def ins(n)
             if n.respond_to?(:port_info)
-              list = (n.port_info[:in] rescue [])
-              return list.reject { |p| p[:source].is_a?(Numeric) || p[:source].nil? }.map { |p| [p[:name], p[:role], resolve(p[:source])] }
+              return inputs_of(n).map { |name, role, source|
+                s = read_by(n, source)
+                # (an output's owner is what it plays, whatever its name for it: a multitap's tap)
+                [name, role == :param && Settings.outputs_of(s).any? { |o| o.equal?(n) } ? :main : role, s]
+              }
             end
             return [] unless n.respond_to?(:sources)
             (n.sources rescue {}).reject { |_, s| s.is_a?(Numeric) || s.nil? }.map { |name, s|
-              [name, name.to_s.match?(GraphNode::Traversable::MAIN_INPUT) ? :main : :param, resolve(s)]
+              [name, name.to_s.match?(GraphNode::Traversable::MAIN_INPUT) ? :main : :param, read_by(n, s)]
             }
+          end
+
+          # [[name, role, source], ...] of node +n+'s inputs that read a node, as
+          # its #port_info says; without the rest of it (types, outputs, the
+          # numbers) where the class keeps Traversable's.
+          def inputs_of(n)
+            tr = GraphNode::Traversable
+            # (GraphNode::Ports only adds outputs)
+            unless [tr, GraphNode::Ports].include?(n.method(:port_info).owner) && n.method(:input_port_info).owner.equal?(tr)
+              return n.port_info[:in].filter_map { |p| [p[:name], p[:role], p[:source]] unless p[:source].is_a?(Numeric) || p[:source].nil? }
+            end
+
+            list = n.sources.filter_map { |name, s| [name, tr.owner_edge?(n, s) ? :main : n.port_role(name), s] unless s.is_a?(Numeric) || s.nil? }
+            list.concat(n.feedback_sources.filter_map { |name, s| [name, :feedback, s] unless s.is_a?(Numeric) || s.nil? })
+          rescue StandardError
+            []
           end
 
           def plumbing?(n) = PLUMBING.key?(short_class(n))
@@ -219,6 +266,7 @@ module MB
               next if n.nil? || n.is_a?(Numeric) || seen[n.__id__]
               seen[n.__id__] = true
               out << n
+              stack << n.original_source if n.is_a?(GraphNode::Dynamics::Output)
               (n.sources rescue {}).each_value { |x| stack << x } if n.respond_to?(:sources)
               (n.feedback_sources rescue {}).each_value { |x| stack << x } if n.respond_to?(:feedback_sources)
             end
@@ -295,7 +343,9 @@ module MB
               end
             end
 
-            voice_of = drum_voices(all)
+            parts = kit_parts(all)
+            ranks = drum_ranks(all)
+            voice_of = drum_voices(all).except(*parts.keys)
 
             # Nodes after a stereo mixer (unison, pan) run once per channel.
             chan = {}
@@ -384,10 +434,11 @@ module MB
               [n, sec, what, texts]
             end
 
-            # Copies with the same settings are one row
-            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], n.class, settings_sig(n)] }
+            # Copies with the same settings are one row (a synth's lanes, whose
+            # knobs are the same; two effects alike in a row are two)
+            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], parts[n.__id__], n.class, Settings.whose(n), settings_sig(n)] }
             lanes = [all.count { |n| short_class(n) == 'MIDI::Allocator::Lane' }, 1].max
-            rows = groups.map { |(sec, lab, what, dest, voice), list|
+            rows = groups.map { |(sec, lab, what, dest, voice, part), list|
               nodes = list.map(&:first)
               stereo = nodes.length.even? && nodes.all? { |n| chan[n.__id__] }
               channels = stereo ? 2 : 1
@@ -395,11 +446,12 @@ module MB
               copies /= lanes if lanes > 1 && copies % lanes == 0
               copies /= channels if channels > 1 && copies % channels == 0
               Row.new(section: sec, label: lab.freeze, what: what&.freeze, dest: dest.map(&:freeze).freeze, count: nodes.length, copies: copies,
-                      channels: channels, nodes: nodes.freeze, voice: voice, knobs: [].freeze,
+                      channels: channels, nodes: nodes.freeze, voice: voice, part: part, knobs: [].freeze, rank: voice && nodes.filter_map { |n| ranks[n.__id__] }.min,
                       stage: short_class(nodes.first) == 'MIDI::ClipSource' ? -1 : nodes.map { |n| stage[n.__id__] || 999 }.min) # (the notes first)
             }
             order = SECTIONS + [:other]
             rows.sort_by!.with_index { |r, i| [r.voice.to_s, order.index(r.section) || 99, r.stage, i] }
+            rows = mark_twins(rows)
             rows = attach_knobs(all, users, rows)
             rows = rows.map { |r| short_class(r.nodes.first) == 'MIDI::ClipSource' ? r.with(knobs: generator_knobs(r.nodes.first)) : r }
             voice_knobs = all.each_with_object({}) { |n, h|
@@ -520,6 +572,50 @@ module MB
             out.compact
           end
 
+          # The word of the kit's part each node belongs to that its voices
+          # share, whichever of them play ({ node id => :metal };
+          # GraphNode#kit_part, on the part's output).
+          def kit_parts(all)
+            all.each_with_object({}) { |n, out|
+              w = n.respond_to?(:kit_part) && n.kit_part or next
+              (n.respond_to?(:graph) ? n.graph : [n]).each { |x| out[x.__id__] ||= w }
+            }
+          end
+
+          # { node id => its place in its drum voice's own graph, from the
+          # first node built }.
+          def drum_ranks(all)
+            all.each_with_object({}) { |v, out|
+              next unless short_class(v) == 'Drums::Voice' && v.graph.respond_to?(:graph)
+
+              v.graph.graph.reverse.each_with_index { |x, i| out[x.__id__] ||= i }
+              out[v.__id__] = -1 # (its settings)
+            }
+          end
+
+          # { part => [voices, ...] }: the voices among +nodes+ that play each
+          # shared part.
+          def part_voices(nodes)
+            out = Hash.new { |h, k| h[k] = [] }
+            nodes.each do |v|
+              next unless short_class(v) == 'Drums::Voice' && v.graph.respond_to?(:graph)
+
+              v.graph.graph.filter_map { |x| x.kit_part if x.respond_to?(:kit_part) }.uniq.each { |w| out[w] |= [v.name] }
+            end
+            out.transform_values(&:freeze).to_h.freeze
+          end
+
+          # The knob each setting of the drum voices among +nodes+ reads:
+          # { voice => { setting => knob name or nil } }, in the settings' order
+          # (Drums::Voice#knobs).
+          def voice_settings(nodes)
+            nodes.each_with_object({}) { |n, h|
+              next unless short_class(n) == 'Drums::Voice' && n.knobs.is_a?(Hash)
+
+              h[n.name] ||= n.knobs.to_h { |s, x| [s, x.is_a?(GraphNode) ? ValueSource.knob_of(x)&.name : nil] }.freeze
+            }.freeze
+          end
+
           # What tells copies apart (settings, not identity).
           def settings_sig(n)
             info = n.respond_to?(:param_info) ? (n.param_info rescue {}) : {}
@@ -527,6 +623,32 @@ module MB
             # (values a preview reads from a moving input differ per copy)
             d = d.reject { |k, _| k == :label || d[:moving].include?(k) } if d.is_a?(Hash) && d[:moving].is_a?(Array) && !d[:moving].empty?
             [info.map { |k, v| [k, v.value, v.label] }, d].hash
+          end
+
+          # +rows+ with each marked that is like one before it (Row#twin): by
+          # the numbers the code gave its settings and by how it is made
+          # (the names, modes, and counts of its preview), never by a number
+          # as it is now, so a turn doesn't tell two apart, whenever it came.
+          def mark_twins(rows)
+            seen = {}
+            rows.each_with_index.map { |r, i|
+              n = r.nodes.first
+              info = n.respond_to?(:param_info) ? (n.param_info rescue {}) : {}
+              d = preview(n)
+              d = shape(d.except(:label, :moving)) if d.is_a?(Hash)
+              sig = [r.section, r.label, r.what, r.dest, r.voice, n.class, info.map { |k, v| Settings.like(n, k, v) }, d]
+              seen.key?(sig) ? r.with(twin: seen[sig]) : (seen[sig] = i) && r
+            }
+          end
+
+          # Plain values +x+ with every number as :number.
+          def shape(x)
+            case x
+            when Hash then x.transform_values { |v| shape(v) }
+            when Array then x.map { |v| shape(v) }
+            when Numeric then :number
+            else x
+            end
           end
 
           # Knobs read only through hidden arithmetic (an oscillator mix, a

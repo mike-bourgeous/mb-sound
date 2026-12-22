@@ -33,9 +33,9 @@ files:
     example: 8
     reason: the slow tier plays about 300 short songs (0.07 s each), the orders of wiring, unwiring, undoing, and re-running the track with two and three cables on every kind of parameter (52 s alone at load 11 on the 7950X, 2026-12-22); 7 s without it
   spec/lib/mb/sound/demo_methods_spec.rb:
-    file: 40
+    file: 46
     example: 16
-    reason: every shipped demo (3) loaded and started as the console does it (fixes-17's guard for warm-up errors and the go-while-playing deadlock) on a realtime Session paced to its scheduler, the warm-up with its rehearsal, 2 bars, then a go to each scene with 1.25 bars each (12 scenes for the N109 demo); the demo examples took 4.7-7.8 s at load 5-9 and up to 10.9 s, the file 28.3 s, under spec:quick at PARALLEL=2 and load about 30 (7950X container, 2026-11-22)
+    reason: every shipped demo (3) loaded and started as the console does it (fixes-17's guard for warm-up errors and the go-while-playing deadlock) on a realtime Session paced to its scheduler, the warm-up with its rehearsal, 2 bars, then a go to each scene with 1.25 bars each (12 scenes for the N109 demo); the demo examples took 4.7-7.8 s at load 5-9 and up to 10.9 s, the file 28.3 s, under spec:quick at PARALLEL=2 and load about 30 (7950X container, 2026-11-22); 46 since live knobs M5, as each demo started once, the guard itself, is 32-37 s alone, and the slow tier's two landed scenes of one demo bring the worst seed to 40.3 s (2026-12-22)
   spec/lib/mb/sound/pipewire_period_spec.rb:
     file: 40
     example: 12
@@ -192,6 +192,14 @@ files:
   spec/lib/mb/sound/controls/knobs_fx2_order_spec.rb:
     example: 16
     reason: new in knobs fix round 2 (ce4a7b164); its :slow example builds every library preset (about 100) as a track and turns each build knob of those that have them across its range and back, rebuilding each time; 9.9 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 26.1 and 27.2 s alone in the Mac container (x2.01, about 13 reference seconds); the build of each preset is the cost
+  spec/lib/mb/sound/surface/pages_spec.rb:
+    file: 26
+    example: 24
+    reason: new in live knobs M5's pages; its :slow example builds every library entry (about 100) as a track, holds each page to the rule, and compares the first pages with a table; 18.8 s alone on the 7950X container at load 16, the rest of the file under 1 s; the instruments' builds are the cost
+  spec/lib/mb/sound/surface/slots_spec.rb:
+    file: 50
+    example: 12
+    reason: new in live knobs M5's thin layout; its stability examples (about 45 s of the file) play ten instruments through every action that rebuilds a track (build knobs, cables, bindings, undo, a swap away and back) and compare every column after each, and its :slow sweep (22 s) builds every library entry (about 100); 109 s in the Mac container's slow tier at PARALLEL=4 beside other work, 85 s alone (host speed x2.0-2.6, so 41-43 reference seconds); the instruments' builds are the cost
   spec/lib/mb/sound/surface/sync_switch_jack_spec.rb:
     example: 14
     reason: new in knobs fix round 2 (04a1d3f46); a fake BCF2000 on the JACK dummy sweeps the init voice's sync fader with 8.5 s of wall-clock settles by design (1.5 s proving a rest makes no turn, and twice 3.5 s for a rebuild that waits for the next 2 s bar at 120 BPM to land) plus the JACK client and two builds; 11.1 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 11.6 s twice alone in the Mac container (wall clock, so it doesn't scale with the host)

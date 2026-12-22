@@ -35,7 +35,7 @@ module MB
           include NodeOutput
           node_traits memory: :none
 
-          def_delegators :@convolver, :sample_rate
+          def_delegators :@convolver, :sample_rate, :sample_rate=, :at_rate
 
           # The output channel index (0-based).
           attr_reader :index
@@ -167,6 +167,22 @@ module MB
         def impulse_length
           @length
         end
+
+        # Runs at another rate (inside .oversample): the impulse is resampled,
+        # as loud as it was, and starts empty.
+        def sample_rate=(rate)
+          @inputs.each { |i| i.sample_rate = rate if i.respond_to?(:sample_rate=) }
+          was = @sample_rate
+          return self if rate.to_f == was
+          @sample_rate = rate.to_f
+          @impulse = @impulse.map { |c| Analysis::DSP.resample(c, was, @sample_rate) * (was / @sample_rate) }
+          @length = @impulse.map(&:length).max
+          @runner = Convolution::Runner.new(@impulse, inputs: @inputs.length, outputs: @output_count, paths: @paths, partition: @partition)
+          @plan = @runner.plan
+          @engine = @runner.engine
+          self
+        end
+        alias at_rate sample_rate=
 
         # Silence: forgets what the inputs played (the impulse stays).
         def reset

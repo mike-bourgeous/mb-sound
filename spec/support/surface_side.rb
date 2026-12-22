@@ -25,6 +25,15 @@ module MapperSpec
     def binding(i) = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p#{i}", label: "p#{i}", param: :"p#{i}")
     def sections(_t) = { source: [binding(1)], filter: (1..@params).map { |i| binding(i) } }
 
+    # (its sections eight a page, as they come)
+    def pages(t)
+      sections(t).to_h { |sec, list|
+        [sec, list.each_slice(8).with_index.map { |x, i|
+          MB::Sound::Surface::SessionSide::Columns.new(title: "#{sec.to_s.upcase}#{" #{i + 1}" if i > 0}", seat: nil, voice: nil, nth: i, bindings: x + [nil] * (8 - x.length))
+        }]
+      }
+    end
+
     # (a graph change, a bind's rebuild: the mapper gathers its pages again)
     def sections_changed?(_t) = (c = @changed; @changed = false; c)
     def position(k) = k == :phones ? nil : @positions[k]

@@ -82,13 +82,13 @@ module MB
               # looking ahead; the rest waits as long, so the bands line up
               m.bands(*args) { |lo, hi|
                 cut = hi.compress(sidechain: m, **kwargs)
-                [lo.delay(GraphNode::BlendMethods.latency_of(cut, hi).samples), cut]
+                [GraphNode::DelayMethods.latency(lo, GraphNode::BlendMethods.latency_of(cut, hi)), cut]
               }
             when :air_band
               # Multiband: the band above args[0] compressed on its own level
               m.bands(*args) { |lo, hi|
                 cut = hi.compress(**kwargs)
-                [lo.delay(GraphNode::BlendMethods.latency_of(cut, hi).samples), cut]
+                [GraphNode::DelayMethods.latency(lo, GraphNode::BlendMethods.latency_of(cut, hi)), cut]
               }
             when :highpass
               m.filter(:highpass, cutoff: args[0], quality: kwargs.fetch(:quality, 0.7071))

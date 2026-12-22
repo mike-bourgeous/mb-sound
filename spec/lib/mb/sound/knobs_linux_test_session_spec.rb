@@ -254,27 +254,27 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
     said { run(s, 'track :lead, L.inst.jungle_keys') }
     run(s, 'design :lead')
     render(s, 0.5)
-    run(s, 'turn :"lead/env[1]/attack", 8.33486')
+    run(s, 'turn :"lead/sine[1]/phase_mod/env/attack", 8.33486')
     run(s, 'turn :"lead/decay", 15.025')
     render(s, 0.5)
     said { run(s, 'track :lead, L.inst.acid') }
     render(s, 4.5)
     said { run(s, 'design :lead') }
-    run(s, 'bind :lead, saw: :phase, on: :now')
     render(s, 0.5)
-    run(s, 'turn :"lead/phase", 0.01514')
+    run(s, 'turn :"lead/saw/phase", 0.01514')
     render(s, 4.5)
     said { run(s, 'save :m2_try, set') }
-    # (bar doesn't read the bound phase: the swap drops it, as it drops
+    # (bar doesn't read the saw's start phase, a knob without a bind since
+    # live knobs M5: the swap drops it, as it drops
     # every knob the new patch doesn't read (knobs fixes 3, cause O; before,
     # bind's test build had put it among the build knobs every patch
     # counted as read, so it stayed), and the set puts it back at its value)
     swap = said { run(s, 'track :lead, L.inst.bar') }
-    expect(swap).to include(':"lead/phase"')
+    expect(swap).to include(':"lead/saw/phase"')
     render(s, 4.5)
 
     out = said { run(s, 'preset :m2_try') }
-    expect(s.knob_named(:"lead/phase").value).to eq(0.01514)
+    expect(s.knob_named(:"lead/saw/phase").value).to eq(0.01514)
     expect(out).not_to include('env[1]')
     expect(out).not_to include('amp_env')
   end

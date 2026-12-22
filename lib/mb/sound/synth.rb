@@ -122,6 +122,31 @@ module MB
       # own, caught up while they sleep: #setup_idle_skipping)
       node_traits memory: :short, carry: :own, random: false
 
+      # Settings (GraphNode::Declared): how notes are given to voices, from
+      # the next note on.  The number of voices and what each one is are the
+      # synth's structure.
+      include GraphNode::Declared
+      option :priority, -> { MIDI::Allocator::PRIORITIES }, role: :pitch, tier: :note, description: 'Which held note one voice plays',
+        read: -> { @allocator.mono? ? @allocator.priority : nil }, write: ->(m) { @allocator.priority = m }
+      option :legato, -> { MIDI::Allocator::LEGATO_MODES }, role: :time, tier: :note, description: 'Which notes one voice ties',
+        read: -> { @allocator.mono? ? @allocator.legato : nil }, write: ->(m) { @allocator.legato = m }
+      option :glide_mode, %i[last voice off], role: :pitch, tier: :note, description: 'Where a note glides from',
+        read: -> { @allocator.mono? ? nil : (@allocator.glide_mode || :off) }, write: ->(m) { @allocator.glide_mode = m }
+      option :same_key, -> { MIDI::Allocator::SAME_KEY_MODES }, role: :time, tier: :note, description: 'What a key played again while it is down does',
+        read: -> { @allocator.same_key }, write: ->(m) { @allocator.same_key = m }
+      param :highpass, -> { (5.0.hz..1000.0.hz).at(20.0.hz) }, role: :tone, deliver: true, description: 'Cut under the voices together',
+        read: -> { @highpass&.first&.cutoff }, write: ->(v) { @highpass.each { |f| f.cutoff = v } }
+      option :retrigger, -> { RETRIGGER_MODES }, role: :shape, tier: :swap, description: 'What a note does to one that still rings'
+      option :mono, [false, true], role: :pitch, tier: :swap, description: 'One voice for all notes', read: -> { @allocator.mono? }
+      option :sustain, [true, false], role: :time, tier: :swap, description: 'The pedal holds notes'
+      exempt :voices, :spares, 'how many voices are built'
+      exempt :steal, :protect, 'lists of rules, not one choice'
+      exempt :bend_range, "the stream's, given to every voice as it is built"
+      exempt :tail, 'how long the end is waited for: not heard'
+      exempt :controls, 'which controllers act on the mix: wiring'
+      exempt :skip_idle, :exact_lanes, 'how idle voices are skipped: a cost'
+      exempt :seed, 'a new seed is a new take'
+
       # Output controls (see the class description).
       CONTROLS = [:volume, :expression, :pan].freeze
 
@@ -310,6 +335,10 @@ module MB
         @piece_array = nil
         @piece_serial = 0
         @voice_block = block
+        @lane_graphs = nil
+        @in_lanes = nil
+        @plans = nil
+        @shared_inputs = nil
 
         @retrigger = retrigger
         retrigger = RETRIGGER_PRESETS.fetch(retrigger, retrigger)
@@ -349,13 +378,8 @@ module MB
         @cell_hi = Array.new(@allocator.lanes.length) { [] }
         @cell_fresh = Array.new(@allocator.lanes.length, true)
         # Branches made while building the lanes (see #setup_idle_skipping)
-        # (each lane's walk from #prepare_skipping, with the count of lanes
-        # whose preparations changed a graph when it was taken: reused for
-        # @lane_graphs below while no later lane changed one, instead of
-        # walking every lane again; load-lag-1)
-        walks = []
-        changes = 0
-        made = Tone.serial # (tones made before the voices: Session::Container#adopt_lane)
+        @lane_roots = []
+        @outer_branches = GraphNode::Tee.collecting
         @built_branches = GraphNode::Tee.collect_branches {
           @lanes = @allocator.lanes.each_with_index.map { |lane, idx|
             v = Notes.new(lane, sustain: false, sample_rate: @sample_rate)
@@ -371,19 +395,75 @@ module MB
             v.envelopes.each { |env| env.retrigger(:add) if env.respond_to?(:retrigger) } if add
             @notes << v
             raw = lane_outputs(graph, idx)
-            # (a track's or player's container gives the lane's declared
-            # parameters their cells before plans install: Session::Container)
-            Session::Container.current&.adopt_lane(self, raw, idx, made: @allocator.lanes.length > 1 ? made : nil)
-            outs = raw.map(&:get_sampler)
-            if skip_idle
-              g, changed = prepare_skipping(outs, v)
-              changes += 1 if changed
-              walks[idx] = [g, changes] if g
-            end
-            outs
+            @lane_roots << raw
+            raw.map(&:get_sampler)
           }
         }
         @notes.freeze
+
+        @channels = @lanes.map(&:length).max
+        @done = Array.new(@lanes.length, false)
+        @skip_idle = !!skip_idle
+        @buf = nil
+        @channel_bufs = nil
+        @sampled = []
+        @frame = nil
+
+        @control_notes = Notes.new(@allocator.stream, sustain: false, sample_rate: @sample_rate) unless @output_controls.empty?
+        @gain = make_gain
+        @highpass = make_highpass(highpass)
+        @core_outputs = @channels > 1 || @output_controls.include?(:pan) ? Array.new(@channels) { |c| Output.new(self, c) } : nil
+        @final = make_pan
+
+        @node_type_name = "Synth (#{@allocator.mono? ? 'mono' : "#{voices} voices"})"
+
+        # (a track's container names the lanes' declared parameters once the
+        # patch has returned, and only then do plans install: which synths a
+        # track has, and which one is first, only the finished graph knows;
+        # Session::Container#adopt)
+        prepare_lanes unless Session::Container.wait(self)
+      end
+
+      # The output nodes of each lane's graph as the voice block gave them,
+      # until the lanes are prepared (see #prepare_lanes).
+      attr_reader :lane_roots
+
+      # True once plans and idle skipping are set up for the lanes for good.
+      def prepared?
+        @lane_roots.nil?
+      end
+
+      # Sets up idle skipping and the plans of the lanes' graphs, once: at
+      # the end of #initialize, or in a track's patch when its container has
+      # given the lanes' parameters their cells (Session::Container#adopt).
+      # A synth read before that (`synth(c) { ... }.bounce(1.bar)` in the
+      # patch) plays the numbers its code wrote, set up +early+: its
+      # container takes that down before it adopts the lanes
+      # (#release_lanes), and they are prepared again.
+      def prepare_lanes(early: false)
+        return self if prepared? || (early && @plans)
+
+        release_lanes
+        @lane_roots = nil unless early
+        skip_idle = @skip_idle
+        # (each lane's walk from #prepare_skipping, with the count of lanes
+        # whose preparations changed a graph when it was taken: reused for
+        # @lane_graphs below while no later lane changed one, instead of
+        # walking every lane again; load-lag-1)
+        walks = []
+        changes = 0
+        made = GraphNode::Tee.collect_branches {
+          @lanes.each_with_index do |outs, idx|
+            next unless skip_idle
+
+            g, changed = prepare_skipping(outs, @notes[idx])
+            changes += 1 if changed
+            walks[idx] = [g, changes] if g
+          end
+        }
+        # (those made for the lanes' cells since the lanes were built are the
+        # container's: #built_branches)
+        built_branches(made)
 
         # Every node of every lane's graph (see #unread_branch?)
         @lane_graphs = @lanes.each_with_index.map { |outs, idx|
@@ -419,22 +499,27 @@ module MB
         # every lane every buffer (see Plan::LaneGroup and
         # #setup_idle_skipping)
         @lane_groups = nil
-
-        @channels = @lanes.map(&:length).max
-        @done = Array.new(@lanes.length, false)
+        at = [@skip_position, @grid_offset]
         setup_idle_skipping(skip_idle)
-        @buf = nil
-        @channel_bufs = nil
-        @sampled = []
-        @frame = nil
+        @skip_position, @grid_offset = at if at[0]
+        self
+      end
 
-        @control_notes = Notes.new(@allocator.stream, sustain: false, sample_rate: @sample_rate) unless @output_controls.empty?
-        @gain = make_gain
-        @highpass = make_highpass(highpass)
-        @core_outputs = @channels > 1 || @output_controls.include?(:pan) ? Array.new(@channels) { |c| Output.new(self, c) } : nil
-        @final = make_pan
+      # Takes down the plans of lanes read before their container took them
+      # (#prepare_lanes), so the lanes' numbers can become cells.
+      def release_lanes
+        return unless @plans
 
-        @node_type_name = "Synth (#{@allocator.mono? ? 'mono' : "#{voices} voices"})"
+        catch_up_sleepers
+        @plans.each { |p| p&.uninstall }
+        @plans = @lane_graphs = @lane_groups = @shared_inputs = nil
+      end
+
+      # Notes Tee branches +made+ (a WeakMap, Tee.collect_branches) as made
+      # while building the lanes (see #unread_branch?), here and in the synth
+      # whose voice block built this one.
+      def built_branches(made)
+        [@built_branches, @outer_branches].each { |all| made.each { |b, v| all[b] = v } if all }
       end
 
       # A MIDI::ControlMap of the controllers this synth responds to: the
@@ -461,7 +546,7 @@ module MB
 
       # Every node of each lane's graph (an Array per lane; Tees included).
       def lane_graphs
-        @lane_graphs
+        @lane_graphs || @lanes.map { |outs| outs.flat_map { |o| o.graph(include_tees: true) }.uniq }
       end
 
       # Makes a live change to what +node+ of lane +idx+ reads (a cable
@@ -703,6 +788,7 @@ module MB
       # blocks sleeping (reverbs, FIR filters, tempo-following nodes:
       # NodeTraits; see #setup_idle_skipping).
       def skippable_lanes
+        prepare_lanes(early: true)
         @skippable.each_index.select { |idx| @skippable[idx] }
       end
 
@@ -715,6 +801,7 @@ module MB
 
       # The indices of the lanes being skipped right now.
       def skipped_lanes
+        prepare_lanes(early: true)
         @skipping.each_index.select { |idx| @skipping[idx] }
       end
 
@@ -787,6 +874,7 @@ module MB
       # The GraphNode::SubLanes of each lane that may sleep (in lane order;
       # see #setup_idle_skipping).
       def sub_lanes
+        prepare_lanes(early: true)
         @parts
       end
 
@@ -1494,6 +1582,7 @@ module MB
       # at a different note at 367/368 than at 800, and the note went to
       # another lane).
       def sample_lanes(count)
+        prepare_lanes(early: true) if @lane_roots # (read while its patch builds)
         @rendered_clock = MB::U.clock_now
         data = sample_lanes_whole(count)
         tap = @output_tap

@@ -654,6 +654,7 @@ module MB
             opts[:tuning] = src.tuning if src.tuning
             scope = Session.new(**opts)
             job.knobs.each do |name, value, sp|
+              next scope.knob(name, sp.choice(value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
               scope.knob(name, value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth)
             end
             scope

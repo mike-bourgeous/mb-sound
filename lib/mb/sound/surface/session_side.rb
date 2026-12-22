@@ -44,6 +44,14 @@ module MB
           def inspect = "#<Surface::Binding #{knob || "#{label} (#{bind ? 'unbound' : 'fixed'})"}>"
         end
 
+        # One page of a DESIGN section (UI::Inspect::Slots::Page) with its
+        # columns as Bindings (nil an empty one).
+        Columns = Data.define(:title, :seat, :voice, :bindings, :detail, :part, :drums, :nth) do
+          def initialize(detail: false, part: nil, drums: [].freeze, **) = super
+
+          def empty? = bindings.none?
+        end
+
         # Listening level positions: 0 is silence, else -48 dB..0 dB evenly
         # in dB.
         LEVEL_FLOOR_DB = -48.0
@@ -57,6 +65,8 @@ module MB
           @session = session
           @gatherer = UI::Inspect::Gatherer.new
           @sections = {}
+          @pages = {}
+          @rows = {}
           @voices = {}
           # (build knobs moved during a gesture: knob => the last value;
           # #preview on the link's thread, #commit on the mapper's worker)
@@ -82,19 +92,38 @@ module MB
         def track?(name) = UI::Inspect.track_names(session).include?(name&.to_sym)
 
         # { section => [Binding, ...] } of track +track+'s params the
-        # inspector shows, in its order (sections in signal order: source,
-        # filter, amp, mod, fx; params a knob drives only).  +voice+: a kit's
-        # drum voice, whose settings (and the kit's own) it narrows to
-        # (surface-kit-find-1); nil: every voice's.
-        def sections(track, voice: nil)
-          all = all_sections(track)
-          return all if voice.nil?
+        # inspector shows (UI::Inspect::SECTIONS): those on its pages, in
+        # their order, then those that can't turn.
+        def sections(track) = all_sections(track)
 
-          all.to_h { |sec, list| [sec, list.select { |b| (v = b.entry&.voice).nil? || v == voice }.freeze] }.reject { |_, l| l.empty? }
+        # { section => [Columns, ...] }: the pages of track +track+'s DESIGN,
+        # from the one table the inspector and keyboards read too
+        # (UI::Inspect::Slots).
+        def pages(track)
+          all_sections(track)
+          @pages[track] || {}
         end
 
-        # A kit track +track+'s drum voices (Symbols, the inspector's order),
-        # or [] for one without voices.
+        # The page of row +node+ (InspectInfo#nodes' index) of track
+        # +track+: [section, index], or nil.
+        def row_page(track, node)
+          all_sections(track)
+          @rows[track]&.[](node)
+        end
+
+        # Tells the controller layer what DESIGN's columns hold (keyboards on
+        # the track follow; Controls::ColumnFinder#show); +track+ nil when it
+        # shows none.
+        def show_page(track, page = nil, title = nil, names = nil)
+          session.controls.show_page(track, page, title, names) if session.respond_to?(:controls)
+        end
+
+        # What the session's keyboards' knobs and sliders hold, beside
+        # columns +names+ (Controls::Layer#column_lines).
+        def keyboard_lines(names) = session.respond_to?(:controls) ? session.controls.column_lines(names) : []
+
+        # A kit track +track+'s drum voices with rows in the inspector
+        # (Symbols, its order), or [] for one without voices.
         def voices(track)
           all_sections(track)
           @voices[track] || []
@@ -102,21 +131,29 @@ module MB
 
         # The settings named +param+ (a label, or a knob name's last part)
         # of every drum voice of kit track +track+, one Binding a voice,
-        # each labeled with its voice (`surface.across :decay`).
+        # each labeled with its voice and at its voice's seat, nil where the
+        # kit has none (`surface.across :decay`).
         def across(track, param)
           p = param.to_s
-          list = all_sections(track).values.flatten.select { |b| (v = b.entry&.voice) && b.entry.label.to_s == p }
-          by = list.group_by { |b| b.entry.voice }
-          # (labeled by voice in words: "high conga" shortens as words do,
-          # where "high_conga" lost its "high_" to the shared-prefix rule)
-          voices(track).filter_map { |v| (b = by[v]&.first) && b.with(label: v.to_s.tr('_', ' ')) }.freeze
+          list = []
+          (pages(track)[:source] || []).each do |c|
+            b = c.voice && c.bindings.find { |x| x && (x.entry ? x.entry.label.to_s : x.label) == p && !inner?(x.knob) } or next
+            # (labeled by voice in words: "high conga" shortens as words do,
+            # where "high_conga" lost its "high_" to the shared-prefix rule)
+            list[c.seat - 1] ||= b.with(label: c.voice.to_s.tr('_', ' '))
+          end
+          list.freeze
         end
+
+        # True if +name+ is the knob of a number inside the sound (a cell, no
+        # panel's).
+        def inner?(name) = !(k = name && session.knob_named(name)).nil? && !Session::Knobs.panel_knob?(k)
 
         # The drum voice of kit track +track+ that note +note+ plays (by the
         # General MIDI drum map the shipped kits follow), or nil.
         def voice_for_note(track, note)
-          v = Drums::TR808.voice_name(note)
-          v && voices(track).include?(v) ? v : nil
+          mine = (pages(track)[:source] || []).filter_map(&:voice).uniq
+          mine.find { |v| Sequence::Grid::GM_DRUMS[v] == note } || (v = Drums::TR808.voice_name(note)) && mine.include?(v) && v || nil
         end
 
         # A number that changes whenever the Session's MIDI inputs read an
@@ -146,10 +183,13 @@ module MB
           # the bind on, before its rebuild lands)
           graph = session.ui_graphs[track] || session.arrangement.idle_graph(track)
           patch = session.arrangement.tracks[track]&.patch
+          # (and until knobs come or go: an instrument's own that no row
+          # shows, a cable's amount)
+          n = session.knob_generation
           hit = @sections[track]
-          return hit[1] if hit && hit[0].equal?(graph) && hit[2].equal?(patch)
+          return hit[1] if hit && hit[0].equal?(graph) && hit[2].equal?(patch) && hit[3] == n
 
-          @sections[track] = [graph, gather_sections(track), patch]
+          @sections[track] = [graph, gather_sections(track), patch, n]
           @sections[track][1]
         end
 
@@ -165,59 +205,54 @@ module MB
           nil
         end
 
-        # { section => [[Binding, relevance, effect number], ...] } of track
-        # +track+ from the inspector's entries (UI::Inspect::Entry: one per
-        # setting, labels unique within a section, state, Param, relevance;
-        # surface-entries-1: one source with the inspector), plus the knobs
-        # a track's effect insert reads that no row shows (InspectInfo#
-        # insert_knobs: no entries of their own yet), each section ordered by
-        # relevance (1 first), then the inspector's order; TRACK FX keeps its
-        # effects together in chain order.
+        # Gathers track +track+'s #sections and #pages from the inspector's
+        # entries (UI::Inspect::Entry: one per setting, labels unique within
+        # a section, state, Param) and its Slots::Table: one source with the
+        # inspector, so the panes and the surface agree on which column is
+        # which param.  Knobs no row shows (an insert's read through
+        # arithmetic, an instrument's own) have no Entry.
         def gather_sections(track)
           info = @gatherer.call(session, { track: track })
+          @pages[track] = {}
           return {} unless info && info.track == track
 
           @voices[track] = info.voices
           entry_params = entry(track)&.params&.keys || []
-          out = Hash.new { |h, k| h[k] = [] }
-          seen = {}
+          by_id = {}
+          fixed = Hash.new { |h, k| h[k] = [] }
           info.nodes.each do |n|
             next unless n.section && UI::Inspect::SECTIONS.include?(n.section)
 
             filter = filter_of(n)
             n.entries.each do |e|
-              # (a knob two rows read shows once; settings by their id)
-              key = %i[live rebuild].include?(e.state) ? e.name : e.id
-              next if seen[key]
-
-              seen[key] = true
-              out[n.section] << [binding_of(e, filter, entry_params), e.relevance, n.link]
+              b = binding_of(e, filter, entry_params)
+              if b.knob || b.bind then by_id[e.id] = b
+              else fixed[n.section] << [n.section == :track_fx ? n.link || 0 : 0, b.label.split.last.to_s.match?(UI::Inspect::Slots::PHASE) ? 1 : 0, e.relevance, b]
+              end
             end
           end
-          info.insert_knobs.each do |kn, link|
-            next if seen[kn]
+          pages = info.slots.pages.transform_values { |list|
+            list.map { |p|
+              Columns.new(title: p.title, seat: p.seat, voice: p.voice, detail: p.detail, part: p.part, drums: p.drums, nth: p.nth, bindings: p.slots.map { |x|
+                next nil unless x
 
-            seen[kn] = true
-            leaf = ((Session::Name[kn].leaf rescue nil) || kn).to_s
-            k = session.knob_named(kn)
-            out[:track_fx] << [Binding.new(knob: kn, label: leaf, param: nil, default: k&.spec&.param, value: k&.latest_value), 1, link]
-          end
-          out.to_h { |sec, list|
-            # (oscillator phases last on their page: surface-friction-2, a
-            # house bass's SOURCE page was its two phases)
-            order = list.each_with_index.sort_by { |(b, rel, link), i| sec == :track_fx ? [link || 0, rel, i] : [phase?(b) ? 1 : 0, rel, i] }
-            [sec, order.map { |(b, _, _), _| b }.freeze]
-          }.then { |h| UI::Inspect::SECTIONS.filter_map { |sec| [sec, h[sec]] if h[sec] && !h[sec].empty? }.to_h }
+                (b = by_id[x.id]) ? (b.label == x.label ? b : b.with(label: x.label)) : knob_binding(x)
+              }.freeze)
+            }.freeze
+          }.freeze
+          @pages[track] = pages
+          @rows[track] = info.nodes.map { |n| (at = n.columns.each_value.min) && [n.voice || n.part ? :source : n.section, at[0] - 1].freeze }.freeze
+          UI::Inspect::SECTIONS.filter_map { |sec|
+            list = (pages[sec] || []).flat_map { |c| c.bindings.compact }.uniq { |b| b.knob || b.entry&.id }
+            list += fixed[sec].each_with_index.sort_by { |(link, phase, rel, _), i| [link, phase, rel, i] }.map { |(_, _, _, b), _| b }
+            [sec, list.freeze] unless list.empty?
+          }.to_h
         end
 
-        # Setting names that are a phase (an oscillator's start phase, a
-        # unison's, a stereo LFO's offset).
-        PHASE = /(\A|_)phase\z/
-
-        # True for a Binding whose setting is a phase (see PHASE): ranked
-        # last on its page.
-        def phase?(b)
-          b.label.to_s.split.last.to_s.match?(PHASE)
+        # The Binding of Slot +x+, a knob no row shows.
+        def knob_binding(x)
+          k = session.knob_named(x.name) or return nil
+          Binding.new(knob: x.name, label: x.label, param: nil, default: k.spec.param, value: k.latest_value)
         end
 
         # The unit entry +e+'s value shows in: its Param's, else the one its
@@ -340,7 +375,7 @@ module MB
         # gathers its pages again.
         def sections_changed?(track)
           hit = @sections[track] or return false
-          return true unless hit[2].equal?(session.arrangement.tracks[track]&.patch)
+          return true unless hit[2].equal?(session.arrangement.tracks[track]&.patch) && hit[3] == session.knob_generation
 
           graph = session.ui_graphs[track] || session.arrangement.idle_graph(track)
           !hit[0].equal?(graph)

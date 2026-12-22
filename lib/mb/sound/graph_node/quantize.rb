@@ -9,6 +9,12 @@ module MB
         # (each sample's value from that sample alone)
         node_traits memory: :none
 
+        # Declared parameters (live knobs M5; GraphNode::Declared).
+        include Declared
+        param :increment, -> { (0.0001..1.0).at(0.1) }, role: :tone, curve: :exp, place: 0, description: 'The size of a step (0: none)',
+          read: -> { @increment unless @increment == 0 }, write: ->(n) { @increment = n.is_a?(Knob::Reader) ? n : n.get_sampler; check_rate(@increment, 'increment') }
+        exempt :upstream, 'its input'
+
         # Sample rate (does not affect behavior of this node).
         attr_reader :sample_rate
 
@@ -94,11 +100,11 @@ module MB
         include Plan::Describable
 
         def plan_inputs
-          [@upstream]
+          [@upstream, (@increment if @increment.is_a?(Knob::Reader))].compact
         end
 
         def plan_unsupported_reason
-          return 'a moving increment' if @increment.respond_to?(:sample)
+          return 'a moving increment' if @increment.respond_to?(:sample) && !@increment.is_a?(Knob::Reader)
 
           nil
         end
@@ -107,7 +113,8 @@ module MB
           x = p[@upstream]
           return x if @increment == 0
 
-          p.unary(:round, p.div(x, @increment)) * @increment
+          step = @increment.is_a?(Knob::Reader) ? p[@increment] : @increment
+          p.unary(:round, p.div(x, step)) * step
         end
       end
     end

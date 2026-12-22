@@ -307,7 +307,16 @@ module MB
             raise Error, "#{param} of #{method} is a count (#{value}; read once while the patch builds): shown read-only, no knob"
           end
           nth = keys_of(roots, method, all: all).index(key) or raise Error, "#{method} isn't in the track's graph"
-          Target.new(kind: :call, call_name: method, nth: nth, key: key, slot: slot, param: param, value: value, document: nil, arg: arg, mode: mode)
+          Target.new(kind: :call, call_name: method, nth: nth, key: key, slot: slot, param: param, value: value, document: nil, arg: arg, mode: mode, range: range_in_call(call, arg))
+        end
+
+        # The range another argument of +call+ gives argument +arg+, or nil:
+        # a drift starts inside its own range (`drift(range: -0.0007..0.0007,
+        # from: 0)`), so a knob of -1..1 on it kept the track from building.
+        def range_in_call(call, arg)
+          return nil unless call.name == :drift && arg == :from
+          r = call.kwargs.fetch(:range, -1.0..1.0)
+          r if r.is_a?(Range) && [r.begin, r.end].all?(Numeric) && r.begin < r.end
         end
 
         # The Target for a drum kit voice's setting (editability-1, Note 15:
@@ -783,7 +792,7 @@ module MB
         def knob_ranged(t, range = nil)
           v = t.value
           return Param.musical_knob_range(v) if range.nil? && v.is_a?(Sequence::Duration)
-          Param.for_value(t.param, v, range || kit_range(t), method: t.call_name)
+          Param.for_value(t.param, v, range || kit_range(t) || t.range, method: t.call_name)
         end
 
         # True if +knobs+ ({ name => knob }, or nil) has knob +name+ at
@@ -986,13 +995,6 @@ module MB
         end
       end
 
-      # Binds a literal of track +name+'s patch to a new knob (see
-      # LiteralBinding; ArrangementMethods#bind is the console command),
-      # at +point+ (a LaunchPoint; the track's launch quantization by
-      # default).  +what+ is a document param's name (Symbol) or { method
-      # => param }; +nth+ which of the patch's calls of that method; +as+
-      # the knob's name; +range+ its range.  Returns the journal entry of
-      # the swap.
       # Why bind isn't needed for +what+ ({ method => param }) on track
       # +name+ when it is a designed track (a container) whose node made by
       # that method declares the param: the `turn` line that works now.
@@ -1009,24 +1011,36 @@ module MB
         "#{k.name.inspect} is live already (a designed sound's parameters turn without a bind): turn #{k.name.inspect}, #{GraphNode::Knob.number(k.latest_value)}"
       end
 
-      def bind_literal(name, what, nth: 0, as: nil, range: nil, point: LaunchPoint::NONE, fade: nil)
-        tr = tracks[name] or return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect}#{track_hint}"))
+      # Binds a literal of track +name+'s patch to a new knob (see
+      # LiteralBinding; ArrangementMethods#bind is the console command),
+      # at +point+ (a LaunchPoint; the track's launch quantization by
+      # default).  +what+ is a document param's name (Symbol) or { method
+      # => param }; +nth+ which of the patch's calls of that method; +as+
+      # the knob's name; +range+ its range.  Returns the journal entry of
+      # the swap.
+      #
+      # +saved+ is a set document's line (GraphIO::Loader): the track is as
+      # its own line just made it, whatever plays, and the knob is as saved,
+      # at any value; what can't be bound raises.
+      def bind_literal(name, what, nth: 0, as: nil, range: nil, point: LaunchPoint::NONE, fade: nil, saved: false)
+        refuse = ->(e) { saved ? raise(e) : MB::Sound.live_error(e) }
+        tr = tracks[name] or return refuse.(ArgumentError.new("No track #{name.inspect}#{track_hint}"))
         # (a designed track's declared parameters are live already: the
         # turn that works now, not a rebuild; live knobs M1a)
         if (live = live_param_line(name, what, nth))
-          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{live}"))
+          return refuse.(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{live}"))
         end
         unless tr.patch?
-          return MB::Sound.live_error(LiteralBinding::Error.new("#{name} plays a graph, not a patch: nothing to rebuild (track #{name.inspect} { |clip| ... } makes one)"))
+          return refuse.(LiteralBinding::Error.new("#{name} plays a graph, not a patch: nothing to rebuild (track #{name.inspect} { |clip| ... } makes one)"))
         end
         # (a track that isn't playing binds in the graph it will play, as
         # the inspector and a control surface show it: Arrangement#idle_graph;
         # its next launch plays the bound patch, nothing starts now)
         playing = @session.playing_after_queue?(name)
-        input = (playing && @session.ui_graphs[name]) || (!playing && idle_graph(name))
+        input = saved ? idle_graph(name) : (playing && @session.ui_graphs[name]) || (!playing && idle_graph(name))
         unless input
           why = playing ? "#{name} is about to start: bind it once it plays" : "#{name}'s patch doesn't build from its clip or a test note"
-          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}: #{why}"))
+          return refuse.(LiteralBinding::Error.new("bind #{name.inspect}: #{why}"))
         end
         roots = UI::Inspect.roots(input)
         doc = LiteralBinding.document(roots)
@@ -1041,7 +1055,7 @@ module MB
             (@session.knobs[what.values.first] || (LiteralBinding.find(roots, what.keys.first.to_sym, what.values.first, nth) rescue nil).nil?)
           follow = what.values.first
           unless @session.knobs[follow]
-            return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.keys.first}: #{follow.inspect}: no knob #{follow.inspect}#{GraphIO.suggest(follow, @session.knobs.keys)} (knob #{follow.inspect}, ... makes one)"))
+            return refuse.(LiteralBinding::Error.new("bind #{name.inspect}, #{what.keys.first}: #{follow.inspect}: no knob #{follow.inspect}#{GraphIO.suggest(follow, @session.knobs.keys)} (knob #{follow.inspect}, ... makes one)"))
           end
           what = what.keys.first.to_sym
         elsif what.is_a?(Symbol) && doc && doc.params.key?(what) && reads_knob?(roots, Session::Name.param(name, what))
@@ -1055,7 +1069,7 @@ module MB
           fits = ps.select { |n| (r = doc.params[n][:range]).is_a?(Range) && Param.magnitude(r.begin).to_f <= value && value <= Param.magnitude(r.end).to_f }
           ps = fits unless fits.empty?
           line = ps.length == 1 ? "bind #{name.inspect}, #{ps.first}: #{what.inspect}" : "bind #{name.inspect}, <param>: #{what.inspect} (params: #{ps.join(', ')})"
-          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{what.inspect} is a knob, not a param of #{doc.name} (did you mean #{line}?)"))
+          return refuse.(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{what.inspect} is a knob, not a param of #{doc.name} (did you mean #{line}?)"))
         end
         t =
           begin
@@ -1067,21 +1081,23 @@ module MB
               LiteralBinding.find_document(roots, what.to_sym)
             end
           rescue LiteralBinding::Error => e
-            return MB::Sound.live_error(e)
+            return refuse.(e)
           end
 
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
+        as ||= Session::Name.param(name, t.param) if saved
         kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: LiteralBinding.other_knobs(@session, tr)).first)).to_sym
-        default = LiteralBinding.knob_ranged(t, range)
         k = @session.knobs[kname]
-        if k && !follow && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
-          return MB::Sound.live_error(LiteralBinding::Error.new("knob #{kname.inspect} is at #{k.value}, not #{name}'s #{t.param} (#{Param.literal(default.default)}): give as: another name"))
+        range ||= k.spec.param.range if saved && k && !follow # (its line's: a range the bind gave, or one widened since)
+        default = LiteralBinding.knob_ranged(t, range)
+        if k && !follow && !saved && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
+          return refuse.(LiteralBinding::Error.new("knob #{kname.inspect} is at #{k.value}, not #{name}'s #{t.param} (#{Param.literal(default.default)}): give as: another name"))
         end
 
         # A test build with a stand-in knob first: the patch must build and
         # read the knob, else nothing changes
         t = bind_probe(name, tr, t, kname, default)
-        return MB::Sound.live_error(t) if t.is_a?(Exception)
+        return refuse.(t) if t.is_a?(Exception)
         # (a call inside a graph document: `preset` adopted the stand-in
         # knob into the session while the test built, so it is the knob;
         # ux-notes-1, the init voice's filter env)

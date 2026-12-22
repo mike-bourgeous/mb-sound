@@ -70,21 +70,23 @@ module MB
         # subject when it was issued (the state it would replace, for undo
         # if it is cancelled before it lands).  +reissued+ is the change an
         # undo or redo issued this cancelled change again as (see
-        # Undo#reissue_change).  +sound+ is [knob, value] for a turn a new
-        # sound queued to land with it, and for an undo's restore of a knob:
-        # what a line typed before it lands builds on
-        # (SoundEdits#landing_turn).  +cable+ is the member cable a `wire`
-        # line's change lands, prepared for it: canceled with it
-        # (#drop_queued).  +restores+ is the change whose +before+ an undo of
-        # the session key puts back (KeyChanges#planned_key_at reads the key
-        # it will bring while both still wait).  +known_at+ is, for a change
-        # a replayed take line made, where the line was typed ([epoch,
-        # position]): the line runs ahead of it, and what read the queue
-        # ahead live before then didn't know the change
-        # (KeyChanges#planned_key_at).
+        # Undo#reissue_change).  +sound+ is a SoundEdits::Landing for a turn a
+        # new sound queued to land with it, and for an undo's restore of a
+        # knob: what a line typed before it lands builds on
+        # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
+        # was built for (Session#built_clip).  +knob+ is the knob a turn moves
+        # or a cable leaves: its name may be another's by the time it lands, or
+        # nobody's.  +cable+ is the member cable a `wire` line's change lands,
+        # prepared for it: canceled with it (#drop_queued).  +restores+ is the
+        # change whose +before+ an undo of the session key puts back
+        # (KeyChanges#planned_key_at reads the key it will bring while both
+        # still wait).  +known_at+ is, for a change a replayed take line made,
+        # where the line was typed ([epoch, position]): the line runs ahead of
+        # it, and what read the queue ahead live before then didn't know the
+        # change (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :cable, :restores, :known_at,
+          :reissued, :sound, :clip, :knob, :cable, :restores, :known_at,
           keyword_init: true
         )
 
@@ -95,7 +97,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :record, :stop_record, :pause, :play_on, :compare, :wire_param, :unwire_param, :cable_on].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :compare, :wire_param, :unwire_param, :cable_on].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -151,8 +153,10 @@ module MB
         # (see Take).
         #
         # With +hold+ (a Warming::WarmHold), the change waits in the queue
-        # until the hold is released, even if its time comes first.
-        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, restores: nil, &action)
+        # until the hold is released, even if its time comes first; with
+        # +follows+ (a queued Change), until that has landed, no earlier than
+        # it.
+        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, knob: nil, restores: nil, &action)
           raise IOError, 'Session is closed' if @closed
           raise ArgumentError, 'Pass a block to apply the change' unless action
 
@@ -192,7 +196,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
+                           follows: follows, knob: knob, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,
@@ -219,6 +223,7 @@ module MB
               c.time = pos if time.nil? || time < pos
               queue_change(c)
             end
+            lead_landings(c) if graph && START_KINDS.include?(kind)
           }
 
           Session.note_command_change(self, c)
@@ -257,11 +262,13 @@ module MB
           cancelled, kept = @render_lock.synchronize {
             list = @changes.select { |c| c.subject == subject && (kind.nil? || c.kind == kind) }
             own, mine = list.partition { |c| c.entry&.source == :set }
+            # (what lands with a start goes with it)
+            mine += @changes.select { |c| landing?(c) && mine.any? { |x| x.equal?(c.follows) } }
             drop_queued(mine)
             [mine, own]
           }
           push_step(label, [], [], cancelled: cancelled) unless cancelled.empty?
-          [cancelled.map(&:entry), kept.map(&:entry)]
+          [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry), kept.map(&:entry)]
         end
 
         # Takes +list+ out of the queue, canceled: every cancel passes here
@@ -384,6 +391,14 @@ module MB
           !f.nil? && @changes.include?(f)
         end
 
+        # True if a warm-up holds queued change +c+, or the start it follows.
+        def warm_held?(c)
+          h = c.hold
+          return true if !h.nil? && !h.released?
+          f = c.follows
+          !f.nil? && @changes.any? { |x| x.equal?(f) } && warm_held?(f)
+        end
+
         # Applies queued changes whose time is before +to+, each on its
         # exact sample.  Called by #process_buffer with the render lock held,
         # after scheduled blocks run (they may queue changes for this
@@ -408,8 +423,19 @@ module MB
               next
             end
             @changes.delete_at(i)
+            # (what follows it was passed over while it was held: from the
+            # start of the queue again, once it has landed)
+            followed = false
+            if i > 0
+              @changes.each do |x|
+                next unless x.follows.equal?(c)
+                followed = true
+                x.time = c.time if x.time < c.time
+              end
+            end
             idx = MB::M.max(Sequence::Transport.frame_at(c.time, from, per_sample), 0)
             commit_change(c, land_pos: MB::M.max(c.time, from), land_frame: @frame + idx, commits: stamp(from, frame: @frame), immediate: false)
+            i = 0 if followed
           end
         end
 

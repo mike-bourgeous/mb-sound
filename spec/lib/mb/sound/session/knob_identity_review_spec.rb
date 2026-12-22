@@ -36,7 +36,7 @@ RSpec.describe('inner knob identity (K40): review 2', :aggregate_failures) do
   # +text+ as format 36 wrote it: no written:, and each new path of
   # +renames+ ({ new => old }) by its old name (all at once).
   def as_format_36(text, renames = {})
-    t = text.sub(/^graph 37,/, 'graph 36,').gsub(/, written: [\d.e+-]+$/, '')
+    t = text.sub(/^graph \d+,/, 'graph 36,').gsub(/, written: [\d.e+-]+$/, '')
     renames.each_with_index { |(n, _), i| t = t.gsub(n, "@R#{i}@") }
     renames.each_with_index { |(_, o), i| t = t.gsub("@R#{i}@", o) }
     t
@@ -238,7 +238,7 @@ RSpec.describe('inner knob identity (K40): review 2', :aggregate_failures) do
       it "keeps one knob per wire, and its turn reaches both sums and the printed code (read first: #{rf})" do
         s = build(rf)
         c = s.container?(:x)
-        saws = c.entries.keys.grep(/saw/)
+        saws = c.entries.keys.grep(/saw\.level/)
         expect(saws.length).to eq(1), saws.inspect
         MB::Sound::Session.with_context(session: s) { s.turn(:"x/#{saws.first}", 0.9, smooth: 0) }
         2.times { s.process_buffer }

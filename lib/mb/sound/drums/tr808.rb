@@ -22,8 +22,8 @@ module MB
       #
       # Every voice also takes +accent:+ (dB louder for a grid X than an x,
       # or for MIDI velocity 127 than 64; see Drums.accented) and
-      # +velocity_curve:+ (:grid or :midi, chosen from the source by
-      # default).
+      # +velocity_curve:+ (:grid or :midi, or :source, the default, by what
+      # plays).
       #
       # Examples:
       #     TR808.kick(grid(16, 'X..x..x...x.x...').loop, tune: 48, decay: 1.5)
@@ -137,7 +137,7 @@ module MB
         # source) tunes PITCHED voices by each hit's pitch mark; +reversed+
         # (Drums.reversed?) plays reverse-marked hits as a swell
         # (MIDI::Transform::Swell: the 808 has nothing to play backwards).
-        def voice(name, source, accent: DEFAULT_ACCENT, velocity_curve: nil, choke: nil, metal: nil, skip_idle: true, pitched: false, reversed: false, **knobs)
+        def voice(name, source, accent: DEFAULT_ACCENT, velocity_curve: nil, choke: nil, metal: nil, skip_idle: true, pitched: false, reversed: false, accents: nil, **knobs)
           key = voice_name(name) || raise(ArgumentError, "Unknown TR-808 voice #{name.inspect} (voices: #{VOICES.keys.join(', ')})")
           k = Drums.knobs(key, VOICES[key], knobs)
 
@@ -157,7 +157,7 @@ module MB
           velocity_curve ||= Drums.velocity_curve(source.is_a?(Array) ? source : [source])
           tap = Voice::Tap.new('trigger')
           inputs = [[trigger_source.(source, reversed), tap]]
-          trigger = Drums.accented(tap, accent, curve: velocity_curve)
+          trigger = Drums.accented(tap, accent, curve: velocity_curve, shared: accents)
           # (a hit's pitch mark tunes the voice, through a Tap the voice
           # fills like the trigger: one Notes source only)
           tuned = k
@@ -264,9 +264,14 @@ module MB
 
           # Shared metal bank for voices with the same (numeric) tune
           banks = {}
-          metal_for = ->(knobs, voice_key) {
-            tune = knobs.fetch(:tune, VOICES[voice_key][:tune])
-            tune.is_a?(Numeric) ? (banks[tune.to_f] ||= metal(tune)) : nil
+          metal_tune = ->(v) { settings.fetch(v, {}).fetch(:tune, VOICES[v][:tune]) }
+          # (the bank that two or three of them share, built or not, is the
+          # kit's: named alike in every scene, #kit_part, and the others keep it
+          # when one's tune becomes a knob; a bank for one is that voice's)
+          shared_tune, sharing = %i[closed_hat open_hat cymbal].map(&metal_tune).grep(Numeric).tally.max_by(&:last)
+          metal_for = ->(voice_key) {
+            tune = metal_tune.(voice_key)
+            tune.is_a?(Numeric) ? (banks[tune.to_f] ||= metal(tune).tap { |m| m.kit_part = KIT_PARTS[0] if sharing > 1 && tune == shared_tune }) : nil
           }
 
           # The open hat's choke reads the closed hat's notes through its own
@@ -278,13 +283,15 @@ module MB
           seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
           pitched = Drums.pitched?(source)
           reversed = Drums.reversed?(source)
+          velocity_curve = nil if velocity_curve == :source
+          accents = AccentCurve.for(accent, velocity_curve, Drums.velocity_curve(source))
           voices = {}
           VOICES.each_key.with_index do |v, idx|
             next unless sources.key?(v)
 
             knobs = settings.fetch(v, {})
-            opts = { accent: accent, velocity_curve: velocity_curve, skip_idle: skip_idle, pitched: pitched, reversed: reversed }.merge(knobs)
-            opts[:metal] = metal_for.(knobs, v) if [:closed_hat, :open_hat, :cymbal].include?(v)
+            opts = { accent: accent, velocity_curve: velocity_curve, skip_idle: skip_idle, pitched: pitched, reversed: reversed, accents: accents }.merge(knobs)
+            opts[:metal] = metal_for.(v) if [:closed_hat, :open_hat, :cymbal].include?(v)
             opts[:choke] = choke_sources.(sources[:closed_hat]) if v == :open_hat && sources[:closed_hat]
             voices[v] = MB::Sound.with_seed(seed + 1 + idx) { voice(v, sources[v], **opts) }
           end
@@ -294,7 +301,7 @@ module MB
             # play it as if built for it (see Kit#plays_clip?)
             clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
             Kit.new(voices, machine: :tr808, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: Drums.flams?(source),
-                            pitched: pitched, reversed: reversed, design_voices: machine.names, tune: tune)
+                            pitched: pitched, reversed: reversed, design_voices: machine.names, tune: tune, accent_curve: accents)
           else
             GraphNode::Channels.new(voices.values, names: voices.keys).named('tr808 outputs')
           end
@@ -419,11 +426,16 @@ module MB
 
           # The kick's click: the trigger through a lowpass whose cutoff
           # (400 Hz × 16 ** +tone+) and height rise with +tone+, times
-          # +amount+ (a number or node; 1 is the kick's).
-          def kick_click(t, tone, amount = 1)
-            height = 0.35 + 0.5 * tone
-            height = height * amount unless amount.is_a?(Numeric) && amount == 1
-            (t * height).filter(:lowpass, cutoff: Drums.exp2(tone * 4) * 400, quality: 0.7)
+          # +amount+ (a number or node; 1 is the kick's).  +cells+ (a
+          # GraphNode::BuilderSection) works its numbers out where they are
+          # settings of a builder's.
+          def kick_click(t, tone, amount = 1, cells: nil)
+            work = ->(*v, &b) { cells ? cells.derive(*v, &b) : b.(*v) }
+            height = work.(tone, amount) { |x, a|
+              h = 0.35 + 0.5 * x
+              a.is_a?(Numeric) && a == 1 ? h : h * a
+            }
+            (t * height).filter(:lowpass, cutoff: work.(tone) { |x| Drums.exp2(x * 4) * 400 }, quality: 0.7)
           end
 
           # Two pinged heads (+tune+ and 1.86 × +tune+; +tone+ shifts the

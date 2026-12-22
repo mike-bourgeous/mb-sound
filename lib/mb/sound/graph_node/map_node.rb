@@ -408,6 +408,8 @@ module MB
         param :base, ->(n) { n.base_declaration }, role: :mod, place: 0, description: 'The value the source moves around'
         param :amount, ->(n) { n.amount_declaration }, role: :mod, off: 0.0, place: 1, description: 'How far the source moves it'
 
+        exempt :curve, "the amount's unit: along another curve the same amount is another distance"
+
         # The base: a number or a sampler branch.
         def base = @base
 

@@ -31,6 +31,15 @@ module MB
         include SampleRateHelper
         node_traits memory: :none
 
+        # Declared parameters (live knobs M5; GraphNode::Declared), once a
+        # block: the ends of its range in Hz (a turned note is that
+        # frequency from then on, whatever the tuning does).
+        include Declared
+        param :low, -> { (10.0.hz..20000.0.hz).at(100.0.hz) }, role: :pitch, deliver: true, place: [0, 0], description: 'Lowest frequency',
+          read: -> { @given[0] }, write: ->(v) { turn_end(0, v) }
+        param :high, -> { (10.0.hz..20000.0.hz).at(200.0.hz) }, role: :pitch, deliver: true, place: [0, 1], description: 'Highest frequency',
+          read: -> { @given[1] }, write: ->(v) { turn_end(1, v) }
+
         # The OctaveFold (the range and its rules).
         attr_reader :fold
 
@@ -45,14 +54,28 @@ module MB
           @tuning = @fold.notes? ? MB::Sound.tuning : nil
           @tuning_note = nil
           @tuning_frequency = nil
-          @lo, @hi = @fold.hz_bounds(@tuning || MB::Sound.tuning)
+          @given = @fold.hz_bounds(@tuning || MB::Sound.tuning)
+          @turned = [nil, nil]
           @exclusive = @fold.exclusive?
+          set_bounds(@given)
           @out = nil
           @node_type_name = "within(#{@fold})"
         end
 
         def sources
           { input: @source }
+        end
+
+        # Call +c+ with an end that turned as its frequency, for printing
+        # (Session::Container).
+        def print_setting_call(c, values)
+          return nil unless c.name == :within && c.args[0].is_a?(Range)
+          r = c.args[0]
+          was = %i[low high].map { |n| cell_of(n)&.cell&.written }
+          fit_pair(values, :low, :high, *was) { |lo, hi| lo.nil? || hi.nil? || lo <= hi }
+          low = turned_value(values, :low)
+          high = turned_value(values, :high)
+          c.dup.tap { |d| d.args = [Range.new(low ? low.hz : r.begin, high ? high.hz : r.end, r.exclude_end?)] }
         end
 
         def sample(count)
@@ -63,7 +86,7 @@ module MB
           update_bounds if @tuning
           n = data.length
           @out = Numo::SFloat.zeros(n) if @out.nil? || @out.length != n
-          Kernels.octave_fold(data, @out, @lo, @hi, @exclusive)
+          Kernels.octave_fold(data, @out, @lo, @hi, @exclusive && @hi > @lo)
         end
 
         def to_s
@@ -103,7 +126,19 @@ module MB
 
           @tuning_note = @tuning.note
           @tuning_frequency = @tuning.frequency
-          @lo, @hi = @fold.hz_bounds(@tuning)
+          set_bounds(@fold.hz_bounds(@tuning))
+        end
+
+        # A high end below the low one is the low one.
+        def set_bounds(ends)
+          @lo = @turned[0] || ends[0]
+          @hi = [@turned[1] || ends[1], @lo].max
+        end
+
+        def turn_end(i, hz)
+          return if hz == (@turned[i] || @given[i])
+          @turned[i] = hz
+          set_bounds(@fold.hz_bounds(@tuning || MB::Sound.tuning))
         end
       end
 

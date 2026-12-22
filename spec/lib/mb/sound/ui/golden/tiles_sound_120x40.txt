@@ -10,8 +10,8 @@
 ─ LIBRARY ──────────── 6 ─┤ softclip       stereo                        │  saws.lp4(knob(:cut), resonance:        more
 inst fx kit seq     → bass│▸FX ───────────────────────────────────────── ├─ RENDER ───────────────────────────────── 7 ─
 / find (in: NAV l)        │▸highpass ×2    post-amp EQ  stereo  cut 150 …│bass  -22.2 LUFS  peak -11.2  rms -20.8  fi…
-▸●dnb_reese    dnb bass   │  cutoff     150 Hz                           │ 0.2┤⠄⠄⠄⠄⠄⢄⣄⠴⠞⠍⠝⠖⠤⣄⠄⠄⠄⠄⠄⠄⠬⠄⠄⠄⠄⠄⠄⠄⠄⠄⠬⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄
-  dnb_sub      dnb bass s…│  quality    0.7                              │    │  ⣀⠤⠚⠉    ⠅  ⠈⠉⠲⢤⣀  ⠨         ⠨
+▸●dnb_reese    dnb bass   │    cutoff     150 Hz                         │ 0.2┤⠄⠄⠄⠄⠄⢄⣄⠴⠞⠍⠝⠖⠤⣄⠄⠄⠄⠄⠄⠄⠬⠄⠄⠄⠄⠄⠄⠄⠄⠄⠬⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄
+  dnb_sub      dnb bass s…│    quality    0.7                            │    │  ⣀⠤⠚⠉    ⠅  ⠈⠉⠲⢤⣀  ⠨         ⠨
   glass_keys   keys bright│                                              │ 0.0┤⠖⠏⠅⠄⠄⠄⠄⠄⠄⠄⠅⠄⠄⠄⠄⠄⠄⠌⠕⠦⢬⡄⠄⠄⠄⠄⠄⠄⠄⠄⠬⠄⠄⠄⠄⠄⠄⣤⠤⠄⠄
   init         init       │plumbing hidden (p shows it)                  │    │          ⠅         ⠨⠉⠑⠲⣄⡀    ⠨  ⣀⡴⠒⠉⠁
   jungle_reese jungle bass├─ PREVIEW ──────────────────────────────── 8 ─┤-0.2┤⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠇⠂⠂⠂⠂⠂⠂⠂⠂⠂⠪⠂⠂⠂⠂⠊⠛⠦⢆⣢⠮⠖⠋⠂⠂⠂⠂⠂⠂⠂⠂

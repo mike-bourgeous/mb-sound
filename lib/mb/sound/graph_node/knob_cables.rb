@@ -25,7 +25,8 @@ module MB
         # (`update!`; a cable written in code is a map node instead).
         class Cable
           attr_reader :name, :source, :amount, :curve
-          attr_accessor :defined
+          # +wired+ is its number in the order its knob's cables were wired.
+          attr_accessor :defined, :wired
 
           def initialize(name:, source:, amount:, curve:, defined: false)
             @name = name.to_sym
@@ -107,6 +108,10 @@ module MB
           # reader the same (Knob::MemberCable moves each member's).
           def member? = false
 
+          # (its `wire` line was canceled, as MemberCable#cancel!: nothing of it
+          # is anywhere yet)
+          def cancel! = self
+
           # The amount in its units ("1.0 oct", "3.0 dB", "800.0").
           def amount_text
             n = Knob.number(amount_value)
@@ -155,6 +160,7 @@ module MB
           # being built on another thread finds it waiting or listed)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
+            cable.wired ||= (@cables_wired = (@cables_wired || 0) + 1)
             @cables = (@cables || []) + [cable]
             cables_changed
           }
@@ -187,6 +193,43 @@ module MB
           }
           c.detach! if c.member?
           c
+        end
+
+        # Takes +cable+ off the knob with the sound it moved (another
+        # instrument on its track: Session::SoundEdits#drop_cables), returning
+        # its #cable_state for #put_back_cable, or nil when it isn't here.  A member cable stays wired in the voices of the
+        # graph that leaves, which rings out with it and comes back with it.
+        def set_aside_cable(cable)
+          @lock.synchronize {
+            was = cable_state(cable) or return nil
+            @cables = @cables.reject { |c| c.equal?(cable) }
+            @cables = nil if @cables.empty?
+            cables_changed
+            was
+          }
+        end
+
+        # Puts +cable+ back as #set_aside_cable took it off (+was+), among the
+        # others in the order they were wired.
+        def put_back_cable(cable, was)
+          on, defined, muted = was
+          later = @lock.synchronize {
+            next if @cables&.any? { |c| c.equal?(cable) || c.name == cable.name }
+            cable.muted = !!muted
+            cable.on = on
+            cable.defined = defined
+            @cables = ((@cables || []) + [cable]).sort_by { |c| c.wired || 0 }
+            cables_changed
+            @cables.drop_while { |c| !c.equal?(cable) }.drop(1)
+          }
+          # (listed first, and in its place among them: #restore_cables)
+          cable.attach!(inside: later || []) if cable.member? && !cable.attached?
+          self
+        end
+
+        # The state of +cable+ here ([on?, defined?, muted?]), or nil.
+        def cable_state(cable)
+          @cables&.any? { |c| c.equal?(cable) } ? [cable.on?, cable.defined, cable.muted?] : nil
         end
 
         # The cable named +cname+, or nil.
@@ -228,6 +271,7 @@ module MB
           b = @cables&.reject(&:member?)
           @broadcast = b.nil? || b.empty? ? nil : b
           @span_frame = nil
+          wake
         end
 
         # +out+ (a span's value: a Float or a frozen buffer) moved by the

@@ -57,27 +57,53 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
     end
   end
 
-  # (one voice's LFO has its range on the filter's knob and cable; what
-  # plays right that way keeps doing so)
-  it 'is given another range or rebuilt as before where one voice reads it' do
-    line = ->(cells, *lines) {
+  it 'has its range, or the last one given, for one voice and an effect behind it' do
+    [->(l) { l }, ->(l) { l.at(400..1200) }, ->(l) { l.at(300..900) }].each do |reader|
+      patch = ->(c) { l = lfo.(); voices.(c, 1) { l }.lp4(reader.(l)) }
+      script = render(patch, cells: false)
+      [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
+    end
+  end
+
+  # (one reader: its range is the filter's knob and cable)
+  it 'is read by another track with the range it has, or the one given there' do
+    MB::Sound::Plan.enabled = false
+    riff = MB::Sound.seq(MB::Sound::A2).n4.loop
+    { ->(q) { q } => 400..1200, ->(q) { q.at(400..1200) } => 400..1200, ->(q) { q.at(0.2..0.9) } => 0.2..0.9, ->(q) { q.at(0.5) } => -0.5..0.5,
+      ->(q) { q.gain(0.5) } => 200..600, ->(q) { q.at(-1..1).at(3..4) } => 3..4 }.each do |reader, range|
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+      heard = []
+      MB::Sound::Session.with_context(session: s) do
+        l = lfo.()
+        MB::Sound.track(:x, riff) { |c| voices.(c, 1) { l } }
+        MB::Sound.track(:y, riff) { |c| voices.(c, 1) { 900 } * reader.(l).proc { |b| heard << b[0].to_f; b } }
+        MB::Sound.bg(:y)
+        60.times { s.process_buffer }
+      end
+      expect(heard.minmax).to match([be_within((range.end - range.begin) * 0.05).of(range.begin), be_within((range.end - range.begin) * 0.05).of(range.end)])
+    ensure
+      s&.close
+    end
+  end
+
+  it 'keeps its range when the track that has it is built again' do
+    riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
+    l = nil
+    patch = ->(c) { voices.(c, 1) { l } }
+    renders = [true, false].map { |cells|
       MB::Sound::Session::Containers.every_track = cells
       MB::Sound.rewind
       MB::Sound.seed(1)
+      l = lfo.()
       out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
       s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
-      riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
-      l = 2.hz.lfo
-      MB::Sound::Session.with_context(session: s) { lines.each { |f| MB::Sound.track(:x, riff) { |c| voices.(c, 1) { f.(l) } } }; MB::Sound.bg(:x, riff) }
+      MB::Sound::Session.with_context(session: s) { 2.times { MB::Sound.track(:x, riff, &patch) }; MB::Sound.bg(:x, riff) }
       60.times { s.process_buffer }
       s.close
       Numo::DFloat.cast(out.captured[0])
     }
-    { 'a new range before it plays' => [->(l) { l.at(400..1200) }, ->(l) { l.at(200..800) }],
-      'two ranges in the patch, built twice' => [->(l) { l.at(-1..1).at(400..1200) }] }.each do |what, lines|
-      expect { @track = line.(true, *lines) }.not_to raise_error, what
-      expect(@track.abs.max).to be > 0.01, what
-    end
+    expect((renders[0] - renders[1]).abs.max).to be < 1e-3
   end
 
   # (a plan that fused the oscillator before its port was used ran it twice)
@@ -91,5 +117,24 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
         end
       end
     end
+  end
+
+  # (its cutoff has no knob: the LFO's range is the LFO's)
+  it 'loads a set whose lines turn or wire what the sound no longer has, saying which it left out' do
+    session = -> { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800) }
+    a, b = session.(), session.()
+    text = MB::Sound::Session.with_context(session: a) {
+      MB::Sound.track(:x, MB::Sound.seq(MB::Sound::A2).n4.loop) { |c| l = lfo.(); voices.(c) { l } }
+      MB::Sound::GraphIO.dump(a.arrangement, name: 'q')
+    }
+    load = ->(line) { MB::Sound::Session.with_context(session: b) { MB::Sound::GraphIO.load("#{text}\n#{line}\n", session: b) } }
+    ['turn :"x/lp4/cutoff", 0.3.hz.lfo.at(300..900)', 'wire :"x/lp4/cutoff", :velocity, 1.oct'].each do |line|
+      expect { load.(line) }.to output(%r{x/lp4/cutoff: the set's #{line[/\w+/]} line names no knob of the sound: not applied}).to_stdout
+      expect(b.arrangement.tracks).to include(:x)
+    end
+    expect { load.('wire :"x/lp4/resonance", :velocity, :nonsense') }.to raise_error(MB::Sound::GraphIO::LoadError)
+  ensure
+    a&.close
+    b&.close
   end
 end

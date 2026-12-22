@@ -102,6 +102,7 @@ module MB
 
           def sample_rate=(rate)
             @inputs.each { |i| i.sample_rate = rate }
+            time_sources.each_value { |s| s.sample_rate = rate if s.sample_rate != rate }
             @sample_rate = rate.to_f
             @params = nil
           end
@@ -124,6 +125,18 @@ module MB
           def reset_state
             @state = Numo::DFloat.zeros(@detectors * 4)
             self
+          end
+
+          # Other amounts and times from the next block on
+          # (GraphNode#transients' live settings); an amount that is a node
+          # stays.
+          def turn(attack:, sustain:, attack_time:, sustain_time:, release:)
+            @attack = amount(attack, 'attack') if @attack.is_a?(Float)
+            @sustain = amount(sustain, 'sustain') if @sustain.is_a?(Float)
+            @attack_time = attack_time
+            @sustain_time = sustain_time
+            @release = release
+            @params = nil
           end
 
           # Settings as the kernel reads them (see FastDynamics.transient).

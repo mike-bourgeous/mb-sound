@@ -47,6 +47,10 @@ module MB
       # semitones with the stream's bend range (MIDI::Event#bend_semitones)
       # or a fixed range.
       class Bend < ChannelNode
+        declare_smooth
+        param :range, -> { (0.0..48.0).at(2.0) }, role: :pitch, place: { nil => nil }, deliver: true, description: 'Semitones at full bend',
+          read: -> { @range.is_a?(Numeric) ? @range : nil }, write: ->(v) { @range = v.to_f }
+
         # The output unit: nil for -1..1, :stream for semitones with the
         # stream's bend range, or a number of semitones for full bend.
         attr_reader :range
@@ -109,6 +113,9 @@ module MB
       # except values between 7-bit steps (a clip's fitted controller lane
       # sends Float values; midi-import-1), which keep their fraction.
       class Control < ChannelNode
+        declare_smooth
+        exempt :spec, 'the controller and its range: what a knob declares'
+
         # Controllers reset by reset all controllers (RP-15): modulation,
         # expression (to its default, 127), and the pedals 64 to 69.
         RESET_CONTROLLERS = [1, 11, 64, 65, 66, 67, 68, 69].freeze
@@ -165,6 +172,16 @@ module MB
       # Increment/Decrement steps moving it 1/128 of the range each.
       # Reset all controllers leaves it where it is.
       class ParamControl < ChannelNode
+        declare_smooth
+        param :low, ->(n) { n.range_bounds.at(n.range.begin) }, role: :mod, place: { nil => nil }, deliver: true, description: 'Value at the bottom of the controller',
+          read: -> { @range.begin }, write: ->(v) { move_range(v.to_f..@range.end) }
+        param :high, ->(n) { n.range_bounds.at(n.range.end) }, role: :mod, place: { nil => nil }, deliver: true, description: 'Value at the top of the controller',
+          read: -> { @range.end }, write: ->(v) { move_range(@range.begin..v.to_f) }
+        option :curve, -> { MB::Sound::Param::CURVES.values.uniq }, role: :mod, place: { nil => nil }, description: 'How values run between them',
+          read: -> { @scale }, write: ->(c) { @curve = c; @scale = MB::Sound::Param::CURVES[c]; move_range(@range) }
+        exempt :default, 'the value until the controller first moves'
+        exempt :param, 'which controller, not a number'
+
         # Controllers that carry RPNs and NRPNs (Data Entry, Increment,
         # Decrement, and the selections), never learned as themselves.
         CARRIERS = [6, 38, 96, 97, 98, 99, 100, 101].freeze
@@ -196,8 +213,7 @@ module MB
           @range = range.begin.to_f..range.end.to_f
           @param = MIDI::ParamNumber.of(param)
           d = default.nil? ? @range.begin : default.to_f
-          @default_position = MB::Sound::Param::Scale.position(d, @range.begin, @range.end, @scale).to_f.clamp(0.0, 1.0)
-          @default_position = 0.0 unless @default_position.finite?
+          @default_position = value_position(d)
           @position = @default_position
           @value = position_value(@position)
           @plan_relevance_key = nil
@@ -224,7 +240,19 @@ module MB
           []
         end
 
+        # How far a hand moves the ends of the range.
+        def range_bounds
+          m = [@range.begin.abs, @range.end.abs, 0.5].max * 2
+          (@range.begin < 0 || @range.end < 0 ? -m : 0.0)..m
+        end
+
         private
+
+        # Values run over +range+ from the next block on.
+        def move_range(range)
+          @range = range
+          @value = position_value(@position)
+        end
 
         def level
           @value
@@ -280,8 +308,35 @@ module MB
           d&.pair(p.number)
         end
 
+        # Where the :exp curve starts, as a share of the range's larger end,
+        # for an end at 0: 60 dB below it, since there is no such curve
+        # from 0.
+        EXP_FLOOR = 1e-3
+
+        # The value at position +pos+, whichever of the ends and the curve
+        # was turned first: a range from 0 rises from EXP_FLOOR, and one
+        # across 0 bends the same way over its span.
         def position_value(pos)
-          MB::Sound::Param::Scale.value(pos.to_f, @range.begin, @range.end, @scale).to_f
+          lo, hi, by = curve_ends
+          MB::Sound::Param::Scale.value(pos.to_f, lo, hi, @scale).to_f + by
+        end
+
+        # The position of value +v+ (the inverse), within 0..1.
+        def value_position(v)
+          lo, hi, by = curve_ends
+          p = MB::Sound::Param::Scale.position(v - by, lo, hi, @scale).to_f
+          p.finite? ? p.clamp(0.0, 1.0) : 0.0
+        end
+
+        # The ends the curve runs between, and what is added to it.
+        def curve_ends
+          lo = @range.begin
+          hi = @range.end
+          return [lo, hi, 0.0] if @scale != :exp || (lo * hi > 0 && lo.finite? && hi.finite?)
+          return [1.0, 1.0, lo - 1.0] if lo == hi
+          span = hi - lo
+          return [span * EXP_FLOOR, span * (1 + EXP_FLOOR), lo - span * EXP_FLOOR] if lo * hi < 0
+          lo == 0 ? [hi * EXP_FLOOR, hi, 0.0] : [lo, lo * EXP_FLOOR, 0.0]
         end
 
         def reset?
@@ -294,6 +349,8 @@ module MB
 
       # Channel pressure (aftertouch), 0..1 (see Notes#pressure).
       class Pressure < ChannelNode
+        declare_smooth
+
         def initialize(stream, sample_rate: 48000, smooth: nil)
           super(stream, sample_rate: sample_rate)
           smooth_with(smooth, :control)

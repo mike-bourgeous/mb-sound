@@ -61,6 +61,7 @@ module MB
         # the code wrote one: house_bass's `env: { decay: 3.n16 }`).
         def value(entry, name, v, inner: false)
           return v if v.is_a?(Numeric) && v.real?
+          return v if v.is_a?(Symbol) || v == true || v == false # (an option's choice)
           return v if v.is_a?(MB::Sound::Interval) || v.is_a?(MB::Sound::Pitch)
           return v if inner && v.is_a?(MB::Sound::Sequence::Duration)
           raise ArgumentError, "#{entry.head_path}.with(#{name}: ...) takes a number or a unit value (900.hz, -6.db, 0.5.oct; got #{v.inspect})"
@@ -164,6 +165,7 @@ module MB
         # is: the container knows if the parameter takes one).
         def number(v, param)
           case v
+          when Symbol, true, false then v # (an option's choice: Container#adopt_option)
           when MB::Sound::Sequence::Duration then v
           when MB::Sound::Interval then param&.unit == 'oct' ? v.semitones / 12.0 : v.semitones.to_f
           else MB::Sound::Param.magnitude(v).to_f
@@ -206,7 +208,11 @@ module MB
               next if same?(cell.defined, b) && !Variants.edited?(k, session)
               # (a tempo length's cell holds whole notes; a plain number
               # there doesn't load)
-              settings[leaf] = k.spec.param&.type == :duration ? MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize) : cell.defined
+              spec = session.sound_spec(k)
+              settings[leaf] = if spec.choices? then spec.choice(cell.defined)
+                               elsif spec.param&.type == :duration then MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize)
+                               else cell.defined
+                               end
             end
           end
           return nil if settings.empty? && own.empty?

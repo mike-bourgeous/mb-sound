@@ -90,18 +90,25 @@ module MB
               raise ArgumentError, "Unknown knob curve #{curve.inspect} (#{CURVES.keys.map(&:inspect).join(', ')})"
             end
             param ||= MB::Sound::Param.new(name: name, default: default, range: range, curve: curve, unit: unit, cc: cc, description: description, clamp: clamp)
-            raise ArgumentError, "Knob #{name.inspect} holds numbers, not #{MB::Sound::Param.describe_type(param.type)}" unless param.numeric? || (param.default.nil? && param.range.nil?)
-            raise ArgumentError, "Knob #{name.inspect} needs a range with two ends (got #{param.range.inspect})" if param.range && !param.bounded?
+            # (a list of choices, an option's `range: %i[lp4 lp2]`: whole
+            # steps through them, the value a choice's place, counted from 0)
+            choices = param.choices? ? param.range : nil
+            raise ArgumentError, "Knob #{name.inspect} needs two choices or more (got #{choices.inspect})" if choices && choices.length < 2
+            raise ArgumentError, "Knob #{name.inspect} holds numbers, not #{MB::Sound::Param.describe_type(param.type)}" unless choices || param.numeric? || (param.default.nil? && param.range.nil?)
+            raise ArgumentError, "Knob #{name.inspect} needs a range with two ends (got #{param.range.inspect})" if param.range && !choices && !param.bounded?
             raise ArgumentError, "Takeover must be #{TAKEOVERS.map(&:inspect).join(' or ')} (got #{takeover.inspect})" unless TAKEOVERS.include?(takeover)
 
-            r = param.magnitude_range || (0.0..1.0)
+            r = choices ? (0.0..(choices.length - 1).to_f) : param.magnitude_range || (0.0..1.0)
             lo = r.begin
             hi = r.end
             raise ArgumentError, "Range must go up (got #{param.range.inspect})" unless hi > lo
             c = param.curve
             c = :linear if c == :switch # (a pedal's declaration as a knob: turned through its range)
 
-            default = param.default.nil? ? lo : MB::Sound::Param.magnitude(param.default)
+            default = if param.default.nil? then lo
+                      elsif choices then choices.index(param.default)
+                      else MB::Sound::Param.magnitude(param.default)
+                      end
             raise ArgumentError, "Default must be a number (got #{default.inspect})" unless default.is_a?(Numeric) && default.real?
             if param.range.nil? && param.clamp && !default.to_f.between?(lo, hi)
               # (ux-1 item 30: `knob(:drive, 10)` was silently 1)
@@ -169,7 +176,7 @@ module MB
             decl = changes.except(:takeover, :smooth, :bits, :step)
             return Spec.new(**to_h.merge(keep)) if decl.empty?
             fields = {
-              default: param.typed(default), range: param.implied ? nil : param.range, curve: param.curve == param.default_curve ? nil : param.curve,
+              default: choices? ? param.default : param.typed(default), range: param.implied ? nil : param.range, curve: param.curve == param.default_curve ? nil : param.curve,
               unit: param.unit, cc: cc, description: param.description, clamp: param.clamp,
             }
             if decl.key?(:range) && !decl.key?(:default) && decl[:range].is_a?(Range) &&
@@ -202,8 +209,22 @@ module MB
           # detents, and the value's digits already read it.  Which knobs
           # hold only whole steps: GraphNode::Knob#steps?.
           def stepped?
-            !!param&.stepped?
+            !!param&.stepped? || choices?
           end
+
+          # True for a knob of a list of choices (an option's cell).
+          def choices? = !!param&.choices?
+
+          # The choice at value +v+ (its place in the list), for a knob of
+          # choices (#choices?).
+          def choice(v)
+            list = param.range
+            return param.default.nil? ? list[0] : param.default unless v.finite?
+            list[v.round.clamp(0, list.length - 1)]
+          end
+
+          # The place of +choice+ in the list as the knob's value, or nil.
+          def choice_value(choice) = param.range.index(choice)&.to_f
 
           # How far past the midpoint between two steps (a fraction of a
           # step) a controller must go before a stepped knob takes the next
@@ -277,7 +298,7 @@ module MB
             options << "step: #{lit.(step)}" if step
             options << "takeover: #{takeover.inspect}" unless takeover == :pickup
             options << "smooth: #{lit.(smooth)}" unless smooth == Session::Fades::DECLICK_SECONDS
-            parts = param.declaration_args(value: param.typed(value), literal: lit, cc: cc, description: description, options: options)
+            parts = param.declaration_args(value: choices? ? choice(value) : param.typed(value), literal: lit, cc: cc, description: description, options: options)
             parts[0] = name.to_sym.inspect
             parts
           end
@@ -289,6 +310,7 @@ module MB
           end
 
           def to_s
+            return "#{name.inspect} #{param.range.map(&:inspect).join(', ')}" if choices?
             "#{name.inspect} #{MB::M.sigfigs(range.begin, 4)}..#{MB::M.sigfigs(range.end, 4)}#{unit}" \
               "#{curve == :linear ? '' : " #{curve}"}#{cc ? " #{MIDI::ParamNumber.text(cc)}#{' (7-bit)' if bits == 7}" : ''}"
           end
@@ -590,10 +612,18 @@ module MB
         # The value a graph building now reads (GraphNode.build_value): the
         # value a turn of a build knob is heading to (#build_value=, set by
         # Session#turn before the rebuild it causes, which may build before
-        # the turn lands), else #value.
+        # the turn lands), else #value with a turn landing with the next
+        # block and its glide (#settled_value; not where an `over:` ramp ends):
+        # `turn :"lead/sync", 1; start` in a console that has rendered nothing
+        # yet built the value before the turn.
         def build_value
-          @build_value.nil? ? @value : @build_value
+          return @build_value unless @build_value.nil?
+          settled_value(ramps: :glide) || @value
         end
+
+        # True while a turn of this build knob rebuilds its tracks
+        # (#build_value=).
+        def build_turned? = !@build_value.nil?
 
         # See #build_value (nil: #value).
         attr_writer :build_value
@@ -681,9 +711,17 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
+          @cables_wired = nil # (how many were wired so far: Cable#wired)
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
+          @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
+          @delivered = nil
+          @deliver_failed = nil
+          @taken = nil # (the last value every node took: #put_back)
+          @paced_at = nil # (the frame a moving knob's paced settings last took: #in_pace)
+          @awake = true # (see #wake; its first span puts its number into its plan state)
+          @walk_order = 0
         end
 
         # True for a knob a live graph read before it was defined
@@ -766,6 +804,21 @@ module MB
           self
         end
 
+        # Takes +spec+ whole, with the sound that lands now
+        # (Session::SoundEdits#turn_with_sound; made beforehand, so the
+        # render thread only swaps it in).  The knob keeps its value and its
+        # controller.
+        def land_spec(spec)
+          @lock.synchronize {
+            @spec = spec
+            [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
+            next unless @deliveries
+            @delivered = nil # (another list's nodes may follow it now: #takes_list?)
+            wake
+          }
+          self
+        end
+
         def name
           @spec.name
         end
@@ -807,6 +860,7 @@ module MB
             @param_state[0] = 0
             @session = session
             @sample_rate = sample_rate.to_f
+            wake
           }
           self
         end
@@ -814,7 +868,7 @@ module MB
         # Reads +knob+ instead where this knob is read directly (#sample),
         # after its readers were rebound to it (see Reader#rebind).
         def redirect(knob)
-          @joined = knob
+          @lock.synchronize { @joined = knob; wake }
           (@self_reader ||= Reader.new(self)).rebind(knob)
           self
         end
@@ -879,6 +933,7 @@ module MB
         # of a dB as 6.db; else the number (Knob.number).
         def typed_text(v = latest_value)
           return v.inspect unless v.is_a?(Numeric)
+          return @spec.choice(v).inspect if @spec.choices?
           Knob.typed_text(v, MB::Sound::Param.implied_unit(@spec, name))
         end
 
@@ -919,6 +974,7 @@ module MB
         def latest_value_string
           v, note = @session.respond_to?(:knob_wait) ? @session.knob_wait(self) : [latest_value, nil]
           return value_string if !v.is_a?(Numeric) || (v == @value && note.nil?)
+          return "#{@spec.choice(v).inspect}#{" (#{note})" if note}" if @spec.choices?
 
           "#{Knob.number(MB::M.sigfigs(v, 4))}#{@spec.unit ? " #{@spec.unit}" : ''}#{" (#{note})" if note}"
         end
@@ -929,6 +985,7 @@ module MB
 
         # The value with its unit, e.g. "800 Hz".
         def value_string
+          return @spec.choice(@value).inspect if @spec.choices?
           "#{Knob.number(MB::M.sigfigs(@value, 4))}#{@spec.unit ? " #{@spec.unit}" : ''}"
         end
 
@@ -986,22 +1043,114 @@ module MB
             @param_state[0] = 1
           end
           @state_mirrors&.each { |m| m.mirror(@param_state) }
+          deliver(out.is_a?(Numo::NArray) ? out[0].to_f : out.to_f, moving: out.is_a?(Numo::NArray) ? frame : nil) if @deliveries
         end
+
+        # Hands this knob's value to +node+'s setting +name+ at the start
+        # of every block it changed in (GraphNode::Declared#deliver_setting:
+        # an option's choice, or a number read once a block), and once now.
+        # The nodes are held weakly: an old build's leave with it.  A value
+        # +node+ refuses is said, and leaves it as the code made it.
+        def deliver_to(node, name)
+          @lock.synchronize {
+            (@deliveries ||= ObjectSpace::WeakMap.new)[node] = name
+          }
+          v = latest_value
+          put_back(@cell&.written) if v.is_a?(Numeric) && takes_list?(node, name) && !deliver_one(node, name, delivered_value(v))
+          @lock.synchronize { @delivered = nil if @delivered != v; wake }
+          self
+        end
+
+        # Stops #deliver_to for +node+.
+        def undeliver(node)
+          @lock.synchronize { @deliveries&.delete(node) }
+          self
+        end
+
+        # Gives the nodes of #deliver_to value +v+, if it isn't what they
+        # have.  While the knob moves, +moving+ is the block's first frame,
+        # and a setting with a pace (Declared::Declaration#pace) waits for it.
+        private def deliver(v, moving: nil)
+          return if v == @delivered || (v.is_a?(Float) && v.nan?)
+
+          @delivered = v
+          x = delivered_value(v)
+          list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
+          list = in_pace(list, moving)
+          refused = false
+          list.each { |node, name| refused = true if takes_list?(node, name) && !deliver_one(node, name, x) }
+          return @taken = v unless refused
+          put_back(@taken || @cell&.written)
+        end
+
+        # Those of +list+ (#deliver) that take a value on this block.
+        private def in_pace(list, moving)
+          return list.tap { @paced_at = nil } if moving.nil?
+          due = list.reject { |node, name|
+            pace = node.respond_to?(:declared) ? node.declared[name]&.pace : nil
+            pace && @paced_at && moving - @paced_at < pace * @sample_rate
+          }
+          # (one that waits has yet to take where the knob lands)
+          due.length == list.length ? @paced_at = moving : @delivered = nil
+          due
+        end
+
+        # A switch some node refused goes back to +was+, the choice it had,
+        # from the next frame: left there, it would show what doesn't play,
+        # and a saved set would build with it.  (A number stays: it may be
+        # on its way through.)
+        private def put_back(was)
+          return unless @spec.choices? && was.is_a?(Numeric) && was != latest_value
+          set(was, frame: frame_to_come)
+        end
+
+        # True if +node+'s setting +name+ has the choices this knob holds now.
+        # Two sounds may have other lists at one path (an instrument whose
+        # `filter` is another filter): each one's nodes follow the knob while
+        # it holds theirs, the one heard until the other lands.
+        private def takes_list?(node, name)
+          return true unless @spec.choices?
+          d = node.respond_to?(:declared) ? node.declared[name] : nil
+          d.nil? || !d.option? || d.param_for(node).range == @spec.param.range
+        end
+
+        # (this runs in the Session's knob walk, before any player: an error
+        # here would stop everything that plays.  The node keeps the setting
+        # it has, the others get theirs, and each error is said once.)
+        # Returns whether it took it.
+        private def deliver_one(node, name, x)
+          node.deliver_setting(name, x)
+          true
+        rescue StandardError => e
+          raise if @session.respond_to?(:raise_errors?) && @session.raise_errors?
+          return false if (@deliver_failed ||= []).include?(e.message)
+          @deliver_failed << e.message
+          warn "#{self.name.inspect} at #{x.inspect}: #{e.class}: #{e.message}; what it sets stays as it was"
+          false
+        end
+
+        # +v+ as #deliver_to gives it: a knob of choices' choice.
+        private def delivered_value(v) = @spec.choices? ? @spec.choice(v) : v
 
         # Member cables whose lanes still follow (Knob::MemberCable): the
         # knob stops holding for plans until they fuse.  +watch+ is
         # polled each span (#poll_follows) and removed when it says so.
         def follows_begin(watch)
-          @lock.synchronize { @follows = (@follows || []) + [watch] }
-          @param_state[0] = 0
+          @lock.synchronize {
+            @follows = (@follows || []) + [watch]
+            @param_state[0] = 0
+            wake
+          }
           self
         end
 
         # Readers made for a cable's amount (Knob::AmountReader) that copy
         # this knob's plan state each span (+reader+ #mirror), so they hold
-        # in C as the knob does yet can fade on their own.
+        # in C as the knob does yet can fade on their own; and numbers worked
+        # out from it (FromHeld::Mirror).  Those whose graph is gone leave
+        # here, since a knob at rest never asks them.
         def add_state_mirror(reader)
-          @lock.synchronize { @state_mirrors = (@state_mirrors || []) + [reader] }
+          @lock.synchronize { @state_mirrors = (@state_mirrors || []).reject { |m| m.is_a?(FromHeld::Mirror) && m.gone? } + [reader] }
           reader.mirror(@param_state)
           self
         end
@@ -1027,24 +1176,53 @@ module MB
 
         # Ends the span (see #begin_span): plans read it in Ruby until the
         # next, so a copy read between spans (the render pane's) reads it
-        # at its own frames.  A knob at rest (#resting?) keeps its number:
-        # it is the same at every frame.
+        # at its own frames.  A knob at rest (#resting?) keeps its number,
+        # the same at every frame, and goes to sleep: true then, and the
+        # Session leaves it out of its walk until something wakes it (#wake).
         def end_span
-          return if resting?
+          return true if @lock.synchronize { resting? ? (@awake = false; true) : false }
 
           @param_state[0] = 0
           @state_mirrors&.each { |m| m.mirror(@param_state) }
+          false
+        end
+
+        # False while the knob sleeps: it rests (#resting?), and its Session
+        # doesn't look at it each block (Session::Knobs#advance_knobs;
+        # looking cost 0.7 us a cell a block, a quarter of a 128-frame
+        # block at 1,000 cells: live knobs M5, spike 1).
+        def awake? = @awake
+
+        # The knob's place in its Session's walk (Session::Knobs; the render
+        # thread's).
+        attr_accessor :walk_order
+
+        # True if the knob sleeps though it doesn't rest: something changed
+        # it without waking it (Session::Knobs.walk = :check).
+        def missed_wake?
+          @lock.synchronize { !@awake && !resting? }
+        end
+
+        # Puts the knob back in its Session's walk.  Every write of a state
+        # #resting? reads calls this inside the same @lock block, after the
+        # write: #end_span decides under that lock too, so a wake from
+        # another thread is never lost.
+        private def wake
+          return if @awake
+
+          @awake = true
+          @session&.knob_woken(self)
         end
 
         # True while the knob holds one number with nothing that could move
         # it by itself: a hold, no segment waiting, no live cable, no MIDI
         # controller it follows or is learning, not redirected, and plans
         # already reading that number (see #begin_span).  A turn (a new
-        # segment), a cable, or a controller wakes it.
+        # segment), a cable, or a controller wakes it (#wake).
         def resting?
           s = @segment
           @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @broadcast.nil? && @follows.nil? && @midi.nil? && !@learning && @joined.nil? &&
-            @param_state[1] == s.value
+            @param_state[1] == s.value && (@deliveries.nil? || @delivered == s.value)
         end
 
         # The number held for the last buffer read as a node (see
@@ -1133,14 +1311,16 @@ module MB
         # before saving, like a song script's `level :vox, -14.db` landing
         # on the first frame, is the knob's value, not a move
         # (track-strip-2).  With +ramps+ false only a hold counts (readers
-        # showing a value: a ramp starting now is still moving).
+        # showing a value: a ramp starting now is still moving), with :glide
+        # a ramp no longer than the knob's own smoothing too (a plain turn).
         def settled_value(ramps: true)
           @lock.synchronize {
             return nil unless @segment.is_a?(Hold)
-            seg = @pending.select { |x| x.start <= @next_frame && !x.is_a?(Move) }.last
+            f = frame_to_come
+            seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last
             case seg
             when Hold then seg.value
-            when Ramp then ramps ? seg.to : nil
+            when Ramp then seg.to if ramps && (ramps != :glide || seg.length <= (@spec.smooth.to_f * @sample_rate).round)
             end
           }
         end
@@ -1156,7 +1336,16 @@ module MB
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
         def moves_after_next_frame?
-          @lock.synchronize { @pending.any? { |x| x.start > @next_frame } }
+          @lock.synchronize { f = frame_to_come; @pending.any? { |x| x.start > f } }
+        end
+
+        # The next frame anything can read: a knob at rest doesn't count
+        # frames (#resting?), so its Session's where that is later (a turn
+        # and a line reading the knob typed in one gap between blocks: the
+        # line saw the number before the turn).
+        private def frame_to_come
+          f = @session.respond_to?(:frame) ? @session.frame : nil
+          f && f > @next_frame ? f : @next_frame
         end
 
         # True while the knob ramps, follows a node, or has changes queued
@@ -1180,11 +1369,24 @@ module MB
           }
         end
 
+        # Holds +value+ from the start, exactly (a new cell at the number its
+        # code wrote, before anything reads or turns it).
+        def start_at(value)
+          @lock.synchronize {
+            next if @segment.value.eql?(value.to_f) || !@segment.is_a?(Hold) || !@pending.empty?
+            @value = value.to_f
+            @segment = Hold.new(@segment.start, @value)
+            wake
+          }
+          self
+        end
+
         # Jumps to +value+ on frame +frame+ (gliding over the Spec's +smooth+
         # seconds unless +smooth+ is given; 0 for an exact jump).  The value
         # is limited to the range.  Returns self.
         def set(value, frame:, smooth: nil)
           smooth = @spec.smooth if smooth.nil?
+          smooth = 0 if @spec.choices? # (a switch lands; it never passes through the choices between)
           frames = (smooth.to_f * @sample_rate).round
           return ramp_to(value, frames: frames, frame: frame) if frames > 1
 
@@ -1198,6 +1400,8 @@ module MB
         def ramp_to(value, frames:, frame:, curve: nil, from: nil)
           frames = frames.round
           return add_segment(Hold.new(frame, @spec.clamp(value))) if frames <= 1
+          # (a switch over a length lands at its end)
+          return add_segment(Hold.new(frame + frames, @spec.clamp(value))) if @spec.choices?
 
           curve = MB::Sound::Curve[curve] unless curve.nil? || curve.is_a?(MB::Sound::Curve)
           curve = nil if curve.respond_to?(:name) && curve.name == :linear
@@ -1271,6 +1475,7 @@ module MB
             @midi = stream.is_a?(Session::MidiInput) ? stream : (stream && MIDI::Stream.for(stream).reader)
             @picked_up = false
             @cc_position = nil
+            wake
           }
           Knob.controllers_changed!
           pair_on_source
@@ -1299,7 +1504,7 @@ module MB
         def learn(from_frame: nil, bits: nil)
           raise ArgumentError, "Knob #{name.inspect} isn't listening to MIDI (see #listen)" if @midi.nil?
           raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
-          @lock.synchronize { @learning = true; @learn_from = from_frame; @learn_bits = bits; @picked_up = false; @cc_position = nil }
+          @lock.synchronize { @learning = true; @learn_from = from_frame; @learn_bits = bits; @picked_up = false; @cc_position = nil; wake }
           self
         end
 
@@ -1441,6 +1646,7 @@ module MB
             idx = @pending.bsearch_index { |s| s.start > seg.start } || @pending.length
             @pending.insert(idx, seg)
             @picked_up = false unless seg.is_a?(Move)
+            wake
           }
           self
         end
@@ -1636,6 +1842,7 @@ module MB
             mv = Move.new(f, position&.to_f, source, delta, takeover)
             idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
             @pending.insert(idx, mv)
+            wake
           }
           self
         end
