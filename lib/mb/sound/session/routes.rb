@@ -10,10 +10,23 @@ module MB
         # what the builder wired: one key, its word, for its settings; the
         # nodes it built inside have none.
         #
+        # A name never depends on what a class declares (declaring a class
+        # adds knobs; it must not rename one: review 3 of live knobs M5,
+        # finding 4).  So every node with settings takes a word and a place in
+        # the count, cells or not, and a route goes through an input by what
+        # the input is (#port_role, GraphNode::Traversable): its name for a
+        # parameter, nothing for a signal.  A note's pitch and timing
+        # (TRANSPARENT) count as signals: a glide is :"lead/glide", not
+        # :"lead/saw/frequency/glide".
+        #
         # How sets before format 38 named nodes: OldNames, a frozen copy that
         # nothing here changes.
         class Routes
-          # { node (or section) => key }, by identity.
+          # Parameter inputs a route goes through without a word.
+          TRANSPARENT = /\A(frequency|freq|number|offset_\d+|trigger|gate|choke|velocity|reset|timeline_\w+|count|knob|value)\z/
+
+          # { node (or section) => key }, by identity, for the nodes the block
+          # accepts.
           attr_reader :keys
 
           # +order+ lists the graph's nodes (Container.walk); the block says
@@ -27,10 +40,38 @@ module MB
               n.sources.each_value { |x| readers[x] = true unless x.is_a?(Numeric) }
             end
             @keys = {}.compare_by_identity
+            @places = {}.compare_by_identity # (every node's that takes a word)
             @seen = {}.compare_by_identity
             @tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
             # (each entry: node, anchor segments (names), route segments below them)
             walk(order.reject { |n| readers.key?(n) }.map { |r| [r, [], [], true] }, Hash.new(0))
+          end
+
+          # Nodes that only pass others on: one output of several, a voice's
+          # port.
+          PLUMBING = /::(Output|Port|Branch|Router)\z|\AMB::Sound::GraphNode::(Tee|Resample|BufferAdapter|Constant|Knob|Knob::Reader)\z|\AMB::Sound::Notes::/
+
+          # True for a node that has settings of its own, whether or not its
+          # class declares them: all but plain sums and products, and the
+          # plumbing between nodes.
+          def self.settings?(n)
+            case n
+            when GraphNode::Strip, MB::Sound::Envelope, MB::Sound::Tone, MB::Sound::Notes::Glide then true
+            when GraphNode::Mixer, GraphNode::Multiplier, GraphNode::BinaryOperation then false
+            when GraphNode::MapNode then !n.derived?
+            else n.respond_to?(:sources) && (Container.holder(n).is_a?(GraphNode::Declared) || !n.class.name.to_s.match?(PLUMBING))
+            end
+          end
+
+          # The path segments of input +port+ of +n+ where it is a parameter
+          # (the declared one's, `segment[0]/time`), or nil.
+          def self.parameter(n, port)
+            return nil if port.match?(TRANSPARENT) || (n.is_a?(GraphNode::MapNode) && port == :base)
+            h = Container.holder(n)
+            d = h.port_parameter(port) if h.is_a?(GraphNode::Declared)
+            return Name[d.to_sym].parts.map(&:to_s) if d
+            role = n.respond_to?(:port_role) ? n.port_role(port) : (port.match?(GraphNode::Traversable::MAIN_INPUT) ? :main : :param)
+            role == :param ? [port.to_s] : nil
           end
 
           private
@@ -61,17 +102,12 @@ module MB
               @tops[GraphNode.climb_tee_tree(n.graph)] = true
               return srcs.map { |_, x| [x, vs, [], false] }
             end
-            if @keyable.call(n)
+            if Routes.settings?(n)
               key, own = key_of(n, sc, pre, counts)
+              @keys[n] = @places[n] if @keyable.call(n)
               rel = own ? [own] : key.drop(sc.length)
               through = own ? [own] : pre
-              map = n.is_a?(GraphNode::MapNode)
-              return srcs.map { |port, x|
-                # (a parameter's input routes through it; a signal input,
-                # and a map node's base, are transparent)
-                param = map && port == :base ? nil : Container.holder(n).port_parameter(port)
-                [x, sc, param ? rel + Name[param.to_sym].parts.map(&:to_s) : through, false]
-              }
+              return srcs.map { |port, x| [x, sc, (param = Routes.parameter(n, port)) ? rel + param : through, false] }
             end
             if !root && (own = Container.anchor_name(n, @tops))
               # (a node the code named that has no parameters, a library
@@ -85,13 +121,13 @@ module MB
           # [key segments, own name or nil] of keyable node or section +n+
           # at this place, noted in #keys.
           def key_of(n, sc, pre, counts)
-            copy = Container.channel_twin(n, @keys)
+            copy = Container.channel_twin(n, @places)
             own = Container.anchor_name(n, @tops)
-            key = if copy then @keys[copy].split('/')
+            key = if copy then @places[copy].split('/')
                   elsif own then sc + [own] # (a name is an anchor: never under a route)
                   else sc + pre + [counted(Container.route_word(n), sc + pre, counts)]
                   end
-            @keys[n] = key.join('/')
+            @places[n] = key.join('/')
             [key, own]
           end
 
@@ -109,6 +145,7 @@ module MB
             return [] if @keys.key?(sec)
 
             key, own = key_of(sec, sc, pre, counts)
+            @keys[sec] = @places[sec]
             rel = own ? [own] : key.drop(sc.length)
             through = own ? [own] : pre
             sec.given_nodes.map { |name, x| [x, sc, rel + [name.to_s], false] } +

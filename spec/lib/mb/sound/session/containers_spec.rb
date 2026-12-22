@@ -313,7 +313,7 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       @sessions << s
       run(s) { track :lead, CONTAINER_RIFF, MB::Sound::L.inst.jungle_keys; design :lead }
       s.process_buffer while s.frame < 1600
-      k = s.knobs[:"lead/env/attack"]
+      k = s.knobs[:"lead/sine/phase_mod/env/attack"]
       expect(k.value).to eq(0.0) # (the code's adsr(0, ...))
       expect(k.spec.curve).to eq(:exp)
       expect(k.spec.range.begin).to be <= 0.0001

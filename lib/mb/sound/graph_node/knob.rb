@@ -1040,6 +1040,12 @@ module MB
           self
         end
 
+        # Stops #deliver_to for every node.
+        def stop_delivering
+          @lock.synchronize { @deliveries = @delivered = nil }
+          self
+        end
+
         # Gives the nodes of #deliver_to value +v+, if it isn't what they
         # have.
         private def deliver(v)
