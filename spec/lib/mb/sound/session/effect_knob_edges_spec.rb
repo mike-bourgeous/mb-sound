@@ -262,4 +262,24 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       expect { 110.hz.saw.flanger(:jet, feedback: 0) }.to raise_error(ArgumentError, /rides the feedback loop/)
     end
   end
+
+  it "plays a tape ping-pong's last echo with a knob for its spread, as with the number" do
+    ends = [true, false].map { |cells|
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      MB::Sound.rewind
+      MB::Sound::Session.with_context(session: s) {
+        # (settings turn in a track's build and at the console only)
+        allow(MB::Sound::GraphNode::BuilderSection).to receive(:live?).and_return(cells)
+        MB::Sound.bg(:x, 110.hz.saw.at(0.3).for(0.2123).tape_echo(:ping_pong, time: 0.0213, seed: 5))
+      }
+      80.times { s.process_buffer }
+      s.close
+      out.captured.map { |c| c.ne(0).where[-1] }.max
+    }
+    expect(ends[0]).to eq(ends[1])
+    allow(MB::Sound::GraphNode::BuilderSection).to receive(:live?).and_call_original
+    wide = effect { |x| x.tape_echo(:ping_pong, time: 0.0213, seed: 5) }
+    expect_kept(wide, { 'tape_echo/spread' => 0.4 }, written: effect { |x| x.tape_echo(:ping_pong, time: 0.0213, seed: 5, spread: 0.4) }, blocks: 80, within: 1e-4)
+  end
 end

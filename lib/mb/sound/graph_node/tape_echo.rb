@@ -160,7 +160,14 @@ module MB
 
           echoes = Channels.new([left, right])
           spread = s[:spread]
-          echoes = echoes.width(spread) unless spread.is_a?(Numeric) && spread == 1
+          if spread.is_a?(BuilderSection::Setting) && spread.held_number == 1
+            # (as the code's 1, which leaves the sides alone, each side's last
+            # echo is heard: a width ends with the first of them)
+            near, far = [1, -1].map { |k| s[:cells].derive(spread) { |v| (v * k + 1) * 0.5 } }
+            echoes = Channels.new([[near, far], [far, near]].map { |a, b| DelayMethods.ring_sum(left * a, right * b) })
+          elsif !(spread.is_a?(Numeric) && spread == 1)
+            echoes = echoes.width(spread)
+          end
           StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: 1, wet: 1, mix: s[:mix], cells: s[:cells])
         end
 
