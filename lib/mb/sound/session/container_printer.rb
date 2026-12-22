@@ -38,7 +38,7 @@ module MB
           src ||= call.receiver if call && !call.receiver.nil? && !call.receiver.is_a?(MB::Sound::Synth)
           inputs = src ? { midi: src } : {}
 
-          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values))
+          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values), copies: method(:copies_hold?))
           @shown = Set.new.compare_by_identity
           body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
           lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k))}" } + body
@@ -112,7 +112,11 @@ module MB
           shown = @shown or return []
           entries.values.filter_map { |e| e.knob if e.knob&.cell&.container.equal?(self) }.uniq.filter_map { |k|
             c = k.cell
-            next if c.kind == :panel || shown.include?(k) || k.follow_source || !c.written.is_a?(Numeric) || same?(k.latest_value, c.written)
+            first = first_copy(k)
+            unless first && k.latest_value.is_a?(Numeric) && !same?(k.latest_value, first.latest_value) # (printed at the first copy's)
+              next if shown.include?(k) || !c.written.is_a?(Numeric) || same?(k.latest_value, c.written)
+            end
+            next if c.kind == :panel || k.follow_source
             "turn #{k.name.inspect}, #{k.typed_text}"
           }
         ensure

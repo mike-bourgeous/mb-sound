@@ -29,6 +29,9 @@ module MB
           # accepts.
           attr_reader :keys
 
+          # The same for every node that takes a word (.settings?).
+          attr_reader :places
+
           # +order+ lists the graph's nodes (Container.walk); the block says
           # which of them take a key.
           def initialize(order, &keyable)
@@ -64,11 +67,15 @@ module MB
           end
 
           # True if the levels of a sum into input +port+ of +n+ are named by
-          # it (:"sine/phase_mod/tone.level"), not as a `mix` of their own: any
+          # it (:"sine/phase_mod/tone.amount"), not as a `mix` of their own: any
           # but an audio input, and lp4's, as since live knobs M3b
           # (:"lp4/input/saw.level").  A sum into another node's audio input is
           # a `mix` (his K18), and declaring that node doesn't change it.
-          def self.input_levels?(n, port) = n.is_a?(GraphNode::FourPole) || !port.match?(GraphNode::Traversable::MAIN_INPUT)
+          def self.input_levels?(n, port) = n.is_a?(GraphNode::FourPole) || !audio?(port)
+
+          # True for an audio input, whose cables are levels; a parameter's are
+          # amounts.
+          def self.audio?(port) = port.match?(GraphNode::Traversable::MAIN_INPUT)
 
           # The path segments of input +port+ of +n+ where it is a parameter
           # (the declared one's, `segment[0]/time`), or nil.
