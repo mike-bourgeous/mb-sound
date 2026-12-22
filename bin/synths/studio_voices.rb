@@ -159,7 +159,7 @@ module MB::Sound
     hammered_dulcimer: {
       about: 'Hammered dulcimer: light wooden hammers on courses of two strings that beat against each other and ring on ' \
              'after the key; the bounce knob or the mod wheel lets the hammer rebound, for rolls from single notes',
-      tags: %i[struck folk film ringing],
+      tags: %i[hammered folk film ringing],
       voices: 10,
       retrigger: :ring,
       level: 0.2,

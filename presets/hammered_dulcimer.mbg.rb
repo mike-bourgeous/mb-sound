@@ -3,11 +3,11 @@
 graph 37,
   name: "hammered_dulcimer",
   kind: :synth,
-  saved: "2026-12-22T11:06:53Z",
-  mb_sound: "0.12.0.usegit (1d88df6)",
+  saved: "2026-12-22T11:43:57Z",
+  mb_sound: "0.12.0.usegit (61e6545)",
   from: "bin/synths/studio_voices.rb",
   description: "Hammered dulcimer: light wooden hammers on courses of two strings that beat against each other and ring on after the key; the bounce knob or the mod wheel lets the hammer rebound, for rolls from single notes",
-  tags: [:struck, :folk, :film, :ringing],
+  tags: [:hammered, :folk, :film, :ringing],
   meta: { origin: "From bin/synths/studio_voices.rb, library-pack-1 (pack E), 2026-12-21." },
   options: { patch: :hammered_dulcimer }
 inputs midi: :notes

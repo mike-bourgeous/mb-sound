@@ -87,11 +87,14 @@ files:
   spec/bin/synths/library_packs_slow_spec.rb:
     file: 110
     reason: the slow tier plays each of the 51 pack sounds as code, on a track, after a rest, and for five seconds past a clip (tagged :slow, SLOW=1 only), its own file so the everyday one stays short; about 130 s alone in the Mac container, 65 reference seconds (library-pack-1, 2026-12-22)
+  spec/lib/mb/sound/session/live_clip_spec.rb:
+    file: 30
+    reason: loads every shipped instrument for a clip, so it grows with the library; 75.0 s in a quick run at PARALLEL=8 on the Mac container (23.9 reference seconds) with 51 more presets against the default 20 (library-pack-1, 2026-12-22)
   spec/lib/mb/sound/surface/session_side_spec.rb:
     file: 23
     reason: first touches on every DESIGN page of every shipped kit and the first 8 instruments, and every shipped effect as an insert; 17.2 and 18.6 s alone on the 7950X container before library-pack-1 and 18.1 and 19.4 s after, 20.30 s in a quick run at PARALLEL=8 against the default 20 (2026-12-22)
   spec/lib/mb/sound/ui/inspect_editability_spec.rb:
-    file: 65
+    file: 55
     reason: the editability guard walks every param the inspector shows on every shipped instrument preset and the tr909 and tr808 kits (85 examples, the longest under 1 s), so it grows with the library (library-additions-1 added 13 presets); 15.4-16.0 s alone, 20.19 s in a busy SLOW suite and 20.10 s in an idle one (other work 0.33 cores) at PARALLEL=12 on the 7950X container against the default 20 (merge trains 69 and 70, 2026-12-13); 26.6 s at PARALLEL=8 in a quick run with 10 more presets (library-pack-1, 2026-12-22); all five packs, 51 presets more (library-pack-1, 2026-12-22)
   spec/lib/mb/sound/ui/inspect_audible_spec.rb:
     example: 12
