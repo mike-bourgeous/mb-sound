@@ -40,8 +40,8 @@ module MB
 
           owner, rest = name.to_s.split('/', 2)
           c = owner && sound_container(owner.to_sym)
-          if c && rest && (e = c.entry(rest)) && e.knob
-            return e.knob
+          if c && rest && (k = c.cell_at(rest))
+            return k
           end
           full = begin
             control_name(name)
@@ -135,6 +135,7 @@ module MB
                   set_edit(k, k.cell.defined, :revert)
                   turned << k.name
                 end
+                c.release_member(k) if k.name.to_s.include?('[')
                 live = k.cables.reject(&:defined)
                 next if live.empty?
 

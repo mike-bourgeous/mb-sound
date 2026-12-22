@@ -289,6 +289,7 @@ module MB
           @drive = drive.nil? || drive == false ? 0.0 : Float(drive)
           raise ArgumentError, "Drive must be a positive number or nil (got #{drive.inspect})" unless @drive >= 0 && @drive.finite?
 
+          @given_compensation = compensation && Float(compensation)
           @compensation = Float(compensation || (LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0))
           @mix = MODES.fetch(mode)
 
@@ -311,6 +312,23 @@ module MB
         # lp4's (+normalize: true+, the default; see the class description).
         def normalize?
           @normalize
+        end
+
+        # The modes #mode= switches between: lp4's ladder with other mixes of
+        # its stages (the diode ladder is another circuit).
+        LADDER_MODES = (MODES.keys - [:diode]).freeze
+
+        # Switches to another mix of the same ladder (LADDER_MODES) while
+        # it plays: the stages keep their state, and only what is taken
+        # from them changes, on one sample, as a synth's filter switch does.
+        def mode=(mode)
+          raise ArgumentError, "Unknown four-pole mode #{mode.inspect} to switch to (#{LADDER_MODES.map(&:inspect).join(', ')})" unless LADDER_MODES.include?(mode)
+          raise ArgumentError, 'The diode ladder has one mode' if diode?
+
+          @mode = mode
+          @mix = MODES.fetch(mode)
+          @compensation = @given_compensation || (LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0)
+          @tuning_number = Tuning.number(mode, @tuning)
         end
 
         # Whether the resonance may reach self-oscillation.

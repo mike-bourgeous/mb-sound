@@ -234,6 +234,7 @@ module MB
           tr = @arrangement.tracks[c.container.name]
           library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
           v = library || @placed.include?(knob) ? c.defined : c.written
+          return knob.spec.choice(v) if knob.spec.choices? && v.is_a?(Numeric)
           v.is_a?(Numeric) ? v : nil
         end
 

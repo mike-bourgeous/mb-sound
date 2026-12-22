@@ -343,8 +343,18 @@ module MB
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
+          # (a path's other name, an envelope's :"segment[0]/time"; one copy
+          # of a unison, :"lead/unison[3]/lp4/cutoff")
+          k ||= cell_at(name)
           k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # The knob at +name+, a path in a sound that isn't its knob's name
+        # (Container#cell_at), or nil.
+        def cell_at(name)
+          owner, rest = name.to_s.split('/', 2)
+          rest && !owner.empty? && container?(owner.to_sym)&.cell_at(rest) || nil
         end
 
         # A path that is the end of more than one of a sound's routes
@@ -1533,6 +1543,14 @@ module MB
         # a Length; else refused through MB::Sound.live_error (nil live).
         # +follow+ (a turn's follow:) follows it as a signal instead.
         def knob_value(k, value, follow: false)
+          if k.spec.choices? && !follow
+            # (an option's cell: the choice, :lp2 or true, or its place)
+            return value if value.is_a?(Numeric) || value.respond_to?(:sample)
+            v = k.spec.choice_value(value)
+            return v if v
+            k.spec.param.check(value, what: "turn #{k.name.inspect}")
+            return nil
+          end
           if k.cell&.literal? && k.spec.param&.type == :duration && !follow
             # (a tempo-length time's cell, `env(0.002, 1.n8, ...)`, takes
             # lengths only: whether a time may cross between seconds and

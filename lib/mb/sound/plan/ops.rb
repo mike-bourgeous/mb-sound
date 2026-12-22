@@ -44,6 +44,13 @@ module MB
             raise NotImplementedError
           end
 
+          # The node's settings this op passes to C as numbers (an Array of
+          # a fixed length), for an op whose node can change them while it
+          # plays (GraphNode::Declared#deliver_setting): lowered with
+          # Lowering#settings, and written again before the next block
+          # after a change (Program#refresh_settings).
+          def live_settings = nil
+
           def to_s
             "#{@dst} = #{expression}"
           end
@@ -428,6 +435,10 @@ module MB
           end
 
           def opcode = :shape
+
+          def live_settings
+            [MODES.fetch(@shaper.mode), @shaper.p1, @shaper.p2, @shaper.antialias ? 1 : 0]
+          end
 
           def run_ruby(env, count)
             env[@dst] = Kernels.shape(env.fetch(@a).dup, @shaper.mode, @shaper.p1, @shaper.p2, @shaper.antialias, @shaper.plan_state)

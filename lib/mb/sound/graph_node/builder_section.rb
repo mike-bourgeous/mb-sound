@@ -1,0 +1,231 @@
+require 'weakref'
+
+module MB
+  module Sound
+    module GraphNode
+      # A builder's settings as one place in a sound (live knobs M5; the
+      # maintainer's K60 a, 2026-12-21: "a builder's settings live on the
+      # builder, `lead/flanger/depth`").  A builder (`.flanger(:jet)`,
+      # `.compress(...)`) is a DSL method that wires several nodes and
+      # spreads each of its settings over them; its section holds the
+      # settings by the builder's own words, and each number among them is
+      # a Setting node the inner nodes read, so a turn moves all of them:
+      #
+      #     def self.build(input, **options)
+      #       ...
+      #       cells = BuilderSection.new(self, :flanger, input)
+      #       depth = cells.live(:depth, depth)       # a number becomes a node (or stays one)
+      #       feedback = cells.live(:feedback, feedback)
+      #       ...
+      #       cells.built(output)                     # the output carries the section
+      #     end
+      #
+      # The settings' ranges, units, and descriptions are the builder's
+      # Presettable params (`param :depth, 1.0, range: 0.0..1.0`), whose
+      # lines also say +tier:+, +role:+, and +off:+ as GraphNode::Declared's
+      # do; a setting without a +param+ line can't be live.
+      #
+      # Outside a track's build and the console (BuilderSection.live?),
+      # #live gives numbers back as they are, so a song script's graph is
+      # what it was.  A held Setting plays bit for bit as its number
+      # (GraphNode::Held): builders pass Settings through the arithmetic
+      # they do with nodes, never through GraphNode.build_setting, which
+      # reads a number once.
+      #
+      # A setting of 0 that leaves a path out at build (`noise: 0`) stays a
+      # number if the path is costly (say so with #off): it has no cell,
+      # and a turn of it says why.
+      class BuilderSection
+        include Declared
+
+        # A number one of a builder's settings holds, as a node: a Constant
+        # that can follow a knob (#attach_cell), and never read once while
+        # building (GraphNode.build_param?).
+        class Setting < Constant
+          include Declared
+
+          # The section, and the setting's name in it.
+          attr_reader :section, :setting
+
+          def initialize(section, setting, value, sample_rate:)
+            super(value, smoothing: false, sample_rate: sample_rate)
+            @section = section
+            @setting = setting
+            @through = nil
+          end
+
+          # { setting => Declaration } (its one setting, as the section
+          # declares it), so a cable into it lands here.
+          def declared
+            { @setting => @section.declared.fetch(@setting) }
+          end
+
+          def declared_value(_name = nil)
+            @through || @follow || @constant
+          end
+
+          # Reads +node+ from its next block on: a cell's reader, which
+          # plans read in place of the number with no re-plan, or a
+          # cable's map node (a cable written as the sound builds, or a live
+          # member cable), passed through.
+          def read_from(node)
+            reader = GraphNode.climb_tee_tree(node)
+            if reader.is_a?(Knob) || reader.is_a?(Knob::Reader)
+              through = @through
+              @through = nil
+              @follow = reader.is_a?(Knob) ? node.get_sampler : reader
+              @param_state[0] = 0
+              Plan.settings_changed!
+              Plan.changed(self, structure: true) if through
+            else
+              @through = node.get_sampler
+              Plan.changed(self, structure: true)
+            end
+            self
+          end
+
+          # The knob followed, or nil.
+          def following = @through ? nil : super
+
+          def sources = @through ? { value: @through } : super
+
+          def sample(count)
+            return super unless @through
+            @held = nil
+            @through.sample(count)
+          end
+
+          def held_value = @through ? nil : super
+
+          def plan_describe(p) = @through ? p[@through] : super
+          def plan_inputs = @through ? [@through] : super
+
+          def to_s = "#{@section.word} #{@setting} (#{@through || @follow || @constant})"
+        end
+
+        # True where a builder's numbers become Settings: where written
+        # arithmetic does (MapNode.operands_here?: a track's build, the
+        # console).
+        def self.live? = MapNode.operands_here?
+
+        # The builder's DSL word (:flanger), the module declaring its params
+        # (extends Presettable), and its audio inputs (nodes).
+        attr_reader :word, :builder, :inputs
+
+        # The numbers dropped at build ({ setting => why }; see #off).
+        attr_reader :offs
+
+        def initialize(builder, word, input)
+          @builder = builder
+          @word = word
+          list = BuilderSection.channels(input)
+          @inputs = list.map { |x| GraphNode.climb_tee_tree(x) }
+          @sample_rate = list.first.sample_rate
+          @live = BuilderSection.live?
+          @values = {}
+          @offs = {}
+          @blocks = []
+          @declared_cells = nil
+          @container_path = nil
+          @graph_node_name = nil
+          @output = nil
+        end
+
+        # +value+ of setting +name+ for the inner nodes: a Setting node for
+        # a number where settings are live, else +value+ itself (a node, a
+        # knob, a word, nil).
+        def live(name, value)
+          return value unless @live
+
+          raise ArgumentError, "#{@word} #{name}: no param line declares it (param #{name.inspect}, ... in #{@builder})" unless declared.key?(name)
+          @values[name] = value.is_a?(Numeric) && value.real? ? Setting.new(self, name, value, sample_rate: @sample_rate) : value
+        end
+
+        # Notes that setting +name+ can't turn as this call was written (a
+        # 0 that leaves a costly path out, a law with fixed ends), and
+        # +why+ in words for a turn of it.  Returns nil.
+        def off(name, why)
+          @offs[name] = why if @live
+          nil
+        end
+
+        # Notes nodes that user code built inside the builder (an insert
+        # block's result): they are named under the section.
+        def block(node)
+          @blocks << node if node.respond_to?(:sample)
+          node
+        end
+
+        # Gives +output+ (the node or bundle the builder returns) this
+        # section, and returns it.
+        def built(output)
+          return output unless @live && (@values.any? || @offs.any?)
+
+          BuilderSection.channels(output).each { |o| o.builder_section = self unless @inputs.any? { |i| i.equal?(o) } }
+          @output = WeakRef.new(output)
+          output
+        end
+
+        # The nodes of +x+, a node or a bundle.
+        def self.channels(x) = x.is_a?(MultiOutput) ? x.outputs.to_a : [x]
+
+        # The settings' declarations ({ name => Declaration }), from the
+        # builder's param lines.
+        def declared
+          @declared ||= BuilderSection.declarations(@builder)
+        end
+
+        def self.declarations(builder)
+          (@declarations ||= {}.compare_by_identity)[builder] ||= builder.preset_params.to_h { |n, p|
+            o = builder.param_settings(n)
+            opt = p.choices? || p.type == :boolean
+            [n, Declaration.new(name: n, declaration: p, kind: opt ? :option : :param, tier: o[:tier] || (opt ? :swap : :live), role: o[:role] || :mod, off: o[:off],
+                                reader: -> { @values[n].is_a?(Setting) ? @values[n].declared_value : @values[n] },
+                                writer: ->(node) { @values.fetch(n).read_from(node) }, description: p.description, place: o[:place], owner: builder)]
+          }.freeze
+        end
+
+        # The Setting of +name+, or nil (a number not live, a node given).
+        def setting(name)
+          v = @values[name]
+          v if v.is_a?(Setting)
+        end
+
+        # The nodes given for settings ({ name => node }: an LFO into
+        # `depth:`), Settings left out.
+        def given_nodes
+          @values.select { |_, v| v.respond_to?(:sample) && !v.is_a?(Setting) }.transform_values { |v| GraphNode.climb_tee_tree(v) }
+        end
+
+        # (see #block)
+        def block_nodes = @blocks.map { |b| GraphNode.climb_tee_tree(b) }
+
+        # The name the code gave the builder's output (`.named('wash')`).
+        def named?
+          o = output
+          !o.nil? && [o, *(o.outputs if o.is_a?(Channels))].any? { |x| Recipe.config_of(x).any? { |c| c.name == :named } }
+        end
+
+        def graph_node_name
+          return @word.to_s unless named?
+          [output, *BuilderSection.channels(output)].find { |x| x.named? }&.graph_node_name || @word.to_s
+        end
+
+        def output
+          @output&.weakref_alive? ? @output.__getobj__ : nil
+        end
+
+        def channel_group = nil
+
+        def to_s = "#{@word} (#{@values.keys.join(', ')})"
+        def inspect = "#<BuilderSection #{self}>"
+      end
+
+      IvarPreset.declare(self, :@builder_section)
+
+      # The section of the builder this node is an output of, or nil (see
+      # BuilderSection).
+      attr_accessor :builder_section
+    end
+  end
+end

@@ -59,6 +59,7 @@ module MB
         # +v+ checked as a value for +name+ (a number or a unit value).
         def value(entry, name, v)
           return v if v.is_a?(Numeric) && v.real?
+          return v if v.is_a?(Symbol) || v == true || v == false # (an option's choice)
           return v if v.is_a?(MB::Sound::Interval) || v.is_a?(MB::Sound::Pitch)
           raise ArgumentError, "#{entry.head_path}.with(#{name}: ...) takes a number or a unit value (900.hz, -6.db, 0.5.oct; got #{v.inspect})"
         end
@@ -160,6 +161,7 @@ module MB
         # +v+ as a plain number in +param+'s base unit.
         def number(v, param)
           case v
+          when Symbol, true, false then v # (an option's choice: Container#adopt_option)
           when MB::Sound::Interval then param&.unit == 'oct' ? v.semitones / 12.0 : v.semitones.to_f
           else MB::Sound::Param.magnitude(v).to_f
           end
@@ -198,7 +200,8 @@ module MB
               # :"env/attack", since every track's inner numbers are cells
               # and values never go unsaved: live knobs M3b, his K16; a new
               # instrument's value landing at its launch isn't an edit)
-              settings[leaf] = cell.defined unless same?(cell.defined, b) && !Variants.edited?(k, session)
+              next if same?(cell.defined, b) && !Variants.edited?(k, session)
+              settings[leaf] = k.spec.choices? ? k.spec.choice(cell.defined) : cell.defined
             end
           end
           return nil if settings.empty? && own.empty?

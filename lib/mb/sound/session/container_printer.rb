@@ -99,6 +99,17 @@ module MB
         # printed as one sampled number).  A follow through a map (an
         # xfade, a rack knob's) has no `turn`: a comment says so.
         def follow_lines
+          member_lines + following_lines
+        end
+
+        # The `turn` lines of the unison copies turned on their own (their
+        # block prints once, at the group's numbers).
+        def member_lines
+          entries.values.select { |e| e.knob&.cell&.container.equal?(self) && e.path.to_s.include?('[') && member_group(e.path.to_s) }
+            .reject { |e| e.knob.follow_source }.map { |e| "turn #{e.knob.name.inspect}, #{e.knob.typed_text}" }
+        end
+
+        def following_lines
           knobs.select { |k| k.cell&.container.equal?(self) }.filter_map { |k|
             node, map = k.follow_source
             next unless node
@@ -199,6 +210,7 @@ module MB
           if (o.is_a?(GraphNode::MapNode) || o.is_a?(GraphNode::Strip)) && arithmetic_print?(o)
             return print_arithmetic(o, c)
           end
+          o = section_of(o) || o
           return c unless o.is_a?(GraphNode::Declared) && o.container_path&.to_s&.start_with?("#{@name}/")
 
           args = c.args.dup
@@ -222,9 +234,31 @@ module MB
             return c
           end
           o.declared.each_value do |d|
-            next if d.option?
             v = print_value(o, d.name) or next
-            place = d.place
+            place = d.place_in(c.name)
+            if d.option?
+              was = print_option(o, d, v, place, args, kwargs) and next placed!(o, d.name, v, was)
+              changed = true
+              next
+            end
+            if place.is_a?(Array)
+              # (a place inside an argument, a list's element: `env([[1,
+              # 0.01], ...])`'s [0, 0, 1])
+              was = dig_place(args, kwargs, place)
+              next placed!(o, d.name, v, v) if written_same?(was, v) || (was.nil? && print_written?(o, d.name, v))
+              put_place(args, kwargs, place, typed(v, was, o, d))
+              placed!(o, d.name, v, dig_place(args, kwargs, place))
+              changed = true
+              next
+            end
+            if o.is_a?(GraphNode::BuilderSection) && !(place.is_a?(Integer) ? args.length > place && args[place].is_a?(Numeric) : kwargs.key?(place))
+              # (a setting its preset gave: printed once it isn't that)
+              next placed!(o, d.name, v, v) if print_written?(o, d.name, v)
+              kwargs[d.name] = typed(v, nil, o, d)
+              placed!(o, d.name, v, kwargs[d.name])
+              changed = true
+              next
+            end
             if place.is_a?(Integer)
               if args.length > place
                 next placed!(o, d.name, v, v) if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
@@ -256,10 +290,53 @@ module MB
           lone_level(o, c)
         end
 
+        # The builder's section printed object +o+ (the bundle or node a
+        # builder's call returned) carries, or nil.
+        def section_of(o)
+          n = o.is_a?(GraphNode::Channels) ? o.outputs.first : o
+          n.respond_to?(:builder_section) ? n.builder_section : nil
+        end
+
+        # Writes option +d+ of +o+ at value +v+ (its choice's place) into
+        # the call's arguments, or returns +v+ when they say it already.
+        def print_option(o, d, v, place, args, kwargs)
+          choice = d.param_for(o).range[v.round]
+          was = place.is_a?(Array) ? dig_place(args, kwargs, place) : (place.is_a?(Integer) ? args[place] : kwargs[place])
+          return v if was == choice || (was.nil? && print_written?(o, d.name, v))
+          if place.is_a?(Array) then put_place(args, kwargs, place, choice)
+          elsif place.is_a?(Integer) && args.length > place then args[place] = choice
+          else kwargs[place.is_a?(Integer) ? d.name : place] = choice
+          end
+          nil
+        end
+
+        # True if +o+'s parameter +name+ is at the number the code (or the
+        # preset it named) gave.
+        def print_written?(o, name, v)
+          w = o.cell_of(name)&.cell&.written
+          w.is_a?(Numeric) && same?(w, v)
+        end
+
+        # What the call's arguments hold at +place+ ([argument, index, ...]).
+        def dig_place(args, kwargs, place)
+          head, *rest = place
+          rest.reduce(head.is_a?(Integer) ? args[head] : kwargs[head]) { |x, i| x.respond_to?(:[]) && !x.is_a?(Numeric) ? x[i] : nil }
+        end
+
+        # Writes +v+ there, in copies of the lists on the way.
+        def put_place(args, kwargs, place, v)
+          head, *rest = place
+          top = head.is_a?(Integer) ? args : kwargs
+          x = top[head] = top[head].dup
+          rest[0..-2].each { |i| x = x[i] = x[i].dup }
+          x[rest.last] = v
+        end
+
         # Call +c+ of a node whose audio input is a strip of one wire (a
         # level the code didn't write: FourPole#input_strip!) with the
         # level on its receiver once it isn't 1 (`(saw * 0.5).lp4(900)`).
         def lone_level(o, c)
+          return c unless o.respond_to?(:sources)
           src = o.sources[:input] or return c
           st = GraphNode.climb_tee_tree(src)
           return c unless st.is_a?(GraphNode::Strip) && st.lone? && c.receiver.equal?(st.wires[0])

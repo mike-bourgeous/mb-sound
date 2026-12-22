@@ -67,8 +67,14 @@ module MB
           # nothing).
           def initialize(inputs, slots: nil, spread: 0, mix: 1, centers: nil, stereo: true, normalize: :power, offsets: nil, sample_rate: nil)
             @recipe_bundle = nil
+            @group_word = nil
             super(inputs, sample_rate: sample_rate, slots: slots, spread: spread, mix: mix, centers: centers, stereo: stereo, normalize: normalize, offsets: offsets)
           end
+
+          # The DSL word that made it (:unison, :swarm): the place in a
+          # sound its copies share (Session::Container::Routes).
+          def group_word = @group_word || :unison
+          attr_writer :group_word
 
           # What the unison call returned (a Channels of the outputs, or the
           # one output), where its recipe is recorded: the inspector reaches

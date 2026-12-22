@@ -48,12 +48,24 @@ module MB
         class Declaration
           attr_reader :name, :kind, :tier, :role, :off, :reader, :writer, :description
 
+          # The class that declares it; for a member of a family (`param
+          # :gain, per: :band`; ClassMethods#param), the family's word
+          # (+family+, :band), the member's own setting (+member+, :gain),
+          # and its +index+, counted from 0.  (#address: what a layout
+          # places a setting by, never its path.)
+          attr_reader :owner, :family, :member, :index
+
+          # Other names of this parameter (an ADSR's attack is also
+          # :"segment[0]/time"), each a path of the same cell.
+          attr_reader :aliases
+
           # Where the DSL call that makes the node takes this parameter: an
           # argument index (lp4's cutoff, 0) or a keyword (its resonance:),
           # so a container prints its values in place (Session::Container#to_ruby).
           attr_reader :place
 
-          def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil)
+          def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil,
+                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false)
             raise ArgumentError, "Unknown tier #{tier.inspect} (#{TIERS.join(', ')})" unless TIERS.include?(tier)
             raise ArgumentError, "Unknown role #{role.inspect} (#{ROLES.join(', ')})" unless ROLES.include?(role)
             @name = name
@@ -68,7 +80,24 @@ module MB
             @options = options
             @place = place || name
             @param = nil
+            @owner = owner
+            @family = family
+            @member = member || name
+            @index = index
+            @aliases = aliases.freeze
+            @deliver = deliver || kind == :option
           end
+
+          # True if the node takes this setting as a value at the start of
+          # a block (every option; a number declared with `deliver: true`),
+          # not as a node it reads: the cell hands it over when it changes
+          # (GraphNode::Knob#deliver_to), so it costs nothing at rest.
+          def deliver? = @deliver
+
+          # What the setting is, whatever its path: [class, setting, kind,
+          # family index] ([FilterBank, :gain, :live, 3]; the index nil
+          # outside a family; the kind is the tier).  Layouts place by it.
+          def address = [@owner, @member, @tier, @index].freeze
 
           # The MB::Sound::Param (range, unit, curve, default), built on
           # first read; a declaration Proc taking the node (a map node's
@@ -90,7 +119,19 @@ module MB
           end
 
           private def build(d)
+            return d if d.is_a?(MB::Sound::Param)
+            if d.is_a?(Array)
+              return MB::Sound::Param.declare(@name, @options.fetch(:default, d.first), range: d, description: @description, **@options.except(:default))
+            end
             MB::Sound::Param.declare(@name, d, description: @description, **@options)
+          end
+
+          # Where call +word+ takes this parameter (#place; `filter(:lp4,
+          # cutoff: 800)` takes by keyword what `lp4(800)` takes first): a
+          # Hash place says it by word, nil the rest.
+          def place_in(word)
+            return @place unless @place.is_a?(Hash)
+            @place.fetch(word) { @place.fetch(nil, @name) }
           end
 
           def option? = @kind == :option
@@ -101,8 +142,48 @@ module MB
           end
         end
 
+        # A family's declaration (`param :gain, ..., per: :band`): #at(i)
+        # is the Declaration of member +i+, built once for every node.
+        class Family
+          attr_reader :word, :member, :count, :owner
+
+          def initialize(owner:, word:, member:, declaration:, count:, read:, write:, place:, kind:, tier:, role:, off:, description:, deliver:, options:)
+            @owner = owner
+            @word = word
+            @member = member
+            @declaration = declaration
+            @count = count
+            @read = read
+            @write = write
+            @place = place
+            @settings = { kind: kind, tier: tier, role: role, off: off, deliver: deliver, options: options }
+            @description = description
+            @at = []
+          end
+
+          def at(i)
+            @at[i] ||= begin
+              read = @read
+              write = @write
+              Declaration.new(
+                name: :"#{@word}[#{i}]/#{@member}", declaration: @declaration, reader: -> { instance_exec(i, &read) },
+                writer: write && ->(v) { instance_exec(v, i, &write) }, description: @description && "#{@description} (#{@word} #{i})",
+                place: @place.respond_to?(:call) ? @place.call(i) : @place, owner: @owner, family: @word, member: @member, index: i, **@settings
+              )
+            end
+          end
+        end
+
+        IvarPreset.declare(self, :@declared_cells, :@container_path, :@family_declared) if defined?(IvarPreset)
+
         def self.included(base)
           base.extend(ClassMethods)
+        end
+
+        # The words of the families declared (`band`), whose members keep
+        # their `[0]` in a path (Session::Container.normal).
+        def self.family_words
+          @family_words ||= Set.new
         end
 
         # Every class that declares parameters (for guards and sweeps).
@@ -137,32 +218,100 @@ module MB
           # Proc returning one.
           # +options+ go to the Param (+clamp: false+ for times that may
           # be 0 on an exponential range).
-          def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, place: nil, **options)
-            Declared.classes << self unless Declared.classes.include?(self)
+          #
+          # +deliver: true+ is for a number the kernel reads once a block
+          # rather than as a node: +write+ then takes the number, at the
+          # start of each block it changed in (Declaration#deliver?), so a
+          # ramp moves it in steps of a block.
+          #
+          # A family (+per: :band+) declares the setting once for every
+          # member of a list the node holds, +count+ (a Proc) saying how
+          # many: :"band[0]/gain", :"band[1]/gain", ...  Its +declaration+,
+          # +read+, +write+, and +place+ Procs take the member's index
+          # (+read+ -> (i) { }, +write+ ->(node, i) { }, +place+ ->(i) { }).
+          def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, place: nil,
+                    per: nil, count: nil, aliases: [], deliver: false, **options)
+            note_declares
+            if per
+              return declare_family(name, declaration, kind: :param, role: role, tier: tier, off: off, description: description,
+                                    read: read, write: write, place: place, per: per, count: count, deliver: deliver, options: options)
+            end
             own_declared[name] = Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
               reader: read || default_reader(name), writer: write || default_writer(name), description: description,
-              options: options, place: place
+              options: options, place: place, owner: self, aliases: aliases, deliver: deliver
             )
           end
 
-          # Declares an option: a setting chosen from a list, or one that
-          # lands as a kernel switch (+tier: :switch+) or at a swap.
-          def option(name, declaration, role:, tier: :switch, description: nil, read: nil, write: nil)
-            Declared.classes << self unless Declared.classes.include?(self)
+          # Declares an option: a setting chosen from a list, or true or
+          # false (+declaration+ `%i[lp4 lp2]`, `[false, true]`, or a Proc
+          # returning one; +default:+ when it isn't the first), its cell a
+          # knob of whole steps through the choices.  +write+ takes the choice, at the start of the block
+          # it lands in (Declaration#deliver?); without one the option can't
+          # change on a built node and gets no cell.
+          #
+          # +tier: :switch+ is for a kernel that keeps its state across the
+          # change; one that must start again is a +:swap+ (a rebuild,
+          # crossfaded) until it can; +:note+ is read by the next note.
+          def option(name, declaration, role:, tier: :switch, description: nil, read: nil, write: nil, place: nil, per: nil, count: nil, **options)
+            note_declares
+            if per
+              return declare_family(name, declaration, kind: :option, role: role, tier: tier, off: nil, description: description,
+                                    read: read, write: write, place: place, per: per, count: count, deliver: true, options: options)
+            end
             own_declared[name] = Declaration.new(
               name: name, declaration: declaration, kind: :option, tier: tier, role: role, off: nil,
-              reader: read || default_reader(name), writer: write, description: description
+              reader: read || default_reader(name), writer: write, description: description, options: options, place: place, owner: self
             )
+          end
+
+          # Says why the settings +names+ (constructor arguments, or words
+          # of the class's DSL call) are not declared: the guard
+          # (declared_guard_spec) asks for each.
+          def exempt(*names, why)
+            raise ArgumentError, "exempt #{names.map(&:inspect).join(', ')}: give the reason last, as a String" unless why.is_a?(String) && !names.empty?
+            names.each { |n| own_exempt[n] = why }
+          end
+
+          # { setting => reason } of this class and its superclasses (see
+          # #exempt).
+          def exempt_settings
+            (superclass.respond_to?(:exempt_settings) ? superclass.exempt_settings : {}).merge(own_exempt)
           end
 
           # The parameters and options declared by this class and its
           # superclasses, in declaration order ({ name => Declaration }).
+          # Families are apart (#declared_families): their members depend
+          # on the node (GraphNode::Declared#declared).
           def declared
             (superclass.respond_to?(:declared) ? superclass.declared : {}).merge(own_declared)
           end
 
+          # The families of this class and its superclasses ({ [family,
+          # setting] => Family }).
+          def declared_families
+            (superclass.respond_to?(:declared_families) ? superclass.declared_families : {}).merge(own_families)
+          end
+
           private
+
+          def note_declares
+            Declared.classes << self unless Declared.classes.include?(self)
+          end
+
+          def declare_family(name, declaration, per:, count:, read:, **settings)
+            raise ArgumentError, "param #{name.inspect}, per: #{per.inspect} needs count: (a Proc giving how many) and read:" unless count && read
+            Declared.family_words << per.to_s
+            own_families[[per, name]] = Family.new(owner: self, word: per, member: name, declaration: declaration, count: count, read: read, **settings)
+          end
+
+          def own_families
+            @own_families ||= {}
+          end
+
+          def own_exempt
+            @own_exempt ||= {}
+          end
 
           def own_declared
             @own_declared ||= {}
@@ -179,9 +328,21 @@ module MB
           end
         end
 
-        # { name => Declaration } (see ClassMethods#declared).
+        # { name => Declaration } (see ClassMethods#declared), a family's
+        # members by name (:"band[2]/gain"), member by member.
         def declared
-          self.class.declared
+          fams = self.class.declared_families
+          return self.class.declared if fams.empty?
+
+          counts = fams.each_value.map { |f| instance_exec(&f.count) }
+          return @family_declared[1] if @family_declared && @family_declared[0] == counts
+
+          h = self.class.declared.dup
+          fams.values.zip(counts).group_by { |f, _| f.word }.each_value do |list|
+            list.map(&:last).max.times { |i| list.each { |f, n| (d = f.at(i)) && h[d.name] = d if i < n } }
+          end
+          @family_declared = [counts, h.freeze]
+          h
         end
 
         # The Parameter named +name+ (a Symbol), or raises naming the ones
@@ -209,6 +370,11 @@ module MB
         def attach_cell(name, cell, node = cell.get_sampler)
           d = declared.fetch(name)
           raise ArgumentError, "#{graph_node_name}'s #{name} is an option: it takes no cell" unless d.writer
+          if d.deliver?
+            (@declared_cells ||= {})[name] = cell
+            cell.deliver_to(self, name)
+            return self
+          end
           # (unrecorded: the cell is the container's, not a call the code
           # made, so the node still prints as written, `env(0.002, 0.3, 0,
           # 0.2)`, not with `.set_time(:attack, knob(...))` chains; ux-test of
@@ -217,6 +383,40 @@ module MB
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self
+        end
+
+        # Has parameter +name+ read knob +to+ in place of knob +from+, both
+        # at one value now: its readers change knobs, so no plan does more
+        # than look again (Plan.settings_changed!).  One copy of a unison
+        # turned on its own (Session::Container#member_knob).  True if
+        # something here read +from+.
+        def rebind_cell(name, from, to)
+          found = Declared.readers_of(declared_value(name), from)
+          if declared[name]&.deliver?
+            return false unless cell_of(name).equal?(from)
+            from.undeliver(self)
+            to.deliver_to(self, name)
+          elsif found.empty? then return false
+          else found.each { |r| r.rebind(to) }
+          end
+          @declared_cells[name] = to if @declared_cells&.key?(name)
+          slot = instance_variable_defined?(:@slot_cells) && @slot_cells&.[](name)
+          slot[0] = to if slot
+          Plan.settings_changed!
+          true
+        end
+
+        # The readers of +knob+ in +value+ (a parameter's node), looking
+        # through the nodes a container puts between them (a slot's map
+        # nodes, a tempo length's product, a clip).
+        def self.readers_of(value, knob, depth = 0)
+          return [] if depth > 6 || !value.respond_to?(:sample)
+
+          n = GraphNode.climb_tee_tree(value)
+          n = n.instance_variable_get(:@follow) if n.is_a?(Constant) && n.following
+          return n.knob.equal?(knob) ? [n] : [] if n.is_a?(Knob::Reader)
+          return [] unless n.respond_to?(:sources)
+          n.sources.each_value.flat_map { |x| readers_of(x, knob, depth + 1) }.uniq
         end
 
         # +node+ (a reader of +cell+) as the node a parameter reads: a cell
@@ -254,6 +454,18 @@ module MB
           when Knob then v
           when Knob::Reader then v.knob
           end
+        end
+
+        # Hands +value+ (a number, or an option's choice) to the setting
+        # +name+ (Declaration#deliver?): called by its cell on the render
+        # thread, at the start of the first block that holds the value.
+        # Plans take the node's new settings before that block runs
+        # (Plan.settings_changed!).
+        def deliver_setting(name, value)
+          d = declared[name] or return self
+          Recipe.quietly { instance_exec(value, &d.writer) }
+          Plan.settings_changed! if defined?(Plan) && Plan.respond_to?(:settings_changed!)
+          self
         end
 
         # The path a container gave this node (:"lead/filter"), or nil.

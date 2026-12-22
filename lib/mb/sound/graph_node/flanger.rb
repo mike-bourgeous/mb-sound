@@ -51,12 +51,14 @@ module MB
           apply: ->(name, input, **options) { input.flanger(name, **options) },
           code: ->(e) { "sig.flanger(#{e.name.inspect})" }
 
-        param :rate, 0.2, range: 0.01..20.0, unit: 'Hz', description: 'LFO rate (Hz, or a musical length per cycle: 2.bars)'
+        # (each a cell under the builder's word where a track's sound or a
+        # console line builds, :"lead/flanger/depth": BuilderSection)
+        param :rate, 0.2, range: 0.01..20.0, unit: 'Hz', role: :time, place: 0, description: 'LFO rate (Hz, or a musical length per cycle: 2.bars)'
         param :depth, 1.0, range: 0.0..1.0, description: 'Share of the range the LFO sweeps (0 holds the delay)'
-        param :delay, 0.001, range: 0.0001..0.03, unit: 's', description: 'Sweep center delay (seconds or a length: 2.ms)'
+        param :delay, 0.001, range: 0.0001..0.03, unit: 's', role: :time, description: 'Sweep center delay (seconds or a length: 2.ms)'
         param :range, 2.0, range: 0.0..8.0, unit: 'octaves', description: 'Sweep width in octaves of delay at depth 1'
-        param :feedback, 0.5, range: -MAX_FEEDBACK..MAX_FEEDBACK, description: 'Feedback around the delay (negative: hollow, metallic)'
-        param :mix, 0.5, range: 0.0..1.0, description: 'Dry/wet crossfade, linear (0.5 deepest notches)'
+        param :feedback, 0.5, range: -MAX_FEEDBACK..MAX_FEEDBACK, role: :tone, description: 'Feedback around the delay (negative: hollow, metallic)'
+        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade, linear (0.5 deepest notches)'
         param :spread, 0.0, range: 0.0..1.0, unit: 'cycles', description: "Right LFO's phase offset from the left (0.5 opposite); stereo out"
         param :shape, :triangle, range: ModulationLfo::SHAPES, description: 'LFO shape'
         param :phase, 0.0, range: 0.0..1.0, unit: 'cycles', description: "Left LFO's starting phase"
@@ -106,14 +108,25 @@ module MB
           law = s[:law]
           raise ArgumentError, "flanger law: is #{LAWS.map(&:inspect).join(' or ')} (got #{law.inspect})" unless LAWS.include?(law)
           center, octaves = sweep_band(s[:delay], s[:range], options.key?(:delay), sample_rate)
+          tz = GraphNode.build_flag?(s[:through_zero], default: false)
+          cells = BuilderSection.new(self, :flanger, input)
+          if tz || law == :linear || s[:range].is_a?(Range)
+            why = tz ? 'through_zero: reads its dry copy at a fixed delay' : 'the sweep has fixed ends (law: :linear, or a range: of delay times)'
+            %i[delay range].each { |n| cells.off(n, why) }
+          else
+            center = cells.live(:delay, center)
+            octaves = cells.live(:range, octaves)
+          end
           feedback = GraphNode.build_setting(s[:feedback])
           if feedback.is_a?(Numeric) && !(feedback.real? && feedback.abs <= MAX_FEEDBACK)
             raise ArgumentError, "flanger feedback: is within -#{MAX_FEEDBACK}..#{MAX_FEEDBACK} (got #{feedback.inspect})"
           end
           feedback = feedback.to_f if feedback.is_a?(Numeric)
+          still = feedback.is_a?(Numeric) && feedback == 0
+          still ? cells.off(:feedback, 'feedback: 0 builds no loop') : feedback = cells.live(:feedback, feedback)
 
           mix = s[:mix]
-          mix = BlendMethods.amount(GraphNode.build_setting(mix)) unless mix.nil?
+          mix = cells.live(:mix, BlendMethods.amount(GraphNode.build_setting(mix))) unless mix.nil?
           dry, wet = level(s[:dry], 'dry'), level(s[:wet], 'wet')
           if mix
             dg, wg = BlendMethods.gains(mix, :linear)
@@ -128,30 +141,32 @@ module MB
             raise ArgumentError, 'flanger: a sweep: node drives both sides alike; spread: needs the built-in LFO'
           end
           raise ArgumentError, "flanger sweep: is a node (-1..1; got #{sweep.inspect})" if sweep && !sweep.respond_to?(:sample)
-          tz = GraphNode.build_flag?(s[:through_zero], default: false)
           noise = s[:noise]
           noise = GraphNode.build_setting(noise) unless noise.nil? || noise.respond_to?(:sample)
           noise = nil if noise.is_a?(Numeric) && noise == 0
           unless noise.nil? || noise.respond_to?(:sample) || (noise.is_a?(Numeric) && noise.real? && noise > 0)
             raise ArgumentError, "flanger noise: is a level above 0 (a number or a node; got #{noise.inspect})"
           end
-          if noise && feedback.is_a?(Numeric) && feedback == 0
-            raise ArgumentError, 'flanger noise: rides the feedback loop, so it needs feedback: (not 0)'
-          end
+          raise ArgumentError, 'flanger noise: rides the feedback loop, so it needs feedback: (not 0)' if noise && still
+          noise = noise ? cells.live(:noise, noise) : cells.off(:noise, 'noise: 0 adds no hiss to the loop')
+          depth = GraphNode.build_setting(s[:depth])
+          depth = cells.live(:depth, depth)
+          rate = s[:rate]
+          rate = cells.live(:rate, rate) if sweep.nil?
           seed = noise ? (GraphNode.build_setting(s[:seed]) || MB::Sound.next_seed) : nil
           raise ArgumentError, "flanger seed: is an Integer (got #{seed.inspect})" unless seed.nil? || seed.is_a?(Integer)
 
           l, r = StereoDelayMethods.sides(input, 'flanger')
           stereo = !l.equal?(r) || input.is_a?(Channels) && input.channel_count == 2 || spread != 0
           make = ->(side, offset) {
-            sw = sweep || ModulationLfo.tone(s[:rate], shape: s[:shape], phase: phase + offset, sample_rate: sample_rate, what: 'flanger')
-            time = delay_time(sw, center, octaves, s[:depth], law)
+            sw = sweep || ModulationLfo.tone(rate, shape: s[:shape], phase: phase + offset, sample_rate: sample_rate, what: 'flanger')
+            time = delay_time(sw, center, octaves, depth, law)
             hiss = noise && hiss(side, noise, seed + (offset == 0 ? 0 : 1), sample_rate)
             side_out(side, time, center, feedback, dry, wet, tz, s[:interpolation], sample_rate, hiss)
           }
 
-          return make.(l, 0.0) unless stereo
-          Channels.new([make.(l, 0.0), make.(r, spread)])
+          return cells.built(make.(l, 0.0)) unless stereo
+          cells.built(Channels.new([make.(l, 0.0), make.(r, spread)]))
         end
 
         # White noise (seeded with +seed+) times +level+ times the

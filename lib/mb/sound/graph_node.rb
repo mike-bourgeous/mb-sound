@@ -201,6 +201,8 @@ module MB
       def self.build_param?(v)
         return false unless v.is_a?(GraphNode)
         v = climb_tee_tree(v)
+        # (a builder's own live setting is read as it plays, never once)
+        return false if v.is_a?(BuilderSection::Setting)
         v.is_a?(Constant) || v.is_a?(Knob) || v.is_a?(Knob::Reader)
       end
 
@@ -584,6 +586,7 @@ require_relative 'graph_node/graph_node_array_mixin'
 require_relative 'graph_node/constant'
 require_relative 'graph_node/held'
 require_relative 'graph_node/knob'
+require_relative 'graph_node/builder_section'
 require_relative 'graph_node/knob_cables'
 require_relative 'graph_node/member_cable'
 require_relative 'graph_node/knob_value_at'

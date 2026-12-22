@@ -90,18 +90,25 @@ module MB
               raise ArgumentError, "Unknown knob curve #{curve.inspect} (#{CURVES.keys.map(&:inspect).join(', ')})"
             end
             param ||= MB::Sound::Param.new(name: name, default: default, range: range, curve: curve, unit: unit, cc: cc, description: description, clamp: clamp)
-            raise ArgumentError, "Knob #{name.inspect} holds numbers, not #{MB::Sound::Param.describe_type(param.type)}" unless param.numeric? || (param.default.nil? && param.range.nil?)
-            raise ArgumentError, "Knob #{name.inspect} needs a range with two ends (got #{param.range.inspect})" if param.range && !param.bounded?
+            # (a list of choices, an option's `range: %i[lp4 lp2]`: whole
+            # steps through them, the value a choice's place, counted from 0)
+            choices = param.choices? ? param.range : nil
+            raise ArgumentError, "Knob #{name.inspect} needs two choices or more (got #{choices.inspect})" if choices && choices.length < 2
+            raise ArgumentError, "Knob #{name.inspect} holds numbers, not #{MB::Sound::Param.describe_type(param.type)}" unless choices || param.numeric? || (param.default.nil? && param.range.nil?)
+            raise ArgumentError, "Knob #{name.inspect} needs a range with two ends (got #{param.range.inspect})" if param.range && !choices && !param.bounded?
             raise ArgumentError, "Takeover must be #{TAKEOVERS.map(&:inspect).join(' or ')} (got #{takeover.inspect})" unless TAKEOVERS.include?(takeover)
 
-            r = param.magnitude_range || (0.0..1.0)
+            r = choices ? (0.0..(choices.length - 1).to_f) : param.magnitude_range || (0.0..1.0)
             lo = r.begin
             hi = r.end
             raise ArgumentError, "Range must go up (got #{param.range.inspect})" unless hi > lo
             c = param.curve
             c = :linear if c == :switch # (a pedal's declaration as a knob: turned through its range)
 
-            default = param.default.nil? ? lo : MB::Sound::Param.magnitude(param.default)
+            default = if param.default.nil? then lo
+                      elsif choices then choices.index(param.default)
+                      else MB::Sound::Param.magnitude(param.default)
+                      end
             raise ArgumentError, "Default must be a number (got #{default.inspect})" unless default.is_a?(Numeric) && default.real?
             if param.range.nil? && param.clamp && !default.to_f.between?(lo, hi)
               # (ux-1 item 30: `knob(:drive, 10)` was silently 1)
@@ -169,7 +176,7 @@ module MB
             decl = changes.except(:takeover, :smooth, :bits, :step)
             return Spec.new(**to_h.merge(keep)) if decl.empty?
             fields = {
-              default: param.typed(default), range: param.implied ? nil : param.range, curve: param.curve == param.default_curve ? nil : param.curve,
+              default: choices? ? param.default : param.typed(default), range: param.implied ? nil : param.range, curve: param.curve == param.default_curve ? nil : param.curve,
               unit: param.unit, cc: cc, description: param.description, clamp: param.clamp,
             }
             if decl.key?(:range) && !decl.key?(:default) && decl[:range].is_a?(Range) &&
@@ -202,8 +209,21 @@ module MB
           # detents, and the value's digits already read it.  Which knobs
           # hold only whole steps: GraphNode::Knob#steps?.
           def stepped?
-            !!param&.stepped?
+            !!param&.stepped? || choices?
           end
+
+          # True for a knob of a list of choices (an option's cell).
+          def choices? = !!param&.choices?
+
+          # The choice at value +v+ (its place in the list), for a knob of
+          # choices (#choices?).
+          def choice(v)
+            list = param.range
+            list[v.round.clamp(0, list.length - 1)]
+          end
+
+          # The place of +choice+ in the list as the knob's value, or nil.
+          def choice_value(choice) = param.range.index(choice)&.to_f
 
           # How far past the midpoint between two steps (a fraction of a
           # step) a controller must go before a stepped knob takes the next
@@ -277,7 +297,7 @@ module MB
             options << "step: #{lit.(step)}" if step
             options << "takeover: #{takeover.inspect}" unless takeover == :pickup
             options << "smooth: #{lit.(smooth)}" unless smooth == Session::Fades::DECLICK_SECONDS
-            parts = param.declaration_args(value: param.typed(value), literal: lit, cc: cc, description: description, options: options)
+            parts = param.declaration_args(value: choices? ? choice(value) : param.typed(value), literal: lit, cc: cc, description: description, options: options)
             parts[0] = name.to_sym.inspect
             parts
           end
@@ -289,6 +309,7 @@ module MB
           end
 
           def to_s
+            return "#{name.inspect} #{param.range.map(&:inspect).join(', ')}" if choices?
             "#{name.inspect} #{MB::M.sigfigs(range.begin, 4)}..#{MB::M.sigfigs(range.end, 4)}#{unit}" \
               "#{curve == :linear ? '' : " #{curve}"}#{cc ? " #{MIDI::ParamNumber.text(cc)}#{' (7-bit)' if bits == 7}" : ''}"
           end
@@ -681,6 +702,9 @@ module MB
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
+          @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
+          @delivered = nil
+          @on_rest = nil # (see #when_rested)
           @awake = true # (see #wake; its first span puts its number into its plan state)
           @walk_order = 0
         end
@@ -879,6 +903,7 @@ module MB
         # of a dB as 6.db; else the number (Knob.number).
         def typed_text(v = latest_value)
           return v.inspect unless v.is_a?(Numeric)
+          return @spec.choice(v).inspect if @spec.choices?
           Knob.typed_text(v, MB::Sound::Param.implied_unit(@spec, name))
         end
 
@@ -919,6 +944,7 @@ module MB
         def latest_value_string
           v, note = @session.respond_to?(:knob_wait) ? @session.knob_wait(self) : [latest_value, nil]
           return value_string if !v.is_a?(Numeric) || (v == @value && note.nil?)
+          return "#{@spec.choice(v).inspect}#{" (#{note})" if note}" if @spec.choices?
 
           "#{Knob.number(MB::M.sigfigs(v, 4))}#{@spec.unit ? " #{@spec.unit}" : ''}#{" (#{note})" if note}"
         end
@@ -929,6 +955,7 @@ module MB
 
         # The value with its unit, e.g. "800 Hz".
         def value_string
+          return @spec.choice(@value).inspect if @spec.choices?
           "#{Knob.number(MB::M.sigfigs(@value, 4))}#{@spec.unit ? " #{@spec.unit}" : ''}"
         end
 
@@ -986,7 +1013,56 @@ module MB
             @param_state[0] = 1
           end
           @state_mirrors&.each { |m| m.mirror(@param_state) }
+          deliver(out.is_a?(Numo::NArray) ? out[0].to_f : out.to_f) if @deliveries
         end
+
+        # Hands this knob's value to +node+'s setting +name+ at the start
+        # of every block it changed in (GraphNode::Declared#deliver_setting:
+        # an option's choice, or a number read once a block), and once now.
+        # The nodes are held weakly: an old build's leave with it.
+        def deliver_to(node, name)
+          @lock.synchronize {
+            (@deliveries ||= ObjectSpace::WeakMap.new)[node] = name
+          }
+          v = latest_value
+          node.deliver_setting(name, delivered_value(v)) if v.is_a?(Numeric)
+          @lock.synchronize { @delivered = nil if @delivered != v; wake }
+          self
+        end
+
+        # Stops #deliver_to for +node+.
+        def undeliver(node)
+          @lock.synchronize { @deliveries&.delete(node) }
+          self
+        end
+
+        # Calls the block once, on the render thread, when the knob next
+        # comes to rest (its ramp over; now if it rests).
+        def when_rested(&block)
+          @lock.synchronize {
+            unless @awake
+              @on_rest = nil
+              next
+            end
+            @on_rest = block
+          }
+          block.call if @on_rest.nil?
+          self
+        end
+
+        # Gives the nodes of #deliver_to value +v+, if it isn't what they
+        # have.
+        private def deliver(v)
+          return if v == @delivered
+
+          @delivered = v
+          x = delivered_value(v)
+          list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
+          list.each { |node, name| node.deliver_setting(name, x) }
+        end
+
+        # +v+ as #deliver_to gives it: a knob of choices' choice.
+        private def delivered_value(v) = @spec.choices? ? @spec.choice(v) : v
 
         # Member cables whose lanes still follow (Knob::MemberCable): the
         # knob stops holding for plans until they fuse.  +watch+ is
@@ -1034,7 +1110,13 @@ module MB
         # the same at every frame, and goes to sleep: true then, and the
         # Session leaves it out of its walk until something wakes it (#wake).
         def end_span
-          return true if @lock.synchronize { resting? ? (@awake = false; true) : false }
+          if @lock.synchronize { resting? ? (@awake = false; true) : false }
+            if (block = @on_rest)
+              @on_rest = nil
+              block.call
+            end
+            return true
+          end
 
           @param_state[0] = 0
           @state_mirrors&.each { |m| m.mirror(@param_state) }
@@ -1076,7 +1158,7 @@ module MB
         def resting?
           s = @segment
           @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @broadcast.nil? && @follows.nil? && @midi.nil? && !@learning && @joined.nil? &&
-            @param_state[1] == s.value
+            @param_state[1] == s.value && (@deliveries.nil? || @delivered == s.value)
         end
 
         # The number held for the last buffer read as a node (see
@@ -1217,6 +1299,7 @@ module MB
         # is limited to the range.  Returns self.
         def set(value, frame:, smooth: nil)
           smooth = @spec.smooth if smooth.nil?
+          smooth = 0 if @spec.choices? # (a switch lands; it never passes through the choices between)
           frames = (smooth.to_f * @sample_rate).round
           return ramp_to(value, frames: frames, frame: frame) if frames > 1
 

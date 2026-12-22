@@ -107,10 +107,30 @@ module MB
         # Lowers the ops to the C executor's words (see fast_plan.c):
         # [words (Int32), scalars (DFloat), objects (Array)].  Cached.
         def lower
-          @lowered ||= Lowering.new(self).result.tap { |words, _, _, nslots, regs|
-            @nslots = nslots
-            @registers = regs
-          }
+          @lowered ||= begin
+            low = Lowering.new(self)
+            _, _, _, @nslots, @registers = low.result
+            @setting_places = low.setting_places
+            low.result
+          end
+        end
+
+        # Writes the ops' settings as their nodes hold them now into the
+        # lowered scalars (Op::Base#live_settings), with no compile: a
+        # switch or a number a node reads once a block changed (live knobs
+        # M5; Plan.settings_changed!, Region#prepare).
+        def refresh_settings
+          return if @lowered.nil?
+
+          scalars = @lowered[1]
+          @setting_places.each do |op, at|
+            v = op.live_settings
+            i = 0
+            while i < v.length
+              scalars[at + i] = v[i].to_f
+              i += 1
+            end
+          end
         end
 
         # The lowered words as a String (see #lower): programs with the same
@@ -234,9 +254,14 @@ module MB
         class Lowering
           attr_reader :result
 
+          # [[op, index of its first scalar], ...] of the ops whose settings
+          # can change under the program (see Program#refresh_settings).
+          attr_reader :setting_places
+
           def initialize(program)
             @program = program
             @scalars = []
+            @setting_places = []
             @objects = []
             @regs = {}.compare_by_identity # Value => [kind, index, complex, slot]
             @reg_index = {}.compare_by_identity
@@ -347,6 +372,13 @@ module MB
             scalar(*c.parts)
           end
 
+          # +op+'s settings (Op::Base#live_settings) as scalars, then
+          # +rest+; Program#refresh_settings writes them again.
+          def settings(op, *rest)
+            @setting_places << [op, @scalars.length]
+            scalar(*op.live_settings, *rest)
+          end
+
           def encode(op)
             case op
             when Op::Input, Op::Param
@@ -410,7 +442,7 @@ module MB
               sh = op.shaper
               @objects << sh.plan_state
               [OPCODES[:shape], reg(op.dst), reg(op.a), @objects.length - 1,
-               scalar(Op::Shape::MODES.fetch(sh.mode), sh.p1, sh.p2, sh.antialias ? 1 : 0)]
+               settings(op)]
             when Op::Tone
               encode_tone(op)
             when Op::Events
@@ -454,7 +486,7 @@ module MB
               @objects << op.filter
               cnum = ->(v) { v.is_a?(Const) ? v.parts[0] : 0.0 }
               [OPCODES[:four_pole], reg(op.dst), reg(op.a), value_reg(op.cutoff), value_reg(op.resonance),
-               @objects.length - 1, scalar(*op.settings, cnum.(op.cutoff), cnum.(op.resonance)), value_reg(op.drive)]
+               @objects.length - 1, settings(op, cnum.(op.cutoff), cnum.(op.resonance)), value_reg(op.drive)]
             when Op::FilterBank
               @objects << op.bank
               cnum = ->(v) { v.is_a?(Const) ? Kernels::Arithmetic.f32(v.parts[0]) : 0.0 } # (as the node reads a constant node's buffer)

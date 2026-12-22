@@ -36,6 +36,8 @@ module MB
             @drive = node.get_sampler
             check_rate(@drive)
           }
+        option :mode, -> { MB::Sound::Filter::FourPole::LADDER_MODES }, role: :tone, description: 'What the filter passes: low, band, or high, 2 or 4 poles',
+          read: -> { @filter.diode? ? nil : @filter.mode }, write: ->(mode) { @filter.mode = mode }
 
         # The MB::Sound::Filter::FourPole holding the state and options (not
         # +filter+, which is the DSL method that adds another filter).

@@ -223,6 +223,8 @@ module MB
             ]
           end
 
+          def live_settings = settings
+
           # (a holding knob's register gives its number, as in C, so the
           # kernel's number paths run: GraphNode::Held)
           def run_ruby(env, count)
