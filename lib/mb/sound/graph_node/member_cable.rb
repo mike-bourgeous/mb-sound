@@ -156,7 +156,7 @@ module MB
           }.freeze
 
           attr_reader :name, :word, :amount, :curve, :knob
-          attr_accessor :defined
+          attr_accessor :defined, :wired
 
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's
@@ -256,10 +256,13 @@ module MB
           def prepare!(fade_in: true, locked: nil, again: false)
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
-            @lock.synchronize {
+            was = @lock.synchronize {
+              was = @prepared
               @prepared = list
               @again = again
+              was
             }
+            was&.each { |l| l.amount.release! } # (two undos that wait bring it back)
             @knob.cable_waiting(self)
             list.length
           end

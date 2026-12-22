@@ -25,7 +25,8 @@ module MB
         # (`update!`; a cable written in code is a map node instead).
         class Cable
           attr_reader :name, :source, :amount, :curve
-          attr_accessor :defined
+          # +wired+ is its number in the order its knob's cables were wired.
+          attr_accessor :defined, :wired
 
           def initialize(name:, source:, amount:, curve:, defined: false)
             @name = name.to_sym
@@ -155,6 +156,7 @@ module MB
           # being built on another thread finds it waiting or listed)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
+            cable.wired ||= (@cables_wired = (@cables_wired || 0) + 1)
             @cables = (@cables || []) + [cable]
             cables_changed
           }
@@ -194,30 +196,39 @@ module MB
           (@cables || []).find { |x| x.name == cname.to_sym }
         end
 
-        # The cables as they are now ([[cable, on?, defined, muted?],
-        # ...]), for undo.
-        def cables_state
-          (@cables || []).map { |c| [c, c.on?, c.defined, c.muted?] }
+        # The cable named +cname+ and whether it is muted, or nil without one:
+        # for undo.  (Not COMPARE's switch, which goes back on as the comparing
+        # ends, nor its place in the definition, which `update!` undoes.)
+        def cable_state(cname)
+          (c = cable(cname)) && [c, c.muted?]
         end
 
-        # Puts back cables_state +state+.
-        def restore_cables(state)
-          # (member cables wire their lanes in and out: Knob::MemberCable)
-          (@cables || []).each { |c| c.detach! if c.member? && c.attached? && state.none? { |x, _, _| x.equal?(c) } }
-          @lock.synchronize {
-            @cables = state.map { |c, on, defined, muted| c.muted = !!muted; c.on = on; c.defined = defined; c }
-            @cables = nil if @cables.empty?
+        # Puts the cable named +cname+ back to +state+ (#cable_state's; nil:
+        # takes +now+ out, if it is here), leaving the knob's other cables as
+        # they are, off with +compared+ (COMPARE has it off now).  One that
+        # comes back goes among them in the order they were wired: where it
+        # was, which can be heard (an amount in octaves under a linear one).
+        def restore_cable(cname, state, now: nil, compared: false)
+          return (remove_cable(cname) if now && cable(cname).equal?(now)) if state.nil?
+
+          c, muted = state
+          later = @lock.synchronize {
+            other = cable(cname)
+            raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
+            c.muted = muted
+            c.on = false if compared
+            @cables = [*@cables, c].uniq(&:__id__).sort_by(&:wired)
             cables_changed
+            @cables.drop(@cables.index { |x| x.equal?(c) } + 1)
           }
-          # (listed first: each finds the lanes the ones before it took, and
-          # goes in its place among the others, the ones after it inside)
-          state.each_with_index { |(c, _, _), i| c.attach!(inside: state.drop(i + 1).map(&:first)) if c.member? && !c.attached? }
-        end
-
-        # Undo of a command that wired or unwired (Session#note_undo_extra
-        # with the knob): its cables as they were.
-        def restore_undo_state(state)
-          restore_cables(state)
+          # (listed first: a voice being built on another thread finds it)
+          c.attach!(inside: later) if c.member? && !c.attached?
+          c
+        rescue StandardError
+          # (refused, by a voice or its name: #add_cable)
+          remove_cable(cname) if cable(cname).equal?(c)
+          c.cancel! if c&.member? && !c.attached?
+          raise
         end
 
         private
