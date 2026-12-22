@@ -290,7 +290,7 @@ module MB
           raise ArgumentError, "Drive must be a positive number or nil (got #{drive.inspect})" unless @drive >= 0 && @drive.finite?
 
           @given_compensation = compensation && Float(compensation)
-          @compensation = Float(compensation || (LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0))
+          @compensation = Float(compensation || self.class.own_compensation(mode))
           @mix = MODES.fetch(mode)
 
           @sample_rate = sample_rate.to_f
@@ -327,7 +327,7 @@ module MB
 
           @mode = mode
           @mix = MODES.fetch(mode)
-          @compensation = @given_compensation || (LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0)
+          @compensation = @given_compensation || self.class.own_compensation(mode)
           @tuning_number = Tuning.number(mode, @tuning)
         end
 
@@ -363,10 +363,11 @@ module MB
         # (nil for the mode's own)
         def compensation=(share)
           @given_compensation = share && Float(share)
-          @compensation = @given_compensation || (LOWPASS_MODES.include?(@mode) ? COMPENSATION : 0.0)
+          @compensation = @given_compensation || self.class.own_compensation(@mode)
         end
 
-        def given_compensation? = !@given_compensation.nil?
+        # The compensation of a filter of +mode+ whose call gives none.
+        def self.own_compensation(mode) = LOWPASS_MODES.include?(mode) ? COMPENSATION : 0.0
 
         attr_writer :normalize, :drive_makeup
 

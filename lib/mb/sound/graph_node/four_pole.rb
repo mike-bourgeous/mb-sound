@@ -27,9 +27,9 @@ module MB
         param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, place: [:resonance], description: 'Resonance (1 at the edge of self-oscillation)' # (#print_setting_call)
         param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0, place: { nil => :drive, filter: nil },
           description: 'Saturation at about the same level (0 linear)', read: -> { @drive_cell || @drive || @filter.drive.to_f }, write: ->(node) { read_drive(node) }
-        param :compensation, -> { (0.0..1.0).at(MB::Sound::Filter::FourPole::COMPENSATION) }, role: :tone, deliver: true, place: { nil => :compensation, filter: nil },
-          description: 'How much bass the resonance leaves', read: -> { @filter.compensation }, write: ->(v) { @filter.compensation = (v unless v == @code_compensation) }
-        option :mode, -> { MB::Sound::Filter::FourPole::LADDER_MODES }, role: :tone, place: { filter: 0 }, description: 'What the filter passes: low, band, or high, 2 or 4 poles',
+        param :compensation, -> { (0.0..1.0).at(MB::Sound::Filter::FourPole::COMPENSATION) }, role: :tone, deliver: true, place: [:compensation], # (#print_setting_call)
+          description: 'How much bass the resonance leaves', read: -> { @code_compensation }, write: ->(v) { @filter.compensation = v }
+        option :mode, -> { MB::Sound::Filter::FourPole::LADDER_MODES }, role: :tone, place: [:mode], description: 'What the filter passes: low, band, or high, 2 or 4 poles',
           read: -> { @filter.diode? ? nil : @filter.mode }, write: ->(mode) { @filter.mode = mode }
         option :drive_mode, ->(node) { node.drive_modes }, role: :tone, place: [:drive_mode], description: 'Where the drive saturates',
           read: -> { @filter.drive_mode }, write: ->(m) { @filter.drive_mode = m; drive_changed }
@@ -88,8 +88,32 @@ module MB
               kwargs[:resonance] = r
             end
           end
-          c.dup.tap { |d| d.kwargs = kwargs }
+          c.dup.tap { |d| d.args = args; d.kwargs = kwargs }
         end
+
+        # (#print_setting_call) Writes the mode and the compensation, which a
+        # call that leaves it out takes from its mode, into +kwargs+; returns
+        # the arguments.  `filter(:lp4, ...)` takes no compensation: another
+        # one is a line, and so is a mode that would change it.
+        def print_mode(c, values, kwargs)
+          args = c.args
+          said = c.name == :filter ? args[0] : c.kwargs[:mode]
+          said = :lp4 if said.nil? || said == :four_pole
+          mode = values[:mode] || said
+          share = values[:compensation]
+          own = ->(m) { MB::Sound::Filter::FourPole.own_compensation(m) }
+          if c.name == :filter
+            if share && (own.(mode) - share).abs > 1e-9
+              values.delete(:compensation)
+              values.delete(:mode) if own.(mode) != own.(said)
+            end
+            return values[:mode] && mode != said ? [mode, *args.drop(1)] : args
+          end
+          kwargs[:mode] = mode if mode != said
+          kwargs[:compensation] = share if share && (kwargs.key?(:compensation) ? kwargs[:compensation] != share : (own.(mode) - share).abs > 1e-9)
+          args
+        end
+        private :print_mode
         SWITCH_DEFAULTS = { drive_mode: :input, clip: :soft, resonance_curve: :db, tuning: :musical }.freeze
         private_constant :SWITCH_DEFAULTS
 
@@ -123,9 +147,10 @@ module MB
           @resonance = self.class.coerce_param(resonance, 'Resonance')
           @drive_cell = @drive_clip = nil # (#read_drive)
           # (what the code gave, whatever turns: a clip is a setting where it
-          # acts, and a compensation left out is the mode's own)
+          # acts; a compensation left out is its mode's own, and stays when
+          # the mode turns, as its knob says)
           @code_drive_mode = filter.drive_mode
-          @code_compensation = filter.given_compensation? ? nil : filter.compensation
+          @code_compensation = filter.compensation
           @drive = drive.nil? ? nil : self.class.coerce_param(drive, 'Drive')
           if @drive.is_a?(Numeric)
             @filter.drive = @drive

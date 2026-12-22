@@ -224,6 +224,27 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     expect(s.container?(:x).to_ruby).not_to match(/\[0\]/)
   end
 
+  # The knob said 0.375 while a highpass played 0, and one step on it was 8
+  # dB up.
+  it "plays the ladder's compensation as its knob says after a mode turn, and prints both" do
+    s = playing(->(v) { v.hz.saw.lp4(300, resonance: 0.9) }, 2)
+    run(s) { turn :'x/lp4/mode', :hp4 }
+    play(s, 12)
+    here = samples[-4800..].abs.max
+    expect(s.container?(:x).to_ruby).to include('lp4(300, resonance: 0.9, mode: :hp4, compensation: 0.375)')
+    run(s) { turn :'x/lp4/compensation', 0.376, smooth: 0 }
+    play(s, 12)
+    expect(samples[-4800..].abs.max / here).to be_between(0.8, 1.25)
+    run(s) { turn :'x/lp4/compensation', 0 }
+    play(s, 2)
+    expect(s.container?(:x).to_ruby).to include('lp4(300, resonance: 0.9, mode: :hp4)')
+
+    s = playing(->(v) { v.hz.saw.filter(:lp4, cutoff: 300, resonance: 0.9) }, 2)
+    run(s) { turn :'x/filter/mode', :hp4 }
+    play(s, 2)
+    expect(printed(s)).to match(/filter\(:lp4.*turn :"x\/filter\/mode", :hp4/m)
+  end
+
   # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do

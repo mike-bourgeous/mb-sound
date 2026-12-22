@@ -72,7 +72,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
   # What each kind turns: [patch, path, value, the value the cell holds,
   # what its printed code says, its saved line].
   M5_TURNS = {
-    'an option (lp4 mode)' => [:lp4, 'lp4/mode', :hp4, 5.0, /lp4\(800, resonance: 0\.4, mode: :hp4\)/, /knob :"x\/lp4\/mode", :hp4, range: \[:lp4, .*\], .*written: :lp4$/],
+    'an option (lp4 mode)' => [:lp4, 'lp4/mode', :hp4, 5.0, /lp4\(800, resonance: 0\.4, mode: :hp4, compensation: 0\.375\)/, /knob :"x\/lp4\/mode", :hp4, range: \[:lp4, .*\], .*written: :lp4$/],
     'a segment time' => [:segments, 'lp4/cutoff/env/segment[2]/time', 0.03, 0.03, /\[0\.8, 0\.03\]/, /segment\[2\]\/time", .*written: 0\.1$/],
     'a segment shape' => [:segments, 'lp4/cutoff/env/segment[1]/shape', :s, 1.0, /\[0\.3, 0\.05, nil, :s\]/, /segment\[1\]\/shape", :s, range: \[:exp, :s\], .*written: :exp$/],
     'an ADSR curve' => [:lp4, 'amp_env/segment[1]/curve', 30, 30.0, /amp_env\(0\.01, 0\.2, 0\.5, 0\.2, curve: \[12\.0, 30\.0, 40\.0\]/, /segment\[1\]\/curve", .*written: 60\.0$/],
