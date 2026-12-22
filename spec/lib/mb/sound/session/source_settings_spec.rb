@@ -125,6 +125,39 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     expect(s.container?(:x).to_ruby).to match(/\[\[0, 1\], \[0\.03, 0\.2\]\]/)
   end
 
+  # A set of what plays, loaded in a Session of its own: [the Session, its
+  # code].
+  def reload(s)
+    text = MB::Sound::GraphIO.dump(s.arrangement, name: 'm5')
+    l = session
+    run(l) { MB::Sound::GraphIO.load(text, session: l); bg :x }
+    play(l, 4)
+    [l, text]
+  end
+
+  # tr909's toms have an envelope from a peak of 0: `:db` was refused, the
+  # knob stayed there, and the saved set raised as it loaded; the other order
+  # stopped the player.
+  it 'scales velocity in dB from a peak of 0, whichever is turned first, and loads the set' do
+    env = ->(v) { v.hz.saw * v.env(0.01, 0.1, 0.5, 0.1) }
+    turns = [[:'x/env/velocity_low', 0], [:'x/env/velocity_scale', :db]]
+    outs = [turns, turns.reverse].map { |list|
+      s = playing(env, 2)
+      list.each { |name, v| run(s) { turn name, v, smooth: 0 } }
+      expect { play(s, 40) }.not_to output.to_stderr
+      expect(s.players).to have_key(:x)
+      expect(s.knob_named(:'x/env/velocity_scale').inspect).to include(':db')
+      l, = reload(s)
+      expect(cells(l)).to eq(cells(s))
+      expect(l.container?(:x).mismatches).to eq([])
+      samples
+    }
+    expect(outs[0]).to eq(outs[1])
+    e = MB::Sound.adsr(0, 0, 1, 0, sensitivity: 0..1, velocity_scale: :db)
+    expect(e.velocity_peak(0)).to be_within(1e-9).of(1e-3)
+    expect(e.velocity_peak(1)).to eq(1)
+  end
+
   # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do

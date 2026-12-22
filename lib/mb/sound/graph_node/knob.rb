@@ -714,6 +714,7 @@ module MB
           @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
           @delivered = nil
           @deliver_failed = nil
+          @taken = nil # (the last value every node took: #put_back)
           @awake = true # (see #wake; its first span puts its number into its plan state)
           @walk_order = 0
         end
@@ -1043,13 +1044,14 @@ module MB
         # Hands this knob's value to +node+'s setting +name+ at the start
         # of every block it changed in (GraphNode::Declared#deliver_setting:
         # an option's choice, or a number read once a block), and once now.
-        # The nodes are held weakly: an old build's leave with it.
+        # The nodes are held weakly: an old build's leave with it.  A value
+        # +node+ refuses is said, and leaves it as the code made it.
         def deliver_to(node, name)
           @lock.synchronize {
             (@deliveries ||= ObjectSpace::WeakMap.new)[node] = name
           }
           v = latest_value
-          node.deliver_setting(name, delivered_value(v)) if v.is_a?(Numeric) && takes_list?(node, name)
+          put_back(@cell&.written) if v.is_a?(Numeric) && takes_list?(node, name) && !deliver_one(node, name, delivered_value(v))
           @lock.synchronize { @delivered = nil if @delivered != v; wake }
           self
         end
@@ -1068,7 +1070,19 @@ module MB
           @delivered = v
           x = delivered_value(v)
           list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
-          list.each { |node, name| deliver_one(node, name, x) if takes_list?(node, name) }
+          refused = false
+          list.each { |node, name| refused = true if takes_list?(node, name) && !deliver_one(node, name, x) }
+          return @taken = v unless refused
+          put_back(@taken || @cell&.written)
+        end
+
+        # A switch some node refused goes back to +was+, the choice it had,
+        # from the next frame: left there, it would show what doesn't play,
+        # and a saved set would build with it.  (A number stays: it may be
+        # on its way through.)
+        private def put_back(was)
+          return unless @spec.choices? && was.is_a?(Numeric) && was != latest_value
+          set(was, frame: frame_to_come)
         end
 
         # True if +node+'s setting +name+ has the choices this knob holds now.
@@ -1084,13 +1098,16 @@ module MB
         # (this runs in the Session's knob walk, before any player: an error
         # here would stop everything that plays.  The node keeps the setting
         # it has, the others get theirs, and each error is said once.)
+        # Returns whether it took it.
         private def deliver_one(node, name, x)
           node.deliver_setting(name, x)
+          true
         rescue StandardError => e
           raise if @session.respond_to?(:raise_errors?) && @session.raise_errors?
-          return if (@deliver_failed ||= []).include?(e.message)
+          return false if (@deliver_failed ||= []).include?(e.message)
           @deliver_failed << e.message
           warn "#{self.name.inspect} at #{x.inspect}: #{e.class}: #{e.message}; what it sets stays as it was"
+          false
         end
 
         # +v+ as #deliver_to gives it: a knob of choices' choice.

@@ -249,7 +249,7 @@ module MB
           c.kwargs = c.kwargs.dup
           # (a preset's name may set the shapes too: written out beside its curves)
           c.kwargs[:curve] = all.(@curves, curves, :curve) unless curves.empty? || config.include?(:curve)
-          if (shapes.any? || (c.kwargs[:curve].is_a?(Array) && @shapes.value?(:s))) && !config.include?(:shape)
+          if (shapes.any? || (c.kwargs[:curve].is_a?(Array) && all.(@shapes, shapes, :shape).include?(:s))) && !config.include?(:shape)
             c.kwargs[:shape] = all.(@shapes, shapes, :shape)
           end
         end
@@ -1001,14 +1001,14 @@ module MB
       # silence: the velocity mapped through #sensitivity.  See
       # #retrigger_peak for a note that starts while sounding.
       def velocity_peak(velocity)
-        self.class.velocity_peak(velocity.to_f, @velocity_low, @velocity_high, @velocity_scale == :db)
+        self.class.velocity_peak(velocity.to_f, *velocity_ends, @velocity_scale == :db)
       end
 
       # The peak level a note with +velocity+ would attack to if it started
       # now (from the current #level), following the #retrigger mode.
       def retrigger_peak(velocity)
         peak = velocity_peak(velocity)
-        @retrigger == :add ? self.class.add_peak(level, peak, @velocity_low, @velocity_high) : peak
+        @retrigger == :add ? self.class.add_peak(level, peak, *velocity_ends) : peak
       end
 
       # Sets the velocity +range+ of peak levels (a Range, or 0 or nil for
@@ -1029,7 +1029,7 @@ module MB
           raise ArgumentError, "Sensitivity must be a Range of levels, 0, or nil (got #{range.inspect})"
         end
 
-        if scale == :db && !(low > 0 && high > 0)
+        if scale == :db && (low < 0 || high < 0)
           raise ArgumentError, "dB velocity scaling needs positive gains (e.g. -18.db..0.db; got #{range.inspect})"
         end
 
@@ -1249,8 +1249,7 @@ module MB
         [
           flags,
           @release_node,
-          @velocity_low,
-          @velocity_high,
+          *velocity_ends,
           @velocity_scale == :db ? 1 : 0,
           CHOKE_TIME * @sample_rate,
           CURVE_SCALE,
@@ -1960,11 +1959,16 @@ module MB
         @args = nil
       end
 
-      def set_velocity_scale(scale)
-        if scale == :db && !(@velocity_low > 0 && @velocity_high > 0)
-          raise ArgumentError, "dB velocity scaling needs peaks above 0 (they are #{@velocity_low} and #{@velocity_high})"
-        end
-        take_setting { @velocity_scale = scale }
+      # The least peak dB scaling runs from (-60 dB), where the setting is 0
+      # or less: there is no curve in dB from silence.
+      VELOCITY_FLOOR = 1e-3
+
+      # The peaks of the softest and the hardest note as velocity runs
+      # between them.  (Here, not where they are set: any scale plays with
+      # any peaks, whichever was turned first.)
+      def velocity_ends
+        return [@velocity_low, @velocity_high] unless @velocity_scale == :db
+        [MB::M.max(@velocity_low, VELOCITY_FLOOR), MB::M.max(@velocity_high, VELOCITY_FLOOR)]
       end
 
       # The hold given in seconds where nothing gates the envelope, its node,

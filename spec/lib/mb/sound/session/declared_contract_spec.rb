@@ -696,6 +696,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     allow_any_instance_of(MB::Sound::Filter::FourPole).to receive(:mode=).and_raise('boom')
     run(s) { turn :'x/lp4/mode', :hp4 }
     expect { play(s, 3) }.to output(/x\/lp4\/mode.*boom.*stays as it was/).to_stderr
+    expect(k.spec.choice(k.latest_value)).to eq(:lp4) # (the choice it had, so a saved set builds)
     expect(k.spec.choice(Float::NAN)).to be_a(Symbol)
     expect { play(s, 3) }.not_to raise_error
   end
