@@ -311,6 +311,28 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(sizes.first.first).to eq(1)
     end
 
+    it 'starts no page while an earlier one has the column of a setting that is gone' do
+      b = slots::Builder.allocate
+      kept = (1..9).to_a
+      here = (kept - [3, 9] + [10]).to_h { |n| [n, true] }
+      expect(b.send(:keep, kept, [10], here, 0)).to eq([1, 2, 10, 4, 5, 6, 7, 8, 9])
+      expect(b.send(:keep, (1..5).to_a, [6], { 1 => true, 6 => true }, 0)).to eq([1, 2, 3, 4, 5, 6]) # (room on this page: holes stay)
+      rng = Random.new(4)
+      200.times do
+        kept = []
+        now = []
+        40.times do |i|
+          now -= now.sample(rng.rand(0..2), random: rng)
+          new = Array.new(rng.rand(0..2)) { |j| "#{i}.#{j}" }
+          was = now.to_h { |n| [n, kept.index(n)] }
+          now += new
+          kept = b.send(:keep, kept, new, now.to_h { |n| [n, true] }, 3)
+          expect(was.all? { |n, at| kept.index(n) == at }).to be(true)
+          expect(now - kept).to eq([])
+        end
+      end
+    end
+
     it 'gives a setting that comes with an edit of the patch a column after the others, and leaves a gone one\'s empty' do
       s = session
       patch = lambda { |levels|
@@ -541,6 +563,43 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(got.values_at(:"lead/cutoff", :"lead/glide")).not_to include(1.0)
     ensure
       MB::Sound::Take.instance_variable_set(:@current, before)
+    end
+
+    # (the columns outlived the take they were found in: the next one had no
+    # line of them and replayed as one from before live knobs M5)
+    it 'says its columns again in a take begun after they landed' do
+      s = session
+      finder = s.controls.instance_variable_get(:@finder)
+      allow(finder).to receive(:live?).and_return(true)
+      before = MB::Sound::Take.active
+      b = MB::Sound::Take.console_binding
+      lines = ['track :lead, seq(C3).n4.loop, L.inst.acid', 'bg :lead, on: :now', "surface 'KRONOS', profile: :kronos, follow: :lead"]
+      takes = 2.times.map do
+        run(s) { clear_set }
+        5.times { s.process_buffer }
+        take = MB::Sound::Take.new(session: s)
+        MB::Sound::Take.instance_variable_set(:@current, take)
+        lines.each { |l| MB::Sound::Session.with_context(session: s) { take.line(l, b) } }
+        s.process_buffer
+        s.controls.look_again
+        expect(wait_until { s.process_buffer; s.controls.columns_of('KRONOS') }).to be_truthy
+        take
+      end
+      expect(takes.map { |t| t.lines.map(&:code).grep(/controls\.columns/).length }).to eq([1, 1])
+    ensure
+      MB::Sound::Take.instance_variable_set(:@current, before)
+    end
+
+    it 'keeps the page the surface shows when an older one was still being found' do
+      s = session
+      run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.acid) }
+      kronos(s)
+      finder = s.controls.instance_variable_get(:@finder)
+      allow(finder).to receive(:pick).and_wrap_original do |m, *a|
+        m.call(*a).tap { s.controls.show_page(:lead, [:filter, 0], 'FILTER', [:"lead/cutoff", *[nil] * 7]) } # (the mapper's thread, meanwhile)
+      end
+      finder.look(s.controls.devices['KRONOS'])
+      expect(s.controls.columns_of('KRONOS').title).to eq('FILTER')
     end
 
     it 'looks for a page on a thread that gives way to the render thread' do

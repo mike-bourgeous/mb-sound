@@ -49,6 +49,7 @@ module MB
           @pages = {}.freeze # ({ track => [section, page index] }: the page last shown)
           @surface = nil # (the track a surface's DESIGN shows, with its columns)
           @lock = Mutex.new
+          @put_lock = Mutex.new # (a page found and a page shown land in turn)
           @side = nil
           @wanted = {} # ({ device name => [device, note or nil] }, for the worker)
           @looking = false # (the worker runs)
@@ -63,13 +64,22 @@ module MB
         # view) titled +title+: the keyboards on that track follow.  Nil
         # when it shows none.
         def show(track, page = nil, title = nil, names = nil)
-          @surface = track && [track, title, names].freeze
-          return unless track
+          @put_lock.synchronize do
+            @surface = track && [track, title, names].freeze
+            next unless track
 
-          @pages = @pages.merge(track => page.freeze).freeze if page
-          return if @session.midi_replaying? # (the take's columns stay)
+            @pages = @pages.merge(track => page.freeze).freeze if page
+            next if @session.midi_replaying? # (the take's columns stay)
 
-          @layer.panel_devices.each { |d| put(d, track, title, names) if @layer.device_track(d) == track }
+            @layer.panel_devices.each { |d| put(d, track, title, names) if @layer.device_track(d) == track }
+          end
+          nil
+        end
+
+        # Device +name+ came (again) or went: nothing is known of its page.
+        def forget(name)
+          @seen.delete(name)
+          @voice = @voice.except(name).freeze
         end
 
         # True when device +d+ on track +t+ needs its columns found again: it
@@ -184,9 +194,16 @@ module MB
           gen = @session.knob_generation
           target = UI::Inspect.target
           graph = (t = @layer.device_track(d)) && @session.ui_graph(t).object_id
+          shown = @surface
           t, title, names = now(d, note)
-          @seen[d.name] = Seen.new(t, gen, @pages[t], target, graph)
-          put(d, t, title, names) if t
+          @put_lock.synchronize do
+            # (a surface showed a page meanwhile, or let go of one: what was
+            # found is older; not noted, so the next event looks again)
+            next unless shown.equal?(@surface)
+
+            @seen[d.name] = Seen.new(t, gen, @pages[t], target, graph)
+            put(d, t, title, names) if t
+          end
         rescue StandardError => e
           @layer.trouble(d, e)
         end

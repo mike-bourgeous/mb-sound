@@ -86,6 +86,7 @@ module MB
           @state = {}
           @toggles = {}.compare_by_identity # (knob => [last press, its frame]: #switch_position)
           @moved_by = {}
+          @column_serial = 0 # (never one twice: a device that comes back picks up anew)
           @columns = {}.freeze # ({ device name => ColumnFinder::Columns })
           @finder = ColumnFinder.new(self)
           @moved_frame = {} # (the frame each device's panel last moved)
@@ -102,7 +103,7 @@ module MB
         # for the set ({ ribbon: :panel }).  Returns the Device.
         def device(name, profile: nil, follow: nil, output: nil, roles: nil, surface: nil)
           name = device_name(name)
-          @lock.synchronize do
+          dev = @lock.synchronize do
             d = @devices[name]&.dup || Device.new(name: name, profile: nil, follow: :notes, output: nil, surface: false)
             d.profile = profile.is_a?(Profile) ? profile : Profile.named(profile) if profile
             d.profile = d.profile.with_roles(roles) if roles && d.profile
@@ -111,6 +112,10 @@ module MB
             d.surface = surface unless surface.nil?
             d.freeze
             @devices = @devices.merge(name => d).freeze
+            # (its columns are found again, so the take running now has a
+            # line that says them: they outlive a take and `clear_set`)
+            @columns = @columns.reject { |k, _| k == name }.freeze
+            @finder.forget(name)
             @said = Set.new
             # (set bindings made before the device came, a set document's:
             # their controls, takeover, and switches from its profile now)
@@ -122,6 +127,10 @@ module MB
             reindex
             d
           end
+          # (its page at once, not at the first touch: that touch works, and
+          # a take has the line that says the columns)
+          @finder.look(dev) if panel_devices.include?(dev) && device_track(dev)
+          dev
         end
 
         # The devices ({ name => Device }).
@@ -134,6 +143,7 @@ module MB
           @lock.synchronize do
             @devices = @devices.reject { |k, _| k == name }.freeze
             @columns = @columns.reject { |k, _| k == name }.freeze
+            @finder.forget(name)
           end
         end
 
@@ -184,10 +194,12 @@ module MB
 
         # (#columns, landing)
         def set_columns(name, track, title, names)
-          was = @columns[name]
-          serials = names.each_with_index.map { |n, i| was ? was.serials[i] + (was.names[i] == n ? 0 : 1) : 0 }
-          cols = ColumnFinder::Columns.new(track: track, title: title.dup.freeze, names: names.dup.freeze, serials: serials.freeze)
-          @lock.synchronize { @columns = @columns.merge(name => cols).freeze }
+          @lock.synchronize do
+            was = @columns[name]
+            serials = names.each_with_index.map { |n, i| was && was.names[i] == n ? was.serials[i] : (@column_serial += 1) }
+            cols = ColumnFinder::Columns.new(track: track, title: title.dup.freeze, names: names.dup.freeze, serials: serials.freeze)
+            @columns = @columns.merge(name => cols).freeze
+          end
         end
 
         # Says that device +d+'s page couldn't be found (+e+), once.

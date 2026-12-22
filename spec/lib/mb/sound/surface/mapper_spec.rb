@@ -202,6 +202,27 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(mapper.title).to eq('DESIGN  FILTER 2/2 (bass)')
   end
 
+  it 'sends no motor to a page left while its positions were read' do
+    mapper
+    at(11.0)
+    m = mapper
+    left = false
+    position = side.method(:position)
+    side.define_singleton_method(:position) do |k|
+      unless left
+        left = true
+        m.send(:place!, 0, 0) # (page key 1, on the link's thread)
+      end
+      position.call(k)
+    end
+    sent.clear
+    side.positions[:"bass/p3"] = 0.9
+    mapper.send(:refresh)
+    expect(sent.select { |_, w, _| w == :value }).to eq([])
+    mapper.send(:refresh) # (the key's own)
+    expect(mapper.title).to start_with('DESIGN  SOURCE')
+  end
+
   # (knobs-fixes-1, his "it is very quiet" on Linux: fader 8 is the
   # listening level; nothing put it back after the setup's snapshot or a
   # console change, so his first touch set the level where it rested)

@@ -325,15 +325,16 @@ module MB
             end
 
             # Places +kept+ with the +new+ names after them.  Where one would
-            # start another page while a setting that is gone still has its
-            # column, it takes that one: a patch edited over and over keeps
-            # to the pages its settings need.  +off+: the columns before
-            # these.
+            # land on a page while a setting that is gone still has its
+            # column on an earlier one, it takes that one: a patch edited
+            # over and over keeps to the pages its settings need.  +off+: the
+            # columns before these.
             def keep(kept, new, here, off)
               kept = kept.dup
               new.each do |n|
-                hole = kept.index { |k| !here[k] } if ((off + kept.length) % COLUMNS).zero?
-                hole ? kept[hole] = n : kept << n
+                page = (off + kept.length) / COLUMNS
+                hole = kept.index { |k| !here[k] }
+                hole && (off + hole) / COLUMNS < page ? kept[hole] = n : kept << n
               end
               kept
             end

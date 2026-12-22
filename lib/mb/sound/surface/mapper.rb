@@ -909,6 +909,9 @@ module MB
           fpos = (1..8).map { |n| (fb = faders[n]) && place(fb) }
           epos = (1..8).map { |n| (eb = encoders[n]) && place(eb) }
           rings = @rings_out && ring_kinds(encoders, p)
+          # (and again: reading positions and rings takes a while)
+          return unless place_now == [pi, sub]
+
           @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
           (1..8).each do |n|
             # (a param without a position stays where it is, never at 0;
@@ -929,7 +932,7 @@ module MB
           renew_menu
           @left_off = left_off_line(p)
           publish_texts(faders, encoders)
-          show_keyboards(p, list)
+          show_keyboards(p, list, sub)
           page_lights
           @diffs = {}
           # (before the diff's lights: a failing read must not keep the rings)
@@ -939,19 +942,19 @@ module MB
 
         # Tells keyboards on the track what the columns hold, before a set
         # binding covers one (SessionSide#show_page).
-        def show_keyboards(p, pages)
+        def show_keyboards(p, pages, sub)
           return unless @side.respond_to?(:show_page)
-          return @side.show_page(nil) unless p&.kind == :section && @track && (c = pages&.[](@sub))
+          return @side.show_page(nil) unless p&.kind == :section && @track && (c = pages&.[](sub))
 
-          here = @across || UI::Inspect.filter ? nil : page_place(p)
+          here = @across || UI::Inspect.filter ? nil : page_place(p, sub)
           @side.show_page(@track, here, here ? UI::Inspect::Slots.full_title(here[0], c.title) : c.title, c.bindings.map { |b| b&.knob })
         end
 
         # The [section, page index] showing (the FX page's list goes on into
         # the section after it).
-        def page_place(p)
+        def page_place(p, sub)
           n = (@pages[p.section] || NO_PAGES).length
-          @sub < n ? [p.section, @sub] : [PAGE_FOLLOWS[p.section], @sub - n]
+          sub < n ? [p.section, sub] : [PAGE_FOLLOWS[p.section], sub - n]
         end
 
         # (on the worker, every DIFF_POLL) DESIGN follows the track the
