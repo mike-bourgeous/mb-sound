@@ -28,6 +28,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     'MB::Sound::GraphNode::FilterBank' => { bands: nil },
     'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
     'MB::Sound::Notes::Glide' => { stream: nil, notes: nil },
+    'MB::Sound::Tone' => { fm_index: :'fm.index' },
   }.freeze
 
   # Not declared yet, by class (live knobs M5's sweep empties this).
@@ -37,7 +38,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     MB::Sound::GraphNode::FilterBank: band.ratio band.type band.response band.harmonic band.gains serial normalize pan_law morph channels count fundamental_hz
     MB::Sound::Envelope: release_at loop hold sensitivity velocity_range velocity_scale legato octaves retrigger hold_last gate trigger velocity choke lift
     MB::Sound::Notes::Glide: from overshoot shape cycles legato resume marks
-    MB::Sound::Tone: wave_type frequency amplitude phase width phase_mod feedback feedback_gain gain reset noise sync sync_ratio soft_sync keep_dc clean free keep_feedback feedback_dc pivot interpolation scan_wrap random_phase start_cycles fm_index seed noise_seed table lock
   YAML
 
   def self.declaring = MB::Sound::GraphNode::Declared.classes.select { |c| c.is_a?(Class) && c.name && c.name.start_with?('MB::Sound') }
