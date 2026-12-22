@@ -1611,10 +1611,15 @@ module MB
           knob_change?(c) ? KnobSubject.new(c.subject) : nil
         end
 
-        # Puts the knob back to before +original+ at +time+.
+        # Puts the knob back to before +original+ at +time+, or later, with an
+        # undo of the knob still waiting to land: undo of a line that ran the instrument again and
+        # then of the turn before it, inside one bar, put the turn back last
+        # (review 4 of knobs-exact-route-1).
         def restore_knob_change(subject, original, time)
           state = original.before
           k = knob_named(subject.name)
+          waiting = k && landing_turn(k, undo: true)&.last
+          time = waiting if waiting && (time.nil? || time < waiting)
           c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
           c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
           c

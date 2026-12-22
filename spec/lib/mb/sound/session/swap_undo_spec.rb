@@ -243,4 +243,32 @@ RSpec.describe('undo of an instrument swap', :aggregate_failures) do
     run(s, "track :lead, grid(16, kick: 'x...').loop, L.kit.tr909", 'undo')
     expect(s.knob_named(:"lead/snare/env[1]/sustain").latest_value).to eq(0.8)
   end
+
+  # (the line's undo waits for its bar; the turn's, right after it, landed
+  # before it and was overwritten)
+  describe 'undo of a turn right after the undo of the line that followed it' do
+    ladder = 'track :lead, seq(C3).n4.loop, L.inst.ladder_lead'
+    acid = 'track :lead, seq(C3).n4.loop, L.inst.acid'
+    block = ->(a) { "track(:lead, seq(C3).n4.loop) { |c| c.synth { |v| v.hz.saw * v.env(#{a}, 0.1, 0.7, 0.2) } }" }
+    {
+      'the same instrument again' => [ladder, ladder, 0.003],
+      'another instrument' => [ladder, acid, 0.003],
+      'a redefined block' => [block.(0.01), block.(0.02), 0.01],
+    }.each do |what, (first, second, want)|
+      it "puts the turn back too, and redo brings both: #{what}" do
+        s = session
+        run(s, first, 'bg :lead', 'turn :"lead/env/attack", 0.05', second)
+        after = values(s)
+        quick(s, 'undo', 'undo')
+        130.times { s.process_buffer }
+        k = s.knob_named(:"lead/env/attack")
+        expect(k.latest_value).to eq(want)
+        expect(k.edited?).to eq(false)
+        expect(saved(s).to_s).not_to include('with(')
+        quick(s, 'redo!', 'redo!')
+        130.times { s.process_buffer }
+        expect(values(s)).to eq(after)
+      end
+    end
+  end
 end
