@@ -96,7 +96,7 @@ module MB
           attr_reader :pace
 
           # A Proc run (on the node) as its cell is made, off the render
-          # thread: what a turn would else have to build.
+          # thread and giving way to it: what a turn would else have to build.
           attr_reader :prepare
 
           # True if the node takes this setting as a value at the start of
@@ -416,7 +416,7 @@ module MB
           d = declared.fetch(name)
           raise ArgumentError, "#{graph_node_name}'s #{name} is an option: it takes no cell" unless d.writer
           if d.deliver?
-            instance_exec(&d.prepare) if d.prepare
+            Internal.yielding_to_render { instance_exec(&d.prepare) } if d.prepare
             (@declared_cells ||= {})[name] = cell
             cell.deliver_to(self, name)
             return self
