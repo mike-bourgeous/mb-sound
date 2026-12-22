@@ -224,11 +224,12 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
       expect(%i[partial_keys ambient_drone init dnb_pad].flat_map { |n| moves(clip, MB::Sound::L.inst.public_send(n), 3) }).to eq([])
     end
 
-    it 'has every setting where it was, over the library', :slow, render_budget: { seconds: 120, reason: 'plays, saves, and loads every instrument' } do
+    # (a sample of it in the slow tier: SweepSample)
+    it 'has every setting where it was, over the library', :slow, :swept, render_budget: { seconds: 120, reason: 'plays, saves, and loads every instrument' } do
       clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n4.loop
       drums = MB::Sound.seq(*(35..81).to_a).n16.loop
       list = MB::Sound::Library.index.entries(kind: :instrument).reject { |e| "#{e.head_path} #{e.location}".match?(/sq80/i) }
-      broken = list.flat_map do |e|
+      broken = SweepSample.take(list, 12).flat_map do |e|
         moves(clip, e, 3)
       rescue MB::Sound::Arrangement::PatchCheck::PatchError, MB::Sound::GraphIO::LoadError # (a kit takes drum notes)
         moves(drums, e, 3)

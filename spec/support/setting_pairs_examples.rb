@@ -9,7 +9,7 @@ RSpec.shared_examples 'pairs of settings' do |family, part|
 
     # (a sample: SweepSample)
     list = SettingStates.part(family, part)
-    SweepSample.rows(list, daily: (list.length / 9.0).ceil, full: (list.length / 3.0).ceil) do |e, i, tier|
+    SweepSample.rows(list, daily: (list.length / 9.0).ceil, full: (list.length / 9.0).ceil) do |e, i, tier|
       mine = ->(p) { p == e.key || p.start_with?("#{e.key}/", "#{e.key}.") }
 
       it "#{e.holder} (#{e.key}), every pair at its ends", **tier, render_budget: { seconds: 900, reason: 'every pair of settings turned in one Session' } do

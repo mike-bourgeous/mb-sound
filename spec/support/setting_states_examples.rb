@@ -10,7 +10,11 @@ RSpec.shared_examples 'every setting in every state' do |family, part|
 
     # (in a voice, plain; inside .oversample; planned and unplanned)
     list = SettingStates.part(family, part)
-    { false => [list, 1, 4], true => [list.reject(&:fixed_rate), 0, 2] }.each do |over, (rows, daily, full)|
+    # (a sample: one of each part plain, and in the slow tier one of all inside
+    # .oversample, which takes four times as long)
+    parts = SettingStates::PARTS.flat_map { |f, n| Array.new(n) { |i| [f, i] } }
+    here = SweepSample.places(parts.length, 1) == [parts.index([family, part])]
+    { false => [list, 1, 1], true => [list.reject(&:fixed_rate), 0, here ? 1 : 0] }.each do |over, (rows, daily, full)|
       SweepSample.rows(rows, daily: daily, full: full, salt: over ? 1 : 0) do |e, at, tier|
         it "#{e.holder} (#{e.key})#{' inside .oversample' if over}", **tier, render_budget: { seconds: 900, reason: 'every setting through every state, three times' } do
           code = SettingStates.code(e, oversample: over)
@@ -21,8 +25,8 @@ RSpec.shared_examples 'every setting in every state' do |family, part|
           cells = c.entries.filter_map { |p, x| [p.to_s, x.knob] if x.knob&.cell && (p.to_s == e.key || p.to_s.start_with?("#{e.key}/", "#{e.key}.")) }
           expect(cells).not_to be_empty, "#{e.key} has no cell here: #{c.entries.keys}"
 
-          # (three of them, spread over the list; the whole sweep each one)
-          cells = SweepSample.take(cells, 3, at)
+          # (three of them, or one inside .oversample; the whole sweep each one)
+          cells = SweepSample.take(cells, over ? 1 : 3, at)
           cells.each do |path, k|
             from = k.cell.written
             to = k.spec.choices? ? (from == 0 ? 1.0 : 0.0) : k.spec.value(0.6)

@@ -67,10 +67,11 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
   }.freeze
 
   # One bind line test-built per preset (each a full patch build, about
-  # 0.2-0.7 s), chosen by the preset's name, so the run covers different
-  # kinds of lines across presets: the same one every run.
+  # 0.2-0.7 s), of half the presets, others each run (SweepSample; rake
+  # spec:sweeps builds ten of each).
   def pick(name, lines)
-    lines.empty? ? [] : [lines[name.to_s.sum % lines.length]]
+    random = Random.new(SweepSample::SEED * 1000 + name.to_s.sum)
+    lines.sample(SweepSample::WHOLE ? 10 : random.rand(2), random: random)
   end
 
   # [[preset, row, param, reason], ...] of the gaps in track :t's
@@ -229,7 +230,8 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
   # every voice setting of the kits binds as a live knob, one the playing
   # kit follows (sweeps, follows, MIDI), never a build knob a turn
   # rebuilds the kit for: the kit is given the knob and reads it as a node.
-  # Every setting's bind is test-built (Arrangement#bind_probe), so a voice
+  # A dozen settings' binds of each kit are test-built every run, all in rake
+  # spec:sweeps (Arrangement#bind_probe; SweepSample), so a voice
   # that reads a setting once while building (a number in Ruby
   # arithmetic, an Integer count) fails here, naming the voice and setting.
   EDIT_KITS = {
@@ -239,8 +241,8 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     machine: ->(c) { MB::Sound.kit(c) { voice(:kick, tune: 48, decay: 0.4) { |h| h.body(h.tune, decay: h.decay) + h.click(0.3) }; tr909 :snare, :clap; tr808 :cowbell, :closed_hat } },
   }.freeze
 
-  EDIT_KITS.each do |kname, patch|
-    it "binds every voice setting of the #{kname} kit as a live knob" do
+  EDIT_KITS.each_with_index do |(kname, patch), at|
+    it "binds every voice setting of the #{kname} kit as a live knob", :swept do
       session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       MB::Sound::Session.with_context(session: session) do
         patch.is_a?(Symbol) ? MB::Sound.track(:t, patch) : MB::Sound.track(:t, &patch)
@@ -253,23 +255,24 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
       expect(kit).not_to be_nil
       checked = 0
       refused = []
-      kit.voices.each do |vname, voice|
-        voice.param_info.each_key do |setting|
-          v = voice.knobs[setting]
-          if v.is_a?(MB::Sound::GraphNode::Knob) && v.name == :"t/#{vname}/#{setting}"
-            # (a drum machine entry's track has a live knob per setting
-            # already, :"t/kick/decay"; kit-tune-1)
-            checked += 1
-            refused << [vname, setting, 'a build knob'] if session.arrangement.build_knob?(v.name)
-            next
-          end
-          next unless lb.literal?(v)
-          t = lb.target(roots, kit, :"#{vname}_#{setting}", all: all)
-          knob = lb.knob_name(:t, t, roots, all: all).first
-          got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, MB::Sound::Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name))
+      settings = kit.voices.flat_map { |vname, voice| voice.param_info.keys.map { |setting| [vname, voice, setting] } }
+      probed = SweepSample.take(settings, 12, at).to_h { |vname, _, setting| [[vname, setting], true] }
+      settings.each do |vname, voice, setting|
+        v = voice.knobs[setting]
+        if v.is_a?(MB::Sound::GraphNode::Knob) && v.name == :"t/#{vname}/#{setting}"
+          # (a drum machine entry's track has a live knob per setting
+          # already, :"t/kick/decay"; kit-tune-1)
           checked += 1
-          refused << [vname, setting, got.is_a?(Exception) ? got.message : 'a build knob'] if got.is_a?(Exception) || got.build?
+          refused << [vname, setting, 'a build knob'] if session.arrangement.build_knob?(v.name)
+          next
         end
+        next unless lb.literal?(v)
+        next checked += 1 unless probed[[vname, setting]]
+        t = lb.target(roots, kit, :"#{vname}_#{setting}", all: all)
+        knob = lb.knob_name(:t, t, roots, all: all).first
+        got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, MB::Sound::Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name))
+        checked += 1
+        refused << [vname, setting, got.is_a?(Exception) ? got.message : 'a build knob'] if got.is_a?(Exception) || got.build?
       end
       expect(checked).to be > (kit.voices.length == 1 ? 7 : 10) # (the fitted kick: one voice, eight settings)
       expect(refused).to eq([]), "#{kname}: voice settings that aren't live knobs:\n#{refused.map(&:inspect).join("\n")}"
@@ -306,7 +309,7 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
   end
 
   EDIT_ENTRIES.each do |name|
-    it "edits every param of #{name} or lists the gap" do
+    it "edits every param of #{name} or lists the gap", :swept do
       # (drum kits take drum notes: a kit raises SourceMismatch on the
       # melodic clip, and the track is made again on every GM drum note;
       # before fuzz-fixes-2 every preset was built once more first to find
