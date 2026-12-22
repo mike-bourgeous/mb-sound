@@ -1,0 +1,129 @@
+#!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby
+# Jungle voices: finished instruments for jungle, liquid drum & bass, and late-90s game music: pads, bells, keys, a stab, leads, a bass (library-pack-1, 2026-12-21).
+#
+# Each is also a library preset (bin/save_presets.rb saves it with its knobs
+# as params, its tags, and its description): `L.inst.NAME`, `track :pad,
+# :NAME`, `preset :NAME, midi: clip, cutoff: 900`.  On a track every knob is
+# a track knob (:"pad/cutoff").
+#
+# Patches (-p):
+#   dawn_pad  a warm pad whose filter opens slowly while the chord is held
+#
+# They are dry: a chorus or an ensemble is part of the sound, an echo or a
+# reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
+# only.  Velocity, the mod wheel, and aftertouch do something on each (its
+# description says what); the louder of its role's two Bench phrases plays
+# at the library level, -12 LUFS before the master.
+#
+# Usage:
+#     bin/synths/jungle_voices.rb -p dawn_pad                    # live MIDI
+#     bin/synths/jungle_voices.rb -p dawn_pad --attack 1 song.mid out.flac
+#
+# Snippets (bin/sound.rb):
+#     bpm 168
+#     play L.inst.dawn_pad.(seq([D3, F3, A3, C4, E4], [Bb2, D3, F3, A3, C4]).n1.legato(0.98))
+
+require 'bundler/setup'
+require 'mb-sound'
+
+module MB::Sound
+  # The octaves in JUNGLE_VOICES' knobs that a filter's envelope moves its
+  # cutoff by, so its cable moves it in pitch (GraphNode#around).
+  JUNGLE_VOICE_UNITS = { bloom: 'oct', fenv: 'oct' }.freeze
+
+  # A filter cutoff that opens with the playing: +base+ Hz at C4 and a
+  # velocity of 0.75 (the default), plus octaves: +keys+ for each octave up
+  # the keyboard, +velocity+ from the softest note to the hardest, +wheel+
+  # with the mod wheel up, and +touch+ at full aftertouch.
+  def self.played_cutoff(v, base, keys: 0.5, velocity: 2.0, wheel: 2.0, touch: 1.5)
+    cut = (v.velocity - 0.75).around(v.keytrack.around(base, keys.oct), velocity.oct)
+    cut = v.mod.around(cut, wheel.oct) unless wheel == 0
+    v.aftertouch.around(cut, touch.oct)
+  end
+
+  # The patches: +:about+ (the preset's description), +:tags+, +:voices+,
+  # +:level+ (the output gain), +:knobs+ ({ name => [default, range,
+  # description] }: the preset's params), +:build+ (a voice from its Notes
+  # lane and the knobs), and +:after+ (what the voices' sum goes through,
+  # given the Notes and the knobs too), if any.
+  JUNGLE_VOICES = {
+    dawn_pad: {
+      about: 'A warm pad that opens while it is held: three detuned saws a note spread in stereo through a gentle ' \
+             'four-pole, each note\'s filter climbing for a few seconds and settling half way; highpassed at 140 Hz ' \
+             'to leave room for a sub, brighter with velocity, the mod wheel, and aftertouch',
+      tags: %i[pad warm saw slow jungle],
+      voices: 8,
+      level: 0.3376,
+      knobs: {
+        cutoff: [700.0, 100.0..8000.0, 'Lowpass cutoff in Hz at C4 when a note starts'],
+        bloom: [2.2, 0.0..4.0, 'Octaves the filter climbs while a note is held'],
+        rise: [3.0, 0.1..10.0, 'Seconds the climb takes (then it settles half way over twice as long)'],
+        detune: [0.14, 0.0..0.5, 'Detune of the outer saws in semitones'],
+        width: [0.8, 0.0..1.0, 'Stereo spread of the saws'],
+        attack: [0.5, 0.005..5.0, 'Attack in seconds'],
+        release: [1.6, 0.05..8.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        saws = v.hz.unison(3, detune: k[:detune], spread: k[:width], detune_mode: :interp) { |p, _i| p.saw }
+        bloom = v.env(k[:rise], k[:rise] * 2, 0.55, k[:release], gm: false).no_velocity
+        cut = bloom.around(played_cutoff(v, k[:cutoff], keys: 0.4), k[:bloom])
+        saws.lp4(cut, resonance: 0.08) * v.env(k[:attack], 2.0, 0.85, k[:release], gm: false)
+      },
+      after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 140, quality: 0.7071) },
+    },
+  }.freeze
+
+  # Patch +patch+ (a JUNGLE_VOICES name) playing +midi+ (Notes, a Clip, a
+  # MIDI file, or a Stream), its knobs from +knobs+ (numbers or nodes;
+  # numbers become Constants named after the knob, so a saved document has
+  # them as params).  +voices+ overrides the patch's polyphony.
+  def self.jungle_voice(midi, patch = :dawn_pad, voices: nil, **knobs)
+    s = JUNGLE_VOICES.fetch(patch) { raise ArgumentError, "Unknown jungle voice #{patch.inspect} (#{JUNGLE_VOICES.keys.join(', ')})" }
+    extra = knobs.keys - s[:knobs].keys
+    raise ArgumentError, "Jungle voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
+
+    k = s[:knobs].to_h { |name, (default, _range, _description)|
+      value = knobs[name].nil? ? default : knobs[name]
+      [name, value.is_a?(Numeric) ? value.to_f.constant(unit: JUNGLE_VOICE_UNITS[name]).named(name.to_s) : value]
+    }
+    # (one Notes for the voices and the wheel after them, so a saved
+    # document reads the wheel from any MIDI source it is given)
+    notes = Notes.new(midi)
+    out = synth(notes, voices: voices || s[:voices]) { |v| s[:build].call(v, k) }
+    out = s[:after].call(out, notes, k) if s[:after]
+    out * s[:level]
+  end
+
+  # The description of +patch+ (the preset's).
+  def self.jungle_voices_description(patch)
+    "#{JUNGLE_VOICES.fetch(patch)[:about]}."
+  end
+
+  # Where the voices came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.jungle_voices_origin(_patch = nil)
+    'From bin/synths/jungle_voices.rb, library-pack-1, 2026-12-21.'
+  end
+
+  if main_script?(__FILE__)
+    knob_names = JUNGLE_VOICES.values.flat_map { |s| s[:knobs].keys }.uniq
+    synth_script(
+      description: ->(p) { jungle_voices_description(p.patch) },
+      origin: method(:jungle_voices_origin),
+      patch: [:dawn_pad, Symbol, '-p', 'Patch to play', JUNGLE_VOICES.keys],
+      voices: [nil, Integer, 'Voices (default: the patch\'s)', 1..16],
+      **knob_names.to_h { |n|
+        users = JUNGLE_VOICES.select { |_, s| s[:knobs].key?(n) }.transform_values { |s| s[:knobs][n] }
+        lo = users.values.map { |k| k[1].begin }.min
+        hi = users.values.map { |k| k[1].end }.max
+        [n, [nil, Float, "#{users.values.first[2]} (#{users.map { |name, k| "#{name} #{k[0]}" }.join(', ')})", lo..hi]]
+      },
+    ) { |midi, p|
+      s = JUNGLE_VOICES.fetch(p.patch)
+      bad = knob_names.reject { |n| p[n].nil? || s[:knobs].key?(n) }
+      raise ScriptRunner::InputError, "#{p.patch} has no #{bad.map { |n| "--#{n.to_s.tr('_', '-')}" }.join(', ')} (its knobs: #{s[:knobs].keys.join(', ')})" unless bad.empty?
+
+      jungle_voice(midi, p.patch, voices: p.voices, **s[:knobs].keys.to_h { |n| [n, p[n]] })
+    }
+  end
+end

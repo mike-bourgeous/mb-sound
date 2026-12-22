@@ -58,6 +58,11 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # The halftime tape pads (n109-1): their Juno chorus's triangle LFOs, as pwm_strings'.
     [:tape_pad, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad, 'triangle', :phase] => 'chorus LFO internals',
     [:tape_pad_high, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad_high, 'triangle', :phase] => 'chorus LFO internals',
+    # The jungle voices (library-pack-1): the same internals.
+    [:dawn_pad, 'ramp', :phase] => 'unison copy phases', [:velvet_keys, 'ramp', :phase] => 'unison copy phases',
+    [:hoover, 'triangle', :frequency] => 'chorus LFO internals', [:hoover, 'triangle', :phase] => 'chorus LFO internals',
+    [:bamboo_flute, 'sine', :frequency] => 'vibrato internals', [:bamboo_flute, 'sine', :phase] => 'vibrato internals',
+    [:fretless_bass, 'sine', :frequency] => 'vibrato internals', [:fretless_bass, 'sine', :phase] => 'vibrato internals',
     # The song voices (library-additions-1): the pulse bass as its song
     # wrote it, a square given its width by `.pwm(0.3)`.  (Its decay of a
     # dotted eighth, a tempo length, binds since take-friction-3: a knob of

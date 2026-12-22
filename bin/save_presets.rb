@@ -13,7 +13,7 @@
 # prototype patches, grit a param), the library voices, and Kez Volta's
 # "N109" sounds (bin/synths/halftime.rb), and instruments from songs
 # (bin/synths/song_voices.rb: converted songs and the persona panel's
-# later rounds); each
+# later rounds), and jungle voices (bin/synths/jungle_voices.rb); each
 # document's description says what it sounds like (the scripts'
 # <script>_description) and its metadata where it came from (`meta: {
 # origin: }`, the scripts' <script>_origin; fixes-21: library listings
@@ -42,6 +42,7 @@ require_relative 'synths/init_voice'
 require_relative 'synths/library_voices'
 require_relative 'synths/halftime'
 require_relative 'synths/song_voices'
+require_relative 'synths/jungle_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -309,6 +310,11 @@ module MB::Sound
   # halftime sounds.
   LIBRARY_PRESET_SONG_VOICES = SONG_VOICES.keys.freeze
 
+  # Instruments for jungle, liquid, and late-90s game music
+  # (bin/synths/jungle_voices.rb, library-pack-1, 2026-12-21), saved in this
+  # process like the song voices; each one's output gain is in its table.
+  LIBRARY_PRESET_JUNGLE_VOICES = JUNGLE_VOICES.keys.freeze
+
   # The patch tables saved in this process with their tags in the header
   # and every knob a param: [table, builder, script, description, origin]
   # (the builder takes the MIDI and the patch name, the description and
@@ -316,11 +322,12 @@ module MB::Sound
   LIBRARY_PATCH_TABLES = [
     [HALFTIME_PATCHES, :halftime_patch, 'bin/synths/halftime.rb', :halftime_description, :halftime_origin],
     [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
+    [JUNGLE_VOICES, :jungle_voice, 'bin/synths/jungle_voices.rb', :jungle_voices_description, :jungle_voices_origin],
   ].freeze
 
   def self.library_preset_names
-    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_EFFECTS.keys +
-      LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
+    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_JUNGLE_VOICES +
+      LIBRARY_PRESET_EFFECTS.keys + LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
   end
 
   # Saves library preset +name+ into +dir+ (presets/ by default), returning
