@@ -464,6 +464,7 @@ module MB
               next if wake.nil?
 
               @asleep = false
+              @synth.catch_up_handovers(@lane.index, pos + o, self)
               @sleep_run.reset(pos + o)
               @wakes += 1
             end

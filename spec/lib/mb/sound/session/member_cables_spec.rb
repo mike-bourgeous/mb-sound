@@ -873,6 +873,91 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       MB::Sound::Plan.enabled = enabled
     end
 
+    # Blocks of a track of short notes whose envelope times follow moving
+    # controllers, with +at+ { block index => proc run at the console }: the
+    # cables have amounts of 0, so they change nothing.
+    def controlled(at = {}, count:, notes: [[0r, 48, 0.9], [1/2r, 55, 0.6]], voices: 3, size: 256, decay: [[0r, 0.3], [1/4r, 0.8], [1/2r, 0.2], [3/4r, 0.9]], &voice)
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: size)
+      @sessions << s
+      run(s) {
+        clip = events(*notes.map { |on, note, vel| [on, 1/16r, note, vel] }, length: 1r, controls: {
+          cc75: { points: decay }, cc72: { points: [[0r, 0.4], [1/3r, 0.7], [7/8r, 0.45]] },
+          cc73: { points: [[0r, 0.6], [1/2r, 0.4]] }, pressure: { points: [[0r, 0.0], [7/16r, 0.9], [5/8r, 0.1]] }
+        }).loop
+        track(:lead, clip) { |c| c.synth(voices: voices, seed: 3, &voice) }
+        bg :lead
+      }
+      count.times.map { |i|
+        at[i]&.then { |op| run(s, &op) }
+        s.process_buffer[0].dup
+      }
+    end
+
+    def expect_unchanged(got, plain, label = nil)
+      expect(plain.last(plain.length / 2).map { |b| b.abs.max }.max).to be > 0.01
+      first = got.each_index.find { |i| got[i] != plain[i] }
+      expect(first).to be_nil, "#{label}: differs from block #{first}"
+    end
+
+    sleeper = proc { |v| v.hz.saw.lp4(v.env(0.001, 0.1, 0, 0.05, gm: true).around(500, 2.oct)).proc { |b| b } * v.amp_env(0.001, 0.1, 0.0, 0.05, gm: true) * 0.3 }
+
+    # (stopped the track, about three seconds after the last: a branch
+    # replaced by a cable was kept in step only while its voice slept)
+    it 'plays on after many cables on envelope times that follow controllers' do
+      at = {
+        63 => proc { wire :"lead/lp4/cutoff/env/attack", :velocity, 0 }, 136 => proc { wire :"lead/amp_env/release", :velocity, 0 },
+        156 => proc { wire :"lead/amp_env/decay", :velocity, 0 }, 158 => proc { undo; redo! },
+        343 => proc { wire :"lead/lp4/cutoff/env/release", :aftertouch, 0 }, 425 => proc { wire :"lead/lp4/cutoff/env/decay", :velocity, 0 },
+        625 => proc { wire :"lead/amp_env/decay", :aftertouch, 0 }
+      }
+      notes = [[0r, 48, 0.9], [3/16r, 72, 0.4], [1/2r, 50, 0.4], [9/16r, 74, 0.6]]
+      expect_unchanged(controlled(at, count: 1350, notes: notes, &sleeper), controlled(count: 1350, notes: notes, &sleeper))
+    end
+
+    # (the note then began with the controller's value of a block or more
+    # before: the new branch was brought up to time only once the rebuilt
+    # plan was reading it)
+    it 'has the controller on time in a note that starts as a cable lands' do
+      voice = proc { |v| v.hz.saw.lp4(900) * v.amp_env(0.002, 0.15, 0.0, 0.05, gm: true) * 0.4 }
+      plain = controlled(count: 700, &voice)
+      # (the note starts at block 562.5)
+      (560..564).each { |on| expect_unchanged(controlled({ on => proc { wire :"lead/amp_env/decay", :velocity, 0 } }, count: 700, &voice), plain, "wired at #{on}") }
+    end
+
+    # A voice that never sleeps; those that do, falling asleep and waking
+    # inside a buffer; and a layer that sleeps while its voice rings on.
+    late = {
+      never: [3, 256, :"lead/amp_env/decay", proc { |v| v.hz.saw.lp4(500) * v.amp_env(0.002, 0.15, 0.3, 0.05, gm: true) * 0.3 }],
+      'one voice' => [1, 256, :"lead/amp_env/decay", sleeper],
+      sleepers: [3, 800, :"lead/amp_env/decay", sleeper],
+      layer: [1, 800, :"lead/lp4/cutoff/env/decay", proc { |v|
+        MB::Sound::GraphNode::SubLane.new(sleeper.call(v), notes: v, wake: ->(e) { e.type != :note_on || e.note > 45 }).outputs[0] + v.hz.sine * v.amp_env(0.01, 0.1, 0.5, 2.5) * 0.1
+      }],
+    }
+    late.each do |label, (voices, size, path, voice)|
+      # (the first stopped the Session: the new branch had overflowed)
+      it "plays on, the controller on time, when the plan worker is more than a second late (#{label})" do
+        block = ->(n) { (n * 256.0 / size).round }
+        notes = [[0r, 40, 0.9], [3/16r, 72, 0.4], [1/2r, 43, 0.4], [9/16r, 74, 0.6], [13/16r, 76, 0.8]]
+        opts = { count: block.(900), notes: notes, voices: voices, size: size, decay: 64.times.map { |i| [Rational(i, 64), i.even? ? 0.1 : 0.9] } }
+        plain = controlled(**opts, &voice)
+        MB::Sound::Plan.rebuilds = :background
+        held = []
+        allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job }
+        release = -> {
+          expect(held).not_to be_empty
+          allow(MB::Sound::Plan::Worker).to receive(:submit).and_call_original
+          held.each { |job| MB::Sound::Plan::Worker.submit(job) }
+        }
+        # (375 blocks of 256 are 2 s)
+        at = { block.(100) => proc { wire path, :velocity, 0 }, block.(475) => proc { release.call } }
+        (1..20).each { |i| at[block.(475) + i] = proc { sleep 0.01 } } # (blocks render faster than the worker builds)
+        expect_unchanged(controlled(at, **opts, &voice), plain, label)
+      end
+    end
+
     it 'plays a new instrument swapped in while a cable is on' do
       swap = proc { track(:lead) { |c| c.synth(voices: 1) { |v| v.hz.square.proc { |b| b } * v.amp_env(0.002, 0.15, 0.1, 0.05) * 0.2 } } }
       out = rests(voices: 1, at: { 150 => proc { wire :"lead/amp_env/decay", :velocity, 0.2 }, 330 => swap })
