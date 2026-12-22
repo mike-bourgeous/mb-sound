@@ -36,7 +36,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   def peak_hz(x, from, to, range)
     seg = Numo::DFloat.zeros(96000)
     len = ((to - from) * 48).round
-    seg[0...len] = x[(from * 48).round, len] rescue seg[0...len] = x[(from * 48).round...((from * 48).round + len)]
+    seg[0...len] = x[(from * 48).round...((from * 48).round + len)]
     m = Numo::Pocketfft.rfft(seg).abs
     a, b = (range.begin * 2).round, (range.end * 2).round
     (m[a..b].max_index + a) / 2.0
@@ -154,6 +154,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(peak_hz(alone, 300, 1300, 1000..3000)).to be_within(1.5).of(1711.7)
     dips = Array.new(40) { |i| level(alone, 300 + i * 40, 340 + i * 40) + i * 0.04 * 60 / (pair[2] * 2.4) }
     expect(dips.max - dips.min).to be > 6
+    expect(level(only.([]), 0, 100)).to be > -40 # (the noise alone)
   end
 
   # The maintainer on the steel snare: "Knobs for the tuning and noise".
@@ -210,6 +211,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(hit(:steel_snare, tone: 3.db, bend: 2.st, seconds: 0.2)).to eq(hit(:steel_snare, tone: 3.0, bend: 2.0, seconds: 0.2))
     expect(entry.params[:"closed_hat/full"].description).to include('a swell (3)')
     expect(entry.params[:"steel_snare/tone"].unit).to eq('dB')
+    expect(entry.params[:"closed_hat/decay"].unit).to eq('x') # (a multiple, not seconds)
   end
 
   # (the review: every hat went almost silent under .oversample, since a
@@ -217,8 +219,8 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   # one spec of the whole kit passed without them)
   it 'plays every drum oversampled, whole or with a layer turned off, near its level' do
     cases = design.names.first(8).drop(1).to_h { |v| [v, [{}]] }
-    cases[:snare] += [{ wires: 0 }, { shell: 0 }]
-    cases[:steel_snare] += [{ reso: 0 }, { shell: 0 }]
+    cases[:snare] += [{ wires: 0 }, { shell: 0 }, { wash: 0 }]
+    cases[:steel_snare] += [{ reso: 0 }, { shell: 0 }, { wash: 0 }]
     cases[:closed_hat] += [{ full: 0.5 }]
     cases[:crash] += [{ blast: 0 }]
     expect(cases.keys).to eq(%i[snare steel_snare closed_hat half_open_hat open_hat pedal_hat crash])
@@ -229,8 +231,9 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
           xs = (1..3).map { |seed| entry.(grid, seed: seed, voice => s).then { |k| collect(m == 1 ? k : k.oversample(m), seconds: 0.15) } }
           [[0, 20], [20, 150]].map { |from, to| xs.sum { |x| level(x, from, to) } / 3 }
         }
-        # (noise spreads over the wider band: 3 dB either way)
-        plain.zip(over) { |a, b| expect(b).to be_within(5).of(a), "#{voice} #{s} #{plain} #{over}" }
+        # (noise spreads over the wider band: 3 dB either way; without it,
+        # a hit keeps its level)
+        plain.zip(over) { |a, b| expect(b).to be_within(s == { wash: 0 } ? 1 : 5).of(a), "#{voice} #{s} #{plain} #{over}" }
       end
     end
   end
@@ -284,5 +287,19 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect((collect(MB::Sound.kit(beat, seed: 1) { borrow :modeled }) - ref).abs.max).to eq(0)
     mine = MB::Sound.kit { borrow :modeled, :snare, :closed_hat; tr909 :kick }
     expect(mine.names).to eq(%i[snare closed_hat kick])
+  end
+
+  # (the review: the crash's filter was a few samples too long for a voice
+  # to sleep at 96 kHz)
+  it 'colors its noise with filters short enough for a voice to sleep, at 96 kHz too' do
+    %i[snare steel_snare closed_hat crash].each { |voice| hit(voice, seconds: 0.01) } # (makes them)
+    filters = described_class.instance_variable_get(:@filters)
+    expect(filters.keys.map(&:first)).to include(:POWER_COLOR, :STEEL_COLOR, :HAT_COLOR, :CRASH_COLOR, :POWER_CLICK, :STEEL_CLICK)
+    filters.each do |key, fir|
+      convolver = MB::Sound.noise.convolve(fir, wet: 1, dry: 0, normalize: false)
+      expect(convolver).to be_brief, key.inspect
+      convolver.sample_rate = 96_000
+      expect(convolver).to be_brief, "#{key.inspect} at 96 kHz"
+    end
   end
 end

@@ -652,7 +652,7 @@ module MB
         909's rim, clap, toms, and ride.  The snares' `tune` is their pitch
         in Hz and `wash` their noise: `steel_snare: { tune: 309, wash: 0.8
         }`.  The hats' `full` goes from thin and clicky (-1) to full and
-        soft (1), and on to a bare tick (-2) and a swell (3): `closed_hat:
+        soft (1), and on to half as long (-2) and a swell (3): `closed_hat:
         { full: -1 }`.  `borrow :modeled, :snare` lends one drum.
 
         Grids join two ways: bars with `|` in one grid (`bd: 'x...x... |
@@ -725,7 +725,7 @@ module MB
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
       end
       example 'a break on the modeled kit, with ghost notes' do
-        bg :try, L.kit.modeled.(grid(16, kick: 'X.x.......X.....', snare: '....X..3.3..X..3', hat: 'x.3.x.3.x.33x.3.').loop, closed_hat: { full: 0.5 }).at(-17.db)
+        bg :try, L.kit.modeled.(grid(16, kick: 'X.x.......X.....', snare: '....X..3.3..X..3', hat: 'x.3.x.3.x.33x.3.').loop, closed_hat: { full: 0.5 }).softclip(0.4).at(-10.db)
       end
     end
 

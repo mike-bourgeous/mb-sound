@@ -28,7 +28,8 @@ module MB
       # - closed_hat, half_open_hat, open_hat, pedal_hat: one pair of
       #   cymbals, whose +full+ goes from a thin, clicky hat (-1) through a
       #   soft chick with a body behind it (0) to more body (1), and further
-      #   both ways: a bare tick (-2), noise that swells in (3);
+      #   both ways: half as long (-2, a closed hat's a tick), noise that
+      #   swells in (3);
       # - crash: a noisy strike, then a hundred modes in a wash of noise;
       # - kick (Fits.fit909_kick at KICK), and the tr909's rimshot, clap,
       #   toms, and ride.
@@ -39,8 +40,11 @@ module MB
         # Convolver resamples them when the kit plays at another).
         RATE = 48_000.0
 
-        # Taps of the noise's coloring filters, and of the stick clicks'.
+        # Taps of the noise's coloring filters (fewer for the crash's: its
+        # lower spectrum rings longer, and a filter over 800 samples at
+        # 96 kHz would keep the voice awake), and of the stick clicks'.
         COLOR_TAPS = 512
+        CRASH_TAPS = 384
         CLICK_TAPS = 256
 
         # Added to a table's phase (a cosine's, in cycles) for a Resonator,
@@ -119,10 +123,10 @@ module MB
           steel_snare: {
             tune: [120.0..500.0, 231.8, 'Hz', 'Pitch of the top head; the rest follow'],
             wash: [0.0..2.0, 1.0, nil, 'Level of all its noise (the wires, their snap, and the shell) against the heads'],
-            decay: [0.05..1.0, 0.2, 's', 'How long the heads ring'],
+            decay: [0.05..1.0, 0.2, 's', 'How long the top head rings'],
             wires: [0.0..2.0, 0.8, nil, 'Level of the wires rattling on'],
             snap: [0.0..2.0, 0.9, nil, 'Level of the wires\' first milliseconds'],
-            buzz: [0.2..2.0, 1.1, nil, 'How long the wires rattle on'],
+            buzz: [0.2..2.0, 1.1, 'x', 'How long the wires rattle on'],
             tone: [-6.0..6.0, 1.5, 'dB', 'Tilt of the wires, an octave: up is brighter'],
             shell: [0.0..2.0, 0.35, nil, 'Level of the noise under 1 kHz, around the heads\' tones'],
             tick: [0.0..3.0, 1.2, nil, 'Level of the stick\'s click'],
@@ -133,9 +137,9 @@ module MB
             rattle: [0.0..0.8, RATTLE, nil, 'How grainy the wires are: 0 is smooth noise'],
           },
           hat: {
-            full: [-2.0..3.0, 0.0, nil, 'A tick (-2), a thin hat (-1), a soft chick with a body (0), more body (1), a swell (3)'],
-            tune: [-12.0..12.0, 0.0, 'semitones', 'Pitch of the metal'],
-            decay: [0.2..4.0, 1.0, nil, 'Length, as a multiple'],
+            full: [-2.0..3.0, 0.0, nil, 'Half as long (-2), thin (-1), a soft chick with a body (0), more body (1), a swell (3)'],
+            tune: [-12.0..12.0, 0.0, 'semitones', 'Pitch of the metal, heard most in a thin hat (full under 0)'],
+            decay: [0.2..4.0, 1.0, 'x', 'Length, as a multiple'],
             open: [0.0..1.0, 0.0, nil, 'How far the pedal is up'],
             wash: [0.0..2.0, 1.0, nil, 'Level of the noise against the metal'],
           },
@@ -222,12 +226,14 @@ module MB
         def steel_snare(h, k)
           freq = h.pitched(k[:tune])
           body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, STEEL_BODY, freq, buzz: k[:buzz]) }
-          envs = SNARE_WIRE_STAGES.each_with_index.map { |(fast, fast_time, slow, slow_time, attack), i|
-            tilt = tilted(k[:tone], i - 1)
-            h.env(fast_time) * (k[:snap] * tilt * db(fast)) + h.env(k[:buzz] * slow_time, attack: attack) * (k[:wires] * tilt * db(slow))
+          wires = Drums.layer(k[:wash]) {
+            envs = SNARE_WIRE_STAGES.each_with_index.map { |(fast, fast_time, slow, slow_time, attack), i|
+              tilt = tilted(k[:tone], i - 1)
+              h.env(fast_time) * (k[:snap] * tilt * db(fast)) + h.env(k[:buzz] * slow_time, attack: attack) * (k[:wires] * tilt * db(slow))
+            }
+            flutter = MB::Sound.noise.filter(:lowpass, cutoff: FLUTTER_HZ, quality: 0.5) * FLUTTER + 1
+            octaves(shaped_noise(:STEEL_COLOR), envs) * rattle(k[:rattle]) * (flutter * h.velocity**WIRE_VELOCITY)
           }
-          flutter = MB::Sound.noise.filter(:lowpass, cutoff: FLUTTER_HZ, quality: 0.5) * FLUTTER + 1
-          wires = Drums.layer(k[:wash]) { octaves(shaped_noise(:STEEL_COLOR), envs) * rattle(k[:rattle]) * (flutter * h.velocity**WIRE_VELOCITY) }
           stick = click(h, :STEEL_CLICK) * (h.velocity**0.5 * (k[:tick] * STEEL_CLICK_GAIN))
           h.mix(steel_heads(h, k, freq), body, wires, stick)
         end
@@ -305,10 +311,12 @@ module MB
         # between them, and a wash of it under them.
         def crash(h, k, metal: CRASH_METAL)
           low = h.pitched(Drums.exp2(k[:tune] / 12.0) * CRASH_METAL[0][0])
-          burst = MB::Sound.noise * h.env(0.005, attack: 0.0005) * 0.25
-          ring = h.mix(*metal.each_slice(BANK).map { |rows|
-            burst.resonate(rows.map { |hz, *row| [hz / CRASH_METAL[0][0], *row] }, low, decay: k[:decay], beat: CRASH_BEAT, normalize: false)
-          })
+          ring = Drums.layer(metal.empty? ? 0 : CRASH_LEVELS[:metal]) {
+            burst = MB::Sound.noise * h.env(0.005, attack: 0.0005) * 0.25
+            h.mix(*metal.each_slice(BANK).map { |rows|
+              burst.resonate(rows.map { |hz, *row| [hz / CRASH_METAL[0][0], *row] }, low, decay: k[:decay], beat: CRASH_BEAT, normalize: false)
+            })
+          }
           shimmer = Drums.layer(k[:wash] * CRASH_LEVELS[:shimmer]) {
             hiss = MB::Sound.noise
             h.mix(*CRASH_SHIMMER.map { |share, rise, freqs, amps|
@@ -318,12 +326,12 @@ module MB
           }
           wash = Drums.layer(k[:wash] * CRASH_LEVELS[:wash]) {
             envs = CRASH_WASH.map { |level, rise, share| h.env(k[:decay] * share, attack: k[:bloom] * rise + 0.003) * level }
-            octaves(shaped_noise(:CRASH_COLOR, above: 100.0), envs, HAT_CROSSOVERS)
+            octaves(shaped_noise(:CRASH_COLOR, above: 100.0, taps: CRASH_TAPS), envs, HAT_CROSSOVERS)
           }
           blast = Drums.layer(k[:blast] * CRASH_LEVELS[:blast]) {
             h.noise(decay: 0.25, attack: 0.001, highpass: 1200, lowpass: 14_000) + h.noise(decay: 0.03, attack: 0.0005, highpass: 4000) * 0.6
           }
-          h.mix(ring * CRASH_LEVELS[:metal], shimmer, wash, blast)
+          h.mix(ring, shimmer, wash, blast)
            .filter(:lowpass, cutoff: k[:top], quality: 0.6)
         end
 
@@ -362,8 +370,8 @@ module MB
         end
 
         # White noise through table +name+'s spectrum, from +above+ Hz up.
-        def shaped_noise(name, above: 1000.0)
-          MB::Sound.noise.convolve(filter(name, COLOR_TAPS, above), wet: 1, dry: 0, normalize: false)
+        def shaped_noise(name, above: 1000.0, taps: COLOR_TAPS)
+          MB::Sound.noise.convolve(filter(name, taps, above), wet: 1, dry: 0, normalize: false)
         end
 
         # The hit through table +name+'s spectrum: a stick's click.

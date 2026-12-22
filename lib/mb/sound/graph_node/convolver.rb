@@ -163,6 +163,9 @@ module MB
         # Changes the sample rate, the inputs' too.  The impulse is resampled
         # from the one given, keeping its gain at every frequency
         # (Resample::MinPhase.impulse), and the convolver restarts silent.
+        # The resampled impulse comes a little late (8 samples from 48 to
+        # 96 kHz), so a short impulse mixed with the dry signal combs at the
+        # new rate; a reverb is too long to show it.
         def sample_rate=(rate)
           before = @sample_rate
           super
