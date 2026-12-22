@@ -364,6 +364,19 @@ RSpec.describe('the names of several synths in one track', :aggregate_failures) 
       expect(cells(l)).to eq('lp4/cutoff': 900.0, 'lp4[1]/cutoff': 900.0, 'lp4[2]/cutoff': 900.0, 'lp4[3]/cutoff': 200.0)
     end
 
+    it "gives each number of a sum into both filters' its line, and a number the second left out the first's" do
+      set = old_set(37, lines: <<~SET)
+        knob :"x/lp4/input/saw.level", (0.0..2.0).at(0.28), written: 0.5
+        knob :"x/lp4/input/square.level", (0.0..2.0).at(0.17), written: 0.3
+      SET
+      sum = '(v.hz.saw * 0.5 + v.hz.square * 0.3).lp4(9000)'
+      set = set.sub('v.hz.saw.lp4(9000)', "#{sum} * v.amp_env(0.02, 0.2)").sub('v.hz.saw.lp4(9000)', "#{sum} * v.amp_env(nil, 0.2)")
+      l = reloaded(set)
+      expect(cells(l, /input.*level/).values).to eq([0.28, 0.17] * 2)
+      expect(cells(l, /amp_env.*attack/).values).to eq([0.02, 0.02])
+      expect(cells(reloaded(dump(l)), //)).to eq(cells(l, //))
+    end
+
     it 'gives the second synth a line for a number only it has' do
       set = old_set(37, lines: %(knob :"x/lp4/input/square.level", (0.0..2.0).at(0.25), written: 1.0), after: 'wire :"x/lp4/input/square.level", 2.hz.lfo, 0.1')
       l = reloaded(set.sub('voice2 = synth(riff, voices: 2) { |v| v.hz.saw', 'voice2 = synth(riff, voices: 2) { |v| v.hz.square'))

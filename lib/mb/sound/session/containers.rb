@@ -1308,10 +1308,11 @@ module MB
           @session.knob_named(from.to_sym)&.tap { |k| @session.rename_knob(k, kname.to_sym, quiet: true) }
         end
 
-        # Starts new cell +k+ at +path+ where an old set's line for its twin
-        # has the twin, with the line's range.
+        # Starts new cell +k+ at +path+ where its twin is, with its range: in
+        # the old set the two were one, whatever the second synth's code said
+        # (a default it left out, :amp_env's attack, was the first's).
         def start_as_twin(k, path, param)
-          twin = @lock.synchronize { (t = twin_of(path)) && @lined&.[](t) } or return
+          twin = @lock.synchronize { (t = twin_of(path)) && (@lined&.[](t) || t) } or return
           t = @session.knob_named(Name.join(@name, twin)) or return
           v = t.latest_value
           old = t.spec.param
@@ -1329,11 +1330,12 @@ module MB
         # is another place now: an input that wasn't a parameter then
         # (`env/t2_level/punch.level` is `env/segment[1]/level/punch.amount`),
         # a node that had no key (a sum into a formant), or a sum inside one
-        # of those.
+        # of those.  Those named alike now are there too: another synth's number
+        # of the same old name isn't the first to claim it (#legacy_paths!).
         def slot_moves(order, old, keys)
           was = slot_paths(order, old, OldNames) { |n, port| (OldNames.settings(n) || []).include?(port) ? port : nil }
           now = slot_paths(order, keys.each_with_object({}.compare_by_identity) { |(n, k), h| h[n] = k }, Container) { |n, port| n.port_parameter(port) }
-          was.filter_map { |slot, path| [Container.normal(path), now[slot]] if now[slot] && now[slot] != path }.to_h
+          was.filter_map { |slot, path| [Container.normal(path), now[slot]] if now[slot] }.to_h
         end
 
         # { [a sum's or map node's id, its number] => path } for nodes keyed
@@ -2197,7 +2199,7 @@ module MB
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
             saved = c.nil? && @lock.synchronize {
               @mismatches&.reject! { |d| d.is_a?(Lost) && d.path == kname }
-              @saved.delete?(kname.to_s)&.tap { (@lined ||= {})[path] = path if @legacy }
+              @saved.delete?(kname.to_s)
             }
             sw = saved ? @lock.synchronize { @saved_written&.delete(kname.to_s) } : nil
             if param.choices? && k.spec.choices? && c.nil? && saved
@@ -2294,7 +2296,6 @@ module MB
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           retype(k, param, written)
           fit!(k, written)
-          @lock.synchronize { @lined&.delete(path) }
           @session.turn(kname, written) unless same?(was, written)
           line = "turn #{kname.inspect}, #{number(was, k)}"
           d = Dropped.new(path: kname, was: was, now: written,
