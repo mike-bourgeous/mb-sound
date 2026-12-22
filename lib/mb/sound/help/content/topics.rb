@@ -479,7 +479,7 @@ module MB
         A pitch shifter (`pitch_shift(semitones)`) keeps the harmonics in
         tune instead: 7 is a fifth up, -12 an octave down, `-0.1` ten cents.
         It works on any sound, chords and drums included; hits play once,
-        12 ms late.  A node or a knob moves it (`5.hz.lfo.at(-0.3..0.3)`
+        12 ms late (a roll of one sample faster than 42 ms changes speed).  A node or a knob moves it (`5.hz.lfo.at(-0.3..0.3)`
         is vibrato on anything), `mix:` crossfades with the sound itself,
         and `lead + lead.pitch_shift(7)` keeps the lead on time.  A longer
         `window:` (0.05 s, up to 0.1) smooths low chords; a shorter one

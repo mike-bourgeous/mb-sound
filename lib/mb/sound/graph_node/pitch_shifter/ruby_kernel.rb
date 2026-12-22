@@ -142,7 +142,10 @@ module MB
               @s_steep = 0.0
             end
             if @s_seen >= 0 && steep > @s_steep
-              @s_seen = n.to_f if @s_steep == 0
+              if @s_steep == 0
+                push(@s_rises, @s_seen) if @s_seen < n
+                @s_seen = n.to_f
+              end
               @s_steep = steep.to_f
             end
             @s_leapt = steep > 0 ? 1.0 : 0.0
@@ -253,22 +256,32 @@ module MB
 
           def pulse?(n)
             same = 0
-            now = edge(n)
-            back = @s_steep == 2 && @s_high[0] > @bright * @s_wide[0] ? @bursts : @pulses
-            @s_rises.each do |rise|
+            last = n - @watch.to_i
+            length = @alike.to_i
+            wobble = @wobble.to_i
+            now = edge(n, length)
+            back = @s_high[0] > @bright * @s_wide[0] ? @pulses : @dull
+            @s_rises.each_with_index do |rise, k|
               break if rise < 0 || n - @watch.to_i - rise > back
-              at = rise.to_i + @watch.to_i
-              same += 1 if now <= 3.0 * edge(at) && same?(n, at)
+              next if last - rise < @apart
+              direct = rise.to_i + @watch.to_i
+              found = [direct, n - (@s_rises[0] - rise).to_i].each_with_index.any? { |at, way|
+                next false if way == 1 && (k == 0 || (at - direct).abs <= wobble || at < 0 || n - at > back)
+                now <= 3.0 * edge(at + wobble, length + 2 * wobble) && same?(n, at)
+              }
+              next unless found
+              same += 1
+              last = rise
               return true if same == 2
             end
             false
           end
 
-          def edge(n)
+          def edge(n, length)
             sum = 0.0
             @channels.times do |c|
               x = @x[c]
-              @alike.to_i.times do |i|
+              length.times do |i|
                 h = x[(n - i) & @mask] - x[(n - i - 1) & @mask]
                 sum += h * h
               end

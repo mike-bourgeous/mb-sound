@@ -99,6 +99,8 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       y = collect(440.hz.sine.at(0.5).pitch_shift(7).oversample(8), 24_000)
       expect(junk(y[4800..], [440 * ratio(7)])).to be < -35
       expect { play([0.0], 500_000).pitch_shift(7) }.to raise_error(ArgumentError, /1000 to 400000 samples a second/)
+      # (.oversample gives its nodes their rate when it is first read)
+      expect { 440.hz.sine.pitch_shift(7).oversample(9).sample(8) }.to raise_error(ArgumentError, /up to 8 times/)
     end
 
     it 'works at other sample rates' do
@@ -255,8 +257,10 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
 
     # (the second reading's: copies of one sample 27 to 42 ms apart, any
     # sampler's roll or the 909's, were taken for a low tone)
+    # (copies closer than 42 ms are taken for a low tone, whose pitch moves:
+    # a bass that kept its old pitch would be worse)
     it 'plays a roll of one sample as hits, at even and at changing levels' do
-      [27, 36, 42].each do |gap|
+      [45, 54, 63].each do |gap|
         at = Array.new(14) { |k| 60 + k * gap }
         one = strokes([0], 480)
         [[1.0], [1.0, 0.5, 0.8, 0.6]].each do |levels|
@@ -363,9 +367,8 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
 
     it "takes a low tone's pulses for one sound" do
       pulses = ->(f) { ((seconds(96_000) * f) % 1.0).lt(0.1).then { |b| Numo::DFloat.cast(b) } * 0.5 }
-      # (bursts, whose level leaps at every pulse, count as hits under 40 Hz)
-      [30, 41.2, 55, 73.4].each do |f|
-        { saw: f.hz.saw.at(0.5), pulses: (play(pulses.(f)) if f > 40) }.compact.each do |name, sound|
+      [27.5, 41.2, 55, 73.4].each do |f|
+        { saw: f.hz.saw.at(0.5), pulses: play(pulses.(f)) }.each do |name, sound|
           node = sound.pitch_shift(-5)
           collect(node, 96_000)
           # (the second pulse could still be a flam)
@@ -376,6 +379,23 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
         node = bass.at(0.4).pitch_shift(-5)
         collect(node, 96_000)
         expect(node.link[:attacks]).to be <= 2
+      end
+      # (the third reading's: resonant and highpassed basses, and bursts of a
+      # higher sine, had every pulse taken for a hit and kept their old pitch)
+      [27.5, 32.7, 38.9, 43.7, 49].each do |f|
+        t = seconds(96_000) * 2 * Math::PI * f
+        burst = Numo::DFloat::Math.sin(t * 5) * (0.5 + 0.5 * Numo::DFloat::Math.sin(t))**4 * 0.6
+        {
+          resonant: f.hz.saw.lp4(1500, resonance: 0.6), acid: f.hz.saw.diode(800, resonance: 0.8),
+          thin: f.hz.saw.hp1(200), bursts: play(burst)
+        }.each do |name, bass|
+          node = bass.at(0.4).pitch_shift(-5)
+          y = Numo::DFloat.cast(collect(node, 96_000))[48_000..]
+          expect(node.link[:attacks]).to be <= 4, "#{name} #{f} Hz: #{node.link[:attacks]}"
+          partials = (1..200).map { |k| k * f * ratio(-5) }.select { |h| h < 20_000 }
+          # (at its old pitch it would be about 0; a thin A0's splices are -19)
+          expect(junk(y, partials)).to be < -15, "#{name} #{f} Hz: #{junk(y, partials)} dB off its partials"
+        end
       end
       node = (110.hz.saw + 130.8.hz.saw + 164.8.hz.saw).at(0.2).pitch_shift(-5)
       collect(node, 96_000)

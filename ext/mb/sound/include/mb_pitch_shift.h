@@ -18,6 +18,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "mb_delay_interp.h"
 
@@ -47,7 +48,7 @@
 #define MB_PS_WOBBLE_MAX 1408
 
 // How many rises the attack detector remembers
-#define PS_RISE_COUNT 6
+#define PS_RISE_COUNT 12
 
 // The state (a DFloat owned by the node): PitchShifter::STATE names these.
 enum mb_ps_state {
@@ -96,7 +97,7 @@ enum mb_ps_settings {
 	PS_APART,     // the least samples between two rises
 	PS_WATCH,     // how long a rise is watched before it counts, samples
 	PS_PULSES,    // how far back the pulses of a tone are looked for, samples
-	PS_BURSTS,    // and those of one whose level leaps at each
+	PS_DULL,      // and those of a dull one, whose beating may repeat more slowly
 	PS_BRIGHT,    // the slope's energy against the level's that makes a bright one
 	PS_ALIKE,     // the input samples two pulses are compared over
 	PS_WOBBLE,    // and how far from their rises they may lie
@@ -622,11 +623,10 @@ static inline double mb_ps_slope(const float *x, long mask, long i)
 	return sum;
 }
 
-// The slope's energy over the PS_ALIKE samples before sample +n+.
-static double mb_ps_edge(const struct mb_ps *s, long n)
+// The slope's energy over the +length+ samples before sample +n+.
+static double mb_ps_edge(const struct mb_ps *s, long n, long length)
 {
 	MB_PS_NO_CONTRACT
-	long length = (long)s->set[PS_ALIKE];
 	double sum = 0;
 	for (long c = 0; c < s->channels; c++) {
 		const float *x = s->x + c * (s->mask + 1);
@@ -687,26 +687,45 @@ static _Bool mb_ps_same(const struct mb_ps *s, long n, long at)
 // little off; and it is watched for a moment first, since chance makes the
 // first few samples of two hits alike.)  A low saw's pulses are one sound; the
 // hits of a roll differ, or come further apart, and a hat over a low note
-// wasn't there a period ago.  Where the level itself leaps and the sound is
-// bright (a hit over silence, or a tone made of bursts) the rises must lie
-// within PS_BURSTS, so a machine's roll of one hat is still hits; a low fifth's
-// beating leaps too, but isn't bright.
+// wasn't there a period ago.  Copies of one sample that close are a tone too: a
+// bass that kept its old pitch would be worse than a roll that smears.  A dull
+// sound gets longer, PS_DULL: a low fifth's beating leaps in level like hits,
+// and repeats at half its lower note.
 static _Bool mb_ps_pulse(const struct mb_ps *s, long n)
 {
-	_Bool bright = s->st[PS_HIGH] > s->set[PS_BRIGHT] * s->st[PS_WIDE];
-	double back = s->st[PS_STEEP] == 2 && bright ? s->set[PS_BURSTS] : s->set[PS_PULSES];
+	double back = s->st[PS_HIGH] > s->set[PS_BRIGHT] * s->st[PS_WIDE] ? s->set[PS_PULSES] : s->set[PS_DULL];
 	long watch = (long)s->set[PS_WATCH];
-	double now = mb_ps_edge(s, n);
+	long length = (long)s->set[PS_ALIKE];
+	long wobble = (long)s->set[PS_WOBBLE];
+	double now = mb_ps_edge(s, n, length);
+	double newest = s->st[PS_RISES];
+	double last = (double)(n - watch);
 	int same = 0;
 	for (int k = 0; k < PS_RISE_COUNT; k++) {
 		double rise = s->st[PS_RISES + k];
 		if (rise < 0 || (double)(n - watch) - rise > back) {
 			break;
 		}
-		// (much more edge than then is something new, though the smoothed
-		// slopes match: a hat over a bass note's edge)
-		if (now <= 3.0 * mb_ps_edge(s, (long)rise + watch) && mb_ps_same(s, n, (long)rise + watch) && ++same == 2) {
-			return 1;
+		if (last - rise < s->set[PS_APART]) {
+			continue; // (this very rise as it began, or the one that matched)
+		}
+		// At that rise, or as far from it as this is from the newest one (a
+		// burst's second swing isn't always seen)
+		for (int way = 0; way < 2; way++) {
+			long at = way == 0 ? (long)rise + watch : n - (long)(newest - rise);
+			if (way == 1 && (k == 0 || labs(at - (long)rise - watch) <= wobble || at < 0 || (double)(n - at) > back)) {
+				break;
+			}
+			// (much more edge than anywhere near then is something new, though
+			// the smoothed slopes match: a hat over a bass note's edge)
+			double then = mb_ps_edge(s, at + wobble, length + 2 * wobble);
+			if (now <= 3.0 * then && mb_ps_same(s, n, at)) {
+				if (++same == 2) {
+					return 1;
+				}
+				last = rise;
+				break;
+			}
 		}
 	}
 	return 0;
@@ -788,7 +807,12 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 	}
 	if (seen >= 0 && (double)steep > st[PS_STEEP]) {
 		if (st[PS_STEEP] == 0) {
-			st[PS_SEEN] = seen = (double)n; // (a hat on the heels of a bass note's edge)
+			// (a hat on the heels of a bass note's edge; or a slow burst growing
+			// steep, whose next one may be seen at either moment: both are noted)
+			if (seen < (double)n) {
+				mb_ps_push(st + PS_RISES, PS_RISE_COUNT, seen);
+			}
+			st[PS_SEEN] = seen = (double)n;
 		}
 		st[PS_STEEP] = steep;
 	}

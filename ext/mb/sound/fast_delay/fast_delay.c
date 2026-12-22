@@ -620,7 +620,7 @@ static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, V
 	}
 	double most = s.set[PS_MAX_DELAY];
 	double reach = most + s.set[PS_FINE] + s.k.half * s.k.max_rate + 2;
-	double pulses = s.set[PS_PULSES] + s.set[PS_ALIKE] + 2 * s.set[PS_WOBBLE] + s.set[PS_WATCH] + 8;
+	double pulses = (s.set[PS_DULL] > s.set[PS_PULSES] ? s.set[PS_DULL] : s.set[PS_PULSES]) + s.set[PS_ALIKE] + 2 * s.set[PS_WOBBLE] + s.set[PS_WATCH] + 8;
 	if (reach < pulses) {
 		reach = pulses;
 	}
