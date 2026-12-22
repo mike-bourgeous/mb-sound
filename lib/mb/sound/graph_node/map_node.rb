@@ -299,6 +299,7 @@ module MB
 
           s = Strip.new(wires, offset: offset, offset_at: offset_at, sample_rate: left.sample_rate, branches: branches)
           folds.each { |n, names| n.folded_into = s; n.folded_names = names }
+          Strip.twin_levels(l, s, l.wires.length) if lkind == :strip
           s
         end
 

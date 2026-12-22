@@ -1156,9 +1156,18 @@ module MB
         # nil.  Notes the first use of each short name (knobs are named in
         # full; console commands resolve the name before journaling it, so
         # listings, documents, and takes show the full name).
+        #
+        # A path typed as the shortest unique ending of a sound's route
+        # (:"lead/env/attack") is its full path here too, said nowhere
+        # (#path_ending; raises AmbiguousPath for an ending of two), so
+        # scenes and sections keep and save the full route (review 2 of
+        # K40, finding 3: they saved the ending as typed).
         def full_knob_name(name)
-          full = Name.full_name(name) or return nil
-          return nil unless @knob_lock.synchronize { @knobs.key?(full) }
+          full = Name.full_name(name)
+          unless full && @knob_lock.synchronize { @knobs.key?(full) }
+            e = name.is_a?(Symbol) && !@knob_lock.synchronize { @knobs.key?(name) } ? path_ending(name) : nil
+            return e && @knob_lock.synchronize { @knobs.key?(e) } ? e : nil
+          end
           @alias_noted ||= {}
           unless @alias_noted[name]
             @alias_noted[name] = true

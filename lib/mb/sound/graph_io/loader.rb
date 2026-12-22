@@ -951,6 +951,14 @@ module MB
           end
           check_limits(node, MB::Sound, name, args, kwargs)
           args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
+          if @legacy_paths && name == :wire && (wires = legacy_mix_wire(args))
+            begin
+              wires.each { |w| MB::Sound.wire(*w, **kwargs) }
+            rescue StandardError => e
+              raise error(node, "wire raised #{e.class}: #{e.message}")
+            end
+            return
+          end
           b = node.block
           if b && !b.is_a?(Prism::BlockNode)
             raise error(b, "#{name} takes a literal block here")
@@ -1035,16 +1043,96 @@ module MB
         # `wire`, `assign`, or `turn` line's path (a turn's source knob
         # too), and scene and section values by path.
         def legacy_paths(name, args, kwargs)
-          tr = ->(p) {
-            next p unless p.is_a?(Symbol) && p.to_s.include?('/')
-            c = @session.container?(Session::Name[p].owner.to_sym)
-            c&.legacy? ? c.translate(p) : p
-          }
+          tr = method(:legacy_path)
           case name
-          when :wire, :assign, :turn then [args.map(&tr), kwargs]
-          when :scene, :section then [args, kwargs.transform_keys(&tr)]
+          when :wire, :turn, :mute, :unmute, :unwire then [args.map(&tr), kwargs]
+          when :assign
+            args = args.map(&tr)
+            if args[0].is_a?(Symbol) && (lv = old_mix_levels(args[0]))
+              # (one controller moved the old crossfade: it moves OSC2's
+              # level now, OSC1's holding 1 - mix as loaded; review 2,
+              # finding 4b)
+              say_legacy("assign #{args[0].inspect} (the init voice's old crossfade) moves #{lv[1].inspect} now, OSC2's level; #{lv[0].inspect} holds where the set left it")
+              args = [lv[1], *args[1..]]
+            end
+            [args, kwargs]
+          when :scene, :section
+            out = {}
+            kwargs.each do |k, v|
+              if v.is_a?(Hash) && k.is_a?(Symbol)
+                # (a track hash: its keys are paths under the track)
+                h = {}
+                v.each do |p, x|
+                  full = tr.(Session::Name.join(k, p))
+                  if (lv = old_mix_levels(full)) && x.is_a?(Numeric)
+                    h[Session::Name[lv[0]].leaf.to_sym] = 1.0 - x
+                    h[Session::Name[lv[1]].leaf.to_sym] = x
+                  else
+                    h[full == Session::Name.join(k, p) ? p : full.to_s.delete_prefix("#{k}/").to_sym] = x
+                  end
+                end
+                out[k] = h
+              elsif (lv = old_mix_levels(tr.(k))) && v.is_a?(Numeric)
+                out[lv[0]] = 1.0 - v
+                out[lv[1]] = v
+              else
+                out[tr.(k)] = v
+              end
+            end
+            [args, out]
           else [args, kwargs]
           end
+        end
+
+        # Inner path +p+ (a Symbol) of a set before format 37 as its route
+        # now (Session::Container#translate); anything else as it is.
+        def legacy_path(p)
+          return p unless p.is_a?(Symbol) && p.to_s.include?('/')
+          c = @session.container?(Session::Name[p].owner.to_sym)
+          c&.legacy? ? c.translate(p) : p
+        end
+
+        # [level1, level2] of the track whose old init voice crossfade
+        # +path+ names (:"lead/mix", K18, format 37: OSC1 0 .. OSC2 1 became
+        # two levels), or nil: the track has both levels and nothing of its
+        # sound is named +path+.
+        def old_mix_levels(path)
+          return nil unless path.is_a?(Symbol)
+          nm = Session::Name[path]
+          return nil unless nm.parts.length == 2 && nm.leaf.to_s == 'mix'
+          l1 = Session::Name.join(nm.owner, :level1)
+          l2 = Session::Name.join(nm.owner, :level2)
+          return nil unless @session.knob_named(l1) && @session.knob_named(l2)
+          k = @session.knob_named(path)
+          return nil if k&.cell
+          [l1, l2]
+        end
+
+        # A set before format 37's `wire` on the init voice's old crossfade
+        # (`wire :"lead/mix", lfo, 0.3`): two wires, OSC2's level by the
+        # amount and OSC1's the other way, so the LFO crossfades as before
+        # (review 2 of K40, finding 4d); else nil.
+        def legacy_mix_wire(args)
+          path, source, amount, *rest = args
+          lv = old_mix_levels(path) or return nil
+          return [[lv[1], source, amount, *rest]] unless amount.is_a?(Numeric)
+          [[lv[0], source, -amount, *rest], [lv[1], source, amount, *rest]]
+        end
+
+        # Says +line+ about a set before format 37 read in the new form.
+        def say_legacy(line)
+          $stdout.puts(MB::Sound.live? ? "\e[2m#{line}\e[0m" : line)
+        end
+
+        # Keywords of a library instrument's `with` (or call) in a set before
+        # format 37 with the init voice's old crossfade `mix:` (K18): as its
+        # two levels, OSC1 1 - mix and OSC2 mix (review 2 of K40, finding 4c).
+        def old_mix_arguments(receiver, name, kwargs)
+          return kwargs unless kwargs.key?(:mix) && %i[with call].include?(name) && receiver.is_a?(Library::Entry) && receiver.kind == :instrument
+          params = receiver.copy(given: {}).params
+          return kwargs unless params.key?(:level1) && params.key?(:level2) && !params.key?(:mix) && kwargs[:mix].is_a?(Numeric)
+          m = kwargs[:mix]
+          kwargs.except(:mix).merge(level1: 1.0 - m, level2: m)
         end
 
         # The lambda literals a track line gives as its effect insert
@@ -1122,6 +1210,9 @@ module MB
             args, kwargs = call_args(st, scope)
             name = @old_tempo && st.name == :bpm ? :tempo : st.name # (format 9: a scene's tempo is a change)
             check_limits(st, MB::Sound, name, args, kwargs)
+            # (a set before format 37: a scene block's paths by the old rule
+            # too, against the build at its launch; review 2 of K40, finding 10)
+            args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
             begin
               MB::Sound.public_send(name, *args, **kwargs)
             rescue GraphIO::LoadError
@@ -1422,6 +1513,7 @@ module MB
           kwargs = old_ends_arguments(receiver, name, args, kwargs) if @old_ends
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
+          kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 

@@ -61,6 +61,7 @@ module MB
           @declared_offset = nil
           @folded_into = nil
           @folded_names = nil
+          @twins = nil
           @slot_cells = nil # (Session::Container#attach_slot)
           @declared_cells = nil
           @container_path = nil
@@ -125,6 +126,7 @@ module MB
           names = { offset: [:offset, 1.0] }
           w.length.times { |i| names[:"level[#{i}]"] = [:"level[#{i}]", 1.0] }
           strip.folded_into = s
+          Strip.twin_levels(strip, s, w.length)
           strip.folded_names = names
           s
         end
@@ -163,6 +165,29 @@ module MB
         # its parameter names map there ({ :"level[0]" => :"level[0]",
         # offset: :offset }), for printing the code's numbers.
         attr_accessor :folded_into, :folded_names
+
+        # The level of another strip this one's +name+ (:"level[0]") is the
+        # same written number as (a strip folded into another, both in the
+        # graph: `mix + 1` after `mix` was read, or `mix` read after `mix +
+        # 1`): [strip, name], or nil.  A container gives both one cell
+        # (Session::Container#adopt_affine), so a turn moves both sums and
+        # the printed code, which writes the number once, says what plays
+        # (review 2 of K40, finding 14).
+        def twin_of(name) = @twins&.[](name)
+
+        # Notes levels 0...+count+ of strips +a+ and +b+ as twins (see
+        # #twin_of).
+        def self.twin_levels(a, b, count)
+          count.times do |i|
+            n = :"level[#{i}]"
+            a.twin!(n, b, n)
+            b.twin!(n, a, n)
+          end
+        end
+
+        def twin!(name, strip, other)
+          (@twins ||= {})[name] = [strip, other]
+        end
 
         # Declared parameters, one per wire plus the offset (see
         # GraphNode::Declared): a container makes each a cell where the
