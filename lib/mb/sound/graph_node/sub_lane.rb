@@ -246,6 +246,12 @@ module MB
           @asleep
         end
 
+        # True while the sub-lane sleeps and +node+ is one of the nodes that
+        # pause with it.
+        def pausing?(node)
+          @asleep && !!@analysis&.[](:nodes)&.any? { |n| n.equal?(node) }
+        end
+
         # True if the sub-lane may skip (attached to a Synth lane and no
         # #reason against it).
         def skippable?

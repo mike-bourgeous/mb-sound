@@ -627,17 +627,20 @@ module MB
       # them, slept (#skip_span), or runs a plan that doesn't know them yet
       # (#keep_followers).  For the sources of a live cable
       # (GraphNode::Knob::MemberCable), which aren't in the lane's graph as
-      # it was built.  Call between buffers.
-      def follow_lane(idx, nodes)
+      # it was built.  The cable's knob +readers+ are read past what the
+      # lane skips, as its own are (#boundary).  Call between buffers.
+      def follow_lane(idx, nodes, readers: [])
         now = stream_time
         nodes.each { |n| n.join(now) }
+        follow_readers(idx) { |list| (list + readers).uniq(&:__id__) }
         list = (@followers ||= Array.new(@allocator.lanes.length))
         list[idx] = [*list[idx], *nodes].uniq
         self
       end
 
-      # Lets +nodes+ of lane +idx+ go (see #follow_lane).
-      def unfollow_lane(idx, nodes)
+      # Lets +nodes+ and +readers+ of lane +idx+ go (see #follow_lane).
+      def unfollow_lane(idx, nodes, readers: [])
+        follow_readers(idx) { |list| list.reject { |n| readers.any? { |r| r.equal?(n) } } }
         list = @followers or return self
         list[idx] = (list[idx] || []).reject { |n| nodes.any? { |x| x.equal?(n) } }
         list[idx] = nil if list[idx].empty?
@@ -660,6 +663,12 @@ module MB
       # NodeTraits; see #setup_idle_skipping).
       def skippable_lanes
         @skippable.each_index.select { |idx| @skippable[idx] }
+      end
+
+      # True while +node+ of lane +idx+ isn't computed: the lane is being
+      # skipped, or the sub-lane that +node+ is in.
+      def asleep?(idx, node)
+        !!@skipping&.[](idx) || !!@parts&.[](idx)&.any? { |p| p.pausing?(node) }
       end
 
       # The indices of the lanes being skipped right now.
@@ -925,14 +934,16 @@ module MB
           # Notes; one read only by this lane, with no Tee, is this lane's
           # to keep in step (tracker-1: a one-voice synth's CC 7 lane fell
           # behind the timeline while its lane slept, so a clip's volume
-          # lane never reached the next note)
+          # lane never reached the next note).  The sources of a cable wired
+          # before the synth was built are followed instead (#follow_lane).
+          follow = @followers&.[](idx) || []
           own = g.select { |n|
-            n.is_a?(Notes::Node) &&
+            n.is_a?(Notes::Node) && follow.none? { |f| f.equal?(n) } &&
               (n.notes.equal?(@notes[idx]) || (n.notes.nil? && sets.each_with_index.none? { |set, j| j != idx && set[n.__id__] }))
           }
           own.sort_by!.with_index { |n, i| [n.notes.nil? ? 1 : 0, i] } # (a lane's own node first: the clock below)
           upstream = {}
-          own.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
+          [*own, *follow].each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
           own.reject! { |n| upstream[n.__id__] }
 
           tee_branches = g.select { |n| n.is_a?(GraphNode::Tee::Branch) && !upstream[n.__id__] }
@@ -1424,6 +1435,17 @@ module MB
         check_end(any ? data : nil, @skip_position - count, @skip_position) if @last_event_frame
 
         any ? data : nil
+      end
+
+      # (replaces the knob readers lane +idx+ reads past what it skips with
+      # what the block makes of them; found from the graph while the synth
+      # is being built)
+      def follow_readers(idx)
+        return unless @boundary && @skippable_base[idx]
+
+        own, branches, knobs = @boundary[idx]
+        @boundary[idx] = [own, branches, yield(knobs)]
+        @boundary_cache[idx] = nil
       end
 
       # At a piece's end: moves the nodes following lanes (#follow_lane)

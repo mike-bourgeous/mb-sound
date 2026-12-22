@@ -89,7 +89,7 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
 
   sources.each do |name, (word, written, extra)|
     [1, 8].each do |voices|
-      it "plays #{name} in time from the first note after wiring, on #{voices == 1 ? 'one voice' : "#{voices} voices"}" do
+      it "plays #{name} in time from the first note after wiring, on #{voices == 1 ? 'one voice' : "#{voices} voices"}", **(voices > 1 && name != 'channel aftertouch' ? { slow: true } : {}) do
         events = notes(*extra)
         w, = render(events, voices: voices, count: 170, &written)
         l, = render(events, voices: voices, count: 170, at: wire_at(20, word))
@@ -102,7 +102,7 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
 
   [0.3, 1, 5].each do |rest|
     [1, 8].each do |voices|
-      it "answers each press on time after #{rest} s of rest, on #{voices == 1 ? 'one voice' : "#{voices} voices"}" do
+      it "answers each press on time after #{rest} s of rest, on #{voices == 1 ? 'one voice' : "#{voices} voices"}", **(rest > 1 || voices > 1 ? { slow: true } : {}) do
         presses = rest > 1 ? 2 : 3
         events = notes([[0xd0, 127], 0.1], [[0xd0, 0], 0.3], rest: rest, count: presses)
         count = ((0.5 + presses * (0.5 + rest) - rest + 0.2) * 60).ceil
@@ -134,7 +134,7 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
   # (the smoothing of a press moved just before has settled by the wiring)
   { 'channel' => [0xd0, 100], 'poly' => [0xa0, 45, 100] }.each do |kind, press|
     [1, 8].each do |voices|
-      it "takes a #{kind} press held as the cable lands from there on, on #{voices == 1 ? 'one voice' : "#{voices} voices"}" do
+      it "takes a #{kind} press held as the cable lands from there on, on #{voices == 1 ? 'one voice' : "#{voices} voices"}", **(voices > 1 ? { slow: true } : {}) do
         pending held
         events = [ev([0x90, 45, 90], 0.1r), ev(press, 0.2r), ev([0x80, 45, 0], 3r)]
         w, = render(events, voices: voices, count: 120) { |v| v.aftertouch }
@@ -236,6 +236,50 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
     l, = render(events, voices: 1, count: 170, at: at)
     # (the second note starts at block 120)
     expect(compare(w, l, 120)[0]).to eq(0)
+  end
+
+  # (the voice is built again, the cable with it: its pressure node was
+  # both the lane's own and the cable's, and moved twice as fast asleep)
+  it 'keeps time on a voice built with the cable, once the track is stopped and played again' do
+    clip = MB::Sound.events([0r, 1/8r, 45, 0.3], [1/2r, 1/8r, 52, 0.95], length: 1r, controls: { pressure: { points: [[0r, 0.0], [1/16r, 1.0], [1/2r, 0.3], [9/16r, 0.0]] } }).loop
+    [1, 3].each do |voices|
+      again = { 150 => ->(s) { run(s) { stop :lead } }, 200 => ->(s) { run(s) { bg :lead } } }
+      w, = render([], voices: voices, count: 480, clip: clip, at: again) { |v| v.aftertouch }
+      l, = render([], voices: voices, count: 480, clip: clip, at: again.merge(wire_at(20, :aftertouch)))
+      diff, peak = compare(w, l, 201)
+      expect(peak).to be > 0.02
+      expect(diff).to eq(0)
+    end
+  end
+
+  it "keeps a cable's amount in step as an LFO moves it" do
+    # (no oscillator, which would pause with the voice: an envelope through
+    # the filter; its wakes are inside buffers)
+    still = ->(asleep) {
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) {
+        track(:lead, events([0r, 1/16r, 45, 0.3], [5/16r, 1/16r, 52, 0.9], length: 5/8r).loop) { |c|
+          c.synth(voices: 1, skip_idle: asleep) { |v| (v.amp_env(0.004, 0.08, 0.4, 0.05) * 0.3).lp4(100).proc { |x| x } }
+        }
+        bg :lead
+      }
+      slept = 0
+      out = 900.times.map { |i|
+        run(s) {
+          wire :"lead/lp4/cutoff", :velocity, 0.6.oct
+          wire :"lead/lp4/cutoff/velocity.amount", 3.hz.lfo, 0.3.oct
+        } if i == 80
+        slept += 1 if s.container_track(:lead).synths.any? { |y| y.skipped_lanes.length == 1 }
+        s.process_buffer[0].dup
+      }
+      [out, slept]
+    }
+    asleep, awake = still.call(true), still.call(false)
+    expect([asleep[1] > 300, awake[1]]).to eq([true, 0])
+    expect(compare(awake[0], asleep[0], 82)[0]).to be < 1e-6
   end
 
   it 'keeps time in a layer that sleeps while its voice plays (a sub-lane)' do

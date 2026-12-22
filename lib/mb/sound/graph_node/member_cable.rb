@@ -35,6 +35,16 @@ module MB
             @st[0] = 0 if fading?
           end
 
+          # Ends a fade at once: nothing reads this while its voice sleeps,
+          # so there is no sound to fade, and the fade would be heard on the
+          # note that wakes it instead.
+          def settle!
+            return unless fading?
+
+            @level = @target
+            mirror(@knob.plan_param_state)
+          end
+
           # Copies the amount knob's plan state (Knob#begin_span, #end_span):
           # read in C as the knob is while on, 0 while off, in Ruby while
           # it fades.
@@ -124,7 +134,11 @@ module MB
           # plan may still read (Tee.keeping_destroyed), destroyed once it
           # doesn't (Retiring).
           # +followers+ are the source's Notes nodes (see #commit_lane).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers)
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers) do
+            # The knob readers its map node reads: the amount's, and the
+            # knob's if no other cable is inside this one.
+            def readers = [amount, map.base].grep(Reader)
+          end
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -187,7 +201,10 @@ module MB
           # amount kept) or on.
           def on=(v)
             @on = !!v
-            @lanes&.each { |l| l.amount.on = @on }
+            @lanes&.each do |l|
+              l.amount.on = @on
+              l.amount.settle! if asleep?(l)
+            end
           end
 
           def amount_value
@@ -266,7 +283,7 @@ module MB
             list.each do |l|
               l.amount.on = false
               l.amount.release!
-              l.synth&.unfollow_lane(l.stream.index, l.followers)
+              l.synth&.unfollow_lane(l.stream.index, l.followers, readers: l.readers)
               next unless l.node.declared_value(l.pname).equal?(l.map)
 
               kept = Tee.keeping_destroyed {
@@ -422,6 +439,10 @@ module MB
             found
           end
 
+          # (true while nothing reads lane +l+'s node: its voice, or the
+          # layer of it that the node is in, sleeps)
+          def asleep?(l) = !!l.synth&.asleep?(l.stream.index, l.node)
+
           # (every lane's new nodes, one fresh Notes per lane)
           def prepare_all(fade_in)
             notes = {}.compare_by_identity
@@ -475,7 +496,8 @@ module MB
           # lane asleep, or its plan rebuilding after an unwire).
           def commit_lane(l, follow: true)
             l.rendered = l.synth&.rendered_frames
-            l.synth&.follow_lane(l.stream.index, l.followers)
+            l.synth&.follow_lane(l.stream.index, l.followers, readers: l.readers)
+            l.amount.settle! if asleep?(l)
             write = -> { Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) } }
             if !l.old.is_a?(Reader)
               # (no reader to follow with: the regions computing the node
