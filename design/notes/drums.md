@@ -11,8 +11,7 @@
 - Code `lib/mb/sound/drums.rb`, `lib/mb/sound/drums/` (`Kit`, `Voice`, `Machine`, `Builder`); spec `spec/lib/mb/sound/drums/kit_spec.rb`; demo `bin/songs/kit_builder.rb`; help `help :drums`.  Kits by kind: `track :drums, kit(:jazz)` (`L.kit.acoustic`, `:hand_percussion`, `:gm`; `installed_kits.rb`, `sampler/drum_kits_spec.rb`).
 - Booms as kit pieces: `voice(:boom, gm: 49) { |h| h.boom(:impact) }` (`Hit#boom`: MB::Sound::Boom's voice at the preset's note or `tune:`, without its reverb tail; library.md, Booms).
 - Tune and knobs: `track :drums, L.kit.tr909.tune(-6).(kick: { decay: 0.8 })` (`Library::KitEntry`, `Entry#given`), then `turn :"drums/tune", -3`, `turn :"drums/kick/decay", 1.2` (`Drums::KitSettings`, `TrackKnobs::ENTRY_PARAMS[:machine]`); `.transpose(2)` moves rhythms (`Sequence::Kit#transpose`); spec `library/kit_entry_spec.rb`.
-- Fitted voices: `L.kit.fit909_kick.(grid(16, kick: 'X...X...X...X...').loop)`, `kit(beat) { borrow :fit909_kick; tr909 except: :kick }`; ranged knobs `voice :kick, decay: (0.1..2.0).at(0.47)`; code `lib/mb/sound/drums/fits.rb`, spec `spec/lib/mb/sound/drums/fits_spec.rb`.
-- The DnB kick: `L.kit.dnb_kick.(grid(16, kick: 'X.........X.....').loop, kick: { drop: 0.5 })`, `kit(beat) { borrow :dnb_kick; tr909 :snare }`; macros `drop`, `sustain`, `bite`, `dust`, `lofi` (-1..1), then the raw knobs (`DnbKick::RAW`); code `lib/mb/sound/drums/dnb_kick.rb`, spec `spec/lib/mb/sound/drums/dnb_kick_spec.rb`.
+- Fitted voices: `kit(beat) { borrow :fit909_kick; tr909 except: :kick }`; ranged knobs `voice :kick, decay: (0.1..2.0).at(0.47)`; `drums/fits.rb`, spec `fits_spec.rb`.  The DnB kick: `L.kit.dnb_kick.(grid, kick: { drop: 0.5 })`, macros drop, sustain, bite, dust, lofi (-1..1) over raw knobs; `drums/dnb_kick.rb`, spec `dnb_kick_spec.rb`.
 
 ## Intent
 

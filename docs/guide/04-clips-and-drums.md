@@ -170,7 +170,7 @@ drum-and-bass kick with five knobs from -1 to 1 that keep it one:
 bg :drums, kit(grid(16, kick: 'X.........X.....', snare: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop) {
   borrow :dnb_kick, kick: { drop: 0.3, bite: 0.5 }
   tr909 :snare, :closed_hat
-}.at(-14.db)
+}.at(-18.db)
 ```
 
 ## Patterns that write themselves
