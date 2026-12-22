@@ -51,13 +51,37 @@ RSpec.describe(MB::Sound::Notes::LegatoTrigger, :check_shared) do
     expect(hits(v.trigger(legato: true)).map(&:first)).to eq([0, 9600, 19200])
   end
 
-  it 'counts a note sounding at a content jump as held' do
+  it 'holds nothing after a content jump until a note starts' do
     e = MB::Sound::Sequence::Event
     clip = MB::Sound::Sequence::Clip.new([e.new(start: 0r, length: 1r, value: 40, velocity: 1.0), e.new(start: 1/2r, length: 1/4r, value: 43, velocity: 1.0)], length: 2r)
     v = clip.notes
     src = v.stream.source
-    # (from 2.33 s nothing is held; the seek back into note 40 chases it, so
-    # 43, which overlaps it, gives no strike)
-    expect(hits(v.trigger(legato: true), buffers: 200, before: ->(k) { src.seek(1/2r) if k == 140 })).to eq([[0, 1.0]])
+    # (the seek back into note 40 chases it, but its note-on isn't played and
+    # its note-off never comes, so 43 strikes, and so does the next loop's 40)
+    n = 0
+    strikes = hits(v.trigger(legato: true), buffers: 200, before: ->(k) { (n = k * 800; src.seek(1/2r)) if k == 140 })
+    expect(strikes.first).to eq([0, 1.0])
+    expect(strikes.drop(1).map { |at, _| at - n }).to all(be >= 0)
+    expect(strikes.length).to eq(2)
+  end
+
+  it 'strikes in a loop that starts with a rest, played in a Session' do
+    # (its start chases the loop's last note, long over: every 808 was silent
+    # on such a loop)
+    n = MB::Sound::C2
+    { [MB::Sound::R, n, MB::Sound::R, n] => [1, 3, 5, 7], [MB::Sound::R, n, MB::Sound::R, MB::Sound::R] => [1, 5], [n, MB::Sound::R, MB::Sound::R, MB::Sound::E2] => [0, 3, 4, 7] }.each do |steps, beats|
+      MB::Sound.rewind
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 1, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.bg :t, MB::Sound.synth(MB::Sound.seq(*steps).n4.loop, voices: 1) { |v| v.trigger(legato: true) }
+      end
+      230.times { s.process_buffer }
+      x = Numo::DFloat.cast(out.captured[0])
+      expect((x > 0.01).where.to_a.map { |i| i / 24_000 }).to eq(beats), steps.inspect
+    ensure
+      s&.close
+      MB::Sound.rewind
+    end
   end
 end

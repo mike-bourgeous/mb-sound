@@ -346,9 +346,12 @@ module MB
       # takes over), gives no impulse: the rule Notes::Glide's +legato:
       # true+ uses to decide which notes glide.  So slides and other
       # overlapping notes glide on without a new strike, as a legato
-      # envelope holds.  A note sounding at a content jump (a launch or
-      # seek into it) counts as held; its own note-on was before the jump,
-      # so it gives no impulse, as with Trigger.
+      # envelope holds.  Nothing is held after a content jump (a launch, a
+      # seek) until a note starts, as for Glide: the chased note gives
+      # values, not a key that is down.  It may be long over (a loop that
+      # starts with a rest chases its last note), and its note-off never
+      # comes (sources drop those of notes they didn't start), so counting
+      # it as held kept every later note from striking: silent 808s.
       class LegatoTrigger < Trigger
         def initialize(stream, notes: nil, sample_rate: 48000)
           super
@@ -358,14 +361,14 @@ module MB
 
         private
 
-        # Impulse#render, also following chases (which it skips).
+        # Impulse#render, also letting go of held notes at chases (which it
+        # skips).
         def render(buf, items)
           BufferHelper.zero(buf)
           quiet = 0.0
           items.each do |off, item|
             if item.is_a?(MIDI::Source::Chase)
               @stack.clear
-              @stack.note_on(item.event) unless item.starts
               next
             end
 
