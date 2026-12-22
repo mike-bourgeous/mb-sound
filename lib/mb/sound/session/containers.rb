@@ -137,6 +137,7 @@ module MB
           @cables = []
           @same_sound = false
           @saved = Set.new
+          @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
         end
 
         # Notes knobs a set document's knob lines made for this container's
@@ -1209,6 +1210,30 @@ module MB
         end
         public :not_placed!
 
+        # Lists the set's knob lines (#saved!) that nothing the loaded sound
+        # built has taken: whatever the reason, a line is never lost without
+        # a word.  Its knob stays (it saves again), and a later build that
+        # has the number takes it.  Left out: knobs that are no number of
+        # the code's (since format 37 a line of one says `written:`; a live
+        # cable's amount before), ones the code reads itself, and a kit's
+        # voices not played yet, which it builds as they come.
+        def list_unplaced!
+          names, wrote, read = @lock.synchronize { [@saved.to_a, @saved_written&.keys.to_a, @read_names.dup] }
+          names = names.select { |n| wrote.include?(n) || (legacy_rule == :calls && !n.end_with?('.amount')) }
+          return if names.empty?
+
+          track = @session.arrangement.tracks[@name]
+          kit = track&.patch && Arrangement::InstrumentPatch.entry_of(track.patch)&.kind == :kit
+          heads = kit ? paths.map { |q| q.to_s[/\A[^\/]+/] }.uniq : []
+          names.each do |n|
+            k = @session.knob_named(n.to_sym) or next
+            next if k.cell || read.include?(k.name) || Arrangement::TrackKnobs.written_value(k)
+            next if kit && !heads.include?(n.delete_prefix("#{@name}/")[/\A[^\/]+/])
+            not_placed!(n.to_sym, k.typed_text, k.latest_value, why: 'names nothing the sound has built')
+          end
+        end
+        public :list_unplaced!
+
         # True if +path+ (relative or full) is one a set before format 38 gave
         # a node that has none now.
         def gone?(path)
@@ -1242,6 +1267,7 @@ module MB
             next unless n.is_a?(GraphNode::Knob::Reader) || n.is_a?(GraphNode::Knob)
             k = n.is_a?(GraphNode::Knob) ? n : n.knob
             leaf = k.name.to_s.delete_prefix("#{@name}/")
+            @lock.synchronize { @read_names << k.name } if leaf != k.name.to_s
             next if leaf == k.name.to_s || leaf.include?('/')
             next if Arrangement::TrackKnobs.written_value(k).nil? && !k.cell
 
@@ -1905,7 +1931,10 @@ module MB
           if k
             c = k.cell
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
-            saved = c.nil? && @lock.synchronize { @saved.delete?(kname.to_s) }
+            saved = c.nil? && @lock.synchronize {
+              @mismatches&.reject! { |d| d.is_a?(Lost) && d.path == kname }
+              @saved.delete?(kname.to_s)
+            }
             sw = saved ? @lock.synchronize { @saved_written&.delete(kname.to_s) } : nil
             if param.choices? && k.spec.choices? && c.nil? && saved
               # (a switch's line: by its choices, whatever order or list the

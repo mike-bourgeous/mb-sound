@@ -238,6 +238,26 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(cells(l)).to include('lp4[3]/resonance': 0.1, 'lp4/resonance': 0.4)
   end
 
+  it 'lists a saved line that nothing the sound builds takes, and keeps its knob' do
+    s = playing(:lp4)
+    run(s) { turn :'x/lp4/resonance', 0.7 }
+    play(s, 2)
+    text = dump(s).gsub('x/lp4/resonance', 'x/lp9/resonance')
+    l = nil
+    expect { l = reloaded(text) }.to output(%r{x/lp9/resonance.*names nothing the sound has built}).to_stdout
+    expect(l.container?(:x).mismatches.map(&:path)).to eq([:'x/lp9/resonance'])
+    expect(l.knob_named(:'x/lp9/resonance')).not_to be_nil
+  end
+
+  it 'lists nothing for a knob the code reads by a long name, or a live cable' do
+    s = session
+    run(s) { knob :'x/deep/one', 0.5; track(:x, M5_RIFF) { |c| synth(c, voices: 2) { |v| v.hz.saw.lp4(800) * v.amp_env(0.01, 0.2, 0.5, 0.2) } * knob(:'x/deep/one') }; bg :x, M5_RIFF }
+    play(s, 2)
+    run(s) { wire :'x/lp4/cutoff', 3.hz.lfo, 1.oct; turn :'x/deep/one', 0.7 }
+    play(s, 2)
+    expect(reloaded(dump(s)).container?(:x).mismatches).to eq([])
+  end
+
   describe 'sets written by format 37 code (spec/fixtures/graph_io/format37)' do
     def fixture(name) = File.read(File.expand_path("../../../../fixtures/graph_io/format37/#{name}.mbg.rb", __dir__))
 

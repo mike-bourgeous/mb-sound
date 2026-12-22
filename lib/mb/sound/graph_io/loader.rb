@@ -442,6 +442,7 @@ module MB
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
             legacy_osc_levels if @legacy_paths
+            @reopened&.each(&:list_unplaced!)
           end
           @document.knob_nodes = @knob_nodes
           @document.session = @session
@@ -516,6 +517,7 @@ module MB
             # the code's, and the line is listed; K40 E)
             written = cells.to_h { |n| [n, @document.params.dig(n.to_sym, :written)] }.compact
             c.saved!(cells, written: written)
+            (@reopened ||= []) << c
           end
         end
 
