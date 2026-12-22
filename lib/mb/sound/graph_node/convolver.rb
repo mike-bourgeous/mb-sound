@@ -24,6 +24,7 @@ module MB
       class Convolver
         include GraphNode
         include MultiOutput
+        include SampleRateHelper
         # (running state: the inputs of the last impulse length, held in the
         # engine; #carry_adopt swaps engines' state)
         node_traits memory: :long, idle_check: :sleep_ready?, carry: :adopt
@@ -35,7 +36,7 @@ module MB
           include NodeOutput
           node_traits memory: :none
 
-          def_delegators :@convolver, :sample_rate
+          def_delegators :@convolver, :sample_rate, :sample_rate=, :at_rate
 
           # The output channel index (0-based).
           attr_reader :index
@@ -137,17 +138,9 @@ module MB
           @impulse = shape_impulse(channels, normalize: normalize, predelay: Integer(predelay), length: length && Integer(length), fade: fade && Integer(fade),
                                    reverse: reverse, attack: Integer(attack || 0), attack_level: attack_level.to_f, attack_curve: attack_curve,
                                    decay: decay&.to_f, impulse_width: impulse_width.to_f)
-          len = @impulse.map(&:length).max
+          @measured = [@sample_rate, @impulse].freeze
           @partition = partition && Integer(partition)
-          @length = len
-          @runner = Convolution::Runner.new(@impulse, inputs: @inputs.length, outputs: @output_count, paths: @paths, partition: @partition)
-          @plan = @runner.plan
-          @engine = @runner.engine
-
-          @position = 0
-          @ended = Array.new(@inputs.length, false)
-          @end_position = nil
-          @done = false
+          start_engine
           @ins = Array.new(@inputs.length)
           @pads = Array.new(@inputs.length)
           @out_sets = [nil, nil]
@@ -162,6 +155,25 @@ module MB
         def sources
           @inputs.each_with_index.to_h { |inp, i| [:"input_#{i}", inp] }
         end
+
+        # Changes the sample rate, the inputs' too.  The impulse is resampled
+        # from the one given, so it sounds the same (the same length in
+        # seconds, the same response at every frequency), and the convolver
+        # restarts silent.
+        def sample_rate=(rate)
+          before = @sample_rate
+          super
+          return self if @sample_rate == before
+
+          measured_rate, measured = @measured
+          @impulse = measured
+          unless @sample_rate == measured_rate
+            @impulse = measured.map { |c| Analysis::DSP.resample(c, measured_rate, @sample_rate) * (measured_rate / @sample_rate) }
+          end
+          start_engine
+          self
+        end
+        alias at_rate sample_rate=
 
         # The impulse's length in samples (after trimming).
         def impulse_length
@@ -234,6 +246,18 @@ module MB
         end
 
         private
+
+        # Makes the engine for the impulse, silent, at its first sample.
+        def start_engine
+          @length = @impulse.map(&:length).max
+          @runner = Convolution::Runner.new(@impulse, inputs: @inputs.length, outputs: @output_count, paths: @paths, partition: @partition)
+          @plan = @runner.plan
+          @engine = @runner.engine
+          @position = 0
+          @ended = Array.new(@inputs.length, false)
+          @end_position = nil
+          @done = false
+        end
 
         # Applies the length, reverse, attack, decay, normalization, gain,
         # and predelay to the impulse channels, in that order.

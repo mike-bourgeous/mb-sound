@@ -352,6 +352,45 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
       expect(conv.sleep_ready?).to eq(true)
     end
 
+    # (a drum kit with a convolver in it raised under .oversample: the
+    # convolver had no sample_rate=)
+    it 'sounds the same at another sample rate: its impulse is resampled' do
+      # The gain (dB) of a 1 kHz and a 5 kHz tone through a colored impulse
+      # (faded in: one starting at full height loses the ringing that
+      # resampling would put before it)
+      fade = Numo::DFloat.ones(400).tap { |f| f[0...16] = Numo::DFloat.new(16).seq / 16 }
+      h, other = [21, 22].map { |seed| impulse(400, seed, decay: 60.0) * fade }
+      gains = lambda do |rate, channels|
+        [1000.0, 5000.0].map do |hz|
+          node = hz.hz.sine.at(1).convolve(channels, wet: 1, normalize: false)
+          (node.respond_to?(:outputs) ? node.outputs : [node]).each { |o| o.sample_rate = rate }
+          outs = node.respond_to?(:outputs) ? node.outputs : [node]
+          expect(outs.map(&:sample_rate).uniq).to eq([rate])
+          bufs = nil
+          3.times { bufs = outs.map { |o| o.sample(rate / 10).dup } }
+          bufs.map { |b| 20 * Math.log10(Math.sqrt((Numo::DFloat.cast(b)**2).mean)) }
+        end.flatten
+      end
+      [h, [h, other]].each do |channels|
+        at48 = gains.(48_000, channels)
+        [44_100, 96_000].each { |rate| gains.(rate, channels).zip(at48) { |a, b| expect(a).to be_within(0.2).of(b), "#{rate}" } }
+      end
+
+      # (there and back is the impulse given)
+      node = input(noise(2000, 3)).convolve(h, wet: 1)
+      ref = render(input(noise(2000, 3)).convolve(h, wet: 1), 800)
+      conv = MB::Sound::GraphNode::Convolver.new(inputs: [440.hz.sine], impulse: h, sample_rate: 48_000)
+      given = conv.impulse
+      conv.sample_rate = 96_000
+      expect(conv.impulse_length).to eq(given[0].length * 2)
+      conv.sample_rate = 48_000
+      expect(conv.impulse).to eq(given)
+      expect(render(node, 800)[0]).to eq(ref[0])
+
+      loud = [1, 2].map { |m| Numo::DFloat.cast(440.hz.saw.at(0.5).convolve(h, wet: 1).then { |n| m == 1 ? n : n.oversample(m) }.get_sampler.multi_sample(800, 20))[8000..] }
+      expect(10 * Math.log10((loud[1]**2).mean / (loud[0]**2).mean)).to be_within(0.5).of(0)
+    end
+
     it 'carries its state into a rebuilt convolver of the same shape' do
       h = impulse(500, 15)
       x = noise(2000, 16)
