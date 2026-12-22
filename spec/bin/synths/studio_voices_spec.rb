@@ -71,6 +71,103 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
     expect(brightness(both)).to be > brightness(bent) + 1
   end
 
+  # One channel of +notes+ (MIDI numbers) struck together at +velocity+.
+  def chord(name, notes, velocity, **knobs)
+    render(name, MB::Sound.events(*notes.map { |n| [0r, 1 / 4r, n, velocity] }, length: 1 / 2r), **knobs)
+  end
+
+  # (his words, 2026-12-22: "Too much distortion on the medium and soft
+  # parts"; a clipper after the voices put a chord's intermodulation 12-20
+  # dB under it)
+  it 'plays a chord on the electric grand as its notes would sound together, at every velocity' do
+    [0.4, 0.7, 1.0].each do |vel|
+      together = chord(:electric_grand, [50, 57, 65], vel)
+      apart = [50, 57, 65].map { |n| chord(:electric_grand, [n], vel) }.reduce(:+)
+      expect(rms_db(together - apart) - rms_db(together)).to be < -90, "velocity #{vel}"
+    end
+  end
+
+  it 'growls on the electric grand from hard notes only' do
+    change = ->(vel) { a = chord(:electric_grand, [48], vel, bark: 0.0); rms_db(chord(:electric_grand, [48], vel, bark: 1.0) - a) - rms_db(a) }
+    expect(change.(0.65)).to be < -90
+    expect(change.(1.0)).to be > -10
+  end
+
+  it 'keeps the brass mellow until it is pushed, whatever blare is' do
+    change = ->(source) { a = render(:brass_section, source, blare: 0.0); brightness(render(:brass_section, source, blare: 1.0)) - brightness(a) }
+    expect(change.(clip(velocity: 0.7)).abs).to be < 0.01
+    expect(change.(clip(velocity: 0.7, cc1: 1.0))).to be > 6
+    expect(change.(clip(velocity: 0.7, pressure: 1.0))).to be > 6
+    expect(change.(clip(velocity: 1.0))).to be > 3
+  end
+
+  it 'plucks each harpsichord key in its own way, and no two plucks alike' do
+    treble = ->(notes, **k) {
+      line = MB::Sound.events(*notes.each_with_index.map { |n, i| [i.to_r / 8, 1 / 16r, n, 0.7] }, length: 1r)
+      x = render(:harpsichord, line, seconds: 2.0, **k)
+      notes.each_index.map { |i| brightness(x[(i * 12_000)...(i * 12_000 + 2400)]) }
+    }
+    spread = ->(list) { list.max - list.min }
+    # (the first pluck finds still strings, so it is left out)
+    expect(spread.(treble.([62] * 8)[1..])).to be > spread.(treble.([62] * 8, vary: 0.0)[1..]) + 0.5
+    expect(spread.(treble.([60, 62, 64, 65, 67, 69, 71, 72]))).to be > spread.(treble.([60, 62, 64, 65, 67, 69, 71, 72], vary: 0.0)) + 0.5
+  end
+
+  it 'plays the short strings\' attack from velocity, or not at all with touch 0' do
+    rise = ->(vel, **k) {
+      x = chord(:short_strings, [50], vel, attack: 0.05, **k)
+      e = Array.new(80) { |i| rms_db(x[(i * 240)...((i + 1) * 240)]) }
+      e.index { |l| l > e.max - 6 }
+    }
+    expect(rise.(0.4)).to be > rise.(1.0) + 4
+    expect((rise.(0.4, touch: 0.0) - rise.(1.0, touch: 0.0)).abs).to be <= 2
+  end
+
+  describe 'the versions to choose from (studio_picks.rb)' do
+    before { require File.expand_path('../../../bin/synths/studio_picks.rb', __dir__) }
+
+    def pick(name, notes, velocity, **knobs)
+      source = MB::Sound.events(*notes.map { |n| [0r, 1 / 4r, n, velocity] }, length: 1 / 2r)
+      data = MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_pick(source, name, **knobs), 0.8) }
+      Numo::DFloat.cast(data[0])
+    end
+
+    %i[plate_reed coil_tine].each do |name|
+      it "keeps soft notes on #{name} clean and barks on hard ones, chords as their notes" do
+        body = ->(x) { brightness(x[4800...16_800]) }
+        expect(body.(pick(name, [48], 1.0))).to be > body.(pick(name, [48], 0.3)) + 4
+        chord = pick(name, [50, 57, 65], 0.8)
+        apart = [50, 57, 65].map { |n| pick(name, [n], 0.8) }.reduce(:+)
+        expect(rms_db(chord - apart) - rms_db(chord)).to be < -90
+      end
+    end
+
+    it 'evens the chip lead\'s peaks at a thin duty without changing its loudness; neither has DC' do
+      plain, even = %i[plain even].map { |w| (w == :even ? pick(:chip_even, [69], 0.75, duty: 0.06, echo: 0.0) : chord(:chip_lead, [69], 0.75, duty: 0.06, echo: 0.0))[4800...16_800] }
+      expect([plain.mean.abs, even.mean.abs]).to all(be < 0.001)
+      expect(plain.max / -plain.min).to be > 4
+      expect(even.max / -even.min).to be_within(0.25).of(1)
+      expect(rms_db(even)).to be_within(0.3).of(rms_db(plain))
+    end
+
+    it 'restrikes a ringing reed and tine, or gives their voice to another key, without a jump' do
+      %i[plate_reed coil_tine].each do |name|
+        line = MB::Sound.events([0r, 1 / 4r, 50, 0.4], [1 / 4r, 1 / 4r, 50, 1.0], length: 1 / 2r)
+        x = Numo::DFloat.cast(MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_pick(line, name), 0.9) }[0])
+        single = pick(name, [50], 1.0)
+        expect(x.abs.max).to be < single.abs.max * 1.6
+        # (one voice, taken over by another key while its damper falls)
+        line = MB::Sound.events([0r, 1 / 8r, 50, 1.0], [9 / 64r, 1 / 8r, 57, 1.0], length: 1 / 2r)
+        x = Numo::DFloat.cast(MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_pick(line, name, voices: 1), 0.9) }[0])
+        expect(x.abs.max).to be < single.abs.max * 1.6
+      end
+    end
+
+    it 'lets the wah\'s resonance fall as each note opens' do
+      expect(rms_db(pick(:clav_sweep, [50], 0.9, wah: 1.0) - chord(:string_clav, [50], 0.9, wah: 1.0))).to be > -60
+    end
+  end
+
   it 'swells the brass section with aftertouch' do
     expect(rms_db(render(:brass_section, clip(pressure: 1.0)))).to be > rms_db(render(:brass_section)) + 2
   end
