@@ -105,6 +105,9 @@ module MB
           @name = name.to_sym
           @inner = inner
           @overrides = {}
+          @late = {}
+          @made = {}
+          @held_lines = {}
           @candidates = []
           @entries = {}
           @lock = Mutex.new
@@ -232,6 +235,9 @@ module MB
           @lock.synchronize {
             @seen = []
             @overrides = {}
+            @late = {}
+            @made = {}
+            @held_lines = {}
             @candidates = []
             @legacy_build = {}
             @legacy_overrides_done = nil
@@ -246,27 +252,46 @@ module MB
         # The paths the build just finished read (the latest definition's,
         # for #rerun!).  Raises ArgumentError for a `with` path no node of
         # the build has (Library::Variants: entries' paths resolve).
+        #
+        # A `with` path that is no route of the build is placed here, as
+        # the shortest ending of one (with(env: { attack: 0.3 }) for
+        # filter/cutoff/env/attack, as turns take it): only now is every
+        # route known, so a path that is a route itself is always that
+        # route's, whichever was adopted first (train 127: ladder_lead's
+        # `env/decay` went to its `lp4/cutoff/env/decay`, and a set saved
+        # with its own env turned didn't load).  An ending of two routes is
+        # refused naming both.
         def end_build
           panel_scan
-          missed = nil
-          routed = nil
+          missed = late = held = have = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
             @seen = nil
             missed = @overrides.reject { |_, o| o[:used] }
-            routed = @overrides.select { |_, o| o[:route] }
+            late = @late || {}
+            held = @held_lines || {}
+            have = @candidates.dup
             @overrides = {}
+            @late = {}
+            @held_lines = {}
           }
-          have = @lock.synchronize { @candidates.dup }
+          routed = missed.filter_map { |p, o|
+            ends = late.keys.select { |c| c.end_with?("/#{p}") }
+            next if ends.empty?
+            if ends.length > 1
+              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+                                          'give more of its route'
+            end
+            [p, ends.first, o[:value]]
+          }
+          missed = missed.except(*routed.map(&:first))
+          if missed.empty?
+            routed.each { |_, route, v| late[route].each { |place| place.call(v) } }
+            held.each_value(&:call)
+            return
+          end
           have = entries.keys if have.empty?
           have = have.map(&:to_s)
-          routed.each do |p, o|
-            ends = have.select { |c| c == p || c.end_with?("/#{p}") }.uniq
-            next if ends.length <= 1
-            raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
-                                        'give more of its route'
-          end
-          return if missed.empty?
 
           p = missed.keys.first
           near = Container.ending_suggestions(p, have)
@@ -904,9 +929,19 @@ module MB
         # cables' own paths, `filter/cutoff/env` of its amount) that +rest+
         # is the ending of, at a segment (Session::Knobs#path_ending).
         def ending_paths(rest)
+          route_paths.select { |p| p != rest && p.end_with?("/#{rest}") }
+        end
+
+        # True if +rest+ is a path of this container itself (see
+        # #ending_paths).
+        def path?(rest)
+          route_paths.include?(rest)
+        end
+
+        # Every relative path, the cables' own among them (Strings).
+        def route_paths
           all = paths.map(&:to_s)
-          all += all.filter_map { |p| p.sub(/\.(amount|level)\z/, '') if p.match?(/\.(amount|level)\z/) }
-          all.uniq.select { |p| p != rest && p.end_with?("/#{rest}") }
+          (all + all.filter_map { |p| p.sub(/\.(amount|level)\z/, '') if p.match?(/\.(amount|level)\z/) }).uniq
         end
 
         # 's' if knob +k+ is passed straight into a declared time of its
@@ -1092,7 +1127,10 @@ module MB
           v = tone_cable(node, d, v) || v if @inner
 
           note_candidate(path)
-          o = take_override(path)
+          # (arithmetic and map nodes place an ending's value at their base:
+          # #adopt_affine, #adopt_chain)
+          late = ->(x) { place_override(node, d, path, kind, v, x, param) } unless affine_root(v) || map_node_of(v)
+          o = take_override(path, late: late)
           if o.nil? && !@inner
             # (a panel-only container: only the chains a with reaches)
             m = map_node_of(v)
@@ -1100,24 +1138,7 @@ module MB
             return
           end
           unless o.nil?
-            if (pk = GraphNode::Declared.knob_of(v))
-              # (named: ux-test of live knobs M1b, friction 10)
-              leaf = pk.name.to_s.delete_prefix("#{@name}/")
-              raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
-            end
-            if v.is_a?(Numeric)
-              k = cell(path, param || d.param_for(node), o.to_f, kind, base: v.to_f)
-              node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
-              note(path, kind, k, node, d)
-              return
-            end
-            if v.is_a?(MB::Sound::Sequence::Duration)
-              k = cell(path, Container.length_param(d, v), Container.length_override(path, v, o), kind, base: v.whole_notes.to_f)
-              node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
-              note(path, kind, k, node, d)
-              return
-            end
-            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{(v.class.name || "node").split('::').last})" unless map_node_of(v)
+            return if place_override(node, d, path, kind, v, o, param)
             take_override(path, put_back: o)
           end
 
@@ -1143,6 +1164,29 @@ module MB
             node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
             note(path, kind, k, node, d)
           end
+        end
+
+        # Places the `with` value +o+ at declared parameter +d+ of +node+
+        # (+path+), written +v+ in the code: true once its cell holds it,
+        # false for a map node chain or written arithmetic, a sum among it
+        # (its base takes it: #adopt_chain, #adopt_affine).  Raises where
+        # the panel or a signal holds the parameter.
+        def place_override(node, d, path, kind, v, o, param)
+          if (pk = GraphNode::Declared.knob_of(v))
+            # (named: ux-test of live knobs M1b, friction 10)
+            leaf = pk.name.to_s.delete_prefix("#{@name}/")
+            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
+          end
+          k = case v
+              when Numeric then cell(path, param || d.param_for(node), o.to_f, kind, base: v.to_f)
+              when MB::Sound::Sequence::Duration then cell(path, Container.length_param(d, v), Container.length_override(path, v, o), kind, base: v.whole_notes.to_f)
+              else
+                return false if affine_root(v) || map_node_of(v)
+                raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{(v.class.name || 'node').split('::').last})"
+              end
+          node.attach_cell(d.name, k, k.get_sampler) unless k.nil? || node.cell_of(d.name).equal?(k)
+          note(path, kind, k, node, d)
+          true
         end
 
         # The declaration of a cell holding tempo length +v+ (a
@@ -1258,7 +1302,7 @@ module MB
               total = consts.sum { |n, nm, f, _| slot_number(n, nm) * f }
               # (a `with` value is the cell's written value; the slot keeps
               # the code's number as its reference)
-              o = take_override(path)
+              o = take_override(path, late: ->(x) { cell(path, param, x.to_f, kind, base: total) })
               kk = cell(path, param, o.nil? ? total : o.to_f, kind, base: o.nil? ? nil : total)
               attach_slot(k_slot, kk, total) unless kk.nil?
               note(path, kind, kk, k_slot[0], d || k_slot[0].declared[k_slot[1]])
@@ -1296,8 +1340,9 @@ module MB
             next if slot_taken?([n, nm, f], ap)
 
             amt = v * f
-            o = take_override(ap)
-            ak = cell(ap, input ? Container.level_param(amt) : Container.span_param(param, amt), o.nil? ? amt : o.to_f, kind, base: o.nil? ? nil : amt)
+            ap_param = input ? Container.level_param(amt) : Container.span_param(param, amt)
+            o = take_override(ap, late: ->(x) { cell(ap, ap_param, x.to_f, kind, base: amt) })
+            ak = cell(ap, ap_param, o.nil? ? amt : o.to_f, kind, base: o.nil? ? nil : amt)
             next if ak.nil?
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
@@ -1575,8 +1620,17 @@ module MB
           k = @session.knob_named(kname)
           if k
             c = k.cell
+            return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
             saved = c.nil? && @lock.synchronize { @saved.delete?(kname.to_s) }
-            if saved && (sw = @lock.synchronize { @saved_written&.delete(kname.to_s) }) && written.is_a?(Numeric) && !same?(sw, written)
+            sw = saved ? @lock.synchronize { @saved_written&.delete(kname.to_s) } : nil
+            if sw && base.nil? && ending?(path)
+              # (a `with` ending may still write this number: the line is
+              # compared once the build is over, #end_build)
+              line = sw
+              sw = nil
+              @lock.synchronize { @held_lines[path] = -> { mismatch!(k, kname, path, param, k.cell.written, line, kind, k.cell.base) unless same?(line, k.cell.written) } }
+            end
+            if sw && written.is_a?(Numeric) && !same?(sw, written)
               # (the code writes another number here than the line was
               # saved against: the line was turned on another node, or the
               # code changed; the code's number plays, the line is listed)
@@ -1589,6 +1643,7 @@ module MB
               # unnamed node's too when the set saved the track designed,
               # ux-test of live knobs M3, bugs 2-3)
               k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+              @lock.synchronize { @made[path] = :saved if @made }
               return k
             end
             return k unless c&.container.equal?(self) # (a knob of that name the user made: read it)
@@ -1601,7 +1656,36 @@ module MB
           p = Container.widened(param, written).with(name: kname)
           k = @session.knob(kname, nil, param: p) or return nil
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+          @lock.synchronize { @made[path] = :new if @made }
           k
+        end
+
+        # Has cell +k+, which this build already made or read at the code's
+        # number +base+, take the `with` value +written+ (an ending placed
+        # by #end_build): as if #cell had been given it at first.  False,
+        # changing nothing, for a cell that needs no such care (another
+        # lane's reading of the same value).
+        def rewrite!(k, path, param, written, base)
+          made = @lock.synchronize { @made&.[](path) }
+          c = k.cell
+          return true if made && same?(c.written, written)
+          return false if made && !same?(c.written, base)
+          if made.nil?
+            # (an earlier build's cell: its next number, as #cell notes it)
+            c.next_written = same?(c.written, written) ? nil : written
+            c.base = base
+            retype(k, param, written)
+            return true
+          end
+
+          c.written = c.defined = written
+          c.base = base
+          if made == :new
+            p = Container.widened(param, written)
+            k.respec(range: p.range, curve: p.curve, unit: p.unit, default: p.default)
+            k.set(k.spec.default, frame: @session.frame)
+          end
+          true
         end
 
         # Knob +k+ (a set's knob line for +path+, saved against +saved+)
@@ -1639,22 +1723,31 @@ module MB
 
         # The `with` value for +path+ in this build (#override), marked
         # used, or nil.  +put_back+ unmarks it (a map node's path whose base
-        # takes it).
-        def take_override(path, put_back: nil)
+        # takes it).  Only a path given as this very route is taken here;
+        # +late+ (called with the value) places one given as an ending of
+        # it, once the build is over and every route is known (#end_build).
+        def take_override(path, put_back: nil, late: nil)
           key = Container.normal(path).to_s
           @lock.synchronize {
             unless (o = @overrides[key])
-              # (a path given as the shortest ending of a route, with(env: {
-              # attack: 0.3 }) for filter/cutoff/env/attack, as turns take
-              # it; the first route it ends claims it, and #end_build
-              # refuses one that ends two: review 2 of K40, finding 5)
-              _, o = @overrides.find { |kk, oo| key.end_with?("/#{kk}") && (oo[:route].nil? || oo[:route] == key) }
-              return nil unless o
-              o[:route] = key
+              (@late[key] ||= []) << late if late && ending_of?(key)
+              return nil
             end
             o[:used] = put_back.nil?
             put_back.nil? ? o[:value] : nil
           }
+        end
+
+        # True if a `with` path of this build is the ending of +path+, and
+        # +path+ isn't given itself.
+        def ending?(path)
+          key = Container.normal(path).to_s
+          @lock.synchronize { !@overrides.key?(key) && ending_of?(key) }
+        end
+
+        # (see #ending?; +@lock+ held)
+        def ending_of?(key)
+          @overrides.each_key.any? { |kk| key.end_with?("/#{kk}") }
         end
 
         # Notes every knob the track's instrument made (TrackKnobs: its

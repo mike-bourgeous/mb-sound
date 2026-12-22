@@ -338,17 +338,19 @@ module MB
         # route from names, `lead/filter/cutoff/env/attack`, and a path may
         # be typed as the shortest ending that is unique in its sound,
         # :"lead/env/attack" while one envelope is there), or nil when no
-        # path of +name+'s sound ends so.  Raises AmbiguousPath, listing the
-        # full routes, when more than one does: never a silent pick.  A
-        # path ends another at a segment (`env/attack` ends
-        # `filter/cutoff/env/attack`, not `amp_env/attack`); a cable's path
-        # (:"lead/cutoff/env") ends a cable's.
+        # path of +name+'s sound ends so, or +name+ is a full path itself.
+        # Raises AmbiguousPath, listing the full routes, when more than one
+        # does: never a silent pick.  A path ends another at a segment
+        # (`env/attack` ends `filter/cutoff/env/attack`, not
+        # `amp_env/attack`); a cable's path (:"lead/cutoff/env") ends a
+        # cable's.
         def path_ending(name)
           return nil unless name.is_a?(Symbol) || name.is_a?(String)
           owner, rest = name.to_s.split('/', 2)
           return nil if rest.nil? || rest.empty? || owner.empty?
           c = container?(owner.to_sym) or return nil
           rest = Container.normal(rest)
+          return nil if c.path?(rest) # (a route itself, never another's ending)
           found = c.ending_paths(rest)
           return nil if found.empty?
           return Name.join(owner, found.first) if found.length == 1

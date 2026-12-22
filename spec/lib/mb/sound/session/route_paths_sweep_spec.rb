@@ -51,6 +51,13 @@ RSpec.describe('route paths: every library entry names its cells alike by script
     quick ? all.select { |e| ROUTE_QUICK.include?(e.name) } : all
   end
 
+  # The paths of +s+'s cells that are also the ending of a longer path
+  # (`env/attack` beside `lp4/cutoff/env/attack`).
+  def clashing(s)
+    all = s.container?(:x).entries.keys.map(&:to_s)
+    cells(s).keys.select { |p| all.any? { |q| q.end_with?("/#{p}") } }
+  end
+
   [[true, {}], [false, { slow: true }]].each do |quick, tags|
     describe(quick ? 'a few entries' : 'every shipped instrument and kit', **tags) do
       entries(quick).uniq(&:name).each do |entry|
@@ -99,6 +106,47 @@ RSpec.describe('route paths: every library entry names its cells alike by script
           end
           l.close
         end
+      end
+
+      instruments = entries(quick).uniq(&:name).reject { |e| e.kind == :kit }
+
+      # (with every cell turned, above, both routes are printed; turned
+      # alone, the short one must still load as itself: train 127)
+      it 'a path that ends a longer one, turned alone, loads as itself' do
+        found = 0
+        instruments.each do |entry|
+          s = session
+          begin
+            MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, ROUTE_RIFF, entry); MB::Sound.bg(:x, ROUTE_RIFF) }
+          rescue MB::Sound::Arrangement::PatchCheck::PatchError => e
+            raise unless e.message.include?('SourceMismatch')
+            next
+          end
+          4.times { s.process_buffer }
+          paths = clashing(s)
+          next s.close if paths.empty?
+          MB::Sound::Session.with_context(session: s) do
+            paths.each do |p|
+              k = s.knob_named(:"x/#{p}")
+              s.turn(k.name, k.spec.value(0.37), smooth: 0)
+              found += 1
+            rescue MB::Sound::Param::Error
+              next # (a tempo-length time takes lengths: left at its code's)
+            end
+          end
+          2.times { s.process_buffer }
+          want = cells(s)
+          text = MB::Sound::GraphIO.dump(s.arrangement, name: 'route_sweep')
+          s.close
+          l = session
+          MB::Sound::Session.with_context(session: l) { MB::Sound::GraphIO.load(text, session: l); MB::Sound.bg(:x, ROUTE_RIFF) }
+          4.times { l.process_buffer }
+          got = cells(l)
+          expect(l.container?(:x).mismatches.map(&:to_s)).to eq([]), entry.head_path
+          want.each { |p, (_, v)| expect(got.fetch(p)[1]).to be_within(1e-6 * [v.abs, 1].max).of(v), "#{entry.head_path} x/#{p}" }
+          l.close
+        end
+        expect(found).to be > (quick ? 2 : 15)
       end
 
       entries(quick).select { |e| e.kind == :kit && e.params.keys.any? { |k| k.to_s.start_with?('snare/') } }.uniq(&:name).each do |entry|
