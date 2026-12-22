@@ -232,8 +232,11 @@ module MB
       # in Hz, a Length or Duration in seconds (a Duration follows the
       # tempo), an Interval in semitones, and a Decibels as its dB for a
       # setting in 'dB' (else its gain).  An Interval for a setting in Hz
-      # raises (5.st would be 5 Hz).
+      # raises (5.st would be 5 Hz), as does a length for a multiple ('x').
       def plain(v, unit = nil)
+        if unit == 'x' && (v.is_a?(Length) || v.is_a?(Sequence::Duration))
+          raise ArgumentError, "This setting is a multiple, not a length (got #{v.inspect}); 1 is as it is, 0.5 half as long"
+        end
         case v
         when Interval
           raise ArgumentError, "This setting is in Hz, not semitones (got #{v.inspect}); a kit's tune: takes semitones" if unit == 'Hz'

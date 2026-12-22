@@ -66,7 +66,7 @@ module MB
           return with(entry, kwargs) if args.empty? && block.nil?
 
           source, *rest = args
-          merged = merge(MB::Sound::Drums::KitSettings.nest(entry.given.except(*OWN)), MB::Sound::Drums::KitSettings.nest(kwargs))
+          merged = merge(MB::Sound::Drums::KitSettings.nest(entry.given.except(*OWN)), held_numbers(entry, MB::Sound::Drums::KitSettings.nest(kwargs)))
           merged, inner = inner_paths(merged)
           unless inner.empty?
             c = MB::Sound::Session::Container.current
@@ -139,24 +139,56 @@ module MB
         def with(entry, settings)
           return entry if settings.empty?
 
-          settings = numbers_in_db(entry, normalize(entry, settings))
+          settings = held_numbers(entry, normalize(entry, settings))
           check_ranges(entry, settings)
           entry.copy(given: Library.deep_freeze(merge(entry.given, settings)))
         end
 
-        # +settings+ (nested, normalized) with each Decibels given for a
-        # setting in dB as its dB (`weight: 3.db` is 3), as the knob holds it
-        # (Drums::KitSettings.number); a level's Decibels stays the gain it is.
-        def numbers_in_db(entry, settings)
-          return settings unless settings.any? { |_, v| v.is_a?(Hash) && v.any? { |_, x| x.is_a?(MB::Sound::Decibels) } }
+        # The units typed value +x+ is read in (a setting declared in
+        # another refuses it, as `turn` does), or nil for other values.
+        def typed_units(x)
+          case x
+          when MB::Sound::Pitch then %w[Hz]
+          when MB::Sound::Length, MB::Sound::Sequence::Duration then %w[s]
+          when MB::Sound::Interval then %w[semitones st oct Hz]
+          end
+        end
+
+        # +settings+ (nested) with each typed value as the number its
+        # setting's knob holds: `tune: 300.hz` is 300.0, `decay: 300.ms`
+        # 0.3, and `weight: 3.db` 3.0 for a setting in dB.  A level's
+        # Decibels stays the gain it is, an Interval the semitones it is,
+        # and a tempo length follows the tempo.  Raises ArgumentError for a
+        # value in another unit (200.ms for a decay that is a multiple).
+        def held_numbers(entry, settings)
+          typed = ->(x) { x.is_a?(MB::Sound::Decibels) || typed_units(x) }
+          return settings unless settings.any? { |_, v| v.is_a?(Hash) && v.any? { |_, x| typed.(x) } }
           params = entry.copy(given: {}).params
+          machine = MB::Sound::Drums.design(entry) rescue nil
           settings.to_h { |voice, v|
             next [voice, v] unless v.is_a?(Hash)
             [voice, v.to_h { |k, x|
-              unit = params[Session::Name.join(voice, k)]&.unit
-              [k, x.is_a?(MB::Sound::Decibels) && unit == 'dB' ? MB::Sound::Drums::KitSettings.number(x, unit) : x]
+              param = params[Session::Name.join(machine&.voice_name(voice) || voice, k)] if typed.(x)
+              [k, param ? held_number(entry, param, x) : x]
             }]
           }
+        end
+
+        # Typed value +x+ as +param+'s number (see .held_numbers).
+        def held_number(entry, param, x)
+          units = typed_units(x)
+          if units && param.unit && !units.include?(param.unit)
+            voice, setting = MB::Sound::Session::Name[param.name].parts
+            raise ArgumentError, "#{entry.head_path}.with(#{voice}: { #{setting}: #{RubyValue.text(x) || x.inspect} }): #{param.name} is " \
+                                 "#{param.unit == 'x' ? 'a multiple' : "in #{param.unit}"}#{" (#{param.description})" if param.description}; give a number"
+          end
+          case x
+          when MB::Sound::Decibels then MB::Sound::Drums::KitSettings.number(x, param.unit).then { |n| param.unit == 'dB' ? n : x }
+          when MB::Sound::Pitch then x.frequency.to_f
+          when MB::Sound::Sequence::Duration then x
+          when MB::Sound::Length then x.fixed? ? x.to_seconds.to_f : x
+          else x
+          end
         end
 
         # Raises ArgumentError for a numeric setting of +settings+ (nested,

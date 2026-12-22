@@ -111,6 +111,16 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     expect { l.kit.tr909.(kick: { tune: 5000 }) }.to raise_error(ArgumentError, /kick: \{ tune: 5000 \}\): kick\/tune goes 20\.hz\.\.2000\.hz/)
     expect(l.kit.tr909.(kick: { tune: 0.5.hz.lfo.at(40..60) }).params).not_to have_key(:"kick/tune") # (a node plays as given)
 
+    # (typed values are the knobs' numbers; a frequency or a length took the
+    # knob away)
+    typed = l.kit.tr909.(bd: { tune: 60.hz, decay: 300.ms }, snare: { tune: MB::Sound::A3, level: -6.db }).params
+    expect(typed[:"kick/tune"].default).to eq(60.0)
+    expect(typed[:"kick/decay"].default).to eq(0.3)
+    expect(typed[:"snare/tune"].default).to be_within(1e-9).of(220)
+    expect(typed[:"snare/level"].default).to be_within(1e-9).of(-6.db.to_f)
+    expect(l.kit.tr909.(kick: { decay: 1.n8 }).given[:kick][:decay]).to eq(1.n8) # (follows the tempo)
+    expect { l.kit.tr909.(kick: { tune: 300.ms }) }.to raise_error(ArgumentError, /kick\/tune is in Hz; give a number/)
+
     expect { l.kit.tr909.(kik: { tune: 1 }) }.to raise_error(ArgumentError, /no :kik voice.*:kick/m)
     expect { l.kit.tr909.(kick: { tuen: 1 }) }.to raise_error(ArgumentError, /kick has no :tuen setting.*:tune/m)
     expect { l.kit.tr909.tune }.to raise_error(ArgumentError, /L\.kit\.tr909\.tune\(-6\)/)
