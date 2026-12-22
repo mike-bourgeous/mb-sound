@@ -1047,8 +1047,19 @@ module MB
           rescue GraphIO::LoadError
             raise
           rescue StandardError => e
-            raise error(node, "#{name} raised #{e.class}: #{e.message}")
+            raise error(node, "#{name} raised #{e.class}: #{e.message}") unless gone_path?(name, args[0])
+            @session.container?(Session::Name[args[0]].owner.to_sym).not_placed!(args[0], "#{name} line", why: 'names no knob of the sound')
           end
+        end
+
+        # True where a set's line +name+ failed because its path +path+ is of
+        # a sound that no longer has it (a cable onto a filter whose shared LFO
+        # has no knob now): that line is said and left out, as a `knob` line
+        # for such a path is, and the rest of the set loads.
+        def gone_path?(name, path)
+          return false unless %i[turn wire assign].include?(name) && path.is_a?(Symbol) && path.to_s.include?('/')
+          c = @session.container?(Session::Name[path].owner.to_sym) or return false
+          @session.knob_named(path).nil? && c.entry(path)&.knob.nil?
         end
 
         # The arguments of set command +name+ with the inner paths a set

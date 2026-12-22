@@ -118,4 +118,23 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
       end
     end
   end
+
+  # (its cutoff has no knob: the LFO's range is the LFO's)
+  it 'loads a set whose lines turn or wire what the sound no longer has, saying which it left out' do
+    session = -> { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800) }
+    a, b = session.(), session.()
+    text = MB::Sound::Session.with_context(session: a) {
+      MB::Sound.track(:x, MB::Sound.seq(MB::Sound::A2).n4.loop) { |c| l = lfo.(); voices.(c) { l } }
+      MB::Sound::GraphIO.dump(a.arrangement, name: 'q')
+    }
+    load = ->(line) { MB::Sound::Session.with_context(session: b) { MB::Sound::GraphIO.load("#{text}\n#{line}\n", session: b) } }
+    ['turn :"x/lp4/cutoff", 0.3.hz.lfo.at(300..900)', 'wire :"x/lp4/cutoff", :velocity, 1.oct'].each do |line|
+      expect { load.(line) }.to output(%r{x/lp4/cutoff: the set's #{line[/\w+/]} line names no knob of the sound: not applied}).to_stdout
+      expect(b.arrangement.tracks).to include(:x)
+    end
+    expect { load.('wire :"x/lp4/resonance", :velocity, :nonsense') }.to raise_error(MB::Sound::GraphIO::LoadError)
+  ensure
+    a&.close
+    b&.close
+  end
 end
