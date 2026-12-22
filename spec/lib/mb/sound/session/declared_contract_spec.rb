@@ -144,37 +144,37 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       expect(s.knob_named(:'x/unison[3]/lp4/resonance').latest_value).to eq(0.1)
       read = ->(i) {
         c = s.container?(:x)
-        c.entry(:'unison/lp4/resonance').nodes.select { |n, _| c.member_of(n)&.index == i }.map { |n, p| n.declared_value(p).knob.name }.uniq
+        lp4s = c.synths.flat_map { |syn| syn.lane_graphs.flat_map { |g| c.keys_for(g.reverse) } }.select { |_, k| k == "unison[#{i}]/lp4" }
+        lp4s.map { |n, _| n.declared_value(:resonance).then { |v| v.knob.joined_group || v.knob }.name }.uniq
       }
       expect(read.(2)).to eq([:'x/unison/lp4/resonance'])
       expect(read.(3)).to eq([:'x/unison[3]/lp4/resonance'])
       run(s) { revert :'x/unison[3]/lp4/resonance' }
       play(s, 4)
-      expect(s.knob_named(:'x/unison[3]/lp4/resonance')).to be_nil
       expect(read.(3)).to eq([:'x/unison/lp4/resonance'])
+      # (and stays with it: his next turn of the group moves every copy)
+      run(s) { turn :'x/unison/lp4/resonance', 0.3 }
+      play(s, 2)
+      expect(s.knob_named(:'x/unison[3]/lp4/resonance').latest_value).to eq(0.3)
     end
 
-    it 'makes no cell of a copy only looked up' do
+    it 'sets nothing apart by looking a copy up' do
       s = playing(:unison)
       s.param_knob(:'x/unison[2]/lp4/resonance')
       run(s) { turn :'x/unison/lp4/resonance', 0.6 }
       play(s, 2)
-      expect(s.knob_named(:'x/unison[2]/lp4/resonance')).to be_nil
+      expect(s.knob_named(:'x/unison[2]/lp4/resonance').latest_value).to eq(0.6)
+      expect(s.listed_knobs(:all).keys).not_to include(:'x/unison[2]/lp4/resonance')
+      expect(dump(s)).not_to include('unison[2]')
     end
 
     it 'gives copies the code told apart a cell each, and keeps their numbers through a save' do
       s = playing(:apart)
-      expect(cells(s)).to include('unison[0]/lp4/cutoff': 600.0, 'unison[1]/lp4/cutoff': 900.0, 'unison[2]/lp4/cutoff': 1200.0, 'unison/lp4/resonance': 0.4)
-      text = expect_warning { dump(s) }
+      expect(cells(s)).to include('unison/lp4/cutoff': 600.0, 'unison[1]/lp4/cutoff': 900.0, 'unison[2]/lp4/cutoff': 1200.0, 'unison/lp4/resonance': 0.4)
+      text = dump(s)
       l = reloaded(text)
       expect(l.container?(:x).mismatches).to eq([])
       expect(cells(l)).to include('unison[1]/lp4/cutoff': 900.0, 'unison[2]/lp4/cutoff': 1200.0)
-    end
-
-    def expect_warning
-      text = nil
-      expect { text = yield }.to output(/block calls differ/).to_stderr
-      text
     end
   end
 

@@ -461,6 +461,8 @@ module MB
         def listed_knobs(zoom = nil)
           check_zoom(zoom)
           all = knobs
+          # (a unison copy's knob that only follows its group is no setting yet)
+          all = all.reject { |_, k| k.joined_group }
           zoom == :all ? all : all.select { |_, k| Knobs.panel_knob?(k) }
         end
 
@@ -1051,7 +1053,6 @@ module MB
         # +bits: 7+ pins 7 bits (see GraphNode::Knob#learn).
         def learn(name, stream: nil, bits: nil)
           k = knob!(name)
-          k.cell&.container&.settle_members(k)
           raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
           if stream
             # (a stream outside the Session's inputs: the knob reads it itself)
@@ -1093,7 +1094,6 @@ module MB
         # while the decoder holds it as one).  Returns the knob.
         def bind_cc(name, cc, stream: nil, bits: nil)
           k = knob!(name)
-          k.cell&.container&.settle_members(k)
           stream ? (k.listen(stream) unless k.listening) : listen_knob(k)
           k.cc = cc
           k.bits = bits
@@ -1376,7 +1376,6 @@ module MB
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
         # block with the knob, its landing frame, and the landing position.
         def knob_change(k, time, data, &apply)
-          k.cell&.container&.settle_members(k)
           change(:turn, k.name, time, data: data) { |t|
             apply.call(k, @landing_frame || @frame, t)
           }
@@ -1724,12 +1723,6 @@ module MB
         # frame: a held value (with the knob's declick glide) or the node
         # it followed.
         def restore_knob(name, state)
-          # (a unison copy's own cell the same undo takes away again:
-          # Container::MemberBinding; naming it here would make it anew)
-          if (group = container?(Name[name].owner.to_sym)&.member_group(name))
-            state ||= KnobState.new(mode: :hold, value: group.latest_value) # (before it had one)
-            return if knob_named(name).nil? && state.mode != :follow && state.value == group.latest_value
-          end
           return if state.nil?
           k = knob!(name)
           frame = @landing_frame || @frame

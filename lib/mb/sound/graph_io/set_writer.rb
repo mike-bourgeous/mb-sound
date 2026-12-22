@@ -734,6 +734,7 @@ module MB
         # its knob line (its live value).
         def at_definition?(k)
           c = k.cell or return false
+          return true if k.joined_group # (a unison copy with its group)
           return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
           return false if k.cc || !k.cables.empty? || c.container.printed_for(k)
           # (a follow saved as its turn line: the cell loads at its

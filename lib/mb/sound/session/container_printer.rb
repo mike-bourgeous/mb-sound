@@ -112,7 +112,7 @@ module MB
           shown = @shown or return []
           entries.values.filter_map { |e| e.knob if e.knob&.cell&.container.equal?(self) }.uniq.filter_map { |k|
             c = k.cell
-            next if c.kind == :panel || shown.include?(k) || k.follow_source || !c.written.is_a?(Numeric) || same?(k.latest_value, c.written)
+            next if c.kind == :panel || shown.include?(k) || k.follow_source || k.joined_group || !c.written.is_a?(Numeric) || same?(k.latest_value, c.written)
             "turn #{k.name.inspect}, #{k.typed_text}"
           }
         ensure
@@ -424,7 +424,7 @@ module MB
           if slot
             k, f, exposed, w = slot
             return nil unless k.cell&.container.equal?(self) || k.cell.nil?
-            @shown&.add(k) unless k.name.to_s.include?('[') && member_group(k.name)
+            @shown&.add(k) unless group_knob(k)
             v = (@defined || k.follow_source) && k.cell ? k.cell.defined : k.latest_value
             return nil unless v.is_a?(Numeric)
             v = f == 1.0 && w == exposed ? v : w + (v - exposed) / f
@@ -556,7 +556,7 @@ module MB
           k = o.cell_of(name) or return nil
           # (one copy of a unison turned on its own: its block prints once,
           # at the numbers the copies share, and the copy as a line)
-          k = member_group(k.name) || k if k.name.to_s.include?('[')
+          k = group_knob(k) || k
           c = k.cell
           return nil unless c&.container.equal?(self) && c.kind != :panel
           # (a knob following a node prints its definition here and the
@@ -571,7 +571,7 @@ module MB
         # exactly +v+ (a Decibels or a range's ends may not).
         def placed!(o, name, v, printed)
           k = o.cell_of(name) or return
-          @shown&.add(k) unless k.name.to_s.include?('[') && member_group(k.name)
+          @shown&.add(k) unless group_knob(k)
           return unless @defined
           back = read_back(printed)
           @defined << k if !back.nil? && v.is_a?(Numeric) && back == v.to_f

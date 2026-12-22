@@ -12,31 +12,17 @@ module MB
         #   one key, the builder's word, for its settings; the nodes it
         #   built inside have none;
         # - a unison (GraphNode::ChannelMixer::Unison): what its block
-        #   builds for every copy is one place under its word,
-        #   :"unison/lp4", which the copies share, each a member of it by
-        #   index (:"unison[3]/lp4").  A node the copies share already (an
-        #   envelope read by all of them) is no member.  A second unison at
-        #   one place is `unison2`.
+        #   builds for copy 3 is under :"unison[3]", so every node has a key
+        #   of its own, and the copies share a place by the same key without
+        #   the index (:"unison/lp4"; Container.group_of).  A node the
+        #   copies share already (an envelope read by all of them) has no
+        #   index.  A second unison at one place is `unison2`.
         #
         # +groups: false+ names as sets before format 38 did: no sections,
         # and each copy's nodes counted apart (`lp4`, `lp4[1]`, ...).
         class Routes
-          # Copy +index+ of the group whose place is +group+
-          # (:"unison"): #path(key) gives the member's own key.
-          Member = Data.define(:group, :index) do
-            # +key+ (a group key, "unison/lp4") as this copy's
-            # ("unison[3]/lp4").
-            def path(key)
-              raise ArgumentError, "#{key} isn't in #{group}" unless key == group || key.start_with?("#{group}/")
-              "#{group}[#{index}]#{key.delete_prefix(group)}"
-            end
-          end
-
           # { node (or section) => key }, by identity.
           attr_reader :keys
-
-          # { node (or section) => Member } of the copies' nodes.
-          attr_reader :members
 
           # +order+ lists the graph's nodes (Container.walk); the block says
           # which of them take a key.
@@ -50,11 +36,10 @@ module MB
               n.sources.each_value { |x| readers[x] = true unless x.is_a?(Numeric) }
             end
             @keys = {}.compare_by_identity
-            @members = {}.compare_by_identity
             @seen = {}.compare_by_identity
             @tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
-            @member = nil
             @only = nil
+            @shared = nil
             # (each entry: node, anchor segments (names), route segments below them)
             walk(order.reject { |n| readers.key?(n) }.map { |r| [r, [], [], true] }, Hash.new(0))
           end
@@ -123,7 +108,6 @@ module MB
                   else sc + pre + [counted(Container.route_word(n), sc + pre, counts)]
                   end
             @keys[n] = key.join('/')
-            @members[n] = @member if @member
             [key, own]
           end
 
@@ -148,35 +132,34 @@ module MB
               sec.inputs.map { |x| [x, sc, through, false] }
           end
 
-          # A unison: each copy's own nodes named apart, as if it were the
-          # only copy, under one key; then what the copies share.
+          # A unison: each copy's own nodes under its own place, which is an
+          # anchor (a node the block names is :"unison[1]/filt"), counted as
+          # if it were the only copy; then what the copies share, under the
+          # place without an index.
           def unison(mixer, sc, pre, counts)
             copies = mixer.inputs.map { |x| GraphNode.climb_tee_tree(x) }
             word = mixer.group_word.to_s
             at = (sc + pre + [word]).join('/')
             counts[at] += 1
             word = "#{word}#{counts[at]}" if counts[at] > 1
-            rel = pre + [word]
-            group = (sc + rel).join('/')
+            place = sc + pre
 
             reach = copies.map { |c| reached(c) }
             times = Hash.new(0).compare_by_identity
             reach.each { |set| set.each_key { |x| times[x] += 1 } }
             shared = {}.compare_by_identity
-            outer = [@only, @member, @shared]
+            outer = [@only, @shared]
             begin
               copies.each_with_index do |c, i|
                 @only = reach[i].select { |x, _| times[x] == 1 && (outer[0].nil? || outer[0].key?(x)) }.compare_by_identity
-                @shared = shared
-                # (nested: the outer copy is the member; the inner copies
-                # are named by it, one of them for all)
-                @member = outer[1] || Member.new(group: group, index: i)
-                walk([[c, sc, rel, false]], Hash.new(0))
+                @shared = {}.compare_by_identity
+                walk([[c, place + ["#{word}[#{i}]"], [], false]], Hash.new(0))
+                @shared.each { |n, (x, s, p, r)| shared[n] ||= [x, place + [word] + s.drop(place.length + 1), p, r] }
               end
             ensure
-              @only, @member, @shared = outer
+              @only, @shared = outer
             end
-            shared.values + mixer.sources.reject { |k, x| x.is_a?(Numeric) || k.to_s.start_with?('input_') }.map { |k, x| [x, sc, rel + [k.to_s], false] }
+            shared.values + mixer.sources.reject { |k, x| x.is_a?(Numeric) || k.to_s.start_with?('input_') }.map { |k, x| [x, place + [word], [k.to_s], false] }
           end
 
           # The nodes +n+'s graph holds inside this one, itself included.

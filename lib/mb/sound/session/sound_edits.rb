@@ -76,7 +76,8 @@ module MB
                    end
                    under
                  end
-          knobs = list.filter_map(&:knob).select { |k| k.cell }.uniq
+          # (a unison copy that follows its group is the group's knob)
+          knobs = list.filter_map(&:knob).select { |k| k.cell && k.joined_group.nil? }.uniq
           # (cables live on knobs: a cable path's knob is the one it rides)
           [c, knobs]
         end
@@ -131,11 +132,12 @@ module MB
               c, knobs = sound_scope(name)
               c.comparing.clear
               knobs.each do |k|
-                if (group = c.member_group(k.name)) && !group.equal?(k)
+                if (group = c.group_knob(k)) && c.printed_for(k).nil?
                   # (a unison copy turned on its own: with the others again)
-                  set_edit(k, group.latest_value, :revert)
-                  turned << k.name
-                  c.release_member(k)
+                  unless k.joined_group
+                    rejoin(k, group)
+                    turned << k.name
+                  end
                 elsif edit?(k)
                   set_edit(k, k.cell.defined, :revert)
                   turned << k.name
@@ -228,7 +230,6 @@ module MB
           end
           cable = GraphNode::Knob::Cable.new(name: cname, source: src, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
-            k.cell&.container&.settle_members(k)
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             before = k.cables_state
             change(:wire_param, k.name, start_time, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
@@ -273,7 +274,6 @@ module MB
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
           end
           command("wire #{path.inspect}") {
-            k.cell&.container&.settle_members(k)
             before = k.cables_state
             change(:wire_param, k.name, start_time, data: { cable: cname, source: word, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
             # (the state before and this cable: the change may have added
@@ -441,6 +441,13 @@ module MB
         def edit?(k)
           k.edited? || (k.cell && !same_number?(k.cell.defined, edit_value(k)))
         end
+
+        # Has unison copy +k+ follow its +group+'s knob again (at +time+, now
+        # if nil): a change like a turn.
+        def rejoin(k, group, time = nil)
+          knob_change(k, time, { value: group.latest_value, revert: true }) { |kn, f, _| kn.join(group, frame: f) }
+        end
+        public :rejoin
 
         # Sets knob +k+ to +v+ for COMPARE or REVERT (+why+): a build knob
         # (a kit's tune) rebuilds the tracks reading it, as a turn of it

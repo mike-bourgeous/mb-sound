@@ -75,6 +75,7 @@ module MB
           # nil), so the sound playing until then keeps its values.
           def land(session, time = nil)
             turns.each do |k, v|
+              next session.rejoin(k, v, time) if v.is_a?(GraphNode::Knob) # (a unison copy, with its group again)
               # (a tempo length's cell keeps whole notes, and `turn` takes
               # lengths only: as a plain number it was refused, and
               # house_bass after acid kept acid's 7.n2 decay)
@@ -115,7 +116,8 @@ module MB
           @entries = {}
           @aliases = {}
           @offs = {} # (settings that can't turn as their builder's call was written: BuilderSection#off)
-          @group_members = ObjectSpace::WeakKeyMap.new # (a unison copy's node => Routes::Member)
+          @own_paths = ObjectSpace::WeakKeyMap.new # (a node => { its parameter => its own path, a unison copy's by index })
+          @first_numbers = {} # (this build's: a path the copies of a unison share => the first copy's number)
           @lock = Mutex.new
           # (weak: a container never keeps a build alive; research-knobs-s1
           # found every build's synth kept, 430 KB a lane each)
@@ -244,10 +246,12 @@ module MB
 
         # Starts collecting the paths one build reads (see #end_build).
         def begin_build
+          drop_joined
           @lock.synchronize {
             @seen = []
             @overrides = {}
             @candidates = []
+            @first_numbers = {}
             @legacy_build = {}
             @legacy_overrides_done = nil
           }
@@ -255,6 +259,7 @@ module MB
 
         # Notes +path+ as one a `with` could name (for its errors).
         def note_candidate(path)
+          path = Container.group_of(path)
           @lock.synchronize { (@candidates ||= []) << Container.normal(path).to_s if @overrides.any? && !@candidates&.include?(Container.normal(path).to_s) }
         end
 
@@ -386,6 +391,25 @@ module MB
 
         def self.member_word?(word)
           GraphNode::Declared.family_words.include?(word) || group_word?(word)
+        end
+
+        # +path+ as the copies of a unison share it: without their indexes
+        # (:"unison[3]/lp4/cutoff" is :"unison/lp4/cutoff").
+        def self.group_of(path)
+          path.to_s.gsub(/([A-Za-z_]\w*)\[\d+\]/) { group_word?($1) ? $1 : $& }
+        end
+
+        # The paths that name +path+'s place among a unison's copies, its own
+        # first, the shared one last: nested unisons may be named by either
+        # index.
+        def self.own_paths(path)
+          parts = path.to_s.split('/')
+          at = parts.each_index.select { |i| parts[i].match?(/\A[A-Za-z_]\w*\[\d+\]\z/) && group_word?(parts[i][/\A\w+/]) }
+          (0...(1 << at.length)).sort_by { |bits| bits.digits(2).sum }.map { |bits|
+            p = parts.dup
+            at.each_with_index { |i, k| p[i] = p[i][/\A\w+/] if bits[k] == 1 }
+            p.join('/')
+          }
         end
 
         # True for a unison's word (`unison`, `unison2`).
@@ -559,19 +583,24 @@ module MB
         # Routes.
         def keys_for(order)
           routes = Routes.new(order) { |n| keyable?(n) }
-          routes.members.each { |n, m| @group_members[n] = m }
           sections = {}.compare_by_identity
-          order.flat_map { |n|
+          keys = order.flat_map { |n|
             sec = n.respond_to?(:builder_section) ? n.builder_section : nil
             next [[n, routes.keys[n]]] if keyable?(n) && routes.keys.key?(n) && sec.nil?
             next [] if sec.nil? || sections.key?(sec) || !routes.keys.key?(sec)
             sections[sec] = true
             [[sec, routes.keys[sec]]]
           }
+          # (a unison's copies in their order: the first one's numbers are
+          # the group's, #cell, as its block prints them)
+          keys.each_with_index.sort_by { |(_, k), i| [k.include?('[') ? copy_indexes(k) : [], i] }.map(&:first)
         end
 
-        # The unison copy a keyed node is in (a Routes::Member), or nil.
-        def member_of(node) = @group_members[node]
+        # The indexes of the unison copies key +key+ is in, outer first.
+        def copy_indexes(key)
+          key.scan(/([A-Za-z_]\w*)\[(\d+)\]/).filter_map { |w, i| i.to_i if Container.group_word?(w) }
+        end
+        private :copy_indexes
 
         # True for a node this container keys: a declared node that isn't a
         # derived map node (a slot this container made: never a path) or
@@ -779,7 +808,9 @@ module MB
               dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
                                      line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               c.defined = c.written
-              turns << [k, c.written] unless same?(k.latest_value, c.written)
+              if (g = group_knob(k)) && printed_for(k).nil? then turns << [k, g]
+              elsif !same?(k.latest_value, c.written) then turns << [k, c.written]
+              end
             elsif edited
               kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value, k)}"
             end
@@ -814,6 +845,10 @@ module MB
             c.next_written = nil
             next if c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
             next unless c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric)
+            if (g = group_knob(k)) && printed_for(k).nil?
+              turns << [k, g] unless k.joined_group
+              next
+            end
             # (the knob's range widened to hold the new instrument's number;
             # live knobs M3b)
             fit!(k, c.written)
@@ -982,11 +1017,12 @@ module MB
 
           old = legacy_keys_for(order).to_h { |n, k| [n, k] }.compare_by_identity
           map = {}
-          keys.each { |n, k|
-            next unless old[n]
-            # (a unison copy's old key was its own: its new one is too)
-            m = member_of(n)
-            map[Container.normal(old[n])] ||= m ? m.path(k) : k
+          # (a unison copy's old key was its own, and so is its new one; copies
+          # that shared a name shared a cell, and share one now)
+          keys.group_by { |n, _| old[n] && Container.normal(old[n]) }.each { |o, list|
+            next if o.nil?
+            news = list.map { |_, k| k }.uniq
+            map[o] = news.length > 1 && news.map { |k| Container.group_of(k) }.uniq.length == 1 ? Container.group_of(news[0]) : news[0]
           }
           renames = []
           @lock.synchronize {
@@ -1088,14 +1124,12 @@ module MB
           panel_readers(order) if order
           done = {}.compare_by_identity
           split = per_channel(keys)
-          apart = differing(keys)
-          routed = keys.each_with_object({}.compare_by_identity) { |(n, k), h| h[n] = k }
           keys.each do |node, key|
             next if node.is_a?(GraphNode::MapNode) || node.is_a?(GraphNode::Strip)
             node.container_path = Name.join(@name, key)
             kind = node.named? ? :named : :role
             node.declared.each_value do |d|
-              path = "#{member_key(node, key, d.name, apart)}/#{d.name}"
+              path = "#{key}/#{d.name}"
               d.option? ? adopt_option(node, d, path, kind) : adopt_param(node, d, path, kind, done, replan, split)
             end
             note_aliases(node, key)
@@ -1103,9 +1137,7 @@ module MB
               @lock.synchronize { node.offs.each { |n, why| @offs[Container.normal("#{key}/#{n}").to_sym] = why } }
               next
             end
-            strips = node.sources.reject { |i, _| node.declared.key?(i) }.filter_map { |_, x| affine_root(x) }
-            strip_key = strips.any? { |a| (g = routed[a]) && apart.key?(g) } ? member_of(node)&.path(key) || key : key
-            adopt_strip(node, strip_key, kind, done, replan, split)
+            adopt_strip(node, key, kind, done, replan, split)
           end
           keys.each do |node, key|
             # (a sum feeding no declared parameter or input, a voice's mix
@@ -1113,7 +1145,6 @@ module MB
             # :"lead/mix/saw.level"; his answer, every wire into a sum has
             # a level, live knobs M3b)
             next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
-            key = member_of(node).path(key) if apart.key?(key)
             adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true)
           end
           keys.each do |node, key|
@@ -1123,7 +1154,6 @@ module MB
             # an output level, an AM depth; live knobs M3)
             next if node.arithmetic?
             node.container_path = Name.join(@name, key)
-            key = member_of(node).path(key) if apart.key?(key)
             adopt_map(node, key, node.named? ? :named : :role, done, replan, split)
           end
         end
@@ -1160,56 +1190,6 @@ module MB
           @lock.synchronize {
             list.each { |a, n| @aliases[Container.normal("#{key}/#{a}").to_sym] = Container.normal("#{key}/#{n}").to_sym }
           }
-        end
-
-        # { group key => [parameter names] } of the unison copies' nodes
-        # (+keys+; Routes::Member) whose numbers differ from copy to copy
-        # (`unison(7) { |p, i| p.saw.lp4(800 + i * 100) }`): each copy's is a
-        # cell of its own there, where the rest share one.
-        def differing(keys)
-          groups = Hash.new { |h, k| h[k] = [] }
-          keys.each { |n, k| groups[k] << n if member_of(n) }
-          groups.filter_map { |k, nodes|
-            first, *rest = nodes
-            names = first.declared.keys.select { |nm|
-              v = first.declared_value(nm)
-              rest.any? { |m| !m.declared.key?(nm) || !same_writing?(v, m.declared_value(nm)) }
-            }
-            [k, names] unless names.empty?
-          }.to_h
-        end
-
-        # The key +node+'s parameter +name+ goes by: the group's (+key+)
-        # that every copy of its unison shares, or the copy's own
-        # (`unison[3]/lp4`) where the code gave the copies different
-        # numbers (+apart+), or this one was turned by itself.
-        def member_key(node, key, name, apart)
-          m = member_of(node) or return key
-          own = m.path(key)
-          return own if apart[key]&.include?(name)
-          own_cell?("#{own}/#{name}") ? own : key
-        end
-
-        # True if the path has a cell, a set's knob line, or a `with` value
-        # of its own already.
-        def own_cell?(path)
-          full = Name.join(@name, path)
-          return true if @session.knob_named(full)&.cell&.container.equal?(self)
-          @lock.synchronize { @saved.include?(full.to_s) || @overrides.key?(path.to_s) }
-        end
-
-        # True if +a+ and +b+, one parameter's values in two copies of a
-        # unison, were written alike: the same number, knob, or length, or
-        # signals (a cable each) with the same numbers.
-        def same_writing?(a, b)
-          return a == b if a.nil? || b.nil? || !a.respond_to?(:sample) || !b.respond_to?(:sample)
-          return true if same_reading?(a, b) && map_node_of(a).nil? && affine_root(a).nil?
-
-          x = GraphNode.climb_tee_tree(a)
-          y = GraphNode.climb_tee_tree(b)
-          return false unless x.instance_of?(y.class)
-          return true unless x.is_a?(GraphNode::MapNode) || x.is_a?(GraphNode::Strip)
-          x.declared.keys == y.declared.keys && x.declared.keys.all? { |n| same_writing?(slot_value(x, n), slot_value(y, n)) }
         end
 
         # { node => [parameter names] } of +keys+' nodes whose channel
@@ -1406,7 +1386,7 @@ module MB
               o = take_override(path)
               kk = cell(path, param, o.nil? ? total : o.to_f, kind, base: o.nil? ? nil : total)
               attach_slot(k_slot, kk, total) unless kk.nil?
-              note(path, kind, kk, k_slot[0], d || k_slot[0].declared[k_slot[1]])
+              note(path, kind, kk, k_slot[0], d || k_slot[0].declared[k_slot[1]], at: k_slot[1])
             end
           end
 
@@ -1518,7 +1498,7 @@ module MB
         def slot_taken?(s, path)
           map = s[0].instance_variable_get(:@slot_cells) or return false
           k = map[s[1]]&.first or return false
-          k.name != Name.join(@name, Container.normal(path))
+          Container.own_paths(Container.normal(path)).none? { |p| k.name == Name.join(@name, p) }
         end
 
         # Has slot +s+ ([node, param, factor]) read cell +k+, exposed at
@@ -1670,8 +1650,15 @@ module MB
 
         # Records +path+'s entry (one node reading it: every member's are
         # gathered).
-        def note(path, kind, knob, node, d, panel: false)
-          path = Container.normal(path).to_sym
+        #
+        # +path+ is the node's own; what the copies of a unison share is
+        # noted once, by the path of the cell they read.  +at+ is the
+        # parameter of +node+ that reads the cell where it isn't +d+ (a map
+        # node's base stands for the filter's cutoff it drives).
+        def note(path, kind, knob, node, d, panel: false, at: d&.name)
+          own = Container.normal(path)
+          path = (knob&.cell&.container.equal?(self) && knob.cell.kind != :panel ? knob.name.to_s.delete_prefix("#{@name}/") : Container.group_of(own)).to_sym
+          (@own_paths[node] ||= {})[at || :__panel] = own if own.include?('[')
           @lock.synchronize {
             unless (e = @entries[path])
               refs = ObjectSpace::WeakMap.new
@@ -1679,7 +1666,7 @@ module MB
             end
             e.knob = knob
             e.kind = kind
-            e.note_node(node, d&.name)
+            e.note_node(node, at)
             @seen << path if @seen && !@seen.include?(path)
           }
           panel_cell(knob) if panel && knob
@@ -1714,7 +1701,43 @@ module MB
         # +written+ with the declaration's range, widened to hold it), or
         # the existing one (another member's, or an earlier build's: its
         # value kept, the new code's number noted for #rerun!).
+        #
+        # The one place that decides which cell a unison's copies read
+        # (+path+ the node's own, :"unison[3]/lp4/cutoff"): the one they
+        # share, unless this copy has one of its own (a knob its hand or a
+        # set's line turned, a `with`), or its code writes another number
+        # than the first copy's.
         def cell(path, param, written, kind, base: nil)
+          path = Container.normal(path)
+          group = Container.group_of(path)
+          return cell_at_path(path, param, written, kind, base: base) if group == path
+
+          first = @lock.synchronize { @first_numbers.key?(group) ? @first_numbers[group] : (@first_numbers[group] = written) }
+          alike = same?(first, written)
+          own = Container.own_paths(path)[0..-2].find { |p| own_cell?(p) }
+          own = nil if own && alike && !turned_alone?(own)
+          shared = cell_at_path(group, param, first, kind, base: base) if alike
+          own || !alike ? cell_at_path(own || path, param, written, kind, base: base) : shared
+        end
+
+        # True if the path has a cell, a set's knob line, or a `with` value
+        # of its own already.
+        def own_cell?(path)
+          full = Name.join(@name, path)
+          return true if @session.knob_named(full)&.cell&.container.equal?(self)
+          @lock.synchronize { @saved.include?(full.to_s) || @overrides.key?(path.to_s) }
+        end
+
+        # True if +path+'s own cell is one a hand, a line, or a `with` set
+        # apart: not one that follows its group, nor one an older build made
+        # because its code wrote another number.
+        def turned_alone?(path)
+          k = @session.knob_named(Name.join(@name, path))
+          k.nil? || k.cell.nil? || (k.joined_group.nil? && (k.edited? || !k.cables.empty? || !same?(k.cell.defined, k.cell.written)))
+        end
+
+        # (#cell for exactly +path+)
+        def cell_at_path(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
           k = @session.knob_named(kname)
@@ -1792,7 +1815,8 @@ module MB
         def take_override(path, put_back: nil)
           key = Container.normal(path).to_s
           @lock.synchronize {
-            unless (o = @overrides[key])
+            own = Container.own_paths(key).find { |p| @overrides.key?(p) }
+            unless (o = own && @overrides[own])
               # (a path given as the shortest ending of a route, with(env: {
               # attack: 0.3 }) for filter/cutoff/env/attack, as turns take
               # it; the first route it ends claims it, and #end_build

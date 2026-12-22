@@ -39,7 +39,7 @@ RSpec.describe('weak maps in lib/') do
     'arrangement/track_knobs.rb @preset_values' => "a knob's preset default (a number)",
     'arrangement/track_knobs.rb @written_values' => "a knob's value as its instrument's code wrote it (a number)",
     'session/containers.rb @lane_keys' => "a synth to its first lane's [node class, path key] pairs (classes and strings)",
-    'session/containers.rb @group_members' => "a node inside a unison copy to its place (a Routes::Member: a String and an Integer)",
+    'session/containers.rb @own_paths' => "a node to its parameters' own paths (Symbols and Strings)",
     'arrangement/track_knobs.rb @insert_spec_cache' => "an effect entry's InsertParams: Params and Procs made from its settings, never the entry",
     'arrangement.rb @copy_revs' => "per Arrangement, a track copy's graph input (an armed monitor, a cue copy) to the track's build revision (an Integer)",
     'sampler/sf2.rb @owners' => 'the Font that an instrument copy keeps cached; the Font caches the uncopied instrument, never the copy (SF2.keep)',
