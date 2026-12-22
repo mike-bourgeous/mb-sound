@@ -17,7 +17,7 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
     b = MB::Sound::Take.console_binding
     MB::Sound.seed(5)
     t = MB::Sound::Take.new(session: session)
-    todo = { 0 => ['key :c, :major', "bg :a, #{clip}.number * 0.001, at: :now"] }.merge(lines).to_a
+    todo = (clip ? { 0 => ['key :c, :major', "bg :a, #{clip}.number * 0.001, at: :now"] } : {}).merge(lines).to_a
     out = []
     ((bars * 48000.0) / size).ceil.times { |i|
       while !todo.empty? && todo[0][0] * 48000 <= i * size
@@ -117,6 +117,20 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
   it 'replays an undo typed late over a clip on its own clock' do
     data, take = perform("#{generator}.clocked(240.bpm)", { 1.3r => ['key :fs, on: :bar'], 2.8r => ['undo'] }, bars: 5, size: 800)
     [[4096], [16384], [30000]].each { |sizes| expect((replay(take, sizes, data.length) - data).abs.max).to eq(0), "replay at #{sizes}" }
+  end
+
+  # A clip decides its generator's lead, plus how far it is humanized,
+  # before a unit, and a flam window sooner where flams are read ahead.
+  it 'replays an undo typed just before the generator\'s own lead, over a humanized clip and one whose flams are read ahead' do
+    {
+      "#{generator}.humanize(1.n32, vary: true).number" => 2.73r,
+      "#{generator}.number.tap { |n| n.graph.grep(MB::Sound::MIDI::ClipSource).each { |s| s.play_flams_early(0.03) } }" => 2.735r,
+    }.each do |clip, typed|
+      lines = { 0r => ['key :c, :major', "bg :a, #{clip} * 0.001, at: :now"], 1.3r => ['key :fs, on: :bar'], typed => ['undo'] }
+      data, take = perform(nil, lines, bars: 4, size: 800)
+      expect(keys_of(data).last).to eq(:fs), clip # (the undo came too late for this bar)
+      [[4096, 367], [2048, 367]].each { |sizes| expect((replay(take, sizes, data.length) - data).abs.max).to eq(0), "#{clip} replayed at #{sizes}" }
+    end
   end
 
   it 'undoes and redoes a mode a knob moves' do

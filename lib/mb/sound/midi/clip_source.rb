@@ -87,7 +87,7 @@ module MB
           @pending_swap = nil
           @early = true
           @ahead = 0r
-          @read_from = @read_clip_from = @read_wnps = nil # (see #steering)
+          @read_from = @read_clip_from = @read_wnps = @read_ahead = nil # (see #steering)
           @node_type_name = 'MIDI Clip'
 
           # Set later by Source, TimelineNode, and the methods below (here so
@@ -398,8 +398,11 @@ module MB
         # positions (:clocked for a clip on its own clock), and
         # Generative::Steer.reader to this source: the read starts at stream
         # time +from+, clip position +wn_from+, moving +wnps+ whole notes a
-        # second (nil: a read of one moment; #decided_at).
-        def steering(from, wn_from, wnps)
+        # second (nil: a read of one moment; #decided_at), and units are
+        # decided +ahead+ whole notes sooner (a flam window: whichever read
+        # of a buffer meets a unit first, the flams' or the main one).
+        def steering(from, wn_from, wnps, ahead: 0)
+          @read_ahead = ahead
           prev = Thread.current[:mb_steer_origin]
           prev_reader = Thread.current[:mb_steer_reader]
           @read_from = from
@@ -414,9 +417,18 @@ module MB
         end
 
         # The timeline position where the read going on (#steering) decides
-        # what is decided at clip position +pos+: there, or where the read
-        # starts when that is later (a launch, a clip that was away).
+        # the unit that starts at clip position +pos+: the clip's lead
+        # before it (Clip#steer_lead: its generator's, and what it is
+        # humanized by), and a flam window sooner where flams are read
+        # ahead, or where the read starts when that is later (a launch, a
+        # clip that was away).
         public def decided_at(pos)
+          read_timeline(pos - (@clip.steer_lead || 0) - @read_ahead)
+        end
+
+        # The timeline position of clip position +pos+ in the read going on,
+        # or where the read starts when that is later.
+        public def read_timeline(pos)
           ahead = MB::M.max(pos - @read_clip_from, 0)
           return @read_clip_from + ahead + @origin unless @clock
           ahead = 0 if @read_wnps.nil?
@@ -833,7 +845,7 @@ module MB
           if @flam_to < look_to
             # (a steered clip's units read here are decided for their own
             # timeline positions, like the main read's)
-            ahead = @clip.steered? ? steering(from, wn_from, wnps) { @clip.edges(@flam_to, look_to, early: false, fills: fills) } : @clip.edges(@flam_to, look_to, early: false, fills: fills)
+            ahead = @clip.steered? ? steering(from, wn_from, wnps, ahead: Sequence::TempoMap.whole_notes_for(flam_window, wnps)) { @clip.edges(@flam_to, look_to, early: false, fills: fills) } : @clip.edges(@flam_to, look_to, early: false, fills: fills)
             ahead.each do |time, type, event, _cycle|
               next unless type == :on && event.flam
 
@@ -1059,7 +1071,7 @@ module MB
           start = @flam_lead && @flam_start
 
           found = if @clip.steered?
-                    steering(from, wn_from, wnps) { @clip.edges(wn_from, wn_to, early: early, fills: fills) }
+                    steering(from, wn_from, wnps, ahead: start ? Sequence::TempoMap.whole_notes_for(flam_window, wnps) : 0) { @clip.edges(wn_from, wn_to, early: early, fills: fills) }
                   else
                     @clip.edges(wn_from, wn_to, early: early, fills: fills)
                   end
