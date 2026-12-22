@@ -272,6 +272,7 @@ module MB
         @time_start = nil
         @time_frames = 0
         @followers = nil # (#follow_lane: each lane's nodes, or nil)
+        @followed = nil # (the @time_frames each lane's were last moved at)
         @rendered_clock = nil
         @grid_offset = nil
         @zeros = nil
@@ -527,6 +528,7 @@ module MB
         if @time_start
           @time_start = stream_time # (the frames so far were at the old rate)
           @time_frames = 0
+          @followed&.fill(0)
         end
         super
         @highpass&.each { |f| f.sample_rate = @sample_rate }
@@ -623,9 +625,9 @@ module MB
       # Has +nodes+ (Notes nodes on lane +idx+'s stream, or on the stream
       # its controllers come from, that nothing else reads) follow the lane
       # from here on: they start at #stream_time (Notes::Node#join), and
-      # every buffer leaves them where the synth is, whether the lane read
-      # them, slept (#skip_span), or runs a plan that doesn't know them yet
-      # (#keep_followers).  For the sources of a live cable
+      # they are where the synth is whenever the lane reads them, whether it
+      # read them before, slept (#catch_up_lane), or runs a plan that
+      # doesn't know them yet (#keep_followers).  For the sources of a live cable
       # (GraphNode::Knob::MemberCable), which aren't in the lane's graph as
       # it was built.  The cable's knob +readers+ are read past what the
       # lane skips, as its own are (#boundary).  Call between buffers.
@@ -634,6 +636,7 @@ module MB
         nodes.each { |n| n.join(now) }
         follow_readers(idx) { |list| (list + readers).uniq(&:__id__) }
         list = (@followers ||= Array.new(@allocator.lanes.length))
+        (@followed ||= Array.new(list.length, 0))[idx] = @time_frames
         list[idx] = [*list[idx], *nodes].uniq
         self
       end
@@ -1086,8 +1089,11 @@ module MB
       end
 
       # Moves lane +idx+'s random streams (see #setup_idle_skipping) on
-      # over the frames it slept since they last caught up.
-      def catch_up_lane(idx)
+      # over the frames it slept since they last caught up, and the nodes
+      # following it (#follow_lane) to frame +offset+ of this buffer.
+      def catch_up_lane(idx, offset = 0)
+        list = @followers&.[](idx)
+        move_followers(list, stream_time + offset / @sample_rate.to_r) if list
         n = @slept[idx]
         return if n == 0
 
@@ -1240,9 +1246,6 @@ module MB
             return :ended
           end
         end
-
-        # (where a lane waking inside the buffer reads them from)
-        @followers&.[](idx)&.each { |n| n.advance(count) }
 
         parts = @parts[idx]
         i = 0
@@ -1449,19 +1452,31 @@ module MB
       end
 
       # At a piece's end: moves the nodes following lanes (#follow_lane)
-      # that nothing read in it on to where the synth is.
+      # that nothing read in it on to where the synth is.  Those of a
+      # sleeping lane follow every CATCH_UP_CHUNK frames, as its random
+      # streams do (#catch_up_lane), and as it wakes: every buffer, eight
+      # sleeping lanes with three cables cost 2.4% of the buffer's time.
       def keep_followers
-        now = stream_time
-        @followers.each do |list|
-          next unless list
-
-          i = 0
-          while i < list.length
-            n = list[i]
-            behind = n.cursor < now
-            n.advance(((now - n.cursor) * n.sample_rate.to_r).round) if behind
-            i += 1
+        now = nil
+        idx = 0
+        while idx < @followers.length
+          list = @followers[idx]
+          if list && (!@skipping[idx] || @time_frames - @followed[idx] >= NodeTraits::CATCH_UP_CHUNK)
+            move_followers(list, now ||= stream_time)
+            @followed[idx] = @time_frames
           end
+          idx += 1
+        end
+      end
+
+      # (moves the nodes in +list+ that are behind stream time +time+ there)
+      def move_followers(list, time)
+        i = 0
+        while i < list.length
+          n = list[i]
+          behind = time - n.cursor
+          n.advance((behind * n.sample_rate.to_r).round) if behind > 0
+          i += 1
         end
       end
 
@@ -1550,7 +1565,7 @@ module MB
             next if wake.nil?
 
             @skipping[idx] = false
-            catch_up_lane(idx)
+            catch_up_lane(idx, o)
             @lane_runs[idx].reset(pos + o)
           end
 
