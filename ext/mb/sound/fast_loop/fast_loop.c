@@ -355,6 +355,19 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	f->last_res = NAN;
 }
 
+// What a loop hands to its next pass, within +-LOOP_BOUND (NaN as 0): a loop
+// whose gain passes 1 (a level, a resonance, a cable turned up) saturates
+// there and dies away when turned back, where it grew to infinity and took
+// every other track with it.  No loop that dies away gets near it
+// (Plan::Loop::BOUND, the same number).
+#define LOOP_BOUND 8.0f
+static inline float loop_bound(float v)
+{
+	if (v > LOOP_BOUND) return LOOP_BOUND;
+	if (v < -LOOP_BOUND) return -LOOP_BOUND;
+	return v == v ? v : 0.0f;
+}
+
 // A live drive sample +d+ for the four-pole or diode ladder (as the run
 // kernels read their drive signals; delays-2).
 static inline void four_pole_drive(struct four_pole_state *f, double d)
@@ -1151,14 +1164,14 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 		}
 		OPCASE(OP_DWRITE) {
 			struct ring_state *g = &rings[p->st];
-			g->buf[g->w] = R[p->a];
+			g->buf[g->w] = loop_bound(R[p->a]);
 			if (++g->w >= g->cap) {
 				g->w = 0;
 			}
 			NEXT;
 		}
 		OPCASE(OP_HREAD) { R[p->dst] = hists[p->st].v; NEXT; }
-		OPCASE(OP_HWRITE) { hists[p->st].v = R[p->a]; NEXT; }
+		OPCASE(OP_HWRITE) { hists[p->st].v = loop_bound(R[p->a]); NEXT; }
 		OPCASE(OP_END) { goto sample_done; }
 
 #if !MB_LOOP_GOTO
