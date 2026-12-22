@@ -406,4 +406,11 @@ RSpec.describe(MB::Sound::GraphNode::Resample, :aggregate_failures) do
     MB::Sound::Plan.enabled = was
     MB::Sound.rewind
   end
+
+  it "gives a plan a holding knob's number at another rate, outside a Session too" do
+    reader = MB::Sound::GraphNode::Knob.new(:q, 0.1, range: 0..1).get_sampler
+    reader.sample_rate = 96000
+    expect(reader.plan_param(1600)).to eq(0.1)
+    expect(reader.sample(1600)).to be_contiguous
+  end
 end
