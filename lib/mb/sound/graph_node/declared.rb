@@ -270,7 +270,7 @@ module MB
               return declare_family(name, declaration, kind: :param, role: role, tier: tier, off: off, description: description,
                                     read: read, write: write, place: place, per: per, count: count, deliver: deliver, options: options)
             end
-            own_declared[name] = Declaration.new(
+            declare_own name, Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
               reader: read || default_reader(name), writer: write || default_writer(name), description: description,
               options: options, place: place, owner: self, aliases: aliases, deliver: deliver, pace: pace
@@ -295,7 +295,7 @@ module MB
               return declare_family(name, declaration, kind: :option, role: role, tier: tier, off: nil, description: description,
                                     read: read, write: write, place: place, per: per, count: count, deliver: true, options: options)
             end
-            own_declared[name] = Declaration.new(
+            declare_own name, Declaration.new(
               name: name, declaration: declaration, kind: :option, tier: tier, role: role, off: nil,
               reader: read || default_reader(name), writer: write, description: description, options: options, place: place, owner: self, prepare: prepare
             )
@@ -339,8 +339,15 @@ module MB
 
           private
 
-          def note_declares
+          # Keeps this class's declaration +name+ (a class gathers again once
+          # it is there: Declared.version).
+          def declare_own(name, declaration)
+            own_declared[name] = declaration
             Declared.declaring!
+            declaration
+          end
+
+          def note_declares
             Declared.classes << self unless Declared.classes.include?(self)
           end
 
@@ -348,6 +355,7 @@ module MB
             raise ArgumentError, "param #{name.inspect}, per: #{per.inspect} needs count: (a Proc giving how many) and read:" unless count && read
             Declared.family_words << per.to_s
             own_families[[per, name]] = Family.new(owner: self, word: per, member: name, declaration: declaration, count: count, read: read, **settings)
+            Declared.declaring!
           end
 
           def own_families
@@ -456,6 +464,10 @@ module MB
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self
         end
+
+        # The cell a container attached to parameter +name+, or nil (#cell_of
+        # finds the code's own knobs too).
+        def attached_cell(name) = @declared_cells&.[](name)
 
         # The cells that hand this node their values (Declaration#deliver?).
         def delivered_cells

@@ -314,6 +314,19 @@ module MB
           raise
         end
 
+        # Lists the knobs that the track's effect insert made: it is built
+        # after the patch, whose build's list (#end_build) hasn't them, and
+        # they are part of the sound that a check which plays has built
+        # (PatchCheck#check_build).
+        def insert_built!
+          @lock.synchronize { @seen = (@last_seen || []).dup }
+          panel_scan
+          @lock.synchronize {
+            @last_seen = @seen if @seen
+            @seen = nil
+          }
+        end
+
         # Puts back what the container held before its latest build, which
         # was refused: its routes, and what its cells' code wrote (a number
         # a refused `with` gave played the next time the track's line ran;
@@ -696,27 +709,26 @@ module MB
             @adopted[synth] = true
             lane0 = @lane_keys[synth] = keys.map { |n, k| [n.class, k] }
             # (what the first voice found holds for the others: SharedLane)
-            @shared = SharedLane.new unless overriding?
+            shared = SharedLane.new unless overriding?
             made = GraphNode::Tee.collect_branches {
-              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, idx, lane0) }
+              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, idx, lane0, shared) }
             }
             synth.built_branches(made)
-            @shared = nil
           end
           lanes.synths.each(&:prepare_lanes)
-        ensure
-          @shared = nil
         end
 
         # Adopts lane +idx+ of +synth+ (its nodes +order+): +lane0+ ([class,
         # key] of each declared node) is the first lane's, and every lane's
         # nodes read the same cells, matched by build order (the same
         # recorded calls in the same order).
-        def adopt_lane(synth, order, idx, lane0)
-          keys = @shared&.nodes(order) { |n| keyable?(n) }
+        # +shared+ is the SharedLane of this synth's voices (nil: each looks
+        # everything up).
+        def adopt_lane(synth, order, idx, lane0, shared = nil)
+          keys = shared&.nodes(order) { |n| keyable?(n) }
           if keys.nil?
             keys = keys_for(order)
-            @shared&.first(order, keys)
+            shared&.first(order, keys)
           end
           unless keys.map { |n, _| n.class } == lane0.map(&:first)
             # (a voice of another shape keeps its numbers: its knobs
@@ -727,7 +739,7 @@ module MB
             return
           end
           keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
-          adopt_keyed(keys, replan: false, order: order)
+          adopt_keyed(keys, replan: false, order: order, shared: shared)
           wire_member_cables(synth, idx, order)
         end
 
@@ -1569,7 +1581,7 @@ module MB
         # that aren't map nodes, each parameter a map node drives naming
         # that chain's cells by its cable path; then map nodes no
         # parameter reached, by their own keys.
-        def adopt_keyed(keys, replan:, order: nil)
+        def adopt_keyed(keys, replan:, order: nil, shared: nil)
           panel_readers(order) if order
           note_copies(keys, order) if order && @inner # (first: adoption adds nodes, a lone wire's level)
           @loops = order&.grep(GraphNode::FeedbackLoop)
@@ -1582,8 +1594,12 @@ module MB
             kind = node.named? ? :named : :role
             node.declared.each_value do |d|
               path = "#{key}/#{d.name}"
-              next if @shared && shared_cell?(node, d, path, split)
+              if shared
+                value = node.value_of_declared(d)
+                next if shared_cell?(shared, node, d, path, value, split)
+              end
               d.option? ? adopt_option(node, d, path, kind, split) : adopt_param(node, d, path, kind, done, replan, split)
+              share_cell(shared, node, d, path, value) if shared
             end
             note_aliases(node, key)
             if node.is_a?(GraphNode::BuilderSection)
@@ -1615,21 +1631,28 @@ module MB
 
         # Has +node+, in a voice after the first, read the cell that the first
         # voice's node there got for declaration +d+ (at +path+), if the code
-        # wrote the same value here: what #adopt_param and #adopt_option
+        # wrote the same +value+ here: what #adopt_param and #adopt_option
         # would do, without finding it all again.
-        def shared_cell?(node, d, path, split)
-          k, value, entry, length = @shared.cell(d, path)
-          return false if k.nil? || !node.value_of_declared(d).eql?(value) || split[node]&.include?(d.name)
+        def shared_cell?(shared, node, d, path, value, split)
+          k, was, entry, length = shared.cell(d, path)
+          return false if k.nil? || !value.eql?(was) || split[node]&.include?(d.name)
           node.attach_declared(d, k, length: length)
           @lock.synchronize { entry.note_node(node, d.name) }
           true
         end
 
-        # Notes for the voices to come that declaration +d+'s +value+ (a number
-        # or a choice the code wrote) is cell +k+'s at +path+.
-        def share_cell(d, path, k, value)
-          return if @shared.nil? || k.nil? || d.per_node?
-          @shared.add(d, path, [k, value, @lock.synchronize { @entries[Container.normal(path).to_sym] }, !d.option? && spec_of(k).param&.type == :duration])
+        # Notes for the voices to come the cell that +node+'s declaration +d+
+        # got at +path+, where the code wrote +value+, a number or a choice.
+        # What an earlier voice's node got there is forgotten, so where voices
+        # write different things each looks its own up in turn, and the last
+        # leaves the entry its number.
+        def share_cell(shared, node, d, path, value)
+          shared.forget(path)
+          return if d.per_node? || !(d.option? ? !value.nil? : value.is_a?(Numeric))
+          k = node.attached_cell(d.name) or return
+          entry = @lock.synchronize { @entries[Container.normal(path).to_sym] }
+          return unless entry&.knob.equal?(k)
+          shared.add(d, path, [k, value, entry, !d.option? && spec_of(k).param&.type == :duration])
         end
 
         # An option of +node+ at +path+: a cell stepping through its choices
@@ -1667,7 +1690,6 @@ module MB
           k = cell(path, param, at.to_f, kind, base: base) or return
           node.attach_cell(d.name, k)
           note(path, kind, k, node, d)
-          share_cell(d, path, k, v) if o.nil?
         end
 
         # Notes the other names of +node+'s parameters (at +key+).
@@ -1773,7 +1795,6 @@ module MB
             k = cell(path, param || d.param_for(node), v.to_f, kind)
             attach(node, d.name, k) unless k.nil?
             note(path, kind, k, node, d)
-            share_cell(d, path, k, v) if param.nil?
           elsif v.is_a?(MB::Sound::Sequence::Duration)
             # (a time written as a tempo length, `env(0.002, 1.n8, 0, 0.2)`:
             # a cell holding the length in whole notes, read in seconds at

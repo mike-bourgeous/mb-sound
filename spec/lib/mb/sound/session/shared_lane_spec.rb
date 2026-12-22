@@ -6,15 +6,21 @@ RSpec.describe('MB::Sound::Session::Container::SharedLane') do
 
   # Every knob, and per voice every declared setting's value: a number, or the
   # name of the knob it reads.
-  def settings(voice)
+  # +over+ is a voice the track plays before it.
+  def settings(voice, over: nil)
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, buffer_size: 256), realtime: false, buffer_size: 256, raise_errors: true)
     MB::Sound.seed(4)
     MB::Sound::Session.with_context(session: s) do
       clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop
+      if over
+        MB::Sound.track(:x, clip, &over)
+        MB::Sound.bg(:x)
+        150.times { s.process_buffer }
+      end
       voice.is_a?(Symbol) ? MB::Sound.track(:x, clip, MB::Sound::L.inst.public_send(voice)) : MB::Sound.track(:x, clip, &voice)
-      MB::Sound.bg(:x)
+      MB::Sound.bg(:x) unless over
     end
-    synths = s.container(:x).synths.sort_by(&:__id__)
+    synths = s.container(:x).synths.sort_by(&:__id__).last(1)
     lanes = synths.map { |syn|
       syn.lane_graphs.map { |g|
         g.grep(MB::Sound::GraphNode::Declared).map { |n|
@@ -50,6 +56,18 @@ RSpec.describe('MB::Sound::Session::Container::SharedLane') do
       allow_any_instance_of(shared).to receive(:cell).and_return(nil)
       expect(settings(voice)).to eq(now)
     end
+  end
+
+  # (review of knobs-m5-build-1: a voice like the first was passed over, so the
+  # number of the last one that differed stayed in the knob)
+  it 'ends with the knob every voice looked up would leave, where they write two numbers or a knob' do
+    plain = ->(c) { MB::Sound.synth(c, voices: 3) { |v| v.hz.saw.lp4(700) * v.amp_env } }
+    two = ->(c) { i = -1; MB::Sound.synth(c, voices: 3) { |v| v.hz.saw.lp4((i += 1).odd? ? 3000 : 800) * v.amp_env } }
+    one = ->(c) { i = -1; MB::Sound.synth(c, voices: 3) { |v| v.hz.saw.lp4((i += 1) == 1 ? MB::Sound.knob(:w, 900.0, range: 20.0..20000.0) : 800) * v.amp_env } }
+    now = [two, one].map { |v| settings(v, over: plain) }
+    allow_any_instance_of(shared).to receive(:nodes).and_return(nil)
+    allow_any_instance_of(shared).to receive(:cell).and_return(nil)
+    expect([two, one].map { |v| settings(v, over: plain) }).to eq(now)
   end
 
   it 'is used by every voice after the first' do

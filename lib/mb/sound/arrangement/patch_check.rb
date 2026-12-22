@@ -152,6 +152,7 @@ module MB
             stage = :built # (its report raises in scripts: not the build's error)
             return report_patch_error(wide)
           end
+          @session.container?(name)&.insert_built! unless fx.nil? || fx.empty?
           @checked_build = CheckedBuild.new(patch: patch, source: source, fx: fx, start: start, graph: graph, after: carry ? nil : Internal.root_rng.dup, after_seed: carry ? nil : Internal.root_seed)
           true
         rescue ScriptError, StandardError => e

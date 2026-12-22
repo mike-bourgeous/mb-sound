@@ -166,6 +166,25 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       expect(count.call).to eq(n)
     end
 
+    # (review of knobs-m5-build-1: `turn :"x/mix"` found no knob, for the
+    # insert is built after the patch, whose knobs alone were listed)
+    it 'has the knobs of an effect the line adds' do
+      clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop
+      type(clip)
+      code = patch
+      builds.clear
+      in_session { MB::Sound.track(:lead, clip, fx: MB::Sound::L.fx.hall, &code) }
+      expect(builds.length).to eq(1)
+      c = session.container?(:lead)
+      expect(c.entries.keys.grep(%r{\Afx/}).length).to be >= 5
+      in_session { MB::Sound.turn(:'lead/mix', 0.9) }
+      400.times { session.process_buffer }
+      expect(session.knob_named(:'lead/fx/mix').latest_value).to eq(0.9)
+      in_session { MB::Sound.track(:lead, clip, &code) }
+      400.times { session.process_buffer }
+      expect(session.knob_named(:'lead/fx/mix').latest_value).to eq(0.9)
+    end
+
     it 'tells the same notes from others without printing them' do
       same = MB::Sound::Arrangement::PatchCheck.method(:same_notes?)
       make = {

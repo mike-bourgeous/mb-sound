@@ -44,7 +44,10 @@ module MB
           end
 
           # Keeps +found+ for declaration +d+ at +path+.
-          def add(d, path, found) = @cells[path] ||= [d, found]
+          def add(d, path, found) = @cells[path] = [d, found]
+
+          # Forgets what was kept at +path+.
+          def forget(path) = @cells.delete(path)
 
           private
 
