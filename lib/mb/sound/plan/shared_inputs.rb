@@ -110,7 +110,8 @@ module MB
 
         # Samples every shared source once for +count+ samples (refreshing
         # the list first if an installation changed), each after the shared
-        # sources it reads.  A source's own region may leave the usual path
+        # sources it reads (unless its region's lane group runs it earlier:
+        # design/notes/plan_layer.md, Open).  Its region may leave the usual path
         # here (#guard!): each buffer goes on its branches as it is sampled.
         def begin_block(count)
           refresh if @installations.any?(&:stale?) || generations_changed?
