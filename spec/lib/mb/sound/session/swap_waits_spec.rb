@@ -246,9 +246,11 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
 
     it "takes the routes of an instrument away with it when a block's code comes, and keeps those of a kit's voices left out" do
       s = playing('init')
-      expect(s.container?(:x).paths).to include(:'filter/cutoff')
+      expect(s.container?(:x).paths).to include(:'filter/cutoff', :'filter/drive')
       run(s, 'track(:x, seq(A2, C3, E3).n8.loop) { |c| L.inst.pulse_bass.(c) }', blocks: 40)
-      expect(s.container?(:x).paths.grep(/\Afilter\//)).to eq([])
+      # (pulse_bass has a filter of its own, a plain highpass)
+      expect(s.container?(:x).paths).to include(:'filter/filter_type')
+      expect(s.container?(:x).paths.grep(/\Afilter\/(drive|resonance|mode)/)).to eq([])
       s = session
       run(s, "track :x, grid(16, kick: 'x...', snare: '..x.').loop, L.kit.tr808", 'bg :x')
       snare = s.container?(:x).entries.select { |q, e| q.start_with?('snare') && e.knob }
