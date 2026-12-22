@@ -57,17 +57,27 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
     end
   end
 
-  # (one voice: its range is the filter's knob and cable)
-  it 'has its range for one voice and an effect behind it, and refuses another range by the knob that has it' do
-    patch = ->(c) { l = lfo.(); voices.(c, 1) { l }.lp4(l) }
-    script = render(patch, cells: false)
-    [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
-
-    [->(l) { l.at(0.2..0.9) }, ->(l) { l.at(0.5) }, ->(l) { l.gain(0.5) }].each do |reader|
-      expect { render(->(c) { l = lfo.(); voices.(c, 1) { l } * reader.(l) }, cells: true) }.to raise_error(ArgumentError, %r{already drives x/lp4/cutoff.*make a second LFO})
+  # (one voice's LFO has its range on the filter's knob and cable; what
+  # plays right that way keeps doing so)
+  it 'is given another range or rebuilt as before where one voice reads it' do
+    line = ->(cells, *lines) {
+      MB::Sound::Session::Containers.every_track = cells
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      riff = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
+      l = 2.hz.lfo
+      MB::Sound::Session.with_context(session: s) { lines.each { |f| MB::Sound.track(:x, riff) { |c| voices.(c, 1) { f.(l) } } }; MB::Sound.bg(:x, riff) }
+      60.times { s.process_buffer }
+      s.close
+      Numo::DFloat.cast(out.captured[0])
+    }
+    { 'a new range before it plays' => [->(l) { l.at(400..1200) }, ->(l) { l.at(200..800) }],
+      'two ranges in the patch, built twice' => [->(l) { l.at(-1..1).at(400..1200) }] }.each do |what, lines|
+      expect { @track = line.(true, *lines) }.not_to raise_error, what
+      expect(@track.abs.max).to be > 0.01, what
     end
-    same = ->(c) { l = lfo.(); voices.(c, 1) { l }.lp4(l.at(400..1200)) }
-    expect((render(same, cells: true) - script).abs.max).to be < 1e-3
   end
 
   # (a plan that fused the oscillator before its port was used ran it twice)

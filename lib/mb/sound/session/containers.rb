@@ -1369,8 +1369,7 @@ module MB
         # parameter +d+ of +node+ (`resonance: 0.3.hz.lfo.at(0.1..0.6)`), as
         # the map node Tone#range_cable! hands its range to, now what the
         # parameter reads; else nil.  Only an oscillator this parameter
-        # alone reads: a shared LFO keeps its range (one another track reads
-        # later is read through the map node, Tone#get_sampler).
+        # alone reads: a shared LFO keeps its range.
         def tone_cable(node, d, v)
           return nil unless v.respond_to?(:sample) && !v.is_a?(GraphNode::MapNode)
           t = GraphNode.climb_tee_tree(v)
@@ -1381,8 +1380,7 @@ module MB
           return nil unless v.is_a?(GraphNode::Tee::Branch) && tee && tee.branches.length == 1 && tee.branches[0].equal?(v)
 
           m = t.range_cable!(v) or return nil
-          # (through its Tee: a later reader shares it, Tone#get_sampler)
-          GraphNode::Recipe.quietly { node.instance_exec(m.get_sampler, &d.writer) }
+          GraphNode::Recipe.quietly { node.instance_exec(m, &d.writer) }
           Plan.changed(node, structure: true) if defined?(Plan) && Plan.respond_to?(:changed)
           m
         end
