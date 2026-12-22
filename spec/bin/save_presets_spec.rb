@@ -181,7 +181,7 @@ RSpec.describe('bin/save_presets.rb') do
         knob = s[:knobs].keys.first
         turned = -> { MB::Sound.with_seed(0) { MB::Sound.preset(name, midi: midi.(), knob => s[:knobs][knob][1].end) } }
         again = tmp_path("#{name}_again#{io::EXTENSION}")
-        MB::Sound.with_seed(0) { io.save(again, turned.()) }
+        again = MB::Sound.with_seed(0) { io.save(again, turned.()) } # (a sound with an asset saves as a bundle)
         expect(render_buffers(MB::Sound.with_seed(0) { io.load(again, inputs: { midi: midi.() }) }, 40)).to eq(render_buffers(turned.(), 40))
       end
     end
