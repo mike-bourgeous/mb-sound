@@ -436,7 +436,10 @@ module MB
             @copies = @new_copies if @new_copies
             @new_copies = nil
             @seen = nil
-            missed = @overrides.reject { |_, o| o[:used] }
+            # (what is inside a part: a kit's panel knobs, `snare/level`, are
+            # there for every drum)
+            built = (@last_seen || []).filter_map { |x| x.to_s.split('/').then { |a| a[0] if a.length > 2 } }.to_set
+            missed = @overrides.reject { |x, o| o[:used] || (o[:part] && !built.include?(x.split('/').first)) }
             late = @late || {}
             held = @held_lines || {}
             have = @candidates.dup
@@ -493,9 +496,16 @@ module MB
         # => 2.0 }; Library::Variants): each parameter at +path+ is a cell
         # at that value, written (the definition is the entry with them),
         # its code's own number kept as the cell's +base+ for printing.
-        def override(values)
+        #
+        # +parts+ are the first words of paths a build may lack (a kit's drums,
+        # built where the clip plays them): a value for one that isn't there
+        # waits for a build that has it.
+        def override(values, parts: [])
           @lock.synchronize {
-            values.each { |path, v| @overrides[Container.normal(path).to_s] = { value: v, used: false } }
+            values.each { |path, v|
+              rel = Container.normal(path).to_s
+              @overrides[rel] = { value: v, used: false, part: parts.include?(rel.split('/').first) }
+            }
           }
           self
         end

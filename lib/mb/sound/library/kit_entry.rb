@@ -77,9 +77,16 @@ module MB
               raise ArgumentError, "#{entry.head_path}.with(...) sets nodes inside its voices (#{inner.keys.join(', ')}), which a track holds for now: " \
                                    "track :name, clip, #{entry.head_path}.with(...)"
             end
-            c.override(inner)
+            c.override(inner, parts: kit_parts(entry))
           end
           [source_for(entry, source), *rest, merged]
+        end
+
+        # The first words of kit +entry+'s inner paths: its drums and what they
+        # share, of which a build has those its clip plays.
+        def kit_parts(entry)
+          machine = (MB::Sound::Drums.design(entry) rescue nil)
+          [*machine&.names, *MB::Sound::Drums::KIT_PARTS].map(&:to_s)
         end
 
         # [settings, inner] of nested kit +settings+: the voices' own

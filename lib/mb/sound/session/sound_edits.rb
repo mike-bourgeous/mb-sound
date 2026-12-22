@@ -530,6 +530,15 @@ module MB
         end
         private :waiting_number
 
+        # The number the last turn queued for knob +k+ goes to, as [value,
+        # time], or nil: where none waits, or it isn't to a plain number.
+        def waiting_turn(k)
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| knob_change?(x) && x.knob.equal?(k) && !x.entry.data[:cable] } }
+          v = c&.sound&.value
+          v = c.entry.data[:value] if v.nil? && c&.kind == :turn
+          v.is_a?(Numeric) ? [v.to_f, c.time] : nil
+        end
+
         # The turn a new sound queued for knob +k+, to land with it at its
         # bar (Container::Rerun#land, a new instrument's panel), as [value,
         # time, spec (nil for the knob's own)]; nil when the last turn queued isn't one, or none is.  Until

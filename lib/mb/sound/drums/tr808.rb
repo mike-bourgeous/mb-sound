@@ -265,12 +265,13 @@ module MB
           # Shared metal bank for voices with the same (numeric) tune
           banks = {}
           metal_tune = ->(v) { settings.fetch(v, {}).fetch(:tune, VOICES[v][:tune]) }
-          # (one bank for all three, built or not, is the kit's: named alike in
-          # every scene, #kit_part; else each tune's is its voices')
-          one_metal = %i[closed_hat open_hat cymbal].map(&metal_tune).uniq.length == 1
+          # (the bank that two or three of them share, built or not, is the
+          # kit's: named alike in every scene, #kit_part, and the others keep it
+          # when one's tune becomes a knob; a bank for one is that voice's)
+          shared_tune, sharing = %i[closed_hat open_hat cymbal].map(&metal_tune).grep(Numeric).tally.max_by(&:last)
           metal_for = ->(voice_key) {
             tune = metal_tune.(voice_key)
-            tune.is_a?(Numeric) ? (banks[tune.to_f] ||= metal(tune).tap { |m| m.kit_part = KIT_PARTS[0] if one_metal }) : nil
+            tune.is_a?(Numeric) ? (banks[tune.to_f] ||= metal(tune).tap { |m| m.kit_part = KIT_PARTS[0] if sharing > 1 && tune == shared_tune }) : nil
           }
 
           # The open hat's choke reads the closed hat's notes through its own
