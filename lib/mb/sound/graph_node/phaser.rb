@@ -128,24 +128,24 @@ module MB
           apply: ->(name, input, **options) { input.phaser(name, **options) },
           code: ->(e) { "sig.phaser(#{e.name.inspect})" }
 
-        param :rate, 0.5, range: 0.01..20.0, unit: 'Hz', description: 'LFO rate (Hz, or a musical length per cycle: 1.bar)'
-        param :depth, 1.0, range: 0.0..1.0, description: 'Share of the range the LFO sweeps (0 holds the center)'
-        param :stages, 4, range: 2..32, description: 'Allpass stages (even): notch pairs = stages / 2'
-        param :feedback, 0.0, range: -MAX_FEEDBACK..MAX_FEEDBACK, description: 'Feedback around the stages (negative inverts; resonant peaks)'
-        param :mix, 0.5, range: 0.0..1.0, description: 'Dry/wet crossfade, linear (0.5 deepest notches)'
+        param :rate, 0.5, range: 0.01..20.0, unit: 'Hz', role: :time, place: 0, description: 'LFO rate (Hz, or a musical length per cycle: 1.bar)'
+        param :depth, 1.0, range: 0.0..1.0, role: :mod, description: 'Share of the range the LFO sweeps (0 holds the center)'
+        param :stages, 4, range: 2..32, role: :tone, tier: :swap, description: 'Allpass stages (even): notch pairs = stages / 2'
+        param :feedback, 0.0, range: -MAX_FEEDBACK..MAX_FEEDBACK, role: :tone, description: 'Feedback around the stages (negative inverts; resonant peaks)'
+        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade, linear (0.5 deepest notches)'
         param :spread, 0.0, range: 0.0..1.0, unit: 'cycles', description: "Right LFO's phase offset from the left (0.5 opposite); stereo out"
-        param :center, 700.0, range: 20.0..10000.0, unit: 'Hz', description: 'Sweep center frequency (geometric)'
-        param :range, 4.0, range: 0.0..10.0, unit: 'octaves', description: 'Sweep width in octaves at depth 1'
+        param :center, 700.0, range: 20.0..10000.0, unit: 'Hz', role: :tone, description: 'Sweep center frequency (geometric)'
+        param :range, 4.0, range: 0.0..10.0, unit: 'octaves', role: :mod, description: 'Sweep width in octaves at depth 1'
         param :shape, :sine, range: SHAPES, description: 'LFO shape'
         param :phase, 0.0, range: 0.0..1.0, unit: 'cycles', description: "Left LFO's starting phase"
-        param :above, nil, range: 20.0..2000.0, unit: 'Hz', description: 'Keeps the lows dry below this crossover (Linkwitz-Riley, 4th order)'
-        param :amount, 0.5, range: 0.0..1.0, description: 'Light (0) to extreme (1): depth, mix, feedback, and stages together (0.5 the preset)'
-        param :direction, nil, range: -4.0..4.0, description: 'Barber pole: notches climbing (:up, > 0) or falling (:down, < 0) forever, the size scaling the speed'
-        param :oscillate, nil, range: 0..15, description: 'Self-oscillating loop on one mode (0 the lowest notch with negative feedback; a fraction, a node, or a list); feedback past 1 whistles'
-        param :level, 1.0, range: 0.01..100.0, description: "The oscillating loop's level: the saturator's ceiling, which the whistle's level follows (oscillate:)"
-        param :pitch, nil, range: 20.0..10000.0, unit: 'Hz', description: "The whistle's pitch at the sweep's middle (oscillate:; a Range for its sweep's ends): sets the stages' center from the mode"
-        param :lanes, nil, range: 1..MAX_LANES, description: 'Phasers in series, their LFOs spread evenly around the circle: as many notches falling as rising'
-        param :lean, nil, range: -1.0..1.0, description: 'Feedback on one half of the sweep: 1 only while it rises, -1 only while it falls (a one-way whoosh)'
+        param :above, nil, range: 20.0..2000.0, unit: 'Hz', role: :tone, tier: :swap, description: 'Keeps the lows dry below this crossover (Linkwitz-Riley, 4th order)'
+        param :amount, 0.5, range: 0.0..1.0, role: :mod, tier: :swap, description: 'Light (0) to extreme (1): depth, mix, feedback, and stages together (0.5 the preset)'
+        param :direction, nil, range: -4.0..4.0, role: :mod, tier: :swap, description: 'Barber pole: notches climbing (:up, > 0) or falling (:down, < 0) forever, the size scaling the speed'
+        param :oscillate, nil, range: 0.0..15.0, role: :tone, description: 'Self-oscillating loop on one mode (0 the lowest notch with negative feedback; a fraction, a node, or a list); feedback past 1 whistles'
+        param :level, 1.0, range: 0.01..100.0, role: :level, description: "The oscillating loop's level: the saturator's ceiling, which the whistle's level follows (oscillate:)"
+        param :pitch, nil, range: 20.0..10000.0, unit: 'Hz', role: :pitch, description: "The whistle's pitch at the sweep's middle (oscillate:; a Range for its sweep's ends): sets the stages' center from the mode"
+        param :lanes, nil, range: 1..MAX_LANES, role: :mod, tier: :swap, description: 'Phasers in series, their LFOs spread evenly around the circle: as many notches falling as rising'
+        param :lean, nil, range: -1.0..1.0, role: :mod, tier: :swap, description: 'Feedback on one half of the sweep: 1 only while it rises, -1 only while it falls (a one-way whoosh)'
 
         preset :vintage, rate: 0.5, depth: 1.0, stages: 4, feedback: 0.0, mix: 0.5, spread: 0.0, center: 700.0, range: 4.0, shape: :sine,
           tags: %i[gentle four_stage classic], about: 'A four-stage phaser, two notches swept 175-2800 Hz at 0.5 Hz (the defaults)'
@@ -248,15 +248,15 @@ module MB
           return nil if x.nil? || x.empty?
           n = x.length
 
-          sw = @sweep.is_a?(Float) ? @sweep : @sweep.sample(n)
-          c = @center.is_a?(Float) ? @center : @center.sample(n)
-          r = @range.is_a?(Float) ? @range : @range.sample(n)
-          d = @depth.is_a?(Float) ? @depth : @depth.sample(n)
-          fb = @feedback.is_a?(Float) ? @feedback : @feedback.sample(n)
-          dg = @dry.is_a?(Float) ? @dry : @dry.sample(n)
-          wg = @wet.is_a?(Float) ? @wet : @wet.sample(n)
-          md = @mode.is_a?(Float) || @mode.nil? ? @mode : @mode.sample(n)
-          lv = @level.is_a?(Float) ? @level : @level.sample(n)
+          sw = Held.read(@sweep, n)
+          c = Held.read(@center, n)
+          r = Held.read(@range, n)
+          d = Held.read(@depth, n)
+          fb = Held.read(@feedback, n)
+          dg = Held.read(@dry, n)
+          wg = Held.read(@wet, n)
+          md = @mode.nil? ? nil : Held.read(@mode, n) # (one at rest as its number: Held)
+          lv = Held.read(@level, n)
           # (no Arrays, no return from a block: every buffer; dropouts-2)
           return nil if ended_input?(sw) || ended_input?(c) || ended_input?(r) || ended_input?(d) || ended_input?(fb) || ended_input?(dg) || ended_input?(wg)
           return nil if (!md.nil? && ended_input?(md)) || ended_input?(lv)
@@ -814,7 +814,10 @@ module MB
         # preset name (Symbol) or the LFO rate, +options+ override the
         # preset's settings.  Returns a Phaser node for a mono input without
         # spread, else a stereo Channels bundle of two.
-        def self.build(input, rate = nil, **options)
+        #
+        # +cells+ is the call's section, for the part above a crossover
+        # (+above:+).
+        def self.build(input, rate = nil, cells: nil, **options)
           bad = options.keys - KEYS
           unless bad.empty?
             guess = DidYouMean::SpellChecker.new(dictionary: KEYS).correct(bad[0]).first
@@ -833,9 +836,11 @@ module MB
           # (given, or the preset's: :jet keeps its lows dry since effects-4;
           # above: nil turns that off)
           above = options.key?(:above) ? options[:above] : preset_s[:above]
+          cells ||= EffectSection.new(self, :phaser, input)
           if above
+            cells.off(:above, 'the crossover is built at it')
             # (the lows split off and kept dry; the phaser on the highs)
-            return crossover(input, above, preset, options.merge(above: nil))
+            return cells.built(crossover(input, above, preset, options.merge(above: nil), cells))
           end
 
           s = { dry: 1, wet: 1, phase: 0.0, sweep: nil, above: nil, amount: nil, direction: nil, lean: nil, oscillate: nil, level: nil, pitch: nil,
@@ -870,9 +875,31 @@ module MB
 
           mix = s[:mix]
           mix = BlendMethods.amount(mix) unless mix.nil?
+          # (what amount: scales, lists, and a sweep's two ends stay as
+          # written)
+          scaled = !s[:amount].nil?
+          %i[depth mix feedback stages].each { |n| cells.off(n, 'amount: sets it') } if scaled
+          %i[feedback oscillate level pitch].each { |n| cells.off(n, 'each mode has its own in the code') } if multi
+          mix = cells.live(:mix, mix) unless mix.nil? || scaled
+          depth = scaled ? s[:depth] : cells.live(:depth, s[:depth])
+          feedbacks = [cells.live(:feedback, feedbacks[0])] unless scaled || multi
+          if oscillate && !multi
+            modes = [cells.live(:oscillate, modes[0])]
+            levels = [cells.live(:level, levels[0])]
+          elsif !oscillate
+            %i[oscillate level pitch].each { |n| cells.off(n, 'without oscillate: the loop has no mode of its own') }
+          end
+          if s[:range].is_a?(Range) || s[:pitch].is_a?(Range)
+            %i[center range pitch].each { |n| cells.off(n, 'the sweep goes between the ends the code gives') }
+          elsif !multi
+            c, octaves, tuned = tunings[0]
+            cells.off(tuned ? :center : :pitch, tuned ? 'pitch: sets it' : 'center: sets it') if oscillate
+            tunings = [[cells.live(tuned ? :pitch : :center, c), cells.live(:range, octaves), tuned]]
+          end
           dry, wet = level(s[:dry], 'dry'), level(s[:wet], 'wet')
+          full = wet
           if mix
-            dg, wg = BlendMethods.gains(mix, :linear)
+            dg, wg = cells.derive(mix) { |m| BlendMethods.gains(m, :linear)[0] }, mix
             dry = StereoDelayMethods.level_product(dry, dg)
             wet = StereoDelayMethods.level_product(wet, wg)
           end
@@ -910,10 +937,23 @@ module MB
           lean = [lean, lean.aabs] if lean.respond_to?(:sample)
           raise ArgumentError, 'phaser: direction: makes its own sweeps; give it or sweep:, not both' if !direction.nil? && sweep
 
+          rate = s[:rate]
+          if sweep then cells.off(:rate, 'sweep: moves it')
+          elsif rate.is_a?(Sequence::Duration) || rate.is_a?(Length) then cells.off(:rate, 'it is a length per cycle: write Hz to turn it')
+          elsif direction.nil? || direction.is_a?(Numeric)
+            barber_hz_check(rate * direction) if direction && rate.is_a?(Numeric)
+            rate = cells.live(:rate, rate)
+          end
+          s = s.merge(rate: rate, depth: depth)
+          cells.off(:direction, 'it is read once, for the speed of the sweeps')
+
           l, r = StereoDelayMethods.sides(input, 'phaser')
           stereo = !l.equal?(r) || input.is_a?(Channels) && input.channel_count == 2 || spread != 0
           sample_rate = input.sample_rate
-          chain_wet = multi ? StereoDelayMethods.level_product(wet, 1.0 / count) : wet
+          chain_wet = if !multi then wet
+                      elsif mix then cells.derive(mix) { |m| StereoDelayMethods.level_product(StereoDelayMethods.level_product(full, m), 1.0 / count) }
+                      else StereoDelayMethods.level_product(wet, 1.0 / count)
+                      end
           # one chain: mode i of the modes (or the linear loop) on +side+, its LFO at phase +ph+
           chain = ->(side, ph, i, dry_gain, wet_gain) {
             center, octaves, tuned = tunings[i]
@@ -934,7 +974,7 @@ module MB
             unless direction.nil?
               center, octaves, tuned = tunings[0]
               next barber(side, s, direction, phase + offset, center, octaves, feedbacks[0], dry, wet, sample_rate,
-                oscillate: modes && modes[0], level: levels[0], tuned: tuned)
+                oscillate: modes && modes[0], level: levels[0], tuned: tuned, cells: cells)
             end
             next unit.(side, phase + offset) unless lanes
             # (lanes in series, their LFOs spread evenly around the circle)
@@ -943,8 +983,8 @@ module MB
             x
           }
 
-          return make.(l, 0.0) unless stereo
-          Channels.new([make.(l, 0.0), make.(r, spread.to_f)])
+          return cells.built(make.(l, 0.0)) unless stereo
+          cells.built(Channels.new([make.(l, 0.0), make.(r, spread.to_f)]))
         end
 
         # The modes for the +:oscillate+ setting: nil (the linear loop), or
@@ -1045,11 +1085,13 @@ module MB
         # per chain, so a speed node that changes sign turns the notches
         # around where they are (no jump, no crossfade needed), and 0 holds
         # them still.
-        def self.barber(side, s, direction, phase, center, octaves, feedback, dry, wet, sample_rate, oscillate: nil, level: 1, tuned: false)
+        def self.barber(side, s, direction, phase, center, octaves, feedback, dry, wet, sample_rate, oscillate: nil, level: 1, tuned: false, cells: nil)
           side = side.get_sampler
           n = BARBER_CHAINS
           numeric = direction.is_a?(Numeric)
-          rate = barber_rate(s[:rate], numeric ? direction.abs : direction, sample_rate)
+          rate = if s[:rate].is_a?(BuilderSection::Setting) && numeric then cells.derive(s[:rate]) { |hz| hz * direction.abs }
+                 else barber_rate(s[:rate], numeric ? direction.abs : direction, sample_rate)
+                 end
           chains = Array.new(n) { |i|
             offset = phase + i / n.to_f
             ramp = ModulationLfo.rate_tone(rate, sample_rate: sample_rate, what: 'phaser').saw
@@ -1169,14 +1211,14 @@ module MB
         # Linkwitz-Riley split (#bands), so the two sum flat (an allpass) where
         # the phaser leaves the highs alone.  A mono input with spread comes
         # back stereo, the low band in both sides.
-        def self.crossover(input, frequency, rate, options)
+        def self.crossover(input, frequency, rate, options, cells = nil)
           frequency = GraphNode.build_setting(frequency)
           frequency = frequency.oscillator_frequency if frequency.is_a?(MB::Sound::Pitch)
           unless frequency.is_a?(Numeric) && frequency.real? && frequency > 0 && frequency < input.sample_rate / 2
             raise ArgumentError, "phaser above: is a crossover frequency in Hz below Nyquist (got #{frequency.inspect})"
           end
           lo, hi = input.bands(frequency.to_f)
-          wet = build(hi, rate, **options)
+          wet = build(hi, rate, cells: cells, **options)
           lows = lo.outputs
           outs = wet.outputs.each_with_index.map { |w, i|
             Mixer.new([lows.length == 1 ? lows[0] : lows[i], w], sample_rate: input.sample_rate, stop_early: false)

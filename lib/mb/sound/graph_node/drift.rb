@@ -119,6 +119,12 @@ module MB
           reset
         end
 
+        # Another range from the next buffer on, the walk going on in it from
+        # where it is (a tape echo's live wow).
+        def range=(range)
+          @range = range.begin.to_f..range.end.to_f
+        end
+
         # Restarts from the seed: the first four points drawn again (the
         # first two at +from+ if given), at the start of a step.
         def reset

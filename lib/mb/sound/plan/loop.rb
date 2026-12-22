@@ -254,6 +254,7 @@ module MB
               s = GraphNode.climb_tee_tree(ds)
               k = GraphNode::Declared.knob_of(s)
               now = if s.is_a?(GraphNode::BuilderSection::Setting) then s.through? ? nil : s.held_number
+                    elsif s.is_a?(GraphNode::BuilderSection::Derived) then s.sources[:value].is_a?(GraphNode::BuilderSection::Setting) ? s.constant.to_f : nil
                     elsif k&.cell then k.latest_value
                     end
               ds = now * @delay.sample_rate if now

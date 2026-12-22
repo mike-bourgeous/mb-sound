@@ -55,14 +55,16 @@ module MB
           apply: ->(name, input, **options) { input.tape_echo(name, **options) },
           code: ->(e) { "sig.tape_echo(#{e.name.inspect})" }
 
-        param :time, 0.375, range: 0.001..4.0, unit: 's', description: 'Echo time (seconds or a musical length)'
-        param :feedback, 0.5, range: 0.0..1.2, description: 'How much of each repeat comes back (above 1 the saturation holds it)'
-        param :mix, 0.35, range: 0.0..1.0, description: 'Dry/wet crossfade (0 dry, 1 wet)'
-        param :tone, 3500.0, range: 300.0..16000.0, unit: 'Hz', description: 'Lowpass cutoff in the loop (darker repeats below)'
-        param :low_cut, 150.0, range: 20.0..1000.0, unit: 'Hz', description: 'Highpass cutoff in the loop'
-        param :drive, 1.5, range: 0.0..10.0, description: 'Saturation drive in the loop (0 clean)'
-        param :wow, 0.3, range: 0.0..2.0, unit: 'ms', description: 'Slow random delay wobble depth in ms'
-        param :flutter, 0.05, range: 0.0..0.5, unit: 'ms', description: 'Fast delay wobble depth in ms'
+        param :time, 0.375, range: 0.001..4.0, unit: 's', clamp: false, role: :time, description: 'Echo time (seconds or a musical length)'
+        param :feedback, 0.5, range: 0.0..1.2, role: :tone, description: 'How much of each repeat comes back (above 1 the saturation holds it)'
+        param :mix, 0.35, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade (0 dry, 1 wet)'
+        param :tone, 3500.0, range: 300.0..16000.0, unit: 'Hz', role: :tone, description: 'Lowpass cutoff in the loop (darker repeats below)'
+        param :low_cut, 150.0, range: 20.0..1000.0, unit: 'Hz', role: :tone, description: 'Highpass cutoff in the loop'
+        param :drive, 1.5, range: 0.0..10.0, role: :tone, description: 'Saturation drive in the loop (0 clean)'
+        param :wow, 0.3, range: 0.0..2.0, unit: 'ms', role: :mod, description: 'Slow random delay wobble depth in ms'
+        param :spread, 1.0, range: 0.0..1.0, role: :mix, description: "The ping-pong echoes' width (1 hard left and right)"
+        param :stereo, :mono, range: STEREO, tier: :swap, description: 'One tape for each channel, or repeats that bounce'
+        param :flutter, 0.05, range: 0.0..0.5, unit: 'ms', role: :mod, description: 'Fast delay wobble depth in ms'
 
         preset :reel, time: 3.n16, feedback: 0.5, mix: 0.35, tone: 3500.0, low_cut: 150.0, drive: 1.5, wow: 0.3, flutter: 0.05,
           tags: %i[warm tape echo], about: 'A warm reel-to-reel echo on dotted eighths (3/16), darker every repeat'
@@ -89,22 +91,56 @@ module MB
           end
           seed ||= MB::Sound.next_seed
 
+          cells = EffectSection.new(self, :tape_echo, input)
+          s = live(cells, s) if cells.live?
           l, r = StereoDelayMethods.sides(input, 'tape_echo')
-          if s[:stereo] == :ping_pong
+          out = if s[:stereo] == :ping_pong
             ping_pong(l.equal?(r) ? l : (l + r) * 0.5, l, r, s, seed)
           elsif l.equal?(r) && !input.is_a?(Channels)
             mono(l, s, seed)
           else
             Channels.new([mono(l, s, seed), mono(r, s, seed + 1)])
           end
+          cells.built(out)
+        end
+
+        # The settings +s+ with those that can be live in +cells+, and under
+        # :cells the section, under :drifts the wow's drifts it moves.
+        def self.live(cells, s)
+          s = s.merge(cells: cells, drifts: [])
+          room = DelayMethods.room([s[:time]], 1.0)
+          s[:room] = s[:stereo] == :ping_pong ? room * 2 : room
+          s[:time] = cells.live_time(:time, s[:time])
+          s[:feedback] = cells.live(:feedback, s[:feedback])
+          s[:mix] = cells.live(:mix, s[:mix].is_a?(Numeric) && s[:mix].real? ? s[:mix].to_f.clamp(0.0, 1.0) : s[:mix])
+          { tone: 'lowpass', low_cut: 'highpass', drive: 'saturation' }.each do |n, what|
+            v = s[n]
+            v.nil? || v == 0 ? cells.off(n, "at 0 there is no #{what} in the loop") : s[n] = cells.live(n, v)
+          end
+          if s[:wow].is_a?(Numeric) && s[:wow] > 0
+            cells.hand(:wow, s[:wow]) { |ms| s[:drifts].each { |d| d.range = (-ms / 1000.0)..(ms / 1000.0) } }
+          else
+            s[:wow].respond_to?(:sample) ? s[:wow] = cells.live(:wow, s[:wow]) : cells.off(:wow, 'at 0 the tape runs steady')
+          end
+          s[:flutter] = cells.live(:flutter, s[:flutter]) if s[:flutter].respond_to?(:sample)
+          cells.off(:flutter, "it is the level of the flutter's own sine")
+          if s[:stereo] == :ping_pong then s[:spread] = cells.live(:spread, s[:spread])
+          else cells.off(:spread, 'for stereo: :ping_pong')
+          end
+          s
+        end
+
+        # A tape's delay line on +sig+ for +time+.
+        def self.line(sig, time, s)
+          DelayMethods.build(sig, time, smooth: SMOOTH, max_delay: s[:room] || 1.0)
         end
 
         # One tape: dry and echoes of +sig+ mixed.
         def self.mono(sig, s, seed)
           g = s[:feedback]
           time = wobbled(s[:time], s, [seed])
-          echoes = sig.feedback(sustain: false, compensate: COMPENSATE) { |fb, inp| color((inp + fb * g).delay(time, smooth: SMOOTH), s) }
-          StereoDelayMethods.wet_dry([sig], [echoes], dry: 1, wet: 1, mix: s[:mix]).outputs[0]
+          echoes = sig.feedback(sustain: false, compensate: COMPENSATE) { |fb, inp| color(line(inp + fb * g, time, s), s) }
+          StereoDelayMethods.wet_dry([sig], [echoes], dry: 1, wet: 1, mix: s[:mix], cells: s[:cells]).outputs[0]
         end
 
         # Tape ping-pong: the right repeats are a loop of one 2 x +time+
@@ -116,16 +152,17 @@ module MB
         # nodes can't be read outside it).
         def self.ping_pong(mono_in, l, r, s, seed)
           g = s[:feedback]
-          long = wobbled(s[:time] * 2, s, [seed, seed + 1]) # (Durations, Lengths, numbers, and nodes double)
+          twice = s[:cells] ? s[:cells].derive(s[:time]) { |t| t * 2 } : s[:time] * 2
+          long = wobbled(twice, s, [seed, seed + 1]) # (Durations, Lengths, numbers, and nodes double)
           right = mono_in.feedback(sustain: false, compensate: COMPENSATE) { |fb, inp|
-            color(color((inp + fb * g).delay(long, smooth: SMOOTH), s), s) * g
+            color(color(line(inp + fb * g, long, s), s), s) * g
           }
-          left = color(DelayMethods.ring_sum(mono_in, right * g).delay(wobbled(s[:time], s, [seed + 2]), smooth: SMOOTH), s)
+          left = color(line(DelayMethods.ring_sum(mono_in, right * g), wobbled(s[:time], s, [seed + 2]), s), s)
 
           echoes = Channels.new([left, right])
           spread = s[:spread]
           echoes = echoes.width(spread) unless spread.is_a?(Numeric) && spread == 1
-          StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: 1, wet: 1, mix: s[:mix])
+          StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: 1, wet: 1, mix: s[:mix], cells: s[:cells])
         end
 
         # The delay time +time+ plus one wow and flutter wobble per seed in
@@ -148,7 +185,9 @@ module MB
             if live_wow
               t = t + MB::Sound.drift(WOW_RATE, range: -1.0..1.0, seed: sd) * (wow * 0.001)
             elsif wow > 0
-              t = t + MB::Sound.drift(WOW_RATE, range: -wow..wow, seed: sd)
+              drift = MB::Sound.drift(WOW_RATE, range: -wow..wow, seed: sd)
+              s[:drifts]&.push(drift)
+              t = t + drift
             end
             if live_flutter
               t = t + FLUTTER_RATE.hz.sine * (flutter * 0.001)
@@ -175,6 +214,19 @@ module MB
           sig = sig.filter(:highpass, cutoff: lc, quality: 0.5**0.5) if lc.respond_to?(:sample) || (lc && lc > 0)
           sig = sig.filter(:lowpass, cutoff: tone, quality: 0.5**0.5) if tone.respond_to?(:sample) || (tone && tone > 0)
           drive = s[:drive]
+          if drive.is_a?(BuilderSection::Setting)
+            # (a live drive that rests plays as its number, as below)
+            least = ->(d) {
+              case d
+              when Numeric then MB::M.max(d.to_f, MIN_LIVE_DRIVE)
+              when Numo::NArray then d.clip(MIN_LIVE_DRIVE, Float::INFINITY)
+              else d.aclip(MIN_LIVE_DRIVE, Float::INFINITY)
+              end
+            }
+            up = s[:cells].derive(drive, &least)
+            down = s[:cells].derive(drive) { |d| 1.0 / least.(d) }
+            return (sig * up).softclip * down
+          end
           if drive.respond_to?(:sample)
             d = drive.aclip(MIN_LIVE_DRIVE, Float::INFINITY)
             return (sig * d).softclip / d

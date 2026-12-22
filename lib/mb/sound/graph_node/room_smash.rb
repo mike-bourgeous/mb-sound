@@ -139,6 +139,7 @@ module MB
           room.is_a?(Numeric) && room == 0 ? cells.off(:room, 'room: 0 builds no room') : room = cells.live(:room, room)
           punch = cells.live_time(:punch, punch)
           drive = cells.live(:drive, drive)
+          whole = blend.is_a?(Numeric) && blend == 1
           blend = cells.live(:blend, blend)
 
           channels = input.is_a?(Channels) ? input.channel_count : (input.respond_to?(:channel_count) ? input.channel_count : 1)
@@ -154,7 +155,9 @@ module MB
           return cells.built(smashed) if blend.is_a?(Numeric) && blend == 1
 
           dry_gain = cells.derive(blend) { |b| BlendMethods.gains(b, :linear)[0] }
-          cells.built(input * dry_gain + smashed * blend)
+          # (the smashed sound alone rings to its end, where a dry one at 0
+          # would end it)
+          cells.built(whole ? DelayMethods.ring_mix(smashed * blend, input * dry_gain) : input * dry_gain + smashed * blend)
         end
 
         # +value+ as a gain: nodes pass, Decibels and numbers through

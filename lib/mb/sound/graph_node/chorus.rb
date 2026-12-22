@@ -31,6 +31,16 @@ module MB
           apply: ->(name, input, **options) { input.chorus(name, **options) },
           code: ->(e) { "sig.chorus(#{e.name.inspect})" }
 
+        param :rate, 0.513, range: 0.01..20.0, unit: 'Hz', role: :time, description: "LFO rate (with two LFOs the first's; the other keeps its ratio)"
+        param :depth, 1.0, range: 0.0..1.8, role: :mod, description: "Sweep width, as a share of the mode's (1 the Juno's)"
+        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade, linear'
+        param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
+        param :wet, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the moving copies'
+        param :hiss, nil, range: 0.0..0.1, role: :level, description: 'Hiss of the bucket brigades'
+        param :cutoff, nil, range: 500.0..16000.0, unit: 'Hz', role: :tone, description: "The wet path's lowpass"
+        param :interpolation, :sinc, range: %i[linear cubic sinc], tier: :switch, role: :tone, description: 'How delays between samples are read'
+        param :bbd, false, tier: :swap, description: "The bucket brigades' filters and hiss"
+
         preset :juno1, rates: [0.513].freeze, min: 0.00166, max: 0.00535, tags: %i[gentle], aliases: %i[juno juno_i],
           about: 'Juno-60 chorus I: 0.513 Hz, 1.66-5.35 ms'
         preset :juno2, rates: [0.863].freeze, min: 0.00166, max: 0.00535, tags: %i[wide], aliases: %i[juno_ii],
@@ -116,13 +126,28 @@ module MB
             raise ArgumentError, "depth #{depth} sweeps the delay below zero (at most #{center / half} for this range)"
           end
 
-          dry, wet = mix_gains(dry, wet, mix)
+          cells = EffectSection.new(self, :chorus, input)
+          if cells.live?
+            raise ArgumentError, "mix: must be within 0..1 (got #{mix})" if mix.is_a?(Numeric) && !(0..1).cover?(mix)
+            dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
+          end
+          dry, wet = if mix.is_a?(BuilderSection::Setting)
+                       [dry, wet].each_with_index.map { |g, i| cells.derive(mix) { |m| product(g, BlendMethods.gains(m, :linear)[i]) } }
+                     else
+                       mix_gains(dry, wet, mix)
+                     end
 
-          rates = rates(settings[:rates], rate)
+          rates = cells.live? ? live_rates(cells, settings[:rates], rate) : rates(settings[:rates], rate)
+          # (a number is the range of the LFO's own oscillator, which a node
+          # would round otherwise)
+          depth.respond_to?(:sample) ? depth = cells.live(:depth, depth) : cells.off(:depth, "it is the range of the chorus's own LFO: a knob in the code turns it")
           times = rates.flat_map { |r| [half, -half].map { |h| delay_node(r, center, h, depth, sample_rate) } }
 
           cutoff = BBD_CUTOFF if cutoff.nil? && bbd
           hiss = BBD_HISS if hiss.nil? && bbd
+          cells.off(:cutoff, cutoff ? 'its filters are built at the number written: a knob in the code turns it' : 'without cutoff: or bbd: there is no filter') unless cutoff.respond_to?(:sample)
+          cutoff = cells.live(:cutoff, cutoff) if cutoff.respond_to?(:sample)
+          cells.off(:hiss, hiss ? 'it is the level of its own noise' : 'without hiss: or bbd: there is none')
 
           # The input keeps playing zeros for the delay tail after it ends
           # (a node depth may sweep further than a numeric one).
@@ -139,6 +164,8 @@ module MB
           # Each LFO's taps alternate left, right; stacked LFOs add at equal
           # power.
           taps = wet_input.multitap(*times, interpolation: interpolation).to_a
+          line = taps[0].multitap_delay
+          cells.hand(:interpolation, interpolation) { |m| line.interpolation = m }
           tap_gain = Math.sqrt(1.0 / rates.length)
           # Both sides' hiss derive from one seed (seed: repeats them)
           seed = MB::Sound.next_seed if seed.nil? && hiss
@@ -160,7 +187,23 @@ module MB
             mix(d, w, dry, wet).named("Juno chorus #{side}")
           }
 
-          Channels.new(outputs)
+          cells.built(Channels.new(outputs))
+        end
+
+        # .rates with the first live in +cells+, the others at their ratio to
+        # it.
+        def self.live_rates(cells, defaults, rate)
+          list = rates(defaults, rate)
+          first = list[0]
+          if rate.is_a?(Array) || !(first.is_a?(Numeric) || first.respond_to?(:sample))
+            cells.off(:rate, rate.is_a?(Array) ? 'each LFO has its own in the code' : 'it is a length per cycle: write Hz to turn it')
+            return list
+          end
+          turned = cells.live(:rate, first)
+          [turned] + list.drop(1).each_with_index.map { |r, i|
+            ratio = defaults[i + 1] / defaults[0]
+            cells.derive(turned) { |hz| hz.is_a?(Numeric) && hz == first ? r : hz * ratio }
+          }
         end
 
         # The LFO rates for a mode's +defaults+ and the +rate+ option: the

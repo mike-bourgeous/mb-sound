@@ -220,6 +220,15 @@ module MB
           Mixer.new([a, b], sample_rate: a.sample_rate, stop_early: false)
         end
 
+        # .ring_sum of two bundles or nodes, channel by channel.
+        def self.ring_mix(a, b)
+          as = a.outputs
+          bs = b.outputs
+          n = MB::M.max(as.length, bs.length)
+          outs = Array.new(n) { |i| ring_sum(as[as.length == 1 ? 0 : i], bs[bs.length == 1 ? 0 : i]) }
+          n == 1 && !a.is_a?(Channels) && !b.is_a?(Channels) ? outs[0] : Channels.new(outs)
+        end
+
         # The argument of #delay's insert block: the delayed signal (a graph
         # node, for tape-style inserts that return the processed signal),
         # with two pipeline builders while the block runs:

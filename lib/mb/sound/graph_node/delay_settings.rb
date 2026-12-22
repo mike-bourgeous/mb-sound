@@ -103,6 +103,24 @@ module MB
         param :input, :mono, range: %i[mono stereo], tier: :swap, description: 'Where the input goes: into both lines, or each side into its own'
       end
 
+      # The live settings of GraphNode#convolve (:"lead/convolve/mix"); what
+      # shapes its impulse makes another one.
+      module ConvolveSettings
+        extend MB::Sound::Presettable
+
+        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade at equal power'
+        param :wet, ConvolveMethods::DEFAULT_WET.to_f, range: 0.0..2.0, role: :level, description: 'Level of the convolved sound'
+        param :dry, 0.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
+        param :gain, 1.0, range: 0.0..2.0, tier: :swap, role: :level, description: 'Level of the impulse'
+        param :predelay, 0.0, range: 0.0..0.5, unit: 's', tier: :swap, role: :time, description: 'Silence before the impulse'
+        param :length, nil, range: 0.01..30.0, unit: 's', tier: :swap, role: :time, description: 'How much of the impulse is used'
+        param :fade, nil, range: 0.0..5.0, unit: 's', tier: :swap, role: :time, description: 'Fade at the end of a shortened impulse'
+        param :stretch, 1.0, range: 0.125..8.0, tier: :swap, role: :time, description: 'The impulse longer and lower, or shorter and higher'
+        param :reverse, false, tier: :swap, description: 'The impulse backward'
+        param :attack, 0.0, range: 0.0..5.0, unit: 's', tier: :swap, role: :time, description: "The impulse's fade-in"
+        param :impulse_width, 1.0, range: 0.0..2.0, tier: :swap, role: :mix, description: "The impulse's stereo width"
+      end
+
       # The live settings of GraphNode#haas (:"lead/haas/time").
       module HaasSettings
         extend MB::Sound::Presettable
