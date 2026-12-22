@@ -1,13 +1,15 @@
 # A track given another instrument (or a line that is refused) and the sound
-# still playing: what each may touch.  The new sound's build shares the
-# track's knobs by name with the one heard, so four things leaked from one to
-# the other (the study of 151 knob bugs, 2026-12-21): a refused line's
-# numbers into COMPARE, the old panel's paths into the new sound, the voices
-# of builds nobody plays into a live cable, and the waiting instrument's kinds
-# and ranges into the knobs under the hands.  His two answers of the same
-# day: a fader moved while a new instrument waits for its bar turns the sound
-# heard, and the new one starts at its own numbers; a live cable goes with
-# the instrument it was wired on, and `undo` brings both back.
+# still playing: what each may touch.  While the two shared the track's knobs
+# by name, four things leaked from one to the other (the study of 151 knob
+# bugs, 2026-12-21): a refused line's numbers into COMPARE, the old panel's
+# paths into the new sound, the voices of builds nobody plays into a live
+# cable, and the waiting instrument's kinds and ranges into the knobs under
+# the hands.  Since 2026-12-22 each sound owns its knobs (Session::Sounds; the
+# maintainer: "Each sound owns its knobs"): #knob is what a typed name means,
+# the newest sound's, and #heard what a hand is on.  His answers: a fader
+# moved while a new instrument waits for its bar turns the sound heard, and
+# the new one starts at its own numbers; a live cable goes with the instrument
+# it was wired on, and `undo` brings both back.
 RSpec.describe('a track line, and the sound that plays until it lands', :aggregate_failures) do
   before do
     @sessions = []
@@ -50,6 +52,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
 
   def playing(instrument) = session.tap { |s| run(s, instrument, 'bg :x') }
   def knob(s, path) = s.knob_named(:"x/#{path}")
+  def heard(s, path) = s.heard_view { s.knob_named(:"x/#{path}") }
   def compare(s) = MB::Sound::Session.with_context(session: s) { MB::Sound.compare(:x) }
 
   REFUSED_LINE = 'track :x, seq(A2, C3, E3).n8.loop, L.inst.jungle_keys.with(nothing: { here: 1 })'.freeze
@@ -107,44 +110,76 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
     end
   end
 
-  it "forgets the last instrument's paths with its knobs, and undo brings them back" do
+  it "has none of the last instrument's paths, and undo brings that sound back" do
     s = playing('init')
-    c = s.container?(:x)
-    gone = ->() { c.entries.values.select { |e| e.knob && !s.knob_named(e.knob.name).equal?(e.knob) }.map(&:path) }
-    was = c.paths.sort
+    old = s.container?(:x)
+    was = old.paths.sort
     run(s, 'acid')
-    expect(gone.()).to eq([])
-    expect(c.paths).not_to include(:fdecay, :wave1)
-    after = c.paths.sort
+    new = s.container?(:x)
+    expect(new).not_to equal(old)
+    expect(new.paths).not_to include(:fdecay, :wave1)
+    expect(s.knobs.values.select { |k| k.sound.equal?(old) }).to eq([])
+    after = new.paths.sort
     run(s, 'undo')
-    expect(gone.()).to eq([])
-    expect(c.paths.sort).to eq(was)
+    expect(s.container?(:x)).to equal(old)
+    expect(old.paths.sort).to eq(was)
     run(s, 'redo!')
-    expect(c.paths.sort).to eq(after)
+    expect(s.container?(:x)).to equal(new)
+    expect(new.paths.sort).to eq(after)
   end
 
   describe 'while the new instrument waits for its bar' do
-    it 'keeps the kinds and ranges of the sound heard, and lands its own with it' do
+    it 'keeps the kinds and ranges of the sound heard, and a typed line means the new one' do
       s = playing('acid')
       k = knob(s, 'env/decay')
       seconds = k.spec
       run(s, 'house_bass', blocks: 2)
-      expect(k.spec).to equal(seconds)
-      expect(k.value).to eq(3.5)
-      run(s, 'turn :"x/env/decay", 0.5', blocks: 2)
-      expect(k.value).to eq(0.5)
+      expect(heard(s, 'env/decay')).to equal(k)
+      expect([k.spec, k.value]).to eq([seconds, 3.5])
+      n = knob(s, 'env/decay')
+      expect([n.spec.param.type, n.latest_value]).to eq([:duration, 0.1875])
+      # (typed: heard when it lands; by a hand: heard now)
+      run(s, 'turn :"x/env/decay", 1.n8', blocks: 2)
+      MB::Sound::UI.run_line('turn :"x/env/decay", 0.5', s)
+      2.times { s.process_buffer }
+      expect([k.value, n.latest_value]).to eq([0.5, 0.125])
       36.times { s.process_buffer }
-      expect([k.spec.param.type, k.latest_value]).to eq([:duration, 0.1875])
+      expect(heard(s, 'env/decay')).to equal(n)
+      expect(n.value).to eq(0.125)
+      run(s, 'undo', 'undo', 'undo')
+      expect([knob(s, 'env/decay'), k.value]).to eq([k, 3.5])
     end
 
     it 'and the same while an undo of it waits' do
       s = playing('acid')
       k = knob(s, 'env/decay')
       run(s, 'house_bass')
+      n = knob(s, 'env/decay')
       run(s, 'undo', blocks: 2)
-      expect([k.spec.param.type, k.value]).to eq([:duration, 0.1875])
+      expect([heard(s, 'env/decay'), knob(s, 'env/decay')]).to eq([n, k])
+      expect([n.spec.param.type, n.value]).to eq([:duration, 0.1875])
       36.times { s.process_buffer }
-      expect([k.spec.param.type, k.latest_value]).to eq([:seconds, 3.5])
+      expect(heard(s, 'env/decay')).to equal(k)
+      expect([k.spec.param.type, k.value]).to eq([:seconds, 3.5])
+    end
+
+    it 'begins a ramp typed at it where it lands' do
+      s = playing('acid')
+      run(s, 'house_bass', 'turn :"x/cutoff", 1800, over: 1', blocks: 2)
+      n = knob(s, 'cutoff')
+      expect(n.latest_value).to eq(200.0)
+      29.times { s.process_buffer while heard(s, 'cutoff').equal?(n) == false }
+      expect(n.value).to be_between(200.0, 300.0)
+      36.times { s.process_buffer }
+      expect(n.value).to eq(1800.0)
+    end
+
+    it 'turns the knob of the sound that plays by then, of a turn for later whose sound left' do
+      s = playing('acid')
+      run(s, "turn :\"x/cutoff\", 900, at: bar(#{(s.now + 3).ceil})", 'house_bass', blocks: 40)
+      expect(heard(s, 'cutoff').value).to eq(200.0)
+      120.times { s.process_buffer }
+      expect(heard(s, 'cutoff').value).to eq(900.0)
     end
 
     it 'saves the set with the ranges and numbers it will play, and while an undo waits with those it brings back' do
@@ -241,7 +276,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       run(s, 'wire :"x/cutoff", :velocity, 1.oct', 'ladder_lead', blocks: 2)
       expect(s.cancel_queued(:x).first.map(&:kind)).to eq([:bg])
       expect(s.queued).to eq([])
-      expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').cables.length]).to eq([1200.0, 1])
+      expect([heard(s, 'cutoff').latest_value, heard(s, 'cutoff').cables.length]).to eq([1200.0, 1])
     end
 
     it "takes the routes of an instrument away with it when a block's code comes, and keeps those of a kit's voices left out" do
@@ -276,7 +311,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       hold = MB::Sound::Session::Warming::WarmHold.new
       allow(s).to receive(:warm_graph).and_return(hold)
       run(s, 'ladder_lead', blocks: 40)
-      expect([knob(s, 'cutoff').value, knob(s, 'cutoff').range.end, knob(s, 'cutoff').cables.length]).to eq([1200.0, 20_000.0, 1])
+      expect([heard(s, 'cutoff').value, heard(s, 'cutoff').range.end, heard(s, 'cutoff').cables.length]).to eq([1200.0, 20_000.0, 1])
       # (undone while it is held: nothing of it lands)
       run(s, 'undo', blocks: 2)
       expect(s.queued).to eq([])
@@ -289,14 +324,15 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       s.process_buffer
       expect(s.queued).to eq([])
       landed = s.journal.changes.select { |e| e.status == :landed }
-      expect(landed.select { |e| e.lands.frame == landed.last.lands.frame }.map(&:kind)).to include(:bg, :turn, :drop_cable)
+      expect(landed.last.kind).to eq(:bg)
+      expect(heard(s, 'cutoff')).to equal(knob(s, 'cutoff'))
       expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').range.end, knob(s, 'cutoff').cables.length]).to eq([700.0, 12_000.0, 0])
     end
 
     it 'waits for a stop on its way: the sound still heard keeps its numbers' do
       s = playing('acid')
       run(s, 'stop :x, at: :bar', 'house_bass', blocks: 2)
-      expect([knob(s, 'env/decay').value, knob(s, 'env/decay').spec.param.type]).to eq([3.5, :seconds])
+      expect([heard(s, 'env/decay').value, heard(s, 'env/decay').spec.param.type]).to eq([3.5, :seconds])
       36.times { s.process_buffer }
       expect([knob(s, 'env/decay').latest_value, knob(s, 'env/decay').spec.param.type]).to eq([0.1875, :duration])
       # (or for its next start, where that comes first)
@@ -336,9 +372,9 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       name = :'x/cutoff'
       s.preview_turn(name, 1500.0)
       3.times { s.process_buffer }
-      expect(knob(s, 'cutoff').value).to eq(1500.0)
-      line = s.gesture_line(name)
-      run(s, line)
+      expect(heard(s, 'cutoff').value).to eq(1500.0)
+      MB::Sound::UI.run_line(s.gesture_line(name), s)
+      36.times { s.process_buffer }
       expect(knob(s, 'cutoff').latest_value).to eq(knob(want, 'cutoff').latest_value)
       expect(knob(s, 'cutoff').edited?).to eq(false)
       # (an inner number too, and undo brings the hand's back)
@@ -351,8 +387,9 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       s.preview_turn(inner, own * 0.5)
       3.times { s.process_buffer }
       36.times { s.process_buffer }
-      expect(k.latest_value).to eq(own)
+      expect([heard(s, 'env/sustain'), heard(s, 'env/sustain').latest_value]).to eq([knob(s, 'env/sustain'), own])
       run(s, 'undo')
+      expect(heard(s, 'env/sustain')).to equal(k)
       expect(k.latest_value).to be_within(1e-6).of(own * 0.5)
     end
 
@@ -409,17 +446,16 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
         said = run(s, 'ladder_lead', blocks: 2)
         expect(said).to include("its live cable :\"x/cutoff/#{name}\" goes with the instrument before")
         expect(said).to include('undo brings')
-        expect(k.cables).to eq([cable])
+        expect([heard(s, 'cutoff'), k.cables]).to eq([k, [cable]])
         36.times { s.process_buffer }
-        expect([k.cables, knob(s, amount)]).to eq([[], nil])
-        expect(knob(s, 'cutoff')).to equal(k)
+        expect([heard(s, 'cutoff').cables, knob(s, 'cutoff').cables, knob(s, amount)]).to eq([[], [], nil])
         run(s, 'undo', blocks: 2)
-        expect(k.cables).to eq([])
+        expect(heard(s, 'cutoff').cables).to eq([])
         36.times { s.process_buffer }
-        expect(k.cables).to eq([cable])
+        expect([heard(s, 'cutoff'), k.cables]).to eq([k, [cable]])
         expect(knob(s, amount).latest_value).to eq(1.0)
         run(s, 'redo!')
-        expect([k.cables, knob(s, amount)]).to eq([[], nil])
+        expect([heard(s, 'cutoff').cables, knob(s, amount)]).to eq([[], nil])
       end
     end
 

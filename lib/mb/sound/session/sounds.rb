@@ -253,8 +253,12 @@ module MB
 
         # The knobs the render thread walks, in the order they were made: the
         # Session's and those of every sound that plays or is a track's newest.
-        # (@knob_lock held)
-        def walked_knobs = by_name(@knobs.values + @walked_sounds.flat_map { |c| c.table.values }, names: false)
+        # Kept until knobs come or go.  (@knob_lock held)
+        def walked_knobs
+          return @walk_list if @walk_list_generation == @knob_generation
+          @walk_list_generation = @knob_generation
+          @walk_list = by_name(@knobs.values + @walked_sounds.flat_map { |c| c.table.values }, names: false).freeze
+        end
         private :walked_knobs
 
         # +list+ in the order the knobs were made: { name => knob } (a sound's
@@ -395,7 +399,9 @@ module MB
         # sound, they read its knob of the name, or go on with theirs if it has
         # none.  +own+ is the name of the track whose graph it is.
         def read_by_name(nodes, own = nil)
+          held = nil
           nodes.each do |r|
+            (held ||= []) << r if r.is_a?(GraphNode::FromHeld)
             next unless r.is_a?(GraphNode::Knob::Reader) && !r.by_name?
             k = r.knob
             next unless k.session.equal?(self) && (owner = sound_owner(k.name)) && owner != own
@@ -403,6 +409,8 @@ module MB
             r.by_name!
             @knob_lock.synchronize { @outside_readers[r] = true }
           end
+          held&.each(&:readers_by_name!)
+          nodes
         end
 
         # (see #sounds_changed!)
@@ -424,6 +432,8 @@ module MB
           @sounds_left = {}.freeze # ({ track => [the sound before, the frame it left] }: #heard_knob)
           @sound_steps = {}
           @doc_lines = {} # ({ name => [knob, value, options] }: #line_knob)
+          @walk_list = [].freeze # (see #walked_knobs)
+          @walk_list_generation = nil
           @knob_lists = {}.freeze # ({ view => [generation, { name => knob }] }: #knobs)
           @outside_readers = ObjectSpace::WeakMap.new
         end

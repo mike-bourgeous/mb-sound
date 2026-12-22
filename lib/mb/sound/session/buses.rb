@@ -1599,6 +1599,7 @@ module MB
         # installs its plans.
         def prepare_bus_chain(name, chain)
           return if chain.bypass?
+          read_by_name(graph_nodes(chain.nodes.uniq).uniq(&:__id__))
           bind_bus_taps(chain.nodes, name) or raise ArgumentError, "bus #{name.inspect} reads itself"
           Plan.install(chain.nodes.uniq)
         end

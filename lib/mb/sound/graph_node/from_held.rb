@@ -85,11 +85,15 @@ module MB
           Plan.changed(self, structure: true) unless was.equal?(@nodes)
         end
 
+        # Readers it is worked out from read by name from here
+        # (Knob::Reader#by_name!), with states of their own.
+        def readers_by_name! = mirror_knobs
+
         # Mirrors its knobs' states (see the class).
         def mirror_knobs
           @param_state[0] = 0
           @inputs.each_with_index do |s, i|
-            k = s.is_a?(Knob::Reader) ? s.knob : s.is_a?(BuilderSection::Setting) ? s.following : nil
+            k = s.is_a?(Knob::Reader) ? s.state_source : s.is_a?(BuilderSection::Setting) ? s.follow_state : nil
             k = nil if @nodes
             unless k.equal?(@mirrors[i]&.knob)
               @mirrors[i]&.then { |m| m.knob.remove_state_mirror(m) }

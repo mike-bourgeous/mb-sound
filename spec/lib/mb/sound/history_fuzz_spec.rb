@@ -32,7 +32,7 @@ RSpec.describe('history fuzzing') do
      render_budget: { seconds: 60 + seeds.length * 60, reason: 'a history of 8 lines renders a bar (0.5 s) or two after most of them, again in the replay of its take, and in the loaded set' } do
     counts = Hash.new(0)
     known = ENV['HISTORY_KNOWN'] == '1'
-    failures = seeds.flat_map { |s| HistoryFuzz.run_seed(s, counts: counts, relations: known ? HistoryFuzz::RELATIONS : HistoryFuzz::CHECKED, gaps: known) }
+    failures = seeds.flat_map { |s| HistoryFuzz.run_seed(s, counts: counts, gaps: known) }
     puts "history fuzz: #{seeds.length} seeds: #{counts.sort.map { |k, v| "#{k} #{v}" }.join(', ')}" if ENV['FUZZ'] || ENV['FUZZ_SEED']
     puts "history fuzz: known: #{failures.map(&:relation).tally}, #{failures.map(&:seed).uniq.length} histories" if known
     expect(failures).to eq([]), failures.map(&:to_s).join("\n\n")

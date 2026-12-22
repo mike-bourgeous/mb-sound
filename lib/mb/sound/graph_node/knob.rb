@@ -590,12 +590,18 @@ module MB
           # read it from a state of its own, so they keep running when it
           # does.
           def by_name!
-            @by_name ||= ByName.new(self).tap { |b| b.join(@knob) }
+            return self if @by_name
+            @by_name = ByName.new(self).tap { |b| b.join(@knob) }
+            Plan.settings_changed! # (a plan compiled before reads the knob's own state)
             self
           end
 
           # True for a reader that reads by name (#by_name!).
           def by_name? = !@by_name.nil?
+
+          # What has the state plans read (#plan_param_state) and passes it on
+          # (Knob#add_state_mirror): its knob, or its own.
+          def state_source = @by_name || @knob
 
           # Reads +knob+ from session frame +frame+ on, gliding there from the
           # value the one before had, as a turn does.
@@ -605,20 +611,31 @@ module MB
             rebind(knob)
             @leaving = [old, frame, glide]
             @by_name.asked
+            GraphNode.structure_changed(self, only: true) # (lists of the graph's nodes have the knob)
             self
           end
 
           # What a by-name reader keeps: the state plans read (Knob's
           # #plan_param_state, copied each span), through a mirror that
-          # doesn't keep the reader's graph alive.
+          # doesn't keep the reader's graph alive.  It passes the state on as a
+          # knob does (#add_state_mirror: FromHeld).
           class ByName
             attr_reader :state
+            alias plan_param_state state
 
             def initialize(reader)
               @reader = WeakRef.new(reader)
               @state = Numo::DFloat[0, 0]
               @asked = false
+              @mirrors = nil
             end
+
+            def add_state_mirror(m)
+              @mirrors = (@mirrors || []).reject { |x| x.respond_to?(:gone?) && x.gone? } + [m]
+              m.mirror(@state)
+            end
+
+            def remove_state_mirror(m) = @mirrors &&= @mirrors - [m]
 
             def join(knob) = knob.add_state_mirror(self)
             def leave(knob) = knob.remove_state_mirror(self)
@@ -627,6 +644,7 @@ module MB
             def asked
               @asked = true
               @state[0] = 0
+              @mirrors&.each { |m| m.mirror(@state) }
             end
 
             def settled(knob)
@@ -638,6 +656,7 @@ module MB
               return if @asked
               @state[1] = state[1]
               @state[0] = state[0]
+              @mirrors&.each { |m| m.mirror(@state) }
             end
 
             # True once the reader left with its graph.
@@ -1542,7 +1561,9 @@ module MB
           raise ArgumentError, "Knob #{name.inspect} can't follow itself" if node.equal?(self) || (node.is_a?(Reader) && node.knob.equal?(self))
 
           source = node.get_sampler
-          nodes = [node, *(node.respond_to?(:graph) ? node.graph : [])].grep(Sequence::TimelineNode).uniq
+          nodes = [node, *(node.respond_to?(:graph) ? node.graph : [])]
+          @session&.read_by_name([source, *nodes].uniq(&:__id__), @sound&.name)
+          nodes = nodes.grep(Sequence::TimelineNode).uniq
           if transport
             nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
           end

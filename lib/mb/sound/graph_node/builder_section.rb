@@ -118,6 +118,7 @@ module MB
 
           # The knob followed, or nil.
           def following = @through ? nil : super
+          def follow_state = @through ? nil : super
 
           def sources = { value: @through || @follow || @constant }
 
