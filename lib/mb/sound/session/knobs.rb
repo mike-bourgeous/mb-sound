@@ -856,7 +856,7 @@ module MB
           knob_change(k, time, data) { |kn, frame, t|
             # (a take replaying a level gesture's line, `level :drums,
             # -10.0.db`: the raw steps it recorded; see #gesture_line)
-            raw = over.nil? && value.is_a?(Numeric) ? replayed_gesture(k.name, t) : nil
+            raw = over.nil? && value.is_a?(Numeric) ? replayed_gesture(k.name, t, value.to_f) : nil
             if raw
               raw.each { |off, v| kn.set(v, frame: frame + off) }
             else

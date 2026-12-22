@@ -67,11 +67,18 @@ module MB
         end
 
         # The recorded raw steps of knob +name+'s gesture at timeline
-        # position +pos+ in the current epoch, or nil.
-        def replayed_gesture(name, pos)
+        # position +pos+ in the current epoch, or nil.  A plain turn gives its
+        # +value+: it is the gesture's line only where the steps end there
+        # (within its text's rounding, `level :drums, -10.0.db`), not a turn
+        # typed in the block a hand began in, which played the hand's steps
+        # too, so undoing the hand went back to its first one.
+        def replayed_gesture(name, pos, value = nil)
           table = @replayed_gestures
           return nil if table.nil? || table.empty? || pos.nil?
-          table[[name, epoch, pos.to_r]]
+          steps = table[[name, epoch, pos.to_r]] or return nil
+          return steps if value.nil?
+          last = steps.last[1]
+          steps if (value - last).abs <= 0.01 * last.abs + 1e-9
         end
       end
     end
