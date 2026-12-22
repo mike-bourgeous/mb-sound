@@ -28,6 +28,7 @@ module MB
         #             length).  Longer finds better matches in bass and chords;
         #             shorter keeps the shifted sound closer behind the input
         #             (sounds without an attack trail it by up to a window).
+        #             Read once: turning a knob here rebuilds the track.
         # +mode:+ - :splice, the only one so far: one tap that jumps where the
         #           waveform matches.
         #

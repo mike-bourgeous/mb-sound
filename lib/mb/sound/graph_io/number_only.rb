@@ -35,8 +35,6 @@ module MB
                                   'filter(:lowpass, cutoff:, quality:) for params' },
           'highpass' => { quality: 'a Pitch filter object (3000.hz.highpass) computes its coefficients from numbers; use ' \
                                    'filter(:highpass, cutoff:, quality:) for params' },
-          'per_channel' => { :* => 'per-channel values are all numbers or all nodes (a channel bundle), so one of them alone ' \
-                                   'can\'t be a param; give each channel a node instead' },
         }.freeze
 
         # [pattern of calls, argument, reason]: families of calls.

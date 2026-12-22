@@ -735,7 +735,7 @@ module GraphSweep
       }],
       ['pitch_shift (PitchShifter: up, down, through zero, live mix, linked and per-channel stereo)', ->(c) {
         c.sig.pitch_shift(7) + c.sig.pitch_shift(-12, window: 0.02) + c.sig.pitch_shift(c.mod(-9, 9, 3), mix: c.mod(0, 1, 2)) +
-          c.stereo_sig.pitch_shift(c.mod(-24, 24, 40)).mixdown + c.stereo_sig.pitch_shift(MB::Sound.channels(-0.1, 3)).mixdown +
+          c.stereo_sig.pitch_shift(c.mod(-24, 24, 40)).mixdown + c.stereo_sig.pitch_shift(MB::Sound.channels(-0.1, 3.0)).mixdown +
           (c.sig * c.notes.amp_env(0.001, 0.004, 0.2, 0.003)).pitch_shift(12)
       }],
 
