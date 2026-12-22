@@ -119,4 +119,12 @@ RSpec.describe 'live cables that share a source', :aggregate_failures do
       %i[a b].each { |k| expect(place[k]).to be_within(1e-3).of(place[:lfo]), "#{k}: #{place}" }
     end
   end
+
+  it 'moves nothing for a cable on no knob' do
+    a, b = 1.7.hz.lfo.tee
+    cable = MB::Sound::GraphNode::Knob::Cable.new(name: :lfo, source: b, amount: 1, curve: :linear)
+    3.times { a.sample(800) }
+    cable.catch_up
+    expect(b.unread).to eq(2400)
+  end
 end

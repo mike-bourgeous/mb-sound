@@ -115,9 +115,11 @@ module MB
           # (Session::Strip#read_now): a graph that plays has branches that
           # wait for others on purpose (beside `.oversample`, `.with_buffer`),
           # and other cables of the same source may rest too, or be gone.
+          # Without a knob in a Session nothing can say what is read, and
+          # nothing moves (a cable is brought up as it goes on its knob).
           def catch_up
-            read = @knob&.session&.read_now(except: self)
-            catch_up_from(@source, read || {}, {}.compare_by_identity)
+            session = @knob&.session or return
+            catch_up_from(@source, session.read_now(except: self), {}.compare_by_identity)
           end
 
           # #catch_up for +node+ and what it is made from; +read+ holds the
