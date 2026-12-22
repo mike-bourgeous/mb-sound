@@ -189,16 +189,6 @@ module MB
         c
       end
 
-      # The settings of this tone (GraphNode::Declared): without a frequency
-      # where it isn't one of its own, so the amounts of a sum there keep
-      # their knobs (:"tone/frequency/env.amount").
-      def declared
-        all = super
-        return all if @declared_cells&.key?(:frequency) || fixed_frequency
-        @declared_pitched = [all, all.except(:frequency).freeze] unless @declared_pitched&.first.equal?(all)
-        @declared_pitched[1]
-      end
-
       # The range of #fm call +i+'s index: Hz, or #log_fm's semitones.
       def fm_index_range(i) = @fm_indexes[i][1] == :log ? (-48.0..48.0).at(1.0) : (0.0..10000.0).at(100.0)
 
@@ -712,7 +702,6 @@ module MB
         @scan_wrap = false
         @sync_ratio = nil # (#sync's ratio: times the pitch, a map node)
         @fm_indexes = nil # (#fm's: [map node, :hz or :log])
-        @declared_pitched = nil # (see #declared)
         @feedback = nil
         @feedback_gain = nil
         @feedback_dc = false
