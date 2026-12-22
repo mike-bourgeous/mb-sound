@@ -50,18 +50,18 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
 
   it 'turns the new first knob after one instrument replaces another with as many knobs' do
     s = session
-    run(s, 'track :lead, seq(R).loop, L.inst.jungle_keys')
+    run(s, 'track :lead, seq(R).loop, L.inst.cheby_bass')
     s.controls.device('KRONOS', profile: kronos, follow: :lead)
-    expect(slots(s).first).to eq(:"lead/decay")
+    expect(slots(s).first).to eq(:"lead/drive")
     count = s.knobs.length
 
-    run(s, 'track :lead, seq(R).loop, L.inst.acid')
-    expect(s.knobs.length).to eq(count) # (the case his swap hit: the same count)
-    acid = expected(s, :lead)
-    expect(acid.first).not_to be_nil
-    expect(slots(s)).to eq(acid)
+    run(s, 'track :lead, seq(R).loop, L.inst.tape_pad')
+    expect(s.knobs.length).to eq(count) # (the case his swap hit, jungle_keys to acid then: the same count)
+    pad = expected(s, :lead)
+    expect(pad.first).not_to be_nil
+    expect(slots(s)).to eq(pad)
 
-    k = s.knob_named(acid.first)
+    k = s.knob_named(pad.first)
     was = k.value
     slide(s, 0.9)
     expect(k.value).not_to eq(was)
