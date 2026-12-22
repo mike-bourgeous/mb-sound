@@ -1,5 +1,11 @@
 #!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby
-# Drop voices: instruments for basses and drops in fast, heavy dance music (library-pack-1, 2026-12-21).  Each patch is also a library preset (bin/save_presets.rb saves it with its knobs as params), so `L.inst.foghorn`, `track :bass, :foghorn`, and `preset :foghorn, midi: clip, drive: 8` all play it, and on a track every knob is a track knob (:"bass/drive").
+# Drop voices: instruments for basses and drops in fast, heavy dance music
+# (library-pack-1, 2026-12-21; the maintainer: "build out the library
+# instruments ... to play with across instrument categories").  Each patch
+# is also a library preset (bin/save_presets.rb saves it with its knobs as
+# params), so `L.inst.foghorn`, `track :bass, :foghorn`, and `preset
+# :foghorn, midi: clip, drive: 8` all play it, and on a track every knob is
+# a track knob (:"bass/drive").
 #
 # How the basses are built (so another one can follow):
 #   - the sub is its own free-running sine: clean, mono, never through the
