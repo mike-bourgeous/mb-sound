@@ -19,15 +19,16 @@ module MB
       #   any shift, moving or not: just before it is due the tap jumps to
       #   where it plays on time.  A roll's hits keep apart down to 20 ms, and a
       #   flam's; a clap's bursts, closer still, play as one sound, stretched.
-      #   But copies of one sample less than 42 ms apart (55 for a kick or tom; 1/32 notes are 54 at
-      #   140 bpm) are heard as the low tone they also are, and smear: a bass
-      #   must never keep its old pitch.  A hat over a louder sound may lie up to
-      #   3 ms off, where the louder sound matches; there, hits closer than about
-      #   50 ms can be missed (under a loud saw bass, some further apart, so
-      #   shift drums and bass apart), and going up a scrap of a hat may come
-      #   again.  A hit that hardly stands out over the last one's ring (an 808
-      #   kick on 1/8 notes) isn't heard as one.  Sounds without an attack trail
-      #   the input by up to a window.
+      #   But copies of one sample less than 42 ms apart (55 for a kick or tom;
+      #   1/32 notes are 54 at 140 bpm) are heard as the low tone they also are,
+      #   and smear: a bass must never keep its old pitch.
+      #   A hat over a louder sound may lie up to 3 ms off, where the louder
+      #   sound matches; there, hits closer than about 50 ms can be missed
+      #   (under a loud saw bass, some further apart, so shift drums and bass
+      #   apart), and going up a scrap of a hat may come again.
+      #   A hit that hardly stands out over the last one's ring (an 808 kick on
+      #   1/8 notes) isn't heard as one.  Sounds without an attack trail the
+      #   input by up to a window.
       # - Every channel jumps together, so a stereo image holds still.
       # - Resting at 0, the output is the input #latency samples later, sample
       #   for sample (the tap goes home within REST_MAX).
