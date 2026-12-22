@@ -335,6 +335,91 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
   end
 
+  # Two classes whose switches at one path have other lists.
+  def switched(list)
+    Class.new do
+      include MB::Sound::GraphNode
+      include MB::Sound::GraphNode::SampleRateHelper
+      include MB::Sound::GraphNode::Declared
+      node_traits memory: :none
+      option :kind, -> { list }, role: :tone, read: -> { @kind }, write: ->(k) { list.include?(k) ? @kind = k : raise("#{k} isn't in #{list}") }
+      attr_reader :kind, :sample_rate
+
+      define_method(:initialize) { |input, kind| @input = input.get_sampler; @kind = kind; @sample_rate = input.sample_rate; @node_type_name = 'Switched' }
+      def sources = { input: @input }
+      define_method(:sample) { |n| (x = @input.sample(n)) && x * (0.2 + 0.2 * list.index(@kind)) }
+    end
+  end
+
+  it "gives a switch another class's list at its path: by the word, undone and refused builds too" do
+    a = switched(%i[a b c d])
+    b = switched(%i[c b a])
+    patch = ->(k, v) { ->(c) { MB::Sound.synth(c, voices: 1) { |n| k.new(n.hz.saw, v).named('f') } } }
+    s = playing(nil, patch: patch.(a, :b))
+    knob = -> { s.knob_named(:'x/f/kind').then { |k| [k.spec.choice(k.latest_value), k.spec.param.range.length] } }
+    plays = -> { s.container?(:x).entries[:'f/kind'].nodes.map { |n, _| n.kind }.last }
+    run(s) { turn :'x/f/kind', :d }
+    play(s, 2)
+    expect { run(s) { track(:x, M5_RIFF) { |c| patch.(b, :a).(c); raise 'no' } } }.to raise_error(/no/)
+    play(s, 2)
+    expect([knob.(), s.container?(:x).entries[:'f/kind'].nodes.filter_map { |n, _| n.kind if n.is_a?(a) }.uniq]).to eq([[:d, 4], [:d]])
+    run(s) { track(:x, M5_RIFF, &patch.(b, :a)) }
+    play(s, 150)
+    expect([knob.(), plays.()]).to eq([[:a, 3], :a])
+    run(s) { undo }
+    play(s, 150)
+    expect(knob.()).to eq([:d, 4])
+    run(s) { turn :'x/f/kind', :c }
+    play(s, 3)
+    expect(knob.()).to eq([:c, 4])
+  end
+
+  it 'keeps the switch heard working in its own list while the other waits for its bar' do
+    a = switched(%i[a b c d])
+    b = switched(%i[c b a])
+    patch = ->(k, v) { ->(c) { MB::Sound.synth(c, voices: 1) { |n| k.new(n.hz.saw, v).named('f') } } }
+    s = playing(nil, patch: patch.(a, :b))
+    kinds = ->(k) { s.container?(:x).entries[:'f/kind'].nodes.filter_map { |n, _| n.kind if n.is_a?(k) }.uniq }
+    run(s) { track(:x, M5_RIFF, &patch.(b, :a)) }
+    play(s, 2)
+    run(s) { turn :'x/f/kind', :d }
+    play(s, 2)
+    expect(kinds.(a)).to eq([:d])
+    expect(kinds.(b)).to eq([:a])
+    play(s, 150)
+    expect(kinds.(b)).to eq([:a])
+    knob = s.knob_named(:'x/f/kind')
+    expect([knob.spec.param.range.length, knob.spec.choice(knob.latest_value)]).to eq([3, :a])
+  end
+
+  it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do
+    env = ->(v) { v.amp_env(0.01, 0.2, 0.5, 0.2) }
+    {
+      'a sum into a flanger' => ->(v) { (v.hz.saw * 0.6 + v.hz.square * 0.3).flanger(:steel) * env.(v) },
+      'a blend into a flanger' => ->(v) { v.hz.saw.blend(0.4) { |x| x.lp4(600) }.flanger(:steel) * env.(v) },
+      'a filter by its slope' => ->(v) { v.hz.saw.filter(:lowpass, cutoff: 700, slope: 24) * env.(v) },
+      'one name, two modes' => ->(v) { (v.hz.saw.lp4(900).named('f') + v.hz.square.lp4(900, mode: :hp4).named('f')) * env.(v) },
+      'one name, two tempo lengths' => ->(v) { v.hz.saw * v.env(0.01, 1.n8, 0.2, 0.1).named('e') + v.hz.square * v.env(0.01, 1.n32, 0.2, 0.1).named('e') },
+      'one name, a filter and a flanger' => ->(v) { v.hz.saw.lp4(900).named('fx').flanger(:steel).named('fx') * env.(v) },
+    }.each do |what, voice|
+      patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| voice.(v) } }
+      s = playing(nil, blocks: 14, patch: patch)
+      ref = samples
+      MB::Sound::Session::Containers.every_track = false
+      playing(nil, blocks: 14, patch: patch)
+      expect((ref - samples).abs.max).to eq(0), what
+      MB::Sound::Session::Containers.every_track = true
+      s.container?(:x).knobs.select { |k| k.cell&.literal? }.each_with_index do |k, i|
+        v = k.spec.value(0.3 + 0.05 * (i % 9))
+        run(s) { turn k.name, (k.spec.choices? ? k.spec.choice(v) : v) } unless k.spec.param.type == :duration
+      end
+      play(s, 4)
+      l = reloaded(dump(s))
+      expect(l.container?(:x).mismatches).to eq([]), what
+      cells(s).each { |p, v| expect(cells(l)[p]).to be_within(1e-6 * [v.abs, 1].max).of(v), "#{what} #{p}" }
+    end
+  end
+
   it 'turns what is inside .oversample, planned as unplanned' do
     patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.lp4(733).oversample(2) * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
     sounds = [true, false].map { |on|
@@ -350,6 +435,41 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       samples
     }
     expect((sounds[0] - sounds[1]).abs.max).to be < 1e-5
+  end
+
+  # (a loop compiled at the code's numbers before its cells came: every knob
+  # in it, an echo's feedback too, turned and changed nothing)
+  it 'turns every number inside a feedback loop, and plays the code\'s at rest' do
+    {
+      'a loop' => [->(v) { v.hz.saw.feedback { |fb, x| x + fb.lp4(900.7, resonance: 0.3, drive: 1.3) * 0.33 } }, %w[lp4/cutoff lp4/resonance lp4/drive lp4/mode mix/saw.level mix/lp4.level]],
+      'an echo with an insert' => [->(v) { v.hz.saw.delay(0.01, feedback: 0.37) { |d| d.lp4(900.7) } }, %w[lp4/cutoff lp4/mode mix/variable.level]],
+    }.each do |what, (voice, paths)|
+      patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| voice.(v) * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+      MB::Sound::Session::Containers.every_track = false
+      playing(nil, blocks: 14, patch: patch)
+      ref = samples
+      MB::Sound::Session::Containers.every_track = true
+      playing(nil, blocks: 14, patch: patch)
+      expect((samples - ref).abs.max).to eq(0), what
+      paths.each do |path|
+        s = playing(nil, blocks: 4, patch: patch)
+        k = s.knob_named(:"x/#{path}")
+        expect(k).not_to be_nil, "#{what} #{path} has no knob: #{cells(s).keys}"
+        expect(replans { run(s) { turn k.name, (k.spec.choices? ? :hp4 : k.latest_value * 0.5) }; play(s, 10) }).to eq(0)
+        expect((samples - ref).abs.max).to be > 1e-3, "#{what} #{path}"
+      end
+    end
+  end
+
+  it 'keeps a loop from growing without end: levels on it go to 1 together, or the code\'s' do
+    patch = ->(c) { MB::Sound.synth(c, voices: 1) { |v| v.hz.saw.feedback { |fb, x| x * 0.8 + fb.delay(0.004) * 0.3 + fb.delay(0.005) * 0.45 } * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+    s = playing(nil, patch: patch)
+    ranges = s.container?(:x).entries.filter_map { |p, e| [p, e.knob.range.end] if e.knob&.cell && p.start_with?('mix/') }.to_h
+    expect(ranges.transform_values { |v| v.round(6) }).to eq('mix/saw.level': 2.0, 'mix/delay.level': 0.425, 'mix/delay[1].level': 0.575)
+    run(s) { turn :'x/mix/delay.level', 0.425; turn :'x/mix/delay[1].level', 0.575 }
+    play(s, 200)
+    expect(samples.abs.max).to be < 10
+    expect(samples.isfinite.all?).to be(true)
   end
 
   it 'reads a builder\'s settings at its rate inside .oversample, cables too' do

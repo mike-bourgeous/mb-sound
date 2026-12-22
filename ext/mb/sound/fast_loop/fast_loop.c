@@ -674,6 +674,11 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 	int *par_reg = ALLOCA_N(int, nparams + 1);
 	const float **par_ptr = ALLOCA_N(const float *, nparams + 1);
 	float *par_val = ALLOCA_N(float, nparams + 1);
+	// (a param that holds still this block, by register: filters take its
+	// double, as a number written in its place; arithmetic its float, as well)
+	_Bool *is_held = ALLOCA_N(_Bool, nregs);
+	double *held = ALLOCA_N(double, nregs);
+	memset(is_held, 0, sizeof(_Bool) * nregs);
 	for (int k = 0; k < nparams; k++) {
 		par_reg[k] = w[pc++];
 		if (par_reg[k] < 0 || par_reg[k] >= nregs) rb_raise(rb_eArgError, "Bad loop param register");
@@ -683,7 +688,9 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 			par_val[k] = 0;
 		} else {
 			par_ptr[k] = NULL;
-			par_val[k] = (float)NUM2DBL(v);
+			held[par_reg[k]] = NUM2DBL(v);
+			is_held[par_reg[k]] = 1;
+			par_val[k] = (float)held[par_reg[k]];
 		}
 	}
 
@@ -817,7 +824,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					int r = o[4 + m];
 					if (r >= 0) {
 						REG(r);
-						p->kreg[m] = r;
+						p->kreg[m] = is_held[r] ? -1 : r;
+						p->kd[m] = is_held[r] ? held[r] : 0;
 					} else {
 						SCALAR(-1 - r);
 						p->kreg[m] = -1;
@@ -848,7 +856,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					int r = o[4 + m];
 					if (r >= 0) {
 						REG(r);
-						p->kreg[m] = r;
+						p->kreg[m] = is_held[r] ? -1 : r;
+						p->kd[m] = is_held[r] ? held[r] : 0;
 					} else {
 						SCALAR(-1 - r);
 						p->kreg[m] = -1;
@@ -869,13 +878,14 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					if (o[6] < 0 || o[6] + 15 > nscalars) rb_raise(rb_eArgError, "Bad loop four-pole scalars at word %zu", q);
 					if (o[7] >= 0) {
 						REG(o[7]);
-						p->kreg[2] = o[7];
+						p->kreg[2] = is_held[o[7]] ? -1 : o[7];
 					}
 					p->st = (int)ifourpole;
 					four_pole_read(&fourpoles[ifourpole++], obj, sc + o[6]);
 					if (o[7] >= 0) {
 						// (a live drive starts linear, set by the first sample)
-						four_pole_drive(&fourpoles[p->st], 0.0);
+						// (or at its number, when it holds still)
+						four_pole_drive(&fourpoles[p->st], is_held[o[7]] ? held[o[7]] : 0.0);
 					}
 				}
 				break;
@@ -887,7 +897,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					int r = o[4 + m];
 					if (r >= 0) {
 						REG(r);
-						p->kreg[m] = r;
+						p->kreg[m] = is_held[r] ? -1 : r;
+						p->kd[m] = is_held[r] ? held[r] : 0;
 					} else {
 						SCALAR(-1 - r);
 						p->kreg[m] = -1;

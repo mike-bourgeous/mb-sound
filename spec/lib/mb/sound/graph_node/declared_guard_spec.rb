@@ -16,16 +16,18 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   # The census's holder for a class, where its name isn't the class's own.
   HOLDERS = { 'MB::Sound::Tone' => 'Tone', 'MB::Sound::Envelope' => 'Envelope', 'MB::Sound::Notes::Glide' => 'Notes::Glide' }.freeze
 
+  # Constructor arguments that are wiring in any class.
+  PLUMBING = %i[input source sample_rate].freeze
+
   # Settings the census knows by another name in the class: { class => {
   # name there or in the constructor => declared name, or nil for the
   # plumbing it isn't a setting }}.
   ALIASES = {
-    'MB::Sound::GraphNode::FourPole' => { source: nil, filter: nil },
-    'MB::Sound::GraphNode::MapNode' => { source: nil, spelling: nil, arithmetic: nil, branch: nil },
-    'MB::Sound::GraphNode::FilterBank' => { input: nil, bands: nil, sample_rate: nil },
-    'MB::Sound::Envelope' => { segments: nil, sample_rate: nil, curve: :'segment.curve', shape: :'segment.shape' },
-    'MB::Sound::Notes::Glide' => { stream: nil, notes: nil, sample_rate: nil },
-    'MB::Sound::Tone' => { sample_rate: nil },
+    'MB::Sound::GraphNode::FourPole' => { filter: nil },
+    'MB::Sound::GraphNode::MapNode' => { spelling: nil, arithmetic: nil, branch: nil },
+    'MB::Sound::GraphNode::FilterBank' => { bands: nil },
+    'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
+    'MB::Sound::Notes::Glide' => { stream: nil, notes: nil },
   }.freeze
 
   # Not declared yet, by class (live knobs M5's sweep empties this).
@@ -51,7 +53,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   def self.settings(klass)
     args = constructor(klass).parameters.filter_map { |kind, n| n if %i[key keyreq opt req].include?(kind) }
     census = KNOB_SETTINGS.fetch(HOLDERS.fetch(klass.name) { klass.name.delete_prefix('MB::Sound::') }, {}).keys.map(&:to_sym)
-    (args + census).uniq
+    (args + census).uniq - PLUMBING
   end
 
   it 'reads real constructors (this guard once read a wrapper that takes anything, and passed on nothing)' do

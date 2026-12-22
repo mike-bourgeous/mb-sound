@@ -252,6 +252,7 @@ module MB
             if d.option?
               next if place.is_a?(Array) && !(place[0].is_a?(Integer) ? args[place[0]] : kwargs[place[0]]).is_a?(Array)
               was = print_option(o, d, v, place, args, kwargs)
+              next if was == :other # (a `turn` line says it)
               placed!(o, d.name, v, v)
               next if was
               changed = true
@@ -344,6 +345,8 @@ module MB
           choice = d.param_for(o).range[v.round]
           was = place.is_a?(Array) ? dig_place(args, kwargs, place) : (place.is_a?(Integer) ? args[place] : kwargs[place])
           return v if was == choice || (was.nil? && print_written?(o, d.name, v))
+          # (the code says it in a word of its own, `filter(:lowpass, slope: 24)`)
+          return print_written?(o, d.name, v) ? v : :other unless was.nil? || d.param_for(o).range.include?(was)
           if place.is_a?(Array) then put_place(args, kwargs, place, choice)
           elsif place.is_a?(Integer) && args.length > place then args[place] = choice
           else kwargs[place.is_a?(Integer) ? d.name : place] = choice
@@ -395,7 +398,7 @@ module MB
           return false if o.is_a?(GraphNode::MapNode) && !(o.arithmetic? && o.curve == :linear) && o.spelling != :ops
           f = final_of(o)
           f[0].instance_variable_get(:@slot_cells)&.any? { |_, m| m[0].cell&.container.equal?(self) } ||
-            (f[0].is_a?(GraphNode::Declared) && f[0].container_path&.to_s&.start_with?("#{@name}/"))
+            [f[0], o].any? { |n| n.is_a?(GraphNode::Declared) && n.container_path&.to_s&.start_with?("#{@name}/") }
         end
 
         # The node +o+'s numbers went into (a strip it is a wire of, the map

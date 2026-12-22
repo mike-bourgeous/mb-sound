@@ -546,7 +546,9 @@ module MB
             @ops.each { |op| @reg[op.dst] = @reg.length }
             scalars = []
             objects = []
+            @setting_places = [] # ([op, its settings' place in the scalars]: #refresh_settings)
             sc = ->(*v) { scalars.concat(v.map(&:to_f)); scalars.length - v.length }
+            live = ->(op) { sc.(*op.live_settings).tap { |at| @setting_places << [op, at] } }
             reg = ->(v) { @reg.fetch(v) }
 
             ring_index = @rings.each_with_index.to_h { |g, i| [g, i] }.compare_by_identity
@@ -618,7 +620,7 @@ module MB
                 sh = op.shaper
                 objects << sh.plan_state
                 body << [OPCODES[:shape], reg.(op.dst), reg.(op.a), objects.length - 1,
-                         sc.(Plan::Op::Shape::MODES.fetch(sh.mode), sh.p1, sh.p2, sh.antialias ? 1 : 0)]
+                         live.(op)]
               when Op::Biquad
                 cb = op.cookbook
                 objects << cb
@@ -629,7 +631,7 @@ module MB
                 objects << op.filter
                 params = [op.cutoff, op.resonance].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.parts[0].to_f) : reg.(v) }
                 drive = op.drive.is_a?(Plan::Value) ? reg.(op.drive) : -1 # (a live drive; a Const is in the settings)
-                body << [OPCODES[:four_pole], reg.(op.dst), reg.(op.a), objects.length - 1, *params, sc.(*op.settings), drive]
+                body << [OPCODES[:four_pole], reg.(op.dst), reg.(op.a), objects.length - 1, *params, live.(op), drive]
               when Op::FreqShift
                 sign, coeffs, state, rate = op.shifter.loop_kernel_args
                 objects << state
@@ -662,6 +664,16 @@ module MB
             @lowered = [Numo::Int32.cast(words), Numo::DFloat.cast(scalars.empty? ? [0.0] : scalars), objects]
           end
 
+          # Writes the ops' settings as their nodes hold them now into the
+          # lowered scalars, as Plan::Program#refresh_settings does for a
+          # region.
+          def refresh_settings
+            return if @lowered.nil?
+
+            scalars = @lowered[1]
+            @setting_places.each { |op, at| op.live_settings.each_with_index { |v, i| scalars[at + i] = v.to_f } }
+          end
+
           # Runs +count+ samples in C: +inputs+ (SFloat buffers, in #inputs
           # order), +params+ (Numerics or SFloat buffers), +delays+ (per ring:
           # a Numeric or an NArray of delays in samples, compensated), into
@@ -682,6 +694,8 @@ module MB
             out = Numo::SFloat.zeros(count)
             in_arrays = inputs.map { |b| b.to_a }
             par_arrays = params.map { |p| p.is_a?(Numo::NArray) ? p.to_a : p }
+            # (a param that holds still: filters take its double, as in C)
+            @held_params = @params.each_with_index.filter_map { |op, k| [op.dst, params[k].to_f] unless params[k].is_a?(Numo::NArray) }.to_h.compare_by_identity
 
             rings = @rings.each_with_index.map { |g, i|
               line = g.line
@@ -1406,20 +1420,20 @@ module MB
               x = Numo::SFloat[regs[@reg[op.a]]]
               MB::Sound::Kernels.shape(x, sh.mode, sh.p1, sh.p2, sh.antialias, sh.plan_state)[0]
             when Op::Biquad
-              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : @held_params[v] || regs[@reg[v]] }
               op.cookbook.dynamic_process(Numo::SFloat[regs[@reg[op.a]]], cutoff: Numo::SFloat[val.(op.cutoff)], quality: Numo::SFloat[val.(op.quality)])[0]
             when Plan::Op::FourPole
-              val = ->(v) { v.is_a?(Plan::Const) ? v.parts[0] : Numo::SFloat[regs[@reg[v]]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.parts[0] : @held_params[v] || Numo::SFloat[regs[@reg[v]]] }
               drive = op.drive.nil? ? op.filter.drive : val.(op.drive)
               op.filter.dynamic_process(Numo::SFloat[regs[@reg[op.a]]], cutoff: val.(op.cutoff), resonance: val.(op.resonance), drive: drive)[0]
             when Op::FreqShift
               # (the node's kernel on one sample, its state in place)
-              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : @held_params[v] || regs[@reg[v]] }
               sign, coeffs, state, rate = op.shifter.loop_kernel_args
               out = Numo::SFloat.zeros(1)
               MB::Sound::Kernels.freq_shift(out, Numo::SFloat[regs[@reg[op.a]]], val.(op.hz), sign, val.(op.mix), coeffs, state, rate)[0]
             when Op::Svf
-              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : @held_params[v] || regs[@reg[v]] }
               f = op.filter
               MB::Sound::Kernels.svf(Numo::SFloat[regs[@reg[op.a]]], val.(op.cutoff), val.(op.quality), val.(op.gain),
                                      f.type_id, f.instance_variable_get(:@state), f.sample_rate)[0]

@@ -707,7 +707,7 @@ module MB
         # instrument's line twice in a bar carried the cutoff of the sound
         # still playing).
         def standing_value(k)
-          k.session&.landing_turn(k)&.first || k.latest_value
+          k.session&.sound_number(k) || k.latest_value
         end
 
         # Gives knob +k+ +value+: now (its next frame), or into the

@@ -235,6 +235,8 @@ module MB
           @body_handle = body.get_sampler
           @fallback = nil
           @latency = nil
+          @cycle = nil
+          @settings_seen = nil # (Plan.settings_generation the program holds)
           @out = nil
           @out_views = {}
           # (reused every block; dropouts-2)
@@ -257,6 +259,18 @@ module MB
 
           compile
         end
+
+        # Reads the loop's numbers again as its nodes have them now: a track's
+        # container gave them cells (Session::Container#adopt_keyed), which a
+        # program compiled at the numbers wouldn't follow.  Before the loop
+        # plays (it starts at rest).
+        def cells_attached!
+          compile unless @fallback
+        end
+
+        # True if +node+ is on the loop: its output comes around again, so a
+        # level on it is loop gain.
+        def on_loop?(node) = node.equal?(@variable) || @cycle&.key?(node) || false
 
         # Turns latency compensation off after building, for loops with
         # nothing to compensate (#delay's plain feedback loops: a delay, a
@@ -401,7 +415,9 @@ module MB
         # scripts and specs, or warns and builds the fallback in live mode
         # (MB::Sound.live_error).
         def compile
-          @program = Compiler.new(self, @variable, @body, compensate: @compensate, sustain: @sustain).program
+          compiler = Compiler.new(self, @variable, @body, compensate: @compensate, sustain: @sustain)
+          @program = compiler.program
+          @cycle = compiler.cycle
           @sustain_ops = @program.params.grep(Plan::Loop::Op::SustainParam)
           @input_ops = @program.inputs
           @param_ops = @program.params
@@ -409,6 +425,7 @@ module MB
           @params = Array.new(@param_ops.length)
           @values = {}.compare_by_identity
           @delays = Array.new(@program.rings.length)
+          @settings_seen = Plan.settings_generation
 
         rescue Plan::Unsupported => e
           message, label = FeedbackLoop.unsupported_message(e)
@@ -478,6 +495,11 @@ module MB
             @complex_parts[i] = (@ring_zeros ||= {})[count] ||= Numo::SFloat.zeros(count)
           end
 
+          unless @settings_seen == Plan.settings_generation
+            @settings_seen = Plan.settings_generation
+            @program.refresh_settings
+          end
+
           @param_ops.each_with_index do |op, i|
             next if op.is_a?(Plan::Loop::Op::SustainParam) # (set below)
 
@@ -487,7 +509,8 @@ module MB
             # Tee) or a param's node: fix-batch-1106, a biquad allpass's
             # quality 1.2 and 1.2.constant differed by -50 dB, the loop's
             # pitch latency unwrapping to another period at the double)
-            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray)
+            # (a knob's as its exact number, as one written in its place)
+            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || op.constant.is_a?(Knob::Reader)
             @params[i] = v
             @values[op.dst] = v
           end
@@ -824,8 +847,9 @@ module MB
 
         # Finds the loop's nodes and describes them (see FeedbackLoop#compile).
         class Compiler
-          # The compiled Plan::Loop::Program.
-          attr_reader :program
+          # The compiled Plan::Loop::Program, and the nodes on the loop (those
+          # that depend on its variable), by identity.
+          attr_reader :program, :cycle
 
           def initialize(loop, variable, body, compensate:, sustain: false)
             @loop = loop

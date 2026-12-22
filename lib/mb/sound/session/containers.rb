@@ -136,6 +136,8 @@ module MB
           # shape)
           @saved_written = @mismatches = @gone_keys = @uneven = nil
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
+          @kit = nil
+          @loops = nil # (the feedback loops of the graph being adopted)
           @shown = @defined = nil # (while it prints: container_printer.rb)
         end
 
@@ -281,7 +283,8 @@ module MB
         # What the container holds of its sound, for #restore_sound: its
         # routes, each cell's numbers and declaration, and which of the
         # track's knobs are cells, with what TrackKnobs noted for its panel
-        # (not the knobs' values: those are turns, with their own undo).
+        # (not the knobs' values: those are turns, with their own undo; but a
+        # switch's place in its list, #rechoose).
         def sound_state
           noted = Arrangement::TrackKnobs.noted(@session, @name)
           @lock.synchronize {
@@ -289,7 +292,7 @@ module MB
             @entries.each_value do |e|
               k = e.knob
               c = k&.cell or next
-              cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec] if c.container.equal?(self)
+              cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil] if c.container.equal?(self)
             end
             { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
           }
@@ -311,15 +314,15 @@ module MB
           Arrangement::TrackKnobs.restore_noted(state[:noted])
           # (a knob of the user's that the refused patch took for its panel)
           state[:owned].each { |k, c| k.cell = nil if c.nil? && k.cell&.container.equal?(self) }
-          state[:cells].each do |k, (c, written, defined, next_written, base, spec)|
+          state[:cells].each do |k, (c, written, defined, next_written, base, spec, place)|
             k.cell = c unless k.cell.equal?(c)
             c.written = written
             c.defined = defined
             c.next_written = next_written
             c.base = base
             next if !specs || k.spec.equal?(spec)
-            pr = spec.param
-            k.respec(range: pr.range, curve: pr.curve, unit: pr.unit, default: pr.default, description: pr.description)
+            k.land_spec(spec)
+            k.start_at(place) if place
           end
           self
         end
@@ -528,6 +531,7 @@ module MB
 
           order = Container.walk(roots)
           synths = order.grep(MB::Sound::Synth)
+          @kit ||= order.any? { |n| n.is_a?(MB::Sound::Drums::Kit) } # (its voices build as they play: #list_unplaced!)
           inside = {}.compare_by_identity
           # (a Synth built outside a container, a console player's: its
           # lanes stay as they are; changing a built Synth's lanes under its
@@ -550,18 +554,25 @@ module MB
         # at its place (`lp4` after the voice's `lp4` is `lp4[1]`), so a
         # track's chain after its synth (`synth { ... }.lp4(3000)`) has
         # cells of its own: before, both read the voice's.
-        def past_lanes(keys, taken)
+        #
+        # +apart+ numbers the channel copies of one call apart, as format 37
+        # did here by accident (#legacy_paths!).
+        def past_lanes(keys, taken, apart: false)
           return keys if taken.empty?
           used = taken.to_set
+          done = {}.compare_by_identity
           keys.map { |n, k|
-            next [n, k] unless used.include?(k) && !(n.respond_to?(:named?) && n.named?)
+            if !apart && (twin = Container.channel_twin(n, done))
+              next [n, done[twin]]
+            end
+            next [n, done[n] = k] unless used.include?(k) && !(n.respond_to?(:named?) && n.named?)
             place, _, leaf = k.rpartition('/')
             word = leaf.sub(/\[\d+\]\z/, '')
             i = leaf[/\[(\d+)\]\z/, 1].to_i
             i += 1 while used.include?(Container.normal([place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')))
             nk = [place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')
             used << nk
-            [n, nk]
+            [n, done[n] = nk]
           }
         end
 
@@ -771,7 +782,7 @@ module MB
         # number, the same knob, the same map node, or both a signal
         # (nothing to turn).
         def same_reading?(a, b)
-          return a == b if a.nil? || b.nil? || a.is_a?(Numeric) || b.is_a?(Numeric)
+          return a == b unless a.respond_to?(:sample) && b.respond_to?(:sample)
 
           ka = GraphNode::Declared.knob_of(a)
           kb = GraphNode::Declared.knob_of(b)
@@ -920,9 +931,7 @@ module MB
 
         # The value knob +k+ has in the sound the next line changes: the one
         # a line before it queued to land with its own, else its latest.
-        def sound_value(k)
-          @session.landing_turn(k)&.first || k.latest_value
-        end
+        def sound_value(k) = @session.sound_number(k)
 
         # Forgets the routes the latest build (its paths +seen+) doesn't
         # have, but for the entries the block keeps (a voice of the same kit
@@ -1115,11 +1124,22 @@ module MB
           return unless legacy?
 
           list = legacy_keys_for(order)
-          after ? list = past_lanes(list, @old_lanes) : @old_lanes.concat(list.map(&:last))
+          after ? list = past_lanes(list, @old_lanes, apart: true) : @old_lanes.concat(list.map(&:last))
           old = list.to_h { |n, k| [n, k] }.compare_by_identity
           map = {}
-          keys.each { |n, k| map[Container.normal(old[n])] ||= k if old[n] }
+          keys.each { |n, k|
+            o = old[n] && Container.normal(old[n]) or next
+            # (a sum's levels number by number, #slot_moves: another sum, in
+            # the chain after the voices, may have had the same key)
+            # (both of a chain's channels, whose shared level has one slot,
+            # by their keys, which no voice has)
+            if n.is_a?(GraphNode::Strip) && !(after && !@old_lanes.include?(o)) then map["#{o}/offset"] ||= "#{k}/offset"
+            else map[o] ||= k
+            end
+          }
           slot_moves(order, old, keys).each { |o, n| map[o] ||= n }
+          # (before the renames: a sum of the code's may take a gone node's name)
+          inside_builders!(order, keys, old)
           renames = []
           @lock.synchronize {
             # (one map per build, the first node of an old key winning: a
@@ -1155,8 +1175,7 @@ module MB
             }.to_set
             renames.each { |from, to| @saved_written[to] = @saved_written.delete(from) if @saved_written&.key?(from) }
           }
-          rename_permutation(renames)
-          inside_builders!(order, keys, old)
+          rename_permutation(one_line_each(renames))
         end
 
         # { old path => path } of the numbers inside written sums
@@ -1183,6 +1202,7 @@ module MB
             n.sources.each do |port, x|
               a = affine_root(x) or next
               param = yield(n, port)
+              next if param.nil? && words.equal?(Container) && !Routes.input_levels?(n, port)
               roots << [a, "#{key}/#{param || port}", param ? 'amount' : 'level']
             end
           end
@@ -1219,7 +1239,7 @@ module MB
 
           @lock.synchronize { (@gone_keys ||= Set.new).merge(gone) }
           lost = @lock.synchronize {
-            @saved.to_a.select { |name| gone.any? { |g| name.start_with?("#{@name}/#{g}/") } }.each { |name| @saved.delete(name); @saved_written&.delete(name) }
+            @saved.to_a.select { |name| !@legacy_translated&.include?(name) && gone.any? { |g| name.start_with?("#{@name}/#{g}/") } }.each { |name| @saved.delete(name); @saved_written&.delete(name) }
           }
           lost.each do |name|
             k = @session.knob_named(name.to_sym) or next
@@ -1251,7 +1271,7 @@ module MB
           return if names.empty?
 
           track = @session.arrangement.tracks[@name]
-          kit = track&.patch && Arrangement::InstrumentPatch.entry_of(track.patch)&.kind == :kit
+          kit = @kit || (track&.patch && Arrangement::InstrumentPatch.entry_of(track.patch)&.kind == :kit)
           heads = kit ? paths.map { |q| q.to_s[/\A[^\/]+/] }.uniq : []
           names.each do |n|
             k = @session.knob_named(n.to_sym) or next
@@ -1269,6 +1289,24 @@ module MB
           @lock.synchronize { (@gone_keys || []).any? { |g| rel.start_with?("#{g}/") } } && translate(rel) == rel
         end
         public :gone?
+
+        # +renames+ without the lines after the first that go to one name (the
+        # two channels of a sum, which format 37 named apart): one that held
+        # another value is listed.
+        def one_line_each(renames)
+          leaving = renames.map(&:first)
+          renames.group_by(&:last).flat_map { |to, list|
+            held = @session.knob_named(to.to_sym) unless leaving.include?(to)
+            first = held || @session.knob_named(list[0][0].to_sym)
+            extra = held ? list : list.drop(1)
+            extra.each do |from, _|
+              k = @session.knob_named(from.to_sym) or next
+              not_placed!(from.to_sym, k.typed_text, k.latest_value, why: "was for one channel of #{to}, which both share now") unless first && same?(k.latest_value, first.latest_value)
+              @session.forget_knobs([from.to_sym])
+            end
+            list - extra
+          }
+        end
 
         # Renames Session knobs by +renames+ ([[from, to], ...]) all at
         # once, through names of their own first, so a swap or a chain of
@@ -1309,6 +1347,7 @@ module MB
         # parameter reached, by their own keys.
         def adopt_keyed(keys, replan:, order: nil)
           panel_readers(order) if order
+          @loops = order&.grep(GraphNode::FeedbackLoop)
           done = {}.compare_by_identity
           split = per_channel(keys)
           split_names(keys, split, done)
@@ -1318,7 +1357,7 @@ module MB
             kind = node.named? ? :named : :role
             node.declared.each_value do |d|
               path = "#{key}/#{d.name}"
-              d.option? ? adopt_option(node, d, path, kind) : adopt_param(node, d, path, kind, done, replan, split)
+              d.option? ? adopt_option(node, d, path, kind, split) : adopt_param(node, d, path, kind, done, replan, split)
             end
             note_aliases(node, key)
             if node.is_a?(GraphNode::BuilderSection)
@@ -1344,12 +1383,14 @@ module MB
             node.container_path = Name.join(@name, key)
             adopt_map(node, key, node.named? ? :named : :role, done, replan, split)
           end
+          @loops&.each(&:cells_attached!)
+          @loops = nil
         end
 
         # An option of +node+ at +path+: a cell stepping through its choices
         # (GraphNode::Declared's `option`), unless the node can't change it
         # (no writer) or holds a value that isn't one of them.
-        def adopt_option(node, d, path, kind)
+        def adopt_option(node, d, path, kind, split = {})
           return unless d.writer && (@inner || overriding?)
 
           v = node.declared_value(d.name)
@@ -1357,6 +1398,8 @@ module MB
           param = d.param_for(node)
           choices = param.range
           return unless choices.is_a?(Array) && choices.length > 1 && (at = choices.index(v))
+
+          return note(path, :per_channel, nil, node, d) if split[node]&.include?(d.name)
 
           note_candidate(path)
           given = ->(x) {
@@ -1398,7 +1441,7 @@ module MB
           keys.each do |node, _|
             next if channel_copies(node).empty?
 
-            names = node.declared.each_value.filter_map { |d| d.name if !d.option? && per_channel?(node, d.name) }
+            names = node.declared.each_value.filter_map { |d| d.name if per_channel?(node, d.name) }
             split[node] = names unless names.empty?
           end
           split
@@ -1415,7 +1458,7 @@ module MB
             nodes = list.map(&:first).uniq(&:__id__)
             next if nodes.length < 2
 
-            ports = nodes.flat_map { |n| n.declared.each_value.filter_map { |d| d.name unless d.option? } + (n.respond_to?(:sources) ? n.sources.keys : []) }.uniq
+            ports = nodes.flat_map { |n| n.declared.keys + (n.respond_to?(:sources) ? n.sources.keys : []) }.uniq
             ports.each do |port|
               walked = {}.compare_by_identity
               next if nodes.map { |n| numbers_at(n, port, walked) }.uniq.length == 1
@@ -1428,8 +1471,11 @@ module MB
         # The numbers the code wrote at parameter or input +port+ of +n+: one,
         # or those of the arithmetic there (noted in +walked+).
         def numbers_at(n, port, walked)
-          v = n.declared.key?(port) ? slot_value(n, port) : n.sources[port]
+          v = if n.declared.key?(port) then slot_value(n, port)
+              elsif n.respond_to?(:sources) then n.sources[port]
+              end
           return [v.to_f] if v.is_a?(Numeric)
+          return [v] unless v.respond_to?(:sample) # (a switch's choice, a tempo length)
           if (a = affine_root(v))
             consts = []
             terms = []
@@ -1642,6 +1688,9 @@ module MB
           end
 
           names ||= Hash.new(0)
+          # (wires that come around a feedback loop: their levels together are
+          # its gain, so they share what is left up to 1)
+          gains = @loops.nil? || @loops.empty? ? {} : terms.select { |src, *| @loops.any? { |l| l.on_loop?(src) } }.to_h { |t| [t[1..2], (slot_number(t[1], t[2]) * t[3]).abs] }
           terms.each do |src, n, nm, f|
             word = Container.source_word(src)
             i = names[word]
@@ -1672,13 +1721,30 @@ module MB
             next if slot_taken?([n, nm, f], ap)
 
             amt = v * f
-            ap_param = input ? Container.level_param(amt) : Container.span_param(param, amt)
+            around = gains[[n, nm]]
+            ap_param = input || around ? Container.level_param(amt, most: around ? around + [1.0 - gains.values.sum, 0.0].max / gains.length : 2.0) : Container.span_param(param, amt)
             o = take_override(ap, late: ->(x) { cell(ap, ap_param, with_number(ap, x), kind, base: amt) })
             ak = cell(ap, ap_param, o.nil? ? amt : with_number(ap, o), kind, base: o.nil? ? nil : amt)
             next if ak.nil?
+            loop_gain!(ak, ap_param) if around
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
           end
+        end
+
+        # Keeps level +k+ on a feedback loop within +param+'s range: past 1
+        # what comes around grows without end.  A set saved before these
+        # turned (live knobs M5) may hold more, which was never heard.
+        def loop_gain!(k, param)
+          most = param.range.end.to_f
+          return if spec_of(k).range.end <= most
+          was = sound_value(k)
+          @session.respec_sound(k, range: param.range, default: param.default)
+          return if was.abs <= most
+          @session.hold_sound(k, was.clamp(param.range.begin.to_f, most))
+          # (another instrument starts at its own number anyway)
+          return if Arrangement::TrackKnobs.resetting?
+          not_placed!(k.name, number(was, k), was, why: "is a level inside a feedback loop, which goes to #{number(most, k)} (more would grow without end)")
         end
 
         # [knob, factor, exposed] of the cell the twin of strip +n+'s level
@@ -1804,8 +1870,8 @@ module MB
 
         # A level's declaration (a wire into a sum on an audio input): 0..2,
         # widened to hold +level+ (-2..2 for a wire subtracted).
-        def self.level_param(level)
-          m = [2.0, level.abs].max
+        def self.level_param(level, most: 2.0)
+          m = [most, level.abs].max
           MB::Sound::Param.declare(:level, ((level < 0 ? -m : 0.0)..m).at(level))
         end
 
@@ -1843,7 +1909,7 @@ module MB
           # too; his answer, live knobs M3b)
           node.input_strip! if @inner && node.respond_to?(:input_strip!) && !affine_root(node.sources[:input])
           node.sources.each do |input, src|
-            next if node.declared.key?(input)
+            next if node.declared.key?(input) || !Routes.input_levels?(node, input)
             a = affine_root(src) or next
             next if done.key?(a)
             adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true)
@@ -2075,6 +2141,22 @@ module MB
           Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
         end
 
+        # Switch +k+ takes the list of another class's switch at its path (an
+        # instrument whose `filter` is another filter): what it held by word
+        # where the new list has it, else the code's choice (at +written+).
+        # Each sound's nodes follow it while it holds their list
+        # (Knob#deliver_to): its words aren't the others'.
+        def rechoose(k, param, written)
+          list = param.range
+          spec = spec_of(k)
+          at = ->(v) { v.is_a?(Numeric) && list.index(spec.choice(v))&.to_f || written }
+          c = k.cell
+          held, c.written, c.defined = [sound_value(k), c.written, c.defined].map(&at)
+          c.next_written = same?(c.written, written) ? nil : written
+          @session.respec_sound(k, range: list, default: list[written.round])
+          @session.hold_sound(k, held)
+        end
+
         # A new build's declaration +param+ for an existing cell +k+ of
         # another kind (an instrument whose decay is a tempo length where
         # the last one's was in seconds, or the other way): the knob takes
@@ -2083,7 +2165,9 @@ module MB
         # with item 8's length cells).
         def retype(k, param, written)
           old = spec_of(k).param
-          return if param.nil? || old.nil? || param.type == old.type
+          return if param.nil? || old.nil?
+          return rechoose(k, param, written) if param.choices? && old.choices? && param.range != old.range
+          return if param.type == old.type
 
           p = Container.widened(param, written)
           @session.respec_sound(k, range: p.range, curve: p.curve, unit: p.unit, default: p.default)

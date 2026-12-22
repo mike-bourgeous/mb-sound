@@ -801,6 +801,9 @@ module MB
           @lock.synchronize {
             @spec = spec
             [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
+            next unless @deliveries
+            @delivered = nil # (another list's nodes may follow it now: #takes_list?)
+            wake
           }
           self
         end
@@ -1041,7 +1044,7 @@ module MB
             (@deliveries ||= ObjectSpace::WeakMap.new)[node] = name
           }
           v = latest_value
-          node.deliver_setting(name, delivered_value(v)) if v.is_a?(Numeric)
+          node.deliver_setting(name, delivered_value(v)) if v.is_a?(Numeric) && takes_list?(node, name)
           @lock.synchronize { @delivered = nil if @delivered != v; wake }
           self
         end
@@ -1060,7 +1063,17 @@ module MB
           @delivered = v
           x = delivered_value(v)
           list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
-          list.each { |node, name| deliver_one(node, name, x) }
+          list.each { |node, name| deliver_one(node, name, x) if takes_list?(node, name) }
+        end
+
+        # True if +node+'s setting +name+ has the choices this knob holds now.
+        # Two sounds may have other lists at one path (an instrument whose
+        # `filter` is another filter): each one's nodes follow the knob while
+        # it holds theirs, the one heard until the other lands.
+        private def takes_list?(node, name)
+          return true unless @spec.choices?
+          d = node.respond_to?(:declared) ? node.declared[name] : nil
+          d.nil? || !d.option? || d.param_for(node).range == @spec.param.range
         end
 
         # (this runs in the Session's knob walk, before any player: an error

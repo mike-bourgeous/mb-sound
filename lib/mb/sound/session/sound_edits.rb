@@ -31,9 +31,11 @@ module MB
         # The Specs a track's new patch gives knobs its sound has already
         # (+specs+: { knob => Spec }; the knobs named +names+ in +session+):
         # kept here while the patch builds and until its turns are queued
-        # (#start_ahead), so the sound playing keeps its own.  +outer+ is
-        # the one it stands in for on its thread, or nil.
-        SpecsAhead = Data.define(:session, :names, :specs, :outer)
+        # (#start_ahead), so the sound playing keeps its own.  +held+ ({ knob
+        # => number }) is what a switch holds in the new sound's list
+        # (#hold_sound).  +outer+ is the one it stands in for on its thread,
+        # or nil.
+        SpecsAhead = Data.define(:session, :names, :specs, :held, :outer)
 
         # Undo subject of a live cable that leaves with its sound
         # (#drop_cables), by its path: its knob and place before and after.
@@ -493,7 +495,7 @@ module MB
         # `env/decay` takes seconds.  Returns the SpecsAhead.
         def start_ahead(names)
           Thread.current[:mb_sound_specs_ahead] =
-            SpecsAhead.new(session: self, names: names.to_set, specs: {}.compare_by_identity, outer: Thread.current[:mb_sound_specs_ahead])
+            SpecsAhead.new(session: self, names: names.to_set, specs: {}.compare_by_identity, held: {}.compare_by_identity, outer: Thread.current[:mb_sound_specs_ahead])
         end
 
         # Ends +ahead+ (#start_ahead).
@@ -517,6 +519,20 @@ module MB
           specs_ahead&.specs&.[](k) || landing_turn(k)&.[](2) || k.spec
         end
 
+        # Knob +k+ holds +value+ in the sound being built, in its Spec there: a
+        # switch's choice in the new list (Container#rechoose).
+        def hold_sound(k, value)
+          a = specs_ahead
+          a&.specs&.key?(k) ? a.held[k] = value : k.start_at(value)
+        end
+
+        # The number knob +k+ has in the sound the lines so far made (see
+        # #sound_spec): held in the one being built, landing with one that
+        # waits, else its latest.
+        def sound_number(k)
+          specs_ahead&.held&.[](k) || landing_turn(k)&.first || k.latest_value
+        end
+
         # The SpecsAhead of the patch building on this thread for this
         # Session, or nil.
         def specs_ahead
@@ -529,7 +545,7 @@ module MB
         # knob keeps the number it has.
         def land_specs(time = nil)
           specs = specs_ahead&.specs or return
-          specs.keys.each { |k| turn_with_sound(k, landing_turn(k)&.first || k.latest_value, time) if specs.key?(k) }
+          specs.keys.each { |k| turn_with_sound(k, sound_number(k), time) if specs.key?(k) }
         end
 
         # Turns knob +k+ to +value+ (a number in the new sound's unit) as
@@ -540,7 +556,7 @@ module MB
         def turn_with_sound(k, value, time = nil)
           spec = sound_spec(k)
           spec = nil if spec.equal?(k.spec)
-          specs_ahead&.specs&.delete(k)
+          specs_ahead&.then { |a| a.specs.delete(k); a.held.delete(k) }
           time ||= landing_turn(k)&.[](1)
           time = time ? time.to_r : launch_time(LaunchPoint::NONE, [], default: nil)
           smooth = time.nil? && idle? ? 0 : nil

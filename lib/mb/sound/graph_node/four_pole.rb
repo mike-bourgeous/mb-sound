@@ -33,7 +33,9 @@ module MB
             if MB::Sound::Filter::FourPole.needs_saturation?(@filter.drive_mode, @filter.self_oscillate?)
               node = node.aclip(MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE, Float::INFINITY)
             end
-            @drive = node.get_sampler
+            # (a knob's own reader as it is, as the cutoff's: a plan or loop
+            # reads it as its number)
+            @drive = node.is_a?(Knob::Reader) ? node : node.get_sampler
             check_rate(@drive)
           }
         option :mode, -> { MB::Sound::Filter::FourPole::LADDER_MODES }, role: :tone, place: { filter: 0 }, description: 'What the filter passes: low, band, or high, 2 or 4 poles',
