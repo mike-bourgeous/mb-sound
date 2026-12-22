@@ -139,9 +139,24 @@ module MB
         def with(entry, settings)
           return entry if settings.empty?
 
-          settings = normalize(entry, settings)
+          settings = numbers_in_db(entry, normalize(entry, settings))
           check_ranges(entry, settings)
           entry.copy(given: Library.deep_freeze(merge(entry.given, settings)))
+        end
+
+        # +settings+ (nested, normalized) with each Decibels given for a
+        # setting in dB as its dB (`weight: 3.db` is 3), as the knob holds it
+        # (Drums::KitSettings.number); a level's Decibels stays the gain it is.
+        def numbers_in_db(entry, settings)
+          return settings unless settings.any? { |_, v| v.is_a?(Hash) && v.any? { |_, x| x.is_a?(MB::Sound::Decibels) } }
+          params = entry.copy(given: {}).params
+          settings.to_h { |voice, v|
+            next [voice, v] unless v.is_a?(Hash)
+            [voice, v.to_h { |k, x|
+              unit = params[Session::Name.join(voice, k)]&.unit
+              [k, x.is_a?(MB::Sound::Decibels) && unit == 'dB' ? MB::Sound::Drums::KitSettings.number(x, unit) : x]
+            }]
+          }
         end
 
         # Raises ArgumentError for a numeric setting of +settings+ (nested,
