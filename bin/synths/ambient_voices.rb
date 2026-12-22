@@ -337,6 +337,29 @@ module MB::Sound
       },
     },
 
+    wind_harp: {
+      about: 'A harp the wind plays: one string per key, no fingers, its harmonics waking and fading as the gusts rise and drop. ' \
+             'Velocity and the mod wheel or aftertouch are the strength of the wind: calm stays on the low harmonics, a gale ' \
+             'whistles up high',
+      tags: %i[pad strings weather airy evolving],
+      voices: 6,
+      knobs: {
+        wind: [0.3, 0.0..1.0, 'Strength of the wind: 0 a breath on the lowest harmonics, 1 a gale on the high ones'],
+        gusts: [0.5, 0.0..1.0, 'How much the wind comes and goes'],
+        decay: [2.5, 0.1..15.0, 'Seconds the string rings: short is airy, long is glassy'],
+        attack: [1.2, 0.01..10.0, 'Attack in seconds'],
+        release: [2.5, 0.05..15.0, 'Release in seconds'],
+      },
+      level: 0.266,
+      build: ->(v, k) {
+        gust = drift(0.3, range: -1..1, jitter: 0.4) + drift(1.3, range: -0.35..0.35)
+        w = (k[:wind] * (0.5 + 0.6 * v.velocity) + ambient_lean(v) * 0.6 + gust * k[:gusts] * 0.45).aclip(0.02, 1.2)
+        string = noise.resonate(WIND_HARP_MODES, v.freq, decay: k[:decay], beat: 0.4, normalize: false, spread: 0.7) * (k[:decay] ** -0.5 * 0.012)
+        chosen = string.filter(:bandpass, cutoff: (v.freq * (1 + w * 7)).aclip(40, 14000), quality: 1.4)
+        (chosen + string * 0.12) * (0.35 + w) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
