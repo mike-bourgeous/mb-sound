@@ -206,7 +206,7 @@ module MB
               next if same?(cell.defined, b) && !Variants.edited?(k, session)
               # (a tempo length's cell holds whole notes; a plain number
               # there doesn't load)
-              settings[leaf] = k.spec.param&.type == :duration ? MB::Sound::Session::Container.length(cell.defined) : cell.defined
+              settings[leaf] = k.spec.param&.type == :duration ? MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize) : cell.defined
             end
           end
           return nil if settings.empty? && own.empty?

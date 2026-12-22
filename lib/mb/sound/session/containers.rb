@@ -78,7 +78,7 @@ module MB
               # (a tempo length's cell keeps whole notes, and `turn` takes
               # lengths only: as a plain number it was refused, and
               # house_bass after acid kept acid's 7.n2 decay)
-              v = Sequence::Duration.new(Rational(v).rationalize(Rational(1, 1_000_000))) if v.is_a?(Numeric) && k.spec.param&.type == :duration
+              v = Sequence::Duration.new(v.to_f.rationalize) if v.is_a?(Numeric) && k.spec.param&.type == :duration
               session.turn_with_sound(k, v, time)
             end
             self
@@ -833,6 +833,9 @@ module MB
             k = e.knob
             c = k&.cell
             next unless c && c.container.equal?(self)
+            # (a knob this line dropped, a kit's voice its clip doesn't
+            # play: nothing to turn; its raise lost the line's undo step)
+            next if seen.include?(e.path) && !@session.knob_named(k.name).equal?(k)
             next if done[k] && seen.include?(e.path)
             done[k] = true if seen.include?(e.path)
             now = sound_value(k)
@@ -1945,7 +1948,6 @@ module MB
           @containers_lock = Mutex.new
           @containers = {}
           @container_tracks = Set.new
-          @sound_turns = ObjectSpace::WeakMap.new # (changes by identity: #turn_with_sound)
         end
         private :init_containers
 

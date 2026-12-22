@@ -1585,12 +1585,13 @@ module MB
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
         # frame: a held value (with the knob's declick glide) or the node
-        # it followed.  +knob+ is the one it was when the restore was made,
-        # for one that has left the Session since: the undo of a new
-        # instrument takes out the knobs it made at once, and the graph
-        # playing to the bar still reads them.
+        # it followed.  +knob+ is the one it was when the restore was made:
+        # it may have left the Session since (the undo of a new instrument
+        # takes out the knobs it made at once, and the graph playing to the
+        # bar still reads them), and a knob a later line made by its name
+        # isn't the undo's.
         def restore_knob(name, state, knob = nil)
-          k = knob_named(name) || knob || knob!(name)
+          k = knob || knob!(name)
           return if state.nil?
           frame = @landing_frame || @frame
           if state.mode == :follow
@@ -1612,8 +1613,11 @@ module MB
 
         # Puts the knob back to before +original+ at +time+.
         def restore_knob_change(subject, original, time)
+          state = original.before
           k = knob_named(subject.name)
-          change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, original.before, k) }
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
+          c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
+          c
         end
       end
     end

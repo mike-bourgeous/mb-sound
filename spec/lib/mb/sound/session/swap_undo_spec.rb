@@ -151,6 +151,17 @@ RSpec.describe('undo of an instrument swap', :aggregate_failures) do
       expect(values(s).slice(*want.keys)).to eq(want)
     end
 
+    it "keeps the new instrument's panel when its line is typed twice" do
+      %w[init ladder_lead acid].each do |name|
+        want = alone("track :lead, seq(C3).n4.loop, L.inst.#{name}", 'bg :lead')
+        s = session
+        run(s, 'track :lead, seq(C3).n4.loop, L.inst.pulse_bass', 'bg :lead')
+        quick(s, name, name)
+        130.times { s.process_buffer }
+        expect(values(s).slice(*want.keys)).to eq(want)
+      end
+    end
+
     it 'turns nothing early: the sound playing keeps its numbers to the bar' do
       s = session
       run(s, 'acid', 'bg :lead')
@@ -178,7 +189,7 @@ RSpec.describe('undo of an instrument swap', :aggregate_failures) do
     heard = [%w[ladder_lead], %w[acid ladder_lead acid ladder_lead]].map { |names|
       s = session
       MB::Sound.seed(1)
-      quick(s, *names)
+      quick(s, *names, blocks: 0) # (none rendered: a glide would be heard)
       MB::Sound.seed(1)
       quick(s, 'bg :lead', blocks: 0)
       Numo::DFloat.hstack(Array.new(20) { s.process_buffer[0].dup })
@@ -193,5 +204,43 @@ RSpec.describe('undo of an instrument swap', :aggregate_failures) do
     run(s, 'track(:lead) { |c| c.synth { |v| v.hz.saw.lp4(v.env(0.01, 0.1, 0.7, 0.2) * 900 + 200) } }')
     run(s, 'turn :"lead/env/attack", 0.2')
     expect(s.knob_named(:"lead/lp4/cutoff/env/attack").latest_value).to eq(0.2)
+  end
+
+  # The track's line in the saved set.
+  def saved(s) = MB::Sound::GraphIO.dump(s.arrangement, name: 'swap_undo')[/^track :lead.*/]
+
+  it 'prints an instrument plain when it is put on again after an undo' do
+    [['bg :lead'], []].each do |start|
+      s = session
+      run(s, 'track :lead, seq(C3).n4.loop, L.inst.acid', *start)
+      2.times { run(s, 'track :lead, seq(C3).n4.loop, L.inst.ladder_lead', 'undo') }
+      run(s, 'track :lead, seq(C3).n4.loop, L.inst.ladder_lead')
+      expect(saved(s)).to end_with(':ladder_lead')
+      k = s.knob_named(:"lead/cutoff")
+      expect([k.latest_value, k.cell.written, k.cell.defined]).to eq([700.0, 700.0, 700.0])
+    end
+  end
+
+  it 'gives lines typed after an undo, in its bar, their own numbers' do
+    block = 'track(:lead) { |c| c.synth { |v| v.hz.saw.lp4(500) * v.env(0.05, 0.1, 0.7, 0.2) } }'
+    [[%w[ladder_lead], [block], %w[undo init acid], 'acid'], [%w[acid], %w[ladder_lead], %w[undo ladder_lead], 'ladder_lead'],
+     [%w[acid], %w[house_bass], %w[undo house_bass], 'house_bass']].each do |first, landed, typed, last|
+      fresh = session
+      run(fresh, "track :lead, seq(C3).n4.loop, L.inst.#{last}", 'bg :lead')
+      s = session
+      run(s, "track :lead, seq(C3).n4.loop, L.inst.#{first[0]}", 'bg :lead')
+      run(s, *landed.map { |l| l.include?('(') ? l : "track :lead, seq(C3).n4.loop, L.inst.#{l}" })
+      quick(s, *typed)
+      130.times { s.process_buffer }
+      expect(values(s).slice(*values(fresh).keys)).to eq(values(fresh)), typed.inspect
+    end
+  end
+
+  it "keeps a kit's edit through its line typed again in a scene without that voice, and undo" do
+    s = session
+    run(s, "track :lead, grid(16, kick: 'x...', snare: '..x.').loop, L.kit.tr909", "scene :a, lead: grid(16, kick: 'x...').loop", "scene :b, lead: grid(16, kick: 'x...', snare: '..x.').loop",
+        'go :b', 'turn :"lead/snare/env[1]/sustain", 0.8', 'go :a')
+    run(s, "track :lead, grid(16, kick: 'x...').loop, L.kit.tr909", 'undo')
+    expect(s.knob_named(:"lead/snare/env[1]/sustain").latest_value).to eq(0.8)
   end
 end
