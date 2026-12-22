@@ -448,7 +448,7 @@ module MB
         # follows), journaled as undoing it; +c+ points to the new change.
         def reissue_change(c, time)
           follows = c.follows && current_issue(c.follows)
-          c.cable.wait! if c.cable && !c.cable.attached?
+          c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable && !c.cable.attached?
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
                               follows: follows, &c.action)
           c.reissued.carries = c.carries

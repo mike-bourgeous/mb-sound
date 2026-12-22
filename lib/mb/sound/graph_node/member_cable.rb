@@ -247,22 +247,21 @@ module MB
           # follow cost +37% a block at 16 and 32 voices and made 30
           # objects a lane a block, a minor GC every ~100 blocks; this one
           # +17-30% and about none).
-          def prepare!(fade_in: true, locked: nil)
+          #
+          # With +again+ (a canceled change issued again), the landing adds
+          # the lanes missing here: the voices there are now may be out of
+          # the set, or a build that doesn't play, and others come back with
+          # an undo before the bar.  (Those built from now on come through
+          # #prepare_more, also while the cable lands.)
+          def prepare!(fade_in: true, locked: nil, again: false)
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
-            @lock.synchronize { @prepared = list }
-            wait!
-            list.length
-          end
-
-          # Waits to land with no lanes prepared: a canceled change issued
-          # again.  The landing prepares them, for the voices there are then.
-          # (Prepared as it was issued, it landed on none, or on a build
-          # that didn't play, when its track had been out of the set or its
-          # code was run again and undone.)
-          def wait!
+            @lock.synchronize {
+              @prepared = list
+              @again = again
+            }
             @knob.cable_waiting(self)
-            self
+            list.length
           end
 
           # Lets go of the lanes prepared for a landing that won't come: the
@@ -305,7 +304,8 @@ module MB
               @prepared = nil
               @lanes = []
               was
-            } || prepare_all(fade_in)
+            }
+            list = @again && list ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
             @knob.cable_done(self)
             list.each do |l|
               commit_lane(l, inside: inside)
@@ -539,10 +539,14 @@ module MB
             found
           end
 
-          # (every lane's new nodes, one fresh Notes per lane)
-          def prepare_all(fade_in)
+          # (every lane's new nodes, one fresh Notes per lane; not those of
+          # the lanes in +except+)
+          def prepare_all(fade_in, except: [])
+            have = except.to_h { |l| [[l.root[0].__id__, l.root[1]], true] }
             notes = {}.compare_by_identity
             @lanes_of.call.filter_map { |node, pname, stream, rate, synth|
+              next if have.key?([node.__id__, pname])
+
               prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
             }
           end

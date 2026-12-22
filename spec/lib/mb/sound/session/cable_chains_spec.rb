@@ -219,12 +219,13 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     4.times { s.process_buffer }
     expect(readers.()).to eq(0)
 
-    # (a `cancel` and its undo: it waits again, and its landing prepares it)
+    # (a `cancel` and its undo: it waits again, for the voices there are now)
     later.()
     s.cancel_queued(path, kind: :wire_param)
     expect([k.waiting_cables.length, readers.()]).to eq([0, 0])
     run(s) { undo }
-    expect([k.waiting_cables.length, readers.()]).to eq([1, 0])
+    expect(k.waiting_cables.length).to eq(1)
+    expect(readers.()).to be > lanes
 
     # (that one canceled in its turn)
     run(s) { redo! }
@@ -277,6 +278,36 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       expect(cables).to eq(1)
       expect(plain.map { |b| b.abs.max }.max).to be > 0.01
       expect(sound).to eq(plain), rerun ? 'run again and undone' : 'out of the set'
+    end
+  end
+
+  # (the voices of a build under way are in no list yet)
+  it 'reaches the voices being built as it lands, wired once or issued again' do
+    path = :"lead/amp_env/decay"
+    [false, true].product([1, 7]).each do |again, lane|
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      code = proc { track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) } } }
+      run(s) { track(:lead, seq(MB::Sound::C3).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) } }; bg :lead }
+      4.times { s.process_buffer }
+      s.wire_param(path, :velocity, 0.2, start_time: 1r)
+      if again
+        s.cancel_queued(path, kind: :wire_param)
+        run(s) { undo }
+      end
+      # (the bar, at block 375, passes on another thread once the re-run has
+      # built lane +lane+)
+      built = -1
+      container = s.container_track(:lead)
+      allow(container).to receive(:wire_member_cables).and_wrap_original do |original, *args|
+        original.call(*args)
+        Thread.new { 400.times { s.process_buffer } }.join(20) if (built += 1) == lane
+      end
+      run(s, &code)
+      expect(built).to be >= lane
+      lanes = s.knob_named(path).cables.sum { |c| c.lanes.length }
+      expect(lanes).to eq(container.synths.sum { |y| y.lanes.length }), "#{again ? 'issued again' : 'wired once'}, landed after lane #{lane}: #{lanes} lanes"
     end
   end
 
