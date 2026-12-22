@@ -182,6 +182,8 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
   # An instrument or a kit that is its own synth: [what the track plays,
   # a path in it, a value, what its cell holds].
   WHOLE_TURNS = {
+    'a melodic 808' => [->(c) { MB::Sound.bass808(c, :trap_808, settle: 40) }, 'bass808/decay', 0.4, 0.4],
+    'a boom' => [->(c) { MB::Sound.boom(c, :impact) }, 'boom/drop', 0.5, 0.5],
     "a kit's accent" => [->(c) { MB::Sound.tr909(c, map: { kick: [57, 64], snare: [60] }) }, 'tr909/accent', 18.db, 18.db.to_f],
     "a library kit's velocity curve" => [MB::Sound::L.kit.tr808, 'tr808/velocity_curve', :midi, 1.0],
   }.freeze
@@ -216,6 +218,14 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
       play(s, 3)
       expect(s.knob_named(name)&.latest_value || was).to be_within(1e-12).of(was)
     end
+  end
+
+  it "says why a part a 0 leaves out doesn't turn" do
+    s = session
+    run(s) { track(:x, SOURCE_RIFF) { |c| bass808(c, :clean_808) }; bg :x, SOURCE_RIFF }
+    play(s, 2)
+    expect { run(s) { turn :'x/bass808/cutoff', 500 } }.to raise_error(ArgumentError, /cutoff: 0 leaves it out/)
+    expect { run(s) { turn :'x/bass808/level', 0.5 } }.to raise_error(ArgumentError, /after the voices/)
   end
 
   # A clip plays its flams early by their spacing, so the grace comes before

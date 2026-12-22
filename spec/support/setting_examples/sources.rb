@@ -48,5 +48,11 @@ SettingStates.example('MB::Sound::Drums::Repeats', 'new', silent: { 'new/repeat_
 SettingStates.example('MB::Sound::Drums::Flams', 'new') { |v| MB::Sound::Drums::Flams.new(v.trigger, -1.constant, spacing: 0.02).ping(300, decay: 0.05) }
 SettingStates.without('MB::Sound::GraphNode::LoopPlayer', 'new', 'each setting is a rebuild') { |v| MB::Sound::GraphNode::LoopPlayer.new(SettingStates.tone_sample.with(bpm: 120)) }
 SettingStates.without('MB::Sound::GraphNode::RegionPlayer', 'new', 'each setting is a rebuild') { |v| MB::Sound::GraphNode::RegionPlayer.new([[SettingStates.tone_sample, 0]]) }
+SettingStates.example('MB::Sound::Bass808', 'bass808', silent: %w[tone click keytrack].to_h { |n| ["bass808/#{n}", SettingStates::STRIKE] }.merge('bass808/release' => 'too little of it is left under the voice\'s own envelope')) { |v| MB::Sound::Bass808.voice(v, MB::Sound::Bass808.settings(:trap_808, settle: 40, drive_track: -3, keytrack: -2)) }
+SettingStates.example('MB::Sound::Boom', 'boom', 
+                      silent: %w[click click_tone].to_h { |n| ["boom/#{n}", SettingStates::STRIKE] },
+                      leaves: %w[punch punch_time curve decay sub_decay rumble_decay].to_h { |n| ["boom/#{n}", 'a boom rings on for seconds from where the turn left it'] }) { |v|
+  MB::Sound::Boom.voice(v.trigger, v.freq, MB::Sound::Boom.settings(:trailer, below: 0.4))
+}
 SettingStates.example('MB::Sound::Drums::Kit', 'tr808', after: :track, silent: { 'tr808/accent' => SettingStates::STRIKE },
                       leaves: { 'tr808/velocity_curve' => 'inside .oversample a strike is read before the turn back' }) { |c| MB::Sound.tr808(c, map: { kick: [57, 64] }) }

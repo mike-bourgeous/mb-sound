@@ -86,9 +86,11 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   # family's sweep spec for its own).  Builders with no `param` lines at all
   # (chorus, compress, ping_pong ...) are in the census only: the sweep
   # writes their lines, which brings them here.
+  # Builders that are one call of another builder, whose section has their
+  # settings (`struck(c, :bar)` is a resonate a note: :"lead/resonate/decay").
+  PASSED_ON = %w[MB::Sound::Struck].freeze
+
   PENDING_BUILDERS = %w[
-    MB::Sound::Bass808
-    MB::Sound::Boom
     MB::Sound::GraphNode::Chebyshev
     MB::Sound::GraphNode::DbShaper
     MB::Sound::GraphNode::Phaser
@@ -98,7 +100,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     MB::Sound::GraphNode::TapeEcho
     MB::Sound::GraphNode::TornWoofer
     MB::Sound::Sample::Lofi
-    MB::Sound::Struck
   ].freeze
 
   def self.builders
@@ -111,7 +112,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   end
 
   it 'every builder with declared settings makes them live, or is pending' do
-    left = self.class.builders.reject { |_, live| live }.keys.sort
+    left = self.class.builders.reject { |_, live| live }.keys.sort - PASSED_ON
     expect(left - PENDING_BUILDERS).to eq([]), "#{(left - PENDING_BUILDERS).inspect}: give their settings a BuilderSection"
     expect(PENDING_BUILDERS - left).to eq([]), "#{(PENDING_BUILDERS - left).inspect}: live now, take them out of PENDING_BUILDERS"
   end

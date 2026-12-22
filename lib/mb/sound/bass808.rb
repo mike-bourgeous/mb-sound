@@ -53,23 +53,23 @@ module MB
         apply: ->(name, source = nil, **o) { MB::Sound.bass808(source, name, **o) },
         code: ->(e) { "bass808(midi, #{e.name.inspect})" }
 
-      param :decay, 3.0, range: 0.05..30.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB while the note is held (30: about a held tone)'
-      param :release, 0.3, range: 0.005..10.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB after the note ends'
-      param :glide, 0.08, range: 0.0..1.0, unit: 's', description: 'Seconds a slide (or any note that starts while another is held) takes to glide to its pitch (0 jumps)'
-      param :punch, 0.6, range: 0.0..24.0, description: 'How far above the note each strike starts, as a share of its frequency (0.45: the 808 kick\'s pitch sigh; 1: an octave up; 20: a zap from over four octaves up), or an Interval (12.st, 50.cents, 1.oct)'
-      param :sweep, 0.04, range: 0.005..0.5, curve: :exp, unit: 's', description: 'Seconds the strike\'s pitch takes to fall onto the note'
-      param :settle, 0.0, range: -100.0..300.0, unit: 'cents', description: 'Cents the pitch rings sharp after the strike\'s fall, settling onto the note over settle_time (as some 808 samples ring 30-150 cents sharp, then settle)'
-      param :settle_time, 0.6, range: 0.05..3.0, curve: :exp, unit: 's', description: 'Seconds the settle takes to land on the note'
-      param :settle_curve, 30.0, range: 0.0..90.0, unit: 'dB', description: 'Shape of the settle in dB (0: an even fall in cents; 30: eases in fast, then creeps onto the note; 60 and up: most of it at once)'
-      param :drive, 0.5, range: 0.0..1.0, description: 'Drive into the shaper (0: none, 1: 30 dB harder; for :fuzz, how hard it compresses the ring): the harmonics small speakers play'
-      param :drive_track, 0.0, range: -24.0..12.0, unit: 'dB', description: 'dB per octave the drive\'s gain gets above E2 (and loses below it): negative drives high notes less'
-      param :shaper, :fuzz, range: SHAPERS, description: 'The drive stage: :soft (the 808 kick\'s clipper), :triode (a Chebyshev tube curve: second harmonic), :fold (a wavefolder), :fuzz (a dB-curve fuzz) (read when built)'
-      param :cutoff, 700.0, range: 0.0..20000.0, unit: 'Hz', description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 0 for none'
-      param :tone, 0.5, range: 0.0..1.0, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
-      param :click, 0.5, range: 0.0..4.0, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
-      param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
-      param :retrigger, :legato, range: RETRIGGERS, description: 'Which notes strike: :legato (a note that starts while another is held glides there without a strike) or :always (read when built)'
-      param :level, 0.543, range: 0.0..4.0, description: 'Output gain (the presets: the library\'s instrument level, about -12 LUFS on a bass phrase before the master)'
+      param :decay, 3.0, range: 0.05..30.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the ring takes to fall 60 dB while the note is held (30: about a held tone)'
+      param :release, 0.3, range: 0.005..10.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the ring takes to fall 60 dB after the note ends'
+      param :glide, 0.08, range: 0.0..1.0, unit: 's', role: :time, description: 'Seconds a slide (or any note that starts while another is held) takes to glide to its pitch (0 jumps)'
+      param :punch, 0.6, range: 0.0..24.0, role: :pitch, description: 'How far above the note each strike starts, as a share of its frequency (0.45: the 808 kick\'s pitch sigh; 1: an octave up; 20: a zap from over four octaves up), or an Interval (12.st, 50.cents, 1.oct)'
+      param :sweep, 0.04, range: 0.005..0.5, curve: :exp, unit: 's', role: :time, description: 'Seconds the strike\'s pitch takes to fall onto the note'
+      param :settle, 0.0, range: -100.0..300.0, unit: 'cents', role: :pitch, description: 'Cents the pitch rings sharp after the strike\'s fall, settling onto the note over settle_time (as some 808 samples ring 30-150 cents sharp, then settle)'
+      param :settle_time, 0.6, range: 0.05..3.0, curve: :exp, unit: 's', role: :time, description: 'Seconds the settle takes to land on the note'
+      param :settle_curve, 30.0, range: 0.0..90.0, unit: 'dB', role: :shape, description: 'Shape of the settle in dB (0: an even fall in cents; 30: eases in fast, then creeps onto the note; 60 and up: most of it at once)'
+      param :drive, 0.5, range: 0.0..1.0, role: :tone, description: 'Drive into the shaper (0: none, 1: 30 dB harder; for :fuzz, how hard it compresses the ring): the harmonics small speakers play'
+      param :drive_track, 0.0, range: -24.0..12.0, unit: 'dB', role: :tone, description: 'dB per octave the drive\'s gain gets above E2 (and loses below it): negative drives high notes less'
+      param :shaper, :fuzz, range: SHAPERS, role: :shape, tier: :swap, description: 'The drive stage: :soft (the 808 kick\'s clipper), :triode (a Chebyshev tube curve: second harmonic), :fold (a wavefolder), :fuzz (a dB-curve fuzz) (read when built)'
+      param :cutoff, 700.0, range: 0.0..20000.0, unit: 'Hz', role: :tone, description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 0 for none'
+      param :tone, 0.5, range: 0.0..1.0, role: :tone, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
+      param :click, 0.5, range: 0.0..4.0, role: :level, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
+      param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', role: :level, description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
+      param :retrigger, :legato, range: RETRIGGERS, role: :shape, tier: :swap, description: 'Which notes strike: :legato (a note that starts while another is held glides there without a strike) or :always (read when built)'
+      param :level, 0.543, range: 0.0..4.0, role: :level, description: 'Output gain (the presets: the library\'s instrument level, about -12 LUFS on a bass phrase before the master)'
 
       # Seconds a ring takes to fall 60 dB once the other ring is struck.
       CHOKE = 0.004
@@ -148,10 +148,12 @@ module MB
 
         s[:punch] = punch_share(s[:punch])
         t = notes.trigger(legato: retrigger == :legato)
-        t = keytracked(t, notes, s[:keytrack]) if amount?(s[:keytrack])
+        cells = GraphNode::BuilderSection.new(self, :bass808, t)
+        s = live_settings(cells, s)
+        t = keytracked(t, notes, s[:keytrack], cells) if amount?(s[:keytrack])
         freq = notes.hz.glide(s[:glide], legato: true).freq
-        freq = settled(freq, t, s[:settle], s[:settle_time], s[:settle_curve]) if amount?(s[:settle])
-        held = s[:release] + notes.gate * (s[:decay] - s[:release])
+        freq = settled(freq, t, s[:settle], s[:settle_time], s[:settle_curve], cells) if amount?(s[:settle])
+        held = s[:release] + notes.gate * cells.derive(s[:decay], s[:release]) { |d, r| d - r }
 
         # (two rings struck in turn, the one not struck last choked)
         a, b = turns(t)
@@ -160,23 +162,43 @@ module MB
         ring_b = build.kick_body(t * b, freq, decay: choked(held, b), sigh: s[:punch], sweep: s[:sweep])
         body = (ring_a + ring_b) * BODY
 
-        mix = amount?(s[:click]) ? Drums.mix(body, build.kick_click(t, s[:tone], s[:click])) : body
+        mix = amount?(s[:click]) ? Drums.mix(body, build.kick_click(t, s[:tone], s[:click], cells: cells)) : body
         gain = 1
         if amount?(s[:drive])
-          gain = 2**(s[:drive] * DRIVE_OCTAVES)
-          gain = keytracked(gain, notes, s[:drive_track]) if amount?(s[:drive_track])
+          gain = cells.derive(s[:drive]) { |d| 2**(d * DRIVE_OCTAVES) }
+          gain = keytracked(gain, notes, s[:drive_track], cells) if amount?(s[:drive_track])
         end
         out = shape(gain == 1 ? mix : mix * gain, s[:shaper])
         out = out.filter(:lowpass, cutoff: s[:cutoff], quality: CUTOFF_QUALITY) if amount?(s[:cutoff])
-        out.named('808 bass')
+        cells.built(out.named('808 bass'))
+      end
+
+      # The settings of a part that a 0 leaves out, and what goes with it:
+      # { setting => the others only it reads }.
+      PARTS = { keytrack: [], settle: %i[settle_time settle_curve], click: %i[tone], drive: %i[drive_track], cutoff: [] }.freeze
+
+      # +s+ with each number a cell of section +cells+ where settings are
+      # live (GraphNode::BuilderSection#live).
+      def live_settings(cells, s)
+        out = s.dup
+        (KNOB_PARAMS - PARTS.flat_map { |k, rest| [k, *rest] }).each { |n| out[n] = cells.live(n, s[n]) }
+        PARTS.each do |part, rest|
+          if amount?(s[part])
+            [part, *rest].each { |n| n == :drive_track && !amount?(s[n]) ? cells.off(n, 'drive_track: 0 follows no keys') : out[n] = cells.live(n, s[n]) }
+          else
+            [part, *rest].each { |n| cells.off(n, "#{part}: 0 leaves it out") }
+          end
+        end
+        cells.off(:level, "it is applied after the voices: the track's level turns it")
+        out
       end
 
       # +freq+ starting +cents+ sharp at each strike of +t+ and settling
       # onto the note over +time+ seconds along +curve+ dB (on top of the
       # strike's fast pitch fall; a slide doesn't settle again).
-      def settled(freq, t, cents, time, curve)
+      def settled(freq, t, cents, time, curve, cells)
         env = Drums.decay_env(t, time, attack: 0, curve: curve, velocity: false)
-        freq * 2**(env * (cents * CENTS))
+        freq * 2**(env * cells.derive(cents) { |c| c * CENTS })
       end
 
       # +sig+ (already times the drive's gain) through drive stage +shaper+
@@ -202,8 +224,8 @@ module MB
       # +t+ (strikes, or the drive's gain) louder by +db_per_octave+ for
       # each octave the struck note is above KEYTRACK_NOTE (quieter below
       # it; for strikes, a slide keeps the level it was struck at).
-      def keytracked(t, notes, db_per_octave)
-        per = db_per_octave * KEYTRACK_SCALE
+      def keytracked(t, notes, db_per_octave, cells)
+        per = cells.derive(db_per_octave) { |db| db * KEYTRACK_SCALE }
         t * 10**((notes.number - KEYTRACK_NOTE) * per)
       end
 

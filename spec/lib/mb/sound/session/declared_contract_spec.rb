@@ -345,8 +345,11 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
 
     it 'loads an instrument whose sum fed an envelope level, which no class declared then' do
+      # (a boom's settings are the boom's now, live knobs M5: the number the
+      # set turned, how far its punch falls, is inside it, and is listed)
       l = quietly_loaded('trailer')
-      expect(l.container?(:x).mismatches).to eq([])
+      expect(l.container?(:x).mismatches.map(&:path).uniq).to eq([:"x/env[1]/t2_level/punch.level"])
+      expect(cells(l).keys.grep(%r{\Aboom/})).to include('boom/punch').or include(:'boom/punch')
     end
 
     it 'lists what named a node inside a builder, and plays the rest' do
