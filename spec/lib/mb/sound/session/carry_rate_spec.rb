@@ -31,7 +31,7 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
 
   # Blocks of a track of short notes in the voice +from+, with +at+ { block
   # => a voice to run the track with again, or :undo or :redo! }.
-  def play(from, at = {}, voices: 2, count: 940)
+  def play(from, at = {}, voices: 2, count: 940, notes: [[0r, 1/16r, 48, 0.9], [3/16r, 1/16r, 60, 0.5], [1/2r, 1/8r, 50, 0.7], [9/16r, 1/16r, 67, 0.6]])
     MB::Sound.rewind
     MB::Sound.bpm(240)
     MB::Sound.seed(1)
@@ -39,7 +39,7 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
     @sessions << s
     run = ->(&b) { MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&b) } }
     synth = ->(c, voice) { c.synth(voices: voices, seed: 3, &voice) }
-    clip = MB::Sound.events([0r, 1/16r, 48, 0.9], [3/16r, 1/16r, 60, 0.5], [1/2r, 1/8r, 50, 0.7], [9/16r, 1/16r, 67, 0.6], length: 1r, controls: { cc74: { points: [[0r, 0.2], [1/2r, 0.9]] }, cc75: { points: [[0r, 0.4], [1/2r, 0.6]] } }).loop
+    clip = MB::Sound.events(*notes, length: notes.sum { |n| n[1] } > 1 ? 4r : 1r, controls: { cc74: { points: [[0r, 0.2], [1/2r, 0.9]] }, cc75: { points: [[0r, 0.4], [1/2r, 0.6]] } }).loop
     run.() { track(:lead, clip) { |c| synth.(c, from) }; bg :lead }
     count.times.map { |i|
       case (op = at[i])
@@ -80,6 +80,18 @@ RSpec.describe('a track run again with another rate inside its voice', :aggregat
     expect_same(play(plain, { 50 => fast, 250 => :undo }, voices: 1, count: 850), play(plain, voices: 1, count: 850), 660, 'one voice')
     MB::Sound::Plan.enabled = false
     expect_same(play(plain, { 50 => fast, 250 => :undo }, count: 850), play(plain, count: 850), 660, 'plans off')
+  end
+
+  # (an attack over the bar ended early, or late)
+  it 'goes on with an envelope in progress' do
+    pad = ->(x) { proc { |v| v.hz.sine * over.(v.amp_env(1.4, 0.2, 0.5, 0.2), x) * 0.3 } }
+    notes = [[0r, 7/2r, 48, 0.9]]
+    level = ->(blocks) { blocks[200..340].each_slice(10).map { |l| l.map { |b| b.abs.max }.max } }
+    want = level.(play(pad.(1), notes: notes, count: 341))
+    [[1, 2], [2, 1]].each do |from, to|
+      got = level.(play(pad.(from), { 50 => pad.(to) }, notes: notes, count: 341))
+      expect(got.zip(want).map { |a, b| (a - b).abs }.max).to be < 0.01, "x#{from} to x#{to}: #{got.map { |l| l.round(3) }}, for #{want.map { |l| l.round(3) }}"
+    end
   end
 
   # (a glide counts its samples: at the old rate's count it ended in half
