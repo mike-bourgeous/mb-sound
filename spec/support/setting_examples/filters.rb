@@ -46,3 +46,8 @@ SettingStates.example('MB::Sound::GraphNode::FilterBank', 'filter_bank', after: 
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'bandpass_series') { |v| v.hz.saw.bandpass_series(331, count: 3, ratio: 1.5, width: 3) }
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'peq') { |v| v.hz.saw.peq(400 => 9.db, 1300 => [-9.db, 0.5]) }
 SettingStates.example('MB::Sound::GraphNode::Formant', 'formant') { |v| v.hz.saw.formant(:a, :i, morph: 0.31, shift: 1.3) }
+SettingStates.example('MB::Sound::GraphNode::CurveShaper', 'ease') { |v| v.hz.saw.ease(:sine, in: -0.9..0.8, out: -0.6..0.7) }
+SettingStates.example('MB::Sound::GraphNode::CurveShaper', 'aease') { |v| v.hz.saw.aease(:back, in: -0.8..0.7, overshoot: 0.3, edges: :mirror) }
+SettingStates.example('MB::Sound::GraphNode::DbShaper', 'shape_db') { |v| v.hz.saw.shape_db(-30.db => -24.db, -20.db => -9.db, -12.db => -14.db, mix: 0.7) }
+SettingStates.example('MB::Sound::GraphNode::Chebyshev', 'chebyshev', leaves: [*(2..14).step(2).map { |n| "h#{n}" }, "drive"].to_h { |n| ["chebyshev/#{n}", 'the filter that takes out DC settles from where the turn left it'] }) { |v| v.hz.sine.chebyshev(1, 0.3, 0.21, drive: 0.9) }
+SettingStates.example('MB::Sound::GraphNode::BlendMethods', 'blend', silent: { 'blend/lp4/drive_makeup' => 'the drive is 0' }) { |v| v.hz.saw.blend(0.31, curve: :power) { |s| s.lp4(700, resonance: 0.4) } }

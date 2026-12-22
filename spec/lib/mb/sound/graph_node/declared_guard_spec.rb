@@ -43,7 +43,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
 
   # Not declared yet, by class (live knobs M5's sweep empties this).
   PENDING = YAML.load(<<~YAML).transform_values { |v| v.split.map(&:to_sym) }.freeze
-    MB::Sound::GraphNode::MapNode: curve
+    MB::Sound::GraphNode::DbShaper: point.level
     MB::Sound::Envelope: release_at loop hold sensitivity velocity_range velocity_scale legato octaves retrigger hold_last gate trigger velocity choke lift
     MB::Sound::Notes::Glide: from overshoot shape cycles legato resume marks
     MB::Sound::Tone: wave_type frequency amplitude phase width phase_mod feedback feedback_gain gain reset noise sync sync_ratio soft_sync keep_dc clean free keep_feedback feedback_dc pivot interpolation scan_wrap random_phase start_cycles fm_index seed noise_seed table lock
@@ -98,8 +98,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   PENDING_BUILDERS = %w[
     MB::Sound::Bass808
     MB::Sound::Boom
-    MB::Sound::GraphNode::Chebyshev
-    MB::Sound::GraphNode::DbShaper
     MB::Sound::GraphNode::Phaser
     MB::Sound::GraphNode::Reverb
     MB::Sound::GraphNode::RoomSmash
@@ -115,7 +113,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
       m.name&.start_with?('MB::Sound') && m.singleton_class.include?(MB::Sound::Presettable) && m.preset_family_name && !m.preset_params.empty?
     }.to_h { |m|
       file = m.singleton_methods(false).filter_map { |n| m.method(n).source_location&.first }.concat([Object.const_source_location(m.name)&.first]).compact.uniq
-      [m.name, file.any? { |f| File.file?(f) && File.read(f).include?('BuilderSection.new(') }]
+      [m.name, file.any? { |f| File.file?(f) && File.read(f).include?('BuilderSection.new(') } || (m.respond_to?(:declared) && !m.declared.empty?)] # (or the node declares them itself)
     }
   end
 

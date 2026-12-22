@@ -10,6 +10,12 @@ module MB
         # Crossfade laws #blend takes.
         CURVES = %i[linear power balance].freeze
 
+        # `blend`'s settings (live knobs M5; BuilderSection).
+        extend MB::Sound::Presettable
+        param :mix, 0.5, range: 0.0..1.0, role: :mix, place: 0, description: 'Effect share (0 dry, 1 wet)'
+        param :curve, :linear, range: CURVES, role: :mix, description: 'How the two levels cross'
+        param :compensate, true, role: :time, description: "Delays the dry signal by the effect's own latency"
+
         # Mixes the effect the block builds from this node with the node itself.
         # +mix+ 0 is all dry, 1 all wet.  +mix+ is a number, a knob's name (a
         # Symbol: `knob(:wet)` read per sample), or any node.
@@ -35,13 +41,16 @@ module MB
           raise ArgumentError, "blend curve: is #{CURVES.map(&:inspect).join(', ')} (got #{curve.inspect})" unless CURVES.include?(curve)
 
           amount = BlendMethods.amount(mix)
+          cells = BuilderSection.new(BlendMethods, :blend, self)
+          amount = cells.live(:mix, amount)
           wet = block.call(self)
+          BuilderSection.channels(wet).each { |w| cells.block(w) }
           raise ArgumentError, "blend's block must return the effect (a graph node; got #{wet.class})" unless wet.respond_to?(:sample) || wet.is_a?(Channels)
 
           lag = compensate ? BlendMethods.latency_of(wet, self) : 0
           dry = lag > 0 ? delay(lag.samples) : self
-          dry_gain, wet_gain = BlendMethods.gains(amount, curve)
-          dry * dry_gain + wet * wet_gain
+          dry_gain, wet_gain = [0, 1].map { |i| cells.derive(amount) { |m| BlendMethods.gains(m, curve)[i] } }
+          cells.built(dry * dry_gain + wet * wet_gain)
         end
 
         # +mix+ as a number in 0..1 or a node.
