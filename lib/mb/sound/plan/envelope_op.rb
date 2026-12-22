@@ -59,6 +59,29 @@ module MB
             @envelope.plan_shapes
           end
 
+          # run_envelope's scalars, in its order (fast_plan.c): the config (the
+          # velocity range, legato, and the like, which a turn changes; -1
+          # without a loop), each segment's time, curve, and level, the hold,
+          # and the inputs, where they are numbers.
+          def live_settings
+            c = config
+            [
+              *c[0...9], c.length > 9 ? c[9] : -1,
+              *@times.flat_map.with_index { |t, i| [number(t), number(@curves[i]), number(@levels[i])] },
+              number(@hold),
+              *INPUTS.map { |k|
+                v = @inputs[k]
+                next NIL_VALUES[k] if v.nil?
+                k == :octaves && v.is_a?(Const) ? @envelope.octaves.to_f : number(v)
+              },
+            ]
+          end
+
+          # True for a Value filled with a constant (an Op::Fill, a product
+          # folded to zero by Plan::Fold), which goes to the kernel as a
+          # number.
+          def filled?(v) = v.is_a?(Value) && v.real? && v.op.is_a?(Op::Fill) && v.op.value.real?
+
           # (each segment's shape: Program::Lowering#encode_envelope puts it
           # fourth after the op's five words)
           def live_words
@@ -79,6 +102,15 @@ module MB
               INPUTS.map { |k| val.(@inputs[k]) }, config, shapes
             )
             env[@dst] = out
+          end
+
+          private
+
+          # A Const's number, a filled Value's (as the float its fill
+          # writes), else 0.
+          def number(v)
+            return v.value.to_f if v.is_a?(Const)
+            filled?(v) ? Numo::SFloat[v.op.value.parts[0]][0] : 0.0
           end
         end
       end

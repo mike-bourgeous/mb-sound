@@ -540,25 +540,9 @@ module MB
           # writes, so its runs apply (constants of the patch; see
           # mb_envelope.h).
           def encode_envelope(op)
-            config = op.config
             nseg = op.times.length
-            filled = ->(v) { v.is_a?(Value) && v.real? && v.op.is_a?(Op::Fill) && v.op.value.real? }
-            cval = ->(v) {
-              if v.is_a?(Const)
-                v.value.to_f
-              elsif filled.(v)
-                Numo::SFloat[v.op.value.parts[0]][0]
-              else
-                0.0
-              end
-            }
-            value_reg = ->(v) { filled.(v) ? -1 : value_reg(v) }
-            sc = scalar(
-              *config[0...9], config.length > 9 ? config[9] : -1,
-              *op.times.flat_map.with_index { |t, i| [cval.(t), cval.(op.curves[i]), cval.(op.levels[i])] },
-              cval.(op.hold),
-              *Op::Envelope::INPUTS.map { |k| v = op.inputs[k]; v.nil? ? Op::Envelope::NIL_VALUES[k] : cval.(v) }
-            )
+            value_reg = ->(v) { op.filled?(v) ? -1 : value_reg(v) }
+            sc = settings(op)
             @objects << [op.envelope, op.envelope.plan_state].freeze
             shapes = op.shapes
             words = [OPCODES[:envelope], reg(op.dst), @objects.length - 1, sc, nseg]
