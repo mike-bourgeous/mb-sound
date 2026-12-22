@@ -80,10 +80,11 @@ module MB
         # prepared for it: canceled with it (#drop_queued).  +container+ is the
         # sound whose graph a start (or an undo of one) plays (Sounds), and
         # +waiting+ the starts queued for its player as it landed, where it
-        # stopped it (Undo#started_since).
+        # stopped it (Undo#started_since).  +keeps+ is true for an undo that
+        # leaves what plays or waits (a mute's).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :container, :waiting,
+          :reissued, :sound, :clip, :knob, :cable, :container, :waiting, :keeps,
           keyword_init: true
         )
 
@@ -440,7 +441,7 @@ module MB
         # The queued changes that start a graph of player +name+, or nil for none.
         # (@render_lock held)
         def waiting_starts(name)
-          list = @changes.select { |x| x.subject == name && START_KINDS.include?(x.kind) && (x.starts || x.graph || x.kind != :restore) }
+          list = @changes.select { |x| x.subject == name && START_KINDS.include?(x.kind) && !x.keeps && (x.starts || x.graph || x.kind != :restore) }
           list unless list.empty?
         end
 

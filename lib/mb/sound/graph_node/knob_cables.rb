@@ -115,10 +115,31 @@ module MB
           # or its sound.  Where another cable or a track reads the same LFO
           # (`$l`, or a `$l * 0.5` made earlier), it would play it late, and
           # after a second stop the player (Tee::BranchBufferOverflow).  Called
-          # between spans, with every branch that is read at the same frame.
+          # between spans.  Only what this cable alone reads moves on: a graph
+          # that plays has branches that wait for others on purpose (beside
+          # `.oversample`, `.with_buffer`).
           def catch_up
-            [@source, *@source.graph].each { |n| n.catch_up if n.is_a?(Tee::Branch) }
+            catch_up_from(@source, {}.compare_by_identity)
           end
+
+          # #catch_up for +node+ and what it is made from.
+          def catch_up_from(node, seen)
+            return if seen[node] || !node.respond_to?(:sources)
+            seen[node] = true
+            if node.is_a?(Tee::Branch)
+              tee = node.owner_tee
+              skipped = node.catch_up
+              if tee.branches.length > 1
+                # (another one reads it, so what it is made from is up to date;
+                # or none has, and only what would stop the player moves)
+                node.graph.each { |n| n.catch_up if n.is_a?(Tee::Branch) && n.reader.overflowed? } if skipped == 0
+                return
+              end
+              node = tee
+            end
+            node.sources.each_value { |s| catch_up_from(s, seen) }
+          end
+          private :catch_up_from
 
           # False: a broadcast cable moves the knob's own value, every
           # reader the same (Knob::MemberCable moves each member's).

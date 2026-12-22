@@ -46,6 +46,36 @@ RSpec.describe 'live cables that share a source', :aggregate_failures do
     end
   end
 
+  # (inside, a branch waits for the oversampled one beside it on purpose)
+  it 'leaves a playing sound that a cable follows as it is, muted and unmuted' do
+    # (a plan that fused what the cable reads says so and is made again: not
+    # looked at here)
+    enabled = MB::Sound::Plan.enabled
+    MB::Sound::Plan.enabled = false
+    { oversampled: ->(v) { v.softclip(0.2, 0.5).oversample(4) }, buffered: ->(v) { (v * 1).with_buffer(4096) } }.each do |name, wet|
+      out = [false, true].map { |rests|
+        MB::Sound.rewind
+        s = session
+        sound = 110.hz.saw.then { |v| v * 0.5 + wet.(v) * 0.5 }
+        run(s, -> { bg :y, sound * 0.3 })
+        run(s, -> { wire :b, sound.abs.smooth(0.05), 0.1 })
+        s.process_buffer
+        run(s, -> { level :x, -120.db })
+        play(s, 40)
+        cable = :"b/#{s.knob_named(:b).cables[0].name}"
+        run(s, -> { mute cable }) if rests
+        play(s, 20)
+        run(s, -> { unmute cable }) if rests
+        r = 20.times.map { s.process_buffer[0].dup }
+        s.close
+        r
+      }
+      expect(out[0].zip(out[1]).map { |a, b| (a - b).abs.max }.max).to be < 1e-5, name.to_s
+    end
+  ensure
+    MB::Sound::Plan.enabled = enabled
+  end
+
   it 'plays what was made from a running LFO seconds before it was wired, or waits for a later bar' do
     s = session
     lfo = 1.7.hz.lfo

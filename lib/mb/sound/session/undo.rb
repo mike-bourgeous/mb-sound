@@ -606,6 +606,7 @@ module MB
             list = first = state = later = nil # (this change stays in the redo list: no more graphs with it than #held_inputs counts)
           }
           c.container = sound
+          c.keeps = known && !swaps
           c
         end
 

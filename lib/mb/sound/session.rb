@@ -650,7 +650,7 @@ module MB
         @render_lock.synchronize {
           playing = @mutex.synchronize { @players.each_value.any? { |p| p.name == name && p.current? } }
           @changes.each do |c|
-            next unless c.subject == name
+            next if c.subject != name || c.keeps
             # (a carrying rebuild starts nothing: it only replaces a playing
             # graph, or is dropped)
             playing = true if START_KINDS.include?(c.kind) && c.kind != :restore && !c.split
@@ -686,7 +686,7 @@ module MB
             @players.each_value { |p| after[p.name][0] = p.input if p.current? && wanted.key?(p.name) }
           }
           @changes.each do |c|
-            next unless wanted.key?(c.subject)
+            next if !wanted.key?(c.subject) || c.keeps
             entry = after[c.subject]
             if c.kind == :stop
               entry[0] = nil

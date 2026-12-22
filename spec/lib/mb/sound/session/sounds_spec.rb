@@ -266,6 +266,19 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     expect(s.knobs.keys).to include(:'x/cutoff', :'x/body')
   end
 
+  # (that undo leaves what plays: taken for one that stops it, it had the next
+  # line start nothing)
+  it 'plays an instrument typed while the undo of a `mute` or `solo` waits' do
+    ['mute :x', 'solo :x'].each do |line|
+      s = playing('acid')
+      to_bar(s)
+      run(s, line, 'undo', 'house_bass', blocks: 1)
+      expect(s.queued(:x).map(&:kind)).to eq(%i[restore bg])
+      play(s, 40)
+      expect([heard(s, 'body').nil?, s.muted?(:x), s.soloed?(:x)]).to eq([false, false, false]), line
+    end
+  end
+
   it "takes back what a step changed of a track's flags, and only that" do
     flags = ->(s) { [s.muted?(:x), s.soloed?(:x), s.players.key?(:x)] }
     s = playing('acid')
