@@ -134,17 +134,17 @@ module MB::Sound
       tags: %i[keys piano felt tape soft warm],
       voices: 8,
       knobs: {
-        felt: [0.55, 0.0..1.0, 'Thickness of the felt: 0 bare hammers, 1 a blanket'],
+        felt: [0.7, 0.0..1.0, 'Thickness of the felt: 0 bare hammers, 1 a blanket'],
         decay: [14.0, 0.5..30.0, 'Seconds a held C4 rings (low notes longer, high ones shorter)'],
         beat: [0.3, 0.0..3.0, 'How far each pair of strings is out of tune, in beats per second'],
         action: [0.4, 0.0..1.0, 'The knock of the keys and hammers'],
         wear: [0.4, 0.0..1.0, 'Tape wear: wow, hiss, and a darker top'],
       },
-      level: 0.084,
+      level: 0.125,
       tape: true,
       build: ->(v, k) {
         soft = v.velocity
-        cut = (v.freq * 1.5 + 300) * 2 ** ((1 - k[:felt]) * 2.5 + soft * 2 - 0.8)
+        cut = (v.freq * 1.5 + 300) * 2 ** ((1 - k[:felt]) * 4 + soft * 2 - 2.6)
         damp = 0.22 + ambient_lean(v) * 6
         hammer = ambient_mallet(v, cut.aclip(80, 16000))
         string = ->(freq) { hammer.resonate(FELT_PIANO_MODES, freq, decay: ambient_ring(v, k[:decay], damp: damp), beat: 0, normalize: false) }
@@ -351,13 +351,15 @@ module MB::Sound
         attack: [1.2, 0.01..10.0, 'Attack in seconds'],
         release: [2.5, 0.05..15.0, 'Release in seconds'],
       },
-      level: 0.266,
+      level: 0.32,
       build: ->(v, k) {
         gust = drift(0.3, range: -1..1, jitter: 0.4) + drift(1.3, range: -0.35..0.35)
         w = (k[:wind] * (0.5 + 0.6 * v.velocity) + ambient_lean(v) * 0.6 + gust * k[:gusts] * 0.45).aclip(0.02, 1.2)
         string = noise.resonate(WIND_HARP_MODES, v.freq, decay: k[:decay], beat: 0.4, normalize: false, spread: 0.7) * (k[:decay] ** -0.5 * 0.012)
         chosen = string.filter(:bandpass, cutoff: (v.freq * (1 + w * 7)).aclip(40, 14000), quality: 1.4)
-        (chosen + string * 0.12) * (0.35 + w) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
+        # (the string's own note under whichever harmonics the wind picks)
+        root = string.filter(:lowpass, cutoff: v.freq * 1.2, quality: 0.8) * 0.8
+        (chosen + root) * (0.35 + w) * v.env(k[:attack], 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
       },
     },
 
