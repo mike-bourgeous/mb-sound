@@ -192,6 +192,18 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect([k.latest_value, s.queued.map(&:kind)]).to eq([300.0, [:bg]])
     end
 
+    it 'comes back whole where the hands wired and unwired too, each taken back after it, the last first' do
+      s = playing('acid')
+      run(s, 'wire :"x/cutoff", 0.5.hz.lfo, 0.2.oct')
+      k = knob(s, 'cutoff')
+      run(s, 'house_bass', blocks: 2)
+      ['turn :"x/cutoff/lfo.amount", 0.5', 'unwire :"x/cutoff/lfo"', 'turn :"x/cutoff", 444'].each { |l| MB::Sound::UI.run_line(l, s) }
+      36.times { s.process_buffer }
+      now = -> { [heard(s, 'cutoff').equal?(k), k.latest_value, k.cables.map { |c| c.amount.latest_value.round(6) }] }
+      seen = Array.new(5) { run(s, 'undo'); now.() }
+      expect(seen).to eq([[true, 444.0, []], [true, 300.0, []], [true, 300.0, [0.5]], [true, 300.0, [0.2]], [true, 300.0, []]])
+    end
+
     it 'begins a ramp typed at it where it lands' do
       s = playing('acid')
       run(s, 'house_bass', 'turn :"x/cutoff", 1800, over: 1', blocks: 2)

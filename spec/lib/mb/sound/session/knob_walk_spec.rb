@@ -135,7 +135,7 @@ RSpec.describe('the knob walk', :aggregate_failures) do
     k.set(0.7, frame: s.frame) # (moved while out of the set)
     s.process_buffer
     expect(awake(s)).to eq([])
-    s.put_back_knob(:c, k, nil)
+    s.put_back_knob(:c, k, [])
     s.process_buffer
     expect(k.value).to be > 0.25
     20.times { s.process_buffer }

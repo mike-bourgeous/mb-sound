@@ -900,6 +900,7 @@ module MB
           }
           c.clip = clip
           c.container = container
+          container&.had_start = true
           if carried # (see Undo#revert_step)
             c.carries = carried.old_input
             # (queued: what plays now, or the graph the start it follows plays)

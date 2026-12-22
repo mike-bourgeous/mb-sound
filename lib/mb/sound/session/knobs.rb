@@ -666,7 +666,7 @@ module MB
         # and redo puts them back, as #drop_knobs does the other way.
         def note_made_knobs(names)
           made = names.filter_map { |n| (k = knob_named(n)) && [n, k] }.to_h
-          note_undo_extra(KnobDrop.new(self, made.transform_values(&:sound)), made.transform_values { nil }, made) unless made.empty?
+          note_undo_extra(KnobDrop.new(self, made.transform_values { |k| holders_of(k) }), made.transform_values { nil }, made) unless made.empty?
           made
         end
 
@@ -679,13 +679,15 @@ module MB
         # name => knob or nil }) back where it was (+sounds+: { name => the
         # sound that owns it, nil for the Session }), or takes it out (nil).
         class KnobDrop
+          attr_reader :sounds
+
           def initialize(session, sounds)
             @session = session
             @sounds = sounds
           end
 
           def restore_undo_state(state)
-            state.each { |n, k| k ? @session.put_back_knob(n, k, @sounds[n]) : @session.take_out_knob(n) }
+            state.each { |n, k| k ? @session.put_back_knob(n, k, @sounds[n]) : @session.drop_knob_from(n, @sounds[n]) }
           end
         end
 

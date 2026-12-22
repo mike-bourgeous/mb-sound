@@ -948,6 +948,7 @@ module MB
         kept.each { |n| @session.share_knob(gone.delete(n), change.sound) }
         # (its live cables go with it, but for those the new one took:
         # Container#knob_made)
+        @session.wire_again(change.was, change.sound) if change.sound&.keeps_cables?
         cables = change.sound ? change.was.live_cables.reject { |k, cb| kept.include?(k.name) || change.sound.table[k.name]&.cable(cb.name) } : []
         drop_track_knobs(name, change.unread, change.fresh, gone: gone, cables: cables.map { |k, cb| Session::Name.join(k.name, cb.name) })
       end

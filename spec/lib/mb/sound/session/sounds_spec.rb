@@ -222,6 +222,39 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     end
   end
 
+  it 'means the new instrument, typed while a `stop` or `untrack` of the one before is on its way' do
+    ['untrack :x', 'stop :x, on: :bar'].each do |line|
+      s = playing('acid')
+      to_bar(s)
+      old = knob(s, 'cutoff')
+      run(s, line, 'house_bass', 'turn :"x/cutoff", 777', 'turn :"x/body", 0.3', 'wire :"x/env/attack", :velocity, 0.2', blocks: 1)
+      expect([old.latest_value, knob(s, 'cutoff').latest_value]).to eq([300.0, 777.0]), line
+      run(s, 'bg :x')
+      expect([heard(s, 'cutoff').value, heard(s, 'body').value, heard(s, 'env/attack').cables.map(&:name)]).to eq([777.0, 0.3, [:velocity]]), line
+    end
+  end
+
+  # (what plays and what the track is, and muted or not, after each line)
+  {
+    'a mute in the wait, and both undone' => [['house_bass', 0], ['mute :x', 40], ['undo', 40], ['undo', 40]],
+    'both redone in one bar' => [['house_bass', 0], ['mute :x', 2], ['undo', 0], ['undo', 40], ['redo!', 0], ['redo!', 40]],
+    'a mute while an undo of an instrument waits' => [['house_bass', 40], [:bar], ['undo', 0], ['mute :x', 40], ['undo', 40]],
+    'a mute while its redo waits' => [['house_bass', 40], ['undo', 40], [:bar], ['redo!', 0], ['mute :x', 40], ['undo', 40]],
+  }.each do |what, lines|
+    it "plays the track's own instrument after #{what}, muted as the last line left it" do
+      s = playing('acid')
+      to_bar(s)
+      lines.each { |l, blocks|
+        next to_bar(s) if l == :bar
+        run(s, l, blocks: blocks)
+        next if blocks < 40
+        name = MB::Sound::Arrangement::InstrumentPatch.entry_of(s.arrangement.tracks[:x].patch).name
+        plays = s.ui_graph(:x).graph.grep(MB::Sound::GraphNode::Knob::Reader).any? { |r| r.knob.name == :'x/env_mod' } ? :acid : :house_bass
+        expect([plays, s.muted?(:x)]).to eq([name, lines[..lines.index([l, blocks])].reverse.find { |x, _| x == 'mute :x' || x == 'undo' || x == 'redo!' }&.first.then { |x| x == 'mute :x' || x == 'redo!' }]), l
+      }
+    end
+  end
+
   describe 'a reader outside the sound' do
     # What plays as :pad, all its output :"x/cutoff" / 10000.
     {
@@ -314,6 +347,35 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     expect(gave(s, knob(s, 'cutoff')).uniq.length).to be > 1
     run(s, 'turn :"x/env_mod", 0.0')
     expect(gave(s, knob(s, 'cutoff')).minmax).to all(be_within(0.01).of(400.0))
+  end
+
+  it 'keeps a cable that waits for its bar, too, on the same instrument with other settings' do
+    [[:velocity, 0.3], [2.hz.lfo, 0.2]].each do |source, amount|
+      s = playing('acid')
+      to_bar(s)
+      s.wire_param(:'x/diode/resonance', source, amount, start_time: (s.now + 2).ceil.to_r)
+      run(s, 'track :x, seq(A2, C3, E3).n8.loop, L.inst.acid.with(cutoff: 500)', blocks: 100)
+      c = heard(s, 'diode/resonance').cables[0]
+      expect(c&.name).to eq(source == :velocity ? :velocity : :lfo)
+      expect([c.amount.latest_value, c.amount.sound]).to eq([amount, s.container?(:x)])
+      expect(c.lanes).not_to be_empty if c.member?
+      run(s, 'undo')
+      expect(heard(s, 'diode/resonance').cables.map(&:name)).to eq([c.name])
+    end
+  end
+
+  it 'has the amount of a cable wired by hand, while another waits, on a knob that both keep' do
+    s = playing('acid')
+    s.bind_cc(:'x/env_mod', 74)
+    to_bar(s)
+    before = s.knobs.keys
+    run(s, 'house_bass', blocks: 2)
+    run(s, 'wire :"x/env_mod", 2.hz.lfo, 0.2', 'turn :"x/env_mod/lfo.amount", 0.1', hand: true, blocks: 2)
+    k = heard(s, 'env_mod')
+    expect(k.cables.map { |c| c.amount.latest_value }).to eq([0.1])
+    run(s, 'unwire :"x/env_mod/lfo"', hand: true, blocks: 2)
+    [s.knobs, s.heard_view { s.knobs }].each { |l| expect(l.keys.grep(/lfo.amount/)).to eq([]) }
+    expect(before).to include(:'x/env_mod')
   end
 
   it 'has a knob that stays for another track with its cable, whose amount turns, saves, and undoes' do
@@ -489,6 +551,22 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
       play(s, 36)
       expect(knob(s, 'cutoff').latest_value).to eq(200.0)
       expect(knob(replay(take.to_ruby), 'cutoff').latest_value).to eq(200.0)
+    end
+
+    it 'from before they said so give a line typed right on a landing to the sound that lands, as they did' do
+      s = session
+      take = MB::Sound::Take.new(session: s)
+      b = MB::Sound::Take.console_binding
+      type = ->(code) { MB::Sound::Session.with_context(session: s) { quiet { take.line(code, b) } } }
+      type.('track :x, seq(A2, C3, E3).n8.loop, L.inst.acid')
+      type.('bg :x')
+      to_bar(s)
+      type.('track :x, seq(A2, C3, E3).n8.loop, L.inst.house_bass')
+      at = s.journal.changes.select { |e| e.kind == :bg }.last.lands.pos
+      play(s, 1) until s.now >= at
+      type.('turn :"x/cutoff", 800')
+      play(s, 36)
+      expect(knob(replay(take.to_ruby.sub(/^ *hands: true,\n/, '')), 'cutoff').latest_value).to eq(800.0)
     end
 
     it 'from before they said so turn the sound heard, as they did' do

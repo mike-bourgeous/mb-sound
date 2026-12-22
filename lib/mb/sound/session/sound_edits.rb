@@ -180,7 +180,7 @@ module MB
                 next if live.empty?
 
                 before = k.cables_state
-                change(:unwire_param, k.name, nil, data: { cables: live.map(&:name) }) { |_t| live.each { |cb| k.remove_cable(cb.name) } }
+                change(:unwire_param, k.name, nil, data: { cables: live.map(&:name) }, knob: k) { |_t| live.each { |cb| k.remove_cable(cb.name) } }
                 note_undo_extra(k, before, k.cables_state.reject { |cb, _, _| live.include?(cb) })
                 drop_knobs(cable_amounts(live))
                 removed.concat(live.map { |cb| Name.join(k.name, cb.name) })
@@ -273,6 +273,21 @@ module MB
           Name.join(k.name, cname)
         end
 
+        # The `wire` lines that wait for their bar on +was+'s knobs wait on those of
+        # +sound+ too, the same instrument with other settings, which keeps the
+        # cables (Container#knob_made copies those there).  In the running
+        # command, once +sound+'s voices are built.
+        def wire_again(was, sound)
+          list = with_render_lock { @changes.select { |c| c.kind == :wire_param && c.knob && c.cable && was.table[c.knob.name].equal?(c.knob) } }
+          list.each do |c|
+            k = sound.table[c.knob.name] or next
+            d = c.entry.data
+            wire_param(k.name, c.cable.member? ? c.cable.word : c.cable.origin, d[:amount], curve: d[:curve], start_time: c.time)
+          rescue ArgumentError
+            next # (no voice of the new settings reads it)
+          end
+        end
+
         # A live member-to-member cable (live knobs M4; see
         # GraphNode::Knob::MemberCable): per-note source +word+ (:velocity,
         # :keytrack, :aftertouch) of each voice moves parameter +path+
@@ -325,7 +340,9 @@ module MB
           decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
           param = MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve])
           kept = knob_named(aname)
-          kept && !kept.implicit ? [kept, param] : [knob(aname, nil, own: k.sound, param: param), nil]
+          return [kept, param] if kept && !kept.implicit
+          a = knob(aname, nil, own: k.sound, param: param)
+          [a && k.sound ? own_amount(a, k) : a, nil]
         end
 
         # The amount knob an earlier cable left, as the undo of a `wire` line
@@ -493,7 +510,7 @@ module MB
           k, cb, cname = cable_at(path)
           command("unwire #{path.inspect}") {
             before = k.cables_state
-            change(:unwire_param, k.name, start_time, data: { cable: cname }) { |_t| k.remove_cable(cname) }
+            change(:unwire_param, k.name, start_time, data: { cable: cname }, knob: k) { |_t| k.remove_cable(cname) }
             note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
             # (one that plays on until a later bar keeps its amount's knob)
             drop_knobs(cable_amounts([cb])) unless start_time && start_time > now
@@ -519,7 +536,7 @@ module MB
           time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
           command("#{word} #{full.inspect}") {
             before = k.cables_state
-            change(:cable_on, k.name, time, data: { cable: cb.name, on: !!on }) { |_t| cb.muted = !on }
+            change(:cable_on, k.name, time, data: { cable: cb.name, on: !!on }, knob: k) { |_t| cb.muted = !on }
             note_undo_extra(k, before, before.map { |c, o, d, m| c.equal?(cb) ? [c, !!on, d, !on] : [c, o, d, m] })
           }
           "#{word} #{full.inspect}: #{on ? 'on' : 'off'}, amount #{cb.amount_text}#{on ? '' : ' kept'}"

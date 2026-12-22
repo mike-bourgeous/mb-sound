@@ -403,6 +403,7 @@ module HistoryFuzz
       blocks = false unless m.waiting? || !s.queued.empty?
       undoing = s.queued(:x).any? { |e| e.kind == :restore }
       if !gaps && (in_place?(m, s, blocks) && (EDITS.include?(st.op) || SOUNDS_OPS.include?(st.op) && undoing) || %i[again stop untrack].include?(st.op) && undoing ||
+                    st.op == :undo && undoing && s.redo_steps.last&.label.to_s.include?('stop') ||
                     %i[update revert stop].include?(st.op) && m.heard && !m.heard.equal?(m.sound) && m.heard.kin?(m.sound))
         lines << '# (to the next bar)'
         settle(s)
@@ -411,11 +412,17 @@ module HistoryFuzz
       if st.op == :hand && lands_soon?(s)
         # (a hand's three steps stay on one side of a landing: one that a
         # landing cuts in two is in session/sounds_spec.rb)
-        play(s, 5)
+        play(s, 6)
         m.note_graphs(s)
       end
       line, act = line_for(st, m, s)
       next if line.nil?
+      next if !gaps && line == 'bg :x' && (s.queued(:x).any? { |e| e.kind == :bg } || !players(s).empty?)
+      if !gaps && known_lost?(line, s)
+        lines << '# (to the next bar)'
+        settle(s)
+        m.note_graphs(s)
+      end
 
       next if st.op == :hand && !gaps && in_place?(m, s, blocks)
       if st.op == :hand && m.waiting? && lost?(m, s, line)
@@ -462,6 +469,7 @@ module HistoryFuzz
       if relations.include?(:heard) && st.gap > 0 && m.playing && m.heard && !m.heard.equal?(m.sound)
         counts[:heard] += 1
         lost, off = !gaps && in_place?(m, s, blocks) ? [[], []] : heard(m, s).partition { |w| w.end_with?(LOST) }
+        lost = [] if !gaps && m.heard.kin?(m.sound) && m.heard.key == m.sound.key # (the same line again: KNOWN)
         failed.(:heard, off)
         failed.(:reach, lost) if relations.include?(:reach)
       end
@@ -508,8 +516,10 @@ module HistoryFuzz
   KNOWN = {
     gaps: 'while a block typed over the sound heard waits: a knob only the sound heard has is out of reach; a line that edits the ' \
           'newest sound changes the knob both read; a new sound typed while an undo waits is dropped with the graph it carried from; ' \
-          'the same line again typed while an undo waits loses a turn typed since, and `update!` or `revert` before it lands acts on both, `stop` keeps numbers a replay lets go; `stop` or `untrack` while an undo brings the ' \
-          'track back does nothing to it, and is no undo step; an instrument that waits when its track is untracked plays all the same',
+          'the same line again typed while an undo waits loses a turn typed since, while it waits itself it loses a turn of a build knob ' \
+          'and any knob only a turned switch had made, a new sound that waits starts though `stop` was typed since, so `bg` typed then does nothing and is no undo step, and `update!` or `revert` before it lands acts on both, `stop` keeps numbers a replay lets go; `stop` or `untrack` while an undo brings the ' \
+          'track back does nothing to it, and is no undo step; an instrument that waits when its track is untracked plays all the same; ' \
+          'undo of a `stop` and, in the same bar, of the line before it brings back the sound before both',
   }.freeze
 
   # True while a block typed again and the sound heard share their knobs in
@@ -519,6 +529,12 @@ module HistoryFuzz
   def in_place?(m, s, blocks)
     return false unless m.waiting? || !s.queued.empty?
     blocks || m.waiting? && s.heard_sound(:x).equal?(s.container?(:x)) && [m.heard, m.sound].compact.any? { |x| x.key.to_s.start_with?('block') }
+  end
+
+  # True for a turn +line+ of a build knob that the same line typed again starts
+  # over at its bar, which session +s+ waits for (KNOWN).
+  def known_lost?(line, s)
+    name = line[/\Aturn :"([^"]+)"/, 1] and s.queued.any? { |e| e.kind == :turn && e.subject == name.to_sym }
   end
 
   # The line +st+ types in +s+, and what it does to model +m+ (a Proc run

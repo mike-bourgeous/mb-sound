@@ -119,6 +119,9 @@ module MB
         # knob lock guards it.)
         attr_reader :table
 
+        # True once a start of a graph built with it was queued (Session#add).
+        attr_accessor :had_start
+
         # +after+ is the sound the track has when it gets this one: a controller
         # a knob of its name follows comes along, and with +cables+ (the same
         # instrument with other settings) its live cables do (#knob_made).
@@ -129,6 +132,7 @@ module MB
           @name = name.to_sym
           @inner = inner
           @table = {}
+          @had_start = false
           @wanted = nil # (see #wants)
           @lines = nil # (see #take_lines)
           @after = after
@@ -175,6 +179,9 @@ module MB
           @after = nil
           take_in!
         end
+
+        # True for the same instrument as the one before it, with other settings.
+        def keeps_cables? = @keeps_cables
 
         # True while it is built, before its line is accepted (#made!).
         def aside? = !@after.nil?

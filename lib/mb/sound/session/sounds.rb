@@ -82,8 +82,9 @@ module MB
         HandLine = Data.define(:at)
 
         # What a line of a take from before instruments had knobs of their own
-        # means: as a HandLine, the sound heard, whose knobs every line moved then,
-        # and the newest for a knob only that has.
+        # means: the sound heard, whose knobs every line moved then (the one that
+        # lands right on it included: the two shared them), and the newest for a
+        # knob only that has.
         OldLine = Data.define(:at)
 
         # The sound that names under track +owner+ mean here (see the module), a
@@ -97,7 +98,8 @@ module MB
           case at
           when nil then @containers[owner]
           when :typed then typed_sound(owner)
-          when HandLine, OldLine then sound_at(owner, at.at, before: true)
+          when HandLine then sound_at(owner, at.at, before: true)
+          when OldLine then sound_at(owner, at.at)
           else sound_at(owner, at)
           end
         end
@@ -106,10 +108,13 @@ module MB
         # monitor or cue copy), or the newest while none plays.
         def heard_sound(owner) = @heard_sounds[owner] || @containers[owner]
 
-        # The sound a typed line means: track +owner+'s newest while that waits
-        # for its start or nothing plays, else the one heard (they differ where
-        # the start was canceled).
-        def typed_sound(owner) = sound_waiting?(owner) && sound_start(owner).nil? ? heard_sound(owner) : @containers[owner]
+        # The sound a typed line means: track +owner+'s newest, but the one heard
+        # where the newest had a start and it was canceled.  (One given while a
+        # `stop` or `untrack` is on its way has had none yet.)
+        def typed_sound(owner)
+          c = @containers[owner]
+          c&.had_start && sound_waiting?(owner) && sound_start(owner).nil? ? heard_sound(owner) : c
+        end
 
         # The sound track +owner+ plays at timeline position +time+, with what
         # waits to land by then (+before+: before then).
@@ -374,16 +379,36 @@ module MB
           k
         end
 
-        # Takes the knob +name+ means here out of its table.  Returns [knob, the
-        # sound that had it or nil], or nil if there is none.
+        # Takes the knob +name+ means here out.  Returns [knob, the sounds that had
+        # it (none: the Session's own)], or nil if there is none.
         def take_out_knob(name)
-          owner = sound_owner(name)
-          c = owner && sound_meant(owner)
+          k = knob_named(name) or return nil
+          holders = holders_of(k)
+          drop_knob_from(name, holders)
+          [k, holders]
+        end
+
+        # The sounds that have knob +k+: its own, and the one before while the two
+        # share it (#share_knob).
+        def holders_of(k)
+          return [] if k.sound.nil?
+          @knob_lock.synchronize { [k.sound, *@walked_sounds].uniq(&:__id__).select { |c| c.table[k.name].equal?(k) } }
+        end
+
+        # Takes knob +name+ out of +holders+ (#take_out_knob).
+        def drop_knob_from(name, holders)
           @knob_lock.synchronize {
             @knob_generation += 1
-            next [c.table.delete(name), c] if c&.table&.key?(name)
-            (k = @knobs.delete(name)) && [k, nil]
-          }&.tap { |_, c| @names.release(name) if c.nil? }
+            holders.empty? ? @knobs.delete(name) : holders.each { |c| c.table.delete(name) } && nil
+          } and @names.release(name)
+        end
+
+        # A new knob +a+, the amount of a cable on knob +k+, is in every sound that
+        # has +k+.
+        def own_amount(a, k)
+          holders = holders_of(k)
+          @knob_lock.synchronize { holders.each { |c| c.table[a.name] = a }; @knob_generation += 1 }
+          a
         end
 
         # Knob +k+ stays as the Session's while the track of its sound is out
@@ -391,17 +416,19 @@ module MB
         # +sound+'s again once that is back.
         def keep_knob(k)
           k.sound = nil
-          put_back_knob(k.name, k, nil)
+          put_back_knob(k.name, k, [])
         end
 
         def own_again(k, sound) = k.sound ? k : own_knob(k, sound)
 
-        # Puts back what #take_out_knob took: knob +k+ as +name+ in +sound+ (nil:
-        # the Session's own).  Nothing if the name is another knob's by now.
-        def put_back_knob(name, k, sound)
-          return if @knob_lock.synchronize { (sound ? sound.table : @knobs).key?(name) }
-          return if sound.nil? && !@names.claim(name, :knob)
-          @knob_lock.synchronize { (sound ? sound.table : @knobs)[name] = k; @knob_generation += 1 }
+        # Puts back what #take_out_knob took: knob +k+ as +name+ in the sounds
+        # +holders+ (none: the Session's own).  Nothing where the name is another
+        # knob's by now.
+        def put_back_knob(name, k, holders)
+          tables = holders.empty? ? [@knobs] : holders.map(&:table)
+          return if @knob_lock.synchronize { tables = tables.reject { |t| t.key?(name) } }.empty?
+          return if holders.empty? && !@names.claim(name, :knob)
+          @knob_lock.synchronize { tables.each { |t| t[name] = k }; @knob_generation += 1 }
         end
 
         # --- other tracks' readers ------------------------------------------
