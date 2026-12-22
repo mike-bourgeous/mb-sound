@@ -47,14 +47,27 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
     expect((render(patch, cells: true) - render(patch, cells: false)).abs.max).to be < 1e-3
   end
 
-  # (a script's later #at or #gain would change the filter's LFO too)
-  { 'another range' => ->(l) { l.at(0.2..0.9) }, 'a level' => ->(l) { l.at(0.5) }, 'a gain' => ->(l) { l.gain(0.001) },
-    'a gain node' => ->(l) { l.at(3.hz.lfo.at(0.0001..0.001)) } }.each do |what, reader|
-    it "gives a reader after the voices #{what} of its own" do
-      shared = ->(c) { l = lfo.(); voices.(c) { l } * reader.(l) }
-      apart = ->(c) { voices.(c) { lfo.() } * reader.(lfo.()) }
-      [true, false].each { |planned| expect((render(shared, cells: true, planned: planned) - render(apart, cells: false)).abs.max).to be < 1e-3 }
+  # (it is still a Tone: the last #at and #gain win for every reader, as in a script)
+  { 'another range' => ->(l) { l.at(0.2..0.9) }, 'a gain, then a range' => ->(l) { l.gain(0.5).at(0.2..0.9) }, 'two ranges' => ->(l) { l.at(100..200).at(0.2..0.9) },
+    'a wave' => ->(l) { l.at(0..1).square }, 'a range, then a gain' => ->(l) { l.at(0.2..0.9).gain(0.5) }, 'a gain node' => ->(l) { l.at(3.hz.lfo.at(0.0001..0.001)) } }.each do |what, reader|
+    it "plays as a script does with #{what} given after the voices" do
+      patch = ->(c) { l = lfo.(); voices.(c) { l } * reader.(l) }
+      script = render(patch, cells: false)
+      [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
     end
+  end
+
+  # (one voice: its range is the filter's knob and cable)
+  it 'has its range for one voice and an effect behind it, and refuses another range by the knob that has it' do
+    patch = ->(c) { l = lfo.(); voices.(c, 1) { l }.lp4(l) }
+    script = render(patch, cells: false)
+    [true, false].each { |planned| expect((render(patch, cells: true, planned: planned) - script).abs.max).to be < 1e-3 }
+
+    [->(l) { l.at(0.2..0.9) }, ->(l) { l.at(0.5) }, ->(l) { l.gain(0.5) }].each do |reader|
+      expect { render(->(c) { l = lfo.(); voices.(c, 1) { l } * reader.(l) }, cells: true) }.to raise_error(ArgumentError, %r{already drives x/lp4/cutoff.*make a second LFO})
+    end
+    same = ->(c) { l = lfo.(); voices.(c, 1) { l }.lp4(l.at(400..1200)) }
+    expect((render(same, cells: true) - script).abs.max).to be < 1e-3
   end
 
   # (a plan that fused the oscillator before its port was used ran it twice)

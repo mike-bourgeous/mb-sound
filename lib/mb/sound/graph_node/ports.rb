@@ -97,7 +97,7 @@ module MB
             port_setup
             # (a voice's plan made before may have fused this node: with a
             # port in use it computes in frames that every reader shares)
-            Plan.changed(self, structure: true)
+            Plan.changed(self, structure: :port)
           }
         end
 

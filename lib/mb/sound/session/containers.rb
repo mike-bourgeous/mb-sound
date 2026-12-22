@@ -126,6 +126,7 @@ module MB
           @seen = nil
           @last_seen = []
           @comparing = nil
+          @lanes_from = nil # (#adopt_lane)
           @cables = []
           @same_sound = false
           @saved = Set.new
@@ -508,8 +509,15 @@ module MB
         # nodes read the same cells, matched by build order (the same
         # recorded calls in the same order; a lane of another shape raises,
         # the guard over the library's synths).
-        def adopt_lane(synth, outputs, idx, replan: false)
+        #
+        # +made+ is Tone.serial before the first of several lanes was built:
+        # an oscillator made before it (`l = 2.hz.lfo.at(400..1200)` outside
+        # the voices) is every lane's, so it keeps its range (#tone_cable).
+        # While lane 0 is adopted nothing else reads it yet, and handing its
+        # range to lane 0's parameter left the others -1..1.
+        def adopt_lane(synth, outputs, idx, replan: false, made: nil)
           return unless @inner || overriding?
+          @lanes_from = made
           @adopted[synth] = true
           order = Container.walk(Array(outputs))
           keys = keys_for(order)
@@ -536,6 +544,8 @@ module MB
           legacy_paths!(keys, order) if idx == 0
           adopt_keyed(keys, replan: replan, order: order)
           wire_member_cables(synth, idx, order)
+        ensure
+          @lanes_from = nil
         end
 
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
@@ -1359,18 +1369,19 @@ module MB
         # parameter +d+ of +node+ (`resonance: 0.3.hz.lfo.at(0.1..0.6)`), as
         # the map node Tone#range_cable! hands its range to, now what the
         # parameter reads; else nil.  Only an oscillator this parameter
-        # alone reads so far: a shared LFO keeps its range, and one shared
-        # later is read through the map node.
+        # alone reads: a shared LFO keeps its range (one another track reads
+        # later is read through the map node, Tone#get_sampler).
         def tone_cable(node, d, v)
           return nil unless v.respond_to?(:sample) && !v.is_a?(GraphNode::MapNode)
           t = GraphNode.climb_tee_tree(v)
           return nil unless t.is_a?(MB::Sound::Tone) && t.respond_to?(:range_cable!)
           return t.range_cable if t.range_cable
+          return nil if @lanes_from && t.serial <= @lanes_from
           tee = t.instance_variable_get(:@internal_tee)
           return nil unless v.is_a?(GraphNode::Tee::Branch) && tee && tee.branches.length == 1 && tee.branches[0].equal?(v)
 
           m = t.range_cable!(v) or return nil
-          # (through its Tee: voices still to be built may read it too, Tone#get_sampler)
+          # (through its Tee: a later reader shares it, Tone#get_sampler)
           GraphNode::Recipe.quietly { node.instance_exec(m.get_sampler, &d.writer) }
           Plan.changed(node, structure: true) if defined?(Plan) && Plan.respond_to?(:changed)
           m

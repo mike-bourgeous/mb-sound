@@ -231,7 +231,10 @@ module MB
         # live cable written into a parameter the node keeps itself; see
         # .changes_as): installations rebuild only the regions
         # computing or reading it, which run unfused until then (see
-        # Installation#inputs_replaced).
+        # Installation#inputs_replaced).  +structure: :port+ says that
+        # +node+ got its first port (Ports#port), so no plan can compute it
+        # any more: only the region that does rebuilds (see
+        # Installation#port_opened).
         def changed(node, structure: true)
           if structure == true && (local = Thread.current[:mb_sound_plan_changes_as])
             # (gathered, announced as the caller says: .changes_as)
@@ -241,7 +244,7 @@ module MB
 
           # (a new branch changes no node's #sources: the node sets follow
           # it as they follow a :follow change)
-          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch || structure == :inputs) if structure
+          GraphNode.structure_changed(node, only: %i[follow branch inputs port].include?(structure)) if structure
           list = watch[node]
           return nil unless list
 
@@ -250,6 +253,8 @@ module MB
               inst.inputs_ended(node)
             elsif structure == :inputs
               inst.inputs_replaced(node)
+            elsif structure == :port
+              inst.port_opened(node)
             elsif structure == :follow
               inst.input_followed(node)
             elsif structure == :branch
