@@ -252,6 +252,31 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     expect(undo).to eq([:velocity])
   end
 
+  # (each line's undo takes back its own, though both landed on one frame)
+  it 'takes back a cable and a key that changed on one bar one by one, typed in either order' do
+    mute_cable = proc { mute :"lead/lp4/cutoff/velocity", on: :bar }
+    change_key = proc { key :fs, on: :bar }
+    %i[now bar].product([[mute_cable, change_key], [change_key, mute_cable]]).each do |on, lines|
+      s = started
+      run { key :c, :major, at: :now }
+      s.wire_param(path, :velocity, 1.oct)
+      state = -> { [listed, s.transport.key_at(s.now).to_s] }
+      lines.each { |l| run(&l) }
+      expect(s.queued.map { |e| e.lands.pos }.uniq.length).to eq(1)
+      blocks(200)
+      expect(state.()).to eq([[:'velocity muted'], 'F# major'])
+      run { undo on: on }
+      blocks(200)
+      expect(state.()).to eq(lines[0].equal?(mute_cable) ? [[:'velocity muted'], 'C major'] : [[:velocity], 'F# major'])
+      run { undo on: on }
+      blocks(200)
+      expect(state.()).to eq([[:velocity], 'C major'])
+      2.times { run { redo! } }
+      blocks(200)
+      expect(state.()).to eq([[:'velocity muted'], 'F# major'])
+    end
+  end
+
   it 'keeps one set of lanes for a cable that two undos bring back' do
     s = started
     s.wire_param(path, :velocity, 1.oct)
