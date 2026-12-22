@@ -279,6 +279,7 @@ module MB
             retiring = []
             list.each do |l|
               l.amount.on = false
+              l.amount.settle! if asleep?(l)
               l.amount.release!
               l.synth&.unfollow_lane(l.stream.index, l.followers)
               # (some parameters read what they are given through a Tee:
