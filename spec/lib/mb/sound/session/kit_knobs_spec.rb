@@ -25,7 +25,8 @@ RSpec.describe('live knobs M5: a kit\'s knobs', :aggregate_failures) do
 
   def value(s, name) = s.knob_named(:"x/#{name}")&.latest_value
   def metal(s) = [value(s, 'metal/tone[1]/frequency')&.round(1), value(s, 'tune')]
-  def dump(s) = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'kit') }
+  # (without the time it was saved)
+  def dump(s) = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'kit') }.sub(/ saved: "[^"]*",/, '')
 
   def load(text)
     MB::Sound.rewind
@@ -39,6 +40,7 @@ RSpec.describe('live knobs M5: a kit\'s knobs', :aggregate_failures) do
     s = kit
     line(s) { turn :'x/snare/env/decay', 0.2 }
     text = dump(s)
+    expect(text).not_to include('saved:')
     again = load(text)
     expect(value(again, 'snare/env/decay')).to eq(0.2)
     expect(dump(again)).to eq(text)
