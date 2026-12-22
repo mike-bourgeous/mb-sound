@@ -450,7 +450,7 @@ module MB
           follows = c.follows && current_issue(c.follows)
           c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable && !c.cable.attached?
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, &c.action)
+                              follows: follows, restores: c.restores, &c.action)
           c.reissued.carries = c.carries
           c.reissued.base = c.base
           c.reissued.cable = c.cable

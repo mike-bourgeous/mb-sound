@@ -22,15 +22,23 @@ module MB
 
         # The session key at timeline position +pos+ as planned: the key
         # map's key there, changed by the key and mode changes queued to
-        # land by then (a mode given as a param counts once it lands).
+        # land by then (a mode given as a param counts once it lands), and
+        # by their undos (the key from before the change undone, which may
+        # itself still wait, as when a take replays its lines ahead).
         # Generators following the key read it a beat ahead of each cycle
         # (Generative::KeyFollow; gen-ux-1).  Reads the queue without the
         # render lock (a copy; the render thread calls this).
         def planned_key_at(pos)
           k = @transport.key_at(pos)
           return k if @changes.empty? # (keyed clips read this at every note-on)
+          befores = nil # (change => the key it finds where it lands)
           @changes.dup.each do |c|
-            next unless c.kind == :key && c.time && c.time <= pos
+            next unless c.subject == :key && c.time && c.time <= pos
+            (befores ||= {}.compare_by_identity)[c] = k
+            if (undone = c.restores)
+              k = undone.before&.key || befores[undone] || k
+              next
+            end
             data = c.entry&.data or next
             k = k.with_root(data[:root]) if data[:root]
             k = k.with_mode(data[:mode]) if data[:mode].is_a?(Symbol)
@@ -75,11 +83,13 @@ module MB
         private
 
         def key_snapshot(_subject)
-          KeyState.new(key: @transport.key)
+          # (at the landing position: another key change may have landed
+          # earlier in the same buffer)
+          KeyState.new(key: @transport.key(@landing_pos))
         end
 
         def restore_key_change(_subject, original, time)
-          change(:restore, :key, time, data: { key: original.before&.key.to_s }, undoes: original.seq) { |t| restore_key(original.before, t) }
+          change(:restore, :key, time, data: { key: original.before&.key.to_s }, undoes: original.seq, restores: original) { |t| restore_key(original.before, t) }
         end
 
         def restore_key(state, time)
