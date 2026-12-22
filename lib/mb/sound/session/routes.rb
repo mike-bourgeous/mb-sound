@@ -29,6 +29,9 @@ module MB
           # accepts.
           attr_reader :keys
 
+          # The same for every node that takes a word (.settings?).
+          attr_reader :places
+
           # +order+ lists the graph's nodes (Container.walk); the block says
           # which of them take a key.
           def initialize(order, &keyable)
