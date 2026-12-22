@@ -338,7 +338,7 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     'a melodic 808' => [->(c) { MB::Sound.bass808(c, :trap_808, settle: 40) }, 'bass808/decay', 0.4, 0.4],
     'a boom' => [->(c) { MB::Sound.boom(c, :impact) }, 'boom/drop', 0.5, 0.5],
     "a kit's accent" => [->(c) { MB::Sound.tr909(c, map: { kick: [57, 64], snare: [60] }) }, 'tr909/accent', 18.db, 18.db.to_f],
-    "a library kit's velocity curve" => [MB::Sound::L.kit.tr808, 'tr808/velocity_curve', :midi, 2.0],
+    "a library kit's velocity curve" => [MB::Sound::L.kit.tr808, 'tr808/velocity_curve', :midi, 1.0],
   }.freeze
 
   WHOLE_TURNS.each do |what, (patch, path, value, held)|

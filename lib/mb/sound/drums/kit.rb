@@ -78,7 +78,7 @@ module MB
         include GraphNode::Declared
         param :accent, -> { (0.db..24.db).at(6.db) }, role: :level, tier: :note, deliver: true, description: 'How much louder an accent plays than a plain hit',
           read: -> { @accent_curve&.gain }, write: ->(v) { @accent_curve.gain = v.to_f }
-        option :velocity_curve, %i[source grid midi], role: :level, tier: :note, description: 'Velocities by what plays (source), as a grid writes them, or as keys and pads play them',
+        option :velocity_curve, %i[source midi grid], role: :level, tier: :note, description: 'Velocities by what plays (source), as keys and pads play them, or as a grid writes them',
           read: -> { @accent_curve&.choice }, write: ->(c) { @accent_curve.choice = c }
         exempt :tune, 'a build knob: its turn builds the voices again'
         exempt :flams, :pitched, :reversed, "whether the clip's notes carry those marks: worked out from it"
