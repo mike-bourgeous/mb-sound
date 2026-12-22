@@ -20,6 +20,7 @@
 #   warm_sub     a clean sine that blooms harmonics; lean on it and it hums
 #   color_stab   a growl ringing tuned resonators; play chords, turn color
 #   anthem_lead  a centered saw in a wide wall, scooping into each note
+#   drop_pluck   a snappy wide saw pluck; the wheel holds the filter open
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -273,6 +274,35 @@ module MB::Sound
           sum = wall.filter(:highpass, cutoff: 320, quality: 0.7) * k[:width] + core * 0.45
           sum.lp4(cut, resonance: 0.12) * v.amp_env(k[:attack], 0.5, 0.8, k[:release], gm: false) * 0.5
         }
+      },
+    },
+
+    drop_pluck: {
+      about: 'A drop pluck: four detuned saws and a square snapping shut through a resonant four-pole, with a tiny pitch blip ' \
+             'and a tick of noise at the front, wide and quick; higher notes are shorter, harder ones brighter, and the mod ' \
+             'wheel holds the filter open',
+      tags: %i[chord pluck saw wide bright short],
+      knobs: {
+        cutoff: [800.0, 80.0..8000.0, 'Lowpass cutoff in Hz at C4 once the pluck has closed'],
+        reso: [0.25, 0.0..0.9, 'lp4 resonance 0..1'],
+        decay: [0.35, 0.03..3.0, 'Seconds the filter takes to close at C4 (the level a little longer; higher notes shorter)'],
+        snap: [0.4, 0.0..1.0, 'The blip of pitch and the tick of noise at the strike'],
+        detune: [0.16, 0.0..1.0, 'Detune of the outer saws in semitones'],
+        width: [0.9, 0.0..1.0, 'Stereo width of the saws (0: mono)'],
+        release: [0.3, 0.01..3.0, 'Release in seconds'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 6) { |v|
+          key = 2 ** (v.keytrack * -0.5)
+          l = v.hz.transpose(k[:detune]).saw + v.hz.transpose(k[:detune] * -0.37).saw.with_phase(0.1)
+          r = v.hz.transpose(k[:detune] * -1).saw.with_phase(0.05) + v.hz.transpose(k[:detune] * 0.43).saw.with_phase(0.15)
+          blip = v.hz.transpose(v.env(0.0, 0.012, 0, 0.01, gm: false).no_velocity * k[:snap] * 24).square
+          pick = v.env(0.001, k[:decay] * 0.6 * key, 0, k[:release], gm: false).no_velocity * (v.velocity * 0.9 + 0.3)
+          cut = (pick + v.mod * 0.4).around(v.keytrack.around(k[:cutoff], 0.6.oct), 4.oct).aclip(20, 18000)
+          tick = noise.filter(:highpass, cutoff: 2500, quality: 0.7) * v.env(0.0003, 0.009, 0, 0.005, gm: false) * k[:snap]
+          ((stereo(l, r).width(k[:width]) + blip) * 0.5).lp4(cut, resonance: k[:reso]) *
+            v.amp_env(0.001, k[:decay] * 1.6 * key, 0, k[:release], gm: false) + tick * 0.5
+        }.softclip(0.8, 1.5) # (a chord's strikes line up: their peaks rounded, the body untouched)
       },
     },
   }.freeze
