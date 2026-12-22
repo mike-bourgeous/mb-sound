@@ -123,7 +123,10 @@ module MB
           # +kept+ lists the Tee branches the writer dropped that the old
           # plan may still read (Tee.keeping_destroyed), destroyed once it
           # doesn't (Retiring).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept)
+          # +followers+ are the source's Notes nodes (see #commit_lane), and
+          # +controls+ the channel-wide nodes the cable's lanes in this Synth
+          # share (see #notes_for).
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :controls)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -242,7 +245,8 @@ module MB
           def add_lane(node, pname, stream, rate, synth = nil)
             return unless @lanes
 
-            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return
+            controls = @lanes.find { |x| x.synth && x.synth.equal?(synth) }&.controls || {}
+            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate, controls), false, synth, controls) or return
             commit_lane(l, follow: false)
             l
           end
@@ -422,18 +426,27 @@ module MB
           # (every lane's new nodes, one fresh Notes per lane)
           def prepare_all(fade_in)
             notes = {}.compare_by_identity
+            controls = {}.compare_by_identity
             @lanes_of.call.filter_map { |node, pname, stream, rate, synth|
-              prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
+              own = (controls[synth] ||= {})
+              prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate, own)), fade_in, synth, own)
             }
           end
 
           # (a Notes of its own on a lane's note stream: the lane's own
           # source nodes may be fused in its plan, where a second reader
-          # would advance their stream twice)
-          def notes_for(stream, rate) = MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate)
+          # would advance their stream twice).  Its channel-wide nodes (the
+          # channel pressure in :aftertouch) are the cable's own too, shared
+          # by its lanes in one Synth through +controls+ (a Hash): from the
+          # stream's shared nodes a cable got the node an unwired one had
+          # left behind, if the garbage collector hadn't run since
+          # (gc-exact-1).
+          def notes_for(stream, rate, controls)
+            MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate).own_controls(controls)
+          end
 
           # (a lane's new nodes; nil for a node that doesn't read the knob)
-          def prepare_lane(node, pname, stream, rate, notes, fade_in, synth = nil)
+          def prepare_lane(node, pname, stream, rate, notes, fade_in, synth, controls)
             old = node.declared_value(pname)
             return nil unless Declared.knob_of(old).equal?(@knob)
 
@@ -445,12 +458,22 @@ module MB
             # (a parameter that keeps the knob itself: the reader its own
             # nodes read it through follows the map node instead)
             reader = inner_reader(node) || reader if reader.equal?(@knob)
-            Lane.new(node, pname, reader, m, ar, stream, rate, synth)
+            followers = [src, *src.graph(include_tees: true)].grep(MB::Sound::Notes::Node).uniq
+            Lane.new(node, pname, reader, m, ar, stream, rate, synth, nil, nil, nil, followers, controls)
           end
 
           # (puts a prepared lane's map node in its reader's place)
+          #
+          # The source starts reading here, where its lane is now, not where
+          # its stream was when it was built (gc-exact-1).  Before, a cable
+          # built for a later bar, or while the render thread went on,
+          # played its source late by the wait for as long as it was wired;
+          # and one wired again after an unwire started where the unwired
+          # one had stopped, unless the garbage collector had taken that
+          # one's readers by then.
           def commit_lane(l, follow: true)
             l.rendered = l.synth&.rendered_frames
+            l.followers.each { |n| n.join(l.stream.read_to) }
             write = -> { Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) } }
             if !l.old.is_a?(Reader)
               # (no reader to follow with: the regions computing the node

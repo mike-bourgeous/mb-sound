@@ -321,6 +321,89 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
     end
   end
 
+  # gc-exact-1: a cable's sources started reading where their stream's
+  # slowest reader was, or where the stream was when the cable was built.
+  # After an unwire the slowest reader was the unwired cable's own until
+  # the garbage collector took it, so the next cable played its source late
+  # by the time between them, or not, depending on when the collector ran
+  # (and the channel pressure node was the old cable's itself); a cable
+  # built for a later bar played late by its wait.
+  describe 'where its sources start reading' do
+    # A line with note velocities and a pressure curve, with
+    # +at+ as #render's; +written+ a word for a cable in the code.
+    def line(count, written: nil, at: {})
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) {
+        clip = events([0r, 1/4r, 48, 0.75], [1/4r, 1/4r, 52, 0.5], [1/2r, 3/8r, 55, 0.9], length: 1r, controls: {
+          pressure: { points: [[0r, 0.0], [1/8r, 1.0], [5/16r, 0.25], [5/8r, 0.8], [7/8r, 0.0]] },
+        }).loop
+        track(:lead, clip) { |c|
+          c.synth(voices: 2, seed: 3) { |v|
+            v.hz.saw.lp4(written ? v.public_send(written).around(600, 0.5.oct) : 600) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3
+          }
+        }
+        bg :lead
+      }
+      out = count.times.map { |i|
+        at[i]&.call(s)
+        s.process_buffer.first.dup
+      }
+      s.close
+      @sessions.delete(s)
+      out
+    end
+
+    path = :"lead/lp4/cutoff"
+
+    %i[velocity aftertouch].each do |word|
+      it "plays a cable wired again after an unwire the same whether or not the unwired one was collected (#{word})" do
+        wire = ->(s) { run(s) { wire path, word, 0.5.oct } }
+        renders = [true, false].map { |collected|
+          kept = nil
+          line(400, at: {
+            10 => wire,
+            60 => ->(s) {
+              # (what the collector hasn't taken yet)
+              kept = s.knob_named(path).cables.first.lanes.map(&:map) unless collected
+              run(s) { unwire :"#{path}/#{word}" }
+            },
+            140 => ->(s) {
+              GC.start if collected
+              wire.(s)
+            },
+          }).tap { expect(kept).to(collected ? be_nil : be_an(Array)) }
+        }
+        first = renders[0].each_index.find { |i| renders[0][i] != renders[1][i] }
+        expect(first).to be_nil, "differs from block #{first}"
+        # (and in time with its source: the bar after, as written in code;
+        # a bar is 375 blocks)
+        written = line(560, written: word)
+        again = line(560, at: { 10 => wire, 60 => ->(s) { run(s) { unwire :"#{path}/#{word}" } }, 140 => wire })
+        expect(again[380..]).to eq(written[380..])
+        expect(again[70...140]).not_to eq(written[70...140])
+      end
+
+      it "plays a cable wired for a later bar in time with its source from its landing on (#{word})" do
+        # (from bar 3 on: a voice's velocity before its first note after the
+        # landing is the clip's first note's)
+        written = line(960, written: word)
+        later = line(960, at: { 100 => ->(s) { run(s) { at_bar(2) { wire path, word, 0.5.oct } } } })
+        expect(later[200...370]).not_to eq(written[200...370]) # (not landed yet)
+        expect(later[760..]).to eq(written[760..])
+      end
+
+      it "plays a cable undo and redo! took out and brought back in time with its source (#{word})" do
+        written = line(560, written: word)
+        redone = line(560, at: { 10 => ->(s) { run(s) { wire path, word, 0.5.oct } }, 60 => ->(s) { run(s) { undo } }, 140 => ->(s) { run(s) { redo! } } })
+        expect(redone[380..]).to eq(written[380..])
+        expect(redone[70...140]).not_to eq(written[70...140])
+      end
+    end
+  end
+
   # The init voice (presets/init.mbg.rb, written as a track block), whose
   # idle lanes sleep (no lane groups: Synth#skip_lane), unlike #chord's.
   # Knobs fixes 2 (knobs-fx2-exact): under Plan.rebuilds :background a cable

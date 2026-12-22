@@ -282,6 +282,7 @@ module MB
         @control_stream = Notes.control_stream(@stream)
         @sample_rate = sample_rate.to_f
         @nodes = {}
+        @control_nodes = nil # (see #own_controls)
         @envelopes = []
         @voice_ends = nil # [[envelope, nodes], ...] (see #end_voice_with)
         @ending = nil # the nodes of @voice_ends by identity
@@ -306,6 +307,16 @@ module MB
 
       # The stream read by channel-wide nodes (see .control_stream).
       attr_reader :control_stream
+
+      # Has this instance make its channel-wide nodes in +cache+ (a Hash,
+      # shared with other instances on the same control stream that are
+      # given it) instead of sharing them with every Notes on the control
+      # stream.  For internal use (a live member cable's sources, which join
+      # a playing voice: GraphNode::Knob::MemberCable).  Returns self.
+      def own_controls(cache)
+        @control_nodes = cache
+        self
+      end
 
       # True if note nodes apply the sustain pedals (see #initialize).
       def sustain?
@@ -1403,9 +1414,9 @@ module MB
       end
 
       # Like #memo, but shared by every Notes instance on the same control
-      # stream (see .control_stream).
+      # stream (see .control_stream), or those given the same #own_controls.
       def shared(key)
-        cache = (SHARED[@control_stream] ||= {})
+        cache = @control_nodes || (SHARED[@control_stream] ||= {})
         node = live(cache[key])
         return node if node
 
