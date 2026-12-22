@@ -31,16 +31,6 @@ module MB
           apply: ->(name, input, **options) { input.chorus(name, **options) },
           code: ->(e) { "sig.chorus(#{e.name.inspect})" }
 
-        param :rate, 0.513, range: 0.01..20.0, unit: 'Hz', role: :time, description: "LFO rate (with two LFOs the first's; the other keeps its ratio)"
-        param :depth, 1.0, range: 0.0..1.8, role: :mod, description: "Sweep width, as a share of the mode's (1 the Juno's)"
-        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet crossfade, linear'
-        param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
-        param :wet, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the moving copies'
-        param :hiss, nil, range: 0.0..0.1, role: :level, description: 'Hiss of the bucket brigades'
-        param :cutoff, nil, range: 500.0..16000.0, unit: 'Hz', role: :tone, description: "The wet path's lowpass"
-        param :interpolation, :sinc, range: %i[linear cubic sinc], tier: :switch, role: :tone, description: 'How delays between samples are read'
-        param :bbd, false, tier: :swap, description: "The bucket brigades' filters and hiss"
-
         preset :juno1, rates: [0.513].freeze, min: 0.00166, max: 0.00535, tags: %i[gentle], aliases: %i[juno juno_i],
           about: 'Juno-60 chorus I: 0.513 Hz, 1.66-5.35 ms'
         preset :juno2, rates: [0.863].freeze, min: 0.00166, max: 0.00535, tags: %i[wide], aliases: %i[juno_ii],
@@ -126,7 +116,7 @@ module MB
             raise ArgumentError, "depth #{depth} sweeps the delay below zero (at most #{center / half} for this range)"
           end
 
-          cells = EffectSection.new(self, :chorus, input)
+          cells = EffectSection.new(ChorusSettings, :chorus, input)
           if cells.live?
             raise ArgumentError, "mix: must be within 0..1 (got #{mix})" if mix.is_a?(Numeric) && !(0..1).cover?(mix)
             dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)

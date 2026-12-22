@@ -182,6 +182,20 @@ module MB
           param :frequency, 1000.0, range: 20.0..16000.0, unit: 'Hz', role: :tone, description: 'Where two bands meet'
         end
 
+        # :"x/squeeze".
+        module Squeeze
+          extend MB::Sound::Presettable
+          param :frequency, 1000.0, range: 30.0..16000.0, unit: 'Hz', role: :tone, description: 'Where two bands meet'
+          param :depth, 0.5, range: 0.0..1.0, role: :mix, description: 'How much of the squeezed sound is mixed in'
+          param :time, 1.0, range: 0.1..10.0, curve: :exp, role: :time, description: 'Scale on every attack and release'
+          param :upward, 1.0, range: 0.0..1.0, role: :level, description: 'How much quiet sounds are raised'
+          param :downward, 1.0, range: 0.0..1.0, role: :level, description: 'How much loud sounds are held down'
+          param :gain, 0.db, range: -24.db..24.db, role: :level, description: 'Level after'
+          param :max_gain, 24.db, range: 0.db..48.db, role: :level, description: 'Most gain of the upward side'
+          param :lookahead, 0.002, range: 0.0..0.05, unit: 's', tier: :swap, role: :time, description: 'How far it looks ahead (delays the sound as long)'
+          param :auto_makeup, false, tier: :swap, description: 'Makes up all the gain the curves take, not half'
+        end
+
         # :"x/ride".
         module Ride
           extend MB::Sound::Presettable

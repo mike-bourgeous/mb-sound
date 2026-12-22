@@ -609,16 +609,6 @@ module MB
             apply: ->(name, input, **options) { input.squeeze(name, **options) },
             code: ->(e) { "sig.squeeze(#{e.name.inspect})" }
 
-          param :frequency, 1000.0, range: 30.0..16000.0, unit: 'Hz', role: :tone, description: 'Where two bands meet'
-          param :depth, 0.5, range: 0.0..1.0, role: :mix, description: 'How much of the squeezed sound is mixed in'
-          param :time, 1.0, range: 0.1..10.0, curve: :exp, role: :time, description: 'Scale on every attack and release'
-          param :upward, 1.0, range: 0.0..1.0, role: :level, description: 'How much quiet sounds are raised'
-          param :downward, 1.0, range: 0.0..1.0, role: :level, description: 'How much loud sounds are held down'
-          param :gain, 0.db, range: -24.db..24.db, role: :level, description: 'Level after'
-          param :max_gain, 24.db, range: 0.db..48.db, role: :level, description: 'Most gain of the upward side'
-          param :lookahead, 0.002, range: 0.0..0.05, unit: 's', tier: :swap, role: :time, description: 'How far it looks ahead (delays the sound as long)'
-          param :auto_makeup, false, tier: :swap, description: 'Makes up all the gain the curves take, not half'
-
           preset :default, tags: %i[glue gentle], about: 'Gentle glue: 3:1 down, 1.5:1 up, half depth',
             split: [120, 2500].freeze, depth: 0.5, upward_attack: 0.002,
             bands: [
@@ -666,7 +656,7 @@ module MB
           raise ArgumentError, "Squeeze time must be above 0 (got #{time.inspect})" unless time.is_a?(Numeric) && time > 0
           [upward, downward].each { |v| raise ArgumentError, "Squeeze upward/downward must be 0..1 (got #{v.inspect})" unless v.is_a?(Numeric) && (0..1).cover?(v) }
 
-          cells = EffectSection.new(Squeeze, :squeeze, self)
+          cells = EffectSection.new(DynamicsSettings::Squeeze, :squeeze, self)
           depth = cells.live(:depth, depth)
           time = cells.live(:time, time)
           ratio = ->(amount, full) { 1.0 / (1.0 - amount * (1.0 - 1.0 / full)) }

@@ -51,7 +51,8 @@ RSpec.describe('an instrument swap drops the old patch\'s knobs', :aggregate_fai
     run(s, 'track :lead, L.inst.jungle_keys')
     expect(panel(s)).to eq([:"lead/decay"])
     expect(sliders(s, 2)).to eq([:"lead/decay", nil])
-    expect(s.knobs.keys.grep(/\Alead\/(sync|cutoff|filter)/)).to eq([])
+    # (its own highpass is lead/filter too, without the init voice's drive)
+    expect(s.knobs.keys.grep(/\Alead\/(sync|cutoff|filter\/(drive|resonance|mode))/)).to eq([])
 
     run(s, 'design :lead')
     expect(panel(s)).to eq([:"lead/decay"])

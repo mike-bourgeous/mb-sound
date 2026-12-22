@@ -141,7 +141,7 @@ module MB
         param :above, nil, range: 20.0..2000.0, unit: 'Hz', role: :tone, description: 'Keeps the lows dry below this crossover (Linkwitz-Riley, 4th order)'
         param :amount, 0.5, range: 0.0..1.0, role: :mod, tier: :swap, description: 'Light (0) to extreme (1): depth, mix, feedback, and stages together (0.5 the preset)'
         param :direction, nil, range: -4.0..4.0, role: :mod, tier: :swap, description: 'Barber pole: notches climbing (:up, > 0) or falling (:down, < 0) forever, the size scaling the speed'
-        param :oscillate, nil, range: 0.0..15.0, role: :tone, description: 'Self-oscillating loop on one mode (0 the lowest notch with negative feedback; a fraction, a node, or a list); feedback past 1 whistles'
+        param :oscillate, nil, range: 0..15, role: :tone, description: 'Self-oscillating loop on one mode (0 the lowest notch with negative feedback; a fraction, a node, or a list); feedback past 1 whistles'
         param :level, 1.0, range: 0.01..100.0, role: :level, description: "The oscillating loop's level: the saturator's ceiling, which the whistle's level follows (oscillate:)"
         param :pitch, nil, range: 20.0..10000.0, unit: 'Hz', role: :pitch, description: "The whistle's pitch at the sweep's middle (oscillate:; a Range for its sweep's ends): sets the stages' center from the mode"
         param :lanes, nil, range: 1..MAX_LANES, role: :mod, tier: :swap, description: 'Phasers in series, their LFOs spread evenly around the circle: as many notches falling as rising'
@@ -836,7 +836,7 @@ module MB
           # (given, or the preset's: :jet keeps its lows dry since effects-4;
           # above: nil turns that off)
           above = options.key?(:above) ? options[:above] : preset_s[:above]
-          cells ||= EffectSection.new(self, :phaser, input)
+          cells ||= EffectSection.new(PhaserSettings, :phaser, input)
           if above
             # (the lows split off and kept dry; the phaser on the highs)
             return cells.built(crossover(input, above, preset, options.merge(above: nil), cells))

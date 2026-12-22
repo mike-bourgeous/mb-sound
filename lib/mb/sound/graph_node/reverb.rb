@@ -186,23 +186,7 @@ module MB
         param :room_size, 0.5, range: 0.0..1.0, description: 'Room size (room-size layout)'
         param :decay, 2.0, range: 0.1..60.0, curve: :exp, unit: 's', description: 'Decay time (RT60) in seconds'
         param :damping, 0.6, range: 0.0..1.0, description: 'High-frequency damping'
-        param :mix, 0.5, range: 0.0..1.0, role: :mix, description: 'Dry/wet mix'
-        # (the settings the network reads as it plays, live in a track:
-        # .live_settings; what lays it out is read once)
-        param :wet, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the reverb'
-        param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
-        param :level, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the network'
-        param :predelay, 0.0, range: 0.0001..0.5, unit: 's', clamp: false, role: :time, description: 'Time before the reverb starts'
-        param :lowpass, nil, range: 200.0..20000.0, unit: 'Hz', role: :tone, description: 'Lowpass in the loops (each pass darker)'
-        param :highpass, nil, range: 10.0..2000.0, unit: 'Hz', role: :tone, description: 'Highpass in the loops (each pass thinner)'
-        param :drive, 0.0, range: 0.0..10.0, role: :tone, description: 'Saturation in the loops (0 clean)'
-        param :crush, 0.0, range: 0.0..16.0, role: :tone, description: 'Bits in the loops (0 off)'
-        param :shimmer, 0.0, range: 0.0..1.0, role: :tone, description: 'How much of each pass is an octave up'
-        param :freeze, 0.0, range: 0.0..1.0, role: :mod, description: 'Holds the tail (1)'
-        param :stretch, 1.0, range: 0.25..2.0, role: :time, description: "The lines' lengths, as a share of their own"
-        param :duck, nil, range: -60.db..0.db, role: :level, description: 'How far the reverb ducks while the input is over threshold:'
-        param :gate, nil, range: 0.001..2.0, unit: 's', clamp: false, role: :time, description: 'Closes the reverb this long after the input falls under threshold:'
-        param :threshold, -30.db, range: -80.db..0.db, role: :level, description: 'Input level for duck: and gate:'
+        param :mix, 0.5, description: 'Dry/wet mix'
 
         preset :room, about: 'Subtle in-room reverb', tags: %i[small subtle],
           channels: 8,
@@ -551,7 +535,7 @@ module MB
             upstream = input
           end
 
-          cells = EffectSection.new(self, :reverb, input.is_a?(Array) ? input[0] : input)
+          cells = EffectSection.new(ReverbSettings, :reverb, input.is_a?(Array) ? input[0] : input)
           inputs.each { |i| cells.beside(i) } if input.is_a?(Array)
           params = live_settings(cells, params) if cells.live?
 

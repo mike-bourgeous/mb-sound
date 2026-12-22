@@ -62,8 +62,6 @@ module MB
         param :low_cut, 150.0, range: 20.0..1000.0, unit: 'Hz', role: :tone, description: 'Highpass cutoff in the loop'
         param :drive, 1.5, range: 0.0..10.0, role: :tone, description: 'Saturation drive in the loop (0 clean)'
         param :wow, 0.3, range: 0.0..2.0, unit: 'ms', role: :mod, description: 'Slow random delay wobble depth in ms'
-        param :spread, 1.0, range: 0.0..1.0, role: :mix, description: "The ping-pong echoes' width (1 hard left and right)"
-        param :stereo, :mono, range: STEREO, tier: :swap, description: 'One tape for each channel, or repeats that bounce'
         param :flutter, 0.05, range: 0.0..0.5, unit: 'ms', role: :mod, description: 'Fast delay wobble depth in ms'
 
         preset :reel, time: 3.n16, feedback: 0.5, mix: 0.35, tone: 3500.0, low_cut: 150.0, drive: 1.5, wow: 0.3, flutter: 0.05,
@@ -91,7 +89,7 @@ module MB
           end
           seed ||= MB::Sound.next_seed
 
-          cells = EffectSection.new(self, :tape_echo, input)
+          cells = EffectSection.new(TapeEchoSettings, :tape_echo, input)
           s = live(cells, s) if cells.live?
           l, r = StereoDelayMethods.sides(input, 'tape_echo')
           out = if s[:stereo] == :ping_pong
