@@ -144,7 +144,9 @@ module MB
               apply_checked(fx, g, link, name)
             }
           }
-          graph = carry ? Arrangement.from_seeds(carry, &build) : build.call
+          # (in the track's Session, as #check_patch builds)
+          inside = -> { Session.current.equal?(@session) ? build.call : Session.with_context(session: @session, &build) }
+          graph = carry ? Arrangement.from_seeds(carry, &inside) : inside.call
           if (wide = wide_error(name, graph, fx, what))
             Internal.restore_rng(start[0], start[1]) unless carry
             stage = :built # (its report raises in scripts: not the build's error)
@@ -163,25 +165,31 @@ module MB
         # over it, given clip +source+): [the clip the rebuild builds for,
         # the seeds it draws]; nil where it has to build for itself, and
         # #check_patch checks: the line gives other notes than the ones that
-        # play (the patch is checked with those), the track's first build isn't
-        # known, or a build knob's turn still waits (#landing_builds: one to
-        # come later than the rebuild isn't in it).
+        # play (the patch is checked with those), or the track's first build
+        # isn't known.
         def carry_check(name, source)
           seeds = @mutex.synchronize { @build_rngs[name] } or return nil
           clip = @session.built_clip(name) or return nil
           return nil unless PatchCheck.same_notes?(clip, source)
-          return nil if build_knobs_of(name).any? { |n| (k = @session.knob_named(n)) && @session.waiting_turn(k) }
 
           [clip, seeds]
         end
 
-        # True if clips +a+ and +b+ are the same one or print as the same
-        # Ruby (a line typed again makes its clip again).
+        # True if clips +a+ and +b+ are the same one or have the same notes, a
+        # kit's in every row (a line typed again makes its clip again).
         def self.same_notes?(a, b)
           return true if a.equal?(b)
-          a.instance_of?(b.class) && a.respond_to?(:to_ruby) && a.to_ruby == b.to_ruby
-        rescue StandardError
-          false # (one that can't be printed: not known to be the same)
+          return false unless a.instance_of?(b.class)
+          return a.rows.keys == b.rows.keys && a.rows.all? { |k, c| same_notes?(c, b.rows[k]) } if a.is_a?(Sequence::Kit)
+
+          a.is_a?(Sequence::Clip) && a.length == b.length && a.key == b.key && a.events == b.events
+        end
+
+        # True while a turn of a knob that track +name+'s patch reads as it
+        # builds waits: a build made before it lands may have read another
+        # value than the rebuild should (#landing_builds).
+        def build_turn_waits?(name)
+          build_knobs_of(name).any? { |n| (k = @session.knob_named(n)) && @session.waiting_turn(k) }
         end
 
         # A build made by #check_build: the +patch+ and +source+ it was
@@ -194,12 +202,13 @@ module MB
         # The build #check_build kept, if it was of track +tr+'s patch for
         # +clip+ through its effect insert and the root generator is where
         # it left it (nothing drew since), else nil; either way it is
-        # taken.  With +seeds+, a carrying rebuild's: the build made from them
-        # (another one stays, for #drop_checked_build to put the generator
-        # back).
+        # taken.  With +seeds+, a carrying rebuild's: the build made from them,
+        # unless a build knob's turn waits, also of one that only this build
+        # reads (another one stays, for #drop_checked_build to put the
+        # generator back).
         def take_checked_build(tr, clip, seeds = nil)
           cb = @checked_build
-          return nil if seeds && !(cb && cb.start.equal?(seeds))
+          return nil if seeds && (!cb&.start.equal?(seeds) || build_turn_waits?(tr.name))
           @checked_build = nil
           return nil unless cb && cb.patch.equal?(tr.patch) && cb.source.equal?(clip) && (cb.fx || []) == (tr.fx || [])
           return cb if seeds
@@ -246,12 +255,13 @@ module MB
         # each noted in +link+ (an Array) while it builds, so an error can
         # name the link that raised; built as track +name+'s insert, as
         # Track#build builds it (Fx.for_track: library effects' params are
-        # its knobs).
+        # its knobs) and marks it (Fx.apply_marked), for a check that plays.
         def apply_checked(fx, graph, link, name)
+          Fx.mark_link(graph, 0) unless fx.nil? || fx.empty?
           Fx.for_track(name, @session, fx) {
             (fx || []).each_with_index.reduce(graph) { |g, (f, i)|
               link[0] = f
-              Fx.call_link(f, g, i).tap { |out| check_fx_result(out) }
+              Fx.mark_link(Fx.call_link(f, g, i).tap { |out| check_fx_result(out) }, i + 1)
             }
           }
         end

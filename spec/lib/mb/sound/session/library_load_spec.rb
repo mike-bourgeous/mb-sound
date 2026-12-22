@@ -141,14 +141,46 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       expect(MB::Sound::Internal.root_rng).to eq(root)
     end
 
-    it 'builds again where a build knob waits for a later bar' do
-      clip = MB::Sound.grid(kick: 'x...x...', snare: '....x...').loop
-      in_session { MB::Sound.track(:drums, clip, MB::Sound::L.kit.tr808); MB::Sound.bg(:drums) }
-      400.times { session.process_buffer }
-      again = -> { session.arrangement.send(:carry_check, :drums, clip) }
-      expect(again.call&.first).to equal(clip)
-      in_session { MB::Sound.turn(:'drums/tune', -5) }
-      expect(again.call).to be_nil
+    # (review of knobs-m5-build-1: the knob the new code reads as it builds
+    # wasn't known before the check, whose build read it before its turn)
+    it "plays a build knob's turn that waits for the bar, also where the new code is the first to read it" do
+      read = []
+      in_session { MB::Sound.knob(:w, 0.0, range: 0..1) }
+      code = ->(c) { read << MB::Sound::GraphNode.build_value(MB::Sound.knob(:w)); MB::Sound.synth(c, voices: 2) { |v| v.hz.saw.sync(ratio: 1.5, enabled: MB::Sound.knob(:w)).lp4(2000) * v.amp_env } }
+      in_session { MB::Sound.turn(:w, 1.0, on: :bar) }
+      type(MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop, code)
+      expect(read.map(&:to_f)).to eq([0.0, 1.0])
+      600.times { session.process_buffer }
+      read.clear
+      type(MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop, code)
+      expect(read.map(&:to_f)).to eq([1.0])
+    end
+
+    it "keeps the effect insert's nodes marked as the insert's" do
+      fx = [MB::Sound::L.fx.hall, ->(g) { g.lp4(3000) }]
+      count = -> { MB::Sound::Arrangement::Fx.insert_nodes(MB::Sound::UI::Inspect.roots(session.arrangement.instance_variable_get(:@built)[:lead])).length }
+      in_session { MB::Sound.track(:lead, MB::Sound::L.inst.init, fx: fx) }
+      n = count.call
+      expect(n).to be > 0
+      in_session { MB::Sound.track(:lead, MB::Sound::L.inst.init) }
+      expect(count.call).to eq(n)
+    end
+
+    it 'tells the same notes from others without printing them' do
+      same = MB::Sound::Arrangement::PatchCheck.method(:same_notes?)
+      make = {
+        seq: ->(n) { MB::Sound.seq(MB::Sound::C3, n).n8.loop },
+        kit: ->(n) { MB::Sound.grid(kick: 'x...x...', snare: n.number == 52 ? '....x...' : '......x.').loop },
+        numbers: ->(n) { MB::Sound.seq(1, n.number).n4.loop }
+      }
+      make.each_value do |m|
+        clip = m.call(MB::Sound::E3)
+        allow(clip).to receive(:to_ruby).and_raise('printed')
+        expect(same.call(clip, m.call(MB::Sound::E3))).to be(true)
+        expect(same.call(clip, m.call(MB::Sound::G3))).to be(false)
+      end
+      expect(same.call(make[:seq].call(MB::Sound::E3), make[:kit].call(MB::Sound::E3))).to be(false)
+      expect(same.call(make[:seq].call(MB::Sound::E3), MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n4.loop)).to be(false)
     end
 
     it 'refuses a broken line with nothing changed, the generator included' do
