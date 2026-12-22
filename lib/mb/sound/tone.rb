@@ -134,8 +134,9 @@ module MB
         read: -> { @noise if @noise > 0 && @noise < 1 }, write: ->(v) { take_setting { @noise = v.to_f } }
       param :pivot, -> { (0.0..1.0).at(0.0) }, role: :shape, place: [:pwm, :pivot], deliver: true, description: 'Phase the width leans around, in cycles',
         read: -> { warped? && !table_kernel? ? warp_pivot : nil }, write: ->(v) { take_setting { @pivot = v.is_a?(Numeric) ? v.to_f : setting_source(v) } }
-      param :phase, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :note, place: NO_PLACE, deliver: true, description: 'Phase each note starts at, in cycles',
-        read: -> { start_phase }, write: ->(v) { take_setting { set_start_phase(v) } }
+      # (a start phase is a literal today, bound by the inspector and rebuilt
+      # by a turn: a cell would be a second knob for the same number)
+      param :phase, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :swap, place: NO_PLACE, description: 'Phase each note starts at, in cycles', read: -> { nil }
 
       option :keep_dc, [false, true], role: :shape, place: [:pwm, :dc], description: "Leave in the warp's DC offset",
         read: -> { warped? ? @keep_dc : nil }, write: ->(v) { take_setting { @keep_dc = v } }
@@ -1123,10 +1124,6 @@ module MB
       # added key went last while off, so sync and the wave swapped faders).
       def param_info
         info = super
-        # (#sources has the code's starting phase; a cell has the one now)
-        if (k = @declared_cells&.[](:phase))
-          info = info.merge(phase: GraphNode::Traversable.describe_param(k)).freeze
-        end
         return info unless @sync_switch
         info.except(:sync).merge(sync: GraphNode::Traversable.describe_param(@sync_switch)).freeze
       end
@@ -2610,18 +2607,6 @@ module MB
       def set_amplitude(value)
         @amplitude = value.to_f
         @range = -@amplitude..@amplitude
-      end
-
-      # The phase in cycles the code has each note start at, or nil: none
-      # given (0), a random one, a signal, or a tone that never restarts.
-      def start_phase
-        return nil if @reset.nil? || @random_phase || @reset_to.respond_to?(:sample)
-        @reset_to || (@phase unless @phase == 0)
-      end
-
-      def set_start_phase(value)
-        return @reset_to = value.to_f if @reset_to
-        @start_cycles = value % 1.0 # (@phase stays the code's: #sources lists it)
       end
 
       # Has map node +map+, which multiplies by a number the code gave
