@@ -479,7 +479,8 @@ module MB
         # Presets: :room, :hall, :stadium, :space, :default (the classic
         # presets, as they sounded in 2026-01, except :room's wet now at 0 dB
         # and :hall's compact loops, 2026-10-10), plus the room-size presets
-        # :plate, :shimmer, :grit, :lofi, :gated, :drone.  See Reverb.presets.
+        # :plate, :shimmer, :grit, :lofi, :gated, :drone, and with frequency
+        # shifts :spin, :rise, :fall.  See Reverb.presets.
         #
         # The friendly form: without a preset, +:room_size:+ (0..1),
         # +:decay:+ (the reverb time, RT60, in seconds or any Length), and
@@ -501,7 +502,14 @@ module MB
         #   Hash of +:depth:+, +:rate:+, +:shape:+, +:spread:+
         # - in the feedback loop: +:damping:+ (+:damping_design:+) or
         #   +:lowpass:+, +:highpass:+, +:drive:+ (+:drive_mode:+), +:crush:+,
-        #   +:shimmer:+ (+:shimmer_pitch:+), +:freeze:+, +:stretch:+
+        #   +:shimmer:+ (+:shimmer_pitch:+), +:freeze:+, +:stretch:+,
+        #   +:low_cut:+ (a steep bass cut in every pass: true is 80 Hz)
+        # - frequency shifts: +:shift:+ (Hz per pass of the feedback lines;
+        #   2 cures a metallic small room) and +:diffusion_shift:+, each a
+        #   number (lines both ways), a Range (15..25: spread evenly, all
+        #   up), or an Array (one amount per line, repeating: [2, -2]);
+        #   +:shift_low_cut:+ (a bass cut while shifting: true is 100 Hz),
+        #   +:shift_dc_block:+
         # - after the network: +:duck:+, +:gate:+, +:threshold:+
         #
         # Live parameters (numbers or nodes, read every sample, so a bound
@@ -509,9 +517,11 @@ module MB
         # +:level:+ (gains after the network; delays-2), +:predelay:+ (a
         # node glides the read position at #delay's slew limit),
         # +:lowpass:+, +:highpass:+, +:drive:+, +:crush:+, +:shimmer:+,
-        # +:freeze:+, +:stretch:+, +:duck:+, +:gate:+, +:threshold:+, and the
-        # modulation depths and rates.  Fixed when built: +:room_size:+,
-        # +:decay:+, +:damping:+, +:shimmer_pitch:+, and the layout.
+        # +:freeze:+, +:stretch:+, +:duck:+, +:gate:+, +:threshold:+,
+        # +:shift:+ and +:diffusion_shift:+ (a number's place or an Array's
+        # elements), and the modulation depths and rates.  Fixed when built:
+        # +:room_size:+, +:decay:+, +:damping:+, +:shimmer_pitch:+, the bass
+        # cuts, and the layout.
         #
         # If +:output_channels+ is greater than one, then this method returns a
         # channel bundle (GraphNode::Channels).  Otherwise it returns a single
@@ -523,6 +533,7 @@ module MB
         #     play file_input('sounds/piano0.flac').reverb(:space)
         #     play file_input('sounds/piano0.flac').reverb(room_size: 0.8, decay: 4, damping: 0.6, output_channels: 2)
         #     play file_input('sounds/piano0.flac').reverb(:hall, mod: :lush, shimmer: 0.4, output_channels: 2)
+        #     play file_input('sounds/drums.flac').reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2)
         def reverb(preset = nil, output_channels: 1, **options)
           MB::Sound::GraphNode::Reverb.reverb(preset, input: self, output_channels: output_channels, **options)
         end

@@ -281,6 +281,13 @@ module MB
                 v = s.sample(count)
                 return nil if v.nil?
 
+                # (a held knob's or Constant's shift plays as the number)
+                if idx >= PARAMS.length && v.length >= count && (held = Held.exact_value(s))
+                  params[idx] = held.to_f
+                  idx += 1
+                  next
+                end
+
                 v = MB::M.zpad(v, count) if v.length < count
                 params[idx] = idx < PARAMS.length && PARAMS[idx][1] == :seconds ? v * @sample_rate : v
               else

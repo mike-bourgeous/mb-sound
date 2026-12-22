@@ -54,10 +54,12 @@
  * into rumble.  With low_always (Reverb's low_cut:, reverb-shift-3) the
  * same highpass runs in every pass, shifting or not, and the lows are cut
  * (kept in freeze, like the in-loop highpass), so delay modulation can't
- * sweep low modes across a bass tone into a swell.  (Keeping the lows unshifted instead failed: the shifter's
- * output is its Hilbert network's allpass of its input, so lo + shifted
- * no longer sums to the line; the sum swelled near the crossover and,
- * guarded, turned whole lines down: mid-band T60 2.5 -> 0.3 s.)
+ * sweep low modes across a bass tone into a swell.  (Lows kept beside the
+ * shifter fail: its output is its Hilbert network's allpass of its input,
+ * so lo + shifted no longer sums to the line; the sum swelled near the
+ * crossover and, guarded, turned whole lines down: mid-band T60 2.5 -> 0.3
+ * s.  So the lows low_cut: keeps in freeze go through the shifter with the
+ * rest.)
  * Frozen (freeze 1), the drains and the guard would let the loop fade
  * slowly, so a hold follows the drains: the loop's level (the lines' summed power there, averaged
  * over shift_guard) is taken as a reference shift_hold_wait samples after
@@ -1395,7 +1397,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			// above it is shifted, and the rest fades out with the shift
 			// (hi + lo is v exactly, so the fade starts from v); always on
 			// (low_cut:) the rest is cut in every pass, kept in freeze
-			// like the other in-loop filters
+			// like the other in-loop filters, and shifted with the rest
 			int cut = r->low && (shift || r->low_always);
 			double hi = v, lo = 0;
 			if (cut) {
@@ -1409,10 +1411,13 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 				lo = v - hi;
 			}
 			if (shift) {
+				if (r->low_always) {
+					hi += lo * freeze;
+				}
 				double sv = mb_freq_shift_step(&fsh[j], hi, mb_signal_at(&shift_par[r->sh_from[j]], i) * r->sh_scale[j], 1.0);
 				double w = fade_mix(hi, sv, shift_a);
-				if (r->low) {
-					w = lo * (r->low_always ? freeze : 1.0 - shift_a) + w;
+				if (r->low && !r->low_always) {
+					w = lo * (1.0 - shift_a) + w;
 				}
 				onepole_lp(&pw[0], r->guard_c, v * v);
 				double po = onepole_lp(&pw[1], r->guard_c, w * w);
@@ -1476,6 +1481,10 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 
 		if (measure) {
 			onepole_lp(&r->hold_level, r->guard_c, level);
+		} else {
+			// (a level left from an earlier freeze would be the next one's
+			// reference, and pull a tail long gone back up)
+			r->hold_level = 0;
 		}
 
 		// Householder reflection, shuffle, write

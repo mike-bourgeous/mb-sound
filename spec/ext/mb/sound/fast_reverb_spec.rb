@@ -194,6 +194,16 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     compare(config(lines: 8, low: 90, low_always: true), params)
     compare(config(low: 200, low_always: true, fdn_mod: true), params(depth: 3, rate: 40, freeze: 0.4, highpass: 60))
     compare(config(low: 150, low_always: true), params(shift: 300.5, diffusion_shift: 40))
+    compare(config(low: 150, low_always: true), params(shift: 300.5, freeze: 0.4))
+    # (freeze and shift gated together, twice: the hold starts over)
+    gate = ->(t) { t.between?(100, 899) || t >= 1200 ? 1.0 : 0.0 }
+    out = [described_class, MB::Sound::GraphNode::Reverb::Network::RubyKernel].map { |k|
+      clock = 0
+      par = ->(count) { v = Numo::SFloat.cast(Array.new(count) { |i| gate.(clock + i) }); clock += count; params(shift: v * 700, freeze: v) }
+      Numo::NArray.srand(5)
+      run(k, config(low: 150, low_always: true, hold_rate: 0.05, hold_wait: 200), [37, 600, 463, 333, 667], par, 4).map(&:to_a)
+    }
+    expect(out[0]).to eq(out[1])
     # (a knob leaving 0 and coming back: the cut keeps running through it)
     pattern = ->(t) { t < 50 || t >= 140 ? 0.0 : 800.0 }
     par_for = -> {

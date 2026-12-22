@@ -167,23 +167,38 @@ module MB
         end
 
         # The size in Hz of a +:shift:+ or +:diffusion_shift:+ Range or Array
-        # (a Range's middle, or its end when the middle is 0; an Array's
-        # largest amount), for a knob that turns it (TrackKnobs::INSERT_SHAPE);
-        # nil for 0, for anything else, and with elements that aren't
-        # numbers.
+        # (the middle of a Range to one side of 0; the largest amount of a
+        # Range across 0 or an Array), for a knob that turns it
+        # (TrackKnobs::INSERT_SHAPE); nil for 0, for anything else, and with
+        # amounts that aren't numbers or steady Pitches.
         def self.shift_size(v)
-          list = v.is_a?(Range) ? [v.begin, v.end] : (v if v.is_a?(Array))
-          return nil unless list && !list.empty? && list.all? { |x| x.is_a?(Numeric) && x.real? }
+          list = shift_numbers(v)
+          return nil if list.nil? || list.empty? || list.any?(&:nil?)
 
-          size = v.is_a?(Range) ? (list.sum / 2.0).abs : 0.0
-          size = list.map { |x| x.to_f.abs }.max if size == 0
+          size = v.is_a?(Range) && list[0] * list[1] > 0 ? (list.sum / 2).abs : list.map(&:abs).max
           size == 0 ? nil : size
         end
 
         # Shift Range or Array +v+ scaled so its .shift_size is +size+.
         def self.shift_at(v, size)
           k = size.to_f / shift_size(v)
-          v.is_a?(Range) ? (v.begin * k)..(v.end * k) : v.map { |x| x * k }
+          list = shift_numbers(v).map { |x| x * k }
+          v.is_a?(Range) ? list[0]..list[1] : list
+        end
+
+        # The ends of shift Range +v+ or the elements of shift Array +v+ in
+        # Hz (nil for each that moves or isn't an amount), or nil for
+        # anything else.
+        def self.shift_numbers(v)
+          list = v.is_a?(Range) ? [v.begin, v.end] : (v if v.is_a?(Array))
+          list&.map { |x| steady_hz(x) }
+        end
+
+        # Shift amount +x+ in Hz if it is a finite number or a Pitch that
+        # doesn't move (a note, 2.hz), else nil.
+        def self.steady_hz(x)
+          x = x.frequency if x.is_a?(MB::Sound::Note) || (x.is_a?(MB::Sound::Pitch) && x.constant?)
+          x.to_f if x.is_a?(Numeric) && x.real? && x.finite?
         end
 
         # Keyword arguments of #reverb and Reverb.reverb besides +preset+
@@ -1508,12 +1523,12 @@ module MB
         # first (so a range means the same written either way round, and
         # -26..-14 is 14..26 mirrored line for line).
         def shift_ends(range, name)
-          ends = [range.begin, range.end].map { |v| v.is_a?(MB::Sound::Pitch) ? hz(v) : v }
-          unless ends.all? { |v| v.is_a?(Numeric) && v.real? && v.finite? }
+          ends = self.class.shift_numbers(range)
+          if ends.any?(&:nil?)
             raise ArgumentError, "Reverb #{name}: a Range needs a number (Hz) or a steady Pitch at both ends (got #{range.inspect}; " \
               "for amounts that move give an Array: #{name}: [0.1.hz.lfo.at(1..3), -2])"
           end
-          ends.map(&:to_f).sort_by.with_index { |v, i| [v.abs, i] }
+          ends.sort_by { |v| [v.abs, v] }
         end
 
         # The frequency shifts of +stages+ groups of @channels lines from

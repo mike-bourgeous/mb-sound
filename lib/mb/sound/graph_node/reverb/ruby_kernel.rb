@@ -312,9 +312,10 @@ module MB
                       lo = v - hi
                     end
                     if shift != 0
+                      hi += lo * freeze if @low_always
                       sv = FrequencyShifter.step_ruby(@sh_state[j], @sh_coeffs, @sh_sections, hi, at(shift_par[@sh_from[j]], i) * @sh_scale[j], 1.0, 1.0 / @rate)
                       w = fade_mix(hi, sv, shift_a)
-                      w = lo * (@low_always ? freeze : 1.0 - shift_a) + w if @low_c
+                      w = lo * (1.0 - shift_a) + w if @low_c && !@low_always
                       pw[0] = onepole(pw[0], @guard_c, v * v)
                       pw[1] = po = onepole(pw[1], @guard_c, w * w)
                       v = po > pw[0] ? w * Math.sqrt(pw[0] / po) : w
@@ -362,7 +363,7 @@ module MB
                     u[j] = x[j] + v * g
                   end
 
-                  @hold_level = onepole(@hold_level, @guard_c, level) if measure
+                  @hold_level = measure ? onepole(@hold_level, @guard_c, level) : 0.0
 
                   dot = 0.0
                   @n.times { |j| dot += @normal[j] * u[j] }

@@ -331,6 +331,37 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       end
     end
 
+    it 'keeps the sound of a frozen shifted tail with low_cut:, not only its level (reverb-shift-4)' do
+      # (the lows kept in freeze were added back after the shifter, whose
+      # output is an allpass of its input: the sum swelled near the
+      # crossover, the guard and hold turned the rest down, and 150-1000 Hz
+      # fell 17 dB within 3 s of freezing while the lows rose 44)
+      [[:hall, 2], [:hall, 14..26], [:spin, nil]].each do |preset, shift|
+        bands = ->(low_cut) {
+          saws = (220.hz.saw + 277.18.hz.saw + 329.63.hz.saw).at(0.1).until(1.5)
+          rev = saws.reverb(preset, dry: 0, wet: 1, extra_time: 10, freeze: 0.constant.until(2.0).and_then(1.constant), low_cut: low_cut, **{ shift: shift }.compact)
+          x = Numo::DFloat.cast(SpecBuffers.join(Array.new(420) { rev.sample(800).dup }))
+          [96000, 288000].map { |at| [band_db(x[at...(at + 48000)], 20, 150), band_db(x[at...(at + 48000)], 150, 1000), band_db(x[at...(at + 48000)], 150, 8000)] }
+        }
+        early, late = bands.(80)
+        _, uncut = bands.(false)
+        expect(late[2]).to be_within(3).of(early[2]), "#{preset} #{shift}: #{early} to #{late}"
+        expect(late[0]).to be < late[2] - 15, "#{preset} #{shift}: #{late}"
+        expect(late[1]).to be_within(6).of(uncut[1]), "#{preset} #{shift}: #{late}, uncut #{uncut}"
+      end
+    end
+
+    it 'takes a new level for each freeze: an earlier loud one leaves no trace (reverb-shift-4)' do
+      # One gate on freeze and shift, 1-2 s and again from 5 s, when the tail
+      # is about 125 dB down: a reference left over from the first freeze
+      # pulled the second up to -19 dB
+      gate = ->(on) { 0.constant.until(1.0).and_then(on.constant.until(1.0)).and_then(0.constant.until(3.0)).and_then(on.constant) }
+      rev = MB::Sound.noise(seed: 3).at(0.5).until(1.5).reverb(room_size: 0.4, decay: 1.5, dry: 0, wet: 1, extra_time: 20, freeze: gate.(1), shift: gate.(2))
+      e = energy_per_second(rev, 14)
+      expect(e[1]).to be > 0
+      expect(e[6..].max).to be < e[4] - 20, e.map { |v| v.round(1) }.inspect
+    end
+
     it 'cuts the bass while shifting when asked: no kick cancelling itself, no rumble from shifting down (reverb-shift-2/-3)' do
       # (120 bpm: a kick every 0.5 s)
       kick = -> { MB::Sound.tr808(MB::Sound.grid(16, kick: 'x...x...x...x...').loop).until(2.bars) }
@@ -390,6 +421,9 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(both.map(&:abs).sum / both.length).to be_within(1e-12).of(2)
       expect(both.map(&:abs).minmax).to eq([1.4, 2.6])
       expect(line_shifts(0.constant.reverb(:hall, shift: 2.hz))).to eq(both)
+      # (which line gets which is part of a seed's sound: the hall he picked)
+      expect(both.map { |v| v.round(3) }).to eq([2.2, -2.6, 1.8, -1.4, -2.2, -1.8, 1.4, 2.6])
+      expect(described_class.preset_settings(:spin)[:shift]).to eq(0.7)
       expect(line_shifts(0.constant.reverb(:hall, diffusion_shift: 2), :diffusion).each_slice(both.length).map(&:sum)).to all(eq(0))
     end
 
@@ -409,6 +443,8 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       # (down is up mirrored line for line, and either end may come first)
       expect(line_shifts(0.constant.reverb(:hall, shift: -26..-14))).to eq(up.map(&:-@))
       expect(line_shifts(0.constant.reverb(:hall, shift: 26..14))).to eq(up)
+      expect(line_shifts(0.constant.reverb(:hall, shift: 2..-2))).to eq(line_shifts(0.constant.reverb(:hall, shift: -2..2)))
+      expect(line_shifts(0.constant.reverb(:hall, shift: MB::Sound::C2..MB::Sound::C3)).minmax.map { |v| v.round(6) }).to eq([MB::Sound::C2.frequency.round(6), MB::Sound::C3.frequency.round(6)])
       # A range isn't a number's pairs
       expect(line_shifts(0.constant.reverb(:hall, shift: -2..2)).map(&:abs).min).to be < 0.7
       # One line takes the middle
@@ -441,7 +477,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(ref[0].abs.max).to be > 0.0001
       [1, 367].each { |block| expect(impulse(:room, block: block, total: 9000, outputs: 2, **build.())).to eq(ref), "buffer size #{block} differs" }
       # A node held at the number sounds as the number
-      expect(impulse(:room, total: 6000, outputs: 2, shift: [2.constant, -2])).to eq(impulse(:room, total: 6000, outputs: 2, shift: [2, -2]))
+      expect(impulse(:room, total: 6000, outputs: 2, shift: [0.7.constant, -2.3], diffusion_shift: 0.1.constant)).to eq(impulse(:room, total: 6000, outputs: 2, shift: [0.7, -2.3], diffusion_shift: 0.1))
     end
 
     it 'is off with every line at 0 in a Range or an Array (reverb-shift-4)' do

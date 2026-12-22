@@ -73,11 +73,11 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     _, turned = run(pad(lib.fx.hall, q: 1/16r), buffers: 60, acts: { 4 => ->(_s) { MB::Sound.turn(:"pad/fx/shift", 2) } })
     expect(turned[0...3200]).to eq(ref[0...3200])
     expect((turned - ref).abs.max).to be > 0.001
-    # (a preset with a shift passes its knob's node from the start: 0.7 Hz
-    # read as float32, so within -96 dB of the preset's Float)
+    # (a preset with a shift passes its knob's node from the start, read as
+    # its exact double)
     _, spin_ref = run(pad(->(sig) { lib.fx.spin.(sig) }), buffers: 20)
     _, spin = run(pad(lib.fx.spin), buffers: 20)
-    expect(10 * Math.log10(((spin - spin_ref)**2).sum / (spin_ref**2).sum + 1e-300)).to be < -96
+    expect(spin).to eq(spin_ref)
   end
 
   it "turns a reverb preset's Range or Array of shifts by its size, keeping its shape (reverb-shift-4)" do
@@ -89,6 +89,8 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     expect([fall.start, fall.convert.call(40)]).to eq([20.0, -52.0..-28.0])
     reverb = MB::Sound::GraphNode::Reverb
     expect([reverb.shift_size(-2..2), reverb.shift_at(-2..2, 5)]).to eq([2.0, -5.0..5.0])
+    expect([reverb.shift_size(-10..10.5), reverb.shift_at(-10..10.5, 21)]).to eq([10.5, -20.0..21.0])
+    expect([reverb.shift_size(2.hz..6.hz), reverb.shift_at(2.hz..6.hz, 2)]).to eq([4.0, 1.0..3.0])
     expect([reverb.shift_size([1, -4, 0]), reverb.shift_at([1, -4, 0], 2)]).to eq([4.0, [0.5, -2.0, 0.0]])
     [2, nil, [0], 0..0, [0.constant], [1, 0.constant]].each { |v| expect(reverb.shift_size(v)).to be_nil, v.inspect }
 
