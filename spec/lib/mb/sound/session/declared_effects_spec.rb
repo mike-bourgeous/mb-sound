@@ -9,7 +9,7 @@ require_relative '../../../../support/setting_examples/effects'
 RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures) do
   EFFECT_EXAMPLES = SettingStates::EXAMPLES.select { |e| e.patch.source_location[0].end_with?('setting_examples/effects.rb') }
     .reject { |e| e.key == 'convolve' }.freeze # (an impulse made of samples has no Ruby)
-  EFFECT_BLOCKS = 12
+  EFFECT_BLOCKS = 14
 
   before { @sessions = [] }
 

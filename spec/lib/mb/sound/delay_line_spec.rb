@@ -291,7 +291,7 @@ RSpec.describe(MB::Sound::DelayLine, :aggregate_failures) do
 
     it 'raises for malformed tap filters' do
       l = MB::Sound::DelayLine.new(100)
-      args = ->(f) { [[l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3], [[0.5]], 0, nil, nil, f, 10] }
+      args = ->(f) { [[l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3], [[0.5]], 0, nil, nil, f, 8, 10] }
       expect { MB::Sound::FastDelay.network(*args.([nil, nil])) }.to raise_error(ArgumentError, /one filter entry/)
       expect { MB::Sound::FastDelay.network(*args.([[Numo::DFloat.zeros(4), Numo::DFloat.zeros(4)]])) }.to raise_error(ArgumentError, /5 coefficients/)
       expect { MB::Sound::FastDelay.network(*args.([[Numo::SFloat.zeros(5), Numo::DFloat.zeros(4)]])) }.to raise_error(ArgumentError, /DFloats/)
@@ -305,10 +305,10 @@ RSpec.describe(MB::Sound::DelayLine, :aggregate_failures) do
 
       l = MB::Sound::DelayLine.new(100)
       expect {
-        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3, 4], [[0.5]], 0, nil, nil, nil, 10)
+        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [0], [3, 4], [[0.5]], 0, nil, nil, nil, 8, 10)
       }.to raise_error(ArgumentError, /lengths/)
       expect {
-        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [1], [3], [[0.5]], 0, nil, nil, nil, 10)
+        MB::Sound::FastDelay.network([l.network_buffer], [0], [nil], [Numo::SFloat.zeros(10)], [1], [3], [[0.5]], 0, nil, nil, nil, 8, 10)
       }.to raise_error(ArgumentError, /line 1/)
     end
   end

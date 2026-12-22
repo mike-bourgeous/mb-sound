@@ -339,12 +339,12 @@ module MB
       #
       # (.network is the :delay_network kernel's dispatcher: .network_c, or
       # the Ruby mirror .network_ruby.)
-      def self.network_c(lines, inputs, tap_lines, delays, gains, count, interpolation: :linear, states: nil, filters: nil, outs:)
+      def self.network_c(lines, inputs, tap_lines, delays, gains, count, interpolation: :linear, states: nil, filters: nil, bound: NETWORK_BOUND, outs:)
         m = lines[0].send(:mode, interpolation)
         lines.each(&:begin_network_block)
         offsets = MB::Sound::FastDelay.network(
           lines.map(&:network_buffer), lines.map(&:write_offset_for_network), inputs, outs, tap_lines,
-          delays.map { |d| lines[0].send(:real_delay, d) }, gains, m, SINC_KERNEL, states, filters, count
+          delays.map { |d| lines[0].send(:real_delay, d) }, gains, m, SINC_KERNEL, states, filters, bound, count
         )
         lines.each_with_index { |l, j| l.end_network_block(offsets[j]) }
         outs
@@ -352,8 +352,8 @@ module MB
 
       # The Ruby version of .network (new SFloat tap outputs, copied into
       # +outs+ when given, which it then returns).
-      def self.network_ruby(lines, inputs, tap_lines, delays, gains, count, interpolation: :linear, states: nil, filters: nil, outs: nil)
-        result = network_values_ruby(lines, inputs, tap_lines, delays, gains, count, interpolation, states, filters)
+      def self.network_ruby(lines, inputs, tap_lines, delays, gains, count, interpolation: :linear, states: nil, filters: nil, bound: NETWORK_BOUND, outs: nil)
+        result = network_values_ruby(lines, inputs, tap_lines, delays, gains, count, interpolation, states, filters, bound)
         return result unless outs
 
         outs.each_with_index { |o, t| o[0...count] = result[t] }
@@ -361,12 +361,12 @@ module MB
       end
 
       # What a delay network's gains add to a line stays within this (the bound
-      # of a feedback loop, Plan::Loop::BOUND; fast_delay.c's NETWORK_BOUND),
-      # and NaN reads as 0 there: gains over 1 saturate, and die away once
-      # turned back.
+      # of a feedback loop, Plan::Loop::BOUND, and as there more for an input
+      # louder than 1: .network's bound:), and NaN reads as 0 there: gains over
+      # 1 saturate, and die away once turned back.
       NETWORK_BOUND = 8.0
 
-      def self.network_values_ruby(lines, inputs, tap_lines, delays, gains, count, interpolation, states, filters = nil)
+      def self.network_values_ruby(lines, inputs, tap_lines, delays, gains, count, interpolation, states, filters = nil, bound = NETWORK_BOUND)
         m = lines[0].send(:mode, interpolation)
         lines.each(&:begin_network_block)
         sinc = INTERPOLATION[:sinc]
@@ -405,10 +405,10 @@ module MB
               next if g.nil? || g == false
               acc += (g.is_a?(Array) ? g[i] : g.to_f) * v[t]
             end
-            unless acc.abs <= NETWORK_BOUND # (NaN too)
+            unless acc.abs <= bound # (NaN too)
               x = ins[j] ? ins[j][i] : 0.0
               back = acc - x
-              acc = x + (back.nan? ? 0.0 : back.clamp(-NETWORK_BOUND, NETWORK_BOUND))
+              acc = x + (back.nan? ? 0.0 : back.clamp(-bound, bound))
             end
             bufs[j][w[j]] = acc
           end

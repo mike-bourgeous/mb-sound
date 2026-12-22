@@ -309,20 +309,16 @@ static inline double run_tap_filters(const double *co, double *st, long sections
 	return x;
 }
 
-// What a network's gains add to a line stays within this, plus or minus
-// (Plan::Loop::BOUND, a feedback loop's; DelayLine::NETWORK_BOUND): gains
-// over 1 saturate there and die away when turned back, where they grew to
-// infinity and NaN stayed in the line.
-#define NETWORK_BOUND 8.0
-
 // The sample of line input +x+ and the echoes in +acc+, their sum, where that
-// is past NETWORK_BOUND or NaN: the echoes within the bound (NaN as 0).
-static double bounded_echo(double acc, double x)
+// is past +bound+ or NaN: the echoes within the bound (NaN as 0).  Gains over 1
+// saturate there and die away when turned back, where they grew to infinity
+// and NaN stayed in the line (DelayLine::NETWORK_BOUND has the number).
+static double bounded_echo(double acc, double x, double bound)
 {
 	double back = acc - x;
 	if (back != back) back = 0;
-	if (back > NETWORK_BOUND) back = NETWORK_BOUND;
-	if (back < -NETWORK_BOUND) back = -NETWORK_BOUND;
+	if (back > bound) back = bound;
+	if (back < -bound) back = -bound;
 	return x + back;
 }
 
@@ -342,12 +338,14 @@ static double bounded_echo(double acc, double x)
  * whole-sample delays directly unless sinc) and runs it through its
  * filters (so a tap's echoes pass them once per trip around the loop, and
  * its output is filtered too), then adds each line's gains
- * times the taps (in tap order, in double precision) to what it wrote, and
+ * times the taps (in tap order, in double precision) to what it wrote (what
+ * they add within plus or minus +bound+, see bounded_echo), and
  * stores each tap's value in its output.  Returns an Array of the new
  * write offsets.  The Ruby version is DelayLine.network_ruby.
  */
-static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE inputs, VALUE outs, VALUE tap_lines, VALUE delays, VALUE gains, VALUE mode, VALUE kernel, VALUE states, VALUE filters, VALUE count_v)
+static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE inputs, VALUE outs, VALUE tap_lines, VALUE delays, VALUE gains, VALUE mode, VALUE kernel, VALUE states, VALUE filters, VALUE bound_v, VALUE count_v)
 {
+	double bound = NUM2DBL(bound_v);
 	Check_Type(buffers, T_ARRAY);
 	Check_Type(offsets, T_ARRAY);
 	Check_Type(inputs, T_ARRAY);
@@ -537,7 +535,7 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 					acc = acc + creal(control_value(&gctl[g], i)) * v[t];
 				}
 			}
-			buf[j][w[j]] = fabs(acc) <= NETWORK_BOUND ? acc : bounded_echo(acc, in[j] ? in[j][i] : 0.0);
+			buf[j][w[j]] = fabs(acc) <= bound ? acc : bounded_echo(acc, in[j] ? in[j][i] : 0.0, bound);
 		}
 
 		for (long t = 0; t < taps; t++) {
@@ -578,5 +576,5 @@ void Init_fast_delay(void)
 	VALUE fast_delay = rb_define_module_under(sound, "FastDelay");
 
 	rb_define_module_function(fast_delay, "read", ruby_delay_read, 7);
-	rb_define_module_function(fast_delay, "network", ruby_delay_network, 12);
+	rb_define_module_function(fast_delay, "network", ruby_delay_network, 13);
 }

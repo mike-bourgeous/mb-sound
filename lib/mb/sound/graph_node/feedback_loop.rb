@@ -442,6 +442,7 @@ module MB
           @inputs = Array.new(@input_ops.length)
           @params = Array.new(@param_ops.length)
           @values = {}.compare_by_identity
+          @bound_op = @input && (@input_ops + @param_ops).find { |op| op.respond_to?(:source) && op.source.equal?(@input) || op.respond_to?(:constant) && op.constant.equal?(@input) }
           @delays = Array.new(@program.rings.length)
           @settings_seen = Plan.settings_generation
 
@@ -451,7 +452,7 @@ module MB
 
           @fallback_reason = e.message
           @program = nil
-          @fallback = Fallback.new(self, @variable, @body_handle, compensate: @compensate)
+          @fallback = Fallback.new(self, @variable, @body_handle, compensate: @compensate, input: @input)
         end
 
         # The loop's work for a block (see the class description).
@@ -571,6 +572,8 @@ module MB
               @latency = l.is_a?(Numo::NArray) ? l.mean : l
             end
           end
+
+          @program.bound_input(@values[@bound_op.dst]) if @bound_op
 
           return nil if @mix && !read_mix(n)
           return run_complex(n, ringing ? 0 : (ring_start || 0)) if @complex_parts || @imag_state
@@ -1136,7 +1139,7 @@ module MB
           # the previous sample).
           attr_reader :block
 
-          def initialize(loop, variable, body_handle, compensate:)
+          def initialize(loop, variable, body_handle, compensate:, input: nil)
             @loop = loop
             @y = variable
             @body = body_handle
@@ -1156,6 +1159,8 @@ module MB
 
             @hist = Numo::SFloat.zeros(@block)
             @out = nil
+            @input = input.get_sampler if input.respond_to?(:get_sampler) # (for the bound)
+            @bound = Plan::Loop::BOUND
           end
 
           def sample(count)
@@ -1170,7 +1175,8 @@ module MB
               buf = Numo::SFloat.cast(buf)
               got = buf.length
               @out[pos...(pos + got)] = buf
-              buf = Plan::Loop.bound(buf)
+              @bound = Plan::Loop.bound_for(@bound, @input.sample(b)) if @input
+              buf = Plan::Loop.bound(buf, @bound)
               @hist = @block > got ? @hist[got..].concatenate(buf) : buf[(got - @block)..].dup
               pos += got
               return @out[0...pos] if got < b

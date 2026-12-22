@@ -229,6 +229,7 @@ module MB
           @outs = nil
           @results = nil
           @in_bufs = Array.new(@inputs.length)
+          @bound = MB::Sound::DelayLine::NETWORK_BOUND
           @ended = @inputs.map(&:nil?)
           @ring = nil
           @ring_done = false
@@ -454,6 +455,7 @@ module MB
               buf = Numo::SFloat.cast(buf) unless buf.is_a?(Numo::SFloat)
             end
             @in_bufs[j] = buf
+            @bound = Plan::Loop.bound_for(@bound, buf)
           end
           start = 0 if was_ringing
 
@@ -495,7 +497,7 @@ module MB
             end
             j += 1
           end
-          MB::Sound::DelayLine.network(@lines, @in_bufs, @tap_lines, delays, gains, n, interpolation: @interpolation, states: @states, filters: @filter_entries, outs: @outs)
+          MB::Sound::DelayLine.network(@lines, @in_bufs, @tap_lines, delays, gains, n, interpolation: @interpolation, states: @states, filters: @filter_entries, bound: @bound, outs: @outs)
 
           return @outs unless @ended.all?
 

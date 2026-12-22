@@ -282,4 +282,87 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     wide = effect { |x| x.tape_echo(:ping_pong, time: 0.0213, seed: 5) }
     expect_kept(wide, { 'tape_echo/spread' => 0.4 }, written: effect { |x| x.tape_echo(:ping_pong, time: 0.0213, seed: 5, spread: 0.4) }, blocks: 80, within: 1e-4)
   end
+
+  describe "a reverb's shimmer" do
+    it 'keeps its loop from growing wherever a hand turns it, and comes back with undo' do
+      plate = effect { |x| x.reverb(:plate) }
+      rest = heard(plate, blocks: 120).left.abs.max
+      [{ 'reverb/shimmer' => 0.05 }, { 'reverb/shimmer' => 0.2 }, { 'reverb/shimmer' => 0.5, 'reverb/stretch' => 2 }].each do |turns|
+        code = turns.key?('reverb/stretch') ? effect { |x| x.reverb(:plate, stretch: 1, max_stretch: 2) } : plate
+        a = heard(code, turns, blocks: 480).left
+        expect(a.abs.max).to be < 3 * rest, "#{turns}: #{a.abs.max}"
+      end
+      frozen = heard(effect { |x| x.reverb(:shimmer) }, { 'reverb/freeze' => 1 }, blocks: 480).left
+      expect(frozen[-48000..].abs.max).to be < 2 * rest
+
+      back = heard(plate, [{ 'reverb/shimmer' => 0.5 }, *Array.new(180) { {} }, { 'reverb/shimmer' => 0 }], blocks: 480).left
+      expect(back[-48000..].abs.max).to be < 1.5 * rest
+    end
+
+    ends = { shimmer: [0.2, 1.0], freeze: [1.0], shift: [0.5, 100.0], stretch: [0.25, 2.0] }
+    MB::Sound::GraphNode::Reverb.presets.each_key do |preset|
+      it "grows in :#{preset} with no two of its loop's knobs at their ends", slow: true, render_budget: { seconds: 200, reason: 'growth takes seconds to show, 18 pairs of 8 s' } do
+        code = effect { |x| x.reverb(preset, stretch: 1, max_stretch: 2, decay: 20) }
+        rest = heard(code, blocks: 240).left.abs.max
+        ends.keys.combination(2).each do |a, b|
+          # (a Range of shifts, one a line, doesn't turn)
+          next if [a, b].include?(:shift) && %i[rise fall].include?(preset)
+
+          ends[a].product(ends[b]).each do |x, y|
+            l = heard(code, { "reverb/#{a}" => x, "reverb/#{b}" => y }, blocks: 480).left
+            early, late = l[96000...192000].abs.max, l[-96000..].abs.max
+            expect(late).to be < [2 * early, 4 * rest, 1].max, "#{a} #{x} #{b} #{y}: #{early} then #{late}"
+          end
+        end
+      end
+    end
+  end
+
+  describe 'a loud input to a delay whose echoes feed back' do
+    it 'plays as a quiet one does, louder, and a loop past 1 still stays bounded' do
+      play = ->(node) { Array.new(40) { (node.respond_to?(:outputs) ? node.outputs : [node]).map { |c| c.sample(800).dup }.first }.reduce(:append) }
+      loops = {
+        delay: ->(x) { x.delay(0.1, feedback: 0.6) },
+        insert: ->(x) { x.delay(0.1, feedback: 0.6) { |d| d.lp1(3000) } },
+        loop: ->(x) { x.feedback { |fb, i| i + fb.delay(0.1) * 0.6 } },
+        dual: ->(x) { x.dual_delay(0.1, 0.13, feedback: 0.6) },
+        ping_pong: ->(x) { x.ping_pong(0.1, feedback: 0.6) },
+        multitap: ->(x) { x.multitap(0.1, 0.17, feedback: 0.6) },
+      }
+      loops.each do |name, fx|
+        quiet, loud = [1, 128].map { |g| play.(fx.(220.hz.sine.at(g))) }
+        expect(quiet.abs.max).to be > 0.9
+        expect((loud / 128 - quiet).abs.max).to be < 1e-5, "#{name}: #{loud.abs.max} for #{quiet.abs.max * 128}"
+      end
+
+      grows = play.(220.hz.sine.at(2).feedback { |fb, i| i + fb.delay(0.01) * 1.5 })
+      expect(grows.abs.max).to be_between(16, 16 * 1.5 + 2)
+    end
+  end
+
+  it "moves a crossover's edge without a step" do
+    code = ->(c) { MB::Sound.synth(c, voices: 1) { |v| v.hz.sine * 0.3 * v.amp_env(0.01, 0.01, 1, 0.1) }.bands(200, 3000) { |a, b, d| a + b * 0.5 + d * 0.8 } }
+    steps = [{}, { 'bands/edge[0]/frequency' => 4000 }].map { |turn|
+      l = heard(code, [{}, {}, turn], blocks: 8).left[4 * 800 - 1..5 * 800]
+      (l[1..] - l[0..-2]).abs.max
+    }
+    expect(steps[1]).to be < 2.5 * steps[0]
+  end
+
+  describe 'a turn made while a voice sleeps' do
+    { 'limit/ceiling' => [->(x) { x.limit(ceiling: -30.db) }, 0.316], 'compress/makeup' => [->(x) { x.compress(threshold: -20.db, makeup: 0.db) }, 4],
+      'bands/edge[0]/frequency' => [->(x) { x.bands(200, 3000) { |a, b, c| a + b * 0.5 + c * 0.8 } }, 1500] }.each do |path, (fx, to)|
+      it "is there from the next note's first sample: #{path}" do
+        ends = [true, false].map { |skip|
+          # (a note, silence for seconds, a note)
+          code = ->(c) { MB::Sound.synth(MB::Sound.seq(MB::Sound::A3, *[nil] * 31).n8.loop, voices: 1, skip_idle: skip) { |v| fx.(v.hz.saw.at(0.2) * v.amp_env(0.001, 0.05, 0.0, 0.01)) } }
+          heard(code, [*Array.new(200) { {} }, { path => to }], blocks: 490).left
+        }
+        expect(ends[0][-60000..].abs.max).to be > 0.01
+        # (a limiter's gain was still letting go when the voice fell asleep:
+        # 0.0004 without a turn)
+        expect((ends[0] - ends[1]).abs.max).to be < 2e-3, "#{(ends[0] - ends[1]).abs.max}"
+      end
+    end
+  end
 end
