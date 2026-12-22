@@ -1946,7 +1946,9 @@ module MB
         thing.  A control without a motor picks the value up (it moves
         nothing until it passes where the value is); a motor fader jumps
         and is moved when another hand turns its value.  A switch learned
-        is on while held, or `button: :toggle` on its `assign` line.
+        is on while held, or `button: :toggle` on its `assign` line
+        (`button: :unit_toggle` for a switch that sends on and off at
+        alternate presses by itself, as the KRONOS's panel switches do).
         Play controls (keys, wheels, joystick, pedals, aftertouch) are
         never learned.  `ui.show :midi_cc_history` lists controllers as
         they move, named.  An NRPN or RPN moved is learned as itself at full

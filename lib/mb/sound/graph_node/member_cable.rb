@@ -226,9 +226,10 @@ module MB
             @prepared = nil
             @lanes = []
             list.each { |l| commit_lane(l) }
-            @watched = @lanes.dup
+            # (the lanes whose old reader follows the map node: #fused?)
+            @watched = @lanes.select { |l| l.old.is_a?(Reader) }
             @prev_frame = nil
-            @knob.follows_begin(self) unless @lanes.empty?
+            @knob.follows_begin(self) unless @watched.empty?
             self
           end
 
@@ -366,7 +367,11 @@ module MB
           # (puts a prepared lane's map node in its reader's place)
           def commit_lane(l, follow: true)
             l.rendered = l.synth&.rendered_frames
-            l.old.follow!(l.map) if follow && l.old.is_a?(Reader)
+            # (a parameter that keeps the knob itself and reads it through
+            # nodes of its own, an envelope's time before its GM scaling: no
+            # reader to follow with, so its plan is made again at once)
+            follow &&= l.old.is_a?(Reader)
+            l.old.follow!(l.map) if follow
             Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) }
             Plan.changed(l.node, structure: follow ? :follow : true)
             @lanes << l

@@ -18,8 +18,9 @@ module MB
         # pressure: true, with channel: 1-16) on MIDI input +input+ (a
         # device's name; nil for the default input) to knob +name+: a set
         # binding, saved with the set as this line.  It replaces what that
-        # address had on that input.  +button+ :momentary (on while held)
-        # or :toggle (each press flips) makes it a switch.  Returns the
+        # address had on that input.  +button+ :momentary (on while held),
+        # :toggle (each press flips), or :unit_toggle (each message flips)
+        # makes it a switch.  Returns the
         # Controls::Binding.
         #
         #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'

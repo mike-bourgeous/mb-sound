@@ -127,8 +127,8 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       sw1 = kronos.control(:switch1).address
       sw2 = kronos.control(:switch2).address
       s.assign(:"t/m", sw1, input: 'KRONOS', button: :momentary)
-      s.assign(:"t/t", sw2, input: 'KRONOS')
-      expect(s.controls.binding(:"t/t").button).to eq(:toggle) # (the profile's)
+      s.assign(:"t/t", sw2, input: 'KRONOS', button: :toggle)
+      expect(s.controls.binding(:"t/t").button).to eq(:toggle)
       s.midi_in('KRONOS').input = device_input(sent(sw1, 1.0, 0.01), sent(sw2, 1.0, 0.01), sent(sw2, 0.0, 0.02),
                                                sent(sw1, 0.0, 0.06), sent(sw2, 1.0, 0.07), sent(sw2, 0.0, 0.08))
       render(s, 2400) # 0.05 s
@@ -139,27 +139,51 @@ RSpec.describe(MB::Sound::Controls::Layer) do
   end
 
   # Knobs fixes 3 (his word, 2026-12-20: "just toggle for the two rows of
-  # 8 on the kronos panel"): the KRONOS sends its panel switches
-  # momentary, and both profiles bind them as toggles.
+  # 8 on the kronos panel"): each KRONOS panel switch alternates by
+  # itself, one press sending 127 and the next 0, nothing at a release
+  # (his take of 2026-12-19, CC 102-109), so both profiles bind them as
+  # :unit_toggle: every message is a press.
   describe 'the KRONOS panel switches' do
     %i[kronos kronos_127].each do |name|
-      it "flip a knob at each press, a release changing nothing (#{name})" do
+      it "flip a knob at every message, 127, 0, 127 being three presses (#{name})" do
         prof = controls::Profile.public_send(name)
-        expect((1..16).map { |i| prof.control(:"switch#{i}").button }.uniq).to eq([:toggle])
+        expect((1..16).map { |i| prof.control(:"switch#{i}").button }.uniq).to eq([:unit_toggle])
         expect(prof.control(:sw1)&.button).to eq(:momentary) if name == :kronos_127
         s = new_session
         k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
         s.controls.device('KRONOS', profile: prof)
         a = prof.control(:switch9).address
         s.assign(:"t/sw", a, input: 'KRONOS')
-        s.midi_in('KRONOS').input = device_input(sent(a, 1.0, 0.01), sent(a, 0.0, 0.03), sent(a, 1.0, 0.11), sent(a, 0.0, 0.13))
-        render(s, 2400) # 0.05 s: pressed and released once
+        expect(s.controls.binding(:"t/sw").button).to eq(:unit_toggle) # (the profile's)
+        s.midi_in('KRONOS').input = device_input(sent(a, 1.0, 0.01), sent(a, 0.0, 0.11), sent(a, 1.0, 0.21))
+        render(s, 2400) # 0.05 s: the first press (127)
         expect(k.value).to eq(1.0)
-        render(s, 2400) # 0.10 s
-        expect(k.value).to eq(1.0)
-        render(s, 4800) # 0.20 s: the second press
+        render(s, 4800) # 0.15 s: the second press (0)
         expect(k.value).to eq(0.0)
+        render(s, 4800) # 0.25 s: the third press (127)
+        expect(k.value).to eq(1.0)
       end
+    end
+
+    it 'saves and loads button: :unit_toggle on an assign line' do
+      s = new_session
+      s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
+      s.controls.device('KRONOS', profile: kronos)
+      b = s.assign(:"t/sw", kronos.control(:switch3).address, input: 'KRONOS', button: :unit_toggle)
+      expect(b.to_ruby).to eq('assign :"t/sw", cc: 104, input: "KRONOS", button: :unit_toggle')
+    end
+
+    it 'keeps :toggle for a switch that sends on at the press and off at the release' do
+      s = new_session
+      k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
+      s.controls.device('KRONOS', profile: kronos)
+      a = kronos.control(:switch9).address
+      s.assign(:"t/sw", a, input: 'KRONOS', button: :toggle)
+      s.midi_in('KRONOS').input = device_input(sent(a, 1.0, 0.01), sent(a, 0.0, 0.03), sent(a, 1.0, 0.11), sent(a, 0.0, 0.13))
+      render(s, 2400) # 0.05 s: pressed and released once
+      expect(k.value).to eq(1.0)
+      render(s, 7200) # 0.20 s: the second press and release
+      expect(k.value).to eq(0.0)
     end
   end
 
@@ -175,14 +199,14 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       k2 = s.knob(:"t/b", 0.0, range: 0.0..1.0, smooth: 0)
       s.controls.device('KRONOS', profile: prof)
       a = prof.control(:switch9).address
-      s.assign(:"t/sw", a, input: 'KRONOS')
+      s.assign(:"t/sw", a, input: 'KRONOS', button: :toggle)
       s.midi_in('KRONOS').input = device_input(press(a, 0.01, 0.31, 0.61, 0.6105))
       render(s, 4800) # 0.1 s: the first press
       expect(k.value).to eq(1.0)
       s.turn(:"t/sw", 0.0)
       render(s, 14400) # 0.4 s: the second press (0.31 s), after the knob went back to 0
       expect(k.value).to eq(1.0)
-      s.assign(:"t/b", a, input: 'KRONOS')
+      s.assign(:"t/b", a, input: 'KRONOS', button: :toggle)
       render(s, 19200) # 0.8 s: two presses within one block (0.61 s) on the new knob
       expect(k2.value).to eq(0.0)
       expect(k.value).to eq(1.0)

@@ -128,6 +128,30 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(k.resting?).to eq(true)
     end
 
+    # (live knobs M5, found by wiring the init voice's decay: an envelope
+    # keeps a panel knob given as its time itself, not a reader of it, and
+    # the knob's next span raised looking for one)
+    it 'moves an envelope time that a panel knob gives, in every voice' do
+      render = lambda { |wired|
+        MB::Sound.rewind
+        MB::Sound.seed(1)
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+        @sessions << s
+        run(s) { track(:lead, seq(MB::Sound::C3, MB::Sound::E3).n8.loop, MB::Sound::L.inst.init); bg :lead }
+        blocks(s, 10)
+        run(s) { turn :"lead/sustain", 0 }
+        run(s) { wire :"lead/decay", :velocity, 0.5 } if wired
+        [s, blocks(s, 150)]
+      }
+      _, plain = render.(false)
+      s, wired = render.(true)
+      k = s.knob_named(:"lead/decay")
+      expect(k.cables.first.lanes).not_to be_empty
+      expect(k.resting?).to eq(true)
+      energy = ->(bs) { bs.sum { |b| (b.first**2).sum } }
+      expect(energy.(wired)).to be > energy.(plain) * 1.05 # (a longer decay)
+    end
+
     it 'refuses a source that isn\'t per-note, and a path no voice reads' do
       l = chord(:around, written: false)
       expect { run(l) { wire :"lead/around/base", :wobble, 0.2 } }.to raise_error(ArgumentError, /isn't a per-note source.*:velocity/)

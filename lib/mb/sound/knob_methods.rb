@@ -353,8 +353,9 @@ module MB
       # cc: 74, cc: [1, 33] (a 14-bit pair), nrpn: 129, rpn: 0, note: 36
       # (a key or a button), with channel: 1-16 for one channel.  A set
       # binding (#learn's, saved as this line), replacing what that
-      # address had on that input; +button+ :momentary (on while held) or
-      # :toggle (each press flips) makes a switch of it.  `knob :cut, cc:
+      # address had on that input; +button+ :momentary (on while held),
+      # :toggle (each press flips), or :unit_toggle (each message flips: a
+      # switch that alternates by itself) makes a switch of it.  `knob :cut, cc:
       # 74` still gives a knob its own controller (the sound's).  Returns
       # the binding (it prints as this line).
       #
