@@ -549,7 +549,7 @@ enum xo_kind {
 
 /*
  * call-seq:
- *   MB::Sound::FastDynamics.crossover(outs, input, program, bands, state, registers) -> outs
+ *   MB::Sound::FastDynamics.crossover(outs, input, program, bands, state, registers, from) -> outs
  *
  * Runs a band-splitting program of TPT state-variable filters (Simper's
  * linear trapezoidal SVF) one sample at a time.  +program+ is a DFloat of
@@ -557,9 +557,11 @@ enum xo_kind {
  * enum xo_kind, and the SVF's coefficients); register 0 holds the input.
  * +bands+ is an Array of register numbers, one per output in +outs+.
  * +state+ is a DFloat of two integrator states per row.  +registers+ is the
- * register count.
+ * register count.  +from+ is nil, or the program before a turn (the same
+ * rows at other frequencies): each filter's frequency then glides from there
+ * to +program+'s over the block, evenly in octaves, so a turn has no step.
  */
-static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, VALUE bands, VALUE state, VALUE registers)
+static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, VALUE bands, VALUE state, VALUE registers, VALUE from)
 {
 	long n = dyn_check_outputs(outs);
 	long nb = RARRAY_LEN(outs);
@@ -574,6 +576,20 @@ static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, 
 	const double *prog = dyn_dfloat_read(program, 0, "Program");
 	long nrow = (long)RNARRAY_SIZE(program) / XO_ROW;
 	double *st = dyn_dfloat_ptr(state, nrow * 2, "State");
+
+	// Turned: each row's g (tan(pi f / rate) = a2 / a1) and its ratio from
+	// one sample to the next, up to +program+'s at the last
+	double *g = NULL, *step = NULL;
+	if (!NIL_P(from) && n > 0) {
+		const double *old = dyn_dfloat_read(from, nrow * XO_ROW, "The program before");
+		g = ALLOCA_N(double, nrow);
+		step = ALLOCA_N(double, nrow);
+		for (long r = 0; r < nrow; r++) {
+			const double *a = old + r * XO_ROW, *b = prog + r * XO_ROW;
+			g[r] = a[5] / a[4];
+			step[r] = pow((b[5] / b[4]) / g[r], 1.0 / (double)n);
+		}
+	}
 
 	long band_reg[256];
 	if (nb > 256) {
@@ -613,6 +629,12 @@ static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, 
 			const double *row = prog + r * XO_ROW;
 			double *s = st + r * 2;
 			double a1 = row[4], a2 = row[5], a3 = row[6], k = row[7], sign = row[8];
+			if (g) {
+				g[r] *= step[r];
+				a1 = 1.0 / (1.0 + g[r] * (g[r] + k));
+				a2 = g[r] * a1;
+				a3 = g[r] * a2;
+			}
 			double v0 = reg[(long)row[0]];
 			double v3 = v0 - s[1];
 			double v1 = a1 * s[0] + a2 * v3;
@@ -656,6 +678,7 @@ static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, 
 	RB_GC_GUARD(program);
 	RB_GC_GUARD(bands);
 	RB_GC_GUARD(state);
+	RB_GC_GUARD(from);
 
 	return outs;
 }
@@ -668,6 +691,6 @@ void Init_fast_dynamics(void)
 
 	rb_define_module_function(fast_dynamics, "compand", ruby_compand, 8);
 	rb_define_module_function(fast_dynamics, "limit", ruby_limit, 6);
-	rb_define_module_function(fast_dynamics, "crossover", ruby_crossover, 6);
+	rb_define_module_function(fast_dynamics, "crossover", ruby_crossover, 7);
 	rb_define_module_function(fast_dynamics, "transient", ruby_transient, 5);
 }

@@ -237,7 +237,7 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
           [[0, 111], [111, 189]].each do |off, len|
             a = Array.new(bands.length) { Numo::SFloat.zeros(len) }
             b = Array.new(bands.length) { Numo::SFloat.zeros(len) }
-            fast.crossover(a, x[off...(off + len)], program, bands, sa, regs)
+            fast.crossover(a, x[off...(off + len)], program, bands, sa, regs, nil)
             xo.process_ruby(b, x[off...(off + len)], program, bands, sb, regs)
             expect(a).to eq(b)
             expect(sa).to eq(sb)
@@ -246,13 +246,30 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
       end
     end
 
+    it 'glides from the program before a turn to the new one over the block, as its mirror does' do
+      at, to = [[300, 2000], [3000, 9000]].map { |f| xo.new(1.constant, f, order: 4).program }
+      x = Numo::SFloat.cast(Numo::DFloat.new(400).seq.map { |i| Math.sin(i * 0.03) })
+      sa, sb, sc = Array.new(3) { Numo::DFloat.zeros(at[0].length / 9 * 2) }
+      runs = [[0...200, at[0], nil], [200...300, to[0], at[0]], [300...400, to[0], nil]].map { |r, program, from|
+        a, b, c = Array.new(3) { Array.new(3) { Numo::SFloat.zeros(r.size) } }
+        fast.crossover(a, x[r], program, at[1], sa, at[2], from)
+        xo.process_ruby(b, x[r], program, at[1], sb, at[2], from)
+        fast.crossover(c, x[r], program, at[1], sc, at[2], nil)
+        expect([a, sa]).to eq([b, sb])
+        [a, c]
+      }
+      glide, jump = [0, 1].map { |k| Array.new(3) { |b| runs.map { |r| r[k][b] }.reduce(:append) }.map { |y| (y[200..201] - y[199..200]).abs.max }.max }
+      expect(glide).to be < 0.3 * jump
+      expect { fast.crossover([Numo::SFloat.zeros(4)] * 3, nil, to[0], to[1], sa, to[2], Numo::DFloat[1]) }.to raise_error(ArgumentError, /before/)
+    end
+
     it 'rejects bad programs' do
       out = [Numo::SFloat.zeros(4)]
       st = Numo::DFloat.zeros(2)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 9, 0, 0, 1, 0, 0, 1, 1], [1], st, 2) }.to raise_error(ArgumentError, /register/)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 9, 1, 0, 0, 1, 1], [1], st, 2) }.to raise_error(ArgumentError, /kind/)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [5], st, 2) }.to raise_error(ArgumentError, /Band/)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [1, 1], st, 2) }.to raise_error(ArgumentError, /one band/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 9, 0, 0, 1, 0, 0, 1, 1], [1], st, 2, nil) }.to raise_error(ArgumentError, /register/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 9, 1, 0, 0, 1, 1], [1], st, 2, nil) }.to raise_error(ArgumentError, /kind/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [5], st, 2, nil) }.to raise_error(ArgumentError, /Band/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [1, 1], st, 2, nil) }.to raise_error(ArgumentError, /one band/)
     end
   end
 end

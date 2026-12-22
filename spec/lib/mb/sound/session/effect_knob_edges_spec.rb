@@ -339,4 +339,13 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       expect(grows.abs.max).to be_between(16, 16 * 1.5 + 2)
     end
   end
+
+  it "moves a crossover's edge without a step" do
+    code = ->(c) { MB::Sound.synth(c, voices: 1) { |v| v.hz.sine * 0.3 * v.amp_env(0.01, 0.01, 1, 0.1) }.bands(200, 3000) { |a, b, d| a + b * 0.5 + d * 0.8 } }
+    steps = [{}, { 'bands/edge[0]/frequency' => 4000 }].map { |turn|
+      l = heard(code, [{}, {}, turn], blocks: 8).left[4 * 800 - 1..5 * 800]
+      (l[1..] - l[0..-2]).abs.max
+    }
+    expect(steps[1]).to be < 2.5 * steps[0]
+  end
 end
