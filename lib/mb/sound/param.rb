@@ -712,14 +712,16 @@ module MB
         v = Param.type_of(value) == :number ? typed(value) : value
         v = v.round if stepped? && v.is_a?(Float) && v == v.round
         v = within_range(v) if clamp && range.is_a?(Range) && !choices?
-        # (a plain-number value prints as a plain number: literals print
-        # Floats that are exact tenths of a dB as -6.db, which a plain
-        # range's check refuses on load; omnibus17)
-        val = type == :number && v.is_a?(Float) && v.finite? ? RubyValue.number(v) : lit.(v)
+        # (a plain number, value or range end, prints as a plain number:
+        # literals print Floats that are exact tenths of a dB as -6.db,
+        # which the check beside a plain 0 refuses on load)
+        plain = ->(x) { type == :number && x.is_a?(Float) && x.finite? ? RubyValue.number(x) : lit.(x) }
+        val = plain.(v)
+        ends = range.is_a?(Range) && type == :number ? RubyValue.range(range, &plain) : lit.(range)
         text = if range && !implied && !v.nil?
-                 choices? ? "#{val}, range: #{lit.(range)}" : "(#{lit.(range)}).at(#{val})"
+                 choices? ? "#{val}, range: #{ends}" : "(#{ends}).at(#{val})"
                elsif range && !implied
-                 "nil, range: #{lit.(range)}"
+                 "nil, range: #{ends}"
                else
                  val
                end
