@@ -12,6 +12,7 @@
 #   crystal_pad     a digital pad with a glassy strike over a soft swelling body
 #   glass_bell      a clear FM bell on whole-number ratios
 #   velvet_keys     an electric piano whose held notes bloom into strings
+#   steel_pan       a steel pan, the mod wheel rolling the mallets
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -211,6 +212,39 @@ module MB::Sound
         sway = 4.3.hz.lfo * (notes.mod * 0.45 + 0.06)
         stereo(keys * (1 - sway), keys * (sway + 1))
       },
+    },
+
+    steel_pan: {
+      about: 'A steel pan: the note, its octave, and its twelfth, the upper two blooming a moment after the strike as the ' \
+             'metal passes its energy up, under a soft mallet knock, notes placed across the stereo field by key; ' \
+             'harder notes ring brighter, and the mod wheel (or roll) keeps the mallets rolling and the note sounding',
+      tags: %i[keys percussion sunny metal],
+      voices: 8,
+      level: 0.3875,
+      knobs: {
+        bright: [0.6, 0.0..1.0, 'Level of the octave and the partials above it (velocity scales it)'],
+        thunk: [0.4, 0.0..1.0, 'Level of the mallet\'s knock'],
+        roll: [0.0, 0.0..1.0, 'Depth of a mallet roll, 13 strokes a second (the mod wheel adds to it)'],
+        width: [0.5, 0.0..1.0, 'How far the keys spread from left (low) to right (high)'],
+        decay: [1.6, 0.05..6.0, 'Decay in seconds at C4 (shorter up the keys)'],
+        release: [0.5, 0.02..4.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        ring = k[:decay] * 2**(v.keytrack * -0.4)
+        push = k[:bright] * (v.velocity * 0.9 + 0.3)
+        roll = (k[:roll] + v.mod).aclip(0, 1)
+        held = roll * 0.6 # (a rolled note keeps sounding)
+        octave = v.env(0.018, ring * 0.75, held, k[:release], gm: false) * push * 1.2
+        above = v.env(0.03, ring * 0.55, held, k[:release], gm: false) * push
+        pan = v.hz.sine * v.env(0.001, ring, held, k[:release], gm: false) +
+          v.hz.transpose(12.05).sine * octave +
+          v.hz.transpose(19.06).sine * above * 0.8 +
+          v.hz.transpose(24.1).sine * above * 0.7
+        knock = noise.filter(:bandpass, cutoff: (v.freq * 4).aclip(300, 3000), quality: 1.0) * v.env(0.0005, 0.03, 0, 0.02, gm: false) * 4
+        (pan + knock * k[:thunk]).pan((v.keytrack * k[:width] * 0.6).aclip(-1, 1))
+      },
+      # (every note under the same two hands)
+      after: ->(out, notes, k) { out * (1 - (k[:roll] + notes.mod).aclip(0, 1) * 13.hz.ramp.lfo.at(0..0.6)) },
     },
   }.freeze
 
