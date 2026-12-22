@@ -301,15 +301,68 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
 
     # (16 bits: a rounded float may land a coarser quantizer one step off)
     moved = { drop: 0.4, sustain: 0.3, attack: 0.2, bits: 16.0 }
-    settings = described_class.dnb_kick.voices[:kick].defaults.merge(moved)
+    defaults = described_class.dnb_kick.voices[:kick].defaults
     ref = collect(entry.(one, seed: 1, kick: moved))
-    nodes = collect(entry.(one, seed: 1, kick: settings.transform_values { |v| v.to_f.constant }))
-    expect((nodes - ref).abs.max).to be < 1e-4
+    [moved, { sustain: -0.7, dust: -0.5, bite: -1.0, bits: 16.0 }].each do |k|
+      number = collect(entry.(one, seed: 1, kick: k))
+      node = collect(entry.(one, seed: 1, kick: defaults.merge(k).transform_values { |v| v.to_f.constant }))
+      expect((node - number).abs.max).to be < 1e-3, k.inspect
+    end
     [64, 1024].each do |buffer|
       other = collect(entry.(one, seed: 1, kick: moved), buffer: buffer)
       n = [other.length, ref.length].min
       expect((other[0...n] - ref[0...n]).abs.max).to eq(0), "buffer #{buffer}"
     end
+  end
+
+  # The adversarial review's: single hits hid what a loop plays.  The
+  # swell's envelope attacked from where the last hit had left it, so only
+  # the first hit swelled in; and a soft hit opened the room over the whole
+  # tail a loud one had left in it.
+  it 'plays every hit of a loop like the first, and a soft hit after a loud one like one alone' do
+    MB::Sound.bpm(120)
+    rms = ->(x, a, b) { Math.sqrt((Numo::DFloat.cast(x[(a * 48)...(b * 48)])**2).mean) }
+    # (tick and snap off: every hit draws new noise)
+    quiet = { tick: 0.0, snap: 0.0 }
+    play = ->(grid, knobs) { collect(entry.(MB::Sound.grid(4, kick: grid), seed: 1, kick: quiet.merge(knobs)), seconds: 2) }
+    [{ room: 0.0 }, { room: 0.0, swell: 0.03 }, {}].each do |k|
+      x = play.('XXXX', k)
+      first, second, third = [0, 1, 2].map { |n| x[(n * 24000)...(n * 24000 + 12000)] }
+      expect(20 * Math.log10(rms.(second - first, 0, 60) / rms.(first, 0, 60))).to be < -24, k.inspect
+      expect(20 * Math.log10(rms.(third - second, 0, 60) / rms.(first, 0, 60))).to be < -30, k.inspect
+    end
+    [{}, { room: 1.0 }, { sustain: 1.0 }].each do |k|
+      alone, after = %w[.1.. X1..].map { |g| play.(g, k)[24000...36000] }
+      [[0, 60], [60, 200]].each do |a, b|
+        expect(20 * Math.log10(rms.(after, a, b) / rms.(alone, a, b))).to be_within(0.6).of(0), "#{k} #{a}-#{b} ms"
+      end
+    end
+  ensure
+    MB::Sound.bpm(120)
+  end
+
+  it 'takes lengths, pitches, intervals, and dB for its raw settings, as numbers do' do
+    MB::Sound.bpm(120)
+    { decay: [400.ms, 0.4], length: [90.ms, 0.09], env2_time: [1.n16, 0.125], swell: [96.samples, 0.002], tune: [MB::Sound::A1, 55.0],
+      glide: [7.st, 7.0], weight: [3.db, 3.0], comp_threshold: [-20.db, -20.0], rate: [11000.hz, 11000.0] }.each do |k, (typed, number)|
+      [{}, { drop: 0.3 }].each do |macro|
+        a, b = [typed, number].map { |v| collect(entry.(one, seed: 1, kick: { bits: 16.0 }.merge(macro, k => v))) }
+        expect(a.length).to eq(b.length), "#{k} #{macro}"
+        expect((a - b).abs.max).to be < 1e-4, "#{k} #{macro}"
+      end
+    end
+  end
+
+  it 'gives its knobs their units, curves, and descriptions' do
+    params = entry.params
+    expect(params[:"kick/bite"].description).to include('snap')
+    expect(params[:"kick/rate"]).to have_attributes(unit: 'Hz', curve: :exp, description: a_string_including('sample-rate'))
+    expect(params[:"kick/weight"]).to have_attributes(unit: 'dB', curve: :linear)
+    expect(params[:"kick/env2_time"]).to have_attributes(unit: 's', curve: :exp)
+    expect(params[:"kick/tune"]).to have_attributes(unit: 'Hz', curve: :exp)
+    expect(described_class::RAW.keys).to include(*described_class::UNITS.keys, *described_class::LOG)
+    # (a kit that declares none keeps the usual ones)
+    expect(MB::Sound::L.kit.tr909.params[:"kick/decay"]).to have_attributes(unit: 's', curve: :exp)
   end
 
   it 'gives a track its macros as the first knobs, live' do

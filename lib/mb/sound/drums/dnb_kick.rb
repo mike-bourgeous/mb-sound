@@ -33,7 +33,8 @@ module MB
       #   (+weight+), and the sampler's lo-fi (+bits+, +rate+).
       #
       # Every setting may be a live knob (a node): nothing here does Ruby
-      # arithmetic on a setting to decide what to build.
+      # arithmetic on a setting to decide what to build.  A setting past
+      # its range plays at the range's end.
       module DnbKick
         # The raw knobs: name => [range, center, description].  The ranges
         # span the family; the centers are its weighted mean, but +attack+
@@ -86,7 +87,17 @@ module MB
           comp_release: [0.01..0.5, 0.08848, 'seconds of the compressor\'s release'],
         }.freeze
 
-        # Settings the macros move on a log scale (the rest linearly).
+        # The raw knobs' units (the rest are plain amounts).
+        UNITS = {
+          'Hz' => %i[tune snap_tone rate room_tone],
+          'semitones' => %i[glide],
+          's' => %i[glide_time swell decay length knock_decay attack_decay attack_delay tick_decay snap_decay env1_time env2_time env3_time
+                    room_decay comp_attack comp_release],
+          'dB' => %i[weight shape_attack shape_sustain comp_threshold],
+        }.flat_map { |unit, names| names.map { |n| [n, unit] } }.to_h.freeze
+
+        # Settings that move by ratio, under a macro and as knobs (the rest
+        # move linearly).
         LOG = %i[tune glide_time swell body_level decay length knock_tune knock_decay attack_decay tick_decay rate snap_tone snap_decay
                  env1_time env2_time env3_time room_decay room_tone comp_ratio comp_attack comp_release].freeze
 
@@ -95,8 +106,11 @@ module MB
         # ROOM_NETWORK_DECAY seconds.  A decay envelope on each wet gain
         # shortens the tails to +room_decay+, so the decay is a live knob
         # (a network's own size and decay lay out its delays when built).
+        # The next hit opens that gain again over what is left in the
+        # network, so its decay is not much longer than the longest
+        # +room_decay+ (1 s).
         ROOM_SIZES = [0.05, 0.5].freeze
-        ROOM_NETWORK_DECAY = 2.0
+        ROOM_NETWORK_DECAY = 1.5
 
         # The macro knobs: name => { low:, high:, loadings: { raw => unit
         # steps per unit of score }, about: }.  Position -1..1 maps to the
@@ -112,7 +126,7 @@ module MB
         # end in clipping).
         MACROS = {
           drop: {
-            low: -0.5684, high: 0.6949, about: 'knock to drop: -1 a short knock (about 110 Hz, a 2-semitone drop, -20 dB by 47 ms), +1 a long classic drop (58 Hz, 23 semitones, -20 dB by 127 ms, more compressed, a small room)',
+            low: -0.5684, high: 0.6949, about: 'knock to drop: -1 a short knock (90 Hz after a 10-semitone fall, 20 dB down by 70 ms), +1 a long classic drop (51 Hz after a 28-semitone fall, 20 dB down by 130 ms, more compressed, a small room)',
             loadings: { tune: -0.3463, glide: 0.4401, glide_time: 0.342, tail: -0.1342, swell: -0.1585, body_level: 0.0829, jump: -0.0336,
                         decay: 0.0642, length: 0.194, knock: -0.1993, knock_tune: 0.3079, knock_decay: -0.2097, attack: -0.1069, attack_tone: 0.2528,
                         attack_decay: -0.0463, attack_delay: 0.0482, tick: 0.1213, tick_tone: 0.0199, tick_decay: 0.1079, snap: -0.0935,
@@ -168,7 +182,10 @@ module MB
         # first page start with them.
         def dnb_kick
           @dnb_kick ||= begin
-            knobs = MACROS.to_h { |k, _| [k, (-1.0..1.0).at(0.0)] }.merge(RAW.to_h { |k, (r, c, _)| [k, r.at(c)] })
+            knobs = MACROS.to_h { |k, spec| [k, Param.new(name: k, default: 0.0, range: -1.0..1.0, description: spec[:about])] }
+            RAW.each { |k, (range, center, about)|
+              knobs[k] = Param.new(name: k, default: center, range: range, curve: LOG.include?(k) ? :exp : :linear, unit: UNITS[k], description: about)
+            }
             Drums.machine(:dnb_kick) do
               voice :kick, **knobs, gm: TR909::GM_MAP[:kick], as: [:bd, :bass_drum] do |h|
                 DnbKick.layers(h, DnbKick.settings(h))
@@ -186,13 +203,29 @@ module MB
         def settings(h)
           scores = MACROS.to_h { |m, spec| [m, score(h[m], spec)] }.reject { |_, s| s == 0 }
           RAW.to_h do |name, (range, _, _)|
-            v = h[name]
+            v = plain(name, h[name])
             moves = scores.filter_map { |m, s| (l = MACROS[m][:loadings][name]) && s * l }
             unless moves.empty?
               step = moves.reduce(:+)
               v = LOG.include?(name) ? v * Drums.exp2(step * Math.log2(range.end / range.begin)) : v + step * (range.end - range.begin)
             end
             [name, v.is_a?(Numeric) ? v.clamp(range.begin, range.end) : v.aclip(range.begin, range.end)]
+          end
+        end
+
+        # Raw setting +name+'s value +v+ as a number or a node in the
+        # setting's unit: a Pitch in Hz, a Length or Duration in seconds (a
+        # Duration follows the tempo), an Interval in semitones, and a
+        # Decibels as its dB for the settings in dB.
+        def plain(name, v)
+          case v
+          when Interval then v.semitones.to_f
+          when Pitch then Drums.hz(v)
+          when Decibels then UNITS[name] == 'dB' ? v.db_value : v.to_f
+          when Sequence::Duration then Sequence::TempoNode.new(v, mode: :seconds)
+          when Length::Seconds then v.fixed? ? v.to_seconds : v.node
+          when Length::Samples then v.fixed? ? v.to_seconds : v.node * (1.0 / 48000)
+          else v
           end
         end
 
@@ -229,10 +262,12 @@ module MB
 
         # The body: a sine ping at +freq+ (a node, Hz).  A sine start and a
         # cosine start mix by +jump+, which makes it a live knob (a
-        # Resonator's phase: is read when built).
+        # Resonator's phase: is read when built).  Every hit swells in from
+        # nothing (the swell's envelope hardly falls, so from its current
+        # level the second hit would have no swell).
         def body(h, k, freq)
           ring = h.t.ping(freq, decay: k[:decay]) * (1 - k[:jump]) + h.t.ping(freq, decay: k[:decay], phase: 0.25) * k[:jump]
-          ring * h.env(30, attack: k[:swell], velocity: false) * k[:body_level]
+          ring * h.env(30, attack: k[:swell], velocity: false).retrigger(:zero) * k[:body_level]
         end
 
         # The knock: the membrane's upper modes (KNOCK_MODES) over +freq+.
@@ -280,14 +315,17 @@ module MB
         # +x+ plus its room: two networks (ROOM_SIZES) crossfaded by
         # +room_size+, highpassed at +room_tone+, their tails shortened to
         # +room_decay+ by a decay envelope on each wet gain (decays add as
-        # rates: 1 / room_decay = 1 / network + 1 / envelope).  +x+ alone
-        # when the room is the number 0.
+        # rates: 1 / room_decay = 1 / network + 1 / envelope).  The hit's
+        # velocity is taken out before the networks and put back by that
+        # envelope, so a soft hit after a loud one opens the room as far as
+        # its own velocity.  +x+ alone when the room is the number 0.
         def roomed(h, x, k)
           return x if k[:room] == 0
           d = k[:room_decay]
-          tail = h.env(d * ROOM_NETWORK_DECAY / (d * -1 + ROOM_NETWORK_DECAY), attack: 0, velocity: false) * k[:room]
+          tail = h.env(d * ROOM_NETWORK_DECAY / (d * -1 + ROOM_NETWORK_DECAY), attack: 0) * k[:room]
+          even = x / h.velocity.aclip(1e-3, nil)
           wets = [tail * (k[:room_size] * -1 + 1), tail * k[:room_size]]
-          rooms = ROOM_SIZES.zip(wets).map { |size, wet| x.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0) }
+          rooms = ROOM_SIZES.zip(wets).map { |size, wet| even.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0) }
           x + (rooms[0] + rooms[1]).filter(:highpass, cutoff: k[:room_tone], quality: 0.7)
         end
 
