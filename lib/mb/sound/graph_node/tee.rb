@@ -674,8 +674,10 @@ module MB
           skipped
         end
 
-        # See Branch#unread.
+        # See Branch#unread.  (A Tee's only branch reads from the source
+        # itself, not what was buffered while there were others.)
         def unread(branch)
+          return 0 if @branches.length <= 1
           return branch.reader.overflowed? ? 0 : branch.reader.length if @buffered
 
           branch.frame < @frame && @frame_data ? @frame_data.length : 0
