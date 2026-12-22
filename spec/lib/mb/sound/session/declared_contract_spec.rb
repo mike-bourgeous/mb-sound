@@ -419,6 +419,30 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect((sounds[0] - sounds[1]).abs.max).to be < 1e-5
   end
 
+  # (a loop compiled at the code's numbers before its cells came: every knob
+  # in it, an echo's feedback too, turned and changed nothing)
+  it 'turns every number inside a feedback loop, and plays the code\'s at rest' do
+    {
+      'a loop' => [->(v) { v.hz.saw.feedback { |fb, x| x + fb.lp4(900.7, resonance: 0.3, drive: 1.3) * 0.33 } }, %w[lp4/cutoff lp4/resonance lp4/drive lp4/mode mix/saw.level mix/lp4.level]],
+      'an echo with an insert' => [->(v) { v.hz.saw.delay(0.01, feedback: 0.37) { |d| d.lp4(900.7) } }, %w[lp4/cutoff lp4/mode mix/variable.level]],
+    }.each do |what, (voice, paths)|
+      patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| voice.(v) * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+      MB::Sound::Session::Containers.every_track = false
+      playing(nil, blocks: 14, patch: patch)
+      ref = samples
+      MB::Sound::Session::Containers.every_track = true
+      playing(nil, blocks: 14, patch: patch)
+      expect((samples - ref).abs.max).to eq(0), what
+      paths.each do |path|
+        s = playing(nil, blocks: 4, patch: patch)
+        k = s.knob_named(:"x/#{path}")
+        expect(k).not_to be_nil, "#{what} #{path} has no knob: #{cells(s).keys}"
+        expect(replans { run(s) { turn k.name, (k.spec.choices? ? :hp4 : k.latest_value * 0.5) }; play(s, 10) }).to eq(0)
+        expect((samples - ref).abs.max).to be > 1e-3, "#{what} #{path}"
+      end
+    end
+  end
+
   it 'reads a builder\'s settings at its rate inside .oversample, cables too' do
     s = playing(nil, patch: ->(c) { (MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:steel, mix: 0.6, depth: 0.5)).oversample(2) })
     rates = -> { s.container?(:x).entries[:'flanger/mix'].nodes.map { |sec, _| sec.setting(:mix) }.map { |x| [x.sample_rate, x.declared_value.sample_rate] }.uniq }

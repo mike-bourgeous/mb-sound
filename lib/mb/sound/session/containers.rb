@@ -1362,6 +1362,7 @@ module MB
             node.container_path = Name.join(@name, key)
             adopt_map(node, key, node.named? ? :named : :role, done, replan, split)
           end
+          order&.each { |n| n.cells_attached! if n.is_a?(GraphNode::FeedbackLoop) }
         end
 
         # An option of +node+ at +path+: a cell stepping through its choices
