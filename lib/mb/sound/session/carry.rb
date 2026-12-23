@@ -320,6 +320,7 @@ module MB
             n.plan_restore(snap)
             keep.each { |iv, v| n.instance_variable_set(iv, v) }
             reader.cursor = cursor
+            n.state_moved!
             # (its own rate again, as any node's rate changes: the graphs may
             # read it inside `.oversample` in one and outside it in the
             # other.  Left at the old graph's, it read the notes at twice or

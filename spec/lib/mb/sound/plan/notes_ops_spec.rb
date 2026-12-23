@@ -45,6 +45,20 @@ RSpec.describe('Plan: Notes nodes and envelopes') do
       end
     end
 
+    # (blocks of one size, so blocks without events follow each other:
+    # FeedGroup's quiet blocks, which feed no node)
+    it 'matches them all over blocks without events, and feeds no node there' do
+      fed = 0
+      allow_any_instance_of(MB::Sound::Notes::Number).to receive(:plan_feed_events).and_wrap_original { |m, *a| fed += 1; m.call(*a) }
+      [32, 333].each { |n|
+        compare(sizes: [n] * (SPEC_MEMCHECK ? 40 : 24_000 / n)) { |v, c|
+          c.before_block(20) { v.stream.seek(1.0) }
+          v.hz.sine * v.velocity * v.amp_env + v.gate + v.trigger
+        }
+      }
+      expect(fed).to be < 24_000 / 32 # (of 4 runs of 750 blocks and more)
+    end
+
     # (melodic-808-1: its feed keeps note-offs, chokes, and all notes off,
     # which Trigger's leaves out, so legato note-ons stay legato)
     it 'matches the legato trigger, also through a seek' do
