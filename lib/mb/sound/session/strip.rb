@@ -215,6 +215,7 @@ module MB
           @graph_node_sets = {}.compare_by_identity # (#graph_node_set)
           @structure_check_spans = 0 # (Strip.structure_check)
           @asleep_index = nil # (#asleep_index)
+          @together = nil # (#catch_up_together)
         end
 
         # Expands mute group names.
@@ -848,6 +849,7 @@ module MB
           slot_waiting_graphs.each { |g| (waiting ||= []) << g } unless @waiting_slots.empty? # (racks R3; see Slots)
           if waiting.nil?
             drop_waiting_graphs(nil) unless @waiting_graphs.empty?
+            @together = nil # (it holds the graphs)
             return
           end
 
@@ -863,6 +865,7 @@ module MB
             warn "A graph waiting to start couldn't keep in step with shared nodes: #{e.class}: #{e.message}"
           end
           drop_waiting_graphs(live) if @waiting_graphs.size > live.size
+          catch_up_together(live)
         end
 
         # Forgets the waiting graphs that aren't in +live+ (an identity
@@ -879,6 +882,61 @@ module MB
             @graph_node_sets.delete(input) unless playing.key?(input)
             true
           end
+        end
+
+        # Skips the branches that only graphs starting in this span hold,
+        # two or more of them, to where the graphs that play have read their
+        # Tees (`$m = $l * 0.5` in two tracks started at once, while a third
+        # plays $l).  #asleep_reads leaves a branch that another graph holds
+        # too to that graph, which keeps it in step only once it has started:
+        # $m played late by as long as $l had, and past a second its first
+        # read raised BranchBufferOverflow (shared-start-1).  +waiting+:
+        # { input => true } (#catch_up_waiting).
+        def catch_up_together(waiting)
+          return @together = nil if waiting.size < 2
+
+          graphs = span_graphs
+          structure = GraphNode.structure_changes
+          counts, members = asleep_index(graphs, structure)
+          cables = cable_reads(structure)
+          # (kept while it holds: a paused set's graphs wait for many spans)
+          kept = @together
+          unless kept && kept[0].equal?(graphs) && kept[1] == structure && kept[2].equal?(cables) && kept[3].current? && starts_same?(kept[4], waiting, members)
+            starting = waiting.each_key.select { |g| members.key?(g) }
+            kept = @together = [graphs, structure, cables, *together_reads(starting, counts, structure, cables)]
+          end
+          kept[5].each(&:catch_up)
+        rescue => e
+          raise if @raise_errors
+          warn "Graphs starting together couldn't keep in step with shared nodes: #{e.class}: #{e.message}"
+        end
+
+        # True if +starting+ are those of +waiting+ that are among +members+.
+        def starts_same?(starting, waiting, members)
+          n = 0
+          waiting.each_key { |g| n += 1 if members.key?(g) }
+          n == starting.length && starting.all? { |g| waiting.key?(g) }
+        end
+
+        # What #catch_up_together keeps: [watch, starting, branches], the
+        # branches that two or more of +starting+ hold, no other graph does,
+        # and whose Tee another graph (or a cable) reads.  A branch one graph
+        # holds is #asleep_reads', so this looks no further at a track's own,
+        # hundreds with many voices, and once at each Tee of the others.
+        def together_reads(starting, counts, structure, cables)
+          mine = {}
+          if starting.length > 1
+            starting.each { |g| @waiting_graphs[g].asleep_reads&.[](3)&.each { |n| mine[n.__id__] = n if (counts[n.__id__] || 0) > 1 } }
+          end
+          return [GraphNode::BranchWatch.new([]), starting, []] if mine.empty?
+
+          ids = starting.map { |g| graph_node_ids(g, structure) }
+          played = ->(id) { (c = counts[id]) && c > ids.count { |set| set.key?(id) } }
+          branches = mine.values.reject { |n| played.(n.__id__) }
+          tees = branches.map(&:owner_tee).uniq(&:__id__)
+          watch = GraphNode::BranchWatch.new(tees) # (before reading their branches)
+          read = tees.to_h { |t| [t.__id__, t.branches.any? { |b| cables.key?(b) || played.(b.__id__) }] }
+          [watch, starting, branches.select { |n| read[n.owner_tee.__id__] }]
         end
 
         # Reads the first +offset+ frames of the span on the shared
