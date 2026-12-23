@@ -264,6 +264,20 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
 
   # (each was wrong once: the branch's review)
   describe 'stopping and starting around the keys' do
+    # (its idle voices rest then, Synth#rest_lanes: the keys played nothing)
+    it 'plays keys that come while a one-shot clip is over and its last note rings' do
+      [[800], [128, 672]].each do |sizes|
+        s = new_session
+        s.midi_in.input = keyboard([60, 2.5, 3.0])
+        out = perform(s, {
+          0 => ['track(:x, seq(C3).n4) { |c| c.synth(voices: 4) { |v| v.hz.sine * v.env(0.001, 0.1, 0.7, 6) } }', 'bg :x, on: :now'],
+          1.7 => ['arm :x'],
+        }, 3.0, sizes: sizes)
+        expect(s.players).to include(:x)
+        expect(out[(2.6 * 48_000).to_i...(2.9 * 48_000).to_i].abs.max).to be > 1.5 * out[(2.1 * 48_000).to_i...(2.4 * 48_000).to_i].abs.max
+      end
+    end
+
     let(:sound) { 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }' }
     let(:loop) { 'bg :x, seq(C2).n1.loop, on: :now' }
     let(:once) { 'bg :x, seq(C2, D2).n2, on: :now' }

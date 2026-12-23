@@ -2236,7 +2236,8 @@ module MB
       # #sample_lanes then splits it at grid points, and #check_end looks
       # at each), working out the synth frame where that event lands
       # (+@last_event_frame+) the first time.  A seek or restart (a new
-      # stream generation) starts over.
+      # stream generation) starts over.  So does a stream that goes on after
+      # all (the keys come to a track whose one-shot clip is over).
       def tail_mode?(count)
         gen = @allocator.generation
         if gen != @tail_generation
@@ -2245,9 +2246,17 @@ module MB
           @end_quiet.reset(0)
           @end_frame = nil if @end_frame && @out_position - count < @end_frame
         end
-        return true if @last_event_frame
-
         last = @allocator.music_end
+        if @last_event_frame
+          return true unless last.nil?
+
+          # (the clip is over and rings, and the track got the keys: the
+          # voices that rest play again)
+          wake_lanes(nil) if @resting
+          @last_event_frame = nil
+          @end_quiet.reset(0)
+          @end_frame = nil if @end_frame && @out_position - count < @end_frame
+        end
         return false if last.nil?
 
         t0 = @allocator.read_to
