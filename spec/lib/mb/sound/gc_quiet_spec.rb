@@ -32,6 +32,8 @@ RSpec.describe(MB::Sound::GCQuiet) do
     let(:allowed) { -> { GC.config[:rgengc_allow_full_mark] } }
     let(:mark) { -> { GC.start; GC.start(full_mark: true, immediate_mark: false, immediate_sweep: false); expect(GC.latest_gc_info(:state)).not_to eq(:none) } }
 
+    before { stub_const('MB::Sound::GCQuiet::WRITING', 60.0) } # (a slow collection of a suite's heap isn't a stopped render thread)
+
     after do
       GC.start
       described_class.instance_variable_set(:@wrote, -Float::INFINITY)

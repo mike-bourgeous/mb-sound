@@ -16,7 +16,7 @@ RSpec.describe(MB::Sound::UI::LineWidths, :aggregate_failures) do
     pieces = ["\x01\e[1m\x02", "\x01hidden\x02", 'a', 'track :lead, L.inst.acid', ' ', '~', "\e[31m", "\e[1;34m", "\e[0m", "\e[m", "\e[38;5;12m", "\t", "\n", "\x7f", "\x01", "\x02", 'é', "e\u0301", '日本', '👍🏽', "\e", "\e]0;title\a", "\e[31"]
     dice = Random.new(5)
     lines = pieces + [''] + Array.new(400) { Array.new(dice.rand(1..7)) { pieces[dice.rand < 0.7 ? dice.rand(11) : dice.rand(pieces.length)] }.join }
-    lines << 'x'.encode(Encoding::US_ASCII) << 'x'.b
+    lines << "\e[1\x01]\x02m" << "\e\x01x\x02[31m" << 'x'.encode(Encoding::US_ASCII) << 'x'.b
     whole = 0
     lines.each do |s|
       whole += 1 if described_class.plain_width(s, true)

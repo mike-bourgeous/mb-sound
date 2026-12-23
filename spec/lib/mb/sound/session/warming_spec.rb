@@ -252,6 +252,25 @@ RSpec.describe(MB::Sound::Session::Warming) do
       s&.close
     end
 
+    # (dropouts-real-1's review: played before the change could land, a
+    # one-shot's end moved a line typed close to the bar to the next one)
+    it "lets a one-shot's change land before the end of its notes is warmed" do
+      s, gate = background_session
+      ended = Queue.new
+      allow(s).to receive(:play_to_end).and_wrap_original { |m, *a| m.call(*a).tap { ended << true } }
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.bg(:once, MB::Sound.seq(MB::Sound::C4).n4.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) * 0.1 })
+        2.times { gate << true } # (its two rounds, not the end's)
+        wait_released(s, :once)
+        expect(run(s, 4)[0].abs.max).to be > 0.01
+        expect(ended).to be_empty
+        gate << true
+        expect(ended.pop(timeout: 10)).to eq(true)
+      end
+    ensure
+      s&.close
+    end
+
     # (form-start-1: a held start doesn't move an idle timeline, so a
     # scene's tracks land where it stood, first notes included)
     it 'keeps an idle timeline where it is while the start waits, landing it there' do
@@ -420,6 +439,12 @@ RSpec.describe(MB::Sound::Session::Warming) do
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.bg(:pad, 220.hz.saw.lp4(800, resonance: 0.3).at(0.1))
         200.times { s.process_buffer }
+        if ENV['LOOP'] # (the same instrument looping first: its end isn't warmed by that)
+          MB::Sound.bg(:loop, MB::Sound::L.inst.init.(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.loop))
+          200.times { s.process_buffer }
+          MB::Sound.stop(:loop)
+          200.times { s.process_buffer }
+        end
         MB::Sound.bg(:once, MB::Sound::Library::Audition.playable(MB::Sound::L.inst.init))
         s.process_buffer
         raise 'not playing' unless s.players.key?(:once)
@@ -431,18 +456,18 @@ RSpec.describe(MB::Sound::Session::Warming) do
           worst = [worst, compiled.call - c].max if n > 100 # (past the landing)
           n += 1
         end
-        raise 'never landed' unless s.warmed.last.result == :played
+        raise 'not warmed' unless %i[played known].include?(s.warmed.last.result)
         puts "worst #{worst}"
       end
       s.close
     RUBY
-    cold, warm = %w[0 1].map { |w|
-      out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
+    cold, warm, looped = [['0', nil], ['1', nil], ['1', '1']].map { |w, looping|
+      out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w, 'LOOP' => looping }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
       expect(status).to be_success, out
       Integer(out[/worst (\d+)/, 1])
     }
-    puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    puts "cold #{cold} warm #{warm} after a loop #{looped}" if ENV['SHOW_COUNTS']
     expect(cold).to be > 800 # (the case is the one that dropped)
-    expect(warm).to be < 300
+    expect([warm, looped].max).to be < 300
   end
 end

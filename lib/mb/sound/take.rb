@@ -797,13 +797,19 @@ module MB
       def write_performance(out)
         @written_lock.synchronize do
           s = session
-          @written_midi = { session: s, from: @midi_from, text: {} } unless @written_midi && @written_midi[:session].equal?(s)
-          rows = s.midi_log(@written_midi[:from])
-          @written_midi[:from] += rows.length
+          before = @written_midi if @written_midi && @written_midi[:session].equal?(s)
+          from = before ? before[:from] : @midi_from
+          rows = s.midi_log(from)
+          added = {}
           rows.each do |name, epoch, pos, bytes|
             next if epoch < @start_epoch
-            (@written_midi[:text][name] ||= +'') << "    [#{epoch - @start_epoch}, #{ruby_value(pos)}, #{bytes.inspect}],\n"
+            (added[name] ||= +'') << "    [#{epoch - @start_epoch}, #{ruby_value(pos)}, #{bytes.inspect}],\n"
           end
+          # (kept in one step: a save cut off anywhere, an autosave's thread
+          # killed at exit, leaves what was kept as it was)
+          text = before ? before[:text].dup : {}
+          added.each { |name, t| text[name] = text[name] ? text[name] + t : t }
+          @written_midi = { session: s, from: from + rows.length, text: text }
           @written_midi[:text].each do |name, text|
             out << "  r.midi [\n" << text << "  ]#{name.nil? ? '' : ", input: #{name.inspect}"}\n"
           end

@@ -23,7 +23,7 @@ module MB
         # (as Reline::Unicode::CSI_REGEXP)
         COLOR = /\e\[[\x30-\x3f]*[\x20-\x2f]*[a-zA-Z]/
         # (what a prompt marks as taking no room: its colors)
-        MARKED = /\x01[\e\x20-\x7e]*\x02/
+        MARKED_OR_COLOR = /\x01[\e\x20-\x7e]*\x02|#{COLOR}/
 
         def self.install!
           return unless defined?(::Reline::Unicode)
@@ -38,8 +38,9 @@ module MB
           return str.bytesize if str.match?(PLAIN)
           return nil unless colors
 
-          bare = marked && str.include?("\x01") ? str.gsub(MARKED, '') : str
-          bare = bare.gsub(COLOR, '')
+          # (in one pass: what is left on both sides of a part never joins
+          # into a new sequence)
+          bare = str.gsub(marked ? MARKED_OR_COLOR : COLOR, '')
           bare.match?(PLAIN) ? bare.bytesize : nil
         end
 

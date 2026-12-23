@@ -89,8 +89,7 @@ module MB
         # #warm_round).
         GRAPH_BARS = 1/2r
 
-        # The longest a graph's warm-up plays on to reach the end of a copy
-        # whose clips end, in bars after it lands (see #warm_end).
+        # The longest clips whose end is warmed, in bars (see #warm_end).
         GRAPH_END_BARS = 4
 
         # Buffers a warm-up plays before its change lands (see #warm).
@@ -468,28 +467,64 @@ module MB
           box.transport.whole_notes_of(Rational(box.buffer_size, box.sample_rate)) / 2
         end
 
-        # Plays sandbox +box+ until the notes of player +name+, which landed
-        # at +land+, have run out and its voices are silent, if its clips
-        # end within GRAPH_END_BARS (a demo phrase, a one-shot line): there
-        # the voices play unfused and are taken down, code nothing before it
-        # runs (dropouts-real-1: the first AUDITION of a session compiled
-        # 3,000 blocks in the buffer where its phrase ended, 100 ms on a
-        # Ryzen 7950X, the longest dropout of the maintainer's evening).
-        def warm_end(box, name, land)
+        # Seconds a one-shot's warm-up plays on after its clips end.
+        GRAPH_END_SECONDS = 1.2
+
+        # True if the clips of a graph (+nodes+, or +found+: all its nodes)
+        # all end, within GRAPH_END_BARS (a demo phrase, a one-shot line).
+        def warm_one_shot?(nodes, found)
+          clips = (found || nodes.flat_map { |n| n.graph }).grep(MIDI::ClipSource)
+          longest = @transport.bar_length * GRAPH_END_BARS
+          !clips.empty? && clips.none? { |c| c.looping? || c.clip.length > longest }
+        end
+
+        # Plays a copy of a one-shot graph (set up in a sandbox by the
+        # block, as in #warm) until its notes have run out: there its voices
+        # play unfused and are taken down, code nothing before it runs
+        # (dropouts-real-1: the first AUDITION of a session compiled 3,000
+        # blocks in the buffer where its phrase ended, 100 ms on a Ryzen
+        # 7950X, the longest dropout of the maintainer's evening).  Once per
+        # signature, apart from the graph's own (a loop of the same
+        # instrument never ends).  The change doesn't wait for it: a
+        # realtime session runs it on a thread of its own once the change
+        # may land.
+        def warm_end(name, nodes, at, live, found, &setup)
+          return unless warm_one_shot?(nodes, found)
+          return if Warming.known!(Warming.signature(:end, buffer_size, nodes, found))
+
+          stale = []
+          worker = warm_worker { warm_round(:end, at, 0, live, stale, ->(box) { play_to_end(box, name) }, &setup) }
+          finish = -> {
+            begin
+              worker.join
+            rescue LockOrderError => e
+              warn "#{e.class}: #{e.message} (warming the end of #{name.inspect})"
+            rescue StandardError
+              nil
+            ensure
+              drop_stale(stale)
+            end
+          }
+          return finish.call unless @realtime
+
+          Thread.new {
+            Thread.current.report_on_exception = false
+            Thread.current.name = 'mb-sound-warm-wait'
+            finish.call
+          }
+          nil
+        end
+
+        # Plays sandbox +box+ until the clips of its player +name+ have
+        # ended, and GRAPH_END_SECONDS more.
+        def play_to_end(box, name)
           name = :warm unless name.is_a?(Symbol)
           player = box.instance_variable_get(:@players).each_value.find { |p| p.name == name && p.current? } or return
           clips = player.timeline_nodes.grep(MIDI::ClipSource)
-          return if clips.empty? || clips.any?(&:looping?)
-          bar = box.transport.bar_length
-          return if clips.any? { |c| c.clip.length > bar * GRAPH_END_BARS }
-
-          stop = land + bar * (GRAPH_END_BARS + 1) # (a long release: its first bar)
-          box.process_buffer until (clips.all?(&:ended?) && !box.send(:voices_sounding?, name)) || box.transport.position >= stop
-          GRAPH_END_BUFFERS.times { box.process_buffer }
+          stop = box.transport.position + box.transport.bar_length * (GRAPH_END_BARS + 1)
+          box.process_buffer until clips.all?(&:ended?) || box.transport.position >= stop
+          (GRAPH_END_SECONDS * box.sample_rate / box.buffer_size).ceil.times { box.process_buffer }
         end
-
-        # Buffers a graph's warm-up plays after its notes ran out.
-        GRAPH_END_BUFFERS = 16
 
         # Buffers a graph's warm-up plays after its copy spills (see
         # #warm_spill).
@@ -718,7 +753,7 @@ module MB
         # With +background+ (a WarmHold), the warm-up thread isn't joined:
         # it releases the hold when it and the hold's other warm-ups are
         # done, and the hold is returned (see Warming).
-        def warm(kind, name, nodes, at, background: nil, spill: nil, found: nil)
+        def warm(kind, name, nodes, at, background: nil, spill: nil, found: nil, &setup)
           # (never stall a render thread; an offline render runs scheduled
           # blocks holding the render lock, so the warm-up thread never
           # takes it: see Changes::RenderLock)
@@ -729,28 +764,20 @@ module MB
             return note_warm(Warm.new(kind: kind, name: name, ms: 0.0, result: :skipped, reason: format('%.2f s before the block\'s time', left))) if left < need
           end
           sig = Warming.signature(kind, buffer_size, nodes, found)
-          return note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: :known, reason: nil)) if Warming.known!(sig) && !Warming.always
+          if Warming.known!(sig) && !Warming.always
+            warm_end(name, nodes, at, warm_node_set(nodes, found), found, &setup) if kind == :graph
+            return note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: :known, reason: nil))
+          end
 
           result = reason = nil
           live = warm_node_set(nodes, found)
           stale = [] # (branches the copies made on live Tees: see #warm_round)
-          worker = Thread.new {
-            Thread.current.report_on_exception = false
-            Thread.current.name = 'mb-sound-warm'
-            Thread.current[:mb_sound_warming_for] = self
-            GCQuiet.during {
-              Internal.strictly {
-                Internal.with_private_rng(0) {
-                  (kind == :carry ? CARRY_ROUNDS : WARM_ROUNDS).times do |round|
-                    result, reason = warm_round(kind, name, at, round, live, stale, spill) { |*a| yield(*a) }
-                    break unless result == :played
-                  end
-                }
-              }
-            }
+          worker = warm_worker {
+            (kind == :carry ? CARRY_ROUNDS : WARM_ROUNDS).times do |round|
+              result, reason = warm_round(kind, at, round, live, stale, spill, &setup)
+              break unless result == :played
+            end
           }
-          worker.priority = WARM_PRIORITY
-          MB::Sound::UI::Yielding.join(worker, render: render_thread) if defined?(MB::Sound::UI::Yielding) # (a sandbox render: hands the GVL to the render thread; ui-perf-2)
           if background
             background.started!
             Thread.new {
@@ -768,6 +795,7 @@ module MB
                 drop_stale(stale)
                 note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: result || :failed, reason: reason))
                 release_warm_hold(background) if background.finished!
+                warm_end(name, nodes, at, live, found, &setup) if kind == :graph && result == :played
               end
             }
             return background
@@ -783,7 +811,21 @@ module MB
           end
           w = note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: error ? :failed : result, reason: error ? "#{error.class}: #{error.message}" : reason))
           MB::Sound.live_error(error) if error
+          warm_end(name, nodes, at, live, found, &setup) if kind == :graph && result == :played
           w
+        end
+
+        # A warm-up's thread, running the block (see Warming).
+        def warm_worker
+          worker = Thread.new {
+            Thread.current.report_on_exception = false
+            Thread.current.name = 'mb-sound-warm'
+            Thread.current[:mb_sound_warming_for] = self
+            GCQuiet.during { Internal.strictly { Internal.with_private_rng(0) { yield } } }
+          }
+          worker.priority = WARM_PRIORITY
+          MB::Sound::UI::Yielding.join(worker, render: render_thread) if defined?(MB::Sound::UI::Yielding) # (a sandbox render: hands the GVL to the render thread; ui-perf-2)
+          worker
         end
 
         # Seconds a warm-up of +kind+ is expected to take: the last one's
@@ -815,7 +857,7 @@ module MB
         # the live Tees stay in lockstep.  Returns the result and reason.
         # Raises LockOrderError if the warm-up took the session's render
         # lock (Changes::RenderLock).
-        def warm_round(kind, name, at, round, live, stale, spill = nil)
+        def warm_round(kind, at, round, live, stale, spill = nil)
           box = warm_sandbox
           copy_clocks(box)
           # (inside a buffer, as changes landing on a bar line do, and
@@ -849,7 +891,6 @@ module MB
               after = MB::M.max(after, (bar * GRAPH_BARS / box.buffer_size).ceil)
             end
             (WARM_LEAD + after).times { box.process_buffer }
-            warm_end(box, name, land) if kind == :graph && round == 0
             # (then the copy spills, as it will when something replaces
             # it live: see #warm_spill)
             spill&.call(box)
