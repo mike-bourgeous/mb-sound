@@ -79,7 +79,10 @@ module MB
         # name may be another's by the time the change lands or is undone.
         # +failed+ is true once its action raised.  +under+ are the undos of its cable that waited for their
         # bar as it was issued, and +target+ the state such an undo puts its
-        # cable in (SoundEdits#restore_cable_change).  +restores+ is the
+        # cable in (SoundEdits#restore_cable_change), or of an `unwire` or
+        # `mute` the state of the cable it is about.  +through+ is the last
+        # change to a cable's name in the undo step this one is the first of
+        # (`unwire` and `wire` in one block).  +restores+ is the
         # change whose +before+ an undo of the session key puts back
         # (KeyChanges#planned_key_at reads the key it will bring while both
         # still wait).  +known_at+ is, for a change a replayed take line
@@ -88,7 +91,7 @@ module MB
         # know the change (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :cable, :knob, :failed, :under, :target, :restores, :known_at,
+          :reissued, :sound, :cable, :knob, :failed, :under, :target, :through, :restores, :known_at,
           keyword_init: true
         )
 

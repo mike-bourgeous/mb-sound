@@ -385,10 +385,17 @@ module MB
 
         # Takes every live cable knob +k+ has, or will have by +start_time+,
         # out then (now without one), and returns their names, which are free
-        # for what is wired there next.  For a set that says the knob's cables.
+        # for what is wired there next.  What waits for a later time to change
+        # its cables is canceled.  For a set that says the knob's cables; part
+        # of the command it is called in (undo brings all of it back).
         def unwire_all(k, start_time: nil)
+          @render_lock.synchronize {
+            later = @changes.select { |c| cable_change?(c) && c.knob.equal?(k) && c.time && c.time > (start_time || 0) }
+            later.each { |c| note_command_cancel(c) }
+            drop_queued(later)
+          }
           gone = cables_to_come(by: start_time || 0).select { |kn, _, _| kn.equal?(k) }.map { |_, cb, _| cb }
-          gone.each { |cb| change(:unwire_param, k.name, start_time, data: { cable: cb.name }, knob: k) { |_t| k.remove_cable(cb.name) if k.cable(cb.name).equal?(cb) } }
+          gone.each { |cb| take_out(k, cb, start_time) }
           gone.map(&:name)
         end
 
@@ -398,11 +405,18 @@ module MB
         def unwire_param(path, start_time: nil)
           k, cb, cname = cable_at(path, by: start_time)
           command("unwire #{path.inspect}") {
-            # (this one: another may have its name by a later bar)
-            change(:unwire_param, k.name, start_time, data: { cable: cname }, knob: k) { |_t| k.remove_cable(cname) if k.cable(cname).equal?(cb) }
+            take_out(k, cb, start_time)
           }
           Name.join(k.name, cname)
         end
+
+        # Queues the change that takes cable +cb+ off knob +k+: this one, since
+        # another may have its name by a later bar.
+        def take_out(k, cb, start_time)
+          c = change(:unwire_param, k.name, start_time, data: { cable: cb.name }, knob: k) { |_t| k.remove_cable(cb.name) if k.cable(cb.name).equal?(cb) }
+          c.target = [cb, cb.muted?] if c.is_a?(Changes::Change)
+        end
+        private :take_out
 
         # `mute`/`unmute` on a live cable's path (:"lead/cutoff/lfo"; live
         # knobs M4, the maintainer's words, 2026-12-19: "a cable off,
@@ -421,7 +435,8 @@ module MB
           return "#{word} #{full.inspect}: #{on ? 'on' : 'muted'} already (amount #{cb.amount_text})" if cb.muted? == !on
 
           command("#{word} #{full.inspect}") {
-            change(:cable_on, k.name, time, data: { cable: cb.name, on: !!on }, knob: k) { |_t| cb.muted = !on }
+            c = change(:cable_on, k.name, time, data: { cable: cb.name, on: !!on }, knob: k) { |_t| cb.muted = !on }
+            c.target = [cb, !on] if c.is_a?(Changes::Change)
           }
           "#{word} #{full.inspect}: #{on ? 'on' : 'off'}, amount #{cb.amount_text}#{on ? '' : ' kept'}"
         end
@@ -522,10 +537,12 @@ module MB
               next unless cable_change?(c) && (list = lists[c.knob]) && (by.nil? || (c.time && c.time <= by))
 
               name = c.entry.data[:cable].to_sym
+              # (an `unwire` or `mute` is about one cable, not whatever has
+              # its name by then)
               case c.kind
               when :wire_param then list << [c.cable, c.cable.muted?] unless c.cable.nil?
-              when :unwire_param then list.reject! { |cb, _| cb.name == name }
-              when :cable_on then list.map! { |cb, m| [cb, cb.name == name ? !c.entry.data[:on] : m] }
+              when :unwire_param then list.reject! { |cb, _| cb.equal?(c.target&.first) }
+              when :cable_on then list.map! { |cb, m| cb.equal?(c.target&.first) ? c.target : [cb, m] }
               when :restore
                 list.reject! { |cb, _| cb.name == name }
                 next if c.target.nil?
@@ -626,7 +643,7 @@ module MB
           back = nil unless back&.member? && !back.attached?
           back&.prepare!(locked: method(:with_render_lock), again: true) # (not on the render thread)
           c = change(:restore, Name.join(k.name, subject.cable), time, data: { knob: true, cable: subject.cable }, undoes: original.seq, knob: k) { |_t|
-            left = original.after&.first
+            left = (original.through || original).after&.first
             last = original.under&.map { |w| current_issue(w) }&.select(&:lands)&.last
             to = last ? last.target : state
             back&.cancel! if to.nil?

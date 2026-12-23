@@ -378,6 +378,59 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     expect(cables(s)).to eq(want.sort.to_h)
   end
 
+  describe 'loaded over cables of the session' do
+    text = nil
+    names = ->(s) { s.knob_named(cut).cables.map { |c| [c.name, c.amount_value, c.muted?] } }
+    set = [[:lfo, 1.0, true], [:"lfo[1]", 0.5, false]]
+
+    before do
+      text = text_of(set_up(-> { wire cut, 3.hz.lfo, 1.oct; wire cut, 5.hz.lfo, 0.5.oct; mute :"lead/lp4/cutoff/lfo" }))
+      @s = set_up(-> { bg :lead; wire cut, 7.hz.lfo, 2.oct; wire cut, :key, 1.oct })
+      @s.process_buffer
+    end
+
+    it 'has the set\'s, two of one word too, each time' do
+      3.times do
+        run(@s) { MB::Sound::GraphIO.load(text) }
+        @s.process_buffer
+        expect(names.(@s)).to eq(set)
+      end
+    end
+
+    it 'undoes line by line to the session\'s, and back' do
+      run(@s) { MB::Sound::GraphIO.load(text) }
+      @s.process_buffer
+      run(@s) { undo 3, on: :now }
+      @s.process_buffer
+      expect(names.(@s)).to eq([[:lfo, 2.0, false], [:key, 1.0, false]])
+      run(@s) { redo! 3, on: :now }
+      @s.process_buffer
+      expect(names.(@s)).to eq(set)
+    end
+
+    it 'has the set\'s where a wire, a mute, or an unwire of the session\'s waits for a bar' do
+      s = @s
+      run(s) {
+        s.wire_param(cut, 9.hz.lfo, 2.oct, start_time: 1r)
+        s.cable_on(:"lead/lp4/cutoff/key", false, start_time: 1r)
+        s.unwire_param(:"lead/lp4/cutoff/lfo", start_time: 1r)
+      }
+      run(@s) { MB::Sound::GraphIO.load(text) }
+      expect(said(text_of(@s)).length).to eq(3)
+      400.times { @s.process_buffer }
+      expect(names.(@s)).to eq(set)
+    end
+  end
+
+  it 'saves a cable another one\'s waiting unwire or mute isn\'t about' do
+    s = set_up(-> { bg :lead; wire cut, 7.hz.lfo, 2.oct })
+    s.process_buffer
+    s.cable_on(:"lead/lp4/cutoff/lfo", false, start_time: 4r)
+    s.unwire_param(:"lead/lp4/cutoff/lfo", start_time: 5r)
+    run(s) { unwire :"lead/lp4/cutoff/lfo"; wire cut, 3.hz.lfo, 1.oct }
+    expect(said(text_of(s))).to eq(['wire :"lead/lp4/cutoff", 3.hz.lfo, 1.0.oct'])
+  end
+
   it 'loads a source that reads a knob without a line of its own: an amount, a parameter, a level' do
     s = set_up(-> {
       track(:bass, events([0r, 1/4r, 36, 0.9], length: 1/4r).loop, MB::Sound::L.inst.init)

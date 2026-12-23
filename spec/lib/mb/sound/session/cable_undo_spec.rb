@@ -56,6 +56,24 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     k.cables.map { |c| c.muted? ? :"#{c.name} muted" : c.name } + k.waiting_cables.map { |c| :"#{c.name} waits" }
   end
 
+  it 'undoes an unwire and a wire of one name in one line' do
+    s = started
+    run { wire path, 1.hz.lfo, 1.oct }
+    blocks(1)
+    old = s.knob_named(path).cables[0]
+    s.command('swap') { s.unwire_param(:"lead/lp4/cutoff/lfo"); run { wire path, 2.hz.lfo, 0.5.oct } }
+    blocks(1)
+    now = s.knob_named(path).cables[0]
+    2.times do
+      run { undo on: :now }
+      blocks(1)
+      expect(s.knob_named(path).cables).to eq([old])
+      run { redo! on: :now }
+      blocks(1)
+      expect(s.knob_named(path).cables).to eq([now])
+    end
+  end
+
   it 'waits for its bar again with redo!, where it was undone before it' do
     s = started
     s.wire_param(path, :velocity, 1.oct, start_time: 2r)

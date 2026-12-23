@@ -1064,8 +1064,10 @@ module MB
             s.command("#{name} #{args[0].inspect}") {
               case name
               when :wire
-                free = (@cabled ||= {}.compare_by_identity)[s.param_knob(args[0])] ||= s.unwire_all(s.param_knob(args[0]), start_time: time)
-                s.wire_param(*args, **kwargs, start_time: time, keep: keep, free: free)
+                k = s.param_knob(args[0])
+                free = (@cabled ||= {}.compare_by_identity)[k] ||= s.unwire_all(k, start_time: time)
+                made = s.wire_param(k.name, *args[1..], **kwargs, start_time: time, keep: keep, free: free)
+                free.delete(made.to_s.delete_prefix("#{k.name}/").to_sym) # (taken again)
               when :mute then args.each { |a| s.cable_on(a, false, start_time: time) }
               when :unwire then args.each { |a| s.unwire_param(a, start_time: time) }
               end

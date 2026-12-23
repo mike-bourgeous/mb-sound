@@ -316,7 +316,8 @@ module MB
         end
 
         # Puts the cable named +cname+ back to +state+ (#cable_state's; nil:
-        # takes +now+ out, if it is here), leaving the knob's other cables as
+        # takes +now+ out, if it is here; another in its place takes its name
+        # from it), leaving the knob's other cables as
         # they are, off with +compared+ (COMPARE has it off now).  One that
         # comes back goes among them in the order they were wired: where it
         # was, which can be heard (an amount in octaves under a linear one).
@@ -324,6 +325,7 @@ module MB
           return (remove_cable(cname) if now && cable(cname).equal?(now)) if state.nil?
 
           c, muted = state
+          remove_cable(cname) if now && !now.equal?(c) && cable(cname).equal?(now)
           c.catch_up unless c.member? || cable(cname).equal?(c)
           later = @lock.synchronize {
             other = cable(cname)
