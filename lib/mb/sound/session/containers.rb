@@ -925,7 +925,9 @@ module MB
             c.written = c.next_written unless c.next_written.nil?
             c.defined = c.written
             c.next_written = nil
-            next if c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
+            # (the sound under the name it was saved as: edits inside it
+            # play on, as the save says)
+            next if @same_sound || c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
             next unless c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric)
             # (the knob's range widened to hold the new instrument's number;
             # live knobs M3b)
