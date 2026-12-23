@@ -104,6 +104,46 @@ RSpec.describe('Seeking back while a one-shot clip rings') do
     end
   end
 
+  # (nodes inside the oversampler had read past the seek's own note)
+  it 'plays the first note of an oversampled voice, envelope and all, once every voice rests' do
+    voice = proc { |v| (v.hz.sine * v.amp_env(0.01, 0.1, 0.5, 0.2)).softclip.oversample(2) }
+    sound = -> { clip.synth(voices: 4, tail: 3, &voice) }
+    fresh = play(sound.(), after: 15)[1].abs.max
+    [true, false].each do |plans|
+      expect(play(sound.(), before: 90, after: 15, plans: plans, jump: jumps['seek 0'])[1].abs.max).to be_within(fresh * 0.05).of(fresh)
+    end
+  end
+
+  # What counts time in a voice counts it while the voice rests: the same
+  # sound as from voices that never do.
+  {
+    'an LFO in time' => proc { |v| v.env(0.01, 0.1, 0.5, 2, gm: false) * 3.n8.lfo.sine.at(0.1..1) },
+    'an until' => proc { |v| v.env(0.01, 0.1, 0.5, 2, gm: false).until(8) },
+  }.each do |name, voice|
+    it "keeps #{name} in place through a rest that a swap or its undo ends" do
+      renders = [true, false].map { |rests|
+        allow_any_instance_of(MB::Sound::Synth).to receive(:may_rest?).and_return(false) unless rests
+        loop4 = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3, MB::Sound::C4).n4.loop
+        MB::Sound.rewind
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, buffer_size: 800, realtime: false, master_gain: 1, raise_errors: true)
+        typed = ->(&b) { MB::Sound::Session.with_context(session: s) { MB::Sound.instance_exec(&b) } }
+        one_shot = clip
+        typed.call { track(:a, loop4) { |c| c.synth(voices: 4, &voice) }; bg :a, on: :now }
+        out = Array.new(560) { |i|
+          typed.call { swap :a, one_shot } if i == 125
+          typed.call { undo } if i == 300
+          s.process_buffer[0].dup
+        }
+        s.close
+        MB::Sound.rewind
+        SpecBuffers.join(out)
+      }
+      expect((renders[0] - renders[1]).abs.max).to be < 1e-3
+      # (the loop is back at frame 288000)
+      expect(renders[0][300_000...380_000].abs.max).to be > 0.05
+    end
+  end
+
   # (a swap jumps inside the read: voices woke and rested again in that block)
   it 'plays every note of a clip swapped in while voices rest' do
     [256, 800, 2048].each do |size|

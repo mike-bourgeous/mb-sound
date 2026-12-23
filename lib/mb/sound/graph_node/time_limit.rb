@@ -99,6 +99,17 @@ module MB
           data
         end
 
+        # Counts +count+ samples that nobody read (a Synth's voice that rested:
+        # Synth#wake_lanes).
+        def pass_over(count, _now = nil)
+          if musical?
+            @remaining -= count * whole_notes_per_sample unless timeline_paused? || @hold_on
+          else
+            @elapsed += count
+          end
+          self
+        end
+
         # Changes the sample rate, keeping the elapsed time in seconds (a
         # length in samples keeps counting samples).
         def sample_rate=(rate)

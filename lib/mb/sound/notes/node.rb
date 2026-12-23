@@ -184,9 +184,13 @@ module MB
         end
 
         # Moves this node +count+ samples on, past a stretch without events
-        # (a Synth's voice that rested: Synth#wake_lanes).  Returns self.
-        def pass_over(count)
-          keep_time(count)
+        # (a Synth's voice that rested: Synth#wake_lanes), but not past
+        # stream time +now+, where what woke the voice begins: a node inside
+        # `.oversample` had read ahead.  Returns self.
+        def pass_over(count, now)
+          ahead = ((now - @reader.cursor) * @sample_rate.to_r).floor
+          count = ahead if ahead < count
+          keep_time(count) if count > 0
           self
         end
 

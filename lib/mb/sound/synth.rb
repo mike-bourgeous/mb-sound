@@ -329,6 +329,7 @@ module MB
         @endless_lanes = nil # (#endless_lane?)
         @resting = nil # by lane, the frame it rests from (see #rest_lanes)
         @rest_generation = nil
+        @piece_offset = 0 # where #sample_lanes_piece is in the block
         @rest_checks = nil # by lane, its nodes with an idle check (#may_rest?)
         @lanes_holding = nil # (#shared_node?)
         @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
@@ -1523,6 +1524,7 @@ module MB
         o = 0
         while o < count
           n = MB::M.min(SKIP_GRID - (@skip_position + @grid_offset) % SKIP_GRID, count - o)
+          @piece_offset = o
           data = sample_lanes_piece(n)
           # (resting lanes may play again in a later piece, #wake_lanes)
           return nil if o == 0 && data.nil? && !@resting
@@ -1541,6 +1543,8 @@ module MB
           o += n
         end
         joined.all?(&:nil?) ? nil : joined
+      ensure
+        @piece_offset = 0
       end
 
       # Puts lane +idx+'s piece +d+ (a buffer, or an Array of channel
@@ -1610,12 +1614,14 @@ module MB
       # the clip for good: an #and_then waits for its first sound to end, and
       # a node with a long memory and no idle check (a reverb, wavesets) or
       # random numbers it can't catch up (a torn speaker) can't say that it
-      # has nothing left to play.  (A resampler remembers silence, and nodes
-      # that follow the timeline find their place whenever they are read.)
+      # has nothing left to play, and a loop finds its place on the timeline
+      # only as the Session starts it.  (A resampler remembers silence.)
       def ends_voice?(n)
         return true if n.is_a?(GraphNode::NodeSequence)
 
         t = NodeTraits.of(n)
+        return true if t.timeline == true && !n.is_a?(Sequence::TempoNode) && !n.is_a?(GraphNode::TimeLimit)
+
         (t.memory == :long && t.idle_check.nil? && !n.is_a?(GraphNode::Resample)) || t.random == :blocks
       end
 
@@ -1694,40 +1700,54 @@ module MB
           return if @allocator.generation == @rest_generation
         end
 
+        now = stream_time
         shared = {}.compare_by_identity # (node or Tee => its branches)
         @resting.each_with_index do |from, idx|
           next if from.nil?
 
           frames = @time_frames - from
-          wake_lane(idx, frames, shared) if frames > 0
+          wake_lane(idx, frames, now, shared) if frames > 0
         end
-        now = stream_time
         shared.each { |n, list| list ? n.catch_up_all(list) : move_followers([n], now) }
         @resting = nil
       end
 
       # Moves everything in lane +idx+ that keeps a place on over the +frames+
-      # it rested: its own Notes nodes and envelopes by as much (those inside
-      # `.oversample` stay ahead by their filter's length).  What it shares
-      # with others goes into +shared+ (#wake_lanes).
-      def wake_lane(idx, frames, shared)
+      # it rested, to stream time +now+ at most.  What it shares with others
+      # goes into +shared+ (#wake_lanes).
+      def wake_lane(idx, frames, now, shared)
         rest_graph(idx).each do |n|
           case n
           when Notes::Node
             if n.notes.nil? && shared_node?(n)
               shared[n] = nil
             elsif lane_reads?(idx, n)
-              n.pass_over((frames * n.sample_rate / @sample_rate).round)
+              n.pass_over((frames * n.sample_rate / @sample_rate).round, now)
             end
           when Notes::NoteEnvelope
             # (a sub-lane keeps its own: #lane_skipped below)
-            n.advance((frames * n.sample_rate / @sample_rate).round) unless @parts[idx].any? { |p| p.pauses?(n) }
+            n.pass_over((frames * n.sample_rate / @sample_rate).round, now) unless @parts[idx].any? { |p| p.pauses?(n) }
+          when GraphNode::TimeLimit
+            n.pass_over((frames * n.sample_rate / @sample_rate).round) unless shared_node?(n)
+          when Sequence::TempoNode
+            restart_tempo(n) unless shared_node?(n)
           when GraphNode::Tee::Branch
             (shared[n.owner_tee] ||= []) << n if n.owner_tee.branches.length > 1 && read_elsewhere?(idx, n)
           end
         end
         @parts[idx].each { |p| p.lane_skipped(frames) }
         catch_up_lane(idx)
+      end
+
+      # Places what tempo node +n+ drives (an LFO in time) on the timeline
+      # again, where this piece begins in the Session's span.  (After a seek
+      # the Session has done so.)
+      def restart_tempo(n)
+        span = Thread.current[:mb_sound_span]
+        return unless span&.pos && span.per_sample && span.moving
+
+        pos = span.pos + (@piece_offset || 0) * span.per_sample
+        n.start_at(pos, origin: pos, launch: n.timeline_launch || pos)
       end
 
       # At a piece's end: moves the nodes following lanes (#follow_lane)

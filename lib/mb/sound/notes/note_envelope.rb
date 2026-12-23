@@ -143,6 +143,15 @@ module MB
           self
         end
 
+        # #advance by +count+ samples, but not past stream time +now+ (see
+        # Node#pass_over).
+        def pass_over(count, now)
+          ahead = ((now - @time) * @sample_rate.to_r).floor
+          count = ahead if ahead < count
+          advance(count) if count > 0
+          self
+        end
+
         # True if the stream's last event was before the start of the next
         # buffer (never for looping and live streams).
         def stream_over?
