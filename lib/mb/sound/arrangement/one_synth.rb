@@ -58,6 +58,12 @@ module MB
           left.each { |n, a| arm(n, monitor: a.monitor, input: a.input) }
         end
 
+        # Whether a track made without a clip gets its synth at once also while
+        # something sounds (true), or only in silence (false).  On a 2019 laptop
+        # at :low, building it cost 1-2 dropouts there (and its first `arm`
+        # none), and left to that `arm`, 3 then.
+        attr_writer :build_ahead
+
         # True while track +name+'s synth plays for its keys alone: no clip,
         # one that was stopped, or a one-shot that is over.
         def resting?(name)
@@ -115,11 +121,11 @@ module MB
         end
 
         # Gets a synth ready for the keys of track +tr+, which has no clip and
-        # doesn't play, so its first `arm` builds nothing.  Only where something
-        # could drop out (a session whose render thread runs); what plays is
-        # the same without.
+        # doesn't play, so its first `arm` builds nothing: once the render thread
+        # runs, and while nothing sounds that the build could interrupt
+        # (#build_ahead=).  What plays is the same without.
         def ready(tr)
-          return unless one_synth? && @session.running? && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
+          return unless build_ahead? && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
           return if @build_for&.first == tr.name || kept_synth?(tr) # (#building_for: its clip comes next)
           graph, rest = rest_build(tr, checked: true)
           return if graph.nil?
@@ -133,7 +139,13 @@ module MB
 
         private
 
+        def build_ahead?
+          return false unless one_synth? && @session.running?
+          @build_ahead || (@session.held_notes.empty? && @session.sounding_names.all? { |n| resting?(n) })
+        end
+
         def init_one_synth
+          @build_ahead = false
           @one_synth = nil
           @hands_win = nil
           @resting = {} # ({ track name => the silent clip or kit its synth plays })
@@ -267,7 +279,7 @@ module MB
         # it built, nil where nothing is made ready or it can't play a silent
         # clip (PatchCheck#check_patch checks it then, and says why).
         def check_rest(name, patch, fx)
-          return nil unless one_synth? && @session.running?
+          return nil unless build_ahead?
           rest = Session::Hands.rest_for(nil)
           seeds = rest_seeds(name)
           start = [seeds[0].dup, seeds[1]] # (the build draws from the first)

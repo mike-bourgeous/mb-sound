@@ -214,22 +214,25 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       MB::Sound::Session.with_context(session: s) { expect(MB::Sound.playing).to eq([]) }
     end
 
-    it 'has its synth made with it while something plays, so its first arm builds nothing, and keeps the last ones' do
+    it 'has its synth made with it in silence, so its first arm builds nothing, and keeps the last ones' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: :virtual, buffer_size: 800), channels: 1, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
       sessions << s
       s.midi_in.input = keyboard
       run = ->(code) { MB::Sound::Session.with_context(session: s) { b.eval(code) } }
       sound = ->(n) { "track(:#{n}) { |c| c.synth(voices: 2) { |v| v.number * v.gate } }" }
       run.(sound.(:early))
-      expect(s.kept_graph(:early)).to be_nil # (nothing plays: no build can be heard)
+      expect(s.kept_graph(:early)).to be_nil # (nothing played yet: no build can be heard)
       run.('bg :z, 0.constant, on: :now')
+      run.(sound.(:busy))
+      expect(s.kept_graph(:busy)).to be_nil # (something plays: a build could interrupt it)
+      run.('stop :z, on: :now, fade: 0')
       $one_synth_builds = 0
       run.('track(:x) { |c| $one_synth_builds += 1; c.synth(voices: 2) { |v| v.number * v.gate } }')
       expect($one_synth_builds).to eq(1) # (the check of its definition is that build)
       graph = s.kept_graph(:x)
       expect(graph).not_to be_nil
-      expect(s.stopped).to eq({}) # (`resume` starts what was stopped, not this)
-      expect(s.players.keys).to eq([:z])
+      expect(s.stopped.keys).to eq([:z]) # (`resume` starts what was stopped, not this)
+      expect(s.players.keys).to eq([])
       run.('arm :x')
       expect(s.graph_after_queue(:x).first).to equal(graph)
 
