@@ -2068,7 +2068,7 @@ module MB
         turn :try_cut, 4000, over: 2.bars
       end
       example 'a macro: one knob for the cutoff and the resonance' do
-        track(:try, seq(A2, C3, E3, G3).n8.loop) { |clip| clip.tone.saw.at(-6.db).lp4(600, resonance: 0.3) }
+        track(:try, seq(A2, C3, E3, G3).n8.loop) { |clip| clip.tone.saw.at(-14.db).lp4(600, resonance: 0.3) }
         bg :try
         link :try_bright, 'try/lp4/cutoff' => 300.hz..6000.hz, 'try/lp4/resonance' => 0.6..0.1
         turn :try_bright, 1, over: 1
