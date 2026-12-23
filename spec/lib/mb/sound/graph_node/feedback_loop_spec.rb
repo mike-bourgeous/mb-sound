@@ -107,6 +107,27 @@ RSpec.describe(MB::Sound::GraphNode::FeedbackLoop) do
       end
     end
 
+    # (filter-drive-output-1: the :output saturator's antialiasing delays
+    # half a sample from drive 1 up, which left a driven string 8 cents flat)
+    it "compensates the drive's antialiasing after a four-pole (:output)" do
+      [:lp4, :diode].each do |mode|
+        [[0.4, nil], [4, nil], [4, 1.hz.lfo.at(4..4.001)]].each do |d, node|
+          loops = [true, false].map { |c|
+            exc = MB::Sound.noise(seed: 1).at(1e-3) * MB::Sound.adsr(0, 0.002, 0, 0.002, hold: false)
+            exc.feedback { |fb, x|
+              s = fb.delay((48000.0 / 440).samples, smoothing: false) * 0.995
+              x + (mode == :diode ? s.diode(8000, drive: node || d, drive_mode: c ? :output : :input) : s.lp4(8000, drive: node || d, drive_mode: c ? :output : :input))
+            }
+          }
+          out = loops.map { |l| l.sample(96000)[4800...(4800 + 65536)].dup }
+          # (as in tune as with :input, whose saturator has no delay)
+          expect(cents(pitch(out[0], 440), pitch(out[1], 440)).abs).to be < 0.3, "#{mode} #{d} #{node ? 'live' : ''}"
+          share = mode == :diode ? d / MB::Sound::Filter::FourPole.diode_headroom(0.0) : d
+          expect(loops[0].latency - loops[1].latency).to be_within(1e-3).of(0.5 * [share, 1].min)
+        end
+      end
+    end
+
     it 'keeps echoes through an lp4 in a feedback loop one period apart' do
       imp = PlanSpecHelpers::Source.new(kind: :impulses, at: [0])
       out = Numo::DFloat.cast(imp.feedback { |fb, x| (x + fb.delay(1000.samples) * 0.6).lp4(500) }.sample(4000))

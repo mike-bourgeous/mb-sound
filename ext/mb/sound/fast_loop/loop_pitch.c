@@ -64,12 +64,15 @@ enum { VK_CONST = 0, VK_SRC, VK_MUL, VK_ADD, VK_DIV, VK_POW };
 
 // Response entry kinds (#response_program) and words per entry:
 // [kind, x, y, v1, v2, v3, flag, aux]
-enum { RK_ONE_A = 0, RK_ONE_B, RK_ADD, RK_SCALE, RK_COPY, RK_DELAY, RK_HALF, RK_SVF, RK_FOUR_POLE };
+enum { RK_ONE_A = 0, RK_ONE_B, RK_ADD, RK_SCALE, RK_COPY, RK_DELAY, RK_HALF, RK_SVF, RK_FOUR_POLE, RK_LAG };
 
 // A four-pole entry's words: e[3] cutoff value, e[4] resonance value, e[5]
 // the first of its scalars (rate, k_max, compensation, mix[0..4]), e[6]
 // flags: the resonance curve (bits 0-1), normalize (2), diode (3), the
 // tuning number (bits 4-7).
+//
+// A lag's (a four-pole's :output saturator's antialiasing) words: e[1] its
+// four-pole's entry, whose loop gain and flags it reads, e[3] drive value.
 #define PC_FP_SCALARS 8
 #define PC_RWORDS 8
 
@@ -211,6 +214,19 @@ static double pc_fp_dc_delay(const double *sc, int flags, double g, double k)
 		return 0.0;
 	}
 	return (m[1] + 2.0 * m[2] + 3.0 * m[3] + 4.0 * m[4]) / (2.0 * g * sm) - 2.0 * k / (g * (1.0 + k));
+}
+
+// The delay of a four-pole's :output saturator at drive +d+ with loop gain
+// +k+ (#four_pole_lag)
+static double pc_fp_lag(int flags, double d, double k)
+{
+	if (!(d >= 0.0) || !isfinite(d)) {
+		d = 0.0;
+	}
+	if (((flags >> 3) & 1) && ((flags >> 2) & 1)) {
+		d /= dl_headroom(k);
+	}
+	return d < 1.0 ? 0.5 * d : 0.5;
 }
 
 // A four-pole's linear response at +w+ (#four_pole_point)
@@ -358,6 +374,11 @@ static void pc_params_moments(struct pc_ctx *c, long i)
 				m[0] = mx[0]; m[1] = mx[1] + mx[0] * d; m[2] = mx[2]; m[3] = mx[3] + mx[2] * d;
 				break;
 			}
+			case RK_LAG:
+				d = pc_fp_lag((c->rx + e[1] * PC_RWORDS)[6], c->vval[e[3]], c->pq[e[1]]);
+				c->pv[k] = d;
+				m[0] = mx[0]; m[1] = mx[1] + mx[0] * d; m[2] = mx[2]; m[3] = mx[3] + mx[2] * d;
+				break;
 		}
 	}
 }
@@ -395,7 +416,7 @@ static _Bool pc_response(struct pc_ctx *c, double w, _Bool svf, double *rr, doub
 			case RK_COPY:
 				cr = 1.0; ci = 0.0;
 				break;
-			case RK_DELAY: {
+			case RK_DELAY: case RK_LAG: {
 				double ph = w * c->pv[k];
 				cr = cos(ph); ci = -sin(ph);
 				break;
@@ -694,11 +715,12 @@ static VALUE pc_track(VALUE self, VALUE code, VALUE scalars, VALUE srcs, VALUE c
 	}
 	for (long k = 0; k < c.nr; k++) {
 		const int32_t *e = c.rx + k * PC_RWORDS;
-		if (e[0] < RK_ONE_A || e[0] > RK_FOUR_POLE) rb_raise(rb_eArgError, "pitch_track unknown response kind %d", e[0]);
+		if (e[0] < RK_ONE_A || e[0] > RK_LAG) rb_raise(rb_eArgError, "pitch_track unknown response kind %d", e[0]);
 		if (e[0] != RK_ONE_A && e[0] != RK_ONE_B && (e[1] < 0 || e[1] >= k)) rb_raise(rb_eArgError, "pitch_track response operand out of order");
 		if (e[0] == RK_ADD && (e[2] < 0 || e[2] >= k)) rb_raise(rb_eArgError, "pitch_track response operand out of order");
 		if (e[0] == RK_SCALE && (e[3] < 0 || e[3] >= c.nv)) rb_raise(rb_eArgError, "pitch_track scale value out of range");
 		if (e[0] == RK_DELAY && (e[3] < 0 || e[3] >= nsrc)) rb_raise(rb_eArgError, "pitch_track delay source out of range");
+		if (e[0] == RK_LAG && (e[3] < 0 || e[3] >= c.nv || (c.rx + e[1] * PC_RWORDS)[0] != RK_FOUR_POLE)) rb_raise(rb_eArgError, "pitch_track lag needs a drive value and its four-pole");
 		if (e[0] == RK_SVF) {
 			for (int j = 3; j <= 5; j++) {
 				if (e[j] < 0 || e[j] >= c.nv) rb_raise(rb_eArgError, "pitch_track SVF value out of range");
