@@ -1051,7 +1051,8 @@ module MB
         # Runs a live cable's line (see #cable_command?).  One that can't be
         # made (its track plays another sound now, which has no such
         # parameter) is said, and live the rest of the set loads
-        # (MB::Sound.live_error).
+        # (MB::Sound.live_error).  The set says a knob's cables: those the
+        # session had on it go as the first is wired (a set loaded again).
         def cable_command(node, name, args, kwargs)
           unless kwargs.except(:curve).empty? && (name == :wire || (args.any? && args.all? { |a| a.is_a?(Symbol) && a.to_s.include?('/') }))
             raise error(node, "#{name} in a set document is about a live cable (wire :\"lead/cutoff\", 3.hz.lfo, 1.oct; mute :\"lead/cutoff/lfo\")")
@@ -1062,7 +1063,9 @@ module MB
           run = lambda do
             s.command("#{name} #{args[0].inspect}") {
               case name
-              when :wire then s.wire_param(*args, **kwargs, start_time: time, keep: keep)
+              when :wire
+                free = (@cabled ||= {}.compare_by_identity)[s.param_knob(args[0])] ||= s.unwire_all(s.param_knob(args[0]), start_time: time)
+                s.wire_param(*args, **kwargs, start_time: time, keep: keep, free: free)
               when :mute then args.each { |a| s.cable_on(a, false, start_time: time) }
               when :unwire then args.each { |a| s.unwire_param(a, start_time: time) }
               end

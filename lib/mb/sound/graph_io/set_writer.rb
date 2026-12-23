@@ -188,7 +188,6 @@ module MB
           after.concat(form)
           after.concat(playing_lines)
           after.concat(meta_lines)
-          before = body
           body = wired(body, after, above: above, clocks: clocks)
           scheduled_wires
 
@@ -200,7 +199,10 @@ module MB
           header << '# mb-sound set document: a Ruby subset that MB::Sound.preset and'
           header << '# MB::Sound::GraphIO.load read without running it (no eval).'
           header << graph_line(@lit, {})
-          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) || at_definition?(k) || amount_said?(k, before + after + clocks) }
+          code = (body + clocks).join("\n")
+          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless (@strip_knobs.include?(k.name) || at_definition?(k) || amount_said?(k, code)) && !read_by_name?(k, code) }
+          # (a library track's inner number that something reads by name)
+          @session.knobs.each { |n, k| header.concat(knob_lines(@lit, k)) if !@knobs.key?(n) && read_by_name?(k, code) }
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
@@ -598,6 +600,8 @@ module MB
         # a set from loading.  One that reads files isn't tried (a bundle
         # keeps them).
         def unloadable(node)
+          return nil if node.is_a?(GraphNode::Knob) || node.is_a?(GraphNode::Knob::Reader) # (alone it reads as a header line)
+
           files = Assets.new
           text = GraphIO.dump(node, assets: files)
           GraphIO.load(text) if files.empty?
@@ -620,32 +624,30 @@ module MB
           taken = [*@used, *@knobs.keys]
           wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
           header = @knobs.each_value.reject { |k| k.cable_amount && default_amount?(k) }.map { |k| k.name.inspect }
-          rows = @cable_rows.printed(wires, before + after + clocks + header).select(&mine)
+          rows = @cable_rows.printed(wires, before + after + clocks + header + wires.code).select(&mine)
           wires.unsaved.each { |path, why| @warnings << "cable #{path.inspect} isn't saved: its source has no Ruby a set can load (#{why})" }
           wires.named([*before[0...above], *wires.variables, *before[above..], *wires.lines(rows), *after])
         end
 
-        # A warning for each block that waits for its bar and wires a cable
-        # then, or may (one typed at the console can't be read): sets don't
-        # save scheduled blocks.
+        # True if +code+ reads knob +k+ by name, `knob(:"lead/lp4/cutoff")`:
+        # the loader knows only knobs with a `knob` line.
+        def read_by_name?(k, code) = code.include?("knob(#{k.name.to_sym.inspect})")
+
+        # A warning for each block that waits for its bar and wires something
+        # then: sets don't save scheduled blocks.
         def scheduled_wires
           @session.scheduled.each do |h|
-            next unless h.owner == :user
+            next unless h.owner == :user && (h.calls?(:wire) || h.calls?(:connect))
 
-            src = h.source
-            if src.nil?
-              @warnings << "#{h.label} has yet to run; set documents don't save scheduled blocks, nor a cable one wires" unless h.repeating?
-            elsif src.match?(/(?<![\w.:])wire\b/)
-              @warnings << "#{h.label} has yet to run and wires a cable then; set documents don't save scheduled blocks"
-            end
+            @warnings << "#{h.label} has yet to run and wires something then; set documents don't save scheduled blocks"
           end
         end
 
         # True for a live cable's amount +k+ (Knob#cable_amount) that its
         # `wire` line says whole, and for one an unwired cable left, unless
-        # +text+ (Strings) names it: they need no `knob` line.
-        def amount_said?(k, text)
-          k.cable_amount && default_amount?(k) && !Session::CableRows.said?(text.join("\n"), k.name)
+        # +code+ names it: they need no `knob` line.
+        def amount_said?(k, code)
+          k.cable_amount && default_amount?(k) && !Session::CableRows.said?(code, k.name)
         end
 
         # Where cable amount +k+ ends up once what is queued for it has

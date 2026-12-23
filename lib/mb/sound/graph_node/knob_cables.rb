@@ -54,7 +54,7 @@ module MB
             Knob.cable_changes += 1
             @on = !!v
             @target = @on ? 1.0 : 0.0
-            @level = @target if @buf.nil? # (not heard yet, as a set's muted cable: nothing to fade from)
+            @level = 0.0 if !@on && @buf.nil? # (not heard yet, as a set's muted cable: nothing to fade out)
           end
 
           # True while `mute` holds it off (see Session#cable_on).

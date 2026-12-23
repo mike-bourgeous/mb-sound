@@ -64,12 +64,10 @@ module MB
             @entry.owner
           end
 
-          # The block as it was written, or nil (one typed at the console
-          # has no file to read it from).
-          def source
-            GraphNode::Recipe.block_source(@entry.block)
-          rescue StandardError
-            nil
+          # True if the block's code calls a method named +name+ (read from
+          # its bytecode: one typed at the console has no file to read).
+          def calls?(name)
+            RubyVM::InstructionSequence.of(@entry.block)&.disasm&.match?(/<calldata!mid:#{name},/) || false
           end
 
           # The command that scheduled it (e.g. "at_bar 9"), or the

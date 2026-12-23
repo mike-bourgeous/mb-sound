@@ -110,6 +110,9 @@ module MB
           self
         end
 
+        # The code of every node the rows read, each on its own.
+        def code = @rows.select { |r| r.node && printable?(r) }.map { |r| code_of(r.node) }
+
         # The lines of the variables, each after those it reads.
         def variables
           @shared.flat_map { |n|

@@ -363,6 +363,71 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     end
   end
 
+  it 'loads again into a session that has its cables, with one of each' do
+    s = set_up(-> { wire cut, 3.hz.lfo, 1.oct; mute :"lead/lp4/cutoff/lfo"; wire cut, :velocity, 1.oct; wire :"lead/lp4/drive", :key, 2 })
+    text = text_of(s)
+    run(s) { bg :lead; wire cut, 1.hz.lfo, 2.oct; wire :"lead/lp4/resonance", 1.hz.lfo, 0.1 }
+    s.process_buffer
+    run(s) { MB::Sound::GraphIO.load(text) }
+    # (a knob the set wires has the set's cables; another keeps its own)
+    want = cables(load_text(text)).merge(:"lead/lp4/resonance" => [[:"lead/lp4/resonance", :lfo, 0.1, 0.0..1.0, false]])
+    expect(cables(s)).to eq(want.sort.to_h)
+    3.times { s.process_buffer }
+    run(s) { after(1) { MB::Sound::GraphIO.load(text) } }
+    780.times { s.process_buffer }
+    expect(cables(s)).to eq(want.sort.to_h)
+  end
+
+  it 'loads a source that reads a knob without a line of its own: an amount, a parameter, a level' do
+    s = set_up(-> {
+      track(:bass, events([0r, 1/4r, 36, 0.9], length: 1/4r).loop, MB::Sound::L.inst.init)
+      wire cut, 3.hz.lfo, 1.oct
+      wire :"lead/lp4/resonance", 2.hz.lfo * knob(:"lead/lp4/cutoff/lfo.amount"), 0.1
+      wire cut, knob(:"lead/lp4/resonance"), 0.5.oct
+      wire :"bass/cutoff", knob(:"bass/filter/drive").smooth(0.1), 0.1.oct
+      wire :"bass/resonance", knob(:"lead/lp4/drive") * 0.1, 0.1
+      level :lead, -6.db
+      wire :"bass/fenv", knob(:"lead/level") * 0.5, 0.1
+    })
+    text, = expect_same(s)
+    expect(text).to include('wire :"lead/lp4/cutoff", knob(:"lead/lp4/resonance"), 0.5.oct', 'knob :"bass/filter/drive"', 'knob :"lead/lp4/cutoff/lfo.amount"')
+  end
+
+  describe 'a cable whose bar is to come' do
+    waiting = -> { wire cut, 3.hz.lfo, 1.oct }
+
+    it 'is muted and unwired from its bar on, not before, where it isn\'t there' do
+      s = set_up(-> { bg :lead })
+      s.process_buffer
+      run(s) { s.wire_param(cut, 3.hz.lfo, 1.oct, start_time: 3r) }
+      expect { run(s) { unwire :"lead/lp4/cutoff/lfo" } }.to raise_error(ArgumentError, /no cable/)
+      expect { run(s) { mute :"lead/lp4/cutoff/lfo" } }.to raise_error(ArgumentError, /no cable/)
+      expect { s.unwire_param(:"lead/lp4/cutoff/lfo", start_time: 2r) }.to raise_error(ArgumentError, /no cable/)
+      s.cable_on(:"lead/lp4/cutoff/lfo", false, start_time: 3r)
+      expect(cables(s).values.flatten(1).map(&:last)).to eq([true])
+      s.unwire_param(:"lead/lp4/cutoff/lfo", start_time: 4r)
+      expect(cables(s)).to be_empty
+    end
+
+    it 'is wired and muted by one block' do
+      s = set_up(-> { bg :lead; at_bar(2) { instance_exec(&waiting); mute :"lead/lp4/cutoff/lfo" } })
+      400.times { s.process_buffer }
+      expect(s.knob_named(cut).cables.map { |c| [c.name, c.muted?] }).to eq([[:lfo, true]])
+    end
+  end
+
+  it 'fades a cable in that loaded muted, as one muted while it played' do
+    s = load_text(text_of(set_up(-> { wire cut, 3.hz.lfo, 1.oct; mute :"lead/lp4/cutoff/lfo" })))
+    run(s) { bg :lead }
+    3.times { s.process_buffer }
+    c = s.knob_named(cut).cables[0]
+    expect(c.active?).to be(false)
+    run(s) { unmute :"lead/lp4/cutoff/lfo" }
+    expect(c.instance_variable_get(:@level)).to eq(0)
+    s.process_buffer
+    expect(c.instance_variable_get(:@level)).to eq(1)
+  end
+
   describe 'what a set can\'t hold' do
     it 'says a source without Ruby in a comment and a warning, and loads the rest' do
       made = eval('->(x) { x }') # rubocop:disable Style/EvalWithLocation
@@ -393,11 +458,11 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     it 'says a block that has yet to run and wires one' do
       s = set_up(-> {
         bg :lead
-        at_bar(3) { wire :"lead/lp4/cutoff", 3.hz.lfo, 1.oct }
+        MB::Sound.module_eval('at_bar(3) { [1].each { wire :"lead/lp4/cutoff", 3.hz.lfo, 1.oct } }') # (as typed: no file to read)
         at_bar(4) { turn :"lead/lp4/cutoff", 900 }
       })
       text = nil
-      expect { text = text_of(s) }.to output(/at_bar 3 has yet to run and wires a cable then/).to_stderr
+      expect { text = text_of(s) }.to output(/\A.*at_bar 3 has yet to run and wires something then.*\n\z/).to_stderr
       expect(text).not_to include('at_bar 4')
     end
 
