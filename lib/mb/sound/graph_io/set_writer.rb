@@ -112,8 +112,11 @@ module MB
           st = GraphNode::Recipe.state
           seeded = st.seeded
           st.seeded = 0
-          MB::Sound.keeping_random_state do
-            Session.with_context(session: @session) { yield }
+          # (what COMPARE has aside is what was made: Knob.as_edited)
+          GraphNode::Knob.as_edited do
+            MB::Sound.keeping_random_state do
+              Session.with_context(session: @session) { yield }
+            end
           end
         ensure
           st.seeded = seeded if st

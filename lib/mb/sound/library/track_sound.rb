@@ -62,7 +62,8 @@ module MB
         # [text, changed ({ param => [from, to] }), entry].
         def text(track, name, session: Session.current)
           e = document_entry(track, session: session)
-          values = knobs(track, e, session).to_h { |p, k| [p.name, k.latest_value] }
+          # (the edits, also while COMPARE plays without them)
+          values = GraphNode::Knob.as_edited { knobs(track, e, session).to_h { |p, k| [p.name, k.latest_value] } }
           text, changed = entry_text(e, values, name)
           [text, changed, e]
         end
@@ -129,7 +130,8 @@ module MB
         # Gives track +track+ the entry saved at +path+ (as save_fit plays
         # the fit it saved): one undo step; its knobs start at the saved
         # values, which they hold, so it sounds the same, and #diff against
-        # what it plays is empty.
+        # what it plays is empty.  While COMPARE is on, it stays on and
+        # what is heard stays (Session#keep_comparing).
         def play_saved(track, path, session)
           saved = Library.index.entries(family: :preset, shadowed: true).find { |x|
             x.location && File.expand_path(x.location.to_s) == File.expand_path(path)
@@ -140,7 +142,7 @@ module MB
           # (a designed track: the entry plays what it plays now, so its
           # re-run keeps every edit and says nothing; Container#same_sound)
           c = session.container_track(track.to_sym)
-          c ? c.same_sound(&play) : play.call
+          session.keep_comparing(track.to_sym) { c ? c.same_sound(&play) : play.call }
           saved
         end
 
@@ -154,7 +156,7 @@ module MB
             cell = k.cell
             next [] unless cell&.container.equal?(c)
             rel = k.name.to_s.delete_prefix("#{track}/")
-            v = k.latest_value
+            v = GraphNode::Knob.as_edited { k.latest_value }
             inner = cell.kind != :panel && v.is_a?(Numeric) && (v - cell.written.to_f).abs > 1e-9 * [v.abs, 1.0].max
             [*(inner ? [rel] : []), *k.cables.map { |cb| "#{rel}/#{cb.name}" }]
           }.uniq

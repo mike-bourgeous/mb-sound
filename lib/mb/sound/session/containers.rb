@@ -63,8 +63,10 @@ module MB
 
         # What a re-run kept (paths of edited cells it carried) and what it
         # couldn't keep (Dropped); #lines says it at the console.
-        Rerun = Data.define(:name, :kept, :dropped, :turns) do
-          def initialize(name:, kept:, dropped:, turns: [])
+        # +compared+ is what COMPARE had aside where a new instrument ended
+        # it (SoundEdits#leave_comparing), of container +of+.
+        Rerun = Data.define(:name, :kept, :dropped, :turns, :compared, :of) do
+          def initialize(name:, kept:, dropped:, turns: [], compared: {}, of: nil)
             super
           end
 
@@ -74,6 +76,7 @@ module MB
           # at whole note +time+, where the new definition lands (now when
           # nil), so the sound playing until then keeps its values.
           def land(session, time = nil)
+            session.leave_comparing(of, compared, time)
             turns.each do |k, v|
               # (a tempo length's cell keeps whole notes, and `turn` takes
               # lengths only: as a plain number it was refused, and
@@ -913,6 +916,8 @@ module MB
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
           entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
+          # (an edit the code replaced is said above, and not aside any more)
+          comparing.each_value { |x| turns.each { |k, _| x.live.delete(k) } }
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
         end
@@ -947,15 +952,16 @@ module MB
             next if same?(sound_value(k), c.written)
             turns << [k, c.written]
           end
+          compared = comparing.dup
           comparing.clear
           prune(seen)
-          Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
+          Rerun.new(name: @name, kept: [], dropped: [], turns: turns, compared: compared, of: self)
         end
 
         # The value knob +k+ has in the sound the next line changes: the one
         # a line before it queued to land with its own, else its latest.
         def sound_value(k)
-          @session.landing_turn(k)&.first || k.latest_value
+          @session.landing_turn(k)&.first || GraphNode::Knob.as_edited { k.latest_value }
         end
 
         # Forgets the routes the latest build (its paths +seen+) doesn't
