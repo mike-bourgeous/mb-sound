@@ -82,7 +82,7 @@ RSpec.describe(MB::Sound::RecipeMethods) do
   end
 
   it 'replays a take line `ruby :a` harmlessly' do
-    r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1, master_gain: 0.5, fade_in: 0, fade_out: 0, rng: nil, ends: 1/4r) do |rr|
+    r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1, master_gain: 0.5, fade_in: 0, fade_out: 0, rng: nil, ends: 1/4r, drive_mode: :output) do |rr|
       rr.line(0r, [0r], "bg :a, 220.hz.saw.lp4(800)\n")
       rr.line(0r, [], "ruby :a\n")
     end

@@ -352,7 +352,7 @@ module MB
           # what is saved from there keeps it.  (`filter(:lp4)` has no
           # keyword for it.)
           def note_implied_drive_mode(node, call)
-            nodes = node.is_a?(Channels) ? node.to_a : [node] # (a stereo input's filters)
+            nodes = node.is_a?(Channels) ? node.instance_variable_get(:@outputs) : [node] # (a stereo input's filters; #to_a would be recorded as a call)
             mode = nodes.filter_map { |n| n.implied_drive_mode if n.is_a?(FourPole) }.first or return
             return if call.kwargs[:drive_mode] || !%i[lp4 four_pole lowpass4 diode diode_ladder].include?(call.name)
             return unless record_of(node)&.call.equal?(call)
