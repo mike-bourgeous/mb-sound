@@ -6,8 +6,8 @@
 
 ## Quick reference
 
-- `design :bass` (or `ui :sound`) opens the screen on a track, and the keyboard armed first plays it until `design off` (`keys: 'name'`, `keys: false`); panes: inspector, preview, code, RENDER (`UI::PatchRender`), library picker (`l`; pane `:picker`, also `:library`); tracks pane Enter or i: `design` it.
-- A new track starts from `preset :init` (`bin/synths/init_voice.rb`); code `lib/mb/sound/ui/`; specs `spec/lib/mb/sound/ui/sound_panes_spec.rb`, `spec/lib/mb/sound/ui/patch_render_spec.rb`; guards `inspect_presets_spec.rb` (sections, Up/Down), `inspect_audible_spec.rb` (every turn heard or marked); help `help :inspector`; entries: `Gatherer#entries`, `Inspect.write`.
+- `design :bass` (or `ui :sound`) opens the screen on a track, and the armed keyboard plays it until `design off` (`keys:`); panes: inspector, preview, code, RENDER (`UI::PatchRender`), library picker (`l`; pane `:picker`, also `:library`); tracks pane Enter or i: `design` it.
+- A new track starts from `preset :init` (`bin/synths/init_voice.rb`); code `lib/mb/sound/ui/`; specs `spec/lib/mb/sound/ui/sound_panes_spec.rb`, `spec/lib/mb/sound/ui/patch_render_spec.rb`; guards `inspect_presets_spec.rb`, `inspect_audible_spec.rb` (turns heard or marked); help `help :inspector`; entries: `Gatherer#entries`, `Inspect.write`.
 - Measure the screen: `bin/ui_demo.rb --design 'design :bass, L.inst.acid, riff' -s 20` (pane redraws/s, CPU; terminal_ui.md).
 - Live wave displays (prototype, off by default): `ui.waves :live` (`UI::WaveView.mode`, `MB_SOUND_UI_WAVES=live`) (`ui/wave_view.rb`; The live wave displays, below); scheduling: preview workers yield the GVL to the render thread (`UI::Yielding`, `FastUI::GVLYield`; `MB_SOUND_YIELD=0` off), charts are drawn off the painter (`Result#pictures`, `UI::ChartWorker`), `PatchRender.hold_sweeps` (off; Yielding, below).
 - The tuner's step 3 (hand_tune.md): `ui :tuning` is this screen with the tune strip above it (`Design::SOUND_LAYOUTS`; `design` shows it while the tuner tunes); the inspector's R refine, A apply, S save (save_fit), E reload the fit's file (retune), # note, w W back to the tuner.
