@@ -564,7 +564,7 @@ module MB
           rack_knob_keys = {}.compare_by_identity
           unless rack_knobs.empty?
             prune_rack_knobs
-            names, renames = racks.instance_knob_names(rack_knobs, player)
+            names, renames = racks.instance_knob_names(rack_knobs, player) { |n| knob_named(n) }
             renames.each { |k, name| k.is_a?(GraphNode::Slot) ? rename_slot(k, name) : rename_knob(k, name) } # (a rack's slots share its keys: see Slots)
             names.each { |k, (name, rack, key)|
               k.respec(name: name)
@@ -641,6 +641,8 @@ module MB
         # are forgotten.
         def prune_rack_knobs
           gone, groups, slots = racks.prune_knob_instances { |player| player_around?(player) }
+          # (with the amounts of their cables)
+          gone += gone.flat_map { |k| cable_amounts(k.cables) }.filter_map { |n| knob_named(n) }
           gone.each do |k|
             removed = @knob_lock.synchronize { (@knob_generation += 1; @knobs.delete(k.name)) if @knobs[k.name].equal?(k) }
             @names.release(k.name) if removed
@@ -724,10 +726,13 @@ module MB
             k.respec(name: name)
           }
           @names.release(old) unless k.sound
-          # (its cables' amounts are named after it)
-          k.cables.each { |cb|
-            a = cb.amount
-            rename_knob(a, Name.join(name, a.name.name.delete_prefix("#{old}/")), quiet: true) if a.is_a?(GraphNode::Knob) && a.name.name.start_with?("#{old}/")
+          # (its cables' amounts are named after it, those of a cable that waits
+          # for its bar too; one renamed takes its own cables' along)
+          knobs.each_value.select { |a| a.name.to_s.start_with?("#{old}/") && a.name.to_s.end_with?('.amount') }.each { |a|
+            next unless a.name.to_s.start_with?("#{old}/")
+
+            to = Name.join(name, a.name.to_s.delete_prefix("#{old}/"))
+            rename_knob(a, to, quiet: true) unless knob_named(to)
           }
           puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live? && !quiet
         end

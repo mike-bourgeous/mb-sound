@@ -514,7 +514,9 @@ module MB
             kept.respec(param: param)
           end
           c = change(:wire_param, k.name, start_time, data: data, knob: k) { |_t|
-            k.add_cable(cable) # (first: refused, it leaves the amount alone)
+            # (first: refused, it leaves the amount alone; redo! of a line that
+            # waits for its bar has put it back already)
+            k.add_cable(cable) unless k.cables.any? { |c| c.equal?(cable) }
             kept.set(amount, frame: @landing_frame || @frame, smooth: 0) if param # (from its first sample, as a new cable's)
           }
           c.cable = cable if c.is_a?(Changes::Change)
@@ -640,7 +642,12 @@ module MB
         def use_amounts(name)
           return nil unless name.to_s.end_with?('.amount')
 
-          use_cables(name.to_s.delete_suffix('.amount'))&.filter_map { |n| knob_named(:"#{n}.amount") }
+          base, _, leaf = name.to_s.delete_suffix('.amount').rpartition('/')
+          uses = base.empty? ? nil : racks.group_members(base.to_sym)
+          found = (uses || []).filter_map { |k| k.cable(leaf)&.amount }.grep(GraphNode::Knob)
+          # (one that has this very name, back by an undo from before the rack's
+          # second use: the knob itself)
+          found.empty? || found.any? { |a| a.name.to_s == name.to_s } ? nil : found
         end
 
         # Runs the block for each use of a rack that short name +path+ stands

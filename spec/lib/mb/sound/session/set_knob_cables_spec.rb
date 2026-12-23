@@ -156,6 +156,112 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
     expect(uses.map { |k| k.cables.length }).to eq([0, 0])
   end
 
+  # (older than the cables, found with them)
+  describe 'a rack in two tracks' do
+    def rack!(s) = run(s) { arack(:dub) { |sig| sig.lp4(knob(:cut, 900.0, range: 200.0..8000.0, curve: :exp)) } }
+
+    def tracks(s, level: { keys: 1, pad: 1 })
+      dub = rack!(s)
+      run(s) { level.each { |n, k| track(n, seq(MB::Sound::C3).n8.loop) { |c| dub.(c.tone.saw) * k } } }
+    end
+
+    it 'keeps its knobs and cables when one track\'s line is typed again' do
+      s = session
+      tracks(s)
+      run(s) { bg :keys; bg :pad }
+      go(s, 250)
+      run(s) { turn :'keys/dub/cut', 2000; wire :'keys/dub/cut', 3.hz.lfo, 1.oct }
+      go(s)
+      tracks(s, level: { keys: 0.5 })
+      go(s, 250)
+      expect([s.knob_named(:'keys/dub/cut').value, cables(s, :'keys/dub/cut')]).to eq([2000, [:lfo]])
+    end
+
+    it 'loads and starts both, each at its own value with its cables' do
+      s = session
+      tracks(s)
+      run(s) { bg :keys; bg :pad }
+      go(s, 250)
+      run(s) { turn :'keys/dub/cut', 2000; turn :'pad/dub/cut', 3000; wire :'dub/cut', 3.hz.lfo, 1.oct }
+      go(s)
+      o = session
+      rack!(o)
+      MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(s.arrangement), session: o)
+      run(o) { bg :keys }
+      go(o)
+      run(o) { bg :pad }
+      go(o, 250)
+      expect(%i[keys pad].map { |n| [o.knob_named(:"#{n}/dub/cut").value.round, cables(o, :"#{n}/dub/cut")] }).to eq([[2000, [:lfo]], [3000, [:lfo]]])
+      run(o) { turn :'dub/cut', 1000 }
+      go(o)
+      expect(%i[keys pad].map { |n| o.knob_named(:"#{n}/dub/cut").value }).to eq([1000, 1000])
+    end
+
+    it 'starts again after wired players of it are gone' do
+      s = session
+      dub = rack!(s)
+      2.times do
+        run(s) { bg :k, dub.(110.hz.saw); wire :'dub/cut', 3.hz.lfo, 1.oct; bg :p, dub.(220.hz.saw) }
+        go(s)
+        expect(s.knob_named(:'k/dub/cut')).not_to be_nil
+        run(s) { stop :k, fade: 0; stop :p, fade: 0; forget :k; forget :p }
+        go(s)
+      end
+    end
+  end
+
+  # (the second read of knobs-m6-knobs-1)
+  describe 'a cable that waits for its bar' do
+    it 'moves the voices an undo brings back after it landed' do
+      s = session
+      line = ->(k) { proc { track(:c, seq(MB::Sound::C3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(knob(:cut)) * v.amp_env } * k } } }
+      run(s) { knob :cut, 800.0, range: 100.0..8000.0, curve: :exp }
+      run(s, &line.(1))
+      run(s) { bg :c }
+      go(s, 5)
+      run(s) { wire :cut, :velocity, 1.oct, on: :bar }
+      [0.9, 0.8].each { |k| run(s, &line.(k)); go(s, 2) }
+      go(s, 250)
+      run(s) { undo }
+      go(s, 250)
+      playing = s.send(:held_synths, kept: false).keys
+      wired = s.knob_named(:cut).cables.first.lanes.map(&:synth)
+      expect(playing).not_to be_empty
+      expect(playing.all? { |y| wired.any? { |w| w.equal?(y) } }).to be(true)
+    end
+
+    it 'says nothing at the bar when it was undone and redone before it' do
+      s = session
+      run(s) { knob :cut, 800.0, range: 100.0..8000.0, curve: :exp }
+      run(s, &voices(:c) { |_| MB::Sound.knob(:cut) })
+      run(s) { bg :c }
+      go(s, 5)
+      run(s) { wire :cut, 3.hz.lfo, 1.oct, on: :bar }
+      go(s, 2)
+      expect {
+        run(s) { undo }
+        go(s, 2)
+        run(s) { redo! }
+        go(s, 250)
+      }.not_to output(/failed/).to_stderr
+      expect(cables(s, :cut)).to eq([:lfo])
+    end
+
+    it 'has an amount that the rack\'s short name turns, its second use typed before the bar' do
+      s = session
+      dub = run(s) { arack(:dub) { |sig| sig.lp4(knob(:cut, 900.0, range: 200.0..8000.0, curve: :exp)) } }
+      use = ->(n) { run(s) { track(n, seq(MB::Sound::C3).n8.loop) { |c| dub.(c.tone.saw) }; bg n } }
+      use.(:keys)
+      go(s, 5)
+      run(s) { wire :'dub/cut', 3.hz.lfo, 1.oct, on: :bar }
+      use.(:pad)
+      go(s, 250)
+      run(s) { turn :'dub/cut/lfo.amount', 3 }
+      go(s)
+      expect(s.knob_named(:'keys/dub/cut').cables.map { |c| [c.name, c.amount.value] }).to eq([[:lfo, 3]])
+    end
+  end
+
   it 'lands at a launch point, takes a source by its ends, and lets old voices go' do
     s = session
     run(s) { knob :cut, 800.0, range: 100.0..8000.0, curve: :exp }
