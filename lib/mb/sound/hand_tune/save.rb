@@ -191,9 +191,7 @@ module MB
         Session.with_context(session: session) {
           session.command("save_fit #{track.inspect}") {
             # (restore_fit: the knobs take the restored values)
-            next Arrangement::TrackKnobs.resetting { MB::Sound.track(track, entry) } if reset
-
-            session.keep_comparing(track) { MB::Sound.track(track, entry) }
+            reset ? Arrangement::TrackKnobs.resetting { MB::Sound.track(track, entry) } : MB::Sound.track(track, entry)
           }
         }
         (history(session)[track] ||= []) << [Take.current_line_id, old_path, version]

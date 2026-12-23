@@ -39,19 +39,16 @@ module MB
         # What COMPARE flipped for one scope: the edited knobs' live values
         # and the live cables it switched off.  +live+ is { knob => the edit
         # put aside, as Knob#state_at gives it }, +at+ { knob => the number
-        # it was put at }: a knob elsewhere by now was turned since, and that
-        # wins over the edit (#put_aside).
-        Compared = Struct.new(:live, :at, :cables, keyword_init: true)
-
-        # The undo participant of a new instrument given while COMPARE was
-        # on (#leave_comparing): undone, the comparing is back with its edits
-        # aside.
-        ComparingStep = Data.define(:container) do
-          def restore_undo_state(states)
-            container.comparing.values.each { |x| x.cables.each { |cb| cb.on = true unless cb.muted? } }
-            container.comparing.replace(states)
-            states.each_value { |x| x.cables.each { |cb| cb.on = false } }
+        # it was put at }, and +turned+ { knob => what turned it since
+        # ([Change]) }, which wins over the edit (#put_aside).
+        Compared = Struct.new(:live, :at, :cables, :turned, keyword_init: true) do
+          def initialize(live:, at:, cables:)
+            super(live: live, at: at, cables: cables, turned: {}.compare_by_identity)
           end
+
+          # The changes of knob +k+ since that still count (an undo cancels
+          # one that waits).
+          def turns(k) = (turned[k] || []).reject { |c| %i[cancelled failed].include?(c.entry&.status) }
         end
 
         # The knob a parameter path names (:"lead/filter/drive",
@@ -134,9 +131,9 @@ module MB
           else
             # (a knob turned while compared stays where it is, a cable muted
             # then stays muted: the last command wins)
-            back = state.live.select { |k, _| put_aside(k) }
+            back = edits_aside(state)
             c.comparing.delete(key)
-            back.each { |k, st| set_edit(k, st, :compare) }
+            put_back(back)
             change(:compare, key, nil, data: { cables: state.cables.map(&:name) }) { |_t| state.cables.each { |cb| cb.on = true unless cb.muted? } } unless state.cables.empty?
             "compare #{key.inspect}: back to your edits"
           end
@@ -144,23 +141,71 @@ module MB
 
         # The edit COMPARE put aside for knob +k+ while it plays its
         # definition, as Knob#state_at gives it ([:hold, value] or [:follow,
-        # Follow]), or nil: not compared, or turned since.
+        # Follow]), or nil: not compared, or turned since (one waiting for its
+        # bar counts), if only to the number it was at (`undo` of the edit).
         def put_aside(k)
           c = k.cell&.container
           return nil if c.nil? || c.comparing.empty?
 
-          x = c.comparing.each_value.find { |s| s.live.key?(k) } or return nil
-          x.live[k] if same_number?(GraphNode::Knob.as_heard { edit_value(k) }, x.at[k])
+          x = c.comparing.each_value.find { |s| s.live.key?(k) && s.turns(k).empty? && still_at?(s, k) }
+          x && x.live[k]
         end
 
-        # Ends COMPARE for +knobs+ of container +c+ alone: back to their
-        # edits, their cables on.  For REVERT and `update!`, which are about
-        # the edits, before they act on them; not part of their undo step, as
-        # COMPARE never is.
-        def end_comparing(c, knobs)
-          return if c.comparing.empty?
+        # False if something moved compared knob +k+ of +state+ without a
+        # change of its own (a controller, a fader still held).
+        def still_at?(state, k)
+          GraphNode::Knob.as_heard { same_number?(state.turns(k).empty? ? edit_value(k) : k.latest_value, state.at[k]) }
+        end
+        private :still_at?
 
-          back = knobs.filter_map { |k| (st = put_aside(k)) && [k, st] }
+        # Notes change +c+ for COMPARE, as it is made: a turn (or an undo of
+        # one) of a compared knob, not COMPARE's own.
+        def note_turned(c)
+          return if !knob_change?(c) || c.entry.data[:compare] || Thread.current[:mb_sound_comparing]
+
+          k = c.knob || knob_named(c.subject)
+          return if (list = k&.cell&.container&.comparing).nil? || list.empty?
+
+          list.each_value { |x| (x.turned[k] ||= []) << c if x.live.key?(k) }
+        end
+        private :note_turned
+
+        # Where compared knob +k+ was before the change landing now, for its
+        # undo: its edit, or nil (not compared, or another turn landed since).
+        def aside_before(k)
+          list = k.cell&.container&.comparing
+          return nil if list.nil? || list.empty?
+
+          x = list.each_value.find { |s| s.live.key?(k) && s.turns(k).none? { |c| c.lands && !c.equal?(@landing) } && still_at?(s, k) }
+          x && x.live[k]
+        end
+        private :aside_before
+
+        # [[knob, its edit, whether a turn since waits for its bar], ...] of
+        # Compared +state+ (of +knobs+ alone if given): what goes back as it
+        # ends.
+        def edits_aside(state, knobs = nil)
+          state.live.filter_map { |k, st|
+            next if knobs && knobs.none? { |x| x.equal?(k) }
+
+            waits = state.turns(k)
+            [k, st, !waits.empty?] if waits.none?(&:lands) && still_at?(state, k)
+          }
+        end
+        private :edits_aside
+
+        def put_back(list) = list.each { |k, st, waits| set_edit(k, st, :compare, now: waits) }
+        private :put_back
+
+        # Ends COMPARE for +knobs+ of container +c+ alone: back to their
+        # edits, their cables on.  For what is about the edits (REVERT,
+        # `update!`) or replaces them (another instrument), before it acts;
+        # not part of its undo step, as COMPARE never is.  Returns the knobs
+        # put back.
+        def end_comparing(c, knobs)
+          return [] if c.nil? || c.comparing.empty?
+
+          back = c.comparing.each_value.flat_map { |x| edits_aside(x, knobs) }.uniq { |k, *| k.__id__ }
           cables = c.comparing.each_value.flat_map(&:cables).uniq(&:__id__) & knobs.flat_map(&:cables)
           c.comparing.each_value { |x|
             knobs.each { |k| x.live.delete(k) }
@@ -168,40 +213,10 @@ module MB
           }
           c.comparing.delete_if { |_, x| x.live.empty? && x.cables.empty? }
           Session.with_context_fields(command: nil) {
-            back.each { |k, st| set_edit(k, st, :compare) }
+            put_back(back)
             change(:compare, c.name, nil, data: { cables: cables.map(&:name) }) { |_t| cables.each { |cb| cb.on = true unless cb.muted? } } unless cables.empty?
           }
-        end
-
-        # Another instrument on container +c+'s track, landing at +time+,
-        # ends its COMPARE (+states+): the edits go, as they do without it,
-        # and the cables it had off come on there.  Undoing it brings the
-        # comparing back.
-        def leave_comparing(c, states, time)
-          return if states.empty?
-
-          cables = states.values.flat_map(&:cables)
-          change(:compare, c.name, time, data: { cables: cables.map(&:name) }) { |_t| cables.each { |cb| cb.on = true unless cb.muted? } } unless cables.empty?
-          note_undo_extra(ComparingStep.new(container: c), states, {})
-        end
-
-        # Runs the block, which gives track +name+ its own sound again under
-        # another name (a save: Library::TrackSound.play_saved), with its
-        # COMPARE left as it is: what plays stays what is heard, and the
-        # edits, the sound's definition now, stay aside until `compare`
-        # again.
-        def keep_comparing(name)
-          c = sound_container(name)
-          states = c ? c.comparing.dup : {}
-          return yield if states.empty?
-
-          c.comparing.clear
-          r = yield
-          c.comparing.replace(states)
-          Session.with_context_fields(command: nil) {
-            states.each_value { |x| x.at.each { |k, v| set_edit(k, [:hold, v], :comparing) unless same_number?(edit_value(k), v) } }
-          }
-          r
+          back.map(&:first)
         end
 
         # True while +name+ (a container, section, or parameter) is
@@ -696,28 +711,26 @@ module MB
         end
 
         # Puts knob +k+ at +state+ (#edit_state's) for COMPARE or REVERT
-        # (+why+; :comparing for a value #keep_comparing holds where a saved
-        # sound lands, which COMPARE flips now and there): a build knob
+        # (+why+): a build knob
         # (a kit's tune) rebuilds the tracks reading it, as a turn of it
         # does (setting the knob alone changed nothing heard); a turn
         # queued for later is replaced by one landing with it, so it can't
         # land over the compare.
-        def set_edit(k, state, why)
+        def set_edit(k, state, why, now: false)
           how, v = state
           if @arrangement&.build_knob?(k.name) && !(rebuilds = @arrangement.build_knob_tracks(k.name)).empty?
             return if same_number?(edit_value(k), v)
-            return @arrangement.turn_build_knob(k, k.spec.clamp(v), rebuilds)
+            return Internal.with_local(:mb_sound_comparing, why == :compare) { @arrangement.turn_build_knob(k, k.spec.clamp(v), rebuilds) }
           end
-          queued = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name && x.time } }
+          queued = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name && x.time } } unless now
           time = queued&.time
-          held = queued&.entry&.data&.[](:comparing)
-          data = { why => true }
-          data[:comparing] = true if held
-          (held ? [nil, time] : [time]).each { |t|
-            next knob_change(k, t, data.dup) { |kn, f, _| kn.refollow(v, frame: f) } if how == :follow
+          return knob_change(k, time, { why => true }) { |kn, f, _| kn.refollow(v, frame: f) } if how == :follow
 
-            knob_change(k, t, { value: v, **data }) { |kn, f, _| kn.set(v, frame: f) }
-          }
+          c = knob_change(k, time, { value: v, why => true }) { |kn, f, _| kn.set(v, frame: f) }
+          # (in the place of a number landing with a new sound, it lands with
+          # that sound: #landing_turn)
+          c.sound = [k, v] if queued&.sound && c.is_a?(Changes::Change)
+          c
         end
 
         # True if +c+ changes a live cable (#restore_cable_change's too).

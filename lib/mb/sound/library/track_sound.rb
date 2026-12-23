@@ -131,7 +131,7 @@ module MB
         # the fit it saved): one undo step; its knobs start at the saved
         # values, which they hold, so it sounds the same, and #diff against
         # what it plays is empty.  While COMPARE is on, it stays on and
-        # what is heard stays (Session#keep_comparing).
+        # what is heard stays.
         def play_saved(track, path, session)
           saved = Library.index.entries(family: :preset, shadowed: true).find { |x|
             x.location && File.expand_path(x.location.to_s) == File.expand_path(path)
@@ -142,7 +142,7 @@ module MB
           # (a designed track: the entry plays what it plays now, so its
           # re-run keeps every edit and says nothing; Container#same_sound)
           c = session.container_track(track.to_sym)
-          session.keep_comparing(track.to_sym) { c ? c.same_sound(&play) : play.call }
+          c ? c.same_sound(&play) : play.call
           saved
         end
 

@@ -263,19 +263,129 @@ RSpec.describe('what COMPARE puts aside', :aggregate_failures) do
     expect(lines[0][0]).to include('turn :"lead/filt/cutoff", 600')
   end
 
-  it 'goes with another instrument, its cables on, and undo brings the comparing back' do
+  it 'goes with the plain instrument given in the bar of a save :lead' do
+    s = compared(&edits)
+    expect { run(s) { save! :compared_lead, :lead } }.to output(/Saved/).to_stdout
+    run(s) { track :lead, MB::Sound::L.inst.init }
+    play(s, 800)
+    expect(values(s, cut, drive)).to eq([1200, 0])
+  end
+
+  it 'goes with another instrument, its cables on, and undo brings the edits back' do
     s = compared { turn :"lead/cutoff", 600; turn :"lead/filter/drive", 3; wire :"lead/cutoff", 3.hz.lfo, 1.oct }
     run(s) { track :lead, MB::Sound::L.inst.acid }
     play(s, 800)
     expect(s.comparing?(:lead)).to be(false)
+    expect(values(s, cut)).not_to eq([600])
     expect(s.knob_named(cut).cables.map(&:on?)).to eq([true])
+    2.times do
+      run(s) { undo on: :now }
+      play(s, 800)
+      expect(s.comparing?(:lead)).to be(false)
+      expect(values(s, cut, drive)).to eq([600, 3])
+      expect(s.knob_named(cut).cables.map(&:on?)).to eq([true])
+      run(s) { redo! on: :now }
+      play(s, 800)
+    end
+  end
+
+  # (review: 'turned since' was told by the number alone)
+  it 'is gone for a knob put at its definition meanwhile, by an undo, a turn, a scene, or a snapshot' do
+    { undo: -> { undo on: :now }, turn: -> { turn :"lead/cutoff", 1200 }, scene: -> { go :up }, recall: -> { recall :clean } }.each do |how, line|
+      s = session
+      run(s) { track :lead, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init; bg :lead; scene :up, lead: :on, "lead/cutoff": 1200 }
+      play(s)
+      run(s) { snap :clean; turn :"lead/cutoff", 600 }
+      play(s)
+      s.compare_sound(:lead)
+      play(s)
+      run(s, &line)
+      play(s, 800)
+      expect(text_of(s)).not_to include('.at(600.0)'), how.to_s
+      back(s)
+      expect(values(s, cut)).to eq([1200]), how.to_s
+    end
+  end
+
+  it 'is what undo of a turn made meanwhile goes back to, before COMPARE ends or after' do
+    [false, true].each do |ended|
+      s = compared { turn :"lead/cutoff", 600 }
+      run(s) { turn :"lead/cutoff", 700 }
+      play(s)
+      s.compare_sound(:lead) if ended
+      run(s) { undo on: :now }
+      play(s)
+      expect(text_of(s)).to include('.at(600.0)')
+      back(s) if s.comparing?(:lead)
+      expect(values(s, cut)).to eq([600])
+    end
+  end
+
+  it 'comes back when a turn waiting for its bar is undone, and plays until that turn lands' do
+    s = compared { turn :"lead/cutoff", 600 }
+    run(s) { turn :"lead/cutoff", 700, in: 1.bar }
+    expect(text_of(s)).to match(/cutoff", .*\.at\(700\)/)
     run(s) { undo on: :now }
+    expect(text_of(s)).to include('.at(600.0)')
+    run(s) { turn :"lead/cutoff", 800, in: 1.bar }
+    back(s)
+    expect(values(s, cut)).to eq([600])
     play(s, 800)
+    expect(values(s, cut)).to eq([800])
+  end
+
+  it 'is the newer edit where scopes overlap' do
+    s = compared { turn :"lead/filter/drive", 3 }
+    run(s) { turn :"lead/filter/drive", 5 }
+    play(s)
+    s.compare_sound(:"lead/filter")
+    play(s)
+    expect(text_of(s)).to match(/drive.*\.at\(5\.0\)/)
+    back(s)
+    s.compare_sound(:"lead/filter")
+    play(s)
+    expect(values(s, drive)).to eq([5])
+  end
+
+  it 'keeps a knob turned in the bar of a save :lead where it was turned, held or let go' do
+    [false, true].each do |held|
+      s = compared(&edits)
+      play(s, 40)
+      expect { run(s) { save! :compared_lead, :lead } }.to output(/Saved/).to_stdout
+      s.compare_sound(:lead) unless held
+      play(s)
+      run(s) { turn :"lead/cutoff", 700 }
+      play(s, 800)
+      expect(values(s, cut)).to eq([700])
+      expect(text_of(s)).to include('.at(700.0)')
+      back(s) if held
+      expect(values(s, cut, drive)).to eq([700, 3])
+    end
+  end
+
+  it 'stays aside when the saved entry can\'t be played' do
+    s = compared(&edits)
+    allow(MB::Sound).to receive(:track).and_raise(MB::Sound::Arrangement::PatchCheck::PatchError, 'broken')
+    expect { run(s) { save! :compared_lead, :lead } rescue nil }.to output.to_stdout
     expect(s.comparing?(:lead)).to be(true)
-    expect(values(s, cut, drive)).to eq([1200, 0])
+    expect(text_of(s)).to include('.at(600.0)')
     back(s)
     expect(values(s, cut, drive)).to eq([600, 3])
-    expect(s.knob_named(cut).cables.map(&:on?)).to eq([true])
+  end
+
+  it 'is kept by a patch block typed again with another default' do
+    code = ->(n) { -> { track(:lead, seq(MB::Sound::C3).n8.loop) { |m| m.hz.saw.lp4(param(:cutoff, (100.0..9000.0).at(n)), resonance: 0.2).named('filt') } } }
+    s = session
+    run(s, &code.(900.0))
+    run(s) { bg :lead; turn :"lead/cutoff", 600 }
+    play(s)
+    s.compare_sound(:lead)
+    play(s)
+    run(s, &code.(950.0))
+    play(s, 800)
+    expect(text_of(s)).to include('.at(600.0)')
+    back(s) if s.comparing?(:lead)
+    expect(values(s, cut)).to eq([600])
   end
 
   it 'leaves a snapshot what is heard' do
