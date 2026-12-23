@@ -1109,7 +1109,7 @@ module MB
             link = @session.link_lines([k]).first # (wiring, as a cable: kept, unless the code types another number)
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
-              if edited && !same?(now, new)
+              if (edited || link) && !same?(now, new)
                 dropped << Dropped.new(path: k.name, was: now, now: new, reason: "the code changed it to #{number(new, k)}",
                                        line: link || "turn #{k.name.inspect}, #{number(now, k)}")
               end

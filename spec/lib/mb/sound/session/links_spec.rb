@@ -130,6 +130,65 @@ RSpec.describe(MB::Sound::Session::Links, :aggregate_failures) do
     expect(value(o, LINK_CUTOFF)).to eq(8000)
   end
 
+  # (the review of knobs-m6-sharing-1)
+  it 'saves ends exactly, lengths as lengths, and links of a library sound\'s inner numbers at their definitions' do
+    s = empty
+    run(s) {
+      %i[i1 i2].each { |t| track(t, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init); bg t }
+      track(:z, seq(MB::Sound::C3).n8.loop) { |c| c.tone.saw.delay(3.n16, feedback: 0.3) }
+      bg :z
+      knob :cut, 200.hz, range: 100.hz..261.6255653.hz
+    }
+    go(s)
+    run(s) {
+      link :'i1/osc2/gain', :'i2/osc2/gain'
+      link :mac, 'i1/osc2/scan' => 0.25..0.75
+      link :br, 'cut' => 100.hz..261.6255653.hz
+      link :echo, 'z/delay/delay' => 1.n16..1.n4
+    }
+    go(s)
+    t = text(s)
+    expect(t).to include('link :"i1/osc2/gain", :"i2/osc2/gain"', 'link :mac, "i1/wave2" => 0.25..0.75', '"cut" => 100.hz..261.6255653.hz', '"z/delay/delay" => 1.n16..1.n4')
+    o = empty
+    MB::Sound::GraphIO.load(t, session: o)
+    go(o, 2)
+    expect(text(o).lines.grep(/^link/).sort).to eq(t.lines.grep(/^link/).sort)
+  end
+
+  it 'starts a macro at the value a turn just gave' do
+    s = session
+    run(s) { turn LINK_CUTOFF, 2000; link :bright, 'b/lp4/cutoff' => 400.hz..8000.hz }
+    go(s)
+    expect(value(s, LINK_CUTOFF)).to be_within(1e-6).of(2000)
+  end
+
+  it 'refuses a loop where it would land, for turn too, and the sound goes on' do
+    s = session
+    run(s) { link LINK_LEAD, LINK_CUTOFF }
+    go(s)
+    expect { run(s) { turn LINK_LEAD, LINK_CUTOFF } }.to raise_error(ArgumentError, /can't follow .*which follows it/)
+    expect { run(s) { turn LINK_LEAD, knob(LINK_CUTOFF) * 0.5 } }.to raise_error(ArgumentError, /can't follow .*which follows it/)
+    go(s)
+    run(s) { turn LINK_LEAD, 900 }
+    go(s)
+    expect(value(s, LINK_CUTOFF)).to eq(900)
+  end
+
+  it 'goes on across the whole range of a knob given another one' do
+    s = session
+    run(s) { link :br, 'b/lp4/cutoff' => 400.hz..1600.hz; knob :br, range: 0..10; turn :br, 5 }
+    go(s)
+    expect(value(s, LINK_CUTOFF)).to be_within(1e-6).of(800)
+  end
+
+  it 'leaves no knob behind for a number it refuses' do
+    s = empty
+    run(s) { track(:p, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init); bg :p }
+    go(s)
+    expect { run(s) { link :hard, 'p/sync' => 0..1 } }.to raise_error(ArgumentError, /read as its sound is built/)
+    expect(s.knob_named(:hard)).to be_nil
+  end
+
   it 'replays in a take at any buffer size' do
     s = empty
     binding = MB::Sound::Take.console_binding

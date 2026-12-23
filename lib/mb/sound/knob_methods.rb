@@ -275,6 +275,7 @@ module MB
       # entry.
       def snap(name, as = nil, at: nil, on: nil, in: nil, knobs: nil)
         point = LaunchPoint.of(binding) or return nil
+        raise ArgumentError, "snap takes a path (snap #{name.inspect}, #{as.inspect}) or knobs:, not both" if as && knobs
         path, name = name, as if as
         session_command(name, label: "snap #{"#{path.inspect}, " if path}#{name.inspect}", kind: :snap, knobs: true) { |session, time|
           knobs = session.path_knobs(path) if path

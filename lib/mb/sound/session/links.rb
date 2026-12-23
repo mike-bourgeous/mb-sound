@@ -18,35 +18,50 @@ module MB
         class Link
           attr_reader :ends
 
-          # +from+ and +to+ are the two knobs' scales (Param::Scale).
+          # Knob +to+ follows knob +from+ (nil for one still to be made, of
+          # 0..1).
           def initialize(from, to, ends = nil)
             @ends = ends
             @from = from
             @to = to
-            @low, @high = ends ? ends.map { |v| @to.position(v) } : to.range.minmax
-            @least, @most = (ends || [@low, @high]).minmax
+            tune
           end
 
           # The follower's values for the leader's, +x+ (a Numo::DFloat).
           def call(x)
-            return x.clip(@low, @high) unless @ends
-
-            @to.value(@from.position(x).clip(0.0, 1.0) * (@high - @low) + @low).clip(@least, @most)
+            tune
+            x = @scale.value(@lead.position(x).clip(0.0, 1.0) * (@high - @low) + @low) if @ends
+            x.clip(@least, @most)
           end
 
           # #call for one number the leader holds (kept: it is asked every block).
           def number(x)
+            tune
             return @number if @held == x
 
             @held = x
-            x = @to.value(@from.position(x).clamp(0.0, 1.0) * (@high - @low) + @low) if @ends
+            x = @scale.value(@lead.position(x).clamp(0.0, 1.0) * (@high - @low) + @low) if @ends
             @number = x.clamp(@least, @most).to_f
           end
 
           # Where the leader has to be for the follower to be at +v+.
           def leader_at(v)
-            p = @high == @low ? 0.0 : (@to.position(v) - @low) / (@high - @low)
-            @from.value(p.clamp(0.0, 1.0))
+            p = @high == @low ? 0.0 : (@scale.position(v) - @low) / (@high - @low)
+            @lead.value(p.clamp(0.0, 1.0))
+          end
+
+          private
+
+          # Reads the two knobs' scales, again where one was given another range.
+          def tune
+            return if @specs && @specs[0].equal?(@from&.spec) && @specs[1].equal?(@to.spec)
+
+            @specs = [@from&.spec, @to.spec]
+            @lead = @from ? @from.spec.scale : Param::Scale.new(lo: 0, hi: 1)
+            @scale = @to.spec.scale
+            @low, @high = @ends ? @ends.map { |v| @scale.position(v) } : [0.0, 1.0]
+            @least, @most = (@ends || [@scale.lo, @scale.hi]).minmax
+            @held = nil
           end
         end
 
@@ -93,7 +108,19 @@ module MB
 
         private
 
-        def link_range(k, ends) = ends.map { |v| k.typed_text(v) }.join('..')
+        # Both ends as Ruby that reads back as exactly them (a set's line):
+        # typed_text rounds to six digits.
+        def link_range(k, ends)
+          ends.map { |v|
+            if k.cell&.literal? && k.spec.param&.type == :duration
+              next RubyValue.text(Sequence::Duration.new(Rational(v).rationalize(Rational(1, 1_000_000))))
+            end
+            t = k.typed_text(v)
+            next t if k.spec.choices? || t.to_f == v || (t.end_with?('.db') && Param.implied_unit(k.spec, k.name) != 'dB')
+
+            t.sub(/\A-?\d+(\.\d+)?(e[-+]?\d+)?/, v.to_f.inspect)
+          }.join('..')
+        end
 
         # [[leader, follower, nil], ...] of `link a, b, c`.
         def equal_links(name, others)
@@ -164,7 +191,10 @@ module MB
 
             ends = [r.begin, r.end].map { |v| knob_value(k, v) }
             raise ArgumentError, "link #{name.inspect}: #{r.inspect} isn't a range for #{path.inspect}" unless ends.all? { |v| v.is_a?(Numeric) && v.real? }
+            raise_as_built(name, k) if read_as_built?(k) # (before a new knob is made for it)
             low, high = k.spec.range.minmax
+            # (a number printed short may be a hair outside)
+            ends = ends.map { |v| (v - v.clamp(low, high)).abs <= 1e-5 * v.abs ? v.clamp(low, high) : v }
             if ends.any? { |v| v < low || v > high }
               raise ArgumentError, "link #{name.inspect}: #{path.inspect} goes from #{k.typed_text(low)} to #{k.typed_text(high)} (got #{r.inspect})"
             end
@@ -184,7 +214,7 @@ module MB
             kind = name.is_a?(Symbol) && names.kind(name)
             raise ArgumentError, "link #{name.inspect}: #{kind ? "#{name.inspect} is a #{kind}" : 'there is no such knob'}; a new knob takes a plain name of its own (link :bright, ...)"
           end
-          @link_made = knob(name, Link.new(Param::Scale.new(lo: 0, hi: 1), k.spec.scale, ends).leader_at(k.target || k.value), range: 0.0..1.0)
+          @link_made = knob(name, Link.new(nil, k, ends).leader_at(edit_value(k)), range: 0.0..1.0)
         end
 
         # Refuses a link that can't play: a loop, or a number read only as the
@@ -196,14 +226,18 @@ module MB
             x = x.follow_source&.first
           end
           if read_as_built?(k)
-            raise ArgumentError, "link #{lead.name.inspect}, #{k.name.inspect}: #{k.name.inspect} is read as its sound is built, so it can't follow; turn it"
+            raise_as_built(lead.name, k)
           end
+        end
+
+        def raise_as_built(name, k)
+          raise ArgumentError, "link #{name.inspect}, #{k.name.inspect}: #{k.name.inspect} is read as its sound is built, so it can't follow; turn it"
         end
 
         def read_as_built?(k) = !!@arrangement&.build_knob?(k.name) && !@arrangement.build_knob_tracks(k.name).empty?
 
         def land_link(lead, k, ends, time)
-          map = Link.new(lead.spec.scale, k.spec.scale, ends)
+          map = Link.new(lead, k, ends)
           hold_send(k, time)
           knob_change(k, time, { link: lead.name, across: ends && link_range(k, ends) }.compact) { |kn, frame, t|
             kn.follow(lead, frame: frame, map: map, time: t, transport: @transport)

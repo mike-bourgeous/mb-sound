@@ -91,6 +91,16 @@ RSpec.describe('set documents', :aggregate_failures) do
   # after a strip's wires printed as `+ 0` (the writer read a Mixer's
   # constant), so re-saving night_bus and tunnel_vision lost `sig4 + 1` and
   # `lfo * 1.5 + 3.5`
+  # (a set with such a knob saved, and then didn't load)
+  it 'loads a knob whose range is two notes' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    doc = MB::Sound::GraphIO.load("graph 41, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    expect(doc).not_to be_nil
+    expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
+  ensure
+    s&.close
+  end
+
   it 'saves an offset added or subtracted after a sum in a track' do
     s = session
     within(s) {

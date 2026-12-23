@@ -849,20 +849,15 @@ module MB
         # without Ruby) is a warning naming the knob and its source, and
         # its knob line keeps the value it had when saved.
         def follow_lines(only: nil)
-          links = []
+          links = saved_links(only)
           lines = @knobs.each_value.flat_map { |k|
             next [] if only && Session::Name[k.name].owner != only
             node, map = k.follow_source
             next [] unless node
 
             label = GraphNode::Knob.label_of(node)
-            if map.is_a?(Session::Links::Link) && @knobs[node.name].equal?(node)
-              @followed << k
-              links << k
-              next []
-            end
             if map.is_a?(Session::Links::Link)
-              @warnings << "#{k.name.inspect} is linked to #{node.name.inspect}, which isn't in the set any more; it saves the value it had"
+              @followed << k if links.include?(k)
               next []
             end
             if map
@@ -893,6 +888,19 @@ module MB
             vars + expr
           }
           lines + @session.link_lines(links) # (format 42)
+        end
+
+        # The knobs whose links the set saves: inner numbers of library tracks
+        # too, which have no knob line at their definitions.
+        def saved_links(only)
+          @session.knobs.filter_map { |n, k|
+            next if left_out?(n) || (only && Session::Name[n].owner != only)
+            lead, = @session.link_of(k) || next
+            next k if !left_out?(lead.name) && @session.knob_named(lead.name).equal?(lead)
+
+            @warnings << "#{n.inspect} is linked to #{lead.name.inspect}, which isn't in the set; it saves the value it had"
+            nil
+          }
         end
 
         # The set's controller bindings (live knobs M2; format 32): what

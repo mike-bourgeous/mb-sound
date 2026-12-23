@@ -1568,7 +1568,7 @@ module MB
         # landing position (for listings).  Returns self.
         def follow(node, frame:, map: nil, time: nil, transport: nil, label: nil)
           raise ArgumentError, "A knob follows a graph node (got #{node.inspect})" unless node.respond_to?(:sample) && node.respond_to?(:get_sampler)
-          raise ArgumentError, "Knob #{name.inspect} can't follow itself" if node.equal?(self) || (node.is_a?(Reader) && node.knob.equal?(self))
+          no_loop!(node)
 
           source = node.get_sampler
           nodes = [node, *(node.respond_to?(:graph) ? node.graph : [])]
@@ -1604,9 +1604,28 @@ module MB
         # from frame +frame+ (for undo; the source carries on from where it
         # was).  Returns self.
         def refollow(state, frame:)
+          no_loop!(state.source)
           seg = state.dup
           seg.start = frame
           add_segment(seg)
+        end
+
+        # Raises if +node+ reads this knob, itself or through what the knobs
+        # it reads follow: rendering it would wait for itself.
+        def no_loop!(node)
+          seen = {}.compare_by_identity
+          todo = [node]
+          while (x = todo.pop)
+            next if seen[x]
+
+            seen[x] = true
+            knobs = [x, *(x.respond_to?(:graph) ? x.graph : [])]
+            knobs = knobs.filter_map { |n| n.is_a?(Reader) ? n.knob : (n if n.is_a?(Knob)) }
+            if knobs.any? { |k| k.equal?(self) }
+              raise ArgumentError, "Knob #{name.inspect} can't follow #{node.equal?(self) || (node.is_a?(Reader) && node.knob.equal?(self)) ? 'itself' : "#{Knob.label_of(node)}, which follows it"}"
+            end
+            knobs.each { |k| (src = k.follow_source&.first) && todo << src }
+          end
         end
 
         # Listens to controller changes on +stream+ (a MIDI::Stream, e.g.
