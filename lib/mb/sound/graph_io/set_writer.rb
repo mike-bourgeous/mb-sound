@@ -849,12 +849,18 @@ module MB
         # without Ruby) is a warning naming the knob and its source, and
         # its knob line keeps the value it had when saved.
         def follow_lines(only: nil)
-          @knobs.each_value.flat_map { |k|
+          links = []
+          lines = @knobs.each_value.flat_map { |k|
             next [] if only && Session::Name[k.name].owner != only
             node, map = k.follow_source
             next [] unless node
 
             label = GraphNode::Knob.label_of(node)
+            if map.is_a?(Session::Links::Link) && @knobs[node.name].equal?(node)
+              @followed << k
+              links << k
+              next []
+            end
             if map
               @warnings << "#{k.name.inspect} follows #{label} through a mapping set documents can't hold; it saves the value it had"
               next []
@@ -882,6 +888,7 @@ module MB
             expr[0] = "turn #{k.name.inspect}, #{expr[0]}"
             vars + expr
           }
+          lines + @session.link_lines(links) # (format 42)
         end
 
         # The set's controller bindings (live knobs M2; format 32): what

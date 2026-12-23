@@ -1047,9 +1047,18 @@ module MB
             # (a send that follows a knob goes on following it: `recall` would
             # cut it loose)
             list = list.reject { |n, k| k.state_at(frame)[0] == :follow && send_named(n) } unless only
+            list = list.reject { |_, k| link_of(k) } # (it goes where its leader goes)
             values = list.transform_values { |k| st = k.state_at(frame); st[0] == :follow ? k.value : st[1] }
             @knob_lock.synchronize { @snapshots[name] = values.freeze }
           }
+        end
+
+        # The names of the knobs at +path+: a track's, a section's, or the one
+        # parameter it names (`snap :"pad/filter", :dark`).
+        def path_knobs(path)
+          raise ArgumentError, "a path is a Symbol like :\"pad/filter\" (got #{path.inspect})" unless path.is_a?(Symbol) || path.is_a?(String)
+          list = section_knobs(path)
+          list.empty? ? [section_or_param!(path.to_sym).name] : list.values.map(&:name).uniq
         end
 
         # The snapshots (a Hash from name to a Hash of knob values).
@@ -1070,6 +1079,8 @@ module MB
           names.map { |n|
             k = knob!(n)
             knob_change(k, time, { recall: name, over: over }.compact) { |kn, frame, t|
+              next if link_of(kn) # (linked since: its leader is recalled)
+
               v = snapshot_value(name, kn)
               apply_turn(kn, v, frame, t, over: over, curve: curve, smooth: smooth) unless v.nil?
             }
@@ -1100,6 +1111,8 @@ module MB
             k = knob!(n)
 
             knob_change(k, time, { xfade: [a, b], amount: source.is_a?(Numeric) ? source : GraphNode::Knob.label_of(source), over: over }.compact) { |kn, frame, t|
+              next if link_of(kn)
+
               va = snapshot_value(a, kn) || kn.value
               vb = snapshot_value(b, kn) || kn.value
               if source.is_a?(Numeric)

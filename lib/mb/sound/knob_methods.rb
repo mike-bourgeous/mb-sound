@@ -247,13 +247,37 @@ module MB
         s.meant { s.smooth_gesture(name.nil? ? nil : knob_name(name)) }
       end
 
+      # Links knobs, so that one hand moves several.  Named alone, the others
+      # play the first one's value; with ranges, each moves across its own as
+      # the first goes from one end to the other, and a new name makes that
+      # knob (0 to 1, starting where the first range's parameter is).  A turn
+      # of a knob that follows takes it out of the link, which `undo` puts
+      # back.  Sections link each parameter both have.  Returns a line.
+      #
+      #     link :"keys/dub/space", :"pad/dub/space"
+      #     link :bright, "pad/filter/cutoff" => 400.hz..8000.hz, "pad/amp_env/release" => 0.2..1.5
+      #     turn :bright, 0.8, over: 4
+      def link(name, *others, at: nil, on: nil, in: nil, **ranges)
+        point = LaunchPoint.of(binding) or return nil
+        name = name.to_sym if name.is_a?(String)
+        others = others.map { |o| o.is_a?(String) ? o.to_sym : o }
+        session_command(nil, label: "link #{name.inspect}", knobs: true) { |s, t|
+          s.link(name, *others, at: point.given? ? point : nil, start_time: point.given? ? nil : t, **ranges)
+        }
+      end
+
       # Remembers every knob's value as snapshot +name+ (at the launch
       # point; now by default), or only the values of +knobs:+ (knob names;
-      # a rack's knobs with `rack(:dub).snap :wide`).  Returns the journal
+      # a rack's knobs with `rack(:dub).snap :wide`), or with a path first
+      # those of a track or a section (`snap :"pad/filter", :dark`), so that
+      # `recall :dark` moves nothing else.  Knobs that follow another by
+      # `link` aren't in it: they go where that one goes.  Returns the journal
       # entry.
-      def snap(name, at: nil, on: nil, in: nil, knobs: nil)
+      def snap(name, as = nil, at: nil, on: nil, in: nil, knobs: nil)
         point = LaunchPoint.of(binding) or return nil
-        session_command(name, label: "snap #{name.inspect}", kind: :snap) { |session, time|
+        path, name = name, as if as
+        session_command(name, label: "snap #{"#{path.inspect}, " if path}#{name.inspect}", kind: :snap, knobs: true) { |session, time|
+          knobs = session.path_knobs(path) if path
           session.snap(name, at: point, start_time: point.given? ? nil : time, knobs: knobs)
         }
       end

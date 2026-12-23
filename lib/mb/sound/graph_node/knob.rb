@@ -1865,6 +1865,10 @@ module MB
               # frame, not the span's: a follow landing inside a span read
               # its source up to a buffer early; fix-batch27-1110)
               v = f != frame && @session&.knob_frame ? @session.with_knob_frame(f) { follow_values(seg, n) } : follow_values(seg, n)
+              if v.is_a?(Float) && n == count # (linked to a knob that holds: a number, as that one's)
+                @next_frame = frame + count
+                return @value = v
+              end
               out[pos...stop] = v unless v.is_a?(Numo::SFloat) && MB::Sound::Kernels.copy_range(out, pos, v, 0, n)
               @value = out[stop - 1]
             end
@@ -1961,7 +1965,8 @@ module MB
         end
 
         # +n+ frames of the followed node (holding its last value once it
-        # ends), limited to the range or through the Follow's map.
+        # ends), limited to the range or through the Follow's map; a Float where
+        # a link's leader holds one number.
         def follow_values(seg, n)
           buf = seg.source.sample(n)
           if buf.nil? || buf.empty?
@@ -1974,7 +1979,10 @@ module MB
             last = buf[-1]
             buf = buf.concatenate(buf.class.new(n - buf.length).fill(last))
           end
-          return seg.map.call(Numo::DFloat.cast(buf)) if seg.map
+          if seg.map
+            held = seg.source.held_value if seg.map.is_a?(Session::Links::Link) && seg.source.respond_to?(:held_value)
+            return held ? seg.map.number(held) : seg.map.call(Numo::DFloat.cast(buf))
+          end
           return buf unless @spec.clamp?
 
           # (inside the range already, as a followed knob or LFO usually
