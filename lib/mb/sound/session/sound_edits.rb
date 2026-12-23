@@ -199,7 +199,7 @@ module MB
           r = yield
           c.comparing.replace(states)
           Session.with_context_fields(command: nil) {
-            states.each_value { |x| x.at.each { |k, v| set_edit(k, [:hold, v], :compare) unless same_number?(edit_value(k), v) } }
+            states.each_value { |x| x.at.each { |k, v| set_edit(k, [:hold, v], :comparing) unless same_number?(edit_value(k), v) } }
           }
           r
         end
@@ -696,7 +696,8 @@ module MB
         end
 
         # Puts knob +k+ at +state+ (#edit_state's) for COMPARE or REVERT
-        # (+why+): a build knob
+        # (+why+; :comparing for a value #keep_comparing holds where a saved
+        # sound lands, which COMPARE flips now and there): a build knob
         # (a kit's tune) rebuilds the tracks reading it, as a turn of it
         # does (setting the knob alone changed nothing heard); a turn
         # queued for later is replaced by one landing with it, so it can't
@@ -709,9 +710,14 @@ module MB
           end
           queued = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name && x.time } }
           time = queued&.time
-          return knob_change(k, time, { why => true }) { |kn, f, _| kn.refollow(v, frame: f) } if how == :follow
+          held = queued&.entry&.data&.[](:comparing)
+          data = { why => true }
+          data[:comparing] = true if held
+          (held ? [nil, time] : [time]).each { |t|
+            next knob_change(k, t, data.dup) { |kn, f, _| kn.refollow(v, frame: f) } if how == :follow
 
-          knob_change(k, time, { value: v, why => true }) { |kn, f, _| kn.set(v, frame: f) }
+            knob_change(k, t, { value: v, **data }) { |kn, f, _| kn.set(v, frame: f) }
+          }
         end
 
         # True if +c+ changes a live cable (#restore_cable_change's too).

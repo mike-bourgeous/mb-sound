@@ -141,6 +141,21 @@ RSpec.describe('what COMPARE puts aside', :aggregate_failures) do
     expect((renders[0] - renders[1]).abs.max).to eq(0)
   end
 
+  it 'comes back at once when COMPARE ends in the bar of a save :lead, and goes again' do
+    s = compared(&edits)
+    play(s, 40)
+    expect { run(s) { save! :compared_lead, :lead } }.to output(/Saved/).to_stdout
+    play(s)
+    # (the saved cutoff is the definition now)
+    [[600, 3], [600, 0], [600, 3]].each do |now|
+      s.compare_sound(:lead)
+      play(s)
+      expect(values(s, cut, drive)).to eq(now)
+    end
+    play(s, 800)
+    expect(values(s, cut, drive)).to eq([600, 3])
+  end
+
   it 'plays inner edits on after save :lead, as the save says, compared or not' do
     s = session
     run(s) { track :lead, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init; bg :lead; turn :"lead/filter/drive", 3 }
