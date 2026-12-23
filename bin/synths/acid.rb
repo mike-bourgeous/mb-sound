@@ -40,7 +40,7 @@
 #     n.accent                                    # 1 on accented notes, else 0
 #     meg = n.acid_env(decay: 1.3)                # the MEG (curve 30); accented notes decay in 0.52 s
 #     n.accent_sweep(meg, resonance: 0.7)         # accents build up: 0.57, 0.78, 0.86
-#     n.hz.glide(60.ms, legato: true).saw.diode(2 ** (meg * 3) * 250, resonance: 0.7, drive: 1.5)
+#     n.hz.glide(60.ms, legato: true).saw.diode(2 ** (meg * 3) * 250, resonance: 0.7, drive: 1.5, drive_mode: :input)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -81,9 +81,10 @@ module MB::Sound
     cut = ((2 ** octaves) * cutoff * n.brightness).clip(20, 16000)
     res = reso.respond_to?(:sample) ? reso : n.reso(reso)
 
+    # (the drive before the filter tames the resonance; the voice is tuned so)
     filtered = case filter.to_sym
-               when :diode then osc.diode(cut, resonance: res, drive: drive)
-               when :lp4 then osc.lp4(cut, resonance: res, drive: drive)
+               when :diode then osc.diode(cut, resonance: res, drive: drive, drive_mode: :input)
+               when :lp4 then osc.lp4(cut, resonance: res, drive: drive, drive_mode: :input)
                else raise ArgumentError, "Unknown acid filter #{filter.inspect} (use :diode or :lp4)"
                end
 

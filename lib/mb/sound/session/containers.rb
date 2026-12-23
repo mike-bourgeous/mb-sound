@@ -129,6 +129,7 @@ module MB
           @lanes_from = nil # (#adopt_lane)
           @cables = []
           @same_sound = false
+          @drive_mode = nil # (see #drive_mode)
           @saved = Set.new
         end
 
@@ -169,6 +170,18 @@ module MB
         def legacy!
           @lock.synchronize { @legacy = true; @legacy_map ||= {}; @legacy_build ||= {} }
           self
+        end
+
+        # Where the drive of this track's lp4 and diode filters that don't
+        # say sits (Filter::FourPole.default_drive_mode): nil (the
+        # default) or :input, on a track of a set saved before format 41,
+        # so a library sound whose drive that set turned plays as it did.
+        # Each definition of the track sets it (Arrangement#track), and undo
+        # brings it back with the sound (#sound_state).
+        def drive_mode = @lock.synchronize { @drive_mode }
+        def drive_mode=(mode)
+          mode = MB::Sound::Filter::FourPole.drive_mode_value(mode) unless mode.nil?
+          @lock.synchronize { @drive_mode = mode }
         end
 
         # True while this container reads paths by the rule before format
@@ -260,7 +273,8 @@ module MB
         end
 
         # What the container holds of its sound, for #restore_sound: its
-        # routes, and each cell's numbers and declaration (not the knobs'
+        # routes, each cell's numbers and declaration, and its filters'
+        # drive mode (not the knobs'
         # values: those are turns, with their own undo).
         def sound_state
           @lock.synchronize {
@@ -270,7 +284,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec] if c.container.equal?(self)
             end
-            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
+            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, drive_mode: @drive_mode }
           }
         end
 
@@ -278,6 +292,7 @@ module MB
         def restore_sound(state)
           @lock.synchronize {
             @last_seen = state[:seen]
+            @drive_mode = state[:drive_mode]
             @entries = state[:entries].transform_values { |e, kind, knob, declaration|
               e.kind = kind
               e.knob = knob

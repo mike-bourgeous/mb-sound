@@ -23,6 +23,6 @@ synth(midi, voices: 8, seed: drawn_seed(900450186894289455)) { |v|
   fenv = v.env([[1.0, 0.03], [0.55, 0.25], [0.35, 0.8], [0.0, 0.4]], release_at: 3, curve: 0).no_velocity
   cut = cutoff * 2 ** ((v.number - 60) / 24.0 + fenv * 3.5)
   amp = v.env([[1.0, 0.01], [0.85, 0.2], [0.75, 0.3], [0.0, 0.45]], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
-  out = (mix * 0.35).lp4(cut, resonance: reso, drive: 1.5, tuning: :hardware) * amp
+  out = (mix * 0.35).lp4(cut, resonance: reso, drive: 1.5, drive_mode: :input, tuning: :hardware) * amp
   out * 2.58
 }.at(-3.0.db)

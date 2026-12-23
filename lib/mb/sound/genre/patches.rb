@@ -148,7 +148,10 @@ module MB
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
             veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).legato
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
-            (pitch.saw.diode(cut, resonance: reso, drive: drive) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
+            # (tuned with the drive before the filter, which tames the
+            # squelch; after it, the resonance and everything over 800 Hz
+            # stand 8-20 dB higher)
+            (pitch.saw.diode(cut, resonance: reso, drive: drive, drive_mode: :input) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
           leveled(:acid, out)
         end

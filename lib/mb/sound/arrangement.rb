@@ -563,6 +563,9 @@ module MB
         prior = InstrumentPatch.entry_of(had&.patch)
         # (the container's routes and numbers, for undo; #sound_change)
         sound = had && (patch || entry) ? @session.container?(name)&.sound_state : nil
+        # (its lp4s' drive sits where this code was written for: undone with
+        # the sound)
+        drive_was = patch || entry ? take_drive_mode(name, had) : nil
         # (the same kit given other settings on its line, L.kit.tr909.tune(-2)
         # after .tune(-6): they are where its knobs start again; kit-tune-1)
         reset = entry && had && (!InstrumentPatch.same_instrument?(prior, entry) || prior.given != entry.given)
@@ -595,12 +598,12 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
-          forget_failed_build(name, knobs_before, had)
+          forget_failed_build(name, knobs_before, had, drive_was)
           note_failed_track(name, e)
           raise
         end
         unless ok
-          forget_failed_build(name, knobs_before, had)
+          forget_failed_build(name, knobs_before, had, drive_was)
           return note_failed_track(name, @last_patch_error)
         end
         @mutex.synchronize { @failed_tracks.delete(name) }
@@ -1156,16 +1159,33 @@ module MB
       # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
       # was changed"): the knobs named under +name+ that weren't there
       # before (+knobs_before+, names), and the track's container when the
-      # track didn't exist (+had+ nil).
-      def forget_failed_build(name, knobs_before, had)
+      # track didn't exist (+had+ nil); the one it had gets back
+      # +drive_was+ (#take_drive_mode).
+      def forget_failed_build(name, knobs_before, had, drive_was = nil)
         prefix = "#{name}/"
         fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
         # (a build refused once it was over, its insert's or its width's
         # error, has changed the container already)
-        had.nil? ? @session.forget_container(name) : @session.container?(name)&.abandon_build
+        return @session.forget_container(name) if had.nil?
+        c = @session.container?(name) or return
+        c.abandon_build
+        c.drive_mode = drive_was
       end
       private :forget_failed_build
+
+      # Gives track +name+'s container the drive mode its new patch's
+      # filters have without a `drive_mode:` (Session::Container#drive_mode:
+      # :input while a set from before format 41 loads, else nil), which its
+      # later builds keep; returns the one it had (+had+: the track before,
+      # or nil).
+      def take_drive_mode(name, had)
+        mode = Filter::FourPole.given_drive_mode
+        return nil if had.nil? && mode.nil?
+        c = @session.container_track(name)
+        c.drive_mode.tap { c.drive_mode = mode }
+      end
+      private :take_drive_mode
 
       def note_failed_track(name, error)
         return nil if error.nil?
