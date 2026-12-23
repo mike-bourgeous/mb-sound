@@ -51,11 +51,13 @@ module MB
           # Where the DSL call that makes the node takes this parameter: an
           # argument index (lp4's cutoff, 0) or a keyword (its resonance:),
           # so a container prints its values in place (Session::Container#to_ruby).
-          # A node several calls make says it by call (#place_in).
+          # A node several calls make says it by call (#place_in); an
+          # argument index is right only for the calls named with it.
           attr_reader :place
 
           # Another keyword that says this parameter (lp4's quality:, a
-          # resonance by its Q), or nil: a changed value takes its place.
+          # resonance by its Q) and what it says, [:quality, ->(node, q) {
+          # resonance }], or nil: a changed value takes its place.
           attr_reader :instead_of
 
           def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil, instead_of: nil)
@@ -105,6 +107,8 @@ module MB
           # and a turned value prints as a line of its own), its nil key
           # the rest.
           def place_in(word)
+            # (`fx[0]`, a channel of a bundle: an index, not a setting's place)
+            return nil if word == :[]
             return @place unless @place.is_a?(Hash)
             @place.key?(word) ? @place[word] : @place.fetch(nil, @name)
           end
@@ -136,10 +140,11 @@ module MB
           shown = MB::Sound::RubyValue.text(v) || v.inspect
           d = node.declared[name]
           word = Session::Container.word_of(node)
-          # (the call as typed, where it takes its settings its own way:
-          # `filter(:lp4, cutoff: 500)`)
-          typed = Recipe.record_of(node)&.call&.name
-          typed = word.to_sym unless d&.place.is_a?(Hash) && d.place.key?(typed)
+          # (the call as typed, where it takes the setting: `filter(:lp4,
+          # cutoff: 500)`, whose drive only lp4 takes)
+          call = Recipe.record_of(node)&.call
+          typed = call&.name
+          typed = word.to_sym if d.nil? || typed.nil? || d.place_in(typed).nil? || call.args.first.is_a?(MB::Sound::Filter)
           place = d&.place_in(typed)
           word = typed.to_s
           made = place.is_a?(Integer) ? "#{word}'s argument #{place + 1}" : "#{word}(..., #{name}: #{shown})"

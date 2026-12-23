@@ -3,8 +3,9 @@
 # set loaded as another sound without a word, or with a resonance or a
 # slope didn't load (found by the review of filter-drive-output-1,
 # 2026-12-23).  The printer put a declared parameter where lp4 takes it,
-# whatever call made the node (GraphNode::Declared's place_in).
-RSpec.describe('filters by type, saved and printed', :aggregate_failures) do
+# whatever call made the node (GraphNode::Declared's place_in).  Envelopes
+# by keyword, acid_env, and one channel of a stereo filter had the same.
+RSpec.describe('settings saved and printed where their call takes them', :aggregate_failures) do
   let(:io) { MB::Sound::GraphIO }
   let(:sessions) { [] }
 
@@ -32,16 +33,18 @@ RSpec.describe('filters by type, saved and printed', :aggregate_failures) do
     from > 0 ? out[from..].dup : out
   end
 
-  # A session with +filter+ (a call's text) on a track, its inner knobs
-  # turned up a quarter (a drive from 0 to 0.3) with +turned+.
+  # A session with +filter+ (a call's text; a whole voice where it names v)
+  # on a track, its inner knobs turned up a quarter (a drive from 0 to 0.3)
+  # with +turned+.
   def set_up(filter, turned: false)
     s = session
-    run(s, "track(:lead, seq(C3, E3).n8.loop) { |c| c.hz.saw.#{filter} * c.amp_env(0.005, 0.2) }")
+    voice = filter.match?(/\bv\./) ? "c.synth(voices: 2) { |v| #{filter} }" : "c.hz.saw.#{filter} * c.amp_env(0.005, 0.2)"
+    run(s, "track(:lead, seq(C3, E3).n8.loop) { |c| #{voice} }")
     turn_up(s) if turned
     s
   end
 
-  def filter_knobs(s) = s.container?(:lead).knobs.select { |k| k.name.to_s.match?(%r{\A(?!.*amp_env).*/(cutoff|resonance|quality|drive|attack|decay|sustain|release)\z}) }
+  def filter_knobs(s) = s.container?(:lead).knobs.select { |k| k.name.to_s.match?(%r{\A(?!.*amp_env/(attack|decay|sustain)).*/(cutoff|resonance|quality|drive|attack|decay|sustain|release|scan|time|base)\z}) }
 
   def turn_up(s)
     filter_knobs(s).each { |k| within(s) { MB::Sound.turn(k.name, k.latest_value == 0 ? 0.3 : k.latest_value * 1.25, smooth: 0) } }
@@ -66,7 +69,16 @@ RSpec.describe('filters by type, saved and printed', :aggregate_failures) do
      'filter(:lowpass, cutoff: 900, slope: 12, resonance: 0.5)', 'filter(:lp4, cutoff: 900.hz)', 'stereo.filter(:lp4, cutoff: 900, resonance: 0.4)', 'filter(900)',
      'filter(900.hz.lowpass(quality: 2))', 'filter(MB::Sound::Filter::FourPole.new(cutoff: 900, resonance: 0.3))',
      'filter(:lp4, cutoff: c.env(0.01, 0.2, 0.1, 0.1).around(500, 2.oct))',
-     'lp4(900, quality: 3)', 'lp4(900, resonance: 0.6, drive: 2)', 'diode(900, quality: 3)', 'four_pole(900)', 'lp1(900)', 'hp1(900)']
+     'lp4(900, quality: 3)', 'lp4(900, resonance: 0.6, drive: 2)', 'diode(900, quality: 3)', 'four_pole(900)', 'lp1(900)', 'hp1(900)',
+     'filter(800, cutoff: 0.5.hz.lfo.at(200..2000))', 'filter(800, cutoff: 500)', 'filter(:lp4, cutoff: 900).filter(:hp4, cutoff: 200)',
+     # (other calls that make a node with settings of its own: the console's
+     # `ruby` and a set put them where another call takes them)
+     'stereo.lp4(900).left', 'stereo.filter(:diode, cutoff: 900)[1]',
+     'v.hz.saw.lp4(900) * v.acid_env(decay: 0.3)', 'v.hz.saw.lp4(v.acid_env.around(500, 2.oct)) * v.amp_env',
+     'v.hz.saw.lp4(v.accent_sweep(v.acid_env, resonance: 0.7).around(500, 2.oct)) * v.amp_env',
+     'v.hz.saw * v.amp_env(release: 0.5)', 'v.hz.saw * v.env(0.01, 0.2, sustain: 0.5, release: 0.4)', 'v.hz.saw * v.env(attack: 0.02, decay: 0.2)',
+     'v.hz.saw.lp4(stereo(3.hz.lfo, 5.hz.lfo).around(900, 1.oct)[1]) * v.amp_env', 'v.hz.saw.lp4(900.hz * 2 ** v.keytrack) * v.amp_env',
+     'v.hz.glide(0.05).saw * v.amp_env', 'v.hz.wavetable(:basic_norm, scan: 0.4) * v.amp_env', 'stereo(v.hz, v.hz * 2).wavetable(:basic_norm, scan: 0.4) * v.amp_env']
 
   calls.each do |call|
     it "saves and loads #{call} as it plays, and turned" do
@@ -107,15 +119,34 @@ RSpec.describe('filters by type, saved and printed', :aggregate_failures) do
     expect(b.container?(:lead).knobs.to_h { |k| [k.name.to_s, k.latest_value] }).to include('lead/filter/cutoff' => 1200.0, 'lead/filter/drive' => 2.0)
   end
 
+  it 'prints the quality its code gives now while a re-run waits to land' do
+    s = set_up('lp4(900, quality: 3)')
+    heard(s, buffers: 2)
+    run(s, 'track(:lead, seq(C3, E3).n8.loop) { |c| c.hz.saw.lp4(900, quality: 5) * c.amp_env(0.005, 0.2) }')
+    s.process_buffer
+    expect(s.container?(:lead).to_ruby).not_to match(/quality: 3/)
+  end
+
+  it "saves an envelope's setting updated to its declared default, where its call has another" do
+    s = set_up('v.hz.saw * v.acid_env')
+    run(s, 'bg :lead')
+    2.times { s.process_buffer }
+    within(s) { MB::Sound.update!(:lead, :'acid_env/attack' => 0.01) }
+    2.times { s.process_buffer }
+    expect(reloaded(s)[0]).to match(/acid_env\(.*attack: 0\.01/)
+  end
+
   # (the code `ruby :lead` prints for a track being designed, and a
   # player: the turns of nodes a call makes inside its own were lost)
-  ['filter(:lp4, cutoff: 900, resonance: 0.6)', 'stereo.filter(:diode, cutoff: 900)', 'lp4(900, quality: 3)', 'adsr(0.02, 0.2, 0.3, 0.1)', 'stereo.lp4(900)'].each do |call|
+  ['filter(:lp4, cutoff: 900, resonance: 0.6)', 'stereo.filter(:diode, cutoff: 900)', 'lp4(900, quality: 3)', 'adsr(0.02, 0.2, 0.3, 0.1)', 'stereo.lp4(900)',
+   'stereo.lp4(900).right', 'v.hz.saw.lp4(900) * v.acid_env(decay: 0.3)', 'v.hz.saw * v.amp_env(release: 0.5)', 'v.hz.saw * v.env(0.01, 0.2, sustain: 0.5, release: 0.4)',
+   'stereo(v.hz, v.hz * 2).wavetable(:basic_norm, scan: 0.4) * v.amp_env'].each do |call|
     it "prints #{call} with its turned values as code that plays the same" do
       s = set_up(call, turned: true)
       was = heard(s, from: 10240)
       text = s.container?(:lead).to_ruby
       b = session
-      run(b, text.sub('track :lead do |clip|', 'track :lead, seq(C3, E3).n8.loop do |clip|'))
+      run(b, text.sub(/track :lead do \|(\w+)\|/, 'track :lead, seq(C3, E3).n8.loop do |\1|'))
       # (turn lines glide in, and print six digits)
       expect((heard(b, from: 10240) - was).abs.max).to be < 1e-3, text
     end
@@ -125,35 +156,75 @@ RSpec.describe('filters by type, saved and printed', :aggregate_failures) do
     s = session
     expect { run(s, 'track(:lead, seq(C3).n4.loop) { |c| c.hz.saw.filter(:lp4, cutoff: 900).cutoff(500) }') }
       .to raise_error(/filter\(\.\.\., cutoff: 500\)/)
+    # (what only lp4 takes, and a filter object's settings, by lp4's words)
+    expect { MB::Sound.module_eval { 220.hz.saw.filter(:lp4, cutoff: 900).drive(2) } }.to raise_error(/lp4\(\.\.\., drive: 2\)/)
+    expect { MB::Sound.module_eval { 220.hz.saw.filter(MB::Sound::Filter::FourPole.new(cutoff: 900)).cutoff(500) } }.to raise_error(/lp4's argument 1/)
   end
 
   describe 'a set saved before the fix' do
-    def load_set(call)
-      s = session
-      io.load("graph 37, name: \"s\", kind: :set\n\nbpm 120\nline = seq(C3, E3, key: :c).n8.loop\n" \
-              "track(:lead) { |c| c.hz.saw.#{call} * c.amp_env(0.005, 0.2) }\nscene :a, lead: line\n", session: s)
-      run(s, 'go :a, at: :now')
-      s
+    def set_text(call, header = '')
+      voice = call.match?(/\bv\./) ? "c.synth(voices: 2) { |v| #{call} }" : "c.hz.saw.#{call} * c.amp_env(0.005, 0.2)"
+      "graph 37, name: \"s\", kind: :set\n#{header}\nbpm 120\nline = seq(C3, E3, key: :c).n8.loop\ntrack(:lead) { |c| #{voice} }\nscene :a, lead: line\n"
     end
 
-    def sound(s) = Numo::SFloat.hstack(Array.new(20) { s.process_buffer[0].dup })
+    def sound(call, header = '')
+      s = session
+      io.load(set_text(call, header), session: s)
+      run(s, 'go :a, at: :now')
+      Numo::SFloat.hstack(Array.new(20) { s.process_buffer[0].dup })
+    end
 
-    ['filter(900.0, cutoff: 900)', 'filter(900.0, cutoff: 900, resonance: 0.7)', 'filter(900.0, cutoff: 900, quality: 3, resonance: 0.4)', 'filter(900.0, cutoff: 900, drive: 2.0)'].each do |call|
-      it "loads #{call} as a plain lowpass, once saying that its type was lost" do
-        s = nil
-        expect { s = load_set(call); sound(s) }.to output(/\A[^\n]*:5: warning: [^\n]*lost this filter's type[^\n]*:lp4[^\n]*plain lowpass now[^\n]*\n\z/).to_stderr
-        plain = sound(load_set(call.sub('900.0', ':lowpass').sub('quality: 3, ', '').sub(', drive: 2.0', '')))
-        again = nil
-        expect { again = load_set(call) }.to output.to_stderr
-        expect(sound(again)).to eq(plain)
+    plain = 'filter(:lowpass, cutoff: 900'
+    {
+      'filter(900.0, cutoff: 900)' => "#{plain})", 'filter(900.0, cutoff: 900.hz)' => "#{plain})", 'filter(900.0, cutoff: 900, resonance: 0.7)' => "#{plain}, resonance: 0.7)",
+      'filter(900.0, cutoff: 700, quality: 3, resonance: 0.4)' => "#{plain}, resonance: 0.4)", 'filter(900.0, resonance: 0.3)' => "#{plain}, resonance: 0.3)",
+    }.each do |call, plays|
+      it "loads #{call} as a plain lowpass, saying once that its type was lost" do
+        was = sound(plays)
+        out = nil
+        expect { out = sound(call) }.to output(/\A[^\n]*:5: warning: filter\(900[^\n]*lost this filter's type[^\n]*:lp4[^\n]*plain lowpass at 900[^\n]*\n\z/).to_stderr
+        expect(out).to eq(was)
       end
     end
 
-    it 'knows the type where a slope says it, and a resonance beside the quality that said it' do
-      { 'filter(900.0, cutoff: 900, slope: 24)' => 'filter(:lowpass, cutoff: 900, slope: 24)', 'lp4(900, quality: 3, resonance: 0.4)' => 'lp4(900, resonance: 0.4)' }.each do |old, meant|
-        a = nil
-        expect { a = sound(load_set(old)) }.not_to output.to_stderr
-        expect(a).to eq(sound(load_set(meant))), old
+    it 'says it of each filter on a line, and of the values turned on them' do
+      expect { sound('filter(900.0, cutoff: 900).filter(200.0, cutoff: 200)') }.to output(/\A[^\n]*lowpass at 900[^\n]*\n[^\n]*lowpass at 200[^\n]*\n\z/).to_stderr
+      knob = "knob :\"lead/filter/cutoff\", (20.hz..20000.hz).at(1080.hz), written: 900.0\n"
+      expect { sound('filter(900.0, cutoff: 900)', knob) }.to output(%r{without the values turned on it \(of :"lead/filter/cutoff"\)}).to_stderr
+    end
+
+    it 'says a drive that filter takes no word for is lost' do
+      expect { sound('filter(900.0, cutoff: 900, drive: 2.0)') }.to output(/its drive, 2\.0/).to_stderr
+      ['filter(900.0, cutoff: 900, slope: 24, drive: 2.0)', 'filter(:hp4, cutoff: 0.5.hz.lfo.at(420..2220), drive: 0.3)'].each do |call|
+        was = sound(call.sub('900.0', ':lowpass').sub(/, drive: [\d.]+/, ''))
+        out = nil
+        expect { out = sound(call) }.to output(/without the drive it was set to/).to_stderr
+        expect(out).to eq(was), call
+      end
+    end
+
+    it 'loads one channel of a stereo filter as the first, saying the channel was lost' do
+      { 'v.hz.saw.stereo.lp4(900)[900] * v.amp_env' => 'v.hz.saw.stereo.lp4(900)[0] * v.amp_env',
+        'v.hz.saw.lp4(stereo(3.hz.lfo, 5.hz.lfo).around(900, 1.oct)[900, 1.0.oct]) * v.amp_env' => 'v.hz.saw.lp4(3.hz.lfo.around(900, 1.oct)) * v.amp_env' }.each do |old, plays|
+        was = sound(plays)
+        out = nil
+        expect { out = sound(old) }.to output(/over which channel this was/).to_stderr
+        expect(out).to eq(was), old
+      end
+    end
+
+    # (all of it is still in the text)
+    {
+      'filter(900.0, cutoff: 900, slope: 24)' => "#{plain}, slope: 24)",
+      'lp4(900, quality: 3, resonance: 0.4)' => 'lp4(900, resonance: 0.4)',
+      'v.hz.saw * v.amp_env(0.005, 0.2, nil, 0.5, release: 0.4)' => 'v.hz.saw * v.amp_env(release: 0.5)',
+      'v.hz.saw * v.acid_env(0.003, nil, 0.0, 0.02, decay: 0.3)' => 'v.hz.saw * v.acid_env(decay: 0.3)',
+    }.each do |old, meant|
+      it "loads #{old} as #{meant}, without a word" do
+        was = sound(meant)
+        out = nil
+        expect { out = sound(old) }.not_to output.to_stderr
+        expect(out).to eq(was)
       end
     end
   end

@@ -255,12 +255,15 @@ module MB
               @printed&.unplaced&.push(o.cell_of(d.name))
               next
             end
-            if d.instead_of && kwargs.key?(d.instead_of) && !kwargs.key?(place)
+            other, meant = d.instead_of
+            if other && kwargs.key?(other) && !kwargs.key?(place)
               # (the code said it another way, lp4's `quality: 3`: it stands
               # until the value changes)
-              next placed!(o, d.name, v, v) if same?(v, o.cell_of(d.name).cell.written)
-              kwargs.delete(d.instead_of)
+              next placed!(o, d.name, v, v) if same?(v, meant.(o, kwargs[other]))
+              kwargs.delete(other)
             end
+            # (`amp_env(release: 0.5)`: where the code gave it)
+            place = d.name if place.is_a?(Integer) && kwargs.key?(d.name)
             if place.is_a?(Integer)
               if args.length > place
                 next placed!(o, d.name, v, v) if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
@@ -269,7 +272,7 @@ module MB
               else
                 default = d.param_for(o).default
                 next if default.nil?
-                next placed!(o, d.name, v, v) if same?(v, MB::Sound::Param.magnitude(default).to_f)
+                next placed!(o, d.name, v, v) if left_out?(o, d, v, default)
                 args.fill(nil, args.length...place)
                 args[place] = typed(v, nil, o, d)
                 placed!(o, d.name, v, args[place])
@@ -281,7 +284,7 @@ module MB
                 placed!(o, d.name, v, kwargs[place])
               else
                 default = d.param_for(o).default
-                next placed!(o, d.name, v, v) if !default.nil? && same?(v, MB::Sound::Param.magnitude(default).to_f)
+                next placed!(o, d.name, v, v) if left_out?(o, d, v, default)
                 kwargs[place] = typed(v, nil, o, d)
                 placed!(o, d.name, v, kwargs[place])
               end
@@ -290,6 +293,13 @@ module MB
           end
           c = c.dup.tap { |d| d.args = args; d.kwargs = kwargs } if changed
           lone_level(o, c)
+        end
+
+        # True if a call that doesn't give +o+'s parameter +d+ needn't for it
+        # to be +v+: its declared +default+, and what the code made of it
+        # (a call's own default can be another: acid_env's attack).
+        def left_out?(o, d, v, default)
+          !default.nil? && same?(v, MB::Sound::Param.magnitude(default).to_f) && same?(v, o.cell_of(d.name).cell.written)
         end
 
         # Call +c+ of a node whose audio input is a strip of one wire (a

@@ -26,8 +26,10 @@ module MB
         # `filter(:lp4, ...)` makes one too, its type first and the cutoff by
         # keyword; it takes no drive.
         include Declared
-        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: { nil => 0, filter: :cutoff }, description: 'Cutoff frequency'
-        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, instead_of: :quality, description: 'Resonance (1 at the edge of self-oscillation)'
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, 
+          place: { lp4: 0, four_pole: 0, lowpass4: 0, diode: 0, diode_ladder: 0, filter: :cutoff, nil => nil }, description: 'Cutoff frequency'
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, instead_of: [:quality, ->(n, q) { n.resonance_said(q) }],
+          description: 'Resonance (1 at the edge of self-oscillation)'
         param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0, place: { nil => :drive, filter: nil },
           description: 'Saturation at about the same level (0 linear)',
           read: -> { @drive || @filter.drive.to_f },
@@ -105,6 +107,14 @@ module MB
           raise ArgumentError, "Quality must be a number or graph node (got #{quality.inspect})" unless quality.respond_to?(:sample)
 
           QualityResonance.new(quality, curve: curve, diode: diode, tuning: tuning)
+        end
+
+        # The resonance the call that made this filter meant by quality +q+
+        # (a number; see #lp4), or nil for a node.
+        def resonance_said(q)
+          return nil unless q.is_a?(Numeric)
+          diode = @filter.mode == :diode && (@filter.tuning != :hardware || !@filter.normalize?)
+          self.class.quality_resonance(q, @filter.resonance_curve, diode: diode, tuning: @filter.tuning)
         end
 
         # The 2-pole quality (a number, or a node from +resonance+'s node)

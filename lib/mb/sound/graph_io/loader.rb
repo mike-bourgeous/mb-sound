@@ -204,7 +204,7 @@ module MB
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
           @arg_comments = nil
-          @lost_types = nil # (#misprinted_filter)
+          @lost = nil # (#lost)
           # (set while loading: named here so every loader has one shape, as
           # Ruby's object shapes count them)
           @document = @comments = @started = @header = @file_context = nil
@@ -1562,7 +1562,7 @@ module MB
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
-          args, kwargs = misprinted_filter(node, name, args, kwargs) if FOUR_POLE_CALLS.include?(name)
+          args, kwargs = misprinted(node, receiver, name, args, kwargs) if @document&.kind == :set
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1650,30 +1650,88 @@ module MB
           kwargs.merge(one_shot: true)
         end
 
-        # Arguments for a four-pole filter's call that a set saved before
-        # filter-type-save-1 (2026-12-23) printed wrong: its cutoff over the
-        # type (`filter(900.0, cutoff: 900)` for `filter(:lp4, cutoff:
-        # 900)`), and its resonance beside the quality: that said it.  No
-        # code can be meant so.  With a slope: the type was :lowpass; any
-        # other is lost, which a warning says (once a line), and the call
-        # makes a plain lowpass.
-        def misprinted_filter(node, name, args, kwargs)
-          kwargs = kwargs.except(:quality) if kwargs[:quality] && kwargs[:resonance]
-          return [args, kwargs] unless name == :filter && args.length == 1 && args[0].is_a?(Numeric) && kwargs.key?(:cutoff)
-          kwargs = kwargs.except(:drive) # (an updated drive, which filter doesn't take: lost with the type)
-          # (the number printed over the type is the cutoff's definition)
-          kwargs = kwargs.merge(cutoff: args[0]) unless kwargs[:cutoff] == args[0]
-          return [[:lowpass], kwargs] if kwargs.key?(:slope)
-
-          line = node.location.start_line
-          unless (@lost_types ||= Set.new).include?(line)
-            @lost_types << line
-            warn "#{@label}:#{line}: warning: #{node.slice[/filter\(.*/m].to_s.lines.first.to_s.strip[0, 60].inspect}: a bug lost this filter's type when the set was saved " \
-              "(it was one of #{GraphNode::FilterMethods::FOUR_POLE_TYPES.map(&:inspect).join(', ')}).  It plays a plain lowpass now; give the type again in its code: filter(:type, cutoff: #{RubyValue.text(kwargs[:cutoff]) || args[0]}, ...)"
+        # Arguments for call +name+ of +receiver+ where a set saved before
+        # filter-type-save-1 (2026-12-23) printed them wrong: a number of the
+        # node's at the argument where another call takes it
+        # (GraphNode::Declared's place), over or beside what the code gave.
+        # Only forms that no call takes as meant are changed.  What the text
+        # still says loads as it was, without a word; what it lost is a
+        # warning (#lost).
+        def misprinted(node, receiver, name, args, kwargs)
+          case name
+          when :filter then misprinted_filter(node, args, kwargs)
+          when :lp4, :four_pole, :lowpass4, :diode, :diode_ladder
+            # (its resonance beside the quality: that said it)
+            [args, kwargs[:quality] && kwargs[:resonance] ? kwargs.except(:quality) : kwargs]
+          when :env, :amp_env, :fm_env, :filter_env, :adsr
+            # (`amp_env(0.005, 0.2, nil, 0.5, release: 0.5)`: the first is
+            # what the envelope was set to)
+            twice = ENV_ARGUMENTS.each_with_index.filter_map { |k, i| k if !args[i].nil? && !args[i].is_a?(Array) && kwargs.key?(k) }
+            [args, twice.empty? ? kwargs : kwargs.except(*twice)]
+          when :acid_env
+            # (`acid_env(0.003, nil, 0.0, 0.02, decay: 0.3)`: it takes keywords)
+            [[], kwargs.merge(ENV_ARGUMENTS.zip(args).to_h.compact.except(:sustain))]
+          when :[]
+            misprinted_channel(node, receiver, args, kwargs)
+          else [args, kwargs]
           end
-          [[:lowpass], kwargs]
         end
-        FOUR_POLE_CALLS = %i[filter lp4 four_pole lowpass4 diode diode_ladder].freeze
+        ENV_ARGUMENTS = %i[attack decay sustain release].freeze
+
+        # See #misprinted: the cutoff over the type, `filter(900.0, cutoff:
+        # 900)` for `filter(:lp4, cutoff: 900)`.  A slope says the type was
+        # :lowpass; any other is lost, and the filter plays a plain lowpass.
+        # (A cutoff that is a node was never printed so: `filter(800,
+        # cutoff: lfo)` is code someone wrote.)
+        def misprinted_filter(node, args, kwargs)
+          kwargs = kwargs.except(:quality) if kwargs[:quality] && kwargs[:resonance]
+          cutoff = kwargs[:cutoff]
+          number = cutoff.is_a?(Numeric) || (cutoff.is_a?(Pitch) && !cutoff.is_a?(Tone) && cutoff.constant?)
+          typeless = args.length == 1 && args[0].is_a?(Float) && (number || (!kwargs.key?(:cutoff) && (kwargs[:resonance] || kwargs[:drive])))
+          drive = kwargs[:drive]
+          # (an updated drive, printed where filter takes none)
+          kwargs = kwargs.except(:drive)
+          if typeless
+            # (the number over the type is what the cutoff was set to)
+            kwargs = kwargs.merge(cutoff: args[0]) unless cutoff == args[0]
+            args = [:lowpass]
+            unless kwargs.key?(:slope)
+              lost(node, "a bug lost this filter's type when the set was saved (it was one of #{GraphNode::FilterMethods::FOUR_POLE_TYPES.map(&:inspect).join(', ')})" \
+                         "#{" and its drive, #{RubyValue.text(drive)}" if drive}.  It plays a plain lowpass at #{RubyValue.text(kwargs[:cutoff])} now#{turned_filter_note}; " \
+                         "give the type again in its code: filter(:type, cutoff: #{RubyValue.text(kwargs[:cutoff])}, ...)")
+              return [args, kwargs]
+            end
+          end
+          lost(node, "filter takes no drive:, so this filter's plays without the drive it was set to, #{RubyValue.text(drive)}: turn its drive knob there again") if drive
+          [args, kwargs]
+        end
+
+        # What a set's knob lines hold for its filters made by type, which a
+        # filter without its type doesn't read, as a clause for #misprinted_filter.
+        def turned_filter_note
+          names = (@knobs || {}).keys.select { |k| k.to_s.match?(%r{/filter(\[\d+\])?/(cutoff|resonance|drive)\z}) }
+          names.empty? ? '' : ", without the values turned on it (of #{names.map(&:inspect).join(', ')})"
+        end
+
+        # See #misprinted: a channel of a bundle by its cutoff, `[900]` for
+        # `[1]` (`.left` and `.right` too), past any channel it has.
+        def misprinted_channel(node, receiver, args, kwargs)
+          return [args, kwargs] unless receiver.is_a?(GraphNode::Channels) && args[0].is_a?(Numeric)
+          interval = args.length == 2 && args[1].is_a?(Interval)
+          return [args, kwargs] unless interval || (args.length == 1 && (args[0].is_a?(Float) || args[0] >= receiver.channel_count))
+
+          lost(node, "a bug wrote a setting's value over which channel this was when the set was saved.  It plays the first now, that setting as its code has it; give the channel again in its code: [0], or [1] for the right")
+          [[0], {}]
+        end
+
+        # Warns that a document lost something its text can't give back
+        # (+text+), once for each call however often it builds.
+        def lost(node, text)
+          at = node.message_loc
+          return unless (@lost ||= Set.new).add?(at.start_offset)
+          call = node.slice.byteslice((at.start_offset - node.location.start_offset)..).lines.first.strip
+          warn "#{@label}:#{at.start_line}: warning: #{call.length > 70 ? "#{call[0, 67]}..." : call}: #{text}"
+        end
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
         # in a document older than format 17, when :hot's softclipper sat at
