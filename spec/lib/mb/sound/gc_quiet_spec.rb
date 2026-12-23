@@ -28,56 +28,59 @@ RSpec.describe(MB::Sound::GCQuiet) do
   # dropouts-real-1: Ruby finishes the collection under way, in one step,
   # before it changes the setting: a warm-up that began while a major
   # marked stopped the render thread for as long as the rest of it took.
-  describe 'while a render thread writes and a collection is under way' do
+  describe 'while a render thread writes' do
     let(:allowed) { -> { GC.config[:rgengc_allow_full_mark] } }
-    let(:mark) { -> { GC.start; GC.start(full_mark: true, immediate_mark: false, immediate_sweep: false); expect(GC.latest_gc_info(:state)).not_to eq(:none) } }
+    let(:state) { [:marking] }
 
-    before { stub_const('MB::Sound::GCQuiet::WRITING', 60.0) } # (a slow collection of a suite's heap isn't a stopped render thread)
+    # (the state is stubbed: real marking ends as soon as an example allocates)
+    before do
+      stub_const('MB::Sound::GCQuiet::WRITING', 60.0) # (a slow suite isn't a stopped render thread)
+      allow(GC).to receive(:latest_gc_info).and_wrap_original { |m, *a| a == [:state] ? state[0] : m.call(*a) }
+      described_class.after_write
+    end
 
     after do
-      GC.start
       described_class.instance_variable_set(:@wrote, -Float::INFINITY)
       described_class.instance_variable_set(:@wanted, nil)
       GC.config(rgengc_allow_full_mark: true)
     end
 
-    it 'switches once the collection has ended, never ending it early' do
-      described_class.after_write
-      mark.call
+    it 'switches once a major has marked, never ending it early' do
       described_class.during do
-        expect([GC.latest_gc_info(:state) == :none, allowed.call, described_class.waiting?]).to eq([false, true, true])
+        expect([allowed.call, described_class.waiting?]).to eq([true, true])
         described_class.after_write
-        expect(described_class.waiting?).to eq(true)
-        GC.start # (it ends)
+        expect([allowed.call, described_class.waiting?]).to eq([true, true])
+        state[0] = :sweeping # (it marked)
         described_class.after_write
         expect([allowed.call, described_class.waiting?]).to eq([false, false])
-
-        GC.start(full_mark: false, immediate_mark: false, immediate_sweep: false)
-        expect(GC.latest_gc_info(:state)).to eq(:sweeping)
+        state[0] = :marking
       end
       expect([allowed.call, described_class.waiting?, described_class.active?]).to eq([false, true, false])
-      GC.start(full_mark: false)
+      state[0] = :none
       described_class.after_write
       expect([allowed.call, described_class.waiting?]).to eq([true, false])
     end
 
-    it 'forgets a switch that a block ending, or the next one starting, takes back' do
-      described_class.after_write
-      mark.call
-      described_class.during { expect(described_class.waiting?).to eq(true) }
-      expect([GC.latest_gc_info(:state) == :none, allowed.call, described_class.waiting?]).to eq([false, true, false])
+    it 'does not wait for a sweep, which can stay under way for seconds' do
+      state[0] = :sweeping
+      described_class.during { expect([allowed.call, described_class.waiting?]).to eq([false, false]) }
+      expect([allowed.call, described_class.waiting?]).to eq([true, false])
+    end
 
-      GC.start
-      described_class.during { GC.start(full_mark: false, immediate_mark: false, immediate_sweep: false) }
+    it 'forgets a switch that a block ending, or the next one starting, takes back' do
+      described_class.during { expect(described_class.waiting?).to eq(true) }
+      expect([allowed.call, described_class.waiting?]).to eq([true, false])
+
+      state[0] = :none
+      described_class.during { state[0] = :marking }
       expect([allowed.call, described_class.waiting?]).to eq([false, true])
       described_class.during { expect([allowed.call, described_class.waiting?]).to eq([false, false]) }
-      GC.start(full_mark: false)
-      described_class.after_write
-      expect(allowed.call).to eq(true)
+      described_class.writing_ended
+      expect([allowed.call, described_class.waiting?]).to eq([true, false])
     end
 
     it 'switches at once when nothing writes (renders, specs)' do
-      mark.call
+      described_class.writing_ended
       described_class.during { expect([allowed.call, described_class.waiting?]).to eq([false, false]) }
       expect(allowed.call).to eq(true)
     end
@@ -89,7 +92,6 @@ RSpec.describe(MB::Sound::GCQuiet) do
       pump = Thread.new { loop { out.consume(0.02); sleep 0.01 } }
       expect(wait_until { described_class.instance_variable_get(:@wrote) > 0 }).to eq(true)
       described_class.instance_variable_set(:@wanted, false) # (as if a switch waited)
-      GC.start(full_mark: false, immediate_mark: false, immediate_sweep: false)
       s.close
       expect([allowed.call, described_class.waiting?, described_class.instance_variable_get(:@wrote)]).to eq([false, false, -Float::INFINITY])
     ensure

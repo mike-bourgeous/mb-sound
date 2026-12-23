@@ -20,8 +20,10 @@ module MB
     # marked (which it does in steps of 2 ms), the setting stopped every
     # thread for 77 ms with 1.5 million objects, and 180-210 ms after a few
     # designs in the Mac container (dropouts-real-1).  So while a render
-    # thread writes sound the switch waits until no collection is under
-    # way: the render thread makes it after a write (.after_write).
+    # thread writes sound the switch waits until nothing is marking: the
+    # render thread makes it after a write (.after_write).  A sweep under
+    # way is finished at once: that took 0.4-4 ms, and a lazy sweep can
+    # stay under way for many seconds while little is allocated.
     #
     # MB_SOUND_GC_QUIET=0 turns it off (for A/B measurements).
     #
@@ -46,11 +48,11 @@ module MB
       @before = nil
       @held = nil # (the process clock and RSS when .hold began, or nil)
       @lines = false
-      @wanted = nil # (the setting to switch to once no collection is under way, or nil)
+      @wanted = nil # (the setting to switch to once nothing is marking, or nil)
       @wrote = -Float::INFINITY # (when a render thread last wrote: .after_write)
 
       # Seconds after a render thread's last write in which the switch
-      # waits for a collection to end.
+      # waits for a major's marking to end.
       WRITING = 0.25
 
       class << self
@@ -67,11 +69,11 @@ module MB
         end
 
         # Called by a live render thread after each write (Session#
-        # write_output): makes a switch that waited for a collection to end.
+        # write_output): makes a switch that waited for a major's marking to end.
         # A clock read and a nil check otherwise.
         def after_write
           @wrote = MB::U.clock_now
-          return if @wanted.nil? || GC.latest_gc_info(:state) != :none
+          return if @wanted.nil? || GC.latest_gc_info(:state) == :marking
           return unless @mutex.try_lock
 
           begin
@@ -90,7 +92,7 @@ module MB
           }
         end
 
-        # True while a switch waits for the collection under way to end.
+        # True while a switch waits for the marking under way to end.
         def waiting? = !@wanted.nil?
 
         # True while some block is inside .during, or while held.
@@ -182,14 +184,14 @@ module MB
           }
         end
 
-        # Lets Ruby start majors (+on+), or not: now, or once the collection
+        # Lets Ruby start majors (+on+), or not: now, or once the marking
         # under way ends while a render thread writes (see GCQuiet).
         # Called with @mutex held.
         def allow_majors(on)
           @wanted = nil
           return if GC.config[:rgengc_allow_full_mark] == on
 
-          if GC.latest_gc_info(:state) != :none && MB::U.clock_now - @wrote < WRITING
+          if GC.latest_gc_info(:state) == :marking && MB::U.clock_now - @wrote < WRITING
             @wanted = on
           else
             GC.config(rgengc_allow_full_mark: on)
