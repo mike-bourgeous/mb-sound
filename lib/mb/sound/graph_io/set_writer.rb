@@ -125,11 +125,11 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name) + follow_lines(only: name)
+              wired((own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
             elsif @session.bus_definitions.key?(name)
               buses(only: name)
             elsif @knobs.key?(name)
-              knob_lines(@lit, @knobs[name])
+              wired(knob_lines(@lit, @knobs[name]), follow_lines(only: name), only: name)
             elsif @session.mute_groups.key?(name)
               mute_groups(only: name)
             end
@@ -163,6 +163,8 @@ module MB
           @strip_knobs = Set.new # (level and pan knobs saved on their track's line: #strip_options)
           @placed = Set.new.compare_by_identity # (cells whose definitions the code printed: #definitions)
           @followed = Set.new.compare_by_identity # (knobs whose follows print as turn lines: #follow_lines)
+          @cables = nil # (the live cables to print: #cables)
+          @wires = nil # (their printer: #wires)
         end
 
         def text
@@ -172,19 +174,23 @@ module MB
           body.concat(settings)
           # Clips first: patches and graphs may use them by name
           body.concat(clips)
+          above = body.length # (the variables of sources read twice: #wired)
           body.concat(capture_lines)
           body.concat(master)
           body.concat(buses)
           body.concat(tracks)
           body.concat(wire_lines)
-          body.concat(follow_lines)
-          body.concat(control_lines)
-          body.concat(scenes)
-          body.concat(mute_groups)
-          body.concat(sections)
-          body.concat(form)
-          body.concat(playing_lines)
-          body.concat(meta_lines)
+          after = follow_lines
+          after.concat(control_lines)
+          after.concat(scenes)
+          after.concat(mute_groups)
+          after.concat(sections)
+          after.concat(form)
+          after.concat(playing_lines)
+          after.concat(meta_lines)
+          before = body
+          body = wired(body, after, above: above, clocks: clocks)
+          scheduled_wires
 
           unless @problems.empty?
             raise DumpError.new("can't save this set yet: #{@problems.uniq.join('; ')}", problems: @problems.uniq, code: body.join("\n"))
@@ -194,7 +200,7 @@ module MB
           header << '# mb-sound set document: a Ruby subset that MB::Sound.preset and'
           header << '# MB::Sound::GraphIO.load read without running it (no eval).'
           header << graph_line(@lit, {})
-          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) || at_definition?(k) }
+          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) || at_definition?(k) || amount_said?(k, before + after + clocks) }
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
@@ -416,7 +422,7 @@ module MB
         def strip_options(name)
           out = {}
           { level: [@session.fader(name), Session::Faders::LEVEL_RANGE, 1.0], pan: [@session.pan_fader(name), Session::Faders::PAN_RANGE, 0.0] }.each do |key, (k, range, center)|
-            next if k.nil? || k.cc || k.spec.range != range || k.spec.param.description
+            next if k.nil? || k.cc || k.spec.range != range || k.spec.param.description || cables.any? { |kn, _| kn.equal?(k) }
             v = k.settled_value || (k.moving? ? nil : k.target)
             next if v.nil?
             @strip_knobs << k.name
@@ -558,6 +564,101 @@ module MB
               "# wire #{name.inspect}, ... (#{w.text}: a live stream, not saved; takes replay it)"
             end
           }
+        end
+
+        # The live cables the set keeps, as they will be once the changes
+        # queued have landed ([knob, cable, muted]).  One on a console
+        # player goes with the player, which sets don't save: a warning.
+        def cables
+          @cables ||= @session.cables_to_come.select { |k, cb, _|
+            next true if (c = k.cell&.container).nil? || @arrangement.tracks.key?(c.name)
+
+            @warnings << "cable #{Session::Name.join(k.name, cb.name).inspect} is on #{c.name.inspect}, a player and not a track; set documents don't save it"
+            false
+          }
+        end
+
+        # The printer of the live cables (Session::WireText), whose #inputs
+        # every writer here is given (#writer_for): a node a cable reads
+        # prints as the variable it shares.
+        def wires
+          @wires ||= begin
+            @cable_rows = Session::CableRows.new(cables)
+            Session::WireText.new(@cable_rows.rows, check: method(:unloadable)) { |node, named| writer_for(node, named, sources: false) }
+          end
+        end
+
+        # Why a set document can't hold +node+ as a cable's source, or nil:
+        # its own document is written and read back, so no `wire` line stops
+        # a set from loading.  One that reads files isn't tried (a bundle
+        # keeps them).
+        def unloadable(node)
+          files = Assets.new
+          text = GraphIO.dump(node, assets: files)
+          GraphIO.load(text) if files.empty?
+          nil
+        rescue DumpError => e
+          e.problems.empty? ? e.message : e.problems.join('; ')
+        rescue StandardError => e
+          "set documents can't load it: #{e.message.lines.first.to_s.chomp.sub(/\A\(graph document\):\d+: /, '')}"
+        end
+
+        # The body's lines +before+ and +after+ the live cables with those
+        # between them: a `wire` line each, as it could be typed, in the
+        # order they are heard, once every track and bus is there, and before
+        # what may name a cable's amount (turns, assignments, scenes).  A
+        # source read twice is a variable, from line +above+ on.
+        def wired(before, after, above: 0, only: nil, clocks: [])
+          return before + after if cables.empty?
+
+          mine = ->(row) { only.nil? || row.to == only || Session::Name[row.to].owner == only }
+          taken = [*@used, *@knobs.keys]
+          wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
+          header = @knobs.each_value.reject { |k| amount?(k) && default_amount?(k) }.map { |k| k.name.inspect }
+          rows = @cable_rows.printed(wires, before + after + clocks + header).select(&mine)
+          wires.unsaved.each { |path, why| @warnings << "cable #{path.inspect} isn't saved: its source has no Ruby a set can load (#{why})" }
+          wires.named([*before[0...above], *wires.variables, *before[above..], *wires.lines(rows), *after])
+        end
+
+        # A warning for each block that waits for its bar and wires a cable
+        # then, or may (one typed at the console can't be read): sets don't
+        # save scheduled blocks.
+        def scheduled_wires
+          @session.scheduled.each do |h|
+            next unless h.owner == :user
+
+            src = h.source
+            if src.nil?
+              @warnings << "#{h.label} has yet to run; set documents don't save scheduled blocks, nor a cable one wires" unless h.repeating?
+            elsif src.match?(/(?<![\w.:])wire\b/)
+              @warnings << "#{h.label} has yet to run and wires a cable then; set documents don't save scheduled blocks"
+            end
+          end
+        end
+
+        # True if +k+ is a live cable's amount, or was one's: a knob it left
+        # when it was unwired (`wire` gives it the new amount).
+        def amount?(k)
+          return false unless k.cell.nil? && (m = k.name.to_s.match(%r{\A(.+)/[^/]+\.amount\z}))
+
+          !@session.knob_named(m[1].to_sym).nil?
+        end
+
+        # True for a live cable's amount +k+ that its `wire` line says whole,
+        # and for one no cable reads, unless +text+ (Strings) names it: they
+        # need no `knob` line.
+        def amount_said?(k, text)
+          amount?(k) && default_amount?(k) && !Session::CableRows.said?(text.join("\n"), k.name)
+        end
+
+        # True if amount knob +k+ is as its `wire` line makes it (no
+        # controller, range, or move of its own), or no cable reads it.
+        def default_amount?(k)
+          cb = cables.find { |_, c, _| c.amount.equal?(k) }&.at(1) or return true
+          return false if k.follow_source || (k.settled_value ? k.moves_after_next_frame? : k.moving?) || cables.any? { |kn, _| kn.equal?(k) }
+
+          plain = GraphNode::Knob.new(k.name, nil, param: @session.cable_amount_param(k.name, cb.amount_value, cb.curve))
+          knob_lines(@lit, plain) == knob_lines(@lit, k)
         end
 
         # The `turn` lines of knobs following a node (format 34; knobs
@@ -707,7 +808,8 @@ module MB
           vars + expr
         end
 
-        def writer_for(root, inputs, values: nil)
+        def writer_for(root, inputs, values: nil, sources: true)
+          inputs = wires.inputs.merge(inputs) if sources && @clip_names
           named = (@clip_names || {}).each_with_object({}) { |(obj, n), h| h[n] = obj unless inputs.values.any? { |i| i.equal?(obj) } || root.equal?(obj) }
           GraphNode::Recipe::RubyWriter.new(
             root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values

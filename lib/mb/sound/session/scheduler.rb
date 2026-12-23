@@ -64,6 +64,14 @@ module MB
             @entry.owner
           end
 
+          # The block as it was written, or nil (one typed at the console
+          # has no file to read it from).
+          def source
+            GraphNode::Recipe.block_source(@entry.block)
+          rescue StandardError
+            nil
+          end
+
           # The command that scheduled it (e.g. "at_bar 9"), or the
           # description.
           def label
