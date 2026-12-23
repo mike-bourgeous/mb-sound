@@ -50,6 +50,7 @@ require_relative 'session/reconnect'
 require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
+require_relative 'session/rows'
 require_relative 'session/buses'
 require_relative 'session/racks'
 require_relative 'session/slots'
@@ -130,6 +131,7 @@ module MB
       include UIFeed
       include AudioStatsHooks
       include Warming
+      include Rows
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
       include SetClear
@@ -2490,7 +2492,7 @@ module MB
         # from the frame it is switched on (for one launched from CUE, the
         # frame its MAIN share ramps in: Cue#cue_main_from)
         pm = nil
-        if @routed_span && (pm_route = route_of(p.name)) && pm_route.pre
+        if @routed_span && (pm_route = route_of(p.name)) && pm_route.taps?
           pm = pre_mute_from(pm_route, offset, frames)
           pm = cue_main_from(p, base, pm, offset + frames) if pm && p.cue
           if pm && (read_from.nil? || pm < read_from)
@@ -2666,7 +2668,7 @@ module MB
           # The strip's pre-fader and pre-mute tap points, for a route with
           # such sends (Faders#pre_fader_levels; +ramp+ is the post-fader one)
           pre = pre_mute = nil
-          if routed && route_of(p.name)&.pre
+          if routed && route_of(p.name)&.taps?
             pre = pre_fader_levels(fade, strip, main)
             pre_mute = pre_fader_levels(fade, nil, main)
           end

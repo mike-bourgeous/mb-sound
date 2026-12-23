@@ -43,8 +43,8 @@ module MB
         # (#bus_chain_graphs without buses)
         NO_GRAPHS = [].freeze
 
-        # A bus: +to+ is the bus its output feeds (nil for the master),
-        # +chains+ its effect chains (Master::Chain, the newest last), +input+
+        # A bus (its main out and sends are rows of its name: Rows): +chains+
+        # its effect chains (Master::Chain, the newest last), +input+
         # the span's input (one SFloat per channel, nil if nothing was sent),
         # +strip_level+/+strip_ramp+ its mute/solo level (see Strip),
         # +asleep+ true while it isn't processed, +quiet+ the QuietRun of its
@@ -54,25 +54,14 @@ module MB
         # wake on (a chain change landing while it sleeps), and +playing+
         # whether the timeline moved last span (for its clips).
         Bus = Struct.new(
-          :name, :to, :chains, :block, :input, :strip_level, :strip_ramp,
+          :name, :chains, :block, :input, :strip_level, :strip_ramp,
           :asleep, :quiet, :wake_at, :playing, :frames, :out_bufs, :in_bufs,
           keyword_init: true
         )
 
-        # A player name's routing: +to+ is the bus its main out feeds (nil
-        # for the master), +sends+ a Hash from bus name to the send's level
-        # knob (a GraphNode::Knob), +trigger+ true for a trigger track (a sidechain
-        # line: heard by readers only, never mixed; see #route).  Its level
-        # is the player's level knob, like any player's (Faders).
-        #
-        # +pre+ (nil for none) is a Hash from bus name to the send's mode
-        # knob, for sends made pre-fader or switched since (`pre_send: {
-        # verb: -12.db }`, `feed ..., pre: true`): 0 taps the player
-        # post-fader, 1 pre-fader (after the fades and mute, before the
-        # level), 2 pre-mute (before the mute too: `pre_mute_send:`,
-        # `pre: :mute`), and a switch glides between them on its exact
-        # frame.  A send without one is post-fader.
-        Route = Struct.new(:to, :sends, :trigger, :pre, keyword_init: true)
+        Row = Rows::Row
+        Route = Rows::Route
+        RoutePlan = Rows::RoutePlan
 
         # The keyword of each tap point a send can have (#route), by mode
         # knob value: post-fader, pre-fader, pre-mute.
@@ -119,29 +108,25 @@ module MB
           chain.mode, chain.fade = master_mode(fade)
           prepare_bus_chain(name, chain)
 
-          b = nil
-          old_to = nil
           created = false
-          @render_lock.synchronize { @mutex.synchronize {
-            b = @buses[name]
-            if b.nil?
+          b = @render_lock.synchronize { @mutex.synchronize {
+            @buses[name] || begin
               created = true
-              b = @buses[name] = Bus.new(
-                name: name, to: to, chains: [], block: nil, input: nil,
+              @buses[name] = Bus.new(
+                name: name, chains: [], block: nil, input: nil,
                 strip_level: 1.0, strip_ramp: nil, asleep: false, quiet: new_bus_quiet,
                 wake_at: nil, playing: false, frames: nil
               )
             end
-            old_to = b.to
-            b.to = to
-            @bus_order = nil
           } }
           b.strip_level = @render_lock.synchronize { audible_unlocked?(name) ? 1.0 : 0.0 } if created
 
-          unless bus_acyclic?
-            @mutex.synchronize { b.to = old_to; @bus_order = nil }
+          plan = RoutePlan.new(name: name, to: to)
+          if route_loops?(plan)
+            @mutex.synchronize { @buses.delete(name) } if created
             return MB::Sound.live_error(ArgumentError.new("bus #{name.inspect} to: #{to.inspect} would make a loop of buses"))
           end
+          place_rows(plan) if created
 
           @mutex.synchronize { @bus_defs[name] = [block, to || :master, description].freeze }
 
@@ -150,6 +135,7 @@ module MB
           time = start_time ? start_time.to_r : launch_time(point, chain.timeline_nodes)
           c = change(:bus, name, time, data: { description: chain.description, fade: fade, to: to || :master }, graph: chain.chain_graph) { |t|
             start_bus_chain(name, chain, block, t)
+            land_rows(plan, t) # (its new destination with its new chain)
           }
 
           start_thread if @realtime
@@ -166,7 +152,7 @@ module MB
             state += ', muted' if muted?(b.name)
             late = b.chains.last&.latency.to_i
             state += ", #{late} frames late" if late > 0
-            [b.name, "#{desc} (to #{b.to || :master}#{state})"]
+            [b.name, "#{desc} (to #{bus_out(b.name) || :master}#{state})"]
           }
         end
 
@@ -187,19 +173,25 @@ module MB
         # +pre_send:+ or +pre_mute_send:+ (keys present only when used).
         def route_definitions
           knobs = self.knobs
-          @mutex.synchronize { @routes.dup }.transform_values { |r|
-            next { to: nil, send: {}, trigger: true } if r.trigger
+          @mutex.synchronize { @routes.reject { |n, _| @buses.key?(n) } }.to_h { |n, r|
+            next [n, { to: nil, send: {}, trigger: true }] if r.trigger
 
-            h = { to: r.to, send: {} }
-            r.sends.each do |b, k|
-              mode, v = k.queued_state
+            # (what a line still waiting for its launch point asks for)
+            plan = queued_route(n)
+            h = { to: plan && plan.to != :keep ? plan.to : r.to, send: {} }
+            if plan&.sends
+              plan.sends.each { |b, (level, m)| (h[SEND_KEYWORDS[m.to_i]] ||= {})[b] = level.is_a?(GraphNode) ? knobs.key(ValueSource.knob_of(level) || level) || level : level }
+              next [n, h]
+            end
+            r.kept_sends.each do |row|
+              mode, v = row.level.queued_state
               unless mode == :hold
                 v = ValueSource.knob_of(v) || v
                 v = knobs.key(v) || v
               end
-              (h[send_keyword(r, b, queued: true)] ||= {})[b] = v
+              (h[send_keyword(row, queued: true)] ||= {})[row.to] = v
             end
-            h
+            [n, h]
           }
         end
 
@@ -262,9 +254,10 @@ module MB
         # level 0 still feeds them), +pre_mute_send:+ for pre-mute sends
         # (before the mute and solo too: a muted track still feeds them).
         # A bus may appear in only one of the three.  Giving any of them
-        # replaces all of the name's sends.  Applies right away (not
-        # journaled: track and `bg` definitions set it); see #feed to change
-        # a send while playing.  Returns the name.
+        # replaces all of the name's sends.  While the name is heard the rows
+        # land as one change at +start_time+ (whole notes; now when nil) with a
+        # glide, undone as one; else they are in place at once (Rows).  See
+        # #feed for one send.  Returns the name.
         #
         # +trigger: true+ makes +name+ a trigger track (SidechainMethods#sidechain;
         # design/notes/dynamics.md): its sound goes nowhere (not the master,
@@ -273,7 +266,20 @@ module MB
         # line of impulses or a muted hat pattern can key a ducker.  A trigger
         # route takes no to: or send:; +trigger: false+ makes it an ordinary
         # route again (to the master).
-        def route(name, to: :keep, send: nil, pre_send: nil, pre_mute_send: nil, trigger: nil)
+        def route(name, to: :keep, send: nil, pre_send: nil, pre_mute_send: nil, trigger: nil, start_time: nil)
+          plan = plan_route(name, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, trigger: trigger)
+          plan && apply_route(plan, time: start_time)
+          name
+        rescue RouteLoop => e
+          MB::Sound.live_error(ArgumentError.new(e.message))
+        end
+
+        # A loop of routing (said and left out in live mode: #route).
+        class RouteLoop < ArgumentError; end
+
+        # Checks what #route is given and returns the RoutePlan for
+        # #apply_route, or nil where only +trigger:+ was given (done here).
+        def plan_route(name, to: :keep, send: nil, pre_send: nil, pre_mute_send: nil, trigger: nil)
           raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.is_a?(Symbol) || name.is_a?(Integer)
           groups = [send, pre_send, pre_mute_send]
           groups.each_with_index do |h, i|
@@ -307,47 +313,21 @@ module MB
           send&.each_key { |k| check_bus_name(k, "#{name.inspect}'s send:") }
 
           send&.each_value { |level| check_send_level(level) }
-          knobs = send&.to_h { |bus, level| [bus, send_knob(name, bus, level)] }
-          pre = modes&.reject { |_, m| m == 0 }&.to_h { |bus, m| [bus, mode_knob(name, bus, m.to_f)] }
-          pre = nil if pre&.empty?
 
-          old = nil
-          dropped = nil
-          # A trigger track's level (Faders): `level :pump, 0` stops the
-          # pump, so it is made with the route (before the routes lock)
-          (fader!(name) or return nil) if trigger
-          @mutex.synchronize {
-            old = @routes[name]
-            r = Route.new(to: old&.to, sends: (old&.sends || {}).dup, trigger: old&.trigger || false, pre: old&.pre)
-            r.to = to unless to == :keep
-            if knobs
-              r.sends = knobs
-              r.pre = pre
-            end
-            unless trigger.nil?
-              r.trigger = trigger
-              if trigger
-                dropped = r.sends.values + (r.pre&.values || [])
-                r.to = nil
-                r.sends = {}
-                r.pre = nil
-              end
-            end
-            @routes[name] = r
-            @bus_order = nil
-            @trigger_routes = @routes.each_value.any?(&:trigger)
-          }
-          drop_send_knobs(dropped) if dropped && !dropped.empty?
-
-          unless bus_acyclic?
-            @mutex.synchronize { old ? @routes[name] = old : @routes.delete(name); @bus_order = nil }
-            drop_send_knobs((knobs&.values || []) + (pre&.values || []))
-            return MB::Sound.live_error(ArgumentError.new("routing #{name.inspect} there would make a loop (a bus can't feed what it reads)"))
+          unless trigger.nil?
+            # A trigger track's level (Faders): `level :pump, 0` stops the
+            # pump, so it is made with the route (before the routes lock)
+            (fader!(name) or return nil) if trigger
+            old = @mutex.synchronize { @routes[name] }
+            put_route(name) { |r| trigger ? Route.new(outs: [], sends: [], trigger: true) : (r&.trigger || r.nil? ? plain_route(name) : r) }
+            drop_rows(old.outs + old.sends) if trigger && old
+            return nil if to == :keep && send.nil?
           end
-          drop_send_knobs(old.sends.values + (old.pre&.values || [])) if knobs && old
 
-          @render_lock.synchronize { apply_strip(nil) } unless @soloed.empty?
-          name
+          plan = RoutePlan.new(name: name, to: to, sends: send&.to_h { |bus, level| [bus, [level, modes[bus]]] })
+          raise RouteLoop, "routing #{name.inspect} there would make a loop (a bus can't feed what it reads)" if route_loops?(plan)
+
+          plan
         end
 
         # The routing of every player name: name => { to:, send: { bus =>
@@ -355,13 +335,20 @@ module MB
         # with pre-fader and pre-mute sends under +pre_send:+ and
         # +pre_mute_send:+ (keys present only when used).
         def routes
-          @mutex.synchronize { @routes.dup }.transform_values { |r|
+          @mutex.synchronize { @routes.reject { |n, _| @buses.key?(n) } }.transform_values { |r|
             next { to: nil, trigger: true } if r.trigger
 
             h = { to: r.to || :master, send: {} }
-            r.sends.each { |b, k| (h[send_keyword(r, b)] ||= {})[b] = send_level_value(k) }
+            r.kept_sends.each { |row| (h[send_keyword(row)] ||= {})[row.to] = send_level_value(row.level) }
             h
           }
+        end
+
+        # The sends of the buses themselves (`feed :slap, :verb, -6.db`):
+        # name => { bus => level }, the buses without any left out.
+        def bus_sends
+          @mutex.synchronize { @routes.select { |n, r| @buses.key?(n) && r.kept_sends.any? } }
+                .transform_values { |r| r.kept_sends.to_h { |row| [row.to, send_level_value(row.level)] } }
         end
 
         # Changes the send from player name +name+ to bus +bus+ to +value+
@@ -399,24 +386,17 @@ module MB
           raise ArgumentError, 'from: needs over: (a ramp)' if from && !over
           raise ArgumentError, "from: must be a gain of 0 or more (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real? && from >= 0)
 
+          if pre && bus?(name)
+            raise ArgumentError, "#{name.inspect} is a bus: it has no fader or mute to tap before (pre: is for tracks)"
+          end
+
           # The send exists (at its old level) from now on, so the routing
           # order counts it before it lands
-          k = @mutex.synchronize { @routes[name]&.sends&.[](bus) }
-          unless k
-            k = send_knob(name, bus, 0)
-            @mutex.synchronize {
-              r = (@routes[name] ||= Route.new(to: nil, sends: {}))
-              r.sends = r.sends.merge(bus => k)
-              @bus_order = nil
-            }
-            unless bus_acyclic?
-              @mutex.synchronize { @routes[name].sends = @routes[name].sends.reject { |b, _| b == bus }; @bus_order = nil }
-              return MB::Sound.live_error(ArgumentError.new("feed #{name.inspect} to #{bus.inspect} would make a loop (a bus can't feed what it reads)"))
-            end
-          end
+          row = send_row(name, bus) or
+            return MB::Sound.live_error(ArgumentError.new("feed #{name.inspect} to #{bus.inspect} would make a loop (a bus can't feed what it reads)"))
           # (a mode knob, post-fader until the change lands, for a send
           # leaving post-fader the first time)
-          m = pre ? ensure_mode_knob(name, bus) : @mutex.synchronize { @routes[name]&.pre&.[](bus) }
+          row.tap ||= tap_knob(name, bus, 0.0) if pre
 
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
           data = { bus: bus }
@@ -425,7 +405,10 @@ module MB
           data[:pre] = pre unless pre.nil?
           change(:send, name, time, data: data) { |t|
             frame = @landing_frame || @frame
-            apply_turn(k, value, frame, t, over: over, curve: curve, smooth: smooth, from: from) unless value.nil?
+            row = send_row(name, bus) or next # (a new line for the track may have taken it out meanwhile)
+            row.ends = false
+            apply_turn(row.level, value, frame, t, over: over, curve: curve, smooth: smooth, from: from) unless value.nil?
+            m = row.tap ||= (tap_knob(name, bus, 0.0) if pre)
             m.set(FEED_MODES[pre], frame: frame, smooth: smooth) if m && !pre.nil?
           }
         end
@@ -490,7 +473,7 @@ module MB
           time = nil if time && time <= @transport.position
           list.each do |b|
             chain = b.chains.last or next
-            bus(b.name, to: b.to || :master, on: :now, start_time: time, fade: 0, description: chain.description, &chain.block)
+            bus(b.name, to: bus_out(b.name) || :master, on: :now, start_time: time, fade: 0, description: chain.description, &chain.block)
           rescue => e
             raise if @raise_errors
             warn "Could not rebuild bus #{b.name.inspect} (#{e.class}: #{e.message})"
@@ -502,7 +485,7 @@ module MB
         def init_buses
           @buses = {}
           @bus_defs = {}
-          @routes = {}
+          init_rows
           @trigger_routes = false
           @trigger_shapes = {}
           @bus_order = nil
@@ -549,56 +532,10 @@ module MB
           ValueSource.coerce(value, 'A send level', numbers: 0..MAX_SEND, number_hint: "is a linear gain from 0 to #{MAX_SEND.round} (write -6.db for -6 dB)", names: :check, knobs: self)
         end
 
-        # A new level knob for the send from +name+ to +bus+ at +level+ (see
-        # #route).
-        def send_knob(name, bus, level)
-          check_send_level(level)
-          rate = output_open? ? sample_rate : 48000
-          k = nil
-          @render_lock.synchronize {
-            k = GraphNode::Knob.new(Name.send_knob(name, bus), 0.0, session: self, sample_rate: rate, frame: @frame, range: 0.0..MAX_SEND)
-            if level.is_a?(Numeric)
-              k.set(level.to_f, frame: @frame, smooth: 0)
-            else
-              k.follow(level.is_a?(Symbol) ? knob!(level) : level, frame: @frame, time: @transport.position, transport: @transport)
-            end
-            @send_knobs << k
-          }
-          k
-        end
-
-        # A new mode knob for the send from +name+ to +bus+ (0 post-fader,
-        # 1 pre-fader, 2 pre-mute; see Route), at +value+ from now on.
-        def mode_knob(name, bus, value)
-          rate = output_open? ? sample_rate : 48000
-          k = nil
-          @render_lock.synchronize {
-            k = GraphNode::Knob.new(Name.send_mode_knob(name, bus), 0.0, session: self, sample_rate: rate, frame: @frame, range: 0.0..2.0)
-            k.set(value, frame: @frame, smooth: 0)
-            @send_knobs << k
-          }
-          k
-        end
-
-        # The mode knob of the send from +name+ to +bus+ (which exists),
-        # made post-fader if it has none yet.
-        def ensure_mode_knob(name, bus)
-          m = @mutex.synchronize { @routes[name]&.pre&.[](bus) }
-          return m if m
-
-          m = mode_knob(name, bus, 0.0)
-          @mutex.synchronize {
-            r = @routes[name]
-            r.pre = (r.pre || {}).merge(bus => m)
-          }
-          m
-        end
-
-        # The keyword (SEND_KEYWORDS) of route +r+'s send to +bus+ now
-        # (where its mode lands, while it glides), or with +queued+, after
-        # the changes queued so far.
-        def send_keyword(r, bus, queued: false)
-          m = r.pre&.[](bus) or return :send
+        # The keyword (SEND_KEYWORDS) of send +row+ now (where its mode lands,
+        # while it glides), or with +queued+, after the changes queued so far.
+        def send_keyword(row, queued: false)
+          m = row.tap or return :send
           SEND_KEYWORDS[(queued ? m.queued_state : m.state_at(@frame))[1].to_f.round.clamp(0, 2)]
         end
 
@@ -606,9 +543,10 @@ module MB
         # the routed span being rendered (see #pre_mute_from).
         def pre_mute_on?(name)
           r = route_of(name)
-          return false unless r&.pre
+          return false if r.nil?
 
-          r.pre.each_value do |m|
+          r.sends.each do |row|
+            m = row.tap or next
             v = m.read(@frame, @bus_span_count)
             return true if (v.is_a?(Numeric) ? v : v[-1]) > 1
           end
@@ -621,7 +559,8 @@ module MB
         # #pre_mute_from).
         def pre_mute_off_at(r, offset, frames)
           off = offset
-          r.pre.each_value do |m|
+          r.sends.each do |row|
+            m = row.tap or next
             v = m.read(@frame, @bus_span_count)
             if v.is_a?(Numeric)
               return nil if v > 1
@@ -641,7 +580,8 @@ module MB
         # a reader (Session#render_player).
         def pre_mute_from(r, offset, frames)
           first = nil
-          r.pre.each_value do |m|
+          r.sends.each do |row|
+            m = row.tap or next
             v = m.read(@frame, @bus_span_count)
             if v.is_a?(Numeric)
               return offset if v > 1
@@ -651,13 +591,6 @@ module MB
             end
           end
           first
-        end
-
-        # Stops advancing send level knobs no longer in use (replaced by
-        # #route).
-        def drop_send_knobs(list)
-          return if list.empty?
-          @render_lock.synchronize { @send_knobs.reject! { |k| list.any? { |o| o.equal?(k) } } }
         end
 
         # A send's level for listings: its value, or what it follows.
@@ -911,13 +844,8 @@ module MB
 
         # Every edge of the routing graph: [from, to] name pairs (senders
         # into buses, buses into buses, sources into their readers).
-        def bus_edges
-          edges = []
-          @routes.each do |name, r|
-            edges << [name, r.to] if r.to
-            r.sends.each_key { |b| edges << [name, b] }
-          end
-          @buses.each_value { |b| edges << [b.name, b.to] if b.to }
+        def bus_edges(except: nil)
+          edges = @routes.flat_map { |name, r| name == except ? [] : r.edges }
           @bus_readers.each do |owner, keys|
             next if owner == :master
             keys.each { |k| edges << [k.is_a?(Array) ? k[0] : k, owner] }
@@ -1022,6 +950,7 @@ module MB
         def render_routed(players, mix, from, to, per_sample, count, frame, playing)
           buses = @routed_buses
           @mutex.synchronize { buses.clear; @buses.each_value { |b| buses << b } }
+          settle_rows unless @gliding_rows.empty?
           ranks = bus_ranks
           order = routed_order(players, buses, ranks)
           @bus_span += 1
@@ -1087,8 +1016,7 @@ module MB
                 @stem_shadows.each do |track, list|
                   sh = list[x.name] or next
                   stem = (parts[track] ||= Array.new(@channels) { Numo::SFloat.zeros(count) })
-                  dest = sh.to ? stem_shadow_input(track, sh.to) : stem
-                  render_bus(sh, nil, from, to, per_sample, count, frame, playing, nil, into: dest)
+                  render_bus(sh, nil, from, to, per_sample, count, frame, playing, nil, into: bus_targets(x.name, stem, track: track))
                 end
               end
             end
@@ -1124,19 +1052,23 @@ module MB
         def deliver_player(p, data, ramp, mix, stem, offset, frames, reader: nil, pre: nil, pre_mute: nil, pans: nil)
           route = route_of(p.name)
           return deliver_trigger(p, route, data, offset, frames, reader) if route&.trigger
-          main_bus = route&.to && bus_input(route.to)
-          dest = main_bus || mix
+          # (its main out: the whole of it into one place, or, while it moves,
+          # rows beside the sends)
+          glides = route && route.whole_out.nil?
+          main_bus = glides ? nil : route&.to && bus_input(route.to)
+          dest = glides ? nil : main_bus || mix
           tap = bus_tapped?(p.name) ? bus_signal_buffer(p.name) : nil
           track = stem && stem_name(p)
           meter = @ui_bus_meter
-          sends = route ? send_rows(p, route, track, meter, ramp, pre, pre_mute, offset, frames) : NO_SENDS
+          sends = route ? send_rows(p, route, track, meter, ramp, pre, pre_mute, offset, frames, glides ? mix : nil, stem) : NO_SENDS
           if stem && main_bus
             stem = stem_shadow_input(track, route.to)
           end
+          stem = nil if glides # (each row has its own)
 
           c = -1
-          while (c += 1) < dest.length # (no each_with_index: an imemo a call)
-            m = dest[c]
+          while (c += 1) < mix.length # (no each_with_index: an imemo a call)
+            m = dest && dest[c]
             d = data[c % data.length]
             next if d.nil? || d.empty?
             d = d.real if d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex)
@@ -1150,7 +1082,7 @@ module MB
             raw = d[0...len]
             d = post ? raw * post[0...len] : raw
             r = offset...(offset + len)
-            m[r].inplace + d
+            m[r].inplace + d if m
             stem[c][r].inplace + d if stem
             tap[c][r].inplace + (reader.equal?(post) ? d : (reader.is_a?(Numeric) ? raw * reader : (reader ? raw * reader[0...len] : raw))) if tap
             sends.each do |input, v, shadow, bus, f, at_post|
@@ -1160,7 +1092,7 @@ module MB
               x = v.is_a?(Numeric) ? (v == 1 ? base : base * v) : base * v[r]
               input[c][r].inplace + x
               shadow[c][r].inplace + x if shadow
-              meter&.send_signal(p.name, bus, c, x, v.is_a?(Numeric) ? v : v[r])
+              bus && meter&.send_signal(p.name, bus, c, x, v.is_a?(Numeric) ? v : v[r])
             end
           end
         end
@@ -1177,15 +1109,28 @@ module MB
         # glides; the last is true for a post-fader send, which hears each
         # side's post-fader product (panned with the main out; see
         # Faders#pan_ramps) in place of +ramp+.
-        def send_rows(p, route, track, meter, ramp, pre, pre_mute, offset, frames)
-          return NO_SENDS if route.sends.empty?
+        def send_rows(p, route, track, meter, ramp, pre, pre_mute, offset, frames, mix = nil, stem = nil)
+          return NO_SENDS if route.sends.empty? && mix.nil?
 
           rows = (@send_rows[route] ||= [])
-          modes = route.pre
           n = 0
-          route.sends.each_pair do |bus, k|
+          mix && route.outs.each do |o|
+            v = o.level ? o.level.read(@frame, @bus_span_count) : 1
+            next if v.is_a?(Numeric) && v == 0
+
+            row = (rows[n] ||= Array.new(6))
+            row[0] = o.to && bus_input(o.to) || mix
+            row[1] = v
+            row[2] = stem && (o.to && bus_input(o.to) ? stem_shadow_input(track, o.to) : stem)
+            row[3] = nil
+            row[4] = ramp
+            row[5] = true
+            n += 1
+          end
+          route.sends.each do |send|
+            bus = send.to
             input = bus_input(bus) or next
-            v = k.read(@frame, @bus_span_count)
+            v = send.level.read(@frame, @bus_span_count)
             if v.is_a?(Numeric) && v == 0
               meter&.send_seen(p.name, bus, 0)
               next
@@ -1195,7 +1140,7 @@ module MB
             row[1] = v
             row[2] = track && stem_shadow_input(track, bus)
             row[3] = bus
-            mode = modes.nil? || (m = modes[bus]).nil? ? nil : m.read(@frame, @bus_span_count)
+            mode = send.tap&.read(@frame, @bus_span_count)
             row[4] = mode.nil? ? ramp : send_factor(mode, ramp, pre, pre_mute, offset, frames)
             # (a post-fader send hears each side's post-fader product, panned
             # with the main out: Faders#pan_ramps)
@@ -1240,7 +1185,7 @@ module MB
           return false unless d.is_a?(Numo::SFloat) && acc_factor?(ramp) && acc_factor?(reader)
           return false unless sends.all? { |row| acc_factor?(row[1]) && acc_factor?(row[4]) } # (not a return inside the block: an imemo each)
 
-          acc_add(m, offset, d, len, ramp, nil, 0)
+          acc_add(m, offset, d, len, ramp, nil, 0) if m
           acc_add(stem, offset, d, len, ramp, nil, 0) if stem
           acc_add(tap, offset, d, len, reader, nil, 0) if tap
           sends.each do |input, v, shadow, _, f, at_post|
@@ -1334,7 +1279,7 @@ module MB
             c.timeline_nodes.each(&:pause_timeline) unless playing
           end
 
-          dest = into || (b.to ? (bus_input(b.to) || mix) : mix)
+          dests = into || bus_targets(b.name, mix)
           tap = read ? bus_signal_buffer(b.name) : nil
           stem = parts && @stems.buses ? Array.new(@channels) { Numo::SFloat.zeros(count) } : nil
 
@@ -1375,7 +1320,7 @@ module MB
               o = out[c]
               acc_add(tap[c], p0, o, n, nil, nil, 0) if tap # (readers hear it before its mute)
               (Kernels.scale(o, ramp) || o.inplace * ramp) if ramp
-              acc_add(dest[c], p0, o, n, nil, nil, 0)
+              dests.each { |to_bufs, v| acc_add(to_bufs[c], p0, o, n, nil, v, p0) }
               acc_add(stem[c], p0, o, n, nil, nil, 0) if stem
               meter&.bus_output(b.name, c, o)
             end
@@ -1410,10 +1355,11 @@ module MB
 
             route = route_of(p.name) or next
             track = stem_name(p)
-            stem_shadow(track, route.to) if route.to && @bus_span_buses.key?(route.to)
-            route.sends.each do |bus, k|
+            route.outs.each { |o| stem_shadow(track, o.to) if o.to && @bus_span_buses.key?(o.to) }
+            route.sends.each do |send|
+              bus = send.to
               next unless @bus_span_buses.key?(bus)
-              v = k.read(@frame, @bus_span_count)
+              v = send.level.read(@frame, @bus_span_count)
               next if v.is_a?(Numeric) && v == 0
 
               stem_shadow(track, bus)
@@ -1445,7 +1391,7 @@ module MB
           chain = b.chains.reverse.find(&:started) if chain && !chain.started && chain.start > @transport.position
           block = chain&.block
           sh = Bus.new(
-            name: bus, to: b.to, chains: [], block: block, input: nil,
+            name: bus, chains: [], block: block, input: nil,
             strip_level: b.strip_level, strip_ramp: b.strip_ramp, asleep: false, quiet: new_bus_quiet,
             wake_at: nil, playing: b.playing, frames: nil
           )
@@ -1455,7 +1401,7 @@ module MB
           start_master_chain(c, @transport.position)
           sh.chains << c
           list[bus] = sh
-          stem_shadow(track, b.to) if b.to
+          @routes[bus]&.edges&.each { |_, to| stem_shadow(track, to) } # (what it feeds)
           sh
         end
 
@@ -1500,6 +1446,21 @@ module MB
         # A bus's QuietRun (see Bus), quiet from now.
         def new_bus_quiet
           QuietRun.new((QuietRun::QUIET_SECONDS * output.sample_rate).round, grid: SLEEP_GRID, from: @frame)
+        end
+
+        # Where bus +name+'s output goes this span: [[buffers, level], ...] for
+        # its main out and sends (level nil at unity), into +mix+ for the
+        # master; with +track+, that track's own share (stems): into its copies
+        # of the buses, +mix+ its stem.
+        def bus_targets(name, mix, track: nil)
+          r = @routes[name] or return [[mix, nil]]
+          (r.outs + r.sends).filter_map { |row|
+            v = row.level&.read(@frame, @bus_span_count)
+            next if v.is_a?(Numeric) && v == 0
+
+            bufs = row.to && (track ? stem_shadow_input(track, row.to) : bus_input(row.to))
+            [bufs || mix, v == 1 ? nil : v]
+          }
         end
 
         # Runs bus +b+'s chains over frames [+p0+, +p1+) of the span and
@@ -1654,9 +1615,7 @@ module MB
         # downstream of a soloed name, and names upstream of a soloed bus.
         # (Called with or without @mutex held: copies without locking.)
         def solo_reach
-          edges = []
-          @routes.dup.each { |name, r| edges << [name, r.to] if r.to; r.sends.each_key { |b| edges << [name, b] } }
-          @buses.dup.each_value { |b| edges << [b.name, b.to] if b.to }
+          edges = @routes.values.flat_map(&:edges)
           down = Hash.new { |h, k| h[k] = [] }
           up = Hash.new { |h, k| h[k] = [] }
           edges.each { |a, b| down[a] << b; up[b] << a }
@@ -1697,7 +1656,7 @@ module MB
         def bus_undo_snapshot(subject)
           b = @mutex.synchronize { @buses[subject.name] }
           chain = b&.chains&.last
-          BusState.new(block: b&.block, description: chain&.description || 'bypass', to: b&.to)
+          BusState.new(block: b&.block, description: chain&.description || 'bypass', to: bus_out(subject.name))
         end
 
         # Rebuilds the bus chain from before +original+ at +time+.
@@ -1706,36 +1665,32 @@ module MB
           chain = build_master(state&.block, description: state&.description, label: subject.name.to_s)
           prepare_bus_chain(subject.name, chain)
           change(:bus, subject.name, time, data: { description: state&.description, to: state&.to || :master }, undoes: original.seq, graph: chain.chain_graph) { |t|
-            @mutex.synchronize { b = @buses[subject.name]; b.to = state&.to if b; @bus_order = nil }
             start_bus_chain(subject.name, chain, state&.block, t)
+            land_rows(RoutePlan.new(name: subject.name, to: state&.to), t)
           }
         end
 
         # A send's level knob state and mode (a SendState), for undo (nil
         # without the send).
         def send_undo_snapshot(subject)
-          r = @mutex.synchronize { @routes[subject.name] }
-          k = r&.sends&.[](subject.bus)
-          return nil unless k
+          row = @mutex.synchronize { @routes[subject.name]&.row_to(subject.bus) }
+          return nil unless row
           frame = @landing_frame || @frame
-          mode, value = k.state_at(frame)
-          m = r.pre&.[](subject.bus)
-          SendState.new(level: Knobs::KnobState.new(mode: mode, value: value), pre: m ? m.state_at(frame)[1].to_f : 0.0)
+          mode, value = row.level.state_at(frame)
+          SendState.new(level: Knobs::KnobState.new(mode: mode, value: value), pre: row.tap ? row.tap.state_at(frame)[1].to_f : 0.0)
         end
 
         # Puts a send level and mode back to before +original+ at +time+.
         def restore_send_change(subject, original, time)
           state = original.before
           # (a mode knob to switch back with, made before the change lands)
-          m = state && state.pre > 0 ? ensure_mode_knob(subject.name, subject.bus) : @mutex.synchronize { @routes[subject.name]&.pre&.[](subject.bus) }
-          change(:send, subject.name, time, data: { bus: subject.bus }, undoes: original.seq) { |_t|
-            k = @mutex.synchronize { @routes[subject.name]&.sends&.[](subject.bus) }
-            if k && state
-              frame = @landing_frame || @frame
-              level = state.level
-              level.mode == :follow ? k.refollow(level.value, frame: frame) : k.set(level.value, frame: frame)
-              m&.set(state.pre, frame: frame)
-            end
+          change(:send, subject.name, time, data: { bus: subject.bus }, undoes: original.seq) { |t|
+            row = state && send_row(subject.name, subject.bus) or next
+            frame = @landing_frame || @frame
+            row.ends = false
+            set_row_level(row.level, state.level, frame: frame, time: t)
+            row.tap ||= tap_knob(subject.name, subject.bus, 0.0) if state.pre > 0
+            row.tap&.set(state.pre, frame: frame)
           }
         end
       end
