@@ -73,27 +73,22 @@ module MB
         # for the block and read by frame.  Once it is over, readers hear
         # Run.over.
         class Source
-          # The frames computed in one go at most (one held again after a
-          # while).
-          MOST = 4096
+          include GraphNode::Knob::Kept
 
-          # The node, and the frame of the container's it has run to.
-          attr_reader :node, :done
-
-          # The container it is in.
-          attr_reader :holder
+          # The node it runs, every node of its graph (Tees included), and the
+          # container it is in.
+          attr_reader :node, :graph, :holder
 
           def initialize(holder, node)
             @holder = holder
             @node = node.sample_rate.to_f == holder.sample_rate.to_f ? node.get_sampler : node.resample(holder.sample_rate).get_sampler
             @graph = [@node, *@node.graph(include_tees: true)].uniq(&:__id__)
             holder.found_in_source(@graph)
-            @readers = @graph.grep(GraphNode::Knob::Reader)
+            @steps = @graph.select { |n| n.is_a?(GraphNode::Knob::Reader) || n.is_a?(MB::Sound::Notes::Node) }
+            @random = NodeTraits.catching_up(@graph)
             Plan.install([@node], lanes: false)
-            @done = nil
-            @from = 0
-            @out = nil
-            @last = 0.0
+            @next_frame = nil
+            @value = 0.0
             @over = false
             @busy = false
           end
@@ -104,50 +99,56 @@ module MB
           # True once the node has no more to give.
           def over? = @over
 
-          # Every node of it, Tees included.
-          attr_reader :graph
-
           # Computes the container's frames [+frame+, +frame+ + +count+).
           def run(frame, count)
-            return if @busy || (@done && @done >= frame + count)
+            if @next_frame.nil?
+              @holder.source_begins(self)
+              @next_frame = frame
+            end
+            read_locked(frame, count)
+          end
+
+          # The values of frames [+frame+, +frame+ + +count+): an SFloat.
+          alias read run
+
+          # Time passes for the container without it running (a voice asleep):
+          # what reads notes or the Session's knobs, or draws random numbers,
+          # moves on, and the rest waits, as in the voice itself.
+          def skip(count)
+            @steps.each { |n| n.advance(count) }
+            NodeTraits.catch_up(@random, count) unless @random.empty?
+          end
+
+          private
+
+          def render(frame, count)
+            # (one that listens to itself hears its last value)
+            return Numo::SFloat.new(count).fill(@value) if @busy
 
             @busy = true
             begin
-              @holder.source_begins(self) if @done.nil?
-              @out = finished(@over ? nil : @node.sample(count), count)
-              @from = frame
-              @done = frame + count
+              @next_frame = frame + count
+              finished(@over ? nil : @node.sample(count), count)
             ensure
               @busy = false
             end
           end
 
-          # The values of frames [+frame+, +frame+ + +count+), an SFloat.
-          def read(frame, count)
-            run(frame, count)
-            return @out if frame == @from && count == @out.length
-
-            o = frame - @from
-            return @out[o...(o + count)] if o >= 0 && o + count <= @out.length
-
-            Numo::SFloat.new(count).fill(@last) # (a source that listens to itself: a block late)
+          # (the frames in between: no wire had it)
+          def skip_to(frame)
+            @holder.source_rested(self, frame - @next_frame)
+            @next_frame = frame
           end
-
-          # The container passed +count+ frames without running (a voice
-          # asleep): what reads the Session's knobs keeps its place.
-          def skip(count) = @readers.each { |r| r.advance(count) }
-
-          private
 
           def finished(d, count)
             @over = true if d.nil? || d.empty?
             d = d.real if d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex)
             if d.nil? || d.length < count
-              out = Numo::SFloat.new(count).fill(Run.over == :hold ? (d.nil? || d.empty? ? @last : d[-1]) : 0)
+              out = Numo::SFloat.new(count).fill(Run.over == :hold ? (d.nil? || d.empty? ? @value : d[-1]) : 0)
               out[0...d.length] = d unless d.nil? || d.empty?
               d = out
             end
-            @last = d[-1]
+            @value = d[-1]
             d
           end
         end
@@ -250,13 +251,15 @@ module MB
         class Voice
           include Run
 
-          attr_reader :synth, :index, :frame_here
+          # +block_end+ is the frame after the piece being played.
+          attr_reader :synth, :index, :frame_here, :block_end
 
           def initialize(synth, index)
             @synth = synth
             @index = index
             @frame_here = 0
-            @next = 0
+            @block_end = 0
+            @slept = 0
             @readers = []
             @knobs = {}.compare_by_identity
             @notes = nil
@@ -277,17 +280,29 @@ module MB
           end
 
           def run(count)
-            @frame_here = @next
-            @next += count
+            catch_up if @slept > 0
+            @frame_here = @block_end
+            @block_end += count
             run_held(@frame_here, count)
           end
 
-          # The voice sleeps through +count+ frames of a block that it plays
-          # the end of.
-          def skip(count)
-            @knobs.each_value { |k| k.skip(count) }
-            @running&.each { |s| s.skip(count) }
+          # The voice sleeps through +count+ frames; +wakes+ if it plays the
+          # rest of the block (else its knobs' readers are left alone:
+          # Synth#skip_span).
+          def skip(count, wakes)
+            return if @held.nil?
+
+            @knobs.each_value { |k| k.skip(count) } if wakes
+            @slept += count
+            catch_up if @slept >= NodeTraits::CATCH_UP_CHUNK
           end
+
+          def catch_up
+            n = @slept
+            @slept = 0
+            @held&.each_value { |s| s.skip(n) }
+          end
+          private :catch_up
 
           def knob_here(knob) = @knobs[knob] ||= VoiceKnob.new(knob, self)
 
@@ -295,15 +310,17 @@ module MB
           # stream (see Knob::MemberCable#notes_for).
           def notes = MB::Sound::Notes.new(@synth.lanes[@index], sustain: false, sample_rate: sample_rate).own_controls
 
-          # +source+ starts where the voice is now, and is there whenever it is
-          # read, though the voice slept (Synth#follow_lane).
+          # +source+ starts where the voice is now.
           def source_begins(source)
             nodes = source.graph.grep(MB::Sound::Notes::Node)
-            @synth.follow_lane(@index, nodes, nil)
+            now = @synth.stream_time
+            nodes.each { |n| n.join(now) }
             own = nodes.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return
             voices = @synth.lane_graphs[@index].find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
             own.start_from(voices) if voices
           end
+
+          def source_rested(source, frames) = source.skip(frames)
 
           private
 
@@ -407,9 +424,14 @@ module MB
       def knob_here(knob) = knob
       def found_in_source(graph) = read_by_name(graph)
 
+      # The frame after the span being rendered.
+      attr_reader :block_end
+
       def source_begins(source)
         source.graph.each { |n| n.start_at(@span.pos, origin: @span.pos, launch: @span.pos, transport: @transport) if n.is_a?(Sequence::TimelineNode) }
       end
+
+      def source_rested(source, _frames) = source_begins(source)
 
       private def knobs_read_here = @awake_knobs.select(&:wired?)
     end

@@ -393,6 +393,9 @@ module MB
             @leaving = nil # (#go_on_to: [the knob before, the frame it left, the glide's frames])
             @home = nil
             @home_knob = nil # (@home's own copy of the knob, once read there)
+            @clock = nil
+            @block_end = nil # (#frame_after)
+            @ahead = 0
           end
 
           # The voice this reader is in (Session::Container::Voice), whose own
@@ -409,7 +412,7 @@ module MB
           private def voice_knob
             return @home_knob = nil unless @home && @knob.in_voices? && !@by_name
             @home_knob ||= begin
-              @clock = nil # (its frames are the voice's from here)
+              @clock = @frame = nil # (its frames are the voice's from here)
               @home.knob_here(@knob)
             end
           end
@@ -684,6 +687,18 @@ module MB
             def gone? = !@reader.weakref_alive?
           end
 
+          # The first frame to read in a block that starts at frame +c+: on
+          # from the last one where the reader read the block before (inside
+          # `.oversample` it is some frames ahead), and as far ahead as it was
+          # then where it rested.
+          private def frame_after(c)
+            holder = @home_knob ? @home : @knob.session
+            f = @clock.nil? ? c : (c == @block_end && @frame >= c ? @frame : c + @ahead)
+            @ahead = f - c
+            @block_end = holder.block_end
+            f
+          end
+
           private
 
           # The knob's values for frames [+f+, +f+ + +count+), or those of the
@@ -725,6 +740,8 @@ module MB
                   @frame || @knob.block_frame
                 elsif c == @clock && @frame && @frame > c
                   @frame
+                elsif c != @clock && Session::Container::Run.enabled
+                  frame_after(c)
                 else
                   c
                 end

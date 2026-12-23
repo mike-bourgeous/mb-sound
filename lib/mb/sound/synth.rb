@@ -1831,7 +1831,7 @@ module MB
             stop = wake || count
             if stop > o
               return nil if skip_span(idx, stop - o, offset: o, to_end: wake.nil?) == :ended
-              @voices&.[](idx)&.skip(stop - o) unless wake.nil?
+              @voices&.[](idx)&.skip(stop - o, !wake.nil?)
 
               if o == 0 && wake.nil?
                 whole = :zeros

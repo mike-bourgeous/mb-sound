@@ -28,18 +28,77 @@ module MB
 
             if frame >= @next_frame
               skip_to(frame) if frame > @next_frame
-              out = render(frame, count)
-              out = with_cables(out, frame, count) if @broadcast # (live cables: knob_cables.rb)
-              @span_frame = frame
-              @span_count = count
-              @span_out = out
-              return out
+              return compute(frame, count)
             end
 
-            @value
+            Session::Container::Run.enabled ? read_past(frame, count) : @value
           end
 
           private
+
+          # The next +count+ frames, from +frame+ (@next_frame), as the span.
+          def compute(frame, count)
+            out = render(frame, count)
+            out = with_cables(out, frame, count) if @broadcast # (live cables: knob_cables.rb)
+            @span_frame = frame
+            @span_count = count
+            @span_out = out
+            @past&.add(frame, count, out)
+            out
+          end
+
+          # Frames from before those computed last, up to frames to come: a
+          # reader inside `.oversample` reads some 3 ms ahead, and what is
+          # computed for it is kept for the others (containers trial; without
+          # it such readers get the last value).
+          def read_past(frame, count)
+            unless @past
+              @past = Past.new
+              @past.add(@span_frame, @span_count, @span_out) if @span_frame
+            end
+            compute(@next_frame, frame + count - @next_frame) if @next_frame < frame + count
+            @past.read(frame, count) || @value
+          end
+
+          # The last KEEP frames of something Kept.
+          class Past
+            KEEP = 16_384
+
+            def initialize
+              @buf = Numo::SFloat.zeros(KEEP * 2)
+              @start = @stop = nil
+              @held = [] # ([from, to, number] where it held one)
+            end
+
+            def add(frame, count, out)
+              return add(frame + count - KEEP, KEEP, out.is_a?(Numo::NArray) ? out[-KEEP..] : out) if count > KEEP
+
+              @start = @stop = frame if @stop != frame
+              if @stop - @start + count > @buf.length
+                cut = @stop - @start - KEEP + count
+                @buf[0...(KEEP - count)] = @buf[cut...(cut + KEEP - count)].dup if count < KEEP
+                @start += cut
+                @held.reject! { |_, to, _| to <= @start }
+              end
+              i = @stop - @start
+              @buf[i...(i + count)] = out
+              unless out.is_a?(Numo::NArray)
+                last = @held.last
+                last && last[1] == frame && last[2].eql?(out) ? last[1] += count : @held << [frame, frame + count, out]
+              end
+              @stop += count
+            end
+
+            # A number where it held one, else a buffer; nil for frames gone.
+            def read(frame, count)
+              return nil if @start.nil? || frame < @start || frame + count > @stop
+              held = @held.reverse_each.find { |from, to, _| from <= frame && frame + count <= to }
+              return held[2] if held
+              i = frame - @start
+              @buf[i...(i + count)].dup.freeze
+            end
+          end
+          private_constant :Past
 
           # +out+ (a span's value: a Float or a frozen buffer) moved by the
           # active cables here, limited to the knob's range (as Knob#mod
