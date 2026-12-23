@@ -7,14 +7,13 @@ module MB
         module ByFrame
           private
 
-          # The first frame to read in a block of +holder+'s that starts at
-          # frame +c+: on from the last one where the reader read the block
-          # before (inside `.oversample` it is some frames ahead), and as far
-          # ahead as it was then where it rested.
-          def frame_after(c, holder)
-            f = @clock.nil? || @frame.nil? ? c : (c == @block_end && @frame >= c ? @frame : c + @ahead)
+          # The first frame to read in a block that starts at frame +c+: on
+          # from the last one where the reader has read up to there or past it
+          # (inside `.oversample` it is some 3 ms ahead, inside `.with_buffer`
+          # up to a buffer), and as far ahead as it was then where it rested.
+          def frame_after(c)
+            f = @clock.nil? || @frame.nil? ? c : (@frame >= c ? @frame : c + @ahead)
             @ahead = f - c
-            @block_end = holder.block_end
             f
           end
         end

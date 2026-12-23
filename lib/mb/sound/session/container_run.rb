@@ -54,9 +54,12 @@ module MB
           # one for all the lines given the same.
           def held_source(given)
             given = GraphNode.climb_tee_tree(given) unless given.is_a?(PerVoice)
-            (@held ||= {}.compare_by_identity)[given] || Source.new(self, PerVoice.of(given, self)).tap { |s|
-              @held[given] = s
-              share(s)
+            (@held ||= {}.compare_by_identity)[given] || making_source {
+              Source.new(self, PerVoice.of(given, self)).tap { |s|
+                @held[given] = s
+                share(s)
+                s.install
+              }
             }
           end
 
@@ -84,12 +87,14 @@ module MB
 
           def initialize(holder, node)
             @holder = holder
-            @node = at_rate(node, holder.sample_rate).get_sampler
+            @node = node.get_sampler
+            @node.owner_tee.kept_for = @node if @node.is_a?(GraphNode::Tee::Branch)
+            heard_by_all # (each reader at the rate it had)
+            @node = at_rate(@node, holder.sample_rate)
             holder.found_in_source(graph)
             @notes = graph.grep(MB::Sound::Notes::Node)
             @readers = graph.grep(GraphNode::Knob::Reader)
             @random = NodeTraits.catching_up(graph)
-            Plan.install([@node], lanes: false)
             @next_frame = nil
             @value = 0.0
             @over = false
@@ -112,20 +117,33 @@ module MB
             end
           end
 
-          # The branches in it that read +node+, which has +source+ to itself
-          # from here on, listen to that.
-          def listen(node, source)
-            list = graph.select { |b| b.is_a?(GraphNode::Tee::Branch) && b.ear.nil? && !b.equal?(source.node) && GraphNode.climb_tee_tree(b).equal?(node) }
-            return if list.empty?
-            list.each { |b| b.listen(Ear.new(source)) unless b.owner_tee.sources[:input].is_a?(GraphNode::Tee::Branch) }
-            @graph = nil
+          # True for a node it runs.
+          def reads?(node) = graph.any? { |x| x.equal?(node) }
+
+          # Has every other reader of its node listen to it.
+          def heard_by_all
+            return unless @node.is_a?(GraphNode::Tee::Branch) # (a knob: read by frame as it is)
+            tee = @node.owner_tee
+            tee.branches.reject { |b| b.equal?(@node) }.each { |b| heard_by(b) }
           end
+
+          # Has Tee branch +b+, a reader of its node, listen to it.
+          def heard_by(b) = b.listen(Ear.new(self))
+
+          # (its graph is another now: something in it listens)
+          def graph_changed! = @graph = nil
 
           # (what reads it, a Placed, reads by frame: no Tee)
           def get_sampler = self
 
           # True once the node has no more to give.
           def over? = @over
+
+          # True once it has run.
+          def begun? = !@next_frame.nil?
+
+          # Its plan, once the plans that had its nodes have let go of them.
+          def install = Plan.install([@node], lanes: false)
 
           # Computes the container's frames [+frame+, +frame+ + +count+).
           def run(frame, count)
@@ -158,7 +176,7 @@ module MB
             node.sample_rate = rate
             node
           rescue GraphNode::SampleRateHelper::SampleRateSupportError, NotImplementedError
-            node.resample(rate)
+            node.resample(rate).get_sampler
           end
 
           def render(frame, count)
@@ -203,24 +221,18 @@ module MB
 
           def initialize(source)
             @source = source
-            @clock = @frame = @block_end = nil
+            @clock = @frame = nil
             @ahead = 0
           end
 
           def sample_rate = @source.holder.sample_rate
 
           def sample(count)
-            f = next_frame(@source.holder.frame_here, @source.holder)
+            c = @source.holder.frame_here
+            f = c == @clock ? @frame : frame_after(c)
+            @clock = c
             @frame = f + count
             @source.read(f, count).dup.freeze
-          end
-
-          private
-
-          def next_frame(c, holder)
-            f = c == @clock ? @frame : frame_after(c, holder)
-            @clock = c
-            f
           end
         end
 
@@ -326,8 +338,7 @@ module MB
         class Voice
           include Run
 
-          # +block_end+ is the frame after the piece being played.
-          attr_reader :synth, :index, :frame_here, :block_end
+          attr_reader :synth, :index, :frame_here
 
           # [the node old synth +o+'s voice held, the one +n+'s holds] for each
           # source both have (Carry.plan).
@@ -343,7 +354,7 @@ module MB
             @synth = synth
             @index = index
             @frame_here = 0
-            @block_end = 0
+            @next_here = 0
             @slept = 0
             @offset = 0
             @readers = []
@@ -367,14 +378,15 @@ module MB
 
           # (a voice's sources are made for it alone)
           def share(source) = nil
+          def making_source = yield
 
           #
           # +offset+ is where in the synth's block the piece begins.
           def run(count, offset = 0)
             @offset = offset
             catch_up if @slept > 0
-            @frame_here = @block_end
-            @block_end += count
+            @frame_here = @next_here
+            @next_here += count
             run_held(@frame_here, count)
           end
 
@@ -520,35 +532,94 @@ module MB
       def knob_here(knob) = knob
       def found_in_source(graph) = read_by_name(graph)
 
-      # A node that two of the things here read is a thing of its own, run once
-      # for both: those that read +source+'s node listen to it, and so does
-      # +source+ to what it has in common with another.
-      def share(source) = with_render_lock { share_nodes(source) }
+      # What a source here has in common with another, or with a graph that
+      # plays or waits to, is a thing of its own, run once for all of them:
+      # each reader of it listens (Container::Ear).
+      def share(source)
+        listen_to_held([source.node], source, playing_nodes)
+        @held.each_value(&:graph_changed!)
+      end
 
-      private def share_nodes(source)
-        others = @held.each_value.reject { |s| s.equal?(source) }
-        given = @held.key(source)
-        others.each { |s| s.listen(given, source) }
-        source.graph.grep(GraphNode::Tee::Branch).each do |b|
-          next if b.ear || b.equal?(source.node)
-          n = GraphNode.climb_tee_tree(b)
-          next if n.is_a?(GraphNode::Constant) || b.owner_tee.sources[:input].is_a?(GraphNode::Tee::Branch)
-          if (s = @held[n])
-            source.listen(n, s)
-          elsif others.any? { |o| o.graph.any? { |x| x.equal?(n) } }
-            held_source(n)
+      # (between blocks: what plays may read the node already)
+      def making_source(&block) = with_render_lock(&block)
+
+      # Has the readers in the graph of +roots+ (one about to play, or
+      # +source+'s) listen to what is held here, and holds what it has in
+      # common with what is (+others+: nodes of other graphs, by identity).
+      # Looks no further than where something listens.  True if any does.
+      def listen_to_held(roots, source = nil, others = nil)
+        return false if @held.nil?
+
+        heard = false
+        seen = {}.compare_by_identity
+        stack = roots.reverse
+        while (n = stack.pop)
+          next if seen[n]
+          seen[n] = true
+          if n.is_a?(GraphNode::Tee::Branch) && !(source && n.equal?(source.node))
+            next if n.ear
+            made = n.owner_tee.sources[:input]
+            unless made.is_a?(GraphNode::Tee::Branch) || made.is_a?(GraphNode::Constant)
+              held = @held[made] || (others&.key?(made) || @held.each_value.any? { |o| !o.equal?(source) && o.reads?(made) } ? held_source(made) : nil)
+              if held
+                held.heard_by(n) unless n.ear
+                heard = true
+                next
+              end
+            end
           end
+          n.sources.each_value { |v| Array(v).each { |x| stack << x if x.respond_to?(:sources) } } if n.respond_to?(:sources) && n.sources.respond_to?(:each_value)
+        end
+        heard
+      end
+
+      # Says where an `.oversample` in the graph +nodes+ of player +name+ has
+      # nothing to clean up: all that is in it is read from outside too, and
+      # keeps its own rate (an LFO a `wire` line holds; `x.oversample(4) + x`).
+      def say_idle_oversampling(nodes, name)
+        nodes.uniq(&:__id__).each do |r|
+          next unless r.is_a?(GraphNode::Resample) && r.oversample_multiplier
+          own = false
+          outside = []
+          stack = r.sources.values
+          while !own && (n = stack.pop)
+            if n.is_a?(GraphNode::Tee::Branch) && n.resampled?
+              outside << GraphNode.climb_tee_tree(n)
+            elsif n.is_a?(GraphNode::Tee) || n.is_a?(GraphNode::Tee::Branch)
+              stack.concat(n.sources.values)
+            else
+              own = true
+            end
+          end
+          next if own || outside.empty?
+          times = GraphNode::Knob.number(r.oversample_multiplier)
+          what = outside.uniq(&:__id__).map { |n| begin GraphNode::Recipe::RubyWriter.new(n).to_s.lines(chomp: true).reject { |l| l.start_with?('#') }.last.to_s[0, 40] rescue n.to_s end }.join(', ')
+          $stdout.puts "#{name.inspect}: .oversample(#{times}) has nothing to clean up here: #{what} is read elsewhere too, so it keeps its own rate.  " \
+                       "Oversample what you make from it: (...).softclip.oversample(#{times})"
         end
       end
 
-      # The frame after the span being rendered.
-      attr_reader :block_end
+      # The nodes of the graphs that play, are kept, or wait to start.
+      private def playing_nodes
+        graphs = @mutex.synchronize { @players.values + @stopped.values }.map(&:input) + @changes.map(&:graph)
+        graph_nodes(graphs.compact.uniq(&:__id__).flat_map { |g| g.respond_to?(:nodes) ? g.nodes : [] }).to_h { |n| [n, true] }.compare_by_identity
+      end
 
       def source_begins(source)
         source.graph.each { |n| n.start_at(@span.pos, origin: @span.pos, launch: @span.pos, transport: @transport) if n.is_a?(Sequence::TimelineNode) }
       end
 
       def source_rested(source, _frames) = source_begins(source)
+
+      # (after a seek, what follows the timeline goes on from there, as the
+      # graphs that play do)
+      def run_held(frame, count)
+        if @held_generation != @generation
+          @held&.each_value { |s| source_begins(s) if s.begun? } if @held_generation
+          @held_generation = @generation
+        end
+        super
+      end
 
       private def knobs_read_here = @awake_knobs.select(&:wired?)
     end

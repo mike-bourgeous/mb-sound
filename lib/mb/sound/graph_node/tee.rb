@@ -280,6 +280,7 @@ module MB
             @sources = { tee: @tee }
             @rate = nil
             @ear = nil
+            @own_copy = nil
             @held_window = nil
             @replay_held = nil
             @replayed = false
@@ -327,8 +328,16 @@ module MB
 
             return resampler.sample(count) if @rate && @rate != @tee.sample_rate
             return @ear.sample(count) if @ear
+            return own_copy.sample(count) if @tee.kept_for && !@tee.kept_for.equal?(self)
 
             @tee.internal_sample(self, count)
+          end
+
+          # The source from its beginning, for a reader that isn't part of what
+          # the Session plays (a bounce, a plot) while a container runs the
+          # source: reading that would move it.
+          private def own_copy
+            @own_copy ||= GraphIO.load(GraphIO.dump(@tee.original_source))
           end
 
           # This branch's place in what a container keeps of the Tee's source
@@ -341,8 +350,10 @@ module MB
           def listen(ear)
             rate = sample_rate
             @ear = ear
+            @sources = {}.freeze # (the graph this branch is in ends here)
             pin_rate(rate.to_f == ear.sample_rate.to_f ? nil : rate)
             @tee.let_go(self)
+            GraphNode.structure_changed(self)
             Plan.changed(self)
             self
           end
@@ -491,6 +502,10 @@ module MB
         # The branches from the Tee (see GraphNode#tee).
         attr_reader :branches
 
+        # The one branch that reads the source while a container runs it
+        # (Session::Container::Source), or nil.
+        attr_accessor :kept_for
+
         # How many times this Tee gained or lost a branch (only grows): a
         # cache derived from #branches stays valid while the versions of
         # the Tees it read are unchanged (see BranchWatch), whatever other
@@ -515,6 +530,7 @@ module MB
           @cbuf = nil
           @cbuf_size = circular_buffer_size
 
+          @kept_for = nil # (the branch a container runs the source by)
           @branch_index = 0
           @branch_version = 0 # (see #branch_version)
           @branches = []

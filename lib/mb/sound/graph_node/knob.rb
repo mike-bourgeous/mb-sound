@@ -395,8 +395,7 @@ module MB
             @home = nil
             @home_knob = nil # (@home's own copy of the knob, once read there)
             @clock = nil
-            @block_end = nil # (#frame_after)
-            @ahead = 0
+            @ahead = 0 # (#frame_after)
           end
 
           # The voice this reader is in (Session::Container::Voice), whose own
@@ -730,7 +729,7 @@ module MB
                 elsif c == @clock && @frame && @frame > c
                   @frame
                 elsif c != @clock && Session::Container::Run.enabled
-                  frame_after(c, @home_knob ? @home : @knob.session)
+                  frame_after(c)
                 else
                   c
                 end

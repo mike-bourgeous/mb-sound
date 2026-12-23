@@ -1284,6 +1284,8 @@ module MB
 
       # True if others than lane +idx+ read the Tee of its branch +n+.
       def read_elsewhere?(idx, n)
+        return true if n.ear # (it keeps its place in the block as it is read)
+
         set = @lane_sets[idx]
         n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
       end

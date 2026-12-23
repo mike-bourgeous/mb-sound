@@ -269,6 +269,7 @@ module MB
           if Container::Run.enabled
             cable = Container::Wire.new(knob: k, name: cname, source: source, amount: amount_knob || amt, curve: curve)
             cable.prepare!(per_voice ? voices : [self])
+            say_idle_oversampling(held_source(source).graph, path) unless per_voice
           else
             src = source
             if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate
