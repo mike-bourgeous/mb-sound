@@ -165,6 +165,8 @@ module MB
             SOURCES[word] || (n = word.to_s[/\Acc(\d{1,3})\z/, 1]&.to_i and n < 128 ? [:cc, n] : nil)
           end
 
+          include Printed
+
           attr_reader :name, :word, :amount, :curve, :knob
           attr_accessor :defined
 
@@ -235,7 +237,7 @@ module MB
           end
 
           # The source as code (`ruby :lead` prints `wire ..., :velocity, ...`).
-          def source_text = @word.inspect
+          def source_ruby = @word.inspect
 
           def attached? = !@lanes.nil?
 

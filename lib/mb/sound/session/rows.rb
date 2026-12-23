@@ -306,7 +306,11 @@ module MB
           old = @mutex.synchronize { @routes[name] }
           put_route(name) { |r|
             r ||= plain_route(name)
-            Route.new(outs: plan.to == :keep ? r.outs : [Row.new(from: name, to: plan.to)], sends: (plan.part ? r.sends.reject { |row| plan.sends.key?(row.to) } : []) + sends.to_a + (sends ? [] : r.sends), trigger: r.trigger)
+            list = sends || r.sends
+            if plan.part # (the others stay, each in its place)
+              list = r.sends.filter_map { |row| plan.sends.key?(row.to) ? sends.find { |x| x.to == row.to } : row } | sends
+            end
+            Route.new(outs: plan.to == :keep ? r.outs : [Row.new(from: name, to: plan.to)], sends: list, trigger: r.trigger)
           }
           drop_rows((sends && old ? old.sends : []) + (plan.to != :keep && old ? old.outs : []))
           solo_rows

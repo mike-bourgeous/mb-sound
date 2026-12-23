@@ -181,6 +181,32 @@ RSpec.describe(MB::Sound::Session::Rows, :aggregate_failures) do
     end
   end
 
+  it 'saves sends beside live cables, a controller and one on a send too, and loads them to the same text' do
+    s = session(send: { one: 0.5, two: 1.0 })
+    run(s) {
+      track(:b, seq(MB::Sound::C4).n1.loop, send: { two: 0.25 }) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(500) * v.amp_env } }
+      bg :b
+    }
+    left(s, 110_000)
+    run(s) {
+      wire :'b/lp4/cutoff', :modwheel, 1.oct
+      wire :'b/lp4/cutoff', cc(74), 2.oct
+      mute :'b/lp4/cutoff/modwheel'
+      wire :'a>two', 3.hz.lfo, 0.2
+      mute :'a>one'
+      feed :one, :two, 0.5
+    }
+    left(s, 9600)
+    text = MB::Sound::GraphIO.dump(s.arrangement)
+    expect(text).to include('wire :"b/lp4/cutoff", :modwheel, 1.0.oct', 'wire :"b/lp4/cutoff", :cc74, 2.0.oct', 'mute :"b/lp4/cutoff/modwheel"',
+                            'mute :"a>one"', 'feed :one, :two, 0.5')
+    expect(text).to match(/^wire :"a>two", 3\.0?\.?hz\.lfo|^wire :"a>two", 3.*lfo/)
+    o = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    @sessions << o
+    MB::Sound::GraphIO.load(text, session: o)
+    expect(MB::Sound::GraphIO.dump(o.arrangement).lines.drop(3)).to eq(text.lines.drop(3))
+  end
+
   # What the review of knobs-m6-cables-1 found.
   describe 'while a line waits, and after it' do
     # The track lines a save has.

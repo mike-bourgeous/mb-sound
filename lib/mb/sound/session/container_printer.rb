@@ -38,17 +38,22 @@ module MB
           src ||= call.receiver if call && !call.receiver.nil? && !call.receiver.is_a?(MB::Sound::Synth)
           inputs = src ? { midi: src } : {}
 
-          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values), copies: method(:copies_hold?))
+          cables = cable_rows(knobs)
+          wires = wire_text(cables)
+          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs.merge(wires.inputs), knob_nodes: knob_nodes, values: method(:print_values), copies: method(:copies_hold?))
           @shown = Set.new.compare_by_identity
           body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
-          lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k))}" } + body
+          follows = follow_lines
+          wires.settle(body, taken: [*panel.map(&leaf), 'midi', 'clip'])
+          lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k), cables, wires)}" } + body
           # (a muted cable on the panel too: code has no muted cable, so
           # its wire and mute lines follow the block; and a panel knob's
           # member cables, which need the voice's own source the panel
           # lines above the voice can't name)
-          wires = knobs.flat_map { |k| k.cables.select { |cb| !panel.include?(k) || cb.muted? || cb.member? }.flat_map { |cb| cable_lines(k, cb) } }
-          ["track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
-           *lines.map { |l| "  #{l}" }, 'end', *wires, *follow_lines].join("\n")
+          around = panel.flat_map { |k| k.cables.select { |cb| written_around?(cb, cables, wires) } }
+          wired = wires.lines(cables.printed(wires, follows, except: around))
+          wires.named([*wires.variables, "track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
+                       *lines.map { |l| "  #{l}" }, 'end', *wired, *follows]).join("\n")
         end
 
         # A section of this sound (+rel+, :"filter" or :"lp4[1]") as the
@@ -61,8 +66,9 @@ module MB
           return nil if list.empty?
 
           turns = list.map { |e| "turn #{Name.join(@name, e.path).inspect}, #{e.knob.typed_text}" }
-          wires = list.flat_map { |e| e.knob.cables.flat_map { |cb| cable_lines(e.knob, cb) } }
-          [*turns, *wires].join("\n")
+          cables = cable_rows(list.map(&:knob))
+          wires = wire_text(cables).settle
+          [*turns, *wires.variables, *wires.lines(cables.printed(wires, turns))].join("\n")
         end
 
         # A RubyWriter +values:+ hook printing this container's cells at
@@ -91,15 +97,34 @@ module MB
         # that make them.  Statements before the graph's last expression
         # (its local variables) come first, as the console takes them.
         def player_ruby(root)
-          writer = GraphNode::Recipe::RubyWriter.new(root, values: method(:print_values))
+          cables = cable_rows(knobs)
+          wires = wire_text(cables)
+          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: wires.inputs, values: method(:print_values))
           @shown = Set.new.compare_by_identity
-          body = writer.to_s.lines(chomp: true)
+          body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
           # (the last expression starts on the last line at the left edge
           # that doesn't close a block)
           start = body.rindex { |l| l.match?(/\A[^\s#})\]]/) && !l.start_with?('end') } || 0
           body[start] = "bg #{@name.inspect}, #{body[start]}"
-          wires = knobs.flat_map { |k| k.cables.flat_map { |cb| cable_lines(k, cb) } }
-          [*body, *wires, *follow_lines].join("\n")
+          follows = follow_lines
+          wires.settle(body)
+          wires.named([*wires.variables, *body, *wires.lines(cables.printed(wires, follows)), *follows]).join("\n")
+        end
+
+        # The live cables of +list+ (knobs) as rows to print.
+        def cable_rows(list)
+          CableRows.new(list.flat_map { |k| k.cables.map { |cb| [k, cb, cb.muted?] } })
+        end
+
+        # The printer of +cables+ (CableRows) for code to paste.
+        def wire_text(cables)
+          WireText.new(cables.rows) { |node, named| GraphNode::Recipe::RubyWriter.new(node, inputs: named) }
+        end
+
+        # True for a panel knob's cable that code can write around the
+        # param (see #param_text).
+        def written_around?(cb, cables, wires)
+          !cb.muted? && !cb.member? && wires.printable?(cables.of(cb))
         end
 
         # The `turn` lines of this container's knobs that follow a node
@@ -167,7 +192,7 @@ module MB
         # `param(:cutoff, (20.0..20000.0).at(900.0), description: "...")`
         # for panel knob +k+ at its value now, around which its live cables
         # move it (`lfo.around(param(...), 1.oct)`).
-        def param_text(k, leaf)
+        def param_text(k, leaf, cables, wires)
           p = k.spec.param
           # (a following panel knob: its definition, the follow a `turn`
           # line after the block; #follow_lines)
@@ -178,37 +203,7 @@ module MB
           v = v.round if v.is_a?(Float) && v == v.round && r.is_a?(Range) && [r.begin, r.end].compact.all?(Integer)
           decl = p.with(name: leaf.to_sym, default: p.typed(v))
           text = decl.to_ruby.sub(/\Aparam /, 'param(') + ')'
-          k.cables.reject { |cb| cb.muted? || cb.member? }.reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
-        end
-
-        # A live cable on an inner cell as the `wire` line that makes it.
-        def wire_text(k, cb)
-          "wire #{k.name.inspect}, #{source_text(cb)}, #{amount_text(cb)}"
-        end
-
-        # A live cable's lines: its `wire` line, and a muted one's `mute`
-        # line after it (live knobs M4; `wire ..., on: false` would read as
-        # `wire`'s launch point).
-        def cable_lines(k, cb)
-          return [wire_text(k, cb)] unless cb.muted?
-
-          [wire_text(k, cb), "mute #{Name.join(k.name, cb.name).inspect}"]
-        end
-
-        def source_text(cb)
-          return cb.source_text if cb.respond_to?(:source_text) # (a member cable's source by name: :velocity)
-
-          GraphNode::Recipe::RubyWriter.new(GraphNode.climb_tee_tree(cb.source)).to_s.lines(chomp: true).drop_while { |l| l.start_with?('#') }.join(' ')
-        end
-
-        def amount_text(cb)
-          v = cb.amount_value
-          n = MB::Sound::RubyValue.number(v)
-          case cb.curve
-          when :pitch then "#{n}.oct"
-          when :db then "#{n}.db"
-          else n
-          end
+          k.cables.select { |cb| written_around?(cb, cables, wires) }.reduce(text) { |t, cb| wires.around(cables.of(cb), t) }
         end
 
         # The recorded call +c+ of +o+ with this container's cells' values

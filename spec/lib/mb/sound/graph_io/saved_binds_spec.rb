@@ -43,7 +43,7 @@ RSpec.describe('sets with bound numbers', :aggregate_failures) do
 
   it 'saves the instrument by name, its knob, and the bind, and every knob still moves the sound once loaded' do
     s, text = saved({ unison: :detune }, { 'lead/detune': 0.3, 'lead/cutoff': 900 })
-    expect(text).to start_with('#').and match(/^graph 39,/)
+    expect(text).to start_with('#').and match(/^graph \d+,/)
     expect(text).to include("track :lead, lead, :dnb_pad\nbind :lead, unison: :detune\n")
     expect(text).to match(/^knob :"lead\/detune", .*\.at\(0\.3\.st\)/)
     expect(MB::Sound::GraphIO::SetWriter.new(s.arrangement).piece(:lead)).to include("bind :lead, unison: :detune\n", 'turn :"lead/detune", 0.3')

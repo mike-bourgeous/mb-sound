@@ -2664,7 +2664,8 @@ module MB
         takes it out; `compare :lead` switches live cables off for a
         listen (help :inspector).  A cable belongs to the instrument it
         was wired on: another one leaves it behind (`undo` has it back),
-        the same one with other settings keeps it.
+        the same one with other settings keeps it.  A saved
+        set keeps it as its `wire` line, a muted one muted.
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
