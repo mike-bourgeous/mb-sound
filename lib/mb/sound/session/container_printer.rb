@@ -2,6 +2,18 @@ module MB
   module Sound
     class Session
       class Container
+        # What #to_ruby has printed so far: the knobs whose values its calls
+        # hold (+in_place+), and those the calls have no place for
+        # (+unplaced+; #unplaced_lines).
+        class Printed
+          attr_reader :in_place, :unplaced
+
+          def initialize
+            @in_place = Set.new.compare_by_identity
+            @unplaced = []
+          end
+        end
+
         # The code of this container's sound with its values in place (live
         # knobs M1a: `ruby :lead`, "its code: paste it into your file, run
         # it"): a designed track as the `track` block that defines it again,
@@ -14,6 +26,7 @@ module MB
         # every value as it plays now.  Returns the text, or nil when the
         # sound isn't playing or built.
         def to_ruby
+          @printed = Printed.new
           nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
           return nil if nodes.nil? || Array(nodes).empty?
           nodes = Array(nodes)
@@ -52,7 +65,9 @@ module MB
           around = panel.flat_map { |k| k.cables.select { |cb| written_around?(cb, cables, wires) } }
           wired = wires.lines(cables.printed(wires, follows, except: around))
           wires.named([*wires.variables, "track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
-                       *lines.map { |l| "  #{l}" }, 'end', *wired, *follows]).join("\n")
+                       *lines.map { |l| "  #{l}" }, 'end', *wired, *unplaced_lines, *follows]).join("\n")
+        ensure
+          @printed = nil
         end
 
         # A section of this sound (+rel+, :"filter" or :"lp4[1]") as the
@@ -98,7 +113,20 @@ module MB
           body[start] = "bg #{@name.inspect}, #{body[start]}"
           follows = follow_lines
           wires.settle(body)
-          wires.named([*wires.variables, *body, *wires.lines(cables.printed(wires, follows)), *follows]).join("\n")
+          wires.named([*wires.variables, *body, *wires.lines(cables.printed(wires, follows)), *unplaced_lines, *follows]).join("\n")
+        end
+
+        # The `turn` lines of values the printed calls have no place for
+        # (#print_values_of), and of turned cells whose nodes a call made
+        # inside its own (a stereo lp4's filters, `saw.adsr(...)`'s
+        # envelope), which the writer never prints by themselves; a
+        # following knob has its own line.
+        def unplaced_lines
+          inside = knobs.select { |k|
+            c = k.cell
+            c&.container.equal?(self) && c.literal? && !@printed.in_place.include?(k) && c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric) && !same?(k.latest_value, c.written)
+          }
+          (@printed.unplaced | inside).reject(&:follow_source).map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
         end
 
         # The live cables of +list+ (knobs) as rows to print.
@@ -219,7 +247,20 @@ module MB
           o.declared.each_value do |d|
             next if d.option?
             v = print_value(o, d.name) or next
-            place = d.place
+            # (a filter object given whole holds its settings itself)
+            place = args.first.is_a?(MB::Sound::Filter) ? nil : d.place_in(c.name)
+            if place.nil?
+              # (this call has no place for it: `filter(:lp4, ...)`'s drive)
+              next placed!(o, d.name, v, v) if same?(v, o.cell_of(d.name).cell.written)
+              @printed&.unplaced&.push(o.cell_of(d.name))
+              next
+            end
+            if d.instead_of && kwargs.key?(d.instead_of) && !kwargs.key?(place)
+              # (the code said it another way, lp4's `quality: 3`: it stands
+              # until the value changes)
+              next placed!(o, d.name, v, v) if same?(v, o.cell_of(d.name).cell.written)
+              kwargs.delete(d.instead_of)
+            end
             if place.is_a?(Integer)
               if args.length > place
                 next placed!(o, d.name, v, v) if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
@@ -306,6 +347,7 @@ module MB
           slot = n.instance_variable_get(:@slot_cells)&.[](name)
           if slot
             k, f, exposed, w = slot
+            @printed&.in_place&.add(k)
             return nil unless k.cell&.container.equal?(self) || k.cell.nil?
             v = (@defined || k.follow_source) && k.cell ? k.cell.defined : k.latest_value
             return nil unless v.is_a?(Numeric)
@@ -437,6 +479,7 @@ module MB
           k = o.cell_of(name) or return nil
           c = k.cell
           return nil unless c&.container.equal?(self) && c.kind != :panel
+          @printed&.in_place&.add(k)
           # (a knob following a node prints its definition here and the
           # follow as a `turn` line after the code: #follow_lines)
           return k.latest_value unless @defined || k.follow_source

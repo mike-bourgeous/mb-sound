@@ -23,10 +23,12 @@ module MB
         # Filter::FourPole), a cell in the kernel's live-drive mode, kept at
         # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
         # keeps a live drive.
+        # `filter(:lp4, ...)` makes one too, its type first and the cutoff by
+        # keyword; it takes no drive.
         include Declared
-        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: 0, description: 'Cutoff frequency'
-        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
-        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: { nil => 0, filter: :cutoff }, description: 'Cutoff frequency'
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, instead_of: :quality, description: 'Resonance (1 at the edge of self-oscillation)'
+        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0, place: { nil => :drive, filter: nil },
           description: 'Saturation at about the same level (0 linear)',
           read: -> { @drive || @filter.drive.to_f },
           write: ->(node) {

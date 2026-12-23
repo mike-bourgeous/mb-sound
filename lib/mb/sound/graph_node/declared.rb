@@ -51,9 +51,14 @@ module MB
           # Where the DSL call that makes the node takes this parameter: an
           # argument index (lp4's cutoff, 0) or a keyword (its resonance:),
           # so a container prints its values in place (Session::Container#to_ruby).
+          # A node several calls make says it by call (#place_in).
           attr_reader :place
 
-          def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil)
+          # Another keyword that says this parameter (lp4's quality:, a
+          # resonance by its Q), or nil: a changed value takes its place.
+          attr_reader :instead_of
+
+          def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil, instead_of: nil)
             raise ArgumentError, "Unknown tier #{tier.inspect} (#{TIERS.join(', ')})" unless TIERS.include?(tier)
             raise ArgumentError, "Unknown role #{role.inspect} (#{ROLES.join(', ')})" unless ROLES.include?(role)
             @name = name
@@ -67,6 +72,7 @@ module MB
             @description = description
             @options = options
             @place = place || name
+            @instead_of = instead_of
             @param = nil
           end
 
@@ -91,6 +97,16 @@ module MB
 
           private def build(d)
             MB::Sound::Param.declare(@name, d, description: @description, **@options)
+          end
+
+          # Where call +word+ takes this parameter (#place; `filter(:lp4,
+          # cutoff: 800)` takes by keyword what `lp4(800)` takes first): a
+          # Hash place says it by word (nil: this call has no place for it,
+          # and a turned value prints as a line of its own), its nil key
+          # the rest.
+          def place_in(word)
+            return @place unless @place.is_a?(Hash)
+            @place.key?(word) ? @place[word] : @place.fetch(nil, @name)
           end
 
           def option? = @kind == :option
@@ -120,7 +136,13 @@ module MB
           shown = MB::Sound::RubyValue.text(v) || v.inspect
           d = node.declared[name]
           word = Session::Container.word_of(node)
-          made = d&.place.is_a?(Integer) ? "#{word}'s argument #{d.place + 1}" : "#{word}(..., #{name}: #{shown})"
+          # (the call as typed, where it takes its settings its own way:
+          # `filter(:lp4, cutoff: 500)`)
+          typed = Recipe.record_of(node)&.call&.name
+          typed = word.to_sym unless d&.place.is_a?(Hash) && d.place.key?(typed)
+          place = d&.place_in(typed)
+          word = typed.to_s
+          made = place.is_a?(Integer) ? "#{word}'s argument #{place + 1}" : "#{word}(..., #{name}: #{shown})"
           at = node.respond_to?(:container_path) && node.container_path
           live = if at
                    "turn #{Session::Name.join(at, name).inspect}, #{shown}"
@@ -137,12 +159,12 @@ module MB
           # Proc returning one.
           # +options+ go to the Param (+clamp: false+ for times that may
           # be 0 on an exponential range).
-          def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, place: nil, **options)
+          def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, place: nil, instead_of: nil, **options)
             Declared.classes << self unless Declared.classes.include?(self)
             own_declared[name] = Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
               reader: read || default_reader(name), writer: write || default_writer(name), description: description,
-              options: options, place: place
+              options: options, place: place, instead_of: instead_of
             )
           end
 
