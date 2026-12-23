@@ -60,6 +60,8 @@ RSpec.describe('Seeking back while a one-shot clip rings') do
     'two envelopes on one gate' => proc { |v| v.env(0.01, 0.1, 0.5, 0.5, gate: v.gate) * 0.3 + v.env(0.01, 0.2, 0.2, 0.5, gate: v.gate) * 0.3 },
     'a voice that sleeps' => proc { |v| (v.env(0.01, 0.1, 0.5, 0.5) * 0.5).proc { |x| x } },
     'a voice with a filter' => proc { |v| (v.hz.saw * v.env(0.01, 0.1, 0.5, 0.5)).lp4(900, resonance: 0.5) },
+    'an oversampled voice' => proc { |v| (v.hz.saw * v.env(0.01, 0.1, 0.5, 0.5)).softclip.oversample(2) },
+    'a voice with an LFO in time' => proc { |v| v.hz.saw.lp4(1.n8.lfo.at(300..900)) * v.env(0.01, 0.1, 0.5, 0.5) },
     'a struck voice' => proc { |v| v.trigger.ping(v.hz.freq, decay: 0.5) },
   }.each do |name, voice|
     it "plays #{name} again" do
@@ -75,6 +77,52 @@ RSpec.describe('Seeking back while a one-shot clip rings') do
     stub_const('MB::Sound::Notes::Node::TAIL_SECONDS', 0.1)
     sound = -> { clip.synth(voices: 4, &envelope) }
     expect(play(sound.(), before: 62, jump: jumps['seek 0'])[1].abs.max).to be >= play(sound.())[1].abs.max * 0.99
+  end
+
+  # Read by nobody while a note of 4 s rings on: all but that voice rest.
+  {
+    'a filtered voice' => proc { |v, i| (v.hz.saw * v.env(0.01, 0.1, 0.5, i == 0 ? 4 : 0.1)).lp4(900) },
+    'an oversampled voice' => proc { |v, i| (v.hz.saw * v.env(0.01, 0.1, 0.5, i == 0 ? 4 : 0.1)).softclip.oversample(2) },
+    'a voice with an LFO in time' => proc { |v, i| v.hz.saw.lp4(1.n8.lfo.at(300..900)) * v.env(0.01, 0.1, 0.5, i == 0 ? 4 : 0.1) },
+    'a voice that settles at an offset' => proc { |v, i| v.hz.saw * v.env(0.01, 0.1, 0.5, i == 0 ? 4 : 0.1) + 0.05 },
+  }.each do |name, voice|
+    it "#{name} rests once the clip is done with it" do
+      synth = clip.synth(voices: 8, spares: 0, &voice)
+      100.times { synth.sample(800) }
+      expect((0...8).count { |i| synth.asleep?(i, nil) }).to eq(7)
+    end
+  end
+
+  # (with every voice at rest, a block over a grid point stopped at it)
+  it 'keeps its time in the tail, in blocks of any size' do
+    [367, 800, 2048].each do |size|
+      MB::Sound.rewind
+      synth = clip.synth(voices: 4, tail: 3, &envelope)
+      n = 0
+      n += synth.sample(size).length while n < 120_000
+      expect((synth.stream_time * 48000).to_i).to eq(n), "blocks of #{size}"
+    end
+  end
+
+  # (a swap jumps inside the read: voices woke and rested again in that block)
+  it 'plays every note of a clip swapped in while voices rest' do
+    [256, 800, 2048].each do |size|
+      MB::Sound.rewind
+      source = MB::Sound::MIDI::ClipSource.new(clip, transport: MB::Sound::Sequence::Transport.new)
+      synth = MB::Sound.synth(MB::Sound::MIDI::Stream.new(source), voices: 4, &envelope)
+      out = []
+      pos = 0
+      while pos < 96_000
+        if pos >= 40_000 && source.clip.equal?(clip)
+          source.swap_clip(MB::Sound.seq(MB::Sound::C4.n16, MB::Sound.rest.n4, MB::Sound::E4.n16, MB::Sound.rest.n1), time: 0.45r)
+        end
+        out << synth.sample(size).dup
+        pos += size
+      end
+      sound = SpecBuffers.join(out)
+      # (at 0.9 s, and its second note 0.625 s later)
+      [43_200, 73_200].each { |f| expect(sound[f...(f + 6000)].abs.max).to be > 0.3, "blocks of #{size}, frame #{f}" }
+    end
   end
 
   it 'stays over, and its player leaves, when nothing seeks' do
