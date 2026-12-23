@@ -570,6 +570,7 @@ module MB
           # The knob's (see Knob#plan_param_state), or this reader's own copy of
           # it (#by_name!).
           def plan_param_state
+            return nil if @home && @knob.in_voices? && !@by_name # (the voice's copy: asked in Ruby)
             @by_name ? @by_name.state : @knob.plan_param_state
           end
 
@@ -960,6 +961,7 @@ module MB
         # e.g. when a knob is defined again.  +options+ as for Spec.
         def respec(**options)
           @spec = @spec.respec(**options)
+          Session::Container::Run.wires_changed! if @in_voices
           # (ramps in progress move in the new scale)
           [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
           if options.key?(:cc) || options.key?(:bits)
@@ -979,6 +981,7 @@ module MB
           @lock.synchronize {
             @spec = spec
             [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
+            Session::Container::Run.wires_changed! if @in_voices
             next unless @deliveries
             @delivered = nil # (another list's nodes may follow it now: #takes_list?)
             wake
@@ -1207,7 +1210,7 @@ module MB
 
           poll_follows(frame) if @follows
           out = read(frame, count)
-          if out.is_a?(Numo::NArray) || @follows || @in_voices
+          if out.is_a?(Numo::NArray) || @follows
             # (a reader following a member cable's map node until it fuses
             # is read in Ruby: Reader#follow!)
             @param_state[0] = 0

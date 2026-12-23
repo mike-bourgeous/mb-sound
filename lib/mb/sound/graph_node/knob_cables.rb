@@ -293,8 +293,9 @@ module MB
           b = @cables&.reject(&:member?)
           if Session::Container::Run.enabled
             b = b&.map { |c| c.is_a?(Session::Container::Wire) ? @session.placed(c) : c }
+            was = @in_voices
             @in_voices = !!@cables&.any? { |c| c.is_a?(Session::Container::Wire) && c.member? }
-            @param_state[0] = 0 if @in_voices # (plans ask its readers: Reader#home)
+            Plan.settings_changed! if was != @in_voices # (plans ask its readers in Ruby: Reader#plan_param_state)
             Session::Container::Run.wires_changed!
           end
           @broadcast = b.nil? || b.empty? ? nil : b

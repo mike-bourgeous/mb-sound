@@ -37,8 +37,13 @@ module MB
             attr_reader :wire_changes
 
             def wires_changed! = @wire_changes += 1
+
+            # Whether a voice's plan runs what the voice holds (Fused; off by
+            # default: MB_SOUND_CONTAINERS=fused in the environment).
+            attr_accessor :fused
           end
-          self.enabled = ENV['MB_SOUND_CONTAINERS'] == '1'
+          self.enabled = %w[1 fused].include?(ENV['MB_SOUND_CONTAINERS'])
+          self.fused = ENV['MB_SOUND_CONTAINERS'] == 'fused'
           self.over = :hold
           @wire_changes = 0
 
@@ -172,14 +177,38 @@ module MB
 
           def clock_frame = @holder.frame_here
 
+          # True if it has run up to its container's frame +frame+ and can go on
+          # from there.
+          def in_step?(frame) = @next_frame == frame && !@over
+
+          # It ran up to frame +frame+ as steps of a plan (Fused).
+          def at_frame(frame) = @next_frame = frame
+
+          # True if something in it follows the timeline.
+          def timeline? = !@timeline.empty?
+
+          # After a seek, what follows the timeline goes on from where that is.
+          def follow_seek
+            follow_timeline if @generation != @holder.generation_here
+          end
+
+          # Plan layer: its node's value, the last sample kept (see #finished).
+          def plan_describe(p)
+            v = p[@node]
+            v = v.real if v.complex?
+            p.keep_last(v, self, :@value)
+            v
+          end
+
           # Computes the container's frames [+frame+, +frame+ + +count+).
           def run(frame, count)
+            @holder.from_ruby
             if @next_frame.nil?
               @holder.join_notes(@notes)
               @next_frame = frame
               follow_timeline
-            elsif @generation != @holder.generation_here
-              follow_timeline
+            else
+              follow_seek
             end
             read_locked(frame, count)
           end
@@ -318,13 +347,14 @@ module MB
 
           def on=(v)
             @on = !!v
+            Run.wires_changed!
           end
 
           def muted? = @muted
 
           def muted=(v)
             @muted = !!v
-            @on = !@muted
+            self.on = !@muted
           end
 
           def amount_value = @amount.is_a?(GraphNode::Knob) ? @amount.latest_value : @amount
@@ -378,6 +408,17 @@ module MB
             super
           end
 
+          # True unless it fades on or off.
+          def settled? = @level == (@wire.on? ? 1.0 : 0.0)
+
+          # Plan layer: Value +base+ moved by it, in #apply's float steps.
+          def plan_steps(p, base)
+            t = p[@held] * (@amount.is_a?(Numeric) ? @amount.to_f : p[@amount])
+            return base + t if @curve == :linear
+            t = t * GraphNode::MapNode::DB_OCTAVES if @curve == :db
+            (p.fill(2.0) ** t) * base
+          end
+
           # Ends a fade at once: nothing heard it (the voice slept).
           def settle! = @level = @wire.on? ? 1.0 : 0.0
 
@@ -414,6 +455,8 @@ module MB
             @readers = []
             @knobs = {}.compare_by_identity
             @notes = nil
+            @fused = @asked = @job = nil # (container_fused.rb)
+            @by_plan = false
           end
 
           def sample_rate = @synth.sample_rate
@@ -451,7 +494,9 @@ module MB
             catch_up if @slept > 0
             @frame_here = @next_here
             @next_here += count
+            return if @fused && by_plan(count)
             run_held(@frame_here, count)
+            ask_for_plan if Run.fused
           end
 
           # The voice sleeps through +count+ frames; +wakes+ if it plays the
@@ -481,6 +526,7 @@ module MB
           private :catch_up
 
           def rate_changed
+            @fused = @asked = nil
             @held&.each_value(&:rate_changed)
             @knobs.each_value(&:rate_changed)
           end
@@ -525,14 +571,34 @@ module MB
 
           def rate_changed = @base.sample_rate = @sample_rate = @voice.sample_rate
 
+          # (see Source#at_frame)
+          def at_frame(frame) = @next_frame = frame
+
+          # What moves it here: a Placed for each wire.
+          def placed = @knob.wires_in(@voice).map { |w| @voice.placed(w) }
+
+          # Plan layer: the sound's knob moved by the voice's cables, in the
+          # float steps of Knob::Kept#with_cables.
+          def plan_describe(p)
+            v = p.param(@base, complex: false)
+            list = placed.select(&:active?)
+            return v if list.empty?
+            v = list.reduce(v) { |b, x| x.plan_steps(p, b) }
+            spec.clamp? ? p.clip(v, range.begin, range.end) : v
+          end
+
+          # (the fast 2 ** x, as Cable#apply: Plan::Op::Pow)
+          def fast_power_base = true
+
           def range = @knob.range
           def spec = @knob.spec
           def clock_frame = @voice.frame_here
 
           def read(frame, count)
+            @voice.from_ruby
             if @version != Run.wire_changes
               @version = Run.wire_changes
-              list = @knob.wires_in(@voice).map { |w| @voice.placed(w) }
+              list = placed
               @broadcast = list.empty? ? nil : list
             end
             read_locked(frame, count)
@@ -629,6 +695,7 @@ module MB
       def position_here = @span.pos
       def generation_here = @generation
       def join_notes(_nodes) = nil
+      def from_ruby = nil
 
       # What +source+ (of the Session, or of a voice) has in common with
       # another, or with a graph that plays or waits to, is a thing of its own,
