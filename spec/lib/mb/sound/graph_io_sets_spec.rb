@@ -87,6 +87,63 @@ RSpec.describe('set documents', :aggregate_failures) do
     text.sub(/saved: "[^"]*"/, '')
   end
 
+  # (a set with such a knob saved, and then didn't load)
+  it 'loads a knob whose range is two notes' do
+    s = session
+    doc = MB::Sound::GraphIO.load("graph 37, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    expect(doc).not_to be_nil
+    expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
+  end
+
+  # Every kind of knob a header line can print, as defined and turned to a
+  # number that isn't round: saved, loaded, and saved again.
+  describe 'a knob of any kind' do
+    n = MB::Sound
+    knobs = {
+      'notes' => [(n::C2..n::C4).at(200.hz), (n::Bb2..n::Gb4).at(200.hz), (n::Cs2..n::Fs4).at(n::A3), (n::C2..2000.hz).at(200.hz), [200.hz, { range: n::C2..n::C4 }]],
+      'Hz' => [(100.hz..8000.hz).at(1234.56789.hz), (0.1.hz..20.hz).at(Math::PI.hz)],
+      'dB' => [(-60.db..0.db).at(-12.db), (-60.db..6.db).at(-7.3.db), (-24.db..24.db).at(0.db), -12.db],
+      'tempo lengths' => [(1.n16..1.n4).at(1.n8), (1.n32..2.bars).at(3.n8), (1.n16..1.n4).at(1.n8.triplet), 1.n4],
+      'seconds' => [(1.ms..500.ms).at(20.ms)],
+      'intervals' => [(-1.oct..1.oct).at(0.5.oct), (0.oct..4.oct).at(1.7.oct), (-12.semitones..12.semitones).at(7.semitones)],
+      'plain numbers' => [0.2, 1.0 / 3, (0.0..1.0).at(0.1 + 0.2), [1e-7, { range: 0.0..1e-6 }], [123456789.123, { range: 0.0..1e9 }], [-0.5, { range: -1.0..1.0 }],
+                          [500.5, { range: 100..900 }], [100, { range: 100..900 }], [900, { range: 100..900 }]],
+      'whole steps' => [(0..1).at(0), (0..1).at(1), (1..8).at(3), [4, { range: 1..8 }]],
+      'options' => [[500, { range: 100..900, curve: :exp }], [0.3, { unit: 'x' }], [0.3, { step: 0.05 }], [0.3, { smooth: 0 }], [0.3, { smooth: 0.25 }],
+                    [0.3, { cc: 74 }], [0.3, { cc: 20, bits: 7 }], [0.3, { cc: [1, 33], takeover: :jump }], [0.3, { cc: { nrpn: 151 } }], [0.3, { cc: { rpn: 0 } }]],
+      'phases' => [(0.cycles..1.cycles).at(0.25.cycles), (0.radians..3.radians).at(1.radians)]
+    }
+
+    facts = ->(k) {
+      sp = k.spec
+      { range: [sp.range.begin, sp.range.end].map { |x| MB::Sound::Param.magnitude(x).to_f }, curve: sp.curve, unit: sp.unit, type: sp.param.type, step: sp.step, steps: k.steps?,
+        smooth: sp.smooth, takeover: sp.takeover, cc: k.cc, bits: k.bits }
+    }
+
+    define_method(:dump) { |s| within(s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'knobs') } }
+
+    knobs.each do |kind, list|
+      it "saves and loads the same: #{kind}" do
+        pending 'a phase prints its radians as cycles (Param.retype), out of its range' if kind == 'phases'
+        list.product([nil, 0.37]).each do |(value, options), turned|
+          a, b = session, session
+          k = a.knob(:k, value, **(options || {}))
+          k.set(k.spec.value(turned), frame: a.frame, smooth: 0) if turned
+          a.process_buffer
+          text = dump(a)
+          line = text[/^knob :k.*/]
+          MB::Sound::GraphIO.load(text, session: b)
+          b.process_buffer
+          loaded = b.knob_named(:k)
+          expect(facts.(loaded)).to eq(facts.(k)), line
+          expect(loaded.latest_value).to be_within(1e-9 * [k.latest_value.abs, 1e-3].max).of(k.latest_value), line
+          expect(dump(b)[/^knob :k.*/]).to eq(line)
+          [a, b].each(&:close)
+        end
+      end
+    end
+  end
+
   # knobs fixes 2: in a track's build sums are strips, and an offset added
   # after a strip's wires printed as `+ 0` (the writer read a Mixer's
   # constant), so re-saving night_bus and tunnel_vision lost `sig4 + 1` and
