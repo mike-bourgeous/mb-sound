@@ -128,7 +128,7 @@ module MB
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
         # (a parameter's path is no track's name, whatever is wired there)
         path = name.is_a?(Symbol) && name.to_s.include?('/') && !stream.nil? && !Session.current.arrangement.tracks.key?(name)
-        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
+        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || stream.is_a?(Session::Container::PerVoice) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
           return session_command(nil, label: "wire #{name.inspect}", knobs: true) { |s, t| s.wire_param(name, stream, amount, curve: curve, start_time: t) }
         end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))

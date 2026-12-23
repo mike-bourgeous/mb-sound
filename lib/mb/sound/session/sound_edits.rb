@@ -247,36 +247,48 @@ module MB
 
             source = :"cc#{source.number}"
           end
-          return wire_member(path, source, amount, curve: curve, start_time: start_time, keep: keep, loaded: loaded) if source.is_a?(Symbol)
+          per_voice = nil
+          if Container::Run.enabled
+            per_voice = source.is_a?(Symbol) && GraphNode::Knob::MemberCable.source(source) ? Container::PerVoice.named(source) : (source if source.is_a?(Container::PerVoice))
+          end
+          return wire_member(path, source, amount, curve: curve, start_time: start_time, keep: keep, loaded: loaded) if source.is_a?(Symbol) && per_voice.nil?
+          source = per_voice || source
 
           # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
           # range's center and the cable's amount is half its span, as in
           # code; ux-test of live knobs M1a)
-          ends = GraphNode.climb_tee_tree(source) if amount.nil? && source.respond_to?(:sample)
+          ends = GraphNode.climb_tee_tree(source) if amount.nil? && source.respond_to?(:sample) && !per_voice
           if ends.is_a?(GraphNode::MapNode) && ends.spelling == :at && ends.base.is_a?(Numeric) && ends.amount.is_a?(Numeric)
             center = ends.base
             source = ends.source
             amount = ends.curve == :pitch ? ends.amount.oct : ends.amount
           end
           raise ArgumentError, "wire #{path.inspect}: give the source (a graph node: an LFO, an envelope) and an amount (wire #{path.inspect}, 0.3.hz.lfo, 1.oct), " \
-                               "or its ends (wire #{path.inspect}, 0.3.hz.lfo.at(400.hz..1600.hz))" unless source.respond_to?(:sample) && !amount.nil?
+                               "or its ends (wire #{path.inspect}, 0.3.hz.lfo.at(400.hz..1600.hz))" unless (source.respond_to?(:sample) || per_voice) && !amount.nil?
 
           k = param_knob(path)
           curve = GraphNode::MapNode.curve_of(amount, curve)
           amt = GraphNode::MapNode.operand(amount, 'amount')
           raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
 
-          word = Container.source_word(source)
+          voices = per_voice && voices_reading(k)
+          word = per_voice ? per_voice_word(path, source, voices) : Container.source_word(source)
           n = 0
           n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", (landing_by(start_time) if loaded || for_now?(start_time)))
           cname = n == 0 ? word : "#{word}[#{n}]"
           had = knob_named(Name.join(k.name, "#{cname}.amount"))
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
-          src = source
-          if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate
-            src = source.resample(k.sample_rate) rescue source
+          if Container::Run.enabled
+            cable = Container::Wire.new(knob: k, name: cname, source: source, amount: amount_knob || amt, curve: curve)
+            cable.prepare!(per_voice ? voices : [self])
+            say_idle_oversampling(held_source(source).graph, path) unless per_voice
+          else
+            src = source
+            if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate
+              src = source.resample(k.sample_rate) rescue source
+            end
+            cable = GraphNode::Knob::Cable.new(name: cname, source: src, origin: source, amount: amount_knob || amt, curve: curve)
           end
-          cable = GraphNode::Knob::Cable.new(name: cname, source: src, origin: source, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             note_made_knobs([amount_knob.name]) if amount_knob && !had
@@ -284,6 +296,18 @@ module MB
           }
           Name.join(k.name, cname)
         end
+
+        # The voices (Container::Voice) that read knob +k+.
+        def voices_reading(k) = member_lanes(k).call.map { |_, _, stream, _, synth| synth.voice(stream.index) }.uniq(&:__id__).each { |v| v.session_here = self }
+        private :voices_reading
+
+        # The name of a cable from +source+ (a Container::PerVoice).
+        def per_voice_word(path, source, voices)
+          raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: no voice reads #{path.inspect} directly (a source in the voices patches into a track's voices)" if voices.empty?
+          text = source.inspect
+          text.start_with?(':') ? text.delete_prefix(':') : Container.source_word(Container::PerVoice.of(source, voices[0]))
+        end
+        private :per_voice_word
 
         # A live member-to-member cable (live knobs M4; see
         # GraphNode::Knob::MemberCable): per-note source +word+ (:velocity,
@@ -419,6 +443,7 @@ module MB
           prefix = "#{name}/"
           waiting = knobs.each_value.flat_map { |k| k.name.to_s.start_with?(prefix) ? k.waiting_cables : [] }
           list = (track_cables(name).map(&:last) + waiting).uniq(&:__id__).select(&:member?)
+          list.reject! { |cb| cb.is_a?(Container::Wire) } # (a voice holds what it has of them, and goes with it)
           return if list.empty?
 
           held = held_synths
@@ -485,7 +510,7 @@ module MB
                 end
               end
             end
-            k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [*l.root, l.stream, l.rate, l.synth] } }
+            k.cables.each { |cb| cb.member? && !cb.is_a?(Container::Wire) && cb.lanes.each { |l| out << [*l.root, l.stream, l.rate, l.synth] } }
             out.uniq { |node, pname, *_| [node.__id__, pname] }
           }
         end

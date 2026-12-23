@@ -105,6 +105,9 @@ module MB
           @want = nil
           @direct = nil
           @direct_stale = false # (see #refresh_direct)
+          @holder = nil # (whose list the program has the steps of: held_steps.rb)
+          @other = nil
+          @by_steps = @on_steps = false # (which program the holder asks for, and which is in)
           @via_shared = nil
           @out_class = nil
           @out = nil
@@ -182,6 +185,7 @@ module MB
           @described = {}
           @boundaries = {}
           @consumers = {}
+          @holder&.sources&.each { |x| resolve(b, x, @root, false) } # (its list first, in order)
           if @multi
             outputs = b.describe_outputs(@root)
             output = outputs[0]
@@ -196,6 +200,7 @@ module MB
           # whole fm_bass lane set in one buffer, 0.25-0.55 M objects)
           unless @non_tee.empty?
             first, *rest = @non_tee
+            raise Unsupported.new(*first) if @holder
             rest.each { |n, why| @installation.unsupported!(n, why) }
             raise Unsupported.new(*first)
           end
@@ -251,6 +256,8 @@ module MB
           @program
 
         rescue Unsupported => e
+          return @program = nil if @holder # (its holder runs it from Ruby)
+
           @program = nil
           @kernel_stateful = nil
           @installation.unsupported!(e.node, e.message)
@@ -278,6 +285,7 @@ module MB
         # Asks for a recompile before the next block (a node's settings
         # changed; see Plan.changed).  Safe to call from another thread.
         def recompile
+          @other = nil unless @on_steps # (its steps' settings may be old)
           @recompile = true
         end
 
@@ -435,9 +443,11 @@ module MB
 
           if @recompile
             @recompile = false
+            use_steps(false) if @on_steps
             @program = nil
           @kernel_stateful = nil
           end
+          use_steps(@by_steps) unless @by_steps == @on_steps
 
           unless @program || compile
             @result = @installation.stale? ? root_sample(count) : run_unfused(count)
@@ -457,6 +467,12 @@ module MB
               f = feeders[k]
               k += 1
               next unless f.plan_finished?(count)
+
+              if @holder
+                # (an end is the holder's own to handle, from Ruby)
+                drop_steps
+                return prepare(count, in_group: in_group)
+              end
 
               # Every feeder finished in this block leaves at once, in one
               # rebuild (render-rebuild-1: the four envelopes of an fm_bass
@@ -491,6 +507,12 @@ module MB
           end
 
           gathered = gather(count)
+          if @holder && !gathered.is_a?(Integer)
+            # (this block from Ruby, on the inputs already read, and those to come)
+            @result = replay_unfused(count)
+            drop_steps
+            return :done
+          end
           if gathered.equal?(:ended)
             tails = @members.select { |m| m.respond_to?(:plan_tail?) && m.plan_tail? }
             unless tails.empty?
@@ -533,7 +555,7 @@ module MB
           i = 0
           while i < @param_ops.length
             c = @param_ops[i].constant
-            @param_states[i] = c.plan_param_state if @param_states[i]
+            @param_states[i] = c.plan_param_state if !@param_ops[i].dst.complex? && c.respond_to?(:plan_param_state)
             i += 1
           end
         end
@@ -693,6 +715,7 @@ module MB
         # everything else as boundary inputs.
         def resolve(b, handle, consumer, force_boundary, optional = false)
           node = Plan.origin(handle)
+          node = @holder.node_here(node) if @holder
           if !force_boundary && @member_set.key?(node) && !node.equal?(@root)
             v = @described[node]
             unless v

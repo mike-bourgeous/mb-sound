@@ -94,7 +94,8 @@ module MB
         def plan_feed_events(count, from, to, events, ended)
           chase = take_chase(to)
 
-          unless events.empty? && chase.nil? && plan_steady(count)
+          @plan_held = events.empty? && chase.nil? && plan_steady(count) # (see #plan_quiet?)
+          unless @plan_held
             step(count)
             rec = (@plan_recorder ||= Plan::Recorder.new(plan_event_list)).start(count)
             render(rec, items(events, chase, from, @rate_r, count))
@@ -104,6 +105,20 @@ module MB
           @tail += count if ended
           end_on_grid(nil, from, to, count) if ends_graph?
           nil
+        end
+
+        # True if a block without events after the one just fed would record
+        # the same again (FeedGroup's quiet blocks): the output holds, no
+        # chase waits, and the smoother has started and has no jump.
+        def plan_quiet?
+          @plan_held && @pending_chase.nil? && !@carried && (@smoother.nil? || (plan_jumps.empty? && !@smoother.plan_unstarted? && @smoother.sample_rate == @sample_rate))
+        end
+
+        # Moves on over a quiet block of +count+ samples, to stream time +to+.
+        def plan_pass(to, count)
+          @reader.cursor = to
+          follow_smoothing if @smooth_follow
+          @frames_read += count if ends_graph?
         end
 
         # The reader, stream, and sample rate a FeedGroup uses (for
@@ -119,7 +134,7 @@ module MB
         # Groups +feeders+ (Notes nodes in one region) by stream and sample
         # rate into FeedGroups (see Plan::Region).
         def self.plan_group(feeders)
-          feeders.group_by { |n| [n.plan_stream.__id__, n.sample_rate] }.values.map { |g| g.length > 1 ? FeedGroup.new(g) : g[0] }
+          feeders.group_by { |n| [n.plan_stream.__id__, n.sample_rate] }.values.map { |g| FeedGroup.new(g) }
         end
 
         # Reads the next +count+ samples' events without making a buffer
@@ -385,6 +400,7 @@ module MB
         def initialize(nodes)
           @plan_nodes = nodes
           @lead = nodes[0]
+          @quiet = nil # ([stream time, samples, stream generation] a quiet block ended at)
         end
 
         def plan_finished?(count)
@@ -400,6 +416,19 @@ module MB
           from = reader.cursor
           to = @lead.plan_stream.advance(from, count, @lead.sample_rate)
           events = reader.events(from, to)
+          # A block without events after one that left every node holding: what
+          # they recorded stands, and only their places move
+          quiet = @quiet
+          if quiet && events.empty? && quiet[1] == count && quiet[0] == from && quiet[2] == reader.generation
+            i = 0
+            while i < @plan_nodes.length
+              @plan_nodes[i].plan_pass(to, count)
+              i += 1
+            end
+            quiet[0] = to
+            return nil
+          end
+
           i = 1
           while i < @plan_nodes.length
             @plan_nodes[i].plan_reader.cursor = to
@@ -416,6 +445,7 @@ module MB
             node.plan_feed_events(count, from, to, ev, ended)
             i += 1
           end
+          @quiet = events.empty? && !ended && @plan_nodes.all? { |n| n.plan_quiet? } ? [to, count, reader.generation] : nil
           nil
         end
 
@@ -540,6 +570,14 @@ module MB
           @tail += count if ended
           end_on_grid(nil, from, to, count) # (counts frames, as #sample does)
           nil
+        end
+
+        # (a block without events holds its gate and velocity: see Node)
+        def plan_quiet? = @pending_chase.nil? && !@carried
+
+        def plan_pass(to, count)
+          @reader.cursor = to
+          @frames_read += count
         end
 
         class Port

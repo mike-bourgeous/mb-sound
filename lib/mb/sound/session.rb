@@ -30,6 +30,8 @@ require_relative 'session/voice_lanes'
 require_relative 'session/shared_lane'
 require_relative 'session/old_names'
 require_relative 'session/copies'
+require_relative 'session/container_run'
+require_relative 'session/container_fused'
 require_relative 'session/container_printer'
 require_relative 'session/wire_text'
 require_relative 'session/cable_rows'
@@ -498,6 +500,8 @@ module MB
         @plan_deferral = nil # (see #plan_deferral)
         @plan_rebuilds = nil # (see #plan_rebuilds)
         @generation = @transport.generation
+        @held = @placed = @running = @running_version = nil # (what `wire` lines hold: Container::Run)
+        @knob_frame = nil
         @scheduler = Scheduler.new(self, realtime: realtime, raise_errors: raise_errors)
 
         init_changes
@@ -821,8 +825,11 @@ module MB
         read_by_name(found, container ? container.name : name) # (knobs of other tracks' sounds)
         note_file_readers(found)
         adopt_clocks(playable.nodes) # graph documents' clocks too (see Clocks#adopt_clocks)
+        # (sounds that `wire` lines hold: the graph ends where it listens to one)
+        found = graph_nodes(nodes) if Container::Run.enabled && with_render_lock { listen_to_held(nodes) }
         input = MB::Sound::GraphNodeInput.new(nodes)
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
+        say_idle_oversampling(found, name) if Container::Run.enabled
         timeline_nodes = found.grep(Sequence::TimelineNode).uniq
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),

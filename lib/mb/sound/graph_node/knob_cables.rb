@@ -79,10 +79,10 @@ module MB
           # knob's span) by this cable over +count+ samples starting at
           # +frame+, returning an SFloat (written into +out+).
           def apply(out, base, frame, count)
-            s = @source.sample(count)
+            s = source_values(frame, count)
             n = count
             s = s.real if s.is_a?(Numo::SComplex) || s.is_a?(Numo::DComplex)
-            amt = @amount.is_a?(Knob) ? @amount.read(frame, count) : @amount
+            amt = @amount.is_a?(Numeric) ? @amount : @amount.read(frame, count)
             t = (@buf = (@buf&.length == n ? @buf : Numo::SFloat.zeros(n)))
             # (a source that ended moves the knob no further: its part is 0)
             t.fill(0)
@@ -141,6 +141,9 @@ module MB
             node.sources.each_value { |s| catch_up_from(s, seen) }
           end
           private :catch_up_from
+
+          # (Session::Container::Placed reads what its container kept)
+          private def source_values(_frame, count) = @source.sample(count)
 
           # False: a broadcast cable moves the knob's own value, every
           # reader the same (Knob::MemberCable moves each member's).
@@ -229,7 +232,7 @@ module MB
 
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
-          unless cable.member?
+          unless cable.member? || cable.is_a?(Session::Container::Wire)
             # (also a knob of this very sound: the same source moves the cable of
             # the sound after it, Session::Container#copy_cable)
             @session&.read_by_name([cable.source, *cable.source.graph].uniq(&:__id__))
@@ -306,35 +309,35 @@ module MB
           restore_cables(state)
         end
 
+        # The wires on this knob whose sources +holder+ holds: the Session
+        # (those that move every reader), or a voice (Session::Container::Run).
+        def wires_in(holder)
+          @cables&.select { |c| c.is_a?(Session::Container::Wire) && c.member? == !holder.equal?(@session) } || []
+        end
+
+        # True with a wire whose source the Session holds.
+        def wired? = !@broadcast.nil? && !wires_in(@session).empty?
+
+        # True while voices see a knob of their own in this one's place
+        # (Session::Container::VoiceKnob).
+        def in_voices? = @in_voices
+
         private
 
         # (the broadcast cables apart, and the next read renders the span
         # with them; called with the lock held)
         def cables_changed
           b = @cables&.reject(&:member?)
+          if Session::Container::Run.enabled
+            b = b&.map { |c| c.is_a?(Session::Container::Wire) ? @session.placed(c) : c }
+            was = @in_voices
+            @in_voices = !!@cables&.any? { |c| c.is_a?(Session::Container::Wire) && c.member? }
+            Plan.settings_changed! if was != @in_voices # (plans ask its readers in Ruby: Reader#plan_param_state)
+            Session::Container::Run.wires_changed!
+          end
           @broadcast = b.nil? || b.empty? ? nil : b
           @span_frame = nil
           wake
-        end
-
-        # +out+ (a span's value: a Float or a frozen buffer) moved by the
-        # knob's active cables, limited to its range (as Knob#mod limits),
-        # or +out+ as it is without any.
-        def with_cables(out, frame, count)
-          list = @broadcast
-          return out if list.nil? || list.none?(&:active?)
-
-          buf = (@cable_bufs ||= [nil, nil])
-          @cable_flip = (@cable_flip || 0) ^ 1
-          b = buf[@cable_flip]
-          b = buf[@cable_flip] = Numo::SFloat.zeros(count) if b.nil? || b.length != count
-          v = out
-          list.each do |c|
-            next unless c.active?
-            v = c.apply(b, v, frame, count)
-          end
-          v = v.clip(range.begin, range.end) if @spec.clamp?
-          (@cable_views ||= FrozenView.new).of(v)
         end
       end
     end
