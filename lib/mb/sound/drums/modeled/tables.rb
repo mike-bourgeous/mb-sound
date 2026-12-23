@@ -207,12 +207,12 @@ module MB
 
         # The doubled rows that stood out of the tail as beating pairs in the
         # strike the maintainer listened to, and how many of them, from the
-        # front, it plays without: the two that sounded out of place.  8
-        # leaves them all out, 0 none.  (Each strike's noise rings them by
-        # other amounts: over many, 2015.6 and 2557.9 are as loud as 1711.2,
-        # and 1574.3 is 5 dB under them.)
+        # front, it plays without: all eight (his ears, 2026-12-22, over
+        # only the two that sounded out of place in that strike; each
+        # strike's noise rings them by other amounts, and over many, 2015.6
+        # and 2557.9 are as loud as 1711.2).  0 leaves none out.
         CRASH_PAIRS = [1711.2, 1574.3, 3696.9, 3865.6, 2015.6, 2557.9, 4264.6, 3299.0].freeze
-        CRASH_PAIRS_OUT = 2
+        CRASH_PAIRS_OUT = 8
 
         # The rows it plays.
         CRASH_METAL = CRASH_ROWS.reject { |hz, *| CRASH_PAIRS.first(CRASH_PAIRS_OUT).include?(hz) }.freeze

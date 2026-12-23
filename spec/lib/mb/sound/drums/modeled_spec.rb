@@ -134,8 +134,8 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   # basically turn into noise"), and asked for its beating pairs one at a
   # time: "isolate the tone pairs that were beating ... to figure out the
   # actual frequency I'm hearing as out of place".  Then he marked it good
-  # without two of the pairs, and without all eight.
-  it 'rings the crash without the two pairs that sounded out of place, the other doubled modes as pairs' do
+  # without two of the pairs, and without all eight, and chose all eight.
+  it 'rings the crash without the eight pairs that beat, the other doubled modes as pairs' do
     rows = described_class::CRASH_ROWS
     pair = rows.find { |hz, *| hz == 1711.2 }
     only = ->(metal) {
@@ -157,21 +157,22 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(dips.max - dips.min).to be > 6
     expect(level(only.([]), 0, 100)).to be > -40 # (the noise alone)
 
-    out = described_class::CRASH_PAIRS.first(2)
-    expect(out).to contain_exactly(1574.3, 1711.2)
+    out = described_class::CRASH_PAIRS
+    expect(out.length).to eq(8)
+    expect(out).to include(1574.3, 1711.2) # (the two he heard as out of place)
     expect(described_class::CRASH_PAIRS.map { |hz| rows.assoc(hz)&.at(3) }).to all(be >= 1) # (each a doubled row)
     expect(described_class::CRASH_METAL).to eq(rows.reject { |hz, *| out.include?(hz) })
     clip = MB::Sound.events([0r, 1 / 16r, 49, 1.0], length: 8r, performed: true)
     kit = collect(MB::Sound.kit(clip, seed: 2) { borrow :modeled, :crash, crash: { level: 1.0 } }, seconds: 2.5)
     expect((kit - only.(described_class::CRASH_METAL)).abs.max).to eq(0)
-    # (both gone from the kit's crash, the next pair still there, and the
-    # rest at its pitch: about as loud over 2 kHz)
-    [1570..1582, 1706..1717].each { |range|
+    # (gone from the kit's crash, a mode between them still there, and the
+    # rest at its pitch: nearly as loud over 2 kHz)
+    [1570..1582, 1706..1717, 2013..2021, 2554..2562].each { |range|
       down = level(kit, 1200, 2400, range) - level(all, 1200, 2400, range)
       expect(down).to be < -8, "#{range} #{down}"
     }
-    expect(level(kit, 300, 1300, 2013..2021) - level(all, 300, 1300, 2013..2021)).to be_within(1).of(0)
-    expect(level(kit, 0, 300, 2000..16_000) - level(all, 0, 300, 2000..16_000)).to be_within(0.2).of(0)
+    expect(level(kit, 300, 1300, 2410..2421) - level(all, 300, 1300, 2410..2421)).to be_within(1).of(0)
+    expect(level(kit, 0, 300, 2000..16_000) - level(all, 0, 300, 2000..16_000)).to be_between(-0.8, 0)
   end
 
   # The maintainer on the steel snare: "Knobs for the tuning and noise".
