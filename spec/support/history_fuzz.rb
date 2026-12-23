@@ -84,7 +84,7 @@ module HistoryFuzz
   BUILD_KNOBS = %i[x/sync x/tune].freeze
 
   # How often each is drawn.
-  OPS = { swap: 7, again: 2, turn: 5, hand: 3, undo: 6, redo: 4, wire: 3, unwire: 1, mute: 1, update: 1, revert: 1, refuse: 2, untrack: 1, stop: 2 }.freeze
+  OPS = { swap: 7, again: 2, turn: 5, hand: 3, undo: 6, redo: 4, wire: 3, unwire: 1, mute: 1, update: 1, revert: 1, refuse: 2, untrack: 1, stop: 2, send: 2, arm: 4 }.freeze
 
   # A bar is 30 buffers of 800 frames at BPM.
   BPM = 480
@@ -118,7 +118,13 @@ module HistoryFuzz
   # undo step is [what takes it back, what does it again], on the very Sound
   # it changed: a turn of a sound that is gone changes only that sound.
   class Model
-    attr_accessor :sound, :heard, :playing
+    # +send+ is the track's send to the bus ([level, muted?], nil for none), and
+    # +armed+ true while the keys play it: neither is the sound's, so both
+    # stay over another instrument.
+    attr_accessor :sound, :heard, :playing, :send, :armed
+
+    # True once the keys have played the track.
+    attr_reader :keyed
     attr_reader :undos, :redos
 
     def initialize
@@ -178,6 +184,17 @@ module HistoryFuzz
     def play(on)
       was = @playing
       step(-> { @playing = was }, -> { @playing = on })
+    end
+
+    def route(to)
+      was = @send
+      step(-> { @send = was }, -> { @send = to })
+    end
+
+    def arm(on)
+      was = @armed
+      @keyed = true
+      step(-> { @armed = was }, -> { @armed = on })
     end
 
     # Changes key +k+ of +hashes+ (a Sound's, or several's) to +v+ (nil takes
@@ -393,7 +410,8 @@ module HistoryFuzz
     @seen_graphs = nil
     take = MB::Sound::Take.new(session: s)
     m = Model.new
-    lines = []
+    lines = ['bus(:room) { |b| b * 0.5 }']
+    type(s, lines[0], take)
     bad = []
     failed = ->(rel, what) { bad << [rel, what] unless what.empty? }
     blocks = false # (a block was typed since nothing waited)
@@ -546,7 +564,17 @@ module HistoryFuzz
     x, y, z = st.arg
     case st.op
     when :start then m.playing || !m.sound ? nil : ['bg :x', -> { m.play(true) }]
-    when :stop then m.sound ? (m.playing ? ['stop :x, at: :now', -> { m.play(false) }] : ['bg :x', -> { m.play(true) }]) : nil
+    when :send
+      return nil if m.sound.nil? || !m.playing
+      return ["feed :x, :room, #{pick([0.25, 0.5], x)}", -> { m.route([pick([0.25, 0.5], x), false]) }] if m.send.nil?
+      level, muted = m.send
+      case pick(%i[turn mute out], x)
+      when :turn then ["turn :\"x>room\", #{v = pick([0.125, 0.75], y)}", -> { m.route([v, muted]) }]
+      when :mute then ["#{muted ? 'unmute' : 'mute'} :\"x>room\"", -> { m.route([level, !muted]) }]
+      else ['unwire :"x>room"', -> { m.route(nil) }]
+      end
+    when :arm then m.sound && m.playing ? ["#{m.armed ? 'disarm' : 'arm'} :x", -> { m.arm(!m.armed) }] : nil
+    when :stop then m.armed ? nil : m.sound ? (m.playing ? ['stop :x, at: :now', -> { m.play(false) }] : ['bg :x', -> { m.play(true) }]) : nil
     when :swap
       key = pick(SOUNDS.keys - [m.sound&.key], x)
       [SOUNDS[key], -> {
@@ -559,7 +587,7 @@ module HistoryFuzz
     when :refuse then m.sound && [REFUSED.values[(x * REFUSED.length).floor].then { |l| l.include?('%s') ? format(l, pick(%w[init acid house_bass jungle_keys], y)) : l }, nil]
     when :undo then m.undos.length > 1 ? ['undo', -> { m.undo }] : nil
     when :redo then m.redos.empty? ? nil : ['redo!', -> { m.redo }]
-    when :untrack then m.sound && z < 0.5 ? ['untrack :x', -> { untrack(m) }] : nil
+    when :untrack then m.sound && !m.armed && z < 0.5 ? ['untrack :x', -> { untrack(m) }] : nil
     when :update then m.sound && ['update! :x', -> { m.replace(m.sound, {}, m.sound.defined.merge(m.sound.values), m.sound.cables.transform_values { |a, mu, _| [a, mu, true] }) }]
     when :revert
       # (nothing to revert is no undo step)
@@ -605,8 +633,8 @@ module HistoryFuzz
   # `untrack` stops the track and takes everything named under it out, one
   # step.
   def untrack(m)
-    old, was = m.sound, m.playing
-    m.step(-> { m.sound = old; m.playing = was }, -> { m.sound = nil; m.playing = false })
+    old, was, send = m.sound, m.playing, m.send
+    m.step(-> { m.sound = old; m.playing = was; m.send = send }, -> { m.sound = nil; m.playing = false; m.send = nil })
   end
 
   # True if a voice of the sound the last line made reads knob +n+ itself.
@@ -673,6 +701,14 @@ module HistoryFuzz
     own.values.flat_map { |k| k.cables.select(&:member?).map { |cb| [:"#{k.name}/#{cb.name}", cb.lanes.count { |l| held.key?(l.synth) }] } }.to_h
   end
 
+  # The track's send to the bus: [level, muted?], or nil.
+  def send_of(s)
+    name = :'x>room'
+    [number(s.knob_named(name).latest_value), s.send_names(muted: true).include?(name)] if s.send_names.include?(name)
+  end
+
+  def same_send?(a, b) = a.nil? || b.nil? ? a == b : same?(a[0], b[0]) && a[1] == b[1]
+
   # The checks once everything has landed.
   def settled(s, m, relations, counts, failed)
     if relations.include?(:state)
@@ -684,8 +720,15 @@ module HistoryFuzz
         got[:knobs] = got[:knobs].reject { |n, k| k[:kind] == :role && !n.to_s.match?(%r{\Ax/(kick|snare|tr808|tr909)/}) }
         # (a path no knob answers, a pitch the kit's tune moves: by its voice)
         got[:paths] = got[:paths].select { |q, n| n.nil? ? q.to_s.match?(%r{\A(kick|snare)/}) : got[:knobs].key?(n) }
+        # (and the keys' drums are built with it once they play it: OneSynth)
+        got[:paths] = got[:paths].select { |q, _| q.to_s.match?(%r{\A(kick|snare)/}) || fresh(m.sound.key)[:paths].key?(q) } if m.keyed
       end
       failed.(:state, differences(Model.state(m.sound), got).reject { |d| side_knobs?(m, d) })
+      failed.(:state, ["the send to :room: #{send_of(s).inspect}, not #{m.send.inspect}"]) unless same_send?(send_of(s), m.send)
+      failed.(:state, ["the track is #{s.arrangement.arms.key?(:x) ? '' : 'not '}armed"]) unless s.arrangement.arms.key?(:x) == !!m.armed
+      failed.(:state, s.arrangement.arm_problems)
+      counts[:sent] += 1 if m.send
+      counts[:armed] += 1 if m.armed
       # (with nothing waiting, what plays is what a line typed means)
       failed.(:heard, ["#{m.sound&.key.inspect} is the newest, and another sound plays"]) if relations.include?(:heard) && m.sound && s.sound_waiting?(:x)
     end
@@ -712,10 +755,8 @@ module HistoryFuzz
     nodes.flat_map { |n| n.respond_to?(:graph) ? [n, *n.graph(include_tees: true)] : [] }.grep(MB::Sound::Synth).uniq(&:__id__)
   end
 
-  # The set saved now, loaded in another Session.  (A set keeps a live
-  # cable's amount, not the cable: graph_io.md, Open.)
+  # The set saved now, loaded in another Session.
   def saved(s, m, counts, failed)
-    return unless m.sound.cables.empty?
     counts[:saved] += 1
     text = quiet { MB::Sound::GraphIO.dump(s.arrangement, name: 'history') }
     l = session
@@ -726,11 +767,13 @@ module HistoryFuzz
       want, got = Model.state(m.sound), state(l)
       # (what the saved code writes is the definition: compared as such)
       # (a saved block's panel knobs have no route besides their own names)
-      strip = ->(st) { st.merge(knobs: st[:knobs].transform_values { |k| k.slice(:value, :type) }, paths: st[:paths].reject { |q, n| n == :"x/#{q}" }) }
+      # (and one `update!` wrote loads as a cable of its own)
+      strip = ->(st) { st.merge(cables: st[:cables].transform_values { |a, mu, _| [a, mu] }, knobs: st[:knobs].transform_values { |k| k.slice(:value, :type) }, paths: st[:paths].reject { |q, n| n == :"x/#{q}" }) }
       # (a switch read as the voice builds: the set's voice has the knobs of
       # the side it is on, the live one keeps both sides', so turning it back
       # finds them)
       failed.(:saved, differences(strip.(want), strip.(got)).reject { |d| side_knobs?(m, d) })
+      failed.(:saved, ["the send to :room: #{send_of(l).inspect}, not #{m.send.inspect}"]) unless same_send?(send_of(l), m.send)
     rescue StandardError, ScriptError => e
       failed.(:saved, ["the set doesn't load: #{e.class}: #{e.message.lines.first(2).join.strip}"])
     ensure
@@ -758,6 +801,7 @@ module HistoryFuzz
       settle(r)
     end
     failed.(:replayed, differences(want, state(r)))
+    failed.(:replayed, ["the send to :room: #{send_of(r).inspect}, not #{send_of(s).inspect}"]) unless same_send?(send_of(r), send_of(s))
   ensure
     MB::Sound.live = live
     r&.close
