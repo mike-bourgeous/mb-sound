@@ -465,7 +465,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil, c.kind] if c.container.equal?(self)
             end
-            { copies: @copies, seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
+            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
           }
         end
 
@@ -477,6 +477,7 @@ module MB
             @last_seen = state[:seen]
             @copies = state[:copies]
             @new_copies = nil
+            @last_voiced = state[:voiced]
             @entries = state[:entries].transform_values { |e, kind, knob, declaration|
               e.kind = kind
               e.knob = knob
@@ -527,6 +528,7 @@ module MB
             @prior = prior
             @seen = []
             @new_copies = {}
+            @voiced = nil
             @overrides = {}
             @late = {}
             @made = {}
@@ -562,6 +564,7 @@ module MB
             @last_seen = @seen if @seen
             @copies = @new_copies if @new_copies
             @new_copies = nil
+            @last_voiced = @voiced if @seen
             @seen = nil
             # (what is inside a part: a kit's panel knobs, `snare/level`, are
             # there for every drum)
@@ -867,6 +870,7 @@ module MB
         # (a re-run, the same instrument with other settings), before its
         # plans install.
         def wire_member_cables(synth, idx, order)
+          voiced = @lock.synchronize { @voiced ||= {}.compare_by_identity }
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
 
@@ -874,6 +878,7 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
+              voiced[kn] = true
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
               waiting = kn.waiting_cables
               # (one that lands meanwhile is attached by now)
@@ -886,6 +891,13 @@ module MB
             end
           end
         end
+
+        # False if no voice of the latest build reads knob +k+ directly, so
+        # that a per-note cable on it moves nothing there and can't be wired
+        # again (Session#wire_member): the knob is in the instrument's
+        # arithmetic, `param(:cutoff) * 2`.  True too for a build whose
+        # voices this container didn't adopt.
+        def voiced?(k) = @last_voiced.nil? || @last_voiced.key?(k)
 
         # The Synths whose lanes this container adopted (live ones and
         # older builds still alive).

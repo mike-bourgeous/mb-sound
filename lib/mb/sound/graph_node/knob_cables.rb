@@ -176,7 +176,16 @@ module MB
           # one now.
           def row(knob, muted: muted?, number: name_parts[1], amount: nil)
             path = ->(i) { Session::Name.join(knob.name, i == 0 ? name_parts[0] : "#{name_parts[0]}[#{i}]") }
-            Session::WireText::Row.new(to: knob.name, path: path.(number), source: source_ruby, amount: amount_ruby(amount), muted: muted, after: (0...number).map(&path))
+            Session::WireText::Row.new(to: knob.name, path: path.(number), source: source_ruby, amount: amount_ruby(amount), muted: muted, after: (0...number).map(&path), refused: refused_by(knob))
+          end
+
+          # Why no `wire` line can make it on +knob+ now, or nil: a per-note
+          # cable stays on its knob through a new instrument, whose voices
+          # may not read the knob themselves.
+          def refused_by(knob)
+            return nil if !member? || (c = knob.cell&.container).nil? || c.voiced?(knob)
+
+            "no voice of #{c.name.inspect} reads #{knob.name.inspect} directly now, so a per-note source can't move it"
           end
 
           # The word of its name and its number among the knob's cables of
