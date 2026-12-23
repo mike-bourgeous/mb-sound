@@ -223,7 +223,9 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       run.(sound.(:early))
       expect(s.kept_graph(:early)).to be_nil # (nothing plays: no build can be heard)
       run.('bg :z, 0.constant, on: :now')
-      run.(sound.(:x))
+      $one_synth_builds = 0
+      run.('track(:x) { |c| $one_synth_builds += 1; c.synth(voices: 2) { |v| v.number * v.gate } }')
+      expect($one_synth_builds).to eq(1) # (the check of its definition is that build)
       graph = s.kept_graph(:x)
       expect(graph).not_to be_nil
       expect(s.stopped).to eq({}) # (`resume` starts what was stopped, not this)

@@ -97,7 +97,8 @@ module MB
         def ready(tr)
           return unless one_synth? && @session.running? && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
           return if @build_for&.first == tr.name || kept_synth?(tr) # (#building_for: its clip comes next)
-          graph, rest = rest_build(tr)
+          graph, rest = rest_build(tr, checked: true)
+          return if graph.nil?
           return unless @session.hands(tr.name).ports?
           @session.add(graph, name: tr.name, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(tr.name)&.take_in!, keep: true)
           note_kept_build(tr)
@@ -211,14 +212,58 @@ module MB
         # Track +tr+'s graph for a silent clip, and that clip.  Its seeds are
         # its own, by the root seed and its name, so arming a track never
         # changes what the set draws after it.
-        def rest_build(tr)
+        # +checked+: only the build #check_rest made (nil, nil without one).
+        def rest_build(tr, checked: false)
           rest = Session::Hands.rest_for(tr.clip)
-          seed = Digest::SHA256.digest("#{Internal.root_seed} #{tr.name}").unpack1('Q>') >> 2
-          seeds = [Random.new(seed), Internal.root_seed]
-          graph = landing_builds(tr.name, nil) { Arrangement.from_seeds(seeds) { with_keys(tr.name, rest) { build_in_ring(tr, rest) } } }
+          if checked
+            seeds, graph = take_checked_rest(tr, rest)
+            return nil if graph.nil?
+          else
+            seeds = rest_seeds(tr.name)
+            graph = landing_builds(tr.name, nil) { Arrangement.from_seeds(seeds) { with_keys(tr.name, rest) { build_in_ring(tr, rest) } } }
+          end
           @mutex.synchronize { @build_rngs[tr.name] = seeds; (@built ||= {})[tr.name] = graph }
           set_ahead(tr, graph)
           [graph, rest]
+        end
+
+        # The seeds of track +name+'s synth without a clip: by the root seed
+        # and the name.
+        def rest_seeds(name)
+          seed = Digest::SHA256.digest("#{Internal.root_seed} #{name}").unpack1('Q>') >> 2
+          [Random.new(seed), Internal.root_seed]
+        end
+
+        # Builds +patch+ (through effect insert +fx+) for new track +name+
+        # without a clip as #ready will play it, so the check of its
+        # definition is that build and nothing is built twice.  Returns true if
+        # it built, nil where nothing is made ready or it can't play a silent
+        # clip (PatchCheck#check_patch checks it then, and says why).
+        def check_rest(name, patch, fx)
+          return nil unless one_synth? && @session.running?
+          rest = Session::Hands.rest_for(nil)
+          seeds = rest_seeds(name)
+          start = [seeds[0].dup, seeds[1]] # (the build draws from the first)
+          graph = Session.with_context(session: @session) {
+            Arrangement.from_seeds(start) {
+              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { apply_checked(fx, with_keys(name, rest) { patch.call(rest) }, [], name) }
+            }
+          }
+          return nil if wide_error(name, graph, fx, nil)
+          @session.container?(name)&.insert_built! unless fx.nil? || fx.empty?
+          @checked_build = PatchCheck::CheckedBuild.new(patch: patch, source: rest, fx: fx, start: seeds, graph: graph, after: nil, after_seed: nil)
+          true
+        rescue StandardError, ScriptError
+          nil
+        end
+
+        # The seeds and graph #check_rest built for track +tr+ and silent clip
+        # +rest+, taken, or nil.
+        def take_checked_rest(tr, rest)
+          cb = @checked_build
+          return nil unless cb && cb.after.nil? && cb.source.equal?(rest) && cb.patch.equal?(tr.patch) && (cb.fx || []) == (tr.fx || []) && !build_turn_waits?(tr.name)
+          @checked_build = nil
+          [cb.start, cb.graph]
         end
 
         def build_in_ring(tr, clip)

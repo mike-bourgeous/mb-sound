@@ -615,6 +615,7 @@ module MB
                 check = -> {
                   if again then carry_reach(name) { check_build(name, patch, again[0], fx: kept, hint: hint, carry: again[1]) }
                   elsif (playing || ahead) && source then check_build(name, patch, source, fx: kept, hint: hint)
+                  elsif source.nil? && patch && !playing && !sound && check_rest(name, patch, kept) then true # (#ready takes it)
                   else check_patch(name, patch, source, fx: kept, hint: hint)
                   end
                 }
