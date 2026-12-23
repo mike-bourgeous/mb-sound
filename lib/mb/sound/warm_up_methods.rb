@@ -284,8 +284,50 @@ module MB
       # unwired too (its writer's own nodes; finding 13).  +buffer+: the
       # console's default (the :default latency profile's).
       def warm_up_cables(buffer = 256)
-        keeping_random_state { run_cable_warm_up(buffer) }
+        keeping_random_state {
+          run_cable_warm_up(buffer)
+          run_keys_warm_up(buffer) if Arrangement::OneSynth::ONE_SYNTH
+        }
       end
+
+      # The keys moving between two playing tracks and one that rests, with
+      # notes held through the moves, so YJIT has compiled arm, disarm, and
+      # the merge of keys and clip (Session::Hands) before the first move:
+      # cold, a second `arm` made a 28 ms gap at :low.
+      def run_keys_warm_up(buffer)
+        s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: buffer), channels: 2, buffer_size: buffer,
+                        transport: Sequence::Transport.new)
+        vin = MIDI::VirtualInput.new
+        s.midi_in.input = MIDI::Stream.new(MIDI::LiveSource.new(vin))
+        quiet = ->(&b) { Take.active ? Take.discarding(&b) : b.call }
+        quiet.call do
+          Session.with_context(session: s) do
+            GraphNode::Recipe.quietly do
+              names = { warm_a: 2, warm_b: 1, warm_c: 2 }
+              names.each { |n, v| track(n) { |c| c.synth(voices: v) { |x| x.gate * x.number } } }
+              bg(:warm_a, seq(Note.new(60), Note.new(64), key: nil).n16.loop, on: :now)
+              bg(:warm_b, seq(Note.new(36), Note.new(40), key: nil).n16.loop, on: :now)
+              names = names.keys
+              KEYS_WARM_UP_MOVES.times do |i|
+                arm(names[i % 3])
+                note = 60 + i % 5
+                vin.note_on(note, 0.7)
+                2.times { s.process_buffer(buffer) }
+                disarm(names[i % 3])
+                s.process_buffer(buffer)
+                vin.note_off(note)
+                2.times { s.process_buffer(buffer) }
+              end
+            end
+          end
+        end
+        nil
+      ensure
+        s&.close
+      end
+
+      # Moves in #run_keys_warm_up: enough calls for YJIT to compile the path.
+      KEYS_WARM_UP_MOVES = 40
 
       # (see #warm_up_cables)
       def run_cable_warm_up(buffer)

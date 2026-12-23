@@ -50,17 +50,18 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
 
   # (knobs fixes 3, cause Y: the first `wire`, a second cable, `undo`, and
   # `arm` compiled on the render thread at his first patch)
-  it 'patches a playing init voice with cables, undo, and arm in a closed sandbox, printing nothing' do
+  it 'patches a playing init voice with cables, undo, and arm, and moves the keys, in closed sandboxes, printing nothing' do
     sessions = []
     allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |s| sessions << s } }
     wires = []
     allow_any_instance_of(MB::Sound::Session).to receive(:wire_member).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |r| wires << r } }
     expect { MB::Sound.send(:warm_up_cables, 256) }.not_to output.to_stdout
     expect(wires).to eq([:"warm_lead/cutoff/velocity", :"warm_lead/decay/velocity", :"warm_lead/filter/drive/aftertouch", :"warm_lead/filter/drive/aftertouch[1]", :"warm_bass/cutoff/keytrack"])
-    expect(sessions.length).to eq(1)
-    expect(sessions[0]).to be_closed
-    expect(sessions[0].realtime?).to eq(false)
-    expect(sessions[0].frame).to be > 100 * 256
+    expect(sessions.length).to eq(2)
+    expect(sessions).to all(be_closed)
+    expect(sessions.map(&:realtime?)).to eq([false, false])
+    expect(sessions.map(&:frame)).to all(be > 100 * 256)
+    expect(sessions[1].journal.changes.count { |e| e.kind == :arm }).to be >= 30
   end
 
   # (fixes-22: a fresh console's first live buffer compiled these on the

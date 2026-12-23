@@ -15,7 +15,12 @@ module MB
         #
         # The keyboard plays into the input the track's monitor reads: the
         # default input, the one it was armed on (`arm :lead, input:
-        # :keys`), or its wire input when it is wired (Link#input=).
+        # :keys`), or its wire input when it is wired (Link#input=).  Where
+        # that one plays another track (its keys lent by `design`, or a
+        # keyboard armed elsewhere while this track is designed), or where
+        # lent keys play this one already, it plays as a keyboard of its own
+        # (Arrangement::Keys#screen_keys): it is heard on the inspected track
+        # and no other, and nobody's held notes are cut.
         #
         # States: :off and :on (one track taken over at a time):
         #
@@ -38,7 +43,8 @@ module MB
 
           # What one takeover did (to put back on leave): +session+, +track+,
           # +arm+ (nil: left as it was; [:disarm, nil]: was disarmed;
-          # [:silent, input]: was armed without a monitor), +held+ (true if it held the track),
+          # [:silent, input]: was armed without a monitor; [:screen, nil]: its
+          # own keyboard was lent to the track), +held+ (true if it held the track),
           # +input+ (the keyboard's input before).
           Taken = Data.define(:session, :track, :arm, :held, :input)
 
@@ -68,14 +74,20 @@ module MB
               next [] unless tr.respond_to?(:patch?) && tr.patch?
 
               lines = []
-              arm = session.arrangement.arms[track]
+              arr = session.arrangement
+              arm = arr.arms[track]
               undo_arm = nil
+              screen = own_keys?(arr, track, arm)
+              if screen
+                undo_arm = [:screen, nil]
+                lines << run(SCREEN_KEYS % track.inspect, "#{@who}: the on-screen keyboard plays #{track} (#{@why})")
               # (a silent wired arm keeps its wire: its stream can't be
               # given again as a line)
-              unless arm&.monitoring? || arm&.wired?
+              elsif !(arm&.monitoring? || arm&.wired? || arr.lent_keys.fetch(nil, false) == track)
                 undo_arm = arm ? [:silent, arm.input] : [:disarm, nil]
                 lines << run("arm #{track.inspect}#{arm&.input ? ", input: #{arm.input.inspect}" : ''}", "#{@who}: #{track} armed (#{@why})")
-                arm = session.arrangement.arms[track]
+                arm = arr.arms[track]
+                arr.screen_armed = track
               end
               held = false
               if @hold && !session.track_held?(track)
@@ -85,7 +97,7 @@ module MB
               input = nil
               if out.respond_to?(:input=)
                 input = out.input
-                out.input = arm&.input
+                out.input = screen ? Arrangement::Keys::SCREEN : arm&.input
               end
               @taken = Taken.new(session: session, track: track, arm: undo_arm, held: held, input: input)
               lines
@@ -106,7 +118,10 @@ module MB
               s = t.session
               next lines if s.closed?
               lines << run("unhold #{t.track.inspect}", "#{@who}: #{t.track}'s clip back in time") if t.held && s.track_held?(t.track)
-              if t.arm && s.arrangement.armed?(t.track)
+              s.arrangement.screen_armed = nil
+              if t.arm&.first == :screen
+                lines << run(SCREEN_KEYS % 'nil', "#{@who}: the on-screen keyboard as before") if s.arrangement.lent_keys[Arrangement::Keys::SCREEN] == t.track
+              elsif t.arm && s.arrangement.armed?(t.track)
                 how, input = t.arm
                 code = how == :disarm ? "disarm #{t.track.inspect}" : "arm #{t.track.inspect}, monitor: false#{input ? ", input: #{input.inspect}" : ''}"
                 lines << run(code, "#{@who}: #{t.track} #{how == :disarm ? 'disarmed' : 'armed without a monitor'} as before")
@@ -121,7 +136,21 @@ module MB
           # The transition table as text (for help and specs).
           def self.table = TABLE
 
+          # The line that lends the on-screen keyboard to a track, or ends it.
+          SCREEN_KEYS = 'MB::Sound::Session.current.arrangement.screen_keys(%s)'
+
           private
+
+          # True if the on-screen keyboard needs an input of its own to
+          # play track +track+ (+arm+ its Arm, or nil) and nothing else.
+          def own_keys?(arr, track, arm)
+            return false if arm&.wired?
+            on = arr.keys_on(track)
+            return !on.include?(nil) unless on.empty?
+            plays = arr.key_tracks(arm&.input)
+            return !plays.include?(track) if arm
+            !(plays - [track]).empty? && Design.designing?(track)
+          end
 
           def go(event)
             was = @state

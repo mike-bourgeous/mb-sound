@@ -259,7 +259,7 @@ module MB
             }.reject { |_, k| k.empty? }
           end
 
-          sources = voice_sources(source, only: only, map: map, early_flam: Drums.flams?(source) ? Machine::DEFAULT_FLAM : nil)
+          sources = voice_sources(source, only: only, map: map, early_flam: Drums.flams?(source) ? Machine::DEFAULT_FLAM : nil, velocity_curve: velocity_curve)
           raise SourceMismatch, "Nothing in #{source} plays a TR-808 voice" if sources.empty?
 
           # Shared metal bank for voices with the same (numeric) tune
@@ -296,12 +296,13 @@ module MB
             voices[v] = MB::Sound.with_seed(seed + 1 + idx) { voice(v, sources[v], **opts) }
           end
 
+          for_keys = Drums.take_for_keys!(voices)
           if outputs == :mix
             # What a clip swapped in later must look like for this kit to
             # play it as if built for it (see Kit#plays_clip?)
-            clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
+            clip_notes = Drums.clip_notes(source, voices.keys, ->(v) { gm_notes(v, map) })
             Kit.new(voices, machine: :tr808, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: Drums.flams?(source),
-                            pitched: pitched, reversed: reversed, design_voices: machine.names, tune: tune, accent_curve: accents)
+                            pitched: pitched, reversed: reversed, design_voices: machine.names, tune: tune, accent_curve: accents, for_keys: for_keys)
           else
             GraphNode::Channels.new(voices.values, names: voices.keys).named('tr808 outputs')
           end
@@ -330,11 +331,12 @@ module MB
 
         # Sources by voice name for .kit (see there).
         # +early_flam+: see Drums::Machine#voice_sources.
-        def voice_sources(source, only:, map:, early_flam: nil)
+        def voice_sources(source, only:, map:, early_flam: nil, velocity_curve: nil)
           only = only && Array(only).map { |v| voice_name(v) || raise(ArgumentError, "Unknown TR-808 voice #{v.inspect}") }
 
           if source.is_a?(Sequence::Kit)
-            return Drums.row_groups(source, only: only, label: 'TR-808', voices: VOICES.keys, names: VOICES.keys + ALIASES.keys) { |r| voice_name(r) }
+            groups = Drums.row_groups(source, only: only, label: 'TR-808', voices: VOICES.keys, names: VOICES.keys + ALIASES.keys) { |r| voice_name(r) }
+            return Drums.rows_for_keys(groups, only || GM_MAP.keys, ->(v) { gm_notes(v, map) }, velocity_curve)
           end
 
           gm = GM_MAP.merge(map.to_h { |v, notes|
@@ -346,8 +348,13 @@ module MB
             # performed clip may be a recording's placeholder, or be
             # swapped for the next take: every voice of the map)
             values = source.values
-            voices = voices.select { |v| gm.fetch(v).any? { |n| values.include?(n) } }
+            own = voices.select { |v| gm.fetch(v).any? { |n| values.include?(n) } }
+            # (a track's keys play every drum)
+            if !(b = Session::Hands.building) || own.empty? then voices = own
+            else b.for_keys.concat(voices - own)
+            end
           end
+          Drums.clip_for_keys(source, velocity_curve)
           stream = MB::Sound::MIDI::Stream.for(source)
           stream.source.play_flams_early(early_flam) if early_flam && source.is_a?(Sequence::Clip) && stream.source.is_a?(MIDI::ClipSource)
           voices.to_h { |v| [v, MB::Sound::Notes.new(stream.keys(*gm.fetch(v)), sustain: false)] }

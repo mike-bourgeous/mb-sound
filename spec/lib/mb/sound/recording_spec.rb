@@ -202,16 +202,16 @@ RSpec.describe(MB::Sound::RecordMethods) do
       s.midi_in.input = pads
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.track(:odd, q: 1) { |c| c.ghost_chords(1) }
-        expect { MB::Sound.arm(:odd) }.to output(/can't monitor live MIDI \(NoMethodError: ghost_chords isn't available on live MIDI input.{0,200}\); recording still works\n\z/).to_stderr
+        expect { MB::Sound.arm(:odd) }.to output(/\ATrack :odd can't play the keys \(its patch plays nothing of its clip's own notes\); recording still works\n\z/).to_stderr
         # (fixes-22: `tracks` said only "no monitor")
-        expect(MB::Sound.tracks[:odd]).to match(/armed \(monitor failed: NoMethodError: ghost_chords isn't available on live MIDI input[^\n]*\)/)
+        expect(MB::Sound.tracks[:odd]).to match(/armed \(the keys can't play it: its patch plays nothing of its clip's own notes\)/)
         expect(s.arrangement.arms[:odd].state).to eq(:silent)
 
         # a patch that builds clears it
         MB::Sound.track(:odd, q: 1) { |c| c.number * c.gate }
         MB::Sound.arm(:odd)
         expect(MB::Sound.tracks[:odd]).to include('armed')
-        expect(MB::Sound.tracks[:odd]).not_to include('monitor failed')
+        expect(MB::Sound.tracks[:odd]).not_to include("can't play it")
         expect(s.arrangement.arms[:odd].problem).to be_nil
       end
     end
@@ -387,7 +387,7 @@ RSpec.describe(MB::Sound::RecordMethods) do
       d = perform(s, { 0 => ['arm :lead'], 40 => [redefine] }, 96000 * 2)
       expect(d[24000]).to eq(60)
       expect(d[120000]).to eq(124)
-      expect(s.players.keys).to eq([:'lead/live'])
+      expect(s.players.keys).to eq([:lead])
     end
 
     # (arm-monitor-fx-1: the undo put the old patch back on the track but
@@ -487,39 +487,41 @@ RSpec.describe(MB::Sound::RecordMethods) do
       expect(nz[0]).to eq(96000 + 480)     # the first note in bar 2
       expect(nz[-1]).to eq(191519)         # bar 2's last note (3.51..3.99 s) whole; none from bar 3
       kinds = s.journal.changes.select { |e| e.subject.to_s.start_with?('lead') }.map { |e| [e.kind, e.subject, e.lands.to_s] }
-      expect(kinds).to eq([[:arm, :lead, '2:1'], [:bg, :'lead/live', '2:1'], [:stop, :'lead/live', '3:1'], [:disarm, :lead, '3:1']])
+      expect(kinds.first(4)).to eq([[:bg, :lead, '2:1'], [:arm, :lead, '2:1'], [:disarm, :lead, '3:1'], [:stop, :lead, '3:1']]) # (its synth rests, then rings out)
     end
 
-    it "stops only an armed track's clips, saying its live monitor still plays; players marks monitors" do
+    it "stops only an armed track's clip, saying the keys still play it; players says what waits for them" do
       s = new_session
       s.midi_in.input = keyboard
       s.midi_in(:keys).input = keyboard
       setup_lead(s)
-      hint = /\Astop :lead: its live monitor :"lead\/live" is still playing \(disarm :lead or stop :"lead\/live"\)\n\z/
+      hint = /\Astop :lead: its clip stops; its keys still play it \(disarm :lead\)\n\z/
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.arm(:lead, input: :keys)
-        expect(MB::Sound.players[:'lead/live']).to start_with('lead: live monitor (armed; MIDI input :keys)')
+        expect(MB::Sound.players[:lead]).to start_with('lead: waits for the keys')
         MB::Sound.disarm(:lead)
         MB::Sound.arm(:lead)
-        expect(MB::Sound.players[:'lead/live']).to start_with('lead: live monitor (armed; live MIDI)')
+        expect(MB::Sound.players[:lead]).to start_with('lead: waits for the keys')
 
         # Not playing: just the hint
         expect { MB::Sound.stop(:lead) }.to output(hint).to_stderr
 
-        # Playing a clip: the clip stops, the monitor plays on
+        # Playing a clip: the clip stops, the keys play on
         MB::Sound.bg(:lead, MB::Sound.seq(MB::Sound::C3).n1.loop, on: :now)
         expect { MB::Sound.stop(:lead, fade: 0) }.to output(hint).to_stderr
         s.process_buffer(800)
-        expect(MB::Sound.players.keys).to eq([:'lead/live'])
+        expect(MB::Sound.players.keys).to eq([:lead])
+        expect(s.arrangement.resting?(:lead)).to eq(true)
 
-        # Naming the monitor too: no hint
-        expect { MB::Sound.stop(:lead, :'lead/live', fade: 0) }.to output("No background player :lead is playing (nothing is playing)\n").to_stderr
+        # Everything: the synth stops too, without a hint
+        expect { MB::Sound.stop(:all, fade: 0) }.not_to output.to_stderr
+        expect(MB::Sound.players).to be_empty
       end
     end
   end
 
   describe 'monitors and the strip' do
-    it "mutes and solos a track's monitor with the track" do
+    it "mutes and solos a track's keys with the track" do
       s = new_session
       s.midi_in.input = keyboard([60, 0.5r, 3.5r])
       setup_lead(s)
@@ -529,7 +531,7 @@ RSpec.describe(MB::Sound::RecordMethods) do
         60 => ['unmute :lead'],    # 48000
         80 => ['solo :other'],     # 64000
         100 => ['solo :lead'],     # 80000
-        120 => ['unsolo', 'mute :"lead/live"'], # 96000: the monitor's own flag still works
+        120 => ['unsolo', 'mute :lead'], # 96000
       }, 104000)
       expect(d[31999]).to eq(60)
       expect(d[32000 + 240]).to eq(0) # after the 5 ms declick
@@ -537,7 +539,6 @@ RSpec.describe(MB::Sound::RecordMethods) do
       expect(d[64000 + 240]).to eq(0)
       expect(d[80000 + 240]).to eq(60)
       expect(d[96000 + 240]).to eq(0)
-      expect(s.muted?(:lead)).to eq(false)
     end
   end
 

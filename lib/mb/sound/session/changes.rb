@@ -84,10 +84,11 @@ module MB
         # +waiting+ the starts queued for its player as it landed, where it
         # stopped it (Undo#started_since).  +keeps+ is true for an undo that
         # leaves what plays or waits (a mute's): of START_KINDS, it keeps the
-        # timeline moving until it lands, and starts nothing.
+        # timeline moving until it lands, and starts nothing.  +aims+ are the
+        # MIDI inputs that play the track once it lands (TrackKeys#aim_keys).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :target, :container, :waiting, :keeps,
+          :reissued, :sound, :clip, :knob, :cable, :target, :container, :waiting, :keeps, :aims,
           keyword_init: true
         )
 
@@ -98,7 +99,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :compare, :wire_param, :unwire_param, :cable_on].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare, :wire_param, :unwire_param, :cable_on].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -114,6 +115,9 @@ module MB
         # `at_bar(1, beat: 4) { level :t2, 0, on: :bar }` ended at the start
         # of the buffer holding bar 2, 91200 frames at 800, 91383 at 367).
         attr_reader :change_landed_frame
+
+        # The session frame a change landing now lands on (for its action).
+        def landing_frame = @landing_frame || @frame
 
         # The Stamp of the next frame to render: the frame counter and
         # timeline position where a change made right now lands (see also
@@ -232,6 +236,12 @@ module MB
           Session.note_command_change(self, c)
           Take.note_change(self, c)
           c
+        end
+
+        # The queued Change that starts player +name+ (the last of several),
+        # or nil.
+        def queued_start(name)
+          @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && START_KINDS.include?(c.kind) } }
         end
 
         # Entries for the changes still waiting in the queue (for +name+
@@ -443,6 +453,10 @@ module MB
           end
         end
 
+        # True if change +c+ is one that undo restores a subject for (an arm
+        # aims a track's keys: TrackKeys).
+        def snapshot?(c) = !NO_SNAPSHOT_KINDS.include?(c.kind) || !keys_undo_subject(c).nil?
+
         # The queued changes that start a graph of player +name+, or nil for none.
         # (@render_lock held)
         def waiting_starts(name)
@@ -459,7 +473,7 @@ module MB
           c.lands = stamp(land_pos, frame: land_frame)
           c.knob = landing_knob(c.knob) if c.kind == :turn && !immediate # (its sound may have left since: Sounds)
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
-          snapshot = !NO_SNAPSHOT_KINDS.include?(c.kind)
+          snapshot = snapshot?(c)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
@@ -471,6 +485,7 @@ module MB
           c.waiting = waiting_starts(c.subject) if c.after.is_a?(Undo::PlayerState) && c.after.player.nil?
           sounds_changed! if snapshot && !knob_change?(c)
           @landing_frame = @landing_change = nil
+          phrase_meets_start(c) if @phrase_watch && START_KINDS.include?(c.kind) && !knob_change?(c)
 
           if immediate
             c.entry = @journal.add(c.entry.with(status: :landed, commits: commits, lands: c.lands))

@@ -86,8 +86,7 @@ module MB
           def ensure_monitor
             s = target_session
             attach
-            armed = s.arrangement.armed
-            if !armed.empty?
+            if keys_taken?(s)
               if @monitor
                 @monitor = false
                 s.remove(MONITOR, ring: true) rescue nil
@@ -102,6 +101,13 @@ module MB
             @monitor
           end
 
+          # True if a track plays what the keyboard plays: one is armed, or
+          # `design` has its keys (Arrangement::Keys).
+          def keys_taken?(session)
+            arr = session.arrangement
+            !arr.armed.empty? || arr.lent_keys.key?(@input)
+          end
+
           # Stops the default patch.
           def stop_monitor
             return unless @monitor && @session
@@ -114,7 +120,7 @@ module MB
 
           def note_on(note, velocity, channel: 0, time: nil)
             v = attach
-            if @monitor && !@session.arrangement.armed.empty?
+            if @monitor && keys_taken?(@session)
               stop_monitor
             end
             time ? v.note_on(note, velocity, channel: channel, time: time) : v.note_on(note, velocity, channel: channel)

@@ -1114,7 +1114,7 @@ module MB
         def playing_lines
           pb = @arrangement.playback
           return [] if pb && !pb.ended?
-          names = @arrangement.tracks.keys.select { |n| @session.playing_after_queue?(n) }
+          names = @arrangement.tracks.keys.select { |n| @arrangement.clip_playing?(n) }
           names = @arrangement.start_tracks if names.empty?
           names = names.reject { |n| left_out?(n) }
           names.empty? ? [] : ["playing #{names.map(&:inspect).join(', ')}"]

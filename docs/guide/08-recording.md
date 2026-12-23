@@ -49,6 +49,9 @@ rec 4                 # records the next 4 bars as a looping clip
 - `captures` lists the recordings; each is a clip like any other
   (`captures[:lead_1].transpose(12)`).
 - `disarm` stops listening to the keyboard.
+- `design :bass` moves the keyboard to the bass while you shape it
+  (chapter 10); `rec` and `capture` go there too, unless another
+  keyboard has an armed track of its own.
 
 `lesson :record` goes through it step by step.
 

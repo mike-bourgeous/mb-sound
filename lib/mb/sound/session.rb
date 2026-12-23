@@ -40,6 +40,7 @@ require_relative 'session/decisions'
 require_relative 'session/key_changes'
 require_relative 'session/tempo_changes'
 require_relative 'session/midi_in'
+require_relative 'session/track_keys'
 require_relative 'session/controller_layer'
 require_relative 'session/per_session'
 require_relative 'session/device_wires'
@@ -120,6 +121,7 @@ module MB
       include KeyChanges
       include TempoChanges
       include MidiIn
+      include TrackKeys
       include ControllerLayer
       include MidiOuts
       include AudioRecording
@@ -513,6 +515,7 @@ module MB
         @replayed_gestures = nil
         init_decisions
         init_midi_in
+        init_track_keys
         init_controller_layer
         init_audio_recording
         init_monitor(monitor.nil? ? realtime : monitor)
@@ -784,7 +787,7 @@ module MB
       # again), for warming its code before it lands (see Warming; without
       # it, a copy is loaded from the graph's recipe).
       def add(sound, at: nil, on: nil, in: nil, name: nil, fade: nil, description: nil, start_time: nil, to: :keep, send: nil, pre_send: nil, pre_mute_send: nil, warm: nil, carry: false, clip: nil, spill: false,
-              full_now: nil, container: nil)
+              full_now: nil, container: nil, keep: false)
         raise IOError, 'Session is closed' if @closed
         point = LaunchPoint.of(binding) or return nil
         raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.nil? || name.is_a?(Symbol) || name.is_a?(Integer)
@@ -836,6 +839,8 @@ module MB
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
         hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found) || group_hold_for_add
+
+        return keep_new(name, input, description, timeline_nodes, nodes, found, clip, container) if keep
 
         default = @players.empty? && !queued_start? ? :now : :bar # (launch_time's :auto, kept for a held change's re-time)
         time = start_time ? start_time.to_r : launch_time(point, timeline_nodes, default: default)
@@ -930,6 +935,25 @@ module MB
         name
       end
 
+      # Keeps a graph #add prepared as a stopped player named +name+, which
+      # #resume starts (Arrangement::OneSynth#ready: a synth that waits for
+      # the keys).  Nothing the player hears or undoes; dropped where
+      # something plays or is kept under the name.
+      private def keep_new(name, input, description, timeline_nodes, nodes, found, clip, container)
+        @render_lock.synchronize {
+          bind_bus_taps(nodes, name, found: found) or return nil
+          attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
+          @mutex.synchronize {
+            old = @stopped[name]
+            next nil if (old && !waits_for_keys?(old)) || @players.each_value.any? { |p| p.name == name }
+            @stopped.delete(name) # (the last is the newest: #forget_rests)
+            @stopped[name] = Player.new(serial: 0, name: name, input: input, description: description, start: 0r, launch: 0r, timeline_nodes: timeline_nodes,
+                                        started: false, keep: true, clip: clip, container: container)
+            name
+          }
+        }
+      end
+
       # Removes the players with the given names (all players if no names are
       # given), including graphs they were replacing.  Players that have
       # started fade out over +:fade+ bars first (#fade_out bars if not given;
@@ -946,7 +970,8 @@ module MB
       # sending notes at the stop time and the graph keeps playing until it
       # is silent (+fade+ is then ignored; graphs without clips fade out
       # over Tails::RING_DRONE_FADE bars).
-      def remove(*names, fade: nil, time: nil, ring: false)
+      # (+keys+ with +ring+: keys down on a track's synth play on until let go.)
+      def remove(*names, fade: nil, time: nil, ring: false, keys: false)
         fade = ring ? nil : (fade.nil? ? @fade_out : bars_or_nil(fade))
         time = time&.to_r
         # (a stop for a time the timeline has reached, e.g. a scheduled
@@ -976,7 +1001,7 @@ module MB
 
             if playing || (time && !waiting.empty?)
               data = ring ? { ring: true } : { fade: fade }
-              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring) }
+              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring, keys: keys) }
             end
 
             playing || !waiting.empty?
@@ -1021,7 +1046,7 @@ module MB
 
         @render_lock.synchronize {
           p = @mutex.synchronize {
-            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) }.last
+            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) || hidden_rest?(n, @stopped[n]) }.last
             p = @stopped[name] || ringing_player(name) || fading_player(name)
             next nil if p.nil? || @players.each_value.any? { |o| o.name == name && o.current? }
             p
@@ -1060,7 +1085,7 @@ module MB
       # Returns a Hash from name to description of stopped graphs that can be
       # resumed (see #resume), most recently stopped last.
       def stopped
-        @mutex.synchronize { @stopped.transform_values(&:description) }
+        @mutex.synchronize { @stopped.reject { |n, p| hidden_rest?(n, p) }.transform_values(&:description) }
       end
 
       # Discards the named stopped graphs (all of them if no names are
@@ -1695,9 +1720,13 @@ module MB
         # closing in this span needs its events) and graphs read it
         pump_midi(@frame, count, from, per_sample)
 
+        end_phrase_at_note if @phrase_watch
+
         # Changes landing in this span, after scheduled blocks (which may
         # queue some for it)
         commit_due(from, to, per_sample)
+        # (what the keys play on each track, wherever they were aimed)
+        follow_keys(@frame, count)
 
         # Controllers move their bound knobs on their frames (one binding
         # an event: ControllerLayer), after changes (a learn landing here
@@ -1997,7 +2026,11 @@ module MB
               fade = carry.full? ? nil : declick_bars
             end
             @last_carry = carry
-          elsif spill && !carry
+          elsif carry
+            # (one asleep, muted or held, has nothing to carry but the clip it
+            # plays next: a clip launched there, before an `fx`, was lost)
+            carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
+          elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
           end
 
@@ -2095,7 +2128,7 @@ module MB
 
       # Stops (or starts fading out) the players named +name+ at +time+, or
       # now if +time+ is nil or has passed (applied by the change queue).
-      def remove_now(name, fade:, time:, ring: false)
+      def remove_now(name, fade:, time:, ring: false, keys: false)
         time = nil if time && time <= @transport.position
 
         @mutex.synchronize {
@@ -2114,7 +2147,7 @@ module MB
             if ring && p.ring
               # Already ringing out
             elsif ring && p.current? && (p.heard? || (time && p.start < time))
-              unless start_ringing(p, time || @transport.position)
+              unless start_ringing(p, time || @transport.position, keys: keys)
                 stop = time || @transport.position
                 p.stop_at = MB::M.min(p.stop_at || stop, stop)
                 p.fade_out = RING_DRONE_FADE

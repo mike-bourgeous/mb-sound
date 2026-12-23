@@ -69,7 +69,22 @@ module MB
       # +hand+ is true for a line a hand ran (a fader's, a screen key's:
       # UI.run_line), whose knobs are those of the sound heard while a typed
       # line's are the newest one's (Session::Sounds): saved as `hand: true`.
-      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, :hand, keyword_init: true)
+      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, :hand, keyword_init: true) do
+        # The landings as they are now: the Changes still waiting when
+        # their line ran by where they have landed since.
+        # (a Change is let go once it has: it holds a graph)
+        def lands
+          list = landings
+          list.each_index { |i|
+            c = list[i]
+            list[i] = Take.landing(c) if c.is_a?(Session::Changes::Change) && (c.lands || c.entry&.status != :queued)
+          }
+          list.map { |l| l.is_a?(Session::Changes::Change) ? Take.landing(l) : l }
+        end
+
+        # The list they are kept in (#lands resolves it).
+        def landings = self[:lands]
+      end
 
       # Commands that play in the foreground or show things (they would
       # block or draw during a replay), skipped by replays: lines that start
@@ -197,15 +212,25 @@ module MB
           if change.entry&.data&.[](:gesture)
             # A live gesture's turn (a held key; Session::Knobs#preview_turn)
             # played from its first step, so the replay lands it there
-            line.lands << change.time
+            line.landings << change.time
             return
           end
           # A change for a time already past lands now, but its action
           # sees its own time (a lead: track starting before the beat; a
           # held change keeps it as +given+ while it waits: Changes#change)
+          # (one held for a warm-up, or for the start it follows, lands
+          # later than it was queued: where, once it has: Line#lands)
+          return line.landings << change if land.nil? && (change.hold || change.follows)
+          line.landings << landing(change)
+        end
+
+        # Where +change+ landed, or will: a position, or [position, the time
+        # its action sees].
+        def landing(change)
+          land = change.lands&.pos
           given = change.given
-          return line.lands << [land || change.time, given] if given
-          line.lands << (land && change.time && change.time < land ? [land, change.time] : (land || change.time))
+          return [land || change.time, given] if given
+          land && change.time && change.time < land ? [land, change.time] : (land || change.time)
         end
       end
 
@@ -576,6 +601,7 @@ module MB
         out << "  seconds: #{length_seconds.round(3)},\n"
         out << "  meta: #{meta.to_ruby},\n" unless meta.empty?
         out << "  hands: true,\n"
+        out << "  one_synth: #{one_synth_kind.inspect},\n" if one_synth_kind
         out << "  versions: #{ruby_value(Versions.current)},\n"
         out << ") do |r|\n"
         midi.each do |name, rows|
@@ -655,7 +681,7 @@ module MB
         raise ArgumentError, "take.replay takes options only with console: true (got #{opts.keys.map(&:inspect).join(', ')})" unless opts.empty?
 
         lines = @mutex.synchronize { @lines.reject(&:skipped) }
-        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, versions: Versions.current(dirty: false)) do |r|
+        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, one_synth: one_synth_kind, versions: Versions.current(dirty: false)) do |r|
           midi.each { |name, rows| r.midi(rows, input: name) }
           r.decisions(decisions)
           r.gestures(gestures)
@@ -878,6 +904,14 @@ module MB
       rescue StandardError => e
         warn "take.save_debug: the levels left out (#{e.class}: #{e.message})"
         nil
+      end
+
+      # The header's `one_synth:` (Replay.new), or nil on a Session whose keys
+      # play a second copy.
+      def one_synth_kind
+        a = session.arrangement
+        return nil unless a.one_synth?
+        a.hands_win? ? true : :last_note
       end
 
       # The comment explaining the `# levels` rows.

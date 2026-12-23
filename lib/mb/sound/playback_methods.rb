@@ -177,7 +177,7 @@ module MB
           name = name_or_sound
           tr = s.arrangement.tracks[name]
           return MB::Sound.live_error(ArgumentError.new("bg #{name.inspect}: the track has no clip yet; give it one (`bg #{name.inspect}, clip`)")) if tr.patch? && tr.clip.nil?
-          if s.playing_after_queue?(name)
+          if s.arrangement.clip_playing?(name)
             $stdout.puts "bg #{name.inspect}: #{name.inspect} is already playing (`bg #{name.inspect}, clip` changes its clip)" if MB::Sound.live?
             return nil
           end
@@ -263,7 +263,7 @@ module MB
             # L.gen.acid_rhythm(seed: 13)` right after swapping in the
             # same call returned nil without a word: the same clip again
             # changes nothing)
-            if result.nil? && notice && session.playing_after_queue?(name) && session.arrangement.tracks[name].clip.equal?(sound)
+            if result.nil? && notice && session.arrangement.clip_playing?(name) && session.arrangement.tracks[name].clip.equal?(sound)
               $stdout.puts "\e[2mbg #{name.inspect}: #{name.inspect} already plays that clip (or has it queued), so nothing changes\e[0m"
             end
             return result
@@ -355,6 +355,15 @@ module MB
             end_flow(session, time, 'stop :all')
             session.remove(fade: fade, time: time, ring: ring).tap { PlaybackMethods.still_recording(session) }
           else
+            # (a track his keys play: its clip stops, and its synth plays on)
+            rested = names.select { |n| n.is_a?(Symbol) && session.arrangement.rest_clip(n, time) }
+            unless rested.empty?
+              list = rested.map(&:inspect).join(', ')
+              wire = session.arrangement.arms[rested[0]]&.wire if rested.length == 1
+              warn "stop #{list}: #{rested.length == 1 ? "its clip stops; its #{wire ? "wire (#{wire.text}) still plays it" : 'keys still play it'}" : 'their clips stop; the keys still play them'} (#{wire ? 'unwire' : 'disarm'} #{list})"
+              names -= rested
+              next rested if names.empty?
+            end
             session.remove(*names, fade: fade, time: time, ring: ring).tap { |stopped|
               names.each do |name|
                 # An armed track's live monitor keeps playing (maintainer,
@@ -475,7 +484,7 @@ module MB
         one = ->(name) {
           s = Session.current
           tr = name.is_a?(Symbol) && s.arrangement.tracks[name]
-          if tr && tr.clip && !s.resumable?(name) && !s.fading_out?(name) && !s.playing_after_queue?(name)
+          if tr && tr.clip && (s.arrangement.resting?(name) || (!s.resumable?(name) && !s.fading_out?(name) && !s.playing_after_queue?(name)))
             bg(name, at: point, fade: fade)
           else
             resume(name, at: point, fade: fade)
@@ -1029,7 +1038,7 @@ module MB
         # annoying"; Session#swap raises ClipsOver there).
         session = Session.current
         track = name.is_a?(Symbol) && session.arrangement.tracks[name]
-        stopped = track && !session.playing_after_queue?(name)
+        stopped = track && !session.arrangement.clip_playing?(name)
         ended = track && !stopped && !clips.is_a?(Hash) &&
                 session.swap_unheard?(name, at: point, start_time: point.given? ? nil : Session.context&.time)
         if stopped || ended
@@ -1150,7 +1159,12 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         name = player_name(name)
         session_command(name, label: "resume #{name.inspect}", kind: :resume) { |session, time|
-          session.resume(name, at: point, fade: fade, start_time: point.given? ? nil : time).tap { |resumed|
+          arr = session.arrangement
+          name ||= session.stopped.keys.last
+          # (its synth plays on for the keys: its clip comes back)
+          next arr.play(name, :on, at: point, fade: fade) if name.is_a?(Symbol) && arr.resting?(name) && arr.clip_of(name)
+          resume = -> { session.resume(name, at: point, fade: fade, start_time: point.given? ? nil : time) }
+          (name.is_a?(Symbol) ? arr.wake_kept(name, &resume) : resume.call).tap { |resumed|
             if resumed.nil? && !(name && session.failed_player(name)) # (#resume said why)
               what = name ? "#{name.inspect} (not stopped, or already playing)" : '(nothing has been stopped)'
               warn "No background player to resume #{what}"

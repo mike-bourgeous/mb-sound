@@ -411,6 +411,10 @@ module MB
         # The number of spare lanes in use (see #spares=).
         attr_reader :spares
 
+        # Lanes that take no notes until #open_reserve (a track's synth has
+        # them for its keys: Session::Hands).
+        attr_reader :reserve
+
         # The largest #spares allowed (the spares given to the constructor).
         attr_reader :max_spares
 
@@ -469,7 +473,7 @@ module MB
         # counts as free.
         def initialize(
           stream, voices: 8, spares: 2, steal: DEFAULT_STEAL, protect: nil, mono: nil, priority: :last,
-          glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, choke_time: Envelope::CHOKE_TIME
+          glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, choke_time: Envelope::CHOKE_TIME, reserve: 0
         )
           unless voices.is_a?(Integer) && voices >= 1
             raise ArgumentError, "Voices must be a positive Integer (got #{voices.inspect})"
@@ -504,6 +508,8 @@ module MB
           @voices = voices
           @spares = spares
           @max_spares = spares
+          @reserve = @mono ? 0 : reserve
+          @reserve_from = nil # (the stream time #open_reserve was given)
           @priority = priority
           unless LEGATO_MODES.include?(legato)
             raise ArgumentError, "Unknown legato mode #{legato.inspect} (use #{LEGATO_MODES})"
@@ -526,7 +532,7 @@ module MB
           @position = @input.cursor
           @read_to = @position
 
-          lane_count = voices + spares
+          lane_count = voices + spares + @reserve
           @voice_states = Array.new(lane_count) { |idx| LaneState.new(idx) }
           @lanes = Array.new(lane_count) { |idx| Lane.new(self, idx) }
           @lane_sources = @lanes.map(&:source)
@@ -573,6 +579,14 @@ module MB
             raise ArgumentError, "Spares must be an Integer from 0 to #{@max_spares} (got #{count.inspect})"
           end
           @spares = count
+        end
+
+        # Brings the #reserve lanes in as more #voices, for the notes from
+        # stream time +time+ on (nil: from the next one).
+        def open_reserve(time = nil)
+          return if @reserve == 0
+          @reserve_from = time || @read_to
+          self
         end
 
         # Adds choke groups (see the class description): +map+ answers
@@ -768,6 +782,11 @@ module MB
         end
 
         def note_on(e)
+          if @reserve_from && e.time >= @reserve_from
+            @reserve_from = nil
+            @voices += @reserve
+            @reserve = 0
+          end
           key = [e.channel, e.note]
           refresh(e.time)
           choke_groups(e) if @chokes

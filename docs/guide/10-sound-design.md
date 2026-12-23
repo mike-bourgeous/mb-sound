@@ -88,6 +88,17 @@ while you work.
 - `P` shows only the knobs, side by side, like a front panel.
 - `design off` puts the screen back.
 
+With nothing else playing and no clip on the track, it plays a phrase for
+its sound: held chords for a pad, a line for a bass, a figure for a pluck.
+The first note you play stops it.
+
+If a MIDI keyboard is armed (`arm :pad`, chapter 8), it follows you:
+`design :bass` puts its keys on the bass, and `design off` gives them back
+to the pad.  A chord you are holding rings on where you played it until
+you let go.  Any other keyboard stays on its track, so you can play along
+on one while you shape another sound.  `design :bass, keys: 'nanoKEY'`
+moves that keyboard instead, and `design :bass, keys: false` moves none.
+
 Every turn is a console line: you can undo it, and it lands in your take.
 
 `design :bass, L.inst.house_bass, riff` makes a track from a library

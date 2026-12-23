@@ -54,6 +54,7 @@ require_relative 'ui/reline_guard'
 require_relative 'ui/above_prompt'
 require_relative 'ui/console'
 require_relative 'ui/design'
+require_relative 'ui/design_phrase'
 require_relative 'ui/tuner'
 require_relative 'ui/library_popup'
 require_relative 'ui/prompt'
@@ -1040,8 +1041,10 @@ module MB
       # A short status for the console prompt: what only commands change
       # (the prompt is drawn once per line, so a playback position or load
       # would be stale at once; the band, the tiles' status line, and `now`
-      # show those): recording and armed tracks and the form's section (or
-      # the scene), e.g. "●rec:lead arm:pad drop"; nil when there is none.
+      # show those): recording and armed tracks, the keyboard `design` moved
+      # and where (Arrangement::Keys), and the form's section (or the
+      # scene), e.g. "●rec:lead arm:pad keys:KRONOS>bass drop"; nil when
+      # there is none.
       # With +color+, colors are wrapped in \1 and \2 for Reline's prompt
       # width.  Reads nothing that takes the render lock.
       def self.prompt_status(color: true)
@@ -1056,6 +1059,8 @@ module MB
         recording = s.journal.changes.select { |e| e.kind == :rec && e.status == :landed && e.data[:ends]&.pos.to_r > pos }.map(&:subject)
         out << c.('31', "#{glyphs == :ascii ? '*' : '●'}rec:#{recording.join(',')}") unless recording.empty?
         out << c.('33', "arm:#{(armed - recording).join(',')}") unless (armed - recording).empty?
+        keys = s.arrangement.keys_status
+        out << c.('35', "keys:#{keys.join(',')}") unless keys.empty?
         pb = s.arrangement.playback
         where = pb && !pb.ended? && pb.section ? pb.section : s.arrangement.current_scene
         out << c.('36', where.to_s) if where

@@ -25,8 +25,8 @@ module MB
     #     unwire :lead
     module RecordMethods
       # Arms tracks: `rec` and `capture` without names record into them,
-      # and each track's patch plays the live MIDI input (a monitor player
-      # named "track/live") unless +monitor: false+.  +input:+ picks a
+      # and each track's synth plays the live MIDI input, beside its clip,
+      # unless +monitor: false+.  +input:+ picks a
       # named MIDI input (see MidiMethods#midi; the default input
       # otherwise), or a MIDI stream played instead of live input
       # (`arm :lead, input: midi.arp(:up)`: the track is wired to it now;
@@ -50,6 +50,7 @@ module MB
         session = Session.current
         r = session.arrangement.arm(*names, monitor: monitor, input: input)
         keyboard_default_patch(session) if r # (rings out `keyboard/live`)
+        keys_stay_note(session, names.flatten, input) if r
         r
       end
       alias arm_track arm
@@ -67,7 +68,7 @@ module MB
       # Wires a MIDI stream into track +name+'s instrument at the track's
       # launch point (+on:+, +in:+, +at:+, else its +q:+): the stream
       # plays through the track's patch exactly as live input does (the
-      # track is armed on it, its monitor :"name/live" playing), so `rec`
+      # track is armed on it), so `rec`
       # and `capture` record it and takes replay it.  Anything
       # MIDI::Stream.for takes: `midi.arp(:up)` (live input through an
       # arp), `riff.stream.echo(1.n8, 3)` (a clip as a live stream, its
@@ -221,6 +222,7 @@ module MB
 
         attach_recording_midi(session, input, names)
         session = Session.current # (opening live MIDI may switch outputs; see #arm)
+        record_away_note(session, 'rec') if names.empty?
         session.arrangement.record(length, *names, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
       end
       alias record rec
@@ -307,6 +309,7 @@ module MB
         session = Session.current
         attach_recording_midi(session, input, names)
         session = Session.current # (opening live MIDI may switch outputs; see #arm)
+        record_away_note(session, 'capture') if names.empty?
         r = session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
         capture_monitor_note(session, names, r, input) if r && !(r.respond_to?(:empty?) && r.empty?)
         r
@@ -345,7 +348,7 @@ module MB
       def capture_monitor_note(session, names, entries, input = nil)
         return if Session.context&.replaying?
         arr = session.arrangement
-        names = arr.armed.keys if names.empty?
+        names = arr.record_names if names.empty?
         live = names.select { |n| arr.arms[n]&.monitoring? }
         entries = Array(entries).select { |e| e.data.is_a?(Hash) && e.data[:as] }
         where = nil
@@ -358,7 +361,7 @@ module MB
 
         list = (live.empty? ? names : live).map(&:inspect).join(', ')
         monitor = live.empty? ? nil : "the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
-                                      "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)"
+                                      "so the keys play over it (disarm #{list} takes the keys off; stop #{list} stops the loop)"
         Internal.console_puts("\e[2mcapture #{list}: #{[where, monitor].compact.join('; ')}\e[0m")
       end
 
@@ -381,6 +384,7 @@ module MB
       # Gives the session's MIDI input live input unless it replays a take
       # (see MidiMethods#attach_live_midi); warns if there is no MIDI input.
       def attach_session_midi(session, input)
+        return if input == Arrangement::Keys::SCREEN # (the terminal's own keyboard: no port)
         attach_live_midi(session, input)
       rescue => e
         # (Quiet when another source plays into the input, e.g. the
@@ -395,10 +399,13 @@ module MB
       def attach_recording_midi(session, input, names)
         return attach_session_midi(session, input) if input
 
-        armed = session.arrangement.armed
-        names = armed.keys if names.empty?
-        # (a wired track's input plays its stream, not live input)
-        inputs = names.map { |n| armed[n] }.uniq
+        arr = session.arrangement
+        armed = arr.armed
+        names = arr.record_names if names.empty?
+        # (a wired track's input plays its stream, not live input; keys lent
+        # to a track by `design` are open already)
+        inputs = names.reject { |n| !armed.key?(n) && !arr.keys_on(n).empty? }.map { |n| armed[n] }.uniq
+        return if inputs.empty? && !names.empty?
         (inputs.empty? ? [nil] : inputs).each { |i| attach_session_midi(Session.current, i) unless Session::Name.wired(i) }
       end
 
@@ -544,11 +551,11 @@ module MB
 
       # Closes the named input +hub+ that `midi("name")` opened for a
       # `wire` into the keyboard's input (the source plays into the
-      # default input instead), unless a track is armed on it or a wire
-      # reads it.
+      # default input instead), unless a track is armed on it, `design` has
+      # its keys, or a wire reads it.
       def release_named_midi(session, hub)
         name = hub.name
-        return if session.arrangement.armed.value?(name)
+        return if session.arrangement.armed.value?(name) || session.arrangement.lent_keys.key?(name)
         dw = Session::DeviceWires::STORE[session]
         return if dw&.entries&.any? { |n, e| n == name.to_s && e.how == :merge }
         return if session.arrangement.send(:arms).any? { |_, a| a.wired? && reads_hub?(a.wire.stream, hub) }
@@ -558,6 +565,29 @@ module MB
       # True if +stream+ reads named input +hub+ (through its transforms).
       def reads_hub?(stream, hub)
         Arrangement::Wire.roots(stream).any? { |s| s.respond_to?(:hub) && s.hub.equal?(hub) }
+      end
+
+      # After an arm on a keyboard `design` has on another track: the keys
+      # stay there (the maintainer, 2026-12-21: arm moves them "only when
+      # not designing").
+      def keys_stay_note(session, names, input)
+        return if Session.context&.replaying? || Arrangement::Wire.stream?(input)
+        to = session.arrangement.lent_keys.fetch(input, nil)
+        names -= [to]
+        return if to.nil? || names.empty?
+        list = names.map(&:inspect).join(', ')
+        Internal.console_puts("\e[2marm #{list}: armed; #{Arrangement::Keys.keyboard_text(input)} stays on #{to.inspect} until design off, then plays #{list} too\e[0m")
+      end
+
+      # Before `rec` or `capture` without names: which track it takes, when
+      # `design` has an armed track's keyboard.
+      def record_away_note(session, what)
+        return if Session.context&.replaying?
+        arr = session.arrangement
+        away = arr.away_names
+        return if away.empty?
+        list = arr.record_names.map(&:inspect).join(', ')
+        Internal.console_puts("\e[2m#{what}: #{list} (the keyboard of #{away.map(&:inspect).join(', ')} plays #{arr.lent_keys.values.uniq.map(&:inspect).join(', ')} until design off)\e[0m")
       end
 
       # Starts the keyboard's default patch while nothing is armed, or

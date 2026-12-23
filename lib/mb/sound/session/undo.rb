@@ -158,13 +158,13 @@ module MB
         # and where it lands), or nil if there is nothing to undo.
         def undo(count = 1, at: nil, on: nil, in: nil, start_time: nil)
           point = LaunchPoint.of(binding) or return nil
-          shift_steps(@undo_stack, @redo_stack, 'undo', count, point, start_time).tap { @arrangement&.sync_copies; @arrangement&.sync_arms }
+          shift_steps(@undo_stack, @redo_stack, 'undo', count, point, start_time).tap { @arrangement&.sync_copies; @arrangement&.sync_arms; @arrangement&.restart_lent }
         end
 
         # Redoes the last undone step (or the last +count+).  See #undo.
         def redo(count = 1, at: nil, on: nil, in: nil, start_time: nil)
           point = LaunchPoint.of(binding) or return nil
-          shift_steps(@redo_stack, @undo_stack, 'redo', count, point, start_time).tap { @arrangement&.sync_copies; @arrangement&.sync_arms }
+          shift_steps(@redo_stack, @undo_stack, 'redo', count, point, start_time).tap { @arrangement&.sync_copies; @arrangement&.sync_arms; @arrangement&.restart_lent }
         end
 
         # Runs the block as one undoable command labeled +label+: every
@@ -425,7 +425,7 @@ module MB
               restores << restore_superseded(subject, k, list, t)
             }
 
-            landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
+            landed.select { |c| snapshot?(c) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one
                 # the superseded rebuild would carry from)
@@ -490,6 +490,7 @@ module MB
           c.reissued.cable = c.cable
           c.reissued.target = c.target
           c.reissued.keeps = c.keeps
+          c.reissued.aims = c.aims
           c.reissued
         end
 
@@ -680,6 +681,9 @@ module MB
                   start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: current ? declick : nil, container: old.container)
                 end
               end
+            elsif current && waits_for_keys?(current) && start_ringing(current, time, keys: true)
+              # (a synth only the keys play: those down end where they began)
+              current.keep = true
             elsif current
               current.keep = true
               @players.each_value do |p|

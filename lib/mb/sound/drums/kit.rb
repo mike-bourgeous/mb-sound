@@ -82,7 +82,7 @@ module MB
           read: -> { @accent_curve&.choice }, write: ->(c) { @accent_curve.choice = c }
         exempt :tune, 'a build knob: its turn builds the voices again'
         exempt :flams, :pitched, :reversed, "whether the clip's notes carry those marks: worked out from it"
-        exempt :machine, :voices, :clip_notes, :silent, :design_voices, :accent_curve, 'what the kit is made of'
+        exempt :machine, :voices, :for_keys, :clip_notes, :silent, :design_voices, :accent_curve, 'what the kit is made of'
 
         # The machine name (e.g. :tr808).
         attr_reader :machine
@@ -103,12 +103,18 @@ module MB
         # this kit wasn't built with because its source doesn't play them
         # (see #design_voice?).
         #
+        # +:for_keys+ are more voices by name, drums the kit's clip doesn't play,
+        # there for a track's keys (Drums.rows_for_keys): heard in the mix, and
+        # in nothing else of the kit.  They aren't among its voices, its
+        # sources (so a panel and a sound's knobs are the clip's drums'), or
+        # what it ends with.
+        #
         # +tune+ is what the kit's whole tune was built from (a number, or
         # the track's knob :"drums/tune"; see Machine#kit): a knob shows as
         # the kit's param (#param_info), so the inspector and a control
         # surface's DESIGN page list it with the voices' settings.
         def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], design_voices: nil, sample_rate: 48000,
-                       tune: 0, accent_curve: nil)
+                       tune: 0, accent_curve: nil, for_keys: {})
           raise ArgumentError, 'A drum kit needs at least one voice' if voices.empty?
 
           @accent_curve = accent_curve
@@ -120,6 +126,7 @@ module MB
 
           @voices = voices.dup.freeze
           @samplers = @voices.transform_values(&:get_sampler)
+          @for_keys = for_keys.values.freeze
           @silent = silent.map(&:to_sym).freeze
           unknown = @silent - @voices.keys
           raise ArgumentError, "No voice #{unknown.first.inspect} to make silent" unless unknown.empty?
@@ -202,6 +209,7 @@ module MB
           end
 
           return nil unless any
+          sample_for_keys(count) unless @for_keys.empty?
 
           # Voices end on exact frames (Voice#check_end): the kit ends with
           # the last of them, inside the buffer if they all did
@@ -224,6 +232,13 @@ module MB
           clip.values.all? { |v| @clip_notes.any? { |n| v == n } }
         end
 
+        # Gets the drums only the keys play ready where the graph is built
+        # (GraphNodeInput#prime finds the others itself).
+        def prime_render
+          @for_keys.each { |v| GraphNode.graph(v).each { |n| n.prime_render if n.respond_to?(:prime_render) } }
+          nil
+        end
+
         # True once every voice has ended.
         def ended?
           @voices.each_value.all?(&:ended?)
@@ -233,6 +248,7 @@ module MB
 
         def sample_rate=(rate)
           @voices.each_value { |v| v.sample_rate = rate }
+          @for_keys.each { |v| v.sample_rate = rate }
           @sample_rate = rate.to_f
           self
         end
@@ -248,6 +264,19 @@ module MB
 
         def to_s
           "#{@machine} kit (#{@voices.keys.join(', ')})"
+        end
+
+        private
+
+        # Mixes in the drums only the keys play.
+        def sample_for_keys(count)
+          i = 0
+          while i < @for_keys.length
+            data = @for_keys[i].sample(count)
+            i += 1
+            next if data.nil? || data.empty? || Kernels.add_at(@buf, 0, data, data.length, nil)
+            @buf[0...data.length] = @buf[0...data.length] + data
+          end
         end
       end
     end
