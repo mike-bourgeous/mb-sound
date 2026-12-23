@@ -186,7 +186,8 @@ module MB
       # complex NArray class, and grows it if needed.
       def prepare(length, max_delay, type = @buffer.class)
         promote(type)
-        needed = length + max_delay.ceil + MARGIN
+        # (a delay below 0 reads as 0, #clamp, but the block must fit)
+        needed = length + MB::M.max(max_delay.ceil, 0) + MARGIN
         grow(MB::M.max(needed, 2 * capacity)) if needed > capacity
         self
       end
