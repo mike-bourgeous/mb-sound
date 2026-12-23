@@ -52,16 +52,17 @@ RSpec.describe(MB::Sound::UI::Keyboard::Takeover, :aggregate_failures) do
     expect(t.enter(s, :bass, link)).to eq(['arm :bass', 'hold :bass'])
     s.process_buffer
     expect(s.arrangement.armed?(:bass)).to eq(true)
-    expect(s.players.keys).to include(:bass, :"bass/live")
+    expect(s.players.keys).to eq([:bass]) # (the keys play its own synth, its clip silent)
+    expect(s.keys_on?(:bass)).to eq(true)
     expect(s.held_tracks).to eq([:bass])
-    expect(s.audible?(:bass)).to eq(false)
+    expect(s.hands(:bass).clip_held).to eq(true)
     expect(t.enter(s, :bass, link)).to eq([]) # (already taken over)
 
     expect(t.leave(link)).to eq(['unhold :bass', 'disarm :bass'])
     s.process_buffer
     expect(s.arrangement.armed?(:bass)).to eq(false)
     expect(s.held_tracks).to eq([])
-    expect(s.audible?(:bass)).to eq(true)
+    expect(s.hands(:bass).clip_held).to eq(false)
     expect(t.leave(link)).to eq([])
     expect(s.journal.changes.map(&:kind)).to include(:arm, :hold, :unhold, :disarm)
   end

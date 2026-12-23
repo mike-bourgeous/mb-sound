@@ -12,7 +12,16 @@ module MB
 
           attr_reader :hands, :ports
 
-          def initialize(hands, clip, cue: false)
+          # Whether keys play the track already.
+          attr_reader :aimed
+
+          # The names of the kit's drums, of the one being built, that its clip
+          # doesn't play (Drums.take_for_keys!).
+          attr_accessor :for_keys
+
+          def initialize(hands, clip, cue: false, aimed: false)
+            @aimed = aimed
+            @for_keys = []
             @hands = hands
             @cue = cue
             @clip = clip
@@ -30,7 +39,10 @@ module MB
           # nothing to do with the track's clip (a line of the patch's own).
           def port_for(clip)
             return unless (row = @rows[clip]) || (moves = moves_of(clip))
-            Port.new(@hands, keys: row&.keys, velocity: row&.velocity, moves: moves || moves_of(clip) || [], cue: @cue).tap { |p| @ports << p }
+            Port.new(@hands, keys: row&.keys, velocity: row&.velocity, moves: moves || moves_of(clip) || [], cue: @cue).tap { |p|
+              @ports << p
+              p.mode = :all if row
+            }
           end
 
           # Tells the Ports what reads their sources in +graph+:
@@ -45,7 +57,7 @@ module MB
             nodes = (graph.respond_to?(:outputs) ? graph.outputs : [graph]).grep(GraphNode).flat_map { |n| [n, *GraphNode.graph(n)] }.uniq(&:__id__)
             by = {}.compare_by_identity
             one = @hands.session.arrangement.hands_win? ? :hands : :share
-            @ports.each { |p| by[p] = one }
+            @ports.each { |p| by[p] = one unless p.mode == :all } # (a drum's: #row)
             ports = lambda { |root| GraphNode.graph(root).filter_map { |x| x.port if x.is_a?(MIDI::ClipSource) } }
             mark = lambda { |root, mode| ports.(root).each { |p| by[p] = mode if by.key?(p) } }
             synths = nodes.grep(MB::Sound::Synth)

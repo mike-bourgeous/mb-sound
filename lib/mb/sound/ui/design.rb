@@ -86,7 +86,7 @@ module MB
               # voice: sound-design-2, the maintainer's "Init, based on 2osc
               # morph with optional am/fm/sync")
               instrument ||= BLANK
-              unless session.playing_after_queue?(name)
+              unless arr.clip_playing?(name)
                 # (the clip it plays next, known now: the track's check
                 # builds the instrument for it, and the play below takes
                 # that build instead of building it again)
@@ -104,7 +104,7 @@ module MB
             end
             tr = arr.tracks[name]
             clip ||= tr&.clip
-            played = !session.playing_after_queue?(name) || values.any? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
+            played = !arr.clip_playing?(name) || values.any? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
             clip, clip_text = default_clip_text(name, instrument) unless clip
             entry = played ? MB::Sound.bg(name, clip) : nil
             arr.design_preview(name, clip, clip_text) if clip_text && entry

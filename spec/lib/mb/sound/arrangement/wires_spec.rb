@@ -246,7 +246,7 @@ RSpec.describe(MB::Sound::Arrangement::Wires) do
         expect { b.eval('unwire :Lead') }.to raise_error(ArgumentError, /No stream is wired into :Lead \(nothing is wired\)\nDid you mean\?  :lead/)
         s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) # (no device)
         b.eval('arm :lead')
-        expect { b.eval('unwire :lead') }.to raise_error(ArgumentError, /\(nothing is wired\); :lead is armed from the keyboard: disarm :lead stops the live monitor\z/)
+        expect { b.eval('unwire :lead') }.to raise_error(ArgumentError, /\(nothing is wired\); :lead is armed from the keyboard: disarm :lead takes the keys off\z/)
         b.eval('disarm :lead')
       end
     end

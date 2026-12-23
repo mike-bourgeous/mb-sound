@@ -277,11 +277,8 @@ RSpec.describe(MB::Sound::Session::TransportPause, :aggregate_failures) do
       # a key 0.25 s after the arm (stream time counts from the arm's span)
       session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 72, 100], time: 1/4r), ev.parse([0x80, 72, 64], time: 1/2r)))
       MB::Sound::Session.with_context(session: session) { MB::Sound.arm(:keys) }
-      if warm == :background
-        # (the monitor's start waits in the queue for its warm-up, which
-        # finishes while the transport stands)
-        wait_until! { session.warmed.any? { |w| w.name == :'keys/live' } && session.instance_variable_get(:@changes).none? { |c| session.send(:held?, c) } }
-      end
+      # (one synth, playing: the arm builds nothing, so nothing waits for a warm-up)
+      expect(session.instance_variable_get(:@changes)).to eq([])
       data = run(48000)
       expect(session.transport_paused?).to eq(true)
       expect(transport.position).to eq(1/4r)

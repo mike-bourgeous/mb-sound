@@ -29,12 +29,15 @@ module MB
 
         # Aims MIDI inputs +inputs+ (names; nil is the default one) at track
         # +name+ in place of those before, as a change of +kind+ (KINDS)
-        # landing at timeline position +time+ (nil: now), on its frame.
-        # Returns the Change.
-        def aim_keys(name, inputs, kind, time, data: {}, follows: nil)
+        # landing at timeline position +time+ (nil: now), on its frame (+anew+:
+        # Hands#aim), with the block called there too.  Returns the Change.
+        def aim_keys(name, inputs, kind, time, data: {}, anew: false, &landed)
           h = hands(name)
           hubs = inputs.map { |i| midi_in(i) }
-          change(kind, name, time, data: data, follows: follows) { |_t| h.aim(hubs, @landing_frame || @frame) }.tap { |c| c.aims = hubs }
+          change(kind, name, time, data: data) { |_t|
+            h.aim(hubs, @landing_frame || @frame, anew: anew)
+            landed&.call
+          }.tap { |c| c.aims = hubs }
         end
 
         # True if keys are aimed at the track named +name+ as last landed.

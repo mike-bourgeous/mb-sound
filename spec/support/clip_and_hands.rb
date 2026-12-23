@@ -137,6 +137,7 @@ module ClipAndHands
         c: Track.new(name: :c, armed: false, clip_on: false, held: false, gain: 1, rev: 0, playing: false),
       }
       @keys = { a: [], b: [], c: [] } # [note, down?]
+      @owned = { a: {}, b: {}, c: {} } # (the keys down that began on the track)
       @left = { a: [], b: [], c: [] } # (those of a synth ringing out under a new one)
       # (the synth there: the revision it was built from, and its gain)
       @synth = { a: [0, 1], b: [0, 1], c: [0, 1] }
@@ -195,9 +196,11 @@ module ClipAndHands
           @keys[t].reject! { |n, _| n == x }
           @left[t].reject! { |n, _| n == x } # (struck again: the older one ends)
           @keys[t] << [x, true]
+          @owned[t][x] = true
           @sounding[t] = nil if t == :b
         }
       when :off
+        @owned.each_value { |o| o.delete(x) }
         [@keys, @left].each { |all|
           all.each { |t, list|
             k = list.find { |n, down| n == x && down } or next
@@ -219,19 +222,19 @@ module ClipAndHands
 
     def line(code, f)
       if code.start_with?('undo')
-        t, kind, was = @undo.pop
+        t, kind, was, had = @undo.pop
         return if t.nil?
         tr = @tracks[t]
         new_gain = was.gain != tr.gain
         @pedal[t] = true if was.armed && !tr.armed && @pedal_down
         gone = tr.playing && !was.playing
         @tracks[t] = was
-        # (a graph that comes back starts without the keys the one after it
-        # took over)
-        if kind == :fx && tr.playing
-          @keys[t].clear
-          @synth[t] = [was.rev, was.gain]
+        # (a graph that comes back plays on with the keys it had that are
+        # still down)
+        if (kind == :fx && tr.playing) || (kind == :stop && !tr.playing)
+          @keys[t] = had.select { |n, _| @owned[t][n] }.map { |n, _| [n, true] }
         end
+        @synth[t] = [was.rev, was.gain] if kind == :fx && tr.playing
         @sounding[t] = nil if gone
         @masks[t] << (f...f + 300) if new_gain || gone || kind == :bg || kind == :fx || kind == :stop
         return
@@ -241,10 +244,12 @@ module ClipAndHands
       t = t.to_sym
       tr = @tracks[t]
       was = tr.dup
+      had = @keys[t].select(&:last).map(&:dup) # (those on the pedal alone end)
       case word
       when 'arm'
         return if tr.armed
         tr.armed = true
+        @owned[t].clear if !tr.playing && @keys[t].empty? && @left[t].empty?
         new_synth(t, f) if !tr.playing && @synth[t][0] != tr.rev
         tr.playing = true
         @pedal[t] = true if @pedal_down
@@ -284,7 +289,7 @@ module ClipAndHands
         end
         word = 'fx'
       end
-      @undo << [t, word.to_sym, was]
+      @undo << [t, word.to_sym, was, had]
     end
 
     # Track +t+ starts a new synth at frame +f+, over the one whose last keys

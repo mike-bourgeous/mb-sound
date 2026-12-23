@@ -588,8 +588,9 @@ module MB
           k.spec.position(g).to_f.clamp(0.0, 1.0)
         end
 
-        # True while track +track+ plays (or a queued launch will play it).
-        def playing?(track) = session.playing_after_queue?(track)
+        # True while track +track+ plays (or a queued launch will play it); one
+        # whose synth only waits for the keys doesn't.
+        def playing?(track) = session.arrangement.clip_playing?(track)
 
         # True while a player plays track +track+ now (cheap: the surface's
         # poll; Session#player_current?).
@@ -676,7 +677,7 @@ module MB
         # line.
         def audition(track)
           Session.with_context(session: session) do
-            unless session.playing_after_queue?(track)
+            unless playing?(track)
               _, what = UI::Design.play_track(track)
               next "#{track} plays #{what} on MAIN (it was not playing: what is tuned is heard)"
             end
@@ -731,7 +732,7 @@ module MB
         def idle_actions(track)
           return nil if track.nil? || entry(track)
 
-          playing = session.playing_after_queue?(track)
+          playing = playing?(track)
           [%i[prev next] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]
         rescue StandardError
           nil

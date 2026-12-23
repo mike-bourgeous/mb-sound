@@ -58,7 +58,8 @@ module MB
         # keys (Session::Hands#build; +cue+: its copy on CUE).
         def with_keys(name, clip, session = @session, cue: false, &block)
           return yield unless one_synth?
-          session.hands(name).build(clip, cue: cue, &block).tap { |graph| prepare_keys(session.timeline_nodes_in(graph)) unless keys_of(name).empty? }
+          aimed = !keys_of(name).empty?
+          session.hands(name).build(clip, cue: cue, aimed: aimed, &block).tap { |graph| prepare_keys(session.timeline_nodes_in(graph)) if aimed }
         end
 
         # The names of the MIDI inputs that play track +name+ (nil: the
@@ -96,10 +97,11 @@ module MB
         end
 
         # Gets a synth ready for the keys of track +tr+, which has no clip and
-        # doesn't play, so its first `arm` builds nothing.  Only realtime
-        # sessions do; what plays is the same without.
+        # doesn't play, so its first `arm` builds nothing.  Only where something
+        # could drop out (a session whose render thread runs); what plays is
+        # the same without.
         def ready(tr)
-          return unless one_synth? && @session.realtime? && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
+          return unless one_synth? && @session.running? && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
           return if kept_synth?(tr)
           graph, rest = rest_build(tr)
           return unless @session.hands(tr.name).ports?
@@ -123,14 +125,16 @@ module MB
           prior = arms[tr.name]
           input = Session::Name.wire(tr.name) if wire
           want = monitor && tr.patch?
-          problem = want && !@session.playing_after_queue?(tr.name) ? start_rest(tr) : nil
+          starts = want && !@session.playing_after_queue?(tr.name)
+          anew = starts && !@session.ringing?(tr.name)
+          problem = starts ? start_rest(tr) : nil
           if problem.nil? && want && !@session.hands?(tr.name)&.ports?
             problem = "its patch plays nothing of its clip's own notes"
             notice_patch_problem("Track #{tr.name.inspect} can't play the keys (#{problem}); recording still works")
           end
           prepare_keys(@session.timeline_nodes_of(tr.name)) if want && problem.nil?
           arm_event(tr.name, want && problem.nil? ? :arm : :arm_silent, input: input, monitor: monitor, wire: wire, problem: problem)
-          c = aim(tr.name, :arm, arm_time, { input: input, wire: wire&.text }.compact)
+          c = aim(tr.name, :arm, arm_time, { input: input, wire: wire&.text }.compact, anew: anew)
           wc = if wire then @session.wire_midi(input, wire.stream, time, data: { track: tr.name, stream: wire.text })
                elsif prior&.wired? then @session.wire_midi(prior.input, nil, time, data: { track: tr.name })
                end
@@ -155,8 +159,8 @@ module MB
         end
 
         # Aims the inputs of #keys_of at track +name+ at +time+.
-        def aim(name, kind, time, data = {})
-          @session.aim_keys(name, keys_of(name), kind, time, data: data)
+        def aim(name, kind, time, data = {}, anew: false, &landed)
+          @session.aim_keys(name, keys_of(name), kind, time, data: data, anew: anew, &landed)
         end
 
         # Lets the synth of track +name+ go once no keys play it and no clip

@@ -52,7 +52,7 @@ RSpec.describe('an armed track\'s monitor warm-up', :aggregate_failures) do
       MB::Sound.track(:lead) { |c| MB::Sound.synth(c, voices: 2) { |v| v.gate.spy { |buf| seen << buf.max if buf.max > 0 } * v.hz.saw * 0.1 } }
       s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.cc(99, 0, time: 1000r), realtime: true)) # (no key played)
       MB::Sound.arm(:lead)
-      warm = s.warmed.find { |w| w.name == :'lead/live' }
+      warm = s.warmed.find { |w| w.name == :lead }
       expect(warm).not_to be_nil
       expect(warm.result).to eq(:played), "the monitor's warm-up: #{warm.result} #{warm.reason}"
       expect(seen).not_to be_empty # (the sandbox's copy played the warm-up's notes)
@@ -82,8 +82,8 @@ RSpec.describe('an armed track\'s monitor warm-up', :aggregate_failures) do
       MB::Sound.bg(:hw, MB::Sound.seq(MB::Sound::C3, nil).n4.loop)
       s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.note_on(38, 0.5, time: 1/2r), ev.note_off(38, time: 1r), ev.cc(99, 0, time: 1000r), realtime: true))
       MB::Sound.arm(:hw)
-      expect(s.warmed.map(&:name)).to include(:hw, :'hw/live')
-      expect(d.log).to eq([]) # (nothing from either warm-up)
+      expect(s.warmed.map(&:name)).to eq([:hw]) # (one synth: the arm builds nothing)
+      expect(d.log).to eq([]) # (nothing from its warm-up)
       300.times { s.process_buffer }
       expect(d.log.select { |f, _| f.nil? }).to eq([[nil, [0x90, 38, 64]], [nil, [0x80, 38, 64]]]) # (the key, at once)
       expect(d.log.reject { |f, _| f.nil? }.map { |_, b| b[1] }.uniq).to eq([48]) # (the clip, timed)

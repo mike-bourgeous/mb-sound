@@ -126,7 +126,8 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       expect(peak(s, 1)).to be > 0.01
       out = said { run(s, 'arm :lead') }
       expect(out).to include('arm :lead: design\'s G4 (its role\'s note) stops')
-      expect(s.playing_after_queue?(:lead)).to eq(false)
+      expect(s.arrangement.clip_playing?(:lead)).to eq(false)
+      expect(s.arrangement.resting?(:lead)).to eq(true) # (its synth stays, for the keys)
       render(s, 3) # (it rings out)
       expect(peak(s, 1)).to be < 1e-3 # (-60 dB: a tail's last)
       expect(s.arrangement.armed.keys).to eq([:lead])
@@ -147,7 +148,8 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       expect(out).to include('already armed', 'design\'s G4 (its role\'s note) stops')
       render(s, 3)
       expect(peak(s, 1)).to be < 1e-3 # (-60 dB: a tail's last)
-      expect(s.players.keys).to include(:"lead/live")
+      expect(s.players.keys).to eq([:lead])
+      expect(s.arrangement.resting?(:lead)).to eq(true) # (its synth, for the keys)
     end
 
     it 'leaves a track\'s own clip playing' do
@@ -187,7 +189,7 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
     # (note 2), and acid's own env, sustain 0, would have let its tied G4s
     # fall silent anyway (note 3); with jungle_keys' attack 6.29 and
     # sustain 0.67 carried, they held a near-pure 392 Hz)
-    expect(s.playing_after_queue?(:lead)).to eq(false)
+    expect(s.arrangement.clip_playing?(:lead)).to eq(false) # (its synth waits for the keys)
     expect(value(s, :"lead/env/attack")).to be_within(1e-9).of(0.002)
   end
 

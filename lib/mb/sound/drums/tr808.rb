@@ -296,12 +296,13 @@ module MB
             voices[v] = MB::Sound.with_seed(seed + 1 + idx) { voice(v, sources[v], **opts) }
           end
 
+          for_keys = Drums.take_for_keys!(voices)
           if outputs == :mix
             # What a clip swapped in later must look like for this kit to
             # play it as if built for it (see Kit#plays_clip?)
             clip_notes = Drums.clip_notes(source, voices.keys, ->(v) { gm_notes(v, map) })
             Kit.new(voices, machine: :tr808, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: Drums.flams?(source),
-                            pitched: pitched, reversed: reversed, design_voices: machine.names, tune: tune, accent_curve: accents)
+                            pitched: pitched, reversed: reversed, design_voices: machine.names, tune: tune, accent_curve: accents, for_keys: for_keys)
           else
             GraphNode::Channels.new(voices.values, names: voices.keys).named('tr808 outputs')
           end
@@ -349,7 +350,9 @@ module MB
             values = source.values
             own = voices.select { |v| gm.fetch(v).any? { |n| values.include?(n) } }
             # (a track's keys play every drum)
-            voices = own unless Session::Hands.building && !own.empty?
+            if !(b = Session::Hands.building) || own.empty? then voices = own
+            else b.for_keys.concat(voices - own)
+            end
           end
           Drums.clip_for_keys(source, velocity_curve)
           stream = MB::Sound::MIDI::Stream.for(source)

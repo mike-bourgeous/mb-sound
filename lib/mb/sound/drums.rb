@@ -211,10 +211,22 @@ module MB
         level = keys_velocity(given_curve)
         names.each do |v|
           next if (keys = notes.(v)).empty?
+          b.for_keys << v unless groups.key?(v)
           groups[v] ||= [Sequence::Clip.new([], length: 1, loop: true)]
           b.row(groups[v].first, keys, level)
         end
         groups
+      end
+
+      # Takes the voices of +voices+ (a Hash by name) that only the keys play out
+      # of it, and returns them: those .rows_for_keys and a kit's
+      # voice_sources added for the kit built now, unless keys play its track
+      # already (then they are voices of the kit like the others).
+      def take_for_keys!(voices)
+        b = Session::Hands.building or return {}
+        names = b.for_keys
+        b.for_keys = []
+        b.aimed ? {} : names.to_h { |v| [v, voices.delete(v)] }.compact
       end
 
       # Has the keys play +source+ (the clip a kit is built for) at the levels

@@ -38,6 +38,7 @@ module MB
             @reserves_open = false
             open_chain
             @chain = @own = [@reader, @tap]
+            @had = nil # (the keys down then: #give)
             @given = false # (#restart, or another Port took the keys over: #adopt)
             @offset = 0r # (source time less the chain's)
             @seen = @hands.span_id
@@ -121,6 +122,7 @@ module MB
           def give
             @given = true
             r, t = @chain
+            @had = t.notes_down # (the other reads on through it)
             [@down.dup, @kept_out.dup, @joined.dup, @clip&.dup, @clip_held, [r.stream.reader(at: r.cursor), t], @seen, @offset, @reserves_open]
           end
 
@@ -147,11 +149,7 @@ module MB
             out = NONE
             if @given
               @given = false
-              out = offs(@down.keys, from)
-              [@joined, @kept_out].each(&:clear)
-              open_chain
-              @tap.unsee!
-              @chain = @own = [@reader, @tap]
+              out = start_again(from)
             elsif @hands.span_id == @seen && @down.empty? && !@chain[1].pending? && (@hands.standing.empty? || !@chain[1].fresh?)
               return NONE
             end
@@ -170,6 +168,23 @@ module MB
               out << e.with(time: t, live: true)
             }
             out
+          end
+
+          # The synth is back: the keys it had that are still down, this track's,
+          # play on, and the others end.
+          def start_again(from)
+            held = (@had || @chain[1].notes_down).select { |k| @hands.down_at?(k, @hands.player_frame) }
+            @had = nil
+            open_chain
+            @tap.unsee!
+            @tap.strike(held)
+            @chain = @own = [@reader, @tap]
+            # (through the new chain, which then knows them)
+            again = @reader.next(1r)
+            still = again.filter_map { |e| [e.channel, e.note] if e.type == :note_on }
+            [@joined, @kept_out].each(&:clear)
+            offs(@down.keys - still, from) +
+              again.filter_map { |e| e.at(from) unless e.note? || (e.type == :cc && PEDALS.include?(e.note)) }
           end
 
           def offs(keys, time) = keys.map { |ch, n| MIDI::Event.note_off(n, channel: ch, time: time).with(live: true) }
@@ -307,6 +322,15 @@ module MB
               @last_id = @hub.span_id
             end
 
+            # The notes given and not let go (MidiInput::Tap.item).
+            def notes_down = @down.keys.select { |k| k < MidiInput::Tap::PEDAL_ITEMS }
+
+            # Has the first read give what stands and note-ons for +items+
+            # alone.
+            def strike(items)
+              @struck = items
+            end
+
             # Counts the span being rendered as still to read.
             def unsee!
               @last_id = @hub.span_id - (@hub.span ? 1 : 0)
@@ -320,6 +344,10 @@ module MB
                 @begun = true
                 stood = @hub.standing.map { |e| e.at(from) }
                 stood.each { |e| (k = MidiInput::Tap.item(e)) && @down[k] = true }
+                if @struck
+                  @struck.each { |k| @down[k] = true; stood << MIDI::Event.note_on(k & 127, 1.0, channel: k >> 7, time: from) }
+                  return stood
+                end
               end
               if id != @last_id
                 s = @hub.span

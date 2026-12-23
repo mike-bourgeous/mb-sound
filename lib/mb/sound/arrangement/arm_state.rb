@@ -8,11 +8,12 @@ module MB
       #
       # States:
       # - :disarmed - not armed (the default; no entry is kept).
-      # - :monitoring - armed, and the monitor player ("name/live") plays
-      #   or is queued to play.
-      # - :silent - armed for `rec`/`capture`, but no monitor plays
-      #   (`arm :x, monitor: false`, a graph track, or a monitor stopped
-      #   by `stop :"x/live"` or undone).
+      # - :monitoring - armed, and the keys play the track's synth
+      #   (OneSynth), which plays or is queued to play; in a take from before
+      #   that, its monitor, the player "name/live", does.
+      # - :silent - armed for `rec`/`capture`, but the keys play nothing
+      #   (`arm :x, monitor: false`, a graph track, or a synth that was
+      #   stopped or undone).
       #
       # Events (see TABLE): :arm (monitor started), :arm_silent (no
       # monitor wanted, or none could be built), :disarm, :panic (panic

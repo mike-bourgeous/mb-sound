@@ -931,7 +931,9 @@ module MB
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
           @mutex.synchronize {
-            next nil if @stopped.key?(name) || @players.each_value.any? { |p| p.name == name }
+            old = @stopped[name]
+            next nil if (old && !waits_for_keys?(old)) || @players.each_value.any? { |p| p.name == name }
+            @stopped.delete(name) # (the last is the newest: #forget_rests)
             @stopped[name] = Player.new(serial: 0, name: name, input: input, description: description, start: 0r, launch: 0r, timeline_nodes: timeline_nodes,
                                         started: false, keep: true, clip: clip, container: container)
             name

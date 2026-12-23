@@ -139,7 +139,7 @@ module MB
       option :retrigger, -> { RETRIGGER_MODES }, role: :shape, tier: :swap, description: 'What a note does to one that still rings'
       option :mono, [false, true], role: :pitch, tier: :swap, description: 'One voice for all notes', read: -> { @allocator.mono? }
       option :sustain, [true, false], role: :time, tier: :swap, description: 'The pedal holds notes'
-      exempt :voices, :spares, 'how many voices are built'
+      exempt :voices, :spares, :reserve, 'how many voices are built'
       exempt :steal, :protect, 'lists of rules, not one choice'
       exempt :bend_range, "the stream's, given to every voice as it is built"
       exempt :tail, 'how long the end is waited for: not heard'

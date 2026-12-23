@@ -1038,7 +1038,7 @@ module MB
         # annoying"; Session#swap raises ClipsOver there).
         session = Session.current
         track = name.is_a?(Symbol) && session.arrangement.tracks[name]
-        stopped = track && !session.playing_after_queue?(name)
+        stopped = track && !session.arrangement.clip_playing?(name)
         ended = track && !stopped && !clips.is_a?(Hash) &&
                 session.swap_unheard?(name, at: point, start_time: point.given? ? nil : Session.context&.time)
         if stopped || ended

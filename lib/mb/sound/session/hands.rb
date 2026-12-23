@@ -107,10 +107,11 @@ module MB
 
         # Aims +inputs+ (MidiInputs) here from session frame +frame+ on, in
         # place of those before: called as a change lands, under the render
-        # lock.
-        def aim(inputs, frame)
+        # lock.  +anew+: for a synth that starts now, so keys that began on
+        # one before it are nobody's.
+        def aim(inputs, frame, anew: false)
           @target = inputs.dup.freeze
-          (@turns ||= []) << [frame, @target]
+          (@turns ||= []) << [frame, @target, anew]
         end
 
         # Silences the clip from session frame +frame+ on, or brings it back
@@ -129,9 +130,9 @@ module MB
 
         # Runs the block, a build of the track's graph for +clip+, with its
         # clip sources reading these Hands (+cue+: only once it plays as the
-        # track, for its copy on CUE).  Returns the block's value.
-        def build(clip, cue: false)
-          b = Build.new(self, clip, cue: cue)
+        # track, for its copy on CUE; +aimed+: keys play the track already).  Returns the block's value.
+        def build(clip, cue: false, aimed: false)
+          b = Build.new(self, clip, cue: cue, aimed: aimed)
           graph = Internal.with_local(:mb_sound_hands_build, b) { yield }
           @ports = b.ports.length unless cue
           b.fit(graph)
@@ -184,6 +185,13 @@ module MB
         # True while item +k+ (MidiInput::Tap.item) that began here is down.
         def holding?(k) = @owned.any? { |_, items| items.key?(k) }
 
+        # True if item +k+ that began here is down as session frame +frame+ of
+        # the span being rendered begins.
+        def down_at?(k, frame)
+          st = frame && span&.events&.find { |x| x.frame >= frame && Hands.item(x.event) == k }
+          st ? Hands.ends?(st.event) : holding?(k)
+        end
+
         # What the track hears in the span being rendered, as its Ports read
         # it (a MidiInput::Span; its id counts only spans that had some), or
         # nil for nothing.
@@ -204,7 +212,8 @@ module MB
 
         # An aim taking effect: what stands off its rest on an input new
         # here (a pedal, a wheel, aftertouch) is played here.
-        def turn((at, list), out, frame, rate)
+        def turn((at, list, anew), out, frame, rate)
+          @owned.each_value { |items| items.delete_if { |k, _| k < MidiInput::Tap::PEDAL_ITEMS } } if anew
           (list - @inputs).each { |h|
             h.standing_at(at).each { |k, e|
               (@owned[h] ||= {})[k] = e

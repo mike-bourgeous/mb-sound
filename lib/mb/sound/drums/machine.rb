@@ -274,11 +274,12 @@ module MB
             }
           end
 
+          for_keys = Drums.take_for_keys!(voices)
           silent = voices.keys & silent_names
           if outputs == :mix
             clip_notes = Drums.clip_notes(source, voices.keys, ->(v) { gm_notes(v, map) })
             k = Kit.new(voices, machine: @name, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: flams,
-                                pitched: pitched, reversed: reversed, silent: silent, design_voices: names, tune: tune, accent_curve: accents)
+                                pitched: pitched, reversed: reversed, silent: silent, design_voices: names, tune: tune, accent_curve: accents, for_keys: for_keys)
             # (a copy for the RENDER pane: the same design, knobs, and seeds
             # from another source; hand-tune-1)
             k.copier = ->(src, names) {
@@ -389,7 +390,9 @@ module MB
             values = source.values
             own = voices.select { |v| gm.fetch(v).any? { |n| values.include?(n) } }
             # (a track's keys play every drum)
-            voices = own unless Session::Hands.building && !own.empty?
+            if !(b = Session::Hands.building) || own.empty? then voices = own
+            else b.for_keys.concat(voices - own)
+            end
           end
           Drums.clip_for_keys(source, velocity_curve)
           stream = MB::Sound::MIDI::Stream.for(source)

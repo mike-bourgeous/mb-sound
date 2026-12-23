@@ -214,6 +214,31 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       MB::Sound::Session.with_context(session: s) { expect(MB::Sound.playing).to eq([]) }
     end
 
+    it 'has its synth made with it while something plays, so its first arm builds nothing, and keeps the last ones' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: :virtual, buffer_size: 800), channels: 1, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      sessions << s
+      s.midi_in.input = keyboard
+      run = ->(code) { MB::Sound::Session.with_context(session: s) { b.eval(code) } }
+      sound = ->(n) { "track(:#{n}) { |c| c.synth(voices: 2) { |v| v.number * v.gate } }" }
+      run.(sound.(:early))
+      expect(s.kept_graph(:early)).to be_nil # (nothing plays: no build can be heard)
+      run.('bg :z, 0.constant, on: :now')
+      run.(sound.(:x))
+      graph = s.kept_graph(:x)
+      expect(graph).not_to be_nil
+      expect(s.stopped).to eq({}) # (`resume` starts what was stopped, not this)
+      expect(s.players.keys).to eq([:z])
+      run.('arm :x')
+      expect(s.graph_after_queue(:x).first).to equal(graph)
+
+      last = described_class::READY
+      (0..last).each { |i| run.(sound.("t#{i}")) }
+      expect((0..last).map { |i| s.kept_graph(:"t#{i}").nil? }).to eq([true] + [false] * last)
+      run.('arm :t0') # (one let go is built again)
+      expect(s.arrangement.arm_problems).to eq([])
+      expect(s.graph_after_queue(:t0).first).not_to be_nil
+    end
+
     it 'plays on while the transport is paused, armed before or then' do
       s = new_session
       s.midi_in.input = keyboard([60, 1.0, 1.2], [62, 1.6, 1.8])
@@ -223,6 +248,21 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       }, 2)
       expect(out[50_000]).to eq(60)
       expect(out[80_000]).to eq(62 * 11)
+    end
+  end
+
+  # (the second copy's keys fell silent here until the next note)
+  it 'plays a held key on through a new instrument, over a clip or alone, and through undoing it' do
+    { 'bg :x, seq(C2).n1.loop, on: :now' => 36, nil => 0 }.each do |bg, clip|
+      s = new_session
+      s.midi_in.input = keyboard([60, 0.5, 5], [64, 4.2, 4.6])
+      sound = 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate * %d } }'
+      out = perform(s, { 0 => [format(sound, 1), bg, 'arm :x'].compact, 1.5 => [format(sound, 1000)], 3 => ['undo'] }, 6)
+      out = runs(out).each_with_object([]) { |(v, ms), all| all.last && all.last[0] == v ? all.last[1] += ms : all << [v, ms] }
+      held = clip + 60
+      at = bg ? 2000 : 1500 # (its launch point; at once where only the keys play)
+      back = 4000
+      expect(out).to eq([[clip, 500], [held, at - 500], [held * 1000, back - at], [held, 200], [held + 64, 400], [held, 400], [clip, 1000]]), "with #{bg.inspect}: #{out}"
     end
   end
 

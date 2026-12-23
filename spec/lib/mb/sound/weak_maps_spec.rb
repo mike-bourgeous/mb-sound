@@ -23,6 +23,8 @@ RSpec.describe('weak maps in lib/') do
     'graph_io/comments.rb NOTES' => 'comment strings',
     'graph_io/comments.rb ARGS' => 'Hashes of argument names to comment strings',
     'internal.rb @pitched_on_kit' => 'per Session, track names to true',
+    'session/hands.rb RESTS' => "a kit's silent one: rows of its own, of its row names",
+    'session/hands.rb RESTING' => 'true',
     'notes.rb SHARED' => 'per control stream, keys to WeakRefs of the shared nodes',
     'sequence/grid.rb ROW_NAMES' => 'row names (Symbols)',
     'reference.rb @pairs' => 'per Session, track names to Reference::Pairs: symbols, numbers, and a Sample, none of which hold a Session',

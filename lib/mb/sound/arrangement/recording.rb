@@ -156,10 +156,9 @@ module MB
         # #design_preview), if that is what plays there now; else nil.
         def design_preview_playing(name)
           clip, text = @mutex.synchronize { (@design_previews ||= {})[name] }
-          return nil unless clip && clip.equal?(@mutex.synchronize { @tracks[name]&.clip }) && @session.playing_after_queue?(name)
+          return nil unless clip && clip.equal?(@mutex.synchronize { @tracks[name]&.clip }) && clip_playing?(name)
           text
         end
-
 
         # Arms tracks: #record and #capture without names record into
         # them, and (+monitor: true+, the default) each track's patch also
@@ -209,6 +208,7 @@ module MB
             before = undo_state
             time = @session.now
             entries = trs.map { |tr| arm_now(tr, monitor: monitor, input: wire ? nil : input, wire: wire, time: time).first }
+            @session.note_undo_extra(self, before, before) # (first: a preview that rests notes its own)
             stop_design_previews(previews, time)
             @session.note_undo_extra(self, before, undo_state)
           }
@@ -427,7 +427,7 @@ module MB
         # so at the console.
         def stop_design_previews(previews, time)
           previews.each do |name, text|
-            @session.remove(name, time: time, ring: true)
+            rest_clip(name, time) || @session.remove(name, time: time, ring: true)
             Internal.console_puts("\e[2marm #{name.inspect}: design's #{text} stops (the keys play #{name.inspect} now; bg #{name.inspect} plays it again)\e[0m") unless Session.context&.replaying?
           end
         end
