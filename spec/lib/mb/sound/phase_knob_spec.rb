@@ -74,6 +74,20 @@ RSpec.describe('knobs over phases', :aggregate_failures) do
     expect(s.knob_named(:k).latest_value).to eq(0.1)
   end
 
+  it 'print a track\'s param at the end its range leaves out' do
+    s = session
+    printed = MB::Sound::Session.with_context(session: s) {
+      MB::Sound.instance_exec {
+        track(:t, seq(MB::Sound::C3).n4.loop) { |m| m.hz.sine.pm(m.hz.sine, param(:ix, (0.degrees...360.degrees).at(0.degrees))) * m.amp_env }
+        bg :t
+        turn :'t/ix', 360.degrees
+      }
+      3.times { s.process_buffer }
+      s.container_track(:t).to_ruby
+    }
+    expect(printed).to include('param(:ix, (0.degrees..360.degrees).at(1.0.cycles))')
+  end
+
   # (the number such a set has is the one that was heard, as cycles)
   it 'load from a set saved before: the number heard where it is in the range, and a refusal naming the knob where it isn\'t' do
     load = ->(at) { session.tap { |s| MB::Sound::GraphIO.load("graph 37, kind: :set\nknob :k, (0.cycles..1.cycles).at(#{at}.cycles)\n", session: s) } }

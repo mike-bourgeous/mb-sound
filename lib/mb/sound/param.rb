@@ -728,7 +728,8 @@ module MB
           x.is_a?(MB::Sound::Pitch) && !text.match?(PLAIN_PITCH) ? lit.(Param.magnitude(x).hz) : text
         }
         val = plain.(v)
-        ends = range.is_a?(Range) && %i[number frequency].include?(type) ? RubyValue.range(range, &plain) : lit.(range)
+        r = range_holding(v)
+        ends = r.is_a?(Range) && %i[number frequency].include?(type) ? RubyValue.range(r, &plain) : lit.(r)
         text = if range && !implied && !v.nil?
                  choices? ? "#{val}, range: #{ends}" : "(#{ends}).at(#{val})"
                elsif range && !implied
@@ -737,6 +738,16 @@ module MB
                  val
                end
         [name.inspect, text, *extras(lit, cc: cc, description: description, options: options)]
+      end
+
+      # The range to declare +value+ with: a knob over `0.degrees...360.degrees`
+      # goes up to its end all the same (Knob::Spec#clamp), and standing there
+      # it has the range `0.degrees..360.degrees`, or the declaration would
+      # refuse its own number.
+      def range_holding(value)
+        return range unless range.is_a?(Range) && range.exclude_end? && range.end && Param.type_of(value) == Param.type_of(range.end)
+
+        Param.magnitude(value) == Param.magnitude(range.end) ? range.begin..range.end : range
       end
 
       # A pitch's text that is a note's plain name or Hz (see

@@ -149,13 +149,34 @@ RSpec.describe('set documents', :aggregate_failures) do
       end
     end
 
-    # A range of two random ends of each kind, at a random number in it.
+    # (the knob goes up to an end its range leaves out, and saved itself out of
+    # its range there)
+    it 'saves and loads a knob on the end its range leaves out, as the range it has' do
+      [(0.degrees...360.degrees).at(0.degrees), (0.0...1.0).at(0.5), (0...8).at(3), (-60.db...0.db).at(-12.db), (-60.db...-7.3.db).at(-12.db), (n::C2...n::C4).at(n::C3), (n::C2...n::C4.up(1.oct)).at(n::C3),
+       (1.n16...1.n4).at(1.n8), (1.ms...500.ms).at(20.ms), (-1.oct...1.oct).at(0.oct)].each do |value|
+        same.(self, value, nil, 0.999)
+        a, b = session, session
+        k = a.knob(:k, value)
+        k.set(k.range.end, frame: a.frame, smooth: 0)
+        a.process_buffer
+        line = dump(a)[/^knob :k.*/]
+        MB::Sound::GraphIO.load(dump(a), session: b)
+        b.process_buffer
+        expect(b.knob_named(:k).latest_value).to eq(k.latest_value), line
+        expect(b.knob_named(:k).range).to eq(k.range), line
+        [a, b].each(&:close)
+      end
+    end
+
+    # A range of two random ends of each kind, at a random number in it.  (dB
+    # ends of 9 places at most: a number typed in dB is rounded to 9, and at an
+    # end with more of them it is outside its range; Param.retype.)
     it 'saves and loads the same with random ends' do
       r = Random.new(20261223)
       note = -> { n::Note.new(r.rand(12..120) + [0, 0, r.rand.round(3)].sample(random: r)) }
       ends = {
         notes: note, named: -> { n.const_get("#{%w[C Cs D Eb E F Fs G Ab A Bb B].sample(random: r)}#{r.rand(0..8)}") }, up: -> { n::Note.new(r.rand(36..84)).up(r.rand(-12..12).semitones) },
-        hz: -> { (10**r.rand(-1.0..4.0)).hz }, db: -> { r.rand(-90.0..12.0).db }, lengths: -> { n::Sequence::Duration.new(Rational(r.rand(1..64), [3, 4, 16, 32, 48].sample(random: r))) },
+        hz: -> { (10**r.rand(-1.0..4.0)).hz }, db: -> { r.rand(-90.0..12.0).round(9).db }, lengths: -> { n::Sequence::Duration.new(Rational(r.rand(1..64), [3, 4, 16, 32, 48].sample(random: r))) },
         seconds: -> { (10**r.rand(-3.0..1.0)).seconds }, intervals: -> { r.rand(-24.0..24.0).semitones }, numbers: -> { r.rand(-1e3..1e3) }, steps: -> { r.rand(-20..200) },
         cycles: -> { r.rand(-2.0..2.0).cycles }, radians: -> { r.rand(-7.0..7.0).radians }, degrees: -> { r.rand(-360.0..360.0).degrees }
       }
@@ -163,7 +184,8 @@ RSpec.describe('set documents', :aggregate_failures) do
       ends.each_value do |make|
         12.times do
           lo, at, hi = [make.(), make.(), make.()].sort_by(&size)
-          same.(self, (lo..hi).at(at), nil, [nil, r.rand].sample(random: r)) if size.(hi) > size.(lo)
+          range = Range.new(lo, hi, r.rand < 0.3)
+          same.(self, range.at(size.(at) < size.(hi) ? at : lo), nil, [nil, r.rand, 1.0].sample(random: r)) if size.(hi) > size.(lo)
         end
       end
     end
