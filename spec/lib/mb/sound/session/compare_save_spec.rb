@@ -435,6 +435,21 @@ RSpec.describe('what COMPARE puts aside', :aggregate_failures) do
     expect(values(s, cut)).to eq([600])
   end
 
+  # (the undo of a cable counted as a turn of its knob: the edit was gone)
+  it 'comes back after an undo, a redo!, or the undo of a mute of a cable on the knob meanwhile' do
+    wired = -> { turn :"lead/cutoff", 600; wire :"lead/cutoff", 3.hz.lfo, 0.1.oct }
+    { 'undo of the wire' => [wired, -> { undo }], 'redo! of it' => [-> { instance_exec(&wired); undo }, -> { redo! }],
+      'undo of its mute' => [-> { instance_exec(&wired); mute :"lead/cutoff/lfo" }, -> { undo }] }.each do |name, (before, meanwhile)|
+      s = compared(&before)
+      expect(values(s, cut)).to eq([1200])
+      run(s, &meanwhile)
+      play(s)
+      expect(text_of(s)).to include('.at(600.0)'), name
+      back(s)
+      expect(values(s, cut)).to eq([600]), name
+    end
+  end
+
   it 'leaves a snapshot what is heard' do
     s = compared(&edits)
     run(s) { snap :heard }
