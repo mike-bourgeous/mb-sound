@@ -24,17 +24,17 @@ module MB
         # +defined+ is true once it is part of the sound's definition
         # (`update!`; a cable written in code is a map node instead).
         class Cable
-          # +given+ is the source as the `wire` line gave it (+source+ is a
+          # +origin+ is the source as the `wire` line gave it (+source+ is a
           # branch of it, resampled to the knob's rate where that differs).
-          attr_reader :name, :source, :given, :amount, :curve
+          attr_reader :name, :source, :origin, :amount, :curve
           # +wired+ is its number in the order its knob's cables were wired,
           # +knob+ the knob it is on.
           attr_accessor :defined, :wired, :knob
 
-          def initialize(name:, source:, amount:, curve:, defined: false, given: source)
+          def initialize(name:, source:, amount:, curve:, defined: false, origin: source)
             @name = name.to_sym
             @source = source.get_sampler
-            @given = given
+            @origin = origin
             @amount = amount
             @curve = curve
             @defined = defined
@@ -153,7 +153,7 @@ module MB
           def cancel! = self
 
           # What the text of it says (Session::WireText::Row).
-          def source_ruby = @given
+          def source_ruby = @origin
 
           # The amount in its units ("1.0 oct", "3.0 dB", "800.0").
           def amount_text

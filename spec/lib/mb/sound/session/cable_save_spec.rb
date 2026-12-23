@@ -143,7 +143,7 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     expect(said(text)).to eq(['lfo = 3.hz.lfo', 'wire :"lead/lp4/cutoff", lfo, 1.0.oct', 'wire :"lead/lp4/resonance", lfo * 0.5, 0.2'])
     expect(text).to include('.lp4(lfo * 300 + 600)', 'turn :"lead/lp4/drive", lfo * 0.5 + 1.5')
     expect(text.index('lfo = ')).to be < text.index('track(:lead')
-    tops = %i[cutoff resonance].map { |p| MB::Sound::GraphNode.climb_tee_tree(loaded.knob_named(:"lead/lp4/#{p}").cables[0].given) }
+    tops = %i[cutoff resonance].map { |p| MB::Sound::GraphNode.climb_tee_tree(loaded.knob_named(:"lead/lp4/#{p}").cables[0].origin) }
     expect(tops[1].graph).to include(tops[0])
   end
 

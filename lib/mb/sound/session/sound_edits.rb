@@ -240,7 +240,7 @@ module MB
           if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate
             src = source.resample(k.sample_rate) rescue source
           end
-          cable = GraphNode::Knob::Cable.new(name: cname, source: src, given: source, amount: amount_knob || amt, curve: curve)
+          cable = GraphNode::Knob::Cable.new(name: cname, source: src, origin: source, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             land_cable(k, cable, start_time, { cable: cname, amount: amt, curve: curve }, kept: amount_knob, param: param)
