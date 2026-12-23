@@ -357,4 +357,15 @@ RSpec.describe(MB::Sound::Filter::Delay, :aggregate_failures) do
       expect(graph.sample(4800).abs.max).to be > 0.5
     end
   end
+
+  # (its buffer was made for the block and the longest delay together: too
+  # short for the block where that is below 0)
+  it 'plays a delay time below 0 as 0, with a buffer shorter than a block too' do
+    [480, 48000].each do |size|
+      delay = MB::Sound::Filter::Delay.new(delay: -0.26, delay_buffer_size: size, smoothing: false)
+      input = Numo::SFloat.linspace(-1, 1, 800)
+      expect(delay.process(input.dup)).to eq(input), size.to_s
+      expect(delay.process(input.dup)).to eq(input), size.to_s
+    end
+  end
 end
