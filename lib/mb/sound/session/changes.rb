@@ -97,7 +97,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :compare, :wire_param, :unwire_param, :cable_on].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare, :wire_param, :unwire_param, :cable_on].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -113,6 +113,9 @@ module MB
         # `at_bar(1, beat: 4) { level :t2, 0, on: :bar }` ended at the start
         # of the buffer holding bar 2, 91200 frames at 800, 91383 at 367).
         attr_reader :change_landed_frame
+
+        # The session frame a change landing now lands on (for its action).
+        def landing_frame = @landing_frame || @frame
 
         # The Stamp of the next frame to render: the frame counter and
         # timeline position where a change made right now lands (see also
@@ -229,6 +232,12 @@ module MB
           Session.note_command_change(self, c)
           Take.note_change(self, c)
           c
+        end
+
+        # The queued Change that starts player +name+ (the last of several),
+        # or nil.
+        def queued_start(name)
+          @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && START_KINDS.include?(c.kind) } }
         end
 
         # Entries for the changes still waiting in the queue (for +name+
@@ -472,6 +481,7 @@ module MB
           c.waiting = waiting_starts(c.subject) if c.after.is_a?(Undo::PlayerState) && c.after.player.nil?
           sounds_changed! if snapshot && !knob_change?(c)
           @landing_frame = @landing_change = nil
+          phrase_meets_start(c) if @phrase_watch && START_KINDS.include?(c.kind) && !knob_change?(c)
 
           if immediate
             c.entry = @journal.add(c.entry.with(status: :landed, commits: commits, lands: c.lands))

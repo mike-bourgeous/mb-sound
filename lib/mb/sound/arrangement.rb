@@ -152,6 +152,7 @@ module MB
         @playback = nil
         @arms = {} # (Recording: name => Arm)
         init_one_synth
+        init_keys
         @copy_revs = ObjectSpace::WeakKeyMap.new # (BuildCopies: a copy's graph input => the track's build revision it was built from)
         @copy_failed = {} # (BuildCopies: a copy's player name => the build revision its rebuild failed at)
         @copy_players = {} # (BuildCopies: player names a copy was noted for => true)
@@ -372,6 +373,7 @@ module MB
         if @mutex.synchronize { @arms.key?(name) }
           return MB::Sound.live_error(ArgumentError.new("untrack #{name.inspect}: it is armed (disarm #{name.inspect} first)"))
         end
+        keys_leave(name)
         removal = TrackRemoval.new(self, @session, name)
         result = true
         knobs, kept = untrack_knob_names(name)
@@ -1469,6 +1471,8 @@ module MB
           elsif arm
             state += arm.monitoring? ? ', armed' : ", armed (#{why})"
           end
+          keys = keys_note(tr.name)
+          state += ", #{keys}" if keys
           state = "trigger, #{state}" if tr.trigger
           k = @session.fader(tr.name)
           state += ", level #{@session.level(tr.name).inspect}" if k && @session.strip_value(k) != 1

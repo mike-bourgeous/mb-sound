@@ -602,6 +602,18 @@ A track's clip and its keys are two inputs of one graph, as a DAW's track has th
 - **Takes** note the design in their header (`one_synth: true`).  One from before has none and replays with the second copy its changes were logged with: an armed track's monitor, the player `:"x/live"`, its patch built on a `MidiInput::LiveClip` (`Recording#start_monitor`).  `MB_ONE_SYNTH=0` plays that way live.
 - Specs: `arrangement/one_synth_spec.rb`; its random sessions play lines and keys against a note-by-note model (`spec/support/clip_and_hands.rb`: arming, holds, stops, `bg`, `fx`, undo, a pedal, three tracks), more seeds in the slow tier.
 
+#### Keys lent to the designed track (`arrangement/keys.rb`)
+
+What must stay true for the player: the keyboard plays what is designed, whatever was armed before; a second keyboard's accompaniment goes on untouched; what is held down ends where it began.
+
+- **A keyboard is a Session MIDI input.**  It plays the tracks armed on it until `design` lends it to one track; `Keys#keys_of` says what plays a track from the arm states and what is lent, and every move is that answer landed (`OneSynth#aim`, a `:keys` change for each track it touches).  Lending never touches the arm states, so `arm :lead` while designing only arms, and `design off` finds the keyboard's tracks as they are then.  Which one follows is looked up in one place (`Keys#default_keyboard`: the one armed first among those armed now).
+- **The synth first.**  `design` moves the keys before it starts the track's clip, so they play the track at once though the clip waits for its launch point (a resting synth, the clip swapped in).  A synth still warming up takes the keys as it starts; until then they play where they were.  A track that can't play them leaves them there.
+- **Undo** never moves the keys (the moves are outside the command); an undo that takes the lent track's synth away gives it one again (`#restart_lent`).  `untrack`, `panic`, and `clear_set` give them back.
+- **`rec` and `capture`** without names use the armed tracks whose keyboard is there, else the track under the keys (`#record_names`), and keep what that track heard (`Hands#history`).
+- **Takes** keep which keyboard moved as a choice of the line (`Take.note_choice(:keys, ...)`); a `design` line without one, from before this, moves nothing when it replays.
+- **KEYS** plays the inspected track; where the default input's keys are on another track it is an input of its own (`#screen_keys`).
+- Specs: `arrangement/keys_spec.rb` (three keyboards, by script and at random, against the notes played and against replays, sample for sample), `controls/panel_moves_spec.rb`, `ui/design_phrase_spec.rb`, `ui/keys_takeover_spec.rb`.
+
 ### Wires (`arrangement/wires.rb`, `session/midi_input.rb`, `session/midi_in.rb`)
 
 A stream wired to an instrument track: wire plus arm, a live feed that plays forward (a stream as a track source that seeks is Open and deferred).

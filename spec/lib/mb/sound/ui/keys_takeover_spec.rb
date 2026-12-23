@@ -136,4 +136,80 @@ RSpec.describe(MB::Sound::UI::Keyboard::Takeover, :aggregate_failures) do
     expect(wait_until { s.held_tracks.empty? && !s.arrangement.armed?(:bass) }).to eq(true), @term.text
     expect(@term.text).not_to match(/unhold :bass|disarm :bass/)
   end
+
+  # (device model, slice 1: `design` moves one keyboard, and KEYS plays what
+  # is inspected and nothing else)
+  describe 'while keyboards are on tracks of their own' do
+    before { allow(MB::Sound).to receive(:attach_session_midi) }
+
+    let(:synth) { '{ |c| c.synth(voices: 2) { |v| v.gate * v.number } }' }
+    let(:screen) { MB::Sound::Arrangement::Keys::SCREEN }
+
+    after do
+      ui::Design.instance_variable_set(:@open, false)
+      ui::Design.instance_variable_set(:@last, nil)
+    end
+
+    # The level after note +n+ is pressed on the on-screen keyboard.
+    def press(s, link, n)
+      link.note_on(n, 0.8)
+      v = 3.times.map { s.process_buffer[0].abs.max }.last
+      link.note_off(n)
+      3.times { s.process_buffer }
+      v
+    end
+
+    it 'plays the inspected track alone where the default input is armed elsewhere (keys: false)' do
+      s = new_session
+      s.master_gain = 1
+      allow(ui).to receive_messages(show: nil, off: nil)
+      console(s, "track(:pad) #{synth}", "track(:bass) #{synth}", 'bg :bass, seq(R).n1.loop, on: :now', 'arm :pad', 'design :bass, keys: false')
+      t = takeover(s)
+      link = link_for(s)
+      expect(t.enter(s, :bass, link).first).to end_with('screen_keys(:bass)')
+      expect(link.input).to eq(screen)
+      s.process_buffer
+      expect(press(s, link, 40)).to eq(40) # (80 if the pad heard it too)
+      expect(s.arrangement.record_names).to eq(%i[pad bass])
+
+      t.leave(link)
+      expect(link.input).to be_nil
+      expect(s.arrangement.lent_keys).to eq({})
+      expect(s.arrangement.armed.keys).to eq([:pad])
+      s.process_buffer
+      expect(press(s, link, 41)).to eq(41) # (the pad again)
+    end
+
+    it 'plays beside the keyboard design moved, without cutting its held note' do
+      s = new_session
+      s.master_gain = 1
+      allow(ui).to receive_messages(show: nil, off: nil)
+      ev = MB::Sound::MIDI::Event
+      s.midi_in('K').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 50, 90], time: 0.1r), realtime: true))
+      console(s, "track(:pad) #{synth}", "track(:bass) #{synth}", 'bg :bass, seq(R).n1.loop, on: :now', "arm :pad, input: 'K'", 'design :bass')
+      10.times { s.process_buffer }
+      t = takeover(s)
+      link = link_for(s)
+      t.enter(s, :bass, link)
+      levels = 5.times.map { s.process_buffer[0].minmax.map(&:to_i) }
+      expect(levels.uniq).to eq([[50, 50]])
+      expect(press(s, link, 40)).to eq(90)
+      t.leave(link)
+      expect(5.times.map { s.process_buffer[0].minmax.map(&:to_i) }.uniq).to eq([[50, 50]])
+      expect(s.arrangement.lent_keys).to eq('K' => :bass)
+    end
+
+    it 'needs no arm where design moved the default input itself' do
+      s = new_session
+      s.master_gain = 1
+      allow(ui).to receive_messages(show: nil, off: nil)
+      console(s, "track(:pad) #{synth}", "track(:bass) #{synth}", 'bg :bass, seq(R).n1.loop, on: :now', 'arm :pad', 'design :bass')
+      t = takeover(s)
+      link = link_for(s)
+      expect(t.enter(s, :bass, link)).to eq(['hold :bass'])
+      s.process_buffer
+      expect(press(s, link, 40)).to eq(40)
+      expect(t.leave(link)).to eq(['unhold :bass'])
+    end
+  end
 end

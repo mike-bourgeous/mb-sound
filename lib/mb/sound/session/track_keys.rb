@@ -30,11 +30,11 @@ module MB
         # Aims MIDI inputs +inputs+ (names; nil is the default one) at track
         # +name+ in place of those before, as a change of +kind+ (KINDS)
         # landing at timeline position +time+ (nil: now), on its frame (+anew+:
-        # Hands#aim), with the block called there too.  Returns the Change.
-        def aim_keys(name, inputs, kind, time, data: {}, anew: false, &landed)
+        # Hands#aim; no earlier than the queued Change +follows+), with the block called there too.  Returns the Change.
+        def aim_keys(name, inputs, kind, time, data: {}, anew: false, follows: nil, &landed)
           h = hands(name)
           hubs = inputs.map { |i| midi_in(i) }
-          change(kind, name, time, data: data) { |_t|
+          change(kind, name, time, data: data, follows: follows) { |_t|
             h.aim(hubs, @landing_frame || @frame, anew: anew)
             landed&.call
           }.tap { |c| c.aims = hubs }
@@ -51,6 +51,9 @@ module MB
             [c ? c.aims : @hands[name]&.inputs || Hands::NONE, c&.time]
           }
         end
+
+        # The queued Change of player +name+ that lands last, or nil.
+        def last_queued(name) = @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && !c.aims } }
 
         # The graph (a GraphNodeInput) of the stopped player named +name+, or of
         # one ringing out, or nil.

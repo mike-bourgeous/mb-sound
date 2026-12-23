@@ -95,6 +95,8 @@ module MB
           @id = 0
           @now = nil # (the first frame of the span being rendered)
           @ports = 0
+          @heard = [] # (MidiInput::Stamped: #history)
+          @heard_lock = Mutex.new
           @clip_held = false
           @clip_turn = nil # (the frame #hold_clip last landed on)
         end
@@ -170,6 +172,7 @@ module MB
             turn(turns.shift, out, frame, rate) while turns && !turns.empty? && turns[0][0] <= f
             out << st if hears?(h, st.event)
           }
+          note_heard(out) unless out.empty?
           turn(turns.shift, out, frame, rate) while turns && !turns.empty?
           @owned.delete_if { |_, items| items.empty? } unless @owned.empty?
           stand unless @owned.empty? && @standing.empty?
@@ -197,6 +200,16 @@ module MB
         # nil for nothing.
         def span = @span && @span.frame == @now ? @span : nil
 
+        # What the track heard, as MidiInput#history and #note_positions give
+        # what an input did, for `rec` and `capture`.
+        def history(from, to, epoch: @session.epoch)
+          heard(epoch) { |s| s.pos >= from && s.pos < to }.map { |s| [s.pos, s.event] }
+        end
+
+        def note_positions(epoch: @session.epoch)
+          heard(epoch) { |s| s.event.type == :note_on || s.event.type == :note_off }.map { |s| [s.pos, s.event.type] }
+        end
+
         # (as a MidiInput's, for its Taps)
         def span_id = @id
         def sample_rate = @session.midi_in.sample_rate
@@ -209,6 +222,16 @@ module MB
         def inspect = "#<Hands #{@track.inspect}#{" #{@target.map(&:to_s).join(', ')}" if open?}>"
 
         private
+
+        def heard(epoch) = @heard_lock.synchronize { @heard.select { |s| s.epoch == epoch && yield(s) } }
+
+        def note_heard(list)
+          @heard_lock.synchronize {
+            list.each { |s| @heard << s if s.pos }
+            over = @heard.length - MidiInput::HISTORY_LIMIT
+            @heard.shift(over) if over > 0
+          }
+        end
 
         # An aim taking effect: what stands off its rest on an input new
         # here (a pedal, a wheel, aftertouch) is played here.

@@ -45,7 +45,8 @@ module MB
       # changes land, before knobs advance; takes replay it as they replay
       # the inputs).  A device (#device) is a Session MIDI input with a
       # Profile (its controls' roles and addresses) and a focus: a
-      # keyboard's panel follows the track its notes play (:notes), DESIGN
+      # keyboard's panel follows the track its notes play (:notes; while
+      # `design` has its keys, the track designed), DESIGN
       # (:design), or a named track.  Play controls go on to the track as
       # they always did (taps; sources stay sources); panel controls are
       # bound.  Controls without a motor pick a value up (the knob moves
@@ -88,7 +89,9 @@ module MB
           @moved_by = {}
           @column_serial = 0 # (never one twice: a device that comes back picks up anew)
           @columns = {}.freeze # ({ device name => ColumnFinder::Columns })
+          @replaced = {} # ({ device name => [[landing frame, the Columns before it], ...] } in the span: #landed_columns)
           @finder = ColumnFinder.new(self)
+          @event_frame = nil # (the frame of the event resolving now)
           @moved_frame = {} # (the frame each device's panel last moved)
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
           @sound_cache = nil # ([knob generation, controller generation, list]: #sound_list)
@@ -198,14 +201,15 @@ module MB
         # Gives device +name+ the columns +names+ of +track+'s page +title+,
         # through the change queue, so a take replays it on the same frame.
         def columns(name, track, title, names)
-          @session.change(:columns, name.to_s.to_sym, @session.now, data: { track: track, page: title }) { |_t| set_columns(name, track, title, names) }
+          @session.change(:columns, name.to_s.to_sym, @session.now, data: { track: track, page: title }) { |_t| set_columns(name, track, title, names, @session.landing_frame) }
           nil
         end
 
-        # (#columns, landing)
-        def set_columns(name, track, title, names)
+        # (#columns, landing at session frame +frame+)
+        def set_columns(name, track, title, names, frame = nil)
           @lock.synchronize do
             was = @columns[name]
+            (@replaced[name] ||= []) << [frame, was] if frame
             serials = names.each_with_index.map { |n, i| was && was.names[i] == n ? was.serials[i] : (@column_serial += 1) }
             cols = ColumnFinder::Columns.new(track: track, title: title.dup.freeze, names: names.dup.freeze, serials: serials.freeze)
             @columns = @columns.merge(name => cols).freeze
@@ -379,6 +383,7 @@ module MB
               event(dev, m.name&.to_s, st.event, st.frame, decoder)
             end
           end
+          @lock.synchronize { @replaced.each_value { |l| l.reject! { |at, _| at < frame + count } } } unless @replaced.empty?
         end
 
         # One event +e+ from device +dev+ (input +name+) at session frame
@@ -416,6 +421,7 @@ module MB
           end
 
           @moved_frame[name] = f
+          @event_frame = f
           b = resolve(dev, name, e, addr, ctrl, decoder) or return
           apply(b, dev, e, addr, f)
         end
@@ -439,7 +445,7 @@ module MB
                                  "or surface #{name.inspect}, follow: :design")
             return nil
           end
-          cols = columns_now(dev) or return nil
+          cols = columns_now(dev, @event_frame) or return nil
           t = cols.names[ctrl.slot] or return nil
           Binding.new(layer: :profile, device: name, address: ctrl.address, target: t, takeover: ctrl.motor ? :jump : :pickup, button: ctrl.button, control: ctrl,
                       serial: cols.serials[ctrl.slot])
@@ -730,6 +736,8 @@ module MB
         def focus_track(d, fresh: false)
           case d.follow
           when :notes
+            # (keys lent to a track take their panel along: Arrangement::Keys)
+            @session.arrangement.landed_keys.each { |input, track| return track if input && d.name && input.to_s.casecmp?(d.name) }
             # (once a span on the render thread: Arrangement#armed takes its lock)
             armed = fresh ? @session.arrangement.armed : (@span_armed ||= @session.arrangement.armed)
             armed.each { |track, input| return track if input && d.name && input.to_s.casecmp?(d.name) }
@@ -754,19 +762,28 @@ module MB
           columns_now(d)&.names&.[](c.slot)
         end
 
-        # Device +d+'s Columns on the track it follows now, or nil.
-        def columns_now(d)
-          cols = @columns[d.name]
-          t = focus_track(d)
-          if @session.midi_replaying?
-            # (a take's own lines say what they were; DESIGN's track isn't in it)
-            return t && @finder.code_order(t) if @code_order
-            return cols if cols.nil? || d.follow == :design || cols.track == t
-            return nil
-          end
-          @finder.look(d) if @finder.stale?(d, t)
-          cols = @columns[d.name]
+        # Device +d+'s Columns at session frame +f+ (nil: as last landed), or
+        # nil.  Where a worker finds them they are what landed, whatever
+        # track the device follows by now: a device that moves on lands an
+        # empty page first (ColumnFinder#leave_page), a line of the take, so
+        # a replay's sliders turn the same knobs whatever its screen shows,
+        # and at any buffer size.
+        def columns_now(d, f = nil)
+          replaying = @session.midi_replaying?
+          t = focus_track(d) unless replaying && !@code_order
+          return t && @finder.code_order(t) if replaying && @code_order
+          @finder.look(d) if !replaying && @finder.stale?(d, t)
+          cols = landed_columns(d.name, f)
+          return cols if replaying || @finder.live?
           cols if cols && cols.track == t
+        end
+
+        # Device +name+'s Columns at session frame +f+: before a page that
+        # landed later in the span, the one it replaced.
+        def landed_columns(name, f)
+          list = @replaced[name]
+          later = f && list && list.find { |at, _| at > f }
+          later ? later[1] : @columns[name]
         end
 
         # Moves binding +b+'s knob for event +e+ (value on +addr+) at

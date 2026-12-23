@@ -127,6 +127,7 @@ module MB
         # monitors.  Returns the names disarmed.
         def panic_disarm
           names = arms.keys
+          drop_keys
           return [] if names.empty?
           time = @session.now
           before = undo_state
@@ -151,6 +152,10 @@ module MB
         def design_preview(name, clip, text)
           @mutex.synchronize { (@design_previews ||= {})[name] = [clip, text] }
         end
+
+        # True if +clip+ is what `design` played on track +name+ as its
+        # preview last (see #design_preview): no clip of the track's own.
+        def design_previewed?(name, clip) = @mutex.synchronize { (@design_previews ||= {})[name]&.first.equal?(clip) }
 
         # What `design` plays on track +name+ as its preview (see
         # #design_preview), if that is what plays there now; else nil.
@@ -212,6 +217,7 @@ module MB
             stop_design_previews(previews, time)
             @session.note_undo_extra(self, before, undo_state)
           }
+          @session.controls.look_again # (a keyboard's panel goes to the track its notes play)
           entries = entries.map { |c| @session.journal[c.seq] }
           entries.length == 1 ? entries.first : entries
         end
@@ -233,6 +239,7 @@ module MB
             entries = names.map { |n| disarm_now(n, time).first }
             @session.note_undo_extra(self, before, undo_state)
           }
+          @session.controls.look_again # (a keyboard's panel goes to the track its notes play)
           entries = entries.map { |c| @session.journal[c.seq] }
           entries.length == 1 ? entries.first : entries
         end
@@ -262,7 +269,7 @@ module MB
         def record(length, *names, at: nil, on: nil, in: nil, input: nil, quantize: nil, humanize: nil, channel: nil, sustain: true, align: :timeline, cc: false)
           point = LaunchPoint.of(binding) or return nil
           names = names.flatten
-          names = armed.keys if names.empty?
+          names = record_names if names.empty?
           return MB::Sound.live_error(ArgumentError.new('Arm a track to record into (arm :lead), or name it: rec 4, :lead')) if names.empty?
           trs = names.map { |n| recording_track(n) or return nil }
           len = recording_length(length) or return nil
@@ -275,7 +282,7 @@ module MB
           @session.command("rec #{names.map(&:inspect).join(', ')}") {
             before = undo_state
             entries = trs.map { |tr|
-              hub = @session.midi_in(input || armed[tr.name])
+              hub = recorded_input(tr.name, input)
               start = resolve(tr.q || @quant, tr, point)
               rec = @session.change(:rec, tr.name, start, data: { length: len, ends: @session.stamp(start + len) }) { |_t| }
               capture_into(tr, hub, close: start + len, length: len, from: start, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
@@ -298,7 +305,7 @@ module MB
         def capture(*names, length: nil, at: nil, on: nil, in: nil, input: nil, quantize: nil, humanize: nil, channel: nil, sustain: true, align: :timeline, cc: false)
           point = LaunchPoint.of(binding) or return nil
           names = names.flatten
-          names = armed.keys if names.empty?
+          names = record_names if names.empty?
           return MB::Sound.live_error(ArgumentError.new('Arm a track to capture into (arm :lead), or name it: capture :lead')) if names.empty?
           trs = names.map { |n| recording_track(n) or return nil }
           len = length && (recording_length(length) or return nil)
@@ -312,7 +319,7 @@ module MB
           @session.command("capture #{names.map(&:inspect).join(', ')}") {
             before = undo_state
             entries = trs.map { |tr|
-              hub = @session.midi_in(input || armed[tr.name])
+              hub = recorded_input(tr.name, input)
               if !Session.context&.replaying? && hub.note_positions.none? { |_, type| type == :note_on }
                 MB::Sound.live_error(ArgumentError.new("Nothing played on #{hub} to capture")) or next
               end
@@ -386,7 +393,7 @@ module MB
           tr = tracks[entry.subject]
           close = entry.lands.pos + (tr&.ahead || 0)
           phrase = !d[:length].is_a?(Numeric)
-          len = phrase ? phrase_length(@session.midi_in(input || armed[entry.subject]), close) : d[:length].to_r
+          len = phrase ? phrase_length(recorded_input(entry.subject, input), close) : d[:length].to_r
           return nil if len.nil?
 
           to = @session.stamp(close)
@@ -440,6 +447,7 @@ module MB
         # keeps that monitor (only the stream changes).  Returns the :arm
         # Change and the :wire or :unwire Change (or nil).
         def arm_now(tr, monitor:, input:, wire:, time:, arm_time: @session.now)
+          keyboard_armed(input) unless wire || Session.context&.replaying?
           return arm_keys(tr, monitor: monitor, input: input, wire: wire, time: time, arm_time: arm_time) if one_synth?
           prior = arms[tr.name]
           input = Session::Name.wire(tr.name) if wire

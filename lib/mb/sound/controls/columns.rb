@@ -200,6 +200,7 @@ module MB
           target = UI::Inspect.target
           graph = (t = @layer.device_track(d)) && @session.ui_graph(t).object_id
           shown = @surface
+          leave_page(d, t)
           t, title, names = now(d, note)
           @put_lock.synchronize do
             # (a surface showed a page meanwhile, or let go of one: what was
@@ -211,6 +212,16 @@ module MB
           end
         rescue StandardError => e
           @layer.trouble(d, e)
+        end
+
+        # Device +d+ follows track +t+ now: its columns turn nothing from
+        # here until that track's page is found (a take has the move by this
+        # line).
+        def leave_page(d, t)
+          cols = @layer.columns_of(d.name)
+          return unless live? && t && cols && cols.track != t
+
+          @put_lock.synchronize { put(d, t, '', [nil] * 8) }
         end
 
         # The page of track +t+ to show on device +d+: [section, index], or

@@ -56,6 +56,26 @@ module MB
           change(stream ? :wire : :unwire, name, time, data: data) { |t| hub.wire_to(stream, pos: t) }
         end
 
+        # Watches for the first note from anywhere but player +name+ (a
+        # phrase `design` plays on a track with no clip:
+        # UI::Design::Phrase): a key on any MIDI input from timeline
+        # position +from+ on, or another player's start (monitors aside).
+        # The phrase then stops there and rings out, outside any undo step,
+        # and +stopped+ is called with the player's name.  Nil watches none.
+        def watch_phrase(name, from: now, &stopped)
+          @phrase_watch = name && [name, from.to_r, epoch, stopped].freeze
+        end
+
+        # Stops the watched phrase now (`design` moved on to another track).
+        def drop_phrase
+          name = phrase_watched or return
+          @phrase_watch = nil
+          Session.with_context_fields(command: nil) { silence_phrase(name, nil) }
+        end
+
+        # The player #watch_phrase watches for, or nil.
+        def phrase_watched = @phrase_watch&.first
+
         # The MidiInputs (a Hash from name to MidiInput).
         def midi_inputs
           @midi_lock.synchronize { @midi_inputs.dup }
@@ -153,6 +173,7 @@ module MB
           @midi_lock = Mutex.new
           @midi_inputs = {}
           @midi_pump = [].freeze # (#midi_inputs in the order #pump_midi reads them)
+          @phrase_watch = nil # (#watch_phrase)
           @midi_log = []
           @midi_log_sources = [] # (#midi_log_sources)
           @midi_log_frames = [] # (#midi_log_frames)
@@ -175,6 +196,47 @@ module MB
             cuts = m.wire_input? && !@changes.empty? ? wire_cuts(m.name, frame, count, from, per_sample) : nil
             m.pump(frame, count, from, per_event, epoch, rate, cuts)
           }
+        end
+
+        # Ends the watched phrase at the first note-on of the span (called
+        # by render_span once the inputs were read, before changes land).
+        def end_phrase_at_note
+          _, from, ep, = @phrase_watch
+          first = nil
+          @midi_pump.each { |m|
+            m.span&.events&.each { |st|
+              next unless st.event.type == :note_on && st.event.velocity.to_f > 0
+              next if st.epoch == ep && st.pos < from
+              first = st if first.nil? || st.frame < first.frame
+              break
+            }
+          }
+          end_phrase(first.pos) if first
+        end
+
+        # Ends the watched phrase at timeline position +pos+.
+        def end_phrase(pos)
+          name, _, _, stopped = @phrase_watch
+          @phrase_watch = nil
+          Session.with_context_fields(command: nil, take_line: nil) {
+            waiting = @changes.select { |c| c.subject == name && START_KINDS.include?(c.kind) }
+            cancel_changes(*waiting) unless waiting.empty? # (it hadn't started)
+            silence_phrase(name, pos)
+          }
+          stopped&.call(name)
+        end
+
+        # Stops the phrase on +name+ at +pos+ (nil: now); a synth the keys play
+        # plays on for them (Arrangement::OneSynth#rest_clip).
+        def silence_phrase(name, pos) = @arrangement&.rest_clip(name, pos) || remove(name, time: pos, ring: true)
+
+        # A player's start landing ends another's watched phrase (but not a
+        # monitor or a cue: they play nobody's notes on MAIN).
+        def phrase_meets_start(c)
+          name = @phrase_watch[0]
+          return if c.subject == name || !c.subject.is_a?(Symbol) && !c.subject.is_a?(Integer)
+          return if Name.monitored(c.subject) || Name.cued(c.subject)
+          end_phrase(c.lands.pos)
         end
 
         # The wire changes for wire input +name+ landing in this span, taken

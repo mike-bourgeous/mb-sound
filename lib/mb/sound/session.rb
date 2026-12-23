@@ -1707,6 +1707,8 @@ module MB
         # closing in this span needs its events) and graphs read it
         pump_midi(@frame, count, from, per_sample)
 
+        end_phrase_at_note if @phrase_watch
+
         # Changes landing in this span, after scheduled blocks (which may
         # queue some for it)
         commit_due(from, to, per_sample)

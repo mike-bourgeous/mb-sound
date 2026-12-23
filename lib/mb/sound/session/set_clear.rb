@@ -66,6 +66,7 @@ module MB
           result = true
           error = nil
           Session.with_context(session: self) do
+            arr.drop_keys # (a keyboard `design` moved: Arrangement::Keys)
             command(label) do
               reset_scheduler
               waiting = queued
