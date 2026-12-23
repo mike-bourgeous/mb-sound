@@ -106,7 +106,11 @@ module MB
             @job = nil
             warn "#{self.class}: #{job.error.full_message}" if job.error && $VERBOSE
             f = job.fused
-            return false unless f&.made? && f.region.settled?
+            # (the list may be another by now, or have rested)
+            unless f&.made? && f.region.settled? && can_go_over? && f.key == steps_key
+              @asked = nil if f&.made?
+              return false
+            end
             f.land
             @fused = f
             true
@@ -140,9 +144,8 @@ module MB
           def ask_for_plan
             return if @job&.cancelled? == false || @held.nil?
             now = [@running_version, @session_here&.generation_here]
-            return if @asked == now || @running.empty? || @running.any? { |s| !s.in_step?(@next_here) }
+            return if @asked == now || !can_go_over?
             readers = @readers.select { |r| !r.by_name? && !r.knob.wires_in(self).empty? }
-            return if @placed.each_value.any? { |x| !x.settled? }
             @asked = now
             region = Plan.holding_region(readers[0]) or return @asked = nil
             return unless readers.all? { |r| region.member?(r) && r.sample_rate.to_f == sample_rate.to_f }
@@ -152,6 +155,12 @@ module MB
             return d.submit(@job) if d
             @job.run
             adopt(@job)
+          end
+
+          # True if a program can go on from where the list is.
+          def can_go_over?
+            running if @running_version != Run.wire_changes
+            !@running.empty? && @running.all? { |s| s.in_step?(@next_here) } && @placed.each_value.all?(&:settled?)
           end
 
           # What a program is made of: another list, another key.

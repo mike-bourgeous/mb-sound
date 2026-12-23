@@ -94,7 +94,8 @@ module MB
         def plan_feed_events(count, from, to, events, ended)
           chase = take_chase(to)
 
-          unless events.empty? && chase.nil? && plan_steady(count)
+          @plan_held = events.empty? && chase.nil? && plan_steady(count) # (see #plan_quiet?)
+          unless @plan_held
             step(count)
             rec = (@plan_recorder ||= Plan::Recorder.new(plan_event_list)).start(count)
             render(rec, items(events, chase, from, @rate_r, count))
@@ -109,9 +110,8 @@ module MB
         # True if a block without events after the one just fed would record
         # the same again (FeedGroup's quiet blocks): the output holds, no
         # chase waits, and the smoother has started and has no jump.
-        def plan_quiet?(count)
-          @pending_chase.nil? && !@carried && (@smoother.nil? || (plan_jumps.empty? && !@smoother.plan_unstarted? && @smoother.sample_rate == @sample_rate)) &&
-            plan_steady(count)
+        def plan_quiet?
+          @plan_held && @pending_chase.nil? && !@carried && (@smoother.nil? || (plan_jumps.empty? && !@smoother.plan_unstarted? && @smoother.sample_rate == @sample_rate))
         end
 
         # Moves on over a quiet block of +count+ samples, to stream time +to+.
@@ -445,7 +445,7 @@ module MB
             node.plan_feed_events(count, from, to, ev, ended)
             i += 1
           end
-          @quiet = events.empty? && !ended && @plan_nodes.all? { |n| n.plan_quiet?(count) } ? [to, count, reader.generation] : nil
+          @quiet = events.empty? && !ended && @plan_nodes.all? { |n| n.plan_quiet? } ? [to, count, reader.generation] : nil
           nil
         end
 
@@ -573,7 +573,7 @@ module MB
         end
 
         # (a block without events holds its gate and velocity: see Node)
-        def plan_quiet?(_count) = @pending_chase.nil? && !@carried
+        def plan_quiet? = @pending_chase.nil? && !@carried
 
         def plan_pass(to, count)
           @reader.cursor = to
