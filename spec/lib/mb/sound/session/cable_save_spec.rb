@@ -360,6 +360,22 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     expect(cables(b)).to eq(cables(s))
   end
 
+  it 'gives a cable its amount back when a set loaded at a bar, which wires that name twice, is undone' do
+    drive = :"lead/lp4/drive"
+    saved = set_up(-> { wire drive, :key, 1; wire drive, :key, 2; unwire :"#{drive}/key"; wire drive, :key, 3 }, -> { scene :up, lead: :on, "#{drive}/key[1].amount": 1.5 })
+    path = tmp_path('twice.mbg.rb')
+    File.write(path, text_of(saved))
+    expect(File.read(path).scan(/^wire .*:key/).length).to eq(3)
+    s = set_up(-> { bg :lead }, -> { wire drive, :key, -1 })
+    3.times { s.process_buffer }
+    run(s) { at_bar(2) { preset path } }
+    470.times { s.process_buffer }
+    expect(s.knob_named(drive).cables.map(&:amount_value)).to contain_exactly(2.0, 3.0)
+    run(s) { undo 1, on: :now }
+    5.times { s.process_buffer }
+    expect(s.knob_named(drive).cables.map { |c| [c.name, c.amount_value] }).to eq([[:key, -1.0]])
+  end
+
   it 'loads inside a scheduled block, at its bar' do
     s = set_up(-> { wire :"lead/lp4/drive", :key, 1; wire :"lead/lp4/drive", :key, 2; unwire :"lead/lp4/drive/key" },
                -> { scene :up, lead: :on, 'lead/lp4/drive/key[1].amount': 1.5 },
@@ -583,6 +599,38 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
       s = load_text(text)
       expect(s.container?(:lead).mismatches.map(&:to_s)).to include(match(/wire line names no knob of the sound: not applied/))
       expect(listed(s).map { |c| c[1] }).to eq([:lfo])
+    end
+
+    it 'loads the rest when a cable\'s line can\'t be made, and names the line, live and in a script' do
+      text = "#{text_of(set_up)}\nwire :\"lead/lp4/cutoff\", :wobble, 1.0\nwire :\"lead/lp4/cutoff\", 3.hz.lfo, 1.0.oct\n"
+      line = text.lines.index { |l| l.include?('wobble') } + 1
+      [false, true].each do |live|
+        allow(MB::Sound).to receive(:live?).and_return(live)
+        s = nil
+        expect { s = load_text(text) }.to output(/:#{line}: wire raised .*no source is called :wobble/).to_stderr
+        expect(listed(s).map { |c| c[1] }).to eq([:lfo])
+      end
+    end
+
+    # (a track's own code keeps its knobs as it is typed again)
+    it 'says a per-note cable whose knob no voice reads itself any more, and saves it once one does' do
+      code = ->(&cut) { -> { track(:lead, events([0r, 1/16r, 48, 0.9], length: 1/4r).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(cut.(param(:cutoff, (100.0..9000.0).at(900.0)))) * v.amp_env(0.01, 0.1, 0.5, 0.1) } } } }
+      plain = code.(&:itself)
+      sums = code.() { |c| c * 0.5 + 100 }
+      s = set_up(plain, -> { wire :"lead/cutoff", :velocity, 0.3; wire :"lead/cutoff", 3.hz.lfo, 1.oct })
+      line = 'wire :"lead/cutoff", :velocity, 0.3'
+      expect(text_of(s)).to include("\n#{line}\n")
+      run(s, &sums)
+      text = nil
+      expect { text = text_of(s) }.to output(/cable :"lead\/cutoff\/velocity" isn't saved: no voice of :lead reads :"lead\/cutoff" directly/).to_stderr
+      expect(text).to match(/^# #{Regexp.escape(line)} \(/)
+      expect { expect(listed(load_text(text)).map { |c| c[1] }).to eq([:lfo]) }.not_to output.to_stderr
+      run(s) { undo on: :now }
+      expect(text_of(s)).to include("\n#{line}\n")
+      run(s, &sums)
+      run(s, &plain)
+      expect { text = text_of(s) }.not_to output.to_stderr
+      expect(listed(load_text(text)).map { |c| c[1] }).to eq(%i[velocity lfo])
     end
   end
 

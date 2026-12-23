@@ -150,8 +150,11 @@ module MB
           st = GraphNode::Recipe.state
           seeded = st.seeded
           st.seeded = 0
-          MB::Sound.keeping_random_state do
-            Session.with_context(session: @session) { yield }
+          # (what COMPARE has aside is what was made: Knob.as_edited)
+          GraphNode::Knob.as_edited do
+            MB::Sound.keeping_random_state do
+              Session.with_context(session: @session) { yield }
+            end
           end
         ensure
           st.seeded = seeded if st
@@ -249,8 +252,8 @@ module MB
           header << graph_line(@lit, {})
           code = (body + clocks).join("\n")
           @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless (@strip_knobs.include?(k.name) || at_definition?(k) || amount_said?(k, code)) && !read_by_name?(k, code) }
-          # (a library track's inner number that something reads by name; those of
-          # tracks left out are in +lost+)
+          # (a library track's inner number that something reads by name; one of
+          # a track left out: #lost_knob_lines)
           @session.knobs.each { |n, k| header.concat(knob_lines(@lit, k)) if !@knobs.key?(n) && !left_out?(n) && read_by_name?(k, code) }
           header.concat(lost)
           header.concat(clocks)
@@ -791,7 +794,7 @@ module MB
           wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
           header = @knobs.each_value.reject { |k| k.cable_amount && default_amount?(k) }.map { |k| k.name.inspect }
           rows = @cable_rows.printed(wires, before + after + clocks + header + wires.code).select(&mine)
-          wires.unsaved.each { |path, why| @warnings << "cable #{path.inspect} isn't saved: its source has no Ruby a set can load (#{why})" }
+          wires.unsaved.each { |path, why| @warnings << "cable #{path.inspect} isn't saved: #{why}" }
           wires.named([*before[0...above], *wires.variables, *before[above..], *wires.lines(rows), *after])
         end
 

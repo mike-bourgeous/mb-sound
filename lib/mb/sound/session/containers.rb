@@ -155,6 +155,8 @@ module MB
           @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
+          @voiced = nil # (the knobs the voices of the build read directly: #voiced?)
+          @last_voiced = nil
           @comparing = nil
           @cables = []
           @same_sound = false
@@ -234,7 +236,7 @@ module MB
         def copy_cable(cb, k)
           a = cb.amount
           amount = a.is_a?(GraphNode::Knob) ? @session.knob(Name.join(k.name, "#{cb.name}.amount"), nil, own: self, param: a.spec.param) : a
-          amount.start_at(a.latest_value) if a.is_a?(GraphNode::Knob)
+          amount.start_at(GraphNode::Knob.as_edited { a.latest_value }) if a.is_a?(GraphNode::Knob)
           mine = if cb.member?
                    GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k),
                                                       builds: @session.cable_builds(k)).attach_unbuilt!
@@ -243,7 +245,8 @@ module MB
                  end
           k.add_cable(mine)
           mine.defined = cb.defined
-          mine.on = false unless cb.on?
+          # (one that COMPARE had off is on: the new sound isn't compared)
+          mine.on = false unless cb.on? || @after&.comparing&.each_value&.any? { |x| x.cables.include?(cb) }
           mine.muted = true if cb.muted?
         end
         private :copy_cable
@@ -465,7 +468,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil, c.kind] if c.container.equal?(self)
             end
-            { copies: @copies, seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
+            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
           }
         end
 
@@ -477,6 +480,7 @@ module MB
             @last_seen = state[:seen]
             @copies = state[:copies]
             @new_copies = nil
+            @last_voiced = state[:voiced]
             @entries = state[:entries].transform_values { |e, kind, knob, declaration|
               e.kind = kind
               e.knob = knob
@@ -527,6 +531,7 @@ module MB
             @prior = prior
             @seen = []
             @new_copies = {}
+            @voiced = nil
             @overrides = {}
             @late = {}
             @made = {}
@@ -562,6 +567,7 @@ module MB
             @last_seen = @seen if @seen
             @copies = @new_copies if @new_copies
             @new_copies = nil
+            @last_voiced = @voiced if @seen
             @seen = nil
             # (what is inside a part: a kit's panel knobs, `snare/level`, are
             # there for every drum)
@@ -867,6 +873,7 @@ module MB
         # (a re-run, the same instrument with other settings), before its
         # plans install.
         def wire_member_cables(synth, idx, order)
+          voiced = @lock.synchronize { @voiced ||= {}.compare_by_identity }
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
 
@@ -874,6 +881,7 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
+              voiced[kn] = true
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
               waiting = kn.waiting_cables
               # (one that lands meanwhile is attached by now)
@@ -886,6 +894,13 @@ module MB
             end
           end
         end
+
+        # False if no voice of the latest build reads knob +k+ directly, so
+        # that a per-note cable on it moves nothing there and can't be wired
+        # again (Session#wire_member): the knob is in the instrument's
+        # arithmetic, `param(:cutoff) * 2`.  True too for a build whose
+        # voices this container didn't adopt.
+        def voiced?(k) = @last_voiced.nil? || @last_voiced.key?(k)
 
         # The Synths whose lanes this container adopted (live ones and
         # older builds still alive).
@@ -1178,7 +1193,7 @@ module MB
 
         # The value knob +k+ has in the sound the next line changes: the one
         # a line before it queued to land with its own, else its latest.
-        def sound_value(k) = @session.sound_number(k)
+        def sound_value(k) = GraphNode::Knob.as_edited { @session.sound_number(k) }
 
         # Forgets the routes the latest build (its paths +seen+) doesn't
         # have, but for the entries the block keeps (a voice of the same kit

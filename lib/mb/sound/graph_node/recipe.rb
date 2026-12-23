@@ -789,6 +789,11 @@ module MB
       #     bg :a, s
       #     ruby :a
       def ruby(graph, inputs: {}, seeds: false)
+        # (code to keep: the edits, also while COMPARE plays without them)
+        GraphNode::Knob.as_edited { print_ruby(graph, inputs, seeds) }
+      end
+
+      private def print_ruby(graph, inputs, seeds)
         if graph.is_a?(Symbol) || graph.is_a?(String)
           text = Named.text(graph, Session.existing, inputs: inputs, seeds: seeds)
           return puts(text) if text

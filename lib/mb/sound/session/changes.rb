@@ -212,6 +212,7 @@ module MB
               lands: stamp(time.nil? || time < pos ? pos : time),
               status: :queued, source: source, line: line, data: data.freeze, undoes: undoes
             ))
+            note_turned(c)
 
             now = (time.nil? || time <= pos) && !hold && !behind && !held?(c)
             # (a seek or its undo takes the playing form's lock without
@@ -474,11 +475,11 @@ module MB
           c.knob = landing_knob(c.knob) if c.kind == :turn && !immediate # (its sound may have left since: Sounds)
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
           snapshot = snapshot?(c)
+          @landing_change = c # (before the snapshot: #aside_before)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
           # so launch-aligned clips keep their anchor, as before the queue
-          @landing_change = c
           c.action.call(c.given || c.time || land_pos)
           c.after = undo_snapshot(snapshot_subject(c)) if snapshot
           # (nothing plays after it, and something waits: a `stop`)

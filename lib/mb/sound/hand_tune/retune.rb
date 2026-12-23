@@ -100,8 +100,9 @@ module MB
         changed = kept.reject { |p| same_param?(before[p], after[p]) }
         reset = kept.each_with_object({}) { |p, h|
           k = session.knobs[Session::Name.param(track, p)] or next
-          next if Arrangement::TrackKnobs.untouched?(k) || !k.value.is_a?(Numeric) || after[p].range.nil? || after[p].range.cover?(k.value)
-          h[p] = [k.value, after[p].default]
+          v = Arrangement::TrackKnobs.standing_value(k) # (the edit, also while COMPARE plays without it)
+          next if Arrangement::TrackKnobs.untouched?(k) || !v.is_a?(Numeric) || after[p].range.nil? || after[p].range.cover?(v)
+          h[p] = [v, after[p].default]
         }
         path, version, entry = FitPatch.write(name, text, path: lineage)
         pair = Reference.pair(session, track)

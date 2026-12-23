@@ -736,8 +736,29 @@ module MB
         # The sample rate frames are counted at.
         attr_reader :sample_rate
 
+        # Runs the block (a save, or code printed to keep) with the knobs
+        # COMPARE has at their definition reading as the edits it put aside
+        # (Session::SoundEdits#put_aside), on this thread: a save keeps what
+        # was made, whatever is listened to.  The sound is computed on
+        # another thread, or outside the block, and doesn't change.
+        def self.as_edited(&) = Internal.with_local(:mb_sound_knobs_as_edited, true, &)
+
+        # Runs the block with the knobs as they play, also inside .as_edited.
+        def self.as_heard(&) = Internal.with_local(:mb_sound_knobs_as_edited, nil, &)
+
+        # Inside .as_edited, the edit COMPARE put aside: [:hold, value] or
+        # [:follow, Follow] as #state_at gives them; else nil.
+        def put_aside
+          return nil unless @cell && Thread.current[:mb_sound_knobs_as_edited]
+
+          @session&.put_aside(self)
+        end
+
         # The value on the last frame rendered (the default before any).
-        attr_reader :value
+        def value
+          how, v = put_aside
+          how == :hold ? v : @value
+        end
 
         # The value a graph building now reads (GraphNode.build_value): the
         # value a turn of a build knob is heading to (#build_value=, set by
@@ -828,6 +849,7 @@ module MB
           Knob.controllers_changed! if @cc
           @midi = nil
           @learning = nil
+          @learn_from = nil
           @learn_bits = nil
           @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
           @step_position = nil
@@ -843,7 +865,12 @@ module MB
           @implicit = false
           @build_value = nil
           @cell = nil
+          @cable_amount = nil # (set at birth like the rest: a knob's shapes stay few)
           @cables = nil
+          @waiting_cables = nil
+          @cable_bufs = nil
+          @cable_flip = nil
+          @cable_views = nil
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
@@ -1403,6 +1430,9 @@ module MB
 
         # What the knob is doing: :hold, :ramp, or :follow.
         def mode
+          how, = put_aside
+          return how if how
+
           case @segment
           when Ramp then :ramp
           when Follow then :follow
@@ -1414,6 +1444,9 @@ module MB
         # (nil while it follows a node).  Changes landing later aren't
         # counted.
         def target
+          how, v = put_aside
+          return (v if how == :hold) if how
+
           s = @segment
           s.is_a?(Follow) ? nil : s.is_a?(Ramp) ? s.to : s.value
         end
@@ -1423,6 +1456,9 @@ module MB
         # the last queued hold, ramp, or follow, else the current segment
         # (set documents save send levels set but not yet rendered).
         def queued_state
+          how, v = put_aside
+          return [how, how == :follow ? v.source : v] if how
+
           @lock.synchronize {
             seg = @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment
             case seg
@@ -1435,6 +1471,9 @@ module MB
 
         # The source node while following one (else nil).
         def following
+          how, v = put_aside
+          return (v.source if how == :follow) if how
+
           @segment.is_a?(Follow) ? @segment.source : nil
         end
 
@@ -1446,7 +1485,7 @@ module MB
         # (knobs fixes 2, his hardware test's note 14: a followed LFO
         # printed and saved as one sampled number).
         def follow_source
-          seg = @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
+          seg = put_aside&.last || @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
           return nil unless seg.is_a?(Follow)
           src = GraphNode.climb_tee_tree(seg.source)
           src = src.knob if src.is_a?(Reader)
@@ -1464,6 +1503,9 @@ module MB
         # showing a value: a ramp starting now is still moving), with :glide
         # a ramp no longer than the knob's own smoothing too (a plain turn).
         def settled_value(ramps: true)
+          how, v = put_aside
+          return (v if how == :hold) if how
+
           @lock.synchronize {
             return nil unless @segment.is_a?(Hold)
             f = frame_to_come
@@ -1486,6 +1528,8 @@ module MB
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
         def moves_after_next_frame?
+          return false if put_aside
+
           @lock.synchronize { f = frame_to_come; @pending.any? { |x| x.start > f } }
         end
 
@@ -1501,6 +1545,9 @@ module MB
         # True while the knob ramps, follows a node, or has changes queued
         # (graph-io can't save moves yet, only values).
         def moving?
+          how, = put_aside
+          return how == :follow if how
+
           @lock.synchronize { !@segment.is_a?(Hold) || !@pending.empty? }
         end
 

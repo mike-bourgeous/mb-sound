@@ -739,7 +739,8 @@ module MB
         # instrument's line twice in a bar carried the cutoff of the sound
         # still playing).
         def standing_value(k)
-          k.session&.sound_number(k) || k.latest_value
+          # (an edit COMPARE has aside is the knob's value here, as without it)
+          GraphNode::Knob.as_edited { k.session&.sound_number(k) || k.latest_value }
         end
 
         # Gives knob +k+ +value+: now (its next frame), or into the

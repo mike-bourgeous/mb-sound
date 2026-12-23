@@ -649,6 +649,14 @@ module MB
           c.knobs.select { |k| k.cell && k.edited? }.to_h { |k| [k.name, [k.cell.defined, k.latest_value]] }
         end
 
+        # Lets go of COMPARE on +sound+ (#container as the key went down): the
+        # line again while it is the one heard, unless WRITE or REV ALL ended
+        # it.  One that another sound took over from meanwhile keeps its own,
+        # and comes back with its edits (Session#returned_sound).
+        def end_compare(track, sound)
+          run("compare #{track.inspect}") if sound && sound.equal?(container(track)) && sound.comparing.key?(track)
+        end
+
         # The Session::Container of track +track+ (every track is one: live
         # knobs M1b), or nil for no such track: its COMPARE, REVERT, and
         # WRITE are the console's `compare`, `revert`, and `update!` on it.

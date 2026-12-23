@@ -43,7 +43,9 @@ module MB
       # document's params and for knobs bound to numbers of its code
       # (`bind`; their file value is the number).  {} for a track playing
       # no fit patch.  Leaving the tuner or tuning again warns about them.
-      def unsaved(session, track)
+      def unsaved(session, track) = GraphNode::Knob.as_edited { unsaved_values(session, track) }
+
+      def unsaved_values(session, track)
         tr = session.arrangement.tracks[track] or return {}
         path = Reference.document_path(session, track) or return {}
         e = Arrangement::InstrumentPatch.entry_of(tr.patch)
@@ -121,6 +123,29 @@ module MB
         end
       end
 
+      # The values +track+'s knobs give its fit's document +old+ ({ param =>
+      # number }), and the numbers of its code that become params with them
+      # (FitPatch.retext's +promote:+).
+      def knob_values(session, track, old)
+        values = old.declarations.filter_map { |p, _|
+          k = session.knobs[Session::Name.param(track, p)]
+          k && k.value.is_a?(Numeric) ? [p, k.value] : nil
+        }.to_h
+        promote = {}
+        own = old.declarations.keys.map { |p| Session::Name.param(track, p) }
+        bound(session, track).each do |pname, (t, kname, k)|
+          next if own.include?(kname)
+          lit = Param.magnitude(t.value).to_f
+          next if same_number?(lit, k.value)
+          r = k.spec.range
+          ranged = r.is_a?(Range) ? (Param.magnitude(r.begin).to_f..Param.magnitude(r.end).to_f).at(lit) : Param.for_value(t.param, t.value, method: t.call_name)
+          slot = t.slot.is_a?(Array) && t.slot.length == 2 ? t.slot : nil
+          promote[pname] = { at: ranged, call: slot && t.call_name, nth: t.nth, slot: slot }
+          values[pname] = k.value
+        end
+        [values, promote]
+      end
+
       # Writes +track+'s knobs into its fit's file (see
       # SaveFitMethods#save_fit), or +document+ (the whole text, as a take
       # keeps the save) and plays that version (one undo step: the same
@@ -143,22 +168,8 @@ module MB
           promoted = new_doc.declarations.keys - old.declarations.keys
         else
           old_text = File.read(old_path)
-          values = old.declarations.filter_map { |p, _|
-            k = session.knobs[Session::Name.param(track, p)]
-            k && k.value.is_a?(Numeric) ? [p, k.value] : nil
-          }.to_h
-          promote = {}
-          own = old.declarations.keys.map { |p| Session::Name.param(track, p) }
-          bound(session, track).each do |pname, (t, kname, k)|
-            next if own.include?(kname)
-            lit = Param.magnitude(t.value).to_f
-            next if same_number?(lit, k.value)
-            r = k.spec.range
-            ranged = r.is_a?(Range) ? (Param.magnitude(r.begin).to_f..Param.magnitude(r.end).to_f).at(lit) : Param.for_value(t.param, t.value, method: t.call_name)
-            slot = t.slot.is_a?(Array) && t.slot.length == 2 ? t.slot : nil
-            promote[pname] = { at: ranged, call: slot && t.call_name, nth: t.nth, slot: slot }
-            values[pname] = k.value
-          end
+          # (the edits, also while COMPARE plays without them)
+          values, promote = GraphNode::Knob.as_edited { knob_values(session, track, old) }
           text, changed, promoted, refused = FitPatch.retext(old_text, values, promote: promote)
           if changed.empty? && promoted.empty?
             return Saved.new(track: track, name: name, path: lineage, version: old_path, changed: {}, promoted: [], refused: refused,
