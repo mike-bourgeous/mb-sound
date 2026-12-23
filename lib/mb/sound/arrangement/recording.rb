@@ -319,7 +319,7 @@ module MB
           @session.command("capture #{names.map(&:inspect).join(', ')}") {
             before = undo_state
             entries = trs.map { |tr|
-              hub = recorded_input(tr.name, input)
+              hub = recorded_input(tr.name, input, past: true)
               if !Session.context&.replaying? && hub.note_positions.none? { |_, type| type == :note_on }
                 MB::Sound.live_error(ArgumentError.new("Nothing played on #{hub} to capture")) or next
               end
@@ -393,7 +393,7 @@ module MB
           tr = tracks[entry.subject]
           close = entry.lands.pos + (tr&.ahead || 0)
           phrase = !d[:length].is_a?(Numeric)
-          len = phrase ? phrase_length(recorded_input(entry.subject, input), close) : d[:length].to_r
+          len = phrase ? phrase_length(recorded_input(entry.subject, input, past: true), close) : d[:length].to_r
           return nil if len.nil?
 
           to = @session.stamp(close)

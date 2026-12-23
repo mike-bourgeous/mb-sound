@@ -36,6 +36,7 @@ module MB
           hubs = inputs.map { |i| midi_in(i) }
           change(kind, name, time, data: data, follows: follows) { |_t|
             h.aim(hubs, @landing_frame || @frame, anew: anew)
+            hold_aimed(name)
             landed&.call
           }.tap { |c| c.aims = hubs }
         end
@@ -73,8 +74,9 @@ module MB
           !list.empty? && list.all? { |s| resting_source?(s) }
         end
 
-        # True if the player kept for +name+ is a synth that waits for keys.
-        def rest_kept?(name) = @mutex.synchronize { !(p = @stopped[name]).nil? && waits_for_keys?(p) }
+        # True if the player kept for +name+, stopped or ringing out, is a
+        # synth that waits for keys.
+        def rest_kept?(name) = @mutex.synchronize { !(p = @stopped[name] || ringing_player(name)).nil? && waits_for_keys?(p) }
 
         # Lets go of kept synths that wait for keys and whose tracks have no
         # clip, but for the last +count+.
@@ -93,6 +95,10 @@ module MB
           !list.empty? && list.all? { |s| resting_source?(s) }
         end
 
+        # True if stopped player +p+ is only a synth for the keys: its track has
+        # no clip that `resume` could bring back.
+        def hidden_rest?(name, p) = waits_for_keys?(p) && @arrangement&.clip_of(name).nil?
+
         def resting_source?(s) = Hands.rest?(s.ring_clip || s.pending_clip || s.clip)
 
         def init_track_keys
@@ -109,10 +115,16 @@ module MB
         end
 
         # A hold or its end landed (Holds): the clips of the tracks held go
-        # silent under their keys.
+        # silent under their keys (one no keys play is muted whole:
+        # #hold_strip_rule).
         def hold_hands
           f = @landing_frame || @frame
           @hands.each { |n, h| h.hold_clip(@held_tracks.include?(n), f) }
+        end
+
+        # Keys were aimed at track +name+: one that is held is heard now.
+        def hold_aimed(name)
+          apply_strip(nil) if @held_tracks.include?(name)
         end
 
         def keys_undo_subject(c)
@@ -126,7 +138,10 @@ module MB
         def restore_keys_change(subject, original, time)
           h = @hands[subject.name]
           hubs = original.before
-          change(:restore, subject.name, time, data: { keys: true }, undoes: original.seq) { |_t| h.aim(hubs, @landing_frame || @frame) }.tap { |c| c.keeps = true; c.aims = hubs }
+          change(:restore, subject.name, time, data: { keys: true }, undoes: original.seq) { |_t|
+            h.aim(hubs, @landing_frame || @frame)
+            hold_aimed(subject.name)
+          }.tap { |c| c.keeps = true; c.aims = hubs }
         end
       end
     end

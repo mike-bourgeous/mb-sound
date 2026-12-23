@@ -2390,7 +2390,7 @@ module MB
           # (not an older graph's tail under the one that plays: an `fx` then
           # changed nothing)
           # Still ringing out with this clip: bring the same graph back
-          @session.resume(tr.name, start_time: time, fade: 0)
+          wake_kept(tr.name, time) { @session.resume(tr.name, start_time: time, fade: 0) }
         elsif tr.patch?
           raise ArgumentError, "Track #{tr.name.inspect} has a patch; give it a clip to play" if clip.nil?
           sound = @session.container?(tr.name)&.sound_state if numbers

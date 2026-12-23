@@ -83,12 +83,12 @@ module MB
         end
 
         # Strip rule: a held track's own player and its cue player are
-        # silent; its monitor is left to the other rules.  A track that hears
-        # its keys (Hands#ports?) isn't: its clip alone goes silent, in the
-        # synth both play (Hands#hold_clip).
+        # silent; its monitor is left to the other rules.  A track that keys
+        # play isn't: its clip alone goes silent, in the synth both play
+        # (Hands#hold_clip).
         def hold_strip_rule(name)
           return nil if @held_tracks.empty?
-          return @hands[name]&.ports? ? nil : false if @held_tracks.include?(name)
+          return (h = @hands[name])&.ports? && h.playing? ? nil : false if @held_tracks.include?(name)
           base = Session::Name.cued(name)
           base && @held_tracks.include?(base) ? false : nil
         end

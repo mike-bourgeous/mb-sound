@@ -1033,7 +1033,7 @@ module MB
 
         @render_lock.synchronize {
           p = @mutex.synchronize {
-            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) || waits_for_keys?(@stopped[n]) }.last
+            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) || hidden_rest?(n, @stopped[n]) }.last
             p = @stopped[name] || ringing_player(name) || fading_player(name)
             next nil if p.nil? || @players.each_value.any? { |o| o.name == name && o.current? }
             p
@@ -1072,7 +1072,7 @@ module MB
       # Returns a Hash from name to description of stopped graphs that can be
       # resumed (see #resume), most recently stopped last.
       def stopped
-        @mutex.synchronize { @stopped.reject { |_, p| waits_for_keys?(p) }.transform_values(&:description) }
+        @mutex.synchronize { @stopped.reject { |n, p| hidden_rest?(n, p) }.transform_values(&:description) }
       end
 
       # Discards the named stopped graphs (all of them if no names are

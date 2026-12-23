@@ -107,6 +107,10 @@ module MB
         # True while an input is aimed here.
         def open? = !@target.empty?
 
+        # True while an input is aimed here, or something that began here is
+        # still held.
+        def playing? = open? || !@owned.empty?
+
         # Aims +inputs+ (MidiInputs) here from session frame +frame+ on, in
         # place of those before: called as a change lands, under the render
         # lock.  +anew+: for a synth that starts now, so keys that began on
@@ -266,7 +270,12 @@ module MB
             return open || (!mine.nil? && !mine.empty?)
           end
           return items&.key?(k) if e.type == :poly_pressure
-          return items&.delete(k) || (open && k >= MidiInput::Tap::PEDAL_ITEMS) if Hands.ends?(e)
+          if Hands.ends?(e)
+            mine = items&.delete(k)
+            # (another keyboard holds it down here still)
+            return false if @owned.length > 1 && @owned.any? { |i, held| !i.equal?(h) && held.key?(k) }
+            return mine || (open && k >= MidiInput::Tap::PEDAL_ITEMS)
+          end
           return false unless open || (k >= MidiInput::Tap::PEDAL_ITEMS && items&.key?(k))
           (@owned[h] ||= {})[k] = e
           true

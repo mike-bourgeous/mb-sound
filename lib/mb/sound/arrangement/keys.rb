@@ -199,13 +199,18 @@ module MB
         def away_names = arms.select { |n, a| keys_away?(n, a) }.keys
 
         # What track +name+ is recorded from: input +input+ if given; what
-        # the track heard, where `design` moved its keyboard or gave it one
-        # (Session::Hands); else the input it is armed on.
-        def recorded_input(name, input = nil)
+        # the track hears, where `design` moved its keyboard or gave it one
+        # (Session::Hands); else, and for one no keys play, the input it is
+        # armed on.  +past+ (`capture`): what it heard, also where its keys have
+        # left it since.
+        def recorded_input(name, input = nil, past: false)
           return @session.midi_in(input) if input
           arm = arms[name]
           moved = @mutex.synchronize { @moved_keys.dup }
-          return @session.hands(name) if moved.value?(name) || (arm && !arm.wired? && moved.key?(arm.input))
+          if moved.value?(name) || (arm && !arm.wired? && moved.key?(arm.input))
+            h = @session.hands(name)
+            return h if keys_of(name).empty? ? past && h.note_positions.any? { |_, type| type == :note_on } : true
+          end
           @session.midi_in(arm&.input)
         end
 

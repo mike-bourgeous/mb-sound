@@ -1159,8 +1159,12 @@ module MB
         point = LaunchPoint.of(binding) or return nil
         name = player_name(name)
         session_command(name, label: "resume #{name.inspect}", kind: :resume) { |session, time|
-          session.arrangement.wake_kept(name) if name.is_a?(Symbol)
-          session.resume(name, at: point, fade: fade, start_time: point.given? ? nil : time).tap { |resumed|
+          arr = session.arrangement
+          name ||= session.stopped.keys.last
+          # (its synth plays on for the keys: its clip comes back)
+          next arr.play(name, :on, at: point, fade: fade) if name.is_a?(Symbol) && arr.resting?(name) && arr.clip_of(name)
+          resume = -> { session.resume(name, at: point, fade: fade, start_time: point.given? ? nil : time) }
+          (name.is_a?(Symbol) ? arr.wake_kept(name, &resume) : resume.call).tap { |resumed|
             if resumed.nil? && !(name && session.failed_player(name)) # (#resume said why)
               what = name ? "#{name.inspect} (not stopped, or already playing)" : '(nothing has been stopped)'
               warn "No background player to resume #{what}"

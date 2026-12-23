@@ -353,6 +353,7 @@ module MB
           MB::Sound.rewind
           live = MB::Sound.live?
           MB::Sound.live = true
+          keys = session.arrangement.keys_design
           exact = session.exact_lanes
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
@@ -371,6 +372,7 @@ module MB
         ensure
           session&.end_replay_midi!
           SAVES.delete(session) if session
+          session.arrangement.keys_design = keys if keys
           session.exact_lanes = exact if session && !exact.nil?
           MB::Sound.live = live unless live.nil?
         end

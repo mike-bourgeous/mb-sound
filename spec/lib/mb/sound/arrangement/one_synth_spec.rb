@@ -253,6 +253,90 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
     end
   end
 
+  # (each was wrong once: the branch's review)
+  describe 'stopping and starting around the keys' do
+    let(:sound) { 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }' }
+    let(:loop) { 'bg :x, seq(C2).n1.loop, on: :now' }
+    let(:once) { 'bg :x, seq(C2, D2).n2, on: :now' }
+
+    def heard(lines, *notes, seconds: 6)
+      s = new_session
+      s.midi_in.input = keyboard(*notes)
+      out = nil
+      expect { out = perform(s, lines, seconds) }.to output(/\A(stop :x: its clip stops.*\n)?\z/).to_stderr
+      expect(s.arrangement.arm_problems).to eq([])
+      runs(out).each_with_object([]) { |(v, ms), all| all.last && all.last[0] == v ? all.last[1] += ms : all << [v, ms] }
+    end
+
+    it 'plays the clip again on a synth still ringing out after its keys left (bg, a scene, resume)' do
+      ['bg :x, on: :now', 'go :s, on: :now', 'resume :x, on: :now'].each do |again|
+        out = heard({ 0 => [sound, 'track(:s1) { |c| c.number * 0 }', 'scene :s, x: :on', 'arm :x', loop], 2.1 => ['stop :x, fade: 0'], 2.2 => ['disarm :x', again] })
+        expect(out).to eq([[36, 2100], [0, 1900], [36, 2000]]), "#{again}: #{out}"
+      end
+    end
+
+    it 'brings the clip back with resume while the keys play its synth' do
+      expect(heard({ 0 => [sound, 'arm :x', loop], 2.1 => ['stop :x, fade: 0'], 2.4 => ['resume :x, on: :now'] })).to eq([[36, 2100], [0, 1900], [36, 2000]])
+    end
+
+    it 'keeps the synth for the keys when a one-shot stops where it ends' do
+      expect(heard({ 0 => [sound, 'arm :x', once], 1 => ['stop :x, on: :bar'] }, [60, 5, 5.5])).to eq([[36, 1000], [38, 1000], [0, 3000], [60, 500], [0, 500]])
+      lines = { 0 => [sound, 'arm :x', 'scene :a, x: seq(C2, D2).n2', 'scene :b, x: :off', 'go :a, on: :now'], 1 => ['go :b, on: :bar'] }
+      expect(heard(lines, [60, 5, 5.5])).to eq([[36, 1000], [38, 1000], [0, 3000], [60, 500], [0, 500]])
+    end
+
+    it 'plays a held key on when a one-shot that is over starts again, or a capture lands on it' do
+      expect(heard({ 0 => [sound, 'arm :x', once], 4 => ['bg :x, on: :now'] }, [60, 3, 7], seconds: 8)).to eq(
+        [[36, 1000], [38, 1000], [0, 1000], [60, 1000], [96, 1000], [98, 1000], [60, 1000], [0, 1000]]
+      )
+      expect(heard({ 0 => [sound, 'arm :x', once], 2.5 => ['capture :x, length: 1'] }, [60, 1, 6], seconds: 8)[2..3].map(&:first)).to eq([60, 120]).or eq([60, 0])
+    end
+
+    it 'stops a clip at its launch point though the keys leave before it' do
+      expect(heard({ 0 => [sound, 'arm :x', loop], 2.2 => ['stop :x, on: :bar'], 2.3 => ['disarm :x'] })).to eq([[36, 4000], [0, 2000]])
+    end
+
+    it "mutes a held track's own lines too where no keys play it" do
+      own = 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } + seq(1).n1.loop.synth(voices: 1) { |v| 100 * v.gate } }'
+      expect(heard({ 0 => [own, loop], 1 => ['hold :x'], 2.5 => ['unhold :x'] }, seconds: 5)).to eq([[136, 1000], [0, 3000], [136, 1000]])
+    end
+  end
+
+  it 'ends a note two keyboards hold once both have let go' do
+    s = new_session
+    s.midi_in('A').input = keyboard([60, 0.5, 2])
+    s.midi_in('B').input = keyboard([60, 1, 3])
+    out = perform(s, { 0 => ['track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }', 'bg :z, 0.constant, on: :now', "arm :x, input: 'A'"],
+                       0.2 => ["MB::Sound::Session.current.arrangement.design_keys(:x, ['B'])"] }, 4)
+    expect([0.4, 0.6, 1.5, 2.5, 3.2].map { |t| out[(t * 48_000).to_i] }).to eq([0, 60, 60, 60, 0])
+  end
+
+  it 'records what a keyboard plays into a track armed without its monitor, also once design has moved the keyboard' do
+    s = new_session
+    s.midi_in.input = keyboard([62, 5, 5.5])
+    lines = { 0 => ['track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }', 'track(:y) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }', 'bg :z, 0.constant, on: :now',
+                    'arm :x', 'MB::Sound::Session.current.arrangement.design_keys(:y)'],
+              0.5 => ['MB::Sound::Session.current.arrangement.keys_home', 'disarm :x', 'arm :x, monitor: false'], 1.5 => ['rec 2, on: :bar'] }
+    perform(s, lines, 8)
+    expect(s.arrangement.captures[:x_1].events.map(&:value)).to eq([62])
+  end
+
+  it 'goes back to one synth after an old take was played in the session, its armed tracks too' do
+    s = new_session
+    s.midi_in.input = keyboard([60, 1, 2])
+    arr = s.arrangement
+    was = arr.keys_design
+    arr.one_synth = false
+    perform(s, { 0 => ['track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }', 'bg :z, 0.constant, on: :now', 'arm :x'] }, 0.1)
+    expect(s.players.keys).to include(:'x/live')
+    MB::Sound::Session.with_context(session: s) { arr.keys_design = was }
+    out = perform(s, {}, 1.5)
+    expect(arr.one_synth?).to eq(true)
+    expect(s.players.keys).to eq(%i[z x])
+    expect(out[60_000]).to eq(60)
+    expect(arr.arm_problems).to eq([])
+  end
+
   # (the second copy's keys fell silent here until the next note)
   it 'plays a held key on through a new instrument, over a clip or alone, and through undoing it' do
     { 'bg :x, seq(C2).n1.loop, on: :now' => 36, nil => 0 }.each do |bg, clip|
