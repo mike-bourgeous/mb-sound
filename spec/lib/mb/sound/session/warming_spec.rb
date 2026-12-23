@@ -129,6 +129,40 @@ RSpec.describe(MB::Sound::Session::Warming) do
     s&.close
   end
 
+  # (typed-lines-1's review: a carry's warm-up plays two copies, and its first
+  # was judged by the short guess of a kind never warmed, so a scheduled `fx`
+  # ran one it had no time for and landed late)
+  it 'expects a carry to take twice the last graph warm-up, and the exercise, before one was played' do
+    s = new_session(true)
+    exercised = described_class.carry_exercised?
+    s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :a, ms: 800.0, result: :played, reason: nil))
+    described_class.instance_variable_set(:@carry_exercised, false)
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(1.6 + described_class::CARRY_EXERCISE_SECONDS)
+    described_class.instance_variable_set(:@carry_exercised, true)
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(1.6)
+    s.send(:note_warm, described_class::Warm.new(kind: :carry, name: :a, ms: 700.0, result: :played, reason: nil))
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(0.7)
+    expect(s.send(:warm_estimate, :bus)).to eq(described_class::WARM_GUESS)
+  ensure
+    described_class.instance_variable_set(:@carry_exercised, exercised)
+    s&.close
+  end
+
+  it 'warms a carry with one copy when the second fails to build' do
+    s = new_session(true)
+    described_class.forget!
+    MB::Sound::Session.with_context(session: s) do
+      s.add(110.hz.saw.at(0.1), name: :a)
+      run(s, 4)
+      builds = 0
+      s.add(110.hz.saw.lp1(900).at(0.1), name: :a, carry: true, warm: -> { (builds += 1).odd? ? 110.hz.saw.lp1(900).at(0.1) : raise('once') })
+      expect(builds).to be >= 2
+    end
+    expect(s.warmed.last).to have_attributes(kind: :carry, name: :a, result: :played)
+  ensure
+    s&.close
+  end
+
   it "warms in an offline render's scheduled block, which runs half a bar ahead" do
     s = new_session(true)
     MB::Sound::Session.with_context(session: s) do
