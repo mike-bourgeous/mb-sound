@@ -2047,6 +2047,11 @@ module MB
         takes it out of the link; `undo`, or the `link` line again, puts
         it back.
 
+        Any knob takes a cable, one of the set's too: `wire :cut,
+        0.2.hz.lfo, 1.oct` for everything that reads `:cut`, `wire :cut,
+        :velocity, 1.oct` for each voice by its own note, `wire
+        :"pad/level", 4.hz.lfo, 0.3`.  `unwire :cut` takes them off.
+
         `snap :"pad/filter", :dark` remembers one section (or a track, or
         a parameter), so `recall :dark` leaves the rest as it is; `snap
         :dark` remembers every knob.
@@ -2290,7 +2295,9 @@ module MB
         (`turn :"dub/space", 0.6`; per player, `:"bass/dub/space"`, when the
         rack plays in several, and `:"dub/space"` turns them all); `share: true` joins the session knob
         `:space`, `follow: :space` maps it onto this knob's range, and
-        `.mod(lfo, depth: 0.2)` swings around it.  `rack(:dub).snap :wide`
+        `0.2.hz.lfo.around(knob(:cut), 1.oct)` swings around one, or
+        `wire :"dub/cut", 0.2.hz.lfo, 1.oct` while it plays (`unwire
+        :"dub/cut"`).  `rack(:dub).snap :wide`
         and `recall :"dub/wide", only: [:space]` keep variations.
         `sig.slot(:color) { |s| s.softclip }` inside a rack block is a hole
         you swap while it plays: `swap :"dub/color", arack { |s|

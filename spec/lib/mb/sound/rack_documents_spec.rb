@@ -31,7 +31,7 @@ RSpec.describe('rack documents') do
     s.arack(:dub, side: :audio, depth: :control) { |sig, side:, depth: 0.5|
       space = s.knob(:space, 0.3)
       cut = s.knob(:cut, 800, range: 100..8000, curve: :exp, description: 'Tone')
-      sig.filter(:lowpass, cutoff: cut.mod(0.5.hz.lfo, depth: 0.1)).delay(0.1, feedback: space * 0.5, wet: space) * depth + side
+      sig.filter(:lowpass, cutoff: 0.5.hz.lfo.around(cut, 0.6.oct)).delay(0.1, feedback: space * 0.5, wet: space) * depth + side
     }
   }
 
@@ -42,7 +42,7 @@ RSpec.describe('rack documents') do
       expect(text).to match(/^graph #{MB::Sound::GraphIO::FORMAT}, name: "dub", kind: :effect, rack: :arack, saved: /)
       expect(text).to include("inputs sig: :audio, side: :audio, depth: [:control, 0.5]\noutputs :audio\n")
       expect(text).to include(%(knob :space, 0.3\nknob :cut, (100..8000).at(800), curve: :exp, description: "Tone"\n))
-      expect(text).to end_with("\nsig.filter(:lowpass, cutoff: cut.mod(0.5.hz.lfo, depth: 0.1)).delay(0.1, feedback: space * 0.5, wet: space) * depth + side\n")
+      expect(text).to end_with("\nsig.filter(:lowpass, cutoff: 0.5.hz.lfo.around(cut, 0.6.oct)).delay(0.1, feedback: space * 0.5, wet: space) * depth + side\n")
     end
 
     it 'saves every kind' do

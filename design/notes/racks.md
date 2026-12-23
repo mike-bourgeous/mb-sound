@@ -77,14 +77,14 @@ Full-word aliases: `note_rack`, `audio_rack`, `instrument_rack`, `listener_rack`
 arack :dub do |sig|
   space = knob :space, 0.35, description: 'Echo level and feedback'
   tone = knob :tone, 2400, range: 600..8000, curve: :exp, unit: 'Hz'
-  sig + sig.delay(3.n16, feedback: space * 0.7, wet: space, dry: 0).filter(:lowpass, cutoff: tone.mod(0.13.hz.lfo, depth: 0.15))
+  sig + sig.delay(3.n16, feedback: space * 0.7, wet: space, dry: 0).filter(:lowpass, cutoff: 0.13.hz.lfo.around(tone, 0.56.oct))
 end
 turn :"dub/space", 0.7, over: 2.bars
 rack(:dub).snap :wide; recall :"dub/wide", over: 1.bar, only: [:space]   # or recall :"dub/wide", only: [:space]
 ```
 
 - `knob(name, default, range:, curve:, unit:, cc:, takeover:, smooth:, share:, follow:, description:)` (`KnobMethods#knob` inside a rack block, through `RackMethods#rack_knob`): with a default (or `share:`/`follow:`/`description:`) inside a rack's block it makes the rack's knob; without one it reads the rack's knob of that name, else the Session knob.  Outside a rack `knob` is the console's, and `share:`/`follow:`/`description:` raise there.  It makes a `GraphNode::Knob` carrying a `Rack::KnobInfo` (rack, rack knob name, the `Rack::Application` of this `Rack#call`, share, follow, description).  `Rack#call` runs the block inside a thread-local Application (`Rack.applying`/`Rack.application`), so rack knobs know their instance.  Asking again by name (`knob(:space)`) or with the same definition returns the same knob (printed racks repeat `knob(...)` at each use); a different definition raises.
-- Being knobs, rack knobs get `turn`/`over:`/`learn`/`cc:`/snapshots/takes/undo/plan params (`p.param`)/ACID XML unchanged.  `Knob#mod(source, depth:)` (any knob: `knob.mod(lfo, depth:)`) is baseline plus modulation in the knob's scale (octaves for exp knobs; depth in fractions of the range), limited to the range, built from graph arithmetic and `aclip`, so plans fuse it; recorded and allowed in documents.
+- Being knobs, rack knobs get `turn`/`over:`/`learn`/`cc:`/snapshots/takes/undo/plan params (`p.param`)/ACID XML unchanged.  Modulation is a cable, as on any parameter: `lfo.around(knob, 1.oct)` in the code, or `wire :"dub/cut", 0.2.hz.lfo, 1.oct` while it plays, whose amount turns (`:"dub/cut/lfo.amount"`); with the rack in several players the short name wires every use (live knobs M6).  Sets, takes, and scripts from before say `knob.mod(lfo, depth: 0.2)` (`Knob#mod`), a depth in fractions of the range: it still runs, sample for sample, and prints as the `around` it makes.
 - Params: rack knobs build their `MB::Sound::Param` through `Knob::Spec` (`design/notes/params.md`), description included, so they take typed values (`knob :tone, 2400.hz, range: 600.hz..8000.hz`), ranged defaults, and names-table ranges (`knob :mix, 0.3` is 0..1) like any knob.
 - **Names**: rack knobs are standalone knobs until a graph using them is adopted (`Session::Knobs#adopt_knobs(sound, player:)`; `bg` and `Session#add` pass the player name).  `Session::Racks#instance_knob_names` keys each instance `[player, ordinal]` (ordinal among applications of that rack in one graph): `:"dub/space"` while one key uses the rack; from the second key on, every instance is per player (`:"bass/dub/space"`, `:"bass/dub.2/space"`; without a player `:"dub.1/space"`), and the first key's knobs are renamed (`Knobs#rename_knob`: value, readers, and snapshot entries kept; live mode prints the rename).  The same player playing the rack again joins its own knobs (keeping the value; the rack's current range and curve).  Anonymous racks' rack knobs belong to the player (`:"bass/space"`, without a player `:"rack/space"`).
 - **Groups**: once per instance, the short name (`:"dub/space"`) is a group (`Session::Names` kind `:knob_group`, `Racks#knob_group?`/`#group_members`): `turn :"dub/space", 0.6` turns every instance's knob (one journaled turn each, one undo step).
@@ -113,7 +113,7 @@ rack(:dub).snap :wide; recall :"dub/wide", over: 1.bar, only: [:space]   # or re
   knob :space, 0.35, description: "Echo level and feedback 0..1"   # the rack knobs (share:/follow: allowed here only)
   knob :tone, 2400.0, range: 600.0..8000.0, curve: :exp, unit: "Hz", description: "Echo lowpass"
 
-  sig + sig.delay(3.n16, feedback: space * 0.7, wet: space, dry: 0).filter(:lowpass, cutoff: tone.mod(0.13.hz.lfo, depth: 0.15))
+  sig + sig.delay(3.n16, feedback: space * 0.7, wet: space, dry: 0).filter(:lowpass, cutoff: 0.13.hz.lfo.around(tone, 0.56.oct))
   ```
   Optional ports' defaults come from the block's source (`Rack#port_defaults`, Prism).  Composed racks aren't saved (DumpError).
 - `GraphIO.load` of a rack document (`Loader#load_rack`) returns a Rack named after the document, whose block walks the body per application with the ports and the knob lines' rack knobs (made with `rack_knob`, so named and shared like any rack's) bound through `Scope#bindings`; given inputs, the Rack applied to them.  It re-saves to the same text and applies bit-identically to the original.  The Document is remembered per Rack (`GraphIO.rack_document`).

@@ -10,7 +10,7 @@
 # - a named arack colors the bass,
 # - a named arack with knobs (racks R2) echoes the pluck: knob :space
 #   (the knob :"dub/space") opens over bars 4-6, and :tone's lowpass
-#   swings around its knob (knob(...).mod(lfo, depth:)).
+#   swings around its knob (lfo.around(tone, 0.56.oct)).
 #
 # Usage:
 #     bin/songs/rack_demo.rb             # plays live in the background session
@@ -53,7 +53,7 @@ module MB::Sound
       space = knob(:space, 0.35, description: 'Echo level and feedback 0..1')
       tone = knob(:tone, (600.hz..8000.hz).at(2400.hz), description: 'Echo lowpass')
       echoes = sig.delay(3.n16, feedback: space * 0.7, wet: space, dry: 0)
-      sig + echoes.filter(:lowpass, cutoff: tone.mod(0.13.hz.lfo, depth: 0.15))
+      sig + echoes.filter(:lowpass, cutoff: 0.13.hz.lfo.around(tone, 0.56.oct))
     }
   end
 

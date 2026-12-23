@@ -995,23 +995,19 @@ module MB
           @spec.name
         end
 
-        # Baseline plus modulation (racks R2, proposal 2.6): a node whose
-        # value is this knob's moved by +source+ (a node, usually -1..1, such
-        # as an LFO) times +depth+ in fractions of the knob's range, in the
-        # knob's own scale (octaves for +curve: :exp+ knobs), limited to the
-        # range.  Turning the knob moves the center of the modulation
-        # instead of fighting it.
-        #
-        #     cut = knob(:cut, (100.hz..8000.hz).at(800.hz))
-        #     sig.lp4(cut.mod(0.2.hz.lfo, depth: 0.2))   # +-20% of the range around the knob
+        # What takes and sets from before live knobs M6 say for a cable around
+        # the knob: `source.around(knob, amount)`, which this makes (and prints
+        # as), with +depth+ a fraction of the knob's range in its own scale
+        # (octaves for an :exp knob), kept within the range.  Write `around`, or
+        # `wire :cut, 0.2.hz.lfo, 1.oct`, whose amount turns.
         def mod(source, depth: 0.25)
           raise ArgumentError, "mod needs a graph node to modulate by (got #{source.inspect})" unless source.respond_to?(:sample)
           raise ArgumentError, "depth: must be a number (got #{depth.inspect})" unless depth.is_a?(Numeric) && depth.real?
 
-          Recipe.call(self, :mod, [source], { depth: depth }, nil) { |_|
-            moved = @spec.scale.shift(get_sampler, source, depth)
-            @spec.clamp? ? moved.aclip(range.begin, range.end) : moved
-          }
+          lo, hi = range.begin, range.end
+          amount = @spec.scale.exp? ? (depth * Math.log2(hi / lo)).oct : depth.to_f * (hi - lo)
+          moved = source.around(self, amount)
+          @spec.clamp? ? moved.aclip(lo, hi) : moved
         end
 
         # Joins +session+ (Session::Knobs#adopt_knobs): a standalone knob,
