@@ -489,6 +489,7 @@ module MB
           c.reissued.base = c.base
           c.reissued.cable = c.cable
           c.reissued.keeps = c.keeps
+          c.reissued.aims = c.aims
           c.reissued
         end
 
@@ -679,6 +680,9 @@ module MB
                   start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: current ? declick : nil, container: old.container)
                 end
               end
+            elsif current && waits_for_keys?(current) && start_ringing(current, time, keys: true)
+              # (a synth only the keys play: those down end where they began)
+              current.keep = true
             elsif current
               current.keep = true
               @players.each_value do |p|

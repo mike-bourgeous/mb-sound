@@ -57,7 +57,8 @@ module MB
         # Runs the block, a build of track +name+'s graph for +clip+, with its
         # keys (Session::Hands#build).
         def with_keys(name, clip, session = @session, &block)
-          one_synth? ? session.hands(name).build(clip, &block) : yield
+          return yield unless one_synth?
+          session.hands(name).build(clip, &block).tap { |graph| prepare_keys(session.timeline_nodes_in(graph)) unless keys_of(name).empty? }
         end
 
         # The names of the MIDI inputs that play track +name+ (nil: the
@@ -123,7 +124,11 @@ module MB
           input = Session::Name.wire(tr.name) if wire
           want = monitor && tr.patch?
           problem = want && !@session.playing_after_queue?(tr.name) ? start_rest(tr) : nil
-          problem ||= 'its patch reads only its clip, no notes' if want && !@session.hands?(tr.name)&.ports?
+          if problem.nil? && want && !@session.hands?(tr.name)&.ports?
+            problem = "its patch plays nothing of its clip's own notes"
+            notice_patch_problem("Track #{tr.name.inspect} can't play the keys (#{problem}); recording still works")
+          end
+          prepare_keys(@session.timeline_nodes_of(tr.name)) if want && problem.nil?
           arm_event(tr.name, want && problem.nil? ? :arm : :arm_silent, input: input, monitor: monitor, wire: wire, problem: problem)
           c = aim(tr.name, :arm, arm_time, { input: input, wire: wire&.text }.compact)
           wc = if wire then @session.wire_midi(input, wire.stream, time, data: { track: tr.name, stream: wire.text })
@@ -131,6 +136,12 @@ module MB
                end
           leave_rest(tr.name, arm_time)
           [c, wc]
+        end
+
+        # Gets clip sources +nodes+ ready for any key, here rather than where
+        # the first one lands.
+        def prepare_keys(nodes)
+          Internal.yielding_to_render(@session) { nodes.each { |n| n.prepare_keys if n.is_a?(MIDI::ClipSource) } }
         end
 
         # Disarms track +name+ (Recording#disarm_now).
@@ -149,10 +160,10 @@ module MB
         end
 
         # Lets the synth of track +name+ go once no keys play it and no clip
-        # does: it rings out and is kept (see the module's comment).
+        # does: it rings out, keys still down on it included, and is kept (see the module's comment).
         def leave_rest(name, time)
           return unless keys_of(name).empty? && resting?(name)
-          @session.remove(name, ring: true, time: time)
+          @session.remove(name, ring: true, keys: true, time: time)
           @mutex.synchronize { @resting.delete(name) }
           @session.forget_rests(READY)
         end
@@ -187,8 +198,13 @@ module MB
         def kept_synth?(tr)
           input = @session.kept_graph(tr.name) or return false
           return false unless @mutex.synchronize { @copy_revs[input] } == tr.build_rev
-          sources = @session.timeline_nodes_of(tr.name).grep(MIDI::ClipSource)
-          sources.any?(&:port) && sources.all? { |s| (s.ring_clip || s.pending_clip || s.clip).looping? }
+          sources = @session.kept_sources(tr.name)
+          own = tr.clip.is_a?(Sequence::Kit) ? tr.clip.rows.values : [tr.clip]
+          sources.any?(&:port) && sources.all? { |s|
+            c = s.ring_clip || s.pending_clip || s.clip
+            # (one an undo took off the track can't be told to rest)
+            c.looping? && (s.port.nil? || Session::Hands.rest?(c) || c.lineage.any? { |x| own.any? { |o| o.equal?(x) } })
+          }
         end
 
         # Track +tr+'s graph for a silent clip, and that clip.  Its seeds are
@@ -255,6 +271,14 @@ module MB
             elsif !arm.monitoring? && playing then arm_event(name, :monitor_found)
             end
           end
+          # (an undo waiting for its bar that a later line canceled: the keys go
+          # where the arm states say, outside the undo steps)
+          Session.with_context_fields(command: nil) {
+            tracks.each_key { |name|
+              have, time = @session.aimed_after_queue(name)
+              aim(name, :keys, time || @session.now) if have != keys_of(name).map { |i| @session.midi_in(i) }
+            }
+          }
           nil
         end
 
@@ -268,7 +292,7 @@ module MB
           }
           tracks.each_key do |name|
             want = keys_of(name).map { |i| @session.midi_in(i) }
-            have = @session.aimed_after_queue(name)
+            have, = @session.aimed_after_queue(name)
             list << "#{name.inspect} hears #{have.map(&:to_s)}, but its keys are #{want.map(&:to_s)}" if want != have
             list << "#{name.inspect} rests with no keys" if want.empty? && resting?(name)
           end

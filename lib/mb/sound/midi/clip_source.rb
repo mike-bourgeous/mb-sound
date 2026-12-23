@@ -128,6 +128,7 @@ module MB
           @port = Session::Hands.building&.port_for(clip) # (see #port)
           @ring_from = nil # (where #ring_out landed, stream time)
           @ring_choke = false
+          @ring_keys = false
         end
 
         # What the keys play here beside the clip, for a source on the clip
@@ -141,7 +142,14 @@ module MB
           sounding = @sounding&.dup
           events = super
           return events unless to.to_r > at
-          @port.merge(events, sounding, at, position, ring: @ring_clip && @ring_from, choke: @ring_choke)
+          @port.merge(events, sounding, at, position, ring: @ring_clip && @ring_from, last: @ring_keys, choke: @ring_choke)
+        end
+
+        # See Source#chase: none while keys are down (#port), whose notes the
+        # held values are then.
+        def chase
+          c = super
+          c && @port&.down_after?(c.time) ? nil : c
         end
 
         # Adds +preparer+ (an object with #cover(clip), e.g. a
@@ -151,6 +159,13 @@ module MB
           @preparers ||= []
           @preparers << preparer unless @preparers.any? { |p| p.equal?(preparer) }
           self
+        end
+
+        # Gets the preparers (see #prepare_with) ready for every key, on the
+        # calling thread: the keys of a track can play any (a sampled kit has
+        # tables only for what its clips play; Arrangement::OneSynth).
+        def prepare_keys
+          @preparers&.each { |p| p.cover((0..127).to_a) } if @port
         end
 
         # Gets the preparers (see #prepare_with) ready for +clip+, which a
@@ -304,12 +319,14 @@ module MB
         # there too (an all-sound-off, CC 120, after the note-offs: voices
         # fade over Envelope::CHOKE_TIME instead of releasing), for a
         # spill-over, whose effects ring on (Session::Tails, carry-1).
-        def ring_out(time, choke: false)
+        # With +keys+, the keys down here (#port) play on until they are let go.
+        def ring_out(time, choke: false, keys: false)
           @ring_clip ||= pending_clip || @clip
           @pending_swap = [Sequence::Clip.silent, time && time.to_r + @ahead].freeze
           @choke_swap = choke ? @pending_swap : nil
           @ring_from = nil
           @ring_choke = choke
+          @ring_keys = keys
           self
         end
 
@@ -630,6 +647,7 @@ module MB
           # anchor of an earlier swap
           fresh = @graph_origin != origin
           @swap_anchor = nil if fresh
+          @port&.restart if fresh && c.nil? # (a stopped synth comes back without the keys it had)
           @graph_origin = origin
 
           if @clip.clocking

@@ -1460,7 +1460,10 @@ module MB
           arm = arms[tr.name]
           # (a monitor that failed to build says why: the error's first
           # line; fixes-22)
-          why = arm&.problem ? "monitor failed: #{arm.problem}" : 'no monitor'
+          why = if arm.nil? || !one_synth? then arm&.problem ? "monitor failed: #{arm.problem}" : 'no monitor'
+                elsif arm.problem then "the keys can't play it: #{arm.problem}"
+                else arm.monitor ? 'its synth is stopped' : 'no monitor'
+                end
           if arm&.wired?
             state += arm.monitoring? ? ", wired: #{arm.wire.text}" : ", wired (#{why}): #{arm.wire.text}"
           elsif arm
@@ -2378,7 +2381,9 @@ module MB
         end
         musical = time
         time = early(tr, time)
-        if tr.patch? && clip && clip.equal?(tr.clip) && @session.ringing?(tr.name)
+        if tr.patch? && clip && clip.equal?(tr.clip) && @session.ringing?(tr.name) && !@session.playing_after_queue?(tr.name)
+          # (not an older graph's tail under the one that plays: an `fx` then
+          # changed nothing)
           # Still ringing out with this clip: bring the same graph back
           @session.resume(tr.name, start_time: time, fade: 0)
         elsif tr.patch?

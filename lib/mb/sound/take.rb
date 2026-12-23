@@ -574,6 +574,7 @@ module MB
         out << "  seconds: #{length_seconds.round(3)},\n"
         out << "  meta: #{meta.to_ruby},\n" unless meta.empty?
         out << "  hands: true,\n"
+        out << "  one_synth: #{one_synth_kind.inspect},\n" if one_synth_kind
         out << "  versions: #{ruby_value(Versions.current)},\n"
         out << ") do |r|\n"
         midi.each do |name, rows|
@@ -653,7 +654,7 @@ module MB
         raise ArgumentError, "take.replay takes options only with console: true (got #{opts.keys.map(&:inspect).join(', ')})" unless opts.empty?
 
         lines = @mutex.synchronize { @lines.reject(&:skipped) }
-        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, versions: Versions.current(dirty: false)) do |r|
+        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, one_synth: one_synth_kind, versions: Versions.current(dirty: false)) do |r|
           midi.each { |name, rows| r.midi(rows, input: name) }
           r.decisions(decisions)
           r.gestures(gestures)
@@ -876,6 +877,14 @@ module MB
       rescue StandardError => e
         warn "take.save_debug: the levels left out (#{e.class}: #{e.message})"
         nil
+      end
+
+      # The header's `one_synth:` (Replay.new), or nil on a Session whose keys
+      # play a second copy.
+      def one_synth_kind
+        a = session.arrangement
+        return nil unless a.one_synth?
+        a.hands_win? ? true : :last_note
       end
 
       # The comment explaining the `# levels` rows.

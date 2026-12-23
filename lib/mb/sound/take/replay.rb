@@ -124,11 +124,16 @@ module MB
         # for a take whose lines say which a hand ran (#line); in one saved
         # before (before 2026-12-22, when instruments got knobs of their own)
         # every turn moves the sound heard, as it did (Session::Sounds#meant).
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, hands: false, versions: nil)
+        # +:one_synth+ is true for a take whose armed tracks played on their
+        # one synth (Arrangement::OneSynth; :last_note with #hands_win= off);
+        # one saved before replays with the second copy they had, its changes
+        # landing where that logged them.
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, hands: false, one_synth: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
           @hands = hands
+          @one_synth = one_synth
           # Takes saved before midi-one-based-1 typed MIDI channels and
           # programs counted from 0 (`cc(1, channel: 0)`); their lines run
           # inside MIDI::Channel.zero_based (graphs built later from their
@@ -244,6 +249,8 @@ module MB
           SAVES[session] = Saves.new # (library writes skipped, saves kept in memory: see Saves)
 
           # MIDI plays from the take, never from live input
+          session.arrangement.one_synth = !!@one_synth
+          session.arrangement.hands_win = @one_synth != :last_note
           session.replay_midi!(@base_epoch)
           session.controls.code_order = @lines.none? { |l| l.code.include?('.controls.columns(') }
           @midi.each { |name, rows| session.midi_in(name).replay(rows, base_epoch: @base_epoch) }

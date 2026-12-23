@@ -60,7 +60,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
         MB::Sound.arm(:y)
         MB::Sound.arm(:z, monitor: false)
         s.process_buffer(800)
-        expect(s.players.keys).to eq([:'y/live'])
+        expect(s.players.keys).to eq([:y]) # (its synth, which rests on a silent clip)
         expect(s.arrangement.arms.transform_values(&:state)).to eq(y: :monitoring, z: :silent)
 
         expect { MB::Sound.panic }.to output(/\Apanic: stopped 1 player; disarmed :y, :z/).to_stderr
@@ -88,15 +88,15 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
   end
 
   describe 'arm states follow the monitors' do
-    it 'goes silent when the monitor is stopped by name, and monitoring when the stop is undone' do
+    it 'goes silent when the synth the keys play is stopped, and monitoring when the stop is undone' do
       s = new_session
       in_session(s) do
         MB::Sound.track(:y, q: 1) { |c| c.number * c.gate }
         MB::Sound.arm(:y)
         s.process_buffer(800)
-        expect { MB::Sound.stop(:'y/live', fade: 0) }.not_to output.to_stderr
+        expect { MB::Sound.stop(:all, fade: 0) }.not_to output.to_stderr
         expect(s.arrangement.arms[:y].state).to eq(:silent)
-        expect(MB::Sound.tracks[:y]).to include('armed (no monitor)')
+        expect(MB::Sound.tracks[:y]).to include('armed (its synth is stopped)')
         expect(s.arrangement.arm_problems).to be_empty
         s.process_buffer(800)
 
@@ -109,7 +109,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
     # (surface-design-params-1: a control surface binds a literal of a track
     # that isn't playing on its first touch; the maintainer plays with the
     # track armed, so its monitor must follow: the bind is a build change)
-    it 'moves an idle armed track\'s monitor onto the patch a surface\'s first touch binds, and back on undo' do
+    it 'moves an idle armed track\'s synth onto the patch a surface\'s first touch binds, and back on undo' do
       # (a literal to bind: with cells the cutoff is a knob before any touch,
       # live knobs M5)
       MB::Sound::Session::Containers.every_track = false
@@ -125,7 +125,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
         mapper.page = mapper.focus.pages.index { |pg| pg.section == :filter }
         col = mapper.columns.index { |_, f, _| f == 'cutoff*' } + 1
         knob = side.sections(:y)[:filter].first.bind_knob
-        reads = -> { s.arrangement.send(:reads_knob?, MB::Sound::UI::Inspect.roots(s.ui_graphs[:'y/live']), knob) }
+        reads = -> { s.arrangement.send(:reads_knob?, MB::Sound::UI::Inspect.roots(s.ui_graphs[:y]), knob) }
         expect(reads.()).to eq(false)
 
         now[0] = 101.0
@@ -134,7 +134,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
         expect(s.knob_named(knob)).not_to be_nil
         s.process_buffer(800)
         expect(s.arrangement.copy_problems).to be_empty
-        expect(reads.()).to eq(true) # (the monitor plays the bound patch)
+        expect(reads.()).to eq(true) # (the keys play the bound patch)
 
         # (two undo steps since surface-entries-1: the first touch writes
         # through UI::Inspect.write, `bind ..., on: :now; turn ...`, the
@@ -162,17 +162,18 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
 
     # (ux-notes-2: the monitor played on and the next command's sync found
     # the arm monitoring again, so KEYS couldn't put a silent arm back)
-    it 'stops the monitor when a monitoring track is armed again with monitor: false' do
+    it 'takes the keys off when a monitoring track is armed again with monitor: false' do
       s = new_session
       in_session(s) do
         MB::Sound.track(:y, q: 1) { |c| c.number * c.gate }
         MB::Sound.arm(:y)
         s.process_buffer(800)
-        expect(s.players.keys).to eq([:'y/live'])
+        expect(s.players.keys).to eq([:y])
         MB::Sound.arm(:y, monitor: false)
         s.process_buffer(800)
         expect(s.arrangement.arms.transform_values(&:state)).to eq(y: :silent)
-        expect(s.playing_after_queue?(:'y/live')).to eq(false)
+        expect(s.playing_after_queue?(:y)).to eq(false)
+        expect(s.keys_on?(:y)).to eq(false)
         expect(s.arrangement.arm_problems).to be_empty
       end
     end
@@ -184,9 +185,9 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
     # arm-monitor-fx-1) after every command and buffer.
     COMMANDS = [
       'arm :y', 'arm :z', 'arm :y, monitor: false', 'disarm :y', 'disarm', 'panic',
-      'stop :"y/live", fade: 0', 'stop :"z/live", on: :bar', 'stop :y, fade: 0', 'stop :all, fade: 0',
+      'stop :y', 'stop :z, on: :bar', 'stop :y, fade: 0', 'stop :all, fade: 0',
       'forget', 'undo on: :now', 'undo', 'redo! on: :now', 'seek 1', 'seek 2, on: :bar',
-      'go :both', 'go :none', 'bg :y, seq(C4).n4.loop', 'resume :"y/live"',
+      'go :both', 'go :none', 'bg :y, seq(C4).n4.loop', 'resume :y', 'arm :z, input: :pads', 'hold :y', 'unhold :y',
       'track(:y, q: 1) { |c| c.number * c.gate * 2 }',
       'fx :y, ->(sig) { sig * 3 }', 'fx :y, :off', 'fx :z, [->(sig) { sig * 2 }]', 'fx :z, :off, on: :now',
       'cue :y, seq(G4).n4.loop', 'cue :z, seq(A4).n8.loop', 'launch :y', 'launch :z, on: :now', 'uncue',
@@ -217,7 +218,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
           begin
             in_session(s) { b.eval(code) }
           rescue ArgumentError => e
-            # (live_errors such as resuming a disarmed track's monitor)
+            # (live_errors such as launching what isn't cued)
             log[-1] = "#{code} (#{e.message[0, 40]})"
           ensure
             $stderr = old_err
@@ -250,11 +251,11 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
         s.process_buffer(800)
         count = s.journal.entries.length
         r = nil
-        expect { r = s.arrangement.arm(:lead) }.to output(/\e\[2marm :lead: already armed \(its monitor plays\); disarm :lead stops it/).to_stdout
+        expect { r = s.arrangement.arm(:lead) }.to output(/\e\[2marm :lead: already armed \(the keys play it\); disarm :lead stops it/).to_stdout
         expect(r).to be_nil
         s.process_buffer(800)
-        expect(s.journal.entries.length).to eq(count) # (no :arm change, no new monitor)
-        expect(s.players.key?(:"lead/live")).to eq(true)
+        expect(s.journal.entries.length).to eq(count) # (no :arm change, no new synth)
+        expect(s.players.key?(:lead)).to eq(true)
         expect { s.arrangement.arm(:lead, monitor: false) }.not_to output.to_stdout
         expect(s.arrangement.arms[:lead].monitoring?).to eq(false)
       end

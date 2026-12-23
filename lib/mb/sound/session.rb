@@ -955,7 +955,8 @@ module MB
       # sending notes at the stop time and the graph keeps playing until it
       # is silent (+fade+ is then ignored; graphs without clips fade out
       # over Tails::RING_DRONE_FADE bars).
-      def remove(*names, fade: nil, time: nil, ring: false)
+      # (+keys+ with +ring+: keys down on a track's synth play on until let go.)
+      def remove(*names, fade: nil, time: nil, ring: false, keys: false)
         fade = ring ? nil : (fade.nil? ? @fade_out : bars_or_nil(fade))
         time = time&.to_r
         # (a stop for a time the timeline has reached, e.g. a scheduled
@@ -985,7 +986,7 @@ module MB
 
             if playing || (time && !waiting.empty?)
               data = ring ? { ring: true } : { fade: fade }
-              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring) }
+              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring, keys: keys) }
             end
 
             playing || !waiting.empty?
@@ -2106,7 +2107,7 @@ module MB
 
       # Stops (or starts fading out) the players named +name+ at +time+, or
       # now if +time+ is nil or has passed (applied by the change queue).
-      def remove_now(name, fade:, time:, ring: false)
+      def remove_now(name, fade:, time:, ring: false, keys: false)
         time = nil if time && time <= @transport.position
 
         @mutex.synchronize {
@@ -2125,7 +2126,7 @@ module MB
             if ring && p.ring
               # Already ringing out
             elsif ring && p.current? && (p.heard? || (time && p.start < time))
-              unless start_ringing(p, time || @transport.position)
+              unless start_ringing(p, time || @transport.position, keys: keys)
                 stop = time || @transport.position
                 p.stop_at = MB::M.min(p.stop_at || stop, stop)
                 p.fade_out = RING_DRONE_FADE

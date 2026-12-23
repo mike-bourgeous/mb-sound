@@ -35,9 +35,10 @@ module MB
             @reserves_open = false
             open_chain
             @chain = @own = [@reader, @tap]
-            @given = false # (another Port took the keys over: #adopt)
+            @given = false # (#restart, or another Port took the keys over: #adopt)
             @offset = 0r # (source time less the chain's)
             @seen = @hands.span_id
+            @up_at = nil # (when the last of them was let go)
             @down = {} # ({ [channel, note] => true }: the keys' notes sounding here)
             @clip = nil # ({ key => count }: the clip's notes sounding, while this isn't #idle?)
             @kept_out = {} # ({ key => count }: clip notes that a hand or a hold ended or kept out, whose note-offs are dropped)
@@ -57,20 +58,28 @@ module MB
           # True while the keys can still play or end something here.
           def open? = !@cut && (@hands.open? || !@down.empty?)
 
+          # True while a key that began here is down.
+          def down? = !@down.empty?
+
+          # True if one was down at source time +time+ or since.
+          def down_after?(time) = down? || (!@up_at.nil? && @up_at > time)
+
           # True if a read has nothing to do here: the clip plays alone.
           def idle?
-            @hands.span_id == @seen && !@hands.clip_held && !@clip_held && @down.empty? && @kept_out.empty? && @joined.empty? && !@chain[1].pending?
+            @hands.span_id == @seen && !@hands.clip_held && !@clip_held && @down.empty? && @kept_out.empty? && @joined.empty? && !@chain[1].pending? &&
+              (@hands.standing.empty? || !@chain[1].fresh?)
           end
 
           # The source's events for its time [from, to): +events+ (its
           # clip's; +sounding+ the notes the clip held at +from+) and the
           # keys'.  +ring+ is the time from which the source rings out
           # (MIDI::ClipSource#ring_out: the keys end there with the clip),
-          # with +choke+ for a spill-over.
-          def merge(events, sounding, from, to, ring: nil, choke: false)
+          # with +choke+ for a spill-over, or +last+ when those down play on
+          # until they are let go, and only new ones are kept out.
+          def merge(events, sounding, from, to, ring: nil, choke: false, last: false)
             note_base(from)
             return events if @cut
-            live = keys_events(from, to, ring)
+            live = keys_events(from, to, ring, last)
             hold = hold_turn(from, to)
             @clip ||= sounding ? sounding.dup : {}
             out = mix(events, live, hold)
@@ -80,7 +89,7 @@ module MB
               @own[1].seen!
               @chain = @own
             end
-            ring ? cut(out, ring, choke) : out
+            ring && !last ? cut(out, ring, choke) : out
           end
 
           # The source's clip plays again after a ring-out.
@@ -96,6 +105,12 @@ module MB
             @chain = chain unless @down.empty? && !chain[1].pending?
             @own[1].seen! if @chain.equal?(@own)
             open_reserves(nil) if open
+          end
+
+          # The source's graph starts again: keys down before end, and it hears
+          # those from here on.
+          def restart
+            @given = true
           end
 
           # (for #adopt: this one starts anew if its graph comes back, by undo)
@@ -124,15 +139,16 @@ module MB
           end
 
           # The keys' events for [from, to), in source time.
-          def keys_events(from, to, ring)
+          def keys_events(from, to, ring, last)
             out = NONE
             if @given
               @given = false
               out = offs(@down.keys, from)
-              [@down, @joined, @kept_out].each(&:clear)
+              [@joined, @kept_out].each(&:clear)
               open_chain
+              @tap.unsee!
               @chain = @own = [@reader, @tap]
-            elsif @hands.span_id == @seen && @down.empty? && !@chain[1].pending?
+            elsif @hands.span_id == @seen && @down.empty? && !@chain[1].pending? && (@hands.standing.empty? || !@chain[1].fresh?)
               return NONE
             end
             @seen = @hands.span_id
@@ -145,7 +161,7 @@ module MB
             list.each { |e|
               next if !e.is_a?(MIDI::Event) || (e.type == :cc && PEDALS.include?(e.note))
               t = MB::M.max(e.time + @offset, from)
-              next if ring && t >= ring
+              next if ring && t >= ring && (!last || e.type == :note_on)
               e = e.with_velocity(@velocity.call(e.velocity)) if @velocity && e.type == :note_on
               out << e.at(t)
             }
@@ -204,6 +220,7 @@ module MB
             k = [e.channel, e.note]
             if e.type == :note_off
               return unless @down.delete(k)
+              @up_at = e.time if @down.empty?
               return if @joined.key?(k) && @clip.key?(k) # (the clip still holds it)
               @joined.delete(k)
               return out << e
@@ -269,6 +286,15 @@ module MB
           # Reads the Hands for one Port.  They have a span only where the
           # track heard something, so what was missed shows in the count.
           class Tap < MidiInput::Tap
+            def initialize(hands)
+              super
+              @begun = false
+            end
+
+            # True until it was first read: the read that has something of the
+            # keys' starts with what stands (Hands#standing).
+            def fresh? = !@begun
+
             # True while events of a span read in pieces are still to come.
             def pending? = !@pending.empty?
 
@@ -277,10 +303,20 @@ module MB
               @last_id = @hub.span_id
             end
 
+            # Counts the span being rendered as still to read.
+            def unsee!
+              @last_id = @hub.span_id - (@hub.span ? 1 : 0)
+            end
+
             private
 
             def read_events(from, to)
               id = @hub.span_id
+              unless @begun
+                @begun = true
+                stood = @hub.standing.map { |e| e.at(from) }
+                stood.each { |e| (k = MidiInput::Tap.item(e)) && @down[k] = true }
+              end
               if id != @last_id
                 s = @hub.span
                 missed = id > @last_id + (s ? 1 : 0)
@@ -295,6 +331,7 @@ module MB
                 end_missed(from) if missed && !@down.empty?
                 note_down unless @pending.empty?
               end
+              @pending = stood + @pending if stood && !stood.empty?
 
               n = @pending.index { |e| e.time >= to } || @pending.length
               @pending.shift(n)

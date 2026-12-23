@@ -89,7 +89,8 @@ module MB
           @inputs = NONE # (the inputs aimed here, as of the last span)
           @target = NONE # (as last landed)
           @turns = nil # ([frame, inputs] landed since the last span)
-          @owned = {}.compare_by_identity # ({ input => { item => true } }: what is down that began here)
+          @owned = {}.compare_by_identity # ({ input => { item => MIDI::Event } }: what is down that began here)
+          @standing = NONE # (#standing)
           @span = nil
           @id = 0
           @now = nil # (the first frame of the span being rendered)
@@ -169,9 +170,15 @@ module MB
           }
           turn(turns.shift, out, frame, rate) while turns && !turns.empty?
           @owned.delete_if { |_, items| items.empty? } unless @owned.empty?
+          stand unless @owned.empty? && @standing.empty?
           return if out.empty?
           @span = MidiInput::Span.new(id: @id += 1, frame: frame, count: count, events: out.freeze)
         end
+
+        # The events of the pedals down, bent wheels, and pressed aftertouch
+        # that are this track's (a frozen Array): what a graph that starts
+        # reading here now has to know.
+        attr_reader :standing
 
         # True while item +k+ (MidiInput::Tap.item) that began here is down.
         def holding?(k) = @owned.any? { |_, items| items.key?(k) }
@@ -199,12 +206,17 @@ module MB
         def turn((at, list), out, frame, rate)
           (list - @inputs).each { |h|
             h.standing_at(at).each { |k, e|
-              (@owned[h] ||= {})[k] = true
+              (@owned[h] ||= {})[k] = e
               f = MB::M.max(at, frame)
               out << MidiInput::Stamped.new(frame: f, pos: nil, epoch: nil, event: e.at(Rational(f, rate)))
             }
           }
           @inputs = list
+        end
+
+        def stand
+          list = @owned.each_value.flat_map { |items| items.filter_map { |k, e| e if k >= MidiInput::Tap::PEDAL_ITEMS } }
+          @standing = list.empty? ? NONE : list.freeze
         end
 
         # True if event +e+ of input +h+ is this track's, keeping track of
@@ -222,9 +234,9 @@ module MB
           end
           return items&.key?(k) if e.type == :poly_pressure
           return items&.delete(k) || (open && k >= MidiInput::Tap::PEDAL_ITEMS) if Hands.ends?(e)
-          return true if items&.key?(k) && (open || k >= MidiInput::Tap::PEDAL_ITEMS)
-          return false unless open
-          (@owned[h] ||= {})[k] = true
+          return false unless open || (k >= MidiInput::Tap::PEDAL_ITEMS && items&.key?(k))
+          (@owned[h] ||= {})[k] = e
+          true
         end
       end
     end

@@ -359,8 +359,8 @@ module MB
             rested = names.select { |n| n.is_a?(Symbol) && session.arrangement.rest_clip(n, time) }
             unless rested.empty?
               list = rested.map(&:inspect).join(', ')
-              warn "stop #{list}: #{rested.length == 1 ? "its clip stops; its #{session.arrangement.arms[rested[0]]&.wired? ? 'wire' : 'keys'} still play it" : 'their clips stop; the keys still play them'} " \
-                   "(#{session.arrangement.arms[rested[0]]&.wired? ? 'unwire' : 'disarm'} #{list})"
+              wire = session.arrangement.arms[rested[0]]&.wire if rested.length == 1
+              warn "stop #{list}: #{rested.length == 1 ? "its clip stops; its #{wire ? "wire (#{wire.text}) still plays it" : 'keys still play it'}" : 'their clips stop; the keys still play them'} (#{wire ? 'unwire' : 'disarm'} #{list})"
               names -= rested
               next rested if names.empty?
             end

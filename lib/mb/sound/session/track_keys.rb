@@ -40,11 +40,12 @@ module MB
         # True if keys are aimed at the track named +name+ as last landed.
         def keys_on?(name) = !!@hands[name]&.open?
 
-        # The inputs that play track +name+ once the queued changes land.
+        # The inputs that play track +name+ once the queued changes land, and
+        # the time of the last of those that aims its keys (nil for none).
         def aimed_after_queue(name)
           @render_lock.synchronize {
-            c = @changes.reverse_each.find { |x| x.subject == name && (KINDS.include?(x.kind) || x.entry.data[:keys]) }
-            c ? c.aims : @hands[name]&.inputs || Hands::NONE
+            c = @changes.reverse_each.find { |x| x.subject == name && x.aims }
+            [c ? c.aims : @hands[name]&.inputs || Hands::NONE, c&.time]
           }
         end
 
@@ -52,6 +53,11 @@ module MB
         # one ringing out, or nil.
         def kept_graph(name)
           @mutex.synchronize { (@stopped[name] || ringing_player(name))&.input }
+        end
+
+        # The clip sources of #kept_graph's player.
+        def kept_sources(name)
+          @mutex.synchronize { (@stopped[name] || ringing_player(name))&.timeline_nodes&.grep(MIDI::ClipSource) || [] }
         end
 
         # True if the player named +name+ (playing, stopped, or waiting to

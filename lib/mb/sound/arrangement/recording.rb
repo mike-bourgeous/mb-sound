@@ -195,7 +195,7 @@ module MB
             }
             unless same.empty?
               list = same.map { |tr| tr.name.inspect }.join(', ')
-              Internal.console_puts("\e[2marm #{list}: already armed#{monitor ? ' (its monitor plays)' : ''}; disarm #{list} stops it\e[0m") unless Session.context&.replaying?
+              Internal.console_puts("\e[2marm #{list}: already armed#{monitor ? (one_synth? ? ' (the keys play it)' : ' (its monitor plays)') : ''}; disarm #{list} stops it\e[0m") unless Session.context&.replaying?
             end
             if trs.empty?
               @session.command("arm #{names.map(&:inspect).join(', ')}") { stop_design_previews(previews, @session.now) } unless previews.empty?
