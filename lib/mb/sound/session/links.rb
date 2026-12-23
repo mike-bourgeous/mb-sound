@@ -228,9 +228,14 @@ module MB
         # sound is built.
         def check_link(lead, k)
           x = lead
-          while x.is_a?(GraphNode::Knob)
+          seen = {}.compare_by_identity
+          while x.is_a?(GraphNode::Knob) && !seen[x]
+            seen[x] = true
             raise ArgumentError, "link #{lead.name.inspect}, #{k.name.inspect}: #{x.equal?(lead) ? 'it is the same knob' : "#{lead.name.inspect} follows it already"}" if x.equal?(k)
             x = x.follow_source&.first
+            # (one of a sound that another waits to replace: what follows it goes
+            # on by name to the new one's; a loop there stopped the player at the bar)
+            x = knob_named(x.name) || x if x.is_a?(GraphNode::Knob)
           end
           if read_as_built?(k)
             raise_as_built(lead.name, k)

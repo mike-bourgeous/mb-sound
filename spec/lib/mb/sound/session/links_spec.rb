@@ -74,6 +74,23 @@ RSpec.describe(MB::Sound::Session::Links, :aggregate_failures) do
     expect(l.link_of(l.knob_named(:'b/cutoff'))&.first).to equal(l.knob_named(:'a/cutoff'))
   end
 
+  # (at the bar a link goes on by name: the two stopped the player there, and a
+  # set saved before it didn't load)
+  it 'is refused where it would be a loop once a waiting instrument lands' do
+    s = empty
+    run(s) { knob :cut, 900.0, range: 100.0..8000.0; %i[a b].each { |t| track(t, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init); bg t } }
+    go(s)
+    run(s) { link :'a/cutoff', :'b/cutoff', :cut }
+    go(s)
+    run(s) { track :a, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.acid }
+    expect { run(s) { link :'b/cutoff', :'a/cutoff' } }.to raise_error(ArgumentError, /follows it already/)
+    expect { run(s) { link :cut, 'a/cutoff' => 400.hz..3000.hz } }.to raise_error(ArgumentError, /follows it already/)
+    l = empty
+    expect { run(l) { MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(s.arrangement), session: l) } }.not_to raise_error
+    go(s, 150)
+    expect(s.knob_named(:'b/cutoff').value).to eq(s.knob_named(:'a/cutoff').value)
+  end
+
   # (the macro's undo waited for the bar, and landed over the other's)
   it 'is undone at once, a macro over linked knobs and then their link, within one bar' do
     s = session
