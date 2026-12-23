@@ -140,11 +140,11 @@ module MB
           @mutex.synchronize { @routes.values.flat_map(&:kept_sends) }.select { |row| !muted || row.muted? }.map { |row| Name.send_knob(row.from, row.to) }
         end
 
-        # The sends that will be muted once what waits has landed, by name (for
-        # saving, as #coming_route).
+        # The sends that will be muted once what waits has landed, as [from, bus]
+        # (for saving, as #coming_route).
         def coming_mutes
           routed_names
-                .flat_map { |n| coming_route(n)[1].filter_map { |bus, (_, _, muted)| Name.send_knob(n, bus) if muted } }
+                .flat_map { |n| coming_route(n)[1].filter_map { |bus, (_, _, muted)| [n, bus] if muted } }
         end
 
         # `mute`/`unmute` on a send's name: off with its level kept, or on again,
@@ -513,7 +513,7 @@ module MB
         end
 
         # The knob that mutes the send from +name+ to +bus+, at +value+.
-        def gate_knob(name, bus, value) = row_knob(:"#{Name.send_knob(name, bus)}/on", 0.0..1.0, value)
+        def gate_knob(name, bus, value) = row_knob(Name.send_gate_knob(name, bus), 0.0..1.0, value)
 
         # The knob of where the send from +name+ to +bus+ taps, at +mode+.
         def tap_knob(name, bus, mode) = row_knob(Name.send_mode_knob(name, bus), 0.0..2.0, mode.to_f)

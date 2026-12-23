@@ -34,7 +34,7 @@ RSpec.describe(MB::Sound::Session::Rows, :aggregate_failures) do
     while out.sum(&:length) < frames
       out << s.process_buffer[0].dup
     end
-    Numo::DFloat.cast(out.reduce { |a, b| a.concatenate(b) })
+    Numo::DFloat.cast(SpecBuffers.join(out))
   end
 
   # The largest step between neighboring samples (a 110 Hz sine at 0.5: 0.0072).

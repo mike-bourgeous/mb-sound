@@ -241,8 +241,8 @@ module MB
             join(nm.base, full)
           end
 
-          # The hidden knob name of the send from player +name+ to bus
-          # +bus+ (:"keys>verb"; Session::Buses).
+          # The name of the send from player or bus +name+ to bus +bus+, its
+          # amount's knob (:"keys>verb"; Session::Rows).
           def send_knob(name, bus)
             :"#{name}>#{bus}"
           end
@@ -252,6 +252,12 @@ module MB
           # post-fader; Session::Buses).
           def send_mode_knob(name, bus)
             :"#{name}>#{bus}/pre"
+          end
+
+          # The hidden knob name of what mutes the send from +name+ to +bus+
+          # (:"keys>verb/on"; Session::Rows).
+          def send_gate_knob(name, bus)
+            :"#{name}>#{bus}/on"
           end
         end
 
