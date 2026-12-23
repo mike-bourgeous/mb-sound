@@ -899,11 +899,19 @@ module MB
           @session.knobs.filter_map { |n, k|
             next if left_out?(n) || (only && Session::Name[n].owner != only)
             lead, = @session.link_of(k) || next
-            next k if !left_out?(lead.name) && @session.knob_named(lead.name).equal?(lead)
+            next k if !left_out?(lead.name) && leads_by_name?(lead)
 
             @warnings << "#{n.inspect} is linked to #{lead.name.inspect}, which isn't in the set; it saves the value it had"
             nil
           }
+        end
+
+        # True if a `link` line that names knob +lead+ links to it: its name is
+        # its own, or that of the instrument waiting to take its sound's place,
+        # which takes its links as it lands.
+        def leads_by_name?(lead)
+          now = @session.knob_named(lead.name) or return false
+          now.equal?(lead) || @session.heard_view { @session.knob_named(lead.name) }.equal?(lead)
         end
 
         # The set's controller bindings (live knobs M2; format 32): what

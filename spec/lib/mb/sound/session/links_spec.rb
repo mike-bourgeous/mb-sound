@@ -52,6 +52,28 @@ RSpec.describe(MB::Sound::Session::Links, :aggregate_failures) do
     expect(linked?(s, LINK_CUTOFF)).to eq(true)
   end
 
+  # (the file had no `link` line: until the bar, the leader's name is the new
+  # instrument's knob)
+  it 'is in a set saved while a new instrument of its leader waits for the bar' do
+    s = empty
+    run(s) { %i[a b].each { |t| track(t, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init); bg t } }
+    go(s)
+    run(s) { link :'a/cutoff', :'b/cutoff' }
+    go(s)
+    expect(text(s)).to include('link :"a/cutoff", :"b/cutoff"')
+    run(s) { track :a, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.acid }
+    go(s, 1)
+    expect(s.queued).not_to be_empty
+    saved = text(s)
+    expect(saved).to include('link :"a/cutoff", :"b/cutoff"')
+    expect(saved).not_to include("isn't in the set")
+    go(s, 150)
+    expect(s.link_of(s.knob_named(:'b/cutoff'))&.first).to equal(s.knob_named(:'a/cutoff'))
+    l = empty
+    run(l) { MB::Sound::GraphIO.load(saved, session: l) }
+    expect(l.link_of(l.knob_named(:'b/cutoff'))&.first).to equal(l.knob_named(:'a/cutoff'))
+  end
+
   # (the macro's undo waited for the bar, and landed over the other's)
   it 'is undone at once, a macro over linked knobs and then their link, within one bar' do
     s = session
