@@ -38,7 +38,7 @@ module MB
         SLEEP_GRID = QuietRun::GRID
 
         # The loudest send level (+24 dB).
-        MAX_SEND = 16.0
+        MAX_SEND = Rows::SEND_RANGE.end
 
         # (#bus_chain_graphs without buses)
         NO_GRAPHS = [].freeze
@@ -186,12 +186,7 @@ module MB
               next [n, h]
             end
             r.kept_sends.each do |row|
-              mode, v = row.level.queued_state
-              unless mode == :hold
-                v = ValueSource.knob_of(v) || v
-                v = knobs.key(v) || v
-              end
-              (h[send_keyword(row, queued: true)] ||= {})[row.to] = v
+              (h[send_keyword(row, queued: true)] ||= {})[row.to] = saved_level(row.level)
             end
             [n, h]
           }
@@ -347,10 +342,21 @@ module MB
         end
 
         # The sends of the buses themselves (`feed :slap, :verb, -6.db`):
-        # name => { bus => level }, the buses without any left out.
-        def bus_sends
+        # name => { bus => level }, the buses without any left out; with
+        # +saved+, the levels as #route_definitions has them.
+        def bus_sends(saved: false)
           @mutex.synchronize { @routes.select { |n, r| @buses.key?(n) && r.kept_sends.any? } }
-                .transform_values { |r| r.kept_sends.to_h { |row| [row.to, send_level_value(row.level)] } }
+                .transform_values { |r| r.kept_sends.to_h { |row| [row.to, saved ? saved_level(row.level) : send_level_value(row.level)] } }
+        end
+
+        # A send's level for saving: its held value (a ramp's end), the name of
+        # the Session knob it follows, or the node.
+        def saved_level(k)
+          mode, v = k.queued_state
+          return v if mode == :hold
+
+          v = ValueSource.knob_of(v) || v
+          knobs.key(v) || v
         end
 
         # Changes the send from player name +name+ to bus +bus+ to +value+
@@ -398,7 +404,7 @@ module MB
             return MB::Sound.live_error(ArgumentError.new("feed #{name.inspect} to #{bus.inspect} would make a loop (a bus can't feed what it reads)"))
           # (a mode knob, post-fader until the change lands, for a send
           # leaving post-fader the first time)
-          row.tap ||= tap_knob(name, bus, 0.0) if pre
+          row.point ||= tap_knob(name, bus, 0.0) if pre
 
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
           data = { bus: bus }
@@ -410,7 +416,7 @@ module MB
             row = send_row(name, bus) or next # (a new line for the track may have taken it out meanwhile)
             row.ends = false
             apply_turn(row.level, value, frame, t, over: over, curve: curve, smooth: smooth, from: from) unless value.nil?
-            m = row.tap ||= (tap_knob(name, bus, 0.0) if pre)
+            m = row.point ||= (tap_knob(name, bus, 0.0) if pre)
             m.set(FEED_MODES[pre], frame: frame, smooth: smooth) if m && !pre.nil?
           }
         end
@@ -537,7 +543,7 @@ module MB
         # The keyword (SEND_KEYWORDS) of send +row+ now (where its mode lands,
         # while it glides), or with +queued+, after the changes queued so far.
         def send_keyword(row, queued: false)
-          m = row.tap or return :send
+          m = row.point or return :send
           SEND_KEYWORDS[(queued ? m.queued_state : m.state_at(@frame))[1].to_f.round.clamp(0, 2)]
         end
 
@@ -548,7 +554,7 @@ module MB
           return false if r.nil?
 
           r.sends.each do |row|
-            m = row.tap or next
+            m = row.point or next
             v = m.read(@frame, @bus_span_count)
             return true if (v.is_a?(Numeric) ? v : v[-1]) > 1
           end
@@ -562,7 +568,7 @@ module MB
         def pre_mute_off_at(r, offset, frames)
           off = offset
           r.sends.each do |row|
-            m = row.tap or next
+            m = row.point or next
             v = m.read(@frame, @bus_span_count)
             if v.is_a?(Numeric)
               return nil if v > 1
@@ -583,7 +589,7 @@ module MB
         def pre_mute_from(r, offset, frames)
           first = nil
           r.sends.each do |row|
-            m = row.tap or next
+            m = row.point or next
             v = m.read(@frame, @bus_span_count)
             if v.is_a?(Numeric)
               return offset if v > 1
@@ -1117,7 +1123,7 @@ module MB
           rows = (@send_rows[route] ||= [])
           n = 0
           mix && route.outs.each do |o|
-            v = o.level ? o.level.read(@frame, @bus_span_count) : 1
+            v = o.read(@frame, @bus_span_count)
             next if v.is_a?(Numeric) && v == 0
 
             row = (rows[n] ||= Array.new(6))
@@ -1132,7 +1138,7 @@ module MB
           route.sends.each do |send|
             bus = send.to
             input = bus_input(bus) or next
-            v = send.level.read(@frame, @bus_span_count)
+            v = send.read(@frame, @bus_span_count)
             if v.is_a?(Numeric) && v == 0
               meter&.send_seen(p.name, bus, 0)
               next
@@ -1142,7 +1148,7 @@ module MB
             row[1] = v
             row[2] = track && stem_shadow_input(track, bus)
             row[3] = bus
-            mode = send.tap&.read(@frame, @bus_span_count)
+            mode = send.point&.read(@frame, @bus_span_count)
             row[4] = mode.nil? ? ramp : send_factor(mode, ramp, pre, pre_mute, offset, frames)
             # (a post-fader send hears each side's post-fader product, panned
             # with the main out: Faders#pan_ramps)
@@ -1457,7 +1463,7 @@ module MB
         def bus_targets(name, mix, track: nil)
           r = @routes[name] or return [[mix, nil]]
           (r.outs + r.sends).filter_map { |row|
-            v = row.level&.read(@frame, @bus_span_count)
+            v = row.read(@frame, @bus_span_count)
             next if v.is_a?(Numeric) && v == 0
 
             bufs = row.to && (track ? stem_shadow_input(track, row.to) : bus_input(row.to))
@@ -1680,7 +1686,7 @@ module MB
           return nil unless row
           frame = @landing_frame || @frame
           mode, value = row.level.state_at(frame)
-          SendState.new(level: Knobs::KnobState.new(mode: mode, value: value), pre: row.tap ? row.tap.state_at(frame)[1].to_f : 0.0)
+          SendState.new(level: Knobs::KnobState.new(mode: mode, value: value), pre: row.point ? row.point.state_at(frame)[1].to_f : 0.0)
         end
 
         # Puts a send level and mode back to before +original+ at +time+.
@@ -1692,8 +1698,8 @@ module MB
             frame = @landing_frame || @frame
             row.ends = false
             set_row_level(row.level, state.level, frame: frame, time: t)
-            row.tap ||= tap_knob(subject.name, subject.bus, 0.0) if state.pre > 0
-            row.tap&.set(state.pre, frame: frame)
+            row.point ||= tap_knob(subject.name, subject.bus, 0.0) if state.pre > 0
+            row.point&.set(state.pre, frame: frame)
           }
         end
       end

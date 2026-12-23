@@ -122,6 +122,8 @@ module MB
           # makes them: Faders, a set document's knob line, a scene)
           spec = spec.merge(curve: :fader) if !spec.key?(:curve) && (!spec.empty? || !default.nil?) && Name[name].then { |nm| nm.level? || nm.auto? || nm.key? }
 
+          spec = spec.merge(curve: :send) if !spec.key?(:curve) && !spec.empty? && Name[name].send?
+
           existing = own || line ? @knob_lock.synchronize { (own ? own.table : @knobs)[name] } : knob_named(name)
           if existing
             options = spec.dup
@@ -250,6 +252,7 @@ module MB
         # :"pad/pan"), made yet or not (see Faders).
         def track_strip_knob?(name)
           return false unless name.is_a?(Symbol)
+          return true if Name[name].send? # (a send's amount: its track's, or its bus's)
           nm = Name[name]
           (nm.level? || nm.auto? || nm.key? || nm.pan?) && @names.kind(nm.owner) == :track
         end

@@ -217,6 +217,7 @@ module MB
           body.concat(master)
           body.concat(buses)
           body.concat(tracks)
+          body.concat(row_lines)
           body.concat(wire_lines)
           body.concat(follow_lines)
           body.concat(control_lines)
@@ -516,6 +517,23 @@ module MB
             opts[kw] = sends unless sends.empty?
           end
           opts
+        end
+
+        # The sends that no track line says (format 41): those of buses
+        # (`feed :slap, :verb, -6.db`), and the muted ones (`mute :"keys>verb"`).
+        # The knobs of the rest print only where they have a range or a
+        # controller of their own.
+        def row_lines
+          @knobs.each_value do |k|
+            @strip_knobs << k.name if @session.send_named(k.name) && k.cc.nil? && k.spec.range == Session::Rows::SEND_RANGE && !k.spec.param.description
+          end
+          feeds = @session.bus_sends(saved: true).flat_map { |name, sends|
+            sends.map { |bus, v|
+              @problems << "bus #{name.inspect}: its send to #{bus.inspect} follows a node that isn't a session knob" unless v.is_a?(Numeric) || v.is_a?(Symbol)
+              "feed #{name.inspect}, #{bus.inspect}, #{lit(v)}"
+            }
+          }
+          feeds + @session.send_names(muted: true).reject { |n| left_out?(n.name.split('>').first.to_sym) }.map { |n| "mute #{n.inspect}" }
         end
 
         # Track +name+'s level and pan as its line's options (format 21,

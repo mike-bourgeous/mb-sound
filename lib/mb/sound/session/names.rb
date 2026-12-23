@@ -305,6 +305,11 @@ module MB
           @parts.length == 2 && @parts.last == WIRE
         end
 
+        # True for the name of a send, and of its amount's knob (:"keys>verb").
+        def send?
+          plain? && @symbol.is_a?(Symbol) && @symbol.name.include?('>')
+        end
+
         # True for a player's level knob name (:"bass/level").
         def level?
           @parts.length == 2 && @parts.last == LEVEL

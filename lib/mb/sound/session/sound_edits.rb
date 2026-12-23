@@ -493,6 +493,8 @@ module MB
         # step; +start_time+ as #wire_param's.  Returns its path, or raises
         # naming the cables there are.
         def unwire_param(path, start_time: nil)
+          return remove_send(path, start_time: start_time) if send_named(path)
+
           if (cables = copies_cables(path))
             return command("unwire #{path.inspect}") { cables.map { |c| unwire_param(c, start_time: start_time) } }
           end
@@ -520,6 +522,8 @@ module MB
         # removes it as any live cable, `update!` keeps it muted.  Returns a
         # line saying what it did, or raises naming the cables there are.
         def cable_on(path, on, at: nil, start_time: nil)
+          return send_on(path, on, at: at, start_time: start_time) if send_named(path)
+
           k, cb, cname = cable_at(path)
           word = on ? 'unmute' : 'mute'
           full = Name.join(k.name, cname)
@@ -540,6 +544,7 @@ module MB
         # or more (:"lead/cutoff/lfo", :"lead/lp4/cutoff/lfo"), or naming
         # a cable of a knob (:"pad/lfo" on a Session knob :pad).
         def cable_path?(name)
+          return true if send_named(name)
           return false unless name.is_a?(Symbol) && name.to_s.include?('/') && !arrangement.tracks.key?(name)
 
           base, _, leaf = name.to_s.rpartition('/')

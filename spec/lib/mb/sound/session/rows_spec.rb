@@ -119,6 +119,67 @@ RSpec.describe(MB::Sound::Session::Rows, :aggregate_failures) do
     expect(rms(left(s, 110_000)[-9600..])).to be_within(1e-3).of(alone)
   end
 
+  describe 'a send by its name' do
+    it 'turns, undoes, and ramps as a knob, its fader at the middle for 0 dB' do
+      s = session(send: { two: 0.5 })
+      left(s, 8000)
+      k = s.knob_named(:'a>two')
+      expect(k.value).to eq(0.5)
+      expect(k.spec.position(1.0)).to eq(0.5)
+      expect(k.spec.position(-24.db.to_f)).to be_within(1e-3).of(0.25)
+      run(s) { turn :'a>two', 1.0 }
+      expect(rms(left(s, 19_200)[-9600..])).to be_within(1e-3).of(DRY * 1.5)
+      expect(s.routes[:a]).to eq(to: :master, send: { two: 1.0 })
+      run(s) { undo }
+      left(s, 110_000)
+      expect(s.routes[:a]).to eq(to: :master, send: { two: 0.5 })
+      # (linear in gain, as before it was a knob on a taper: halfway at half time)
+      run(s) { feed :a, :two, 0, over: 1 }
+      left(s, 48_000)
+      expect(k.value).to be_within(0.01).of(0.25)
+    end
+
+    it 'is muted with its level kept, on again, and taken out, each one undo' do
+      s = session(send: { two: 1.0 })
+      left(s, 8000)
+      line = run(s) { mute :'a>two' }
+      expect(line.to_s).to match(/mute :"a>two": off, its 0\.0 dB kept/)
+      x = left(s, 19_200)
+      expect(step(x)).to be < 0.02
+      expect(rms(x[-9600..])).to be_within(1e-3).of(DRY)
+      expect(s.routes[:a]).to eq(to: :master, send: { two: 1.0 })
+      run(s) { turn :'a>two', 0.5 }
+      left(s, 9600)
+      run(s) { unmute :'a>two' }
+      expect(rms(left(s, 19_200)[-9600..])).to be_within(1e-3).of(DRY * 1.25)
+      run(s) { unwire :'a>two' }
+      expect(rms(left(s, 19_200)[-9600..])).to be_within(1e-3).of(DRY)
+      expect(s.routes[:a]).to eq(to: :master, send: {})
+      expect(s.knob_named(:'a>two')).to be_nil
+      run(s) { undo }
+      expect(rms(left(s, 110_000)[-9600..])).to be_within(1e-3).of(DRY * 1.25)
+    end
+
+    it 'saves and loads feeds between buses, muted sends, and a send with a range of its own, to the same text and sound' do
+      s = session(send: { one: 0.5, two: 1.0 })
+      left(s, 8000)
+      run(s) { feed :one, :two, -6.db; mute :'a>two'; knob :'a>one', range: 0.0..2.0 }
+      left(s, 19_200)
+      text = MB::Sound::GraphIO.dump(s.arrangement)
+      expect(text).to match(/^graph 41,/)
+      expect(text).to include("feed :one, :two, -6.db\nmute :\"a>two\"\n")
+      expect(text).to match(/^knob :"a>one", .*0\.0\.\.2\.0/)
+      expect(text).not_to match(/^knob :"a>two"/)
+      o = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+      @sessions << o
+      MB::Sound::GraphIO.load(text, session: o)
+      expect(MB::Sound::GraphIO.dump(o.arrangement).lines.drop(3)).to eq(text.lines.drop(3))
+      run(o) { bg :a }
+      left(o, 110_000)
+      expect(rms(left(o, 9600))).to be_within(1e-3).of(rms(left(s, 19_200)[-9600..]))
+    end
+  end
+
   it 'moves a bus to another destination with a glide, with its new chain' do
     s = session(to: :one)
     left(s, 8000)

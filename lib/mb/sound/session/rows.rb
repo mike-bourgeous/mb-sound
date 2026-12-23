@@ -17,10 +17,24 @@ module MB
       module Rows
         # A connection from container +from+ (a name) to bus +to+ (nil for the
         # master): +level+ its level knob, or nil for a main out that passes
-        # everything (unity, no multiplication); +tap+ the knob of where it
+        # everything (unity, no multiplication); +point+ the knob of where it
         # taps a player (0 post-fader, 1 pre-fader, 2 pre-mute; nil for
-        # post-fader), +ends+ true on its way out.
-        Row = Struct.new(:from, :to, :level, :tap, :ends, keyword_init: true)
+        # post-fader), +gate+ the knob that mutes it with its level kept (nil
+        # while it is on), +ends+ true on its way out.  A send's level is the
+        # Session knob :"keys>verb" (Names.send_knob), its row's name too.
+        Row = Struct.new(:from, :to, :level, :point, :gate, :ends, keyword_init: true) do
+          def muted? = !gate.nil? && gate.queued_state[1] == 0
+
+          # Its level over span [+frame+, +frame+ + +count+) (a number or an
+          # SFloat), 1 for a whole main out.
+          def read(frame, count)
+            v = level ? level.read(frame, count) : 1
+            gate ? v * gate.read(frame, count) : v
+          end
+        end
+
+        # What a send's amount goes over (up to +24 dB).
+        SEND_RANGE = (0.0..16.0).freeze
 
         # The rows of one container: its main outs (+outs+, the last one its
         # own, others fading out; none for a trigger track) and its +sends+,
@@ -40,7 +54,7 @@ module MB
           def whole_out = outs.length == 1 && outs[0].level.nil? ? outs[0] : nil
 
           # True if any send taps before the fader, or may.
-          def taps? = sends.any?(&:tap)
+          def taps? = sends.any?(&:point)
 
           # [from, to] of every row to a bus, those on their way out too.
           def edges = (outs + sends).filter_map { |r| [r.from, r.to] if r.to }
@@ -48,9 +62,10 @@ module MB
 
         # What a container's rows are to be (#plan_route): +to+ its main out
         # (:keep to leave it), +sends+ { bus => [level, mode] } (nil to leave
-        # them), the level a number, a name or node to follow, or a
-        # Knobs::KnobState (undo).
-        RoutePlan = Struct.new(:name, :to, :sends, keyword_init: true)
+        # them), the level a number, a name or node to follow, a
+        # Knobs::KnobState (undo), or :keep, and after the mode true for a muted
+        # one; +part+ true to leave the sends it doesn't name.
+        RoutePlan = Struct.new(:name, :to, :sends, :part, keyword_init: true)
 
         # Undo: a container's rows as they were (a RoutePlan to land).
         RouteSubject = Data.define(:name)
@@ -78,6 +93,39 @@ module MB
           @queued_routes[name] = [change(:route, name, time, data: data) { |t| land_rows(plan, t) }, plan]
         end
 
+        # The send whose row is called +name+ (:"keys>verb"), or nil.
+        def send_named(name)
+          return nil unless name.is_a?(Symbol) && name.name.include?('>')
+
+          @mutex.synchronize { @routes.each_value { |r| r.sends.each { |row| return row if !row.ends && Name.send_knob(row.from, row.to) == name } } }
+          nil
+        end
+
+        # The sends there are, by name, those muted alone with +muted+.
+        def send_names(muted: false)
+          @mutex.synchronize { @routes.values.flat_map(&:kept_sends) }.select { |row| !muted || row.muted? }.map { |row| Name.send_knob(row.from, row.to) }
+        end
+
+        # `mute`/`unmute` on a send's name: off with its level kept, or on again,
+        # gliding.  One undo step.  Returns a line saying what it did.
+        def send_on(name, on, at: nil, start_time: nil)
+          row = send_named(name)
+          word = on ? 'unmute' : 'mute'
+          amount = "#{level_db(row.level.value).db_value} dB"
+          return "#{word} #{name.inspect}: #{on ? 'on' : 'muted'} already (#{amount})" if row.muted? == !on
+
+          time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
+          command("#{word} #{name.inspect}") { apply_route(RoutePlan.new(name: row.from, to: :keep, sends: { row.to => [:keep, nil, !on] }, part: true), time: time) }
+          "#{word} #{name.inspect}: #{on ? "on at #{amount}" : "off, its #{amount} kept"}"
+        end
+
+        # `unwire` on a send's name: takes the send out, gliding.  One undo step.
+        def remove_send(name, start_time: nil)
+          row = send_named(name)
+          command("unwire #{name.inspect}") { apply_route(RoutePlan.new(name: row.from, to: :keep, sends: { row.to => nil }, part: true), time: start_time&.to_r) }
+          name
+        end
+
         private
 
         def init_rows
@@ -100,7 +148,7 @@ module MB
           return row if row
           return nil if route_loops?(RoutePlan.new(name: name, to: :keep, sends: { bus => nil }), beside: true)
 
-          row = Row.new(from: name, to: bus, level: row_knob(Name.send_knob(name, bus), 0.0..Buses::MAX_SEND))
+          row = Row.new(from: name, to: bus, level: send_level_knob(name, bus))
           put_route(name) { |r| r ||= plain_route(name); Route.new(outs: r.outs, sends: r.sends + [row], trigger: r.trigger) }
           row
         end
@@ -127,7 +175,7 @@ module MB
           frame = @landing_frame || @frame
           sends = r.kept_sends.to_h { |row|
             mode, value = row.level.state_at(frame)
-            [row.to, [Knobs::KnobState.new(mode: mode, value: value), row.tap ? row.tap.state_at(frame)[1].to_f : 0.0]]
+            [row.to, [Knobs::KnobState.new(mode: mode, value: value), row.point ? row.point.state_at(frame)[1].to_f : 0.0, row.gate ? row.gate.state_at(frame)[1] == 0 : false]]
           }
           RoutePlan.new(name: name, to: r.to, sends: sends)
         end
@@ -154,15 +202,21 @@ module MB
         # The rows of +plan+ at once, with no glide: for a name nobody hears.
         def place_rows(plan)
           name = plan.name
-          sends = plan.sends&.map { |bus, (level, mode)|
-            row = Row.new(from: name, to: bus, level: row_knob(Name.send_knob(name, bus), 0.0..Buses::MAX_SEND), tap: (tap_knob(name, bus, mode) if mode > 0))
+          sends = plan.sends&.compact&.map { |bus, (level, mode, muted)|
+            if level == :keep
+              row = @routes[name].row_to(bus)
+              row.gate = muted ? gate_knob(name, bus, 0.0) : nil
+              next row
+            end
+
+            row = Row.new(from: name, to: bus, level: send_level_knob(name, bus), point: (tap_knob(name, bus, mode) if mode > 0), gate: (gate_knob(name, bus, 0.0) if muted))
             set_row_level(row.level, level, smooth: 0)
             row
           }
           old = @mutex.synchronize { @routes[name] }
           put_route(name) { |r|
             r ||= plain_route(name)
-            Route.new(outs: plan.to == :keep ? r.outs : [Row.new(from: name, to: plan.to)], sends: sends || r.sends, trigger: r.trigger)
+            Route.new(outs: plan.to == :keep ? r.outs : [Row.new(from: name, to: plan.to)], sends: (plan.part ? r.sends.reject { |row| plan.sends.key?(row.to) } : []) + sends.to_a + (sends ? [] : r.sends), trigger: r.trigger)
           }
           drop_rows((sends && old ? old.sends : []) + (plan.to != :keep && old ? old.outs : []))
         end
@@ -199,15 +253,21 @@ module MB
           end
           sends = r.sends
           if plan.sends
-            sends += (plan.sends.keys - sends.map(&:to)).map { |bus| Row.new(from: name, to: bus, level: row_knob(Name.send_knob(name, bus), 0.0..Buses::MAX_SEND)) }
+            sends += (plan.sends.keys - sends.map(&:to)).map { |bus| Row.new(from: name, to: bus, level: send_level_knob(name, bus)) }
             sends.each do |row|
-              level, mode = plan.sends[row.to]
+              next if plan.part && !plan.sends.key?(row.to)
+
+              level, mode, muted = plan.sends[row.to]
               row.ends = level.nil?
               next row.level.set(0.0, frame: frame) if level.nil?
 
-              set_row_level(row.level, level, frame: frame, time: time)
-              row.tap ||= tap_knob(name, row.to, 0.0) if mode > 0
-              row.tap&.set(mode.to_f, frame: frame)
+              set_row_level(row.level, level, frame: frame, time: time) unless level == :keep
+              row.gate ||= gate_knob(name, row.to, 1.0) if muted
+              row.gate&.set(muted ? 0.0 : 1.0, frame: frame) unless muted.nil?
+              next if mode.nil?
+
+              row.point ||= tap_knob(name, row.to, 0.0) if mode > 0
+              row.point&.set(mode.to_f, frame: frame)
             end
           end
           put_route(name) { Route.new(outs: outs, sends: sends, trigger: r.trigger) }
@@ -233,7 +293,9 @@ module MB
           @gliding_rows.delete_if do |name|
             r = @mutex.synchronize { @routes[name] } or next true
             rows = r.outs + r.sends
-            next false if rows.any? { |row| row.level&.moving? && (row.ends || r.outs.include?(row)) }
+            next false if rows.any? { |row| (row.level&.moving? && (row.ends || r.outs.include?(row))) || row.gate&.moving? }
+
+            rows.each { |row| row.gate = nil if row.gate && row.gate.value == 1 && @send_knobs.delete(row.gate) }
 
             gone = rows.select { |row| row.ends && row.level.value == 0 }
             full = r.outs.length - (r.outs & gone).length == 1 ? (r.outs - gone).select { |row| row.level && row.level.value == 1 } : []
@@ -257,15 +319,38 @@ module MB
           }
         end
 
+        # The Session knob of the amount of the send from +name+ to +bus+ (made
+        # at 0, silent), on the sends' taper.
+        def send_level_knob(name, bus)
+          full = Name.send_knob(name, bus)
+          @render_lock.synchronize {
+            k = @knob_lock.synchronize { @knobs[full] }
+            unless k
+              k = GraphNode::Knob.new(full, 0.0, session: self, sample_rate: output_open? ? sample_rate : 48000, frame: @frame, range: SEND_RANGE, curve: :send)
+              @knob_lock.synchronize { @knobs[full] = k; @knob_generation += 1 }
+            end
+            @send_knobs << k unless @send_knobs.any? { |x| x.equal?(k) }
+            k
+          }
+        end
+
+        # The knob that mutes the send from +name+ to +bus+, at +value+.
+        def gate_knob(name, bus, value) = row_knob(:"#{Name.send_knob(name, bus)}/on", 0.0..1.0, value)
+
         # The knob of where the send from +name+ to +bus+ taps, at +mode+.
         def tap_knob(name, bus, mode) = row_knob(Name.send_mode_knob(name, bus), 0.0..2.0, mode.to_f)
 
         # Forgets the knobs of +rows+.
         def drop_rows(rows)
-          list = rows.flat_map { |r| [r.level, r.tap] }.compact
+          used = @mutex.synchronize { @routes.each_value.flat_map { |r| r.sends.flat_map { |row| [row.level, row.point, row.gate] } } }
+          list = rows.flat_map { |r| [r.level, r.point, r.gate] }.compact.reject { |k| used.any? { |u| u.equal?(k) } }
           return if list.empty?
 
-          @render_lock.synchronize { @send_knobs.reject! { |k| list.any? { |o| o.equal?(k) } } }
+          @render_lock.synchronize {
+            @send_knobs.reject! { |k| list.any? { |o| o.equal?(k) } }
+            # (one with a controller stays for the next send of its name)
+            @knob_lock.synchronize { list.each { |k| (@knobs.delete(k.name); @knob_generation += 1) if k.cc.nil? && @knobs[k.name].equal?(k) } }
+          }
         end
       end
     end

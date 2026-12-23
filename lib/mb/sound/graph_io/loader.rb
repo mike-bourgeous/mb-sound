@@ -401,7 +401,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track bind sidechain wire assign turn captures scene mutes section flow playing meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track feed mute bind sidechain wire assign turn captures scene mutes section flow playing meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -1023,6 +1023,18 @@ module MB
               MB::Sound.master(*args, **kwargs, &(b && build_proc(b, scope)))
             when :track
               MB::Sound.track(*args, **kwargs, &(b && build_proc(b, scope)))
+            when :feed
+              # (format 41: a bus's send; a track's are on its line)
+              unless args.length == 3 && args[0].is_a?(Symbol) && args[1].is_a?(Symbol) && kwargs.empty?
+                raise error(node, 'feed in a set document takes a bus, the bus it feeds, and a level (feed :slap, :verb, -6.db)')
+              end
+              @session.feed(*args, smooth: 0)
+            when :mute
+              # (format 41: a send off with its level kept, by its name)
+              unless args.length == 1 && kwargs.empty? && @session.send_named(args[0])
+                raise error(node, 'mute in a set document names a send (mute :"keys>verb")')
+              end
+              @session.send_on(args[0], false)
             when :bind
               # (format 39: a number of a library instrument's code read from a knob)
               unless args.length.between?(1, 2) && args.all?(Symbol) && (args.length == 2) ^ !(kwargs.keys - %i[nth as]).empty? && kwargs.values.all? { |v| v.is_a?(Symbol) || v.is_a?(Integer) || v.is_a?(Hash) }
