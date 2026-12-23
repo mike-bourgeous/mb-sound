@@ -1812,12 +1812,14 @@ module MB
         section = 1.n16 * [(REHEARSAL_BUFFERS * box.buffer_size / n16).ceil, 1].max
         short = yield(section, t.bar_length)
         steps = short.steps.sum { |_, times| times }
-        Session.with_context(session: box) {
-          others = rehearsal_setup(box, names, section)
-          box.arrangement.launch_form(rehearsal_sections(short, box, others), LaunchPoint::NONE, 0)
-        }
-        frames = t.frames_of((steps + 1/2r) * section.to_r, box.sample_rate).to_f
-        (frames / box.buffer_size).ceil.times { box.process_buffer }
+        box.send(:rehearsing) do
+          Session.with_context(session: box) {
+            others = rehearsal_setup(box, names, section)
+            box.arrangement.launch_form(rehearsal_sections(short, box, others), LaunchPoint::NONE, 0)
+          }
+          frames = t.frames_of((steps + 1/2r) * section.to_r, box.sample_rate).to_f
+          (frames / box.buffer_size).ceil.times { box.process_buffer }
+        end
         steps
       ensure
         box&.close

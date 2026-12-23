@@ -340,6 +340,19 @@ module MB
           @warm_log = []
           @warm_lock = Mutex.new
           @warm_background = :auto
+          @rehearsed = nil # (#rehearsing: signatures)
+        end
+
+        # Runs the block, which plays a song's form in this sandbox
+        # (Arrangement#rehearse_pass), and then counts the graphs it started as
+        # warmed: they played here, and warming one again in the middle of the
+        # song held its scheduled block up (tunnel_vision's riser, 0.2 s).
+        def rehearsing
+          @rehearsed = []
+          yield
+          @rehearsed.each { |sig| Warming.known!(sig) }
+        ensure
+          @rehearsed = nil
         end
 
         # Marks this session as a sandbox, which never warms (see
@@ -392,6 +405,7 @@ module MB
         # replaced by a second one the same way (kind :carry; see
         # #warm_carry), so what lands was compiled whichever way it lands.
         def warm_graph(name, nodes, copy, at, background: nil, found: nil, carry: false)
+          @rehearsed&.push(Warming.signature(:graph, buffer_size, nodes, found))
           return unless warming?
           pname = name.is_a?(Symbol) ? name : :warm
           again = nil

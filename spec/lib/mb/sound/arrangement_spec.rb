@@ -638,6 +638,25 @@ RSpec.describe(MB::Sound::Arrangement) do
       expect(session.players).to be_empty
     end
 
+    # (a scheduled block waits for its graph's warm-up: a riser that starts
+    # late in a song held the block up for 0.2 s, though it had played here)
+    { true => :known, false => :played }.each do |rehearsed, result|
+      it "#{rehearsed ? 'counts what it played as warmed, so nothing is warmed again in the song' : 'leaves the song to warm what starts in it when it is skipped'}" do
+        MB::Sound::Session::Warming.forget!
+        session.warm_changes = true
+        set.track(:rise) { |_c| 300.hz.saw.lp4(700).hp1(90) }
+        set.scene(:three, a: a1)
+        set.scene(:four, a: b1, rise: a1)
+        form = MB::Sound::Form.build { three 1; four 1 }
+        set.warm_up(form: form, rehearse: rehearsed)
+        within { set.play_form(form, warm_up: false) }
+        run(96_000 * 3)
+        expect(session.warmed.select { |w| w.name == :rise }.map(&:result)).to eq([result])
+      ensure
+        MB::Sound::Session::Warming.forget!
+      end
+    end
+
     it 'warns and gives up when a scene block raises, leaving the form to play' do
       set.scene(:bad) { raise 'nope' }
       form = MB::Sound::Form.build { one 1; bad 1 }
