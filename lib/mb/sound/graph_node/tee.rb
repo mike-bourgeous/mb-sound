@@ -976,6 +976,12 @@ module MB
         def reset
           @done = false
         end
+
+        # Ends every branch, as reading the source's end through one does: for
+        # a plan, which reads the source itself (Plan::EndedInputs).
+        def end_branches
+          @done = true
+        end
       end
     end
   end

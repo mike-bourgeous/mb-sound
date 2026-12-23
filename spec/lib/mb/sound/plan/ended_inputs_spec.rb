@@ -11,36 +11,42 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
     MB::Sound.rewind
   end
 
-  # Values by block: a buffer of each number, nil where the node has ended.
+  # Values by block of the graph, read or not: a buffer of each number, nil
+  # where the node has ended.
   # (No planned type, so always a boundary input of the region.)
   let(:list_node) {
     Class.new do
       include MB::Sound::GraphNode
       include MB::Sound::GraphNode::SampleRateHelper
 
+      class << self
+        attr_accessor :block
+      end
+
       def initialize(blocks)
         @blocks = blocks
         @sample_rate = 48000.0
-        @n = -1
       end
 
       def sources = {}
 
       def sample(count)
-        v = @blocks[@n += 1]
+        v = @blocks[self.class.block]
         v && Numo::SFloat.new(count).fill(v)
       end
     end
   }
 
   # The buffers of +g+, as they are and planned, joined.
-  def both(blocks = 40, size = 128)
+  # The plan may run +unfused+ blocks unfused: one where an input ends, one
+  # where it is back.
+  def both(blocks = 40, size = 128, unfused: 2)
     [false, true].map { |plan|
       MB::Sound.rewind
-      g, act = yield
+      g = yield
       inst = MB::Sound::Plan.install([g]) if plan
-      out = Array.new(blocks) { |b| act&.call(b); g.sample(size)&.dup || Numo::SFloat.zeros(size) }
-      expect(inst.regions.sum(&:planned_blocks)).to be > blocks / 3 if plan
+      out = Array.new(blocks) { |b| list_node.block = b; g.sample(size)&.dup || Numo::SFloat.zeros(size) }
+      expect(inst.regions.sum(&:unfused_blocks)).to be <= unfused if plan
       SpecBuffers.join(out)
     }
   end
@@ -58,10 +64,31 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
     "a resonator's frequency" => ->(s) { 200.hz.square.at(0.1).ping(s.back(200.0, 900.0), decay: 0.05) * 1 },
   }.each do |name, make|
     it "#{name} that ended and came back plays as without plans" do
-      unplanned, planned = both { [make.call(self)] }
+      unplanned, planned = both { make.call(self) }
       expect(planned).to eq(unplanned)
       # (what came back is heard)
       expect(unplanned[(20 * 128)..].abs.max).to be > 0.01
+    end
+  end
+
+  # An input with several readers is over for all of them once it ended (its
+  # Tee has ended), with plans and without.
+  def envelope(**inputs) = MB::Sound::Envelope.new(attack: 0.001, decay: 0.01, sustain: 0.5, release: 0.002, **inputs)
+
+  {
+    'the gate of two envelopes' => ->(s) { g = s.back(1.0, 1.0); s.envelope(gate: g) + s.envelope(gate: g) * 0.3 },
+    'two inputs of one envelope' => ->(s) { g = s.back(1.0, 0.7); s.envelope(gate: g, velocity: g) * 1 },
+    # (the velocity is back later than the gate: that block runs unfused)
+    'a shared gate, beside a velocity that comes back' => ->(s) {
+      g = s.back(1.0, 1.0)
+      s.envelope(gate: g, velocity: s.list_node.new([0.5] * 10 + [nil] * 15 + [0.9] * 15)) + s.envelope(gate: g) * 0.3
+    },
+  }.each do |name, make|
+    it "#{name} stays ended, as without plans" do
+      unplanned, planned = both(unfused: 3) { make.call(self) }
+      expect(planned).to eq(unplanned)
+      expect(unplanned[0...(10 * 128)].abs.max).to be > 0.1
+      expect(unplanned[(21 * 128)..].abs.max).to be < 0.001
     end
   end
 
@@ -70,6 +97,7 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
   # its gate, or with another count".
   {
     'an envelope' => proc { |v| v.env(0.001, 0.02, 0.4, 0.05).proc { |x| x } },
+    'an envelope of one gate' => proc { |v| (v.hz.saw * MB::Sound::Envelope.new(attack: 0.001, decay: 0.02, sustain: 0.4, release: 0.03, gate: v.gate)).proc { |x| x } },
     'an envelope with its own trigger' => proc { |v| v.env(0.001, 0.02, 0.4, 0.05, trigger: 40.hz.square.zero_crossings(:up)) },
   }.each do |name, voice|
     it "a synth of #{name} plays on when its stream restarts as it falls quiet" do
