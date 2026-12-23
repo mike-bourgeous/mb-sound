@@ -512,14 +512,14 @@ module MB::Sound
         cut = 500 * 2 ** (k[:tone] * 4 + v.velocity - 0.5)
         roof = ->(ratio, share, where, ring) {
           drops = dust(rate * share, range: 0.12..1.0) * fall
-          drops.filter(:lowpass, cutoff: cut, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], v.freq * ratio, decay: k[:decay] * ring, normalize: false).pan(where)
+          # (hundreds of short drops a second, all of them upward, add up to DC:
+          # the highpass)
+          drops.filter(:lowpass, cutoff: cut, quality: 0.6).filter(:highpass, cutoff: 25, quality: 0.7).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], v.freq * ratio, decay: k[:decay] * ring, normalize: false).pan(where)
         }
         first = ambient_mallet(v, cut).resonate(:marimba, v.freq, decay: k[:decay], normalize: false).pan(0) * 0.6
         h = k[:height]
         (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * (k[:rate] * storm / 2.2) ** -0.25 * (k[:rate] * storm / 60 + 1) ** -0.25) * (k[:decay] / 1.6) ** -0.3 * ambient_last(v, k[:release] + k[:decay])
       },
-      # (hundreds of short drops a second, all of them upward, add up to DC)
-      out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 25, quality: 0.7071) },
     },
 
     wind_harp: {
