@@ -63,6 +63,17 @@ RSpec.describe('knobs over phases', :aggregate_failures) do
     expect(heard(-> { knob(:k) }, before: before)[1]).to eq(0.5)
   end
 
+  it 'refuse a phase that is a signal, saying so' do
+    s = session
+    MB::Sound::Session.with_context(session: s) {
+      MB::Sound.instance_exec { knob :k, (0.cycles..1.cycles).at(0.1.cycles) }
+      [-> { turn :k, 3.hz.lfo.at(0..0.5).cycles }, -> { knob :j, (0.cycles..1.cycles).at(3.hz.lfo.cycles) }].each { |b|
+        expect { MB::Sound.instance_exec(&b) }.to raise_error(ArgumentError, /a phase that is a signal/)
+      }
+    }
+    expect(s.knob_named(:k).latest_value).to eq(0.1)
+  end
+
   # (the number such a set has is the one that was heard, as cycles)
   it 'load from a set saved before: the number heard where it is in the range, and a refusal naming the knob where it isn\'t' do
     load = ->(at) { session.tap { |s| MB::Sound::GraphIO.load("graph 37, kind: :set\nknob :k, (0.cycles..1.cycles).at(#{at}.cycles)\n", session: s) } }
