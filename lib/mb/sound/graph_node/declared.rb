@@ -547,6 +547,7 @@ module MB
         def deliver_setting(name, value)
           d = declared[name] or return self
           Recipe.quietly { instance_exec(value, &d.writer) }
+          state_moved! if respond_to?(:state_moved!) # (Notes::Node: what it gives moved without an event)
           Plan.settings_changed! if defined?(Plan) && Plan.respond_to?(:settings_changed!)
           self
         end
