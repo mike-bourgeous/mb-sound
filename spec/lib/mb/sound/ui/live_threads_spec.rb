@@ -125,4 +125,35 @@ RSpec.describe('live threads with a screen up', :aggregate_failures) do
   ensure
     probe&.stop
   end
+
+  # (dropouts-real-1: the maintainer's evening; the take's autosave each
+  # minute and a build knob turned on the surface held the render thread's
+  # GVL for a timeslice at a time)
+  it 'has the threads that only work now and then yield while they do (the autosave, the surface\'s actions)' do
+    skip 'needs FastUI::GVLYield' unless MB::Sound::UI::Yielding.available?
+
+    out = MB::Sound::NullOutput.new(channels: 2, sleep: :virtual, buffer_size: 256)
+    allow(MB::Sound::Session).to receive(:existing).and_return(@session = MB::Sound::Session.new(output: out, realtime: true))
+    @session.add(0.1.constant, name: :quiet)
+    @pump = Thread.new { loop { out.consume(0.02); sleep 0.01 } }
+    expect(wait_until { @session.running? }).to eq(true)
+
+    seen = Queue.new
+    look = ->(who) { seen << [who, MB::Sound::FastUI::GVLYield.yielders.include?(Thread.current), MB::Sound::FastUI::GVLYield.priority.equal?(@session.render_thread)] }
+    take = MB::Sound::Take.new(session: @session)
+    take.define_singleton_method(:to_ruby) { |**| look.(Thread.current.name); '' }
+    take.autosave!(every: 0.01, dir: tmp_path('autosave'))
+    expect(seen.pop(timeout: MB::Sound::Take::Versions::STATUS_TIMEOUT + 5)).to eq(['take autosave', true, true])
+    take.stop_autosave(save: false)
+    seen.clear
+
+    profile = MB::Sound::BControl::Profile.new
+    model = MB::Sound::Surface::Model.new(profile.controls, shift: profile.shift)
+    mapper = MB::Sound::Surface::Mapper.new(model, MB::Sound::Surface::SessionSide.new(@session), out: ->(_) {})
+    mapper.send(:enqueue) { look.(Thread.current.name) }
+    expect(seen.pop(timeout: 5)).to eq(['surface actions', true, true])
+  ensure
+    take&.stop_autosave(save: false)
+    mapper&.close
+  end
 end
