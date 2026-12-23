@@ -95,6 +95,7 @@ module MB
             @notes = graph.grep(MB::Sound::Notes::Node)
             @readers = graph.grep(GraphNode::Knob::Reader)
             @random = NodeTraits.catching_up(graph)
+            @idle_checked = NodeTraits.idle_checked(graph)
             @next_frame = nil
             @value = 0.0
             @over = false
@@ -142,6 +143,8 @@ module MB
           # True once it has run.
           def begun? = !@next_frame.nil?
 
+          def clock_frame = @holder.frame_here
+
           # Its plan, once the plans that had its nodes have let go of them.
           def install = Plan.install([@node], lanes: false)
 
@@ -154,8 +157,12 @@ module MB
             read_locked(frame, count)
           end
 
-          # The values of frames [+frame+, +frame+ + +count+): an SFloat.
-          alias read run
+          # The values of frames [+frame+, +frame+ + +count+): an SFloat (its
+          # last value for frames longer ago than it keeps).
+          def read(frame, count)
+            v = run(frame, count)
+            v.is_a?(Numo::NArray) ? v : Numo::SFloat.new(count).fill(v)
+          end
 
           # Time passes for the container without it running (a voice asleep):
           # what reads notes or draws random numbers moves on, and the rest
@@ -164,6 +171,9 @@ module MB
             @notes.each { |n| n.advance(count) }
             NodeTraits.catch_up(@random, count) unless @random.empty?
           end
+
+          # False while something in it (an envelope) has yet to come to rest.
+          def idle? = NodeTraits.all_idle?(@idle_checked)
 
           # The part of a block before the container runs in it: readers of
           # the Session's knobs count its frames.
@@ -404,6 +414,10 @@ module MB
             catch_up if @slept >= NodeTraits::CATCH_UP_CHUNK
           end
 
+          # False while something it runs has yet to come to rest: the voice
+          # plays on until it has.
+          def idle? = @running.nil? || @running.all?(&:idle?)
+
           def catch_up
             n = @slept
             @slept = 0
@@ -456,6 +470,7 @@ module MB
 
           def range = @knob.range
           def spec = @knob.spec
+          def clock_frame = @voice.frame_here
 
           def read(frame, count)
             if @version != Run.wire_changes

@@ -1989,7 +1989,7 @@ module MB
         return unless run.sleep_due?(stop)
 
         notes = @notes[idx]
-        if notes.voice_idle? && NodeTraits.all_idle?(@idle_nodes[idx])
+        if notes.voice_idle? && NodeTraits.all_idle?(@idle_nodes[idx]) && (@voices.nil? || @voices[idx].nil? || @voices[idx].idle?)
           @skipping[idx] = true
           @skip_generation[idx] = @allocator.lanes[idx].generation
         elsif notes.voice_ended? && NodeTraits.all_idle?(@idle_ending[idx])

@@ -43,7 +43,7 @@ module MB
             end
 
             if frame >= @next_frame
-              skip_to(frame) if frame > @next_frame
+              Session::Container::Run.enabled ? go_to(frame) : skip_to(frame) if frame > @next_frame
               return compute(frame, count)
             end
 
@@ -51,6 +51,15 @@ module MB
           end
 
           private
+
+          # Moves on to +frame+: over the frames up to the container's own, for
+          # a rest, and through those to come, which others will read (a
+          # reader that is ahead and rested begins past the last frame here).
+          def go_to(frame)
+            here = clock_frame || frame
+            skip_to(MB::M.min(here, frame)) if @next_frame < here
+            compute(@next_frame, frame - @next_frame) if @next_frame < frame
+          end
 
           # The next +count+ frames, from +frame+ (@next_frame), as the span.
           def compute(frame, count)
