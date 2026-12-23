@@ -1121,7 +1121,7 @@ module MB
             end
 
             edited = !same?(now, c.written) || !same?(c.defined, c.written)
-            link = @session.link_lines([k]).first # (wiring, as a cable: kept, unless the code types another number)
+            link = @session.link_of(k) && @session.link_lines([k]).first # (wiring, as a cable: kept, unless the code types another number)
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
               if (edited || link) && !same?(now, new)

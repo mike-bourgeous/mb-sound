@@ -33,9 +33,13 @@ files:
     example: 8
     reason: the slow tier plays about 300 short songs (0.07 s each), the orders of wiring, unwiring, undoing, and re-running the track with two and three cables on every kind of parameter (52 s alone at load 11 on the 7950X, 2026-12-22); 7 s without it
   spec/lib/mb/sound/demo_methods_spec.rb:
-    file: 40
+    file: 46
     example: 16
-    reason: every shipped demo (3) loaded and started as the console does it (fixes-17's guard for warm-up errors and the go-while-playing deadlock) on a realtime Session paced to its scheduler, the warm-up with its rehearsal, 2 bars, then a go to each scene with 1.25 bars each (12 scenes for the N109 demo); the demo examples took 4.7-7.8 s at load 5-9 and up to 10.9 s, the file 28.3 s, under spec:quick at PARALLEL=2 and load about 30 (7950X container, 2026-11-22)
+    reason: every shipped demo (3) loaded and started as the console does it (fixes-17's guard for warm-up errors and the go-while-playing deadlock) on a realtime Session paced to its scheduler, the warm-up with its rehearsal, 2 bars, then a go to each scene with 1.25 bars each (12 scenes for the N109 demo); the demo examples took 4.7-7.8 s at load 5-9 and up to 10.9 s, the file 28.3 s, under spec:quick at PARALLEL=2 and load about 30 (7950X container, 2026-11-22); 46 since live knobs M5, as each demo started once, the guard itself, is 32-37 s alone, and the slow tier's two landed scenes of one demo bring the worst seed to 40.3 s (2026-12-22)
+  spec/lib/mb/sound/session/compare_save_spec.rb:
+    file: 56
+    example: 12
+    reason: 28 sessions compared, saved, loaded, and undone, each building its instruments (42 s alone at load 15 on the 7950X, 2026-12-23, its slowest example 8 s)
   spec/lib/mb/sound/pipewire_period_spec.rb:
     file: 40
     example: 12
