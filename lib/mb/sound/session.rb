@@ -843,7 +843,6 @@ module MB
 
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
-        @rehearsed[input] = Warming.signature(:graph, buffer_size, nodes, found) if @rehearsed
         hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found, carry: carry && !name.nil?) || group_hold_for_add
 
         return keep_new(name, input, description, timeline_nodes, nodes, found, clip, container) if keep

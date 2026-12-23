@@ -638,43 +638,6 @@ RSpec.describe(MB::Sound::Arrangement) do
       expect(session.players).to be_empty
     end
 
-    # (a scheduled block waits for its graph's warm-up: a riser that starts
-    # late in a song held the block up for 0.2 s, though it had played here)
-    { true => :known, false => :played }.each do |rehearsed, result|
-      it "#{rehearsed ? 'counts what it played as warmed, so nothing is warmed again in the song' : 'leaves the song to warm what starts in it when it is skipped'}" do
-        MB::Sound::Session::Warming.forget!
-        session.warm_changes = true
-        set.track(:rise) { |_c| 300.hz.saw.lp4(700).hp1(90) }
-        set.scene(:three, a: a1)
-        set.scene(:four, a: b1, rise: a1)
-        form = MB::Sound::Form.build { three 1; four 1 }
-        set.warm_up(form: form, rehearse: rehearsed)
-        within { set.play_form(form, warm_up: false) }
-        run(96_000 * 3)
-        expect(session.warmed.select { |w| w.name == :rise }.map(&:result)).to eq([result])
-      ensure
-        MB::Sound::Session::Warming.forget!
-      end
-    end
-
-    # (started so late in the last section that the rehearsal ended before it
-    # was heard, or soon after: 28 ms of compiling where it landed in the song;
-    # its sections last 7 sixteenths at 800 frames, the last one 3.5 more)
-    { 2 => :known, 10 => :played, 12 => :played }.each do |sixteenths, result|
-      it "#{result == :known ? 'counts' : "doesn't count"} what a scene starts #{sixteenths}/16 into the last section as warmed" do
-        MB::Sound::Session::Warming.forget!
-        session.warm_changes = true
-        set.scene(:late) { MB::Sound.after(in: sixteenths.n16) { MB::Sound.bg(:rise, 300.hz.saw.lp4(700).hp1(90)) } }
-        form = MB::Sound::Form.build { one 1; late 1 }
-        set.warm_up(form: form, rehearse: true)
-        within { set.play_form(form, warm_up: false) }
-        run(96_000 * 3)
-        expect(session.warmed.select { |w| w.name == :rise }.map(&:result)).to eq([result])
-      ensure
-        MB::Sound::Session::Warming.forget!
-      end
-    end
-
     it 'warns and gives up when a scene block raises, leaving the form to play' do
       set.scene(:bad) { raise 'nope' }
       form = MB::Sound::Form.build { one 1; bad 1 }
