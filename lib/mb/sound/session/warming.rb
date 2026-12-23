@@ -346,17 +346,24 @@ module MB
           @warm_lock = Mutex.new
           @warm_background = :auto
           @warm_given_up = nil # (#warm_given_up?: a block's time)
-          @rehearsed = nil # (#rehearsing: signatures)
+          @rehearsed = nil # (#rehearse_buffers: signatures by GraphNodeInput)
         end
 
-        # Runs the block, which plays a song's form in this sandbox
-        # (Arrangement#rehearse_pass), and then counts the graphs it started as
-        # warmed: they played here, and warming one again in the middle of the
-        # song held its scheduled block up (tunnel_vision's riser, 0.2 s).
-        def rehearsing
-          @rehearsed = []
+        # Runs the block, which starts a song's form in this sandbox, plays
+        # +count+ buffers of it (Arrangement#rehearse_pass), and counts the
+        # graphs that played as long as a warm-up plays them (WARM_BUFFERS) as
+        # warmed: warming one again in the middle of the song held its
+        # scheduled block up (tunnel_vision's riser, 0.2 s).  Not one that was
+        # only added, or that started as the rehearsal ended.
+        def rehearse_buffers(count)
+          @rehearsed = {}.compare_by_identity
+          played = Hash.new(0)
           yield
-          @rehearsed.each { |sig| Warming.known!(sig) }
+          count.times do
+            process_buffer
+            @mutex.synchronize { @players.values }.each { |p| played[@rehearsed[p.input]] += 1 if p.heard? }
+          end
+          played.each { |sig, n| Warming.known!(sig) if sig && n >= WARM_BUFFERS }
         ensure
           @rehearsed = nil
         end
@@ -411,7 +418,6 @@ module MB
         # replaced by a second one the same way (kind :carry; see
         # #warm_carry), so what lands was compiled whichever way it lands.
         def warm_graph(name, nodes, copy, at, background: nil, found: nil, carry: false)
-          @rehearsed&.push(Warming.signature(:graph, buffer_size, nodes, found))
           return unless warming?
           pname = name.is_a?(Symbol) ? name : :warm
           again = nil
