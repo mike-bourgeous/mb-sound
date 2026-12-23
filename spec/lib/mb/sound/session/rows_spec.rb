@@ -283,6 +283,50 @@ RSpec.describe(MB::Sound::Session::Rows, :aggregate_failures) do
       expect(s.routes[:a][:send]).to eq(one: 0.25, two: 0.5)
     end
 
+    it 'saves what an undo or redo! that waits for its bar brings' do
+      s = session(send: { two: 0.25 })
+      left(s, 8000)
+      run(s, &again(to: :one, send: { two: 1.0 }))
+      left(s, 110_000)
+      run(s) { undo }
+      left(s, 800)
+      expect(saved(s)).to eq(['send: { two: 0.25 }'])
+      run(s) { feed :a, :one, 0.75 } # (and what is fed meanwhile stays)
+      left(s, 110_000)
+      expect(s.routes[:a]).to eq(to: :master, send: { two: 0.25, one: 0.75 })
+    end
+
+    it 'gives the line its say back when a turn typed after it is undone, and keeps an unwire' do
+      s = session(send: { two: 0.25 })
+      left(s, 8000)
+      run(s, &again(send: { one: 1.0 }))
+      left(s, 800)
+      run(s) { turn :'a>two', 0.75 }
+      left(s, 800)
+      expect(saved(s)).to eq(['send: { one: 1.0, two: 0.75 }'])
+      run(s) { undo }
+      left(s, 110_000)
+      expect(s.routes[:a][:send]).to eq(one: 1.0)
+      run(s, &again(send: { one: 1.0 }))
+      left(s, 800)
+      run(s) { unwire :'a>one' }
+      left(s, 110_000)
+      expect(s.routes[:a][:send]).to eq({})
+    end
+
+    it 'loads a set with a muted send over a track playing without that send' do
+      s = session(send: { two: 1.0 })
+      run(s) { mute :'a>two'; scene :late, a: :on }
+      text = MB::Sound::GraphIO.dump(s.arrangement)
+      o = session
+      left(o, 8000)
+      MB::Sound::GraphIO.load(text, session: o)
+      expect(MB::Sound::GraphIO.dump(o.arrangement)).to include('scene :late, a: :on')
+      expect(saved(o)).to eq(['send: { two: 1.0 }', 'mute :"a>two"'])
+      expect(rms(left(o, 110_000)[-9600..])).to be_within(1e-3).of(DRY)
+      expect(o.send_names(muted: true)).to eq([:'a>two'])
+    end
+
     it 'lets a bus feed go the other way once undone' do
       s = session
       left(s, 8000)

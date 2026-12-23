@@ -528,7 +528,7 @@ module MB
         # step; +start_time+ as #wire_param's.  Returns its path, or raises
         # naming the cables there are.
         def unwire_param(path, start_time: nil)
-          return remove_send(path, start_time: start_time) if send_named(path)
+          return remove_send(path, start_time: start_time) if send_name?(path)
 
           if (cables = copies_cables(path))
             return command("unwire #{path.inspect}") { cables.map { |c| unwire_param(c, start_time: start_time) } }
@@ -565,7 +565,7 @@ module MB
         # removes it as any live cable, `update!` keeps it muted.  Returns a
         # line saying what it did, or raises naming the cables there are.
         def cable_on(path, on, at: nil, start_time: nil)
-          return send_on(path, on, at: at, start_time: start_time) if send_named(path)
+          return send_on(path, on, at: at, start_time: start_time) if send_name?(path)
 
           time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
           k, cb, cname = cable_at(path, by: landing_by(time))
@@ -588,7 +588,7 @@ module MB
         # or more (:"lead/cutoff/lfo", :"lead/lp4/cutoff/lfo"), or naming
         # a cable of a knob (:"pad/lfo" on a Session knob :pad).
         def cable_path?(name)
-          return true if send_named(name)
+          return true if send_name?(name)
           return false unless name.is_a?(Symbol) && name.to_s.include?('/') && !arrangement.tracks.key?(name)
 
           base, _, leaf = name.to_s.rpartition('/')
@@ -808,7 +808,8 @@ module MB
             next unless kn.equal?(k)
 
             c, on, defined, = now.find { |x, _| x.equal?(cb) }
-            c ? [c, on, defined, muted] : [cb, !muted, false, muted]
+            # (a mute or unmute that waits switches it, else COMPARE's state stays)
+            c ? [c, muted == c.muted? ? on : !muted, defined, muted] : [cb, !muted, false, muted]
           }
         end
         private :coming_state

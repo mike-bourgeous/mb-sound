@@ -66,7 +66,8 @@ module MB
         # them), the level a number, a name or node to follow, a
         # Knobs::KnobState (undo), or :keep, and after the mode true for a muted
         # one; +part+ true to leave the sends it doesn't name.  +own+ holds what
-        # the line said of sends changed again while it waits (#keep_send).
+        # the line said of sends changed again while it waits (#keep_send).  A
+        # change that waits has its plan as its Change#target (#waiting_routes).
         RoutePlan = Struct.new(:name, :to, :sends, :part, :own, keyword_init: true)
 
         # Undo: a container's rows as they were (a RoutePlan to land).
@@ -96,12 +97,20 @@ module MB
           data = {}
           data[:to] = plan.to || :master unless plan.to == :keep
           data[:send] = plan.sends.transform_values { |v, _| v.is_a?(Numeric) || v.is_a?(Symbol) ? v : 'a node' } if plan.sends
-          c = change(kind, name, time, data: data, follows: after) { |t|
+          route_change(kind, plan, time, data: data, follows: after)
+          # (taken out by hand: a line that waits leaves it so)
+          plan.sends.each { |bus, (level, _)| keep_send(name, bus, time, except: plan) if level.nil? } if plan.part
+        end
+
+        # Queues the change that lands +plan+.
+        def route_change(kind, plan, time, **options)
+          c = change(kind, plan.name, time, **options) { |t|
             land_rows(plan, t)
             # (a send changed by hand while this waited isn't this line's to undo)
             plan.own&.each_key { |bus| c.before.sends[bus] = [:keep, nil] if c&.before.respond_to?(:sends) }
           }
-          @mutex.synchronize { (@queued_routes[name] = waiting_routes(name)) << [c, plan] }
+          c.target = plan if c.is_a?(Changes::Change)
+          c
         end
 
         # The send whose row is called +name+ (:"keys>verb"), or nil.
@@ -112,6 +121,20 @@ module MB
           nil
         end
 
+        # Where a line that waits makes a send called +name+: [its Change, the
+        # player, the bus], or nil.
+        def send_coming(name)
+          return nil unless name.is_a?(Symbol) && name.name.include?('>')
+
+          waiting_routes.reverse_each do |c, plan|
+            plan.sends&.each { |bus, (level, _)| return [c, plan.name, bus] if level && level != :keep && Name.send_knob(plan.name, bus) == name }
+          end
+          nil
+        end
+
+        # True if +name+ is a send there is, or one a line that waits makes.
+        def send_name?(name) = !!(send_named(name) || send_coming(name))
+
         # The sends there are, by name, those muted alone with +muted+.
         def send_names(muted: false)
           @mutex.synchronize { @routes.values.flat_map(&:kept_sends) }.select { |row| !muted || row.muted? }.map { |row| Name.send_knob(row.from, row.to) }
@@ -120,15 +143,20 @@ module MB
         # The sends that will be muted once what waits has landed, by name (for
         # saving, as #coming_route).
         def coming_mutes
-          @mutex.synchronize { @routes.keys | @queued_routes.keys }
+          routed_names
                 .flat_map { |n| coming_route(n)[1].filter_map { |bus, (_, _, muted)| Name.send_knob(n, bus) if muted } }
         end
 
         # `mute`/`unmute` on a send's name: off with its level kept, or on again,
         # gliding.  One undo step.  Returns a line saying what it did.
         def send_on(name, on, at: nil, start_time: nil)
-          row = send_named(name)
           word = on ? 'unmute' : 'mute'
+          unless (row = send_named(name))
+            # (it comes with a line that waits: right after it)
+            c, from, bus = send_coming(name)
+            command("#{word} #{name.inspect}") { apply_route(RoutePlan.new(name: from, to: :keep, sends: { bus => [:keep, nil, !on] }, part: true), time: c.time, after: c, kind: :send_row) }
+            return "#{word} #{name.inspect}: #{on ? 'on' : 'off'} as it comes, its level kept"
+          end
           amount = "#{level_db(row.level.value).db_value} dB"
           return "#{word} #{name.inspect}: #{on ? 'on' : 'muted'} already (#{amount})" if row.muted? == !on
 
@@ -139,8 +167,8 @@ module MB
 
         # `unwire` on a send's name: takes the send out, gliding.  One undo step.
         def remove_send(name, start_time: nil)
-          row = send_named(name)
-          command("unwire #{name.inspect}") { apply_route(RoutePlan.new(name: row.from, to: :keep, sends: { row.to => nil }, part: true), time: start_time&.to_r, kind: :send_row) }
+          c, from, bus = (row = send_named(name)) ? [nil, row.from, row.to] : send_coming(name)
+          command("unwire #{name.inspect}") { apply_route(RoutePlan.new(name: from, to: :keep, sends: { bus => nil }, part: true), time: c ? c.time : start_time&.to_r, after: c, kind: :send_row) }
           name
         end
 
@@ -152,7 +180,6 @@ module MB
           @gliding_rows = ::Set.new # (the names #settle_rows looks at)
           @route_steps = {}
           @dropped_sends = {} # { name => knob }: of sends taken out (#send_level_knob)
-          @queued_routes = {} # { name => [[Change, RoutePlan], ...] } (#waiting_routes)
         end
 
         # The rows of graphs that read a container by name (`duck(:drums, only:
@@ -195,26 +222,33 @@ module MB
           row
         end
 
-        # The changes of +name+'s rows that haven't landed, in order, with their
-        # RoutePlans.
-        def waiting_routes(name)
-          (@queued_routes[name] || []).select { |c, _| c.lands.nil? && c.entry.status == :queued }
+        # The changes of +name+'s rows (nil: of every name's) that haven't
+        # landed, in order, with their RoutePlans: lines, mutes, and what undo
+        # and redo! put back.
+        def waiting_routes(name = nil)
+          @render_lock.synchronize { @changes.filter_map { |c| [c, c.target] if c.target.is_a?(RoutePlan) && (name.nil? || c.target.name == name) } }
         end
+
+        # The names with rows, or with some that wait.
+        def routed_names = @mutex.synchronize { @routes.keys } | waiting_routes.map { |_, plan| plan.name }
 
         # A send of +name+ to +bus+ was changed at +time+ (whole notes, nil for
         # now), after a line that waits gave it another: the line leaves it as
         # it is then.
-        def keep_send(name, bus, time)
+        def keep_send(name, bus, time, except: nil)
           waiting_routes(name).each do |c, plan|
-            next if plan.sends.nil? || (time && c.time && time > c.time) || plan.own&.key?(bus)
+            next if plan.equal?(except) || plan.sends.nil? || (time && c.time && time > c.time) || plan.own&.key?(bus)
 
             plan.own = { **(plan.own || {}), bus => plan.sends[bus] }
             plan.sends = plan.sends.merge(bus => [:keep, nil])
           end
         end
 
-        # ... and that change was undone: what the line said counts again.
+        # ... and that change was undone: what the line said counts again (or
+        # done again: it doesn't).
         def unkeep_send(name, bus)
+          return keep_send(name, bus, nil) if waiting_routes(name).none? { |_, plan| plan.own&.key?(bus) }
+
           waiting_routes(name).each do |_, plan|
             next unless plan.own&.key?(bus)
 
@@ -273,8 +307,14 @@ module MB
         def route_undo_snapshot(subject) = route_plan(subject.name) || RoutePlan.new(name: subject.name, to: nil, sends: {})
 
         def restore_route_change(subject, original, time)
-          plan = original.before
-          change(original.kind, subject.name, time, data: { to: plan.to || :master }, undoes: original.seq) { |t| land_rows(plan, t) }
+          # (what is typed before it lands changes it: #keep_send; one that never
+          # landed has nothing to put back)
+          plan = original.before&.dup || RoutePlan.new(name: subject.name, to: :keep)
+          plan.own = nil
+          if original.target.is_a?(RoutePlan) && original.target.part
+            original.target.sends.each { |bus, (level, _)| unkeep_send(subject.name, bus) if level.nil? }
+          end
+          route_change(original.kind, plan, time, data: plan.to == :keep ? {} : { to: plan.to || :master }, undoes: original.seq)
         end
 
         # Replaces the route of +name+ with the one the block gives for it
@@ -295,6 +335,7 @@ module MB
           sends = plan.sends&.compact&.map { |bus, (level, mode, muted)|
             if level == :keep
               row = @routes[name]&.row_to(bus) or next
+              @send_knobs.reject! { |k| k.equal?(row.gate) } if row.gate
               row.gate = muted ? gate_knob(name, bus, 0.0) : nil
               next row
             end
@@ -363,6 +404,7 @@ module MB
 
               level, mode, muted = plan.sends[row.to]
               next end_send(row, frame) if level.nil?
+              next if level == :keep && row.ends # (taken out by hand as this lands)
 
               muted = false if row.ends && muted.nil?
               row.ends = false

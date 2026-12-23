@@ -1036,7 +1036,7 @@ module MB
               @session.feed(*args, smooth: 0)
             when :mute
               # (format 41: a send off with its level kept, by its name)
-              unless args.length == 1 && kwargs.empty? && @session.send_named(args[0])
+              unless args.length == 1 && kwargs.empty? && @session.send_name?(args[0])
                 raise error(node, 'mute in a set document names a send (mute :"keys>verb")')
               end
               @session.send_on(args[0], false)
@@ -1126,7 +1126,7 @@ module MB
         # a MIDI stream; `unwire` always; and `mute` but for a send's name
         # (`mute :"keys>verb"`: #set_command).
         def cable_command?(name, args)
-          return !(args.length == 1 && @session.send_named(args[0])) if %i[mute unwire].include?(name)
+          return !(args.length == 1 && @session.send_name?(args[0])) if %i[mute unwire].include?(name)
           return false unless name == :wire && args.length > 1 && args[0].is_a?(Symbol)
 
           args[1].is_a?(GraphNode) || args[1].is_a?(Symbol)

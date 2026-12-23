@@ -174,7 +174,7 @@ module MB
         # pre-fader or pre-mute after the changes queued so far go under
         # +pre_send:+ or +pre_mute_send:+ (keys present only when used).
         def route_definitions
-          names = @mutex.synchronize { @routes.keys | @queued_routes.keys }.reject { |n| bus?(n) }
+          names = routed_names.reject { |n| bus?(n) }
           names.filter_map { |n|
             r = @mutex.synchronize { @routes[n] }
             next [n, { to: nil, send: {}, trigger: true }] if r&.trigger

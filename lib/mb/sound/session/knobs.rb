@@ -796,7 +796,6 @@ module MB
             ))
           end
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
-          (row = send_named(k.name)) && keep_send(row.from, row.to, time) # (a line that waits leaves it so)
           # (as it is where the turn lands: a scheduled block that gives a
           # track house_bass, then turns its decay, 1.n8, means house_bass's)
           here = knob_at(k, time)
@@ -820,6 +819,7 @@ module MB
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
             keys = keys.transform_values { |v| v.is_a?(MB::Sound::Decibels) ? knob_value(k, v) : v }
+            hold_send(k, time)
             return turn_keys(k, keys, curve, point, start_time)
           end
           # (a tempo-length cell's gesture line gives a length: #gesture_line)
@@ -848,6 +848,7 @@ module MB
           end
           data = turn_data(value, over, curve).merge(from ? { from: from } : {}).merge(smooth.nil? ? {} : { smooth: smooth })
           start, time = start_with_sound(k, time) if over || !value.is_a?(Numeric)
+          hold_send(k, time)
           c = knob_change(k, time, data, follows: start) { |kn, frame, t|
             # (a take replaying a level gesture's line, `level :drums,
             # -10.0.db`: the raw steps it recorded; see #gesture_line)
@@ -861,6 +862,10 @@ module MB
           c.sound = SoundEdits::Landing.new(knob: k, value: value.is_a?(Numeric) ? value.to_f : nil, spec: nil) if start
           c
         end
+
+        # A send turned at +time+ after a line that waits: the line leaves it so.
+        def hold_send(k, time) = (row = send_named(k.name)) && keep_send(row.from, row.to, time)
+        private :hold_send
 
         # Knob +k+ as a turn landing at +time+ (nil: now) finds it: with the
         # kind, unit, and range of a new sound that lands by then (#Ahead), else
@@ -1838,6 +1843,7 @@ module MB
         def restore_knob_change(subject, original, time)
           state = original.before
           k = subject.knob || knob_named(subject.name)
+          (row = send_named(subject.name)) && unkeep_send(row.from, row.to)
           waiting = k && landing_turn(k, undo: true)&.[](1)
           time = waiting if waiting && (time.nil? || time < waiting)
           spec = state&.spec if original.sound&.spec

@@ -256,7 +256,6 @@ module MB
               @trigger_shapes = state.trigger_shapes
               @send_knobs = state.send_knobs
               @dropped_sends = state.dropped_sends
-              @queued_routes = {}
               @bus_order = nil
             }
           }
