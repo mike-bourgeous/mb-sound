@@ -143,6 +143,15 @@ module MB
           self
         end
 
+        # #advance by +count+ samples, but not past stream time +now+ (see
+        # Node#pass_over).
+        def pass_over(count, now)
+          ahead = ((now - @time) * @sample_rate.to_r).floor
+          count = ahead if ahead < count
+          advance(count) if count > 0
+          self
+        end
+
         # True if the stream's last event was before the start of the next
         # buffer (never for looping and live streams).
         def stream_over?
@@ -189,13 +198,12 @@ module MB
           @gm && @base_times.key?(name) ? @base_times[name] : super
         end
 
-        # #sample in a Synth lane (Notes#envelope_grid? is false): nil once
-        # the stream ended before this buffer, every envelope of the Notes
-        # is idle, and the lane is quiet (Notes#quiet?), so in-lane filters
-        # ring out below -90 dB first; the Synth ends on its own grid (see
-        # Synth#check_end).
+        # #sample in a Synth lane (Notes#envelope_grid? is false), which
+        # doesn't end: the Synth does (see Node#finished?).  In a lane that
+        # doesn't rest (Notes#rests?), nil once the stream ended before this
+        # buffer, every envelope of the Notes is idle, and the lane is quiet.
         def lane_sample(count)
-          return nil if idle? && stream_over? && @notes.envelopes_idle? && @notes.quiet?
+          return nil if !@notes.rests? && idle? && stream_over? && @notes.envelopes_idle? && @notes.quiet?
 
           @start_time = @time
           @idle_at_start = idle?
