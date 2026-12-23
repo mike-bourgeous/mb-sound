@@ -670,7 +670,9 @@ module MB
               break if job == :stop
 
               begin
-                job.call
+                # (behind the render thread: a build knob's turn builds the
+                # track's sound here, 0.1-0.3 s of Ruby)
+                Internal.yielding_to_render { job.call }
               rescue StandardError => e
                 refuse(:job, e)
               end
