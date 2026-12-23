@@ -248,8 +248,9 @@ module MB
           header << graph_line(@lit, {})
           code = (body + clocks).join("\n")
           @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless (@strip_knobs.include?(k.name) || at_definition?(k) || amount_said?(k, code)) && !read_by_name?(k, code) }
-          # (a library track's inner number that something reads by name)
-          @session.knobs.each { |n, k| header.concat(knob_lines(@lit, k)) if !@knobs.key?(n) && read_by_name?(k, code) }
+          # (a library track's inner number that something reads by name; one of
+          # a track left out: #lost_knob_lines)
+          @session.knobs.each { |n, k| header.concat(knob_lines(@lit, k)) if !@knobs.key?(n) && !left_out?(n) && read_by_name?(k, code) }
           header.concat(lost)
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
