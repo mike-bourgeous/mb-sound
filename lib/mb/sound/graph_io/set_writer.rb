@@ -592,7 +592,8 @@ module MB
             graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
           elsif tr.patch
             opts[:trigger] = true if tr.trigger
-            block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name), copies: held_copies(name))
+            code = block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name), copies: held_copies(name))
+            [*code, *unread_bind_lines(name, tr.patch, code)]
           else
             opts[:trigger] = true if tr.trigger
             graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name), copies: held_copies(name))
@@ -602,13 +603,25 @@ module MB
         # The `bind` lines of library track +name+'s bound numbers
         # (`bind :lead, saw: :phase`; format 39, his K100), which give its
         # sound's code the knobs again: the knob lines hold their values.
-        def bind_lines(name, patch)
-          return [] unless patch.respond_to?(:literal_bindings)
-          patch.literal_bindings.map { |t, knob|
+        def bind_lines(name, patch, bindings = patch.respond_to?(:literal_bindings) ? patch.literal_bindings : [])
+          bindings.map { |t, knob|
             own = Session::Name.param(name, t.param).to_sym == knob
             next "bind #{name.inspect}, #{t.param}: #{knob.inspect}" if t.kind == :document && !own
             Arrangement::LiteralBinding.line(name, t, as: own ? nil : knob)
           }
+        end
+
+        # .bind_lines for the bound numbers that the printed +code+ of a track
+        # written as code has as numbers: a setting read while the graph builds
+        # which the code leaves out (`bind :lead, unison: :mix` prints
+        # `unison(3, mix: 0.3)`), whose knob would move nothing once loaded.
+        # The rest read their knobs in the code itself.
+        def unread_bind_lines(name, patch, code)
+          return [] if code.empty? || !patch.respond_to?(:literal_bindings) # (none: it couldn't be printed)
+
+          text = code.join("\n")
+          left = patch.literal_bindings.reject { |_, knob| text.include?("knob(#{knob.inspect}") }
+          left.empty? ? [] : bind_lines(name, patch, left)
         end
 
         # Track +tr+'s effect insert as its line's fx: value and the

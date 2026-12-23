@@ -56,6 +56,35 @@ RSpec.describe('sets with bound numbers', :aggregate_failures) do
     expect(MB::Sound::GraphIO.dump(loaded.arrangement).lines.drop(3)).to eq(text.lines.drop(3))
   end
 
+  # (`mix` is read while the unison builds: the code printed its number, and
+  # the knob beside it moved nothing once loaded)
+  it 'saves the bind of a number that a track\'s own code leaves out and reads while it builds, the second of two too' do
+    s = session
+    within(s, 4) do
+      track(:lead, seq(MB::Sound::C3, MB::Sound::E3).n4.loop) { |c|
+        c.synth(voices: 2) { |v| (v.hz.unison(3, detune: 0.1) { |p| p.saw } + v.hz.unison(5, detune: 0.3) { |p| p.square } * 0.5) * v.amp_env }
+      }
+      bg :lead
+    end
+    within(s, 130) { bind(:lead, { unison: :mix }, nth: 1) }
+    within(s, 130) { bind(:lead, { unison: :detune }) }
+    within(s, 130) { turn :'lead/mix', 0.3 }
+    text = MB::Sound::GraphIO.dump(s.arrangement)
+    expect(text.scan(/^bind .*/)).to eq(['bind :lead, unison: :mix, nth: 1']) # (detune's knob is in the code)
+    expect(text).to include('detune: knob(:"lead/detune")')
+
+    plain, loaded = played(text)
+    expect(loaded.knob_named(:'lead/mix').value).to eq(0.3)
+    expect(rms(played(text, 'lead/mix': 1.0)[0], plain)).to be > rms(plain) * 0.05
+
+    # (saved again, the number is one the code has: its knob is in the code)
+    again = MB::Sound::GraphIO.dump(loaded.arrangement)
+    expect(again).to include('mix: knob(:"lead/mix")')
+    expect(again).not_to match(/^bind /)
+    expect(played(again)[0]).to eq(plain)
+    expect(rms(played(again, 'lead/mix': 1.0)[0], plain)).to be > rms(plain) * 0.05
+  end
+
   it 'keeps a knob\'s own name, and the value of a turn still waiting for its bar' do
     _, text = saved({ saw: :phase }, { warp: 0.25 }, wait: 2, as: :warp)
     expect(text).to include("bind :lead, saw: :phase, as: :warp\n", 'knob :warp, (0.0..1.0).at(0.25)')
