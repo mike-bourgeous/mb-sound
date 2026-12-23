@@ -403,4 +403,46 @@ RSpec.describe(MB::Sound::Session::Warming) do
     expect(cold.first).to be > 800 # (the case is the one that dropped)
     expect(warm.max).to be < 200
   end
+
+  # dropouts-real-1: the longest dropout of the maintainer's evening (90 ms)
+  # came where the phrase of the surface's AUDITION ended: the voices of a
+  # Synth whose notes run out play unfused and are taken down, which no
+  # warm-up had played.
+  it 'leaves almost nothing for YJIT to compile where the notes of a warmed one-shot graph end' do
+    skip 'needs YJIT' unless defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
+
+    script = <<~'RUBY'
+      require 'mb/sound'
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, channels: 2)
+      s.warm_changes = true
+      MB::Sound::Session::Warming.prepend(Module.new { def warm_end(*) = nil }) if ENV['WARM'] == '0'
+      compiled = -> { RubyVM::YJIT.runtime_stats[:compiled_block_count] }
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.bg(:pad, 220.hz.saw.lp4(800, resonance: 0.3).at(0.1))
+        200.times { s.process_buffer }
+        MB::Sound.bg(:once, MB::Sound::Library::Audition.playable(MB::Sound::L.inst.init))
+        s.process_buffer
+        raise 'not playing' unless s.players.key?(:once)
+        worst = 0
+        n = 0
+        while s.players.key?(:once) && n < 700
+          c = compiled.call
+          s.process_buffer
+          worst = [worst, compiled.call - c].max if n > 100 # (past the landing)
+          n += 1
+        end
+        raise 'never landed' unless s.warmed.last.result == :played
+        puts "worst #{worst}"
+      end
+      s.close
+    RUBY
+    cold, warm = %w[0 1].map { |w|
+      out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
+      expect(status).to be_success, out
+      Integer(out[/worst (\d+)/, 1])
+    }
+    puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    expect(cold).to be > 800 # (the case is the one that dropped)
+    expect(warm).to be < 300
+  end
 end

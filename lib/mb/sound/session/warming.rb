@@ -89,6 +89,10 @@ module MB
         # #warm_round).
         GRAPH_BARS = 1/2r
 
+        # The longest a graph's warm-up plays on to reach the end of a copy
+        # whose clips end, in bars after it lands (see #warm_end).
+        GRAPH_END_BARS = 4
+
         # Buffers a warm-up plays before its change lands (see #warm).
         WARM_LEAD = 6
 
@@ -464,6 +468,29 @@ module MB
           box.transport.whole_notes_of(Rational(box.buffer_size, box.sample_rate)) / 2
         end
 
+        # Plays sandbox +box+ until the notes of player +name+, which landed
+        # at +land+, have run out and its voices are silent, if its clips
+        # end within GRAPH_END_BARS (a demo phrase, a one-shot line): there
+        # the voices play unfused and are taken down, code nothing before it
+        # runs (dropouts-real-1: the first AUDITION of a session compiled
+        # 3,000 blocks in the buffer where its phrase ended, 100 ms on a
+        # Ryzen 7950X, the longest dropout of the maintainer's evening).
+        def warm_end(box, name, land)
+          name = :warm unless name.is_a?(Symbol)
+          player = box.instance_variable_get(:@players).each_value.find { |p| p.name == name && p.current? } or return
+          clips = player.timeline_nodes.grep(MIDI::ClipSource)
+          return if clips.empty? || clips.any?(&:looping?)
+          bar = box.transport.bar_length
+          return if clips.any? { |c| c.clip.length > bar * GRAPH_END_BARS }
+
+          stop = land + bar * (GRAPH_END_BARS + 1) # (a long release: its first bar)
+          box.process_buffer until (clips.all?(&:ended?) && !box.send(:voices_sounding?, name)) || box.transport.position >= stop
+          GRAPH_END_BUFFERS.times { box.process_buffer }
+        end
+
+        # Buffers a graph's warm-up plays after its notes ran out.
+        GRAPH_END_BUFFERS = 16
+
         # Buffers a graph's warm-up plays after its copy spills (see
         # #warm_spill).
         SPILL_BUFFERS = 16
@@ -653,13 +680,18 @@ module MB
         # `knob(:busy)` printed only the body, whose `knob(...)` the loader
         # refuses outside the header, so its warm-up failed; SessionFuzz
         # seeds 36 and 78), and named racks load from the sandbox's copies
-        # (see #warm_sandbox).
+        # (see #warm_sandbox).  A library instrument's document asks for the
+        # notes it plays: it gets the clip this graph plays (`bg :x,
+        # L.inst.init` failed its warm-up; dropouts-real-1).
         def recipe_copy(nodes)
           root = nodes.length == 1 ? nodes[0] : GraphNode::Channels.new(nodes)
           return nil unless root.respond_to?(:to_ruby) && GraphNode::Recipe.record_of(nodes[0])
           text = GraphIO.dump(root)
           return nil if text.include?('FIXME')
-          GraphIO.load(text)
+          return GraphIO.load(text) unless text.match?(/^inputs midi: :notes$/)
+
+          clips = nodes.flat_map { |n| n.graph.grep(MIDI::ClipSource) }.map(&:clip).uniq(&:object_id)
+          clips.length == 1 ? GraphIO.load(text, inputs: { midi: clips[0] }) : nil
         end
 
         # The least time a scheduled block's warm-up must leave before
@@ -710,7 +742,7 @@ module MB
               Internal.strictly {
                 Internal.with_private_rng(0) {
                   (kind == :carry ? CARRY_ROUNDS : WARM_ROUNDS).times do |round|
-                    result, reason = warm_round(kind, at, round, live, stale, spill) { |*a| yield(*a) }
+                    result, reason = warm_round(kind, name, at, round, live, stale, spill) { |*a| yield(*a) }
                     break unless result == :played
                   end
                 }
@@ -783,7 +815,7 @@ module MB
         # the live Tees stay in lockstep.  Returns the result and reason.
         # Raises LockOrderError if the warm-up took the session's render
         # lock (Changes::RenderLock).
-        def warm_round(kind, at, round, live, stale, spill = nil)
+        def warm_round(kind, name, at, round, live, stale, spill = nil)
           box = warm_sandbox
           copy_clocks(box)
           # (inside a buffer, as changes landing on a bar line do, and
@@ -817,6 +849,7 @@ module MB
               after = MB::M.max(after, (bar * GRAPH_BARS / box.buffer_size).ceil)
             end
             (WARM_LEAD + after).times { box.process_buffer }
+            warm_end(box, name, land) if kind == :graph && round == 0
             # (then the copy spills, as it will when something replaces
             # it live: see #warm_spill)
             spill&.call(box)
