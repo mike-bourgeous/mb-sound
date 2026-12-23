@@ -267,6 +267,10 @@ module MB
         @decisions_from = (@session || Session.default).decision_log_length
         @autosave = nil # (the #autosave! thread)
         @autosave_path = nil
+        # The text of what was played, kept between saves (#write_performance)
+        @written_lock = Mutex.new
+        @written_midi = nil
+        @written_steps = {}.compare_by_identity
         @carried_meta = nil # (Meta::Carrier: #note, #with_meta)
         # What the console printed (Take::Output; #add_printed, #printed)
         @printed_lock = Mutex.new
@@ -604,17 +608,7 @@ module MB
         out << "  one_synth: #{one_synth_kind.inspect},\n" if one_synth_kind
         out << "  versions: #{ruby_value(Versions.current)},\n"
         out << ") do |r|\n"
-        midi.each do |name, rows|
-          out << "  r.midi [\n"
-          rows.each { |epoch, pos, bytes| out << "    [#{epoch}, #{ruby_value(pos)}, #{bytes.inspect}],\n" }
-          out << "  ]#{name.nil? ? '' : ", input: #{name.inspect}"}\n"
-        end
-        g = gestures
-        unless g.empty?
-          out << "  r.gestures [\n"
-          g.each { |name, epoch, pos, steps| out << "    [#{name.inspect}, #{epoch}, #{ruby_value(pos)}, #{ruby_value(steps)}],\n" }
-          out << "  ]\n"
-        end
+        write_performance(out)
         rows = decisions
         unless rows.empty?
           out << "  r.decisions [\n"
@@ -757,7 +751,9 @@ module MB
           lookup&.join(Versions::STATUS_TIMEOUT + 1)
           loop do
             sleep every
-            write_autosave(path)
+            # (behind the render thread: a take of many lines is still
+            # some ms of Ruby)
+            Internal.yielding_to_render { write_autosave(path) }
           end
         end
         path
@@ -819,6 +815,46 @@ module MB
       end
 
       private
+
+      # Writes the take's MIDI and gestures (#midi, #gestures) to +out+.
+      # Both only grow, and each row's text never changes, so the text made
+      # for one save is kept for the next: an autosave writes out the rows
+      # of the last minute, not the whole evening's (dropouts-real-1: with
+      # 19 000 rows each autosave made 280 000 objects, and the render
+      # thread waited for it once a minute).
+      def write_performance(out)
+        @written_lock.synchronize do
+          s = session
+          before = @written_midi if @written_midi && @written_midi[:session].equal?(s)
+          from = before ? before[:from] : @midi_from
+          rows = s.midi_log(from)
+          added = {}
+          rows.each do |name, epoch, pos, bytes|
+            next if epoch < @start_epoch
+            (added[name] ||= +'') << "    [#{epoch - @start_epoch}, #{ruby_value(pos)}, #{bytes.inspect}],\n"
+          end
+          # (kept in one step: a save cut off anywhere, an autosave's thread
+          # killed at exit, leaves what was kept as it was)
+          text = before ? before[:text].dup : {}
+          added.each { |name, t| text[name] = text[name] ? text[name] + t : t }
+          @written_midi = { session: s, from: from + rows.length, text: text }
+          @written_midi[:text].each do |name, text|
+            out << "  r.midi [\n" << text << "  ]#{name.nil? ? '' : ", input: #{name.inspect}"}\n"
+          end
+
+          g = gestures
+          kept = {}.compare_by_identity # (steps => their text; gestures the journal forgot go)
+          unless g.empty?
+            out << "  r.gestures [\n"
+            g.each do |name, epoch, pos, steps|
+              kept[steps] = @written_steps[steps] || ruby_value(steps)
+              out << "    [#{name.inspect}, #{epoch}, #{ruby_value(pos)}, #{kept[steps]}],\n"
+            end
+            out << "  ]\n"
+          end
+          @written_steps = kept
+        end
+      end
 
       # #save and #save_debug.
       def write_take(path, note, repo:, printed:)
