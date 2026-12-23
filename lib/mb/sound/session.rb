@@ -918,7 +918,7 @@ module MB
           end
           hold&.hold(c, -> { start_time ? @transport.position : launch_time(point, timeline_nodes, default: default) })
           end_cue_at_start(name, time) unless carried # (see Cue; a rebuild of the name isn't a launch: its cue plays on)
-          apply_route(routing, time: c.time) if routing
+          apply_route(routing, time: c.time, after: c) if routing
         }
 
         if @realtime

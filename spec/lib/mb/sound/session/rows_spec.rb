@@ -181,6 +181,96 @@ RSpec.describe(MB::Sound::Session::Rows, :aggregate_failures) do
     end
   end
 
+  # What the review of knobs-m6-cables-1 found.
+  describe 'while a line waits, and after it' do
+    # The track lines a save has.
+    def saved(s) = MB::Sound::GraphIO.dump(s.arrangement).lines.grep(/^(track|mute|feed)/).map { |l| l[/send: \{[^}]*\}|to: :\w+|^(mute|feed).*/] }
+
+    it 'saves what will play: a line that landed counts no more, a waiting mute or unwire does' do
+      s = session(send: { one: 0.5 })
+      left(s, 8000)
+      run(s, &again(send: { one: 0.25 }))
+      expect(saved(s)).to eq(['send: { one: 0.25 }'])
+      left(s, 110_000)
+      run(s) { feed :a, :one, 0.75; feed :a, :two, 1.0 }
+      expect(saved(s)).to eq(['send: { one: 0.75, two: 1.0 }'])
+      left(s, 800)
+      run(s) { mute :'a>two', at: :bar }
+      expect(saved(s)).to eq(['send: { one: 0.75, two: 1.0 }', 'mute :"a>two"'])
+      left(s, 110_000)
+      run(s) { at_bar(8) { unwire :'a>two' } }
+      left(s, 800_000)
+      expect(saved(s)).to eq(['send: { one: 0.75 }'])
+      run(s, &again(to: :one, send: { two: 0.25 })) # (waiting when the set is cleared)
+      run(s) { clear_set; bus(:one) { |x| x }; track(:a, seq(MB::Sound::C3).n1.loop) { |_c| 110.hz.sine } }
+      expect(saved(s)).to eq([nil])
+    end
+
+    it 'keeps a soloed track heard through the buses its line or a feed gives it' do
+      s = session
+      left(s, 8000)
+      run(s) { solo :a }
+      run(s, &again(to: :one))
+      expect(rms(left(s, 110_000)[-9600..])).to be_within(1e-3).of(DRY)
+      run(s) { feed :a, :two, 1.0 }
+      expect(rms(left(s, 19_200)[-9600..])).to be_within(1e-3).of(DRY * 0.5) # (inverted, plus half)
+    end
+
+    it 'takes a send out whatever turns its knob meanwhile, and gives its undone turns the same knob' do
+      s = session(send: { two: 0.5 })
+      left(s, 8000)
+      run(s) { snap :x; unwire :'a>two' }
+      run(s) { s.knobs[:'a>two']&.set(0.7, frame: s.frame) } # (a controller, on its way out)
+      expect(rms(left(s, 19_200)[-9600..])).to be_within(1e-3).of(DRY)
+      expect(s.routes[:a]).to eq(to: :master, send: {})
+      run(s) { undo }
+      left(s, 110_000)
+      run(s) { turn :'a>two', 1.0 }
+      left(s, 9600)
+      run(s) { unwire :'a>two' }
+      left(s, 9600)
+      2.times { run(s) { undo }; left(s, 110_000) }
+      expect(s.routes[:a][:send]).to eq(two: 0.5)
+    end
+
+    it 'goes on following a knob after a recall' do
+      s = session
+      run(s) { knob :space, 0.2, range: 0..1; feed :a, :two, :space }
+      left(s, 8000)
+      run(s) { snap :x; recall :x }
+      left(s, 9600)
+      run(s) { turn :space, 1.0 }
+      expect(rms(left(s, 19_200)[-9600..])).to be_within(1e-3).of(DRY * 1.5)
+    end
+
+    it 'leaves a send fed after the line as fed, and undo takes both back' do
+      s = session(send: { one: 0.25 })
+      left(s, 8000)
+      run(s, &again(send: { one: 0.25, two: 1.0 }))
+      left(s, 800)
+      run(s) { feed :a, :two, 0.5 }
+      left(s, 110_000)
+      expect(s.routes[:a][:send]).to eq(one: 0.25, two: 0.5)
+      2.times { run(s) { undo }; left(s, 110_000) }
+      expect(s.routes[:a][:send]).to eq(one: 0.25)
+      2.times { run(s) { redo! }; left(s, 110_000) }
+      expect(s.routes[:a][:send]).to eq(one: 0.25, two: 0.5)
+    end
+
+    it 'lets a bus feed go the other way once undone' do
+      s = session
+      left(s, 8000)
+      run(s) { feed :one, :two, 0.5 }
+      left(s, 9600)
+      run(s) { undo }
+      left(s, 110_000)
+      expect(s.bus_sends).to eq({})
+      run(s) { feed :two, :one, 0.5 }
+      left(s, 9600)
+      expect(s.bus_sends).to eq(two: { one: 0.5 })
+    end
+  end
+
   it 'moves a bus to another destination with a glide, with its new chain' do
     s = session(to: :one)
     left(s, 8000)

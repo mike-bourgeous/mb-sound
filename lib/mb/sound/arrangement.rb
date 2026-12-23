@@ -911,7 +911,7 @@ module MB
           @session.land_specs(c&.time, after: c)
           @session.note_undo_extra(self, before, undo_state)
           sound_change(tr.name, change.state)
-          @session.apply_route(change.routing, time: c&.time) if change.routing
+          @session.apply_route(change.routing, time: c&.time, after: c) if change.routing
         }
       end
 
@@ -942,8 +942,7 @@ module MB
           @session.land_specs(time, after: c)
           @session.note_undo_extra(self, before, undo_state)
           sound_change(tr.name, change.state)
-          # (last: a take from before routing waited for the bar has no landing for it)
-          @session.apply_route(change.routing, time: time) if change.routing
+          @session.apply_route(change.routing, time: time, after: c) if change.routing
         }
       end
 

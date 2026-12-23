@@ -122,7 +122,7 @@ module MB
           # makes them: Faders, a set document's knob line, a scene)
           spec = spec.merge(curve: :fader) if !spec.key?(:curve) && (!spec.empty? || !default.nil?) && Name[name].then { |nm| nm.level? || nm.auto? || nm.key? }
 
-          spec = spec.merge(curve: :send) if !spec.key?(:curve) && !spec.empty? && Name[name].send?
+          spec = spec.merge(curve: :send) if !spec.key?(:curve) && !spec.empty? && send_named(name)
 
           existing = own || line ? @knob_lock.synchronize { (own ? own.table : @knobs)[name] } : knob_named(name)
           if existing
@@ -796,6 +796,7 @@ module MB
             ))
           end
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          (row = send_named(k.name)) && keep_send(row.from, row.to, time) # (a line that waits leaves it so)
           # (as it is where the turn lands: a scheduled block that gives a
           # track house_bass, then turns its decay, 1.n8, means house_bass's)
           here = knob_at(k, time)
@@ -1038,6 +1039,9 @@ module MB
             frame = @landing_frame || @frame
             list = self.knobs
             list = list.slice(*only) if only
+            # (a send that follows a knob goes on following it: `recall` would
+            # cut it loose)
+            list = list.reject { |n, k| k.state_at(frame)[0] == :follow && send_named(n) } unless only
             values = list.transform_values { |k| st = k.state_at(frame); st[0] == :follow ? k.value : st[1] }
             @knob_lock.synchronize { @snapshots[name] = values.freeze }
           }

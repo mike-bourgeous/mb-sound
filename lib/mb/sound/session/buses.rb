@@ -84,7 +84,8 @@ module MB
         # A send around a change, for undo: its level knob's state (a
         # Knobs::KnobState) and mode (0.0 post-fader, 1.0 pre-fader, 2.0
         # pre-mute).
-        SendState = Struct.new(:level, :pre, keyword_init: true)
+        # +made+: true where the change made the send, whose undo takes it out.
+        SendState = Struct.new(:level, :pre, :made, keyword_init: true)
 
         # Defines (or redefines) bus +name+: its effect chain is built from
         # the block like a master chain (see Master#master: one parameter
@@ -173,24 +174,17 @@ module MB
         # pre-fader or pre-mute after the changes queued so far go under
         # +pre_send:+ or +pre_mute_send:+ (keys present only when used).
         def route_definitions
-          knobs = self.knobs
-          list = @mutex.synchronize { @routes.reject { |n, _| @buses.key?(n) } }
-          @queued_routes.each_key { |n| list[n] ||= plain_route(n) if queued_route(n) && !bus?(n) }
-          list.to_h { |n, r|
-            next [n, { to: nil, send: {}, trigger: true }] if r.trigger
+          names = @mutex.synchronize { @routes.keys | @queued_routes.keys }.reject { |n| bus?(n) }
+          names.filter_map { |n|
+            r = @mutex.synchronize { @routes[n] }
+            next [n, { to: nil, send: {}, trigger: true }] if r&.trigger
+            next if r.nil? && waiting_routes(n).empty?
 
-            # (what a line still waiting for its launch point asks for)
-            plan = queued_route(n)
-            h = { to: plan && plan.to != :keep ? plan.to : r.to, send: {} }
-            if plan&.sends
-              plan.sends.each { |b, (level, m)| (h[SEND_KEYWORDS[m.to_i]] ||= {})[b] = level.is_a?(GraphNode) ? knobs.key(ValueSource.knob_of(level) || level) || level : level }
-              next [n, h]
-            end
-            r.kept_sends.each do |row|
-              (h[send_keyword(row, queued: true)] ||= {})[row.to] = saved_level(row.level)
-            end
+            to, sends = coming_route(n) # (with what a line still waiting for its launch point asks for)
+            h = { to: to, send: {} }
+            sends.each { |b, (level, mode)| (h[SEND_KEYWORDS[mode.round.clamp(0, 2)]] ||= {})[b] = level }
             [n, h]
-          }
+          }.to_h
         end
 
         # True if player name +name+ is a trigger track (see #route's +trigger:+;
@@ -354,10 +348,13 @@ module MB
         # the Session knob it follows, or the node.
         def saved_level(k)
           mode, v = k.queued_state
-          return v if mode == :hold
+          mode == :hold ? v : saved_follow(v)
+        end
 
-          v = ValueSource.knob_of(v) || v
-          knobs.key(v) || v
+        # What a send following +node+ saves: a Session knob's name, or it.
+        def saved_follow(node)
+          node = ValueSource.knob_of(node) || node
+          knobs.key(node) || node
         end
 
         # Changes the send from player name +name+ to bus +bus+ to +value+
@@ -412,10 +409,13 @@ module MB
           data.merge!(turn_data(value, over, curve)) unless value.nil?
           data[:from] = from if from
           data[:pre] = pre unless pre.nil?
+          keep_send(name, bus, time)
           change(:send, name, time, data: data) { |t|
             frame = @landing_frame || @frame
             row = send_row(name, bus) or next # (a new line for the track may have taken it out meanwhile)
-            row.ends = false
+            row.gate&.set(1.0, frame: frame) if row.ends
+            row.ends = row.made = false
+            solo_rows
             apply_turn(row.level, value, frame, t, over: over, curve: curve, smooth: smooth, from: from) unless value.nil?
             m = row.point ||= (tap_knob(name, bus, 0.0) if pre)
             m.set(FEED_MODES[pre], frame: frame, smooth: smooth) if m && !pre.nil?
@@ -1649,7 +1649,7 @@ module MB
           case c.kind
           when :bus then BusSubject.new(c.subject)
           when :send then SendSubject.new(c.subject, c.entry.data[:bus])
-          when :route then Rows::RouteSubject.new(c.subject)
+          when :route, :send_row then Rows::RouteSubject.new(c.subject)
           end
         end
 
@@ -1678,20 +1678,26 @@ module MB
           return nil unless row
           frame = @landing_frame || @frame
           mode, value = row.level.state_at(frame)
-          SendState.new(level: Knobs::KnobState.new(mode: mode, value: value), pre: row.point ? row.point.state_at(frame)[1].to_f : 0.0)
+          SendState.new(level: Knobs::KnobState.new(mode: mode, value: value), pre: row.point ? row.point.state_at(frame)[1].to_f : 0.0, made: row.made)
         end
 
         # Puts a send level and mode back to before +original+ at +time+.
         def restore_send_change(subject, original, time)
           state = original.before
-          # (a mode knob to switch back with, made before the change lands)
+          unkeep_send(subject.name, subject.bus)
           change(:send, subject.name, time, data: { bus: subject.bus }, undoes: original.seq) { |t|
-            row = state && send_row(subject.name, subject.bus) or next
             frame = @landing_frame || @frame
-            row.ends = false
+            if state.nil? || state.made
+              (row = @mutex.synchronize { @routes[subject.name]&.row_to(subject.bus) }) && end_send(row, frame)
+              next
+            end
+            row = send_row(subject.name, subject.bus) or next
+            row.gate&.set(1.0, frame: frame) if row.ends
+            row.ends = row.made = false
             set_row_level(row.level, state.level, frame: frame, time: t)
             row.point ||= tap_knob(subject.name, subject.bus, 0.0) if state.pre > 0
             row.point&.set(state.pre, frame: frame)
+            solo_rows
           }
         end
       end

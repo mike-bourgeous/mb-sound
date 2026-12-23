@@ -484,7 +484,6 @@ module MB
           # names, Session::Knobs#knob, so their lines stay as they were)
           nm = Session::Name[knob.name]
           parts.delete('curve: :fader') if nm.level? || nm.auto? || nm.key?
-          parts.delete('curve: :send') if nm.send?
           desc = @params.dig(knob.name, :description) || spec.param.description
           parts << "description: #{writer.literal(desc)}" if desc
           parts << "written: #{writer.literal(written)}" unless written.nil?

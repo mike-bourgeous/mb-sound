@@ -191,6 +191,8 @@ module MB
         def note_change(session, change)
           take, line = Session.context&.take_line
           return unless line && take.session_ok?(session)
+          return if change.kind == :route # (it lands with the change before it: Session::Rows#apply_route)
+
           land = change.lands&.pos
           if change.entry&.data&.[](:gesture)
             # A live gesture's turn (a held key; Session::Knobs#preview_turn)

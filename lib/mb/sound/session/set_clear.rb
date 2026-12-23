@@ -26,7 +26,7 @@ module MB
         SetState = Data.define(
           :arrangement, :names, :knobs, :containers, :container_tracks, :snapshots, :racks, :markers, :metadata, :clocks,
           :muted, :soloed, :mute_groups,
-          :buses, :bus_defs, :routes, :trigger_routes, :trigger_shapes, :send_knobs,
+          :buses, :bus_defs, :routes, :trigger_routes, :trigger_shapes, :send_knobs, :dropped_sends,
           :master_block, :master_preset
         )
 
@@ -188,7 +188,7 @@ module MB
               markers: @markers, metadata: @metadata, clocks: @clocks,
               muted: @muted, soloed: @soloed, mute_groups: @mute_groups,
               buses: @buses, bus_defs: @bus_defs, routes: @routes, trigger_routes: @trigger_routes,
-              trigger_shapes: @trigger_shapes, send_knobs: @send_knobs,
+              trigger_shapes: @trigger_shapes, send_knobs: @send_knobs, dropped_sends: @dropped_sends,
               master_block: @master_block, master_preset: @master_preset
             )
           }
@@ -221,7 +221,7 @@ module MB
             arrangement: Arrangement.new(self), names: Names.new(self), knobs: {}, containers: {}, container_tracks: ::Set.new, snapshots: {}, racks: Racks.new(self),
             markers: nil, metadata: Meta::Store.new, clocks: {},
             muted: ::Set.new, soloed: ::Set.new, mute_groups: {},
-            buses: {}, bus_defs: {}, routes: {}, trigger_routes: false, trigger_shapes: {}, send_knobs: [],
+            buses: {}, bus_defs: {}, routes: {}, trigger_routes: false, trigger_shapes: {}, send_knobs: [], dropped_sends: {},
             master_block: nil, master_preset: nil
           )
         end
@@ -255,6 +255,8 @@ module MB
               @trigger_routes = state.trigger_routes
               @trigger_shapes = state.trigger_shapes
               @send_knobs = state.send_knobs
+              @dropped_sends = state.dropped_sends
+              @queued_routes = {}
               @bus_order = nil
             }
           }

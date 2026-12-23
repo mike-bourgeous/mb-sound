@@ -533,7 +533,7 @@ module MB
               "feed #{name.inspect}, #{bus.inspect}, #{lit(v)}"
             }
           }
-          feeds + @session.send_names(muted: true).reject { |n| left_out?(n.name.split('>').first.to_sym) }.map { |n| "mute #{n.inspect}" }
+          feeds + @session.coming_mutes.reject { |n| left_out?(n.name.split('>').first.to_sym) }.map { |n| "mute #{n.inspect}" }
         end
 
         # Track +name+'s level and pan as its line's options (format 21,

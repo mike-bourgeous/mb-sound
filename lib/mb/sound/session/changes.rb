@@ -161,14 +161,14 @@ module MB
 
           context = Session.context
           performing = context&.perform_session.equal?(self) # (a take replay or undo of this Session)
-          queue = performing ? context.forced : nil
+          # (a track line's routing lands with the change it follows: takes have
+          # no landing of its own, see Take.note_change)
+          queue = performing && kind != :route ? context.forced : nil
           if queue
             forced = queue.shift
             if forced.nil?
-              # (a :route comes last in its line and lands with the rest of it:
-              # takes from before it was a change of its own say nothing of it)
-              warn "Replay: #{kind} #{subject.inspect} wasn't in the take; it lands where it resolves now" unless queue.warned || kind == :route
-              queue.warned = true unless kind == :route
+              warn "Replay: #{kind} #{subject.inspect} wasn't in the take; it lands where it resolves now" unless queue.warned
+              queue.warned = true
             elsif forced.is_a?(Array)
               # Landed at forced[0] for an earlier time forced[1] (e.g. a
               # track with lead: launched now): the action gets the
