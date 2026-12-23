@@ -130,9 +130,32 @@ module MB
 
         def init_rows
           @routes = {}
+          @read_rows = {} # { reader => [Row, ...] }
           @gliding_rows = ::Set.new # (the names #settle_rows looks at)
           @route_steps = {}
           @queued_routes = {} # { name => [Change, RoutePlan] }: the last asked for
+        end
+
+        # The rows of graphs that read a container by name (`duck(:drums, only:
+        # :kick)`, `bus(:verb)`; GraphNode::BusTap): from what they read to the
+        # track, bus, or :master whose graph reads it, +point+ the node inside it
+        # (nil for its whole sound).  They carry no level: the reader has its own.
+        def read_rows = @read_rows.values.flatten(1)
+
+        # Adds the row by which +to+'s graph reads +from+ (its node +only+);
+        # returns it, or nil where there was one.
+        def add_read(from, to, only)
+          list = @read_rows[to] || []
+          return nil if list.any? { |r| r.from == from && r.point == only }
+
+          row = Row.new(from: from, to: to, point: only)
+          @read_rows[to] = list + [row]
+          row
+        end
+
+        def remove_read(row)
+          list = @read_rows[row.to].reject { |r| r.equal?(row) }
+          list.empty? ? @read_rows.delete(row.to) : @read_rows[row.to] = list
         end
 
         # (the same object each time: #note_undo_extra finds it by identity)

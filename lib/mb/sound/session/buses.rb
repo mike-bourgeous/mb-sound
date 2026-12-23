@@ -143,7 +143,7 @@ module MB
         end
 
         # The buses: a Hash from name to a description, e.g.
-        # "verb: reverb (to master)" (noting sleep and mutes).
+        # "verb: reverb (to master)" (noting its sends, sleep, and mutes).
         def bus_info
           list = @mutex.synchronize { @buses.values }
           list.to_h { |b|
@@ -152,7 +152,8 @@ module MB
             state += ', muted' if muted?(b.name)
             late = b.chains.last&.latency.to_i
             state += ", #{late} frames late" if late > 0
-            [b.name, "#{desc} (to #{bus_out(b.name) || :master}#{state})"]
+            sends = (@mutex.synchronize { @routes[b.name] }&.kept_sends || []).map { |row| ", #{row.to} at #{row.muted? ? 'off' : "#{level_db(row.level.value).db_value} dB"}" }.join
+            [b.name, "#{desc} (to #{bus_out(b.name) || :master}#{sends}#{state})"]
           }
         end
 
@@ -220,7 +221,7 @@ module MB
         def bus_readers_of
           out = Hash.new { |h, k| h[k] = [] }
           @mutex.synchronize {
-            @bus_readers.each { |owner, keys| keys.each { |k| out[k.is_a?(Array) ? k[0] : k] |= [owner] } }
+            read_rows.each { |row| out[row.from] |= [row.to] }
           }
           out.default_proc = nil
           out
@@ -497,7 +498,6 @@ module MB
           @trigger_routes = false
           @trigger_shapes = {}
           @bus_order = nil
-          @bus_readers = Hash.new { |h, k| h[k] = ::Set.new }
           @bus_only = Hash.new { |h, k| h[k] = ::Set.new }
           @bus_spied = {}.compare_by_identity
           @bus_only_missing = ::Set.new # ([name, only] warned as missing; see #attach_bus_spies)
@@ -526,7 +526,7 @@ module MB
         # True if anything needs the routed render (buses, or graphs that
         # read players or buses).
         def routed?
-          !@buses.empty? || !@bus_readers.empty? || @trigger_routes
+          !@buses.empty? || !@read_rows.empty? || @trigger_routes
         end
 
         # Raises unless +name+ is a bus.
@@ -627,17 +627,15 @@ module MB
           added = []
           @mutex.synchronize {
             taps.each do |t|
-              key = t.only ? [t.source_name, t.only] : t.source_name
-              added << key unless @bus_readers[owner].include?(key)
-              @bus_readers[owner] << key
+              added << add_read(t.source_name, owner, t.only)
               @bus_only[t.source_name] << t.only if t.only
             end
             @bus_order = nil
           }
 
           unless owner == :master || bus_acyclic?
-            @mutex.synchronize { added.each { |k| @bus_readers[owner].delete(k) }; @bus_readers.delete(owner) if @bus_readers[owner].empty?; @bus_order = nil }
-            return !!MB::Sound.live_error(ArgumentError.new("#{owner.inspect} reads #{added.map { |k| k.is_a?(Array) ? k[0] : k }.uniq.map(&:inspect).join(', ')}, which #{added.length == 1 ? 'depends' : 'depend'} on #{owner.inspect} (a loop)"))
+            @mutex.synchronize { added.compact.each { |row| remove_read(row) }; @bus_order = nil }
+            return !!MB::Sound.live_error(ArgumentError.new("#{owner.inspect} reads #{(sources = added.compact.map(&:from).uniq).map(&:inspect).join(', ')}, which #{sources.length == 1 ? 'depends' : 'depend'} on #{owner.inspect} (a loop)"))
           end
 
           # Graphs already playing under a name an `only:` reader names
@@ -854,11 +852,7 @@ module MB
         # into buses, buses into buses, sources into their readers).
         def bus_edges(except: nil)
           edges = @routes.flat_map { |name, r| name == except ? [] : r.edges }
-          @bus_readers.each do |owner, keys|
-            next if owner == :master
-            keys.each { |k| edges << [k.is_a?(Array) ? k[0] : k, owner] }
-          end
-          edges
+          edges + read_rows.filter_map { |row| [row.from, row.to] unless row.to == :master }
         end
 
         # True if the routing graph has no loop.
@@ -977,17 +971,15 @@ module MB
           end
           # (readers change only with the routing, which makes new ranks)
           unless @bus_tapped_for.equal?(ranks)
-            @bus_tapped = @mutex.synchronize { @bus_readers.each_value.flat_map(&:to_a).to_set }
+            @bus_tapped = @mutex.synchronize { read_rows.to_set { |row| row.point ? [row.from, row.point] : row.from } }
             @bus_sources = @bus_tapped.to_set { |k| k.is_a?(Array) ? k[0] : k }
             # (who reads each source, for #bus_read_from)
             @bus_always_read = ::Set.new
             @bus_owners_of = {}
             @mutex.synchronize {
-              @bus_readers.each do |owner, keys|
-                always = owner == :master || @buses.key?(owner)
-                keys.each do |k|
-                  src = k.is_a?(Array) ? k[0] : k
-                  always ? @bus_always_read << src : (@bus_owners_of[src] ||= []) << owner
+              read_rows.each do |row|
+                if row.to == :master || @buses.key?(row.to) then @bus_always_read << row.from
+                else (@bus_owners_of[row.from] ||= []) << row.to
                 end
               end
             }

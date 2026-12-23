@@ -113,6 +113,7 @@ RSpec.describe(MB::Sound::Session::Rows, :aggregate_failures) do
     expect(rms(x[-9600..])).to be_within(1e-3).of(alone * 1.5) # (it did nothing: every bus went to its to: alone)
     expect(step(x)).to be < 0.03
     expect(s.bus_sends).to eq(one: { two: 1.0 })
+    expect(s.bus_info[:one]).to match(/\(to master, two at 0\.0 dB\)/)
     expect { run(s) { feed :two, :one, 0.5 } }.to raise_error(ArgumentError, /would make a loop/)
     expect { run(s) { feed :one, :two, 0.5, pre: true } }.to raise_error(ArgumentError, /is a bus: it has no fader/)
     run(s) { undo } # (at the next bar)
