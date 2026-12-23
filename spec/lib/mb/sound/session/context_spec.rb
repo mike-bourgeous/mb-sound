@@ -57,6 +57,8 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_recipe: 'GraphNode::Recipe recording state',
     mb_sound_plan_change_kind: 'Plan.changes_as: what the graph changes made in its block mean to the plans that run (a cable\'s: they follow it, or gather new inputs)',
     mb_sound_quiet_seconds: 'DelayMethods.quiet_seconds: no deprecation warning',
+    mb_sound_knobs_as_edited: 'GraphNode::Knob.as_edited: a save or print reads the edits COMPARE put aside',
+    mb_sound_comparing: 'SoundEdits#set_edit: COMPARE turns a build knob itself, which is no turn of his',
     mb_sound_quiet_levels: 'Decibels.quietly: no above-full-scale warnings',
     mb_sound_mastering: 'Mastering.building: trims and captured presets',
     mb_sound_knob_landings: 'Arrangement::TrackKnobs.deferring: knob values an instrument change turns at its launch point',

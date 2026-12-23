@@ -409,7 +409,13 @@ module MB
         # DumpError (tables) or keep their paths (file names).  +stand_ins+
         # (racks only) are options for the rack's stand-in build (see
         # Rack#build_on_stand_ins and Session::MasterRack).
-        def dump(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil)
+        #
+        # Knobs that COMPARE has at their definition are written as the
+        # edits it put aside (GraphNode::Knob.as_edited): a save keeps what
+        # was made, not what is listened to just then.
+        def dump(graph, **options) = GraphNode::Knob.as_edited { dump_text(graph, **options) }
+
+        private def dump_text(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil)
           # (values that set a set up save as that set: Tracker::Set)
           graph = graph.to_arrangement if graph.respond_to?(:to_arrangement)
           if graph.is_a?(Rack)

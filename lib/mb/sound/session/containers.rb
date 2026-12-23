@@ -125,6 +125,8 @@ module MB
           @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted as they built; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
+          @voiced = nil # (the knobs the voices of the build read directly: #voiced?)
+          @last_voiced = nil
           @comparing = nil
           @lanes_from = nil # (#adopt_lane)
           @cables = []
@@ -212,6 +214,9 @@ module MB
           @same_sound = false
         end
 
+        # True inside #same_sound.
+        def same_sound? = @same_sound
+
         # Prints a Rerun's lines at the console (dim live; plain in
         # scripts), if it has any.
         def self.say(rerun)
@@ -270,7 +275,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec] if c.container.equal?(self)
             end
-            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
+            { seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
           }
         end
 
@@ -278,6 +283,7 @@ module MB
         def restore_sound(state)
           @lock.synchronize {
             @last_seen = state[:seen]
+            @last_voiced = state[:voiced]
             @entries = state[:entries].transform_values { |e, kind, knob, declaration|
               e.kind = kind
               e.knob = knob
@@ -323,6 +329,7 @@ module MB
           @lock.synchronize {
             @prior = prior
             @seen = []
+            @voiced = nil
             @overrides = {}
             @late = {}
             @made = {}
@@ -355,6 +362,7 @@ module MB
           missed = late = held = have = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
+            @last_voiced = @voiced if @seen
             @seen = nil
             missed = @overrides.reject { |_, o| o[:used] }
             late = @late || {}
@@ -555,6 +563,7 @@ module MB
         # (a re-run, a new instrument with the same parameter), before its
         # plans install.
         def wire_member_cables(synth, idx, order)
+          voiced = @lock.synchronize { @voiced ||= {}.compare_by_identity }
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
 
@@ -562,6 +571,7 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
+              voiced[kn] = true
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
               waiting = kn.waiting_cables
               # (one that lands meanwhile is attached by now)
@@ -573,6 +583,13 @@ module MB
             end
           end
         end
+
+        # False if no voice of the latest build reads knob +k+ directly, so
+        # that a per-note cable on it moves nothing there and can't be wired
+        # again (Session#wire_member): the knob is in the instrument's
+        # arithmetic, `param(:cutoff) * 2`.  True too for a build whose
+        # voices this container didn't adopt.
+        def voiced?(k) = @last_voiced.nil? || @last_voiced.key?(k)
 
         # The Synths whose lanes this container adopted (live ones and
         # older builds still alive).
@@ -915,7 +932,11 @@ module MB
         # `track :lead, L.inst.acid` the cells jungle_keys had made, its
         # `lead/env/attack` among them, kept their values: "This is not
         # the acid instrument's default settings".)
-        def reset!
+        #
+        # +back+ are the knobs COMPARE had, put back just before
+        # (Session#end_comparing), which may be on their way yet.
+        def reset!(back = nil)
+          back ||= @same_sound ? [] : @session.end_comparing(self, knobs)
           seen = @lock.synchronize { @legacy = false; @last_seen.to_set }
           turns = []
           entries.each_value do |e|
@@ -925,15 +946,16 @@ module MB
             c.written = c.next_written unless c.next_written.nil?
             c.defined = c.written
             c.next_written = nil
-            next if c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
+            # (the sound under the name it was saved as: edits inside it
+            # play on, as the save says)
+            next if @same_sound || c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
             next unless c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric)
             # (the knob's range widened to hold the new instrument's number;
             # live knobs M3b)
             fit!(k, c.written)
-            next if same?(sound_value(k), c.written)
+            next if !back.include?(k) && same?(sound_value(k), c.written)
             turns << [k, c.written]
           end
-          comparing.clear
           prune(seen)
           Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
         end
@@ -941,7 +963,7 @@ module MB
         # The value knob +k+ has in the sound the next line changes: the one
         # a line before it queued to land with its own, else its latest.
         def sound_value(k)
-          @session.landing_turn(k)&.first || k.latest_value
+          @session.landing_turn(k)&.first || GraphNode::Knob.as_edited { k.latest_value }
         end
 
         # Forgets the routes the latest build (its paths +seen+) doesn't

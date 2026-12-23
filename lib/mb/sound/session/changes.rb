@@ -209,6 +209,7 @@ module MB
               lands: stamp(time.nil? || time < pos ? pos : time),
               status: :queued, source: source, line: line, data: data.freeze, undoes: undoes
             ))
+            note_turned(c)
             c.under = waiting_restores(cable_undo_subject(c)) if SoundEdits::CABLE_KINDS.include?(kind)
 
             now = (time.nil? || time <= pos) && !hold && !behind && !held?(c)

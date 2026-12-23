@@ -112,8 +112,11 @@ module MB
           st = GraphNode::Recipe.state
           seeded = st.seeded
           st.seeded = 0
-          MB::Sound.keeping_random_state do
-            Session.with_context(session: @session) { yield }
+          # (what COMPARE has aside is what was made: Knob.as_edited)
+          GraphNode::Knob.as_edited do
+            MB::Sound.keeping_random_state do
+              Session.with_context(session: @session) { yield }
+            end
           end
         ensure
           st.seeded = seeded if st
@@ -625,7 +628,7 @@ module MB
           wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
           header = @knobs.each_value.reject { |k| k.cable_amount && default_amount?(k) }.map { |k| k.name.inspect }
           rows = @cable_rows.printed(wires, before + after + clocks + header + wires.code).select(&mine)
-          wires.unsaved.each { |path, why| @warnings << "cable #{path.inspect} isn't saved: its source has no Ruby a set can load (#{why})" }
+          wires.unsaved.each { |path, why| @warnings << "cable #{path.inspect} isn't saved: #{why}" }
           wires.named([*before[0...above], *wires.variables, *before[above..], *wires.lines(rows), *after])
         end
 
