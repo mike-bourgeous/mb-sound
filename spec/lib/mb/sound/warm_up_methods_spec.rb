@@ -63,6 +63,25 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
     expect(sessions[0].frame).to be > 100 * 256
   end
 
+  # (dropouts-real-1: the first instrument put on an armed track, a
+  # generator over a playing clip, and a cable to a sleeping voice compiled
+  # 730, 390, and 340 blocks where they landed)
+  it 'plays voices with plans off, new clips on a playing track, and cables in a closed sandbox, printing nothing' do
+    plans = []
+    allow_any_instance_of(MB::Sound::Synth).to receive(:sample).and_wrap_original { |m, *a| plans << MB::Sound::Plan.enabled; m.call(*a) }
+    sessions = []
+    allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |s| sessions << s } }
+    was = MB::Sound::Plan.enabled
+    expect { MB::Sound.send(:warm_up_changes, 256) }.not_to output.to_stdout
+    expect(MB::Sound::Plan.enabled).to eq(was)
+    expect(plans.first(60)).to all(eq(false))
+    expect(sessions.length).to eq(1)
+    expect(sessions[0]).to be_closed
+    kinds = sessions[0].journal.changes.map(&:kind).tally
+    expect(kinds[:swap]).to eq(2 * MB::Sound::WarmUpMethods::CHANGE_ROUNDS), kinds.inspect
+    expect(kinds[:wire_param]).to eq(2 * MB::Sound::WarmUpMethods::CHANGE_ROUNDS), kinds.inspect
+  end
+
   # (fixes-22: a fresh console's first live buffer compiled these on the
   # render thread, 18-26 ms against the 11 ms :low queue)
   it 'runs the live output stages (safety limiter, monitor trim, fades) in closed offline Sessions' do
