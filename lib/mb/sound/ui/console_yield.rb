@@ -2,7 +2,7 @@ module MB
   module Sound
     module UI
       # The console's thread hands the GVL to the live render thread while
-      # a line is being typed, and while it runs (ux-friction-12; the maintainer, natively on
+      # a line is being typed (ux-friction-12; the maintainer, natively on
       # macOS at `latency :low`: "typing causes xruns, but the 8 parallel
       # rspec in another tab does not").  Each key runs Reline's editing
       # and redraw, Pry's syntax highlighting of the whole line, and, on
@@ -15,24 +15,19 @@ module MB
       # prompt to Enter) runs in Internal.yielding_to_render: a yielder
       # gives the GVL up at its next interrupt check once the render thread
       # waits for it, and a thread switch changes nothing it computes.
-      # Pry#eval (the line's hooks, evaluation, and printed result) yields
-      # too, since typed-lines-1: a line that builds a sound (`track`, `fx`)
-      # runs 0.1-0.4 s of Ruby, and one that changed a single number dropped
-      # audio on `latency :default` where the render thread had to wait for
-      # it.  The line returns later by what the render thread took.
-      #
-      # MB_SOUND_CONSOLE_YIELD: unset or `all`, both; `typing`, only while a
-      # line is typed, as before; `0`, neither.  .install! is idempotent
-      # (bin/sound.rb, and Tiles before it hosts a REPL).
+      # Evaluating the line does not yield by default (the maintainer's
+      # call: his lines run there); MB_SOUND_CONSOLE_YIELD=all also wraps
+      # Pry#eval (the line's hooks, evaluation, and printed result), for
+      # measuring.  .install! is idempotent (bin/sound.rb, and Tiles before
+      # it hosts a REPL); MB_SOUND_CONSOLE_YIELD=0 leaves it out.
       module ConsoleYield
         # True unless MB_SOUND_CONSOLE_YIELD=0.
         def self.enabled?(env = ENV) = env['MB_SOUND_CONSOLE_YIELD'] != '0'
 
-        # True unless MB_SOUND_CONSOLE_YIELD is `typing` or 0: evaluating
-        # lines yields too.
-        def self.evaluation?(env = ENV) = !%w[0 typing].include?(env['MB_SOUND_CONSOLE_YIELD'])
+        # True with MB_SOUND_CONSOLE_YIELD=all: evaluating lines yields too.
+        def self.evaluation?(env = ENV) = env['MB_SOUND_CONSOLE_YIELD'] == 'all'
 
-        # Prepended to Pry with .evaluation?.
+        # Prepended to Pry with MB_SOUND_CONSOLE_YIELD=all.
         module Evaluation
           def eval(*args, **kwargs, &block)
             Internal.yielding_to_render { super }

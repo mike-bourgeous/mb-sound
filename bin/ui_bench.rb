@@ -32,7 +32,7 @@
 #     bin/ui_bench.rb -S tiles --sink throttle --bps 200000
 #     bin/ui_bench.rb -S tiles,plot --size 40x140 -j /tmp/ui_bench.json
 #     bin/ui_bench.rb -S tiles -L low                   # 256-frame writes (the :low profile)
-#     bin/ui_bench.rb --take tmp/takes/take_x.rb --arms 0,typing,on --rounds 2   # a take typed into real consoles, per arm
+#     bin/ui_bench.rb --take tmp/takes/take_x.rb --arms 0,on,all --rounds 2   # a take typed into real consoles, per arm
 #
 # Runs the same on the Mac container (it prints the machine it ran on).
 
@@ -637,7 +637,7 @@ module MB::Sound
       pace: [nil, 'The painter\'s pacing (ui.pace): terminal (the default: frame writes spaced for the --present terminal\'s short timer) or exact', Symbol],
       quiet_header: [false, 'Skip the header line (one scenario of a multi-scenario run)'],
       take: [nil, 'Replay a saved take in real consoles instead of a scenario: its lines typed into bin/sound.rb on a pty at their times, at a typing pace, with the dropout probe on (MB::Sound::Take::ConsoleReplay)', String],
-      arms: ['on', 'With --take: the arms, comma-separated: MB_SOUND_CONSOLE_YIELD values (0, typing, on = unset) or NAME=VALUE settings, joined by + (e.g. 0,typing,on or on,MB_SOUND_YJIT=0,on+RUBY_THREAD_TIMESLICE=4)', String],
+      arms: ['on', 'With --take: the arms, comma-separated: MB_SOUND_CONSOLE_YIELD values (0, on = unset, all) or NAME=VALUE settings, joined by + (e.g. 0,on,all or on,MB_SOUND_YJIT=0,all+RUBY_THREAD_TIMESLICE=4)', String],
       rounds: [1, 'With --take: runs per arm, alternating (A B C A B C)', 1..100],
       output: [:default, 'With --take: the console\'s output: default (the sound card natively), null, or null_device (the real DeviceOutput on miniaudio\'s null card: a container\'s sound card)', Symbol],
       out: [nil, 'With --take: the folder for the runs\' files (default: tmp/console_replay/<time> of the main checkout, or under $MB_SOUND_CHECKOUT_TMP)', String],
