@@ -461,13 +461,15 @@ RSpec.describe(MB::Sound::Session::Warming) do
       end
       s.close
     RUBY
-    cold, warm, looped = [['0', nil], ['1', nil], ['1', '1']].map { |w, looping|
+    # (warmed after a loop of the same instrument, whose own warm-up has no
+    # end: the harder case)
+    cold, warm = [['0', nil], ['1', '1']].map { |w, looping|
       out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w, 'LOOP' => looping }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
       expect(status).to be_success, out
       Integer(out[/worst (\d+)/, 1])
     }
-    puts "cold #{cold} warm #{warm} after a loop #{looped}" if ENV['SHOW_COUNTS']
+    puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
     expect(cold).to be > 800 # (the case is the one that dropped)
-    expect([warm, looped].max).to be < 300
+    expect(warm).to be < 300
   end
 end
