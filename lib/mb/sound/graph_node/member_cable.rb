@@ -155,6 +155,8 @@ module MB
             velocity: :velocity, keytrack: :keytrack, key: :keytrack, aftertouch: :aftertouch, pressure: :aftertouch,
           }.freeze
 
+          include Printed
+
           attr_reader :name, :word, :amount, :curve, :knob
           attr_accessor :defined, :wired
 
@@ -222,7 +224,7 @@ module MB
           end
 
           # The source as code (`ruby :lead` prints `wire ..., :velocity, ...`).
-          def source_text = @word.inspect
+          def source_ruby = @word.inspect
 
           def attached? = !@lanes.nil?
 

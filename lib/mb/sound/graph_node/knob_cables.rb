@@ -24,14 +24,17 @@ module MB
         # +defined+ is true once it is part of the sound's definition
         # (`update!`; a cable written in code is a map node instead).
         class Cable
-          attr_reader :name, :source, :amount, :curve
+          # +given+ is the source as the `wire` line gave it (+source+ is a
+          # branch of it, resampled to the knob's rate where that differs).
+          attr_reader :name, :source, :given, :amount, :curve
           # +wired+ is its number in the order its knob's cables were wired,
           # +knob+ the knob it is on.
           attr_accessor :defined, :wired, :knob
 
-          def initialize(name:, source:, amount:, curve:, defined: false)
+          def initialize(name:, source:, amount:, curve:, defined: false, given: source)
             @name = name.to_sym
             @source = source.get_sampler
+            @given = given
             @amount = amount
             @curve = curve
             @defined = defined
@@ -51,6 +54,7 @@ module MB
             Knob.cable_changes += 1
             @on = !!v
             @target = @on ? 1.0 : 0.0
+            @level = @target if @buf.nil? # (not heard yet, as a set's muted cable: nothing to fade from)
           end
 
           # True while `mute` holds it off (see Session#cable_on).
@@ -143,6 +147,14 @@ module MB
           # reader the same (Knob::MemberCable moves each member's).
           def member? = false
 
+          # It has no lanes to build before it lands or to let go of
+          # (MemberCable#prepare!, #cancel!).
+          def attached? = true
+          def cancel! = self
+
+          # What the text of it says (Session::WireText::Row).
+          def source_ruby = @given
+
           # The amount in its units ("1.0 oct", "3.0 dB", "800.0").
           def amount_text
             n = Knob.number(amount_value)
@@ -157,6 +169,38 @@ module MB
             "#{@name} #{amount_text}#{@muted ? ' (muted)' : (@on ? '' : ' (off)')}"
           end
         end
+
+        # What a cable of either kind says of itself as text.
+        module Printed
+          # The cable on +knob+ as a row of the patch (Session::WireText),
+          # +muted+ or not; +number+ counts it among those of its word, for
+          # another name than it has.
+          def row(knob, muted: muted?, number: name_parts[1])
+            path = ->(i) { Session::Name.join(knob.name, i == 0 ? name_parts[0] : "#{name_parts[0]}[#{i}]") }
+            Session::WireText::Row.new(to: knob.name, path: path.(number), source: source_ruby, amount: amount_ruby, muted: muted, after: (0...number).map(&path))
+          end
+
+          # The word of its name and its number among the knob's cables of
+          # that word: ["key", 1] for key[1].
+          def name_parts
+            word, n = @name.to_s.match(/\A(.*?)(?:\[(\d+)\])?\z/).captures
+            [word, n.to_i]
+          end
+
+          # The amount as Ruby in its units ("1.0.oct", "-6.0.db", "800.0").
+          # One that follows a node is its knob's default, as a set's `knob`
+          # line has it: the follow is a `turn` line of its own.
+          def amount_ruby
+            v = @amount.is_a?(Knob) && @amount.follow_source ? Param.magnitude(@amount.spec.default) : amount_value
+            n = RubyValue.number(v)
+            case @curve
+            when :pitch then "#{n}.oct"
+            when :db then "#{n}.db"
+            else n
+            end
+          end
+        end
+        Cable.include(Printed)
 
         # The knob's live cables (see Cable), in the order they were wired.
         def cables
