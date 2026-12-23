@@ -56,8 +56,16 @@ module MB
       # L.inst.tine_piano, fx: L.fx.reverb.hall`, a chain `fx: [:juno1,
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
-      def track(name, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
+      #
+      # (A trial: with Session::Container::Run.enabled, `track` alone stands
+      # for the voice in a `wire` line's source: `wire :"lead/cutoff",
+      # track.hz.lfo, 1.oct` gives every voice an LFO of its own.)
+      def track(name = nil, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
                 clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, **others, &patch)
+        if name.nil?
+          return Session::Container::PerVoice.new if Session::Container::Run.enabled && patch.nil?
+          raise ArgumentError, 'track takes a name (track :lead, ...)'
+        end
         session = Session.current
         # (track-strip-2: `track :pad, ..., gain: -6.db` and other guesses
         # say which keyword works)

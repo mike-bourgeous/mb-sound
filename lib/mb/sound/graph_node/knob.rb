@@ -391,6 +391,27 @@ module MB
             @steady_value = nil
             @by_name = nil # (#by_name!)
             @leaving = nil # (#go_on_to: [the knob before, the frame it left, the glide's frames])
+            @home = nil
+            @home_knob = nil # (@home's own copy of the knob, once read there)
+          end
+
+          # The voice this reader is in (Session::Container::Voice), whose own
+          # copy of the knob it reads while the voice holds a source on it.
+          attr_reader :home
+
+          def home=(voice)
+            @home = voice
+            @home_knob = nil
+          end
+
+          # The voice's copy of the knob, or nil where it reads the knob
+          # itself.
+          private def voice_knob
+            return @home_knob = nil unless @home && @knob.in_voices? && !@by_name
+            @home_knob ||= begin
+              @clock = nil # (its frames are the voice's from here)
+              @home.knob_here(@knob)
+            end
           end
 
           def sample(count)
@@ -438,7 +459,7 @@ module MB
           end
 
           private def sample_at_rate(count)
-            n = [(count * @knob.sample_rate / @rate).round, 1].max
+            n = [(count * (voice_knob || @knob).sample_rate / @rate).round, 1].max
             v = read_knob(next_frame_for(n), n)
             unless v.is_a?(Numo::NArray)
               @held = v.to_f
@@ -668,6 +689,7 @@ module MB
           # The knob's values for frames [+f+, +f+ + +count+), or those of the
           # one before it up to the frame it left (#go_on_to).
           def read_knob(f, count)
+            return @home_knob.read(f, count) if @home_knob
             return @knob.read(f, count) unless @leaving
 
             old, at, glide = @leaving
@@ -698,7 +720,7 @@ module MB
           # where they fall asleep), or this reader's own count outside a
           # Session.
           def next_frame_for(count)
-            c = @knob.clock_frame
+            c = @home && voice_knob ? @home.frame_here : @knob.clock_frame
             f = if c.nil?
                   @frame || @knob.block_frame
                 elsif c == @clock && @frame && @frame > c
@@ -845,6 +867,7 @@ module MB
           @cell = nil
           @cables = nil
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
+          @in_voices = false # (#in_voices?)
           @follows = nil
           @state_mirrors = nil
           @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
@@ -1179,7 +1202,7 @@ module MB
 
           poll_follows(frame) if @follows
           out = read(frame, count)
-          if out.is_a?(Numo::NArray) || @follows
+          if out.is_a?(Numo::NArray) || @follows || @in_voices
             # (a reader following a member cable's map node until it fuses
             # is read in Ruby: Reader#follow!)
             @param_state[0] = 0
@@ -1367,7 +1390,7 @@ module MB
         def resting?
           s = @segment
           @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @broadcast.nil? && @follows.nil? && @midi.nil? && !@learning && @joined.nil? &&
-            @param_state[1] == s.value && (@deliveries.nil? || @delivered == s.value)
+            @param_state[1] == s.value && (@deliveries.nil? || @delivered == s.value) && !@in_voices
         end
 
         # The number held for the last buffer read as a node (see
@@ -1731,38 +1754,7 @@ module MB
           # an imemo each read, ~4000 a second in tunnel_vision; dropouts-2)
           @lock.synchronize { read_locked(frame, count) }
         end
-
-        # #read with the lock held.
-        def read_locked(frame, count)
-          begin
-            if @span_frame == frame && count <= @span_count
-              out = @span_out
-              return out if count == @span_count || !out.is_a?(Numo::NArray)
-              return out[0...count].dup.freeze
-            end
-
-            # Part of the span from a later frame (a player starting or
-            # waking partway through the buffer, or a graph read in pieces)
-            if @span_frame && frame > @span_frame && frame + count <= @span_frame + @span_count
-              out = @span_out
-              return out unless out.is_a?(Numo::NArray)
-              o = frame - @span_frame
-              return out[o...(o + count)].dup.freeze
-            end
-
-            if frame >= @next_frame
-              skip_to(frame) if frame > @next_frame
-              out = render(frame, count)
-              out = with_cables(out, frame, count) if @broadcast # (live cables: knob_cables.rb)
-              @span_frame = frame
-              @span_count = count
-              @span_out = out
-              return out
-            end
-
-            @value
-          end
-        end
+        include Kept # (#read_locked)
 
         # A frozen buffer of +count+ samples of +value+, reused while both
         # stay the same.

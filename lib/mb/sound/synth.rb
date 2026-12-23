@@ -303,6 +303,7 @@ module MB
         @grid_offset = nil
         @zeros = nil
         @skippable_base = nil
+        @voices = nil # (#voice)
         @idle_nodes = nil
         @idle_ending = nil
         @catch_base = nil
@@ -502,7 +503,15 @@ module MB
         at = [@skip_position, @grid_offset]
         setup_idle_skipping(skip_idle)
         @skip_position, @grid_offset = at if at[0]
+        if Session::Container::Run.enabled
+          @lane_graphs.each_with_index { |g, idx| voice(idx).readers = g.grep(GraphNode::Knob::Reader) }
+        end
         self
+      end
+
+      # Voice +idx+ as a container (Session::Container::Run).
+      def voice(idx)
+        (@voices ||= Array.new(@allocator.lanes.length))[idx] ||= Session::Container::Voice.new(self, idx)
       end
 
       # Takes down the plans of lanes read before their container took them
@@ -1660,6 +1669,8 @@ module MB
         shared&.begin_block(count)
         update_skippable if @lane_groups&.check
         begin
+          # (before any lane: a lane group computes them all at the first)
+          @voices&.each_with_index { |v, i| v&.run(count) unless @skippable[i] || @done[i] }
           idx = 0
           while idx < @lanes.length
             data[idx] = sample_lane(idx, count)
@@ -1820,6 +1831,7 @@ module MB
             stop = wake || count
             if stop > o
               return nil if skip_span(idx, stop - o, offset: o, to_end: wake.nil?) == :ended
+              @voices&.[](idx)&.skip(stop - o) unless wake.nil?
 
               if o == 0 && wake.nil?
                 whole = :zeros
@@ -1840,6 +1852,7 @@ module MB
           piece = stop - o
           got = ((@piece_bufs ||= [])[idx] ||= [])
           got.clear
+          @voices&.[](idx)&.run(piece)
           window = o != 0 || stop != count
           ended = false
           with_piece(idx, pos + o, piece) {

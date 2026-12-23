@@ -1467,6 +1467,7 @@ module MB
           @knob_frame = frame
           Knobs.walk == :check ? check_awake_knobs : list_awake_knobs(Knobs.walk == :all)
           list = @awake_knobs
+          run_held(frame, count) if Container::Run.enabled
           i = 0
           while i < list.length
             k = list[i]
