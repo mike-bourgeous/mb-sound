@@ -41,7 +41,7 @@ RSpec.describe(MB::Sound::UI::Design, :aggregate_failures) do
     run { design :bass, :init, riff }
     expect(builds).to eq(1)
     expect(@session.playing_after_queue?(:bass)).to eq(true)
-    expect(@session.arrangement.instance_variable_get(:@checked_build)).to be_nil
+    expect(@session.arrangement.instance_variable_get(:@checked_builds)).to be_empty
 
     run { stop :bass, ring: false }
     @session.process_buffer

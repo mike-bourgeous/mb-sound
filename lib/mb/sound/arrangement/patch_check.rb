@@ -146,6 +146,7 @@ module MB
         # stream, as that rebuild would.
         def check_build(name, patch, source, what: "track #{name.inspect}", fx: nil, hint: nil, carry: nil)
           start = carry || [Internal.root_rng.dup, Internal.root_seed]
+          knobs = build_values(name)
           stage = :patch
           link = []
           build = -> {
@@ -164,7 +165,7 @@ module MB
             return report_patch_error(wide)
           end
           @session.container?(name)&.insert_built! unless fx.nil? || fx.empty?
-          @checked_build = CheckedBuild.new(patch: patch, source: source, fx: fx, start: start, graph: graph, after: carry ? nil : Internal.root_rng.dup, after_seed: carry ? nil : Internal.root_seed)
+          self.checked_build = CheckedBuild.new(patch: patch, source: source, fx: fx, start: start, graph: graph, after: carry ? nil : Internal.root_rng.dup, after_seed: carry ? nil : Internal.root_seed, knobs: knobs)
           true
         rescue ScriptError, StandardError => e
           raise if stage == :built
@@ -204,12 +205,31 @@ module MB
           build_knobs_of(name).any? { |n| (k = @session.knob_named(n)) && @session.waiting_turn(k) }
         end
 
+        # The values of the knobs that track +name+'s patch reads as it
+        # builds: a turn that lands while a check builds may have been read
+        # before it landed, so that build is refused (typed-lines-1's review:
+        # the sound kept the old value under a knob showing the new one).
+        def build_values(name)
+          build_knobs_of(name).to_h { |n| [n, @session.knob_named(n)&.value] }
+        end
+
+        # The build #check_build kept on this thread: a scheduled block's
+        # `fx` leaves the one a console line waits to take.
+        def checked_build
+          @checked_builds[Thread.current]
+        end
+
+        def checked_build=(build)
+          build ? @checked_builds[Thread.current] = build : @checked_builds.delete(Thread.current)
+        end
+
         # A build made by #check_build: the +patch+ and +source+ it was
         # built from, through the effect insert +fx+ (the +graph+ is its
         # output), the root generator's state it +start+ed from ([rng,
         # seed]), and the generator's state +after+ it (nil for a carrying
-        # rebuild's, which drew nothing from it).
-        CheckedBuild = Data.define(:patch, :source, :fx, :start, :graph, :after, :after_seed)
+        # rebuild's, which drew nothing from it), and the values its build
+        # +knobs+ had when it began (#build_values).
+        CheckedBuild = Data.define(:patch, :source, :fx, :start, :graph, :after, :after_seed, :knobs)
 
         # The build #check_build kept, if it was of track +tr+'s patch for
         # +clip+ through its effect insert and the root generator is where
@@ -219,11 +239,11 @@ module MB
         # reads (another one stays, for #drop_checked_build to put the
         # generator back).
         def take_checked_build(tr, clip, seeds = nil)
-          cb = @checked_build
+          cb = checked_build
           return nil if seeds && (!cb&.start.equal?(seeds) || build_turn_waits?(tr.name))
-          @checked_build = nil
+          self.checked_build = nil
           return nil unless cb && cb.patch.equal?(tr.patch) && cb.source.equal?(clip) && (cb.fx || []) == (tr.fx || [])
-          return cb if seeds
+          return (cb if cb.knobs <= build_values(tr.name)) if seeds # (the build may have made more)
           return nil if cb.after.nil?
           return nil unless Internal.root_rng == cb.after && Internal.root_seed == cb.after_seed
           cb
@@ -233,8 +253,8 @@ module MB
         # root generator back to where the check started if nothing drew
         # since (as #check_patch keeps the random state).
         def drop_checked_build
-          cb = @checked_build or return
-          @checked_build = nil
+          cb = checked_build or return
+          self.checked_build = nil
           return if cb.after.nil?
           Internal.restore_rng(cb.start[0], cb.start[1]) if Internal.root_rng == cb.after && Internal.root_seed == cb.after_seed
         end
