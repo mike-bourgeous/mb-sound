@@ -829,6 +829,7 @@ module MB
               finish_later(worker, stale) { |e|
                 ended = e ? :failed : result || :failed
                 note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: ended == :played ? :late : ended, reason: e ? "#{e.class}: #{e.message}" : reason))
+                warm_end(name, nodes, at, live, found, &setup) if kind == :graph && ended == :played
               }
               return note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: :skipped,
                                         reason: format('still running %.2f s before the block\'s time, which went on without it', scheduled_time_left || 0)))
