@@ -18,6 +18,9 @@ module MB
         class Link
           attr_reader :ends
 
+          # The ends within the follower's range as it is now.
+          def now = (tune; @now)
+
           # Knob +to+ follows knob +from+ (nil for one still to be made, of
           # 0..1).
           def initialize(from, to, ends = nil)
@@ -59,8 +62,10 @@ module MB
             @specs = [@from&.spec, @to.spec]
             @lead = @from ? @from.spec.scale : Param::Scale.new(lo: 0, hi: 1)
             @scale = @to.spec.scale
-            @low, @high = @ends ? @ends.map { |v| @scale.position(v) } : [0.0, 1.0]
-            @least, @most = (@ends || [@scale.lo, @scale.hi]).minmax
+            range = @to.spec.range
+            @now = @ends&.map { |v| v.clamp(*range.minmax) }
+            @low, @high = @now ? @now.map { |v| @scale.position(v) } : [0.0, 1.0]
+            @least, @most = (@now || range.minmax).minmax
             @held = nil
           end
         end
@@ -76,7 +81,7 @@ module MB
           raise ArgumentError, "link takes knobs or ranges, not both: use two lines" unless others.empty? || ranges.empty?
 
           time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
-          pairs = ranges.empty? ? equal_links(name, others) : range_links(name, ranges)
+          pairs = ranges.empty? ? equal_links(name, others) : range_links(name, ranges, time)
           pairs.each { |lead, k, _| check_link(lead, k) }
           command("link #{name.inspect}") {
             note_made_knobs([pairs[0][0].name]) if ranges.any? && @link_made.equal?(pairs[0][0])
@@ -101,7 +106,7 @@ module MB
         # The set's `link` lines, for the knobs +list+: a leader's equal ones
         # together, and its ranges together.
         def link_lines(list)
-          list.filter_map { |k| (l = link_of(k)) && [l[0], k, l[1].ends] }.group_by { |lead, _, ends| [lead.name, ends.nil?] }.map { |(name, equal), rows|
+          list.filter_map { |k| (l = link_of(k)) && [l[0], k, l[1].now] }.group_by { |lead, _, ends| [lead.name, ends.nil?] }.map { |(name, equal), rows|
             "link #{name.inspect}, #{rows.map { |_, k, ends| equal ? k.name.inspect : "#{k.name.to_s.inspect} => #{link_range(k, ends)}" }.join(', ')}"
           }
         end
@@ -184,7 +189,7 @@ module MB
         end
 
         # [[leader, follower, [low, high]], ...] of `link name, path => range`.
-        def range_links(name, ranges)
+        def range_links(name, ranges, time)
           rows = ranges.map { |path, r|
             k = param_knob(path)
             raise ArgumentError, "link #{name.inspect}: #{path.inspect} takes a range (#{path.inspect} => #{k.typed_text(k.spec.range.begin)}..#{k.typed_text(k.spec.range.end)}), got #{r.inspect}" unless r.is_a?(Range) && r.begin && r.end
@@ -203,18 +208,20 @@ module MB
           lead = begin
             param_knob(name)
           rescue ArgumentError
-            macro_knob(name, *rows[0])
+            macro_knob(name, *rows[0], time)
           end
           rows.map { |k, ends| [lead, k, ends] }
         end
 
         # A new knob +name+ (0..1) at the place where +k+ is in +ends+.
-        def macro_knob(name, k, ends)
+        def macro_knob(name, k, ends, time)
           if !name.is_a?(Symbol) || name.name.match?(%r{[/>]}) || names.kind(name)
             kind = name.is_a?(Symbol) && names.kind(name)
             raise ArgumentError, "link #{name.inspect}: #{kind ? "#{name.inspect} is a #{kind}" : 'there is no such knob'}; a new knob takes a plain name of its own (link :bright, ...)"
           end
-          @link_made = knob(name, Link.new(nil, k, ends).leader_at(edit_value(k)), range: 0.0..1.0)
+          # (a turn that waits for a later bar isn't where it is yet)
+          later = waiting_turn(k)&.[](1)&.then { |t| t > (time || now) }
+          @link_made = knob(name, Link.new(nil, k, ends).leader_at(later ? k.target || k.value : edit_value(k)), range: 0.0..1.0)
         end
 
         # Refuses a link that can't play: a loop, or a number read only as the

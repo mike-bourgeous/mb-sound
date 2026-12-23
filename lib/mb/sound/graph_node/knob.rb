@@ -339,7 +339,8 @@ module MB
         # the timeline position alone (tempo LFOs, constants, their sums
         # and products: MIDI::Param::Graph), counted from +time+, so
         # #value_at can answer any position exactly (beats-timing-1).
-        Follow = Struct.new(:start, :source, :map, :timeline_nodes, :label, :time, :pure)
+        # +knobs+ are the knobs that the source reads (#follows_me?).
+        Follow = Struct.new(:start, :source, :map, :timeline_nodes, :label, :time, :pure, :knobs)
 
         # A MIDI controller move landing on frame +start+: +position+ (0..1)
         # from controller +cc+.
@@ -1568,17 +1569,18 @@ module MB
         # landing position (for listings).  Returns self.
         def follow(node, frame:, map: nil, time: nil, transport: nil, label: nil)
           raise ArgumentError, "A knob follows a graph node (got #{node.inspect})" unless node.respond_to?(:sample) && node.respond_to?(:get_sampler)
-          no_loop!(node)
+          raise ArgumentError, "Knob #{name.inspect} can't follow itself" if node.equal?(self) || (node.is_a?(Reader) && node.knob.equal?(self))
 
           source = node.get_sampler
           nodes = [node, *(node.respond_to?(:graph) ? node.graph : [])]
           @session&.read_by_name([source, *nodes].uniq(&:__id__))
+          read = nodes.filter_map { |n| n.is_a?(Reader) ? n.knob : (n if n.is_a?(Knob)) }.uniq(&:__id__)
           nodes = nodes.grep(Sequence::TimelineNode).uniq
           if transport
             nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
-          add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure))
+          add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure, read))
         end
 
         # True if +node+'s value is a function of the timeline position
@@ -1604,28 +1606,9 @@ module MB
         # from frame +frame+ (for undo; the source carries on from where it
         # was).  Returns self.
         def refollow(state, frame:)
-          no_loop!(state.source)
           seg = state.dup
           seg.start = frame
           add_segment(seg)
-        end
-
-        # Raises if +node+ reads this knob, itself or through what the knobs
-        # it reads follow: rendering it would wait for itself.
-        def no_loop!(node)
-          seen = {}.compare_by_identity
-          todo = [node]
-          while (x = todo.pop)
-            next if seen[x]
-
-            seen[x] = true
-            knobs = [x, *(x.respond_to?(:graph) ? x.graph : [])]
-            knobs = knobs.filter_map { |n| n.is_a?(Reader) ? n.knob : (n if n.is_a?(Knob)) }
-            if knobs.any? { |k| k.equal?(self) }
-              raise ArgumentError, "Knob #{name.inspect} can't follow #{node.equal?(self) || (node.is_a?(Reader) && node.knob.equal?(self)) ? 'itself' : "#{Knob.label_of(node)}, which follows it"}"
-            end
-            knobs.each { |k| (src = k.follow_source&.first) && todo << src }
-          end
         end
 
         # Listens to controller changes on +stream+ (a MIDI::Stream, e.g.
@@ -1911,6 +1894,22 @@ module MB
           buf
         end
 
+        # True if a knob that +seg+ reads follows this one, by itself or through
+        # others, on the frame where +seg+ starts.
+        def follows_me?(seg)
+          todo = seg.knobs.to_a.dup
+          seen = {}.compare_by_identity
+          while (k = todo.pop)
+            return true if k.equal?(self)
+            next if seen[k]
+
+            seen[k] = true
+            mode, f = k.state_at(seg.start)
+            todo.concat(f.knobs.to_a) if mode == :follow
+          end
+          false
+        end
+
         # Starts +seg+ (from the pending list) on its frame.
         def begin_segment(seg)
           if seg.is_a?(Move)
@@ -1918,6 +1917,13 @@ module MB
             return if seg.nil?
           end
 
+          if seg.is_a?(Follow) && follows_me?(seg)
+            # (rendering it would wait for itself: the audio stopped.  Checked
+            # here, where all that lands on this frame is in: a scene may turn
+            # a link around)
+            warn "Knob #{name.inspect} can't follow #{seg.label}, which follows it; it stays at #{typed_text(@value)}"
+            seg = Hold.new(seg.start, @value)
+          end
           seg.from ||= @value if seg.is_a?(Ramp)
           @value = seg.value if seg.is_a?(Hold)
           @segment = seg

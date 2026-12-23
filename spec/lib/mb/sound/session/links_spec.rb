@@ -162,16 +162,44 @@ RSpec.describe(MB::Sound::Session::Links, :aggregate_failures) do
     expect(value(s, LINK_CUTOFF)).to be_within(1e-6).of(2000)
   end
 
-  it 'refuses a loop where it would land, for turn too, and the sound goes on' do
+  it 'stops a loop where it would begin, for turn too, and the sound goes on' do
     s = session
     run(s) { link LINK_LEAD, LINK_CUTOFF }
     go(s)
-    expect { run(s) { turn LINK_LEAD, LINK_CUTOFF } }.to raise_error(ArgumentError, /can't follow .*which follows it/)
-    expect { run(s) { turn LINK_LEAD, knob(LINK_CUTOFF) * 0.5 } }.to raise_error(ArgumentError, /can't follow .*which follows it/)
-    go(s)
+    expect { run(s) { turn LINK_LEAD, LINK_CUTOFF }; go(s) }.to output(/can't follow .*which follows it; it stays at 800\.hz/).to_stderr
+    expect { run(s) { turn LINK_LEAD, knob(LINK_CUTOFF) * 0.5 }; go(s) }.to output(/can't follow .*which follows it/).to_stderr
     run(s) { turn LINK_LEAD, 900 }
     go(s)
     expect(value(s, LINK_CUTOFF)).to eq(900)
+  end
+
+  it 'turns around in a scene, and back with undo and redo!' do
+    s = session
+    run(s) { link LINK_CUTOFF, LINK_LEAD; scene(:x) { turn LINK_LEAD, 500; turn LINK_CUTOFF, LINK_LEAD } }
+    go(s)
+    run(s) { launch :x, on: :now }
+    go(s)
+    expect([value(s, LINK_LEAD), value(s, LINK_CUTOFF)]).to eq([500, 500])
+    run(s) { undo 1, on: :now }
+    go(s)
+    expect([value(s, LINK_LEAD), linked?(s, LINK_LEAD)]).to eq([800, true])
+    run(s) { redo! 1, on: :now }
+    go(s)
+    expect([value(s, LINK_CUTOFF), linked?(s, LINK_LEAD)]).to eq([500, false])
+  end
+
+  it 'keeps to a range made narrower since, and saves so' do
+    s = session
+    run(s) { knob :cut, 800, range: 100..10_000; link :br, 'cut' => 400..8000 }
+    go(s)
+    run(s) { knob :cut, range: 100..4000; turn :br, 1.0 }
+    go(s)
+    expect(value(s, :cut)).to eq(4000)
+    t = text(s)
+    expect(t).to match(/^link :br, "cut" => 400(\.0)?\.\.4000(\.0)?$/)
+    o = empty
+    MB::Sound::GraphIO.load(t, session: o)
+    expect(linked?(o, :cut)).to eq(true)
   end
 
   it 'goes on across the whole range of a knob given another one' do
