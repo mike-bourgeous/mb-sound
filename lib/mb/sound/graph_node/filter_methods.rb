@@ -324,6 +324,7 @@ module MB
           resonance_curve: :db, drive_mode: nil, drive_makeup: true, clip: :soft, normalize: true, tuning: :musical
         )
           raise ArgumentError, 'Give lp4 resonance: or quality:, not both' if resonance && quality
+          given = drive_mode
           drive_mode ||= MB::Sound::Filter::FourPole.default_drive_mode
 
           # A drive node (a knob; delays-2) is read per sample; the modes that
@@ -346,7 +347,9 @@ module MB
           diode = mode == :diode && (tuning != :hardware || !normalize)
           resonance = MB::Sound::GraphNode::FourPole.quality_resonance(quality, resonance_curve, diode: diode, tuning: tuning) if quality
           resonance ||= 0.0
-          MB::Sound::GraphNode::FourPole.new(self, f, cutoff: cutoff, resonance: resonance, drive: live_drive)
+          node = MB::Sound::GraphNode::FourPole.new(self, f, cutoff: cutoff, resonance: resonance, drive: live_drive)
+          node.implied_drive_mode = drive_mode unless given || drive_mode == MB::Sound::Filter::FourPole::DEFAULT_DRIVE_MODE
+          node
         end
         alias four_pole lp4
         alias lowpass4 lp4

@@ -730,6 +730,19 @@ module MB
           }
         end
 
+        # A library sound on track +name+ whose filter's drive was turned in
+        # a set from before format 41 keeps it before the filter
+        # (Session::Container#drive_mode), which its line can't say: a
+        # warning, since the saved set plays it after the filter.
+        def warn_drive_mode(name)
+          c = name && @session.container?(name)
+          return unless c&.drive_mode
+          turned = c.entries.filter_map { |path, e| path if path.to_s.end_with?('/drive') && (k = e.knob) && (k.follow_source || k.cables.any? || k.value.to_f != 0) }
+          return if turned.empty?
+          @warnings << "#{turned.map { |p| "#{name}/#{p}".to_sym.inspect }.join(', ')} saturates before the filter here, as this set was made; " \
+            'a library sound can\'t save that yet, so the saved set plays it after the filter (brighter)'
+        end
+
         # The Symbol naming the library instrument +patch+ plays (see
         # Arrangement::InstrumentPatch), if it names it back; nil for patch
         # blocks and bound literals (printed as their blocks).
@@ -745,6 +758,7 @@ module MB
         def instrument_symbol(patch, name = nil)
           return nil if patch.respond_to?(:literal_bindings)
           entry = Arrangement::InstrumentPatch.entry_of(patch) or return nil
+          warn_drive_mode(name)
           if name && (variant = Library::Variants.text(entry, @session, name))
             return variant
           end

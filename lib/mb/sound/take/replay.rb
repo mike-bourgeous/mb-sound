@@ -342,8 +342,7 @@ module MB
           MB::Sound.rewind
           live = MB::Sound.live?
           MB::Sound.live = true
-          exact = session.exact_lanes
-          drive_mode = session.drive_mode
+          before = [session.exact_lanes, session.drive_mode]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
           session.add(0.constant, name: :take_clock, on: :now) # keeps the timeline moving between lines
@@ -361,10 +360,7 @@ module MB
         ensure
           session&.end_replay_midi!
           SAVES.delete(session) if session
-          unless session.nil? || exact.nil?
-            session.exact_lanes = exact
-            session.drive_mode = drive_mode
-          end
+          session.exact_lanes, session.drive_mode = before if before
           MB::Sound.live = live unless live.nil?
         end
 

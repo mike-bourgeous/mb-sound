@@ -225,6 +225,9 @@ module MB
           @same_sound = false
         end
 
+        # True inside #same_sound.
+        def same_sound? = @same_sound
+
         # Prints a Rerun's lines at the console (dim live; plain in
         # scripts), if it has any.
         def self.say(rerun)

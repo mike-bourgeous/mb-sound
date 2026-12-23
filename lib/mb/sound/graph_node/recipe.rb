@@ -342,7 +342,20 @@ module MB
             call.seq = next_seq
             note(called, call, result)
             note_implied_ring(result, call) if result.is_a?(Mixer)
+            note_implied_drive_mode(result, call) if result.is_a?(FourPole)
             result
+          end
+
+          # An lp4 or diode that took a drive mode other than the default
+          # from where it was built (a track of a set saved before format
+          # 41, an old take; FourPole#implied_drive_mode) prints with it, so
+          # what is saved from there keeps it.  (`filter(:lp4)` has no
+          # keyword for it.)
+          def note_implied_drive_mode(node, call)
+            mode = node.implied_drive_mode or return
+            return if call.kwargs[:drive_mode] || !%i[lp4 four_pole lowpass4 diode diode_ladder].include?(call.name)
+            return unless record_of(node)&.call.equal?(call)
+            call.kwargs = call.kwargs.merge(drive_mode: mode)
           end
 
           # A sum made where sums end with their first input (see

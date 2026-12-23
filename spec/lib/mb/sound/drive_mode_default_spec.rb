@@ -48,6 +48,7 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
   it 'takes with_drive_mode and the Session\'s, and rejects unknown modes' do
     fp.with_drive_mode(:input) do
       expect(220.hz.saw.lp4(900).kernel_filter.drive_mode).to eq(:input)
+      expect(220.hz.saw.lp4(900).to_ruby).to eq('220.hz.saw.lp4(900, drive_mode: :input)')
       expect(220.hz.saw.lp4(900, drive_mode: :output).kernel_filter.drive_mode).to eq(:output)
     end
     expect(220.hz.saw.lp4(900).kernel_filter.drive_mode).to eq(:output)
@@ -120,12 +121,29 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       expect(launched(text)[1]).to eq(old)
     end
 
+    it 'keeps a drive turned after the old set loaded, saved and loaded again' do
+      track = "track(:lead) { |clip| clip.synth(voices: 1) { |v| v.hz.saw.lp4(900) * v.amp_env } }"
+      _, _, s = launched(set(37, track))
+      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"lead/lp4/drive", 6, smooth: 0) }
+      play(s)
+      text = io.dump(s.arrangement, name: 's')
+      expect(text).to include('drive_mode: :input').and match(%r{knob :"lead/lp4/drive".*6})
+      expect(launched(text).first).to eq([:input])
+    end
+
     it 'keeps the drive of a library sound on an old set\'s track before the filter' do
       knob = 'knob :"lead/filter/drive", (0.0..16.0).at(6.0)'
       seen, old, s = launched(set(37, 'track :lead, L.inst.init', knob: knob))
       expect(seen).to eq([:input])
       expect(launched(set(io::FORMAT, 'track :lead, L.inst.init', knob: knob)).first).to eq([:output])
       expect(old.abs.max).to be > 0.01
+
+      # (saving it again says what the line can't)
+      expect { io.dump(s.arrangement, name: 's') }.to output(%r{:"lead/filter/drive" saturates before the filter here}).to_stderr
+
+      # (playing what a save just wrote keeps it: Library::TrackSound)
+      MB::Sound::Session.with_context(session: s) { s.container?(:lead).same_sound { MB::Sound.track(:lead, MB::Sound::L.inst.init) } }
+      expect(s.container?(:lead).drive_mode).to eq(:input)
 
       # (a new sound on that track is new, and undo brings the old one back
       # as it was)
@@ -157,6 +175,20 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       expect(220.hz.saw.lp4(900).kernel_filter.drive_mode).to eq(:output)
     end
 
+    it 'leaves the Session as it was after playing one' do
+      s = session
+      allow(MB::Sound::Session).to receive(:default).and_return(s)
+      allow(MB::Sound).to receive(:rewind)
+      allow(MB::Sound).to receive(:outro)
+      allow(MB::Sound).to receive(:wait)
+      during = nil
+      allow(MB::Sound::Internal).to receive(:wait_audio) { during = s.drive_mode; s.process_buffer }
+      r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 0.5, fade_in: nil, fade_out: nil, rng: nil, ends: 1/8r, midi_one_based: true)
+      r.play
+      expect(during).to eq(:input)
+      expect([s.drive_mode, s.exact_lanes]).to eq([nil, nil])
+    end
+
     it 'says where the drive sits in a new take' do
       expect(MB::Sound::Take.new.send(:start_state)).to include(drive_mode: :output)
     end
@@ -175,6 +207,15 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
     it 'reads format 5 files with the drive before the filter' do
       expect(built("library 5\n#{lines}")).to eq([:input])
       expect(built("library #{MB::Sound::Library::FORMAT}\n#{lines}")).to eq([:output])
+    end
+
+    it 'edits only after the last argument, whatever follows it, and in files with accents' do
+      ['lp4(900, drive: 4)', "lp4(\n  900,\n  drive: 4\n)", "lp4(\n  900, # caf\u00e9\n  drive: 4, # cr\u00e8me\n)", 'lp4(900, drive: 4,)', 'diode 900, drive: 4'].each do |call|
+        up = MB::Sound::Library::FileLoader.upgrade("library 5\n# caf\u00e9 cr\u00e8me\ninstrument :x do |midi|\n  midi.saw.#{call}\nend\n", 5)
+        expect(Prism.parse(up)).to be_success, up
+        expect(up).to include('drive: 4, drive_mode: :input').and include("caf\u00e9")
+        expect(up.encoding).to eq(Encoding::UTF_8)
+      end
     end
 
     it 'gives statements copied out of format 5 files drive_mode: :input' do

@@ -195,7 +195,6 @@ module MB
           # before the filter (documents before format 41, when :input was
           # the default; see #old_drive_arguments)
           @old_drive = false
-          @old_drive_lines = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -418,7 +417,6 @@ module MB
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
             bind_params
-            @old_drive_lines = @old_drive && drive_lines?(body)
             legacy_tracks(body) if @legacy_paths
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
@@ -476,12 +474,6 @@ module MB
             @session.turn(l2, v, smooth: 0)
             @session.forget_knobs([name])
           end
-        end
-
-        # Whether the set moves any filter's inner drive (a line naming
-        # :"lead/filter/drive"; see #old_drive_arguments).
-        def drive_lines?(body)
-          @document.params.each_key.any? { |n| n.to_s.end_with?('/drive') } || body.any? { |s| s.slice.match?(%r{/drive\b}) }
         end
 
         # Marks every track's container of a set before format 37 as
@@ -1665,12 +1657,13 @@ module MB
         # Keywords for an lp4 or diode call in a document older than format
         # 41, when a drive saturated before the filter unless given a
         # `drive_mode:`: `drive_mode: :input` where it gave none and has a
-        # drive (so it plays as it did, and saves again with it).  In a set
-        # whose lines turn, wire, or assign some filter's inner drive, every
-        # such call gets it; without a drive the modes sound alike.
+        # drive (so it plays as it did, and saves again with it); without
+        # one the modes sound alike.  A set's tracks keep the mode for every
+        # filter, since its drive may be turned (Session::Container
+        # #drive_mode).
         def old_drive_arguments(name, kwargs)
           return kwargs if !OLD_DRIVE_CALLS.include?(name) || kwargs[:drive_mode]
-          return kwargs unless kwargs[:drive] || kwargs[:self_oscillate] || @old_drive_lines
+          return kwargs unless kwargs[:drive] || kwargs[:self_oscillate]
           kwargs.merge(drive_mode: :input)
         end
         OLD_DRIVE_CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder].freeze
