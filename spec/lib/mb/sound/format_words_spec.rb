@@ -41,6 +41,7 @@ module FormatWords
     'lib/mb/sound/envelope.rb: acid_env' => 'the TB-303 accent envelope (where its call takes a setting)',
     'lib/mb/sound/genre/patches.rb: acid' => 'the acid bass patch (TB-303)',
     'lib/mb/sound/genre/techno.rb: acid' => 'acid techno\'s bass (TB-303)',
+    'lib/mb/sound/graph_io/loader.rb: acid_env' => 'the TB-303 accent envelope (mending how old sets printed it)',
     'lib/mb/sound/hand_tune/wizard.rb: acid' => 'acid bass as a bass role (TB-303)',
     'lib/mb/sound/help/content/lessons.rb: acid_rhythm' => 'an acid line\'s rhythm (TB-303)',
     'lib/mb/sound/help/content/topics.rb: acid' => 'help :sequences lists the .acid transform (TB-303)',
