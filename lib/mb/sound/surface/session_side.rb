@@ -650,14 +650,10 @@ module MB
 
         # Lets go of COMPARE on +sound+ (#container as the key went down): the
         # line again while it is the one heard, unless WRITE or REV ALL ended
-        # it.  One that another sound took over from meanwhile has no name a
-        # line could give, and undo would bring it back compared with no key
-        # down.
+        # it.  One that another sound took over from meanwhile keeps its own,
+        # and comes back with its edits (Session#returned_sound).
         def end_compare(track, sound)
-          return if sound.nil? || sound.comparing.empty?
-          return run("compare #{track.inspect}") if sound.equal?(container(track)) && sound.comparing.key?(track)
-
-          session.end_comparing(sound, sound.knobs)
+          run("compare #{track.inspect}") if sound && sound.equal?(container(track)) && sound.comparing.key?(track)
         end
 
         # The Session::Container of track +track+ (every track is one: live

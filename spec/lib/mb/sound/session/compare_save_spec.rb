@@ -296,6 +296,31 @@ RSpec.describe('what COMPARE puts aside', :aggregate_failures) do
     end
   end
 
+  # (ended as the new one was given, its turn of a number read as the sound
+  # builds went to the new sound by name: an error, or the edit lost)
+  it 'comes back by undo of a new instrument for a number read as the sound builds' do
+    [-> { track :lead, MB::Sound::L.inst.house_bass }, -> { track :lead, MB::Sound::L.inst.init.with(filter: { drive: 2 }) }].each do |swap|
+      s = compared { turn :"lead/sync", 1 }
+      play(s, 400)
+      run(s, &swap)
+      play(s, 400)
+      expect(s.knob_named(:"lead/sync")&.latest_value.to_i).to eq(0)
+      run(s) { undo on: :now }
+      play(s, 400)
+      expect(text_of(s)).to match(/^knob :"lead\/sync", .*\.at\(1\)/)
+      back(s) if s.comparing?(:lead)
+      play(s, 400)
+      expect(values(s, :"lead/sync")).to eq([1])
+    end
+  end
+
+  it 'leaves on a cable that the same instrument with other settings takes over' do
+    s = compared { wire :"lead/cutoff", 3.hz.lfo, 1.oct }
+    run(s) { track :lead, MB::Sound::L.inst.init.with(filter: { drive: 2 }) }
+    play(s, 400)
+    expect(s.knob_named(cut).cables.map { |c| [c.on?, c.muted?] }).to eq([[true, false]])
+  end
+
   # (review: 'turned since' was told by the number alone)
   it 'is gone for a knob put at its definition meanwhile, by an undo, a turn, a scene, or a snapshot' do
     { undo: -> { undo on: :now }, turn: -> { turn :"lead/cutoff", 1200 }, scene: -> { go :up }, recall: -> { recall :clean } }.each do |how, line|

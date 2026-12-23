@@ -263,6 +263,17 @@ module MB
           back.map(&:first)
         end
 
+        # Ends COMPARE on +sound+ (a Container), which `undo` brings back after
+        # another took its place: it comes back with its edits, not at the
+        # definition with nobody comparing.  A sound keeps its own COMPARE until
+        # then.  One with a number read as it builds stays compared (its graph
+        # was built so; `compare` again brings the edit back and builds it).
+        def returned_sound(sound)
+          return if sound.comparing.each_value.any? { |x| x.live.each_key.any? { |k| @arrangement&.build_knob?(k.name) } }
+
+          end_comparing(sound, sound.knobs)
+        end
+
         # True while +name+ (a container, section, or parameter) is
         # compared.
         def comparing?(name)

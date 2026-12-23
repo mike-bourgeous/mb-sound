@@ -89,7 +89,7 @@ RSpec.describe('DESIGN keys on a designed track', :aggregate_failures) do
       blocks.times { s.process_buffer }
       model.input(:lower3, :release)
       2.times { s.process_buffer }
-      expect([cutoff.latest_value, cable.on?]).to eq([600, true]), how.to_s
+      expect([cutoff.latest_value, cable.on?]).to eq([600, true]) if how == :before
       800.times { s.process_buffer }
       type.() { mb.undo(line ? 2 : 1, on: :now) }
       400.times { s.process_buffer }

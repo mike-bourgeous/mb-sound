@@ -236,7 +236,7 @@ module MB
         def copy_cable(cb, k)
           a = cb.amount
           amount = a.is_a?(GraphNode::Knob) ? @session.knob(Name.join(k.name, "#{cb.name}.amount"), nil, own: self, param: a.spec.param) : a
-          amount.start_at(a.latest_value) if a.is_a?(GraphNode::Knob)
+          amount.start_at(GraphNode::Knob.as_edited { a.latest_value }) if a.is_a?(GraphNode::Knob)
           mine = if cb.member?
                    GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k),
                                                       builds: @session.cable_builds(k)).attach_unbuilt!
@@ -245,7 +245,8 @@ module MB
                  end
           k.add_cable(mine)
           mine.defined = cb.defined
-          mine.on = false unless cb.on?
+          # (one that COMPARE had off is on: the new sound isn't compared)
+          mine.on = false unless cb.on? || @after&.comparing&.each_value&.any? { |x| x.cables.include?(cb) }
           mine.muted = true if cb.muted?
         end
         private :copy_cable
