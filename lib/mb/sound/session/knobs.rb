@@ -1479,11 +1479,12 @@ module MB
           @knob_frame = frame
           Knobs.walk == :check ? check_awake_knobs : list_awake_knobs(Knobs.walk == :all)
           list = @awake_knobs
+          order_wires if Container::Run.enabled
           run_held(frame, count) if Container::Run.enabled
           i = 0
           while i < list.length
             k = list[i]
-            k.begin_span(frame, count)
+            k.begin_span(frame, count) unless waits?(k)
             # (a knob woken by what this one reads begins too if its turn is
             # still to come)
             list_woken_knobs unless @woken_knobs.empty?

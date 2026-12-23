@@ -61,7 +61,10 @@ module MB
           # The Source that +given+, what a `wire` line was given, is here:
           # one for all the lines given the same.
           def held_source(given)
-            given = GraphNode.climb_tee_tree(given) unless given.is_a?(PerVoice)
+            unless given.is_a?(PerVoice)
+              top = GraphNode.climb_tee_tree(given)
+              given = top if top.respond_to?(:get_sampler) # (not a node of several outputs: `3.hz.lfo.duck(:k)`)
+            end
             @held&.[](given) || Source.new(self, PerVoice.of(given, self)).tap { |s|
               @held = held_with(@held, given, s)
               session_here.share(s)
@@ -85,7 +88,7 @@ module MB
               list[s] = true
             }
             sources_read_here.each(&add)
-            @running = list.keys
+            @running = list.keys.reject { |s| waits_here?(s) }
           end
 
           private
@@ -547,6 +550,9 @@ module MB
             @knobs.each_value(&:rate_changed)
           end
 
+          # (what a voice holds runs as the voice plays)
+          def waits_here?(_source) = false
+
           def knob_here(knob) = @knobs[knob] || VoiceKnob.new(knob, self).tap { |k| @knobs = held_with(@knobs, knob, k) }
 
           # The Notes a source here is made from: of its own on the voice's
@@ -708,8 +714,12 @@ module MB
       # as they are.
       def frame_here = @knob_frame || @frame
       def knob_here(knob) = knob
-      def found_in_source(graph) = read_by_name(graph)
+      def found_in_source(graph)
+        read_by_name(graph)
+        hear_taps(graph)
+      end
 
+      def waits_here?(source) = waits?(source)
       def session_here = self
       def given?(_node) = false
       def position_here = @span.pos

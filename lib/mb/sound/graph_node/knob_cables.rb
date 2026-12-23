@@ -315,6 +315,12 @@ module MB
           @cables&.select { |c| c.is_a?(Session::Container::Wire) && c.member? == !holder.equal?(@session) } || []
         end
 
+        # The Sources the Session holds for the voices' wires on this knob
+        # (`$l` in `track.velocity * $l`).
+        def wires_through_voices
+          @in_voices ? @cables.select { |c| c.is_a?(Session::Container::Wire) && c.member? }.flat_map { |w| w.outside.map { |n| @session.held_source(n) } } : []
+        end
+
         # True with a wire whose source the Session holds.
         def wired? = !@broadcast.nil? && !wires_in(@session).empty?
 

@@ -215,7 +215,7 @@ module MB
         def bus_readers_of
           out = Hash.new { |h, k| h[k] = [] }
           @mutex.synchronize {
-            read_rows.each { |row| out[row.from] |= [row.to] }
+            heard_rows.each { |row| out[row.from] |= [row.to] }
           }
           out.default_proc = nil
           out
@@ -526,7 +526,7 @@ module MB
         # True if anything needs the routed render (buses, or graphs that
         # read players or buses).
         def routed?
-          !@buses.empty? || !@read_rows.empty? || @trigger_routes
+          !@buses.empty? || !@read_rows.empty? || @trigger_routes || !@wire_order.nil?
         end
 
         # Raises unless +name+ is a bus.
@@ -617,13 +617,7 @@ module MB
           taps = (found || nodes.flat_map { |n| [n, *n.graph] }).grep(GraphNode::BusTap::Channel).map(&:original_source).uniq
           return true if taps.empty?
 
-          taps.each { |t| t.bind(self) }
-          # Graphs reading a tap ahead (a resampler after it) get its frames
-          # late enough to read written ones (fix-bus-resample-1)
-          taps.each do |t|
-            k = GraphNode::ReadAhead.prepare(nodes, t, sample_rate)
-            t.read_ahead = k if k > t.read_ahead
-          end
+          give_taps(taps, nodes)
           added = []
           @mutex.synchronize {
             taps.each do |t|
@@ -638,14 +632,29 @@ module MB
             return !!MB::Sound.live_error(ArgumentError.new("#{owner.inspect} reads #{(sources = added.compact.map(&:from).uniq).map(&:inspect).join(', ')}, which #{sources.length == 1 ? 'depends' : 'depend'} on #{owner.inspect} (a loop)"))
           end
 
-          # Graphs already playing under a name an `only:` reader names
-          # (graphs starting later get theirs as they start: see
-          # #start_player_spies)
+          spy_for(taps)
+          true
+        end
+
+        # Gives +taps+, which the graph +nodes+ reads, this Session's sound.
+        # A graph reading one ahead (a resampler after it) gets its frames
+        # late enough to read written ones (fix-bus-resample-1).
+        def give_taps(taps, nodes)
+          taps.each { |t| t.bind(self) }
+          taps.each do |t|
+            k = GraphNode::ReadAhead.prepare(nodes, t, sample_rate)
+            t.read_ahead = k if k > t.read_ahead
+          end
+        end
+
+        # Attaches spies for the `only:` readers among +taps+ to the graphs
+        # already playing under a name they name (graphs starting later get
+        # theirs as they start: see #start_player_spies).
+        def spy_for(taps)
           taps.select(&:only).each do |t|
             players = @mutex.synchronize { @players.values.select { |p| p.name == t.source_name } + [@stopped[t.source_name]].compact }
             players.each { |p| attach_bus_spies(t.source_name, p.input.nodes) }
           end
-          true
         end
 
         # Attaches spies for `only:` readers of +name+ to the nodes they name
@@ -852,12 +861,14 @@ module MB
         # into buses, buses into buses, sources into their readers).
         def bus_edges(except: nil)
           edges = @routes.flat_map { |name, r| name == except ? [] : r.edges }
-          edges + read_rows.filter_map { |row| [row.from, row.to] unless row.to == :master }
+          edges += read_rows.filter_map { |row| [row.from, row.to] unless row.to == :master }
+          @wire_order ? edges + @wire_order.edges : edges
         end
 
         # True if the routing graph has no loop.
-        def bus_acyclic?
-          @mutex.synchronize { !bus_ranks_for(bus_edges).nil? }
+        def bus_acyclic?(more = [])
+          more += typed_wire_edges
+          @mutex.synchronize { !bus_ranks_for(bus_edges + more).nil? }
         end
 
         # The rank (longest path from a source) of every name in +edges+,
@@ -916,6 +927,7 @@ module MB
 
           items = players.each_with_index.map { |p, i| [rank_of(ranks, p.name), 0, i, p] } +
             buses.each_with_index.map { |b, i| [ranks[b.name] || 0, 1, i, b] }
+          @wire_order&.waiting&.each_with_index { |x, i| items << [ranks[x] || 0, 2, i, x] } # (WireOrder)
           items.sort_by! { |r, kind, i, _| [r, kind, i] }
           @routed_order = [ranks, players.dup, buses.dup, items, buses.to_h { |b| [b.name, b] }, players.map(&:name)]
         end
@@ -971,13 +983,13 @@ module MB
           end
           # (readers change only with the routing, which makes new ranks)
           unless @bus_tapped_for.equal?(ranks)
-            @bus_tapped = @mutex.synchronize { read_rows.to_set { |row| row.point ? [row.from, row.point] : row.from } }
+            @bus_tapped = @mutex.synchronize { heard_rows.to_set { |row| row.point ? [row.from, row.point] : row.from } }
             @bus_sources = @bus_tapped.to_set { |k| k.is_a?(Array) ? k[0] : k }
             # (who reads each source, for #bus_read_from)
             @bus_always_read = ::Set.new
             @bus_owners_of = {}
             @mutex.synchronize {
-              read_rows.each do |row|
+              heard_rows.each do |row|
                 if row.to == :master || @buses.key?(row.to) then @bus_always_read << row.from
                 else (@bus_owners_of[row.from] ||= []) << row.to
                 end
@@ -985,7 +997,7 @@ module MB
             }
             @bus_tapped_for = ranks
           end
-          @send_knobs.each { |k| k.read(frame, count) } unless @send_knobs.empty?
+          @send_knobs.each { |k| k.read(frame, count) unless waits?(k) } unless @send_knobs.empty?
           # Bus and send meters for the terminal UI (UI::BusMeter), while a
           # pane shows them
           @ui_bus_meter = @ui_feed&.bus_meter(self)
@@ -995,7 +1007,9 @@ module MB
           parts = @stems ? {} : nil
           prepare_stem_shadows(players, to) if parts
           items.each do |_, kind, _, x|
-            if kind == 0
+            if kind == 2
+              run_waiting(x, frame, count)
+            elsif kind == 0
               if parts && route_of(x.name)&.trigger
                 render_player(x, mix, from, to, per_sample, count) # (a trigger track: no stem)
               elsif parts

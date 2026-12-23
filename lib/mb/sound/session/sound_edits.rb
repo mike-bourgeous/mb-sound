@@ -279,6 +279,7 @@ module MB
           had = knob_named(Name.join(k.name, "#{cname}.amount"))
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
           if Container::Run.enabled
+            refuse_wire_loop(path, k, source)
             cable = Container::Wire.new(knob: k, name: cname, source: source, amount: amount_knob || amt, curve: curve)
             cable.prepare!(per_voice ? voices : [self])
             say_idle_oversampling(held_source(source).graph, path) unless per_voice

@@ -55,6 +55,7 @@ require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
 require_relative 'session/rows'
+require_relative 'session/wire_order'
 require_relative 'session/buses'
 require_relative 'session/racks'
 require_relative 'session/slots'
@@ -136,6 +137,7 @@ module MB
       include AudioStatsHooks
       include Warming
       include Rows
+      include WireOrder
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
       include SetClear
@@ -501,6 +503,7 @@ module MB
         @plan_rebuilds = nil # (see #plan_rebuilds)
         @generation = @transport.generation
         @held = @placed = @running = @running_version = nil # (what `wire` lines hold: Container::Run)
+        init_wire_order
         @knob_frame = nil
         @scheduler = Scheduler.new(self, realtime: realtime, raise_errors: raise_errors)
 
@@ -909,6 +912,7 @@ module MB
           # (nobody hears the name yet: in place before it starts; else with
           # the new sound, after its change)
           routing = (apply_route(routing); nil) if routing && !route_heard?(name)
+          knobs_read_by(input, found) if @wire_taps
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
 
@@ -1713,7 +1717,7 @@ module MB
         dispatch_controls(@frame, count) unless no_knobs
 
         # Knobs move before anything reads them (see Knobs)
-        advance_knobs(@frame, count) unless no_knobs
+        no_knobs ? (drop_wire_order if @wire_order) : advance_knobs(@frame, count)
         # Clocks: tempo points and variable-speed cells (see Clocks)
         begin_clock_span(count, per_sample)
 
