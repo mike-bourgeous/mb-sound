@@ -233,6 +233,7 @@ module MB
         # follows them (fuse-more-1).  The ring out after the input ends
         # runs unfused (#plan_tail?).
         include Plan::Describable
+        include Plan::EndedInputs
 
         def plan_describe(p)
           freq = @freq.is_a?(Numeric) ? @freq : plan_param(p, :freq, @freq)
@@ -252,7 +253,7 @@ module MB
         # value (in samples for the decay) for #sample.  The block converts
         # the node's Value (seconds to samples).
         def plan_param(p, key, node)
-          return @last.fetch(key) if @plan_ended&.key?(Plan.origin(node)) && @last.key?(key)
+          return @last.fetch(key) if @last.key?(key) && plan_ended?(p, node)
 
           v = p.optional(node)
           v = v.real if v.complex?
@@ -264,15 +265,6 @@ module MB
 
         def plan_inputs
           [@input, @freq, @decay_source.node].select { |v| v.respond_to?(:sample) }
-        end
-
-        # Called by a region when the optional input +source+ (the frequency
-        # or decay node) ended: the block replays unfused, and the parameter
-        # is its last value from the next plan on.
-        def plan_input_ended(source)
-          (@plan_ended ||= {}.compare_by_identity)[source] = true
-          Plan.changed(self, structure: :ended)
-          :replay
         end
 
         # True: short parameter buffers are padded with their last value

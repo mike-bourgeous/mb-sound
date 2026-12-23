@@ -160,7 +160,12 @@ module MB
             @optional = optional
             @held = dst.real? && GraphNode::Held.exact?(source)
             @held_index = nil
+            @ended_for = []
           end
+
+          # The nodes that have this input as ended (Builder#ended): they read
+          # a number, and the region tells them when it is back.
+          attr_reader :ended_for
 
           # True if the node read is a knob or Constant whose number, while
           # it holds for the block, operands that take a number read as that

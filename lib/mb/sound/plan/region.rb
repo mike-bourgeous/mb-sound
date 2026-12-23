@@ -798,8 +798,11 @@ module MB
             if buf.nil? || buf.empty?
               inputs[i] = nil
               if op.optional
-                @ended[i] = true
+                # (one that a node has as ended is read on: it may come back)
+                @ended[i] = op.ended_for.empty?
                 @consumers[op].each do |c|
+                  next if op.ended_for.any? { |n| n.equal?(c) }
+
                   # A consumer may ask for the block to run unfused (it reads
                   # the ended input itself; see Envelope#plan_input_ended)
                   if c.respond_to?(:plan_input_ended) && c.plan_input_ended(op.source) == :replay
@@ -810,6 +813,10 @@ module MB
                 ended = true
               end
             else
+              unless op.ended_for.empty?
+                op.ended_for.each { |n| n.plan_input_back(op.source) }
+                mismatch = true
+              end
               unless buf.class == @want[i]
                 if buf.is_a?(Numo::SFloat) || buf.is_a?(Numo::SComplex)
                   @types[op.source] = buf.is_a?(Numo::SComplex) ? :complex : :real
