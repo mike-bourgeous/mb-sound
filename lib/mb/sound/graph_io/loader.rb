@@ -212,7 +212,7 @@ module MB
           # order of variables: Ruby warns about a class with 8 orders, and
           # reads its variables slower)
           @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = @own_tracks = nil
-          @started = @header = @bound = @file_context = nil
+          @started = @header = @bound = @cabled = @file_context = nil
           raise ArgumentError, "trust: must be nil or :code (got #{trust.inspect})" unless trust.nil? || trust == :code
         end
 

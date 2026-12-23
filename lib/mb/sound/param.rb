@@ -722,9 +722,18 @@ module MB
         # (a plain number, value or range end, prints as a plain number:
         # literals print Floats that are exact tenths of a dB as -6.db,
         # which the check beside a plain 0 refuses on load)
-        plain = ->(x) { type == :number && x.is_a?(Float) && x.finite? ? RubyValue.number(x) : lit.(x) }
+        # (a pitch is a note's plain name or Hz, the two a document's header
+        # reads, and never a note's arithmetic: `C4.up(1.oct)` as an end saved
+        # so and didn't load)
+        plain = ->(x) {
+          next RubyValue.number(x) if type == :number && x.is_a?(Float) && x.finite?
+
+          text = lit.(x)
+          x.is_a?(MB::Sound::Pitch) && !text.match?(PLAIN_PITCH) ? lit.(Param.magnitude(x).hz) : text
+        }
         val = plain.(v)
-        ends = range.is_a?(Range) && type == :number ? RubyValue.range(range, &plain) : lit.(range)
+        r = range_holding(v)
+        ends = r.is_a?(Range) && %i[number frequency].include?(type) ? RubyValue.range(r, &plain) : lit.(r)
         text = if range && !implied && !v.nil?
                  choices? ? "#{val}, range: #{ends}" : "(#{ends}).at(#{val})"
                elsif range && !implied
@@ -734,6 +743,21 @@ module MB
                end
         [name.inspect, text, *extras(lit, cc: cc, description: description, options: options)]
       end
+
+      # The range to declare +value+ with: a knob over `0.degrees...360.degrees`
+      # goes up to its end all the same (Knob::Spec#clamp), and standing there
+      # it has the range `0.degrees..360.degrees`, or the declaration would
+      # refuse its own number.
+      def range_holding(value)
+        return range unless range.is_a?(Range) && range.exclude_end? && range.end && Param.type_of(value) == Param.type_of(range.end)
+
+        Param.magnitude(value) == Param.magnitude(range.end) ? range.begin..range.end : range
+      end
+
+      # A pitch's text that is a note's plain name or Hz (see
+      # #declaration_args); a tempo's (`1.bar.hz`) too, as it was typed, which
+      # a header doesn't read as a range's end.
+      PLAIN_PITCH = /\A(?:[A-G][sb]?\d|[^A-Z]*\.hz)\z/
 
       # +value+ limited to the range without a warning, for printing a
       # declaration that must load again: a value read from a float32

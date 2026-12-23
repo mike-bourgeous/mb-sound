@@ -103,7 +103,9 @@ module MB
       # another instrument on the track drops it where it lands, as it does
       # the knobs' values, and `undo` brings both back; the same
       # instrument's line again keeps it.  A saved set keeps it
-      # as this line.
+      # as this line.  A source that reads a track or bus
+      # (`bus(:k).mono.abs`) is silent in a wire so far: the line says so,
+      # and what to write in the track's code.
       #
       #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
       #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)

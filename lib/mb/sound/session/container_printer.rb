@@ -201,7 +201,7 @@ module MB
           # its value as an Integer too: (0..1).at(1))
           r = p.range
           v = v.round if v.is_a?(Float) && v == v.round && r.is_a?(Range) && [r.begin, r.end].compact.all?(Integer)
-          decl = p.with(name: leaf.to_sym, default: p.typed(v))
+          decl = p.with(name: leaf.to_sym, range: p.range_holding(p.typed(v)), default: p.typed(v))
           text = decl.to_ruby.sub(/\Aparam /, 'param(') + ')'
           k.cables.select { |cb| written_around?(cb, cables, wires) }.reduce(text) { |t, cb| wires.around(cables.of(cb), t) }
         end

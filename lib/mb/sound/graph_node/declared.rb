@@ -62,6 +62,8 @@ module MB
           # Where the DSL call that makes the node takes this parameter: an
           # argument index (lp4's cutoff, 0) or a keyword (its resonance:),
           # so a container prints its values in place (Session::Container#to_ruby).
+          # A node several calls make says it by call (#place_in); an
+          # argument index is right only for the calls named with it.
           attr_reader :place
 
           def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil,

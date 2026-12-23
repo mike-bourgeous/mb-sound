@@ -388,6 +388,11 @@ module MB
           end
           return wire_member(path, source, amount, curve: curve, start_time: start_time, keep: keep, loaded: loaded) if source.is_a?(Symbol)
 
+          if source.is_a?(GraphNode::Channels)
+            raise ArgumentError, "wire #{path.inspect}: a knob is one channel, and this source has #{source.length}: give one, or .mono" if source.length > 1
+            source = source[0]
+          end
+
           # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
           # range's center and the cable's amount is half its span, as in
           # code; ux-test of live knobs M1a)
@@ -421,8 +426,76 @@ module MB
             note_made_knobs([amount_knob.name]) if amount_knob && !had
             land_cable(k, cable, start_time, { cable: cname, amount: amt, curve: curve }, kept: amount_knob, param: param)
           }
+          say_silent_taps(k, cable)
           Name.join(k.name, cname)
         end
+
+        # Says that a wire can't hear the tracks and buses its source reads
+        # (`bus(:k).mono.abs`, `3.hz.lfo.duck(:k)`): nothing gives such a tap
+        # the Session's sound, since a knob is worked out before any track
+        # plays, so it reads silence.  Then what works: the source in the code
+        # of the track.  A tap that a track's own code reads too has the sound
+        # while that plays (a buffer late), and nothing is said.
+        def say_silent_taps(k, cable)
+          # (a take that replays the line said so when it was typed; and
+          # nothing is written while audio waits)
+          return if Session.context&.replaying? || (realtime? && render_lock_owned?)
+
+          nodes = graph_nodes([cable.origin])
+          taps = taps_among(nodes)
+          return if taps.empty?
+
+          taps -= heard_taps
+          # (a track that has yet to play took a branch as its line was typed)
+          taps -= idle_taps if !taps.empty? && [cable.source, *nodes].any? { |n| n.is_a?(GraphNode::Tee::Branch) && n.owner_tee.branches.length > 1 }
+          return if taps.empty?
+
+          names = taps.map(&:source_name).uniq
+          warn "wire #{k.name.inspect} can't hear #{names.map(&:inspect).join(', ')} yet: in a wire, what reads a track or bus gets silence.  #{heard_text(k, names)}"
+        rescue StandardError => e
+          # (the wire is made: its line goes on)
+          MB::Sound.live_error(e) if $DEBUG
+        end
+        private :say_silent_taps
+
+        def taps_among(nodes) = nodes.grep(GraphNode::BusTap::Channel).map(&:original_source).uniq
+        private :taps_among
+
+        # The taps read by what plays, waits to start, or is stopped.
+        def heard_taps
+          graphs = @mutex.synchronize { [*@players.values, *@stopped.values].map(&:input) + @buses.values.flat_map(&:chains) + [*@master_chains] }
+          graphs += with_render_lock { @changes.filter_map(&:graph) }
+          taps_among(graph_nodes(graphs.flat_map { |g| g.nodes || [] }))
+        end
+        private :heard_taps
+
+        # The taps read by the code of tracks that have yet to play, which get
+        # the Session's sound as they start.  (It builds each, so only for a
+        # source that something else reads too.)
+        def idle_taps
+          playing = @mutex.synchronize { @players.each_value.map(&:name) }
+          own = arrangement.tracks.reject { |n, t| playing.include?(n) || (t.fx.nil? && (Arrangement::InstrumentPatch.entry_of(t.patch) || Arrangement::InstrumentPatch.voice_of(t.patch))) }
+          taps_among(graph_nodes(own.keys.flat_map { |n| Array(arrangement.idle_graph(n)) }))
+        rescue StandardError # (code that doesn't build says so as it plays)
+          []
+        end
+        private :idle_taps
+
+        # What to do so that a source reading +names+ is heard on knob +k+
+        # (#say_silent_taps).  An example, not his line: which number of the
+        # code a knob stands for can't be known here.
+        def heard_text(k, names)
+          missing = names.reject { |n| bus?(n) || arrangement.tracks.key?(n) || @mutex.synchronize { @players.each_value.any? { |p| p.name == n } } }
+          return "(No track or bus is called #{missing.map(&:inspect).join(', ')}.)" unless missing.empty?
+
+          owner = (o = k.name.to_s.split('/', 2)).length == 2 ? o[0].to_sym : nil
+          if owner && @mutex.synchronize { bus_ranks_for(bus_edges + names.map { |n| [n, owner] }) }.nil?
+            return "#{owner.inspect} is part of what it reads, so in its own code that is a loop too."
+          end
+
+          "The same source is heard where it is written in the track's code, around the number there, as in lp4(bus(#{names[0].inspect}).mono.abs.around(400, 1.oct))."
+        end
+        private :heard_text
 
         # A live member-to-member cable (live knobs M4; see
         # GraphNode::Knob::MemberCable): per-note source +word+ (:velocity,
