@@ -112,7 +112,11 @@ module MB
           def adopt(job)
             return false unless job.equal?(@job)
             @job = nil
-            warn "#{self.class}: #{job.error.full_message}" if job.error && $VERBOSE
+            if job.error
+              # (once a list: it goes on from Ruby)
+              warn "Session: no plan for what a voice holds: #{job.error.class}: #{job.error.message}"
+              return false
+            end
             f = job.fused
             # (the list may be another by now, or have rested)
             return false if f && !f.made?
