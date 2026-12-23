@@ -109,6 +109,9 @@ module MB
             @holder = holder
             @node = node.get_sampler
             @node.owner_tee.kept_for = @node if @node.is_a?(GraphNode::Tee::Branch)
+            init_kept
+            @graph = @notes = @readers = @timeline = @random = @idle_checked = @never_idle = @generation = nil
+            @steady = nil
             heard_by_all # (each reader at the rate it had)
             @next_frame = nil
             @value = 0.0
@@ -217,7 +220,7 @@ module MB
           # last value for frames longer ago than it keeps).
           def read(frame, count)
             v = run(frame, count)
-            v.is_a?(Numo::NArray) ? v : Numo::SFloat.new(count).fill(v)
+            v.is_a?(Numo::NArray) ? v : steady(count, v)
           end
 
           # Time passes without it running (no wire had it, or its voice
@@ -259,7 +262,7 @@ module MB
 
           def render(frame, count)
             # (one that listens to itself hears its last value)
-            return Numo::SFloat.new(count).fill(@value) if @busy
+            return steady(count, @value) if @busy
 
             @busy = true
             begin
@@ -275,12 +278,21 @@ module MB
             @next_frame = frame
           end
 
+          # A frozen buffer of +count+ samples of +value+, the last one while
+          # both stay the same.
+          def steady(count, value)
+            return @steady if @steady && @steady.length == count && @steady[0] == value
+            @steady = BufferHelper.fill(Numo::SFloat.zeros(count), value).freeze
+          end
+
           def finished(d, count)
             @over = true if d.nil? || d.empty?
             d = d.real if d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex)
-            if d.nil? || d.length < count
-              out = Numo::SFloat.new(count).fill(Run.over == :hold ? (d.nil? || d.empty? ? @value : d[-1]) : 0)
-              out[0...d.length] = d unless d.nil? || d.empty?
+            if d.nil? || d.empty?
+              d = steady(count, Run.over == :hold ? @value : 0.0)
+            elsif d.length < count
+              out = BufferHelper.fill(Numo::SFloat.zeros(count), Run.over == :hold ? d[-1] : 0)
+              out[0...d.length] = d
               d = out
             end
             @value = d[-1]
@@ -395,7 +407,7 @@ module MB
           attr_reader :held
 
           def initialize(wire, holder)
-            @wire = wire
+            @wire = wire # (these two first in every one: one shape)
             @held = holder.held_source(wire.source)
             super(name: wire.name, source: @held, amount: wire.amount.is_a?(GraphNode::Knob) ? holder.knob_here(wire.amount) : wire.amount, curve: wire.curve)
           end
@@ -561,6 +573,7 @@ module MB
           attr_reader :sample_rate
 
           def initialize(knob, voice)
+            init_kept
             @knob = knob
             @voice = voice
             @base = GraphNode::Knob::Reader.new(knob)

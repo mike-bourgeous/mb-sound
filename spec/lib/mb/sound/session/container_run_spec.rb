@@ -3,12 +3,13 @@
 RSpec.describe('containers that run what they hold', :aggregate_failures) do
   before do
     @sessions = []
+    @was = MB::Sound::Session::Container::Run.enabled
     MB::Sound::Session::Container::Run.enabled = true
   end
 
   after do
     @sessions.each(&:close)
-    MB::Sound::Session::Container::Run.enabled = ENV['MB_SOUND_CONTAINERS'] == '1'
+    MB::Sound::Session::Container::Run.enabled = @was
     MB::Sound::Session::Container::Run.over = :hold
     MB::Sound.rewind
   end

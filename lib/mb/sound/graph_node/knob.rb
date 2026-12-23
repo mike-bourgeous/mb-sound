@@ -835,9 +835,7 @@ module MB
           @segment = Hold.new(frame, @value)
           @pending = []
           @next_frame = frame
-          @span_frame = nil
-          @span_count = 0
-          @span_out = nil
+          init_kept
           # (see #plan_param_state)
           @param_state = Numo::DFloat[0, 0]
           @steady = nil
@@ -872,7 +870,6 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
-          @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @in_voices = false # (#in_voices?)
           @follows = nil
           @state_mirrors = nil

@@ -24,6 +24,17 @@ module MB
         # which computes the next frames; the cables here (@broadcast) move
         # what it gave.
         module Kept
+          # Sets every instance variable used here, so all of a class share one
+          # shape (called from #initialize).
+          private def init_kept
+            @span_frame = @span_out = nil
+            @span_count = 0
+            @past = nil
+            @broadcast = nil
+            @cable_bufs = @cable_views = nil
+            @cable_flip = 0
+          end
+
           # The values for frames [+frame+, +frame+ + +count+), computed the
           # first time they are asked for: see Knob#read.
           def read_locked(frame, count)
@@ -133,7 +144,7 @@ module MB
             return out if list.nil? || list.none?(&:active?)
 
             buf = (@cable_bufs ||= [nil, nil])
-            @cable_flip = (@cable_flip || 0) ^ 1
+            @cable_flip = @cable_flip ^ 1
             b = buf[@cable_flip]
             b = buf[@cable_flip] = Numo::SFloat.zeros(count) if b.nil? || b.length != count
             v = out

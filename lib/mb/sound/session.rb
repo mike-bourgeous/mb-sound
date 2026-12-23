@@ -496,6 +496,8 @@ module MB
         @plan_deferral = nil # (see #plan_deferral)
         @plan_rebuilds = nil # (see #plan_rebuilds)
         @generation = @transport.generation
+        @held = @placed = @running = @running_version = nil # (what `wire` lines hold: Container::Run)
+        @knob_frame = nil
         @scheduler = Scheduler.new(self, realtime: realtime, raise_errors: raise_errors)
 
         init_changes
