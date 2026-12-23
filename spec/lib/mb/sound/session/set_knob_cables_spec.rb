@@ -319,7 +319,7 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
       run(s) { wire :'n/level', 2.hz.lfo, 0.5, on: on }
       expect { run(s) { track :n, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init } }.not_to output(/lfo.amount/).to_stdout
       go(s, 150)
-      expect(cables(s, :'n/level')).to eq(['lfo'])
+      expect(cables(s, :'n/level')).to eq([:lfo])
       run(s) { turn :'n/level/lfo.amount', 0.1 }
       go(s)
       expect(s.knob_named(:'n/level').cable('lfo').amount_value).to be_within(1e-6).of(0.1)
