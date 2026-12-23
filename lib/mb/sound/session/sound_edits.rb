@@ -295,8 +295,12 @@ module MB
           aname = Name.join(k.name, "#{cname}.amount")
           param = cable_amount_param(aname, amt, curve)
           kept = knob_named(aname)
-          return [knob(aname, nil, param: param), nil] if kept.nil? || kept.implicit
-
+          if kept.nil? || kept.implicit
+            made = knob(aname, nil, param: param)
+            made&.cable_amount = true
+            return [made, nil]
+          end
+          kept.cable_amount = true
           [kept, keep&.call(aname) ? Container.widened(kept.spec.param, amt) : param]
         end
 

@@ -36,8 +36,13 @@ module MB
         Row = Data.define(:to, :path, :source, :amount, :muted, :after) do
           def initialize(to:, path:, source:, amount:, muted: false, after: []) = super
 
-          # The node it reads, or nil for a source with a name.
-          def node = source.is_a?(String) ? nil : GraphNode.climb_tee_tree(source)
+          # The node it reads, or nil for a source with a name.  (A bus's
+          # channel is a branch too, and prints as itself, `bus(:drums)[0]`.)
+          def node
+            return nil if source.is_a?(String)
+
+            source.is_a?(GraphNode::BusTap::Channel) ? source : GraphNode.climb_tee_tree(source)
+          end
         end
 
         # The Rows given.
@@ -116,8 +121,9 @@ module MB
         # The lines that make +rows+ again.
         def lines(rows = @rows)
           rows.group_by(&:to).values.flat_map { |list|
-            there = []
-            list.flat_map { |r| row_lines(r, there) }
+            there = [] # (the paths wired so far)
+            held = [] # (those of them that only keep a place)
+            list.flat_map { |r| [*free(r, there, held), *row_lines(r, list, there, held)] } + unwire(held)
           }
         end
 
@@ -141,26 +147,34 @@ module MB
 
         private
 
-        # Row +r+'s lines; +there+ holds the paths of the rows wired before
-        # it to the same place.
-        def row_lines(r, there)
+        # Takes out what keeps the place of row +r+, which comes itself now.
+        def free(r, there, held)
+          return [] unless held.delete(r.path)
+
+          there.delete(r.path)
+          unwire([r.path])
+        end
+
+        def unwire(paths) = paths.empty? ? [] : ["unwire #{paths.map(&:inspect).join(', ')}"]
+
+        # Row +r+'s lines, one of +list+; +there+ holds the paths of the rows
+        # wired before it to the same place, +held+ those wired only for
+        # their name (by the amount of the row that takes the name later, if
+        # one does: its amount's range is that one's).
+        def row_lines(r, list, there, held)
           to = r.to.inspect
           if (why = @reasons[r])
             return ["# wire #{to}, ..., #{r.amount} (#{r.path.inspect}: #{why})"]
           end
 
           *vars, src = r.node ? code_parts(r.node, names_but) : [r.source]
-          wire = "wire #{to}, #{src}, #{r.amount}"
+          wire = ->(amount) { "wire #{to}, #{src}, #{amount}" }
           gone = r.after - there
-          there << r.path
-          lines = [*vars, *gone.map { wire }, wire]
-          unless gone.empty?
-            names = gone.map(&:inspect).join(', ')
-            lines.unshift("# (wired and unwired again: this set also says #{r.path.inspect}, a name counted from #{names})")
-            lines << "unwire #{names}"
-          end
-          lines << "mute #{r.path.inspect}" if r.muted
-          lines
+          there.push(*gone, r.path)
+          held.concat(gone)
+          names = gone.map(&:inspect).join(', ')
+          note = gone.empty? ? [] : ["# (#{names}: wired for now and unwired below, so the next is #{r.path.inspect}, a name this set uses)"]
+          [*vars, *note, *gone.map { |g| wire.((list.find { |x| x.path == g } || r).amount) }, wire.(r.amount), *(["mute #{r.path.inspect}"] if r.muted)]
         end
 
         # The nodes +node+'s code makes that a variable could hold: signals

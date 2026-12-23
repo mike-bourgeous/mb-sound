@@ -1693,6 +1693,8 @@ module MB
           # cable, named by the knob's leaf; live knobs M3)
           k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
           return Name[k.name].parts.last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
+          # (made by `new` where a loaded set reads the bus first)
+          return word_of(n) if n.is_a?(GraphNode::BusTap)
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?

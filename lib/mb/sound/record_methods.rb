@@ -98,7 +98,7 @@ module MB
       # REVERT removes it, `update!` keeps it.  One undo step.  By its
       # ends (`lfo.at(400.hz..1600.hz)`, no amount), the knob turns to the
       # range's middle and the amount is half its span.  A second cable on
-      # one knob is `lfo[1]`.
+      # one knob is `lfo[1]`.  A saved set keeps it as this line.
       #
       #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
       #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)

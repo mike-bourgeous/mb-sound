@@ -11,8 +11,10 @@ module MB
       # amount's own `knob` line): then the row says what has to be wired
       # before it (WireText::Row#after).
       class CableRows
-        def initialize(list)
-          @list = list.map { |k, cb, muted| [k, cb, cb.row(k, muted: muted)] }
+        # A block gives a cable's amount where that isn't what it is now.
+        def initialize(list, &amount)
+          @amount = amount || ->(_) {}
+          @list = list.map { |k, cb, muted| [k, cb, cb.row(k, muted: muted, amount: @amount.call(cb))] }
         end
 
         # Every cable's row under the name it has now.
@@ -33,9 +35,10 @@ module MB
               next row unless wires.printable?(row)
 
               n = counts[cb.name_parts[0]] += 1
-              cb.name_parts[1] == n - 1 ? row : cb.row(k, muted: row.muted, number: n - 1)
+              cb.name_parts[1] == n - 1 ? row : cb.row(k, muted: row.muted, number: n - 1, amount: @amount.call(cb))
             }
-            kept = list.zip(fresh).any? { |(_, _, row), f| f.path != row.path && said?(text, row.path) }
+            # (nor a new name the text says of a cable that is gone)
+            kept = list.zip(fresh).any? { |(_, _, row), f| f.path != row.path && (said?(text, row.path) || said?(text, f.path)) }
             kept ? list.map(&:last) : fresh
           }
         end

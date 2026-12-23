@@ -225,6 +225,7 @@ module MB
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end
+          queued ||= landing_amount(knob) if knob.cable_amount
           super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob))
         end
 
@@ -567,10 +568,14 @@ module MB
         end
 
         # The live cables the set keeps, as they will be once the changes
-        # queued have landed ([knob, cable, muted]).  One on a console
-        # player goes with the player, which sets don't save: a warning.
+        # queued have landed ([knob, cable, muted]), by track and path, a
+        # knob's in the order wired.  One on a console player goes with the
+        # player, which sets don't save: a warning.
         def cables
-          @cables ||= @session.cables_to_come.select { |k, cb, _|
+          order = @arrangement.tracks.keys
+          @cables ||= @session.cables_to_come.each_with_index.sort_by { |(k, _, _), i|
+            [order.index(Session::Name[k.name].owner) || -1, k.name.to_s, i]
+          }.map(&:first).select { |k, cb, _|
             next true if (c = k.cell&.container).nil? || @arrangement.tracks.key?(c.name)
 
             @warnings << "cable #{Session::Name.join(k.name, cb.name).inspect} is on #{c.name.inspect}, a player and not a track; set documents don't save it"
@@ -583,7 +588,7 @@ module MB
         # prints as the variable it shares.
         def wires
           @wires ||= begin
-            @cable_rows = Session::CableRows.new(cables)
+            @cable_rows = Session::CableRows.new(cables) { |cb| landing_amount(cb.amount) }
             Session::WireText.new(@cable_rows.rows, check: method(:unloadable)) { |node, named| writer_for(node, named, sources: false) }
           end
         end
@@ -614,7 +619,7 @@ module MB
           mine = ->(row) { only.nil? || row.to == only || Session::Name[row.to].owner == only }
           taken = [*@used, *@knobs.keys]
           wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
-          header = @knobs.each_value.reject { |k| amount?(k) && default_amount?(k) }.map { |k| k.name.inspect }
+          header = @knobs.each_value.reject { |k| k.cable_amount && default_amount?(k) }.map { |k| k.name.inspect }
           rows = @cable_rows.printed(wires, before + after + clocks + header).select(&mine)
           wires.unsaved.each { |path, why| @warnings << "cable #{path.inspect} isn't saved: its source has no Ruby a set can load (#{why})" }
           wires.named([*before[0...above], *wires.variables, *before[above..], *wires.lines(rows), *after])
@@ -636,29 +641,31 @@ module MB
           end
         end
 
-        # True if +k+ is a live cable's amount, or was one's: a knob it left
-        # when it was unwired (`wire` gives it the new amount).
-        def amount?(k)
-          return false unless k.cell.nil? && (m = k.name.to_s.match(%r{\A(.+)/[^/]+\.amount\z}))
-
-          !@session.knob_named(m[1].to_sym).nil?
+        # True for a live cable's amount +k+ (Knob#cable_amount) that its
+        # `wire` line says whole, and for one an unwired cable left, unless
+        # +text+ (Strings) names it: they need no `knob` line.
+        def amount_said?(k, text)
+          k.cable_amount && default_amount?(k) && !Session::CableRows.said?(text.join("\n"), k.name)
         end
 
-        # True for a live cable's amount +k+ that its `wire` line says whole,
-        # and for one no cable reads, unless +text+ (Strings) names it: they
-        # need no `knob` line.
-        def amount_said?(k, text)
-          amount?(k) && default_amount?(k) && !Session::CableRows.said?(text.join("\n"), k.name)
+        # Where cable amount +k+ ends up once what is queued for it has
+        # landed (a turn at a later bar, a new cable's amount), or nil if it
+        # keeps moving.
+        def landing_amount(k)
+          return nil unless k.is_a?(GraphNode::Knob)
+
+          (@session.queued_turn_value(k) || k.queued_state.then { |how, v| how == :hold && v.is_a?(Numeric) ? v : nil })&.to_f
         end
 
         # True if amount knob +k+ is as its `wire` line makes it (no
-        # controller, range, or move of its own), or no cable reads it.
+        # controller, range, or move of its own), or no cable reads it now.
         def default_amount?(k)
-          cb = cables.find { |_, c, _| c.amount.equal?(k) }&.at(1) or return true
-          return false if k.follow_source || (k.settled_value ? k.moves_after_next_frame? : k.moving?) || cables.any? { |kn, _| kn.equal?(k) }
+          cb = cables.find { |_, c, _| c.amount.equal?(k) }&.at(1) or return k.cc.nil?
+          v = landing_amount(k)
+          return false if v.nil? || cables.any? { |kn, _| kn.equal?(k) }
 
-          plain = GraphNode::Knob.new(k.name, nil, param: @session.cable_amount_param(k.name, cb.amount_value, cb.curve))
-          knob_lines(@lit, plain) == knob_lines(@lit, k)
+          plain = GraphNode::Knob.new(k.name, nil, param: @session.cable_amount_param(k.name, v, cb.curve))
+          knob_lines(@lit, plain).last == knob_lines(@lit, k).last # (after a comment, if it is about to land)
         end
 
         # The `turn` lines of knobs following a node (format 34; knobs

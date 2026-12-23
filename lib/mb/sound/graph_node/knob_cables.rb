@@ -174,10 +174,11 @@ module MB
         module Printed
           # The cable on +knob+ as a row of the patch (Session::WireText),
           # +muted+ or not; +number+ counts it among those of its word, for
-          # another name than it has.
-          def row(knob, muted: muted?, number: name_parts[1])
+          # another name than it has, and +amount+ is its amount if not the
+          # one now.
+          def row(knob, muted: muted?, number: name_parts[1], amount: nil)
             path = ->(i) { Session::Name.join(knob.name, i == 0 ? name_parts[0] : "#{name_parts[0]}[#{i}]") }
-            Session::WireText::Row.new(to: knob.name, path: path.(number), source: source_ruby, amount: amount_ruby, muted: muted, after: (0...number).map(&path))
+            Session::WireText::Row.new(to: knob.name, path: path.(number), source: source_ruby, amount: amount_ruby(amount), muted: muted, after: (0...number).map(&path))
           end
 
           # The word of its name and its number among the knob's cables of
@@ -190,8 +191,8 @@ module MB
           # The amount as Ruby in its units ("1.0.oct", "-6.0.db", "800.0").
           # One that follows a node is its knob's default, as a set's `knob`
           # line has it: the follow is a `turn` line of its own.
-          def amount_ruby
-            v = @amount.is_a?(Knob) && @amount.follow_source ? Param.magnitude(@amount.spec.default) : amount_value
+          def amount_ruby(v = nil)
+            v ||= @amount.is_a?(Knob) && @amount.follow_source ? Param.magnitude(@amount.spec.default) : amount_value
             n = RubyValue.number(v)
             case @curve
             when :pitch then "#{n}.oct"

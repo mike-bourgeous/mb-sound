@@ -2624,7 +2624,8 @@ module MB
         (:"lead/cutoff/lfo[1]"); a cable's amount is a knob too (`turn
         :"lead/cutoff/lfo.amount", 2.oct`).  `unwire :"lead/cutoff/lfo"`
         takes it out; `compare :lead` switches live cables off for a
-        listen (help :inspector).
+        listen (help :inspector).  A saved set keeps live cables as
+        their `wire` lines, muted ones muted.
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
