@@ -207,6 +207,7 @@ module MB
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
           @arg_comments = nil
+          @lost = @scans = nil # (#lost, #misprinted)
           # (set as the document loads; here first, so every loader has one
           # order of variables: Ruby warns about a class with 8 orders, and
           # reads its variables slower)
@@ -1661,6 +1662,7 @@ module MB
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
           # resonance: beside it, the same setting twice, which lp4 refuses)
           kwargs = kwargs.except(:quality) if @old_routes && kwargs.key?(:quality) && kwargs.key?(:resonance)
+          args, kwargs = misprinted(node, receiver, name, args, kwargs) if @document&.kind == :set
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1746,6 +1748,121 @@ module MB
         def old_release_arguments(receiver, name, kwargs)
           return kwargs unless name == :instrument && receiver.is_a?(Sample) && !kwargs.key?(:one_shot) && !kwargs.key?(:release)
           kwargs.merge(one_shot: true)
+        end
+
+        # Arguments for call +name+ of +receiver+ where a set saved before
+        # filter-type-save-1 (2026-12-23) printed them wrong: a number of the
+        # node's at the argument where another call takes it
+        # (GraphNode::Declared's place), over or beside what the code gave.
+        # Only forms that no call takes as meant are changed.  What the text
+        # still says loads as it was, without a word; what it lost is a
+        # warning (#lost).
+        def misprinted(node, receiver, name, args, kwargs)
+          case name
+          when :filter then misprinted_filter(node, args, kwargs)
+          when :lp4, :four_pole, :lowpass4, :diode, :diode_ladder
+            # (its resonance beside the quality: that said it)
+            [args, kwargs[:quality] && kwargs[:resonance] ? kwargs.except(:quality) : kwargs]
+          when :env, :amp_env, :fm_env, :filter_env, :adsr
+            # (a drum hit's env is `env(decay, attack:)`)
+            return [args, kwargs] if receiver.is_a?(Drums::Hit)
+            # (`amp_env(0.005, 0.2, nil, 0.5, release: 0.5)`: the first is
+            # what the envelope was set to)
+            twice = ENV_ARGUMENTS.each_with_index.filter_map { |k, i| k if !args[i].nil? && !args[i].is_a?(Array) && kwargs.key?(k) }
+            args = args.each_with_index.map { |v, i| said_as(v, kwargs[ENV_ARGUMENTS[i]]) }
+            [args, twice.empty? ? kwargs : kwargs.except(*twice)]
+          when :acid_env
+            # (`acid_env(0.003, nil, 0.0, 0.02, decay: 0.3)`: it takes keywords)
+            said = ENV_ARGUMENTS.zip(args).to_h.compact
+            sustain = said.delete(:sustain)
+            lost(node, "acid_env takes no sustain, so this one plays without the one it was set to, #{RubyValue.text(sustain)}: turn its sustain knob there again") if sustain.is_a?(Numeric) && sustain != 0
+            [[], kwargs.merge(said.to_h { |k, v| [k, said_as(v, kwargs[k])] })]
+          when :then
+            # (a rack ending in a filter: `then(900.0, resonance: 0.3) { ... }`,
+            # whose block says them, but for what was set since)
+            given = args.map { |v| RubyValue.text(v) } + kwargs.map { |k, v| "#{k}: #{RubyValue.text(v)}" }
+            inside = node.block&.slice.to_s
+            unless given.empty? || (kwargs.empty? && args.all? { |v| v.is_a?(Numeric) && inside.match?(/(?<![\d.])#{Regexp.escape(RubyValue.text(v).delete_suffix('.0'))}(?!\d)/) })
+              lost(node, "a bug wrote settings of the rack's last filter here, where they can't be read: it plays as the rack has it, not #{given.join(', ')}; where that differs, turn its knobs there again")
+            end
+            [[], {}]
+          when *SCANLESS
+            # (`saw(scan: 0.4).wavetable(:basic, scan: 0.4)`: the
+            # wavetable's, given to it)
+            return [args, kwargs] unless kwargs.key?(:scan)
+            (@scans ||= {}.compare_by_identity)[node] = kwargs[:scan]
+            [args, kwargs.except(:scan)]
+          when :wavetable
+            scan = @scans && node.receiver && @scans.delete(node.receiver)
+            [args, scan ? kwargs.merge(scan: scan) : kwargs]
+          when :[]
+            misprinted_channel(node, receiver, args, kwargs)
+          else [args, kwargs]
+          end
+        end
+        ENV_ARGUMENTS = %i[attack decay sustain release].freeze
+        # (waves, which take no scan:)
+        SCANLESS = %i[tone lfo sine triangle square saw ramp pulse].freeze
+
+        # Number +v+ as the code said the setting (+was+): a tempo length's
+        # cell holds whole notes.
+        def said_as(v, was)
+          v.is_a?(Numeric) && was.is_a?(MB::Sound::Sequence::Duration) ? Session::Container.length(v) : v
+        end
+
+        # See #misprinted: the cutoff over the type, `filter(900.0, cutoff:
+        # 900)` for `filter(:lp4, cutoff: 900)`.  A slope says the type was
+        # :lowpass; any other is lost, and the filter plays a plain lowpass.
+        # (A cutoff that is a node was never printed so: `filter(800,
+        # cutoff: lfo)` is code someone wrote.)
+        def misprinted_filter(node, args, kwargs)
+          kwargs = kwargs.except(:quality) if kwargs[:quality] && kwargs[:resonance]
+          cutoff = kwargs[:cutoff]
+          number = cutoff.is_a?(Numeric) || (cutoff.is_a?(Pitch) && !cutoff.is_a?(Tone) && cutoff.constant?)
+          typeless = args.length == 1 && args[0].is_a?(Float) && (number || (!kwargs.key?(:cutoff) && (kwargs[:resonance] || kwargs[:drive])))
+          drive = kwargs[:drive]
+          # (an updated drive, printed where filter takes none)
+          kwargs = kwargs.except(:drive)
+          if typeless
+            # (the number over the type is what the cutoff was set to)
+            kwargs = kwargs.merge(cutoff: args[0]) unless cutoff == args[0]
+            args = [:lowpass]
+            unless kwargs.key?(:slope)
+              lost(node, "a bug lost this filter's type when the set was saved (it was one of #{GraphNode::FilterMethods::FOUR_POLE_TYPES.map(&:inspect).join(', ')})" \
+                         "#{" and its drive, #{RubyValue.text(drive)}" if drive}.  It plays a plain lowpass at #{RubyValue.text(kwargs[:cutoff])} now#{turned_filter_note}; " \
+                         "give the type again in its code: filter(:type, cutoff: #{RubyValue.text(kwargs[:cutoff])}, ...)")
+              return [args, kwargs]
+            end
+          end
+          lost(node, "filter takes no drive:, so this filter's plays without the drive it was set to, #{RubyValue.text(drive)}: turn its drive knob there again") if drive
+          [args, kwargs]
+        end
+
+        # What a set's knob lines hold for its filters made by type, which a
+        # filter without its type doesn't read, as a clause for #misprinted_filter.
+        def turned_filter_note
+          names = (@knobs || {}).keys.select { |k| k.to_s.match?(%r{/filter(\[\d+\])?/(cutoff|resonance|drive)\z}) }
+          names.empty? ? '' : ", without the values turned on it (of #{names.map(&:inspect).join(', ')})"
+        end
+
+        # See #misprinted: a channel of a bundle by its cutoff, `[900]` for
+        # `[1]` (`.left` and `.right` too), past any channel it has.
+        def misprinted_channel(node, receiver, args, kwargs)
+          return [args, kwargs] unless receiver.is_a?(GraphNode::Channels) && args[0].is_a?(Numeric)
+          interval = args.length == 2 && args[1].is_a?(Interval)
+          return [args, kwargs] unless interval || (args.length == 1 && (args[0].is_a?(Float) || args[0] >= receiver.channel_count))
+
+          lost(node, "a bug wrote a setting's value over which channel this was when the set was saved.  It plays the first now, that setting as its code has it; give the channel again in its code: [0], or [1] for the right")
+          [[0], {}]
+        end
+
+        # Warns that a document lost something its text can't give back
+        # (+text+), once for each call however often it builds.
+        def lost(node, text)
+          at = node.message_loc
+          return unless (@lost ||= Set.new).add?(at.start_offset)
+          call = node.slice.byteslice((at.start_offset - node.location.start_offset)..).lines.first.strip
+          warn "#{@label}:#{at.start_line}: warning: #{call.length > 70 ? "#{call[0, 67]}..." : call}: #{text}"
         end
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)

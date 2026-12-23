@@ -844,6 +844,9 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
+          # (set as cables come, a controller is learned, the first mix is
+          # rendered: named here so every knob has one shape)
+          @cables_wired = @waiting_cables = @learn_from = @cable_bufs = @cable_flip = @cable_views = nil
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil

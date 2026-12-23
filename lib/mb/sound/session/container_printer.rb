@@ -297,6 +297,8 @@ module MB
               changed = true
               next
             end
+            # (`amp_env(release: 0.5)`: where the code gave it)
+            place = d.name if place.is_a?(Integer) && kwargs.key?(d.name)
             if place.is_a?(Integer)
               if args.length > place
                 next placed!(o, d.name, v, v) if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
@@ -305,7 +307,7 @@ module MB
               else
                 default = d.param_for(o).default
                 next if default.nil?
-                next placed!(o, d.name, v, v) if same?(v, MB::Sound::Param.magnitude(default).to_f)
+                next placed!(o, d.name, v, v) if left_out?(o, d, v, default)
                 args.fill(nil, args.length...place)
                 args[place] = typed(v, nil, o, d)
                 placed!(o, d.name, v, args[place])
@@ -317,7 +319,7 @@ module MB
                 placed!(o, d.name, v, kwargs[place])
               else
                 default = d.param_for(o).default
-                next placed!(o, d.name, v, v) if !default.nil? && same?(v, MB::Sound::Param.magnitude(default).to_f)
+                next placed!(o, d.name, v, v) if left_out?(o, d, v, default)
                 kwargs[place] = typed(v, nil, o, d)
                 placed!(o, d.name, v, kwargs[place])
               end
@@ -335,6 +337,7 @@ module MB
         # or what plays), never its own numbers, and takes out of them those
         # the call has no way to say: they print as lines.
         def setting_call(o, c)
+          return nil if GraphNode::Declared::Declaration::NO_SETTINGS.include?(c.name)
           values = {}
           moved = false
           o.declared.each_value do |d|
@@ -395,6 +398,13 @@ module MB
           rest[0..-2].each { |i| x = x[i] = x[i].dup }
           x << nil while x.is_a?(Array) && x.length < rest.last
           x[rest.last] = v
+        end
+
+        # True if a call that doesn't give +o+'s parameter +d+ needn't for it
+        # to be +v+: its declared +default+, and what the code made of it
+        # (a call's own default can be another: acid_env's attack).
+        def left_out?(o, d, v, default)
+          !default.nil? && same?(v, MB::Sound::Param.magnitude(default).to_f) && print_written?(o, d.name, v)
         end
 
         # Call +c+ of a node whose audio input is a strip of one wire (a

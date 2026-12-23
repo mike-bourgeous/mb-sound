@@ -159,14 +159,18 @@ module MB
             }
           end
 
+          # Calls that hand on a node with settings but take none: `fx[0]`, a
+          # channel of a bundle by its index, and a rack that ends in the
+          # node (`then(&rack(:wob))`, `rack(:wob).(sig)`).
+          NO_SETTINGS = %i[[] then call].freeze
+
           # Where call +word+ takes this parameter (#place; `filter(:lp4,
           # cutoff: 800)` takes by keyword what `lp4(800)` takes first): a
           # Hash place says it by word (nil: this call has no place for it,
           # and a turned value prints as a line of its own), its nil key
           # the rest.
           def place_in(word)
-            # (`fx[0]`, a channel of a bundle: an index, not a setting's place)
-            return nil if word == :[]
+            return nil if NO_SETTINGS.include?(word)
             return @place unless @place.is_a?(Hash)
             @place.key?(word) ? @place[word] : @place.fetch(nil, @name)
           end
@@ -245,7 +249,14 @@ module MB
           shown = MB::Sound::RubyValue.text(v) || v.inspect
           d = node.declared[name]
           word = Session::Container.word_of(node)
-          made = d&.place.is_a?(Integer) ? "#{word}'s argument #{d.place + 1}" : "#{word}(..., #{name}: #{shown})"
+          # (the call as typed, where it takes the setting: `filter(:lp4,
+          # cutoff: 500)`, whose drive only lp4 takes)
+          call = Recipe.record_of(node)&.call
+          typed = call&.name
+          typed = word.to_sym if d.nil? || typed.nil? || d.place_in(typed).nil? || call.args.first.is_a?(MB::Sound::Filter)
+          place = d&.place_in(typed)
+          word = typed.to_s
+          made = place.is_a?(Integer) ? "#{word}'s argument #{place + 1}" : "#{word}(..., #{name}: #{shown})"
           at = node.respond_to?(:container_path) && node.container_path
           live = if at
                    "turn #{Session::Name.join(at, name).inspect}, #{shown}"
