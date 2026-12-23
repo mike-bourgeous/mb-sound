@@ -289,6 +289,33 @@ RSpec.describe(MB::Sound::Session::TransportPause, :aggregate_failures) do
     end
   end
 
+  # (a track without a clip: its synth starts while the transport stands)
+  %i[arm design].each do |how|
+    it "plays the keys on a track without a clip given them by #{how} while paused, its warm-up in the background" do
+      MB::Sound::Session::Warming.forget!
+      ev = MB::Sound::MIDI::Event
+      env_track(:keys)
+      env_track(:pad)
+      session.add(0.constant, name: :clock, on: :now)
+      run(800)
+      set.arm(:pad) if how == :design
+      run(24000)
+      session.warm_changes = true
+      session.warm_background = true
+      session.pause_transport
+      run(9600)
+      session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 72, 100], time: 1/4r), ev.parse([0x80, 72, 64], time: 1/2r)))
+      MB::Sound::Session.with_context(session: session) { how == :arm ? set.arm(:keys) : set.design_keys(:keys) }
+      wait_until! { session.instance_variable_get(:@changes).none? { |c| c.follows.nil? && session.send(:held?, c) } }
+      run(800)
+      expect(session.players.keys).to include(:keys)
+      expect(session.keys_on?(:keys)).to eq(true)
+      expect(session.keys_on?(:pad)).to eq(false)
+      expect(rms(run(24000))).to be > 0.05 # (the key, while paused)
+      expect(session.transport_paused?).to eq(true)
+    end
+  end
+
   describe 'the console commands on a realtime Session' do
     let(:rt) { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: :virtual, buffer_size: 256), channels: 1, master_gain: 1, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120)) }
 
