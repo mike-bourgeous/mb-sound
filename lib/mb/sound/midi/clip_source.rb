@@ -125,6 +125,23 @@ module MB
           @content_from = nil # (see #chase_at_position)
           @hold_state = nil # (nil, :pending, :held; see #timeline_hold)
           @preparers = nil # (see #prepare_with)
+          @port = Session::Hands.building&.port_for(clip) # (see #port)
+          @ring_from = nil # (where #ring_out landed, stream time)
+          @ring_choke = false
+        end
+
+        # What the keys play here beside the clip, for a source on the clip
+        # of a track (Session::Hands::Port), else nil.
+        attr_reader :port
+
+        # See Source#read; with the keys of the track (#port).
+        def read(from, to)
+          return super if @port.nil? || @port.idle?
+          at = MB::M.max(from.to_r, position)
+          sounding = @sounding&.dup
+          events = super
+          return events unless to.to_r > at
+          @port.merge(events, sounding, at, position, ring: @ring_clip && @ring_from, choke: @ring_choke)
         end
 
         # Adds +preparer+ (an object with #cover(clip), e.g. a
@@ -291,6 +308,8 @@ module MB
           @ring_clip ||= pending_clip || @clip
           @pending_swap = [Sequence::Clip.silent, time && time.to_r + @ahead].freeze
           @choke_swap = choke ? @pending_swap : nil
+          @ring_from = nil
+          @ring_choke = choke
           self
         end
 
@@ -303,6 +322,7 @@ module MB
         def end_ring_out(time: nil)
           clip = @ring_clip or return self
           @ring_clip = nil
+          @port&.uncut
           @choke_swap = nil
           if time
             swap_clip(clip, time: time)
@@ -321,6 +341,13 @@ module MB
 
         # True once a non-looping clip has played to its end.
         def ended?
+          # (a track's keys play on)
+          clip_over? && !(@port&.open? && @ring_clip.nil?)
+        end
+
+        # True once a non-looping clip has played to its end, whether or not
+        # keys still play here (#port).
+        def clip_over?
           # (quiet reads of a one-shot clip stop at its end: see #edges)
           !@clip.looping? && !@lazy_from && @clip_position > @clip.length
         end
@@ -333,7 +360,7 @@ module MB
         # estimated at the clock's current speed.
         def over_by?(time)
           return false if @ring_clip || @pending_swap || @clip.looping?
-          return true if ended?
+          return true if clip_over?
           return false if time.nil?
           t = transport
           remaining = Sequence::TempoMap.seconds_for(@clip.length - clip_position, clip_wnps.to_r)
@@ -352,7 +379,7 @@ module MB
         # The stream time at which a non-looping clip ends (estimated at the
         # current tempo), or nil for looping clips.
         def music_end
-          return nil if @clip.looping?
+          return nil if @clip.looping? || (@port&.open? && @ring_clip.nil?)
           position + Sequence::TempoMap.seconds_for(@clip.length - clip_position, clip_wnps)
         end
 
@@ -519,6 +546,7 @@ module MB
         # the rebuild (SessionFuzz's :carry relation).  The old source keeps
         # its state (its graph stops).
         def carry_adopt(old)
+          @port.adopt(old.port) if @port && old.port
           note_param_nodes(old.clip) unless old.clip.equal?(@clip)
           @clip = old.clip
           @pending_swap = old.instance_variable_get(:@pending_swap)
@@ -693,6 +721,7 @@ module MB
             if split
               out = split > from ? read_span(from, split) : []
               out = out.dup if out.frozen? # (no edges: Stream::NO_EVENTS)
+              @ring_from = split if @ring_clip
               choke = @choke_swap&.equal?(swap)
               @choke_swap = nil if choke
               @pending_swap = nil

@@ -1,4 +1,5 @@
 require_relative 'midi_input'
+require_relative 'hands'
 require_relative 'live_clip'
 
 module MB

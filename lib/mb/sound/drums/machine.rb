@@ -246,7 +246,7 @@ module MB
           # Drums.hits) when every voice uses the same spacing
           spacings = settings.each_value.map { |k| k.fetch(:flam, flam) }
           early = Drums.flams?(source) && spacings.all? { |f| f == flam } ? flam : nil
-          sources = voice_sources(source, only: only, map: map, early_flam: early)
+          sources = voice_sources(source, only: only, map: map, early_flam: early, velocity_curve: velocity_curve)
           if sources.empty?
             raise SourceMismatch, "Nothing in #{source} plays a #{@name} voice (voices: #{names.join(', ')})"
           end
@@ -276,7 +276,7 @@ module MB
 
           silent = voices.keys & silent_names
           if outputs == :mix
-            clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
+            clip_notes = Drums.clip_notes(source, voices.keys, ->(v) { gm_notes(v, map) })
             k = Kit.new(voices, machine: @name, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: flams,
                                 pitched: pitched, reversed: reversed, silent: silent, design_voices: names, tune: tune, accent_curve: accents)
             # (a copy for the RENDER pane: the same design, knobs, and seeds
@@ -374,11 +374,12 @@ module MB
         # +early_flam+ (seconds) makes a Clip's flam-marked notes play early
         # by that spacing (MIDI::ClipSource#play_flams_early; grid rows get
         # theirs from Drums.hits).
-        def voice_sources(source, only:, map:, early_flam: nil)
+        def voice_sources(source, only:, map:, early_flam: nil, velocity_curve: nil)
           only = only && Array(only).map { |v| key!(v) }
 
           if source.is_a?(Sequence::Kit)
-            return Drums.row_groups(source, only: only, label: @name, voices: names, names: names + @aliases.keys) { |r| voice_name(r) }
+            groups = Drums.row_groups(source, only: only, label: @name, voices: names, names: names + @aliases.keys) { |r| voice_name(r) }
+            return Drums.rows_for_keys(groups, only || names, ->(v) { gm_notes(v, map) }, velocity_curve)
           end
 
           gm = names.to_h { |v| [v, @voices[v].gm] }
@@ -386,8 +387,11 @@ module MB
           voices = (only || gm.keys).reject { |v| gm[v].empty? }
           if source.is_a?(Sequence::Clip) && !source.performed?
             values = source.values
-            voices = voices.select { |v| gm.fetch(v).any? { |n| values.include?(n) } }
+            own = voices.select { |v| gm.fetch(v).any? { |n| values.include?(n) } }
+            # (a track's keys play every drum)
+            voices = own unless Session::Hands.building && !own.empty?
           end
+          Drums.clip_for_keys(source, velocity_curve)
           stream = MB::Sound::MIDI::Stream.for(source)
           stream.source.play_flams_early(early_flam) if early_flam && source.is_a?(Sequence::Clip) && stream.source.is_a?(MIDI::ClipSource)
           voices.to_h { |v| [v, MB::Sound::Notes.new(stream.keys(*gm.fetch(v)), sustain: false)] }

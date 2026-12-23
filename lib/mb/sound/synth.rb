@@ -275,7 +275,7 @@ module MB
       def initialize(
         source, voices: 8, spares: 2, steal: nil, protect: nil, mono: nil,
         priority: :last, glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, controls: [], bend_range: nil, sustain: true,
-        seed: nil, tail: TAIL_SECONDS, skip_idle: true, exact_lanes: false, highpass: nil, sample_rate: 48000, &block
+        seed: nil, tail: TAIL_SECONDS, skip_idle: true, exact_lanes: false, highpass: nil, reserve: 0, sample_rate: 48000, &block
       )
         raise ArgumentError, 'Pass a block that builds the graph of one voice from |v, index|' unless block
 
@@ -365,7 +365,7 @@ module MB
         @allocator = MIDI::Allocator.new(
           stream, voices: voices, spares: spares, steal: steal, protect: protect, mono: mono,
           priority: priority, glide_mode: glide_mode, retrigger: ALLOCATOR_RETRIGGER.fetch(retrigger, retrigger),
-          same_key: same_key, legato: legato
+          same_key: same_key, legato: legato, reserve: reserve
         )
         @time_start = @allocator.position
 
@@ -385,7 +385,7 @@ module MB
             v = Notes.new(lane, sustain: false, sample_rate: @sample_rate)
             v.quiet_check = -> { @quiet[idx] && (!cells? || cell_quiet?(idx)) }
             v.level_check = -> { @peaks[idx] }
-            graph = Synth.with_lane(idx, @allocator.lanes.length) {
+            graph = Synth.with_lane(idx, @allocator.lanes.length - @allocator.reserve) {
               MB::Sound.with_seed(@seed + idx) { block.call(v, idx) }
             }
             lane.idle_check = -> { @exact_lanes ? @quiet[idx] : v.idle? }

@@ -338,7 +338,7 @@ module MB
         # values; one that stays keeps them, turned or not: TrackKnobs.
         # On a playing track, reused knobs take their new values at its
         # launch point, as a new instrument's do)
-        playing = tr.clip && @session.playing_after_queue?(name)
+        playing = (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
         landings = {}
         specs = @session.start_ahead(@session.knobs.keys) if playing
         resets = TrackKnobs.insert_resets(name, tr.fx, chain)

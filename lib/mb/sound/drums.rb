@@ -201,6 +201,50 @@ module MB
         groups
       end
 
+      # What a kit built for +source+ plays +names+' voices from while a track
+      # with keys is built (Session::Hands): the keys play every drum, so each
+      # voice the grid has a row for hears its own drum's keys (+notes+: voice
+      # name => note numbers) beside the row, and the others wait on silent
+      # rows.  +groups+ is .row_groups'.
+      def rows_for_keys(groups, names, notes, given_curve)
+        b = Session::Hands.building or return groups
+        level = keys_velocity(given_curve)
+        names.each do |v|
+          next if (keys = notes.(v)).empty?
+          groups[v] ||= [Sequence::Clip.new([], length: 1, loop: true)]
+          b.row(groups[v].first, keys, level)
+        end
+        groups
+      end
+
+      # Has the keys play +source+ (the clip a kit is built for) at the levels
+      # of live MIDI while a track with keys is built (see .rows_for_keys).
+      def clip_for_keys(source, given_curve)
+        b = Session::Hands.building or return
+        b.row(source, nil, keys_velocity(given_curve)) if source.is_a?(Sequence::Clip) && !source.performed?
+      end
+
+      # The note numbers of the drums that clip +source+ plays, of the voices
+      # +names+ a kit has (a track's has more than its clip plays; +notes+:
+      # voice name => note numbers), or nil for a source of another kind: the
+      # clips the kit can take in a swap (Kit#plays_clip?).
+      def clip_notes(source, names, notes)
+        return nil unless source.is_a?(Sequence::Clip) && !source.performed?
+        values = source.values
+        names.map(&notes).select { |list| list.any? { |n| values.include?(n) } }.flatten
+      end
+
+      # A Proc giving the velocity at which a kit on the :grid curve plays a hit
+      # as loud as the :midi curve plays it at the velocity it is called with
+      # (see .accented: the curves differ by a power, whatever the accent); nil
+      # for a kit told its curve (+given+).
+      def keys_velocity(given)
+        given.nil? || given == :source ? KEYS_VELOCITY : nil
+      end
+
+      # (see .keys_velocity)
+      KEYS_VELOCITY = ->(v) { v**(Math.log10(VELOCITY_REFERENCES[:grid]) / Math.log10(VELOCITY_REFERENCES[:midi])) }
+
       # True if +source+ may play flam-marked notes: a clip or grid with a
       # flam mark, or a Notes or Stream reading one (see .sequenced?).
       # Live input and MIDI files have none (MIDI 1.0 has no flam).

@@ -104,7 +104,7 @@ module MB
             g = begin
               MB::Sound.keeping_random_state do
                 Session.with_context(session: @session) do
-                  GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(source) }
+                  GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { with_keys(tr.name, source) { tr.build(source) } }
                 end
               end
             rescue ScriptError, StandardError
@@ -139,7 +139,7 @@ module MB
           link = []
           build = -> {
             GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
-              g = patch.call(source)
+              g = with_keys(name, source) { patch.call(source) }
               stage = :fx
               apply_checked(fx, g, link, name)
             }
@@ -236,7 +236,7 @@ module MB
           graph = MB::Sound.keeping_random_state do
             Session.with_context(session: @session) do
               GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
-                g = patch.call(source)
+                g = with_keys(name, source) { patch.call(source) }
                 stage = :fx
                 apply_checked(fx, g, link, name)
               }

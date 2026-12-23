@@ -1,0 +1,282 @@
+require 'digest'
+
+module MB
+  module Sound
+    class Arrangement
+      # One synth per track (the maintainer, 2026-12-22: "On a normal daw the
+      # clips and midi input would get interleaved and share a single
+      # synth").  A track's graph reads its clip and its keys together
+      # (Session::Hands), so `arm`, `disarm`, a wire, and `design` aim MIDI
+      # inputs at tracks and build nothing:
+      #
+      # - What decides who plays what is #keys_of: the arm states.
+      #   #aim_keys lands it as one change per track, undone with its
+      #   command.
+      # - A track with keys and no clip playing rests: its synth plays a
+      #   silent clip (Session::Hands.rest_for).  `stop :x` on such a track
+      #   stops the clip and the synth rests; `bg :x` swaps the clip back in.
+      # - A synth the keys have left goes quiet and stops, and stays with the
+      #   session like any stopped player, so the next `arm` only resumes it.
+      #   One for a track that has no clip is made with the track (#ready).
+      #
+      # Takes from before this (Take::Replay without `one_synth: true`)
+      # replay with the second copy they were played on: an armed track's
+      # monitor, :"x/live" (Recording#start_monitor).
+      module OneSynth
+        # False (MB_ONE_SYNTH=0) goes back to a second copy for the keys.
+        ONE_SYNTH = ENV['MB_ONE_SYNTH'] != '0'
+
+        # Synths without a clip that wait, stopped, for the keys (they cost
+        # memory and no time).
+        READY = 8
+
+        # Whether a track's clip and keys share its synth (see OneSynth).
+        # Set it before the set's first track.
+        attr_writer :one_synth
+
+        def one_synth? = @one_synth.nil? ? ONE_SYNTH : @one_synth
+
+        # Whether a key on a one-voice sound keeps its clip out until it is up
+        # (true), or the last note wins, clip's or key's (false; from the
+        # track's next build).
+        attr_writer :hands_win
+
+        def hands_win? = @hands_win != false
+
+        # True while track +name+'s synth plays for its keys alone: no clip,
+        # one that was stopped, or a one-shot that is over.
+        def resting?(name)
+          return false unless one_synth? && @session.playing_after_queue?(name)
+          return true if @mutex.synchronize { @resting.key?(name) }
+          @session.keys_on?(name) && @session.clips_over_by?(name, nil)
+        end
+
+        # True if track +name+ plays its clip (or graph), not only its keys.
+        def clip_playing?(name) = @session.playing_after_queue?(name) && !resting?(name)
+
+        # Runs the block, a build of track +name+'s graph for +clip+, with its
+        # keys (Session::Hands#build).
+        def with_keys(name, clip, session = @session, &block)
+          one_synth? ? session.hands(name).build(clip, &block) : yield
+        end
+
+        # The names of the MIDI inputs that play track +name+ (nil: the
+        # default one).
+        def keys_of(name)
+          a = arms[name]
+          a&.monitor ? [a.input] : []
+        end
+
+        # Stops the clip of track +name+, whose keys play on, at +time+ (nil:
+        # now).  Returns :rested; nil when the synth can't play on without
+        # it (the caller stops the player).
+        def rest_clip(name, time)
+          tr = tracks[name]
+          return nil unless one_synth? && tr&.patch? && @session.playing_after_queue?(name) && !keys_of(name).empty? && @session.hands?(name)&.ports?
+          return :rested if resting?(name)
+          before = undo_state
+          rest = Session::Hands.rest_for(tr.clip)
+          @session.swap(name, { tr.clip => rest }, start_time: early(tr, time || @session.now))
+          @mutex.synchronize { @resting[name] = rest }
+          @session.note_undo_extra(self, before, undo_state)
+          :rested
+        rescue ArgumentError
+          nil # (nothing there plays the clip in a way swap finds)
+        end
+
+        # Puts the clip of track +name+ back into its kept synth, which the
+        # keys left resting, for `resume`.
+        def wake_kept(name)
+          tr = tracks[name]
+          return unless one_synth? && tr&.clip && @session.rest_kept?(name)
+          @session.swap(name, { Session::Hands.rest_for(tr.clip) => tr.clip })
+        rescue ArgumentError
+          nil
+        end
+
+        # Gets a synth ready for the keys of track +tr+, which has no clip and
+        # doesn't play, so its first `arm` builds nothing.  Only realtime
+        # sessions do; what plays is the same without.
+        def ready(tr)
+          return unless one_synth? && @session.realtime? && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
+          return if kept_synth?(tr)
+          graph, rest = rest_build(tr)
+          return unless @session.hands(tr.name).ports?
+          @session.add(graph, name: tr.name, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(tr.name)&.take_in!, keep: true)
+          note_kept_build(tr)
+          @session.forget_rests(READY)
+        rescue StandardError, ScriptError
+          nil # (`arm` says why)
+        end
+
+        private
+
+        def init_one_synth
+          @one_synth = nil
+          @hands_win = nil
+          @resting = {} # ({ track name => the silent clip or kit its synth plays })
+        end
+
+        # Arms +tr+ (Recording#arm_now) on its one synth.
+        def arm_keys(tr, monitor:, input:, wire:, time:, arm_time:)
+          prior = arms[tr.name]
+          input = Session::Name.wire(tr.name) if wire
+          want = monitor && tr.patch?
+          problem = want && !@session.playing_after_queue?(tr.name) ? start_rest(tr) : nil
+          problem ||= 'its patch reads only its clip, no notes' if want && !@session.hands?(tr.name)&.ports?
+          arm_event(tr.name, want && problem.nil? ? :arm : :arm_silent, input: input, monitor: monitor, wire: wire, problem: problem)
+          c = aim(tr.name, :arm, arm_time, { input: input, wire: wire&.text }.compact)
+          wc = if wire then @session.wire_midi(input, wire.stream, time, data: { track: tr.name, stream: wire.text })
+               elsif prior&.wired? then @session.wire_midi(prior.input, nil, time, data: { track: tr.name })
+               end
+          leave_rest(tr.name, arm_time)
+          [c, wc]
+        end
+
+        # Disarms track +name+ (Recording#disarm_now).
+        def disarm_keys(name, time)
+          arm = arms[name]
+          wc = arm&.wired? ? @session.wire_midi(arm.input, nil, time, data: { track: name }) : nil
+          arm_event(name, :disarm)
+          c = aim(name, :disarm, time)
+          leave_rest(name, time)
+          [c, wc]
+        end
+
+        # Aims the inputs of #keys_of at track +name+ at +time+.
+        def aim(name, kind, time, data = {})
+          @session.aim_keys(name, keys_of(name), kind, time, data: data)
+        end
+
+        # Lets the synth of track +name+ go once no keys play it and no clip
+        # does: it rings out and is kept (see the module's comment).
+        def leave_rest(name, time)
+          return unless keys_of(name).empty? && resting?(name)
+          @session.remove(name, ring: true, time: time)
+          @mutex.synchronize { @resting.delete(name) }
+          @session.forget_rests(READY)
+        end
+
+        # Starts track +tr+'s synth, not playing, on a silent clip now: the
+        # one kept since it last played where that is the track's still, else
+        # a new one.  Returns why it can't, or nil.
+        def start_rest(tr)
+          name = tr.name
+          time = @session.now
+          rest = Session::Hands.rest_for(tr.clip)
+          if kept_synth?(tr)
+            @session.resume(name, start_time: time, fade: 0)
+            @session.swap(name, { tr.clip => rest }, start_time: time) if tr.clip && !@session.rests?(name)
+          else
+            graph, = rest_build(tr)
+            @session.add(graph, name: name, start_time: time, fade: 0, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(name)&.take_in!)
+            note_copy_build(name, tr.build_rev)
+          end
+          @mutex.synchronize { @resting[name] = rest }
+          nil
+        rescue StandardError, ScriptError => e
+          where = patch_line(tr.patch, e)
+          first = e.message.to_s.lines.first.to_s.strip
+          first = "#{first[0, 117]}..." if first.length > 120
+          notice_patch_problem("Track #{name.inspect} can't play the keys (#{e.class}: #{first}#{where ? " at #{where}" : ''}); recording still works")
+          "#{e.class}: #{first}"
+        end
+
+        # True if a synth of track +tr+ as it is now is kept, stopped or
+        # ringing out, that can play the keys again.
+        def kept_synth?(tr)
+          input = @session.kept_graph(tr.name) or return false
+          return false unless @mutex.synchronize { @copy_revs[input] } == tr.build_rev
+          sources = @session.timeline_nodes_of(tr.name).grep(MIDI::ClipSource)
+          sources.any?(&:port) && sources.all? { |s| (s.ring_clip || s.pending_clip || s.clip).looping? }
+        end
+
+        # Track +tr+'s graph for a silent clip, and that clip.  Its seeds are
+        # its own, by the root seed and its name, so arming a track never
+        # changes what the set draws after it.
+        def rest_build(tr)
+          rest = Session::Hands.rest_for(tr.clip)
+          seed = Digest::SHA256.digest("#{Internal.root_seed} #{tr.name}").unpack1('Q>') >> 2
+          seeds = [Random.new(seed), Internal.root_seed]
+          graph = landing_builds(tr.name, nil) { Arrangement.from_seeds(seeds) { with_keys(tr.name, rest) { build_in_ring(tr, rest) } } }
+          @mutex.synchronize { @build_rngs[tr.name] = seeds; (@built ||= {})[tr.name] = graph }
+          set_ahead(tr, graph)
+          [graph, rest]
+        end
+
+        def build_in_ring(tr, clip)
+          GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(clip) }
+        end
+
+        def rest_text(tr) = "#{tr.name}: waits for the keys"
+
+        # What warms a resting synth's code (Session::Warming): a copy in the
+        # sandbox playing the notes of Recording.monitor_warm_clip as keys, so
+        # the first key finds its voices compiled.
+        def rest_warm(tr)
+          -> {
+            box = Session.current
+            box.midi_in.add_source(Recording.monitor_warm_clip.stream)
+            rest = Session::Hands.rest_for(tr.clip)
+            with_keys(tr.name, rest, box) { build_in_ring(tr, rest) }.tap { box.aim_keys(tr.name, [nil], :keys, nil) }
+          }
+        end
+
+        # Notes that the graph kept for track +tr+ (Session#kept_graph) is of
+        # its build now.
+        def note_kept_build(tr)
+          input = @session.kept_graph(tr.name) or return
+          @mutex.synchronize { @copy_revs[input] = tr.build_rev }
+        end
+
+        # Track +tr+, resting, plays +value+ (or its own clip) from +time+: the
+        # clip swapped in where its synth can play it, else its patch built
+        # for it.
+        def wake(tr, value, musical, fade)
+          rest = @mutex.synchronize { @resting.delete(tr.name) }
+          new_rows = value.is_a?(Sequence::Kit) ? !rest.is_a?(Sequence::Kit) || new_rows?(rest, value) : rest.is_a?(Sequence::Kit)
+          return start_track(tr, value, musical, fade) if rest.nil? || new_rows || !swappable?(tr, value)
+          @session.swap(tr.name, { rest => silence_dropped_rows(rest, value) }, start_time: early(tr, musical))
+          @session.describe_player(tr.name, "#{tr.name}: #{name_of(value)}")
+          @mutex.synchronize { tr.clip = value }
+          last_change(tr.name)
+        rescue ArgumentError
+          start_track(tr, value, musical, fade)
+        end
+
+        # Brings the arm states in line with the players (#sync_arms): the
+        # keys play an armed track while its synth is there.
+        def sync_keys
+          @mutex.synchronize { @resting.keys }.each { |n| @mutex.synchronize { @resting.delete(n) } unless @session.playing_after_queue?(n) }
+          arms.each do |name, arm|
+            next unless arm.monitor && tracks[name]&.patch? && (arm.problem.nil? || !arm.monitoring?)
+            playing = @session.playing_after_queue?(name) && @session.hands?(name)&.ports?
+            if arm.monitoring? && !playing then arm_event(name, :monitor_lost)
+            elsif !arm.monitoring? && playing then arm_event(name, :monitor_found)
+            end
+          end
+          nil
+        end
+
+        # Broken invariants (#arm_problems): a track whose keys as landed
+        # aren't those its arm state asks for, one that is :monitoring without
+        # a synth, one that rests with no keys.
+        def key_problems
+          list = arms.filter_map { |name, arm|
+            playing = !!(@session.playing_after_queue?(name) && @session.hands?(name)&.ports?)
+            "#{name.inspect} is #{arm.state} but its synth is #{playing ? '' : 'not '}there" if arm.monitor && arm.monitoring? != playing
+          }
+          tracks.each_key do |name|
+            want = keys_of(name).map { |i| @session.midi_in(i) }
+            have = @session.aimed_after_queue(name)
+            list << "#{name.inspect} hears #{have.map(&:to_s)}, but its keys are #{want.map(&:to_s)}" if want != have
+            list << "#{name.inspect} rests with no keys" if want.empty? && resting?(name)
+          end
+          list
+        end
+      end
+
+      include OneSynth
+    end
+  end
+end

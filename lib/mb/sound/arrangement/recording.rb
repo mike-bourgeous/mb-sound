@@ -82,6 +82,7 @@ module MB
         # track that isn't armed (undoing `stop :"x/live"` after `disarm`)
         # is stopped again with a declick.
         def sync_arms
+          return sync_keys if one_synth?
           a = arms
           tracks.each_key do |name|
             next if a.key?(name)
@@ -106,6 +107,7 @@ module MB
         # or a disarmed track's monitor still playing.  For specs (like
         # UI::Tiles#mode_problems).
         def arm_problems
+          return key_problems if one_synth?
           a = arms
           problems = a.filter_map { |name, arm|
             playing = @session.playing_after_queue?(Session::Name.monitor(name))
@@ -132,7 +134,7 @@ module MB
           names.each do |n|
             @session.wire_midi(a[n].input, nil, time, data: { track: n, by: :panic }) if a[n]&.wired?
             arm_event(n, :panic)
-            @session.change(:disarm, n, time, data: { by: :panic }) { |_t| }
+            one_synth? ? aim(n, :disarm, time, { by: :panic }) : @session.change(:disarm, n, time, data: { by: :panic }) { |_t| }
           end
           @session.note_undo_extra(self, before, undo_state)
           names
@@ -438,6 +440,7 @@ module MB
         # keeps that monitor (only the stream changes).  Returns the :arm
         # Change and the :wire or :unwire Change (or nil).
         def arm_now(tr, monitor:, input:, wire:, time:, arm_time: @session.now)
+          return arm_keys(tr, monitor: monitor, input: input, wire: wire, time: time, arm_time: arm_time) if one_synth?
           prior = arms[tr.name]
           input = Session::Name.wire(tr.name) if wire
           want = monitor && tr.patch?
@@ -471,6 +474,7 @@ module MB
         # playing into its wire input.  Returns the :disarm Change and the
         # :unwire Change (or nil).
         def disarm_now(name, time)
+          return disarm_keys(name, time) if one_synth?
           arm = arms[name]
           mon = Session::Name.monitor(name)
           @session.remove(mon, fade: @session.declick_bars, time: time) if @session.playing_after_queue?(mon)

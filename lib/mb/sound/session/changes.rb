@@ -82,10 +82,11 @@ module MB
         # +waiting+ the starts queued for its player as it landed, where it
         # stopped it (Undo#started_since).  +keeps+ is true for an undo that
         # leaves what plays or waits (a mute's): of START_KINDS, it keeps the
-        # timeline moving until it lands, and starts nothing.
+        # timeline moving until it lands, and starts nothing.  +aims+ are the
+        # MIDI inputs that play the track once it lands (TrackKeys#aim_keys).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :container, :waiting, :keeps,
+          :reissued, :sound, :clip, :knob, :cable, :container, :waiting, :keeps, :aims,
           keyword_init: true
         )
 
@@ -439,6 +440,10 @@ module MB
           end
         end
 
+        # True if change +c+ is one that undo restores a subject for (an arm
+        # aims a track's keys: TrackKeys).
+        def snapshot?(c) = !NO_SNAPSHOT_KINDS.include?(c.kind) || !keys_undo_subject(c).nil?
+
         # The queued changes that start a graph of player +name+, or nil for none.
         # (@render_lock held)
         def waiting_starts(name)
@@ -455,7 +460,7 @@ module MB
           c.lands = stamp(land_pos, frame: land_frame)
           c.knob = landing_knob(c.knob) if c.kind == :turn && !immediate # (its sound may have left since: Sounds)
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
-          snapshot = !NO_SNAPSHOT_KINDS.include?(c.kind)
+          snapshot = snapshot?(c)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,

@@ -104,7 +104,7 @@ module MB
           arr.start_tracks = names
           return arr.start_tracks
         end
-        now = arr.tracks.keys.select { |n| session.playing_after_queue?(n) }
+        now = arr.tracks.keys.select { |n| arr.clip_playing?(n) }
         now.empty? ? arr.start_tracks : now
       end
 

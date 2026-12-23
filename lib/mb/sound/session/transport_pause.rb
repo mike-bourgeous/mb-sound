@@ -103,7 +103,7 @@ module MB
         # resume like a launch (ux-friction-6: the maintainer armed a track
         # while paused, and the keys did nothing until he resumed).
         def live_while_paused?(p, from)
-          @tp_paused && p.start <= from && Name[p.name].monitor?
+          @tp_paused && p.start <= from && (Name[p.name].monitor? || keys_on?(p.name))
         end
 
         # True if queued change +c+ lands on a paused transport standing at
@@ -111,7 +111,7 @@ module MB
         # monitor's start (see #live_while_paused?) whose warm-up held it
         # past its time, which would have landed at once without one.
         def lands_while_paused?(c, from)
-          @tp_paused && c.kind == :bg && c.time <= from && Name[c.subject].monitor?
+          @tp_paused && c.kind == :bg && c.time <= from && (Name[c.subject].monitor? || keys_on?(c.subject))
         end
 
         # The :pause change's action (render lock held).

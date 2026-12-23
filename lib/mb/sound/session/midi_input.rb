@@ -114,6 +114,9 @@ module MB
           # (a held track's wire input drops its stream's events: Session::Holds)
           @wire_track = Session::Name.wired(name)
           @wire_held = false
+          # What stands off its rest now (#standing_at): pedals, wheels, and
+          # aftertouch, by Hands.item, and the same before the last span
+          @standing = @stood = {}.freeze
         end
 
         # The MIDI::ParamDecoder adding :param Events (RPN, NRPN, 14-bit
@@ -225,6 +228,9 @@ module MB
             label = @labels.delete(stream)
             # Its held notes end with it (the source can't send their offs)
             if label && @held.any? { |_, h| h.source == label } && @labels.none? { |_, l| l == label }
+              unless @replay # (a replay has them in its log)
+                (@pending_offs ||= []).concat(@held.each_value.filter_map { |h| MIDI::Event.parse([0x80 | (h.channel & 15), h.note, 0], time: 0r) if h.source == label })
+              end
               @held.delete_if { |_, h| h.source == label }
               @held_list = @held.values.freeze
             end
@@ -391,6 +397,8 @@ module MB
               end
             events = decode_params(events, frame, count, from, per_sample, epoch, rate, cuts.nil?)
             @span = Span.new(id: @span_id += 1, frame: frame, count: count, events: events.freeze)
+            @stood = @standing
+            @standing = stand(@standing, events) unless events.empty?
 
             unless events.empty?
               @history.concat(events)
@@ -427,6 +435,15 @@ module MB
           (cc_at(item & 127, @session.transport.position, channel: ch) || 0) >= 64
         end
 
+        # The pedals down, bent wheels, and pressed aftertouch as session
+        # frame +frame+ (in the span read last) begins: { Hands.item =>
+        # MIDI::Event }.
+        def standing_at(frame)
+          s = @span
+          return @standing if s.nil? || s.events.empty? || frame >= s.frame + s.count
+          stand(@stood, s.events) { |st| st.frame < frame }
+        end
+
         # Reads the input directly for graphs reading it outside a running
         # Session (see #detached?): the events of the next +duration+
         # seconds, timed from +from+.
@@ -446,6 +463,20 @@ module MB
         end
 
         private
+
+        # +standing+ (see #standing_at) after +events+ (Stamped; those the
+        # block takes).
+        def stand(standing, events)
+          out = nil
+          events.each { |st|
+            next if block_given? && !yield(st)
+            k = Hands.item(st.event)
+            next unless k.is_a?(Integer) && k >= Tap::PEDAL_ITEMS
+            out ||= standing.dup
+            Hands.ends?(st.event) ? out.delete(k) : out[k] = st.event
+          }
+          out ? out.freeze : standing
+        end
 
         # One span's (or piece's) events: the input's or the take's, any
         # events owed by a wire that ended, and (wire inputs) read with the

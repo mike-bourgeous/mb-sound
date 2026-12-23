@@ -151,6 +151,7 @@ module MB
         @sections = {}
         @playback = nil
         @arms = {} # (Recording: name => Arm)
+        init_one_synth
         @copy_revs = ObjectSpace::WeakKeyMap.new # (BuildCopies: a copy's graph input => the track's build revision it was built from)
         @copy_failed = {} # (BuildCopies: a copy's player name => the build revision its rebuild failed at)
         @copy_players = {} # (BuildCopies: player names a copy was noted for => true)
@@ -682,9 +683,9 @@ module MB
           settle_cells(name, time: time, after: after)
         }
         change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh)
-        if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
+        if entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, change, &settle) }
-        elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
+        elsif patch && !entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
           # A redefined patch block rebuilds the playing graph, carrying its
           # state where it can and spilling over the rest (carry-1; the
           # maintainer, 2026-10-30: "Immediately or within 1 beat if working
@@ -711,6 +712,7 @@ module MB
         # (a redefined instrument: its container keeps the edits a re-run
         # keeps and says what it couldn't; live knobs M1a)
         settle.call
+        ready(tr)
         name
       ensure
         @session.stop_ahead(specs) if specs
@@ -1451,7 +1453,7 @@ module MB
                 else raise ArgumentError, "tracks takes words or a Regexp to find in track names and lines (got #{query.inspect})"
                 end
         info = tracks.transform_values { |tr|
-          state = @session.playing_after_queue?(tr.name) ? 'playing' : 'stopped'
+          state = clip_playing?(tr.name) ? 'playing' : 'stopped'
           state += ', muted' if @session.muted?(tr.name)
           state += ', soloed' if @session.soloed?(tr.name)
           state += ', held (unhold brings it back)' if @session.track_held?(tr.name)
@@ -1528,7 +1530,7 @@ module MB
       def undo_state
         @mutex.synchronize {
           { clips: @tracks.transform_values(&:clip), patches: @tracks.transform_values(&:patch), fx: @tracks.transform_values(&:fx), revs: @tracks.transform_values(&:build_rev),
-            scene: @current_scene, arms: (@arms || {}).dup }
+            scene: @current_scene, arms: (@arms || {}).dup, resting: @resting.dup }
         }
       end
 
@@ -1546,6 +1548,7 @@ module MB
           end
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
+          @resting = state[:resting].dup if state[:resting]
         }
       end
 
@@ -2239,6 +2242,10 @@ module MB
         case value
         when :off, :cut, false, nil
           return nil unless playing
+          if one_synth? && !keys_of(tr.name).empty?
+            return nil if resting?(tr.name)
+            return last_change(tr.name) if rest_clip(tr.name, musical)
+          end
           if fade || value == :cut || stop == :cut
             @session.remove(tr.name, fade: fade || @session.declick_bars, time: time)
           else
@@ -2247,12 +2254,14 @@ module MB
           last_change(tr.name)
 
         when :on, true
+          return wake(tr, tr.clocked_clip(tr.clip), musical, fade) if tr.clip && resting?(tr.name)
           return nil if playing
           start_track(tr, tr.clocked_clip(tr.clip), musical, fade)
 
         else
           check_clip(tr, value)
           value = tr.clocked_clip(value)
+          return wake(tr, value, musical, fade) if resting?(tr.name)
           if playing && tr.clip.equal?(value)
             nil
           elsif playing && tr.patch? && (tr.clip.nil? || new_rows?(tr.clip, value) || !swappable?(tr, value))
@@ -2354,7 +2363,7 @@ module MB
 
       # Starts track +tr+ with +clip+ at +time+: builds its patch, or plays
       # its graph (resuming it if it was stopped).
-      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true)
+      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true, rest: false)
         # A carrying rebuild (a bind's, a build knob's) builds for the clip
         # the playing graph was built for (a launch waiting to land has
         # already set the track's clip, and a kit's rows decide its voices;
@@ -2396,7 +2405,9 @@ module MB
           # build it was shown on)
           @session.prune_cable_voices(tr.name)
           land_numbers(tr.name, last_change(tr.name), sound) if numbers
-          @mutex.synchronize { tr.clip = clip } unless carry
+          note_copy_build(tr.name, tr.build_rev) if one_synth?
+          @mutex.synchronize { tr.clip = clip } unless carry || rest
+          @mutex.synchronize { rest ? @resting[tr.name] = clip : @resting.delete(tr.name) } unless carry
         elsif @session.resumable?(tr.name)
           @session.resume(tr.name, start_time: time, fade: fade || 0)
           @session.swap(tr.name, clip, start_time: time) if clip && !clip.equal?(tr.clip)
@@ -2404,7 +2415,7 @@ module MB
           @session.add(tr.graph, name: tr.name, start_time: time, fade: fade || 0, container: @session.container?(tr.name))
           @session.swap(tr.name, clip, start_time: time) if clip
         end
-        @mutex.synchronize { tr.clip = clip } if clip && !carry
+        @mutex.synchronize { tr.clip = clip } if clip && !carry && !rest
         last_change(tr.name)
       end
 
@@ -2466,6 +2477,12 @@ module MB
           time = resolve(tr.q || @quant, tr, point)
           now = nil
         end
+        # (a synth that only the keys play changes at once, as nothing of the
+        # set waits for its bar)
+        if resting?(tr.name)
+          rest = @mutex.synchronize { @resting[tr.name] } || Session::Hands.rest_for(tr.clip)
+          return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true)
+        end
         start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false)
       end
 
@@ -2491,7 +2508,7 @@ module MB
       # phases, noise) are the replaced graph's and its voices continue
       # where those left off (sound-design-2).
       def build_patch(tr, clip, carry = false)
-        build = -> { GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(clip) } }
+        build = -> { with_keys(tr.name, clip) { build_in_ring(tr, clip) } }
         saved = carry && @mutex.synchronize { @build_rngs[tr.name] }
         if saved
           # (the same line again: its check built it from these seeds)

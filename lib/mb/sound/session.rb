@@ -38,6 +38,7 @@ require_relative 'session/decisions'
 require_relative 'session/key_changes'
 require_relative 'session/tempo_changes'
 require_relative 'session/midi_in'
+require_relative 'session/track_keys'
 require_relative 'session/controller_layer'
 require_relative 'session/per_session'
 require_relative 'session/device_wires'
@@ -117,6 +118,7 @@ module MB
       include KeyChanges
       include TempoChanges
       include MidiIn
+      include TrackKeys
       include ControllerLayer
       include MidiOuts
       include AudioRecording
@@ -509,6 +511,7 @@ module MB
         @replayed_gestures = nil
         init_decisions
         init_midi_in
+        init_track_keys
         init_controller_layer
         init_audio_recording
         init_monitor(monitor.nil? ? realtime : monitor)
@@ -780,7 +783,7 @@ module MB
       # again), for warming its code before it lands (see Warming; without
       # it, a copy is loaded from the graph's recipe).
       def add(sound, at: nil, on: nil, in: nil, name: nil, fade: nil, description: nil, start_time: nil, to: :keep, send: nil, pre_send: nil, pre_mute_send: nil, warm: nil, carry: false, clip: nil, spill: false,
-              full_now: nil, container: nil)
+              full_now: nil, container: nil, keep: false)
         raise IOError, 'Session is closed' if @closed
         point = LaunchPoint.of(binding) or return nil
         raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.nil? || name.is_a?(Symbol) || name.is_a?(Integer)
@@ -832,6 +835,8 @@ module MB
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
         hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found) || group_hold_for_add
+
+        return keep_new(name, input, description, timeline_nodes, nodes, found, clip, container) if keep
 
         default = @players.empty? && !queued_start? ? :now : :bar # (launch_time's :auto, kept for a held change's re-time)
         time = start_time ? start_time.to_r : launch_time(point, timeline_nodes, default: default)
@@ -915,6 +920,23 @@ module MB
           start_thread
         end
         name
+      end
+
+      # Keeps a graph #add prepared as a stopped player named +name+, which
+      # #resume starts (Arrangement::OneSynth#ready: a synth that waits for
+      # the keys).  Nothing the player hears or undoes; dropped where
+      # something plays or is kept under the name.
+      private def keep_new(name, input, description, timeline_nodes, nodes, found, clip, container)
+        @render_lock.synchronize {
+          bind_bus_taps(nodes, name, found: found) or return nil
+          attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
+          @mutex.synchronize {
+            next nil if @stopped.key?(name) || @players.each_value.any? { |p| p.name == name }
+            @stopped[name] = Player.new(serial: 0, name: name, input: input, description: description, start: 0r, launch: 0r, timeline_nodes: timeline_nodes,
+                                        started: false, keep: true, clip: clip, container: container)
+            name
+          }
+        }
       end
 
       # Removes the players with the given names (all players if no names are
@@ -1008,7 +1030,7 @@ module MB
 
         @render_lock.synchronize {
           p = @mutex.synchronize {
-            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) }.last
+            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) || waits_for_keys?(@stopped[n]) }.last
             p = @stopped[name] || ringing_player(name) || fading_player(name)
             next nil if p.nil? || @players.each_value.any? { |o| o.name == name && o.current? }
             p
@@ -1047,7 +1069,7 @@ module MB
       # Returns a Hash from name to description of stopped graphs that can be
       # resumed (see #resume), most recently stopped last.
       def stopped
-        @mutex.synchronize { @stopped.transform_values(&:description) }
+        @mutex.synchronize { @stopped.reject { |_, p| waits_for_keys?(p) }.transform_values(&:description) }
       end
 
       # Discards the named stopped graphs (all of them if no names are
@@ -1685,6 +1707,8 @@ module MB
         # Changes landing in this span, after scheduled blocks (which may
         # queue some for it)
         commit_due(from, to, per_sample)
+        # (what the keys play on each track, wherever they were aimed)
+        follow_keys(@frame, count)
 
         # Controllers move their bound knobs on their frames (one binding
         # an event: ControllerLayer), after changes (a learn landing here

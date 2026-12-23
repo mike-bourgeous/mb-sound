@@ -425,7 +425,7 @@ module MB
               restores << restore_superseded(subject, k, list, t)
             }
 
-            landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
+            landed.select { |c| snapshot?(c) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one
                 # the superseded rebuild would carry from)
