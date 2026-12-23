@@ -23,14 +23,17 @@ module MB
         # Filter::FourPole), a cell in the kernel's live-drive mode, kept at
         # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
         # keeps a live drive.
+        # (Only these calls: a rack that ends in one is recorded as `then`.)
         # `filter(:lp4, ...)` makes one too, its type first and the cutoff by
         # keyword; it takes no drive.
         include Declared
         param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, 
           place: { lp4: 0, four_pole: 0, lowpass4: 0, diode: 0, diode_ladder: 0, filter: :cutoff, nil => nil }, description: 'Cutoff frequency'
-        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, instead_of: [:quality, ->(n, q) { n.resonance_said(q) }],
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, place: { lp4: :resonance, four_pole: :resonance, lowpass4: :resonance, diode: :resonance, diode_ladder: :resonance, filter: :resonance, nil => nil },
+          instead_of: [:quality, ->(n, q) { n.resonance_said(q) }],
           description: 'Resonance (1 at the edge of self-oscillation)'
-        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0, place: { nil => :drive, filter: nil },
+        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
+          place: { lp4: :drive, four_pole: :drive, lowpass4: :drive, diode: :drive, diode_ladder: :drive, nil => nil },
           description: 'Saturation at about the same level (0 linear)',
           read: -> { @drive || @filter.drive.to_f },
           write: ->(node) {

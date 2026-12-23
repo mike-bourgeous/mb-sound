@@ -204,7 +204,7 @@ module MB
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
           @arg_comments = nil
-          @lost = nil # (#lost)
+          @lost = @scans = nil # (#lost, #misprinted)
           # (set while loading: named here so every loader has one shape, as
           # Ruby's object shapes count them)
           @document = @comments = @started = @header = @file_context = nil
@@ -1664,19 +1664,51 @@ module MB
             # (its resonance beside the quality: that said it)
             [args, kwargs[:quality] && kwargs[:resonance] ? kwargs.except(:quality) : kwargs]
           when :env, :amp_env, :fm_env, :filter_env, :adsr
+            # (a drum hit's env is `env(decay, attack:)`)
+            return [args, kwargs] if receiver.is_a?(Drums::Hit)
             # (`amp_env(0.005, 0.2, nil, 0.5, release: 0.5)`: the first is
             # what the envelope was set to)
             twice = ENV_ARGUMENTS.each_with_index.filter_map { |k, i| k if !args[i].nil? && !args[i].is_a?(Array) && kwargs.key?(k) }
+            args = args.each_with_index.map { |v, i| said_as(v, kwargs[ENV_ARGUMENTS[i]]) }
             [args, twice.empty? ? kwargs : kwargs.except(*twice)]
           when :acid_env
             # (`acid_env(0.003, nil, 0.0, 0.02, decay: 0.3)`: it takes keywords)
-            [[], kwargs.merge(ENV_ARGUMENTS.zip(args).to_h.compact.except(:sustain))]
+            said = ENV_ARGUMENTS.zip(args).to_h.compact
+            sustain = said.delete(:sustain)
+            lost(node, "acid_env takes no sustain, so this one plays without the one it was set to, #{RubyValue.text(sustain)}: turn its sustain knob there again") if sustain.is_a?(Numeric) && sustain != 0
+            [[], kwargs.merge(said.to_h { |k, v| [k, said_as(v, kwargs[k])] })]
+          when :then
+            # (a rack ending in a filter: `then(900.0, resonance: 0.3) { ... }`,
+            # whose block says them, but for what was set since)
+            given = args.map { |v| RubyValue.text(v) } + kwargs.map { |k, v| "#{k}: #{RubyValue.text(v)}" }
+            inside = node.block&.slice.to_s
+            unless given.empty? || (kwargs.empty? && args.all? { |v| v.is_a?(Numeric) && inside.match?(/(?<![\d.])#{Regexp.escape(RubyValue.text(v).delete_suffix('.0'))}(?!\d)/) })
+              lost(node, "a bug wrote settings of the rack's last filter here, where they can't be read: it plays as the rack has it, not #{given.join(', ')}; where that differs, turn its knobs there again")
+            end
+            [[], {}]
+          when *SCANLESS
+            # (`saw(scan: 0.4).wavetable(:basic, scan: 0.4)`: the
+            # wavetable's, given to it)
+            return [args, kwargs] unless kwargs.key?(:scan)
+            (@scans ||= {}.compare_by_identity)[node] = kwargs[:scan]
+            [args, kwargs.except(:scan)]
+          when :wavetable
+            scan = @scans && node.receiver && @scans.delete(node.receiver)
+            [args, scan ? kwargs.merge(scan: scan) : kwargs]
           when :[]
             misprinted_channel(node, receiver, args, kwargs)
           else [args, kwargs]
           end
         end
         ENV_ARGUMENTS = %i[attack decay sustain release].freeze
+        # (waves, which take no scan:)
+        SCANLESS = %i[tone lfo sine triangle square saw ramp pulse].freeze
+
+        # Number +v+ as the code said the setting (+was+): a tempo length's
+        # cell holds whole notes.
+        def said_as(v, was)
+          v.is_a?(Numeric) && was.is_a?(MB::Sound::Sequence::Duration) ? Session::Container.length(v) : v
+        end
 
         # See #misprinted: the cutoff over the type, `filter(900.0, cutoff:
         # 900)` for `filter(:lp4, cutoff: 900)`.  A slope says the type was

@@ -127,6 +127,23 @@ RSpec.describe('settings saved and printed where their call takes them', :aggreg
     expect(s.container?(:lead).to_ruby).not_to match(/quality: 3/)
   end
 
+  it "keeps what a rack's last filter was set to, on its knob lines" do
+    s = session
+    run(s, 'rack(:wob, in: :audio) { |sig| sig.lp4(900) }')
+    run(s, 'track(:lead, seq(C3, E3).n8.loop) { |c| (c.hz.saw * c.amp_env(0.005, 0.2)).then(&rack(:wob)) }')
+    heard(s, buffers: 2)
+    knob = ->(sess, name) { sess.container?(:lead).knobs.find { |k| k.name.to_s.end_with?("/#{name}") } }
+    paths = { 'resonance' => 0.3, 'drive' => 0.5, 'cutoff' => 700.0 }
+    within(s) { MB::Sound.update!(:lead, **paths.to_h { |n, v| [knob.(s, n).name.to_s.delete_prefix('lead/').to_sym, v] }) }
+    2.times { s.process_buffer }
+    text = io.dump(s.arrangement, name: 'x')
+    b = session
+    run(b, 'rack(:wob, in: :audio) { |sig| sig.lp4(900) }')
+    io.load(text, session: b)
+    heard(b, buffers: 2)
+    paths.each { |n, v| expect(knob.(b, n).latest_value).to eq(v), n }
+  end
+
   it "saves an envelope's setting updated to its declared default, where its call has another" do
     s = set_up('v.hz.saw * v.acid_env')
     run(s, 'bg :lead')
@@ -213,12 +230,33 @@ RSpec.describe('settings saved and printed where their call takes them', :aggreg
       end
     end
 
+    it 'says a setting it finds no place for is lost' do
+      { 'v.hz.saw.then(720.0) { |sig| sig.lp4(900) } * v.amp_env' => /not 720/,
+        'v.hz.saw.then(900.0, resonance: 0.3) { |sig| sig.lp4(900) } * v.amp_env' => /resonance: 0\.3/,
+        'v.hz.saw * v.acid_env(0.003, nil, 0.3, 0.02, decay: 0.3)' => /acid_env takes no sustain.*0\.3/ }.each { |old, said| expect { sound(old) }.to output(said).to_stderr }
+    end
+
+    it "leaves a drum hit's env as written, whose first argument is its decay" do
+      hits = [0.0005, 0.05].map { |a|
+        s = session
+        text = "graph 37, name: \"s\", kind: :set\n\nbpm 120\ntrack :lead, kit(grid(16, hat: 'x...x...x...x...').loop) { voice(:hat) { |h| h.metal * h.env(0.2, attack: #{a}) } }\n"
+        io.load(text, session: s)
+        run(s, 'bg :lead')
+        Numo::SFloat.hstack(Array.new(20) { s.process_buffer[0].dup })
+      }
+      expect(hits[0].abs.max).to be > 0.01
+      expect((hits[0] - hits[1]).abs.max).to be > 0.01
+    end
+
     # (all of it is still in the text)
     {
       'filter(900.0, cutoff: 900, slope: 24)' => "#{plain}, slope: 24)",
       'lp4(900, quality: 3, resonance: 0.4)' => 'lp4(900, resonance: 0.4)',
       'v.hz.saw * v.amp_env(0.005, 0.2, nil, 0.5, release: 0.4)' => 'v.hz.saw * v.amp_env(release: 0.5)',
       'v.hz.saw * v.acid_env(0.003, nil, 0.0, 0.02, decay: 0.3)' => 'v.hz.saw * v.acid_env(decay: 0.3)',
+      'v.hz.saw * v.env(nil, 0.125, -6.db, attack: 10.ms, decay: 1.n8, sustain: -6.db)' => 'v.hz.saw * v.env(10.ms, 1.n8, -6.db)',
+      'v.hz.saw(scan: 0.6).wavetable(:basic_norm, scan: 0.4) * v.amp_env' => 'v.hz.wavetable(:basic_norm, scan: 0.6) * v.amp_env',
+      'v.hz.saw.then(900.0) { |sig| sig.lp4(900) } * v.amp_env' => 'v.hz.saw.lp4(900) * v.amp_env',
     }.each do |old, meant|
       it "loads #{old} as #{meant}, without a word" do
         was = sound(meant)
