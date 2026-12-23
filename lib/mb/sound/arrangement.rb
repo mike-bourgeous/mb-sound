@@ -977,8 +977,12 @@ module MB
       # Ends COMPARE on the sound a new one takes the place of (+change+, a
       # SoundChange): its edits play again until that lands, and undo is about
       # them.  A sound changed in place keeps it, as a save's own entry does.
+      # So does the sound heard, if that is an earlier one yet.
       def leave_comparing(change)
-        @session.end_comparing(change.was, change.was.knobs) if change.sound && change.was
+        return unless change.sound && change.was
+
+        heard = @session.heard_view { @session.container?(change.was.name) }
+        [change.was, heard].compact.uniq(&:__id__).each { |c| @session.end_comparing(c, c.knobs) }
       end
       private :leave_comparing
 

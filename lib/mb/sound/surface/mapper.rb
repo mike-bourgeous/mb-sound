@@ -2178,7 +2178,7 @@ module MB
           line = @side.run("compare #{track.inspect}").to_s
           return refuse(:key, line) if line.include?('nothing to compare')
 
-          @compare = [:container, track]
+          @compare = [:container, track, (@side.container(track) if @side.respond_to?(:container))]
           led(:lower3, latched ? :fast : :on) unless @mod # (MOD: LFO 1's key)
           led(:lower6, :fast) if latched
           say(latched ? "B: #{track} as defined (A/B again: your edits)" : "#{track} as defined while held")
@@ -2187,9 +2187,7 @@ module MB
         def end_compare
           return unless @compare
 
-          # (WRITE or REV ALL has ended it already: the line again would
-          # start one)
-          @side.run("compare #{@compare[1].inspect}") unless @side.respond_to?(:comparing?) && !@side.comparing?(@compare[1])
+          @side.respond_to?(:end_compare) ? @side.end_compare(*@compare[1..]) : @side.run("compare #{@compare[1].inspect}")
           @compare = nil
           # (back to what they show outside a compare: lit while the track
           # differs from its saved sound; #poll_diff)
