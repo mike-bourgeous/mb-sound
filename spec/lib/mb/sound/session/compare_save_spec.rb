@@ -341,6 +341,46 @@ RSpec.describe('what COMPARE puts aside', :aggregate_failures) do
     expect(values(s, cut)).to eq([800])
   end
 
+  # (a waiting change hid the edit, and the save had the definition)
+  it 'is saved while an undo or a scene waits for its bar, as without COMPARE' do
+    up = -> { scene :up, lead: :on, "lead/cutoff": 500 }
+    cases = { undo: [-> { turn :"lead/cutoff", 600 }, up, -> { go :up }, -> { undo }],
+              undo_bar: [-> { turn :"lead/cutoff", 600 }, -> { turn :"lead/cutoff", 700 }, -> { undo on: :bar }],
+              scene: [-> { turn :"lead/cutoff", 600 }, up, -> { go :up }] }
+    cases.each do |how, (*before, last)|
+      got = [false, true].map { |on|
+        s = session
+        run(s) { track :lead, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init; bg :lead }
+        before.each { |b| run(s, &b); play(s, 400) }
+        s.compare_sound(:lead) if on
+        play(s)
+        run(s, &last)
+        set = text_of(s)[/^knob :"lead\/cutoff".*/]
+        code = printed(s, :lead)
+        path = nil
+        expect { path = run(s) { save! :compared_lead, :lead } }.to output(/Saved/).to_stdout
+        [set, code, MB::Sound::GraphIO.parse(Pathname.new(path)).params[:cutoff][:value].to_f]
+      }
+      expect(got[1]).to eq(got[0]), "#{how}: #{got.inspect}"
+      expect(got[0][2]).not_to eq(1200), how.to_s
+    end
+  end
+
+  it 'leaves undo of a turn that waited as COMPARE began what it was' do
+    s = session
+    run(s) { track :lead, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init; bg :lead; turn :"lead/cutoff", 600 }
+    play(s)
+    run(s) { turn :"lead/cutoff", 700, in: 1.bar }
+    s.compare_sound(:lead)
+    run(s) { turn :"lead/filter/drive", 1 }
+    play(s, 800)
+    back(s)
+    expect(values(s, cut)).to eq([700])
+    run(s) { undo 2, on: :now }
+    play(s)
+    expect(values(s, cut)).to eq([600])
+  end
+
   it 'is the newer edit where scopes overlap' do
     s = compared { turn :"lead/filter/drive", 3 }
     run(s) { turn :"lead/filter/drive", 5 }
