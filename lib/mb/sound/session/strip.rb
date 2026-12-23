@@ -820,6 +820,40 @@ module MB
             warn "A graph waiting to start couldn't keep in step with shared nodes: #{e.class}: #{e.message}"
           end
           @waiting_graphs.select! { |input, _| live[input] } if @waiting_graphs.size > live.size
+          catch_up_together(live)
+        end
+
+        # Skips the branches that only graphs starting in this span hold,
+        # two or more of them, to where the graphs that play have read their
+        # Tees (`$m = $l * 0.5` in two tracks started at once, while a third
+        # plays $l).  #asleep_reads leaves a branch that another graph holds
+        # too to that graph, which keeps it in step only once it has started:
+        # $m played late by as long as $l had, and past a second its first
+        # read raised BranchBufferOverflow (shared-start-1).  +waiting+:
+        # { input => true } (#catch_up_waiting).
+        def catch_up_together(waiting)
+          return if waiting.size < 2
+
+          structure = GraphNode.structure_changes
+          counts, members = asleep_index(span_graphs, structure)
+          starting = waiting.each_key.select { |g| members.key?(g) }
+          return if starting.length < 2
+
+          sets = starting.map { |g| graph_node_ids(g, structure) }
+          played = ->(n) { id = n.__id__; (counts[id] || 0) > sets.count { |ids| ids.key?(id) } }
+          cables = cable_reads(structure)
+          done = {}
+          starting.each do |g|
+            graph_node_set(g, structure)[0].each do |n|
+              next if !n.is_a?(GraphNode::Tee::Branch) || !n.reader || done[n.__id__]
+
+              done[n.__id__] = true
+              n.catch_up if !played.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && (played.(b) || cables.key?(b)) }
+            end
+          end
+        rescue => e
+          raise if @raise_errors
+          warn "Graphs starting together couldn't keep in step with shared nodes: #{e.class}: #{e.message}"
         end
 
         # Reads the first +offset+ frames of the span on the shared
