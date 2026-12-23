@@ -1562,6 +1562,12 @@ module MB
 
         # A call: a value method, a DSL call through the registry, or a
         # name bound to an input or param.
+        # What may be called on `track` in a wire line: what a voice's Notes
+        # and the nodes made from it take.
+        def voice_names
+          @voice_names ||= MB::Sound.seq(60).notes.then { |v| [v, v.hz, v.hz.lfo, v.velocity].map { |n| Registry.names_for(n).to_set }.reduce(:|) }
+        end
+
         def eval_call(node, scope)
           name = node.name
 
@@ -1578,6 +1584,8 @@ module MB
             return named_proc(node, scope) if name == :named_proc
             return bus_reader(node, scope) if name == :bus
             return drawn_seed(node, scope) if name == :drawn_seed
+            # (`track.hz.lfo` in a wire line: the voice; containers trial)
+            return Session::Container::PerVoice.new if name == :track && node.variable_call? && Session::Container::Run.enabled
             # knob(:"bass/resonance") reads a knob the header defined whose name
             # isn't a Ruby identifier (as a bare name reads the others)
             if name == :knob && !@header && !MB::Sound::Rack.application && node.block.nil? && (a = node.arguments&.arguments)&.length == 1 && a[0].is_a?(Prism::SymbolNode) && @knobs&.key?(a[0].unescaped.to_sym)
@@ -1620,7 +1628,7 @@ module MB
             if @old_names && receiver.is_a?(Library::Heads::Query) && (moved = Library::Heads.renamed_word(receiver, name))
               receiver, name = moved
             end
-            unless Registry.allowed?(receiver, name)
+            unless Session::Container::PerVoice === receiver ? voice_names.include?(name) : Registry.allowed?(receiver, name)
               names = Registry.names_for(receiver)
               hint = GraphIO.suggest(name, names.to_a)
               hint = "#{Library::Heads.renamed_hint(receiver.kind, name)}#{hint}" if receiver.is_a?(Library::Heads::Query)
