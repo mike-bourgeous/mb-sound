@@ -172,6 +172,7 @@ module MB
         # Sets the filter state as if +value+ had been the input for a long
         # time (see MB::Sound::Filter::FourPole#reset).
         include Plan::Describable
+        include Plan::EndedInputs
 
         # Plan layer (see Plan::Describable and Plan::Op::FourPole): the
         # filter as one op, its cutoff and resonance numbers or Values.  Node
@@ -187,15 +188,6 @@ module MB
 
         def plan_inputs
           [@source, @cutoff, @resonance, @drive].select { |v| v.respond_to?(:sample) }
-        end
-
-        # Called by a region when the optional boundary input +source+ (a
-        # cutoff or resonance node) ended: the block replays unfused, and
-        # the parameter is its last value from the next plan on.
-        def plan_input_ended(source)
-          (@plan_ended ||= {}.compare_by_identity)[source] = true
-          Plan.changed(self, structure: :ended)
-          :replay
         end
 
         # True: short parameter buffers are padded with their last value
@@ -270,8 +262,7 @@ module MB
         def plan_param(p, key, value)
           return value if value.is_a?(Numeric)
 
-          node = Plan.origin(value)
-          return last_of(key) if @plan_ended&.key?(node)
+          return last_of(key) if plan_ended?(p, value)
 
           v = p.optional(value)
           v = v.real if v.complex?
