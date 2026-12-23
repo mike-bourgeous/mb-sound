@@ -125,7 +125,7 @@ RSpec.describe('blocks in which no note or controller moves', :aggregate_failure
         ]
         Numo::SFloat.hstack(Array.new(160) { |b|
           stream.seek(at.(5 * n + 1)) if b == 110
-          notes.bend_smoothing = notes.control_smoothing = 0.02 if [32, 140].include?(b) # (32: a bend still glides)
+          notes.bend_smoothing = notes.control_smoothing = 0.02 if [33, 140].include?(b) # (33: quiet, and a bend still glides)
           synths.map { |s| s.sample(n).dup }
         }.flatten)
       }
