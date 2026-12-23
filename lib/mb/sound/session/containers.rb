@@ -270,7 +270,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec] if c.container.equal?(self)
             end
-            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
+            { seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
           }
         end
 
@@ -278,6 +278,7 @@ module MB
         def restore_sound(state)
           @lock.synchronize {
             @last_seen = state[:seen]
+            @last_voiced = state[:voiced]
             @entries = state[:entries].transform_values { |e, kind, knob, declaration|
               e.kind = kind
               e.knob = knob
@@ -323,6 +324,7 @@ module MB
           @lock.synchronize {
             @prior = prior
             @seen = []
+            @voiced = nil
             @overrides = {}
             @late = {}
             @made = {}
@@ -355,6 +357,7 @@ module MB
           missed = late = held = have = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
+            @last_voiced = @voiced if @seen
             @seen = nil
             missed = @overrides.reject { |_, o| o[:used] }
             late = @late || {}
@@ -555,6 +558,7 @@ module MB
         # (a re-run, a new instrument with the same parameter), before its
         # plans install.
         def wire_member_cables(synth, idx, order)
+          voiced = @lock.synchronize { @voiced ||= {}.compare_by_identity }
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
 
@@ -562,6 +566,7 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
+              voiced[kn] = true
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
               waiting = kn.waiting_cables
               # (one that lands meanwhile is attached by now)
@@ -573,6 +578,13 @@ module MB
             end
           end
         end
+
+        # False if no voice of the latest build reads knob +k+ directly, so
+        # that a per-note cable on it moves nothing there and can't be wired
+        # again (Session#wire_member): the knob is in the instrument's
+        # arithmetic, `param(:cutoff) * 2`.  True too for a build whose
+        # voices this container didn't adopt.
+        def voiced?(k) = @last_voiced.nil? || @last_voiced.key?(k)
 
         # The Synths whose lanes this container adopted (live ones and
         # older builds still alive).

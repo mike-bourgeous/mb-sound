@@ -21,7 +21,7 @@ module MB
       #   second `key`).  Where one of those was unwired since, and the path
       #   has to stay, a row is wired in its place and taken out again, with
       #   a comment saying why.
-      # - A source without Ruby: a comment in place of the line, and an
+      # - A source without Ruby, or a row that no line can make: a comment in place of the line, and an
       #   entry in #unsaved for the caller to warn with.
       #
       # The rows of one destination print in the order given, which is the
@@ -32,9 +32,10 @@ module MB
         # or the Ruby text of a source with a name (":velocity"), +amount+
         # the Ruby text of its amount ("1.0.oct"), +muted+ true for one that
         # is off, and +after+ the paths that must have been wired before it
-        # for a `wire` line to give it its path.
-        Row = Data.define(:to, :path, :source, :amount, :muted, :after) do
-          def initialize(to:, path:, source:, amount:, muted: false, after: []) = super
+        # for a `wire` line to give it its path.  +refused+ says why no line
+        # can make it, whatever its source (nil: one can).
+        Row = Data.define(:to, :path, :source, :amount, :muted, :after, :refused) do
+          def initialize(to:, path:, source:, amount:, muted: false, after: [], refused: nil) = super
 
           # The node it reads, or nil for a source with a name.  (A bus's
           # channel is a branch too, and prints as itself, `bus(:drums)[0]`.)
@@ -48,7 +49,7 @@ module MB
         # The Rows given.
         attr_reader :rows
 
-        # [path, reason] of each row whose source has no Ruby.
+        # [path, reason] of each row that has a comment and no line.
         attr_reader :unsaved
 
         # +rows+ are the Rows.  The block makes a RubyWriter for a node,
@@ -64,10 +65,15 @@ module MB
           @unsaved = []
           @shared = []
           rows.each do |r|
+            if r.refused
+              @reasons[r] = r.refused
+              @unsaved << [r.path, r.refused]
+              next
+            end
             node = r.node or next
             if (why = problem(node) || check&.call(node))
               @reasons[r] = why
-              @unsaved << [r.path, why]
+              @unsaved << [r.path, "its source has no Ruby a set can load (#{why})"]
             else
               readable(node).each { |n| @marks[n] ||= "\u0005#{@marks.length}\u0005" }
             end
@@ -167,7 +173,7 @@ module MB
         def row_lines(r, list, there, held)
           to = r.to.inspect
           if (why = @reasons[r])
-            return ["# wire #{to}, ..., #{r.amount} (#{r.path.inspect}: #{why})"]
+            return ["# wire #{to}, #{r.node ? '...' : r.source}, #{r.amount} (#{r.path.inspect}: #{why})"]
           end
 
           *vars, src = r.node ? code_parts(r.node, names_but) : [r.source]

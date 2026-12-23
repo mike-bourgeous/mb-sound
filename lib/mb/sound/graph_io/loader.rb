@@ -1050,8 +1050,8 @@ module MB
 
         # Runs a live cable's line (see #cable_command?).  One that can't be
         # made (its track plays another sound now, which has no such
-        # parameter) is said, and live the rest of the set loads
-        # (MB::Sound.live_error).  The set says a knob's cables: those the
+        # parameter) is said with its line, and the rest of the set loads,
+        # in a script too: one cable is no reason to refuse a song.  The set says a knob's cables: those the
         # session had on it go as the first is wired (a set loaded again).
         def cable_command(node, name, args, kwargs)
           unless kwargs.except(:curve).empty? && (name == :wire || (args.any? && args.all? { |a| a.is_a?(Symbol) && a.to_s.include?('/') }))
@@ -1072,8 +1072,10 @@ module MB
               when :unwire then args.each { |a| s.unwire_param(a, start_time: time) }
               end
             }
-          rescue ArgumentError => e
-            MB::Sound.live_error(error(node, "#{name} raised #{e.class}: #{e.message}"))
+          rescue StandardError => e
+            # (the console's yellow line, or a script's plain one)
+            said = error(node, "#{name} raised #{e.class}: #{e.message}")
+            MB::Sound.live? ? MB::Sound.live_error(said) : warn("#{said.message.chomp('.')}; the rest of the set loads without it")
           end
           batch = Session.context&.batch
           batch ? batch << run : run.call
