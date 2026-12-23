@@ -9,7 +9,7 @@ module MB
       # what its holder describes there (the sources of the holder's list, in
       # its order, and their cables: #node_here, #steps_first).  Node state is
       # in the nodes, so either can run any block; the holder says which
-      # (#by_plan?).
+      # (#by_steps=).
       class Region
         # What #compile makes, and what goes with it.
         COMPILED = %i[
@@ -18,8 +18,15 @@ module MB
           @feeders @feed_inputs @started @kernel_stateful @pads
         ].freeze
 
-        # Counts the recompiles asked for: steps compiled before one are old.
-        attr_reader :recompiles
+        # Whether the next blocks run by the program with the steps.
+        attr_writer :by_steps
+
+        # False once #take_steps's program is old: the region changes, or is
+        # another, or was asked to compile again.
+        def steps_current? = @installed && !@disabled && !@recompile && !@other.nil? && @installation.settled?
+
+        # True if a program for it can be made and will still fit.
+        def settled? = @installed && !@disabled && !@recompile && @installation.settled?
 
         # A region of the same nodes and +nodes+ with +holder+'s steps in it,
         # compiled, for #take_steps; or nil if it can't be.  Nothing of this
@@ -36,17 +43,17 @@ module MB
         # Has the program of +region+ (#with_steps), or none (nil), beside its
         # own.
         def take_steps(region)
-          use_steps(false) if @holder
+          @by_steps = false
+          use_steps(false)
           @other = region && COMPILED.map { |n| region.instance_variable_get(n) }
         end
 
         private
 
-        def by_steps? = (@holder || @other[COMPILED.index(:@holder)]).by_plan?
-
         # Goes over to the program with the steps (+on+), or to its own.
         def use_steps(on)
-          return if on == !@holder.nil?
+          return if on == @on_steps
+          @on_steps = on
           was = COMPILED.map { |n| instance_variable_get(n) }
           COMPILED.each_with_index { |n, i| instance_variable_set(n, @other[i]) }
           @other = was
@@ -55,6 +62,7 @@ module MB
         # Something the steps can't do: the holder goes on from Ruby.
         def drop_steps
           h = @holder
+          @by_steps = false
           use_steps(false)
           @other = nil
           h.plan_dropped

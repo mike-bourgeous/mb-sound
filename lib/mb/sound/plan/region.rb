@@ -107,7 +107,7 @@ module MB
           @direct_stale = false # (see #refresh_direct)
           @holder = nil # (whose list the program has the steps of: held_steps.rb)
           @other = nil
-          @recompiles = 0
+          @by_steps = @on_steps = false # (which program the holder asks for, and which is in)
           @via_shared = nil
           @out_class = nil
           @out = nil
@@ -285,7 +285,7 @@ module MB
         # Asks for a recompile before the next block (a node's settings
         # changed; see Plan.changed).  Safe to call from another thread.
         def recompile
-          @recompiles += 1
+          @other = nil unless @on_steps # (its steps' settings may be old)
           @recompile = true
         end
 
@@ -443,11 +443,11 @@ module MB
 
           if @recompile
             @recompile = false
-            use_steps(false) if @holder
+            use_steps(false) if @on_steps
             @program = nil
           @kernel_stateful = nil
           end
-          use_steps(!@holder) if @other && !@holder.nil? != by_steps?
+          use_steps(@by_steps) unless @by_steps == @on_steps
 
           unless @program || compile
             @result = @installation.stale? ? root_sample(count) : run_unfused(count)
@@ -460,17 +460,6 @@ module MB
           # in an order that depends on the graph: run this block unfused
           # and replan with it as a boundary (see EventList)
           feeders = @feeders
-          if @holder && feeders.any? { |f| f.plan_finished?(count) }
-            # (an end is the holder's own to handle, from Ruby)
-            drop_steps
-            feeders = @feeders
-            unless @program || compile
-              @result = @installation.stale? ? root_sample(count) : run_unfused(count)
-              return :done
-            end
-            start_tones unless @started
-            refresh_settings unless @settings_seen == Plan.settings_generation
-          end
           unless feeders.empty?
             finished = false
             k = 0
@@ -478,6 +467,12 @@ module MB
               f = feeders[k]
               k += 1
               next unless f.plan_finished?(count)
+
+              if @holder
+                # (an end is the holder's own to handle, from Ruby)
+                drop_steps
+                return prepare(count, in_group: in_group)
+              end
 
               # Every feeder finished in this block leaves at once, in one
               # rebuild (render-rebuild-1: the four envelopes of an fm_bass

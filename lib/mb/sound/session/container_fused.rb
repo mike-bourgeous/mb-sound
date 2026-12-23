@@ -15,11 +15,10 @@ module MB
         class Fused
           # The region, the list's key when it was made (Voice#steps_key), its
           # Sources in order, and the VoiceKnobs moved.
-          attr_reader :region, :key, :sources, :knobs
+          attr_reader :region, :key, :sources, :knobs, :timed
 
           def initialize(voice, region, key, sources, readers)
             @region = region
-            @recompiles = region.recompiles
             @key = key
             @sources = sources
             @here = readers.to_h { |r| [r, voice.knob_here(r.knob)] }.compare_by_identity
@@ -45,17 +44,7 @@ module MB
           # the knobs, the voice's.
           def node_here(node) = @here[node] || node
 
-          def by_plan? = @voice.fused.equal?(self) && @voice.by_plan?
-
           def plan_dropped = @voice.plan_dropped(self)
-
-          # False once the region changes, or is another.
-          def current?
-            i = @region.installation
-            @region.installed? && !@region.disabled && @recompiles == @region.recompiles && !i.stale_here? && i.job.nil?
-          end
-
-          def follow_seeks = @timed.empty? || @timed.each(&:follow_seek)
 
           # They all ran up to frame +frame+.
           def at_frame(frame)
@@ -99,7 +88,7 @@ module MB
           # Someone reads what is held here in Ruby: this piece runs from Ruby.
           def from_ruby
             return unless @by_plan
-            @by_plan = false
+            @by_plan = @fused.region.by_steps = false
             @fused.at_frame(@frame_here)
             run_held(@frame_here, @next_here - @frame_here)
           end
@@ -117,7 +106,7 @@ module MB
             @job = nil
             warn "#{self.class}: #{job.error.full_message}" if job.error && $VERBOSE
             f = job.fused
-            return false unless f&.made? && f.current?
+            return false unless f&.made? && f.region.settled?
             f.land
             @fused = f
             true
@@ -130,11 +119,20 @@ module MB
             f = @fused
             if @running_version != Run.wire_changes
               running
-              return @fused = @by_plan = nil unless steps_key == f.key
+              return leave_plan unless steps_key == f.key
             end
-            return @fused = @asked = @by_plan = nil unless f.current?
-            f.follow_seeks
-            @by_plan = true
+            return leave_plan unless f.region.steps_current?
+            f.timed.each(&:follow_seek) unless f.timed.empty?
+            @by_plan = f.region.by_steps = true
+          end
+
+          # The list or the region is another: from Ruby until there is a program
+          # for it.
+          def leave_plan
+            @fused.at_frame(@frame_here)
+            @fused.region.by_steps = false
+            @fused = @asked = nil
+            @by_plan = false
           end
 
           # Asks for a program with the list in it, once a list, when it can go
@@ -148,7 +146,7 @@ module MB
             @asked = now
             region = Plan.holding_region(readers[0]) or return @asked = nil
             return unless readers.all? { |r| region.member?(r) && r.sample_rate.to_f == sample_rate.to_f }
-            return @asked = nil if region.installation.stale_here? || region.installation.job || region.recompile_requested?
+            return @asked = nil unless region.settled?
             d = Plan.deferral
             @job = Fused::Job.new(self, d, [region, steps_key, @running, readers])
             return d.submit(@job) if d
