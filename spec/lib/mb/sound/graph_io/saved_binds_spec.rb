@@ -85,6 +85,32 @@ RSpec.describe('sets with bound numbers', :aggregate_failures) do
     expect(rms(played(again, 'lead/mix': 1.0)[0], plain)).to be > rms(plain) * 0.05
   end
 
+  # (looked for in the text, a plain name, which prints without knob(...),
+  # was taken for a knob the code doesn't read)
+  it 'adds no bind line for a knob the code reads, whatever its name, and one where the code reads it elsewhere only' do
+    dumped = lambda do |patch, *binds|
+      s = session
+      within(s, 4) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth(voices: 2) { |v| patch.call(v) * v.amp_env } }; bg :lead }
+      binds.each { |what, opts| within(s, 130) { bind(:lead, what, **opts) } }
+      MB::Sound::GraphIO.dump(s.arrangement)
+    end
+    unison = ->(v) { v.hz.unison(3, detune: 0.1) { |p| p.saw } }
+    text = dumped.(unison, [{ unison: :detune }, { as: :wob }])
+    expect(text).to include('detune: wob')
+    expect(text).not_to match(/^bind /)
+
+    text = dumped.(unison, [{ unison: :mix }, { as: :blend }])
+    2.times do
+      loaded = nil
+      expect { _, loaded = played(text) }.not_to output(/not applied/).to_stderr
+      text = MB::Sound::GraphIO.dump(loaded.arrangement)
+    end
+    expect(rms(played(text, blend: 0.0)[0], played(text)[0])).to be > 0.001
+
+    text = dumped.(->(v) { unison.(v).lp4(MB::Sound.knob(:'lead/mix', 1.0, range: 0..1) * 1000 + 300) }, [{ unison: :mix }, { as: :'lead/mix' }])
+    expect(text).to include("bind :lead, unison: :mix\n")
+  end
+
   it 'keeps a knob\'s own name, and the value of a turn still waiting for its bar' do
     _, text = saved({ saw: :phase }, { warp: 0.25 }, wait: 2, as: :warp)
     expect(text).to include("bind :lead, saw: :phase, as: :warp\n", 'knob :warp, (0.0..1.0).at(0.25)')

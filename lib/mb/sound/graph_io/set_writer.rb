@@ -593,7 +593,7 @@ module MB
           elsif tr.patch
             opts[:trigger] = true if tr.trigger
             code = block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name), copies: held_copies(name))
-            [*code, *unread_bind_lines(name, tr.patch, code)]
+            [*code, *(code.empty? ? [] : build_bind_lines(name, tr.patch))]
           else
             opts[:trigger] = true if tr.trigger
             graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name), copies: held_copies(name))
@@ -611,17 +611,14 @@ module MB
           }
         end
 
-        # .bind_lines for the bound numbers that the printed +code+ of a track
-        # written as code has as numbers: a setting read while the graph builds
-        # which the code leaves out (`bind :lead, unison: :mix` prints
-        # `unison(3, mix: 0.3)`), whose knob would move nothing once loaded.
-        # The rest read their knobs in the code itself.
-        def unread_bind_lines(name, patch, code)
-          return [] if code.empty? || !patch.respond_to?(:literal_bindings) # (none: it couldn't be printed)
+        # .bind_lines for a track written as code: only of the numbers read
+        # while its graph builds, which its code prints as numbers (`bind :lead,
+        # unison: :mix` prints `unison(3, mix: 0.3)`), so their knobs would
+        # move nothing once loaded.  The rest read their knobs in the code.
+        def build_bind_lines(name, patch)
+          return [] unless patch.respond_to?(:literal_bindings)
 
-          text = code.join("\n")
-          left = patch.literal_bindings.reject { |_, knob| text.include?("knob(#{knob.inspect}") }
-          left.empty? ? [] : bind_lines(name, patch, left)
+          bind_lines(name, patch, patch.literal_bindings.select { |t, _| t.kind == :call && t.build? })
         end
 
         # Track +tr+'s effect insert as its line's fx: value and the
