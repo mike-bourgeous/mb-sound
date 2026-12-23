@@ -220,7 +220,14 @@ module ClipAndHands
       end
     end
 
+    # (a held track no keys play is muted whole, over 5 ms)
     def line(code, f)
+      was = @tracks.transform_values { |tr| [tr.held, tr.armed] }
+      change(code, f)
+      @tracks.each { |t, tr| @masks[t] << (f...f + 300) if was[t] != [tr.held, tr.armed] && (tr.held || was[t][0]) }
+    end
+
+    def change(code, f)
       if code.start_with?('undo')
         t, kind, was, had = @undo.pop
         return if t.nil?
@@ -236,6 +243,7 @@ module ClipAndHands
         end
         @synth[t] = [was.rev, was.gain] if kind == :fx && tr.playing
         @sounding[t] = nil if gone
+        @masks[t] << (f..) if was.held && !was.armed && !@keys[t].empty? # (as under bg)
         @masks[t] << (f...f + 300) if new_gain || gone || kind == :bg || kind == :fx || kind == :stop
         return
       end
@@ -275,6 +283,9 @@ module ClipAndHands
         @sounding[t] = nil
       when 'bg'
         fresh = !tr.playing
+        # (a held track may be built again for a clip, without the keys it
+        # no longer hears: not followed from there on)
+        @masks[t] << (f..) if tr.held && !tr.armed && !@keys[t].empty?
         tr.clip_on = tr.playing = true
         if fresh
           new_synth(t, f)

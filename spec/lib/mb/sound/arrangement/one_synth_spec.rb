@@ -296,6 +296,14 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       expect(heard({ 0 => [sound, 'arm :x', loop], 2.2 => ['stop :x, on: :bar'], 2.3 => ['disarm :x'] })).to eq([[36, 4000], [0, 2000]])
     end
 
+    # (without keys too)
+    it 'keeps a clip launched on a muted or held track through an fx there' do
+      %w[mute hold].each do |word|
+        out = heard({ 0 => [sound, loop], 0.4 => ["#{word} :x"], 0.6 => ['bg :x, seq(D2).n1.loop, on: :now'], 0.8 => ['fx :x, ->(s) { s * 2 }, on: :now'], 1 => ["un#{word} :x"] }, seconds: 3)
+        expect(out.last).to eq([76, 1000]), "#{word}: #{out}"
+      end
+    end
+
     it "mutes a held track's own lines too where no keys play it" do
       own = 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } + seq(1).n1.loop.synth(voices: 1) { |v| 100 * v.gate } }'
       expect(heard({ 0 => [own, loop], 1 => ['hold :x'], 2.5 => ['unhold :x'] }, seconds: 5)).to eq([[136, 1000], [0, 3000], [136, 1000]])

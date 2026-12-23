@@ -124,7 +124,7 @@ module MB
           graph, rest = rest_build(tr, checked: true)
           return if graph.nil?
           return unless @session.hands(tr.name).ports?
-          @session.add(graph, name: tr.name, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(tr.name)&.take_in!, keep: true)
+          Internal.yielding_to_render(@session) { @session.add(graph, name: tr.name, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(tr.name)&.take_in!, keep: true) }
           note_kept_build(tr)
           @session.forget_rests(READY)
         rescue StandardError, ScriptError
@@ -247,7 +247,7 @@ module MB
             return nil if graph.nil?
           else
             seeds = rest_seeds(tr.name)
-            graph = landing_builds(tr.name, nil) { Arrangement.from_seeds(seeds) { with_keys(tr.name, rest) { build_in_ring(tr, rest) } } }
+            graph = Internal.yielding_to_render(@session) { landing_builds(tr.name, nil) { Arrangement.from_seeds(seeds) { with_keys(tr.name, rest) { build_in_ring(tr, rest) } } } }
           end
           @mutex.synchronize { @build_rngs[tr.name] = seeds; (@built ||= {})[tr.name] = graph }
           set_ahead(tr, graph)
@@ -271,9 +271,11 @@ module MB
           rest = Session::Hands.rest_for(nil)
           seeds = rest_seeds(name)
           start = [seeds[0].dup, seeds[1]] # (the build draws from the first)
-          graph = Session.with_context(session: @session) {
-            Arrangement.from_seeds(start) {
-              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { apply_checked(fx, with_keys(name, rest) { patch.call(rest) }, [], name) }
+          graph = Internal.yielding_to_render(@session) {
+            Session.with_context(session: @session) {
+              Arrangement.from_seeds(start) {
+                GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { apply_checked(fx, with_keys(name, rest) { patch.call(rest) }, [], name) }
+              }
             }
           }
           return nil if wide_error(name, graph, fx, nil)

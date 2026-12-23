@@ -2013,7 +2013,11 @@ module MB
               fade = carry.full? ? nil : declick_bars
             end
             @last_carry = carry
-          elsif spill && !carry
+          elsif carry
+            # (one asleep, muted or held, has nothing to carry but the clip it
+            # plays next: a clip launched there, before an `fx`, was lost)
+            carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
+          elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
           end
 

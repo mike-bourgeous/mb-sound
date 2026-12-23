@@ -581,6 +581,16 @@ module MB
           @key_chains = chains&.transform_values(&:dup)
         end
 
+        # Starts with the clip source +old+, which sleeps, would play next
+        # (a rebuild of a muted player carries nothing else: Session#add_now).
+        def play_clip_of(old)
+          clip = old.pending_clip || old.clip
+          return if clip.equal?(@clip)
+          @clip = clip
+          note_param_nodes(clip)
+          reset_flams
+        end
+
         # Called by Session before a carried source's first start when the
         # timeline was seeked after the rebuild landed (fix-fuzz-1106,
         # SessionFuzz seed 773017): the start is then a jump, as the
@@ -614,7 +624,7 @@ module MB
           end
           super(events)
         end
-        public :carry_fits?, :carry_adopt, :carry_seeked
+        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of
 
         def seek_to(time)
           set_clip_position(transport.whole_notes_of(time))
