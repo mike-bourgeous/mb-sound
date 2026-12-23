@@ -221,6 +221,17 @@ module MB
           @time_node ? { stream: @stream, time: @time_node } : super
         end
 
+        # Keeps the place in a glide in progress.
+        def sample_rate=(rate)
+          old = @sample_rate
+          super
+          if @gliding && old != @sample_rate
+            @position = (@position * @sample_rate / old).round
+            @length = (@length * @sample_rate / old).round
+          end
+          self
+        end
+
         private
 
         def render(buf, items)

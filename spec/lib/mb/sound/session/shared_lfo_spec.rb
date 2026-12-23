@@ -132,7 +132,8 @@ RSpec.describe('an LFO that a track\'s voices share', :aggregate_failures) do
       expect { load.(line) }.to output(%r{x/lp4/cutoff: the set's #{line[/\w+/]} line names no knob of the sound: not applied}).to_stdout
       expect(b.arrangement.tracks).to include(:x)
     end
-    expect { load.('wire :"x/lp4/resonance", :velocity, :nonsense') }.to raise_error(MB::Sound::GraphIO::LoadError)
+    # (said, and the rest loads, in a script too)
+    expect { load.('wire :"x/lp4/resonance", :velocity, :nonsense') }.to output(/amount must be a number.*the rest of the set loads without it/).to_stderr
   ensure
     a&.close
     b&.close

@@ -1608,7 +1608,8 @@ module MB
 
         def constant(node)
           text = node.slice
-          v = @header ? Registry::VALUE_CONSTANTS[text] : Registry.constant(text)
+          # (a header line has values, notes too: `knob :cut, (C2..C4).at(200.hz)`)
+          v = !@header || MB::Sound::Note.name?(text.to_sym) ? Registry.constant(text) : Registry::VALUE_CONSTANTS[text]
           return v unless v.nil?
           hint = GraphIO.suggest(text, Registry.constants.keys)
           raise error(node, "unknown constant #{text}#{hint} (documents may name the library's node, filter, and value classes, notes like A3, and Float::INFINITY)")

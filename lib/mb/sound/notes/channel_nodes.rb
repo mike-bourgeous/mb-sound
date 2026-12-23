@@ -372,7 +372,7 @@ module MB
         # has read it for longer) holds.
         def start_from(node)
           @pressure = node.value
-          self
+          state_moved!
         end
 
         private

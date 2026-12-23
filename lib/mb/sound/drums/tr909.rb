@@ -122,7 +122,7 @@ module MB
               body = h.body(h.tune, decay: h.decay, sweep: h.punch * 5, sweep_time: 0.018, drop: 0.25, drop_time: 0.15)
               drive = Drums.exp2(h.drive * 2)
               punch = (body * drive).softclip(0.6, 1.0) * (1.25 / (1 + 0.25 * drive))
-              tick = Drums.scale(h.noise(decay: 0.006, highpass: 1500, lowpass: 7000), h.attack * 0.9)
+              tick = Drums.layer(h.attack * 0.9) { h.noise(decay: 0.006, highpass: 1500, lowpass: 7000) }
               h.mix(punch, h.click(h.attack * 0.9, tone: 0.75), tick)
             end
 
@@ -135,8 +135,8 @@ module MB
             voice :snare, tune: 185.0, tone: 0.5, snappy: 0.6, decay: 0.2, gm: GM_MAP[:snare], as: [:sd], level: 0.95 do |h|
               f = h.hz(h.tune)
               heads = h.body(f, decay: h.decay, sweep: 0.6, sweep_time: 0.012) * 0.6 + h.body(f * 1.62, decay: h.decay * 0.6, sweep: 0.6, sweep_time: 0.012) * 0.4
-              noise = h.noise(decay: h.snappy * 0.2 + 0.08, highpass: 1000, lowpass: Drums.exp2(h.tone * 2) * 3500)
-              h.mix(heads * 0.55, Drums.scale(noise, h.snappy * 1.3))
+              noise = Drums.layer(h.snappy * 1.3) { h.noise(decay: h.snappy * 0.2 + 0.08, highpass: 1000, lowpass: Drums.exp2(h.tone * 2) * 3500) }
+              h.mix(heads * 0.55, noise)
             end
 
             voice :clap, tone: 0.5, decay: 0.28, gm: GM_MAP[:clap], as: [:cp, :hc, :hand_clap], level: 0.75 do |h|

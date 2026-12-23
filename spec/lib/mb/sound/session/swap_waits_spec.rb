@@ -533,11 +533,12 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
     it 'come back in their places, a muted one muted' do
       s = playing('init')
       run(s, 'wire :"x/cutoff", :velocity, 1.oct', 'wire :"x/cutoff", 0.5.hz.lfo, 0.5.oct', 'mute :"x/cutoff/velocity"')
-      was = knob(s, 'cutoff').cables_state
+      state = -> { knob(s, 'cutoff').cables.map { |c| [c, c.on?, c.defined, c.muted?] } }
+      was = state.()
       run(s, 'ladder_lead')
       expect(knob(s, 'cutoff').cables).to eq([])
       run(s, 'undo')
-      expect(knob(s, 'cutoff').cables_state).to match_array(was)
+      expect(state.()).to match_array(was)
       expect(knob(s, 'cutoff').cables.map(&:name)).to eq(%i[velocity lfo])
     end
 

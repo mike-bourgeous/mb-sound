@@ -24,13 +24,19 @@ module MB
         # +defined+ is true once it is part of the sound's definition
         # (`update!`; a cable written in code is a map node instead).
         class Cable
-          attr_reader :name, :source, :amount, :curve
-          attr_accessor :defined
+          # +origin+ is the source as the `wire` line gave it (+source+ is a
+          # branch of it, resampled to the knob's rate where that differs).
+          # Another cable like it reads a branch of its own from there, in step
+          # with this one's (Container#copy_cable).
+          attr_reader :name, :source, :origin, :amount, :curve
+          # +wired+ is its number in the order its knob's cables were wired,
+          # +knob+ the knob it is on.
+          attr_accessor :defined, :wired, :knob
 
           def initialize(name:, source:, amount:, curve:, defined: false, origin: source)
             @name = name.to_sym
-            @origin = origin
             @source = source.get_sampler
+            @origin = origin
             @amount = amount
             @curve = curve
             @defined = defined
@@ -41,17 +47,13 @@ module MB
             @buf = nil
           end
 
-          # The node it was wired from, as the `wire` line gave it (+source+
-          # may be resampled): another cable from it reads a branch of its own, in step with this one's (@source; a sampler of that would
-          # take this one's samples).
-          attr_reader :origin
-
           # True while it moves the knob (or fades out).
           def on? = @on
 
           # Switches it on or off, fading over the next span.
           def on=(v)
             catch_up if v && !active?
+            Knob.cable_changes += 1
             @on = !!v
             @target = @on ? 1.0 : 0.0
             @level = 0.0 if !@on && @buf.nil? # (not heard yet, as a set's muted cable: nothing to fade out)
@@ -95,6 +97,7 @@ module MB
               t.inplace!
               t = (t * ramp).not_inplace!
               @level = @target
+              Knob.cable_changes += 1 if @level == 0 # (it reads no more)
             end
             out[true] = base
             case @curve
@@ -116,29 +119,29 @@ module MB
           # or its sound.  Where another cable or a track reads the same LFO
           # (`$l`, or a `$l * 0.5` made earlier), it would play it late, and
           # after a second stop the player (Tee::BranchBufferOverflow).  Called
-          # between spans.  Only what this cable alone reads moves on: a graph
-          # that plays has branches that wait for others on purpose (beside
-          # `.oversample`, `.with_buffer`).
+          # between spans.  Only what nothing else reads now moves on
+          # (Session::Strip#read_now): a graph that plays has branches that
+          # wait for others on purpose (beside `.oversample`, `.with_buffer`),
+          # and other cables of the same source may rest too, or be gone.
+          # Without a knob in a Session nothing can say what is read, and
+          # nothing moves (a cable is brought up as it goes on its knob).
           def catch_up
-            catch_up_from(@source, {}.compare_by_identity)
+            session = @knob&.session or return
+            catch_up_from(@source, session.read_now(except: self), {}.compare_by_identity)
           end
 
-          # #catch_up for +node+ and what it is made from.
-          def catch_up_from(node, seen)
+          # #catch_up for +node+ and what it is made from; +read+ holds the
+          # branches that something reads now.
+          def catch_up_from(node, read, seen)
             return if seen[node] || !node.respond_to?(:sources)
             seen[node] = true
             if node.is_a?(Tee::Branch)
-              tee = node.owner_tee
-              skipped = node.catch_up
-              if tee.branches.length > 1
-                # (another one reads it, so what it is made from is up to date;
-                # or none has, and only what would stop the player moves)
-                node.graph.each { |n| n.catch_up if n.is_a?(Tee::Branch) && n.reader.overflowed? } if skipped == 0
-                return
-              end
-              node = tee
+              node.catch_up
+              node = node.owner_tee
+              # (what it is made from is up to date)
+              return if node.branches.any? { |b| read.key?(b.__id__) }
             end
-            node.sources.each_value { |s| catch_up_from(s, seen) }
+            node.sources.each_value { |s| (s.is_a?(Array) ? s : [s]).each { |n| catch_up_from(n, read, seen) } }
           end
           private :catch_up_from
 
@@ -146,8 +149,9 @@ module MB
           # reader the same (Knob::MemberCable moves each member's).
           def member? = false
 
-          # (its `wire` line was canceled, as MemberCable#cancel!: nothing of it
-          # is anywhere yet)
+          # It has no lanes to build before it lands or to let go of
+          # (MemberCable#prepare!, #cancel!).
+          def attached? = true
           def cancel! = self
 
           # What the text of it says (Session::WireText::Row).
@@ -236,12 +240,41 @@ module MB
           }
         end
 
+        # Adds the Tee branches that this knob's own cables read (not the
+        # voices' MemberCables, which are in their graphs) to +set+, an
+        # identity Hash: those of cables that are on (or fading), but not of
+        # +except+.  With +now+ (the Session's frame, between spans) only if
+        # the knob has been read up to there.
+        def cable_branches(set, now: nil, except: nil)
+          return set if @broadcast.nil? || (now && !cables_read_to?(now))
+
+          @broadcast.each { |c|
+            next if c.equal?(except) || !c.active?
+
+            [c.source, *c.source.graph].each { |n| set[n] = true if n.is_a?(Tee::Branch) }
+          }
+          set
+        end
+
+        # True if it has cables of its own and was read up to +frame+.
+        def cables_read_to?(frame)
+          !@broadcast.nil? && !@next_frame.nil? && @next_frame >= frame
+        end
+
+        # Brings the cables up to where their sources are (Cable#catch_up) if
+        # this knob missed spans before +frame+: it was gone from the Session
+        # (`untrack`, then `undo`).  Called between spans.
+        def catch_up_cables(frame)
+          @broadcast.each(&:catch_up) if @broadcast && @next_frame && @next_frame < frame
+        end
+
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
           unless cable.member?
             # (also a knob of this very sound: the same source moves the cable of
             # the sound after it, Session::Container#copy_cable)
             @session&.read_by_name([cable.source, *cable.source.graph].uniq(&:__id__))
+            cable.knob = self
             cable.catch_up
           end
           # (listed before it goes into the voices: two wires of one source
@@ -249,13 +282,14 @@ module MB
           # being built on another thread finds it waiting or listed)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
+            cable.wired ||= (@cables_wired += 1)
             @cables = (@cables || []) + [cable]
             cables_changed
           }
           begin
             cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
           rescue StandardError
-            # (refused by a voice, inside `.oversample`: left listed, it
+            # (refused by a voice: left listed, it
             # went into the voices as the track's code was run again)
             @lock.synchronize {
               @cables = (@cables || []).reject { |c| c.equal?(cable) }
@@ -288,31 +322,42 @@ module MB
           (@cables || []).find { |x| x.name == cname.to_sym }
         end
 
-        # The cables as they are now ([[cable, on?, defined, muted?],
-        # ...]), for undo.
-        def cables_state
-          (@cables || []).map { |c| [c, c.on?, c.defined, c.muted?] }
+        # The cable named +cname+ and whether it is muted, or nil without one:
+        # for undo.  (Not COMPARE's switch, which goes back on as the comparing
+        # ends, nor its place in the definition, which `update!` undoes.)
+        def cable_state(cname)
+          (c = cable(cname)) && [c, c.muted?]
         end
 
-        # Puts back cables_state +state+.
-        def restore_cables(state)
-          # (member cables wire their lanes in and out: Knob::MemberCable)
-          (@cables || []).each { |c| c.detach! if c.member? && c.attached? && state.none? { |x, _, _| x.equal?(c) } }
-          state.each { |c, _, _| c.catch_up unless c.member? || @cables&.any? { |x| x.equal?(c) } }
-          @lock.synchronize {
-            @cables = state.map { |c, on, defined, muted| c.muted = !!muted; c.on = on; c.defined = defined; c }
-            @cables = nil if @cables.empty?
+        # Puts the cable named +cname+ back to +state+ (#cable_state's; nil:
+        # takes +now+ out, if it is here; another in its place takes its name
+        # from it), leaving the knob's other cables as
+        # they are, off with +compared+ (COMPARE has it off now).  One that
+        # comes back goes among them in the order they were wired: where it
+        # was, which can be heard (an amount in octaves under a linear one).
+        def restore_cable(cname, state, now: nil, compared: false)
+          return (remove_cable(cname) if now && cable(cname).equal?(now)) if state.nil?
+
+          c, muted = state
+          remove_cable(cname) if now && !now.equal?(c) && cable(cname).equal?(now)
+          c.catch_up unless c.member? || cable(cname).equal?(c)
+          later = @lock.synchronize {
+            other = cable(cname)
+            raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
+            c.muted = muted
+            c.on = false if compared
+            @cables = [*@cables, c].uniq(&:__id__).sort_by(&:wired)
             cables_changed
+            @cables.drop(@cables.index { |x| x.equal?(c) } + 1)
           }
-          # (listed first: each finds the lanes the ones before it took, and
-          # goes in its place among the others, the ones after it inside)
-          state.each_with_index { |(c, _, _), i| c.attach!(inside: state.drop(i + 1).map(&:first)) if c.member? && !c.attached? }
-        end
-
-        # Undo of a command that wired or unwired (Session#note_undo_extra
-        # with the knob): its cables as they were.
-        def restore_undo_state(state)
-          restore_cables(state)
+          # (listed first: a voice being built on another thread finds it)
+          c.attach!(inside: later) if c.member? && !c.attached?
+          c
+        rescue StandardError
+          # (refused, by a voice or its name: #add_cable)
+          remove_cable(cname) if cable(cname).equal?(c)
+          c.cancel! if c&.member? && !c.attached?
+          raise
         end
 
         private
@@ -324,6 +369,7 @@ module MB
           @broadcast = b.nil? || b.empty? ? nil : b
           @span_frame = nil
           wake
+          Knob.cable_changes += 1
         end
 
         # +out+ (a span's value: a Float or a frozen buffer) moved by the

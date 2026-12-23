@@ -514,6 +514,7 @@ module MB
         @smoothed_gestures = Gestures::Smoothed.new
         @replayed_gestures = nil
         init_decisions
+        init_key_changes
         init_midi_in
         init_track_keys
         init_controller_layer
@@ -838,7 +839,7 @@ module MB
 
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
-        hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found) || group_hold_for_add
+        hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found, carry: carry && !name.nil?) || group_hold_for_add
 
         return keep_new(name, input, description, timeline_nodes, nodes, found, clip, container) if keep
 
@@ -1734,6 +1735,16 @@ module MB
         no_knobs = no_knobs?
         dispatch_controls(@frame, count) unless no_knobs
 
+        # (a reused copy, taken under the lock: every span; dropouts-2)
+        players = (@span_player_list ||= [])
+        @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
+        @span_players = players # for Strip#asleep_reads
+        @span_graphs = nil
+        # Graphs waiting to start keep in step with shared nodes (see Strip;
+        # before the knobs, whose cables read some)
+        note_cables
+        catch_up_waiting(players)
+
         # Knobs move before anything reads them (see Knobs)
         advance_knobs(@frame, count) unless no_knobs
         # Clocks: tempo points and variable-speed cells (see Clocks)
@@ -1749,14 +1760,6 @@ module MB
 
         # Held places stay held, graphs started meanwhile too
         hold_timeline_nodes if paused
-
-        # (a reused copy, taken under the lock: every span; dropouts-2)
-        players = (@span_player_list ||= [])
-        @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
-        @span_players = players # for Strip#asleep_reads
-        @span_graphs = nil
-        # Graphs waiting to start keep in step with shared nodes (see Strip)
-        catch_up_waiting(players)
 
         mix = span_mix(count)
         begin_cue_span(count)

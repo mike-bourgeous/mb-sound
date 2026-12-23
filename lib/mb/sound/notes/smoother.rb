@@ -188,9 +188,12 @@ module MB
           resume_at(y)
         end
 
-        # Changes the sample rate, recomputing the kernel's length and
-        # settling at the current value.
+        # Changes the sample rate, recomputing the kernel's length.  A glide
+        # in progress continues from the current output, as #length='s does:
+        # settled at its target, a controller on its way jumped there where a
+        # re-run put it inside `.oversample`.
         def sample_rate=(rate)
+          y = current_output if @state && @rate != rate.to_f
           @rate = rate.to_f
           if curve?
             n = [Length.samples(@length, sample_rate: @rate).round, 1].max
@@ -231,6 +234,7 @@ module MB
             @ring2 = Numo::DFloat.zeros(n2)
           end
           settle_at(@state[1]) if @state
+          resume_at(y) if y
         end
 
         # The sample rate the kernel was computed for.
@@ -570,26 +574,31 @@ module MB
         # For check mode: the length and state as plain values (a curve's
         # table never changes, so it isn't kept).
         def plan_snapshot
-          [@length, @state&.to_a, @ring1.to_a, curve? ? nil : @ring2.to_a]
+          [@length, @state&.to_a, @ring1.to_a, curve? ? nil : @ring2.to_a, @rate]
         end
 
-        # For check mode: restores #plan_snapshot.
+        # For check mode, and a graph rebuilt under held notes
+        # (Session::Carry): restores #plan_snapshot.  One taken at another
+        # rate (inside `.oversample`) has rings of other lengths: this goes
+        # on from the output it had there, as after a change of length.
         def plan_restore(snapshot)
-          length, state, ring1, ring2 = snapshot
+          length, state, ring1, ring2, rate = snapshot
           unless length == @length
             @length = length
             @state = nil
             self.sample_rate = @rate
           end
-
           if state.nil?
             @state = nil
             return
           end
 
+          own = @rate
+          self.sample_rate = rate if rate != own
           @state = Numo::DFloat.cast(state)
           @ring1 = Numo::DFloat.cast(ring1)
           @ring2 = Numo::DFloat.cast(ring2) if ring2
+          self.sample_rate = own if rate != own
         end
 
         private

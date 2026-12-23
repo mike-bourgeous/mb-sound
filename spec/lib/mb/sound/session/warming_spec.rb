@@ -129,6 +129,40 @@ RSpec.describe(MB::Sound::Session::Warming) do
     s&.close
   end
 
+  # (typed-lines-1's review: a carry's warm-up plays two copies, and its first
+  # was judged by the short guess of a kind never warmed, so a scheduled `fx`
+  # ran one it had no time for and landed late)
+  it 'expects a carry to take twice the last graph warm-up, and the exercise, before one was played' do
+    s = new_session(true)
+    exercised = described_class.carry_exercised?
+    s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :a, ms: 800.0, result: :played, reason: nil))
+    described_class.instance_variable_set(:@carry_exercised, false)
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(1.6 + described_class::CARRY_EXERCISE_SECONDS)
+    described_class.instance_variable_set(:@carry_exercised, true)
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(1.6)
+    s.send(:note_warm, described_class::Warm.new(kind: :carry, name: :a, ms: 700.0, result: :played, reason: nil))
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(0.7)
+    expect(s.send(:warm_estimate, :bus)).to eq(described_class::WARM_GUESS)
+  ensure
+    described_class.instance_variable_set(:@carry_exercised, exercised)
+    s&.close
+  end
+
+  it 'warms a carry with one copy when the second fails to build' do
+    s = new_session(true)
+    described_class.forget!
+    MB::Sound::Session.with_context(session: s) do
+      s.add(110.hz.saw.at(0.1), name: :a)
+      run(s, 4)
+      builds = 0
+      s.add(110.hz.saw.lp1(900).at(0.1), name: :a, carry: true, warm: -> { (builds += 1).odd? ? 110.hz.saw.lp1(900).at(0.1) : raise('once') })
+      expect(builds).to be >= 2
+    end
+    expect(s.warmed.last).to have_attributes(kind: :carry, name: :a, result: :played)
+  ensure
+    s&.close
+  end
+
   it "warms in an offline render's scheduled block, which runs half a bar ahead" do
     s = new_session(true)
     MB::Sound::Session.with_context(session: s) do
@@ -327,5 +361,46 @@ RSpec.describe(MB::Sound::Session::Warming) do
     # (~70 ms), warm 184 (~7 ms), the rest the feed's undo snapshot and
     # knob glide)
     expect(worst[1]).to be < [400, worst[0] / 4].min
+  end
+
+  # typed-lines-1: an effect added to a playing track dropped audio in every
+  # run (the maintainer adds effects while playing).  The rebuild carries the
+  # playing graph's state (Session::Carry), and no warm-up had ever carried
+  # anything, so YJIT compiled all of it, and every node class's snapshot
+  # code, in the landing block: 1,600 blocks, ~100 ms on the render thread.
+  # Counted like the bus above, so machine load doesn't matter.
+  it 'leaves almost nothing for YJIT to compile where a rebuild carrying the running state lands' do
+    skip 'needs YJIT' unless defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
+
+    script = <<~'RUBY'
+      require 'mb/sound'
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, channels: 2)
+      s.warm_changes = ENV['WARM'] == '1'
+      compiled = -> { RubyVM::YJIT.runtime_stats[:compiled_block_count] }
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:lead, MB::Sound.seq([MB::Sound::C3, MB::Sound::G3]).n1.loop) { |c|
+          MB::Sound.synth(c, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env(0.005, 0.2, 0.7, 0.1) } * 0.2
+        }
+        MB::Sound.bg(:lead)
+        400.times { s.process_buffer }
+        added = nil
+        [:hall, ->(sig) { sig.lp1(3000) }, :off].each { |fx|
+          MB::Sound.fx(:lead, fx)
+          worst = 400.times.map { c = compiled.call; s.process_buffer; compiled.call - c }.max
+          added ||= worst
+          puts "worst #{worst}"
+        }
+        raise 'nothing carried' unless s.instance_variable_get(:@last_carry)&.matched.to_i > 0
+      end
+      s.close
+    RUBY
+    cold, warm = %w[0 1].map { |w|
+      out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
+      expect(status).to be_success, out
+      out.scan(/worst (\d+)/).map { |(n)| Integer(n) }
+    }
+    puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    expect(cold.first).to be > 800 # (the case is the one that dropped)
+    expect(warm.max).to be < 200
   end
 end

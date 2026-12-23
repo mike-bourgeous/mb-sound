@@ -47,6 +47,11 @@ module MB
         # touched, landing together; see Plan::Worker), or nil.
         attr_accessor :batch
 
+        # True for one of several installations whose regions are grouped
+        # together (a Synth's lanes): the layout notes what it reads of the
+        # others' (#outside_roots).
+        attr_accessor :lane
+
         # True for a plan that runs its nodes only until another
         # installation plans them (a live member cable's map node, in C,
         # while its lane's plan follows it; Knob::MemberCable#prepare!):
@@ -82,7 +87,6 @@ module MB
           @rebuilds = 0
           @shared = nil
           @retired = {}.compare_by_identity
-          @ended_roots = {}.compare_by_identity # (see #left_root?)
 
           # The layout (see #find_layout)
           @readers = nil
@@ -113,6 +117,16 @@ module MB
           @slicer = nil
           # Whether the layout has resamplers (see #resamples?)
           @resamples = nil
+          # What LaneGroups asks of the layout (see #order_regions)
+          @bits = nil
+          @below = nil
+          @outside = nil
+          @waiting = nil
+          @rebuffers = false
+          @open_tees = nil
+          @other_outputs = nil
+          @branches_read = nil
+          @lane = false
           # Nodes a build elsewhere found unsupported (see #commit)
           @found = nil
           @batch = nil
@@ -126,28 +140,55 @@ module MB
           @order&.reverse_each(&block)
         end
 
-        # For internal use by Region#left_runs?, #note_ended, #leave_runs,
-        # and #rejoin_runs: the roots out of their lane groups' runs, each
-        # with whether it ended (gave nothing more in its last block).
-        def left_root?(root)
-          !@ended_roots.empty? && @ended_roots.key?(root)
+        # For internal use by LaneGroups: how many of +roots+ (region roots,
+        # each after the ones it reads) lie on the longest path below each,
+        # as a Hash.
+        def levels_among(roots)
+          levels = {}.compare_by_identity
+          roots.each_with_index do |root, i|
+            below = @below[root]
+            level = 0
+            i.times { |j|
+              k = levels[roots[j]] + 1
+              level = k if k > level && below[@bits[roots[j]]] == 1
+            }
+            levels[root] = level
+          end
+          levels
         end
 
-        def note_ended_root(root, ended)
-          @ended_roots[root] = ended if ended || left_root?(root)
+        # For internal use by LaneGroups: where +root+ (a region's here, or one
+        # of #outside_roots) comes in the layout, inputs first.
+        def root_order(root)
+          @bits[root]
         end
 
-        def leave_root(root)
-          @ended_roots[root] = false unless left_root?(root)
+        # The Tees this layout reads with a branch it doesn't: a reader in
+        # another lane, or outside (SharedInputs#drop_read_outside).
+        def open_tees
+          return EMPTY_LIST unless @open_tees
+
+          @open_tees.filter_map { |t| t.is_a?(GraphNode::Tee) ? t : t.instance_variable_get(:@internal_tee) }.uniq(&:__id__)
         end
 
-        # True if some root of this installation ended.
-        def any_ended?
-          !@ended_roots.empty? && @ended_roots.value?(true)
+        # The Tee branches this layout reads, by Tee (a Hash).
+        def branches_read
+          @branches_read || EMPTY_READS
+        end
+        EMPTY_READS = {}.compare_by_identity.freeze
+        private_constant :EMPTY_READS
+
+        # The nodes this layout reads that other installations' regions may
+        # compute, now or after a rebuild of theirs (inputs all voices of a
+        # Synth share).
+        def outside_roots
+          @outside || EMPTY_LIST
         end
 
-        def rejoin_root(root)
-          @ended_roots.delete(root) if left_root?(root) && !@ended_roots[root]
+        # True if nothing reads +root+ until another part ends (the later
+        # parts of a NodeSequence, #and_then).
+        def waiting?(root)
+          !!@waiting&.key?(root)
         end
 
         # Blocks run planned and unfused by every region this installation
@@ -321,6 +362,9 @@ module MB
           r = @region_of&.[](node)
           if r.nil? || Plan.following? || (@transient && @roots.any? { |o| o.equal?(node) })
             @branch_generation += 1
+            # (a node's first branch comes before its Tee is kept in it)
+            tee = node.is_a?(GraphNode::Tee) ? node : node.instance_variable_get(:@internal_tee) || node
+            (@open_tees ||= []) << tee unless @open_tees&.any? { |t| t.equal?(tee) }
             # (a region reading the source itself, the Tee skipped, reads
             # its branch again: Region#refresh_direct)
             @regions&.each { |reg| reg.refresh_direct(node) }
@@ -447,9 +491,6 @@ module MB
 
           @rebuilds += 1
           @shared&.guard!
-          # (between blocks: no block of the old regions' groups is still
-          # to be read; see LaneGroup#end_block)
-          @regions.each { |r| r.lane_group&.end_block }
           commit(layout, job.since, @regions)
           @lane_groups&.refresh
           true
@@ -471,13 +512,16 @@ module MB
           @resamples
         end
 
+        # True if the planned graphs hold a BufferAdapter (#with_buffer), which
+        # reads its input at its own size (see SharedInputs).
+        def rebuffers?
+          @rebuffers
+        end
+
         # Removes every hook; the graph runs unfused from the next block.
         def uninstall
           @job&.cancel
           @job = nil
-          # Blocks lane groups computed for these regions and not yet read
-          # go to the regions' roots (see LaneGroup#hand_off)
-          @regions.each { |r| r.lane_group&.hand_off(r) }
           @regions.each(&:uninstall)
           # Counts carry over to the regions on the same roots after a
           # rebuild (see #build)
@@ -691,6 +735,7 @@ module MB
         # #snapshot) somewhere else, with +slicer+ called between steps.
         def shadow_of(live, snapshot, slicer)
           @owner = live
+          @lane = live.lane
           @excluded = snapshot[:excluded]
           @unsupported = snapshot[:unsupported]
           @changed = snapshot[:changed]
@@ -730,6 +775,7 @@ module MB
           assign
           keep_regions(current) if current && !current.empty? && @all_changed.nil?
           resamples? # (found here, maybe on another thread; see Plan::Rebuild)
+          order_regions
           self
         end
 
@@ -769,9 +815,6 @@ module MB
           kept = {}.compare_by_identity
           src.regions.each { |r| kept[r] = true if r.installation.equal?(self) && r.installed? }
 
-          # Blocks lane groups computed for these regions and not yet read
-          # go to the regions' roots (see LaneGroup#hand_off)
-          old.each { |r| r.lane_group&.hand_off(r) }
           old.each do |r|
             next if kept.key?(r)
 
@@ -789,6 +832,19 @@ module MB
             @order = src.layout_part(:@order)
             @region_of = src.layout_part(:@region_of)
             @resamples = src.layout_part(:@resamples)
+            @bits = src.layout_part(:@bits)
+            @below = src.layout_part(:@below)
+            @outside = src.layout_part(:@outside)
+            @waiting = src.layout_part(:@waiting)
+            @rebuffers = src.layout_part(:@rebuffers)
+            # (and those that gained a reader while the build ran)
+            @other_outputs = src.layout_part(:@other_outputs)
+            @branches_read = src.layout_part(:@branches_read)
+            open = @open_tees&.select { |t|
+              n = t.is_a?(GraphNode::Tee) ? t.sources[:input] : t
+              @seen.key?(t) || @seen.key?(n) || @other_outputs&.any? { |o| o.equal?(n) }
+            }
+            @open_tees = [*src.layout_part(:@open_tees), *open].uniq(&:__id__)
             # Nodes the build found unsupported
             src.layout_part(:@found)&.each do |n|
               next if @excluded.key?(n)
@@ -874,6 +930,81 @@ module MB
 
         def unmark_excluded(node)
           node.instance_variable_set(:@plan_excluded, nil) if node.instance_variable_get(:@plan_excluded).equal?(self)
+        end
+
+        # Finds which region roots lie below which, and which nodes wait for a
+        # part before them, for the lane groups.  Part of the layout, so that
+        # a build on the worker does it and regrouping on the render thread
+        # doesn't walk the graph.
+        def order_regions
+          bits = @bits = {}.compare_by_identity
+          below = @below = {}.compare_by_identity
+          @outside = nil
+          @open_tees = nil
+          @other_outputs = nil
+          @branches_read = nil
+          @regions.each { |r| bits[r.root] = -1 }
+          masks = {}.compare_by_identity
+          sequences = false
+          @rebuffers = false
+          steps = 0
+          i = 0
+          @order.reverse_each do |n|
+            @slicer.call if @slicer && (steps += 1) % 32 == 0
+            sequences ||= n.is_a?(GraphNode::NodeSequence)
+            @rebuffers ||= n.is_a?(GraphNode::BufferAdapter)
+            mask = masks[n] || 0
+            own = bits.key?(n)
+            if @lane
+              note_open_tee(n)
+              ((@branches_read ||= {}.compare_by_identity)[n.owner_tee] ||= []) << n if n.is_a?(GraphNode::Tee::Branch)
+            end
+            if own || (@lane && n.is_a?(Describing) && !@region_of.key?(n))
+              (@outside ||= []) << n unless own
+              bits[n] = i
+              below[n] = mask
+              mask |= 1 << i
+              i += 1
+            end
+            next if mask == 0 || !@readers.key?(n)
+
+            @readers[n].each { |r| masks[r] = (masks[r] || 0) | mask }
+          end
+
+          @waiting = sequences ? waiting_nodes : nil
+        end
+
+        # Adds +node+, or the Tee kept in it, to #open_tees if a branch of it
+        # isn't read here.
+        def note_open_tee(node)
+          if node.is_a?(GraphNode::MultiOutput) && !node.is_a?(GraphNode::Tee)
+            # (an output only others read isn't in this layout: #watch)
+            node.outputs.each { |o|
+              next if @seen.key?(o)
+
+              (@other_outputs ||= []) << o
+              note_open_tee(o)
+            }
+          end
+
+          tee = node.is_a?(GraphNode::Tee) ? node : node.instance_variable_get(:@internal_tee)
+          return if tee.nil? || tee.branches.all? { |b| @seen.key?(b) }
+
+          (@open_tees ||= []) << tee unless @open_tees&.any? { |t| t.equal?(tee) }
+        end
+
+        # The nodes only the later parts of a NodeSequence read, as a Hash.
+        def waiting_nodes
+          now = {}.compare_by_identity
+          stack = @roots.dup
+          while (n = stack.pop)
+            next if now.key?(n)
+
+            now[n] = true
+            srcs = sources_of(n)
+            n.is_a?(GraphNode::NodeSequence) ? stack << srcs[0] : stack.concat(srcs)
+          end
+          @order.each_with_object({}.compare_by_identity) { |x, h| h[x] = true unless now.key?(x) }
         end
 
         # Visits every object reachable from the roots through #sources,
@@ -1104,6 +1235,7 @@ module MB
         # only the nodes that came or went change their lists.
         def watch
           seen = @seen
+          seen = seen.merge(@other_outputs.to_h { |o| [o, true] }).compare_by_identity if @other_outputs
           watched = @watched
           unless watched.empty?
             watched.each_key { |obj| Plan.watch[obj]&.delete(self) unless seen.key?(obj) }

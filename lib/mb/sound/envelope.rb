@@ -1226,11 +1226,7 @@ module MB
       def sample_rate=(new_rate)
         old_rate = @sample_rate
         super
-        if @sample_rate != old_rate
-          @state[STATE_POSITION] = (@state[STATE_POSITION] * @sample_rate / old_rate).round
-          @state[STATE_NOTE_POSITION] = (@state[STATE_NOTE_POSITION] * @sample_rate / old_rate).round
-          @state[STATE_PLANNED] = 0
-        end
+        rescale_state(old_rate) if @sample_rate != old_rate
         changed!
         self
       end

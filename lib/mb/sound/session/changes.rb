@@ -75,20 +75,31 @@ module MB
         # knob: what a line typed before it lands builds on
         # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
         # was built for (Session#built_clip).  +knob+ is the knob a turn moves
-        # or a cable leaves: its name may be another's by the time it lands, or
-        # nobody's.  +cable+ is the member cable a `wire` line's change lands,
-        # prepared for it: canceled with it (#drop_queued).  +target+ is the
-        # cable a `wire`, `unwire`, or `mute` is about, and whether it is muted
-        # then ([cable, muted]).  +container+ is the
+        # or a cable's change is on: its name may be another's by the time it
+        # lands or is undone, or nobody's.  +cable+ is the cable a `wire` line's
+        # change lands (a member cable is prepared for it, and canceled with
+        # it: #drop_queued).  +failed+ is true once its action raised.
+        # +under+ are the undos of its cable that waited for their bar as it
+        # was issued, and +target+ the state such an undo puts its cable in
+        # (SoundEdits#restore_cable_change), or of an `unwire` or `mute` the
+        # state of the cable it is about.  +through+ is the last change to a
+        # cable's name in the undo step this one is the first of (`unwire` and
+        # `wire` in one block).  +container+ is the
         # sound whose graph a start (or an undo of one) plays (Sounds), and
         # +waiting+ the starts queued for its player as it landed, where it
         # stopped it (Undo#started_since).  +keeps+ is true for an undo that
         # leaves what plays or waits (a mute's): of START_KINDS, it keeps the
         # timeline moving until it lands, and starts nothing.  +aims+ are the
         # MIDI inputs that play the track once it lands (TrackKeys#aim_keys).
+        # +restores+ is the change whose +before+ an undo of the session key
+        # puts back (KeyChanges#planned_key_at reads the key it will bring
+        # while both still wait).  +known_at+ is, for a change a replayed take
+        # line made, where the line was typed ([epoch, position]): the line
+        # runs ahead of it, and what read the queue ahead live before then
+        # didn't know the change (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :target, :container, :waiting, :keeps, :aims,
+          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at,
           keyword_init: true
         )
 
@@ -99,7 +110,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare, :wire_param, :unwire_param, :cable_on].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -161,7 +172,8 @@ module MB
         # until the hold is released, even if its time comes first; with
         # +follows+ (a queued Change), until that has landed, no earlier than
         # it.
-        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, knob: nil, &action)
+        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, knob: nil,
+          restores: nil, &action)
           raise IOError, 'Session is closed' if @closed
           raise ArgumentError, 'Pass a block to apply the change' unless action
 
@@ -203,7 +215,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows, knob: knob)
+                           follows: follows, knob: knob, restores: restores, known_at: queue && context.now ? [epoch, context.now].freeze : nil)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,
@@ -213,6 +225,7 @@ module MB
               status: :queued, source: source, line: line, data: data.freeze, undoes: undoes
             ))
             note_turned(c)
+            c.under = waiting_restores(cable_undo_subject(c)) if SoundEdits::CABLE_KINDS.include?(kind)
 
             now = (time.nil? || time <= pos) && !hold && !behind && !held?(c)
             # (a seek or its undo takes the playing form's lock without
@@ -290,6 +303,7 @@ module MB
         # @render_lock held.
         private def drop_queued(list)
           @changes -= list
+          note_replayed_cancel(list)
           list.each do |c|
             c.entry = @journal.add(c.entry.with(status: :cancelled))
             c.cable&.cancel!
@@ -475,7 +489,7 @@ module MB
           c.knob = landing_knob(c.knob) if c.kind == :turn && !immediate # (its sound may have left since: Sounds)
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
           snapshot = snapshot?(c)
-          @landing_change = c # (before the snapshot: #aside_before)
+          @landing_change = c # (before the snapshot: #aside_before; and for what is mapped to the timeline: KeyChanges)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
@@ -496,6 +510,7 @@ module MB
 
         rescue => e
           @landing_frame = @landing_change = nil
+          c.failed = true
           if immediate
             c.entry = @journal.add(c.entry.with(status: :failed, commits: commits, lands: c.lands, data: c.entry.data.merge(error: e.message)))
             raise

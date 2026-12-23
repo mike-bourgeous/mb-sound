@@ -67,6 +67,7 @@ module MB
           @mp_ended = false
 
           @upstream = upstream.get_sampler
+          Tee.read_at(self, @upstream)
 
           @fast_resample = nil
           @fed = 0 # Upstream frames given to libsamplerate (see #sample)

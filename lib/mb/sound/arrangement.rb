@@ -2417,7 +2417,8 @@ module MB
           @session.add(graph, name: tr.name, start_time: time, fade: fade || 0, description: "#{tr.name}: #{name_of(clip)}",
                        # (the warm-up's copy reads the sandbox's knobs, so it plays:
                        # Library::Generators.copy_reading)
-                       warm: -> { GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(Library::Generators.copy_reading(clip, Session.current)) } },
+                       # (with the way in for its keys, which a carry hands over)
+                       warm: -> { copy = Library::Generators.copy_reading(clip, Session.current); with_keys(tr.name, copy, Session.current) { build_in_ring(tr, copy) } },
                        carry: carry, clip: clip,
                        spill: spill, full_now: full_now, container: container)
           # (a live cable wired while the track didn't play lets go of the

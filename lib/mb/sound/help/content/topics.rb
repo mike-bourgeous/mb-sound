@@ -648,6 +648,29 @@ module MB
         kick fitted to a recorded house beat, `L.kit.fit909_kick` on its
         own), with `tr909 except: :kick` leaving the 909's kick out.
 
+        `borrow :dnb_kick` (`L.kit.dnb_kick`) is a drum-and-bass kick with
+        five macro knobs, -1 to 1, that keep it one: `drop` (a short knock
+        to a long pitch drop), `sustain` (a short body and room to held
+        ones), `bite` (a soft transient to a snap), `dust` (a clean tail to
+        a noisy one), and `lofi` (clean to an old sampler).  They take
+        nodes too: `kick: { sustain: tween([-1.0, 1.0], 4.bars, curve:
+        :linear) }`.  The raw knobs sit underneath (`kick: { drop: 0.5,
+        tune: 60, room: 0 }`); on a track the macros come first
+        (`turn :"drums/kick/drop", 0.5`).  `L.kit.dnb` lists it with a few
+        more kicks of its kind; the same five knobs change them too, though
+        not always the same way.
+
+        `L.kit.modeled` is a kit of acoustic drums made of measured tones
+        and noise, no samples: a deep `snare`, a brighter `steel_snare` (a
+        grid's `electric_snare`), hats, a crash, and a deep kick, with the
+        909's rim, clap, toms, and ride.  The snares' `tune` is their pitch
+        in Hz, `wash` their noise, and `vary` how much equal hits differ, 0
+        steady to 1 a looser player: `steel_snare: { tune: 309, wash: 0.8,
+        vary: 0.5 }`.  The hats' `full` goes from thin and clicky (-1) to
+        full and soft (1), and on to half as long (-2) and a swell (3):
+        `closed_hat: { full: -1 }`.  `borrow :modeled, :snare` lends one
+        drum.
+
         Grids join two ways: bars with `|` in one grid (`bd: 'x...x... |
         x.x.x...'`), or whole grids in turn with `seq(verse, fill)`.
         Grid characters: `x` a hit, `X` an accent, `1` (softest) to `9`
@@ -716,6 +739,12 @@ module MB
       end
       example 'the 909 with the fitted kick' do
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
+      end
+      example 'a two-step with the DnB kick, its drop a little longer' do
+        bg :try, kit(grid(16, kick: 'X.........X.....', snare: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop) { borrow :dnb_kick, kick: { drop: 0.3 }; tr909 :snare, :closed_hat }.at(-16.db)
+      end
+      example 'a break on the modeled kit, with ghost notes' do
+        bg :try, L.kit.modeled.(grid(16, kick: 'X.x.......X.....', snare: '....X..3.3..X..3', hat: 'x.3.x.3.x.33x.3.').loop, closed_hat: { full: 0.5 }).softclip(0.4).at(-10.db)
       end
     end
 

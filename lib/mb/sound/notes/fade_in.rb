@@ -33,6 +33,17 @@ module MB
           { stream: @stream, delay: @delay }
         end
 
+        # Keeps the place in a fade in progress.
+        def sample_rate=(rate)
+          old = @sample_rate
+          super
+          if @position && old != @sample_rate
+            @position = (@position * @sample_rate / old).round
+            @length = (@length * @sample_rate / old).round
+          end
+          self
+        end
+
         private
 
         def render(buf, items)

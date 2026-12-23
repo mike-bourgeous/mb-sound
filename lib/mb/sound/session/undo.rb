@@ -358,7 +358,6 @@ module MB
           return nil unless step.changes.all? { |c| c.knob&.sound.equal?(sound) && left_knob?(c.knob) }
           sound if step.extras.all? { |p, _, _|
             case p
-            when GraphNode::Knob then p.sound.equal?(sound)
             when Knobs::KnobDrop then p.sounds.each_value.all? { |l| l.any? { |c| c.equal?(sound) } }
             else p.is_a?(SoundEdits::KeptAmount) || p.equal?(sound.sound_step)
             end
@@ -392,6 +391,9 @@ module MB
           landed, waiting = @render_lock.synchronize {
             live = step.changes.map { |c| current_issue(c) }
             live.select! { |c| c.entry&.status != :cancelled || (c.before ||= c.base) }
+            # (a cable refused at its bar, or unwired by another line before
+            # it, changed nothing: the one that has its name is another line's)
+            live.reject! { |c| cable_change?(c) && c.lands && (c.failed || c.before == c.after) }
             # (one that a warm-up holds past its bar hasn't landed)
             l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || (c.time <= logical_now && !warm_held?(c)) }
             cancel_changes(*w)
@@ -409,7 +411,7 @@ module MB
           # while nothing plays, a stopped track's block typed again, or
           # `revert`: no bar is coming, and the set saved meanwhile held the
           # undone sound's numbers)
-          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || c.kind == :unwire_param }) ? :now : :bar
+          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
 
@@ -425,7 +427,11 @@ module MB
               restores << restore_superseded(subject, k, list, t)
             }
 
-            landed.select { |c| snapshot?(c) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
+            # (cables last: a take saved before their undo was a change of
+            # its own has the others' landings in this order)
+            landed.select { |c| snapshot?(c) }.sort_by.with_index { |c, i| [cable_change?(c) ? 1 : 0, i] }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
+              first = list.min_by(&:seq)
+              first.through = list.max_by(&:seq) if cable_change?(first)
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one
                 # the superseded rebuild would carry from)
@@ -459,12 +465,20 @@ module MB
           Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id)
         end
 
-        # True if +step+ changes knobs and nothing else (turns and their
-        # undos; no Set-level extras, no cancelled changes of other
-        # commands): #revert_step lands it at once by default.
+        # True if +step+ changes knobs and their cables and nothing else
+        # (turns, `wire` lines, and their undos; no Set-level extras but an
+        # amount's, no cancelled changes of other commands): #revert_step
+        # lands it at once by default.
         def knob_step?(step)
-          !step.changes.empty? && step.extras.empty? && (step.cancelled.nil? || step.cancelled.empty?) &&
-            step.changes.all? { |c| knob_change?(c) }
+          !step.changes.empty? && step.extras.all? { |participant, before, after| amount_extra?(participant, before, after) } &&
+            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
+        end
+
+        # True for what a `wire` or `unwire` line notes of its amount's knob:
+        # an earlier one's number, or that the line made it or took it out.
+        def amount_extra?(participant, before, after)
+          participant.is_a?(SoundEdits::KeptAmount) ||
+            (participant.is_a?(Knobs::KnobDrop) && [*before.values, *after.values].compact.all?(&:cable_amount))
         end
 
         # The change +c+ is now: itself, or the change an undo or redo
@@ -481,13 +495,14 @@ module MB
           follows = c.follows && current_issue(c.follows)
           c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable&.member? && !c.cable.attached?
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, knob: c.knob, &c.action)
+                              follows: follows, knob: c.knob, restores: c.restores, &c.action)
           c.reissued.carries = c.carries
           c.reissued.clip = c.clip
           c.reissued.container = c.container
           c.reissued.sound = c.sound
           c.reissued.base = c.base
           c.reissued.cable = c.cable
+          c.reissued.under = c.under
           c.reissued.target = c.target
           c.reissued.keeps = c.keeps
           c.reissued.aims = c.aims

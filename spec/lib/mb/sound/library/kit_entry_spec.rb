@@ -122,6 +122,20 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     expect { l.kit.tr909.(kick: { tune: 5000 }) }.to raise_error(ArgumentError, /kick: \{ tune: 5000 \}\): kick\/tune goes 20\.hz\.\.2000\.hz/)
     expect(l.kit.tr909.(kick: { tune: 0.5.hz.lfo.at(40..60) }).params).not_to have_key(:"kick/tune") # (a node plays as given)
 
+    # (typed values are the knobs' numbers; a frequency or a length took the
+    # knob away)
+    typed = l.kit.tr909.(bd: { tune: 60.hz, decay: 300.ms }, snare: { tune: MB::Sound::A3, level: -6.db }).params
+    expect(typed[:"kick/tune"].default).to eq(60.0)
+    expect(typed[:"kick/decay"].default).to eq(0.3)
+    expect(typed[:"snare/tune"].default).to be_within(1e-9).of(220)
+    expect(typed[:"snare/level"].default).to be_within(1e-9).of(-6.db.to_f)
+    expect(l.kit.tr909.(kick: { decay: 1.n8 }).given[:kick][:decay]).to eq(1.n8) # (follows the tempo)
+    # (a setting without a unit keeps what it was given: a pitch for a
+    # level is a tremolo, not a gain)
+    expect(l.kit.tr909.(kick: { level: 4.hz }).given[:kick][:level]).to be_a(MB::Sound::Pitch)
+    expect(render(l.kit.tr909.(kick_grid, seed: 1, kick: { level: 4.hz }), 24_000).abs.max).to be < 1
+    expect { l.kit.tr909.(kick: { tune: 300.ms }) }.to raise_error(ArgumentError, /kick\/tune is in Hz; give a number/)
+
     expect { l.kit.tr909.(kik: { tune: 1 }) }.to raise_error(ArgumentError, /no :kik voice.*:kick/m)
     expect { l.kit.tr909.(kick: { tuen: 1 }) }.to raise_error(ArgumentError, /kick has no :tuen setting.*:tune/m)
     expect { l.kit.tr909.tune }.to raise_error(ArgumentError, /L\.kit\.tr909\.tune\(-6\)/)
@@ -162,6 +176,15 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     expect(got.values).to eq([41])
   end
 
+  # The voice's other settings (a Hash) under which +entry+'s +setting+
+  # sounds: the DnB kick's beater is silent at its center, and its gate
+  # closes before its last envelope segment.
+  def heard_with(entry, setting)
+    return {} unless entry.name == :dnb_kick
+    { attack_tone: { attack: 0.5 }, attack_decay: { attack: 0.5 }, attack_delay: { attack: 0.5 },
+      env3_time: { length: 0.5 }, env3_curve: { length: 0.5 } }.fetch(setting, {})
+  end
+
   # The sweep (kit-tune-1, item 3): every shipped kit entry as a track has a
   # knob for each of its params, its graph reads each one, and turning each
   # changes the sound; tuning by -6 lowers the kick a tritone.
@@ -184,15 +207,18 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
       expect((names - %i[drums/tune]) - read).to eq([]), entry.name.to_s
       expect(s.arrangement.build_knob?(:"drums/tune")).to eq(true)
 
-      # (each setting changes the voice it belongs to)
+      # (each setting changes the voice it belongs to; the DnB kick's
+      # presets are its voice at other settings)
+      next if MB::Sound::Drums::DnbKick::PRESETS.key?(entry.name)
       entry.params.each do |pname, prm|
         next if pname == :tune
         voice, setting = pname.to_s.split('/').map(&:to_sym)
         lo, hi = MB::Sound::Param.magnitude(prm.range.begin).to_f, MB::Sound::Param.magnitude(prm.range.end).to_f
         v = prm.default < hi ? (prm.default + [hi, prm.default * 4 + 1].min) / 2 : (lo + prm.default) / 2
         row = design.grid(16, voice => 'x')
-        plain = render(entry.(row, seed: 4), 12_000)
-        turned = render(entry.(row, seed: 4, voice => { setting => v }), 12_000)
+        others = heard_with(entry, setting)
+        plain = render(entry.(row, seed: 4, **(others.empty? ? {} : { voice => others })), 12_000)
+        turned = render(entry.(row, seed: 4, voice => others.merge(setting => v)), 12_000)
         n = [plain.length, turned.length].min
         changed = plain.length != turned.length || (plain[0...n] - turned[0...n]).abs.max > 1e-4
         expect(changed).to eq(true), "#{entry.name} #{pname} at #{v}"
@@ -202,9 +228,12 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
 
   it "lowers the kick by the kit's tune on every kit entry: tune(-6) is a tritone down" do
     [*machine_entries, l.kit.acoustic].each do |entry|
-      base = low_peak(render(entry.(kick_grid), 48_000))
-      low = low_peak(render(entry.tune(-6).(kick_grid), 48_000))
-      high = low_peak(render(entry.tune(4).(kick_grid), 48_000))
+      # (the DnB kicks are over by 80 ms or so: held here, without their
+      # glide, the body over the knock)
+      held = MB::Sound::Drums::DnbKick::DESIGNS.key?(entry.name) ? { kick: { glide: 0.0, decay: 2.0, length: 0.5, env2: 0.9, env2_time: 0.4, room: 0.0, body_level: 1.0 } } : {}
+      base = low_peak(render(entry.(kick_grid, **held), 48_000))
+      low = low_peak(render(entry.tune(-6).(kick_grid, **held), 48_000))
+      high = low_peak(render(entry.tune(4).(kick_grid, **held), 48_000))
       # (FFT bins of 0.37 Hz; the kicks ring at 50 Hz or so)
       expect(low / base).to be_within(0.012).of(2**(-6 / 12.0)), "#{entry.name}: #{base} -> #{low}"
       expect(high / base).to be_within(0.012).of(2**(4 / 12.0)), "#{entry.name}: #{base} -> #{high}"

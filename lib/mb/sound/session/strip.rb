@@ -205,6 +205,11 @@ module MB
           @soloed = ::Set.new
           @mute_groups = {}
           @landing_frame = nil
+          @cable_reads = nil
+          @cable_reads_frame = nil
+          @left_knobs = [] # (#note_left_knobs)
+          @knobs_were = []
+          @knobs_seen = nil
           @kept_graphs = {}.compare_by_identity
           @waiting_graphs = {}.compare_by_identity
           @graph_node_sets = {}.compare_by_identity # (#graph_node_set)
@@ -322,7 +327,7 @@ module MB
         def read_while_asleep(p, frames)
           return if frames <= 0
 
-          asleep_reads(p).each { |b| b.sample(frames) }
+          asleep_reads(p).each { |b| b.pass(frames, sample_rate) }
         end
 
         # What sleeping player +p+ (or a kept graph; see #read_kept_graphs)
@@ -357,7 +362,8 @@ module MB
           graphs = span_graphs
           structure = GraphNode.structure_changes
           cache = p.asleep_reads
-          return cache[5] if cache && cache[0].equal?(graphs) && cache[1] == structure && cache[2].current?
+          cables = cable_reads(structure)
+          return cache[6] if cache && cache[0].equal?(graphs) && cache[1] == structure && cache[2].current? && cache[5].equal?(cables)
 
           input = p.input
           counts, members = asleep_index(graphs, structure)
@@ -374,8 +380,8 @@ module MB
           # `x * 0.1 + lfo * 0.1` while another played `x` left its own
           # `lfo` branch unread, and unmuting it after a second raised
           # BranchBufferOverflow
-          qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) } }
-          followed = cache && cache[0].equal?(graphs) && followed_asleep_reads(cache, input, structure)
+          qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) } }
+          followed = cache && cache[0].equal?(graphs) && cache[5].equal?(cables) && followed_asleep_reads(cache, input, structure)
           if followed
             branches, watch, tees, gone = followed
             candidates = cache[4].reject { |n| gone&.key?(n) || tees.key?(n.owner_tee) }
@@ -402,8 +408,80 @@ module MB
           end
 
           # (shared last: specs read it as #last)
-          p.asleep_reads = [graphs, structure, watch, branches, candidates, shared]
+          p.asleep_reads = [graphs, structure, watch, branches, candidates, cables, shared]
           shared
+        end
+
+        # What is read now or keeps its place, by __id__, for a live cable that
+        # starts again (Knob::Cable#catch_up): the nodes of the Session's
+        # graphs (#span_graphs: also asleep and kept ones, which read on),
+        # and the branches that cables other than +except+ read, but not
+        # those of cables that are off.  Called between spans.
+        def read_now(except: nil)
+          structure = GraphNode.structure_changes
+          counts, = asleep_index(span_graphs, structure)
+          set = {}.compare_by_identity
+          each_cabled_knob { |k| k.cable_branches(set, now: @frame, except: except) }
+          set.empty? ? counts : counts.merge(set.each_key.to_h { |b| [b.__id__, 1] })
+        end
+        public :read_now
+
+        # Calls the block with the Session's knobs, and with those that left it
+        # but are still read (#note_left_knobs).
+        def each_cabled_knob(&block)
+          @knob_lock.synchronize { walked_knobs }.each(&block)
+          @left_knobs.each(&block)
+        end
+
+        # Keeps the knobs with cables that left the Session as long as a graph
+        # reads them: a track whose code was run again without the knob plays
+        # on to its bar.  Without them a muted track read, beside the cable,
+        # what the cable reads, twice as fast as the rest.
+        def note_left_knobs
+          if @knobs_seen != @knob_generation
+            now = @knob_lock.synchronize { @knobs_seen = @knob_generation; walked_knobs }
+            here = {}.compare_by_identity
+            now.each { |k| here[k] = true }
+            was = @left_knobs
+            @left_knobs = (was + @knobs_were).uniq(&:__id__).reject { |k| here.key?(k) }
+            @knobs_were = now
+            GraphNode::Knob.cable_changes += 1 unless was.empty? && @left_knobs.empty?
+          end
+          return if @left_knobs.empty?
+
+          n = @left_knobs.length
+          @left_knobs = @left_knobs.select { |k| k.cables_read_to?(@frame) }
+          GraphNode::Knob.cable_changes += 1 if @left_knobs.length != n
+        end
+
+        # What cables read in the span that starts, for #cable_reads.  Called
+        # after its changes, before anything reads.
+        def note_cables
+          note_left_knobs
+          @cable_reads_frame = nil
+          cable_reads(GraphNode.structure_changes)
+          @cable_reads_frame = @frame
+        end
+
+        # The Tee branches that knobs' live cables read (identity Hash): their
+        # sources are in no player's graph.  A track that read an LFO also
+        # wired to a knob of another stopped reading it while muted, and
+        # stopped the player as it came back.  The same Hash while nothing
+        # changed, and one for a whole span, taken before the knobs read it
+        # (#note_cables): a cable that fades out as it is muted reads that
+        # span, and is off after it.
+        def cable_reads(structure)
+          c = @cable_reads
+          return c[3] if @cable_reads_frame == @frame
+
+          changes = GraphNode::Knob.cable_changes
+          return c[3] if c && c[0] == structure && c[1] == changes && c[2] == @knob_generation
+
+          set = {}.compare_by_identity
+          each_cabled_knob { |k| k.cable_branches(set) }
+          set = c[3] if c && c[3].length == set.length && set.each_key.all? { |b| c[3].key?(b) }
+          @cable_reads = [structure, changes, @knob_generation, set]
+          set
         end
 
         # For #asleep_reads: what changed for +cache+ (a graph's last
@@ -612,9 +690,10 @@ module MB
         # already walked).
         def check_asleep_reads!(structure, walked)
           graphs = span_graphs
+          cables = cable_reads(structure)
           holders = @mutex.synchronize { @players.values }
           holders.concat(@kept_graphs.values).concat(@waiting_graphs.values)
-          holders.select! { |p| (c = p.asleep_reads) && c[0].equal?(graphs) && c[1] == structure && c[2].current? }
+          holders.select! { |p| (c = p.asleep_reads) && c[0].equal?(graphs) && c[1] == structure && c[2].current? && c[5].equal?(cables) }
           return if holders.empty?
 
           walk = ->(g) { walked[g] ||= g.graph(include_tees: true) }
@@ -634,12 +713,12 @@ module MB
             mine = members.key?(input)
             other = ->(n) { id = n.__id__; (counts[id] || 0) - (mine && own_set[id] ? 1 : 0) > 0 }
             shared = own.select { |n|
-              n.is_a?(GraphNode::Tee::Branch) && n.reader && !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) }
+              n.is_a?(GraphNode::Tee::Branch) && n.reader && !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && (other.(b) || cables.key?(b)) }
             }
             upstream = {}
             shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
             shared.reject! { |n| upstream[n.__id__] }
-            cached = p.asleep_reads[5]
+            cached = p.asleep_reads[6]
             next if cached.map(&:__id__).sort == shared.map(&:__id__).sort
 
             raise UnannouncedStructureChange,
@@ -763,7 +842,10 @@ module MB
           w = @waiting_graphs.delete(input) unless @waiting_graphs.empty?
           return unless w && offset > 0
 
-          asleep_reads(w).each { |b| b.internal_raw_sample(offset) }
+          asleep_reads(w).each { |b|
+            # (the node may run faster than the Session, inside `.oversample`)
+            b.internal_raw_sample((offset * b.owner_tee.sample_rate / sample_rate).round)
+          }
         end
 
         # Notes that player +p+ has left the Session's players (stopped,

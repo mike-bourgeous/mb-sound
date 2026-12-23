@@ -210,14 +210,18 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
 
     later.()
     expect(k.waiting_cables.length).to eq(1)
-    lanes = readers.()
-    expect(lanes).to be > 0
+    expect(readers.()).to be > 0
     run(s) { undo }
     expect(k.waiting_cables).to be_empty
     expect(readers.()).to eq(0)
     run(s, &code)
     4.times { s.process_buffer }
     expect(readers.()).to eq(0)
+    # (those of the graphs that play or that undo holds; a line's check has
+    # built others, which may be collected or not)
+    held_here = s.send(:held_synths)
+    streams = s.container_track(:lead).synths.select { |syn| held_here.key?(syn) }.flat_map(&:lanes)
+    expect(streams.length).to be >= 4
 
     # (a `cancel` and its undo: it waits again, for the voices there are now)
     later.()
@@ -225,7 +229,9 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect([k.waiting_cables.length, readers.()]).to eq([0, 0])
     run(s) { undo }
     expect(k.waiting_cables.length).to eq(1)
-    expect(readers.()).to be > lanes
+    prepared = k.waiting_cables[0].instance_variable_get(:@prepared).map(&:stream)
+    expect(streams.reject { |l| prepared.any? { |x| x.equal?(l) } }).to be_empty
+    expect(readers.()).to eq(prepared.length)
 
     # (that one canceled in its turn)
     run(s) { redo! }
@@ -240,10 +246,16 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect([k.waiting_cables.length, readers.()]).to eq([1, held])
     allow(s).to receive(:land_cable).and_call_original
 
-    # (a second one of its name, refused as it lands)
+    # (a second one, refused by a voice as it lands)
     later.()
     expect(k.waiting_cables.length).to eq(2)
-    expect { 800.times { s.process_buffer } }.to output(/has a cable named :velocity already/).to_stderr
+    asked = 0
+    allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:follow!).and_wrap_original do |original, node|
+      raise ArgumentError, 'refused' if node.live_cable.name == :'velocity[1]' && (asked += 1) == 3
+
+      original.call(node)
+    end
+    expect { 800.times { s.process_buffer } }.to output(/refused/).to_stderr
     expect(k.cables.length).to eq(1)
     expect(k.waiting_cables).to be_empty
     expect(readers.()).to eq(k.cables[0].lanes.length)
@@ -352,17 +364,24 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       MB::Sound.seed(1)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
       @sessions << s
-      voice = ->(rate) { proc { |v| e = v.amp_env(0.01, 0.2, 0.3, 0.05); v.hz.saw.lp4(700) * (rate == 1 ? e : e.oversample(rate)) * 0.3 } }
-      run(s) { track(:lead, events([0r, 1/8r, 45, 0.4], [1/4r, 1/8r, 52, 0.9], length: 1/2r).loop) { |c| c.synth(voices: 2, seed: 3, &voice.(2)) }; bg :lead }
+      voice = proc { |v| v.hz.saw.lp4(700) * v.amp_env(0.01, 0.2, 0.3, 0.05) * 0.3 }
+      run(s) { track(:lead, events([0r, 1/8r, 45, 0.4], [1/4r, 1/8r, 52, 0.9], length: 1/2r).loop) { |c| c.synth(voices: 2, seed: 3, &voice) }; bg :lead }
       300.times.map { |i|
         if i == 40 && refused
-          2.times { expect { run(s) { wire :"lead/amp_env/decay", :velocity, 0.3 } }.to raise_error(ArgumentError, /another rate/) }
+          # (the third voice it comes to; none refuses by itself any more)
+          asked = 0
+          allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:follow!).and_wrap_original do |original, node|
+            raise ArgumentError, 'refused' if (asked += 1) % 3 == 0
+
+            original.call(node)
+          end
+          2.times { expect { run(s) { wire :"lead/amp_env/decay", :velocity, 0.3 } }.to raise_error(ArgumentError, 'refused') }
           k = s.knob_named(:"lead/amp_env/decay")
           expect(k.cables).to be_empty
           expect(s.knob_named(:"lead/amp_env/decay/velocity.amount").instance_variable_get(:@state_mirrors) || []).to be_empty
           expect(s.container_track(:lead).synths.flat_map { |y| (y.instance_variable_get(:@followers) || []).compact.flatten }).to be_empty
         end
-        run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice.(1)) } } if i == 80
+        run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice) } } if i == 80
         s.process_buffer[0].dup
       }
     }
@@ -416,12 +435,11 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     end
   end
 
-  it 'refuses one source twice for one bar, and lets the one go' do
+  # (the second was refused at the bar)
+  it 'lands one source twice for one bar, each beside the other, and lets one go' do
     twice = { 10 => [[:wire_later, :velocity], [:wire_later, :velocity]] }
-    expect {
-      expect_cables(:cutoff, twice, [:velocity], voices: 1, label: 'twice')
-      expect_cables(:cutoff, twice.merge(120 => [[:unwire, :velocity]]), [], voices: 1, label: 'twice, unwired')
-    }.to output(/has a cable named :velocity already/).to_stderr
+    expect_cables(:cutoff, twice, %i[velocity velocity], voices: 1, label: 'twice')
+    expect_cables(:cutoff, twice.merge(120 => [[:unwire, :velocity]]), [:velocity], voices: 1, label: 'twice, unwired')
   end
 
   # (an envelope reads its time through a node of its own, so the inner

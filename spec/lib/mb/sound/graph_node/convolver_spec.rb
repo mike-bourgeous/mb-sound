@@ -343,13 +343,90 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
 
   describe 'node behavior' do
     it 'may sleep once its input has been silent for the impulse length' do
-      h = impulse(300, 13)
+      h = impulse(900, 13) # (longer than a brief? one)
       conv = input(noise(200, 14).concatenate(Numo::SFloat.zeros(3000))).convolve(h, wet: 1)
       expect(conv.sleep_ready?).to eq(false)
       conv.sample(400)
       expect(conv.sleep_ready?).to eq(false)
       conv.sample(1600)
       expect(conv.sleep_ready?).to eq(true)
+    end
+
+    # (the modeled drums' snares and hats, noise through a 512-sample impulse
+    # under envelopes, never slept: 3% of realtime each between hits)
+    it 'lets a voice sleep that plays noise through a short impulse, and not one through a long or late one' do
+      brief = ->(h, **o) { 1.constant.convolve(h, wet: 1, **o).brief? }
+      expect(brief.(impulse(512, 1))).to eq(true)
+      expect(brief.(impulse(512, 1), predelay: 0.005)).to eq(false)
+      expect(brief.(impulse(3000, 1))).to eq(false)
+      # (one that starts too quietly to wake a voice by itself)
+      expect(brief.(impulse(512, 1, decay: 1e9).tap { |h| h[0] = 0.005 })).to eq(false)
+      # (at twice the rate, while it still fits)
+      conv = 1.constant.convolve(impulse(512, 1, decay: 50.0), wet: 1)
+      conv.sample_rate = 96_000
+      expect(conv.brief?).to eq(true)
+      # (and at four times, where it is longer than a silent cell but never
+      # silent for one; one with a gap could echo after the sleep)
+      conv.sample_rate = 192_000
+      expect(conv.brief?).to eq(true)
+      gapped = 1.constant.convolve(impulse(512, 1, decay: 1e9).tap { |h| h[100...400] = 0 }, wet: 1)
+      expect(gapped.brief?).to eq(true)
+      gapped.sample_rate = 192_000
+      expect(gapped.brief?).to eq(false)
+
+      h = impulse(512, 1)
+      design = MB::Sound.kit { voice(:snare) { |v| v.noise(decay: 0.05, color: MB::Sound.noise.convolve(h, wet: 1)) } }
+      beat = MB::Sound.grid(4, snare: 'X..X').loop
+      asleep, awake = [true, false].map { |skip| design.kit(beat, seed: 1, skip_idle: skip) }
+      quiet = 0
+      asleep.voices[:snare].define_singleton_method(:zeros) { |n| super(n).tap { quiet += n } }
+      x, y = [asleep, awake].map { |k| Numo::DFloat.hstack(Array.new(120) { Numo::DFloat.cast(k.sample(800)) }) }
+      expect(quiet).to be > 24_000
+      # (what the sleep left out is under -90 dB; the hit that wakes the
+      # voice, at 72000, sounds as loud: its first 512 samples hold other
+      # noise, from before the sleep)
+      expect((x[0...72_000] - y[0...72_000]).abs.max).to be < 3e-4
+      loud = ->(z, r) { 10 * Math.log10((z[r]**2).mean) }
+      expect(loud.(x, 72_000...72_512)).to be_within(2).of(loud.(y, 72_000...72_512))
+      expect((x[72_600..] - y[72_600..]).abs.max).to be < 3e-4
+    end
+
+    # (a drum kit with a convolver in it raised under .oversample: the
+    # convolver had no sample_rate=)
+    it 'sounds the same at another sample rate: its impulse is resampled' do
+      # The gain (dB) of three tones through a colored impulse
+      # (starting at full height, where a linear-phase resampler's ringing
+      # ahead of it would be cut off: 1-4 dB)
+      h, other = [21, 22].map { |seed| impulse(400, seed, decay: 60.0).tap { |i| i[0] = 0.5 } }
+      gains = lambda do |rate, channels|
+        [1000.0, 5000.0, 12_000.0].map do |hz|
+          node = hz.hz.sine.at(1).convolve(channels, wet: 1, normalize: false)
+          (node.respond_to?(:outputs) ? node.outputs : [node]).each { |o| o.sample_rate = rate }
+          outs = node.respond_to?(:outputs) ? node.outputs : [node]
+          expect(outs.map(&:sample_rate).uniq).to eq([rate])
+          bufs = nil
+          3.times { bufs = outs.map { |o| o.sample(rate / 10).dup } }
+          bufs.map { |b| 20 * Math.log10(Math.sqrt((Numo::DFloat.cast(b)**2).mean)) }
+        end.flatten
+      end
+      [h, [h, other]].each do |channels|
+        at48 = gains.(48_000, channels)
+        [44_100, 96_000].each { |rate| gains.(rate, channels).zip(at48) { |a, b| expect(a).to be_within(0.05).of(b), "#{rate}" } }
+      end
+
+      # (there and back is the impulse given)
+      node = input(noise(2000, 3)).convolve(h, wet: 1)
+      ref = render(input(noise(2000, 3)).convolve(h, wet: 1), 800)
+      conv = MB::Sound::GraphNode::Convolver.new(inputs: [440.hz.sine], impulse: h, sample_rate: 48_000)
+      given = conv.impulse
+      conv.sample_rate = 96_000
+      expect(conv.impulse_length).to be_between(given[0].length * 2, given[0].length * 2 + 330) # (and the resampler's ring)
+      conv.sample_rate = 48_000
+      expect(conv.impulse).to eq(given)
+      expect(render(node, 800)[0]).to eq(ref[0])
+
+      loud = [1, 2].map { |m| Numo::DFloat.cast(440.hz.saw.at(0.5).convolve(h, wet: 1).then { |n| m == 1 ? n : n.oversample(m) }.get_sampler.multi_sample(800, 20))[8000..] }
+      expect(10 * Math.log10((loud[1]**2).mean / (loud[0]**2).mean)).to be_within(0.5).of(0)
     end
 
     it 'carries its state into a rebuilt convolver of the same shape' do

@@ -226,7 +226,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       run(l) { undo }
       blocks(l, 4)
       expect(k.cables).to be_empty
-      expect(k.cables_state).to eq([])
+      expect(k.cables).to eq([])
     end
 
     # Knobs fixes 3 (found replaying his second hardware test): wire's

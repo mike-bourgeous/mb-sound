@@ -84,6 +84,9 @@ RSpec.describe('bin/sound.rb history order', :aggregate_failures) do
     # picked chain on the line, Enter runs it
     type.('k = L.kit.acou')
     expect(wait.('Tab or Down: pick')).to eq(true), text.call
+    # (all of it drawn: a Tab that arrives with the last letter, before the
+    # list is drawn for it, completes the word instead of going in)
+    expect(prompt_is.('k = L.kit.acou')).to eq('k = L.kit.acou')
     w.write("\t")
     expect(wait.('Enter or Tab: put it on the line')).to eq(true), text.call
     w.write("\r")

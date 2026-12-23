@@ -100,6 +100,28 @@ module MB
           @plan_jumps = nil
           @plan_lists = nil
           @plan_recorder = nil
+          @plan_held = nil
+        end
+
+        @state_moves = 0
+
+        class << self
+          # Counts the times a node's state changed other than by its events
+          # (#state_moved!), for Notes::FeedGroup's quiet blocks.
+          attr_reader :state_moves
+
+          # For internal use by #state_moved!: counts for every subclass.
+          def count_state_move = Node.instance_exec { @state_moves += 1 }
+        end
+
+        # Says that this node's state was set from outside (another graph's:
+        # Session::Carry; a node joining a voice), so what it last recorded for
+        # its plan doesn't stand.  Whatever changes what a node gives without
+        # an event calls this, on the thread that renders or between blocks.
+        # Returns self.
+        def state_moved!
+          Node.count_state_move
+          self
         end
 
         # Returns +count+ samples (a buffer reused between calls), or nil if
@@ -177,7 +199,7 @@ module MB
           @generation = @reader.generation
           @pending_chase = nil
           first_value
-          self
+          state_moved!
         end
 
         # True once the stream's source has ended and this node has read
@@ -212,7 +234,7 @@ module MB
         # pitch).  Only the first block: later jumps chase as usual.
         def skip_start_chase!
           @carried = true
-          self
+          state_moved!
         end
 
         private

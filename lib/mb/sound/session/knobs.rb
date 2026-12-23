@@ -1479,6 +1479,7 @@ module MB
           @knob_frame = frame
           Knobs.walk == :check ? check_awake_knobs : list_awake_knobs(Knobs.walk == :all)
           list = @awake_knobs
+          list.each { |k| k.catch_up_cables(frame) } # (before any reads this span)
           i = 0
           while i < list.length
             k = list[i]

@@ -110,8 +110,12 @@ module MB
       # has, over the new segment's whole time; a sustained note glides to
       # the new sustain level over the new decay; idle, ended, choking,
       # and pending envelopes stay so.
-      def restore_state(state, layout = nil)
+      #
+      # +rate+ is the sample rate of the envelope it was taken from (one
+      # inside `.oversample`, one not): its positions count samples.
+      def restore_state(state, layout = nil, rate: @sample_rate)
         @state[0..] = state
+        rescale_state(rate) if rate != @sample_rate
         own = state_layout
         translate_state!(layout) if layout && layout != own
         seg = @state[STATE_SEGMENT]
@@ -120,6 +124,13 @@ module MB
       end
 
       private
+
+      # Moves the state's positions from +old_rate+ to this envelope's rate.
+      def rescale_state(old_rate)
+        @state[STATE_POSITION] = (@state[STATE_POSITION] * @sample_rate / old_rate).round
+        @state[STATE_NOTE_POSITION] = (@state[STATE_NOTE_POSITION] * @sample_rate / old_rate).round
+        @state[STATE_PLANNED] = 0
+      end
 
       # Moves the copied state's segment from +layout+ (the old envelope's
       # [segments, release node, loop node]) to this envelope's segments

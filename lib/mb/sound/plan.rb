@@ -214,6 +214,7 @@ module MB
 
           inst = Installation.new(outputs.flatten.flat_map { |o| o.respond_to?(:outputs) ? o.outputs.to_a : [o] }, engine: engine, check: check, unread: unread, leaves: leaves)
           inst.transient = transient
+          inst.lane = !lanes
           inst.build
           inst.precompile
           return (inst.uninstall; nil) if inst.regions.empty?
@@ -484,6 +485,7 @@ require_relative 'plan/region'
 require_relative 'plan/installation'
 require_relative 'plan/rebuild'
 require_relative 'plan/shared_inputs'
+require_relative 'plan/block'
 require_relative 'plan/lane_group'
 require_relative 'plan/loop'
 require_relative 'plan/loop_pitch'

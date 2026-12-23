@@ -162,8 +162,7 @@ RSpec.describe('Plan rebuilds') do
       # (Deferral#apply's install slice, made deterministic: the first span
       # with builds installs one, every later span all of them.  A lane
       # that ended left its old lane group's block "in progress", so a
-      # rebuilt lane grouped with the first one ran its block twice;
-      # LaneGroup#end_block)
+      # rebuilt lane grouped with the first one ran its block twice)
       stub_const('MB::Sound::Plan::Deferral::APPLY_SLICE_MIN', -1.0)
       stub_const('MB::Sound::Plan::Deferral::APPLY_SLICE_MAX', 1.0)
       first = true
