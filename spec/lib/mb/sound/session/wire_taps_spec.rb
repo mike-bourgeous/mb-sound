@@ -55,9 +55,10 @@ RSpec.describe('a wire that reads a track or bus', :aggregate_failures) do
   {
     'a track' => -> { bus(:k).mono.abs },
     'a bus' => -> { bus(:grp).mono.abs },
-    'one channel' => -> { bus(:k)[0].abs },
-    'a node inside a track' => -> { bus(:k, only: :hit).abs },
-    'the master' => -> { bus(:master).mono.abs },
+    'one channel' => -> { bus(:k)[0] },
+    'one side by name' => -> { bus(:k).left },
+    'a node inside a track' => -> { bus(:k, only: :hit) },
+    'a name nobody has' => -> { bus(:nosuch).mono.abs },
     'its own track' => -> { bus(:lead).mono.abs },
     'a tap deep in the source' => -> { 3.hz.lfo * (bus(:k).mono.abs.smooth(0.01) * 2) },
     'a tap at another rate' => -> { bus(:k).mono.abs.oversample(2) },
@@ -124,8 +125,42 @@ RSpec.describe('a wire that reads a track or bus', :aggregate_failures) do
     expect(said(s, -> { lfo })).to eq('')
   end
 
-  it 'refuses a source of several channels' do
-    expect { run(set_up) { wire :"lead/lp4/cutoff", bus(:k), 1.oct } }.to raise_error(ArgumentError, /a knob is one channel, and this source has 2: give one, or \.mono/)
+  it 'says it for a tap whose track is gone, not for one that a stopped track or an effect reads' do
+    tap = MB::Sound.bus(:k).mono.abs
+    s = set_up { |c| c.hz.saw.lp4(400) * c.amp_env }
+    run(s) { bg :other, 110.hz.saw.lp4(300) * (tap + 0.5) * 0.1 }
+    s.process_buffer
+    run(s) { stop :other, fade: 0 }
+    heard(s, 20)
+    s.instance_variable_get(:@stopped).clear # (as a player no `resume` can bring back)
+    expect(said(s, -> { tap })).to include("can't hear :k yet")
+
+    tap = MB::Sound.bus(:k).mono.abs
+    s = set_up
+    run(s) {
+      track(:pad, seq(48).n1.loop, MB::Sound::L.inst.init)
+      fx(:pad, ->(sig) { sig * (tap + 0.2) })
+    }
+    expect(said(s, -> { tap }, path: :"pad/cutoff")).to eq('')
+  end
+
+  it 'builds no idle track for a source of its own' do
+    s = set_up
+    run(s) { track(:pad, seq(48).n1.loop) { |c| c.hz.saw.lp4(400) * c.amp_env } }
+    expect(s.arrangement).not_to receive(:idle_graph)
+    expect(said(s, -> { bus(:k).mono.abs })).not_to eq('')
+  end
+
+  it 'takes one channel, and is one undo step whatever the source' do
+    s = set_up
+    expect { run(s) { wire :"lead/lp4/cutoff", bus(:k), 1.oct } }.to raise_error(ArgumentError, /a knob is one channel, and this source has 2: give one, or \.mono/)
+    [-> { bus(:k)[0] }, -> { 3.hz.lfo.peaks }, -> { 3.hz.lfo.pan(0.3)[0] }, -> { channels(3.hz.lfo) }].each do |src|
+      said(s, src)
+      expect(s.knob_named(cut).cables.length).to eq(1)
+      run(s) { undo }
+      s.process_buffer
+      expect(s.knob_named(cut).cables).to be_empty
+    end
   end
 
   describe 'the line it gives' do
@@ -153,7 +188,6 @@ RSpec.describe('a wire that reads a track or bus', :aggregate_failures) do
 
     it 'makes the track again for a library instrument, its settings kept' do
       s = set_up(inst: MB::Sound::L.inst.init.with(resonance: 0.6))
-      expect(said(s, -> { bus(:k).mono.abs }, 3.db, path: :"lead/filter/drive")).to include("in :lead's code (ruby :lead prints it) in place of 0:")
       line = said(s, -> { bus(:k).mono.abs }, path: :"lead/cutoff")[/This is heard: (.*)\n/, 1]
       expect(line).to eq('track(:lead) { |c| L.inst.init.with(reso: 0.6).(c, cutoff: bus(:k).mono.abs.around(1200, 4.0.oct)) }')
       works(s, line)
@@ -166,10 +200,67 @@ RSpec.describe('a wire that reads a track or bus', :aggregate_failures) do
       works(s, 'track(:lead) { |c| c.hz.saw.lp4(400) * c.amp_env * bus(:k).mono.abs.around(knob(:space), 0.5) }') { |other| run(other) { knob :space, 0.4, range: 0..1 } }
     end
 
-    it 'leaves it out where the source has no Ruby' do
-      made = eval('->(x) { x }') # rubocop:disable Style/EvalWithLocation
-      expect(said(set_up, -> { bus(:k).mono.abs.proc(&made) })).to end_with("A track's own code hears it.\n")
+    it 'starts from the value the knob has now, and uses the setting\'s own word' do
+      s = set_up
+      run(s) { turn :"lead/lp4/cutoff", 300 }
+      s.process_buffer
+      expect(said(s, -> { bus(:k).mono.abs })).to end_with("in place of 400: bus(:k).mono.abs.around(300, 4.0.oct)\n")
+      s = set_up(inst: MB::Sound::L.inst.init)
+      expect(said(s, -> { bus(:k).mono.abs }, 0.3, path: :"lead/resonance")).to end_with("L.inst.init.(c, reso: bus(:k).mono.abs.around(0.2, 0.3)) }\n")
     end
+
+    it 'is a sentence where a node may not take the place of the number' do
+      general = "In a track's own code the same source is heard, around the number it moves.\n"
+      s = set_up(inst: MB::Sound::L.inst.init)
+      expect(said(s, -> { bus(:k).mono.abs }, 1.oct, path: :"lead/fenv")).to end_with(general)
+      expect(said(s, -> { bus(:k).mono.abs }, 0.5, path: :"lead/sync")).to end_with(general)
+      expect(said(s, -> { bus(:k).mono.abs }, 3.db, path: :"lead/filter/drive")).to end_with(general)
+      expect(said(set_up(inst: MB::Sound::L.kit.tr808), -> { bus(:k).mono.abs }, 0.2, path: :"lead/kick/decay")).to end_with(general)
+      expect(said(set_up, -> { 3.hz.lfo.duck(:k) }, 1.oct)).to end_with(general)
+      made = eval('->(x) { x }') # rubocop:disable Style/EvalWithLocation
+      expect(said(set_up, -> { bus(:k).mono.abs.proc(&made) })).to end_with(general)
+    end
+
+    it 'says where the track would wait for itself, and which name nobody has' do
+      s = set_up
+      expect(said(s, -> { bus(:lead).mono.abs })).to end_with(":lead is part of what it reads, so in its own code that is a loop too.\n")
+      run(s) { feed :lead, :grp, -6.db }
+      expect(said(s, -> { bus(:grp).mono.abs })).to include('a loop too')
+      expect(said(s, -> { bus(:nosuch).mono.abs })).to end_with("(No track or bus is called :nosuch.)\n")
+    end
+
+    SlowTier.slow_tier(%i[cutoff wave1 wave2 tune2 level1 level2 fm am resonance fdecay sustain]).each do |param|
+      it "plays as the wire would for #{param} of an instrument" do
+        inst = MB::Sound::L.inst.init
+        s = set_up(inst: inst)
+        path = :"lead/#{param}"
+        amount = [s.param_knob(path).latest_value.abs * 0.2, 0.05].max
+        line = said(s, -> { bus(:k).mono.abs }, amount, path: path)[/This is heard: (.*)\n/, 1].gsub('bus(:k).mono.abs', '3.hz.lfo')
+        wired, written, plain = [-> { wire path, 3.hz.lfo, amount }, -> { module_eval(line) }, -> {}].map { |b| # rubocop:disable Style/EvalWithLocation
+          MB::Sound.rewind
+          MB::Sound.seed(1)
+          s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, raise_errors: true)
+          @sessions << s
+          run(s) { track(:lead, seq(48, 55).n4.loop, inst) }
+          run(s, &b)
+          run(s) { bg :lead }
+          heard(s, 150)
+        }
+        expect(moved(written, plain)).to be > 1e-4
+        # (a wire stays in the setting's range; what is written needn't)
+        expect(moved(wired, written)).to be <= (%i[fm am].include?(param) ? moved(written, plain) * 1.1 : moved(written, plain) * 0.05)
+      end
+    end
+  end
+
+  it 'loads a set with a bare channel, as before' do
+    s = set_up
+    said(s, -> { bus(:k)[0] }, 1.oct)
+    text = run(s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'saved') }
+    loaded = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, raise_errors: true)
+    @sessions << loaded
+    expect { MB::Sound::GraphIO.load(text, session: loaded) }.to output(/can't hear :k yet/).to_stderr
+    expect(loaded.knob_named(cut).cables.length).to eq(1)
   end
 
   it 'says it once, and once as a set with the line loads, which plays on' do

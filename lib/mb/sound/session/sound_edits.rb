@@ -227,7 +227,10 @@ module MB
           raise ArgumentError, "wire #{path.inspect}: give the source (a graph node: an LFO, an envelope) and an amount (wire #{path.inspect}, 0.3.hz.lfo, 1.oct), " \
                                "or its ends (wire #{path.inspect}, 0.3.hz.lfo.at(400.hz..1600.hz))" unless source.respond_to?(:sample) && !amount.nil?
 
-          raise ArgumentError, "wire #{path.inspect}: a knob is one channel, and this source has #{source.length}: give one, or .mono" if source.is_a?(GraphNode::Channels)
+          if source.is_a?(GraphNode::Channels)
+            raise ArgumentError, "wire #{path.inspect}: a knob is one channel, and this source has #{source.length}: give one, or .mono" if source.length > 1
+            source = source[0]
+          end
 
           k = param_knob(path)
           curve = GraphNode::MapNode.curve_of(amount, curve)
@@ -255,63 +258,102 @@ module MB
         # Says that a wire can't hear the tracks and buses its source reads
         # (`bus(:k).mono.abs`, `3.hz.lfo.duck(:k)`): nothing gives such a tap
         # the Session's sound, since a knob is worked out before any track
-        # plays, so it reads silence.  Then the line that works, the source in
-        # the code of the track.  One that a track's graph reads too has the
-        # sound (a buffer late), and nothing is said.  +center+ is the
-        # value the line itself gave knob +k+, if it did.
+        # plays, so it reads silence.  Then what works: the source in the code
+        # of the track.  A tap that a track's own code reads too has the sound
+        # while that plays (a buffer late), and nothing is said.  +center+ is
+        # the value the line itself gave knob +k+, if it did.
         def say_silent_taps(k, cable, center)
           # (a take that replays the line said so when it was typed; and
           # nothing is written while audio waits)
           return if Session.context&.replaying? || (realtime? && render_lock_owned?)
 
-          source = GraphNode.climb_tee_tree(cable.origin)
-          taps = [source, *source.graph].grep(GraphNode::BusTap::Channel).map(&:original_source).uniq
-          deaf = taps.reject(&:session)
-          return if deaf.empty?
+          nodes = graph_nodes([cable.origin])
+          taps = taps_among(nodes)
+          return if taps.empty?
 
-          deaf -= idle_taps
-          return if deaf.empty?
+          taps -= heard_taps
+          # (a track that has yet to play took a branch as its line was typed)
+          taps -= idle_taps if !taps.empty? && [cable.source, *nodes].any? { |n| n.is_a?(GraphNode::Tee::Branch) && n.owner_tee.branches.length > 1 }
+          return if taps.empty?
 
-          names = deaf.map { |t| t.source_name.inspect }.uniq.join(', ')
-          warn "wire #{k.name.inspect} can't hear #{names} yet: in a wire, what reads a track or bus gets silence.  #{heard_line(k, cable, center)}"
+          names = taps.map(&:source_name).uniq
+          warn "wire #{k.name.inspect} can't hear #{names.map(&:inspect).join(', ')} yet: in a wire, what reads a track or bus gets silence.  #{heard_text(k, cable, center, names)}"
+        rescue StandardError => e
+          # (the wire is made: its line goes on)
+          MB::Sound.live_error(e) if $DEBUG
         end
         private :say_silent_taps
 
-        # The taps read by the code of tracks that have yet to play, which get
-        # the Session's sound as they start.
-        def idle_taps
-          return [] unless @arrangement
+        def taps_among(nodes) = nodes.grep(GraphNode::BusTap::Channel).map(&:original_source).uniq
+        private :taps_among
 
+        # The taps read by what plays, waits to start, or is stopped.
+        def heard_taps
+          graphs = @mutex.synchronize { [*@players.values, *@stopped.values].map(&:input) + @buses.values.flat_map(&:chains) + [*@master_chains] }
+          graphs += with_render_lock { @changes.filter_map(&:graph) }
+          taps_among(graph_nodes(graphs.flat_map { |g| g.nodes || [] }))
+        end
+        private :heard_taps
+
+        # The taps read by the code of tracks that have yet to play, which get
+        # the Session's sound as they start.  (It builds each, so only for a
+        # source that something else reads too.)
+        def idle_taps
           playing = @mutex.synchronize { @players.each_value.map(&:name) }
-          own = @arrangement.tracks.reject { |n, t| playing.include?(n) || Arrangement::InstrumentPatch.entry_of(t.patch) || Arrangement::InstrumentPatch.voice_of(t.patch) }
-          graph_nodes(own.keys.flat_map { |n| Array(@arrangement.idle_graph(n)) }).grep(GraphNode::BusTap::Channel).map(&:original_source)
+          own = arrangement.tracks.reject { |n, t| playing.include?(n) || (t.fx.nil? && (Arrangement::InstrumentPatch.entry_of(t.patch) || Arrangement::InstrumentPatch.voice_of(t.patch))) }
+          taps_among(graph_nodes(own.keys.flat_map { |n| Array(arrangement.idle_graph(n)) }))
         rescue StandardError # (code that doesn't build says so as it plays)
           []
         end
         private :idle_taps
 
-        # What to write so that +cable+'s source is heard (#say_silent_taps).
-        def heard_line(k, cable, center)
+        # What to write so that +cable+'s source, which reads +names+, is heard
+        # (#say_silent_taps): the very line where that is sure to work.
+        def heard_text(k, cable, center, names)
+          missing = names.reject { |n| bus?(n) || arrangement.tracks.key?(n) || @mutex.synchronize { @players.each_value.any? { |p| p.name == n } } }
+          return "(No track or bus is called #{missing.map(&:inspect).join(', ')}.)" unless missing.empty?
+
+          owner = (o = k.name.to_s.split('/', 2)).length == 2 ? o[0].to_sym : nil
+          if owner && @mutex.synchronize { bus_ranks_for(bus_edges + names.map { |n| [n, owner] }) }.nil?
+            return "#{owner.inspect} is part of what it reads, so in its own code that is a loop too."
+          end
+
+          heard_line(k, cable, center, owner) || "In a track's own code the same source is heard, around the number it moves."
+        end
+        private :heard_text
+
+        # The line for #heard_text, or nil where a node may not take the place
+        # of the number (a setting in octaves or read as the sound is built, a kit, a deeper
+        # parameter of a library sound), or the source has no plain Ruby.
+        def heard_line(k, cable, center, owner)
+          return nil unless [nil, 'Hz'].include?(MB::Sound::Param.implied_unit(k.spec, k.name)) && !arrangement.build_knob?(k.name)
+
           row = cable.row(k)
           text = WireText.new([row]) { |node, named| GraphNode::Recipe::RubyWriter.new(node, inputs: named) }
-          base = center || k.cell&.defined
-          code = text.around(row, base.is_a?(Numeric) ? GraphNode::Knob.number(base).to_s : "knob(#{k.name.inspect})") if text.printable?(row)
-          return "A track's own code hears it." if code.nil? || code.include?("\n")
+          now = center || k.latest_value
+          return nil unless text.printable?(row) && now.is_a?(Numeric)
 
-          owner, param = k.name.to_s.split('/', 2)
-          track = @arrangement&.tracks&.[](owner.to_sym)
-          entry = Arrangement::InstrumentPatch.entry_of(track.patch) if track
-          if entry && k.cell&.kind == :panel
-            given = entry.given.empty? ? '' : ".with(#{RubyValue.kwargs(entry.given)})"
-            return "This is heard: track(#{owner.to_sym.inspect}) { |c| #{entry.head_path}#{given}.(c, #{param}: #{code}) }"
-          end
-          return "This is heard, written where the code reads #{k.name.inspect}: #{code}" unless base.is_a?(Numeric)
+          code = plain_line(text.around(row, owner ? GraphNode::Knob.number(now).to_s : "knob(#{k.name.inspect})")) or return nil
+          return "This is heard, written where the code reads #{k.name.inspect}: #{code}" if owner.nil?
 
-          "This is heard, written in #{owner.to_sym.inspect}'s code#{" (ruby #{owner.to_sym.inspect} prints it)" if entry} in place of #{GraphNode::Knob.number(k.cell&.defined || base)}: #{code}"
+          entry = Arrangement::InstrumentPatch.entry_of(arrangement.tracks[owner]&.patch)
+          return "This is heard, written in #{owner.inspect}'s code in place of #{GraphNode::Knob.number(k.cell.defined)}: #{code}" if entry.nil? && k.cell&.defined.is_a?(Numeric)
+          return nil unless entry && k.cell&.kind == :panel && entry.kind == :instrument
+
+          param = k.name.to_s.split('/', 2)[1]
+          return nil if param.include?('/')
+          param = entry.with(param.to_sym => now).given.keys.last # (its own word: reso for resonance)
+          given = entry.given.empty? ? '' : ".with(#{RubyValue.kwargs(entry.given)})"
+          "This is heard: track(#{owner.inspect}) { |c| #{entry.head_path}#{given}.(c, #{param}: #{code}) }"
         rescue StandardError # (a source or setting without Ruby)
-          "A track's own code hears it."
+          nil
         end
         private :heard_line
+
+        # +code+, or nil if it isn't one line that can be written in place (a
+        # sidechain prints as channels(...)).
+        def plain_line(code) = code.include?("\n") || code.start_with?('channels(') ? nil : code
+        private :plain_line
 
         # A live member-to-member cable (live knobs M4; see
         # GraphNode::Knob::MemberCable): per-note source +word+ (:velocity,
