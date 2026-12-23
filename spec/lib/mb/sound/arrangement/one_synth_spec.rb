@@ -242,6 +242,12 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       run.('arm :t0') # (one let go is built again)
       expect(s.arrangement.arm_problems).to eq([])
       expect(s.graph_after_queue(:t0).first).not_to be_nil
+
+      # (a set's tracks come by the dozen: loading one took twice as long)
+      text = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'many').gsub(/:t(\d)/, ':u\\1') }
+      MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.load(text, session: s) }
+      expect(s.arrangement.tracks.keys).to include(:u1)
+      expect((0..last).map { |i| s.kept_graph(:"u#{i}") }).to all(be_nil)
     end
 
     it 'plays on while the transport is paused, armed before or then' do

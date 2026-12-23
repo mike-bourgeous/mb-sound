@@ -140,7 +140,9 @@ module MB
         private
 
         def build_ahead?
-          return false unless one_synth? && @session.running?
+          # (not for a set's tracks, made by the dozen: a set of 18 took twice as
+          # long to load and to warm up, and only READY of them were kept)
+          return false if !one_synth? || !@session.running? || TrackKnobs.loading?
           @build_ahead || (@session.held_notes.empty? && @session.sounding_names.all? { |n| resting?(n) })
         end
 
