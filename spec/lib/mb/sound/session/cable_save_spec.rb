@@ -67,7 +67,7 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
   def played(ses, blocks = 90)
     from_the_start
     ses.arrangement.tracks.each_key { |t| run(ses) { bg t } }
-    Array.new(blocks) { ses.process_buffer.map(&:dup) }.transpose.map { |c| c.reduce(:concatenate) }
+    Array.new(blocks) { ses.process_buffer.map(&:dup) }.transpose.map { |c| SpecBuffers.join(c) }
   end
 
   # Saves +ses+ and loads it: the text, and the loaded session, which has
@@ -588,7 +588,7 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
       riff = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop
       run(b) { bg :lead, riff }
       run(s) { bg :lead, riff }
-      a, c = [s, b].map { |x| from_the_start; Array.new(60) { x.process_buffer[0].dup }.reduce(:concatenate) }
+      a, c = [s, b].map { |x| from_the_start; SpecBuffers.join(Array.new(60) { x.process_buffer[0].dup }) }
       expect(a.abs.max).to be > 0.05
       expect((a - c).abs.max).to eq(0)
     end
