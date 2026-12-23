@@ -542,6 +542,17 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       expect(knob(s, 'cutoff').cables.map(&:name)).to eq(%i[velocity lfo])
     end
 
+    # (the cable's undo, waiting on the same knob, hid the number that the other
+    # undo brings: the line typed again took 2000 for what was there)
+    it 'leave the number a block typed again writes, where the undo of one waits for the bar too' do
+      s = session
+      line = ->(hz) { "track(:x, seq(C3, G3).n8.loop) { |c| c.tone.saw.lp4(#{hz}) * c.amp_env(0.01, 0.1, 0.5, 0.1) }" }
+      run(s, line.(800), 'bg :x', 'wire :"x/lp4/cutoff", 2.hz.lfo, 1.oct', line.(2000))
+      run(s, 'undo', 'undo on: :bar', blocks: 1)
+      run(s, line.(2000))
+      expect(knob(s, 'lp4/cutoff').latest_value).to eq(2000)
+    end
+
     it 'come back at once by an undo while nothing plays, stopped inside a bar' do
       s = playing('init')
       run(s, 'wire :"x/cutoff", :velocity, 1.oct')
