@@ -75,30 +75,35 @@ module MB
               args = n.arguments&.arguments || []
               kw = args.last.is_a?(Prism::KeywordHashNode) ? args.last : nil
               if version < 2 && n.name == :tween && n.receiver.nil? && n.closing_loc && !keyword?(kw, 'loop')
-                inserts << [n.closing_loc.start_offset, args.empty? ? 'loop: true' : ', loop: true']
+                inserts << (args.empty? ? [n.closing_loc.start_offset, 'loop: true'] : [n.arguments.location.end_offset, ', loop: true'])
               end
               if version < 3 && old_ends_call?(n, args, kw) && !keyword?(kw, 'ends')
-                inserts << if n.closing_loc
-                             [n.closing_loc.start_offset, args.empty? ? 'ends: :sample' : ', ends: :sample']
-                           elsif args.empty?
-                             [n.message_loc.end_offset, '(ends: :sample)']
-                           else
+                inserts << if !args.empty?
                              [n.arguments.location.end_offset, ', ends: :sample']
+                           elsif n.closing_loc
+                             [n.closing_loc.start_offset, 'ends: :sample']
+                           else
+                             [n.message_loc.end_offset, '(ends: :sample)']
                            end
               end
               if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
-                inserts << (n.closing_loc ? [n.closing_loc.start_offset, ', dc: :keep'] : [n.arguments.location.end_offset, ', dc: :keep'])
+                inserts << [n.arguments.location.end_offset, ', dc: :keep']
               end
               if version < 6 && OLD_DRIVE_CALLS.include?(n.name) && (keyword?(kw, 'drive') || keyword?(kw, 'self_oscillate')) && !keyword?(kw, 'drive_mode')
-                inserts << [n.closing_loc ? n.closing_loc.start_offset : n.arguments.location.end_offset, ', drive_mode: :input']
+                inserts << [n.arguments.location.end_offset, ', drive_mode: :input']
               end
             end
             stack.concat(n.compact_child_nodes)
           end
-          out = text.dup
+          # (right after the last argument, before a trailing comma or a
+          # comment; Prism counts bytes, not characters)
+          out = text.b
           # (inserts at one place keep the order they were found in: ends:
           # before dc:, as instruments print them)
           inserts.each_with_index.sort_by { |(at, _), i| [-at, -i] }.each { |(at, s), _| out.insert(at, s) }
+          out.force_encoding(text.encoding)
+          # (never a file that no longer loads in place of one that did)
+          raise ArgumentError, "couldn't bring library format #{version} text to format #{Library::FORMAT}: #{Prism.parse(out).errors.first&.message}" if Prism.parse(out).failure?
           out.sub(/^(\s*library\s+)\d+/) { "#{$1}#{Library::FORMAT}" }
         end
 

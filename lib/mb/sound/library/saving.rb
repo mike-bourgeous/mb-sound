@@ -494,7 +494,8 @@ module MB
           if found
             return [:same, dest] if found[:text].strip == text.lines.last(entry_lines(text)).join.strip || found[:text].strip == text.strip
             return [:exists, dest] unless replace
-            File.write(dest, existing[0...found[:start]] + text.strip + existing[found[:end]..])
+            # (Prism counts bytes)
+            File.write(dest, existing.byteslice(0, found[:start]) + text.strip + existing.byteslice(found[:end]..))
             return [:replaced, dest]
           end
           body = existing ? existing.chomp + "\n\n" + text.strip + "\n" : "library #{Library::FORMAT}\n\n#{text.strip}\n"
