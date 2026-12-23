@@ -861,6 +861,10 @@ module MB
               links << k
               next []
             end
+            if map.is_a?(Session::Links::Link)
+              @warnings << "#{k.name.inspect} is linked to #{node.name.inspect}, which isn't in the set any more; it saves the value it had"
+              next []
+            end
             if map
               @warnings << "#{k.name.inspect} follows #{label} through a mapping set documents can't hold; it saves the value it had"
               next []

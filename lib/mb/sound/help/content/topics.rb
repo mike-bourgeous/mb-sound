@@ -2038,6 +2038,19 @@ module MB
         one you hear and move over with the sound.  `undo` brings the old
         one back as you left it, its live cables with it.
 
+        One hand can move several: `link :bright, "pad/cutoff" =>
+        400.hz..8000.hz, "pad/release" => 0.2..1.5` makes a knob of 0 to 1
+        that takes each across its own range (a macro), and `link
+        :"keys/dub/space", :"pad/dub/space"` has the second play what the
+        first one is at.  Two sections link every parameter both have
+        (`link :"pad/filter", :"keys/filter"`).  Turning one that follows
+        takes it out of the link; `undo`, or the `link` line again, puts
+        it back.
+
+        `snap :"pad/filter", :dark` remembers one section (or a track, or
+        a parameter), so `recall :dark` leaves the rest as it is; `snap
+        :dark` remembers every knob.
+
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
         `from:` apply to each (`turn :drums, energy: 1, fill: 1, over:
@@ -2046,13 +2059,19 @@ module MB
         energy: [0.8, over: 4] }`.  A name the track doesn't have suggests
         its knobs.
       TEXT
-      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :assign, :unassign, :smooth_gesture
+      commands :knob, :knobs, :turn, :link, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :assign, :unassign, :smooth_gesture
       note :arrangement
       see :sets, :now
       example 'a filter knob' do
         knob :try_cut, (100.hz..8000.hz).at(400.hz)
         bg :try, 55.hz.saw.at(-14.db).lp4(knob(:try_cut), resonance: 0.5)
         turn :try_cut, 4000, over: 2.bars
+      end
+      example 'a macro: one knob for the cutoff and the resonance' do
+        track(:try, seq(A2, C3, E3, G3).n8.loop) { |clip| clip.tone.saw.at(-6.db).lp4(600, resonance: 0.3) }
+        bg :try
+        link :try_bright, 'try/lp4/cutoff' => 300.hz..6000.hz, 'try/lp4/resonance' => 0.6..0.1
+        turn :try_bright, 1, over: 1
       end
       example 'a gesture in keyframes' do
         knob :try_cut, (100.hz..8000.hz).at(400.hz)

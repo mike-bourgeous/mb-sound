@@ -136,7 +136,8 @@ module MB
             cables = (knobs - keep).flat_map { |k| k.cables.select { |cb| cb.on? && !cb.defined } }
             return "compare #{key.inspect}: nothing to compare (it plays as defined)" if edits.empty? && cables.empty?
 
-            live = edits.to_h { |k| [k, edit_value(k)] }
+            # (one that follows, a link say, comes back following)
+            live = edits.to_h { |k| [k, k.follow_source ? knob_state(k) : edit_value(k)] }
             edits.each { |k| set_edit(k, k.cell.defined, :compare) }
             change(:compare, key, nil, data: { cables: cables.map { |cb| cb.name } }) { |_t| cables.each { |cb| cb.on = false } } unless cables.empty?
             c.comparing[key] = Compared.new(live: live, cables: cables)
@@ -146,7 +147,10 @@ module MB
             "compare #{key.inspect}: #{parts.join(', ')} (compare #{key.inspect} again returns)"
           else
             c.comparing.delete(key)
-            state.live.each { |k, v| set_edit(k, v, :compare) }
+            state.live.each { |k, v|
+              next set_edit(k, v, :compare) unless v.is_a?(Knobs::KnobState)
+              knob_change(k, nil, { compare: true }) { |kn, _, _| restore_knob(kn.name, v, kn) }
+            }
             # (a cable muted while compared stays muted: the last command wins)
             change(:compare, key, nil, data: { cables: state.cables.map(&:name) }) { |_t| state.cables.each { |cb| cb.on = true unless cb.muted? } } unless state.cables.empty?
             "compare #{key.inspect}: back to your edits"
@@ -858,6 +862,12 @@ module MB
         # True if knob +k+ (a cell) is or will be away from its definition.
         def edit?(k)
           k.edited? || (k.cell && !same_number?(k.cell.defined, edit_value(k)))
+        end
+
+        # What knob +k+ holds or follows now (a KnobState).
+        def knob_state(k)
+          mode, value = k.state_at(@frame)
+          Knobs::KnobState.new(mode: mode, value: value)
         end
 
         # Sets knob +k+ to +v+ for COMPARE or REVERT (+why+): a build knob

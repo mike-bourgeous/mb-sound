@@ -1106,24 +1106,25 @@ module MB
             end
 
             edited = !same?(now, c.written) || !same?(c.defined, c.written)
+            link = @session.link_lines([k]).first # (wiring, as a cable: kept, unless the code types another number)
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
               if edited && !same?(now, new)
                 dropped << Dropped.new(path: k.name, was: now, now: new, reason: "the code changed it to #{number(new, k)}",
-                                       line: "turn #{k.name.inspect}, #{number(now, k)}")
+                                       line: link || "turn #{k.name.inspect}, #{number(now, k)}")
               end
               c.written = new
               c.defined = new
               c.next_written = nil
               fit!(k, new) if c.literal? && new.is_a?(Numeric)
               turns << [k, new] unless same?(now, new)
-            elsif c.role? && edited && !@same_sound
+            elsif c.role? && edited && !@same_sound && !link
               dropped << Dropped.new(path: k.name, was: now, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
                                      line: "turn #{k.name.inspect}, #{number(now, k)}")
               c.defined = c.written
               turns << [k, c.written] unless same?(now, c.written)
             elsif edited
-              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(now, k)}"
+              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{link ? "(#{link})" : number(now, k)}"
             end
             c.next_written = nil
             rename_kind!(e)
