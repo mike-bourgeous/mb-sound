@@ -223,6 +223,13 @@ RSpec.describe('what COMPARE puts aside', :aggregate_failures) do
     expect(values(s, cut)).not_to eq(a)
   end
 
+  it 'is reverted while comparing where it follows an LFO' do
+    s = compared { turn :"lead/cutoff", 1.hz.lfo.at(300..900) }
+    expect(run(s) { revert :lead }).to include('1 back to the definition')
+    play(s)
+    expect([s.knob_named(cut).mode, *values(s, cut)]).to eq([:hold, 1200])
+  end
+
   it 'is a kit\'s tune, which rebuilds its track at the bar' do
     s = session
     run(s) { track :lead, grid(kick: 'x...x...'), :tr909; bg :lead; turn :"lead/kick/tune", 70 }

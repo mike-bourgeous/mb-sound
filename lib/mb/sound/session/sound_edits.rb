@@ -707,7 +707,11 @@ module MB
 
         # True if knob +k+ (a cell) is or will be away from its definition.
         def edit?(k)
-          k.edited? || (k.cell && !same_number?(k.cell.defined, edit_value(k)))
+          return true if k.edited?
+          return false unless k.cell
+
+          # (one about to follow a node is where it was until it does)
+          k.queued_state[0] == :follow || !same_number?(k.cell.defined, edit_value(k))
         end
 
         # Puts knob +k+ at +state+ (#edit_state's) for COMPARE or REVERT
