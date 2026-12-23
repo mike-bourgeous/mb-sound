@@ -141,13 +141,15 @@ module MB
 
         # The edit COMPARE put aside for knob +k+ while it plays its
         # definition, as Knob#state_at gives it ([:hold, value] or [:follow,
-        # Follow]), or nil: not compared, or turned since (one waiting for its
-        # bar counts), if only to the number it was at (`undo` of the edit).
+        # Follow]), or nil: not compared, or turned since, if only to the
+        # number it was at (`undo` of the edit).  One that waits for its bar
+        # hasn't turned it yet: who counts those asks for its number first
+        # (#queued_turn_value).
         def put_aside(k)
           c = k.cell&.container
           return nil if c.nil? || c.comparing.empty?
 
-          x = c.comparing.each_value.find { |s| s.live.key?(k) && s.turns(k).empty? && still_at?(s, k) }
+          x = c.comparing.each_value.find { |s| s.live.key?(k) && s.turns(k).none?(&:lands) && still_at?(s, k) }
           x && x.live[k]
         end
 
@@ -166,17 +168,31 @@ module MB
           k = c.knob || knob_named(c.subject)
           return if (list = k&.cell&.container&.comparing).nil? || list.empty?
 
-          list.each_value { |x| (x.turned[k] ||= []) << c if x.live.key?(k) }
+          list.each_value { |x|
+            next unless x.live.key?(k)
+
+            # (one that landed says it all, with those that wait)
+            was = x.turns(k)
+            x.turned[k] = [was.find(&:lands), *was.reject(&:lands), c].compact
+          }
         end
         private :note_turned
 
         # Where compared knob +k+ was before the change landing now, for its
-        # undo: its edit, or nil (not compared, or another turn landed since).
+        # undo: its edit, or nil (not compared, another turn landed since, or
+        # one made before COMPARE lands now, which is the edit itself).
         def aside_before(k)
           list = k.cell&.container&.comparing
           return nil if list.nil? || list.empty?
 
-          x = list.each_value.find { |s| s.live.key?(k) && s.turns(k).none? { |c| c.lands && !c.equal?(@landing) } && still_at?(s, k) }
+          x = list.each_value.find { |s|
+            next false unless s.live.key?(k)
+
+            since = s.turns(k)
+            next false unless @landing.nil? || since.any? { |c| c.equal?(@landing) }
+
+            since.none? { |c| c.lands && !c.equal?(@landing) } && still_at?(s, k)
+          }
           x && x.live[k]
         end
         private :aside_before
@@ -561,13 +577,20 @@ module MB
         # The value of the last turn of knob +k+ queued for later (a launch
         # point, a new instrument's knobs landing with it), or nil.
         def queued_turn_value(k)
-          how, v = k.put_aside
-          return (v if how == :hold) if how
-
           c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name } }
+          # (the edit COMPARE has aside, but for a turn made since)
+          how, edit = k.put_aside
+          return (edit if how == :hold) if how && !turned_since?(k, c)
+
           v = c&.entry&.data&.[](:value)
           v.is_a?(Numeric) ? v : nil
         end
+
+        # True if +c+ (or nil) turned knob +k+ after COMPARE put its edit aside.
+        def turned_since?(k, c)
+          !c.nil? && k.cell.container.comparing.each_value.any? { |x| x.turns(k).any? { |t| t.equal?(c) } }
+        end
+        private :turned_since?
 
         # The turn a new sound queued for knob +k+, to land with it at its
         # bar (Container::Rerun#land, a new instrument's panel), as [value,
