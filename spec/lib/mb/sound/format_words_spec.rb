@@ -38,6 +38,7 @@ module FormatWords
   # The TB-303 sense of "acid" (a musical term, not a format), by "file:
   # name".
   MUSICAL = {
+    'lib/mb/sound/envelope.rb: acid_env' => 'the TB-303 accent envelope (where its call takes a setting)',
     'lib/mb/sound/genre/patches.rb: acid' => 'the acid bass patch (TB-303)',
     'lib/mb/sound/genre/techno.rb: acid' => 'acid techno\'s bass (TB-303)',
     'lib/mb/sound/hand_tune/wizard.rb: acid' => 'acid bass as a bass role (TB-303)',
