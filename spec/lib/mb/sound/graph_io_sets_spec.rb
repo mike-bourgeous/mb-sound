@@ -111,7 +111,9 @@ RSpec.describe('set documents', :aggregate_failures) do
       'whole steps' => [(0..1).at(0), (0..1).at(1), (1..8).at(3), [4, { range: 1..8 }]],
       'options' => [[500, { range: 100..900, curve: :exp }], [0.3, { unit: 'x' }], [0.3, { step: 0.05 }], [0.3, { smooth: 0 }], [0.3, { smooth: 0.25 }],
                     [0.3, { cc: 74 }], [0.3, { cc: 20, bits: 7 }], [0.3, { cc: [1, 33], takeover: :jump }], [0.3, { cc: { nrpn: 151 } }], [0.3, { cc: { rpn: 0 } }]],
-      'phases' => [(0.cycles..1.cycles).at(0.25.cycles), (0.radians..3.radians).at(1.radians)]
+      'note arithmetic' => [(n::C2..n::C4.up(1.oct)).at(200.hz), (n::Note.new(36)..n::Note.new(60)).at(200.hz), (n::C4..n::Note.new(125)).at(300.hz), [20.hz, { range: n::Note.new('C-1')..n::C4 }],
+                            [200.hz, { range: n::Note.new('C2+20')..n::C4 }], (n::C2.transpose(0.5)..n::C4).at(n::C3), (n::C2..n::C4).at(n::C3.transpose(0.37)), [n::C3.up(1.oct), { range: n::C2..n::C6 }]],
+      'phases' => [(0.cycles..1.cycles).at(0.25.cycles), (0.radians..3.radians).at(1.radians), (-180.degrees..180.degrees).at(90.degrees)]
     }
 
     facts = ->(k) {
@@ -122,22 +124,46 @@ RSpec.describe('set documents', :aggregate_failures) do
 
     define_method(:dump) { |s| within(s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'knobs') } }
 
+    same = ->(example, value, options, turned) {
+      example.instance_exec do
+        a, b = session, session
+        k = a.knob(:k, value, **(options || {}))
+        k.set(k.spec.value(turned), frame: a.frame, smooth: 0) if turned
+        a.process_buffer
+        text = dump(a)
+        line = text[/^knob :k.*/]
+        MB::Sound::GraphIO.load(text, session: b)
+        b.process_buffer
+        loaded = b.knob_named(:k)
+        expect(facts.(loaded)).to eq(facts.(k)), line
+        expect(loaded.latest_value).to be_within(1e-9 * [k.latest_value.abs, 1e-3].max).of(k.latest_value), line
+        expect(loaded.spec.value(0.3)).to be_within(1e-9 * [k.spec.value(0.3).abs, 1e-3].max).of(k.spec.value(0.3)), line
+        expect(dump(b)[/^knob :k.*/]).to eq(line)
+        [a, b].each(&:close)
+      end
+    }
+
     knobs.each do |kind, list|
       it "saves and loads the same: #{kind}" do
-        list.product([nil, 0.37]).each do |(value, options), turned|
-          a, b = session, session
-          k = a.knob(:k, value, **(options || {}))
-          k.set(k.spec.value(turned), frame: a.frame, smooth: 0) if turned
-          a.process_buffer
-          text = dump(a)
-          line = text[/^knob :k.*/]
-          MB::Sound::GraphIO.load(text, session: b)
-          b.process_buffer
-          loaded = b.knob_named(:k)
-          expect(facts.(loaded)).to eq(facts.(k)), line
-          expect(loaded.latest_value).to be_within(1e-9 * [k.latest_value.abs, 1e-3].max).of(k.latest_value), line
-          expect(dump(b)[/^knob :k.*/]).to eq(line)
-          [a, b].each(&:close)
+        list.product([nil, 0.37]).each { |(value, options), turned| same.(self, value, options, turned) }
+      end
+    end
+
+    # A range of two random ends of each kind, at a random number in it.
+    it 'saves and loads the same with random ends' do
+      r = Random.new(20261223)
+      note = -> { n::Note.new(r.rand(12..120) + [0, 0, r.rand.round(3)].sample(random: r)) }
+      ends = {
+        notes: note, named: -> { n.const_get("#{%w[C Cs D Eb E F Fs G Ab A Bb B].sample(random: r)}#{r.rand(0..8)}") }, up: -> { n::Note.new(r.rand(36..84)).up(r.rand(-12..12).semitones) },
+        hz: -> { (10**r.rand(-1.0..4.0)).hz }, db: -> { r.rand(-90.0..12.0).db }, lengths: -> { n::Sequence::Duration.new(Rational(r.rand(1..64), [3, 4, 16, 32, 48].sample(random: r))) },
+        seconds: -> { (10**r.rand(-3.0..1.0)).seconds }, intervals: -> { r.rand(-24.0..24.0).semitones }, numbers: -> { r.rand(-1e3..1e3) }, steps: -> { r.rand(-20..200) },
+        cycles: -> { r.rand(-2.0..2.0).cycles }, radians: -> { r.rand(-7.0..7.0).radians }, degrees: -> { r.rand(-360.0..360.0).degrees }
+      }
+      size = ->(x) { MB::Sound::Param.magnitude(x) }
+      ends.each_value do |make|
+        12.times do
+          lo, at, hi = [make.(), make.(), make.()].sort_by(&size)
+          same.(self, (lo..hi).at(at), nil, [nil, r.rand].sample(random: r)) if size.(hi) > size.(lo)
         end
       end
     end
