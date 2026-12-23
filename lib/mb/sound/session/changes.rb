@@ -77,7 +77,9 @@ module MB
         # was built for (Session#built_clip).  +knob+ is the knob a turn moves
         # or a cable leaves: its name may be another's by the time it lands, or
         # nobody's.  +cable+ is the member cable a `wire` line's change lands,
-        # prepared for it: canceled with it (#drop_queued).  +container+ is the
+        # prepared for it: canceled with it (#drop_queued).  +target+ is the
+        # cable a `wire`, `unwire`, or `mute` is about, and whether it is muted
+        # then ([cable, muted]).  +container+ is the
         # sound whose graph a start (or an undo of one) plays (Sounds), and
         # +waiting+ the starts queued for its player as it landed, where it
         # stopped it (Undo#started_since).  +keeps+ is true for an undo that
@@ -85,7 +87,7 @@ module MB
         # timeline moving until it lands, and starts nothing.
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :container, :waiting, :keeps,
+          :reissued, :sound, :clip, :knob, :cable, :target, :container, :waiting, :keeps,
           keyword_init: true
         )
 

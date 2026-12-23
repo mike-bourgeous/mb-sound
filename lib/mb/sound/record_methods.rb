@@ -101,7 +101,8 @@ module MB
       # one knob is `lfo[1]`.  It goes with the sound it was wired on:
       # another instrument on the track drops it where it lands, as it does
       # the knobs' values, and `undo` brings both back; the same
-      # instrument's line again keeps it.
+      # instrument's line again keeps it.  A saved set keeps it
+      # as this line.
       #
       #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
       #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)

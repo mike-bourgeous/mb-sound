@@ -860,6 +860,11 @@ module MB
         # (Session::Knobs#knob: 0.5 of 0..1 until `knob :x, ...` defines it).
         attr_accessor :implicit
 
+        # True for a knob that is a live cable's amount, or was one's: it
+        # stays when the cable is unwired, and the next `wire` there takes
+        # it over (Session::SoundEdits#cable_amount_knob).
+        attr_accessor :cable_amount
+
         # A parameter's cell (live knobs M1a; Session::Container): what
         # the code wrote and what the sound's definition holds, beside the
         # knob's own value (live), so COMPARE, REVERT, and `update!` work

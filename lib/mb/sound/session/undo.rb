@@ -488,6 +488,7 @@ module MB
           c.reissued.sound = c.sound
           c.reissued.base = c.base
           c.reissued.cable = c.cable
+          c.reissued.target = c.target
           c.reissued.keeps = c.keeps
           c.reissued
         end
