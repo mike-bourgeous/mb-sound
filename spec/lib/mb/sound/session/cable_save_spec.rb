@@ -103,8 +103,10 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     'an LFO at another rate' => [-> { 3.hz.lfo.resample(44100) }, '3.hz.lfo.resample(44100)'],
   }.each do |what, (source, code)|
     it "keeps one from #{what}, and plays the same samples" do
-      s = set_up(-> { knob :macro, (0..1).at(0.5) }, -> { wire cut, MB::Sound.instance_exec(&source), 1.oct })
-      text, = expect_same(s)
+      text = nil
+      check = -> { text, = expect_same(set_up(-> { knob :macro, (0..1).at(0.5) }, -> { wire cut, MB::Sound.instance_exec(&source), 1.oct })) }
+      # (a bus is silent in a wire, and each line says so: wire_taps_spec)
+      what == 'a bus' ? expect(&check).to(output(/\A(wire [^\n]* can't hear :lead yet: [^\n]*\n){2}\z/).to_stderr) : check.call
       line = text[/^wire :"lead\/lp4\/cutoff", (.*), 1\.0\.oct$/, 1]
       expect(line).to(code.is_a?(Regexp) ? match(code) : eq(code))
       expect(text).not_to include('.amount') # (the wire line says it)
