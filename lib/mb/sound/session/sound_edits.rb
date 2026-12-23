@@ -209,10 +209,11 @@ module MB
         # +keep+ is called with the name of the amount's knob, if that is
         # there already: true keeps its declaration, its range and
         # controller, and only sets its value (a set document's `wire` line
-        # whose amount has a `knob` line of its own).  +free+ are names of
-        # cables that leave the knob before this one lands (#unwire_all).
-        def wire_param(path, source, amount, curve: nil, start_time: nil, keep: nil, free: [])
-          return wire_member(path, source, amount, curve: curve, start_time: start_time, keep: keep, free: free) if source.is_a?(Symbol)
+        # whose amount has a `knob` line of its own).  With +loaded+ (a set's
+        # line) its name is the first that is free as it lands, after what was
+        # queued before it (#unwire_all).
+        def wire_param(path, source, amount, curve: nil, start_time: nil, keep: nil, loaded: false)
+          return wire_member(path, source, amount, curve: curve, start_time: start_time, keep: keep, loaded: loaded) if source.is_a?(Symbol)
 
           # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
           # range's center and the cable's amount is half its span, as in
@@ -233,7 +234,7 @@ module MB
 
           word = Container.source_word(source)
           n = 0
-          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", free)
+          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", loaded ? start_time || :now : nil)
           cname = n == 0 ? word : "#{word}[#{n}]"
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
           src = source
@@ -257,7 +258,7 @@ module MB
         # next span, fading in over it, with no re-plan on the render
         # thread.  One undo step; +start_time+ as #wire_param's.  Returns
         # the cable's path.
-        def wire_member(path, word, amount, curve: nil, start_time: nil, keep: nil, free: [])
+        def wire_member(path, word, amount, curve: nil, start_time: nil, keep: nil, loaded: false)
           sources = GraphNode::Knob::MemberCable::SOURCES
           unless sources.key?(word)
             raise ArgumentError, "wire #{path.inspect}: #{word.inspect} isn't a per-note source (#{sources.keys.map(&:inspect).join(', ')}); " \
@@ -271,7 +272,7 @@ module MB
           raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
 
           n = 0
-          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", free)
+          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", loaded ? start_time || :now : nil)
           cname = n == 0 ? word.to_s : "#{word}[#{n}]"
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
           cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k))
@@ -384,8 +385,7 @@ module MB
         end
 
         # Takes every live cable knob +k+ has, or will have by +start_time+,
-        # out then (now without one), and returns their names, which are free
-        # for what is wired there next.  What waits for a later time to change
+        # out then (now without one).  What waits for a later time to change
         # its cables is canceled.  For a set that says the knob's cables; part
         # of the command it is called in (undo brings all of it back).
         def unwire_all(k, start_time: nil)
@@ -396,7 +396,6 @@ module MB
           }
           gone = cables_to_come(by: start_time || 0).select { |kn, _, _| kn.equal?(k) }.map { |_, cb, _| cb }
           gone.each { |cb| take_out(k, cb, start_time) }
-          gone.map(&:name)
         end
 
         # Takes the live cable at +path+ (:"lead/cutoff/lfo") out: one undo
@@ -674,9 +673,11 @@ module MB
 
         # True if knob +k+ has a cable named +cname+, or one waits for its bar
         # (its `wire`, or an undo that brings it back): a new one is named
-        # beside it.
-        def cable_named?(k, cname, free = [])
-          return true unless k.cable(cname).nil? || free.include?(cname.to_sym)
+        # beside it.  For a set's line, landing at +at+ (whole notes, or :now),
+        # if it has one then.
+        def cable_named?(k, cname, at = nil)
+          return !(at == :now ? k.cable(cname) : cable_to_come(k, cname, at)).nil? if at
+          return true unless k.cable(cname).nil?
 
           subject = CableSubject.new(k, cname.to_sym)
           @render_lock.synchronize { @changes.any? { |c| %i[wire_param restore].include?(c.kind) && cable_change?(c) && cable_undo_subject(c) == subject } }

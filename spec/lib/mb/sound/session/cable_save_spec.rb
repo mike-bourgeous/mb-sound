@@ -307,6 +307,20 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     expect(lines.()).to eq(both)
   end
 
+  it 'loads inside a scheduled block with a place kept for a name that is wired again' do
+    s = set_up(-> { wire :"lead/lp4/drive", :key, 1; wire :"lead/lp4/drive", :key, 2; unwire :"lead/lp4/drive/key"; wire :"lead/lp4/drive", :key, 3 },
+               -> { mute :"lead/lp4/drive/key"; assign :"lead/lp4/drive/key[1].amount", cc: 22, input: 'keys' })
+    text = text_of(s)
+    expect(text).to include('unwire :"lead/lp4/drive/key"')
+    from_the_start
+    b = session
+    run(b) { bg :drone, 100.hz.sine.at(-30.db) }
+    b.process_buffer
+    run(b) { after(1) { MB::Sound::GraphIO.load(text) } }
+    420.times { b.process_buffer }
+    expect(cables(b)).to eq(cables(s))
+  end
+
   it 'loads inside a scheduled block, at its bar' do
     s = set_up(-> { wire :"lead/lp4/drive", :key, 1; wire :"lead/lp4/drive", :key, 2; unwire :"lead/lp4/drive/key" },
                -> { scene :up, lead: :on, 'lead/lp4/drive/key[1].amount': 1.5 },
