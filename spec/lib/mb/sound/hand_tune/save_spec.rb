@@ -51,6 +51,18 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
   def fit_file = MB::Sound::FitPatch.path_of(:lead_fit)
   def param_of(text, name) = MB::Sound::GraphIO.parse(text).declarations[name].default
 
+  it 'writes the edits while COMPARE is on, which stays on' do
+    lines = { 0 => [SV_TUNE], 20 => ['turn :"lead/cutoff", 700'], 30 => ['compare :lead'], 40 => ['save_fit :lead'] }
+    expect { perform(lines, buffers: 80) }.to output(/saved lead: 1 knob .*\(cutoff 1234\.5 -> 700\)/).to_stdout
+    expect(param_of(File.read(fit_file), :cutoff)).to eq(700.0)
+    expect(knob(:"lead/cutoff")).to eq(1234.5)
+    expect(MB::Sound::HandTune.unsaved(session, :lead)).to eq({})
+    expect(session.comparing?(:lead)).to be(true)
+    session.compare_sound(:lead)
+    2.times { session.process_buffer }
+    expect(knob(:"lead/cutoff")).to eq(700.0)
+  end
+
   it 'writes the knobs into the fit file, plays the saved version with the same sound, and tune starts from it again' do
     lines = { 0 => [SV_TUNE], 20 => ['turn :"lead/cutoff", 700'], 40 => ['save_fit :lead'] }
     expect { @live, @take = perform(lines, buffers: 80) }.to output(%r{saved lead: 1 knob into .*fits/lead_fit\.mbg\.rb \(cutoff 1234\.5 -> 700\)}).to_stdout

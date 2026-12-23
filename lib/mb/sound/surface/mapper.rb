@@ -2187,7 +2187,9 @@ module MB
         def end_compare
           return unless @compare
 
-          @side.run("compare #{@compare[1].inspect}")
+          # (WRITE or REV ALL has ended it already: the line again would
+          # start one)
+          @side.run("compare #{@compare[1].inspect}") unless @side.respond_to?(:comparing?) && !@side.comparing?(@compare[1])
           @compare = nil
           # (back to what they show outside a compare: lit while the track
           # differs from its saved sound; #poll_diff)

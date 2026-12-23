@@ -246,7 +246,8 @@ module MB
           start = {}
           (app.knobs.keys + read.keys).each do |n|
             k = session.knobs[n]
-            start[n] = current(k) if k
+            # (the edits, also while COMPARE plays without them)
+            start[n] = GraphNode::Knob.as_edited { current(k) } if k
           end
           wrapper = proc { |sig|
             read.each { |n, k| declare(n, k) }

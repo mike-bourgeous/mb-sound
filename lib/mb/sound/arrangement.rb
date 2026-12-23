@@ -696,6 +696,7 @@ module MB
           # its patch back instead of reaching past it to the command
           # before (there, a stop, so a later `resume` warned)
           @session.command("track #{name.inspect} redefined") {
+            leave_comparing(change)
             # (not playing: the knobs take their values now, or where a stop
             # on its way ends the sound still heard)
             at = @session.stopping_at(name)
@@ -926,6 +927,7 @@ module MB
       # maps, as a redefined patch block does.
       def change_instrument(tr, entry, before, change)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
+          leave_comparing(change)
           @session.take_sound(tr.name, change.sound) if change.sound
           c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: change.sound.nil?, spill: true)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
@@ -971,6 +973,14 @@ module MB
         @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?("#{name}/") }.values.flatten + scene_knob_names
       end
       private :knobs_used_outside
+
+      # Ends COMPARE on the sound a new one takes the place of (+change+, a
+      # SoundChange): its edits play again until that lands, and undo is about
+      # them.  A sound changed in place keeps it, as a save's own entry does.
+      def leave_comparing(change)
+        @session.end_comparing(change.was, change.was.knobs) if change.sound && change.was
+      end
+      private :leave_comparing
 
       # Notes in the running command that track +name+'s sound changed:
       # +sound+ is its container's state before it

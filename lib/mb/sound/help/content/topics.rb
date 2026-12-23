@@ -3458,8 +3458,8 @@ module MB
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
         goes back to the definition; `update! :lead` makes your edits the
-        definition.  Every track compares, reverts, and writes this way,
-        designed or not: a kit's, a genre patch's, or a library
+        definition.  Saving while you compare keeps your edits.  Every
+        track compares, reverts, and writes this way, designed or not: a kit's, a genre patch's, or a library
         instrument's knobs are its panel (`turn :"drums/kick/decay", 0.4`,
         then `compare :drums`), and its inner numbers are knobs too
         (`knobs :drums, :all`).  On

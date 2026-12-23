@@ -155,6 +155,8 @@ module MB
           @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
+          @voiced = nil # (the knobs the voices of the build read directly: #voiced?)
+          @last_voiced = nil
           @comparing = nil
           @cables = []
           @same_sound = false
@@ -1190,7 +1192,7 @@ module MB
 
         # The value knob +k+ has in the sound the next line changes: the one
         # a line before it queued to land with its own, else its latest.
-        def sound_value(k) = @session.sound_number(k)
+        def sound_value(k) = GraphNode::Knob.as_edited { @session.sound_number(k) }
 
         # Forgets the routes the latest build (its paths +seen+) doesn't
         # have, but for the entries the block keeps (a voice of the same kit
