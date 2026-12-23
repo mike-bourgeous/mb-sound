@@ -1852,7 +1852,7 @@ module MB
           piece = stop - o
           got = ((@piece_bufs ||= [])[idx] ||= [])
           got.clear
-          @voices&.[](idx)&.run(piece)
+          @voices&.[](idx)&.run(piece, o)
           window = o != 0 || stop != count
           ended = false
           with_piece(idx, pos + o, piece) {

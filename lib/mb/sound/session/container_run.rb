@@ -84,7 +84,8 @@ module MB
             @node = node.sample_rate.to_f == holder.sample_rate.to_f ? node.get_sampler : node.resample(holder.sample_rate).get_sampler
             @graph = [@node, *@node.graph(include_tees: true)].uniq(&:__id__)
             holder.found_in_source(@graph)
-            @steps = @graph.select { |n| n.is_a?(GraphNode::Knob::Reader) || n.is_a?(MB::Sound::Notes::Node) }
+            @notes = @graph.grep(MB::Sound::Notes::Node)
+            @readers = @graph.grep(GraphNode::Knob::Reader)
             @random = NodeTraits.catching_up(@graph)
             Plan.install([@node], lanes: false)
             @next_frame = nil
@@ -112,12 +113,16 @@ module MB
           alias read run
 
           # Time passes for the container without it running (a voice asleep):
-          # what reads notes or the Session's knobs, or draws random numbers,
-          # moves on, and the rest waits, as in the voice itself.
+          # what reads notes or draws random numbers moves on, and the rest
+          # waits, as in the voice itself.
           def skip(count)
-            @steps.each { |n| n.advance(count) }
+            @notes.each { |n| n.advance(count) }
             NodeTraits.catch_up(@random, count) unless @random.empty?
           end
+
+          # The part of a block before the container runs in it: readers of
+          # the Session's knobs count its frames.
+          def skip_in_block(count) = @readers.each { |r| r.advance(count) }
 
           private
 
@@ -240,6 +245,9 @@ module MB
             super
           end
 
+          # Ends a fade at once: nothing heard it (the voice slept).
+          def settle! = @level = @wire.on? ? 1.0 : 0.0
+
           private
 
           def source_values(frame, count) = @held.read(frame, count)
@@ -260,6 +268,7 @@ module MB
             @frame_here = 0
             @block_end = 0
             @slept = 0
+            @offset = 0
             @readers = []
             @knobs = {}.compare_by_identity
             @notes = nil
@@ -279,7 +288,10 @@ module MB
             graph.each { |n| n.home = self if n.is_a?(GraphNode::Knob::Reader) }
           end
 
-          def run(count)
+          #
+          # +offset+ is where in the synth's block the piece begins.
+          def run(count, offset = 0)
+            @offset = offset
             catch_up if @slept > 0
             @frame_here = @block_end
             @block_end += count
@@ -292,7 +304,10 @@ module MB
           def skip(count, wakes)
             return if @held.nil?
 
-            @knobs.each_value { |k| k.skip(count) } if wakes
+            if wakes
+              @knobs.each_value { |k| k.skip_in_block(count) }
+              @held.each_value { |s| s.skip_in_block(count) }
+            end
             @slept += count
             catch_up if @slept >= NodeTraits::CATCH_UP_CHUNK
           end
@@ -301,6 +316,7 @@ module MB
             n = @slept
             @slept = 0
             @held&.each_value { |s| s.skip(n) }
+            @placed&.each_value(&:settle!)
           end
           private :catch_up
 
@@ -313,7 +329,7 @@ module MB
           # +source+ starts where the voice is now.
           def source_begins(source)
             nodes = source.graph.grep(MB::Sound::Notes::Node)
-            now = @synth.stream_time
+            now = @synth.stream_time + @offset / sample_rate.to_r
             nodes.each { |n| n.join(now) }
             own = nodes.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return
             voices = @synth.lane_graphs[@index].find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
@@ -358,7 +374,7 @@ module MB
             read_locked(frame, count)
           end
 
-          def skip(count) = @base.advance((count * @knob.sample_rate / @sample_rate).round)
+          def skip_in_block(count) = @base.advance((count * @knob.sample_rate / @sample_rate).round)
 
           private
 

@@ -441,7 +441,7 @@ module MB
           # Moves past +count+ samples without reading them (a Synth lane
           # skipped while idle), returning self.
           def advance(count)
-            next_frame_for(count)
+            next_frame_for(count) unless @home && voice_knob # (a voice's own time stands still as it sleeps)
             self
           end
 

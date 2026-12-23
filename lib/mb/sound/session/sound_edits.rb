@@ -486,7 +486,7 @@ module MB
                 end
               end
             end
-            k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [*l.root, l.stream, l.rate, l.synth] } }
+            k.cables.each { |cb| cb.member? && !cb.is_a?(Container::Wire) && cb.lanes.each { |l| out << [*l.root, l.stream, l.rate, l.synth] } }
             out.uniq { |node, pname, *_| [node.__id__, pname] }
           }
         end
