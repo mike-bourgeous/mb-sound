@@ -858,13 +858,20 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
     # (Ruby warns once a class's objects have 8 orders of variables, which a
     # process full of knobs of every kind reached: WarningGuard, in whichever
     # spec was running)
-    it 'has the variables of learning and of a cable\'s amount from its start' do
+    it 'has the variables of learning and of cables from its start' do
       k = session.knob(:born, 0.5)
       had = k.instance_variables
       k.cable_amount = true
       session.knob_midi = cc_stream(MB::Sound::MIDI::Event.cc(20, 0.1, time: 0.01r))
       session.learn(:born)
       expect(k.learning?).to eq(true)
+      session.add(k * 1, name: :x, on: :now)
+      MB::Sound::Session.with_context(session: session) {
+        MB::Sound.wire(:born, 3.hz.lfo, 0.1)
+        MB::Sound.wire(:born, 5.hz.lfo, 0.1)
+      }
+      render(session, 4800)
+      expect(k.cables.length).to eq(2)
       expect(k.instance_variables - had).to eq([])
     end
 
