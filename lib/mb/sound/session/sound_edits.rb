@@ -268,7 +268,7 @@ module MB
           amount_knob, param = cable_amount_knob(k, cname, amt, curve)
           if Container::Run.enabled
             cable = Container::Wire.new(knob: k, name: cname, source: source, amount: amount_knob || amt, curve: curve)
-            cable.prepare!(voices) if per_voice
+            cable.prepare!(per_voice ? voices : [self])
           else
             src = source
             if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate

@@ -2,6 +2,23 @@ module MB
   module Sound
     module GraphNode
       class Knob
+        # How a reader of what a container keeps knows its place
+        # (Session::Container::Run).
+        module ByFrame
+          private
+
+          # The first frame to read in a block of +holder+'s that starts at
+          # frame +c+: on from the last one where the reader read the block
+          # before (inside `.oversample` it is some frames ahead), and as far
+          # ahead as it was then where it rested.
+          def frame_after(c, holder)
+            f = @clock.nil? || @frame.nil? ? c : (c == @block_end && @frame >= c ? @frame : c + @ahead)
+            @ahead = f - c
+            @block_end = holder.block_end
+            f
+          end
+        end
+
         # A value finished once a block and kept for it, read by frame: what a
         # knob is to its readers, and a voice's own copy of one
         # (Session::Container::VoiceKnob).  Classes including it have #render,

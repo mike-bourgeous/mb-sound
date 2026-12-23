@@ -376,6 +376,7 @@ module MB
         # next frames by its own count.
         class Reader
           include GraphNode
+          include ByFrame
           node_traits memory: :none
 
           # The Knob read.
@@ -687,18 +688,6 @@ module MB
             def gone? = !@reader.weakref_alive?
           end
 
-          # The first frame to read in a block that starts at frame +c+: on
-          # from the last one where the reader read the block before (inside
-          # `.oversample` it is some frames ahead), and as far ahead as it was
-          # then where it rested.
-          private def frame_after(c)
-            holder = @home_knob ? @home : @knob.session
-            f = @clock.nil? ? c : (c == @block_end && @frame >= c ? @frame : c + @ahead)
-            @ahead = f - c
-            @block_end = holder.block_end
-            f
-          end
-
           private
 
           # The knob's values for frames [+f+, +f+ + +count+), or those of the
@@ -741,7 +730,7 @@ module MB
                 elsif c == @clock && @frame && @frame > c
                   @frame
                 elsif c != @clock && Session::Container::Run.enabled
-                  frame_after(c)
+                  frame_after(c, @home_knob ? @home : @knob.session)
                 else
                   c
                 end
