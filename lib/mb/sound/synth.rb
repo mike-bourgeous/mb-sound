@@ -509,6 +509,9 @@ module MB
         self
       end
 
+      # The voices as containers, where any holds something, or nil (#voice).
+      def voices_held = @voices
+
       # Voice +idx+ as a container (Session::Container::Run).
       def voice(idx)
         (@voices ||= Array.new(@allocator.lanes.length))[idx] ||= Session::Container::Voice.new(self, idx)

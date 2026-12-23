@@ -329,6 +329,16 @@ module MB
           # +block_end+ is the frame after the piece being played.
           attr_reader :synth, :index, :frame_here, :block_end
 
+          # [the node old synth +o+'s voice held, the one +n+'s holds] for each
+          # source both have (Carry.plan).
+          def self.held_pairs(o, n)
+            return [] unless o.voices_held && n.voices_held
+            o.voices_held.zip(n.voices_held).flat_map { |a, b| a && b ? a.held_nodes.filter_map { |given, x| (y = b.held_nodes[given]) && [x, y] } : [] }
+          end
+
+          # { what a wire was given => the node this voice has for it }
+          def held_nodes = (@held || {}).transform_values(&:node)
+
           def initialize(synth, index)
             @synth = synth
             @index = index
@@ -400,7 +410,7 @@ module MB
           def source_begins(source)
             nodes = source.graph.grep(MB::Sound::Notes::Node)
             now = @synth.stream_time + @offset / sample_rate.to_r
-            nodes.each { |n| n.join(now) }
+            nodes.each { |n| n.join(now) if n.cursor != now } # (made with the voice: there already)
             own = nodes.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return
             voices = @synth.lane_graphs[@index].find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
             own.start_from(voices) if voices

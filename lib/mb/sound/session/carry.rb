@@ -102,7 +102,10 @@ module MB
             n = GraphNode.climb_tee_tree(n)
             next if seen[n.__id__] || taken[o.__id__] || o.equal?(n) || o.class != n.class
             pair.(o, n)
-            synths << [o, n] if o.is_a?(Synth)
+            if o.is_a?(Synth)
+              synths << [o, n]
+              queue.concat(Container::Voice.held_pairs(o, n)) # (what its voices hold is carried with them)
+            end
             next unless o.respond_to?(:sources) && n.respond_to?(:sources)
             os = o.sources
             n.sources.each do |name, src|
