@@ -163,7 +163,7 @@ module MB
         # Notes change +c+ for COMPARE, as it is made: a turn (or an undo of
         # one) of a compared knob, not COMPARE's own.
         def note_turned(c)
-          return if !knob_change?(c) || c.entry.data[:compare] || Thread.current[:mb_sound_comparing]
+          return if !number_change?(c) || c.entry.data[:compare] || Thread.current[:mb_sound_comparing]
 
           k = c.knob || knob_named(c.subject)
           return if (list = k&.cell&.container&.comparing).nil? || list.empty?
@@ -679,7 +679,7 @@ module MB
           # (an undo waiting for its bar counts too, of this very knob:
           # `undo` and two lines in one bar played the last with the undone
           # sound's envelope, review 3)
-          c = @render_lock.synchronize { @changes.reverse_each.find { |x| knob_change?(x) && x.subject == k.name } }
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| number_change?(x) && x.subject == k.name } }
           return nil if undo && c&.kind != :restore
           knob, v = c&.sound
           knob.equal?(k) && !v.nil? ? [v, c.time] : nil
@@ -837,6 +837,11 @@ module MB
         def cable_change?(c)
           CABLE_KINDS.include?(c.kind) || (c.kind == :restore && !c.entry&.data&.[](:cable).nil?)
         end
+
+        # True if +c+ changes what a knob is at, a turn or an undo of one: the undo
+        # of a cable is a knob's change too, for where it lands (#knob_step?),
+        # but its number stays.
+        def number_change?(c) = knob_change?(c) && !cable_change?(c)
 
         def cable_undo_subject(c)
           cable_change?(c) ? CableSubject.new(c.knob, c.entry.data[:cable].to_sym) : nil
