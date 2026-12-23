@@ -401,6 +401,7 @@ module MB
             landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.sort_by.with_index { |c, i| [cable_change?(c) ? 1 : 0, i] }
               .group_by { |c| snapshot_subject(c) }.each do |subject, list|
               first = list.min_by(&:seq)
+              first.through = list.max_by(&:seq) if cable_change?(first)
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one
                 # the superseded rebuild would carry from)

@@ -393,7 +393,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire assign turn captures scene mutes section flow playing meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire unwire mute assign turn captures scene mutes section flow playing meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -963,6 +963,8 @@ module MB
           if b && !b.is_a?(Prism::BlockNode)
             raise error(b, "#{name} takes a literal block here")
           end
+          return cable_command(node, name, args, kwargs) if cable_command?(name, args)
+
           if b && !%i[master bus track sidechain flow scene].include?(name)
             raise error(b, "#{name} takes no block in set documents")
           end
@@ -1034,6 +1036,47 @@ module MB
           rescue StandardError => e
             raise error(node, "#{name} raised #{e.class}: #{e.message}")
           end
+        end
+
+        # True for a line about a live cable: `wire` with a knob's path and
+        # a source (`wire :"lead/cutoff", 3.hz.lfo, 1.oct`), not a track and
+        # a MIDI stream; and `mute` and `unwire` always.
+        def cable_command?(name, args)
+          return true if %i[mute unwire].include?(name)
+          return false unless name == :wire && args.length > 1 && args[0].is_a?(Symbol)
+
+          args[1].is_a?(GraphNode) || args[1].is_a?(Symbol)
+        end
+
+        # Runs a live cable's line (see #cable_command?).  One that can't be
+        # made (its track plays another sound now, which has no such
+        # parameter) is said, and live the rest of the set loads
+        # (MB::Sound.live_error).  The set says a knob's cables: those the
+        # session had on it go as the first is wired (a set loaded again).
+        def cable_command(node, name, args, kwargs)
+          unless kwargs.except(:curve).empty? && (name == :wire || (args.any? && args.all? { |a| a.is_a?(Symbol) && a.to_s.include?('/') }))
+            raise error(node, "#{name} in a set document is about a live cable (wire :\"lead/cutoff\", 3.hz.lfo, 1.oct; mute :\"lead/cutoff/lfo\")")
+          end
+
+          s, time = @session, Session.context&.time
+          keep = ->(amount) { !!@document.params[amount]&.[](:knob) }
+          run = lambda do
+            s.command("#{name} #{args[0].inspect}") {
+              case name
+              when :wire
+                k = s.param_knob(args[0])
+                s.unwire_all(k, start_time: time) unless (@cabled ||= {}.compare_by_identity)[k]
+                @cabled[k] = true
+                s.wire_param(k.name, *args[1..], **kwargs, start_time: time, keep: keep, loaded: true)
+              when :mute then args.each { |a| s.cable_on(a, false, start_time: time) }
+              when :unwire then args.each { |a| s.unwire_param(a, start_time: time) }
+              end
+            }
+          rescue ArgumentError => e
+            MB::Sound.live_error(error(node, "#{name} raised #{e.class}: #{e.message}"))
+          end
+          batch = Session.context&.batch
+          batch ? batch << run : run.call
         end
 
         # The arguments of set command +name+ with the inner paths a set
