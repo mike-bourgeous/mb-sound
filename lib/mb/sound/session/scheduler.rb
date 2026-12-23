@@ -652,6 +652,7 @@ module MB
           }
 
           started = MB::U.clock_now
+          @session.send(:warm_block_starts)
           batch = Batch.new
           begin
             # (builds allocate in bursts: no major GC stopping the render
