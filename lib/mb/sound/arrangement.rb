@@ -1041,8 +1041,11 @@ module MB
         # (a live cable's amount rides on the knob the cable moves: kept
         # while that knob is, for a cable that waits for its bar too; live
         # knobs M1a)
-        amounts = own.select(&kept).flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
-        amounts += @session.cable_amounts(@session.waiting_wires(name).filter_map { |k, cb, _| cb if kept.(k.name) })
+        # (the track's level and pan stay whatever sound it has)
+        stays = ->(kn) { @session.track_strip_knob?(kn) || kept.(kn) }
+        strip = @session.knobs.keys.select { |kn| kn.is_a?(Symbol) && kn.name.start_with?(prefix) && @session.track_strip_knob?(kn) }
+        amounts = (strip + own.select(&kept)).flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
+        amounts += @session.cable_amounts(@session.waiting_wires(name).filter_map { |k, cb, _| cb if stays.(k.name) })
         own.reject { |kn| kept.(kn) || amounts.include?(kn) }
       end
 

@@ -308,6 +308,24 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
     expect(rms(s)).to match([be_within(0.03).of(whole * gain.(top - 0.25)), be_within(0.03).of(whole * gain.(top + 0.25))])
   end
 
+  # (the amount went with the old instrument's knobs: the cable played on, and
+  # nothing could turn it)
+  it 'keeps the amount of a level\'s cable when the track gets a new sound, landed or waiting for its bar' do
+    [nil, :bar].each do |on|
+      s = session
+      run(s, &voices(:n) { |_| 800 })
+      run(s) { bg :n }
+      go(s)
+      run(s) { wire :'n/level', 2.hz.lfo, 0.5, on: on }
+      expect { run(s) { track :n, seq(MB::Sound::C3).n8.loop, MB::Sound::L.inst.init } }.not_to output(/lfo.amount/).to_stdout
+      go(s, 150)
+      expect(cables(s, :'n/level')).to eq(['lfo'])
+      run(s) { turn :'n/level/lfo.amount', 0.1 }
+      go(s)
+      expect(s.knob_named(:'n/level').cable('lfo').amount_value).to be_within(1e-6).of(0.1)
+    end
+  end
+
   it 'leaves the words for streams as they were' do
     s = session
     run(s, &voices(:c) { |_| 800 })
