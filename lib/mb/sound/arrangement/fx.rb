@@ -345,7 +345,7 @@ module MB
         defer = ->(&b) { TrackKnobs.insert_resetting(resets) { playing ? TrackKnobs.deferring(landings) { b.call } : b.call } }
         # (built on the track's patch first, so an insert that fails on
         # what it plays changes nothing: PatchCheck#check_fx)
-        defer.() { check_fx(tr, chain, what: "fx #{name.inspect}") } or return nil
+        defer.() { check_fx(tr, chain, what: "fx #{name.inspect}", rebuild: playing) } or return nil
         chain = nil if chain.empty?
 
         entry = nil
@@ -362,6 +362,7 @@ module MB
         }
         playing ? entry && @session.journal[entry.seq] : name
       ensure
+        drop_checked_build
         @session.stop_ahead(specs) if specs
       end
     end

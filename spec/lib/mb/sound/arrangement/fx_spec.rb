@@ -336,4 +336,55 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
       expect(described_class.insert_nodes(MB::Sound::UI::Inspect.roots(s.ui_graphs[:pad])).values.uniq.sort).to eq([1, 2])
     end
   end
+
+  # typed-lines-1: the check built the instrument and its effects, then the
+  # rebuild built them again; the garbage of the two started a collection
+  # that held the render thread while the line ran.
+  it 'builds a playing instrument once for an effect, and leaves the seeds as they were' do
+    builds = 0
+    s, = run(->(_s) {
+      MB::Sound.track(:keys, KEYS_RIFF, MB::Sound::L.inst.init)
+      MB::Sound.bg(:keys)
+    }, buffers: 4)
+    fx = ->(sig) { builds += 1; sig.lp1(3000) }
+    seed = MB::Sound::Internal.root_rng.dup
+    MB::Sound::Session.with_context(session: s) { MB::Sound.fx(:keys, fx) }
+    expect(builds).to eq(1)
+    expect(MB::Sound::Internal.root_rng).to eq(seed)
+    expect(s.arrangement.instance_variable_get(:@checked_builds)).to be_empty
+  end
+
+  # (typed-lines-1's recheck)
+  it 'builds again when a build knob\'s turn lands while the effect is checked' do
+    read = []
+    s, = run(->(_s) {
+      MB::Sound.track(:keys, MB::Sound.seq(MB::Sound::C3).n1.loop) { |c|
+        read << MB::Sound::GraphNode.build_value(MB::Sound.knob(:'keys/oct', 1, range: 0..3)).round
+        (c.hz * 2**read.last).tone.sine.at(0.1)
+      }
+      MB::Sound.bg(:keys)
+    }, buffers: 20)
+    # (the turn waits for the bar, which passes inside the check's build)
+    passed = false
+    fx = ->(sig) {
+      130.times { s.process_buffer } unless passed
+      passed = true
+      sig.lp1(3000)
+    }
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.turn(:'keys/oct', 2)
+      MB::Sound.fx(:keys, fx)
+    end
+    expect(s.knobs[:'keys/oct'].value).to eq(2.0)
+    expect(read.last).to eq(2)
+  end
+
+  it 'keeps a check\'s build apart from another thread\'s' do
+    s = MB::Sound::Session.new(realtime: false)
+    @sessions << s
+    arr = s.arrangement
+    arr.send(:checked_build=, :mine)
+    Thread.new { arr.send(:checked_build=, :other); arr.send(:checked_build=, nil) }.join
+    expect(arr.send(:checked_build)).to eq(:mine)
+  end
 end

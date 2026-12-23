@@ -171,7 +171,7 @@ module MB
         @exercise_skipped = [] # (#warm_up: tracks whose exercise raised)
         @build_knobs = {} # (BuildKnobs: knob name => tracks whose patches read it while building)
         @build_rngs = {} # (#build_patch: track name => [root generator, seed] its last build started from)
-        @checked_build = nil # (PatchCheck#check_build: the build #build_patch takes next)
+        @checked_builds = {}.compare_by_identity # (PatchCheck#check_build, by thread: the build #build_patch takes next)
         @build_for = nil # (#building_for: [track name, clip] #track's check builds for)
         @checked_graph = nil # (PatchCheck: the graph #check_patch built last, for #unread_track_knobs)
         @build_knob_lock = Mutex.new
@@ -636,8 +636,8 @@ module MB
         # (the knobs named under the track that its new patch doesn't read:
         # dropped with the redefinition, one undo step; take-friction-2)
         # (a new sound's own don't count: those of the sound before go with it)
-        unread = had&.patch? && patch ? unread_track_knobs(name, @checked_build&.graph || @checked_graph, clip || had.clip, build_reads, loose: !!sound) - made : []
-        unread -= still_drummed(name, unread, @checked_build&.graph || @checked_graph) unless !playing || sound || unread.empty?
+        unread = had&.patch? && patch ? unread_track_knobs(name, checked_build&.graph || @checked_graph, clip || had.clip, build_reads, loose: !!sound) - made : []
+        unread -= still_drummed(name, unread, checked_build&.graph || @checked_graph) unless !playing || sound || unread.empty?
         # (and the knobs the new patch made: undo takes them out with it)
         # (its own names only: a knob another thread made meanwhile, a learn
         # or the next scene's, isn't the swap's)

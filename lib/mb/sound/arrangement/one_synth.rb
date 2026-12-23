@@ -283,6 +283,7 @@ module MB
           rest = Session::Hands.rest_for(nil)
           seeds = rest_seeds(name)
           start = [seeds[0].dup, seeds[1]] # (the build draws from the first)
+          knobs = build_values(name)
           graph = Internal.yielding_to_render(@session) {
             Session.with_context(session: @session) {
               Arrangement.from_seeds(start) {
@@ -292,7 +293,7 @@ module MB
           }
           return nil if wide_error(name, graph, fx, nil)
           @session.container?(name)&.insert_built! unless fx.nil? || fx.empty?
-          @checked_build = PatchCheck::CheckedBuild.new(patch: patch, source: rest, fx: fx, start: seeds, graph: graph, after: nil, after_seed: nil)
+          self.checked_build = PatchCheck::CheckedBuild.new(patch: patch, source: rest, fx: fx, start: seeds, graph: graph, after: nil, after_seed: nil, knobs: knobs)
           true
         rescue StandardError, ScriptError
           nil
@@ -301,9 +302,10 @@ module MB
         # The seeds and graph #check_rest built for track +tr+ and silent clip
         # +rest+, taken, or nil.
         def take_checked_rest(tr, rest)
-          cb = @checked_build
+          cb = checked_build
           return nil unless cb && cb.after.nil? && cb.source.equal?(rest) && cb.patch.equal?(tr.patch) && (cb.fx || []) == (tr.fx || []) && !build_turn_waits?(tr.name)
-          @checked_build = nil
+          self.checked_build = nil
+          return nil unless cb.knobs <= build_values(tr.name) # (a turn landed as it built)
           [cb.start, cb.graph]
         end
 
