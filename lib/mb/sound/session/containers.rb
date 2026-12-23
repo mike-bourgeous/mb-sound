@@ -132,10 +132,11 @@ module MB
           @cables = []
           @same_sound = false
           @saved = Set.new
-          # (set as they're needed, in any order; here so that containers have
-          # one instance variable layout)
-          @defined = @saved_written = @mismatches = @uneven = nil
+          # (set by a loaded set, a legacy one's build, and printing: named
+          # here so every container has one shape)
+          @saved_written = @mismatches = @uneven = nil
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
+          @defined = @printed = nil
         end
 
         # Notes knobs a set document's knob lines made for this container's
