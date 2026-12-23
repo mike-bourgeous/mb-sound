@@ -127,6 +127,37 @@ RSpec.describe('filters by type, saved and printed', :aggregate_failures) do
       .to raise_error(/filter\(\.\.\., cutoff: 500\)/)
   end
 
+  describe 'a set saved before the fix' do
+    def load_set(call)
+      s = session
+      io.load("graph 37, name: \"s\", kind: :set\n\nbpm 120\nline = seq(C3, E3, key: :c).n8.loop\n" \
+              "track(:lead) { |c| c.hz.saw.#{call} * c.amp_env(0.005, 0.2) }\nscene :a, lead: line\n", session: s)
+      run(s, 'go :a, at: :now')
+      s
+    end
+
+    def sound(s) = Numo::SFloat.hstack(Array.new(20) { s.process_buffer[0].dup })
+
+    ['filter(900.0, cutoff: 900)', 'filter(900.0, cutoff: 900, resonance: 0.7)', 'filter(900.0, cutoff: 900, quality: 3, resonance: 0.4)', 'filter(900.0, cutoff: 900, drive: 2.0)'].each do |call|
+      it "loads #{call} as a plain lowpass, once saying that its type was lost" do
+        s = nil
+        expect { s = load_set(call); sound(s) }.to output(/\A[^\n]*:5: warning: [^\n]*lost this filter's type[^\n]*:lp4[^\n]*plain lowpass now[^\n]*\n\z/).to_stderr
+        plain = sound(load_set(call.sub('900.0', ':lowpass').sub('quality: 3, ', '').sub(', drive: 2.0', '')))
+        again = nil
+        expect { again = load_set(call) }.to output.to_stderr
+        expect(sound(again)).to eq(plain)
+      end
+    end
+
+    it 'knows the type where a slope says it, and a resonance beside the quality that said it' do
+      { 'filter(900.0, cutoff: 900, slope: 24)' => 'filter(:lowpass, cutoff: 900, slope: 24)', 'lp4(900, quality: 3, resonance: 0.4)' => 'lp4(900, resonance: 0.4)' }.each do |old, meant|
+        a = nil
+        expect { a = sound(load_set(old)) }.not_to output.to_stderr
+        expect(a).to eq(sound(load_set(meant))), old
+      end
+    end
+  end
+
   # (a take holds the lines as typed, so it never had the fault)
   it 'records and replays a patch with a filter by type' do
     s = session

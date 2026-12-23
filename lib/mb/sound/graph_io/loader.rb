@@ -204,6 +204,7 @@ module MB
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
           @arg_comments = nil
+          @lost_types = nil # (#misprinted_filter)
           # (set while loading: named here so every loader has one shape, as
           # Ruby's object shapes count them)
           @document = @comments = @started = @header = @file_context = nil
@@ -1561,6 +1562,7 @@ module MB
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
+          args, kwargs = misprinted_filter(node, name, args, kwargs) if FOUR_POLE_CALLS.include?(name)
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1647,6 +1649,31 @@ module MB
           return kwargs unless name == :instrument && receiver.is_a?(Sample) && !kwargs.key?(:one_shot) && !kwargs.key?(:release)
           kwargs.merge(one_shot: true)
         end
+
+        # Arguments for a four-pole filter's call that a set saved before
+        # filter-type-save-1 (2026-12-23) printed wrong: its cutoff over the
+        # type (`filter(900.0, cutoff: 900)` for `filter(:lp4, cutoff:
+        # 900)`), and its resonance beside the quality: that said it.  No
+        # code can be meant so.  With a slope: the type was :lowpass; any
+        # other is lost, which a warning says (once a line), and the call
+        # makes a plain lowpass.
+        def misprinted_filter(node, name, args, kwargs)
+          kwargs = kwargs.except(:quality) if kwargs[:quality] && kwargs[:resonance]
+          return [args, kwargs] unless name == :filter && args.length == 1 && args[0].is_a?(Numeric) && kwargs.key?(:cutoff)
+          kwargs = kwargs.except(:drive) # (an updated drive, which filter doesn't take: lost with the type)
+          # (the number printed over the type is the cutoff's definition)
+          kwargs = kwargs.merge(cutoff: args[0]) unless kwargs[:cutoff] == args[0]
+          return [[:lowpass], kwargs] if kwargs.key?(:slope)
+
+          line = node.location.start_line
+          unless (@lost_types ||= Set.new).include?(line)
+            @lost_types << line
+            warn "#{@label}:#{line}: warning: #{node.slice[/filter\(.*/m].to_s.lines.first.to_s.strip[0, 60].inspect}: a bug lost this filter's type when the set was saved " \
+              "(it was one of #{GraphNode::FilterMethods::FOUR_POLE_TYPES.map(&:inspect).join(', ')}).  It plays a plain lowpass now; give the type again in its code: filter(:type, cutoff: #{RubyValue.text(kwargs[:cutoff]) || args[0]}, ...)"
+          end
+          [[:lowpass], kwargs]
+        end
+        FOUR_POLE_CALLS = %i[filter lp4 four_pole lowpass4 diode diode_ladder].freeze
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
         # in a document older than format 17, when :hot's softclipper sat at
