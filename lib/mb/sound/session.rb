@@ -891,7 +891,15 @@ module MB
 
           # Routing, readers of buses and players, and spies for readers of
           # named nodes in this graph (see Buses)
-          route(name, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send) unless to == :keep && send.nil? && pre_send.nil? && pre_mute_send.nil?
+          routing = begin
+            plan_route(name, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send) unless to == :keep && send.nil? && pre_send.nil? && pre_mute_send.nil?
+          rescue Buses::RouteLoop => e
+            MB::Sound.live_error(ArgumentError.new(e.message))
+            nil
+          end
+          # (nobody hears the name yet: in place before it starts; else with
+          # the new sound, after its change)
+          routing = (apply_route(routing); nil) if routing && !route_heard?(name)
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
 
@@ -910,6 +918,7 @@ module MB
           end
           hold&.hold(c, -> { start_time ? @transport.position : launch_time(point, timeline_nodes, default: default) })
           end_cue_at_start(name, time) unless carried # (see Cue; a rebuild of the name isn't a launch: its cue plays on)
+          apply_route(routing, time: c.time) if routing
         }
 
         if @realtime

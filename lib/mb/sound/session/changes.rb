@@ -165,8 +165,10 @@ module MB
           if queue
             forced = queue.shift
             if forced.nil?
-              warn "Replay: #{kind} #{subject.inspect} wasn't in the take; it lands where it resolves now" unless queue.warned
-              queue.warned = true
+              # (a :route comes last in its line and lands with the rest of it:
+              # takes from before it was a change of its own say nothing of it)
+              warn "Replay: #{kind} #{subject.inspect} wasn't in the take; it lands where it resolves now" unless queue.warned || kind == :route
+              queue.warned = true unless kind == :route
             elsif forced.is_a?(Array)
               # Landed at forced[0] for an earlier time forced[1] (e.g. a
               # track with lead: launched now): the action gets the

@@ -647,7 +647,11 @@ module MB
           if trigger || @session.trigger_track?(name)
             @session.route(name, trigger: !!trigger)
           end
-          @session.route(name, to: to || :keep, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send) if to || send || pre_send || pre_mute_send
+          # (checked here, in place with the command below: at its launch point)
+          routing = to || send || pre_send || pre_mute_send ? @session.plan_route(name, to: to || :keep, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send) : nil
+        rescue Session::Buses::RouteLoop => e
+          # (said in live mode, and the track goes on without its new routing)
+          MB::Sound.live_error(ArgumentError.new(e.message))
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
           forget_failed_build(name, knobs_before, had, aside: sound)
@@ -681,7 +685,7 @@ module MB
           settled = true
           settle_cells(name, time: time, after: after)
         }
-        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh)
+        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing)
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, change, &settle) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
@@ -705,7 +709,9 @@ module MB
             @session.land_specs(at)
             @session.note_undo_extra(self, before, undo_state)
             sound_change(name, state)
+            @session.apply_route(routing, time: at) if routing
           } if before && old
+          @session.apply_route(routing) if routing && !(before && old)
           take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
         end
         # (a redefined instrument: its container keeps the edits a re-run
@@ -905,6 +911,7 @@ module MB
           @session.land_specs(c&.time, after: c)
           @session.note_undo_extra(self, before, undo_state)
           sound_change(tr.name, change.state)
+          @session.apply_route(change.routing, time: c&.time) if change.routing
         }
       end
 
@@ -913,8 +920,9 @@ module MB
       # nil, the one there changed in place, +state+ what it was
       # (Container#sound_state) and +landings+ ({ knob => value } from
       # TrackKnobs.deferring) the numbers its panel takes.  +unread+ are the names of the Session's knobs that the
-      # new patch doesn't read, +fresh+ of those it made.
-      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh)
+      # new patch doesn't read, +fresh+ of those it made, +routing+ the
+      # Session's plan for the to: and sends the line gives (nil for none).
+      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :routing)
 
       # Track +tr+, playing, was given a new instrument (+entry+): built
       # again with its clip at its launch point, keeping its routing (one
@@ -934,6 +942,8 @@ module MB
           @session.land_specs(time, after: c)
           @session.note_undo_extra(self, before, undo_state)
           sound_change(tr.name, change.state)
+          # (last: a take from before routing waited for the bar has no landing for it)
+          @session.apply_route(change.routing, time: time) if change.routing
         }
       end
 

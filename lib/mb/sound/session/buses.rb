@@ -173,7 +173,9 @@ module MB
         # +pre_send:+ or +pre_mute_send:+ (keys present only when used).
         def route_definitions
           knobs = self.knobs
-          @mutex.synchronize { @routes.reject { |n, _| @buses.key?(n) } }.to_h { |n, r|
+          list = @mutex.synchronize { @routes.reject { |n, _| @buses.key?(n) } }
+          @queued_routes.each_key { |n| list[n] ||= plain_route(n) if queued_route(n) && !bus?(n) }
+          list.to_h { |n, r|
             next [n, { to: nil, send: {}, trigger: true }] if r.trigger
 
             # (what a line still waiting for its launch point asks for)
@@ -1649,6 +1651,7 @@ module MB
           case c.kind
           when :bus then BusSubject.new(c.subject)
           when :send then SendSubject.new(c.subject, c.entry.data[:bus])
+          when :route then Rows::RouteSubject.new(c.subject)
           end
         end
 
