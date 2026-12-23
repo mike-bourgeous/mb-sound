@@ -58,10 +58,9 @@ module MB
             attr_reader :deferral, :seconds, :error, :fused
             attr_accessor :later
 
-            def initialize(voice, deferral, args)
+            def initialize(voice, deferral)
               @voice = voice
               @deferral = deferral
-              @args = args
               @cancelled = false
             end
 
@@ -72,7 +71,7 @@ module MB
 
             def run(slicer = nil, _cores = nil)
               slicer&.call
-              @fused = Fused.new(@voice, *@args)
+              @fused = @voice.fuse # (the list as it is now: it may be another than when asked)
             rescue StandardError => e
               @error = e
             end
@@ -100,6 +99,15 @@ module MB
             @fused = nil if @fused.equal?(fused)
           end
 
+          # A program with the list as it is now in it (a Fused), or nil.
+          def fuse
+            return unless can_go_over?
+            readers = @readers.select { |r| !r.by_name? && !r.knob.wires_in(self).empty? }
+            region = Plan.holding_region(readers[0])
+            return unless region&.settled? && readers.all? { |r| region.member?(r) && r.sample_rate.to_f == sample_rate.to_f }
+            Fused.new(self, region, steps_key, @running, readers)
+          end
+
           # Takes the program +job+ made (Plan::Deferral#apply).
           def adopt(job)
             return false unless job.equal?(@job)
@@ -107,8 +115,9 @@ module MB
             warn "#{self.class}: #{job.error.full_message}" if job.error && $VERBOSE
             f = job.fused
             # (the list may be another by now, or have rested)
-            unless f&.made? && f.region.settled? && can_go_over? && f.key == steps_key
-              @asked = nil if f&.made?
+            return false if f && !f.made?
+            unless f&.region&.settled? && can_go_over? && f.key == steps_key
+              @asked = nil
               return false
             end
             f.land
@@ -145,13 +154,14 @@ module MB
             return if @job&.cancelled? == false || @held.nil?
             now = [@running_version, @session_here&.generation_here]
             return if @asked == now || !can_go_over?
-            readers = @readers.select { |r| !r.by_name? && !r.knob.wires_in(self).empty? }
+            readers = @readers.reject { |r| r.knob.wires_in(self).empty? }
+            region = Plan.holding_region(readers[0])
+            # (read by two regions, by name, or at another rate: from Ruby)
+            return @asked = now unless readers.none?(&:by_name?) && readers.all? { |r| Plan.holding_region(r).equal?(region) && r.sample_rate.to_f == sample_rate.to_f }
+            return unless region&.settled?
             @asked = now
-            region = Plan.holding_region(readers[0]) or return @asked = nil
-            return unless readers.all? { |r| region.member?(r) && r.sample_rate.to_f == sample_rate.to_f }
-            return @asked = nil unless region.settled?
             d = Plan.deferral
-            @job = Fused::Job.new(self, d, [region, steps_key, @running, readers])
+            @job = Fused::Job.new(self, d)
             return d.submit(@job) if d
             @job.run
             adopt(@job)
