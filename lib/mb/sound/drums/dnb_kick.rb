@@ -298,32 +298,13 @@ module MB
         def settings(h)
           scores = MACROS.to_h { |m, spec| [m, score(h[m], spec)] }.reject { |_, s| s == 0 }
           RAW.to_h do |name, (range, _, _)|
-            v = plain(name, h[name])
+            v = Drums.plain(h[name], UNITS[name], name: "kick's #{name}")
             moves = scores.filter_map { |m, s| (l = MACROS[m][:loadings][name]) && s * l }
             unless moves.empty?
               step = moves.reduce(:+)
               v = LOG.include?(name) ? v * Drums.exp2(step * Math.log2(range.end / range.begin)) : v + step * (range.end - range.begin)
             end
             [name, v.is_a?(Numeric) ? v.clamp(range.begin, range.end) : v.aclip(range.begin, range.end)]
-          end
-        end
-
-        # Raw setting +name+'s value +v+ as a number or a node in the
-        # setting's unit: a Pitch in Hz, a Length or Duration in seconds
-        # (Durations and nodes in note lengths follow the tempo; samples
-        # count at 48 kHz), an Interval in semitones, and a Decibels as its
-        # dB for the settings in dB (a node gives them plain dB).
-        def plain(name, v)
-          case v
-          when Interval then v.semitones.to_f
-          when Pitch then Drums.hz(v)
-          when Decibels then UNITS[name] == 'dB' ? v.db_value : v.to_f
-          when Length::Seconds then v.fixed? ? v.to_seconds : v.node
-          when Length::Samples then v.fixed? ? v.to_seconds : v.node * (1.0 / 48000)
-          else
-            v = Sequence::TempoNode.seconds_source(v) if UNITS[name] == 's'
-            return v if v.is_a?(Numeric) || v.respond_to?(:aclip)
-            raise ArgumentError, "The DnB kick's #{name} is #{UNITS[name] ? "in #{UNITS[name]}" : 'a plain amount'}: a number, or a value or a node in that unit (got #{v.inspect})"
           end
         end
 

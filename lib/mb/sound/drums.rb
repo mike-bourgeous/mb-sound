@@ -213,9 +213,46 @@ module MB
         node * gain
       end
 
+      # The node the block builds times +gain+ (a number or node), or 0 for a
+      # gain of 0 without building it.  Unlike .scale, a layer turned off
+      # leaves no unread reader on the hit's trigger, which an oversampled
+      # kit takes for a reader outside it: it then resamples the trigger and
+      # smears its single samples, losing most of the hits.
+      def layer(gain)
+        return 0 if gain.is_a?(Numeric) && gain == 0
+        scale(yield, gain)
+      end
+
       # A frequency in Hz from a number, Pitch/Note, or node.
       def hz(value)
         value.is_a?(MB::Sound::Pitch) ? value.oscillator_frequency : value
+      end
+
+      # A voice setting's value +v+ as a number or a node in +unit+: a Pitch
+      # in Hz, a Length or Duration in seconds (Durations and nodes in note
+      # lengths follow the tempo; samples count at 48 kHz), an Interval in
+      # semitones, and a Decibels as its dB for a setting in 'dB' (else its
+      # gain).  Raises ArgumentError, calling the setting +name+, for an
+      # Interval for a setting in Hz (5.st would be 5 Hz), a length for a
+      # multiple ('x'), and any other value that isn't the unit's.
+      def plain(v, unit = nil, name: nil)
+        what = name ? "The #{name}" : 'This setting'
+        if unit == 'x' && (v.is_a?(Length) || v.is_a?(Sequence::Duration))
+          raise ArgumentError, "#{what} is a multiple, not a length (got #{v.inspect}); 1 is as it is, 0.5 half as long"
+        end
+        case v
+        when Interval
+          raise ArgumentError, "#{what} is in Hz, not semitones (got #{v.inspect}); a kit's tune: takes semitones" if unit == 'Hz'
+          v.semitones.to_f
+        when Pitch then hz(v)
+        when Decibels then unit == 'dB' ? v.db_value : v.to_f
+        when Length::Seconds then v.fixed? ? v.to_seconds : v.node
+        when Length::Samples then v.fixed? ? v.to_seconds : v.node * (1.0 / 48000)
+        else
+          v = Sequence::TempoNode.seconds_source(v) if unit == 's'
+          return v if v.is_a?(Numeric) || v.respond_to?(:aclip)
+          raise ArgumentError, "#{what} is #{unit ? "in #{unit}" : 'a plain amount'}: a number, or a value or a node in that unit (got #{v.inspect})"
+        end
       end
 
       # 2 ** +x+ for numbers or nodes.
@@ -265,4 +302,5 @@ require_relative 'drums/tr909'
 require_relative 'drums/fits'
 require_relative 'drums/kit_settings'
 require_relative 'drums/dnb_kick'
+require_relative 'drums/modeled'
 require_relative 'drums/installed_kits'

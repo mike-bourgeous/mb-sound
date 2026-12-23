@@ -131,6 +131,21 @@ RSpec.describe(MB::Sound::Drums::Fits, :aggregate_failures) do
     end
   end
 
+  # (a review: with tick: 0 every hit after the first was lost)
+  it 'keeps every hit of the kick oversampled with a layer turned off' do
+    design = MB::Sound::Drums.design(:fit909_kick)
+    beat = design.grid(16, kick: 'x..x..x.x..x.x..')
+    %i[tick attack].each do |layer|
+      x, y = [1, 2].map { |m|
+        k = design.kit(beat, seed: 1, kick: { layer => 0 })
+        k = k.oversample(m) if m > 1
+        Numo::DFloat.hstack(Array.new(100) { Numo::DFloat.cast(k.sample(800)) })
+      }
+      loud = ->(z, step) { 10 * Math.log10((z[(step * 6000)...(step * 6000 + 4000)]**2).mean) }
+      [0, 3, 6, 8, 11].each { |step| expect(loud.(y, step)).to be_within(1).of(loud.(x, step)), "#{layer}: 0, step #{step}" }
+    end
+  end
+
   describe 'ranged voice knobs' do
     it 'reads the default and keeps the range as a Param' do
       m = MB::Sound.kit { voice(:zap, pitch: (100.0..900.0).at(440.0)) { |h| h.body(h.pitch, decay: 0.1) } }

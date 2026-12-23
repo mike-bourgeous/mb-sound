@@ -24,6 +24,7 @@ module MB
       class Convolver
         include GraphNode
         include MultiOutput
+        include SampleRateHelper
         # (running state: the inputs of the last impulse length, held in the
         # engine; #carry_adopt swaps engines' state)
         node_traits memory: :long, idle_check: :sleep_ready?, carry: :adopt
@@ -35,7 +36,7 @@ module MB
           include NodeOutput
           node_traits memory: :none
 
-          def_delegators :@convolver, :sample_rate
+          def_delegators :@convolver, :sample_rate, :sample_rate=, :at_rate
 
           # The output channel index (0-based).
           attr_reader :index
@@ -73,6 +74,13 @@ module MB
         # Impulse samples below this fraction of the impulse's peak at its
         # end are dropped (their tail is under -120 dB).
         TRIM_FLOOR = 1e-6
+
+        # Where a #brief? impulse starts and ends, of its peak.
+        BRIEF_START = 0.05
+        BRIEF_END = 1e-3
+
+        # The longest #brief? impulse (a cell at 48 kHz).
+        BRIEF_SECONDS = 1 / 60.0
 
         # The impulse as the engine runs it: an Array of DFloats (after
         # +gain+, normalization, +predelay+, and +length+).
@@ -137,17 +145,9 @@ module MB
           @impulse = shape_impulse(channels, normalize: normalize, predelay: Integer(predelay), length: length && Integer(length), fade: fade && Integer(fade),
                                    reverse: reverse, attack: Integer(attack || 0), attack_level: attack_level.to_f, attack_curve: attack_curve,
                                    decay: decay&.to_f, impulse_width: impulse_width.to_f)
-          len = @impulse.map(&:length).max
+          @measured = [@sample_rate, @impulse].freeze
           @partition = partition && Integer(partition)
-          @length = len
-          @runner = Convolution::Runner.new(@impulse, inputs: @inputs.length, outputs: @output_count, paths: @paths, partition: @partition)
-          @plan = @runner.plan
-          @engine = @runner.engine
-
-          @position = 0
-          @ended = Array.new(@inputs.length, false)
-          @end_position = nil
-          @done = false
+          start_engine
           @ins = Array.new(@inputs.length)
           @pads = Array.new(@inputs.length)
           @out_sets = [nil, nil]
@@ -163,6 +163,27 @@ module MB
           @inputs.each_with_index.to_h { |inp, i| [:"input_#{i}", inp] }
         end
 
+        # Changes the sample rate, the inputs' too.  The impulse is resampled
+        # from the one given, keeping its gain at every frequency
+        # (Resample::MinPhase.impulse), and the convolver restarts silent.
+        # The resampled impulse comes a little late (8 samples from 48 to
+        # 96 kHz), so a short impulse mixed with the dry signal combs at the
+        # new rate; a reverb is too long to show it.
+        def sample_rate=(rate)
+          before = @sample_rate
+          super
+          return self if @sample_rate == before
+
+          measured_rate, measured = @measured
+          @impulse = measured
+          unless @sample_rate == measured_rate
+            @impulse = measured.map { |c| Resample::MinPhase.impulse(c, measured_rate, @sample_rate) }
+          end
+          start_engine
+          self
+        end
+        alias at_rate sample_rate=
+
         # The impulse's length in samples (after trimming).
         def impulse_length
           @length
@@ -175,9 +196,22 @@ module MB
         end
 
         # True when everything the inputs played has rung out (the engine is
-        # silent until they sound again).
+        # silent until they sound again), or for a #brief? impulse, which
+        # colors its input as a filter does: noise through one under an
+        # envelope would keep a drum voice awake forever.
         def sleep_ready?
-          @engine.quiet?
+          @brief || @engine.quiet?
+        end
+
+        # True for an impulse that starts at once (at BRIEF_START of its peak
+        # or more), is over (under BRIEF_END of it) in BRIEF_SECONDS, and has
+        # no gap half a cell long of the grid sleepers fall asleep on
+        # (Synth::SKIP_GRID).  A sleep follows a silent cell, and such an
+        # impulse isn't silent for a cell before its end, so what it still
+        # holds is silent too, or was silenced after the convolver, as by an
+        # envelope.
+        def brief?
+          @brief
         end
 
         # Session::Carry: same impulse layout (the state must fit).
@@ -234,6 +268,32 @@ module MB
         end
 
         private
+
+        # Makes the engine for the impulse, silent, at its first sample.
+        def start_engine
+          @length = @impulse.map(&:length).max
+          @brief = brief_impulse?
+          @runner = Convolution::Runner.new(@impulse, inputs: @inputs.length, outputs: @output_count, paths: @paths, partition: @partition)
+          @plan = @runner.plan
+          @engine = @runner.engine
+          @position = 0
+          @ended = Array.new(@inputs.length, false)
+          @end_position = nil
+          @done = false
+        end
+
+        # See #brief? (of the impulse as given, scaled to the rate it plays
+        # at: resampling delays its start by a few samples).
+        def brief_impulse?
+          rate, given = @measured
+          given.all? { |c|
+            level = c.abs
+            peak = level.max
+            loud = level.gt(peak * BRIEF_END).where
+            gap = loud.length > 1 ? (loud[1..] - loud[0...-1]).max : 0
+            level[0] >= peak * BRIEF_START && ((loud[-1] || 0) + 1) <= BRIEF_SECONDS * rate && gap * @sample_rate / rate <= Synth::SKIP_GRID / 2
+          }
+        end
 
         # Applies the length, reverse, attack, decay, normalization, gain,
         # and predelay to the impulse channels, in that order.

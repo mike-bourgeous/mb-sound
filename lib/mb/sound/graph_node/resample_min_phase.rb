@@ -98,6 +98,25 @@ module MB
           end
           private_class_method :kaiser
 
+          # Impulse response +h+ (a DFloat at +from+ Hz) at +to+ Hz, as a new
+          # DFloat: every frequency both rates hold keeps its gain, and
+          # nothing comes before its first sample (a linear-phase resampler
+          # rings ahead of it; cut off, that costs a response starting at
+          # full height up to 4 dB).  The low end is 8 samples late going
+          # from 48 to 96 kHz.
+          def self.impulse(h, from, to)
+            from, to = [from, to].map { |r| r.to_f.rationalize(1e-6) }
+            step = from / to
+            scale = [1 / step.to_f, 1.0].min
+            history = (TAPS / scale).ceil - 1
+            out = Numo::SFloat.zeros(((h.length + TAPS / scale) / step).ceil)
+            input = Numo::SFloat.zeros(history + (out.length * step).ceil + 1)
+            input[history...(history + h.length)] = h
+            args = [out, input, table, PHASES, TAPS, scale, 0, step.numerator, step.denominator, -history]
+            Kernels.min_phase_resample(*args) || run_ruby(*args)
+            Numo::DFloat.cast(out) * step.to_f
+          end
+
           # Exact Ruby mirror of MB::Sound::FastResample.min_phase (see
           # there): writes +out+'s frames and returns +out+.
           def self.run_ruby(out, input, table, phases, taps, scale, start, num, den, base)

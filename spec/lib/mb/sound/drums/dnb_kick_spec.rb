@@ -428,7 +428,8 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
   end
 
   it 'says what a setting takes when a value has the wrong unit' do
-    expect { entry.(one, kick: { tune: 1.n16 }) }.to raise_error(ArgumentError, /kick's tune is in Hz/)
+    expect { entry.(one, kick: { tune: 1.n16 }) }.to raise_error(ArgumentError, %r{kick/tune is in Hz})
+    expect { MB::Sound.kit(one, kick: { tune: 1.n16 }) { borrow :dnb_kick } }.to raise_error(ArgumentError, /tune.* is in Hz/)
     expect { entry.(one, kick: { length: 0.0625.constant.bars }) }.to raise_error(ArgumentError, /kick's length is in s/)
   end
 
