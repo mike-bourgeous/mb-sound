@@ -161,6 +161,78 @@ RSpec.describe('containers that run what they hold', :aggregate_failures) do
     end
   end
 
+  # A voice's source that reads something from outside the voices (review of
+  # container-run-1): the Session holds that, whichever line comes first, and it
+  # keeps its place while voices sleep and its rate under `.oversample`.
+  describe 'a source in every voice that reads an outside sound' do
+    { 'voices that never sleep' => PLAIN_VOICE, 'voices that sleep' => SLEEPING_VOICE }.each do |kind, voice|
+      it "plays as written in the voice, whichever line comes first: #{kind}" do
+        way = ->(how, order) {
+          s = session
+          lfo = 0.7.hz.lfo
+          source = ->(v) { v.velocity * lfo }
+          lines = [
+            -> { knob :a, 0, range: -1..1; wire :a, lfo, 0.5 },
+            -> {
+              track(:lead, events([0r, 1/16r, 48, 0.9], [1/2r, 1/16r, 55, 0.5], length: 1r).loop) { |c| c.synth(voices: 2) { |v| voice.(v, how == :written ? source.(v).around(800, 1.oct) : 800) } }
+              bg :lead, on: :now
+              wire :"lead/lp4/cutoff", source.(track), 1.oct if how == :wired
+            },
+          ]
+          (order == :wire_first ? lines : lines.reverse).each { |l| run(s, &l) }
+          play(s, 192_000)
+        }
+        written = way.(:written, :wire_first)
+        expect(written.abs.max).to be > 0.05
+        expect(far(written, way.(:wired, :wire_first))).to eq(0)
+        expect(far(written, way.(:wired, :voice_first))).to eq(0)
+      end
+    end
+
+    it 'leaves the outside sound its rate under .oversample around the synth, and after a re-run' do
+      way = ->(how) {
+        s = session
+        lfo = 0.7.hz.lfo
+        source = ->(v) { v.velocity * lfo }
+        code = -> { track(:lead) { |c| c.synth(voices: 2) { |v| PLAIN_VOICE.(v, how == :written ? source.(v).around(800, 1.oct) : 800) }.oversample(2) } }
+        run(s) { knob :a, 0, range: -1..1; wire :a, lfo, 0.5 }
+        run(s, &code)
+        run(s) { bg :lead, seq(MB::Sound::C3, MB::Sound::E3).n8.loop }
+        run(s) { wire :"lead/lp4/cutoff", source.(track), 1.oct } if how == :wired
+        out = play(s, 48_000)
+        run(s, &code)
+        expect(lfo.sample_rate).to eq(48_000)
+        out.concatenate(play(s, 96_000))
+      }
+      expect { expect(far(way.(:written), way.(:wired))).to eq(0) }.to output(/kept your edit/).to_stdout
+    end
+  end
+
+  it 'has a tempo LFO on the timeline after a seek, held by the Session or by a voice' do
+    value = ->(source) {
+      s = session
+      run(s) {
+        track(:lead) { |c| c.synth(voices: 1) { |v| v.velocity.around(0.5, 0) * v.amp_env(0.001, 0.1, 1, 0.1) } }
+        bg :lead, seq(MB::Sound::C3).n1.loop
+        wire :"lead/around/base", source.(track), 0.5
+      }
+      play(s, 24_000)
+      run(s) { seek 33 }
+      play(s, 48_000)[-9600..]
+    }
+    outside, voices = value.(->(_) { 5.bars.lfo.ramp }), value.(->(t) { t.velocity * 0 + 5.bars.lfo.ramp })
+    expect(outside.abs.max).to be > 0.01
+    expect(far(outside, voices)).to be < 1e-6
+  end
+
+  it 'takes `track` after a number, and refuses it after a node' do
+    s = session
+    run(s) { track(:lead) { |c| c.synth(voices: 1) { |v| PLAIN_VOICE.(v, 800) } }; bg :lead, seq(MB::Sound::C3).n8.loop }
+    run(s) { wire :"lead/lp4/cutoff", 0.5 * track.velocity, 1.oct }
+    expect(run(s) { (0.5 * track.velocity).inspect }).to eq('0.5 * track.velocity')
+    expect { run(s) { wire :"lead/lp4/cutoff", 3.hz.lfo * track.velocity, 1.oct } }.to raise_error(ArgumentError, /track\.velocity/)
+  end
+
   it 'says where .oversample has nothing to clean up' do
     s = session
     lfo = 3.hz.lfo

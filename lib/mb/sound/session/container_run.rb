@@ -13,13 +13,16 @@ module MB
         #     wire :"lead/cutoff", 3.hz.lfo, 1.oct       # one, held by the Session
         #     wire :"lead/cutoff", track.hz.lfo, 1.oct   # one in every voice, held by it
         #
-        # The two lines differ in who holds the source (PerVoice), and in
-        # nothing else: the line itself (Wire), the source, its cable (Placed),
-        # and the knob it moves (Knob::Kept) are the same objects run by the
-        # same code.
+        # The two lines differ in who holds the source: the line itself (Wire),
+        # the source, its cable (Placed), and what it moves (Knob::Kept) are the
+        # same classes, run by the same code.  What a source reads that isn't
+        # its holder's own (`track.velocity * $l`) is held by the Session, and
+        # the source listens to it (Ear).
         #
-        # A container says what its own frame is (#frame_here) and how it
-        # sees a knob of the sound (#knob_here).
+        # A container answers for itself: its frame (#frame_here), its rate, the
+        # timeline there (#position_here), how it sees a knob of the sound
+        # (#knob_here), what it is handed rather than holds (#given?), and where
+        # notes join it (#join_notes).  Only a voice sleeps (Voice#skip).
         module Run
           class << self
             # Whether `wire` lines are held and run by containers.
@@ -54,25 +57,37 @@ module MB
           # one for all the lines given the same.
           def held_source(given)
             given = GraphNode.climb_tee_tree(given) unless given.is_a?(PerVoice)
-            (@held ||= {}.compare_by_identity)[given] || making_source {
-              Source.new(self, PerVoice.of(given, self)).tap { |s|
-                @held[given] = s
-                share(s)
-                s.install
-              }
+            @held&.[](given) || Source.new(self, PerVoice.of(given, self)).tap { |s|
+              @held = held_with(@held, given, s)
+              session_here.share(s)
+              s.ready
             }
           end
 
           # +wire+'s cable here.
           def placed(wire)
-            (@placed ||= {}.compare_by_identity)[wire] ||= Placed.new(wire, self)
+            @placed&.[](wire) || Placed.new(wire, self).tap { |x| @placed = held_with(@placed, wire, x) }
           end
 
-          # The sources to run: those of the wires on the knobs read here.
+          # The sources to run: those of the wires on the knobs read here, and
+          # before each what it listens to here.
           def running
             @running_version = Run.wire_changes
-            @running = knobs_read_here.flat_map { |k| k.wires_in(self) }.map { |w| placed(w).held }.uniq(&:__id__)
+            list = {}.compare_by_identity
+            add = ->(s) {
+              next if list[s] || !s.holder.equal?(self)
+              s.listens_to.each(&add)
+              list[s] = true
+            }
+            sources_read_here.each(&add)
+            @running = list.keys
           end
+
+          private
+
+          # +hash+ (by identity) with +key+: another one, since the render
+          # thread may be going through the one there is.
+          def held_with(hash, key, value) = (hash ? hash.dup : {}.compare_by_identity).tap { |h| h[key] = value }
         end
 
         # A thing a container holds: no input, one output, run once a block
@@ -90,20 +105,38 @@ module MB
             @node = node.get_sampler
             @node.owner_tee.kept_for = @node if @node.is_a?(GraphNode::Tee::Branch)
             heard_by_all # (each reader at the rate it had)
-            @node = at_rate(@node, holder.sample_rate)
-            holder.found_in_source(graph)
-            @notes = graph.grep(MB::Sound::Notes::Node)
-            @readers = graph.grep(GraphNode::Knob::Reader)
-            @random = NodeTraits.catching_up(graph)
-            @idle_checked = NodeTraits.idle_checked(graph)
             @next_frame = nil
             @value = 0.0
             @over = false
             @busy = false
           end
 
+          # Once it listens to what isn't its own: the rest runs at the
+          # container's rate, by a plan of its own.
+          def ready
+            rate_changed
+            @holder.found_in_source(graph)
+            @notes = graph.grep(MB::Sound::Notes::Node)
+            @readers = [*graph.grep(GraphNode::Knob::Reader), *ears]
+            @timeline = graph.grep(Sequence::TimelineNode)
+            @random = NodeTraits.catching_up(graph)
+            @idle_checked = NodeTraits.idle_checked(graph)
+            @never_idle = graph.any? { |n| NodeTraits.blocks_sleep?(n) }
+            Plan.install([@node], lanes: false)
+          end
+
+          # The container's rate is another (a synth that `.oversample` goes
+          # around); what it listens to keeps its own.
+          def rate_changed = @node = at_rate(@node, @holder.sample_rate)
+
+          def ears = graph.filter_map { |n| n.ear if n.is_a?(GraphNode::Tee::Branch) }
+
+          # The Sources it listens to.
+          def listens_to = ears.map(&:source).uniq(&:__id__)
+
           # Every node it runs, Tees included: down to what it listens to
-          # (Ear), which another Source runs.
+          # (Ear), which another Source runs, and to what its container is
+          # given itself (a voice's notes).
           def graph
             @graph ||= begin
               seen = {}.compare_by_identity
@@ -112,14 +145,11 @@ module MB
                 next if seen[n]
                 seen[n] = true
                 next if n.is_a?(GraphNode::Tee::Branch) && n.ear
-                n.sources.each_value { |v| Array(v).each { |x| stack << x if x.respond_to?(:sources) } } if n.respond_to?(:sources) && n.sources.respond_to?(:each_value)
+                n.sources.each_value { |v| Array(v).each { |x| stack << x if x.respond_to?(:sources) && !@holder.given?(x) } } if n.respond_to?(:sources) && n.sources.respond_to?(:each_value)
               end
               seen.keys
             end
           end
-
-          # True for a node it runs.
-          def reads?(node) = graph.any? { |x| x.equal?(node) }
 
           # Has every other reader of its node listen to it.
           def heard_by_all
@@ -140,19 +170,16 @@ module MB
           # True once the node has no more to give.
           def over? = @over
 
-          # True once it has run.
-          def begun? = !@next_frame.nil?
-
           def clock_frame = @holder.frame_here
-
-          # Its plan, once the plans that had its nodes have let go of them.
-          def install = Plan.install([@node], lanes: false)
 
           # Computes the container's frames [+frame+, +frame+ + +count+).
           def run(frame, count)
             if @next_frame.nil?
-              @holder.source_begins(self)
+              @holder.join_notes(@notes)
               @next_frame = frame
+              follow_timeline
+            elsif @generation != @holder.generation_here
+              follow_timeline
             end
             read_locked(frame, count)
           end
@@ -164,22 +191,34 @@ module MB
             v.is_a?(Numo::NArray) ? v : Numo::SFloat.new(count).fill(v)
           end
 
-          # Time passes for the container without it running (a voice asleep):
-          # what reads notes or draws random numbers moves on, and the rest
-          # waits, as in the voice itself.
+          # Time passes without it running (no wire had it, or its voice
+          # slept): what reads notes, follows the timeline, or draws random
+          # numbers moves on, and the rest waits, as in a voice itself.
           def skip(count)
+            return if @next_frame.nil?
             @notes.each { |n| n.advance(count) }
             NodeTraits.catch_up(@random, count) unless @random.empty?
+            follow_timeline
           end
 
-          # False while something in it (an envelope) has yet to come to rest.
-          def idle? = NodeTraits.all_idle?(@idle_checked)
+          # False while something in it (an envelope) has yet to come to rest,
+          # and with something in it that never does (a tempo LFO).
+          def idle? = !@never_idle && NodeTraits.all_idle?(@idle_checked)
 
           # The part of a block before the container runs in it: readers of
           # the Session's knobs count its frames.
           def skip_in_block(count) = @readers.each { |r| r.advance(count) }
 
           private
+
+          # What follows the timeline goes on from where that is now (at its
+          # start, after a rest, and after a seek).
+          def follow_timeline
+            @generation = @holder.generation_here
+            return if @timeline.empty?
+            pos = @holder.position_here
+            @timeline.each { |n| n.start_at(pos, origin: pos, launch: pos, transport: @holder.session_here.transport) }
+          end
 
           def at_rate(node, rate)
             return node if node.sample_rate.to_f == rate.to_f
@@ -202,9 +241,8 @@ module MB
             end
           end
 
-          # (the frames in between: no wire had it)
           def skip_to(frame)
-            @holder.source_rested(self, frame - @next_frame)
+            skip(frame - @next_frame)
             @next_frame = frame
           end
 
@@ -237,12 +275,15 @@ module MB
 
           def sample_rate = @source.holder.sample_rate
 
-          def sample(count)
+          def sample(count) = @source.read(advance(count), count).dup.freeze
+
+          # Moves on +count+ frames, returning the first.
+          def advance(count)
             c = @source.holder.frame_here
             f = c == @clock ? @frame : frame_after(c)
             @clock = c
             @frame = f + count
-            @source.read(f, count).dup.freeze
+            f
           end
         end
 
@@ -268,6 +309,9 @@ module MB
 
           # True if every voice holds a source of its own.
           def member? = @source.is_a?(PerVoice)
+
+          # What such a source reads from outside the voices.
+          def outside = member? ? @source.outside : []
 
           def on? = @on
           alias active? on?
@@ -386,11 +430,21 @@ module MB
             graph.each { |n| n.home = self if n.is_a?(GraphNode::Knob::Reader) }
           end
 
-          # (a voice's sources are made for it alone)
-          def share(source) = nil
-          def making_source = yield
+          # Its Session, whose sounds its sources may read too.
+          attr_accessor :session_here
 
-          #
+          # The voice's notes come from the track, which plays them.
+          def given?(node) = node.is_a?(MIDI::Stream) || node.is_a?(MIDI::Allocator::Lane)
+
+          # The timeline at the piece's first frame.
+          def position_here
+            span = Session.span
+            Sequence::Transport.position_at(span.pos, @session_here.frame_here - span.frame + @offset, span.per_sample)
+          end
+
+          def generation_here = @session_here.generation_here
+
+          # Runs what it holds for the next +count+ frames the voice plays:
           # +offset+ is where in the synth's block the piece begins.
           def run(count, offset = 0)
             @offset = offset
@@ -426,15 +480,19 @@ module MB
           end
           private :catch_up
 
-          def knob_here(knob) = @knobs[knob] ||= VoiceKnob.new(knob, self)
+          def rate_changed
+            @held&.each_value(&:rate_changed)
+            @knobs.each_value(&:rate_changed)
+          end
+
+          def knob_here(knob) = @knobs[knob] || VoiceKnob.new(knob, self).tap { |k| @knobs = held_with(@knobs, knob, k) }
 
           # The Notes a source here is made from: of its own on the voice's
           # stream (see Knob::MemberCable#notes_for).
           def notes = MB::Sound::Notes.new(@synth.lanes[@index], sustain: false, sample_rate: sample_rate).own_controls
 
-          # +source+ starts where the voice is now.
-          def source_begins(source)
-            nodes = source.graph.grep(MB::Sound::Notes::Node)
+          # Notes +nodes+ of a source that begins start where the voice is now.
+          def join_notes(nodes)
             now = @synth.stream_time + @offset / sample_rate.to_r
             nodes.each { |n| n.join(now) if n.cursor != now } # (made with the voice: there already)
             own = nodes.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return
@@ -442,11 +500,9 @@ module MB
             own.start_from(voices) if voices
           end
 
-          def source_rested(source, frames) = source.skip(frames)
-
           private
 
-          def knobs_read_here = @readers.map(&:knob).uniq(&:__id__)
+          def sources_read_here = @readers.map(&:knob).uniq(&:__id__).flat_map { |k| k.wires_in(self) }.map { |w| placed(w).held }
         end
 
         # A knob as one voice sees it, once that voice holds a source on it:
@@ -460,13 +516,14 @@ module MB
           def initialize(knob, voice)
             @knob = knob
             @voice = voice
-            @sample_rate = voice.sample_rate
             @base = GraphNode::Knob::Reader.new(knob)
-            @base.sample_rate = @sample_rate
+            rate_changed
             @next_frame = 0
             @value = knob.latest_value
             @version = nil
           end
+
+          def rate_changed = @base.sample_rate = @sample_rate = @voice.sample_rate
 
           def range = @knob.range
           def spec = @knob.spec
@@ -499,22 +556,42 @@ module MB
         # made in.  It notes the calls made on it (`track.hz.lfo`), and makes
         # them on each voice's Notes.
         class PerVoice < BasicObject
-          # +given+ as a node in +holder+: a PerVoice's own there.
-          def self.of(given, holder) = given.is_a?(PerVoice) ? given.build(holder.notes) : given
+          # +given+ as a node in +holder+: a PerVoice's own there, listening to
+          # the nodes in it that the Session has for all of them (#outside).
+          def self.of(given, holder)
+            given.is_a?(PerVoice) ? given.build(holder.notes) { |n| holder.session_here.listener(n) } : given
+          end
 
           # The PerVoice of a source named by a Symbol (`:velocity`).
           def self.named(word) = new([[GraphNode::Knob::MemberCable::SOURCES.fetch(word), [], {}, nil]], word.inspect)
 
-          def initialize(calls = [], text = nil)
+          # +text+ is how it was typed, if not as calls on `track`; +number+
+          # what it starts from instead of the voice (`0.5 * track.velocity`).
+          def initialize(calls = [], text = nil, number = nil)
             @calls = calls
             @text = text
+            @number = number
           end
 
-          def build(notes)
-            @calls.reduce(notes) { |on, (name, args, keys, block)|
-              on.public_send(name, *args.map { |a| a.is_a?(PerVoice) ? a.build(notes) : a }, **keys, &block)
+          def build(notes, &listener)
+            here = ->(a) { a.is_a?(PerVoice) ? a.build(notes, &listener) : listener && outside?(a) ? listener.call(a) : a }
+            @calls.reduce(@number ? @number.constant : notes) { |on, (name, args, keys, block)|
+              on.public_send(name, *args.map(&here), **keys.transform_values(&here), &block)
             }
           end
+
+          # The nodes given in it that are the same for every voice (`$l` in
+          # `track.velocity * $l`).
+          def outside
+            @calls.flat_map { |_, args, keys, _|
+              (args + keys.values).flat_map { |a| a.is_a?(PerVoice) ? a.outside : outside?(a) ? [a] : [] }
+            }
+          end
+
+          def outside?(a) = a.is_a?(GraphNode) && !a.is_a?(GraphNode::Knob) && !a.is_a?(GraphNode::Constant)
+
+          # (`0.5 * track.velocity`)
+          def coerce(number) = [PerVoice.new([], nil, number), self]
 
           def is_a?(c) = c.equal?(PerVoice)
           alias kind_of? is_a?
@@ -523,10 +600,10 @@ module MB
           def nil? = false
           def hash = __id__
           def eql?(other) = equal?(other)
-          def respond_to?(name, _all = false) = %i[build inspect to_s sample].include?(name)
+          def respond_to?(name, _all = false) = %i[build inspect to_s coerce].include?(name)
 
           def inspect
-            @text || @calls.reduce('track') { |s, (name, args, keys, _)|
+            @text || @calls.reduce(@number ? @number.inspect : 'track') { |s, (name, args, keys, _)|
               list = args.map(&:inspect) + keys.map { |k, v| "#{k}: #{v.inspect}" }
               next "#{s} #{name} #{list[0]}" if name.match?(/\A[^a-z_]/i) && list.length == 1
               "#{s}.#{name}#{list.empty? ? '' : "(#{list.join(', ')})"}"
@@ -534,7 +611,7 @@ module MB
           end
           alias to_s inspect
 
-          def method_missing(name, *args, **keys, &block) = PerVoice.new(@calls + [[name, args, keys, block]])
+          def method_missing(name, *args, **keys, &block) = PerVoice.new(@calls + [[name, args, keys, block]], nil, @number)
           def respond_to_missing?(*) = false
         end
       end
@@ -547,16 +624,26 @@ module MB
       def knob_here(knob) = knob
       def found_in_source(graph) = read_by_name(graph)
 
-      # What a source here has in common with another, or with a graph that
-      # plays or waits to, is a thing of its own, run once for all of them:
-      # each reader of it listens (Container::Ear).
+      def session_here = self
+      def given?(_node) = false
+      def position_here = @span.pos
+      def generation_here = @generation
+      def join_notes(_nodes) = nil
+
+      # What +source+ (of the Session, or of a voice) has in common with
+      # another, or with a graph that plays or waits to, is a thing of its own,
+      # held here and run once for all of them: each reader of it listens
+      # (Container::Ear).  Between blocks: what plays may read the node already.
       def share(source)
-        listen_to_held([source.node], source, playing_nodes)
-        @held.each_value(&:graph_changed!)
+        with_render_lock {
+          listen_to_held([source.node], source, source.holder.equal?(self) ? playing_nodes : nil)
+          @held&.each_value(&:graph_changed!)
+          source.graph_changed!
+        }
       end
 
-      # (between blocks: what plays may read the node already)
-      def making_source(&block) = with_render_lock(&block)
+      # A new reader of +node+, which is held here for all its readers.
+      def listener(node) = with_render_lock { node.get_sampler.tap { |b| held_source(node).then { |s| b.ear || s.heard_by(b) } } }
 
       # Has the readers in the graph of +roots+ (one about to play, or
       # +source+'s) listen to what is held here, and holds what it has in
@@ -566,6 +653,7 @@ module MB
         return false if @held.nil?
 
         heard = false
+        inside = nil
         seen = {}.compare_by_identity
         stack = roots.reverse
         while (n = stack.pop)
@@ -575,7 +663,14 @@ module MB
             next if n.ear
             made = n.owner_tee.sources[:input]
             unless made.is_a?(GraphNode::Tee::Branch) || made.is_a?(GraphNode::Constant)
-              held = @held[made] || (others&.key?(made) || @held.each_value.any? { |o| !o.equal?(source) && o.reads?(made) } ? held_source(made) : nil)
+              held = @held[made]
+              unless held
+                inside ||= @held.each_value.reject { |o| o.equal?(source) }.flat_map(&:graph).to_h { |x| [x, true] }.compare_by_identity
+                if others&.key?(made) || inside.key?(made)
+                  held = held_source(made)
+                  inside = nil # (their graphs end there now)
+                end
+              end
               if held
                 held.heard_by(n) unless n.ear
                 heard = true
@@ -620,23 +715,12 @@ module MB
         graph_nodes(graphs.compact.uniq(&:__id__).flat_map { |g| g.respond_to?(:nodes) ? g.nodes : [] }).to_h { |n| [n, true] }.compare_by_identity
       end
 
-      def source_begins(source)
-        source.graph.each { |n| n.start_at(@span.pos, origin: @span.pos, launch: @span.pos, transport: @transport) if n.is_a?(Sequence::TimelineNode) }
+      # (those of the wires on knobs that move, and what the voices' wires read
+      # from outside: it runs whoever sleeps)
+      private def sources_read_here
+        wires = @awake_knobs.flat_map { |k| k.cables.grep(Container::Wire) }
+        wires.flat_map { |w| w.member? ? w.outside.map { |n| held_source(n) } : [placed(w).held] }
       end
-
-      def source_rested(source, _frames) = source_begins(source)
-
-      # (after a seek, what follows the timeline goes on from there, as the
-      # graphs that play do)
-      def run_held(frame, count)
-        if @held_generation != @generation
-          @held&.each_value { |s| source_begins(s) if s.begun? } if @held_generation
-          @held_generation = @generation
-        end
-        super
-      end
-
-      private def knobs_read_here = @awake_knobs.select(&:wired?)
     end
   end
 end

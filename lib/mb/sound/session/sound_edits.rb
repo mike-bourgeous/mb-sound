@@ -252,7 +252,7 @@ module MB
             amount = ends.curve == :pitch ? ends.amount.oct : ends.amount
           end
           raise ArgumentError, "wire #{path.inspect}: give the source (a graph node: an LFO, an envelope) and an amount (wire #{path.inspect}, 0.3.hz.lfo, 1.oct), " \
-                               "or its ends (wire #{path.inspect}, 0.3.hz.lfo.at(400.hz..1600.hz))" unless source.respond_to?(:sample) && !amount.nil?
+                               "or its ends (wire #{path.inspect}, 0.3.hz.lfo.at(400.hz..1600.hz))" unless (source.respond_to?(:sample) || per_voice) && !amount.nil?
 
           k = param_knob(path)
           curve = GraphNode::MapNode.curve_of(amount, curve)
@@ -286,14 +286,14 @@ module MB
         end
 
         # The voices (Container::Voice) that read knob +k+.
-        def voices_reading(k) = member_lanes(k).call.map { |_, _, stream, _, synth| synth.voice(stream.index) }.uniq(&:__id__)
+        def voices_reading(k) = member_lanes(k).call.map { |_, _, stream, _, synth| synth.voice(stream.index) }.uniq(&:__id__).each { |v| v.session_here = self }
         private :voices_reading
 
         # The name of a cable from +source+ (a Container::PerVoice).
         def per_voice_word(path, source, voices)
           raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: no voice reads #{path.inspect} directly (a source in the voices patches into a track's voices)" if voices.empty?
           text = source.inspect
-          text.start_with?(':') ? text.delete_prefix(':') : Container.source_word(source.build(voices[0].notes))
+          text.start_with?(':') ? text.delete_prefix(':') : Container.source_word(Container::PerVoice.of(source, voices[0]))
         end
         private :per_voice_word
 

@@ -879,7 +879,9 @@ module MB
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
               waiting = kn.waiting_cables
               if Run.enabled
-                (kn.cables + waiting).each { |cb| synth.voice(idx).placed(cb) if cb.is_a?(Wire) && cb.member? }
+                v = synth.voice(idx)
+                v.session_here = @session
+                (kn.cables + waiting).each { |cb| v.placed(cb) if cb.is_a?(Wire) && cb.member? }
                 next
               end
               # (one that lands meanwhile is attached by now)

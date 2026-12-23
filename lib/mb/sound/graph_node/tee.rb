@@ -333,9 +333,9 @@ module MB
             @tee.internal_sample(self, count)
           end
 
-          # The source from its beginning, for a reader that isn't part of what
-          # the Session plays (a bounce, a plot) while a container runs the
-          # source: reading that would move it.
+          # The source from its beginning, for a reader the Session doesn't
+          # know (a bounce, a plot) while a container runs the source: reading
+          # that would move it.
           private def own_copy
             @own_copy ||= GraphIO.load(GraphIO.dump(@tee.original_source))
           end

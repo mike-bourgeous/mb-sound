@@ -640,6 +640,7 @@ module MB
         end
         super
         @highpass&.each { |f| f.sample_rate = @sample_rate }
+        @voices&.each { |v| v&.rate_changed }
         self
       end
 
@@ -1992,7 +1993,7 @@ module MB
         if notes.voice_idle? && NodeTraits.all_idle?(@idle_nodes[idx]) && (@voices.nil? || @voices[idx].nil? || @voices[idx].idle?)
           @skipping[idx] = true
           @skip_generation[idx] = @allocator.lanes[idx].generation
-        elsif notes.voice_ended? && NodeTraits.all_idle?(@idle_ending[idx])
+        elsif notes.voice_ended? && NodeTraits.all_idle?(@idle_ending[idx]) && (@voices.nil? || @voices[idx].nil? || @voices[idx].idle?)
           # (a voice that ends with its volume envelope: its looped samples
           # and modulation envelopes stop here, unheard; piano-cost-1)
           notes.end_voice!

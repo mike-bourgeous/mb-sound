@@ -1560,14 +1560,14 @@ module MB
           @inputs&.key?(name) || @knobs&.key?(name)
         end
 
-        # A call: a value method, a DSL call through the registry, or a
-        # name bound to an input or param.
         # What may be called on `track` in a wire line: what a voice's Notes
         # and the nodes made from it take.
         def voice_names
           @voice_names ||= MB::Sound.seq(60).notes.then { |v| [v, v.hz, v.hz.lfo, v.velocity].map { |n| Registry.names_for(n).to_set }.reduce(:|) }
         end
 
+        # A call: a value method, a DSL call through the registry, or a
+        # name bound to an input or param.
         def eval_call(node, scope)
           name = node.name
 
