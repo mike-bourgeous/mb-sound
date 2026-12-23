@@ -52,6 +52,23 @@ RSpec.describe(MB::Sound::Session::Links, :aggregate_failures) do
     expect(linked?(s, LINK_CUTOFF)).to eq(true)
   end
 
+  # (the macro's undo waited for the bar, and landed over the other's)
+  it 'is undone at once, a macro over linked knobs and then their link, within one bar' do
+    s = session
+    run(s) { link LINK_LEAD, LINK_CUTOFF }
+    go(s)
+    run(s) { link :bright, 'a/lp4/cutoff' => 400.hz..6000.hz, 'b/lp4/cutoff' => 3000.hz..500.hz }
+    go(s)
+    2.times { run(s) { undo } }
+    expect([LINK_LEAD, LINK_CUTOFF].map { |k| linked?(s, k) }).to eq([false, false])
+    go(s)
+    expect([LINK_LEAD, LINK_CUTOFF].map { |k| linked?(s, k) }).to eq([false, false])
+    expect([value(s, LINK_CUTOFF), s.knob_named(:bright)]).to eq([800, nil])
+    2.times { run(s) { redo! } }
+    go(s)
+    expect([LINK_LEAD, LINK_CUTOFF].map { |k| s.link_of(s.knob_named(k))&.first&.name }).to eq(%i[bright bright])
+  end
+
   it 'makes a macro that starts at its first target and moves each across its range, in its own scale' do
     s = session
     run(s) { link :bright, 'b/lp4/cutoff' => 400.hz..8000.hz, 'b/lp4/resonance' => 0.9..0.1 }

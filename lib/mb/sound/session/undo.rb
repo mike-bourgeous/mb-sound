@@ -475,10 +475,12 @@ module MB
         end
 
         # True for what a `wire` or `unwire` line notes of its amount's knob:
-        # an earlier one's number, or that the line made it or took it out.
+        # an earlier one's number, or that the line made it or took it out;
+        # and for the set's own knob that a `link` makes (:bright), whose undo
+        # waited for the bar and landed over that of the link before it.
         def amount_extra?(participant, before, after)
           participant.is_a?(SoundEdits::KeptAmount) ||
-            (participant.is_a?(Knobs::KnobDrop) && [*before.values, *after.values].compact.all?(&:cable_amount))
+            (participant.is_a?(Knobs::KnobDrop) && [*before.values, *after.values].compact.all? { |k| k.cable_amount || k.sound.nil? })
         end
 
         # The change +c+ is now: itself, or the change an undo or redo
