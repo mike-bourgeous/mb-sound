@@ -25,6 +25,77 @@ RSpec.describe(MB::Sound::GCQuiet) do
     GC.config(rgengc_allow_full_mark: true)
   end
 
+  # dropouts-real-1: Ruby finishes the collection under way, in one step,
+  # before it changes the setting: a warm-up that began while a major
+  # marked stopped the render thread for as long as the rest of it took.
+  describe 'while a render thread writes and a collection is under way' do
+    let(:allowed) { -> { GC.config[:rgengc_allow_full_mark] } }
+    let(:mark) { -> { GC.start; GC.start(full_mark: true, immediate_mark: false, immediate_sweep: false); expect(GC.latest_gc_info(:state)).not_to eq(:none) } }
+
+    after do
+      GC.start
+      described_class.instance_variable_set(:@wrote, -Float::INFINITY)
+      described_class.instance_variable_set(:@wanted, nil)
+      GC.config(rgengc_allow_full_mark: true)
+    end
+
+    it 'switches once the collection has ended, never ending it early' do
+      described_class.after_write
+      mark.call
+      described_class.during do
+        expect([GC.latest_gc_info(:state) == :none, allowed.call, described_class.waiting?]).to eq([false, true, true])
+        described_class.after_write
+        expect(described_class.waiting?).to eq(true)
+        GC.start # (it ends)
+        described_class.after_write
+        expect([allowed.call, described_class.waiting?]).to eq([false, false])
+
+        GC.start(full_mark: false, immediate_mark: false, immediate_sweep: false)
+        expect(GC.latest_gc_info(:state)).to eq(:sweeping)
+      end
+      expect([allowed.call, described_class.waiting?, described_class.active?]).to eq([false, true, false])
+      GC.start(full_mark: false)
+      described_class.after_write
+      expect([allowed.call, described_class.waiting?]).to eq([true, false])
+    end
+
+    it 'forgets a switch that a block ending, or the next one starting, takes back' do
+      described_class.after_write
+      mark.call
+      described_class.during { expect(described_class.waiting?).to eq(true) }
+      expect([GC.latest_gc_info(:state) == :none, allowed.call, described_class.waiting?]).to eq([false, true, false])
+
+      GC.start
+      described_class.during { GC.start(full_mark: false, immediate_mark: false, immediate_sweep: false) }
+      expect([allowed.call, described_class.waiting?]).to eq([false, true])
+      described_class.during { expect([allowed.call, described_class.waiting?]).to eq([false, false]) }
+      GC.start(full_mark: false)
+      described_class.after_write
+      expect(allowed.call).to eq(true)
+    end
+
+    it 'switches at once when nothing writes (renders, specs)' do
+      mark.call
+      described_class.during { expect([allowed.call, described_class.waiting?]).to eq([false, false]) }
+      expect(allowed.call).to eq(true)
+    end
+
+    it 'is told of every write by a live Session, and when its render thread ends' do
+      out = MB::Sound::NullOutput.new(channels: 1, sleep: :virtual, buffer_size: 256)
+      s = MB::Sound::Session.new(output: out, realtime: true, channels: 1, transport: MB::Sound::Sequence::Transport.new)
+      s.add(0.1.constant, name: :quiet)
+      pump = Thread.new { loop { out.consume(0.02); sleep 0.01 } }
+      expect(wait_until { described_class.instance_variable_get(:@wrote) > 0 }).to eq(true)
+      described_class.instance_variable_set(:@wanted, false) # (as if a switch waited)
+      GC.start(full_mark: false, immediate_mark: false, immediate_sweep: false)
+      s.close
+      expect([allowed.call, described_class.waiting?, described_class.instance_variable_get(:@wrote)]).to eq([false, false, -Float::INFINITY])
+    ensure
+      pump&.kill&.join
+      s&.close
+    end
+  end
+
   it "runs a Session's scheduled blocks inside it" do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, buffer_size: 800, realtime: false,
       transport: MB::Sound::Sequence::Transport.new(bpm: 120), raise_errors: true)
