@@ -342,7 +342,7 @@ module MB
             call.seq = next_seq
             note(called, call, result)
             note_implied_ring(result, call) if result.is_a?(Mixer)
-            note_implied_drive_mode(result, call) if result.is_a?(FourPole)
+            note_implied_drive_mode(result, call) if result.is_a?(FourPole) || result.is_a?(Channels)
             result
           end
 
@@ -352,7 +352,8 @@ module MB
           # what is saved from there keeps it.  (`filter(:lp4)` has no
           # keyword for it.)
           def note_implied_drive_mode(node, call)
-            mode = node.implied_drive_mode or return
+            nodes = node.is_a?(Channels) ? node.to_a : [node] # (a stereo input's filters)
+            mode = nodes.filter_map { |n| n.implied_drive_mode if n.is_a?(FourPole) }.first or return
             return if call.kwargs[:drive_mode] || !%i[lp4 four_pole lowpass4 diode diode_ladder].include?(call.name)
             return unless record_of(node)&.call.equal?(call)
             call.kwargs = call.kwargs.merge(drive_mode: mode)

@@ -198,7 +198,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       s.close
       # (as format 36 wrote it: the filter's envelope was the second env
       # the code called, `env[1]`; no written:)
-      old = text.sub(/^graph 37,/, 'graph 36,').gsub(/, written: [\d.e+-]+$/, '').gsub('a/filter/cutoff/env/attack', 'a/env[1]/attack')
+      old = text.sub(/^graph \d+,/, 'graph 36,').gsub(/, written: [\d.e+-]+$/, '').gsub('a/filter/cutoff/env/attack', 'a/env[1]/attack')
       expect(old).to include('knob :"a/env[1]/attack"')
       k40_load(old) do |l|
         expect(l.knobs[:"a/filter/cutoff/env/attack"].value).to eq(0.05)
@@ -206,7 +206,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
         expect(l.knobs.key?(:"a/env[1]/attack")).to eq(false)
         again = MB::Sound::GraphIO.dump(l.arrangement, name: 'k40_old')
         expect(again).to include('knob :"a/filter/cutoff/env/attack"')
-        expect(again).to match(/^graph 37,/)
+        expect(again).to match(/^graph #{MB::Sound::GraphIO::FORMAT},/)
       end
     ensure
       s&.close
@@ -223,7 +223,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       expect(k40_cells(s, :lead)).to include('filter/input/osc1.level' => 1.0, 'filter/input/osc2.level' => 1.0)
       text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k18')
       s.close
-      old = text.sub(/^graph 37,/, 'graph 36,')
+      old = text.sub(/^graph \d+,/, 'graph 36,')
                 .gsub(/^knob :"lead\/level[12]".*\n/, '')
                 .sub("\n\n", "\nknob :\"lead/mix\", (0.0..1.0).at(0.8), description: \"OSC1 0 .. OSC2 1\"\n\n")
       expect(old).to include('knob :"lead/mix"')

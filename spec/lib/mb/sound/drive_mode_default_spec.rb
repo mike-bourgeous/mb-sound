@@ -122,13 +122,23 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
     end
 
     it 'keeps a drive turned after the old set loaded, saved and loaded again' do
-      track = "track(:lead) { |clip| clip.synth(voices: 1) { |v| v.hz.saw.lp4(900) * v.amp_env } }"
-      _, _, s = launched(set(37, track))
-      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"lead/lp4/drive", 6, smooth: 0) }
-      play(s)
-      text = io.dump(s.arrangement, name: 's')
-      expect(text).to include('drive_mode: :input').and match(%r{knob :"lead/lp4/drive".*6})
-      expect(launched(text).first).to eq([:input])
+      ['lp4(900)', 'diode(900)', 'stereo.lp4(900)'].each do |call|
+        track = "track(:lead) { |clip| clip.synth(voices: 1) { |v| v.hz.saw.#{call} * v.amp_env } }"
+        _, _, s = launched(set(37, track))
+        drive = s.container?(:lead).knobs.map(&:name).grep(%r{/drive\z}).first
+        MB::Sound::Session.with_context(session: s) { MB::Sound.turn(drive, 6, smooth: 0) }
+        play(s)
+        text = io.dump(s.arrangement, name: 's')
+        expect(text).to include("#{call.chop}, drive_mode: :input").and match(%r{knob #{Regexp.escape(drive.inspect)}.*6})
+        expect(launched(text).first).to eq([:input]), call
+      end
+    end
+
+    it 'warns about a library sound only where the saved set would play its drive elsewhere' do
+      saved = ->(track, more = '') { io.dump(launched(set(37, track) + more).last.arrangement, name: 's') }
+      expect { saved.('track :lead, L.inst.init') }.not_to output.to_stderr
+      expect { saved.('track :lead, L.inst.acid') }.not_to output.to_stderr # (its code says :input)
+      expect { saved.('track :lead, L.inst.init', %(scene :b, lead: line, "lead/filter/drive": 6\n)) }.to output(%r{lead/filter/drive.*before the filter}).to_stderr
     end
 
     it 'keeps the drive of a library sound on an old set\'s track before the filter' do

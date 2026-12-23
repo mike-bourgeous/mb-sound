@@ -207,6 +207,7 @@ module MB
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
           end
+          warn_drive_modes(header.join("\n"), code)
           header.concat(@warnings.uniq.map { |w| "# WARNING(graph-io): #{w}" })
           (header + [''] + body).join("\n") + "\n"
         end
@@ -730,17 +731,26 @@ module MB
           }
         end
 
-        # A library sound on track +name+ whose filter's drive was turned in
-        # a set from before format 41 keeps it before the filter
-        # (Session::Container#drive_mode), which its line can't say: a
-        # warning, since the saved set plays it after the filter.
-        def warn_drive_mode(name)
-          c = name && @session.container?(name)
-          return unless c&.drive_mode
-          turned = c.entries.filter_map { |path, e| path if path.to_s.end_with?('/drive') && (k = e.knob) && (k.follow_source || k.cables.any? || k.value.to_f != 0) }
-          return if turned.empty?
-          @warnings << "#{turned.map { |p| "#{name}/#{p}".to_sym.inspect }.join(', ')} saturates before the filter here, as this set was made; " \
-            'a library sound can\'t save that yet, so the saved set plays it after the filter (brighter)'
+        # Library sounds on tracks of a set from before format 41 keep a
+        # filter's drive before the filter unless their code says
+        # (Session::Container#drive_mode), which their lines can't: a
+        # warning for each such drive that is up or that the set's text
+        # (+texts+) names (a scene's value, an assign), since the saved set
+        # plays it after the filter.
+        def warn_drive_modes(*texts)
+          @arrangement.tracks.each do |name, tr|
+            c = @session.container?(name)
+            next unless c&.drive_mode && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+
+            up = c.entries.filter_map { |path, e|
+              next unless (k = e.knob) && e.nodes.any? { |n, p| p == :drive && n.is_a?(GraphNode::FourPole) && n.implied_drive_mode }
+              full = Session::Name.join(name, path).to_sym.inspect
+              full if k.follow_source || k.cables.any? || k.value.to_f != 0 || texts.any? { |t| t.include?(full[1..]) }
+            }
+            next if up.empty?
+            @warnings << "#{up.join(', ')} saturates before the filter here, as this set was made; " \
+              "a library sound can't save that yet, so the saved set plays it after the filter (brighter)"
+          end
         end
 
         # The Symbol naming the library instrument +patch+ plays (see
@@ -758,7 +768,6 @@ module MB
         def instrument_symbol(patch, name = nil)
           return nil if patch.respond_to?(:literal_bindings)
           entry = Arrangement::InstrumentPatch.entry_of(patch) or return nil
-          warn_drive_mode(name)
           if name && (variant = Library::Variants.text(entry, @session, name))
             return variant
           end

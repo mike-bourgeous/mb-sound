@@ -130,6 +130,10 @@ module MB
           @cables = []
           @same_sound = false
           @drive_mode = nil # (see #drive_mode)
+          # (#legacy!, #saved!: set here so every container has one shape)
+          @legacy = false
+          @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
+          @saved_written = @mismatches = @uneven = nil
           @saved = Set.new
         end
 
