@@ -227,6 +227,8 @@ module MB
           raise ArgumentError, "wire #{path.inspect}: give the source (a graph node: an LFO, an envelope) and an amount (wire #{path.inspect}, 0.3.hz.lfo, 1.oct), " \
                                "or its ends (wire #{path.inspect}, 0.3.hz.lfo.at(400.hz..1600.hz))" unless source.respond_to?(:sample) && !amount.nil?
 
+          raise ArgumentError, "wire #{path.inspect}: a knob is one channel, and this source has #{source.length}: give one, or .mono" if source.is_a?(GraphNode::Channels)
+
           k = param_knob(path)
           curve = GraphNode::MapNode.curve_of(amount, curve)
           amt = GraphNode::MapNode.operand(amount, 'amount')
@@ -246,8 +248,70 @@ module MB
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             land_cable(k, cable, start_time, { cable: cname, amount: amt, curve: curve }, kept: amount_knob, param: param)
           }
+          say_silent_taps(k, cable, center)
           Name.join(k.name, cname)
         end
+
+        # Says that a wire can't hear the tracks and buses its source reads
+        # (`bus(:k).mono.abs`, `3.hz.lfo.duck(:k)`): nothing gives such a tap
+        # the Session's sound, since a knob is worked out before any track
+        # plays, so it reads silence.  Then the line that works, the source in
+        # the code of the track.  One that a track's graph reads too has the
+        # sound (a buffer late), and nothing is said.  +center+ is the
+        # value the line itself gave knob +k+, if it did.
+        def say_silent_taps(k, cable, center)
+          # (a take that replays the line said so when it was typed; and
+          # nothing is written while audio waits)
+          return if Session.context&.replaying? || (realtime? && render_lock_owned?)
+
+          source = GraphNode.climb_tee_tree(cable.origin)
+          taps = [source, *source.graph].grep(GraphNode::BusTap::Channel).map(&:original_source).uniq
+          deaf = taps.reject(&:session)
+          return if deaf.empty?
+
+          deaf -= idle_taps
+          return if deaf.empty?
+
+          names = deaf.map { |t| t.source_name.inspect }.uniq.join(', ')
+          warn "wire #{k.name.inspect} can't hear #{names} yet: in a wire, what reads a track or bus gets silence.  #{heard_line(k, cable, center)}"
+        end
+        private :say_silent_taps
+
+        # The taps read by the code of tracks that have yet to play, which get
+        # the Session's sound as they start.
+        def idle_taps
+          return [] unless @arrangement
+
+          playing = @mutex.synchronize { @players.each_value.map(&:name) }
+          own = @arrangement.tracks.reject { |n, t| playing.include?(n) || Arrangement::InstrumentPatch.entry_of(t.patch) || Arrangement::InstrumentPatch.voice_of(t.patch) }
+          graph_nodes(own.keys.flat_map { |n| Array(@arrangement.idle_graph(n)) }).grep(GraphNode::BusTap::Channel).map(&:original_source)
+        rescue StandardError # (code that doesn't build says so as it plays)
+          []
+        end
+        private :idle_taps
+
+        # What to write so that +cable+'s source is heard (#say_silent_taps).
+        def heard_line(k, cable, center)
+          row = cable.row(k)
+          text = WireText.new([row]) { |node, named| GraphNode::Recipe::RubyWriter.new(node, inputs: named) }
+          base = center || k.cell&.defined
+          code = text.around(row, base.is_a?(Numeric) ? GraphNode::Knob.number(base).to_s : "knob(#{k.name.inspect})") if text.printable?(row)
+          return "A track's own code hears it." if code.nil? || code.include?("\n")
+
+          owner, param = k.name.to_s.split('/', 2)
+          track = @arrangement&.tracks&.[](owner.to_sym)
+          entry = Arrangement::InstrumentPatch.entry_of(track.patch) if track
+          if entry && k.cell&.kind == :panel
+            given = entry.given.empty? ? '' : ".with(#{RubyValue.kwargs(entry.given)})"
+            return "This is heard: track(#{owner.to_sym.inspect}) { |c| #{entry.head_path}#{given}.(c, #{param}: #{code}) }"
+          end
+          return "This is heard, written where the code reads #{k.name.inspect}: #{code}" unless base.is_a?(Numeric)
+
+          "This is heard, written in #{owner.to_sym.inspect}'s code#{" (ruby #{owner.to_sym.inspect} prints it)" if entry} in place of #{GraphNode::Knob.number(k.cell&.defined || base)}: #{code}"
+        rescue StandardError # (a source or setting without Ruby)
+          "A track's own code hears it."
+        end
+        private :heard_line
 
         # A live member-to-member cable (live knobs M4; see
         # GraphNode::Knob::MemberCable): per-note source +word+ (:velocity,
