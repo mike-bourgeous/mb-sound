@@ -54,6 +54,7 @@ require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
 require_relative 'session/rows'
+require_relative 'session/links'
 require_relative 'session/buses'
 require_relative 'session/racks'
 require_relative 'session/slots'
@@ -136,6 +137,7 @@ module MB
       include AudioStatsHooks
       include Warming
       include Rows
+      include Links
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
       include SetClear
@@ -819,10 +821,12 @@ module MB
         # leave sources alone), only when a knob joins one the session has
         # (#adopt_knobs: then walked again).
         found = graph_nodes(nodes)
-        joined = adopt_knobs(nodes, player: name, found: found) # graph documents' knobs and rack knobs join the Session (see Knobs#adopt_knobs)
+        news = {}.compare_by_identity
+        joined = adopt_knobs(nodes, player: name, found: found) { |k| news[k] = true } # graph documents' knobs and rack knobs join the Session (see Knobs#adopt_knobs)
         adopt_slots(found, player: name) # rack slots' names (see Slots#adopt_slots)
         found = graph_nodes(nodes) if knobs_redirected?(joined, found)
         read_by_name(found, container ? container.name : name) # (knobs of other tracks' sounds)
+        wire_joined_voices(container, found, news)
         note_file_readers(found)
         adopt_clocks(playable.nodes) # graph documents' clocks too (see Clocks#adopt_clocks)
         input = MB::Sound::GraphNodeInput.new(nodes)

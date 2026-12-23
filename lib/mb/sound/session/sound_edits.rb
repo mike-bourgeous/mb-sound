@@ -97,7 +97,8 @@ module MB
           raise ArgumentError, "a parameter path is a Symbol like :\"lead/cutoff\" (got #{path.inspect})" unless path.is_a?(Symbol) || path.is_a?(String)
 
           name = Container.normal(path).to_sym
-          k = knob_named(name)
+          # (a track's level or pan nobody has moved yet: Faders)
+          k = knob_named(name) || (strip_knob!(name) if track_strip_knob?(name))
           return k if k
 
           owner, rest = name.to_s.split('/', 2)
@@ -381,6 +382,10 @@ module MB
           if (copies = unison_copies(path))
             return wire_copies(path, copies, source, amount, curve: curve, start_time: start_time)
           end
+          # (a rack's short name, :"dub/cut" with the rack in two tracks: each)
+          if (uses = racks.group_members(path))
+            return wire_uses(path, uses.map(&:name)) { |name| wire_param(name, source, amount, curve: curve, start_time: start_time) }
+          end
           if source.is_a?(MIDI::Param::CC) # (`cc(1)`: the track's own controller, as :cc1)
             raise ArgumentError, "wire #{path.inspect}: the amount says how far cc(#{source.number}) moves it, not a range (wire #{path.inspect}, cc(#{source.number}), 1.oct)" unless source.spec.range == (0.0..1.0)
 
@@ -524,7 +529,9 @@ module MB
           had = knob_named(Name.join(k.name, "#{cname}.amount"))
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
           cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k), builds: cable_builds(k))
-          if cable.prepare!(locked: method(:with_render_lock)) == 0
+          # (a set's line for a knob of the set's or a rack's, whose voices may be
+          # built only as their track starts: each is wired then)
+          if cable.prepare!(locked: method(:with_render_lock)) == 0 && !(loaded && k.sound.nil?)
             forget_knobs([amount_knob.name]) if amount_knob && !had
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
           end
@@ -595,7 +602,9 @@ module MB
             kept.respec(param: param)
           end
           c = change(:wire_param, k.name, start_time, data: data, knob: k) { |_t|
-            k.add_cable(cable) # (first: refused, it leaves the amount alone)
+            # (first: refused, it leaves the amount alone; redo! of a line that
+            # waits for its bar has put it back already)
+            k.add_cable(cable) unless k.cables.any? { |c| c.equal?(cable) }
             kept.set(amount, frame: @landing_frame || @frame, smooth: 0) if param # (from its first sample, as a new cable's)
           }
           c.cable = cable if c.is_a?(Changes::Change)
@@ -627,8 +636,10 @@ module MB
         # cable, computed for nobody.
         def prune_cable_voices(name)
           prefix = "#{name}/"
-          waiting = knobs.each_value.flat_map { |k| k.name.to_s.start_with?(prefix) ? k.waiting_cables : [] }
-          list = (track_cables(name).map(&:last) + waiting).uniq(&:__id__).select(&:member?)
+          # (and those of the set's and racks' knobs, which its voices may read)
+          shared = knobs.each_value.select { |k| k.sound.nil? }
+          waiting = knobs.each_value.flat_map { |k| k.name.to_s.start_with?(prefix) || k.sound.nil? ? k.waiting_cables : [] }
+          list = (track_cables(name).map(&:last) + shared.flat_map(&:cables) + waiting).uniq(&:__id__).select(&:member?)
           return if list.empty?
 
           held = held_synths
@@ -665,32 +676,30 @@ module MB
         # track not started yet, in the build that shows it,
         # Arrangement#idle_graph: its first real build is wired as it builds).
         def member_lanes(k)
-          owner = k.name.to_s.split('/', 2).first.to_sym
           ->() {
-            c = k.sound || sound_container(owner)
-            next [] unless c
-
             out = []
             held = held_synths
-            synths = c.synths.select { |syn| held.key?(syn) }
-            if synths.empty? && (g = @arrangement&.idle_graph(owner))
-              shown = graph_nodes(Array(g.respond_to?(:outputs) && !g.respond_to?(:sample) ? g.outputs : g)).to_h { |n| [n.__id__, true] }
-              synths = c.synths.select { |syn| shown.key?(syn.__id__) }
-            end
-            synths.each do |syn|
-              graphs = syn.lane_graphs or next
-              graphs.each_with_index do |g, idx|
-                g.each do |node|
-                  # (a voice built with cables on: their map nodes read the
-                  # knob for them, the voice's own parameter is a root below)
-                  next if !node.is_a?(GraphNode::Declared) || (node.is_a?(GraphNode::MapNode) && node.live_cable)
-                  next unless syn.reads?(idx, node)
+            sounds_reading(k).each do |c|
+              synths = c.synths.select { |syn| held.key?(syn) }
+              if synths.empty? && (g = @arrangement&.idle_graph(c.name))
+                shown = graph_nodes(Array(g.respond_to?(:outputs) && !g.respond_to?(:sample) ? g.outputs : g)).to_h { |n| [n.__id__, true] }
+                synths = c.synths.select { |syn| shown.key?(syn.__id__) }
+              end
+              synths.each do |syn|
+                graphs = syn.lane_graphs or next
+                graphs.each_with_index do |g, idx|
+                  g.each do |node|
+                    # (a voice built with cables on: their map nodes read the
+                    # knob for them, the voice's own parameter is a root below)
+                    next if !node.is_a?(GraphNode::Declared) || (node.is_a?(GraphNode::MapNode) && node.live_cable)
+                    next unless syn.reads?(idx, node)
 
-                  node.declared.each do |pname, d|
-                    next if d.option? || !d.writer
-                    next unless reads_knob?(node.declared_value(pname), k)
+                    node.declared.each do |pname, d|
+                      next if d.option? || !d.writer
+                      next unless reads_knob?(node.declared_value(pname), k)
 
-                    out << [node, pname, syn.lanes[idx], syn.sample_rate, syn]
+                      out << [node, pname, syn.lanes[idx], syn.sample_rate, syn]
+                    end
                   end
                 end
               end
@@ -699,6 +708,69 @@ module MB
             out.uniq { |node, pname, *_| [node.__id__, pname] }
           }
         end
+
+        # When a `wire` or `unwire` line with launch point +point+ lands (whole
+        # notes), or +time+ (a scheduled block's, nil for now) without one.
+        def wire_time(point, time) = point.given? ? launch_time(point, [], default: nil) : time
+
+        # The cables that +path+ names by a rack's short name (:"dub/cut/lfo" with
+        # the rack in two tracks), by their own; nil for any other path.
+        def use_cables(path)
+          base, _, leaf = path.to_s.rpartition('/')
+          uses = base.empty? ? nil : racks.group_members(base.to_sym) or return nil
+          names = uses.select { |k| k.cable(leaf) }.map { |k| Name.join(k.name, leaf) }
+          names.empty? ? nil : names
+        end
+
+        # The amounts' knobs that +name+ names so (:"dub/cut/lfo.amount"), or nil.
+        def use_amounts(name)
+          return nil unless name.to_s.end_with?('.amount')
+
+          base, _, leaf = name.to_s.delete_suffix('.amount').rpartition('/')
+          uses = base.empty? ? nil : racks.group_members(base.to_sym)
+          found = (uses || []).filter_map { |k| k.cable(leaf)&.amount }.grep(GraphNode::Knob)
+          # (one that has this very name, back by an undo from before the rack's
+          # second use: the knob itself)
+          found.empty? || found.any? { |a| a.name.to_s == name.to_s } ? nil : found
+        end
+
+        # Runs the block for each use of a rack that short name +path+ stands
+        # for, as one undo step; what can't take it is said, and raised where
+        # none can.  Returns what the block gave for the others.
+        def wire_uses(path, names, word = 'wire')
+          refused = []
+          each = lambda do |n|
+            yield n
+          rescue ArgumentError => e
+            refused << e
+            nil
+          end
+          done = command("#{word} #{path.inspect}") { names.filter_map(&each) }.first
+          raise refused[0] if done.empty?
+
+          refused.each { |e| warn e.message }
+          done
+        end
+
+        # Voices of a graph about to play whose parameters read knobs that only
+        # now joined the Session (a rack's, #adopt_knobs) get the per-note
+        # cables those have; a voice's other knobs had theirs as it was built.
+        # +joined+: { knob => true }.
+        def wire_joined_voices(container, found, joined)
+          return if container.nil? || joined.each_key.none? { |k| (k.cables + k.waiting_cables).any?(&:member?) }
+
+          found.grep(MB::Sound::Synth).uniq(&:__id__).each do |syn|
+            syn.lane_graphs&.each_with_index { |g, idx| container.wire_member_cables(syn, idx, g.to_a, only: joined) }
+          end
+        end
+
+        # The sounds whose voices may read knob +k+: its own, or every one for a
+        # knob of the set's or of a rack's (`knob(:cut)` in any track's voice).
+        def sounds_reading(k)
+          own = k.sound || sound_container(k.name.to_s.split('/', 2).first.to_sym)
+          own ? [own] : @containers_lock.synchronize { @containers.values }
+        end
+        private :sounds_reading
 
         # True for a value that is knob +k+'s reader, or a live cable's map node
         # around it, also of a cable that is in no list of +k+'s any more.
@@ -714,8 +786,7 @@ module MB
         # cable that lands late looks for voices again only when one came
         # (MemberCable#attach!).
         def cable_builds(k)
-          owner = k.name.to_s.split('/', 2).first.to_sym
-          -> { (k.sound || sound_container(owner))&.synths&.map(&:__id__) || [] }
+          -> { sounds_reading(k).flat_map { |c| c.synths.map(&:__id__) } }
         end
 
         # Takes every live cable knob +k+ has, or will have by +start_time+,
@@ -737,6 +808,9 @@ module MB
         # naming the cables there are.
         def unwire_param(path, start_time: nil)
           return remove_send(path, start_time: start_time) if send_name?(path)
+          if (uses = use_cables(path))
+            return wire_uses(path, uses, 'unwire') { |name| unwire_param(name, start_time: start_time) }
+          end
 
           if (cables = copies_cables(path))
             return command("unwire #{path.inspect}") { cables.map { |c| unwire_param(c, start_time: start_time) } }
@@ -772,6 +846,9 @@ module MB
         # line saying what it did, or raises naming the cables there are.
         def cable_on(path, on, at: nil, start_time: nil)
           return send_on(path, on, at: at, start_time: start_time) if send_name?(path)
+          if (uses = use_cables(path))
+            return wire_uses(path, uses, on ? 'unmute' : 'mute') { |name| cable_on(name, on, at: at, start_time: start_time) }.join("\n")
+          end
 
           time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
           k, cb, cname = cable_at(path, by: landing_by(time))
@@ -804,6 +881,9 @@ module MB
         # where +path+ names no parameter with cables, or a cable.
         def cables_of(path)
           name = Container.normal(path).to_sym
+          if (uses = racks.group_members(name))
+            return uses.flat_map { |k| cables_of(k.name) || [] }.then { |list| list.empty? ? nil : list }
+          end
           k = knob_named(name) || ((e = path_ending(name)) && knob_named(e)) or return nil
           k.cables.empty? ? nil : k.cables.reverse.map { |c| Name.join(k.name, c.name) }
         end

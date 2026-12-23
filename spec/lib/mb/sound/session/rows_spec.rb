@@ -167,7 +167,7 @@ RSpec.describe(MB::Sound::Session::Rows, :aggregate_failures) do
       run(s) { feed :one, :two, -6.db; mute :'a>two'; knob :'a>one', range: 0.0..2.0 }
       left(s, 19_200)
       text = MB::Sound::GraphIO.dump(s.arrangement)
-      expect(text).to match(/^graph 41,/)
+      expect(text).to match(/^graph \d+,/)
       expect(text).to include("feed :one, :two, -6.db\nmute :\"a>two\"\n")
       expect(text).to match(/^knob :"a>one", .*0\.0\.\.2\.0/)
       expect(text).not_to match(/^knob :"a>two"/)

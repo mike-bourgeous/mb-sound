@@ -290,6 +290,7 @@ module MB
         38 => :builder_paths,
         39 => :saved_binds,
         41 => :send_rows, # (40 is gen-harmony-2's)
+        42 => :links,
       }.freeze
       FORMAT = FORMATS.keys.max
 

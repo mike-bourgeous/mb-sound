@@ -1034,7 +1034,10 @@ module MB
         # (the user's: a set document's knob lines while it loads, and
         # knobs that follow a MIDI controller, learned, bound, or waiting
         # to learn; take-friction-3)
-        kept = ->(kn) { read.include?(kn) || TrackKnobs.owned?(kn) || controlled?(@session.knob_named(kn)) }
+        # (a rack's: the build's own aren't named after their use yet)
+        uses = rack_uses_in(graph)
+        in_rack = ->(k) { !uses.empty? && (use = @session.racks.use_of(k)) && uses.include?(use) }
+        kept = ->(kn) { read.include?(kn) || in_rack.(@session.knob_named(kn)) || TrackKnobs.owned?(kn) || controlled?(@session.knob_named(kn)) }
         # (a live cable's amount rides on the knob the cable moves: kept
         # while that knob is, for a cable that waits for its bar too; live
         # knobs M1a)
@@ -1061,6 +1064,14 @@ module MB
       # True if knob +k+ follows a MIDI controller (learned, bound, or
       # declared) or is waiting to learn one.
       def controlled?(k) = !k.nil? && (!k.cc.nil? || k.learning?)
+
+      # The rack knobs that +graph+ reads, as [rack name, short name].
+      def rack_uses_in(graph)
+        LiteralBinding.nodes(Array(graph)).filter_map { |n|
+          k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
+          [k.rack_knob.rack_name, k.rack_knob.knob] if k.is_a?(GraphNode::Knob) && k.rack_knob&.rack_name
+        }.uniq
+      end
 
       # The names of the Session knobs read by +nodes+ and the graphs
       # behind them.

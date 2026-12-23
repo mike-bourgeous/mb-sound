@@ -552,7 +552,8 @@ module MB
         # again) takes the knob's new range and curve.  Knobs with
         # +follow:+ start following their Session knob when they join.
         # +found+ is the graph's nodes when listed already
-        # (Session#graph_nodes).
+        # (Session#graph_nodes).  Yields each Session knob that the graph's own
+        # knob joined now (not those it read already).
         def adopt_knobs(sound, player: nil, found: nil)
           found ||= to_nodes(sound).flat_map { |n| [n, *n.graph] }
           readers = found.grep(GraphNode::Knob::Reader)
@@ -563,7 +564,7 @@ module MB
           rack_knob_keys = {}.compare_by_identity
           unless rack_knobs.empty?
             prune_rack_knobs
-            names, renames = racks.instance_knob_names(rack_knobs, player)
+            names, renames = racks.instance_knob_names(rack_knobs, player) { |n| knob_named(n) }
             renames.each { |k, name| k.is_a?(GraphNode::Slot) ? rename_slot(k, name) : rename_knob(k, name) } # (a rack's slots share its keys: see Slots)
             names.each { |k, (name, rack, key)|
               k.respec(name: name)
@@ -612,6 +613,7 @@ module MB
               joined[k.name] = k
               fresh << k
             end
+            yield joined[k.name] if block_given?
             if (rk = rack_knob_keys[k]) && joined[k.name]
               group = racks.knob_joined(rk[0], rk[1], k.rack_knob.knob, joined[k.name])
               @names.claim(group, :knob_group) if group
@@ -639,6 +641,8 @@ module MB
         # are forgotten.
         def prune_rack_knobs
           gone, groups, slots = racks.prune_knob_instances { |player| player_around?(player) }
+          # (with the amounts of their cables)
+          gone += gone.flat_map { |k| cable_amounts(k.cables) }.filter_map { |n| knob_named(n) }
           gone.each do |k|
             removed = @knob_lock.synchronize { (@knob_generation += 1; @knobs.delete(k.name)) if @knobs[k.name].equal?(k) }
             @names.release(k.name) if removed
@@ -722,6 +726,14 @@ module MB
             k.respec(name: name)
           }
           @names.release(old) unless k.sound
+          # (its cables' amounts are named after it, those of a cable that waits
+          # for its bar too; one renamed takes its own cables' along)
+          knobs.each_value.select { |a| a.name.to_s.start_with?("#{old}/") && a.name.to_s.end_with?('.amount') }.each { |a|
+            next unless a.name.to_s.start_with?("#{old}/")
+
+            to = Name.join(name, a.name.to_s.delete_prefix("#{old}/"))
+            rename_knob(a, to, quiet: true) unless knob_named(to)
+          }
           puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live? && !quiet
         end
 
@@ -775,7 +787,7 @@ module MB
           # its sound gone since or not)
           hand = Session.context&.hand == :heard && @render_lock.synchronize { @knob_gestures[name] }&.knob
           name = control_name(name) unless hand
-          if !hand && name.is_a?(Symbol) && (members = racks.group_members(name))
+          if !hand && name.is_a?(Symbol) && (members = racks.group_members(name) || use_amounts(name))
             offset = binding.local_variable_get(:in)
             return members.map { |k| turn(k.name, value, at: at, on: on, in: offset, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: start_time, **keys) }
           end
@@ -1047,9 +1059,18 @@ module MB
             # (a send that follows a knob goes on following it: `recall` would
             # cut it loose)
             list = list.reject { |n, k| k.state_at(frame)[0] == :follow && send_named(n) } unless only
+            list = list.reject { |_, k| link_of(k) } # (it goes where its leader goes)
             values = list.transform_values { |k| st = k.state_at(frame); st[0] == :follow ? k.value : st[1] }
             @knob_lock.synchronize { @snapshots[name] = values.freeze }
           }
+        end
+
+        # The names of the knobs at +path+: a track's, a section's, or the one
+        # parameter it names (`snap :"pad/filter", :dark`).
+        def path_knobs(path)
+          raise ArgumentError, "a path is a Symbol like :\"pad/filter\" (got #{path.inspect})" unless path.is_a?(Symbol) || path.is_a?(String)
+          list = section_knobs(path)
+          list.empty? ? [section_or_param!(path.to_sym).name] : list.values.map(&:name).uniq
         end
 
         # The snapshots (a Hash from name to a Hash of knob values).
@@ -1070,6 +1091,8 @@ module MB
           names.map { |n|
             k = knob!(n)
             knob_change(k, time, { recall: name, over: over }.compact) { |kn, frame, t|
+              next if link_of(kn) # (linked since: its leader is recalled)
+
               v = snapshot_value(name, kn)
               apply_turn(kn, v, frame, t, over: over, curve: curve, smooth: smooth) unless v.nil?
             }
@@ -1100,6 +1123,8 @@ module MB
             k = knob!(n)
 
             knob_change(k, time, { xfade: [a, b], amount: source.is_a?(Numeric) ? source : GraphNode::Knob.label_of(source), over: over }.compact) { |kn, frame, t|
+              next if link_of(kn)
+
               va = snapshot_value(a, kn) || kn.value
               vb = snapshot_value(b, kn) || kn.value
               if source.is_a?(Numeric)

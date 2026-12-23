@@ -339,7 +339,8 @@ module MB
         # the timeline position alone (tempo LFOs, constants, their sums
         # and products: MIDI::Param::Graph), counted from +time+, so
         # #value_at can answer any position exactly (beats-timing-1).
-        Follow = Struct.new(:start, :source, :map, :timeline_nodes, :label, :time, :pure)
+        # +knobs+ are the knobs that the source reads (#follows_me?).
+        Follow = Struct.new(:start, :source, :map, :timeline_nodes, :label, :time, :pure, :knobs)
 
         # A MIDI controller move landing on frame +start+: +position+ (0..1)
         # from controller +cc+.
@@ -873,6 +874,8 @@ module MB
           @cell = nil
           @cable_amount = nil # (set at birth like the rest: a knob's shapes stay few)
           @cables = nil
+          # (set as cables come, a controller is learned, the first mix is
+          # rendered: named here so every knob has one shape)
           @cables_wired = 0 # (Cable#wired of the last)
           @waiting_cables = nil
           @cable_bufs = nil
@@ -1001,23 +1004,19 @@ module MB
           @spec.name
         end
 
-        # Baseline plus modulation (racks R2, proposal 2.6): a node whose
-        # value is this knob's moved by +source+ (a node, usually -1..1, such
-        # as an LFO) times +depth+ in fractions of the knob's range, in the
-        # knob's own scale (octaves for +curve: :exp+ knobs), limited to the
-        # range.  Turning the knob moves the center of the modulation
-        # instead of fighting it.
-        #
-        #     cut = knob(:cut, (100.hz..8000.hz).at(800.hz))
-        #     sig.lp4(cut.mod(0.2.hz.lfo, depth: 0.2))   # +-20% of the range around the knob
+        # What takes and sets from before live knobs M6 say for a cable around
+        # the knob: `source.around(knob, amount)`, which this makes (and prints
+        # as), with +depth+ a fraction of the knob's range in its own scale
+        # (octaves for an :exp knob), kept within the range.  Write `around`, or
+        # `wire :cut, 0.2.hz.lfo, 1.oct`, whose amount turns.
         def mod(source, depth: 0.25)
           raise ArgumentError, "mod needs a graph node to modulate by (got #{source.inspect})" unless source.respond_to?(:sample)
           raise ArgumentError, "depth: must be a number (got #{depth.inspect})" unless depth.is_a?(Numeric) && depth.real?
 
-          Recipe.call(self, :mod, [source], { depth: depth }, nil) { |_|
-            moved = @spec.scale.shift(get_sampler, source, depth)
-            @spec.clamp? ? moved.aclip(range.begin, range.end) : moved
-          }
+          lo, hi = range.begin, range.end
+          amount = @spec.scale.exp? ? (depth * Math.log2(hi / lo)).oct : depth.to_f * (hi - lo)
+          moved = source.around(self, amount)
+          @spec.clamp? ? moved.aclip(lo, hi) : moved
         end
 
         # Joins +session+ (Session::Knobs#adopt_knobs): a standalone knob,
@@ -1627,12 +1626,13 @@ module MB
           source = node.get_sampler
           nodes = [node, *(node.respond_to?(:graph) ? node.graph : [])]
           @session&.read_by_name([source, *nodes].uniq(&:__id__))
+          read = nodes.filter_map { |n| n.is_a?(Reader) ? n.knob : (n if n.is_a?(Knob)) }.uniq(&:__id__)
           nodes = nodes.grep(Sequence::TimelineNode).uniq
           if transport
             nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
-          add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure))
+          add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure, read))
         end
 
         # True if +node+'s value is a function of the timeline position
@@ -1919,6 +1919,10 @@ module MB
               # frame, not the span's: a follow landing inside a span read
               # its source up to a buffer early; fix-batch27-1110)
               v = f != frame && @session&.knob_frame ? @session.with_knob_frame(f) { follow_values(seg, n) } : follow_values(seg, n)
+              if v.is_a?(Float) && n == count # (linked to a knob that holds: a number, as that one's)
+                @next_frame = frame + count
+                return @value = v
+              end
               out[pos...stop] = v unless v.is_a?(Numo::SFloat) && MB::Sound::Kernels.copy_range(out, pos, v, 0, n)
               @value = out[stop - 1]
             end
@@ -1942,6 +1946,22 @@ module MB
           buf
         end
 
+        # True if a knob that +seg+ reads follows this one, by itself or through
+        # others, on the frame where +seg+ starts.
+        def follows_me?(seg)
+          todo = seg.knobs.to_a.dup
+          seen = {}.compare_by_identity
+          while (k = todo.pop)
+            return true if k.equal?(self)
+            next if seen[k]
+
+            seen[k] = true
+            mode, f = k.state_at(seg.start)
+            todo.concat(f.knobs.to_a) if mode == :follow
+          end
+          false
+        end
+
         # Starts +seg+ (from the pending list) on its frame.
         def begin_segment(seg)
           if seg.is_a?(Move)
@@ -1949,6 +1969,13 @@ module MB
             return if seg.nil?
           end
 
+          if seg.is_a?(Follow) && follows_me?(seg)
+            # (rendering it would wait for itself: the audio stopped.  Checked
+            # here, where all that lands on this frame is in: a scene may turn
+            # a link around)
+            warn "Knob #{name.inspect} can't follow #{seg.label}, which follows it; it stays at #{typed_text(@value)}"
+            seg = Hold.new(seg.start, @value)
+          end
           seg.from ||= @value if seg.is_a?(Ramp)
           @value = seg.value if seg.is_a?(Hold)
           @segment = seg
@@ -2015,7 +2042,8 @@ module MB
         end
 
         # +n+ frames of the followed node (holding its last value once it
-        # ends), limited to the range or through the Follow's map.
+        # ends), limited to the range or through the Follow's map; a Float where
+        # a link's leader holds one number.
         def follow_values(seg, n)
           buf = seg.source.sample(n)
           if buf.nil? || buf.empty?
@@ -2028,7 +2056,10 @@ module MB
             last = buf[-1]
             buf = buf.concatenate(buf.class.new(n - buf.length).fill(last))
           end
-          return seg.map.call(Numo::DFloat.cast(buf)) if seg.map
+          if seg.map
+            held = seg.source.held_value if seg.map.is_a?(Session::Links::Link) && seg.source.respond_to?(:held_value)
+            return held ? seg.map.number(held) : seg.map.call(Numo::DFloat.cast(buf))
+          end
           return buf unless @spec.clamp?
 
           # (inside the range already, as a followed knob or LFO usually

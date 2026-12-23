@@ -375,7 +375,12 @@ module MB
             # (those prepared for a landing to come: #prepare_more)
             left = @lock.synchronize {
               keep, gone = (@prepared || []).partition { |l| yield l }
-              @prepared = keep unless gone.empty?
+              unless gone.empty?
+                @prepared = keep
+                # (undo may bring those voices back before it lands: it looks again)
+                @again = true
+                @builds = nil
+              end
               gone
             }
             left.each { |l| l.amount.release! }

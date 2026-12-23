@@ -238,7 +238,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 
 ### Perform
 
-- `:knobs` Knobs and snapshots: knob knobs turn snap snaps recall xfade learn unlearn assign unassign smooth_gesture
+- `:knobs` Knobs and snapshots: knob knobs turn link snap snaps recall xfade learn unlearn assign unassign smooth_gesture
 - `:mixing` Levels, mute, solo, master: level pan key_level mute unmute solo unsolo mutes master master_gain monitor_gain
 - `:mastering` Mastering presets and loudness targets: masters master render
 - `:buses` Buses, sends, sidechains: bus buses feed routes sidechain sidechains
