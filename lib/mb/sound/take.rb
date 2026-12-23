@@ -946,6 +946,9 @@ module MB
           # (console lines count MIDI channels from 1; takes saved before
           # midi-one-based-1 don't say so, and replay counting from 0)
           midi_one_based: true,
+          # (where the drive of an lp4 that doesn't say sits; takes saved
+          # before 2026-12-23 don't say so, and replay with :input)
+          drive_mode: s.drive_mode || Filter::FourPole::DEFAULT_DRIVE_MODE,
           rng: [Marshal.dump(MB::Sound::Internal.root_rng)].pack('m0'),
           time: Time.now.strftime('%Y-%m-%d %H:%M:%S'),
         }.tap { |h|

@@ -232,6 +232,16 @@ module MB
       # routes (Container#legacy!, Loader#legacy_paths), so they save again
       # in the new form.
       #
+      # Format 41 (filter-drive-output-1, 2026-12-23; the maintainer: "I
+      # want the positive drive arrangement for both diode and lp4 (the
+      # output instead of input)"; 38-40 are taken by branches not merged
+      # yet): the drive of lp4 and the diode saturates after the filter
+      # unless given `drive_mode:`, so they print `drive_mode: :input` when
+      # they keep it before the filter; older documents' calls with a drive
+      # and no drive_mode: load with `drive_mode: :input`, and older sets'
+      # tracks keep it for the library sounds on them
+      # (Loader#old_drive_arguments, Session::Container#drive_mode).
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -272,6 +282,7 @@ module MB
         35 => :set_captures,
         36 => :playing_state,
         37 => :route_paths,
+        41 => :drive_after_filter,
       }.freeze
       FORMAT = FORMATS.keys.max
 

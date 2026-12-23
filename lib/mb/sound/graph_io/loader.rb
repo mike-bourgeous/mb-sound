@@ -191,6 +191,11 @@ module MB
           # note to its end (documents before format 24, when it had no
           # release; see #old_release_arguments)
           @old_release = false
+          # Whether an lp4's or diode's drive without drive_mode: sits
+          # before the filter (documents before format 41, when :input was
+          # the default; see #old_drive_arguments)
+          @old_drive = false
+          @old_drive_lines = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -413,6 +418,7 @@ module MB
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
             bind_params
+            @old_drive_lines = @old_drive && drive_lines?(body)
             legacy_tracks(body) if @legacy_paths
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
@@ -422,7 +428,7 @@ module MB
             # Graphs built here (graph tracks, clips' sums) keep the
             # first-input endings of documents before format 4 (patches:
             # see #build_proc)
-            run = -> {
+            load = -> {
               body.each do |s|
                 if s.is_a?(Prism::LocalVariableWriteNode)
                   eval_node(s, scope)
@@ -437,6 +443,10 @@ module MB
             # this load drops one or moves it to an instrument's value;
             # take-friction-3, Arrangement::TrackKnobs.owning)
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
+            # (and before format 41 a library sound's lp4 keeps its drive
+            # before the filter, on a track for every later build too:
+            # Arrangement#take_drive_mode)
+            run = @old_drive ? -> { Filter::FourPole.with_drive_mode(:input, &load) } : load
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
             legacy_osc_levels if @legacy_paths
           end
@@ -466,6 +476,12 @@ module MB
             @session.turn(l2, v, smooth: 0)
             @session.forget_knobs([name])
           end
+        end
+
+        # Whether the set moves any filter's inner drive (a line naming
+        # :"lead/filter/drive"; see #old_drive_arguments).
+        def drive_lines?(body)
+          @document.params.each_key.any? { |n| n.to_s.end_with?('/drive') } || body.any? { |s| s.slice.match?(%r{/drive\b}) }
         end
 
         # Marks every track's container of a set before format 37 as
@@ -678,6 +694,7 @@ module MB
               @old_ends = !GraphIO.since?(version, :voice_ends)
               @old_dc = !GraphIO.since?(version, :sf2_dc)
               @old_release = !GraphIO.since?(version, :sample_release)
+              @old_drive = !GraphIO.since?(version, :drive_after_filter)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -1556,6 +1573,7 @@ module MB
           kwargs = old_ends_arguments(receiver, name, args, kwargs) if @old_ends
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
+          kwargs = old_drive_arguments(name, kwargs) if @old_drive
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
@@ -1643,6 +1661,19 @@ module MB
           return kwargs unless name == :instrument && receiver.is_a?(Sample) && !kwargs.key?(:one_shot) && !kwargs.key?(:release)
           kwargs.merge(one_shot: true)
         end
+
+        # Keywords for an lp4 or diode call in a document older than format
+        # 41, when a drive saturated before the filter unless given a
+        # `drive_mode:`: `drive_mode: :input` where it gave none and has a
+        # drive (so it plays as it did, and saves again with it).  In a set
+        # whose lines turn, wire, or assign some filter's inner drive, every
+        # such call gets it; without a drive the modes sound alike.
+        def old_drive_arguments(name, kwargs)
+          return kwargs if !OLD_DRIVE_CALLS.include?(name) || kwargs[:drive_mode]
+          return kwargs unless kwargs[:drive] || kwargs[:self_oscillate] || @old_drive_lines
+          kwargs.merge(drive_mode: :input)
+        end
+        OLD_DRIVE_CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder].freeze
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
         # in a document older than format 17, when :hot's softclipper sat at
