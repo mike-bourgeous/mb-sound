@@ -867,6 +867,10 @@ module MB
           @cell = nil
           @cable_amount = nil # (set at birth like the rest: a knob's shapes stay few)
           @cables = nil
+          @waiting_cables = nil
+          @cable_bufs = nil
+          @cable_flip = nil
+          @cable_views = nil
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
