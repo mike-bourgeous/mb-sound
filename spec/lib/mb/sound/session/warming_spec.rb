@@ -192,12 +192,12 @@ RSpec.describe(MB::Sound::Session::Warming) do
     s&.close
   end
 
-  it 'starts a warm-up that is expected to end while its block would wait for it' do
+  it 'starts a warm-up that leaves its block as long again as the last one took, a given-up one not counted' do
     s = new_session(true)
     s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 800.0, result: :played, reason: nil))
     s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 5000.0, result: :late, reason: nil))
-    # (1 s and 1.1 s left, of which a block keeps 0.25 s: 2 whole notes are 4 s)
-    { 1/2r => :skipped, 11/20r => :played }.each do |time, result|
+    # (1.5 s and 1.7 s left: 2 whole notes are 4 s)
+    { 3/4r => :skipped, 17/20r => :played }.each do |time, result|
       MB::Sound::Session.with_context(session: s, time: s.transport.position + time) { s.add(330.hz.triangle.at(0.01).lp4(900), name: :a) }
       expect(s.warmed.last).to have_attributes(name: :a, result: result)
     end

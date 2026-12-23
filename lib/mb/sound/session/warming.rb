@@ -735,8 +735,16 @@ module MB
           clips.length == 1 ? GraphIO.load(text, inputs: { midi: clips[0] }) : nil
         end
 
+        # The least time a scheduled block's warm-up must leave before
+        # the block's time, as a multiple of the last warm-up of its kind
+        # (else it is skipped: a late block lands its changes late).  The
+        # rest is for what the block still builds after it: a warm-up let
+        # start whenever it was expected to end in time left 0.25 s, and a
+        # scene of five tracks lost two (review of warm-wait-1).
+        WARM_MARGIN = 2
+
         # The time a warm-up of a kind not done yet is expected to take
-        # (seconds; see #warm_estimate).
+        # (seconds; see WARM_MARGIN).
         WARM_GUESS = 0.5
 
         # Runs a warm-up of +kind+ for +name+ (see Warming), whose change
@@ -764,7 +772,7 @@ module MB
             why =
               if warm_given_up?
                 'its block had gone on without an earlier one'
-              elsif left - warm_landing(left) < warm_estimate(kind) # (as long as #join_in_time would wait)
+              elsif left < WARM_MARGIN * warm_estimate(kind)
                 format('%.2f s before the block\'s time', left)
               end
             return note_warm(Warm.new(kind: kind, name: name, ms: 0.0, result: :skipped, reason: why)) if why
