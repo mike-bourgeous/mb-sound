@@ -1568,9 +1568,10 @@ module MB
         any = false
         data = (@lane_data ||= Array.new(@lanes.length))
         shared = @shared_inputs
-        shared&.begin_block(count)
-        update_skippable if @lane_groups&.check
+        groups = @lane_groups
         begin
+          update_skippable if groups&.begin_block(count)
+          shared&.begin_block(count)
           idx = 0
           while idx < @lanes.length
             data[idx] = sample_lane(idx, count)
@@ -1579,6 +1580,7 @@ module MB
           end
         ensure
           shared&.end_block
+          groups&.end_block
         end
         @skip_position += count
         @time_frames += count

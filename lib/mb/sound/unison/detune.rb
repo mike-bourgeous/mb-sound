@@ -182,7 +182,7 @@ module MB
           @plan_member = nil
           @plan_region = nil
           @plan_observed = nil
-          @plan_handoff = nil
+          @plan_kept = nil
           @plan_restart = nil
           @plan_excluded = nil
 
@@ -239,12 +239,8 @@ module MB
         def plan_frame(count)
           unless @plan_bypass
             # A frame a lane group computed for this node's replaced region
-            # (see Plan::LaneGroup#hand_off)
-            if (handoff = @plan_handoff)
-              @plan_handoff = nil
-              buf = handoff[0].take_handoff(handoff[1], count)
-              return handoff[1].block_frame(buf) unless buf.equal?(Plan::LaneGroup::NO_HANDOFF)
-            end
+            # (see Plan::Kept)
+            return MB::Sound::Plan.take_kept(self, count) { |n| plan_frame(n) } if !@plan_region && @plan_kept&.left?
 
             region = @plan_region
             return region.sample_outputs(count) if region && !region.unfused

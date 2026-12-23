@@ -95,6 +95,30 @@ module MB
         end
 
         class << self
+          # Notes that +reader+ (a BufferAdapter or a Resample) reads
+          # everything above +upstream+ at sizes of its own.  A Tee with
+          # another reader too copies its source's buffer for them: sampling
+          # the source again inside a block overwrites a buffer the other
+          # reader may still hold (`x + x.oversample(2)` read parts of the
+          # next piece, up to 0.5 off).
+          def read_at(reader, upstream)
+            stack = [upstream]
+            seen = {}.compare_by_identity
+            while (n = stack.pop)
+              next if seen[n] || !n.respond_to?(:sources)
+
+              seen[n] = true
+              if n.is_a?(Branch)
+                # (its reader marked everything above it when it was made)
+                next if n.sized_by
+
+                n.sized_by = reader
+              end
+              srcs = n.sources
+              srcs.each_value { |v| v.is_a?(Array) ? stack.concat(v) : stack << v } if srcs.respond_to?(:each_value)
+            end
+          end
+
           # The Branch => true set of branches #pin_rates is pinning on
           # this thread, or nil.
           def rate_pins
@@ -244,6 +268,15 @@ module MB
           # IdleReader until the Tee leaves lockstep for the first time).
           attr_writer :reader
 
+          # The node that reads this branch, maybe through others, at sizes of
+          # its own (a BufferAdapter or a Resample; see Tee.read_at), or nil.
+          attr_reader :sized_by
+
+          def sized_by=(reader)
+            @sized_by = reader
+            @tee.sizes_changed
+          end
+
           # For internal use by Tee: the last shared frame this branch read.
           attr_accessor :frame
 
@@ -279,6 +312,7 @@ module MB
           def initialize(tee, index, reader)
             @owner = tee
             @tee = tee
+            @sized_by = nil
             @index = index
             @reader = reader
             # Where the branch was made, for error messages: one frozen
@@ -550,6 +584,8 @@ module MB
           @buffered = false
           @copying = false
           @views = nil # a FrozenView, made when first needed
+          @sizes_version = nil # (#sizes_differ?)
+          @sizes_differ = false
 
           # The numbers the source held (GraphNode::Held), so a branch knows
           # the number of the buffer it read however it read it: the
@@ -604,6 +640,11 @@ module MB
 
           branch.reader.close
           branch.reader = @cbuf.reader(lag)
+        end
+
+        # For internal use by Branch#sized_by=.
+        def sizes_changed
+          @sizes_version = nil
         end
 
         # For internal use by Branch#destroy.
@@ -765,6 +806,8 @@ module MB
             return
           end
 
+          buf = buf.dup if sizes_differ?
+
           # A frozen source buffer is shared as it is (e.g. Notes nodes'
           # constant buffers, whose identity and generation say they are
           # unchanged); a reused one gets the same reused frozen view with a
@@ -772,6 +815,16 @@ module MB
           @frame_data = buf.frozen? ? buf : (@views ||= FrozenView.new).of(buf)
           @frame_snapshot = buf.to_binary if Tee.shared_check && !@copying
           @frame_held = source_held
+        end
+
+        # True if branches read at sizes of different readers (see
+        # Tee.read_at).
+        def sizes_differ?
+          if @sizes_version != @branch_version
+            @sizes_version = @branch_version
+            @sizes_differ = @branches.any? { |b| !b.sized_by.equal?(@branches[0].sized_by) }
+          end
+          @sizes_differ
         end
 
         # The shared buffer, or a copy for each branch once a Tee has been

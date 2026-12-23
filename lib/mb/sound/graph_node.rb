@@ -121,7 +121,7 @@ module MB
         :@node_type_name, :@graph_node_name, :@named, :@carried_meta, :@graph_recipe, :@graph_bundle, :@graph_io_document,
         :@channel_group, :@internal_tee, :@feedback_sources, :@handled_spies,
         :@plan_bypass, :@plan_installations, :@plan_member, :@plan_region,
-        :@plan_observed, :@plan_handoff, :@plan_restart, :@plan_excluded
+        :@plan_observed, :@plan_kept, :@plan_restart, :@plan_excluded
       )
 
       # The nodes that carry this node's output channels.  Every node has

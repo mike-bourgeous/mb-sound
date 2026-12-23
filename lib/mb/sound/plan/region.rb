@@ -118,6 +118,9 @@ module MB
           @check_stateful = nil
           @check_before = nil
           @lane_group = nil
+          @kept = Plan.kept(root)
+          @one = [nil]
+          @check_kept = false # (see #prepare)
           @ringing = nil
 
           # A multi-output root (see MultiDescribable): its other outputs'
@@ -149,6 +152,7 @@ module MB
         # Hooks the nodes (see Planned).
         def install
           @installed = true
+          @check_kept = true
           @members.each do |n|
             if n.equal?(@root)
               n.instance_variable_set(:@plan_region, self)
@@ -301,51 +305,63 @@ module MB
         # of a Synth), or nil.
         attr_accessor :lane_group
 
-        # Runs one block (called by the root's Planned hook): through the
-        # region's LaneGroup if it has one, else alone.
+        # Runs one block (called by the root's Planned hook).
         def sample(count)
-          group = @lane_group
-          out = group ? group.sample(self, count) : sample_alone(count)
-          note_ended(out, count)
+          return read(count)&.[](0) if @lane_group || @kept.left? || @kept.pending
+
+          @kept.number = :outside # (a group made later didn't see this read)
+          sample_alone(count)
+        end
+
+        # Every output's next +count+ samples for a multi-output region (see
+        # MultiDescribable; an Array reused each block), or nil once the
+        # region's graph ended.
+        def sample_outputs(count)
+          read(count)
+        end
+
+        # Every output's next +count+ samples: what a lane group computed and
+        # nobody read yet, then this block's group run, then this region run
+        # alone.
+        def read(count)
+          k = @kept
+          told = false
+          k.pending[0].finish(k.pending[1]) if k.pending
+          # (before the block's number is asked: the root's region, maybe a
+          # new one, asks for itself)
+          @installation.rebuild if !k.left? && @installation.stale?
+          return read_alone(count) unless installed? || k.left?
+
+          if (group = @lane_group)
+            block = group.block
+            told = block.told?
+            group.run(self, count) if !k.left? && block.lead?(k, count)
+            k.number = block.current
+          else
+            k.number = :outside
+          end
+          out = k.covers?(count) ? k.take(count) : read_past(k, count)
+          k.ended = out.nil? || out[0].length < count || (k.ended && !told)
           out
         end
 
-        # True once the root's graph ended (gave nil or a short buffer), until
-        # #rejoin_runs: a LaneGroup leaves it out of its runs.  The
-        # installation keeps this by root, so a region a rebuild puts there
-        # knows it.
-        def left_runs?
-          @installation.left_root?(@root)
+        # #read for more than was kept: what is left, then the rest alone.
+        def read_past(k, count)
+          return read_alone(count) unless k.left?
+
+          first = k.take(count).map(&:dup)
+          rest = read_alone(count - first[0].length)
+          rest ? first.each_with_index.map { |b, c| b.concatenate(rest[c]) } : first
         end
 
-        # For internal use: notes whether the root's graph ended with +out+,
-        # its last block of +count+ samples (see #left_runs?).
-        def note_ended(out, count)
-          @installation.note_ended_root(@root, out.nil? || out.length < count)
-        end
+        # A block of this region run by itself, every output.
+        def read_alone(count)
+          # (replaced in this block: its root has another region, or none)
+          return block_frame(root_sample(count)) unless installed?
 
-        # For internal use by LaneGroup: leaves the runs until #rejoin_runs
-        # though the root still sounds.
-        def leave_runs
-          @installation.leave_root(@root)
-        end
-
-        # For internal use by LaneGroup, at a block boundary: a root that
-        # ended and sounds again joins the runs again.
-        def rejoin_runs
-          @installation.rejoin_root(@root)
-        end
-
-        # Runs one block of a multi-output region (see MultiDescribable),
-        # returning every output's buffer (an Array reused each block), or
-        # nil once the region's graph ended: planned, the program's output
-        # and the Op::Output copies; unfused (a fallback, check mode's
-        # reference, a rebuild), the frame the root's own code computed.
-        def sample_outputs(count)
-          # Alternate the program's output buffer too (a lane group does it
-          # itself), as the outputs' readers may share the last frame
-          swap_out! unless @lane_group
-          block_frame(sample(count))
+          # Alternate the output buffers, as the readers may share the last
+          swap_out! if @lane_group || @multi
+          block_frame(sample_alone(count))
         end
 
         # For internal use: every output's buffer (see #sample_outputs) of
@@ -360,6 +376,13 @@ module MB
           frame = @frame
           @frame = nil
           return frame if frame && out && frame[0].equal?(out)
+          unless @multi
+            return nil if out.nil?
+
+            # (reused: what a reader takes is the buffer in it)
+            @one[0] = out
+            return @one
+          end
 
           planned_frame(out)
         end
@@ -392,28 +415,16 @@ module MB
         # region's graph ended).
         #
         # +in_group+: called by a LaneGroup running the block for its
-        # members; returns :skip for a member its replaced region's group
-        # already delivered in this block (see LaneGroup#hand_off).
+        # members; returns :skip if the installation rebuilt (the root's new
+        # region computes the block when it is asked for).
         def prepare(count, in_group: false)
-          # A block a lane group computed for this root's replaced region
-          # (see LaneGroup#hand_off)
-          if (handoff = @root.instance_variable_get(:@plan_handoff))
-            @root.instance_variable_set(:@plan_handoff, nil)
-            buf = handoff[0].take_handoff(handoff[1], count, skip_ok: in_group)
-            return :skip if buf.equal?(LaneGroup::SKIP_BLOCK)
-
-            unless buf.equal?(LaneGroup::NO_HANDOFF)
-              @frame = handoff[1].block_frame(buf) if @multi
-              @result = buf
-              return :done
-            end
-          end
-
           # (an unfused block's frame nobody read: a lane that ended)
           @frame = nil
 
           if @installation.stale?
             @installation.rebuild
+            return :skip if in_group
+
             @result = root_sample(count)
             return :done
           end
@@ -427,6 +438,17 @@ module MB
           if @disabled || count <= 0
             @result = run_unfused(count)
             return :done
+          end
+
+          # A member that was a root when its block was computed, and still
+          # has it: the nodes run themselves and that one gives what it has
+          if @check_kept
+            @check_kept = false
+            if @members.any? { |m| kept_inside?(m) }
+              @check_kept = true
+              @result = run_unfused(count)
+              return :done
+            end
           end
 
           if @recompile
@@ -722,7 +744,8 @@ module MB
           inputs = @inputs
           ops = @input_ops
           params = @params
-          shared = @installation.shared&.buffers
+          shared = @installation.shared
+          shared = nil unless shared&.active?
 
           i = 0
           while i < ops.length
@@ -736,10 +759,10 @@ module MB
             end
 
             handles = op.handles
-            if shared && shared.key?(op.source)
+            if shared && shared.fetch(op.source)
               # Read once for every installation sharing it (a Synth's
               # lanes; see SharedInputs)
-              buf = @installation.shared.read(op.source, op.handles)
+              buf = shared.read(op.source, op.handles, count)
               read << buf
               @via_shared[i] = true
             elsif (direct = @direct[i])
@@ -988,14 +1011,26 @@ module MB
         # installations are put on every branch first, see
         # SharedInputs#guard!).
         def run_unfused(count, replaying: false)
-          @installation.shared&.guard! unless replaying
+          unless replaying
+            # (shared inputs this block hasn't sampled yet: their branches)
+            if (shared = @installation.shared)&.active?
+              @input_ops&.each { |op| shared.fetch(op.source) }
+              shared.guard!
+            end
+          end
           @unfused_blocks += 1
           @unfused = true
-          @members.each { |m| m.instance_variable_set(:@plan_bypass, true) }
+          @members.each { |m| m.instance_variable_set(:@plan_bypass, true) unless @check_kept && kept_inside?(m) }
           root_sample(count)
         ensure
           @unfused = false
           @members.each { |m| m.instance_variable_set(:@plan_bypass, false) }
+        end
+
+        # True if member +node+, not the root, has samples a lane group
+        # computed while it was one.
+        def kept_inside?(node)
+          !node.equal?(@root) && !!node.instance_variable_get(:@plan_kept)&.left?
         end
 
         # Check mode's comparison of a planned block with the unfused

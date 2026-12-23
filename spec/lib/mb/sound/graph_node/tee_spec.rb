@@ -408,4 +408,40 @@ RSpec.describe(MB::Sound::GraphNode::Tee, aggregate_failures: true) do
       end
     end
   end
+
+  # A reader with sizes of its own makes the Tee sample its source again
+  # inside a block, into the buffer the other reader was given and may still
+  # hold: `x + x.oversample(2)` read parts of the next piece.
+  describe 'a sound read at two sizes' do
+    source = -> { (220.hz.saw * 0.5).lp4(900) }
+    {
+      'with_buffer' => ->(a, b) { a * b.with_buffer(200) },
+      'with_buffer behind a gain' => ->(a, b) { a + (b * 0.5).with_buffer(200) },
+      'with_buffer, a filter in between' => ->(a, b) { 110.hz.saw.lp4(a * 300 + 900) * b.with_buffer(200) },
+      'until, cut inside a block' => ->(a, b) { a.until(0.0201) + b * 0.5 },
+      'oversample' => ->(a, b) { a + b.oversample(2) },
+      'oversample, a filter in between' => ->(a, b) { 110.hz.saw.lp4(a * 300 + 900) + b.oversample(4) },
+      'resample' => ->(a, b) { a + b.resample(96000).resample(48000) },
+    }.each do |name, graph|
+      it "gives each reader what a sound of its own would (#{name})" do
+        old = MB::Sound::Plan.enabled
+        [false, true].each do |planned|
+          MB::Sound::Plan.enabled = planned
+          [128, 333].each do |size|
+            shared, separate = [true, false].map { |one|
+              a = source.()
+              # (a second branch keeps the separate one at its own rate too)
+              b = one ? a : source.().tee(2)[0]
+              g = graph.(a, b)
+              MB::Sound::Plan.install(g)
+              Array.new(12) { g.sample(size).to_a }
+            }
+            expect(shared == separate).to eq(true), "blocks of #{size}, plans #{planned}"
+          end
+        end
+      ensure
+        MB::Sound::Plan.enabled = old
+      end
+    end
+  end
 end
