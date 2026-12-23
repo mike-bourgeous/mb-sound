@@ -445,6 +445,39 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       end
     end
 
+    # The same with the tracks sent to a bus by lines among the others.
+    def routed_walk(seed, sizes)
+      w = ClipAndHands::Walk.new(Random.new(seed), routes: true)
+      s = new_session(channels: 4)
+      err = $stderr
+      $stderr = StringIO.new
+      levels = []
+      out = w.play(s, sizes: sizes, binding: b) {
+        problems = s.arrangement.arm_problems + s.arrangement.copy_problems
+        raise problems.inspect unless problems.empty?
+        levels << ClipAndHands.send_levels(s)
+      }
+      [ClipAndHands.differ(w, out) || ClipAndHands.tap_differs(w, out, levels), levels.count(&:any?)]
+    ensure
+      $stderr = err
+      s&.close
+    end
+
+    it 'play the same with sends made, turned, muted, taken out, and undone between, and the bus has what they play', render_budget: { seconds: 60, reason: 'each session is 4 s of lines and keys at random' } do
+      sent = [[24, [800]], [7, [367, 433]], [51, [64, 736]], [20, [800]]].sum { |seed, sizes|
+        problem, fed = routed_walk(seed, sizes)
+        expect(problem).to be_nil, "seed #{seed}: #{problem}"
+        fed
+      }
+      expect(sent).to be > 400 # (buffers with a send open)
+    end
+
+    SlowTier.slow_tier((300...360).each_slice(12).to_a, keep: 0).each do |seeds|
+      it "play the same with sends between (seeds #{seeds.minmax.join('-')})", render_budget: { seconds: 60, reason: 'each session is 4 s of lines and keys at random' } do
+        seeds.each { |seed| sizes = [[800], [367, 433], [64, 736]][seed % 3]; expect(problem = routed_walk(seed, sizes)[0]).to be_nil, "seed #{seed} at #{sizes}: #{problem}" }
+      end
+    end
+
     SlowTier.slow_tier((100...220).each_slice(12).to_a, keep: 0).each do |seeds|
       it "play the clip and the keys note for note (seeds #{seeds.minmax.join('-')})", render_budget: { seconds: 60, reason: 'each session is 4 s of lines and keys at random' } do
         seeds.each { |seed| sizes = [[800], [367, 433], [64, 736]][seed % 3]; expect(problem = walk(seed, sizes)).to be_nil, "seed #{seed} at #{sizes}: #{problem}" }

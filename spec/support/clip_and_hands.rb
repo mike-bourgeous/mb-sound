@@ -7,6 +7,11 @@
 # one-voice bass, :c has no clip at first.  Clips play quarter notes half a
 # step long, so lines that start or change a graph run in their gaps; arming,
 # holds, stops, and keys come anywhere.
+#
+# With `routes: true` the lines also send the tracks to a bus and back (`feed`,
+# `turn`, `mute`, `unmute`, `unwire` on a send), and the bus plays the sum of
+# what it gets on the fourth channel: whatever the keys, clips, and undo do to a
+# track, the bus has it at the level of its send (.tap_differs).
 module ClipAndHands
   STEP = 24_000
   LINES = {
@@ -25,6 +30,16 @@ module ClipAndHands
     "bg :b, #{LINES[:b]}, on: :now",
   ].freeze
 
+  # The tracks of SETUP on four channels, and the bus they are sent to.
+  ROUTES_SETUP = SETUP.map { |l| l.sub(/channels\((.*)\) \}/, 'channels(\\1, 0.constant) }') }
+    .insert(1, 'bus(:tap) { |b| l, c, r, _ = b.outputs; channels(0.constant, 0.constant, 0.constant, l + c + r) }').freeze
+
+  # Lines about track +t+'s send, with a level drawn by +rng+.
+  def self.route_lines(t, rng)
+    send = ":\"#{t}>tap\""
+    ["feed :#{t}, :tap, #{[0.25, 0.5, 1.0].sample(random: rng)}", "turn #{send}, #{[0.125, 0.75].sample(random: rng)}", "mute #{send}", "unmute #{send}", "unwire #{send}"]
+  end
+
   # (+rev+ counts the `fx` lines of the track, +gain+ is the last one's)
   Track = Struct.new(:name, :armed, :clip_on, :held, :gain, :rev, :playing, keyword_init: true)
 
@@ -33,8 +48,9 @@ module ClipAndHands
   class Walk
     attr_reader :events, :lines, :blocks
 
-    def initialize(rng, blocks: 240)
+    def initialize(rng, blocks: 240, routes: false)
       @rng = rng
+      @routes = routes
       @blocks = blocks
       @events = [] # [frame, :on/:off/:pedal, note or down?]
       make_keys
@@ -67,26 +83,42 @@ module ClipAndHands
     # frames in all): [track][frame].
     def play(session, sizes: [800], binding: MB::Sound::Take.console_binding, take: nil)
       session.midi_in.input = stream
-      out = [[], [], []]
+      out = Array.new(@routes ? 4 : 3) { [] }
       run = ->(code) {
         MB::Sound::Session.with_context(session: session) { take ? take.line(code, binding) : binding.eval(code) }
       }
-      SETUP.each(&run)
+      (@routes ? ROUTES_SETUP : SETUP).each(&run)
       steps = session.undo_steps.length
       @blocks.times do |i|
+        @lines[i]&.reject! { |c| (at = c[/"(\w>tap)"/, 1]) && !route_line?(session, c, at) }
         (@lines[i] || []).each { |c|
           # (nothing to undo, or to stop but a tail: no step the model counts)
           next if c.start_with?('undo') && session.undo_steps.length <= steps
           next if c.start_with?('stop') && !session.playing_after_queue?(c[/:(\w)/, 1].to_sym)
           run.(c)
+          (@routed ||= []) << (i * 800) if @routes
         }
-        sizes.each { |n| session.process_buffer(n).first(3).each_with_index { |c, k| out[k].concat(c.to_a) } }
+        sizes.each { |n| session.process_buffer(n).first(out.length).each_with_index { |c, k| out[k].concat(c.to_a) } }
         yield i if block_given?
       end
       out
     end
 
+    # The frames where a line was run, for .tap_differs.
+    def routed = @routed || []
+
     private
+
+    # Whether line +code+ about the send +at+ does something now, a step to undo.
+    def route_line?(session, code, at)
+      return false unless session.send_names.include?(at.to_sym)
+      muted = session.send_names(muted: true).include?(at.to_sym)
+      case code
+      when /\Amute/ then !muted
+      when /\Aunmute/ then muted
+      else true
+      end
+    end
 
     def make_keys
       f = 1000
@@ -119,6 +151,7 @@ module ClipAndHands
         t = %i[a b c].sample(random: @rng)
         choices = ["arm #{t.inspect}", "disarm #{t.inspect}", "hold #{t.inspect}", "unhold #{t.inspect}", "stop #{t.inspect}, fade: 0"]
         choices += ["bg #{t.inspect}, #{LINES[t]}, on: :now", "fx #{t.inspect}, ->(s) { s * #{@rng.rand(1..3)} }, on: :now", 'undo on: :now'] * 2 if gap
+        choices += ClipAndHands.route_lines(t, @rng) * 2 if @routes
         choices.reject! { |c| c.start_with?('undo') } if steps == 0
         c = choices.sample(random: @rng)
         steps += c.start_with?('undo') ? -1 : 1
@@ -230,7 +263,7 @@ module ClipAndHands
     def change(code, f)
       if code.start_with?('undo')
         t, kind, was, had = @undo.pop
-        return if t.nil?
+        return if t.nil? || kind == :route
         tr = @tracks[t]
         new_gain = was.gain != tr.gain
         @pedal[t] = true if was.armed && !tr.armed && @pedal_down
@@ -247,6 +280,9 @@ module ClipAndHands
         @masks[t] << (f...f + 300) if new_gain || gone || kind == :bg || kind == :fx || kind == :stop
         return
       end
+
+      # (it changes nothing of what the track plays)
+      return @undo << [nil, :route] if code.include?('>tap') || code.start_with?('feed')
 
       word, t = code.match(/\A(\w+) :(\w)/).captures
       t = t.to_sym
@@ -313,6 +349,27 @@ module ClipAndHands
       @synth[t] = [tr.rev, tr.gain]
       @masks[t] << (f...f + 300)
     end
+  end
+
+  # Where the bus doesn't have what the tracks play (+out+) at the levels of
+  # their sends, +levels+ after each buffer of 800 frames ([{ track => level }]),
+  # or nil.  The glides after a line are left out.
+  def self.tap_differs(walk, out, levels)
+    skip = walk.routed.to_h { |f| [f / 800, true] }
+    levels.each_with_index do |list, i|
+      next if skip[i]
+      (i * 800...(i + 1) * 800).each do |f|
+        want = %i[a b c].each_with_index.sum { |t, k| out[k][f] * list.fetch(t, 0) }
+        next if (out[3][f] - want).abs < 1e-3
+        return "the bus at frame #{f}: played #{out[3][f]}, should be #{want} (sends #{list}); lines #{walk.lines.select { |b, _| b <= i }.inspect}"
+      end
+    end
+    nil
+  end
+
+  # The levels of the sends of +session+'s tracks to the bus.
+  def self.send_levels(session)
+    (session.send_names - session.send_names(muted: true)).to_h { |n| [n[0].to_sym, session.knob_named(n).value] }
   end
 
   # The first frame of track +k+ where +out+ isn't what +walk+ expects, with
