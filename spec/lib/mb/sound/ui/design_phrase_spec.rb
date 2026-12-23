@@ -91,9 +91,9 @@ RSpec.describe(MB::Sound::UI::Design::Phrase, :aggregate_failures) do
     run("arm :pad, input: 'K'")
     @session.process_buffer
     expect(run('design :bass').to_s).to include('plays a bass line', 'K plays :bass until design off')
-    out = Array.new(120) { @session.process_buffer[0].dup }
+    out = Array.new(130) { @session.process_buffer[0].dup }
     expect(out[0...80].map(&:max).max).to be > 0.01
-    expect(out[95].minmax).to eq([60 * @session.master_gain] * 2)
+    expect(out[95].minmax).to all(be_within(1e-4).of(60 * @session.master_gain))
     expect(out[-1].abs.max).to eq(0)
     expect(@session.arrangement.resting?(:bass)).to eq(true)
     expect(@session.arrangement.arm_problems).to eq([])

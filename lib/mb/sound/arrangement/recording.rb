@@ -435,7 +435,7 @@ module MB
         def stop_design_previews(previews, time)
           previews.each do |name, text|
             rest_clip(name, time) || @session.remove(name, time: time, ring: true)
-            Internal.console_puts("\e[2marm #{name.inspect}: design's #{text} stops (the keys play #{name.inspect} now; bg #{name.inspect} plays it again)\e[0m") unless Session.context&.replaying?
+            Internal.console_puts("\e[2marm #{name.inspect}: design's preview (#{text}) stops (the keys play #{name.inspect} now; bg #{name.inspect} plays it again)\e[0m") unless Session.context&.replaying?
           end
         end
 

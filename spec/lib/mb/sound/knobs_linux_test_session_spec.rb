@@ -125,7 +125,7 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       run(s, 'design :lead')
       expect(peak(s, 1)).to be > 0.01
       out = said { run(s, 'arm :lead') }
-      expect(out).to include('arm :lead: design\'s G4 (its role\'s note) stops')
+      expect(out).to include('arm :lead: design\'s preview (a plucked figure in C major) stops')
       expect(s.arrangement.clip_playing?(:lead)).to eq(false)
       expect(s.arrangement.resting?(:lead)).to eq(true) # (its synth stays, for the keys)
       render(s, 3) # (it rings out)
@@ -145,7 +145,7 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       run(s, 'design :lead')
       expect(peak(s, 1)).to be > 0.01
       out = said { run(s, 'arm :lead') }
-      expect(out).to include('already armed', 'design\'s G4 (its role\'s note) stops')
+      expect(out).to include('already armed', 'design\'s preview (a plucked figure in C major) stops')
       render(s, 3)
       expect(peak(s, 1)).to be < 1e-3 # (-60 dB: a tail's last)
       expect(s.players.keys).to eq([:lead])

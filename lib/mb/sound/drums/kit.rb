@@ -232,6 +232,13 @@ module MB
           clip.values.all? { |v| @clip_notes.any? { |n| v == n } }
         end
 
+        # Gets the drums only the keys play ready where the graph is built
+        # (GraphNodeInput#prime finds the others itself).
+        def prime_render
+          @for_keys.each { |v| GraphNode.graph(v).each { |n| n.prime_render if n.respond_to?(:prime_render) } }
+          nil
+        end
+
         # True once every voice has ended.
         def ended?
           @voices.each_value.all?(&:ended?)
