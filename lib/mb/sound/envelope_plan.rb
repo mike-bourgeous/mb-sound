@@ -175,7 +175,7 @@ module MB
 
         v = p.optional(value)
         v = v.real if v.complex?
-        p.keep_last(v, @last, key) if v.op.is_a?(Plan::Op::Input) || v.op.is_a?(Plan::Op::Part) && v.op.a.op.is_a?(Plan::Op::Input)
+        p.keep_last(v, @last, key) if may_end?(v)
         v
       end
 
@@ -186,12 +186,12 @@ module MB
         return plan_ended_value(key) if plan_ended?(p, source.node)
 
         v = p.optional(source.node)
-        boundary = v.op.is_a?(Plan::Op::Input)
+        ends = may_end?(v)
         v = v.real if v.complex?
         # (a knob's or Constant's held seconds as exact samples, as
         # #read_length reads them; any other node's product as before)
         v = p.seconds_to_samples(v, @sample_rate) if source.unit == :seconds
-        p.keep_last(v, @last, key) if boundary
+        p.keep_last(v, @last, key) if ends
         v
       end
     end

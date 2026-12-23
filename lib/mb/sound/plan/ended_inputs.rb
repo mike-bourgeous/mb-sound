@@ -15,7 +15,7 @@ module MB
       module EndedInputs
         # Called by a region when the optional boundary input +source+ ended.
         def plan_input_ended(source)
-          (@plan_ended ||= {}.compare_by_identity)[source] = true
+          (@plan_ended ||= {}.compare_by_identity)[source] = shared_input?(source) ? :for_good : true
           Plan.changed(self, structure: :ended)
           :replay
         end
@@ -35,18 +35,44 @@ module MB
         def plan_ended?(p, handle)
           node = Plan.origin(handle)
           return false unless @plan_ended&.key?(node)
-          return true if ends_for_good?(handle) || p.ended(handle)
+          return true if ends_for_good?(node, handle) || p.ended(handle)
 
           @plan_ended.delete(node)
           false
         end
 
-        # True if +handle+, which ended, is one of several branches of its
-        # Tee: such a Tee has ended for good once its source has, so without
-        # plans none of its readers hears the source again.  (The region reads
-        # the source itself, so the Tee is told here: a block that runs
+        # True if parameter +v+ (a Value) may end, so its last value has to be
+        # kept: it is a boundary input, or computed from one that ends it (not
+        # from a knob or a held note value, which never end).
+        def may_end?(v)
+          v.op.is_a?(Op::Input) || ends_inside?(v.op)
+        end
+
+        def ends_inside?(op)
+          op.operands.any? { |x|
+            o = x.op or next
+            o.is_a?(Op::Input) ? !o.optional && !o.held? && !held_note_value?(o.source) : ends_inside?(o)
+          }
+        end
+
+        def held_note_value?(node)
+          node.is_a?(Notes::Node) && !node.ends_graph?
+        end
+
+        # True if this node reads +source+ through a Tee that others read too.
+        def shared_input?(source)
+          plan_inputs.any? { |h|
+            h.is_a?(GraphNode::Tee::Branch) && h.owner_tee.branches.length > 1 && Plan.origin(h).equal?(source)
+          }
+        end
+
+        # True if +node+, read as +handle+, had several readers when it ended:
+        # their Tee has ended for good then, so without plans none of them
+        # hears it again (one that joins later changes nothing).  (The region
+        # reads the source itself, so the Tee is told here: a block that runs
         # unfused later reads through it.)
-        def ends_for_good?(handle)
+        def ends_for_good?(node, handle)
+          return false unless @plan_ended[node] == :for_good
           return false unless handle.is_a?(GraphNode::Tee::Branch) && handle.owner_tee.branches.length > 1
 
           handle.owner_tee.end_branches

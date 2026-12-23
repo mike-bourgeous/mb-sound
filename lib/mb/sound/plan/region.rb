@@ -91,6 +91,7 @@ module MB
           @non_tee = nil
           @boundaries = nil
           @consumers = nil
+          @inside_reads = nil # node => [[reader, optional], ...] of the nodes computed inside
           @input_ops = nil
           @replay_views = nil # (see #replay_unfused)
           @param_ops = nil
@@ -182,6 +183,7 @@ module MB
           @described = {}
           @boundaries = {}
           @consumers = {}
+          @inside_reads = {}.compare_by_identity
           if @multi
             outputs = b.describe_outputs(@root)
             output = outputs[0]
@@ -702,6 +704,7 @@ module MB
               @described[node] = v
               b.tap_value(v, node) if Plan.tapped?(node)
             end
+            (@inside_reads[node] ||= []) << [consumer, optional]
             return v
           end
 
@@ -726,6 +729,32 @@ module MB
           @boundaries[key] = v.op
           @consumers[v.op] = [consumer]
           v
+        end
+
+        # The nodes of the region that end with required input +op+ below a
+        # parameter that then holds its last value (EndedInputs), so that the
+        # region plays on: `lp4(lfo.until(1).at(300..3000))`.  Left out of the
+        # plan, each is an optional input that ended.  Nil if the end reaches
+        # the region's root.
+        def held_where(op)
+          held = nil
+          queue = @consumers[op].dup
+          seen = {}.compare_by_identity
+          while (n = queue.pop)
+            next if seen[n]
+            return nil if n.equal?(@root)
+
+            seen[n] = true
+            reads = @inside_reads[n] or return nil
+            reads.each do |consumer, optional|
+              if optional && consumer.is_a?(EndedInputs)
+                (held ||= []) << n
+              else
+                queue << consumer
+              end
+            end
+          end
+          held&.uniq(&:__id__)
         end
 
         # Reads every boundary input and Constant for one block.  Returns
@@ -809,6 +838,9 @@ module MB
                     mismatch = true
                   end
                 end
+              elsif (held = held_where(op))
+                held.each { |n| @installation.exclude(n, 'an input of it ended') }
+                mismatch = true
               else
                 ended = true
               end

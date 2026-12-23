@@ -37,6 +37,9 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
     end
   }
 
+  # Calls the block before block +b+ of the render being made (#both).
+  def at(b, &act) = (@at ||= {})[b] = act
+
   # The buffers of +g+, as they are and planned, joined.
   # The plan may run +unfused+ blocks unfused: one where an input ends, one
   # where it is back.
@@ -45,7 +48,7 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
       MB::Sound.rewind
       g = yield
       inst = MB::Sound::Plan.install([g]) if plan
-      out = Array.new(blocks) { |b| list_node.block = b; g.sample(size)&.dup || Numo::SFloat.zeros(size) }
+      out = Array.new(blocks) { |b| list_node.block = b; @at&.delete(b)&.call; g.sample(size)&.dup || Numo::SFloat.zeros(size) }
       expect(inst.regions.sum(&:unfused_blocks)).to be <= unfused if plan
       SpecBuffers.join(out)
     }
@@ -90,6 +93,55 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
       expect(unplanned[0...(10 * 128)].abs.max).to be > 0.1
       expect(unplanned[(21 * 128)..].abs.max).to be < 0.001
     end
+  end
+
+  # A reader that joins in the block where an input is back doesn't end it for
+  # the one it had, even if the plan compiles again there.
+  it 'takes an input back that a second reader joined as it came back' do
+    unplanned, planned = both(unfused: 40) {
+      @gate = back(1.0, 1.0)
+      @sound = envelope(gate: @gate) * 1
+      at(20) { @gate.get_sampler; MB::Sound::Plan.changed(@sound) }
+      @sound
+    }
+    expect(planned).to eq(unplanned)
+    expect(unplanned[(21 * 128)..].abs.max).to be > 0.1
+  end
+
+  # Arithmetic between the input that ends and the parameter that then holds
+  # its last value: the plan ended the whole sound there.
+  {
+    'an lp4 whose LFO ends' => -> { 80.hz.saw.lp4(4.hz.lfo.until(0.1).at(300..3000)) * 0.3 },
+    'an lp4 whose resonance ends' => -> { 80.hz.saw.lp4(900, resonance: 4.hz.lfo.until(0.1).at(0.2..0.8)) * 0.3 },
+    'an envelope whose velocity ends' => -> { 200.hz.saw * MB::Sound.adsr(0.001, 0.05, 0.5, 0.1, trigger: 40.hz.square.zero_crossings(:up), velocity: 30.hz.lfo.until(0.1) * 0.2 + 0.5) },
+    'an envelope whose attack ends' => -> { 200.hz.saw * MB::Sound.adsr((30.hz.lfo.until(0.1) * 0.01 + 0.02).seconds, 0.05, 0.5, 0.1, trigger: 20.hz.square.zero_crossings(:up)) },
+  }.each do |name, make|
+    # (800: the LFO ends on a block's edge)
+    [128, 800].each do |size|
+      it "plays #{name} on, in blocks of #{size}" do
+        unplanned, planned = both(20_000 / size, size, unfused: 20) { make.call }
+        expect(planned).to eq(unplanned)
+        expect(unplanned[10_000..].abs.max).to be > 0.05
+      end
+    end
+  end
+
+  # (typed: `bg :a, 200.hz.saw * adsr(..., gate: c.gate) * 0.3`, and `seek 1`
+  # once it is over)
+  it "opens an envelope on a clip's gate again after a seek" do
+    e = MB::Sound::MIDI::Event
+    renders = [false, true].map { |plan|
+      MB::Sound.rewind
+      stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new([e.note_on(48, 0.8, time: 0r), e.note_off(48, time: 0.05r)]))
+      g = 200.hz.saw * MB::Sound.adsr(0.001, 0.05, 0.5, 0.02, gate: MB::Sound::Notes.new(stream).gate) * 0.3
+      MB::Sound::Plan.install([g]) if plan
+      SpecBuffers.join(Array.new(60) { |b|
+        stream.seek(0) if b == 40
+        g.sample(256)&.dup || Numo::SFloat.zeros(256)
+      })
+    }
+    expect(renders[1]).to eq(renders[0])
+    expect(renders[0][(40 * 256)..].abs.max).to be > 0.1
   end
 
   # One note that starts late: the voices sleep before it.  A restart just
