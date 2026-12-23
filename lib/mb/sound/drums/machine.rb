@@ -550,10 +550,11 @@ module MB
       end
 
       # The shipped kit designs (Drums::Machine) by name, for
-      # Builder#borrow: the drum machines and the fitted voices
-      # (Drums::Fits::DESIGNS).
+      # Builder#borrow: the drum machines, the fitted voices
+      # (Drums::Fits::DESIGNS), and the genre family models
+      # (DnbKick::DESIGNS).
       def self.designs
-        { tr909: -> { TR909.machine }, tr808: -> { TR808.machine } }.merge(Fits::DESIGNS)
+        { tr909: -> { TR909.machine }, tr808: -> { TR808.machine } }.merge(Fits::DESIGNS, DnbKick::DESIGNS)
       end
 
       # The kit design +design+ (a Drums::Machine, or the name of a shipped

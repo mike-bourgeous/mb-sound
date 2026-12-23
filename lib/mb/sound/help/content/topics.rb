@@ -648,6 +648,18 @@ module MB
         kick fitted to a recorded house beat, `L.kit.fit909_kick` on its
         own), with `tr909 except: :kick` leaving the 909's kick out.
 
+        `borrow :dnb_kick` (`L.kit.dnb_kick`) is a drum-and-bass kick with
+        five macro knobs, -1 to 1, that keep it one: `drop` (a short knock
+        to a long pitch drop), `sustain` (a short body and room to held
+        ones), `bite` (a soft transient to a snap), `dust` (a clean tail to
+        a noisy one), and `lofi` (clean to an old sampler).  They take
+        nodes too: `kick: { sustain: tween([-1.0, 1.0], 4.bars, curve:
+        :linear) }`.  The raw knobs sit underneath (`kick: { drop: 0.5,
+        tune: 60, room: 0 }`); on a track the macros come first
+        (`turn :"drums/kick/drop", 0.5`).  `L.kit.dnb` lists it with a few
+        more kicks of its kind; the same five knobs change them too, though
+        not always the same way.
+
         Grids join two ways: bars with `|` in one grid (`bd: 'x...x... |
         x.x.x...'`), or whole grids in turn with `seq(verse, fill)`.
         Grid characters: `x` a hit, `X` an accent, `1` (softest) to `9`
@@ -716,6 +728,9 @@ module MB
       end
       example 'the 909 with the fitted kick' do
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
+      end
+      example 'a two-step with the DnB kick, its drop a little longer' do
+        bg :try, kit(grid(16, kick: 'X.........X.....', snare: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop) { borrow :dnb_kick, kick: { drop: 0.3 }; tr909 :snare, :closed_hat }.at(-16.db)
       end
     end
 
