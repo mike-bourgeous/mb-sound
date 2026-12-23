@@ -268,7 +268,7 @@ module MB
 
           word = Container.source_word(source)
           n = 0
-          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", loaded ? start_time || :now : nil)
+          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", (landing_by(start_time) if loaded || for_now?(start_time)))
           cname = n == 0 ? word : "#{word}[#{n}]"
           had = knob_named(Name.join(k.name, "#{cname}.amount"))
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
@@ -307,7 +307,7 @@ module MB
           raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
 
           n = 0
-          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", loaded ? start_time || :now : nil)
+          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", (landing_by(start_time) if loaded || for_now?(start_time)))
           cname = n == 0 ? word.to_s : "#{word}[#{n}]"
           had = knob_named(Name.join(k.name, "#{cname}.amount"))
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
@@ -388,7 +388,7 @@ module MB
           c.target = [cable, false] if c.is_a?(Changes::Change)
           # (the state before and this cable: the change may have added it
           # already, and redo! put it back twice; knobs fixes 3)
-          note_undo_extra(k, before, before + [[cable, true, false, false]])
+          note_undo_extra(k, before, coming_state(k, start_time).reject { |c, _, _| c.equal?(cable) } + [[cable, true, false, false]])
         end
 
         # [[knob, cable], ...] of the live cables on the knobs named under
@@ -536,11 +536,11 @@ module MB
           if (all = cables_of(path))
             return command("unwire #{path.inspect}") { all.map { |c| unwire_param(c, start_time: start_time) } }
           end
-          k, cb, cname = cable_at(path, by: start_time)
+          k, cb, cname = cable_at(path, by: landing_by(start_time))
           command("unwire #{path.inspect}") {
             before = k.cables_state
             take_out(k, cb, start_time)
-            note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
+            note_undo_extra(k, before, coming_state(k, start_time).reject { |c, _, _| c.equal?(cb) })
             # (one that plays on until a later bar keeps its amount's knob)
             drop_knobs(cable_amounts([cb])) unless start_time && start_time > now
           }
@@ -568,7 +568,7 @@ module MB
           return send_on(path, on, at: at, start_time: start_time) if send_named(path)
 
           time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
-          k, cb, cname = cable_at(path, by: time)
+          k, cb, cname = cable_at(path, by: landing_by(time))
           word = on ? 'unmute' : 'mute'
           full = Name.join(k.name, cname)
           return "#{word} #{full.inspect}: #{on ? 'on' : 'muted'} already (amount #{cb.amount_text})" if cb.muted? == !on
@@ -577,7 +577,7 @@ module MB
             before = k.cables_state
             c = change(:cable_on, k.name, time, data: { cable: cb.name, on: !!on }, knob: k) { |_t| cb.muted = !on }
             c.target = [cb, !on] if c.is_a?(Changes::Change)
-            note_undo_extra(k, before, before.map { |c, o, d, m| c.equal?(cb) ? [c, !!on, d, !on] : [c, o, d, m] })
+            note_undo_extra(k, before, coming_state(k, time).map { |c, o, d, m| c.equal?(cb) ? [c, !!on, d, !on] : [c, o, d, m] })
           }
           "#{word} #{full.inspect}: #{on ? 'on' : 'off'}, amount #{cb.amount_text}#{on ? '' : ' kept'}"
         end
@@ -780,6 +780,39 @@ module MB
           }
         end
 
+        # When (whole notes) the next change of the line running lands, given at
+        # +time+ or for now (nil): in a take's replay, where it did as it was
+        # recorded, which may be a little ahead.
+        def landing_by(time)
+          return time.to_r if time
+
+          c = Session.context
+          at = c.forced.first if c&.perform_session.equal?(self) && c.forced
+          (at.is_a?(Array) ? at[0] : at) || now
+        end
+        private :landing_by
+
+        # True where +time+ is that of a line typed for now: nil, or as a take
+        # replays it, the line's own time.
+        def for_now?(time)
+          time.nil? || (time <= now && !!(c = Session.context)&.forced && c.perform_session.equal?(self))
+        end
+        private :for_now?
+
+        # Knob +k+'s cables_state once what waits until +time+ (nil for now) has
+        # landed: what `redo!` puts back.  Two wires of one line wait together,
+        # so the second one's state has the first too.
+        def coming_state(k, time)
+          now = k.cables_state
+          cables_to_come(by: landing_by(time)).filter_map { |kn, cb, muted|
+            next unless kn.equal?(k)
+
+            c, on, defined, = now.find { |x, _| x.equal?(cb) }
+            c ? [c, on, defined, muted] : [cb, !muted, false, muted]
+          }
+        end
+        private :coming_state
+
         # The cable knob +k+ has as +cname+ once the changes until +by+ have
         # landed, or nil.
         def cable_to_come(k, cname, by)
@@ -841,10 +874,11 @@ module MB
           knob_change(k, time, { value: v, why => true }) { |kn, f, _| kn.set(v, frame: f) }
         end
 
-        # True if knob +k+ has a cable named +cname+; for a set's line, landing
-        # at +at+ (whole notes, or :now), if it has one then.
-        def cable_named?(k, cname, at = nil)
-          !(at.is_a?(Numeric) ? cable_to_come(k, cname, at) : k.cable(cname)).nil?
+        # True if knob +k+ has a cable named +cname+, or will have at +at+ (whole
+        # notes; nil for a line typed for a later bar, which is refused then if
+        # another took the name: `cable_chains_spec`).
+        def cable_named?(k, cname, at)
+          !(at ? cable_to_come(k, cname, at) : k.cable(cname)).nil?
         end
 
         def same_number?(a, b)

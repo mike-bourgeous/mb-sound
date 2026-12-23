@@ -371,6 +371,51 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect(render.(true)).to eq(plain)
   end
 
+  # (each `wire` of a block noted for `redo!` only the cables there already,
+  # not those of the block that waited with it)
+  it 'puts back every cable of a scheduled block with redo!' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    @sessions << s
+    path = :"lead/lp4/cutoff"
+    run(s) {
+      track(:lead, seq(MB::Sound::C3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(700) * v.amp_env(0.002, 0.1, 0.2, 0.05) } }
+      bg :lead
+    }
+    3.times { s.process_buffer }
+    run(s) { at_bar(2) { wire path, 3.hz.lfo, 1.oct; wire path, :key, 0.5.oct; wire path, :velocity, 1.oct } }
+    130.times { s.process_buffer }
+    names = -> { s.knob_named(path).cables.map(&:name) }
+    expect(names.()).to eq(%i[lfo key velocity])
+    run(s) { undo 1, on: :now }
+    3.times { s.process_buffer }
+    expect(names.()).to eq([])
+    run(s) { redo! 1, on: :now }
+    3.times { s.process_buffer }
+    expect(names.()).to eq(%i[lfo key velocity])
+  end
+
+  # (live each lands as typed; in a bigger replay buffer they wait together,
+  # and the second took the first one's name)
+  it 'replays two cables of one word typed on one line at any buffer size' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    @sessions << s
+    binding = MB::Sound::Take.console_binding
+    take = MB::Sound::Take.new(session: s)
+    MB::Sound::Session.with_context(session: s) {
+      take.line('track(:lead, seq(C3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(700) * v.amp_env(0.002, 0.1, 0.2, 0.05) } }', binding)
+      take.line('bg :lead', binding)
+      20.times { s.process_buffer }
+      take.line('wire :"lead/lp4/cutoff", :velocity, 1.oct; wire :"lead/lp4/cutoff", :velocity, 0.5.oct', binding)
+      40.times { s.process_buffer }
+    }
+    [256, 800].each do |size|
+      names = nil
+      allow_any_instance_of(MB::Sound::Session).to receive(:close).and_wrap_original { |m| names = m.receiver.knob_named(:"lead/lp4/cutoff")&.cables&.map(&:name); m.call }
+      take.replay.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [size], tail: 0) { |_| }
+      expect(names).to eq(%i[velocity velocity[1]]), "at #{size}: #{names}"
+    end
+  end
+
   it 'refuses one source twice for one bar, and lets the one go' do
     twice = { 10 => [[:wire_later, :velocity], [:wire_later, :velocity]] }
     expect {
