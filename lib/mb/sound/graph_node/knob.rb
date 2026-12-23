@@ -850,6 +850,7 @@ module MB
           Knob.controllers_changed! if @cc
           @midi = nil
           @learning = nil
+          @learn_from = nil
           @learn_bits = nil
           @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
           @step_position = nil
@@ -865,7 +866,12 @@ module MB
           @implicit = false
           @build_value = nil
           @cell = nil
+          @cable_amount = nil # (set at birth like the rest: a knob's shapes stay few)
           @cables = nil
+          @waiting_cables = nil
+          @cable_bufs = nil
+          @cable_flip = nil
+          @cable_views = nil
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
