@@ -368,7 +368,7 @@ module MB
           end
           # (a rack's short name, :"dub/cut" with the rack in two tracks: each)
           if (uses = racks.group_members(path))
-            return command("wire #{path.inspect}") { uses.map { |k| wire_param(k.name, source, amount, curve: curve, start_time: start_time) } }.first
+            return wire_uses(path, uses.map(&:name)) { |name| wire_param(name, source, amount, curve: curve, start_time: start_time) }
           end
           if source.is_a?(MIDI::Param::CC) # (`cc(1)`: the track's own controller, as :cc1)
             raise ArgumentError, "wire #{path.inspect}: the amount says how far cc(#{source.number}) moves it, not a range (wire #{path.inspect}, cc(#{source.number}), 1.oct)" unless source.spec.range == (0.0..1.0)
@@ -440,7 +440,9 @@ module MB
           had = knob_named(Name.join(k.name, "#{cname}.amount"))
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
           cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k), builds: cable_builds(k))
-          if cable.prepare!(locked: method(:with_render_lock)) == 0
+          # (a set's line for a knob of the set's or a rack's, whose voices may be
+          # built only as their track starts: each is wired then)
+          if cable.prepare!(locked: method(:with_render_lock)) == 0 && !(loaded && k.sound.nil?)
             forget_knobs([amount_knob.name]) if amount_knob && !had
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
           end
@@ -548,8 +550,10 @@ module MB
         # cable, computed for nobody.
         def prune_cable_voices(name)
           prefix = "#{name}/"
-          waiting = knobs.each_value.flat_map { |k| k.name.to_s.start_with?(prefix) ? k.waiting_cables : [] }
-          list = (track_cables(name).map(&:last) + waiting).uniq(&:__id__).select(&:member?)
+          # (and those of the set's and racks' knobs, which its voices may read)
+          shared = knobs.each_value.select { |k| k.sound.nil? }
+          waiting = knobs.each_value.flat_map { |k| k.name.to_s.start_with?(prefix) || k.sound.nil? ? k.waiting_cables : [] }
+          list = (track_cables(name).map(&:last) + shared.flat_map(&:cables) + waiting).uniq(&:__id__).select(&:member?)
           return if list.empty?
 
           held = held_synths
@@ -619,6 +623,56 @@ module MB
           }
         end
 
+        # When a `wire` or `unwire` line with launch point +point+ lands (whole
+        # notes), or +time+ (a scheduled block's, nil for now) without one.
+        def wire_time(point, time) = point.given? ? launch_time(point, [], default: nil) : time
+
+        # The cables that +path+ names by a rack's short name (:"dub/cut/lfo" with
+        # the rack in two tracks), by their own; nil for any other path.
+        def use_cables(path)
+          base, _, leaf = path.to_s.rpartition('/')
+          uses = base.empty? ? nil : racks.group_members(base.to_sym) or return nil
+          names = uses.select { |k| k.cable(leaf) }.map { |k| Name.join(k.name, leaf) }
+          names.empty? ? nil : names
+        end
+
+        # The amounts' knobs that +name+ names so (:"dub/cut/lfo.amount"), or nil.
+        def use_amounts(name)
+          return nil unless name.to_s.end_with?('.amount')
+
+          use_cables(name.to_s.delete_suffix('.amount'))&.filter_map { |n| knob_named(:"#{n}.amount") }
+        end
+
+        # Runs the block for each use of a rack that short name +path+ stands
+        # for, as one undo step; what can't take it is said, and raised where
+        # none can.  Returns what the block gave for the others.
+        def wire_uses(path, names, word = 'wire')
+          refused = []
+          each = lambda do |n|
+            yield n
+          rescue ArgumentError => e
+            refused << e
+            nil
+          end
+          done = command("#{word} #{path.inspect}") { names.filter_map(&each) }.first
+          raise refused[0] if done.empty?
+
+          refused.each { |e| warn e.message }
+          done
+        end
+
+        # Voices of a graph about to play whose parameters read knobs that only
+        # now joined the Session (a rack's, #adopt_knobs) get the per-note
+        # cables those have; a voice's other knobs had theirs as it was built.
+        # +joined+: { knob => true }.
+        def wire_joined_voices(container, found, joined)
+          return if container.nil? || joined.each_key.none? { |k| (k.cables + k.waiting_cables).any?(&:member?) }
+
+          found.grep(MB::Sound::Synth).uniq(&:__id__).each do |syn|
+            syn.lane_graphs&.each_with_index { |g, idx| container.wire_member_cables(syn, idx, g.to_a, only: joined) }
+          end
+        end
+
         # The sounds whose voices may read knob +k+: its own, or every one for a
         # knob of the set's or of a rack's (`knob(:cut)` in any track's voice).
         def sounds_reading(k)
@@ -665,6 +719,9 @@ module MB
         # naming the cables there are.
         def unwire_param(path, start_time: nil)
           return remove_send(path, start_time: start_time) if send_name?(path)
+          if (uses = use_cables(path))
+            return wire_uses(path, uses, 'unwire') { |name| unwire_param(name, start_time: start_time) }
+          end
 
           if (cables = copies_cables(path))
             return command("unwire #{path.inspect}") { cables.map { |c| unwire_param(c, start_time: start_time) } }
@@ -702,6 +759,9 @@ module MB
         # line saying what it did, or raises naming the cables there are.
         def cable_on(path, on, at: nil, start_time: nil)
           return send_on(path, on, at: at, start_time: start_time) if send_name?(path)
+          if (uses = use_cables(path))
+            return wire_uses(path, uses, on ? 'unmute' : 'mute') { |name| cable_on(name, on, at: at, start_time: start_time) }.join("\n")
+          end
 
           time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
           k, cb, cname = cable_at(path, by: landing_by(time))

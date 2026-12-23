@@ -552,7 +552,8 @@ module MB
         # again) takes the knob's new range and curve.  Knobs with
         # +follow:+ start following their Session knob when they join.
         # +found+ is the graph's nodes when listed already
-        # (Session#graph_nodes).
+        # (Session#graph_nodes).  Yields each Session knob that the graph's own
+        # knob joined now (not those it read already).
         def adopt_knobs(sound, player: nil, found: nil)
           found ||= to_nodes(sound).flat_map { |n| [n, *n.graph] }
           readers = found.grep(GraphNode::Knob::Reader)
@@ -612,6 +613,7 @@ module MB
               joined[k.name] = k
               fresh << k
             end
+            yield joined[k.name] if block_given?
             if (rk = rack_knob_keys[k]) && joined[k.name]
               group = racks.knob_joined(rk[0], rk[1], k.rack_knob.knob, joined[k.name])
               @names.claim(group, :knob_group) if group
@@ -722,6 +724,11 @@ module MB
             k.respec(name: name)
           }
           @names.release(old) unless k.sound
+          # (its cables' amounts are named after it)
+          k.cables.each { |cb|
+            a = cb.amount
+            rename_knob(a, Name.join(name, a.name.name.delete_prefix("#{old}/")), quiet: true) if a.is_a?(GraphNode::Knob) && a.name.name.start_with?("#{old}/")
+          }
           puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live? && !quiet
         end
 
@@ -775,7 +782,7 @@ module MB
           # its sound gone since or not)
           hand = Session.context&.hand == :heard && @render_lock.synchronize { @knob_gestures[name] }&.knob
           name = control_name(name) unless hand
-          if !hand && name.is_a?(Symbol) && (members = racks.group_members(name))
+          if !hand && name.is_a?(Symbol) && (members = racks.group_members(name) || use_amounts(name))
             offset = binding.local_variable_get(:in)
             return members.map { |k| turn(k.name, value, at: at, on: on, in: offset, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: start_time, **keys) }
           end

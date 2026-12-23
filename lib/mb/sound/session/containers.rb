@@ -872,7 +872,8 @@ module MB
         # the knobs lane +idx+ of +synth+ reads reach it as it builds
         # (a re-run, the same instrument with other settings), before its
         # plans install.
-        def wire_member_cables(synth, idx, order)
+        # +only+ ({ knob => true }) leaves out parameters that read another.
+        def wire_member_cables(synth, idx, order, only: nil)
           voiced = @lock.synchronize { @voiced ||= {}.compare_by_identity }
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
@@ -881,6 +882,7 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
+              next if only && !only.key?(kn)
               voiced[kn] = true
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
               waiting = kn.waiting_cables

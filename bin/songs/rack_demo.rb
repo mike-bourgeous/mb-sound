@@ -53,7 +53,7 @@ module MB::Sound
       space = knob(:space, 0.35, description: 'Echo level and feedback 0..1')
       tone = knob(:tone, (600.hz..8000.hz).at(2400.hz), description: 'Echo lowpass')
       echoes = sig.delay(3.n16, feedback: space * 0.7, wet: space, dry: 0)
-      sig + echoes.filter(:lowpass, cutoff: 0.13.hz.lfo.around(tone, 0.56.oct))
+      sig + echoes.filter(:lowpass, cutoff: 0.13.hz.lfo.around(tone, 0.56.oct).aclip(600, 8000))
     }
   end
 

@@ -82,6 +82,107 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
     expect([cables(s, :'keys/dub/cut'), cables(s, :'pad/dub/cut')]).to eq([[], []])
   end
 
+  # (the review of knobs-m6-knobs-1)
+  describe 'a rack in a synth\'s voices' do
+    # Track +name+ through rack :dub inside its one voice, or (+inside+ false)
+    # after it.
+    def dubbed(name, inside: true, level: 1)
+      proc {
+        dub = arack(:dub) { |sig| sig.lp4(knob(:cut, 900.0, range: 200.0..8000.0, curve: :exp)) }
+        track(name, seq(MB::Sound::C3).n8.loop) { |c| (inside ? c.synth(voices: 1, seed: 3) { |v| dub.(v.hz.saw) * v.amp_env } : dub.(c.tone.saw)) * level }
+      }
+    end
+
+    def lanes(s, name) = s.knob_named(name).cables.map { |c| [c.name, c.lanes.length] }
+
+    it 'has its per-note cable after a load and after its line is typed again' do
+      s = session
+      run(s, &dubbed(:keys))
+      run(s) { bg :keys }
+      go(s)
+      run(s) { wire :'dub/cut', :velocity, 1.oct }
+      go(s)
+      expect(lanes(s, :'dub/cut')).to match([[:velocity, be > 0]])
+      text = MB::Sound::GraphIO.dump(s.arrangement)
+      o = session
+      run(o, &dubbed(:other)) # (the rack is defined there)
+      MB::Sound::GraphIO.load(text, session: o)
+      run(o) { bg :keys }
+      go(o)
+      name = o.knobs.keys.find { |n| n.to_s.end_with?('dub/cut') && o.knob_named(n).cables.any? }
+      expect(lanes(o, name)).to match([[:velocity, be > 0]])
+      run(s, &dubbed(:keys, level: 0.5))
+      go(s, 250)
+      expect(s.knob_named(:'dub/cut').cables.first.lanes.map { |l| l.synth.__id__ }.uniq.length).to be >= 1
+      expect(lanes(s, :'dub/cut')).to match([[:velocity, be > 0]])
+    end
+
+    it 'is wired where a use can take it, saying which can\'t, as one undo step' do
+      s = session
+      run(s, &dubbed(:keys))
+      run(s, &dubbed(:pad, inside: false))
+      run(s) { bg :keys; bg :pad }
+      go(s, 250)
+      run(s) { turn :'pad/dub/cut', 2000 }
+      go(s)
+      expect { run(s) { wire :'dub/cut', :velocity, 1.oct } }.to output(/no voice reads :"pad\/dub\/cut" directly/).to_stderr
+      go(s)
+      expect([cables(s, :'keys/dub/cut'), cables(s, :'pad/dub/cut')]).to eq([[:velocity], []])
+      run(s) { undo 1, on: :now }
+      go(s)
+      expect([cables(s, :'keys/dub/cut'), s.knob_named(:'pad/dub/cut').value]).to eq([[], 2000])
+    end
+  end
+
+  it 'mutes, turns, and takes out a rack\'s cable by the short name, and keeps its amount from one use to two' do
+    s = session
+    use = ->(n) { proc { dub = arack(:dub) { |sig| sig.lp4(knob(:cut, 900.0, range: 200.0..8000.0, curve: :exp)) }; track(n, seq(MB::Sound::C3).n8.loop) { |c| dub.(c.tone.saw) }; bg n } }
+    run(s, &use.(:keys))
+    go(s)
+    run(s) { wire :'dub/cut', 3.hz.lfo, 1.oct; turn :'dub/cut/lfo.amount', 2 }
+    go(s)
+    run(s, &use.(:pad))
+    go(s, 250)
+    expect(s.knob_named(:'keys/dub/cut/lfo.amount').value).to eq(2)
+    run(s) { wire :'pad/dub/cut', 3.hz.lfo, 1.oct }
+    go(s)
+    run(s) { mute :'dub/cut/lfo'; turn :'dub/cut/lfo.amount', 0.5 }
+    go(s)
+    uses = %i[keys pad].map { |n| s.knob_named(:"#{n}/dub/cut") }
+    expect(uses.map { |k| k.cables.map(&:muted?) }).to eq([[true], [true]])
+    expect(uses.map { |k| k.cables.first.amount.value }).to eq([0.5, 0.5])
+    run(s) { unwire :'dub/cut/lfo' }
+    go(s)
+    expect(uses.map { |k| k.cables.length }).to eq([0, 0])
+  end
+
+  it 'lands at a launch point, takes a source by its ends, and lets old voices go' do
+    s = session
+    run(s) { knob :cut, 800.0, range: 100.0..8000.0, curve: :exp }
+    run(s, &voices(:c) { |_| MB::Sound.knob(:cut) })
+    run(s) { bg :c }
+    go(s)
+    run(s) { wire :cut, 1.hz.lfo.at(400.hz..900.hz), on: :bar }
+    go(s)
+    expect(cables(s, :cut)).to eq([])
+    go(s, 130)
+    expect(cables(s, :cut)).to eq([:lfo])
+    run(s) { unwire :cut, on: :bar }
+    go(s)
+    expect(cables(s, :cut)).to eq([:lfo])
+    go(s, 130)
+    expect(cables(s, :cut)).to eq([])
+    run(s) { wire :cut, :velocity, 1.oct }
+    go(s)
+    synths = -> { s.knob_named(:cut).cables.first.lanes.map { |l| l.synth.__id__ }.uniq.length }
+    counts = Array.new(16) { |i|
+      run(s) { track(:c, seq(MB::Sound::C3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(knob(:cut)) * v.amp_env } * (0.5 + i * 0.01) } }
+      go(s, 130)
+      synths.()
+    }
+    expect(counts.last).to be <= counts[11] # (undo holds some)
+  end
+
   it 'moves a level nobody had turned, a send, and a macro' do
     s = session
     run(s) { bus(:v) { |x| x }; track(:n, seq(MB::Sound::C3).n1.loop, send: { v: 0.5 }) { |_| 440.hz.sine }; bg :n }
