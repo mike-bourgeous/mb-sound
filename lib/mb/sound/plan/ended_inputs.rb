@@ -42,16 +42,21 @@ module MB
         end
 
         # True if parameter +v+ (a Value) may end, so its last value has to be
-        # kept: it is a boundary input, or computed from one that ends it (not
-        # from a knob or a held note value, which never end).
+        # kept: it is a boundary input, or an envelope's, or computed from one
+        # that ends it (not from a knob or a held note value, which never end).
         def may_end?(v)
           v.op.is_a?(Op::Input) || ends_inside?(v.op)
         end
 
-        def ends_inside?(op)
+        def ends_inside?(op, seen = {}.compare_by_identity)
+          return false if seen[op]
+
+          seen[op] = true
+          return true if op.is_a?(Op::Envelope) # (a one-shot ends)
+
           op.operands.any? { |x|
             o = x.op or next
-            o.is_a?(Op::Input) ? !o.optional && !o.held? && !held_note_value?(o.source) : ends_inside?(o)
+            o.is_a?(Op::Input) ? !o.optional && !o.held? && !held_note_value?(o.source) : ends_inside?(o, seen)
           }
         end
 

@@ -174,8 +174,9 @@ module MB
         return plan_ended_value(key) if plan_ended?(p, value)
 
         v = p.optional(value)
+        ends = may_end?(v)
         v = v.real if v.complex?
-        p.keep_last(v, @last, key) if may_end?(v)
+        p.keep_last(v, @last, key) if ends
         v
       end
 

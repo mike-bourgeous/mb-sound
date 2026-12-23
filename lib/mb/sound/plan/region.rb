@@ -840,6 +840,9 @@ module MB
                 end
               elsif (held = held_where(op))
                 held.each { |n| @installation.exclude(n, 'an input of it ended') }
+                # (as reading its end through the Tee does, for several readers)
+                tee = handles[0].owner_tee if handles[0].is_a?(GraphNode::Tee::Branch)
+                tee.end_branches if tee && tee.branches.length > 1
                 mismatch = true
               else
                 ended = true

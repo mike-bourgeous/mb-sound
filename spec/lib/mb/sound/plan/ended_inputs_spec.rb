@@ -32,7 +32,7 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
 
       def sample(count)
         v = @blocks[self.class.block]
-        v && Numo::SFloat.new(count).fill(v)
+        v && (v.is_a?(Complex) ? Numo::SComplex : Numo::SFloat).new(count).fill(v)
       end
     end
   }
@@ -93,6 +93,39 @@ RSpec.describe('MB::Sound::Plan::EndedInputs') do
       expect(unplanned[0...(10 * 128)].abs.max).to be > 0.1
       expect(unplanned[(21 * 128)..].abs.max).to be < 0.001
     end
+  end
+
+  it 'keeps the last value of a complex parameter that ends' do
+    unplanned, planned = both {
+      envelope(gate: list_node.new([1.0] * 40)).tap { |e| e.sustain = list_node.new([Complex(0.3, 0.2)] * 3 + [Complex(0.8, 0.1)] * 4) } * 1
+    }
+    expect(planned).to eq(unplanned)
+  end
+
+  it 'keeps the last value of a velocity that is a one-shot envelope: none' do
+    unplanned, planned = both {
+      velocity = MB::Sound::Envelope.new(attack: 0.001, decay: 0.002, sustain: 0.5, release: 0.003, hold: 0.05)
+      envelope(trigger: 40.hz.square.zero_crossings(:up), velocity: velocity) * 1
+    }
+    expect(planned).to eq(unplanned)
+    expect(unplanned[0...3000].abs.max).to be > 0.05
+    expect(unplanned[4000..].abs.max).to eq(0)
+  end
+
+  it 'compiles a parameter of many shared parts in one walk' do
+    v = 3.hz.lfo
+    40.times { v = v * v + 0.1 }
+    g = envelope(gate: 1, sustain: v) * 1
+    MB::Sound::Plan.install([g])
+    expect(g.sample(128).length).to eq(128) # (2 ** 40 steps before)
+  end
+
+  it 'ends an input with two readers for good when it is gone for one block' do
+    unplanned, planned = both {
+      l = list_node.new([0.5] * 5 + [nil] + [0.9] * 34)
+      80.hz.saw.lp4(l * 1000 + 200, resonance: l * 0.8) * 0.3
+    }
+    expect(planned).to eq(unplanned)
   end
 
   # A reader that joins in the block where an input is back doesn't end it for
