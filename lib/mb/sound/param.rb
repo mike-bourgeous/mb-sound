@@ -254,7 +254,7 @@ module MB
           when MB::Sound::Length::Samples then v.to_samples
           when MB::Sound::Sequence::Duration then v.to_f
           when MB::Sound::Interval then v.semitones.to_f
-          when MB::Sound::Phase then v.to_f
+          when MB::Sound::Phase then v.to_cycles.to_f # (its to_f is radians)
           when MB::Sound::Tempo then v.to_f
           else
             raise Error.new("#{ArgTypes.describe_value(v)} isn't a number or a unit value")

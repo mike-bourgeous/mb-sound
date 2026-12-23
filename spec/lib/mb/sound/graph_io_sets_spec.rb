@@ -124,7 +124,6 @@ RSpec.describe('set documents', :aggregate_failures) do
 
     knobs.each do |kind, list|
       it "saves and loads the same: #{kind}" do
-        pending 'a phase prints its radians as cycles (Param.retype), out of its range' if kind == 'phases'
         list.product([nil, 0.37]).each do |(value, options), turned|
           a, b = session, session
           k = a.knob(:k, value, **(options || {}))
