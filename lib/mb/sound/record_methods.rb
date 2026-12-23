@@ -25,8 +25,8 @@ module MB
     #     unwire :lead
     module RecordMethods
       # Arms tracks: `rec` and `capture` without names record into them,
-      # and each track's patch plays the live MIDI input (a monitor player
-      # named "track/live") unless +monitor: false+.  +input:+ picks a
+      # and each track's synth plays the live MIDI input, beside its clip,
+      # unless +monitor: false+.  +input:+ picks a
       # named MIDI input (see MidiMethods#midi; the default input
       # otherwise), or a MIDI stream played instead of live input
       # (`arm :lead, input: midi.arp(:up)`: the track is wired to it now;
@@ -67,7 +67,7 @@ module MB
       # Wires a MIDI stream into track +name+'s instrument at the track's
       # launch point (+on:+, +in:+, +at:+, else its +q:+): the stream
       # plays through the track's patch exactly as live input does (the
-      # track is armed on it, its monitor :"name/live" playing), so `rec`
+      # track is armed on it), so `rec`
       # and `capture` record it and takes replay it.  Anything
       # MIDI::Stream.for takes: `midi.arp(:up)` (live input through an
       # arp), `riff.stream.echo(1.n8, 3)` (a clip as a live stream, its
@@ -346,7 +346,7 @@ module MB
 
         list = (live.empty? ? names : live).map(&:inspect).join(', ')
         monitor = live.empty? ? nil : "the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
-                                      "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)"
+                                      "so the keys play over it (disarm #{list} takes the keys off; stop #{list} stops the loop)"
         Internal.console_puts("\e[2mcapture #{list}: #{[where, monitor].compact.join('; ')}\e[0m")
       end
 

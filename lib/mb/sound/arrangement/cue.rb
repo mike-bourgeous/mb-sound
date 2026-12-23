@@ -83,7 +83,7 @@ module MB
         # (BuildCopies).  Returns the cue player's name.
         def start_cue_copy(tr, clip, **options)
           rev = tr.build_rev
-          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { with_keys(tr.name, clip) { tr.build(clip) } }
+          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { with_keys(tr.name, clip, cue: true) { tr.build(clip) } }
           @session.note_cue_clip(tr.name, clip)
           @session.cue_player(tr.name, graph, description: "#{tr.name}: #{name_of(clip)}", container: @session.container?(tr.name), **options).tap { |added|
             note_copy_build(Session::Name.cue(tr.name), rev) if added

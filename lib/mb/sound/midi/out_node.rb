@@ -45,6 +45,7 @@ module MB
           @sample_rate = sample_rate.to_f
           @rate_r = sample_rate.to_r
           @live = stream.realtime_input?
+          @at_once = @live
           @held = Array.new(128, false)
           @held_count = 0
           @next_frame = 0 # the session frame of this node's next sample
@@ -107,6 +108,7 @@ module MB
             emit(e, session, frame + off)
             i += 1
           end
+          @at_once = @live
 
           @next_frame = frame + count
           @read_end = @next_frame
@@ -318,6 +320,7 @@ module MB
         end
 
         def emit(e, session, frame)
+          @at_once = @live || e.live # (a track's keys, beside its clip: Session::Hands)
           case e.type
           when :note_on
             k = e.note
@@ -365,7 +368,7 @@ module MB
         def transmit(session, frame, kind, data1, data2)
           return if session&.sandbox?
 
-          if @live
+          if @at_once
             @destination.send_now(kind, data1, data2)
           else
             @destination.send_at(session, frame, kind, data1, data2)

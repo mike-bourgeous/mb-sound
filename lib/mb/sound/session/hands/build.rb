@@ -12,8 +12,9 @@ module MB
 
           attr_reader :hands, :ports
 
-          def initialize(hands, clip)
+          def initialize(hands, clip, cue: false)
             @hands = hands
+            @cue = cue
             @clip = clip
             @rows = {}.compare_by_identity
             @ports = []
@@ -29,25 +30,27 @@ module MB
           # nothing to do with the track's clip (a line of the patch's own).
           def port_for(clip)
             return unless (row = @rows[clip]) || (moves = moves_of(clip))
-            Port.new(@hands, keys: row&.keys, velocity: row&.velocity, moves: moves || moves_of(clip) || []).tap { |p| @ports << p }
+            Port.new(@hands, keys: row&.keys, velocity: row&.velocity, moves: moves || moves_of(clip) || [], cue: @cue).tap { |p| @ports << p }
           end
 
           # Tells the Ports what reads their sources in +graph+:
           # - a drum kit's voices take every hit of both (:all);
           # - a synth with several voices plays both, a key one voice
-          #   (:share);
+          #   (:share), as a synth on a MIDI out does (:out);
           # - one voice (a mono synth, a patch without a synth): the hands
-          #   win while a key is down (:hands; the maintainer's
-          #   choice stands in Arrangement#hands_win=).
+          #   win while a key is down (:hands; or the last note,
+          #   :share, with Arrangement#hands_win= off).
           def fit(graph)
             return if @ports.empty?
             nodes = (graph.respond_to?(:outputs) ? graph.outputs : [graph]).grep(GraphNode).flat_map { |n| [n, *GraphNode.graph(n)] }.uniq(&:__id__)
             by = {}.compare_by_identity
-            @ports.each { |p| by[p] = :hands }
+            one = @hands.session.arrangement.hands_win? ? :hands : :share
+            @ports.each { |p| by[p] = one }
             ports = lambda { |root| GraphNode.graph(root).filter_map { |x| x.port if x.is_a?(MIDI::ClipSource) } }
             mark = lambda { |root, mode| ports.(root).each { |p| by[p] = mode if by.key?(p) } }
             synths = nodes.grep(MB::Sound::Synth)
             synths.each { |s| mark.(s.allocator.stream, :share) unless s.allocator.mono? }
+            nodes.grep(MIDI::OutNode).each { |o| mark.(o, :out) }
             nodes.grep(Drums::Voice).each { |v| mark.(v, :all) }
             synths.each { |s| ports.(s.allocator.stream).each { |p| p.reserve(s.allocator) } if s.allocator.reserve > 0 }
             by.each { |p, mode| p.mode = mode }

@@ -563,10 +563,9 @@ module MB
       end
 
       # Holds tracks: their clips (and cue players and wired streams) go
-      # silent while their live monitors (:"bass/live", an armed track's
-      # keyboard) keep playing, right away with a 5 ms declick or at a
+      # silent while an armed track's keys play on, right away or at a
       # launch point (+on:+, +in:+, +at:+).  #unhold brings them back in
-      # time with the timeline, as #unmute does.  The sound-design screen's
+      # time with the timeline, with the clip's next note.  The sound-design screen's
       # KEYS mode holds the track it inspects, so the keyboard is all that
       # plays it (Session::Holds).  Journaled, undoable.  With no names,
       # lists the held tracks.  Also available as #hold_track.

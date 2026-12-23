@@ -55,10 +55,10 @@ module MB
         def clip_playing?(name) = @session.playing_after_queue?(name) && !resting?(name)
 
         # Runs the block, a build of track +name+'s graph for +clip+, with its
-        # keys (Session::Hands#build).
-        def with_keys(name, clip, session = @session, &block)
+        # keys (Session::Hands#build; +cue+: its copy on CUE).
+        def with_keys(name, clip, session = @session, cue: false, &block)
           return yield unless one_synth?
-          session.hands(name).build(clip, &block).tap { |graph| prepare_keys(session.timeline_nodes_in(graph)) unless keys_of(name).empty? }
+          session.hands(name).build(clip, cue: cue, &block).tap { |graph| prepare_keys(session.timeline_nodes_in(graph)) unless keys_of(name).empty? }
         end
 
         # The names of the MIDI inputs that play track +name+ (nil: the

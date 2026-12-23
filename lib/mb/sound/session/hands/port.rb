@@ -16,8 +16,10 @@ module MB
         #   the clip's new ones wait while any key is down: it is back at its
         #   next note.
         # - :all: every hit of both (drums).
+        # - :out: as :share, for a MIDI out (MIDI::OutNode, which ends a key
+        #   struck again itself, and sends the keys' at once).
         class Port
-          MODES = %i[share hands all].freeze
+          MODES = %i[share hands all out].freeze
           NONE = [].freeze
 
           # The pedals the keys' own stream answers (MIDI::Transform::Sustain).
@@ -25,8 +27,9 @@ module MB
 
           attr_accessor :mode
 
-          def initialize(hands, keys: nil, velocity: nil, moves: NONE)
+          def initialize(hands, keys: nil, velocity: nil, moves: NONE, cue: false)
             @hands = hands
+            @cue = cue
             @keys = keys
             @velocity = velocity
             @moves = moves
@@ -66,6 +69,7 @@ module MB
 
           # True if a read has nothing to do here: the clip plays alone.
           def idle?
+            return true if @cue && @hands.session.reading_player&.name != @hands.track
             @hands.span_id == @seen && !@hands.clip_held && !@clip_held && @down.empty? && @kept_out.empty? && @joined.empty? && !@chain[1].pending? &&
               (@hands.standing.empty? || !@chain[1].fresh?)
           end
@@ -163,12 +167,12 @@ module MB
               t = MB::M.max(e.time + @offset, from)
               next if ring && t >= ring && (!last || e.type == :note_on)
               e = e.with_velocity(@velocity.call(e.velocity)) if @velocity && e.type == :note_on
-              out << e.at(t)
+              out << e.with(time: t, live: true)
             }
             out
           end
 
-          def offs(keys, time) = keys.map { |ch, n| MIDI::Event.note_off(n, channel: ch, time: time) }
+          def offs(keys, time) = keys.map { |ch, n| MIDI::Event.note_off(n, channel: ch, time: time).with(live: true) }
 
           # Where in [from, to) the clip is held or let go (Session::Holds),
           # or nil.
@@ -228,8 +232,8 @@ module MB
 
             open_reserves(e.time)
             if @mode == :hands then end_clip(e.time, out)
-            elsif @mode == :share && (n = @clip[k])
-              (@joined.key?(k) ? 1 : n).times { out << MIDI::Event.note_off(k[1], channel: k[0], time: e.time) }
+            elsif @mode != :all && (n = @clip[k])
+              (@joined.key?(k) ? 1 : n).times { out << MIDI::Event.note_off(k[1], channel: k[0], time: e.time) } unless @mode == :out
               @joined[k] = true
             end
             @down[k] = true
@@ -246,7 +250,7 @@ module MB
               end
               @clip[k] = (@clip[k] || 0) + 1
               if @mode != :all && (@joined.key?(k) || @down.key?(k))
-                out << MIDI::Event.note_off(k[1], channel: k[0], time: e.time)
+                out << MIDI::Event.note_off(k[1], channel: k[0], time: e.time) unless @mode == :out
                 @joined[k] = true
               end
               return out << e

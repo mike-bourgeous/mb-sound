@@ -128,11 +128,12 @@ module MB
         def ports? = @ports > 0
 
         # Runs the block, a build of the track's graph for +clip+, with its
-        # clip sources reading these Hands.  Returns the block's value.
-        def build(clip)
-          b = Build.new(self, clip)
+        # clip sources reading these Hands (+cue+: only once it plays as the
+        # track, for its copy on CUE).  Returns the block's value.
+        def build(clip, cue: false)
+          b = Build.new(self, clip, cue: cue)
           graph = Internal.with_local(:mb_sound_hands_build, b) { yield }
-          @ports = b.ports.length
+          @ports = b.ports.length unless cue
           b.fit(graph)
           graph
         end

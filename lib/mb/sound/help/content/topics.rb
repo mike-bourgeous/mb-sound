@@ -2616,8 +2616,8 @@ module MB
       about <<~TEXT
         `wire :lead, stream` plays a MIDI stream through a track's
         instrument exactly as a keyboard would: the track is armed on it,
-        its live monitor :"lead/live" plays from the track's launch point
-        (`on: :bar`, `in:`, `at:` too), and `rec`/`capture` record it.  Any
+        the stream plays from the track's launch point (`on: :bar`, `in:`,
+        `at:` too), and `rec`/`capture` record it.  Any
         stream works: live input through transforms (`midi.arp(:up, 16)`,
         `midi.chord(:min7).strum(20.ms)`), a clip as a live stream
         (`riff.stream.echo(1.n8, 3)`, its echoes ringing past the loop
@@ -2827,9 +2827,11 @@ module MB
         (loops follow the timeline's phase; `align: :launch` starts from
         what you played first; `cc: true` keeps the mod wheel, other CCs,
         bend, and pressure in the clip, `cc: :split` in a clip of their own,
-        `captures[:lead_1_cc]`); an armed track's live monitor is its own
-        player, :"name/live", which `stop :name` leaves playing and
-        `disarm` (or `unarm`) stops (after a capture you stay armed over the loop:
+        `captures[:lead_1_cc]`).  An armed track's clip and keys play one
+        synth: on a one-voice sound your hands win while a key is down, and
+        the clip is back at its next note.  `stop :name` stops the clip and
+        leaves the keys; `disarm` (or `unarm`) takes them off, and what you
+        hold rings on where it began (after a capture you stay armed over the loop:
         the console says so; arming switches to the :low latency, keeping
         the set; see `help :midi`).
         A wired device (`wire midi('x')`, no track) records like the
