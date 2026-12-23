@@ -410,11 +410,14 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
         # Never read, but made outside the voice block, so they count as
         # readers (fixes-9: unread branches made in the block don't)
         _outside = bands.map { |b| b * 0.5 }
-        [render(s, [800] * 80), s]
+        # (counted while the notes play: voices that are over rest, ungrouped)
+        first = render(s, [800] * 40)
+        runs = s.lane_groups&.groups&.sum(&:lane_runs)
+        [first + render(s, [800] * 40), runs]
       }
-      a, s = run.(true)
+      a, runs = run.(true)
       b, _ = run.(false)
-      expect(s.lane_groups.groups.sum(&:lane_runs)).to be > 0
+      expect(runs).to be > 0
       expect(a.length).to be > 48000
       expect(a).to eq(b)
     end
@@ -451,10 +454,16 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
         taps = []
         bands[0].spy { |d| taps << d.dup if d }
         skipped = []
-        out = 150.times.map { b = s.sample(800).dup; skipped << s.skipped_lanes.dup; b }
+        groups = nil
+        out = 150.times.map { |i|
+          b = s.sample(800).dup
+          skipped << s.skipped_lanes.dup
+          groups = s.lane_groups.groups.map { |g| g.members.length } if i == 125 # (the second note playing)
+          b
+        }
         [
           SpecBuffers.join(out), SpecBuffers.join(taps), s.skippable_lanes, skipped,
-          s.lane_groups.groups.map { |g| g.members.length }, s.shared_inputs.sources.length,
+          groups, s.shared_inputs.sources.length,
         ]
       }
 

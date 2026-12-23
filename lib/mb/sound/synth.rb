@@ -326,6 +326,11 @@ module MB
         @last_event_frame = nil # where the stream's last event lands (see #tail_mode?)
         @end_quiet = QuietRun.new(SKIP_GRID) # the lanes' quiet run since then (see #check_end)
         @end_frame = nil
+        @endless_lanes = nil # (#endless_lanes?)
+        @resting = nil # by lane, the frame it rests from (see #rest_lanes)
+        @rest_generation = nil
+        @rest_checks = nil # by lane, [#rest_check]
+        @lanes_holding = nil # (#shared_node?)
         @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
 
         stream = MIDI::Stream.for(source)
@@ -390,6 +395,8 @@ module MB
           w = walks[idx]
           w && w[1] == changes ? w[0] : outs.flat_map { |o| o.graph(include_tees: true) }.uniq
         }
+        # (a voice with an #and_then waits for its first sound to end)
+        @lane_graphs.each_with_index { |g, idx| @notes[idx].rests = g.none? { |n| n.is_a?(GraphNode::NodeSequence) } }
         @in_lanes = {}
         @lane_graphs.each { |g| g.each { |n| @in_lanes[n.__id__] = true } }
 
@@ -1058,6 +1065,8 @@ module MB
       def apply_rewires
         list = @rewires
         @rewires = nil
+        @rest_checks = nil
+        @lanes_holding = nil
         list.each do |idx, node, before, after|
           set = @lane_sets[idx]
           unread = @unread[idx]
@@ -1253,6 +1262,7 @@ module MB
       def catch_up_sleepers
         return unless @slept
 
+        wake_lanes(nil) if @resting
         @slept.each_index { |idx| catch_up_lane(idx) }
         nil
       end
@@ -1569,6 +1579,7 @@ module MB
         data = (@lane_data ||= Array.new(@lanes.length))
         shared = @shared_inputs
         groups = @lane_groups
+        wake_lanes(count) if @resting
         begin
           update_skippable if groups&.begin_block(count)
           shared&.begin_block(count)
@@ -1588,8 +1599,131 @@ module MB
         keep_handovers if @handovers
         record_cells if cells? && (@skip_position + @grid_offset) % SKIP_GRID == 0
         check_end(any ? data : nil, @skip_position - count, @skip_position) if @last_event_frame
+        rest_lanes if @last_event_frame
 
         any ? data : nil
+      end
+
+      # How many lanes start to rest at one grid point: going through their
+      # graphs took 2 ms of one block for 32 voices.
+      RESTS_AT_ONCE = 4
+
+      # At a grid point after the stream's last event: lanes with nothing to
+      # play stop being read (their output is nil) until the content jumps
+      # (#wake_lanes), so the voices a one-shot clip is done with cost
+      # nothing while others ring.
+      def rest_lanes
+        return if @skip_position <= @last_event_frame || (@skip_position + @grid_offset) % SKIP_GRID != 0
+
+        idx = 0
+        left = RESTS_AT_ONCE
+        while idx < @lanes.length && left > 0
+          unless @done[idx] || @resting&.[](idx) || !may_rest?(idx)
+            left -= 1
+            @resting ||= Array.new(@lanes.length)
+            @rest_generation = @allocator.generation
+            @resting[idx] = @time_frames
+            # (its lane groups compute it no more)
+            @lane_graphs[idx].each { |n| n.instance_variable_get(:@plan_kept)&.ended = true }
+          end
+          idx += 1
+        end
+      end
+
+      # True if lane +idx+ has nothing to play until the content jumps: its
+      # notes are over, its output stayed silent for the grid cell before,
+      # and no node of it may still sound (NodeTraits).
+      def may_rest?(idx)
+        return false unless @notes[idx].rests? && @notes[idx].voice_idle?
+        return false unless @skipping[idx] || (@quiet[idx] && silent_cell?(idx))
+
+        idle = ((@rest_checks ||= [])[idx] ||= [rest_check(idx)])[0]
+        !idle.nil? && NodeTraits.all_idle?(idle)
+      end
+
+      # The nodes of lane +idx+'s own with an idle check, or nil if one of its
+      # nodes may never sleep.
+      def rest_check(idx)
+        list = []
+        rest_graph(idx).each do |n|
+          t = NodeTraits.of(n)
+          next unless t.idle_check || t.blocks_sleep?
+          next if shared_node?(n)
+          return nil if t.blocks_sleep?
+
+          list << n
+        end
+        list
+      end
+
+      # Lane +idx+'s nodes, with the cables wired since.
+      def rest_graph(idx)
+        rewired_graph(idx) || @lane_graphs[idx]
+      end
+
+      # True if several lanes hold node +n+.
+      def shared_node?(n)
+        @lanes_holding ||= @lane_sets.each_with_object(Hash.new(0)) { |set, count| set.each_key { |id| count[id] += 1 } }
+        @lanes_holding[n.__id__] > 1
+      end
+
+      # True if lane +idx+ stayed within QUIET of zero in the last recorded
+      # grid cell (not settled at an offset).
+      def silent_cell?(idx)
+        hi = @cell_hi[idx]
+        lo = @cell_lo[idx]
+        c = 0
+        while c < hi.length
+          return false if hi[c] > QUIET || lo[c] < -QUIET
+          c += 1
+        end
+        true
+      end
+
+      # Before a piece of +count+ frames: if the content jumped (a seek, a
+      # restart), the resting lanes play again, everything in them that keeps
+      # a place moved on over the frames they rested (not their random
+      # streams: seconds of noise for every voice in one block).  +count+ nil:
+      # they do anyway (their state is about to be copied).
+      def wake_lanes(count)
+        if count
+          @allocator.advance(stream_time + count / @sample_rate.to_r)
+          return if @allocator.generation == @rest_generation
+        end
+
+        now = stream_time
+        @resting.each_with_index do |from, idx|
+          next if from.nil?
+
+          frames = @time_frames - from
+          wake_lane(idx, frames, now) if frames > 0
+        end
+        @resting = nil
+      end
+
+      # Moves everything in lane +idx+ that keeps a place on over the +frames+
+      # it rested, to stream time +now+: its own Notes nodes and envelopes by
+      # as much (those inside `.oversample` stay ahead by their filter's
+      # length), and what it shares to where the others are.
+      def wake_lane(idx, frames, now)
+        shared = nil
+        rest_graph(idx).each do |n|
+          case n
+          when Notes::Node
+            if n.notes.nil? && shared_node?(n)
+              (shared ||= []) << n
+            elsif lane_reads?(idx, n)
+              n.pass_over((frames * n.sample_rate / @sample_rate).round)
+            end
+          when Notes::NoteEnvelope
+            n.advance((frames * n.sample_rate / @sample_rate).round)
+          when GraphNode::Tee::Branch
+            n.catch_up if n.owner_tee.branches.length > 1 && read_elsewhere?(idx, n)
+          end
+        end
+        move_followers(shared, now) if shared
+        @parts[idx].each { |p| p.lane_skipped(frames) }
+        catch_up_lane(idx)
       end
 
       # At a piece's end: moves the nodes following lanes (#follow_lane)
@@ -1682,7 +1816,7 @@ module MB
       # for the allocator's idle checks and #quiet_lanes.
       def record_cells
         @lanes.each_index do |idx|
-          next if @done[idx]
+          next if @done[idx] || @resting&.[](idx)
 
           swing = 0.0
           unless @cell_fresh[idx]
@@ -1704,7 +1838,7 @@ module MB
 
       # One lane's entry of #sample_lanes.
       def sample_lane(idx, count)
-        return nil if @done[idx]
+        return nil if @done[idx] || @resting&.[](idx)
         return sample_skippable_lane(idx, count) if @skippable[idx]
 
         outs = @lanes[idx]
@@ -2042,10 +2176,27 @@ module MB
         end
 
         return if @end_frame || pos <= @last_event_frame || (pos + @grid_offset) % SKIP_GRID != 0
-        return unless @end_quiet.complete_at?(pos)
-        return unless @notes.each_index.all? { |idx| @done[idx] || @notes[idx].voice_idle? }
+        return unless @notes.each_index.all? { |idx| @done[idx] || @resting&.[](idx) || @notes[idx].voice_idle? }
 
-        @end_frame = grid_end(pos)
+        if @end_quiet.complete_at?(pos)
+          @end_frame = grid_end(pos)
+        elsif @notes.each_index.all? { |idx| @done[idx] || @resting&.[](idx) || @notes[idx].quiet? } && !endless_lanes?
+          # (every voice settled at an offset, e.g. a shaper's output for
+          # silence)
+          @end_frame = grid_end(@end_quiet.ends_at)
+        end
+      end
+
+      # True if a voice's graph never ends: it holds a note's velocity or
+      # number on, say, which another graph may follow (GraphNode::RingHint).
+      def endless_lanes?
+        return @endless_lanes unless @endless_lanes.nil?
+
+        @endless_lanes = @lanes.each_with_index.any? { |outs, idx|
+          held = {}.compare_by_identity
+          @lane_graphs[idx].each { |n| held[n] = true if n.is_a?(Notes::Node) && !n.ends_graph? }
+          outs.any? { |o| GraphNode::RingHint.endless?(o, held) }
+        }
       end
 
       # The frame of the synth's output where it ends (see #check_end), or
