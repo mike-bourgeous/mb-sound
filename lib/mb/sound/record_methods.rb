@@ -116,9 +116,18 @@ module MB
       #
       #     wire :"lead/cutoff", :velocity, 2.oct
       #     unwire :"lead/cutoff/velocity"
+      #
+      # So do the controllers of the track's own notes, live or in its clip:
+      # :modwheel, :breath, :foot, :expression, :sustain, :bend, and any other
+      # by number.
+      #
+      #     wire :"lead/filter/drive", :modwheel, 4
+      #     wire :"lead/cutoff", cc(74), 3.oct
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
-        if name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
+        # (a parameter's path is no track's name, whatever is wired there)
+        path = name.is_a?(Symbol) && name.to_s.include?('/') && !stream.nil? && !Session.current.arrangement.tracks.key?(name)
+        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
           return session_command(nil, label: "wire #{name.inspect}", knobs: true) { |s, t| s.wire_param(name, stream, amount, curve: curve, start_time: t) }
         end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))
@@ -133,12 +142,14 @@ module MB
       # +at:+); the tracks are disarmed.  One undo step.  A source or
       # stream (`unwire midi("name")`, or the source's name) takes a wire
       # into the keyboard's input out (see #wire); bare `unwire` leaves
-      # those.
+      # those.  A parameter's path takes all of its live cables off.
+      #
+      #     unwire :"lead/cutoff"
       def unwire(*names, at: nil, on: nil, in: nil)
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
         names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(Session::Name[n].owner) ? n.to_sym : n }
-        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) } }
+        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) || (n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks.key?(n) && Session.current.knob_named(n)) } }
         unless cables.empty?
           r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}", knobs: true) { |s, t| cables.map { |c| s.unwire_param(c, start_time: t) } }
           return r.is_a?(Array) && r.length == 1 ? r.first : r if names.empty? # (nil in a scheduled block: it runs later)

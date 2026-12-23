@@ -148,19 +148,29 @@ module MB
           # +pressures+ two of them (#pressures).
           Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :pressures, :root)
 
-          # Per-note sources a member cable takes by name, each a method of
-          # a lane's Notes (velocity, key tracking in octaves from C4, poly
-          # or channel aftertouch).
+          # Sources a member cable takes by name, each a method of a lane's
+          # Notes and its arguments: per-note ones (velocity, key tracking in
+          # octaves from C4, poly or channel aftertouch), then the
+          # controllers of the track's own notes, which every voice hears
+          # alike (his note of 2026-12-22: "I would like it as an alias, along
+          # with other non-key-specific events"), 0..1, the bend -1..1.
           SOURCES = {
-            velocity: :velocity, keytrack: :keytrack, key: :keytrack, aftertouch: :aftertouch, pressure: :aftertouch,
+            velocity: [:velocity], keytrack: [:keytrack], key: [:keytrack], aftertouch: [:aftertouch], pressure: [:aftertouch],
+            modwheel: [:cc, 1], mod: [:cc, 1], breath: [:cc, 2], foot: [:cc, 4], expression: [:cc, 11], sustain: [:cc, 64], bend: [:bend],
           }.freeze
+
+          # The Notes call for source +word+ (a SOURCES key, or :cc74 for any
+          # controller), or nil.
+          def self.source(word)
+            SOURCES[word] || (n = word.to_s[/\Acc(\d{1,3})\z/, 1]&.to_i and n < 128 ? [:cc, n] : nil)
+          end
 
           attr_reader :name, :word, :amount, :curve, :knob
           attr_accessor :defined
 
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's
-          # (a SOURCES key), +amount+ its amount knob, +curve+ :linear,
+          # (see .source), +amount+ its amount knob, +curve+ :linear,
           # :pitch, or :db, +lanes+ a callable returning [node, param name,
           # the lane's note stream, its sample rate] for each lane's node
           # (+builds+: a callable returning the ids of the builds there are)
@@ -679,7 +689,7 @@ module MB
             l.root = [node, pname]
             at = place(l) or return nil
 
-            src = notes.public_send(SOURCES.fetch(@word))
+            src = notes.public_send(*MemberCable.source(@word))
             ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
             m = MapNode.new(src, base: @knob, amount: ar, curve: @curve)
             m.container_path = Session::Name.join(@knob.name, @name)

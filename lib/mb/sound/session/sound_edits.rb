@@ -235,6 +235,11 @@ module MB
           if (copies = unison_copies(path))
             return wire_copies(path, copies, source, amount, curve: curve, start_time: start_time)
           end
+          if source.is_a?(MIDI::Param::CC) # (`cc(1)`: the track's own controller, as :cc1)
+            raise ArgumentError, "wire #{path.inspect}: the amount says how far cc(#{source.number}) moves it, not a range (wire #{path.inspect}, cc(#{source.number}), 1.oct)" unless source.spec.range == (0.0..1.0)
+
+            source = :"cc#{source.number}"
+          end
           return wire_member(path, source, amount, curve: curve, start_time: start_time) if source.is_a?(Symbol)
 
           # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
@@ -283,10 +288,9 @@ module MB
         # thread.  One undo step; +start_time+ as #wire_param's.  Returns
         # the cable's path.
         def wire_member(path, word, amount, curve: nil, start_time: nil)
-          sources = GraphNode::Knob::MemberCable::SOURCES
-          unless sources.key?(word)
-            raise ArgumentError, "wire #{path.inspect}: #{word.inspect} isn't a per-note source (#{sources.keys.map(&:inspect).join(', ')}); " \
-                                 "a graph node moves every voice alike (wire #{path.inspect}, 0.3.hz.lfo, 1.oct)"
+          unless GraphNode::Knob::MemberCable.source(word)
+            raise ArgumentError, "wire #{path.inspect}: no source is called #{word.inspect} (#{GraphNode::Knob::MemberCable::SOURCES.keys.map(&:inspect).join(', ')}, " \
+                                 "or a controller by number, cc(74)); a graph node moves every voice alike (wire #{path.inspect}, 0.3.hz.lfo, 1.oct)"
           end
           raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: give an amount (wire #{path.inspect}, #{word.inspect}, 1.oct)" if amount.nil?
 
@@ -492,6 +496,9 @@ module MB
           if (cables = copies_cables(path))
             return command("unwire #{path.inspect}") { cables.map { |c| unwire_param(c, start_time: start_time) } }
           end
+          if (all = cables_of(path))
+            return command("unwire #{path.inspect}") { all.map { |c| unwire_param(c, start_time: start_time) } }
+          end
           k, cb, cname = cable_at(path)
           command("unwire #{path.inspect}") {
             before = k.cables_state
@@ -537,6 +544,15 @@ module MB
 
           base, _, leaf = name.to_s.rpartition('/')
           name.to_s.count('/') >= 2 || !!knob_named(base.to_sym)&.cable(leaf)
+        end
+
+        # The paths of the cables of parameter +path+, last first (`unwire
+        # :"lead/filter/drive"` takes them all: his note of 2026-12-22), or nil
+        # where +path+ names no parameter with cables, or a cable.
+        def cables_of(path)
+          name = Container.normal(path).to_sym
+          k = knob_named(name) || ((e = path_ending(name)) && knob_named(e)) or return nil
+          k.cables.empty? ? nil : k.cables.reverse.map { |c| Name.join(k.name, c.name) }
         end
 
         # The Container of +name+: a track's (every track is one: live

@@ -211,7 +211,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
 
     it 'refuses a source that isn\'t per-note, and a path no voice reads' do
       l = chord(:around, written: false)
-      expect { run(l) { wire :"lead/around/base", :wobble, 0.2 } }.to raise_error(ArgumentError, /isn't a per-note source.*:velocity/)
+      expect { run(l) { wire :"lead/around/base", :wobble, 0.2 } }.to raise_error(ArgumentError, /no source is called :wobble.*:velocity.*:modwheel/)
       expect { run(l) { wire :"lead/around/base", :velocity } }.to raise_error(ArgumentError, /give an amount/)
     end
 
