@@ -351,8 +351,10 @@ module MB
         # The amount knob an earlier cable left, as the undo of a `wire` line
         # sees it (#note_undo_extra; states are [declaration, KnobState]):
         # back at its old amount and range as the old cable comes back, not
-        # at the next bar as an undone turn would be.
-        KeptAmount = Struct.new(:restore) do
+        # at the next bar as an undone turn would be.  One for each knob in a
+        # command (one line may wire a name, take it out, and wire it again:
+        # the undo goes back to before the first).
+        KeptAmount = Struct.new(:knob, :restore) do
           def restore_undo_state(state) = restore.call(*state)
         end
 
@@ -371,7 +373,8 @@ module MB
               kept.respec(param: decl) # (first: the value is limited to its range)
               restore_knob(kept.name, state, kept)
             }
-            note_undo_extra(KeptAmount.new(restore), [kept.spec.param, Knobs::KnobState.new(mode: mode, value: value)], [param, Knobs::KnobState.new(mode: :hold, value: amount)])
+            noted = Session.context&.command&.extras&.map(&:first)&.find { |p| p.is_a?(KeptAmount) && p.knob.equal?(kept) }
+            note_undo_extra(noted || KeptAmount.new(kept, restore), [kept.spec.param, Knobs::KnobState.new(mode: mode, value: value)], [param, Knobs::KnobState.new(mode: :hold, value: amount)])
             # (now, not at the landing: a `turn` of it after this line, in
             # one at_bar block, is checked against it)
             kept.respec(param: param)
