@@ -13,6 +13,9 @@ module LibraryEnds
   # builds it again for the next bar, with its noise drawn anew.
   REBUILT = { tune: 0.5 }.freeze
 
+  # Voices that a grid knows by another name (their GM note's).
+  ROWS = { steel_snare: :electric_snare }.freeze
+
   # Kits whose tune is left out, with why.
   OPEN = {}.freeze
 
@@ -30,7 +33,7 @@ module LibraryEnds
     return DRUMS.call if e.kind == :kit && voices.empty? || %i[clack_kit funk_kit dnb_drums].include?(e.name)
     return CONGAS.call if %i[funk_perc jungle_perc].include?(e.name)
     return RIFF.call unless voices
-    MB::Sound.grid(16, **voices.each_with_index.to_h { |v, i| [v, Array.new(16) { |j| (j + i) % 8 == 0 ? 'x' : '.' }.join] }).loop
+    MB::Sound.grid(16, **voices.each_with_index.to_h { |v, i| [ROWS.fetch(v, v), Array.new(16) { |j| (j + i) % 8 == 0 ? 'x' : '.' }.join] }).loop
   end
 
   # { param => its ends } of +e+'s panel: 0 where its range holds it, and
