@@ -58,7 +58,7 @@ Design sources: the library design draft (workbench `research/library-design/des
 
 Canonical `:linear`, `:exp`, `:switch`, `:fader`; aliases `:lin`, `:exponential`, `:log`, `:db` (dB-linear), `:enum` (of `:switch`) (`Param::CURVES`, shared by Knob and ControlSpec).  Defaults by type: `:exp` for frequencies and times (seconds, samples, durations, tempos), dB-linear for Decibels (which is `:exp` over the gains they stand for), `:switch` for booleans, `:linear` otherwise.  A range touching 0 falls back to `:linear` unless `curve: :exp` is asked for (an error).
 
-`:fader` is the "dB curve" for level knobs: `lo + (hi - lo) * pos * |pos|`, so a 0..4 level is 0 dB mid-travel, silence at the bottom, +12 dB on top, 12 dB per halving of the position.  Level and key level knobs always use it, so arrow keys, controllers, and meters step in dB; ramps and crossfades on it move evenly in position (C ramps through `Kernels.knob_ramp_fader`).
+`:send` is a send's amount on 0..16: the fourth power of the position, so 0 dB is mid-travel and -24 dB a quarter, with ramps linear in gain.  `:fader` is the "dB curve" for level knobs: `lo + (hi - lo) * pos * |pos|`, so a 0..4 level is 0 dB mid-travel, silence at the bottom, +12 dB on top, 12 dB per halving of the position.  Level and key level knobs always use it, so arrow keys, controllers, and meters step in dB; ramps and crossfades on it move evenly in position (C ramps through `Kernels.knob_ramp_fader`).
 
 ### Checks and `clamp: false`
 

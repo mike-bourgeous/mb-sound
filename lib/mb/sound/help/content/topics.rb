@@ -2177,7 +2177,11 @@ module MB
         before the level), so `level :lead, 0` silences the dry sound while
         the reverb still gets it, though a muted track sends nothing;
         `pre_mute_send:` keeps sending while muted too.  `feed :lead, :verb,
-        -6.db, pre: true` (`pre: :mute`, `pre: false`) switches live.  They ring out on their own,
+        -6.db, pre: true` (`pre: :mute`, `pre: false`) switches live.
+        A send is named :"keys>verb": `turn :"keys>verb", -6.db`,
+        `mute :"keys>verb"` (its level kept), `unwire :"keys>verb"`.  A bus
+        can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
+        given with a playing track land with its new sound.  Buses ring out on their own,
         sleeping when quiet.  `duck(:drums, only: :kick)` and `bus(:drums)`
         read a bus or track by name on the exact sample, pre-fader (a
         track's `level` doesn't move the duck; `key_level :kick, -6.db`
@@ -2201,6 +2205,14 @@ module MB
       example 'a shared reverb send' do
         bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }
         bg :try, seq(A3, C4, E4, rest).n8.loop.tone.triangle.at(-20.db).until(1.bar), send: { try_verb: -6.db }
+      end
+      example 'turn, mute, and take out a send by its name' do
+        bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }
+        bg :try, seq(A3, C4, E4, rest).n8.loop.tone.triangle.at(-20.db).until(1.bar), send: { try_verb: -6.db }
+        turn :'try>try_verb', -12.db
+        mute :'try>try_verb'
+        unmute :'try>try_verb'
+        unwire :'try>try_verb'
       end
       example 'a pre-fader send: only the reverb, no dry sound' do
         bus(:try_wash) { |sig| sig.reverb(:hall, mix: 1) }
