@@ -126,8 +126,11 @@ RSpec.describe(MB::Sound::Session::Warming) do
       s.warm_changes = true
       s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 10.0, result: :played, reason: nil)) # (so there seems to be time)
       rounds = 0
-      allow(s).to receive(:warm_sandbox).and_wrap_original { |m| rounds += 1; sleep 1.2; m.call }
-      MB::Sound.at_bar(2) { MB::Sound.bg(:late, 330.hz.triangle.at(0.01).lp4(900)) }
+      allow(s).to receive(:warm_sandbox).and_wrap_original { |m| rounds += 1; sleep 1.2 if rounds == 1; m.call }
+      MB::Sound.at_bar(2) {
+        MB::Sound.bg(:late, 330.hz.triangle.at(0.01).lp4(900))
+        MB::Sound.bg(:beside, 330.hz.square.at(0.01).hp1(90))
+      }
 
       late = -> { s.journal.entries.reverse_each.find { |e| e.subject == :late } }
       wait_until!('the change to land', timeout: 10) { late.()&.status == :landed }
@@ -136,10 +139,72 @@ RSpec.describe(MB::Sound::Session::Warming) do
       expect(warms.()[0]).to have_attributes(result: :skipped, reason: /still running 0\.\d\d s before the block's time, which went on without it/)
       # (its first round ends on its own thread, and the second is left out)
       wait_until!('the warm-up to end', timeout: 10) { warms.().length == 2 }
-      expect(warms.()[1]).to have_attributes(result: :played, reason: /its last round left out/)
+      expect(warms.()[1]).to have_attributes(result: :late, reason: /its last round left out/)
       expect(rounds).to eq(1)
+
+      # (the block's next graph isn't warmed: each wait was half of what the
+      # last had left, and the fifth track of a scene missed its bar)
+      expect(s.journal.entries.reverse_each.find { |e| e.subject == :beside }.lands.pos).to eq(1)
+      expect(s.warmed.select { |w| w.name == :beside }.map { |w| [w.result, w.reason] }).to eq([[:skipped, 'its block had gone on without an earlier one']])
+
+      # (a later block's is: the time the late one took doesn't count)
+      MB::Sound.at_bar(s.transport.bar_at(s.transport.position).floor + 2) { MB::Sound.bg(:next, 330.hz.saw.at(0.01).softclip(0.1, 0.2)) }
+      wait_until!('the next to be warmed', timeout: 10) { s.warmed.any? { |w| w.name == :next } }
+      expect(s.warmed.find { |w| w.name == :next }.result).to eq(:played)
       wait_until!('its threads to end') { Thread.list.none? { |t| t.name.to_s.start_with?('mb-sound-warm') } }
     end
+  ensure
+    s&.close
+  end
+
+  it 'counts a block as one that went on without a warm-up until the next starts' do
+    s = new_session(true)
+    s.instance_variable_set(:@warm_given_up, 0r) # (as after a seek back to the block's time)
+    seen = nil
+    MB::Sound::Session.with_context(session: s, time: 0r) { expect(s.send(:warm_given_up?)).to be(true) }
+    s.schedule(0r) { seen = s.send(:warm_given_up?) }
+    run(s, 2)
+    expect(seen).to be(false)
+  ensure
+    s&.close
+  end
+
+  it 'starts a warm-up that is expected to end while its block would wait for it' do
+    s = new_session(true)
+    s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 800.0, result: :played, reason: nil))
+    s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 5000.0, result: :late, reason: nil))
+    # (1 s and 1.1 s left, of which a block keeps 0.25 s: 2 whole notes are 4 s)
+    { 1/2r => :skipped, 11/20r => :played }.each do |time, result|
+      MB::Sound::Session.with_context(session: s, time: s.transport.position + time) { s.add(330.hz.triangle.at(0.01).lp4(900), name: :a) }
+      expect(s.warmed.last).to have_attributes(name: :a, result: result)
+    end
+  ensure
+    s&.close
+  end
+
+  it 'waits to the end for a warm-up with Warming.always' do
+    s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, buffer_size: 256, realtime: true)
+    { false => false, true => true }.each do |always, done|
+      described_class.always = always
+      lefts = [1.0]
+      allow(s).to receive(:scheduled_time_left) { lefts.shift || 0.1 }
+      worker = Thread.new { sleep 0.1 }
+      expect(s.send(:join_in_time, worker)).to be(done)
+      worker.join
+    end
+  ensure
+    described_class.always = false
+    s&.close
+  end
+
+  it 'reports a warm-up its block went on without that took the render lock' do
+    s = new_session(true)
+    error = described_class::LockOrderError.new('spec')
+    worker = Thread.new { Thread.current.report_on_exception = false; raise error }
+    expect(MB::Sound).to receive(:live_error).with(error)
+    noted = nil
+    s.send(:finish_later, worker, []) { |e| noted = e }.join
+    expect(noted).to be(error)
   ensure
     s&.close
   end
