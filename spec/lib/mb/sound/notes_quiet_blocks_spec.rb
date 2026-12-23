@@ -70,6 +70,41 @@ RSpec.describe('blocks in which no note or controller moves', :aggregate_failure
     end
   end
 
+  # (an envelope's inputs alone in a group: the block that takes the jump has
+  # no event in it, and two velocities)
+  it 'takes a jump inside a block for envelopes too' do
+    clip = MB::Sound.events([0r, 1/1000r, 60, 0.25], [1/2r, 1/2r, 72, 0.75], length: 1r)
+    v = MB::Sound::Notes.new(MB::Sound::MIDI::Stream.for(clip))
+    g = MB::Sound::Notes::FeedGroup.new([MB::Sound::Notes::EnvelopeInputs.new(v.note_stream, notes: v)])
+    8.times { g.plan_feed(100) }
+    node = g.plan_nodes[0]
+    node.stream.reader.events(800/48_000r, 850/48_000r) # (the jump is met 50 samples into the next block)
+    node.stream.seek(1.5)
+    2.times { g.plan_feed(100) }
+    expect(node.plan_event_list(:velocity).steady_value(100)).to eq(0.75)
+    expect(feeds(g) { g.plan_feed(100) }).to eq(0)
+  end
+
+  it 'keeps a gliding controller on time when the sample rate changes' do
+    moves = [event.bend(0.0, time: 0r), event.bend(1.0, time: 610/48_000r), event.cc_raw(99, 0, time: 10r)]
+    outs = [true, false].map { |plans|
+      MB::Sound::Plan.enabled = plans
+      MB::Sound.rewind
+      g = MB::Sound::Notes.new(MB::Sound::MIDI::Stream.new(MIDIListSource.new(moves))).then { |v| v.bend(smooth: 0.02) * 0.5 + v.velocity }
+      MB::Sound::Plan.install([g]) if plans
+      Numo::SFloat.hstack(Array.new(40) { |i| g.sample_rate = 96_000 if i == 8; g.sample(100).dup })
+    }
+    expect((outs[0] - outs[1]).abs.max).to eq(0)
+  end
+
+  it 'feeds a node alone in its region no more than the others' do
+    g = MB::Sound::Notes.new(MB::Sound::MIDI::Stream.new(MIDIListSource.new(held))).then { |v| v.velocity * 0.5 + 1 }
+    region = MB::Sound::Plan.install([g]).regions[0]
+    5.times { g.sample(100) }
+    expect(region.feeders.length).to eq(1)
+    expect(feeds(region.feeders[0]) { 5.times { g.sample(100) } }).to eq(0)
+  end
+
   it 'takes the events its nodes passed while their voice slept' do
     g = group([event.note_on(60, 0.5, time: 0r), event.note_on(64, 1.0, time: 550/48000r), event.note_off(64, time: 9r)]) { |v| [v.number, v.velocity] }
     g.plan_nodes.each { |n| n.advance(100) }
@@ -85,6 +120,15 @@ RSpec.describe('blocks in which no note or controller moves', :aggregate_failure
     a.plan_feed(100)
     expect(told(a.plan_nodes[0])).to eq(67)
     expect(told(a.plan_nodes[1])).to be_within(1e-6).of(0.9)
+
+    # (a node that joins where it is, and one that is told to skip a chase)
+    c = group([event.note_on(60, 0.5, time: 0r), event.note_off(60, time: 9r)]) { |v| [v.number] }
+    c.plan_nodes[0].instance_variable_set(:@number, 50) # (what its first value replaces)
+    c.plan_nodes[0].join(c.plan_nodes[0].cursor)
+    expect(feeds(c) { c.plan_feed(100) }).to eq(1)
+    expect(told(c.plan_nodes[0])).to eq(60)
+    c.plan_nodes[0].skip_start_chase!
+    expect(feeds(c) { c.plan_feed(100) }).to eq(1)
 
     p = group([event.channel_pressure(0.25, time: 0r), event.note_off(60, time: 9r)]) { |v| [v.pressure] }
     q = group([event.channel_pressure(0.75, time: 0r), event.note_off(60, time: 9r)]) { |v| [v.pressure] }
