@@ -1,0 +1,111 @@
+# Cables on the knobs that are no track's own number (live knobs M6): the
+# set's (`knob :cut`), a rack's, a track's level, a send's amount, a macro.
+RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
+  before { @sessions = [] }
+
+  after do
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_exec(&block) }
+  def go(s, blocks = 6) = blocks.times { s.process_buffer }
+  def cables(s, name) = s.knob_named(name).cables.map(&:name)
+  def rms(s) = Array.new(60) { Math.sqrt((Numo::DFloat.cast(s.process_buffer[0])**2).mean) }.minmax
+
+  def session
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    @sessions << s
+    s
+  end
+
+  # A synth of two voices whose filters read the block's cutoff.
+  def voices(track, &cutoff)
+    proc { track(track, seq(MB::Sound::C3, MB::Sound::E3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(cutoff.(v)) * v.amp_env } } }
+  end
+
+  it 'moves a set\'s knob in each voice by its own velocity, as the cable written in the code does' do
+    sound = [true, false].map { |wired|
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = session
+      run(s) { knob :cut, 800.0, range: 100.0..8000.0, curve: :exp }
+      run(s, &voices(:c) { |v| wired ? MB::Sound.knob(:cut) : v.velocity.around(MB::Sound.knob(:cut), 1.oct) })
+      run(s) { wire :cut, :velocity, 1.oct } if wired
+      run(s) { bg :c }
+      go(s, 10)
+      SpecBuffers.join(Array.new(40) { s.process_buffer[0].dup })
+    }
+    expect(sound[0].abs.max).to be > 0.05
+    expect((sound[0] - sound[1]).abs.max).to eq(0)
+  end
+
+  it 'reaches every track that reads the knob, one added later too, saves, loads, and comes out whole' do
+    s = session
+    run(s) { knob :cut, 800.0, range: 100.0..8000.0, curve: :exp }
+    %i[c d].each { |t| run(s, &voices(t) { |_| MB::Sound.knob(:cut) }) }
+    run(s) { bg :c; bg :d }
+    go(s, 250)
+    run(s) { wire :cut, :velocity, 1.oct; wire :cut, cc(74), 1.oct; wire :cut, 3.hz.lfo, 0.5.oct }
+    go(s)
+    lanes = -> { s.knob_named(:cut).cables.first.lanes.map { |l| l.synth.__id__ }.uniq.length }
+    before = lanes.()
+    run(s, &voices(:e) { |_| MB::Sound.knob(:cut) })
+    run(s) { bg :e }
+    go(s, 250)
+    expect(lanes.()).to be > before
+    text = MB::Sound::GraphIO.dump(s.arrangement)
+    expect(text).to include("wire :cut, :velocity, 1.0.oct\nwire :cut, :cc74, 1.0.oct\nwire :cut, 3.hz.lfo, 0.5.oct\n")
+    o = session
+    MB::Sound::GraphIO.load(text, session: o)
+    expect(cables(o, :cut)).to eq(%i[velocity cc74 lfo])
+    run(s) { unwire :cut }
+    go(s)
+    expect(cables(s, :cut)).to eq([])
+    run(s) { undo 1, on: :now }
+    go(s)
+    expect(cables(s, :cut)).to eq(%i[velocity cc74 lfo])
+  end
+
+  it 'moves a rack\'s knob in one use, or by its short name in every use' do
+    s = session
+    run(s) {
+      dub = arack(:dub) { |sig| sig.lp4(knob(:cut, 900.0, range: 200.0..8000.0, curve: :exp)) * knob(:space, 0.3) }
+      %i[keys pad].each { |n| track(n, seq(MB::Sound::C3).n8.loop) { |c| dub.(c.tone.saw) }; bg n }
+    }
+    go(s, 250)
+    run(s) { wire :'dub/cut', 3.hz.lfo, 1.oct; wire :'pad/dub/cut', 5.hz.lfo, 0.2.oct }
+    go(s)
+    expect([cables(s, :'keys/dub/cut'), cables(s, :'pad/dub/cut')]).to eq([[:lfo], [:lfo, :'lfo[1]']])
+    run(s) { unwire :'dub/cut' }
+    go(s)
+    expect([cables(s, :'keys/dub/cut'), cables(s, :'pad/dub/cut')]).to eq([[], []])
+  end
+
+  it 'moves a level nobody had turned, a send, and a macro' do
+    s = session
+    run(s) { bus(:v) { |x| x }; track(:n, seq(MB::Sound::C3).n1.loop, send: { v: 0.5 }) { |_| 440.hz.sine }; bg :n }
+    go(s, 5)
+    whole = rms(s)[1]
+    run(s) { wire :'n>v', 2.hz.lfo, 0.5 } # (dry 1, the send 0..1)
+    go(s)
+    expect(rms(s)).to match([be_within(0.02).of(whole * 1 / 1.5), be_within(0.02).of(whole * 2 / 1.5)])
+    run(s) { unwire :'n>v/lfo'; wire :'n/level', 2.hz.lfo, 0.5 }
+    go(s)
+    expect(rms(s)).to match([be_within(0.02).of(whole * 0.5), be_within(0.02).of(whole * 1.5)])
+    run(s) { unwire :'n/level'; link :m, 'n/level' => 0.0..2.0; wire :m, 2.hz.lfo, 0.25 }
+    go(s)
+    # (even along the level's taper: 0..2 is its positions 0..0.707, the gain 4 times their square)
+    top = Math.sqrt(0.5)
+    gain = ->(m) { 4 * (m * top)**2 }
+    expect(rms(s)).to match([be_within(0.03).of(whole * gain.(top - 0.25)), be_within(0.03).of(whole * gain.(top + 0.25))])
+  end
+
+  it 'leaves the words for streams as they were' do
+    s = session
+    run(s, &voices(:c) { |_| 800 })
+    expect { run(s) { wire :c, :velocity } }.to raise_error(ArgumentError, /takes a stream/)
+    expect { run(s) { wire :nothing, :velocity, 1.oct } }.to raise_error(ArgumentError, /takes a stream|no parameter/)
+    expect { run(s) { unwire :nothing } }.to raise_error(ArgumentError, /No stream is wired/)
+  end
+end

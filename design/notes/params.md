@@ -111,6 +111,10 @@ Formulas are the ones the kernels and the controller map use: `value` is `lo * (
 - One signature for everything that moves: `value_at(pos, frame: nil, transport: nil, stream: nil)` (Knob, Knob::Reader, every `MIDI::Param` class, `Clip#value_at`); `Param::Graph` passes `frame:` to the knobs in its tree, so `knob(:x) * 2` as a clock speed reads its knob at the exact frame like a bare knob.
 - Outside it: the per-node "must be a number or a node" checks inside DSL methods (their messages name the method's own argument) and `Knob::Reader` unwrapping outside these readers (`ValueSource.knob_of` for new code).
 
+### Cables on knobs that are no track's own
+
+A set's knob (`knob :cut`), a rack's (`:"dub/cut"`, `:"keys/dub/cut"`), a track's level or pan, a send's amount, and a macro take `wire` as a track's inner numbers do (live knobs M6): undo, `mute`, saves, and the amount's knob (`:"cut/lfo.amount"`) are the same code.  A per-note or controller source (`:velocity`, `cc(74)`) reaches each voice, in every track, whose parameter reads the knob itself (`SoundEdits#sounds_reading`), one built later too; it moves nothing outside voices, and is refused where none reads it.  A plain name with such a source is a knob only where one of that name exists and no track has it; streams into tracks keep the word.  `unwire :cut` takes all of a knob's cables; `unwire :"keys>verb"` takes out the send, its cables by their own names.  Guard: `set_knob_cables_spec.rb`.
+
 ### Links
 
 `link` (`Session::Links`, live knobs M6; his words of 2026-12-19: one word for equal values and macros) makes knobs follow another: as it is (`link :"keys/dub/space", :"pad/dub/space"`), or each across a range (`link :bright, "pad/filter/cutoff" => 400.hz..8000.hz`), even in the follower's own scale.

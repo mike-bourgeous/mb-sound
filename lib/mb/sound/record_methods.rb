@@ -127,7 +127,8 @@ module MB
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
         # (a parameter's path is no track's name, whatever is wired there)
-        path = name.is_a?(Symbol) && name.to_s.include?('/') && !stream.nil? && !Session.current.arrangement.tracks.key?(name)
+        path = name.is_a?(Symbol) && !stream.nil? && !Session.current.arrangement.tracks.key?(name) &&
+          (name.to_s.include?('/') || (parameter_source?(stream) && Session.current.knob_named(name)))
         if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
           return session_command(nil, label: "wire #{name.inspect}", knobs: true) { |s, t| s.wire_param(name, stream, amount, curve: curve, start_time: t) }
         end
@@ -137,6 +138,13 @@ module MB
         Session.current.arrangement.wire(name, stream, monitor: monitor, at: at, on: on, in: binding.local_variable_get(:in))
       end
       alias connect wire
+
+      # True for what moves a parameter and is no stream of notes: a source of a
+      # voice's own (:velocity, :modwheel) or a controller (`cc(74)`).
+      def parameter_source?(source)
+        source.is_a?(MIDI::Param::CC) || (source.is_a?(Symbol) && !GraphNode::Knob::MemberCable.source(source).nil?)
+      end
+      private :parameter_source?
 
       # Stops the streams wired into tracks +names+ (every wired track if
       # none are named) at each track's launch point (+on:+, +in:+,
@@ -150,7 +158,7 @@ module MB
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
         names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(Session::Name[n].owner) ? n.to_sym : n }
-        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) || (n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks.key?(n) && Session.current.knob_named(n)) } }
+        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) || (n.is_a?(Symbol) && !Session.current.arrangement.tracks.key?(n) && (n.to_s.include?('/') ? Session.current.knob_named(n) || Session.current.racks.group_members(n) : Session.current.cables_of(n))) } }
         unless cables.empty?
           r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}", knobs: true) { |s, t| cables.map { |c| s.unwire_param(c, start_time: t) } }
           return r.is_a?(Array) && r.length == 1 ? r.first : r if names.empty? # (nil in a scheduled block: it runs later)
