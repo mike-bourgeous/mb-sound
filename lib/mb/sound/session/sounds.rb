@@ -46,6 +46,7 @@ module MB
 
           def restore_undo_state(sound)
             @session.newest_sound!(@name, sound)
+            @session.returned_sound(sound) if sound
           end
         end
 

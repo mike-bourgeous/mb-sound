@@ -115,6 +115,18 @@ RSpec.describe(MB::Sound::Session::Links, :aggregate_failures) do
     expect([value(s, LINK_CUTOFF), linked?(s, LINK_CUTOFF)]).to eq([500, false])
   end
 
+  it 'is saved while COMPARE plays the definition' do
+    s = session
+    run(s) { link LINK_LEAD, LINK_CUTOFF; turn LINK_LEAD, 2000 }
+    go(s)
+    before = text(s).lines.drop(3)
+    run(s) { compare :b }
+    go(s)
+    expect(value(s, LINK_CUTOFF)).to eq(800)
+    expect(text(s).lines.drop(3)).to eq(before)
+    expect(before.join).to include('link :"a/lp4/cutoff", :"b/lp4/cutoff"')
+  end
+
   it 'saves as link lines that load to the same text and move the same' do
     s = session
     run(s) { link :bright, 'b/lp4/cutoff' => 400.hz..8000.hz, 'b/lp4/resonance' => 0.9..0.1; link LINK_LEAD, :'b/lp4/drive' }

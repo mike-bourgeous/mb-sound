@@ -432,7 +432,13 @@ module MB
         # For sets, +without+ names tracks to leave out, and +leave_out: true+
         # also leaves out those that can't be written as code.  +left_out+ (a
         # Hash) gets every track the text is without: { name => why }.
-        def dump(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil, without: nil, leave_out: false, left_out: nil)
+        #
+        # Knobs that COMPARE has at their definition are written as the
+        # edits it put aside (GraphNode::Knob.as_edited): a save keeps what
+        # was made, not what is listened to just then.
+        def dump(graph, **options) = GraphNode::Knob.as_edited { dump_text(graph, **options) }
+
+        private def dump_text(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil, without: nil, leave_out: false, left_out: nil)
           # (values that set a set up save as that set: Tracker::Set)
           graph = graph.to_arrangement if graph.respond_to?(:to_arrangement)
           if graph.is_a?(Rack)
