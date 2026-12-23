@@ -741,7 +741,15 @@ module MB
           end
           error = nil
           begin
-            worker.join
+            unless join_in_time(worker)
+              mine = stale
+              stale = [] # (#finish_later destroys them)
+              finish_later(worker, mine) { |late|
+                note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: late ? :failed : result || :failed, reason: late || reason))
+              }
+              return note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: :skipped,
+                                        reason: format('still running %.2f s before the block\'s time, which went on without it', scheduled_time_left || 0)))
+            end
           rescue LockOrderError => e
             error = e
           ensure
@@ -751,6 +759,51 @@ module MB
           w = note_warm(Warm.new(kind: kind, name: name, ms: (MB::U.clock_now - t0) * 1000, result: error ? :failed : result, reason: error ? "#{error.class}: #{error.message}" : reason))
           MB::Sound.live_error(error) if error
           w
+        end
+
+        # Seconds of the timeline that a scheduled block keeps for its own
+        # work after a warm-up (at most half of what it has left as the
+        # warm-up starts; see #join_in_time).
+        WARM_LANDING = 0.25
+
+        # How often #join_in_time looks at the timeline, in seconds.
+        WARM_JOIN_POLL = 0.01
+
+        # Waits for warm-up thread +worker+: true once it is done, false when
+        # a scheduled block that waits here has only WARM_LANDING left before
+        # its time.  A warm-up mustn't cost its change the bar, and how long it
+        # was expected to take (#warm) is a guess: tunnel_vision's riser came
+        # 115 ms late behind one on a busy machine.  By the timeline, which is
+        # what the change lands on.  A render's stands still meanwhile, so it
+        # waits to the end, as does a line typed at the console.
+        def join_in_time(worker)
+          left = scheduled_time_left if @realtime
+          keep = left && MB::M.min(WARM_LANDING, left / 2)
+          until worker.join(left && WARM_JOIN_POLL)
+            return false if left && scheduled_time_left < keep
+          end
+          true
+        end
+
+        # Lets warm-up thread +worker+ end by itself, before its next round
+        # (#warm_round), then destroys its +stale+ branches and calls the block
+        # with what made it fail, if anything.
+        def finish_later(worker, stale)
+          worker[:mb_sound_warm_stop] = true
+          Thread.new {
+            Thread.current.report_on_exception = false
+            Thread.current.name = 'mb-sound-warm-wait'
+            late = nil
+            begin
+              worker.join
+            rescue StandardError => e
+              late = "#{e.class}: #{e.message}"
+              warn "#{late} (a warm-up its change didn't wait for)" if e.is_a?(LockOrderError)
+            ensure
+              drop_stale(stale)
+              yield late
+            end
+          }
         end
 
         # Seconds a warm-up of +kind+ is expected to take: the last one's
@@ -783,6 +836,8 @@ module MB
         # Raises LockOrderError if the warm-up took the session's render
         # lock (Changes::RenderLock).
         def warm_round(kind, at, round, live, stale, spill = nil)
+          return [:played, 'its last round left out: its change had gone on'] if Thread.current[:mb_sound_warm_stop]
+
           box = warm_sandbox
           copy_clocks(box)
           # (inside a buffer, as changes landing on a bar line do, and

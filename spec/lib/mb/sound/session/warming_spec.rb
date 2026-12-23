@@ -116,6 +116,34 @@ RSpec.describe(MB::Sound::Session::Warming) do
     expect(list.find { |w| w.name == :verb2 }.result).to eq(:known)
   end
 
+  # (tunnel_vision's riser landed 115 ms after its bar on a busy machine: the
+  # block waited for a warm-up that took longer than the last one had)
+  it 'goes on without a warm-up that would cost a scheduled block its bar, and lets it end' do
+    s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: true, buffer_size: 256), channels: 2, buffer_size: 256,
+                               transport: MB::Sound::Sequence::Transport.new(bpm: 120), realtime: true)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.bg(:first, 220.hz.at(0.01))
+      s.warm_changes = true
+      s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 10.0, result: :played, reason: nil)) # (so there seems to be time)
+      rounds = 0
+      allow(s).to receive(:warm_sandbox).and_wrap_original { |m| rounds += 1; sleep 1.2; m.call }
+      MB::Sound.at_bar(2) { MB::Sound.bg(:late, 330.hz.triangle.at(0.01).lp4(900)) }
+
+      late = -> { s.journal.entries.reverse_each.find { |e| e.subject == :late } }
+      wait_until!('the change to land', timeout: 10) { late.()&.status == :landed }
+      expect(late.().lands.pos).to eq(1)
+      warms = -> { s.warmed.select { |w| w.name == :late } }
+      expect(warms.()[0]).to have_attributes(result: :skipped, reason: /still running 0\.\d\d s before the block's time, which went on without it/)
+      # (its first round ends on its own thread, and the second is left out)
+      wait_until!('the warm-up to end', timeout: 10) { warms.().length == 2 }
+      expect(warms.()[1]).to have_attributes(result: :played, reason: /its last round left out/)
+      expect(rounds).to eq(1)
+      wait_until!('its threads to end') { Thread.list.none? { |t| t.name.to_s.start_with?('mb-sound-warm') } }
+    end
+  ensure
+    s&.close
+  end
+
   it 'skips a warm-up in a scheduled block without the time for it' do
     s = new_session(true)
     s.add(110.hz.saw.at(0.1), name: :a)
