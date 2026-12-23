@@ -455,6 +455,7 @@ module MB
             @readers = []
             @knobs = {}.compare_by_identity
             @notes = nil
+            @held = @placed = @running = @running_version = @session_here = nil # (one shape for every voice)
             @fused = @asked = @job = nil # (container_fused.rb)
             @by_plan = false
           end
