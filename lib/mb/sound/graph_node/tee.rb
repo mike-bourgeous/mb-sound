@@ -752,8 +752,7 @@ module MB
 
             r = branch.reader
             if r.overflowed?
-              r.close
-              branch.reader = @cbuf.reader(lead)
+              r.restart(lead)
               skipped = nil
             else
               skipped = r.length - lead
@@ -768,8 +767,7 @@ module MB
           skipped = 0
           if branch.reader.overflowed?
             # Every other reader is empty in lockstep
-            branch.reader.close
-            branch.reader = @cbuf.reader
+            branch.reader.restart
             skipped = nil
           end
 
@@ -779,6 +777,31 @@ module MB
           end
 
           skipped
+        end
+
+        # #catch_up for each of +list+ (branches of this Tee), looking for the
+        # leader once: 32 voices' branches of one controller took 32 * 32 looks.
+        def catch_up_all(list)
+          return list.each { |b| catch_up(b) } unless @buffered && @branches.length > 1
+
+          lead = nil
+          @branches.each do |b|
+            next if b.reader.overflowed?
+
+            len = b.reader.length
+            lead = len if lead.nil? || len < lead
+          end
+          return if lead.nil?
+
+          list.each do |b|
+            r = b.reader
+            if r.overflowed?
+              r.restart(lead)
+            elsif r.length > lead
+              r.discard(r.length - lead)
+            end
+          end
+          resume_lockstep
         end
 
         # See Branch#unread.  (A Tee's only branch reads from the source
@@ -978,6 +1001,12 @@ module MB
         # case the upstreams were restarted.
         def reset
           @done = false
+        end
+
+        # Ends every branch, as reading the source's end through one does: for
+        # a plan, which reads the source itself (Plan::EndedInputs).
+        def end_branches
+          @done = true
         end
       end
     end

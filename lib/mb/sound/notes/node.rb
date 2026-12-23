@@ -23,7 +23,8 @@ module MB
       # choke) then return nil once the Notes instance is idle (every
       # envelope it made has finished; see Notes#idle?) or TAIL_SECONDS
       # later, ending the graph (envelopes end too; see
-      # NoteEnvelope#sample).  Held values (note numbers, controllers) never
+      # NoteEnvelope#sample), except in a Synth's lanes (#finished?).
+      # Held values (note numbers, controllers) never
       # end, and an oscillator's ended key sync trigger only stops its
       # resets, so oscillators keep playing through an envelope's release.
       #
@@ -190,6 +191,17 @@ module MB
           @stream.advance(@reader.cursor, count, @sample_rate)
         end
 
+        # Moves this node +count+ samples on, past a stretch without events
+        # (a Synth's voice that rested: Synth#wake_lanes), but not past
+        # stream time +now+, where what woke the voice begins: a node inside
+        # `.oversample` had read ahead.  Returns self.
+        def pass_over(count, now)
+          ahead = ((now - @reader.cursor) * @sample_rate.to_r).floor
+          count = ahead if ahead < count
+          keep_time(count) if count > 0
+          self
+        end
+
         # Starts this node's reading at stream time +time+, as a node made
         # there: events before it, and content jumps so far, are left out.
         # For a node built ahead that hasn't been read yet, when it joins a
@@ -314,10 +326,8 @@ module MB
         end
 
         # True if #sample should return nil (see the class description).
-        # +skipping+ is true for #advance (a Synth lane skipped while idle,
-        # whose envelopes don't render, so they can't decide an end on the
-        # grid): it ends as before, when the Notes is idle at a buffer start
-        # (the lane is silent then, so where doesn't change its output).
+        # +skipping+ is true for #advance (envelopes don't render then, so
+        # they can't decide an end on the grid).
         def finished?(skipping = false)
           return false unless ends_graph?
           if grid_end?
@@ -331,6 +341,10 @@ module MB
           end
 
           return false unless ended?
+          # A Synth's lane doesn't end, the Synth does (Synth#check_end): its
+          # voices rest, and play again after a seek or restart, however long
+          # the others ring.  (A note nobody released ends its lane.)
+          return @tail >= TAIL_SECONDS * @sample_rate && @notes.held? if @notes&.rests?
           return true if @tail >= TAIL_SECONDS * @sample_rate
           # The Notes' envelopes end it on their grid (see
           # NoteEnvelope#sample; fixes-13)

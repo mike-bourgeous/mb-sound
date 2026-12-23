@@ -102,12 +102,11 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
     end
   end
 
-  # The frequency moves here, so it is a lane group's member too, and a voice
-  # that ended reads it again.  That moved the other voices' vibrato ahead
-  # (0.0009 off; 0.0075 with the second decays, whose voice ends in a block
-  # that regroups the lanes).  Not exact yet: the ending voice itself still
-  # runs once too often (design/notes/plan_layer.md, Open).
-  [[[0.3, 2.0], nil], [[0.1, 0.6], /more data than requested/]].each do |decays, warning|
+  # The frequency moves here, so it is a lane group's member too.  A voice
+  # that ended read it again, which moved the other voices' vibrato ahead
+  # (0.0009 off; 0.0075 with the second decays); a voice rests instead now
+  # (Synth#rest_lanes), and this is exact.
+  [[0.3, 2.0], [0.1, 0.6]].each do |decays|
     it "keeps the other voices in time when one with a moving frequency ends (decays #{decays.join(' and ')})" do
       voice = ->(v, _f, _e) {
         f = v.freq * (5.hz.lfo.sine * 0.05 + 1)
@@ -115,12 +114,9 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
       }
       notes = -> { MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::C5).n8 }
       ref, = render(voice, false, voices: 3, notes: notes.(), blocks: 300)
-      got = nil
-      play = -> { got, = render(voice, true, voices: 3, notes: notes.(), blocks: 300) }
-      # (a planned voice ending inside a block warns, with lane groups off too)
-      warning ? expect(&play).to(output(warning).to_stderr) : play.call
+      got, = render(voice, true, voices: 3, notes: notes.(), blocks: 300)
       expect(got.map(&:length)).to eq(ref.map(&:length))
-      expect(ref.zip(got).map { |a, b| (a - b).abs.max }.max).to be < 2e-4
+      expect(got).to eq(ref)
     end
   end
 
