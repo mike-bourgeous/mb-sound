@@ -348,6 +348,7 @@ module MB
         # track's `with`) prints it, else what the code wrote.
         def saved_against(knob)
           c = knob.cell or return nil
+          return Filter::FourPole::DEFAULT_DRIVE_MODE if unsaid_mode?(knob)
           return nil unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
           tr = @arrangement.tracks[c.container.name]
           library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
@@ -1052,6 +1053,19 @@ module MB
         # (Session::Container#copies_hold?), or nil.
         def held_copies(name) = @session.container?(name)&.method(:copies_hold?)
 
+        # True for the drive_mode switch of a filter made by type
+        # (`filter(:lp4, ...)`, `slope: 24`) that sits before the filter
+        # since its set is from before format 46: that call has no place for
+        # the mode (`lp4` says it), so the switch's knob line does, against
+        # the default the code makes when it loads again.
+        def unsaid_mode?(k)
+          c = k.cell&.container
+          return false unless c && k.name.end_with?('/drive_mode') && @arrangement.tracks.key?(c.name)
+          c.entries.each_value.any? { |e|
+            e.knob.equal?(k) && e.nodes.any? { |n, _| n.is_a?(GraphNode::FourPole) && n.implied_drive_mode && GraphNode::Recipe.record_of(n)&.call&.name == :filter }
+          }
+        end
+
         # True for a cell of a track's sound (a node's parameter,
         # :"a/lp4/cutoff") that plays its definition, which the code
         # printed holds (#definitions): it needs no knob line, and loads at
@@ -1059,6 +1073,7 @@ module MB
         # one with a controller, live cables, or a move under way, keeps
         # its knob line (its live value).
         def at_definition?(k)
+          return false if unsaid_mode?(k)
           c = k.cell or return false
           return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
           return false if k.cc || !k.cables.empty? || printed_first(k)

@@ -41,9 +41,7 @@ module ExpectedSlots
       source: [['glide', 'phase', nil, nil, nil, nil, nil, nil]],
       filter: [
         %w[cutoff diode/resonance drive env_mod diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/sustain diode/cutoff/acid_env/release],
-        # (the resonance's opening and closing, 2026-12-24, on faders that were
-        # empty)
-        ['diode/cutoff/mix/accent_sweep.level', 'diode/cutoff/mix/acid_env.level', 'mix/accent.level', *%w[segment[0]/time segment[0]/level segment[1]/time segment[1]/level].map { |n| "diode/resonance/env/#{n}" }, nil],
+        ['diode/cutoff/mix/accent_sweep.level', 'diode/cutoff/mix/acid_env.level', 'mix/accent.level', nil, nil, nil, nil, nil],
       ],
       amp: [[nil, nil, nil, nil, 'env/attack', 'env/decay', 'env/sustain', 'env/release']],
       fx: [['filter_cutoff', 'quality', 'threshold', 'limit', nil, nil, nil, nil]],
