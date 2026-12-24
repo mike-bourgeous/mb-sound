@@ -134,29 +134,94 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       end
     end
 
-    # (each number a branch gave: a set saved by any of them had the drive
-    # before the filter)
-    it 'plays a library sound of an older format as it did, also saved again' do
-      drive = 'knob :"lead/filter/drive", (0.0..16.0).at(6.0)'
-      {
-        ['L.inst.init', drive] => 'L.inst.init.with(filter: { drive: 0.0, drive_mode: :input })',
-        ['L.inst.init.with(filter: { drive: 4.0 })', nil] => 'L.inst.init.with(filter: { drive: 4.0, drive_mode: :input })',
-        ['L.inst.acid', nil] => 'L.inst.acid.with(diode: { drive_mode: :input })',
-        ['L.inst.square_bass', nil] => ':square_bass', # (its code says :output)
-      }.each do |(sound, knob), line|
-        track = "track :lead, #{sound}"
-        old = nil
-        [37, 38, 39, 41, 42, 44].each do |format|
-          next if format != 44 && sound != 'L.inst.init'
-          seen, out, s = launched(set(format, track, knob: knob))
-          expect(seen).to eq([line.include?(':input') ? :input : :output]), "#{sound} of format #{format}: #{seen}"
-          expect(out).to eq(old ||= out)
-          text = io.dump(s.arrangement, name: 's')
-          expect(text).to include("track :lead, lead, #{line}\n")
-          expect(launched(text)[1]).to eq(old), "#{sound} of format #{format}, saved again"
+    # Levels in dB of the first second of each sound of an old set, six
+    # parts, [the sound, its slope (the brighter the higher)], recorded from
+    # master-ai 90c57a108 (format 37), before the drive moved, acid's
+    # resonance opened with the note, and the wave voices were tuned again:
+    # every track line (and the knob line with it) plays them for good.
+    def self.old_levels = {
+      ['L.inst.acid', nil] =>
+        [[-13.16, -45.29], [-12.3, -44.9], [-11.8, -45.22], [-26.39, -63.26], [-15.32, -44.28], [-13.19, -43.88]],
+      ['L.inst.acid', 'knob :"lead/diode/resonance", (0.0..1.0).at(0.85), written: 0.6'] =>
+        [[-13.34, -42.86], [-12.4, -42.28], [-11.88, -42.44], [-26.49, -61.42], [-15.51, -41.96], [-13.32, -41.21]],
+      ['L.inst.square_bass', nil] =>
+        [[-9.45, -42.6], [-7.81, -40.93], [-8.57, -45.3], [-15.0, -54.28], [-12.25, -41.28], [-9.61, -45.34]],
+      ['L.inst.square_bass', 'knob :"lead/lp4/drive", (0.0..16.0).at(6.0), written: 2.5'] =>
+        [[-6.97, -43.69], [-6.28, -41.94], [-7.89, -46.21], [-17.29, -56.62], [-9.63, -42.42], [-9.32, -46.5]],
+      ['L.inst.square_bass.with(reso: 0.3, lp4: { drive: 5.0 })', nil] =>
+        [[-7.12, -43.77], [-6.36, -42.01], [-7.87, -46.2], [-17.07, -56.39], [-9.81, -42.49], [-9.29, -46.47]],
+      ['L.inst.organ_reso', nil] =>
+        [[-17.64, -46.71], [-15.38, -43.96], [-15.52, -44.57], [-19.19, -48.91], [-20.45, -45.26], [-17.13, -44.41]],
+      ['L.inst.digibrass', nil] =>
+        [[-18.37, -43.65], [-16.56, -41.17], [-16.69, -40.54], [-18.5, -41.92], [-19.42, -42.87], [-18.9, -40.74]],
+    }
+
+    def second(text)
+      s = session
+      MB::Sound::Session.with_context(session: s) { io.load(text, session: s); MB::Sound.go(:a, at: :now) }
+      out = Numo::DFloat.cast(play(s, buffers: 60))
+      rms = ->(x) { (10 * Math.log10((x**2).mean)).round(2) }
+      [Array.new(6) { |i| x = out[(i * 8000)...((i + 1) * 8000)]; [rms.(x), rms.(x[1..] - x[0..-2])] }, s]
+    end
+
+    old_levels.each do |(sound, knob), levels|
+      it "plays #{sound}#{" with #{knob[/:"([^"]+)/, 1]} turned" if knob} of an older set as it was, also saved again; a new one plays the new tuning" do
+        text = ->(format) { "graph #{format}, name: \"s\", kind: :set\n#{knob}\nbpm 120\nline = seq(C2, !E2, R, G2, key: :c).n8.loop\ntrack :lead, #{sound}\nscene :a, lead: line\n" }
+        near = ->(got) { got.flatten.zip(levels.flatten).map { |a, b| (a - b).abs }.max }
+        [37, 44].each do |format| # (trunk's when the drive moved, and the last before it)
+          got, s = second(text.(format))
+          expect(near.(got)).to be < 0.05, "format #{format}: #{got}"
+          again = io.dump(s.arrangement, name: 's')
+          expect(again).to match(/^track :lead, lead, L\.inst.*drive_mode: :input/)
+          expect(near.(second(again).first)).to be < 0.05, "format #{format}, saved again: #{again}"
         end
-        now = launched(set(io::FORMAT, track, knob: knob))[1]
-        expect((now - old).abs.max).to(line.include?(':input') ? be > 0.01 : eq(0))
+        expect(near.(second(text.(io::FORMAT)).first)).to be > 0.3
+      end
+    end
+
+    it 'keeps a library sound without a tuning of its own, of every older format, also saved again' do
+      drive = 'knob :"lead/filter/drive", (0.0..16.0).at(6.0)'
+      old = nil
+      # (each number a branch gave)
+      [37, 38, 39, 41, 42, 44].each do |format|
+        seen, out, s = launched(set(format, 'track :lead, L.inst.init', knob: drive))
+        expect(seen).to eq([:input]), "format #{format}"
+        expect(out).to eq(old ||= out)
+        text = io.dump(s.arrangement, name: 's')
+        expect(text).to include("track :lead, lead, L.inst.init.with(filter: { drive: 0.0, drive_mode: :input })\n")
+        expect(launched(text)[1]).to eq(old), "format #{format}, saved again"
+      end
+      expect((launched(set(io::FORMAT, 'track :lead, L.inst.init', knob: drive))[1] - old).abs.max).to be > 0.01
+    end
+
+    it 'gives a track\'s line typed on an old set the new tuning' do
+      s = second(set(37, 'track :lead, L.inst.square_bass'))[1]
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:lead, MB::Sound::L.inst.square_bass)
+        play(s, buffers: 60)
+        expect([s.knobs[:"lead/resonance"], s.knobs[:"lead/lp4/drive"]].map(&:value)).to eq([0.26, 1.25])
+        MB::Sound.undo
+        play(s)
+        expect([s.knobs[:"lead/resonance"], s.knobs[:"lead/lp4/drive"]].map(&:value)).to eq([0.481, 2.5])
+      end
+    end
+
+    # (`filter` takes no drive_mode:, so its switch's knob line says it)
+    it 'keeps the mode of a filter made by type over two saves, a switch turned there too' do
+      ['filter(:lp4, cutoff: 900, resonance: 0.6)', 'filter(:lowpass, cutoff: 900, slope: 24, quality: 4)'].each do |call|
+        track = "track(:lead) { |clip| clip.synth(voices: 1) { |v| v.hz.saw.#{call} * v.amp_env } }"
+        drive = 'knob :"lead/filter/drive", (0.0..16.0).at(6.0), written: 0.0'
+        switch = 'knob :"lead/filter/drive_mode", :bias, range: [:input, :stages, :feedback, :output, :bias], written: :input'
+        { [37, drive] => :input, [44, "#{drive}\n#{switch}"] => :bias }.each do |(format, knobs), mode|
+          text = set(format, track, knob: knobs)
+          outs = Array.new(3) {
+            _, out, s = launched(text)
+            text = io.dump(s.arrangement, name: 's')
+            expect(s.knobs[:"lead/filter/drive_mode"].spec.choice(s.knobs[:"lead/filter/drive_mode"].value)).to eq(mode), "#{call} #{format}"
+            out
+          }
+          expect(outs.map { |o| (o - outs[0]).abs.max }.max).to be < 1e-6, "#{call} #{format}"
+        end
       end
     end
 
@@ -182,6 +247,9 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
         expect(s.container?(:lead).drive_mode).to eq(:input)
         expect { MB::Sound.track(:lead) { |_c| raise 'no' } }.to raise_error(/nothing was changed/)
         expect(s.container?(:lead).drive_mode).to eq(:input)
+        # (refused after its build: a bus that isn't there)
+        expect { MB::Sound.track(:lead, MB::Sound::L.inst.init, to: :nobus) }.to raise_error(ArgumentError, /nobus/)
+        expect(s.container?(:lead).drive_mode).to eq(:input)
       end
     end
   end
@@ -199,6 +267,23 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       expect(replay).to eq(%i[input feedback])
       expect(replay(drive_mode: :output)).to eq(%i[output feedback])
       expect(220.hz.saw.lp4(900).kernel_filter.drive_mode).to eq(:output)
+    end
+
+    it 'plays the library\'s sounds with the numbers they had, on a track and by themselves' do
+      drives = ->(**opts) {
+        r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 0.5, fade_in: nil, fade_out: nil, rng: nil, ends: 1r, midi_one_based: true, **opts) { |rp|
+          rp.line(0r, [0r], 'track :a, L.inst.square_bass; bg :a, seq(C2, E2).n8.loop')
+          rp.line(1/4r, [1/4r], 'bg :b, L.inst.square_bass.(seq(C2, E2).n8.loop)')
+          rp.line(1/2r, [1/2r], 'bg :c, preset(:square_bass, midi: seq(C2, E2).n8.loop)')
+          rp.line(3/4r, [3/4r], 'bg :d, L.inst.acid.(seq(C2, E2).n8.loop)')
+        }
+        seen = []
+        allow(fp).to receive(:new).and_wrap_original { |m, **o| m.call(**o).tap { |f| seen << [f.mode == :diode ? :diode : :lp4, f.drive_mode, f.drive] } }
+        r.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), tail: 0)
+        seen.uniq.sort_by(&:to_s)
+      }
+      expect(drives.()).to eq([[:diode, :input, 1.5], [:lp4, :input, 2.5]])
+      expect(drives.(drive_mode: :output)).to eq([[:diode, :output, 1.5], [:lp4, :output, 1.25]])
     end
 
     it 'leaves the Session as it was after playing one' do

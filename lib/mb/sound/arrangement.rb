@@ -535,6 +535,8 @@ module MB
           return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
           warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)"
         end
+        # (an older set's or take's line: the tuning the sound had then)
+        entry = Library::Former.entry(entry) if entry
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
@@ -650,7 +652,7 @@ module MB
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
-            forget_failed_build(name, knobs_before, had, aside: sound)
+            forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
             return nil
           end
           if trigger || @session.trigger_track?(name)
@@ -663,7 +665,7 @@ module MB
           MB::Sound.live_error(ArgumentError.new(e.message))
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           raise
         end
 

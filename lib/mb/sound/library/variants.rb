@@ -218,6 +218,11 @@ module MB
                                end
             end
           end
+          # (a sound with its old tuning says so, Former: what its `with` gave
+          # is what it was built with, no edit)
+          if (mode = Former.given_mode(entry)) && !settings.key?(path = "#{Former.sound(entry).filter}/drive_mode")
+            settings[path] = mode
+          end
           return nil if settings.empty? && own.empty?
 
           nest = own.dup

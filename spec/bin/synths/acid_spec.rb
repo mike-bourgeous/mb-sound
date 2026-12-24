@@ -81,17 +81,57 @@ RSpec.describe('bin/synths/acid.rb') do
   end
 
   it 'keeps the resonance open through a slide and a tie' do
-    # (the resonance's envelope is the only one of two segments)
     line = s.acid(~s::A1, s::C2, s::T, s::R)
     patch = s.acid_voice(line)
-    edge = patch.graph.grep(MB::Sound::Envelope).select { |e| e.segments.length == 2 }
+    edge = patch.graph.grep(MB::Sound::GraphNode::MapNode).select { |m| m.curve == :db }
     expect(edge.length).to eq(1)
     levels = []
     edge[0].spy { |b| levels << b.dup }
     render(patch, 24000)
     levels = SpecBuffers.join(levels)
-    expect(levels[300...14000].min).to be > 0.99
+    expect(levels[300...14000].min).to be > 0.59
     expect(levels[16000...17900].max).to be < 0.01
+  end
+
+  it 'opens to the resonance given and shuts 60 dB under it, at every setting' do
+    line = s.acid(s::A1, s::R, s::A1, s::R, s::A1, s::R, s::A1, s::R)
+    [0.05, 0.3, 0.6, 1.0].each do |reso|
+      patch = MB::Sound::Genre::Patches.acid(line, reso: reso)
+      ring = patch.graph.grep(MB::Sound::GraphNode::MapNode).find { |m| m.curve == :db }
+      levels = []
+      ring.spy { |b| levels << Numo::SFloat.cast(b).dup }
+      render(patch, 24000)
+      levels = SpecBuffers.join(levels)
+      # (the voice sleeps in the rests, so what is read is the notes and
+      # their ends)
+      expect(levels.min).to be_within(1e-6).of(reso / 1000)
+      expect(levels.max).to be_within(1e-6).of(reso)
+      expect((levels > reso * 0.99).count_1).to be_between(2 * 2600, 2 * 3200) # (two gates of 3000 samples)
+    end
+  end
+
+  it 'keeps one resonance knob on a track, that means the resonance' do
+    play = ->(entry) {
+      session = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 2, buffer_size: 800, realtime: false, raise_errors: true)
+      out = MB::Sound::Session.with_context(session: session) {
+        MB::Sound.track(:lead, plain.loop, *entry)
+        MB::Sound.bg(:lead, on: :now)
+        Array.new(60) { Numo::DFloat.cast(session.process_buffer[0]).dup }
+      }
+      [Numo::DFloat.hstack(out), session.knobs[:"lead/diode/resonance"].value].tap { session.close }
+    }
+    entry = MB::Sound::L.inst.acid
+    out, knob = play.(entry)
+    expect(knob).to eq(0.6)
+    [0.0, 0.3, 0.9].each do |reso|
+      got, knob = play.(entry.with(diode: { resonance: reso }))
+      expect(knob).to eq(reso)
+      # (as the voice given the number: unaccented, so the sweep, which reads
+      # it too, is still)
+      want, = play.(entry.copy(given: {}, builder: ->(clip, **o) { MB::Sound::Genre::Patches.acid(clip, reso: reso, **o) }))
+      expect((got - want).abs.max).to be < 1e-3
+      expect((got - out).abs.max).to be > 0.01
+    end
   end
 
   it 'takes the lp4, square waves, and node knobs' do

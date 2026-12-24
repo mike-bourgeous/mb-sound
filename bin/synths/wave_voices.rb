@@ -131,6 +131,13 @@ module MB::Sound
     },
   }.freeze
 
+  # What the patches had with the drive before the filter, until 2026-12-24.
+  WAVE_VOICES_BEFORE = {
+    digibrass: { level: 2.58 },
+    organ_reso: { reso: 0.5, level: 1.49 },
+    square_bass: { reso: 0.481, drive: 2.5, level: 3.08 },
+  }.freeze
+
   # A wavetable voice (see the header) playing +midi+ (Notes, a Clip, a
   # MIDI file, or a Stream).  +grit+ (0..1, or true/false) blends in the
   # DOC-rate hold of the oscillators (a named Constant, a preset param);
@@ -138,6 +145,8 @@ module MB::Sound
   # become named Constants (preset params), as does +level+ when given.
   def self.wave_voice(midi, patch = :digibrass, grit: 0.0, cutoff: nil, reso: nil, voices: nil, level: nil)
     s = WAVE_VOICES.fetch(patch) { raise ArgumentError, "Unknown wave voice #{patch.inspect} (#{WAVE_VOICES.keys.join(', ')})" }
+    # (as an older take or set plays it: Library::Former)
+    s = s.merge(WAVE_VOICES_BEFORE.fetch(patch), drive_mode: :input) if Library::Former.old?
     cutoff = (cutoff || s[:cutoff]).to_f.constant.named('cutoff')
     reso = (reso || s[:reso]).to_f.constant.named('reso')
     gain = level ? level.to_f.constant.named('level') : s[:level]
@@ -166,7 +175,7 @@ module MB::Sound
       amp = v.env(s[:amp_env], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
       # (the drive's place said, though it is the default: the resonances are
       # tuned for it, also on a set from when it sat before the filter)
-      out = (mix * 0.35).lp4(cut, resonance: reso, drive: s[:drive], drive_mode: :output, tuning: :hardware) * amp
+      out = (mix * 0.35).lp4(cut, resonance: reso, drive: s[:drive], drive_mode: s[:drive_mode] || :output, tuning: :hardware) * amp
       gain == 1 ? out : out * gain
     }
   end

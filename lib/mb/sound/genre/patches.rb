@@ -14,11 +14,16 @@ module MB
         # before.
         LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -5.7, roller: -0.3, stab: -4.4 }.freeze
 
+        # ...and the level acid had with its drive before the filter
+        # (Library::Former).
+        OLD_LEVELS = { acid: -4.6 }.freeze
+
         module_function
 
-        # +node+ at patch +name+'s library level (LEVELS).
-        def leveled(name, node)
-          db = LEVELS[name]
+        # +node+ at patch +name+'s library level (LEVELS; OLD_LEVELS where it
+        # plays as it was: +old+).
+        def leveled(name, node, old: false)
+          db = (old && OLD_LEVELS[name]) || LEVELS[name]
           db ? node.at(db.db) : node
         end
 
@@ -138,7 +143,11 @@ module MB
         # +reso+ resonance, the 303's envelope (Notes#acid_env) opening
         # +env_mod+ octaves, accents adding level and the accent sweep
         # (Notes#accent_sweep).  Mono.  (genre-fixes: techno's peak2 acid.)
+        # With the drive before the filter, as until 2026-12-24
+        # (`L.inst.acid.with(diode: { drive_mode: :input })`, older sets:
+        # Library::Former), the ring is tame and nothing opens.
         def acid(source, cutoff: 300, reso: 0.6, env_mod: 3.0, glide: 0.06, drive: 1.5, gain: 3.0)
+          old = Library::Former.old?
           out = MB::Sound.synth(source, voices: 1) { |v|
             pitch = v.hz.glide(glide, legato: true)
             acc = v.accent
@@ -148,13 +157,14 @@ module MB
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
             veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).legato
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
-            # The resonance opens with the note and shuts with its gate, or
-            # the envelope's jump sweeps the filter's ring: a chirp at each
-            # end of the note (2026-12-24)
-            ring = v.env([[1, 0.005], [0, 0.004]], release_at: 1, sensitivity: 1.0..1.0, gm: false).legato * reso
-            (pitch.saw.diode(cut, resonance: ring, drive: drive) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
+            # The resonance opens with the note and shuts with its gate, in
+            # 2 ms (slides hold it), or the envelope's jump sweeps the
+            # filter's ring: a chirp at each end of the note (2026-12-24).
+            # 60 dB down is shut; around keeps the resonance one knob.
+            ring = old ? reso : (v.gate.smooth(2.ms) - 1).around(reso, 60.db)
+            (pitch.saw.diode(cut, resonance: ring, drive: drive, **(old ? { drive_mode: :input } : {})) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
-          leveled(:acid, out)
+          leveled(:acid, out, old: old)
         end
 
         # A techno roller: a short sub sine (lowpassed at +cutoff+ Hz, one

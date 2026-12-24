@@ -80,15 +80,20 @@ module MB::Sound
     octaves = meg * (1 - acc * 0.5) * env_mod + sw * (accent * ACID_SWEEP_OCTAVES)
     cut = ((2 ** octaves) * cutoff * n.brightness).clip(20, 16000)
 
-    # The resonance opens with the note (5 ms) and shuts with its gate (4
-    # ms; slides keep it open): otherwise the filter envelope's jump sweeps
-    # the ring, and the clipper makes it a chirp at each end of the note
+    # The resonance opens with the note and shuts with its gate, in 2 ms
+    # (slides hold it): otherwise the filter envelope's jump sweeps the ring,
+    # and the clipper makes it a chirp at each end of the note.  60 dB down
+    # is shut; `around` keeps the resonance one knob.  With the drive before
+    # the filter, as an older take plays it, the ring is tame and nothing
+    # opens (Library::Former).
     res = reso.respond_to?(:sample) ? reso : n.reso(reso)
-    res = n.env([[1, 0.005], [0, 0.004]], release_at: 1, sensitivity: 1.0..1.0, gm: false).legato * res
+    old = Library::Former.old?
+    res = (n.gate.smooth(2.ms) - 1).around(res, 60.db) unless old
+    place = old ? { drive_mode: :input } : {}
 
     filtered = case filter.to_sym
-               when :diode then osc.diode(cut, resonance: res, drive: drive)
-               when :lp4 then osc.lp4(cut, resonance: res, drive: drive)
+               when :diode then osc.diode(cut, resonance: res, drive: drive, **place)
+               when :lp4 then osc.lp4(cut, resonance: res, drive: drive, **place)
                else raise ArgumentError, "Unknown acid filter #{filter.inspect} (use :diode or :lp4)"
                end
 

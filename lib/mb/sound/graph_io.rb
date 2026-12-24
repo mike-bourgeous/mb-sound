@@ -412,19 +412,19 @@ module MB
         # this document only.  Without it, a conflict asks
         # .rack_conflict_handler in live mode and raises elsewhere (see
         # MB::Sound.live_error).
-        def load(source, inputs: {}, params: {}, trust: nil, limits: {}, base_dir: nil, session: nil, seeds: :saved, racks: nil)
-          text, path = read_source(source)
-          loader = Loader.new(text, path: path, inputs: inputs, params: params, trust: trust, limits: limits, base_dir: base_dir, session: session, seeds: seeds, racks: racks)
+        def load(source, inputs: {}, params: {}, trust: nil, limits: {}, base_dir: nil, session: nil, seeds: :saved, racks: nil, text: nil)
+          read, path = read_source(source)
+          loader = Loader.new(text || read, path: path, inputs: inputs, params: params, trust: trust, limits: limits, base_dir: base_dir, session: session, seeds: seeds, racks: racks)
           graph = loader.load
           loader.document.input_objects = inputs.transform_keys(&:to_sym).slice(*loader.document.inputs)
           graph
         end
 
         # Reads a document's header (format, metadata, inputs, params)
-        # without building its graph.  Returns a Document.
-        def parse(source)
-          text, path = read_source(source)
-          loader = Loader.new(text, path: path)
+        # without building its graph.  Returns a Document.  (+text+: #load's.)
+        def parse(source, text: nil)
+          read, path = read_source(source)
+          loader = Loader.new(text || read, path: path)
           loader.read_document
         end
 
@@ -1016,7 +1016,10 @@ module MB
         Library.index.note_path(path) unless kept
         source = kept ? "#{name.inspect} (saved earlier in this replay)" : path
 
-        doc = GraphIO.parse(path)
+        # (a library sound tuned again since: its old text, where an older set,
+        # take, or file plays it)
+        text = Library::Former.document(path) unless kept
+        doc = GraphIO.parse(path, text: text)
         if doc.kind == :set
           raise ArgumentError, "a set takes no inputs (got #{inputs_and_params.keys.join(', ')})" unless inputs_and_params.empty?
           doc = GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks)
@@ -1042,7 +1045,7 @@ module MB
         params = params.merge(bound.slice(*doc.params.keys)) if bound
         # (in a track's patch, the params left become the track's knobs: Arrangement::TrackKnobs)
         params = params.merge(Arrangement::TrackKnobs.params_for(doc, params))
-        graph = GraphIO.load(path, inputs: inputs, params: params, trust: trust, seeds: seeds, racks: racks)
+        graph = GraphIO.load(path, inputs: inputs, params: params, trust: trust, seeds: seeds, racks: racks, text: text)
 
         session = Session.existing if session.nil?
         if session

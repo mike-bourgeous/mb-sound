@@ -148,10 +148,13 @@ module MB
             end
 
             # The relevance of inner knob +k+ on a page; of a level on a sum
-            # and an amount of a cable, which no class declares, 1.
+            # and an amount of a cable, which no class declares, 1.  The base of
+            # a cable (`env.around(0.6, 40.db)` into a resonance) is the setting
+            # the cable moves: by its name.
             def relevance(k)
               d = declaration(k)
               return 1 unless d.respond_to?(:owner) && d.owner
+              return Entries.relevance(Session::Name[k.name].parts.last, :live, nil) if d.owner == GraphNode::MapNode && d.member == :base
 
               relevance_of(d.owner, d.member)
             end
