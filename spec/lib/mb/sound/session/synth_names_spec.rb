@@ -411,4 +411,27 @@ RSpec.describe('the names of several synths in one track', :aggregate_failures) 
       expect(cells(l)).to eq('lp4/cutoff': 9000.0, 'lp4[1]/cutoff': 1000.0, 'lp4[2]/cutoff': 9000.0)
     end
   end
+
+  # (dub_chord of library-pack-1: the lowpass after its voices had the clip of
+  # the bandpass in them, since the library labels both (`aclip 40..12000`),
+  # so the voices' band never went under the lowpass's 300 Hz)
+  it "gives a clip after a synth its own knobs, not those of the clip inside its voices" do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:x, MB::Sound.seq(MB::Sound::C3).n1.loop) { |c|
+        cut = MB::Sound.knob(:"x/cutoff", 350, range: 50..5000)
+        c.synth(voices: 2) { |v| v.hz.saw.filter(:bandpass, cutoff: (cut * 2 ** v.env(0.002, 0.5, 0, 0.2, gm: false)).aclip(40, 12000), quality: 2) * v.amp_env }
+          .filter(:highpass, cutoff: (cut * 0.4).aclip(40, 110), quality: 0.7)
+      }
+      MB::Sound.bg(:x)
+    end
+    2.times { s.process_buffer }
+    tops = s.container?(:x).entries.select { |p, _| p.to_s.end_with?('/max') }
+    expect(tops.values.map { |e| e.knob.value.to_f }).to contain_exactly(12000, 110)
+    tops.each_value { |e| expect(e.nodes.map(&:first).uniq(&:__id__).map(&:p2).uniq).to eq([e.knob.value.to_f]) }
+  ensure
+    s&.close
+    MB::Sound.rewind
+  end
 end

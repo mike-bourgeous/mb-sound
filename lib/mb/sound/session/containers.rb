@@ -813,7 +813,10 @@ module MB
             if !apart && (twin = Container.channel_twin(n, done))
               next [n, done[twin]]
             end
-            next [n, done[n] = k] unless used.include?(k) && !(n.respond_to?(:named?) && n.named?)
+            # (a name the code gave stays; a label a library's words gave, `aclip
+            # 40..110`, is none: a filter's clip after the synth had the knobs
+            # of the one inside its voices)
+            next [n, done[n] = k] unless used.include?(k) && Container.anchor_name(n, NO_TOPS).nil?
             place, _, leaf = k.rpartition('/')
             word = leaf.sub(/\[\d+\]\z/, '')
             i = leaf[/\[(\d+)\]\z/, 1].to_i
@@ -1033,7 +1036,8 @@ module MB
           group.members.select { |m| !m.equal?(node) && m.instance_of?(node.class) }
         end
         EMPTY = [].freeze
-        private_constant :EMPTY
+        NO_TOPS = {}.freeze
+        private_constant :EMPTY, :NO_TOPS
 
         # True if the channel copies of +node+ read parameter +name+
         # differently (`.lp4(800, drive: channels(1, 2))`): one cell would
