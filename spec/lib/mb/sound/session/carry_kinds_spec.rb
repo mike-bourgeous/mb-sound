@@ -195,23 +195,23 @@ RSpec.describe('Session::Carry between every two kinds of state', :aggregate_fai
       end
     end
 
-    # (it was given back the state it had as the new line was built)
+    # (it was given back the state it had as the new line was built,
+    # up to a bar before)
     it 'leaves an LFO alone that a knob reads too and both graphs share' do
       session do |s, _|
         MB::Sound::Session.with_context(session: s) {
           lfo = 0.7.hz.lfo
           values = []
-          line = -> { MB::Sound.track(:x, q: :now) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4((v.velocity * lfo).around(800, 1.oct)) * v.gate }.oversample(2) } }
+          line = -> { MB::Sound.track(:x) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4((v.velocity * lfo).around(800, 1.oct)) * v.amp_env(0.01, 0.1, 0.6, 0.1) }.oversample(2) } }
           MB::Sound.knob(:a, 0, range: -1..1)
           MB::Sound.wire(:a, lfo, 0.5)
           line.()
-          MB::Sound.bg(:x, MB::Sound.seq(MB::Sound::C3).n1.loop, on: :now)
-          20.times { s.process_buffer }
+          MB::Sound.bg(:x, MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop)
           lfo.spy { |b| values.concat(b.to_a) if b }
-          40.times { s.process_buffer }
+          200.times { s.process_buffer }
           values.clear # (a spy's first buffers aren't all of it)
           line.()
-          60.times { s.process_buffer }
+          300.times { s.process_buffer }
           expect(values.length).to be > 10_000
           expect(values.each_cons(2).map { |x, y| (y - x).abs }.max).to be < 2 * 2 * Math::PI * 0.7 / 48_000
         }
