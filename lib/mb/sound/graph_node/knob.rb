@@ -1549,19 +1549,23 @@ module MB
         # #value alone would show them only once something plays.
         def latest_value = settled_value || value
 
-        # #latest_value, or where the knob's glide of a plain turn ends while it
-        # still glides there: the number it was given last.  An `over:` ramp
-        # is where it is, not where it ends.
+        # The number the knob was given last: #latest_value, but where the glide
+        # of a plain turn ends while it still glides there.  An `over:` ramp
+        # that moves is where it is, not where it ends.
         def given_value
           how, v = put_aside
           return (how == :hold ? v : latest_value) if how
 
+          # (in one go: a turn landing between two looks gave a number between)
           @lock.synchronize {
             f = frame_to_come
-            seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last || @segment
-            return seg.to if seg.is_a?(Ramp) && glide?(seg)
+            seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last
+            case seg || @segment
+            when Hold then seg ? seg.value : @value
+            when Ramp then glide?(seg || @segment) || (seg && @segment.is_a?(Hold)) ? (seg || @segment).to : @value
+            else @value
+            end
           }
-          latest_value
         end
 
         # True if changes land after the knob's next frame (moves a

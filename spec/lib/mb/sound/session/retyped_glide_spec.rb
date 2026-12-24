@@ -45,6 +45,30 @@ RSpec.describe('Session: a line typed again while its knob glides', :aggregate_f
     expect { line(1202) }.to output(/the code changed it to 1202.*1500/).to_stdout
   end
 
+  it 'names an exact jump typed in the glide, before the next block' do
+    glide
+    run { turn :'t/filter/cutoff', 1500, smooth: 0 }
+    expect { line(1202) }.to output(/the code changed it to 1202.*1500/).to_stdout
+  end
+
+  # (the line wasn't played at all: its knob seemed turned by hand)
+  it "plays a panel knob's new default, and undo goes back to the last one" do
+    panel = ->(hz) { run { track(:t, q: 1) { |c| c.hz.ramp.at(-20.db).filter(:lowpass, cutoff: param(:cutoff, hz.hz), quality: 2) } } }
+    panel.(600)
+    run { bg :t, seq(MB::Sound::A2).n1.loop }
+    blocks(100)
+    panel.(700)
+    k = -> { s.knob_named(:'t/cutoff') }
+    400.times { s.process_buffer; break if k.().value > 601 }
+    expect(k.().value).to be_between(601, 699)
+    panel.(800)
+    blocks(800)
+    expect(k.().value).to eq(800)
+    run { undo }
+    blocks(800)
+    expect(k.().value).to eq(700)
+  end
+
   it 'takes a ramp over bars where it is' do
     glide
     blocks(100)
