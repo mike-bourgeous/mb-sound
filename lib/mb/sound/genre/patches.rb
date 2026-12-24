@@ -142,7 +142,9 @@ module MB
         # diode ladder at +cutoff+ Hz (a number or a node such as a knob),
         # +reso+ resonance, the 303's envelope (Notes#acid_env) opening
         # +env_mod+ octaves, accents adding level and the accent sweep
-        # (Notes#accent_sweep).  Mono.  (genre-fixes: techno's peak2 acid.)
+        # (Notes#accent_sweep), and the ring growing along a run of them.
+        # High drive on fast notes can ring over them: turn down the drive,
+        # the resonance, or the envelope (+env_mod+).  Mono.  (genre-fixes: techno's peak2 acid.)
         # With the drive before the filter, as until 2026-12-24
         # (`L.inst.acid.with(diode: { drive_mode: :input })`, older sets:
         # Library::Former), the ring is tame and nothing opens.
@@ -160,8 +162,11 @@ module MB
             # The resonance opens with the note and shuts with its gate, in
             # 2 ms (slides hold it), or the envelope's jump sweeps the
             # filter's ring: a chirp at each end of the note (2026-12-24).
-            # 60 dB down is shut; around keeps the resonance one knob.
-            ring = old ? reso : (v.gate.smooth(2.ms) - 1).around(reso, 60.db)
+            # 60 dB down is shut; around keeps the resonance one knob.  An
+            # accent rings 8 dB less until the sweep has built up, so the
+            # ring grows along a run of accents (the maintainer's pick,
+            # 2026-12-24).
+            ring = old ? reso : (v.gate.smooth(2.ms) - 1 - acc * (1 - sweep) * 0.13).around(reso, 60.db)
             (pitch.saw.diode(cut, resonance: ring, drive: drive, **(old ? { drive_mode: :input } : {})) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
           leveled(:acid, out, old: old)
@@ -245,7 +250,7 @@ module MB
         },
         acid: {
           cutoff: [40.0..4000.0, 'Hz', 'Diode ladder cutoff before the envelope'], env_mod: [0.0..6.0, 'oct', 'Envelope depth in octaves'],
-          glide: [0.0..0.5, 's', 'Slide time'], drive: [0.0..4.0, nil, 'Ladder drive'],
+          glide: [0.0..0.5, 's', 'Slide time'], drive: [0.0..4.0, nil, 'Ladder drive (if the ring drowns fast notes, turn this, the resonance, or env_mod down)'],
         },
         roller: {
           cutoff: [40.0..400.0, 'Hz', 'Sub lowpass'], noise: [0.0..2.0, nil, 'Noise tick level'],

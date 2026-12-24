@@ -37,9 +37,10 @@ RSpec.describe('bin/synths/acid.rb') do
     # about the same as the second without
     bright = ->(d, from) { rms(d[(from + 1)...(from + 3000)] - d[from...(from + 2999)]) }
     flat = render(s.acid_voice(accented, sweep: false), 48000)
-    # (1.17 times since the drive moved after the filter, 1.6 before: its
-    # louder ring reaches the clipper on the first accent already)
-    expect(bright.(a, 18000)).to be > bright.(a, 0) * 1.1
+    # (1.5 times: the ring grows with the sweep.  Without that it was 1.17,
+    # its ring at the clipper on the first accent already)
+    expect(bright.(a, 6000)).to be > bright.(a, 0) * 1.25
+    expect(bright.(a, 18000)).to be > bright.(a, 0) * 1.4
     expect(bright.(flat, 18000)).to be_within(5).percent_of(bright.(flat, 6000))
   end
 

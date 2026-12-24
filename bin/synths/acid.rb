@@ -14,8 +14,11 @@
 #   notes use the shortest, 0.52 s), times --env-mod octaves on the cutoff.
 # - Accent: velocity >= 0.8 (Notes#accent; `!A1` in a seq) adds level and
 #   the accent sweep (Notes#accent_sweep: the 303's capacitor, so runs of
-#   accents open the filter further), --accent sets how much.
+#   accents open the filter further and ring more), --accent sets how much.
 # - VEG: a gate-cut 3.5 s decay, not retriggered by slides.
+#
+# High drive on fast notes can ring over them: turn down --drive, --reso, or
+# the envelope (--env-mod).
 #
 # Examples:
 #     $0                                               # live MIDI (play legato for slides, hard for accents)
@@ -88,7 +91,13 @@ module MB::Sound
     # opens (Library::Former).
     res = reso.respond_to?(:sample) ? reso : n.reso(reso)
     old = Library::Former.old?
-    res = (n.gate.smooth(2.ms) - 1).around(res, 60.db) unless old
+    unless old
+      open = n.gate.smooth(2.ms) - 1
+      # An accent rings less (8 dB at the default +accent+) until the sweep
+      # has built up, so the ring grows along a run of accents
+      open -= acc * (1 - sw) * (accent * 0.1625) if sweep
+      res = open.around(res, 60.db)
+    end
     place = old ? { drive_mode: :input } : {}
 
     filtered = case filter.to_sym
