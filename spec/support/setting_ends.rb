@@ -30,6 +30,12 @@ module SettingEnds
     'bass808/cutoff' => { 0.0 => ['the number leaves the lowpass out, a knob turned to 0 closes it (the presets are open at 20 kHz)', 120] },
     'delay/delay' => { 4.0 => ['the time glides there', 20] },
     'compress/ratio' => { 100.0 => ['where the code wrote Infinity, the top of the knob is that'] },
+    # (a voice that falls asleep with noise on plays its hiss a little longer,
+    # and a knob's last step off it is in the first 30 samples of the next note)
+    'quantize/dither' => { 0.0 => ['the first samples of a note have the last of the noise'] },
+    'aquantize/dither' => { 0.0 => ['the first samples of a note have the last of the noise'] },
+    'crush/dither' => { 0.0 => ['the number draws no noise, so its voices sleep sooner and its holds stop with them'] },
+    'crush/jitter' => [0.0, 0.95].to_h { |v| [v, ['its holds go on from where the turn left them']] },
     **{ 'learn/low' => [0.0, 2.0], 'learn/high' => [0.0, 2.0], 'learn/curve' => MB::Sound::Param::CURVES.values.uniq }.transform_values { |ends|
       ends.to_h { |v| [v, ['the controller stays where it is as its range and curve change; a default in the code is a value on the new ones', 20]] }
     },

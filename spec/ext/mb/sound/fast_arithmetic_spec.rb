@@ -259,6 +259,40 @@ RSpec.describe(MB::Sound::FastArithmetic) do
     end
   end
 
+  describe '.all_finite' do
+    [Numo::SFloat, Numo::DFloat, Numo::SComplex, Numo::DComplex].each do |cls|
+      it "finds one bad number at any place in a #{cls}" do
+        real = [Numo::SFloat, Numo::DFloat].include?(cls)
+        bads = [Float::NAN, -Float::NAN, Float::INFINITY, -Float::INFINITY]
+        bads = bads.flat_map { |v| [Complex(v, 0), Complex(0, v)] } unless real
+        big = cls == Numo::SFloat || cls == Numo::SComplex ? 3.4e38 : 1.7e308
+        [1, 7, 33].each do |n|
+          good = cls.zeros(n)
+          good[0] = big
+          good[-1] = -1e-45 if n > 1
+          expect(MB::Sound::FastArithmetic.all_finite(good)).to eq(true)
+          n.times do |i|
+            bads.each do |v|
+              buf = good.dup
+              buf[i] = v
+              expect(MB::Sound::FastArithmetic.all_finite(buf)).to eq(false), "#{v} at #{i} of #{n}"
+            end
+          end
+        end
+      end
+    end
+
+    it 'takes empty buffers and views, and returns nil for what it cannot read' do
+      expect(MB::Sound::FastArithmetic.all_finite(Numo::SFloat[])).to eq(true)
+      buf = Numo::SFloat[Float::NAN, 1, 2, Float::NAN]
+      expect(MB::Sound::FastArithmetic.all_finite(buf[1..2])).to eq(true)
+      expect(MB::Sound::FastArithmetic.all_finite(buf[2..3])).to eq(false)
+      expect(MB::Sound::FastArithmetic.all_finite(Numo::SFloat.zeros(8)[(0..) % 2])).to be_nil
+      expect(MB::Sound::FastArithmetic.all_finite(Numo::Int32[1])).to be_nil
+      expect(MB::Sound::FastArithmetic.all_finite([1.0])).to be_nil
+    end
+  end
+
   describe '.divide and .power' do
     [Numo::SFloat, Numo::DFloat].each do |cls|
       it "divide #{cls} buffers exactly like Numo" do

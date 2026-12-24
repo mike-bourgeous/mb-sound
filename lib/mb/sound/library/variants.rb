@@ -41,10 +41,11 @@ module MB
           # (a param by its track knob's name too: the init voice's reso is
           # :"lead/resonance")
           full = panel.keys.to_h { |n| [MB::Sound::Session::Name.param(:x, n).to_s.delete_prefix('x/').to_sym, n] }
-          given = settings.to_h { |k, v|
-            k = k.to_sym
+          given = by_level(settings, panel, full).to_h { |k, v|
             k = full[k] if !panel.key?(k) && full.key?(k) && !v.is_a?(Hash)
-            if v.is_a?(Hash)
+            if inside_panel?(k, panel)
+              [k, value(entry, k, v, inner: true)]
+            elsif v.is_a?(Hash)
               [k, nested(entry, k, v)]
             elsif panel.key?(k)
               [k, in_range(entry, k, panel[k], value(entry, k, v))]
@@ -54,6 +55,58 @@ module MB
             end
           }
           entry.copy(given: Library.deep_freeze(KitEntry.merge(entry.given, given)))
+        end
+
+        # +settings+ with each path in it (`'filter/drive': 2`, as the
+        # inspector shows it) as the Hash that names it, and with what is
+        # inside a node of a name that the +panel+ has too by its path: the
+        # bamboo flute's `vibrato` is a depth on its panel and the shake
+        # itself, and takes both (`with(vibrato: 0.3, 'vibrato/aclip/max':
+        # 0.8)`).  +full+ are the track's names of the panel's.
+        def by_level(settings, panel, full)
+          settings.each_with_object({}) do |(k, v), out|
+            k = k.to_sym
+            head = MB::Sound::Session::Name[k].parts.first.to_sym
+            if panel.key?(head) && (v.is_a?(Hash) || k != head)
+              v.is_a?(Hash) ? out.merge!(paths(k, v)) : out[k] = v
+            elsif v.is_a?(Hash) && out.key?(k)
+              paths(k, v).each { |path, x| place(out, path, x) } # (after a path into the same node)
+            elsif k == head || full.key?(k) || v.is_a?(Hash)
+              out[k] = v
+            else
+              place(out, k, v)
+            end
+          end
+        end
+
+        # True if +k+ is a path into a node that shares its name with a
+        # param of the +panel+ (see .by_level).
+        def inside_panel?(k, panel)
+          !panel.key?(k) && k.to_s.include?('/') && panel.key?(MB::Sound::Session::Name[k].parts.first.to_sym)
+        end
+
+        # The values of +h+ (the settings of node +prefix+) by their paths.
+        def paths(prefix, h)
+          h.each_with_object({}) { |(k, v), out|
+            path = MB::Sound::Session::Name.join(prefix, k).to_sym
+            v.is_a?(Hash) ? out.merge!(paths(path, v)) : out[path] = v
+          }
+        end
+
+        # Puts +v+ at +path+ in nested settings +h+: a number and a node of
+        # one name are both kept, what is in the node by its path beside the
+        # number (`gain: 1.0, "gain/lfo.amount": 0.2`).  +keys+ are its
+        # levels where they aren't the path's parts.
+        def place(h, path, v, keys = nil)
+          *nodes, leaf = keys || MB::Sound::Session::Name[path.to_sym].parts.map(&:to_sym)
+          while nodes.any? && (h[nodes.first].nil? || h[nodes.first].is_a?(Hash))
+            n = nodes.shift
+            h = h[n] ||= {}
+          end
+          key = [*nodes, leaf].join('/').to_sym
+          within = h.delete(key) if h[key].is_a?(Hash) && !v.is_a?(Hash)
+          h[key] = v
+          h.merge!(paths(key, within)) if within
         end
 
         # +v+ checked as a value for +name+ (a number or a unit value; with
@@ -105,6 +158,8 @@ module MB
           entry.given.each do |k, v|
             if v.is_a?(Hash)
               flatten(k.to_s, v, inner)
+            elsif inside_panel?(k, params)
+              inner[k.to_s] = number(v, nil)
             else
               panel[k] = number(v, params[k])
             end
@@ -226,9 +281,7 @@ module MB
 
           nest = own
           settings.sort_by { |p, _| p.count('/') }.each do |path, v|
-            *nodes, leaf = MB::Sound::Session::Name[path.to_sym].parts
-            h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym] : {} }
-            h[leaf.to_sym] = number_text(v)
+            place(nest, path, number_text(v))
           end
           head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path
           return (MB::Sound::Arrangement::InstrumentPatch.symbol_for(base) if head == entry.head_path) || head if nest.empty?
@@ -246,10 +299,7 @@ module MB
           paths.each_with_object({}) do |(keys, v), out|
             path = keys.join('/')
             places = c.with_places(path) || [c.current(path) || path]
-            places.reject { |x| held.include?(x) }.first(1).each do |x|
-              *nodes, leaf = x == path ? keys : MB::Sound::Session::Name[x.to_sym].parts.map(&:to_sym)
-              nodes.reduce(out) { |h, k| h[k] ||= {} }[leaf] = v
-            end
+            places.reject { |x| held.include?(x) }.first(1).each { |x| place(out, x, v, x == path ? keys : nil) }
           end
         end
 

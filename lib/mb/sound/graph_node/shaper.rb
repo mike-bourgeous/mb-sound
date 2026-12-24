@@ -31,6 +31,10 @@ module MB
           read: -> { setting_of(:quantize, 0) }, write: ->(v) { set_param(0, v) }
         option :antialias, [true, false], role: :tone, place: { nil => nil }, description: 'Antialiased (half a sample late), or plain',
           write: ->(v) { @antialias = v }
+        # (where the code gives one: at 0 it draws no noise, and stays planned)
+        param :dither, -> { Dither::PARAM }, role: :tone, description: Dither::PARAM.description,
+          read: -> { @dither&.amount }, write: ->(n) { @dither.amount = n }
+        exempt :seed, 'a new seed is a new take'
         exempt :mode, 'another word makes another shaper: softclip, clip, abs, quantize'
         exempt :p1, :p2, "the settings by their mode's words"
 
@@ -43,6 +47,9 @@ module MB
         # Whether ADAA is used.
         attr_reader :antialias
 
+        # The quantizer's Dither, or nil.
+        attr_reader :dither
+
         # Creates a shaper for +source+.  For :softclip, +p1+ is the
         # threshold and +p2+ the limit (see MB::Sound::SoftestClip); for
         # :clip, the min and max (nil for none); for :quantize, the step.
@@ -50,11 +57,18 @@ module MB
         # read once while the graph builds (GraphNode.build_value; on a
         # track, turning it rebuilds the track): hand-tune-1, so a fitted
         # voice's clip threshold can be a knob of its patch.
-        def initialize(source, mode:, p1: 0.0, p2: 0.0, antialias: true)
+        #
+        # +dither+ (0..1, a number or a node) and +seed+ are for :quantize
+        # with antialiasing (see Dither; the plain quantizer is
+        # GraphNode::Quantize).
+        def initialize(source, mode:, p1: 0.0, p2: 0.0, antialias: true, dither: 0, seed: nil)
           raise ArgumentError, "Unknown shaper #{mode.inspect}" unless MB::Sound::Shaper::MODES.include?(mode)
 
           # (a knob given for one is that knob: read here, no cell of its own)
           @given = [p1, p2].map { |v| v.to_f unless v.nil? || v.is_a?(GraphNode) }
+          @dither = Dither.build(dither, seed, 'Quantizer')
+          raise ArgumentError, "Dither is for the antialiased quantizer (got #{mode.inspect}, antialias: #{antialias.inspect})" if @dither && !(mode == :quantize && antialias)
+
           p1 = GraphNode.build_value(p1) if p1.is_a?(GraphNode)
           p2 = GraphNode.build_value(p2) if p2.is_a?(GraphNode)
           @source = source.get_sampler
@@ -75,10 +89,13 @@ module MB
           @given[i] if @mode == mode && @given[i]&.finite?
         end
 
-        # The range of a clip's ends: past the larger one, either way.
+        # The range of a clip's ends: past the larger one, either way.  A
+        # clip whose lowest is 0 or above keeps its ends there: what reads it
+        # may count on that (dub_chord's gain is the root of a clip from 250
+        # to 5000, which has none below 0).
         def clip_span
           m = [@p1, @p2].select(&:finite?).map(&:abs).append(1.0).max
-          (-m..m).at(0.0)
+          @p1 >= 0 ? (0.0..m).at(0.0) : (-m..m).at(0.0)
         end
 
         # Another setting from the next block on.  A limit is never below
@@ -116,12 +133,18 @@ module MB
         end
 
         def sources
-          { input: @source }
+          @dither&.node? ? { input: @source, dither: @dither.amount } : { input: @source }
+        end
+
+        # The declared range of setting +name+ (Dither::PARAM).
+        def param_range(name)
+          name == :dither ? Dither::PARAM.range : nil
         end
 
         def sample(count)
           data = @source.sample(count)
           return nil if data.nil?
+          return dithered(data) if @dither
           return complex_shape(data) if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
 
           @buf = Numo::SFloat.zeros(data.length) if @buf.nil? || @buf.length != data.length
@@ -137,30 +160,62 @@ module MB
           p.shape(self, p[@source])
         end
 
+        def plan_unsupported_reason
+          @dither ? 'dither' : nil
+        end
+
+        # NodeTraits: with dither, a voice that slept skips the noise it
+        # missed (#catch_up_draws).
+        def node_traits
+          @dither ? NodeTraits.variant(self.class, random: :catch_up_draws) : self.class.node_traits
+        end
+
+        # NodeTraits' catch-up for +frames+ silent samples.
+        def catch_up_draws(frames)
+          @dither&.skip(frames)
+        end
+
         # The state Array the kernels update (see FastClip.shape).
         def plan_state
           @state
         end
 
+        # (the dither's part follows the kernel's four numbers, so a rebuild
+        # that adds or removes dither carries the rest)
         def plan_snapshot
-          @state.dup
+          @dither ? [*@state, @dither.snapshot] : @state.dup
         end
 
         def plan_restore(snapshot)
-          @state.replace(snapshot)
+          @state.replace(snapshot[0, 4])
+          @dither&.restore(snapshot[4])
         end
 
         def to_s
           args = case @mode
                  when :softclip then "#{@p1}, #{@p2}"
                  when :clip then "#{@p1}..#{@p2}"
-                 when :quantize then @p1.to_s
+                 when :quantize then @dither ? "#{@p1}, #{@dither}" : @p1.to_s
                  else ''
                  end
           "#{super} -- #{@node_type_name}(#{args})"
         end
 
         private
+
+        # The quantizer with dither, antialiased unless that is turned off.
+        def dithered(data)
+          amount = @dither.read(data.length)
+          return nil if amount.nil?
+
+          data = data[0...amount.length] if amount.is_a?(Numo::NArray) && amount.length < data.length
+          Dither.check_real(data)
+          @buf = Numo::SFloat.zeros(data.length) if @buf.nil? || @buf.length != data.length
+          @buf[0..] = data unless MB::Sound::Kernels.copy(@buf, data)
+          return Kernels.crush(@buf, data, nil, @p1, amount, nil, nil, @dither.state, @dither.rng, @sample_rate, 0.0, 0) unless @antialias
+
+          Kernels.shape_dither(@buf.inplace!, @p1, amount, @state, @dither.state, @dither.rng, @sample_rate).not_inplace!
+        end
 
         def complex_shape(data)
           case @mode

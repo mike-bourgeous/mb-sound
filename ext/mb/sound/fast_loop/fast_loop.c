@@ -262,10 +262,10 @@ static void biquad_read(struct biquad_state *b, VALUE filter, int type, double r
 	b->bq.b2 = NUM2DBL(rb_ivar_get(filter, id_lp_b2));
 	b->bq.a1 = NUM2DBL(rb_ivar_get(filter, id_lp_a1));
 	b->bq.a2 = NUM2DBL(rb_ivar_get(filter, id_lp_a2));
-	b->x1 = NUM2DBL(rb_ivar_get(filter, id_lp_x1));
-	b->x2 = NUM2DBL(rb_ivar_get(filter, id_lp_x2));
-	b->y1 = NUM2DBL(rb_ivar_get(filter, id_lp_y1));
-	b->y2 = NUM2DBL(rb_ivar_get(filter, id_lp_y2));
+	b->x1 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_x1)));
+	b->x2 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_x2)));
+	b->y1 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_y1)));
+	b->y2 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_y2)));
 	b->last_fc = NAN;
 	b->last_q = NAN;
 }
@@ -355,7 +355,8 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	f->last_res = NAN;
 }
 
-// What a loop hands to its next pass, within +-bound (NaN as 0): a loop
+// What a loop hands to its next pass, within +-bound (NaN and infinity as
+// 0: an infinity taken as the bound came around as a full-scale echo): a loop
 // whose gain passes 1 (a level, a resonance, a cable turned up) saturates
 // there and dies away when turned back, where it grew to infinity and took
 // every other track with it.  The bound is Plan::Loop::BOUND, or that many
@@ -363,9 +364,10 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 // (Plan::Loop.bound_for).
 static inline float loop_bound(float v, float bound)
 {
+	if (!isfinite(v)) return 0.0f;
 	if (v > bound) return bound;
 	if (v < -bound) return -bound;
-	return v == v ? v : 0.0f;
+	return v;
 }
 
 // A live drive sample +d+ for the four-pole or diode ladder (as the run
@@ -824,9 +826,9 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 				s->state = rb_ary_entry(objects, o[3]);
 				Check_Type(s->state, T_ARRAY);
 				if (RARRAY_LEN(s->state) != 4) rb_raise(rb_eArgError, "Shaper state must have four elements");
-				s->x1 = NUM2DBL(rb_ary_entry(s->state, 0));
-				s->ap_x1 = NUM2DBL(rb_ary_entry(s->state, 1));
-				s->ap_y1 = NUM2DBL(rb_ary_entry(s->state, 2));
+				s->x1 = mb_finite_entry(s->state, 0);
+				s->ap_x1 = mb_finite_entry(s->state, 1);
+				s->ap_y1 = mb_finite_entry(s->state, 2);
 				s->primed = NUM2INT(rb_ary_entry(s->state, 3)) != 0;
 				break;
 			}

@@ -494,6 +494,13 @@ module MB
         `crush` is a bitcrusher, 8 bits at 8000 Hz by default
         (`crush(bits: 4, rate: 6000, mix: 0.5)`, alias `bitcrush`; its
         halves are `aquantize(4.bits)` and `decimate(6000)`).
+
+        `dither:` (0..1, a number, node, or knob) on `crush`, `quantize`,
+        and `aquantize` is triangular noise added before the rounding,
+        peaking at that many steps: 1, a full step, is the least that turns
+        every aliased tone of the rounding into hiss, and 0.5 leaves some
+        of the aliasing (`crush(bits: 8, dither: 0.5)`).  The hiss
+        stops with the sound.
       TEXT
       dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :freq_shift, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :crush, :quantize, :ease, :oversample, :ring
       note :delays, :feedback_loops, :reverbs, :chorus, :phaser, :modulation
@@ -513,6 +520,9 @@ module MB
       example 'a crushed arpeggio: 5 bits at 6000 Hz, half mixed in' do
         blip = seq(E4, B4, E5, G5).n16.loop
         bg :try, (blip.tone.saw.at(-14.db) * blip.amp_env).crush(bits: 5, rate: 6000, mix: 0.5)
+      end
+      example 'an 8-bit kick, half dithered: some aliasing, some hiss' do
+        bg :try, tr808(grid(16, kick: 'x.......').loop).at(-6.db).crush(bits: 8, dither: 0.5)
       end
       example 'a jet flanger on a pad' do
         bg :try, 110.hz.saw.at(-26.db).lp4(2000).flanger(:jet)
