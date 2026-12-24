@@ -51,11 +51,12 @@ module MB
         # input and output (session frames: it may fall asleep once both have
         # been quiet for QuietRun::QUIET_SECONDS, on the SLEEP_GRID; see
         # #new_bus_quiet), +wake_at+ a frame to
-        # wake on (a chain change landing while it sleeps), and +playing+
-        # whether the timeline moved last span (for its clips).
+        # wake on (a chain change landing while it sleeps), +playing+
+        # whether the timeline moved last span (for its clips), and +rows+ its
+        # own rows once it is on its way out (nil before; BusRemoval).
         Bus = Struct.new(
           :name, :chains, :block, :input, :strip_level, :strip_ramp,
-          :asleep, :quiet, :wake_at, :playing, :frames, :out_bufs, :in_bufs,
+          :asleep, :quiet, :wake_at, :playing, :frames, :out_bufs, :in_bufs, :rows,
           keyword_init: true
         )
 
@@ -109,18 +110,7 @@ module MB
           chain.mode, chain.fade = master_mode(fade)
           prepare_bus_chain(name, chain)
 
-          created = false
-          b = @render_lock.synchronize { @mutex.synchronize {
-            @buses[name] || begin
-              created = true
-              @buses[name] = Bus.new(
-                name: name, chains: [], block: nil, input: nil,
-                strip_level: 1.0, strip_ramp: nil, asleep: false, quiet: new_bus_quiet,
-                wake_at: nil, playing: false, frames: nil
-              )
-            end
-          } }
-          b.strip_level = @render_lock.synchronize { audible_unlocked?(name) ? 1.0 : 0.0 } if created
+          created = bus_entry(name)
 
           plan = RoutePlan.new(name: name, to: to)
           if route_loops?(plan)
@@ -164,7 +154,8 @@ module MB
         # bus name), description given (or nil)], in the order the buses
         # were first defined.
         def bus_definitions
-          @mutex.synchronize { @buses.keys.to_h { |n| [n, @bus_defs[n]] }.compact }
+          back = returning_buses.transform_values(&:definition)
+          @mutex.synchronize { @buses.keys.to_h { |n| [n, @bus_defs[n]] } }.merge(back).compact
         end
 
         # The routing of every player name for saving: name => { to: a bus
@@ -495,6 +486,7 @@ module MB
           @buses = {}
           @bus_defs = {}
           init_rows
+          init_bus_removal
           @trigger_routes = false
           @trigger_shapes = {}
           @bus_order = nil
@@ -526,12 +518,28 @@ module MB
         # True if anything needs the routed render (buses, or graphs that
         # read players or buses).
         def routed?
-          !@buses.empty? || !@read_rows.empty? || @trigger_routes
+          !@buses.empty? || !@read_rows.empty? || @trigger_routes || !@leaving_buses.empty?
+        end
+
+        # Makes bus +name+, with no chain yet, unless it is there.  Returns
+        # true if it wasn't.
+        def bus_entry(name)
+          b = @render_lock.synchronize { @mutex.synchronize {
+            next if @buses.key?(name)
+
+            @buses[name] = Bus.new(
+              name: name, chains: [], block: nil, input: nil,
+              strip_level: 1.0, strip_ramp: nil, asleep: false, quiet: new_bus_quiet,
+              wake_at: nil, playing: false, frames: nil
+            )
+          } } or return false
+          b.strip_level = @render_lock.synchronize { audible_unlocked?(name) ? 1.0 : 0.0 }
+          true
         end
 
         # Raises unless +name+ is a bus.
         def check_bus_name(name, what)
-          return if @mutex.synchronize { @buses.key?(name) }
+          return if @mutex.synchronize { @buses.key?(name) } || returning_buses.key?(name)
           known = bus_names
           raise ArgumentError, "#{what}: no bus #{name.inspect}#{known.empty? ? ' (define it with `bus :name do |sig| ... end`)' : " (buses: #{known.map(&:inspect).join(', ')})#{Form.suggest(name, known)}"}"
         end
@@ -852,6 +860,7 @@ module MB
         # into buses, buses into buses, sources into their readers).
         def bus_edges(except: nil)
           edges = @routes.flat_map { |name, r| name == except ? [] : r.edges }
+          @leaving_buses.each { |b| edges.concat(b.rows.edges) if b.rows } # (rendered before what it goes to)
           edges + read_rows.filter_map { |row| [row.from, row.to] unless row.to == :master }
         end
 
@@ -951,7 +960,9 @@ module MB
         # Called by #render_span with the render lock held.
         def render_routed(players, mix, from, to, per_sample, count, frame, playing)
           buses = @routed_buses
-          @mutex.synchronize { buses.clear; @buses.each_value { |b| buses << b } }
+          settle_leaving_buses unless @leaving_buses.empty?
+          # (those on their way out first: a new bus of the name gets the input)
+          @mutex.synchronize { buses.clear; buses.concat(@leaving_buses); @buses.each_value { |b| buses << b } }
           settle_rows unless @gliding_rows.empty?
           ranks = bus_ranks
           order = routed_order(players, buses, ranks)
@@ -1279,7 +1290,7 @@ module MB
             c.timeline_nodes.each(&:pause_timeline) unless playing
           end
 
-          dests = into || bus_targets(b.name, mix)
+          dests = into || bus_targets(b.name, mix, rows: b.rows)
           tap = read ? bus_signal_buffer(b.name) : nil
           stem = parts && @stems.buses ? Array.new(@channels) { Numo::SFloat.zeros(count) } : nil
 
@@ -1451,9 +1462,9 @@ module MB
         # Where bus +name+'s output goes this span: [[buffers, level], ...] for
         # its main out and sends (level nil at unity), into +mix+ for the
         # master; with +track+, that track's own share (stems): into its copies
-        # of the buses, +mix+ its stem.
-        def bus_targets(name, mix, track: nil)
-          r = @routes[name] or return [[mix, nil]]
+        # of the buses, +mix+ its stem.  +rows+: its rows, for one on its way out.
+        def bus_targets(name, mix, track: nil, rows: nil)
+          r = rows || @routes[name] or return [[mix, nil]]
           (r.outs + r.sends).filter_map { |row|
             v = row.read(@frame, @bus_span_count)
             next if v.is_a?(Numeric) && v == 0
@@ -1648,6 +1659,7 @@ module MB
         def bus_undo_subject(c)
           case c.kind
           when :bus then BusSubject.new(c.subject)
+          when :unbus then BusRemoval::BusPresence.new(c.subject)
           when :send then SendSubject.new(c.subject, c.entry.data[:bus])
           when :route, :send_row then Rows::RouteSubject.new(c.subject)
           end

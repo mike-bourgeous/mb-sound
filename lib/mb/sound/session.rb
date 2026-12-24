@@ -55,6 +55,7 @@ require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
 require_relative 'session/rows'
 require_relative 'session/links'
+require_relative 'session/bus_removal'
 require_relative 'session/buses'
 require_relative 'session/racks'
 require_relative 'session/slots'
@@ -138,6 +139,7 @@ module MB
       include Warming
       include Rows
       include Links
+      include BusRemoval
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
       include SetClear

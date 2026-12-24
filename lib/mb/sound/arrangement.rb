@@ -364,7 +364,7 @@ module MB
       # stop, or true when it wasn't playing (nil when refused, in live
       # mode).
       def untrack(name)
-        tr = @mutex.synchronize { @tracks[name] } or return MB::Sound.live_error(ArgumentError.new("untrack: no track #{name.inspect}#{track_hint}"))
+        tr = @mutex.synchronize { @tracks[name] } or return MB::Sound.live_error(ArgumentError.new("untrack: no track #{name.inspect}#{@session.bus?(name) ? "; it is a bus: unbus #{name.inspect}" : track_hint}"))
         in_scenes = @mutex.synchronize { @scenes.values.select { |sc| sc.values.is_a?(Hash) && sc.values.key?(name) }.map(&:name) }
         unless in_scenes.empty?
           return MB::Sound.live_error(ArgumentError.new("untrack #{name.inspect}: scene#{'s' unless in_scenes.length == 1} #{in_scenes.map(&:inspect).join(', ')} " \

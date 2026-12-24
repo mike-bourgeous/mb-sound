@@ -2237,8 +2237,9 @@ module MB
         `pre_mute_send:` keeps sending while muted too.  `feed :lead, :verb,
         -6.db, pre: true` (`pre: :mute`, `pre: false`) switches live.
         A send is named :"keys>verb": `turn :"keys>verb", -6.db`,
-        `mute :"keys>verb"` (its level kept), `unwire :"keys>verb"`.  A bus
-        can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
+        `mute :"keys>verb"` (its level kept); `unfeed :keys, :verb` takes it
+        out, `unfeed :keys` all of them, and `unbus :verb` the bus with
+        everything that feeds it, each one `undo`.  A bus can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
         given with a playing track land with its new sound.  Buses ring out on their own,
         sleeping when quiet.  `duck(:drums, only: :kick)` and `bus(:drums)`
         read a bus or track by name on the exact sample, pre-fader (a
@@ -2696,7 +2697,7 @@ module MB
         point), a MIDI file (`midi_file('x.mid')`).  Wiring again swaps the
         stream on its exact frame (held notes end there); the track's own
         clip plays on beside it (`stop :lead` stops the clip, `unwire :lead`
-        the stream).  `wires` lists them; set documents save the ones that
+        the stream).  `wires` lists them, and the live cables; set documents save the ones that
         print as Ruby; takes replay them all.  A clip on a track's
         instrument is `swap :lead, clip`; `arm :lead, input: stream` wires
         it now.  Channels count from 1 here as everywhere:

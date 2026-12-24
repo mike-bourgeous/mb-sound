@@ -8,7 +8,7 @@ Readers (`GraphNode::BusTap`: `duck(:drums)`, `duck(:drums, only: :kick)`, `bus(
 
 ## Quick reference
 
-- `bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }`, `buses`, `routes`; routing on players: `track(:keys, send: { verb: -12.db })`, `track(:kick, to: :drums)`, `feed :keys, :verb, -6.db, over: 2` (undoable).
+- `bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }`, `buses`, `routes`; routing on players: `track(:keys, send: { verb: -12.db })`, `track(:kick, to: :drums)`, `feed :keys, :verb, -6.db, over: 2` (undoable); `unfeed :keys, :verb`, `unbus :verb` ("Taking one out" below).
 - Pre-fader and pre-mute sends: `track(:lead, pre_send: { verb: -6.db })` (`level :lead, 0` leaves only the reverb; mute cuts it), `pre_mute_send:` (muted, still sends); live `feed :lead, :verb, -6.db, pre: true` (`pre: :mute`, `pre: false`; level optional) ("Pre-fader and pre-mute sends" below).  They tap before the strip's pan; post-fader sends follow it (`pan :lead, 0.3`).
 - Readers anywhere: `duck(:drums)`, `duck(:drums, only: :kick)`, `bus(:drums)`, pre-fader; `key_level :kick, -6.db` (knob `:"kick/key"`) is how hard a track drives its readers; `render(stems:)` stems sum to the pre-master mix.
 - Resamplers in bus, master, and stem chains and in graphs reading a tap run `:min_phase` when given no `mode:` (latency 0, live and in renders: the same samples); given a mode they read ahead and the chain is `Chain#latency` frames late (`buses` shows it; PDC is a later project).  "Chains that read ahead" below.
@@ -36,6 +36,8 @@ track(:kick, to: :drums) { |k| tr808(k) }             # the track's main out goe
 bg :pad, graph, send: { verb: -6.db, slap: :space }   # bg too; a knob name follows the knob
 feed :keys, :verb, -6.db, over: 2, on: :bar           # change a send (journaled, undoable)
 feed :keys, :verb, 0                                  # off
+unfeed :keys, :verb; unfeed :keys                     # taken out: one send, all of them
+unbus :verb                                           # the bus, with what feeds it (undo brings it back)
 bass.duck(:drums)                                     # sidechain from a bus or a track
 bass.duck(:drums, only: :kick)                        # one named node inside a track's graph
 pad.compress(sidechain: bus(:drums))                  # bus(:name) reads a bus or track anywhere
@@ -68,6 +70,14 @@ Every connection is a `Session::Rows::Row` (live knobs M6; `session/rows.rb`): `
 - **A bus sends like a track** (`feed :slap, :verb, -6.db`), after its mute; it has no fader, so `pre:` is refused.
 - **A send's name is `:"keys>verb"`,** also its amount's knob: `turn :"keys>verb", -6.db`, a controller, a snapshot, the surface's send pages.  Its fader has 0 dB in the middle of 0..16 (the `:send` curve, params.md); its glides stay linear in gain.  `mute :"keys>verb"` keeps the level, `unwire :"keys>verb"` takes the send out.
 - Guards: `rows_spec.rb`; the change to rows was compared bit for bit with the code before it (24 routed sets at 128 and 512, stems too).
+
+### Taking one out
+
+`unfeed :pad, :echo` (or `unfeed :pad`, every one) and `unbus :echo` (the maintainer, 2026-12-23: "need a way to remove a bus"; "unfeed would match the un* pattern"), each one undo step.  `Session::BusRemoval`.
+
+- **`unbus` takes everything of the bus with it:** the sends into it, its own rows, its mute and solo, its knobs, what waits for its bar (a new chain, a send), and its line in the saved set.  A track whose main out it was plays where the bus went, so nothing falls silent.  A sidechain or graph that reads it hears silence, and the line says which.
+- **The sound fades over 5 ms** (`DECLICK_SECONDS`), as `untrack`'s: an echo with much feedback would ring on for a minute from a bus that is gone.  Meanwhile the Bus is in `@leaving_buses`, rendered before the others with rows of its own, and in no table that anything else reads.
+- **It lands at once,** as `feed` does.  Undo builds the chain anew (its tails are gone) in its old place among the buses, at the next bar; until then `#returning_buses` lets a save and a `feed` see it.
 
 ### Routing belongs to names
 
