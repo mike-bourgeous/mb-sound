@@ -22,7 +22,7 @@ RSpec.describe(MB::Sound::Session::Carry::Voices, :aggregate_failures) do
                                output: MB::Sound::Sampler::CaptureOutput.new(channels: 1, buffer_size: BLOCK), transport: MB::Sound::Sequence::Transport.new(bpm: 120))
     b = MB::Sound::Take.console_binding
     type = ->(code) { MB::Sound::Session.with_context(session: s) { b.eval(code) } }
-    line = ->(l) { type.(l.is_a?(Symbol) ? l.to_s : "track(:x, q: :now) { |c| c.synth(#{l}) #{patch} }") }
+    line = ->(l) { type.(l.is_a?(Symbol) || l.start_with?('track') ? l.to_s : "track(:x, q: :now) { |c| c.synth(#{l}) #{patch} }") }
     if keys
       events = list.flat_map { |n, from, to| [MB::Sound::MIDI::Event.note_on(n, 0.8, time: from.to_r), MB::Sound::MIDI::Event.note_off(n, time: to.to_r)] } +
         pedal.map { |t, down| MB::Sound::MIDI::Event.cc(64, down ? 127 : 0, time: t.to_r) }
@@ -83,7 +83,7 @@ RSpec.describe(MB::Sound::Session::Carry::Voices, :aggregate_failures) do
     out, carry = notes(['voices: 8', 'voices: 4'], five, at: [100])
     expect(out[99]).to eq(235)
     expect([out[101], out[210], out[230], out[250], out[270], out[-1]]).to eq([195, 141, 91, 44, 0, 0])
-    expect(carry.left).to eq(1)
+    expect(carry.ending.length).to eq(1)
     expect(carry.matched).to eq(carry.stateful)
 
     # (one let go, still ringing: it goes first)
@@ -106,6 +106,41 @@ RSpec.describe(MB::Sound::Session::Carry::Voices, :aggregate_failures) do
         expect([out[101], out[145], out[(ends * 200).round + 2]]).to eq([now, now + 64, 0])
       end
     end
+  end
+
+  it 'ends a note struck again while it was held, going on to mono' do
+    # (:string keeps one voice a key, which then holds two strikes)
+    twice = [[48, 0.1, 0.52], [48, 0.45, 0.9]]
+    out, = notes(['voices: 8, retrigger: :string', 'voices: 1'], twice, at: [100])
+    expect([out[101], out[175], out[185], out[-1]]).to eq([48, 48, 0, 0])
+  end
+
+  it 'plays the line typed twice in one block, and ends its notes' do
+    plain, = notes(['voices: 8'], CHORD)
+    ['voices: 12', 'voices: 8'].each do |line|
+      expect(notes(['voices: 8', line, line], CHORD, at: [100, 100])[0]).to eq(plain)
+    end
+  end
+
+  it 'keeps a synth in each lane of a synth to its notes, its own voices counted anew' do
+    inner = ->(n) { "{ |v| v.synth(voices: #{n}) { |w| w.number * w.gate } }" }
+    line = ->(n) { "track(:x, q: :now) { |c| c.synth(voices: 8) #{inner.(n)} }" }
+    [[2, 3], [1, 2], [2, 1]].each do |from, to|
+      [false, true].each do |keys|
+        plain, = notes(['voices: 8'], CHORD, keys: keys, patch: inner.(from))
+        expect(plain.max).to eq(155)
+        expect(notes(['voices: 8', line.(to)], CHORD, at: [100], keys: keys, patch: inner.(from))[0]).to eq(plain), "#{from} to #{to}"
+      end
+    end
+  end
+
+  it 'glides new voices from the last note, as the ones that were there' do
+    glide = '{ |v| v.hz.glide(0.1).freq * v.gate }'
+    list = [[48, 0.1, 0.4], [60, 0.6, 1.0]]
+    plain, = notes(['voices: 8'], list, patch: glide, keys: true)
+    got, = notes(['voices: 1', 'voices: 8'], list, at: [50], patch: glide, keys: true)
+    expect(plain[125]).to be_between(140, 250)
+    expect(got[125]).to be_within(1).of(plain[125])
   end
 
   # (60 of 60 wrong before, both kinds)
@@ -145,6 +180,19 @@ RSpec.describe(MB::Sound::Session::Carry::Voices, :aggregate_failures) do
       end
       # (where the swap splits a buffer too)
       expect(retyped(SOUND.(8), SOUND.(12), size: 367)).to be_exact
+    end
+
+    it 'lets the voices without room go beside the others, through one clipper or compressor' do
+      { clip: ->(x) { x.softclip(0.1, 0.3) }, compressor: ->(x) { x.compress(threshold: -30.db, ratio: 8) } }.each do |name, fx|
+        steps = [nil, 2, 1].map { |z|
+          act = z ? ->(_) { MB::Sound.track(:lead, &SOUND.(z, &fx)) } : ->(_) {}
+          x, carry, spills = CarryCheck.play(SOUND.(8, &fx), clip: HELD, act: act, frames: 98_000)
+          expect([carry&.full?, spills]).to eq([true, 0]) if z
+          y = x[95_800..96_600]
+          (y[1..] - y[0...-1]).abs.max
+        }
+        expect(steps[1..].max).to be < 1.3 * steps[0], "#{name}: #{steps}"
+      end
     end
 
     it 'keeps what the voices share going: an LFO outside, from many voices to one' do

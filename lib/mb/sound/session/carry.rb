@@ -60,15 +60,18 @@ module MB
         # +voices+ are the Voices of synths whose lanes don't go by number:
         # which of their pairs carry is known only where the swap lands
         # (#landed, which puts them with the others and +lanes+, { new Synth
-        # => { old lane => new lane } }, in the Plan it returns).
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :old_input, :sleepers, :voices, :lanes) do
+        # => { old lane => new lane } }, in the Plan it returns).  +ending+ are
+        # [old Synth, new Synth, { old node of a voice that goes on => true }] of
+        # those with fewer voices than notes: the new one plays the others as they
+        # end (Synth#let_go).
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :old_input, :sleepers, :voices, :lanes, :ending) do
           # The Plan as the notes that sound now have it; on the swap frame.
           def landed
             return self if voices.empty?
 
             out = {
               pairs: pairs.dup, adopts: adopts.dup, unfit: unfit.dup, synths: synths.dup, stateful: stateful, matched: matched,
-              uncarried: uncarried, left: left, voices: [].freeze, lanes: {}.compare_by_identity
+              uncarried: uncarried, left: left, voices: [].freeze, lanes: {}.compare_by_identity, ending: []
             }
             voices.each { |v| v.land(out) }
             with(**out)
@@ -168,7 +171,7 @@ module MB
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
                    matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] },
                    uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: left, old_input: old_input, sleepers: sleepers.freeze,
-                   voices: m.voices.freeze, lanes: nil)
+                   voices: m.voices.freeze, lanes: nil, ending: [].freeze)
         end
 
         # True if old node +node+ has something to ring out with, should no new
@@ -255,9 +258,10 @@ module MB
             shifts[n.__id__] = shift if shift
           end
           count = 0
+          # (a synth that lets voices go plays only those of the old one)
           plan.pairs.each do |o, n|
             snap = o.plan_snapshot or next
-            fresh = give_back ? n.plan_snapshot : nil
+            fresh = give_back || plan.ending.any? { |_, _, ids| ids.key?(o) } ? n.plan_snapshot : nil
             restore_carried(n, snap, chase: true, rate: o.sample_rate)
             restore_carried(o, fresh, chase: false, rate: n.sample_rate) if fresh
             count += 1
@@ -265,6 +269,7 @@ module MB
           # (adoption: the new node takes the old one's state holders, the
           # old one this one's fresh state; NodeTraits' +carry+)
           adopts.each { |o, n| n.carry_adopt(o) }
+          plan.ending.each { |o, n, _| n.let_go(o, Envelope::CHOKE_TIME) }
           count + plan.adopts.length
         end
 
@@ -398,7 +403,13 @@ module MB
               stack = old_states.select { |s| s.state == :sounding }.sort_by(&:on_seq).flat_map { |s|
                 e = MIDI::Event.note_on(s.note, s.velocity, channel: s.channel, time: b.read_to)
                 playing = e if lanes.key?(s.index)
-                [*Array.new(MB::M.max(s.slots.length - 1, 0)) { e.dup }, e] # (a key's first note-offs leave it on)
+                more = MB::M.max(s.slots.length - 1, 0)
+                # (struck again as it was held, its nodes count the strikes, and
+                # one voice in all gets one note-off for the key: the others now)
+                if lanes.key?(s.index)
+                  more.times { b.lanes[0].source.push(MIDI::Event.note_off(s.note, channel: s.channel, time: b.read_to)) }
+                end
+                [*Array.new(more) { e.dup }, e] # (a key's first note-offs leave it on)
               }
             end
             b.instance_variable_set(:@stack, stack.dup)
