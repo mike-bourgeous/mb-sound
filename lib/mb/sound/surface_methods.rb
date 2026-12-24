@@ -256,7 +256,7 @@ module MB
           # (the controller layer: a learn takes a fader or encoder, a set
           # binding shows its knob on that column; live knobs M2)
           dev = @args && @args[:name]
-          @mapper.claim = ->(e) { Session.current.controls.surface_event(dev, e) }
+          @mapper.claim = ->(e, master = false) { Session.current.controls.surface_event(dev, e, master) }
           @mapper.overlay = ->(id) { Session.current.controls.surface_target(dev, id) }
           @mapper.across = @across if @across
           motor_rate!

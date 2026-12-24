@@ -34,10 +34,12 @@ RSpec.describe('a live cable landing in a Session with a kept graph', :aggregate
   def run(s, code) = MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(code) }
 
   # His order: a new init-voice track by `design`, then `arm` (design's
-  # preview stops at the next bar: its graph is kept for undo).
+  # preview stops at the next bar: its graph is kept for undo; with a second
+  # copy for the keys, as then: one synth would play on for them).
   def his_session
     MB::Sound.rewind
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, raise_errors: true)
+    s.arrangement.one_synth = false
     @sessions << s
     run(s, 'design :lead')
     40.times { s.process_buffer }

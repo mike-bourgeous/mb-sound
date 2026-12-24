@@ -68,6 +68,11 @@ RSpec.describe(MB::Sound::Boom, :aggregate_failures) do
     expect(long).to eq(short)
   end
 
+  it 'refuses a click tone of 0 Hz, which played NaN' do
+    expect { described_class.voice(1.constant, 50, described_class.settings(:trailer, click_tone: 0)) }.to raise_error(ArgumentError, /click_tone.*above 0 Hz/)
+    expect { described_class.voice(1.constant, 50, described_class.settings(:trailer, click: 0, click_tone: 0)) }.not_to raise_error
+  end
+
   it 'hits once from a pitch or an entry, and the graph ends' do
     g = MB::Sound.boom(MB::Sound::G1, :impact)
     out = samples(g, 120)

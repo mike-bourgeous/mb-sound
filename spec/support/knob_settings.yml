@@ -1,0 +1,874 @@
+# Every setting of every holder the M5 census counted (2026-12-20,
+# research/knobs-m5: 774 settings, 94 holders), by its tier there: live, switch,
+# note, swap, or exempt.  declared_guard_spec checks each against the
+# classes' declarations; a setting added to a holder is added here too.
+# (A family's settings are written member.setting: band.gain.)
+---
+"Tone":
+  "frequency": live
+  "width": live
+  "phase_mod": live
+  "feedback": live
+  "feedback_gain": live
+  "gain": live
+  "reset": live
+  "scan": live
+  "wave_type": switch
+  "phase": note
+  "noise": live
+  "sync": switch
+  "sync_ratio": live
+  "soft_sync": switch
+  "keep_dc": switch
+  "clean": switch
+  "free": switch
+  "keep_feedback": switch
+  "feedback_dc": switch
+  "pivot": live
+  "interpolation": switch
+  "scan_wrap": switch
+  "random_phase": note
+  "start_cycles": note
+  "fm_index": live
+  "seed": exempt
+  "noise_seed": exempt
+  "table": exempt
+  "lock": exempt
+"GraphNode::Wavetable":
+  "phase": live
+  "increment": live
+  "scan": live
+  "interpolation": switch
+  "wrap": switch
+  "scan_wrap": switch
+  "table": exempt
+"GraphNode::HarmonicTable":
+  "frequency": live
+  "harmonic.amplitude": live
+  "phases": exempt
+  "update": exempt
+  "interpolation": switch
+"Unison":
+  "detune": live
+  "spread": live
+  "mix": live
+  "mode": switch
+  "stereo": swap
+  "normalize": switch
+  "centers": live
+  "offsets": live
+  "count": exempt
+  "seed": exempt
+  "drawn": exempt
+"GraphNode::Drift":
+  "rate": live
+  "range": live
+  "walk": live
+  "jitter": live
+  "smooth": switch
+  "hold": switch
+  "from": note
+  "seed": exempt
+"GraphNode::Dust":
+  "rate": live
+  "range": live
+  "min_gap": live
+  "bipolar": switch
+  "seed": exempt
+"Noise colors (Filter::NoiseColor)":
+  "color": switch
+"GraphNode::FourPole":
+  "cutoff": live
+  "resonance": live
+  "drive": live
+  "mode": switch
+  "drive_mode": switch
+  "clip": switch
+  "normalize": switch
+  "self_oscillate": switch
+  "compensation": live
+  "resonance_curve": switch
+  "tuning": switch
+  "drive_makeup": switch
+"Filter DSL (Filter::SVF via SampleWrapper)":
+  "cutoff": live
+  "quality": live
+  "gain": live
+  "resonance": live
+  "filter_type": switch
+  "response": switch
+  "slope": live
+  "structure": swap
+  "in_place": exempt
+"Filter::Cookbook":
+  "center_frequency": live
+  "quality": live
+  "db_gain": live
+  "bandwidth_oct": live
+  "shelf_slope": live
+  "filter_type": switch
+"Filter::FirstOrder":
+  "cutoff": live
+  "filter_type": switch
+  "response": switch
+"Filter::Butterworth":
+  "cutoff": live
+  "filter_type": switch
+  "order": exempt
+"Filter::Biquad":
+  "coefficient.value": live
+"Filter::FIR":
+  "gains": exempt
+  "filter_length": exempt
+  "window_length": exempt
+"Filter::HilbertIIR":
+  "scale": live
+  "stretch": live
+  "offset": live
+  "skip": exempt
+  "interp": exempt
+"Filter::LinearFollower":
+  "max_rise": live
+  "max_fall": live
+  "absolute": switch
+  "reset": live
+"Filter::Smooth":
+  "length": live
+  "curve": switch
+  "from": note
+  "keep_up": switch
+  "reset": live
+"GraphNode::FilterBank":
+  "band.frequency": live
+  "band.ratio": live
+  "band.width": live
+  "band.gain": live
+  "band.pan": live
+  "band.type": switch
+  "band.response": switch
+  "band.harmonic": live
+  "band.gains": live
+  "serial": swap
+  "normalize": switch
+  "pan_law": switch
+  "morph": live
+  "channels": exempt
+  "count": exempt
+  "fundamental_hz": live
+"GraphNode::Formant":
+  "morph": live
+  "shift": live
+  "width": live
+  "vowels": exempt
+  "voice": switch
+  "normalize": switch
+"GraphNode::Resonator":
+  "freq": live
+  "decay": live
+  "phase": note
+"GraphNode::ModalResonator":
+  "freq": live
+  "decay": live
+  "gain": live
+  "beat": live
+  "spread": live
+  "normalize": switch
+  "glide": live
+  "glide_time": live
+  "modes": exempt
+"GraphNode::Inertia":
+  "rate": live
+  "mode": switch
+  "substeps": exempt
+  "lag": exempt
+"GraphNode::Integral":
+  "reset": live
+  "leak": live
+  "range": live
+  "per": switch
+"GraphNode::Derivative":
+  "mode": switch
+  "per": switch
+"GraphNode::Within":
+  "range": live
+"GraphNode::Shaper":
+  "threshold": live
+  "limit": live
+  "mode": swap
+  "antialias": switch
+"GraphNode::CurveShaper":
+  "range": live
+  "output": live
+  "edges": switch
+  "symmetric": switch
+  "antialias": switch
+  "overshoot": live
+  "cycles": live
+  "curve": exempt
+"GraphNode::DbShaper":
+  "point.level": live
+  "interpolation": switch
+  "below": switch
+  "above": switch
+  "mix": live
+  "antialias": switch
+  "negative": live
+  "table": exempt
+"GraphNode::Chebyshev":
+  "harmonic.amount": live
+  "drive": live
+"GraphNode::Crusher":
+  "bits": live
+  "rate": live
+  "mix": live
+  "jitter": live
+  "interpolation": switch
+  "seed": exempt
+"GraphNode::Decimator":
+  "rate": live
+  "mix": live
+  "jitter": live
+  "interpolation": switch
+  "seed": exempt
+"GraphNode::Quantize":
+  "increment": live
+"GraphNode::SampleHold":
+  "range": live
+  "seed": exempt
+"GraphNode::Wavesets":
+  "repeat": live
+  "omit_every": live
+  "omit_chance": live
+  "reverse_every": live
+  "reverse_chance": live
+  "shuffle": live
+  "shuffle_span": live
+  "shuffle_max": live
+  "average": live
+  "substitute": switch
+  "multiply": live
+  "divide": live
+  "replace": live
+  "quirk": live
+  "band": live
+  "envelope": switch
+  "envelope_units": switch
+  "interpolate": switch
+  "group": live
+  "min": live
+  "max": live
+  "hysteresis": live
+  "stretch": switch
+  "detect": live
+  "harmonics": exempt
+  "seed": exempt
+"GraphNode::TornWoofer":
+  "cone": live
+  "flaps": live
+  "cap": live
+  "wind": live
+  "chuffs": live
+  "port": live
+  "rub": live
+  "screech": live
+  "pops": live
+  "stop": live
+  "damage": live
+  "drive": live
+  "fs": live
+  "q": live
+  "stiffen": live
+  "bl": live
+  "doppler": live
+  "intermod": live
+  "xmax": live
+  "misalign": live
+  "tear": live
+  "flap_tone": live
+  "winding": live
+  "pop_start": live
+  "screech_rate": live
+  "breakup": live
+  "rolloff": live
+  "hole": live
+  "rub_tone": live
+  "screech_tone": live
+  "pop_tone": live
+  "port_tone": live
+  "box": swap
+  "driver": swap
+  "impulses": switch
+  "flap_count": exempt
+  "latency": exempt
+  "seed": exempt
+"GraphNode::Tremolo":
+  "rate": live
+  "depth": live
+  "shape": switch
+  "phase": note
+  "stereo_phase": live
+  "law": switch
+  "floor": live
+  "smooth": live
+  "mix": live
+  "seam": live
+  "seam_mode": switch
+  "seed": exempt
+"Filter::Delay":
+  "time": live
+  "dry": live
+  "wet": live
+  "mix": live
+  "feedback": live
+  "interpolation": switch
+  "smooth": live
+  "side": swap
+  "level": live
+  "max_delay": exempt
+  "ring_out": exempt
+  "seconds": exempt
+"GraphNode::DelayNetwork":
+  "tap.time": live
+  "tap.gain": live
+  "feedback": live
+  "spread": live
+  "dry": live
+  "wet": live
+  "mix": live
+  "low_cut": live
+  "high_cut": live
+  "pan": live
+  "pan_law": switch
+  "mix_law": switch
+  "input": switch
+  "interpolation": switch
+  "smooth": exempt
+"GraphNode::MultitapDelay":
+  "tap.time": live
+  "feedback": live
+  "interpolation": switch
+  "smooth": exempt
+  "initial_buffer": exempt
+  "name": exempt
+"GraphNode::Flanger":
+  "rate": live
+  "depth": live
+  "feedback": live
+  "mix": live
+  "dry": live
+  "wet": live
+  "delay": live
+  "range": live
+  "spread": live
+  "phase": note
+  "shape": switch
+  "law": swap
+  "through_zero": swap
+  "noise": live
+  "sweep": live
+  "interpolation": switch
+  "seed": exempt
+"GraphNode::Chorus":
+  "mode": swap
+  "rate": live
+  "depth": live
+  "delay": live
+  "dry": live
+  "wet": live
+  "mix": live
+  "bbd": swap
+  "cutoff": live
+  "hiss": live
+  "interpolation": switch
+  "seed": exempt
+"GraphNode::Phaser":
+  "depth": live
+  "feedback": live
+  "center": live
+  "range": live
+  "level": live
+  "rate": live
+  "mix": live
+  "dry": live
+  "wet": live
+  "spread": live
+  "phase": note
+  "shape": switch
+  "oscillate": live
+  "direction": live
+  "lean": live
+  "pitch": live
+  "above": switch
+  "amount": live
+  "sweep": live
+  "tuned": switch
+  "stages": exempt
+  "lanes": exempt
+"GraphNode::Rotary":
+  "speed": live
+  "crossover": live
+  "horn": live
+  "drum": live
+  "doppler": live
+  "tremolo": live
+  "spread": live
+  "ramp": live
+  "mix": live
+"GraphNode::TapeEcho":
+  "time": live
+  "feedback": live
+  "mix": live
+  "tone": live
+  "low_cut": live
+  "drive": live
+  "wow": live
+  "flutter": live
+  "spread": live
+  "stereo": swap
+  "seed": exempt
+"GraphNode::FrequencyShifter":
+  "hz": live
+  "mix": live
+  "direction": switch
+  "dc_block": live
+  "output": swap
+  "back": live
+"GraphNode::FeedbackLoop":
+  "compensate": switch
+  "sustain": switch
+  "block": exempt
+"GraphNode::Reverb":
+  "mix": live
+  "room_size": swap
+  "decay": live
+  "damping": live
+  "predelay": live
+  "wet": live
+  "dry": live
+  "level": live
+  "lowpass": live
+  "highpass": live
+  "drive": live
+  "shimmer": live
+  "shimmer_ratio": live
+  "freeze": live
+  "stretch": live
+  "crush": live
+  "duck": live
+  "gate": live
+  "threshold": live
+  "modulation_depth": live
+  "modulation_rate": live
+  "diffusion_modulation_depth": live
+  "diffusion_modulation_rate": live
+  "feedback_gain": live
+  "drive_mode": switch
+  "damping_design": switch
+  "shimmer_pitch": live
+  "modulation": swap
+  "diffusion_modulation": swap
+  "feedback_enabled": switch
+  "loop_extra": live
+  "tuned_loop_extra": live
+  "stages": exempt
+  "channels": exempt
+  "output_channels": exempt
+  "seed": exempt
+  "diffusion_delays": exempt
+  "feedback_delays": exempt
+  "diffusion_range": exempt
+  "feedback_range": exempt
+  "shimmer_window": exempt
+  "max_stretch": exempt
+"GraphNode::Convolver":
+  "mix": live
+  "wet": live
+  "dry": live
+  "gain": live
+  "predelay": swap
+  "normalize": swap
+  "length": swap
+  "trim": swap
+  "fade": swap
+  "stretch": swap
+  "reverse": swap
+  "attack": swap
+  "attack_level": swap
+  "attack_curve": swap
+  "decay": swap
+  "impulse_width": swap
+  "impulse": exempt
+  "partition": exempt
+"GraphNode::RoomSmash":
+  "room": live
+  "smash": live
+  "punch": live
+  "drive": live
+  "blend": live
+  "clip": switch
+"GraphNode::Dynamics":
+  "threshold": live
+  "ratio": live
+  "knee": live
+  "attack": live
+  "release": live
+  "hold": live
+  "rms": live
+  "upward_attack": live
+  "makeup": live
+  "min_gain": live
+  "max_gain": live
+  "mix": live
+  "detector": switch
+  "link": swap
+  "hold_up": switch
+  "auto_makeup": switch
+  "upward_threshold": live
+  "upward_ratio": live
+  "range": live
+  "amount": live
+  "interpolation": switch
+  "point.level": live
+  "over": switch
+  "step": live
+  "lookahead": swap
+  "only": switch
+  "sidechain": live
+"GraphNode::Dynamics::Limiter":
+  "ceiling": live
+  "release": live
+  "lookahead": swap
+  "true_peak": swap
+  "link": swap
+"GraphNode::Dynamics::TransientShaper":
+  "attack": live
+  "sustain": live
+  "attack_time": live
+  "sustain_time": live
+  "release": live
+  "link": swap
+"GraphNode::Dynamics::Crossover":
+  "edge.frequency": live
+  "order": exempt
+  "frequency": live
+"Squeeze":
+  "preset": swap
+  "depth": live
+  "time": live
+  "upward": live
+  "downward": live
+  "split": live
+  "gain": live
+  "max_gain": live
+  "lookahead": swap
+  "auto_makeup": switch
+"GraphNode::Rider":
+  "target": live
+  "start": note
+  "range": live
+  "down": live
+  "up": live
+  "gate": live
+"Mastering":
+  "preset": swap
+"GraphNode::LoudnessMeter":
+  "weights": exempt
+  "true_peak": exempt
+"Envelope":
+  "attack": live
+  "decay": live
+  "sustain": live
+  "release": live
+  "segment.time": live
+  "segment.level": live
+  "segment.curve": live
+  "segment.shape": switch
+  "curve": live
+  "shape": switch
+  "release_at": note
+  "loop": note
+  "hold": note
+  "sensitivity": live
+  "velocity_range": note
+  "velocity_scale": switch
+  "legato": note
+  "octaves": note
+  "retrigger": note
+  "hold_last": note
+  "gate": live
+  "trigger": live
+  "velocity": live
+  "choke": live
+  "lift": live
+"Notes::Glide":
+  "time": live
+  "from": note
+  "overshoot": note
+  "shape": note
+  "cycles": note
+  "legato": note
+  "resume": note
+  "marks": exempt
+"Notes::Cutoff":
+  "base": live
+  "env": live
+  "keytrack": live
+  "brightness": live
+"Notes::Quality":
+  "quality": live
+  "resonance": live
+"Notes::Resonance":
+  "amount": live
+  "control": switch
+"Notes::Bend":
+  "range": live
+  "smooth": live
+"Notes::Control":
+  "smooth": live
+  "spec": exempt
+"Notes::ParamControl":
+  "range": live
+  "default": note
+  "curve": switch
+  "smooth": live
+  "param": exempt
+"Notes::Accent":
+  "threshold": live
+"Notes::FadeIn":
+  "delay": note
+"Notes pressure (Pressure, PolyPressure)":
+  "smooth": live
+"Notes::NotePitch":
+  "glide": note
+  "bend_range": live
+  "transpose": live
+"SQ80::TimeScale":
+  "seconds": exempt
+  "kind": exempt
+  "amount": exempt
+"Mixing (ChannelMixer kinds)":
+  "position": live
+  "x": live
+  "y": live
+  "amount": live
+  "law": switch
+  "matrix_cell.gain": live
+"GraphNode::MapNode":
+  "base": live
+  "amount": live
+  "curve": switch
+"GraphNode::Strip":
+  "wire.level": live
+  "offset": live
+"Blend":
+  "mix": live
+  "curve": switch
+  "compensate": switch
+"GraphNode::Sounding":
+  "hold": live
+  "fade": live
+"GraphNode::TimeLimit":
+  "length": note
+"Synth":
+  "mono": note
+  "priority": note
+  "glide_mode": note
+  "retrigger": note
+  "same_key": note
+  "legato": note
+  "steal": note
+  "protect": note
+  "bend_range": live
+  "sustain": note
+  "tail": note
+  "highpass": live
+  "voices": exempt
+  "spares": exempt
+  "seed": exempt
+  "controls": exempt
+  "skip_idle": exempt
+  "exact_lanes": exempt
+"GraphNode::SamplerVoice":
+  "shift": live
+  "start": live
+  "freq": live
+  "gate": live
+  "choke": live
+  "transpose": note
+  "declick": live
+  "interpolation": switch
+  "mips": switch
+  "taps": switch
+  "once": note
+  "choke_fade": switch
+  "choke_time": live
+  "instrument": exempt
+  "seed": exempt
+  "reach": exempt
+"Sampler::Instrument":
+  "region.tune": note
+  "region.level": note
+  "region.pan": note
+  "envelope": live
+  "filter": live
+  "modulation": live
+  "ends": note
+  "dc": switch
+  "mips": switch
+  "taps": switch
+  "regions": exempt
+  "split": exempt
+  "layers": exempt
+  "drum_map": exempt
+  "name": exempt
+"Sample (playback settings)":
+  "tune": note
+  "level": note
+  "start": note
+  "stop": note
+  "fade_in": note
+  "fade_out": note
+  "loop_mode": note
+  "reverse": note
+  "interpolation": switch
+  "data": exempt
+  "root": exempt
+  "bpm": exempt
+  "markers": exempt
+  "name": exempt
+"Drums::Kit":
+  "tune": swap
+  "velocity_curve": switch
+  "flams": switch
+  "pitched": swap
+  "reversed": swap
+  "machine": swap
+  "voices": exempt
+  "clip_notes": exempt
+  "silent": exempt
+  "design_voices": exempt
+"Drums::Flams":
+  "spacing": live
+"Drums::Repeats":
+  "repeat_tap.delay": live
+  "repeat_tap.gain": live
+"Bass808":
+  "decay": live
+  "release": live
+  "glide": live
+  "punch": live
+  "sweep": live
+  "settle": live
+  "settle_time": live
+  "drive": live
+  "cutoff": live
+  "tone": live
+  "click": live
+  "keytrack": live
+  "level": live
+  "settle_curve": switch
+  "drive_track": live
+  "shaper": swap
+  "retrigger": note
+"Boom":
+  "drop": live
+  "sweep": live
+  "punch": live
+  "punch_time": live
+  "decay": live
+  "sub": live
+  "sub_decay": live
+  "click": live
+  "click_tone": live
+  "noise": live
+  "noise_tone": live
+  "noise_decay": live
+  "rumble": live
+  "rumble_tone": live
+  "rumble_decay": live
+  "rumble_fall": live
+  "drive": live
+  "vel_depth": live
+  "floor": live
+  "vel_bright": live
+  "tail": live
+  "tail_length": live
+  "tail_cut": live
+  "tail_tone": live
+  "width": live
+  "level": live
+  "note": note
+  "sweep_curve": live
+  "curve": live
+  "shape": live
+  "below": live
+  "reverb": live
+  "room": swap
+  "damping": live
+  "voices": exempt
+"Struck":
+  "decay": live
+  "beat": live
+  "voices": exempt
+"Sample::Lofi":
+  "rate": swap
+  "bits": swap
+"GraphNode::LoopPlayer":
+  "mode": swap
+  "stretch": swap
+  "align": switch
+  "sample": exempt
+  "channel": exempt
+  "clock": exempt
+"GraphNode::RegionPlayer":
+  "align": switch
+  "regions": exempt
+  "channel": exempt
+"GraphNode::Grains":
+  "density": live
+  "size": live
+  "position": live
+  "scan": live
+  "spread": live
+  "pitch": live
+  "pitch_spread": live
+  "pan_spread": live
+  "reverse": live
+  "jitter": live
+  "freq": live
+  "window": switch
+  "normalize": switch
+  "interpolation": switch
+  "mips": switch
+  "sample": exempt
+  "max_grains": exempt
+  "seed": exempt
+"Spectral stretch (Sample::Spectral)":
+  "randomize": live
+  "noise": live
+  "link": switch
+  "wrap": switch
+  "span": live
+  "shape": switch
+  "lock": switch
+  "window": exempt
+  "overlap": exempt
+  "seed": exempt
+  "onsets": exempt
+"GraphNode::SignalDetector":
+  "hysteresis": live
+  "holdoff": live
+  "level": live
+  "jump": live
+  "impulse": switch
+  "heights": switch
+  "direction": switch
+  "lookahead": exempt
+  "kinds": exempt
+"GraphNode::Slot":
+  "content": exempt
+  "name": exempt
+"GraphNode::Resample":
+  "multiplier": exempt
+  "sample_rate": exempt
+  "mode": switch

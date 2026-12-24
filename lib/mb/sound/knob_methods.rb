@@ -126,18 +126,26 @@ module MB
       def turn(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, follow: nil, smooth: nil, **keys)
         name = name.to_sym if name.is_a?(String) # (a path typed as a String: "lead/cutoff")
         point = LaunchPoint.of(binding) or return nil
+        options = { over: over, curve: curve, from: from, follow: follow, smooth: smooth }
+        Session.current.meant { turn_command(name, value, point, options, keys) }
+      end
+      alias move turn
+
+      # (#turn, its names meaning the sound its line means: Session::Sounds)
+      def turn_command(name, value, point, options, keys)
+        over, curve, from, follow, smooth = options.values_at(:over, :curve, :from, :follow, :smooth)
         if (pairs = track_turn(name, value, keys))
           raise ArgumentError, "turn #{name.inspect}, #{keys.keys.first}: ...: follow: turns one knob (give each knob its node: turn #{name.inspect}, #{keys.keys.first}: node)" unless follow.nil?
           label = "turn #{name.inspect}, #{keys.keys.join(', ')}"
           if over.nil? && curve.nil? && from.nil? && smooth.nil? && pairs.each_value.all? { |v| v.is_a?(Numeric) }
-            return session_command(name, label: label, kind: :turn, all: true) { |session, time|
+            return session_command(name, label: label, kind: :turn, all: true, knobs: true) { |session, time|
               session.turn_knobs(pairs, at: point, start_time: point.given? ? nil : time)
             }
           end
           # (ramps, curves, and moving values apply to each knob, as one
           # command: form-knobs-1, `turn :drums, energy: 0.8, fill: 0.3,
           # over: :section`; the track hashes of scenes read the same)
-          return session_command(name, label: label, kind: :turn, all: true) { |session, time|
+          return session_command(name, label: label, kind: :turn, all: true, knobs: true) { |session, time|
             pairs.map { |k, v|
               session.turn(k, v, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: point.given? ? nil : time)
             }
@@ -145,11 +153,11 @@ module MB
         end
         name = knob_name(name)
         group = Session.current.racks.knob_group?(name) # (every instance's knob; see Session::Knobs#turn)
-        session_command(name, label: "turn #{name.inspect}", kind: :turn, all: group) { |session, time|
+        session_command(name, label: "turn #{name.inspect}", kind: :turn, all: group, knobs: true) { |session, time|
           session.turn(name, value, at: point, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: point.given? ? nil : time, **keys)
         }
       end
-      alias move turn
+      private :turn_command
 
       # A parameter of the sound a track's code builds (live knobs M1a):
       # its front panel, as a graph document's `param` lines are (and with
@@ -201,7 +209,8 @@ module MB
           raise ArgumentError, "compare flips a sound's edits (compare :lead); to measure how far sounds are apart, distance #{[name, *rest].map(&:inspect).join(', ')}"
         end
         name ||= UI::Design.last or raise ArgumentError, 'compare names a sound: compare :lead (a track or a named player)'
-        Session.current.compare_sound(name, except: except)
+        s = Session.current
+        s.meant { s.compare_sound(name, except: except) }
       end
 
       # REVERT: puts the parameters of +names+ (sounds, sections, or
@@ -213,7 +222,7 @@ module MB
       def revert(*names)
         names = [UI::Design.last].compact if names.empty?
         raise ArgumentError, 'revert names a sound or a parameter: revert :lead, revert :"lead/cutoff"' if names.empty?
-        session_command(nil, label: "revert #{names.map(&:inspect).join(', ')}") { |s, _t| s.revert_sound(*names) }
+        session_command(nil, label: "revert #{names.map(&:inspect).join(', ')}", knobs: true) { |s, _t| s.revert_sound(*names) }
       end
 
       # `update!` (WRITE on the unit; the maintainer's name, 2026-12-18):
@@ -224,7 +233,7 @@ module MB
       # in the library.  One undo step.  Returns a line.
       def update!(name = nil, **values)
         name ||= UI::Design.last or raise ArgumentError, 'update! names a sound: update! :lead'
-        session_command(nil, label: "update! #{name.inspect}") { |s, _t| s.update_sound!(name, **values) }
+        session_command(nil, label: "update! #{name.inspect}", knobs: true) { |s, _t| s.update_sound!(name, **values) }
       end
 
       # Makes a recorded knob gesture (a held key in the racks pane: the
@@ -234,16 +243,49 @@ module MB
       # this makes the performance the smoothed curve).  One undo step.
       # Returns the gesture's journal entry, or nil if there is none.
       def smooth_gesture(name = nil)
-        Session.current.smooth_gesture(name.nil? ? nil : knob_name(name))
+        s = Session.current
+        s.meant { s.smooth_gesture(name.nil? ? nil : knob_name(name)) }
+      end
+
+      # Links knobs, so that one hand moves several.  Named alone, the others
+      # play the first one's value; with ranges, each moves across its own as
+      # the first goes from one end to the other, and a new name makes that
+      # knob (0 to 1, starting where the first range's parameter is).  A turn
+      # of a knob that follows takes it out of the link, which `undo` puts
+      # back.  Sections link each parameter both have.  Returns a line.
+      #
+      #     link :"keys/dub/space", :"pad/dub/space"
+      #     link :bright, "pad/filter/cutoff" => 400.hz..8000.hz, "pad/amp_env/release" => 0.2..1.5
+      #     turn :bright, 0.8, over: 4
+      def link(name, *others, at: nil, on: nil, in: nil, **ranges)
+        point = LaunchPoint.of(binding) or return nil
+        name = name.to_sym if name.is_a?(String)
+        others = others.map { |o| o.is_a?(String) ? o.to_sym : o }
+        session_command(nil, label: "link #{name.inspect}", knobs: true) { |s, t|
+          s.link(name, *others, at: point.given? ? point : nil, start_time: point.given? ? nil : t, **ranges)
+        }
+      end
+
+      # The links: a Hash from the knob that leads to what follows it, as its
+      # `link` line has it (`{ bright: '"pad/cutoff" => 400.hz..6000.hz' }`).
+      # What `wire` made is in `wires`.
+      def links
+        Session.current.links
       end
 
       # Remembers every knob's value as snapshot +name+ (at the launch
       # point; now by default), or only the values of +knobs:+ (knob names;
-      # a rack's knobs with `rack(:dub).snap :wide`).  Returns the journal
+      # a rack's knobs with `rack(:dub).snap :wide`), or with a path first
+      # those of a track or a section (`snap :"pad/filter", :dark`), so that
+      # `recall :dark` moves nothing else.  Knobs that follow another by
+      # `link` aren't in it: they go where that one goes.  Returns the journal
       # entry.
-      def snap(name, at: nil, on: nil, in: nil, knobs: nil)
+      def snap(name, as = nil, at: nil, on: nil, in: nil, knobs: nil)
         point = LaunchPoint.of(binding) or return nil
-        session_command(name, label: "snap #{name.inspect}", kind: :snap) { |session, time|
+        raise ArgumentError, "snap takes a path (snap #{name.inspect}, #{as.inspect}) or knobs:, not both" if as && knobs
+        path, name = name, as if as
+        session_command(name, label: "snap #{"#{path.inspect}, " if path}#{name.inspect}", kind: :snap, knobs: true) { |session, time|
+          knobs = session.path_knobs(path) if path
           session.snap(name, at: point, start_time: point.given? ? nil : time, knobs: knobs)
         }
       end
@@ -279,7 +321,7 @@ module MB
       # the journal entries.
       def recall(name, at: nil, on: nil, in: nil, over: nil, curve: nil, only: nil, except: nil)
         point = LaunchPoint.of(binding) or return nil
-        knob_entries("recall #{name.inspect}", session_command(name, label: "recall #{name.inspect}") { |session, time|
+        knob_entries("recall #{name.inspect}", session_command(name, label: "recall #{name.inspect}", knobs: true) { |session, time|
           session.recall(name, at: point, over: over, curve: curve, start_time: point.given? ? nil : time, only: only, except: except)
         })
       end
@@ -290,7 +332,7 @@ module MB
       # as #crossfade.
       def xfade(a, b, amount = 0.5, at: nil, on: nil, in: nil, over: nil, curve: nil)
         point = LaunchPoint.of(binding) or return nil
-        knob_entries("xfade #{a.inspect}, #{b.inspect}", session_command(a, label: "xfade #{a.inspect}, #{b.inspect}") { |session, time|
+        knob_entries("xfade #{a.inspect}, #{b.inspect}", session_command(a, label: "xfade #{a.inspect}, #{b.inspect}", knobs: true) { |session, time|
           session.xfade(a, b, amount, at: point, over: over, curve: curve, start_time: point.given? ? nil : time)
         })
       end
@@ -325,11 +367,11 @@ module MB
         end
         raise ArgumentError, "unknown keyword#{'s' if others.length > 1}: #{others.keys.map(&:inspect).join(', ')} (learn takes bits: 7 or 14)" unless others.empty?
 
-        Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
+        # (raises for no such knob before live MIDI opens)
+        full = Session.current.meant { Session.current.knob!(knob_name(name)).name }
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
-        k = session.knob!(knob_name(name))
         was = session.controls.learning
-        k = session.learn(k.name, bits: bits)
+        k = session.meant { session.learn(full, bits: bits) }
         Internal.console_puts(learn_line(session, name, k.name, was)) if MB::Sound.live?
         k
       end
@@ -345,7 +387,8 @@ module MB
       #     learn :cut      # turn a controller: it moves :cut
       #     unlearn :cut    # it doesn't any more
       def unlearn(name)
-        Session.current.unlearn(knob_name(name))
+        s = Session.current
+        s.meant { s.unlearn(knob_name(name)) }
       end
 
       # Binds parameter or knob +name+ to a controller named outright on
@@ -362,14 +405,16 @@ module MB
       #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
       #     assign :"lead/sync", cc: 110, input: 'KRONOS', button: :toggle
       def assign(name, input: nil, channel: nil, button: nil, bits: nil, **address)
-        Session.current.assign(knob_name(name), input: input&.to_s, channel: channel, button: button, bits: bits, **address)
+        s = Session.current
+        s.meant { s.assign(knob_name(name), input: input&.to_s, channel: channel, button: button, bits: bits, **address) }
       end
 
       # Removes what #assign or #learn bound to parameter or knob +name+
       # (on +input+ only, if given), keeping the knob's own cc:.  Returns
       # the bindings removed.
       def unassign(name, input: nil)
-        Session.current.unassign(knob_name(name), input: input)
+        s = Session.current
+        s.meant { s.unassign(knob_name(name), input: input) }
       end
 
       private

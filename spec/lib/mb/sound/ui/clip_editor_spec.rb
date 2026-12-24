@@ -316,7 +316,7 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
       term.write("\e[1;2C") # (Shift-Right: a step later)
       expect(wait_until { !arr.tracks[:bass].clip.equal?(before) }).to eq(true), term.text
       @session.process_buffer(800)
-      expect(@session.playing_after_queue?(:bass)).to eq(false)
+      expect(arr.clip_playing?(:bass)).to eq(false) # (its synth is there for the keys)
       expect(arr.tracks[:bass].clip.name).to eq(:riff_a_v2)
 
       # Another track: :bass given back, :lead armed

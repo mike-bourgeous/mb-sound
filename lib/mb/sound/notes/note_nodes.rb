@@ -293,6 +293,9 @@ module MB
       class Accent < Velocity
         attr_reader :threshold
 
+        include GraphNode::Declared
+        param :threshold, -> { (0.0..1.0).at(0.8) }, role: :level, place: 0, deliver: true, description: 'Velocity an accent starts at', write: ->(v) { @threshold = v.to_f }
+
         def initialize(stream, threshold:, notes: nil, sample_rate: 48000)
           @threshold = Float(threshold)
           super(stream, notes: notes, sample_rate: sample_rate)

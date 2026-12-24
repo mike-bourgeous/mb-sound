@@ -5,12 +5,12 @@ module MB
       # control_surface.md).  A page is either generated (+kind+ :section:
       # the inspected track's params of one inspector section, +section+,
       # by the column rule: column N's fader and encoder turn param N, the
-      # fader coarse and the encoder fine; pressed again, the same page
-      # wide: faders params 1-7, encoders params 8-14) or written out
-      # control by control (+kind+ :free: +faders+ and +encoders+ name
-      # knobs by control number, +pushes+ actions).  +eight+ true lets the
-      # page have column 8 too (the master column's fader, encoder, and
-      # push; its keys 40 and 48 stay the master's).
+      # fader coarse and the encoder fine) or written out control by control
+      # (+kind+ :free: +faders+ and +encoders+ name knobs by control number,
+      # +pushes+ actions).  +eight+ and +wide+ are read from older mapping
+      # files and change nothing: column 8 is a column like the others in
+      # DESIGN, and a section's further pages took the wide view's place
+      # (live knobs M5).
       #
       # In a track focus (Focus +kind+ :tracks) a page (+kind+ :tracks) is
       # what the encoders do to the bank's tracks (+section+ names it:
@@ -143,6 +143,7 @@ module MB
             key :upper5, :revert
             key :upper6, :revert
             key :upper7, :revert
+            key :upper8, :revert
             key :lower1, :prev
             key :lower2, :next
             key :lower3, :compare

@@ -77,10 +77,11 @@ module MB
 
         # Matches graph +new_nodes+ (the outputs of the graph about to
         # play) to +old_input+'s (see the module description).  Returns a
-        # Plan.
-        def plan(old_input, new_nodes)
+        # Plan.  +found+ is the new graph's nodes when listed already
+        # (Session#graph_nodes).
+        def plan(old_input, new_nodes, found: nil)
           old_nodes = old_input.instance_variable_get(:@nodes) || []
-          all = graph_nodes(new_nodes)
+          all = graph_nodes(new_nodes, found)
           old_all = nil
           pairs = []
           synths = []
@@ -202,9 +203,9 @@ module MB
         # nodes' outputs (a crossover's bands read their owner's input as
         # their source, so the walk alone skips the owner and its state:
         # carry-1's carry check found dnb_neuro's squeeze crossover cut with
-        # its filter state left behind).
-        def graph_nodes(roots)
-          list = roots.flat_map { |r| [r, *(r.respond_to?(:graph) ? r.graph : [])] }.uniq(&:__id__)
+        # its filter state left behind).  +found+: see .plan.
+        def graph_nodes(roots, found = nil)
+          list = (found || roots.flat_map { |r| [r, *(r.respond_to?(:graph) ? r.graph : [])] }).uniq(&:__id__)
           seen = list.to_h { |n| [n.__id__, true] }
           list.each do |n|
             next unless n.is_a?(GraphNode::NodeOutput) && !n.is_a?(GraphNode::Tee::Branch)

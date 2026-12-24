@@ -12,6 +12,9 @@ module MB
       class Biquad < Filter
         node_traits memory: :short
 
+        extend GraphNode::Declared::ClassMethods
+        exempt :b0, :b1, :b2, :a1, :a2, :'coefficient.value', 'worked out elsewhere: most values of one coefficient alone make no filter, or one that grows without end'
+
         attr_reader :b0, :b1, :b2, :a1, :a2
 
         # The sample rate for which the biquad's coefficients were generated,

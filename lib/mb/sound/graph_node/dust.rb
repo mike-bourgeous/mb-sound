@@ -6,6 +6,35 @@ module MB
       # (a Length such as `2.seconds` or `480.samples`, or a Duration such as
       # `1.beat`, which follows the tempo).
       module TextureRate
+        # The settings Dust and Drift share (GraphNode::Declared): the rate
+        # where it is Hz (a length between events stays as written), and the
+        # ends of the range.
+        def self.included(base)
+          base.include Declared
+          base.param :rate, -> { (0.01.hz..1000.0.hz).at(1.0.hz) }, role: :time, place: 0, description: 'Events a second',
+            read: -> { @rate_value || @rate_node }, write: ->(n) { read_rate(n) }
+          base.param :low, ->(n) { n.value_bounds.at(n.range.begin) }, role: :level, place: [:range, 0], deliver: true, description: 'Lowest value',
+            read: -> { @range.begin }, write: ->(v) { @range = v.to_f..@range.end }
+          base.param :high, ->(n) { n.value_bounds.at(n.range.end) }, role: :level, place: [:range, 1], deliver: true, description: 'Highest value',
+            read: -> { @range.end }, write: ->(v) { @range = @range.begin..v.to_f }
+          base.exempt :seed, 'a new seed is a new take'
+        end
+
+        # The lowest and highest value (Dust's impulse heights), a Range.
+        attr_reader :range
+
+        # How far a hand moves the ends: -1..1, or past what the code wrote
+        # where that is more (200..2000 of a cutoff).
+        def value_bounds
+          m = [@range.begin.abs, @range.end.abs].max
+          m <= 1 ? (-1.0..1.0) : ((@range.begin < 0 || @range.end < 0 ? -2.0 * m : 0.0)..2.0 * m)
+        end
+
+        # Call +c+ with the range as it is now (Session::ContainerPrinter).
+        def print_setting_call(c, values)
+          c.dup.tap { |d| d.kwargs = c.kwargs.merge(range: (values[:low] || @range.begin)..(values[:high] || @range.end)) }
+        end
+
         private
 
         def init_rate(rate, what)
@@ -31,11 +60,16 @@ module MB
           end
         end
 
+        def read_rate(node)
+          @rate_value = nil
+          @rate_node = Held.source(node, @sample_rate)
+        end
+
         # +count+ samples of the rate in Hz (a Float or an NArray), or nil
         # once a rate node has ended.
         def rate_hz(count)
           return @rate_value if @rate_value
-          return @rate_node.sample(count) if @rate_node
+          return Held.read(@rate_node, count) if @rate_node
 
           period = @rate_period.samples(count, @sample_rate)
           return nil if period.nil?
@@ -93,11 +127,12 @@ module MB
         # (one draw per sample, caught up by sleepers: #catch_up_draws)
         node_traits memory: :short, random: :catch_up_draws
 
+        param :min_gap, -> { (0.0.seconds..5.0.seconds).at(0.0.seconds) }, role: :time, off: 0.0, deliver: true, description: 'Shortest time between impulses',
+          read: -> { gap_seconds }, write: ->(v) { @gap = v > 0 ? Length::Source.new(v.to_f) : nil }
+        exempt :bipolar, 'where the range starts when none is given'
+
         # The random seed.
         attr_reader :seed
-
-        # The range of impulse heights.
-        attr_reader :range
 
         # Creates a dust source (see the class description).  +range+ (a
         # Range of numbers) overrides the heights' range; +bipolar+ makes
@@ -149,6 +184,16 @@ module MB
           @last_rate = NodeTraits.held(r)
           @last_gap = NodeTraits.held(gap)
           Kernels.dust(@buf, r, @rng, @sample_rate, @range.begin, @range.end, gap, @since)
+        end
+
+        # The least gap in seconds, or nil where it isn't a fixed time.
+        def gap_seconds
+          case @min_gap
+          when nil then 0.0
+          when Sequence::Duration, Length::Samples then nil
+          when Length::Seconds then @min_gap.fixed? ? @min_gap.to_r.to_f : nil
+          else @min_gap.to_f
+          end
         end
 
         # NodeTraits' catch-up: draws (and drops) +frames+ samples of

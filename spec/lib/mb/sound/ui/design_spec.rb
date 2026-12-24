@@ -41,7 +41,7 @@ RSpec.describe(MB::Sound::UI::Design, :aggregate_failures) do
     run { design :bass, :init, riff }
     expect(builds).to eq(1)
     expect(@session.playing_after_queue?(:bass)).to eq(true)
-    expect(@session.arrangement.instance_variable_get(:@checked_build)).to be_nil
+    expect(@session.arrangement.instance_variable_get(:@checked_builds)).to be_empty
 
     run { stop :bass, ring: false }
     @session.process_buffer
@@ -97,9 +97,9 @@ RSpec.describe(MB::Sound::UI::Design, :aggregate_failures) do
     expect(@shown.last).to eq(:off)
   end
 
-  it 'plays a track without a clip on its role\'s note, and says when its knobs show' do
+  it 'plays a phrase on a track without a clip, and says when its knobs show' do
     r = run { design :pad, :dnb_pad }
-    expect(r.to_s).to include('plays C3 (its role\'s note) on MAIN')
+    expect(r.to_s).to include('plays held chords in C major on MAIN')
     run { stop :pad, on: :now }
     @session.process_buffer
   end
@@ -107,7 +107,7 @@ RSpec.describe(MB::Sound::UI::Design, :aggregate_failures) do
   it 'starts a new track without an instrument on the init voice (sound-design-2)' do
     r = run { design :lead }
     # (said plainly, a typo's risk: the maintainer's Linux test of M2/M3, note 12)
-    expect(r.to_s).to start_with('design :lead: no track :lead, so this designs a new init voice, plays G4 (its role\'s note) on MAIN')
+    expect(r.to_s).to start_with('design :lead: no track :lead, so this designs a new init voice, plays a tune in C major on MAIN')
     expect(@session.arrangement.tracks[:lead].patch?).to eq(true)
     expect(@session.knobs.keys).to include(:"lead/wave1", :"lead/sync", :"lead/cutoff", :"lead/glide")
     # (ux-notes-1: with sync off the graph has no synced tone, so the walk

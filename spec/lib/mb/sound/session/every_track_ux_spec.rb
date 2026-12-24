@@ -159,8 +159,9 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       2.times { s.process_buffer }
       run(s, 'update! :bass')
       run(s, 'track :bass, UXB_RIFF, L.inst.acid')
-      k = s.knob_named(:"bass/cutoff")
-      expect(k.value).to be_within(1e-9).of(500.0)
+      # (the bass goes on at its own meanwhile)
+      expect(s.heard_view { s.knob_named(:"bass/cutoff") }.value).to be_within(1e-9).of(500.0)
+      expect(s.knob_named(:"bass/cutoff").value).to be_within(1e-9).of(300.0)
       text = MB::Sound::GraphIO.dump(s.arrangement)
       expect(text).to include('track :bass, riff, :acid')
       expect(text[/^knob :"bass\/cutoff".*$/]).to include('.at(300.0)')
@@ -225,21 +226,21 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       expect(text).not_to include('turn :"raw/lp4/cutoff"')
     end
 
-    it 'M3b: a new instrument\'s inner numbers land with it where they share a path with the old one\'s' do
+    it 'M3b: a new instrument has inner numbers of its own where they share a path with the old one\'s, heard with it' do
       s = session
       run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
       4.times { s.process_buffer }
       k = s.knob_named(:"bass/env/decay")
       old = k.value
       run(s, 'track :bass, UXB_RIFF, L.inst.acid')
-      new = k.cell.written
-      expect(new).not_to eq(old) # (the case: one path, two numbers)
+      n = s.knob_named(:"bass/env/decay")
+      expect(n.cell.written).not_to eq(old) # (the case: one path, two numbers)
+      expect([n.value, n.cell.defined, n.edited?]).to eq([n.cell.written, n.cell.written, false])
+      expect(s.heard_view { s.knob_named(:"bass/env/decay") }).to equal(k)
       expect(k.value).to eq(old) # (the playing build reads it until the launch point)
       s.process_buffer while s.frame < 48000 * 2.5 # (past the next bar)
-      expect(s.knob_named(:"bass/env/decay")).to equal(k)
-      expect(k.value).to eq(new)
-      expect(k.cell.defined).to eq(new)
-      expect(k.edited?).to eq(false)
+      expect(s.heard_view { s.knob_named(:"bass/env/decay") }).to equal(n)
+      expect([n.value, k.value]).to eq([n.cell.written, old])
     end
 
     it '8: knobs on a track with no panel says how to list its inner numbers' do

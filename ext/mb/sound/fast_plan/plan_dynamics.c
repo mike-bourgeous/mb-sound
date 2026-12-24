@@ -52,7 +52,7 @@ void mb_plan_dynamics(float *const *out, long nch, const struct mb_signal *in, c
 	if (par[DP_LINK] == 0 && nside != nch) rb_raise(rb_eArgError, "An unlinked planned dynamics node needs one detector signal per channel");
 	if (nside < 1) rb_raise(rb_eArgError, "A planned dynamics node needs a detector signal");
 
-	double *st = dyn_ivar(obj, id_state, ndet * DYN_DET_STATE + 1, "state", 1);
+	double *st = dyn_ivar(obj, id_state, DYN_STATE(ndet), "state", 1);
 	double *dl = la > 0 ? dyn_ivar(obj, id_delay, nch * la, "delay", 1) : NULL;
 
 	mb_dyn_compand(out, nch, in, side, nside, tim, par, seg, nseg, st, dl, (long)n);

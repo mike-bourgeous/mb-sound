@@ -44,6 +44,18 @@ module MB
             raise NotImplementedError
           end
 
+          # The node's settings this op passes to C as numbers (an Array of
+          # a fixed length), for an op whose node can change them while it
+          # plays (GraphNode::Declared#deliver_setting): lowered with
+          # Lowering#settings, and written again before the next block
+          # after a change (Program#refresh_settings).
+          def live_settings = nil
+
+          # The same for settings lowered as words, a kernel's type or
+          # shape number: { index in the op's words => number }, always the
+          # same indexes.
+          def live_words = nil
+
           def to_s
             "#{@dst} = #{expression}"
           end
@@ -206,6 +218,7 @@ module MB
             @constant = constant
             @index = index
             @held = dst.real? && GraphNode::Held.exact?(constant)
+            @as_samples = false
           end
 
           # True if the number this param holds over a block is read as that
@@ -214,6 +227,12 @@ module MB
           def held?
             @held
           end
+
+          # In a feedback loop: a knob at rest here gives the float its
+          # samples hold, as a number written for an input that is a node
+          # does (a filter's `quality: 0.7071`, a Constant;
+          # Plan::Loop::Builder#samples).
+          attr_accessor :as_samples
 
           def expression
             "param #{@index}: #{Plan.node_label(@constant)} (#{@constant.value_string})#{' held' if @held}"
@@ -433,6 +452,10 @@ module MB
           end
 
           def opcode = :shape
+
+          def live_settings
+            [MODES.fetch(@shaper.mode), @shaper.p1, @shaper.p2, @shaper.antialias ? 1 : 0]
+          end
 
           def run_ruby(env, count)
             env[@dst] = Kernels.shape(env.fetch(@a).dup, @shaper.mode, @shaper.p1, @shaper.p2, @shaper.antialias, @shaper.plan_state)

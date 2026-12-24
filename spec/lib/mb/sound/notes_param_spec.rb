@@ -24,6 +24,21 @@ RSpec.describe(MB::Sound::Notes::ParamControl) do
     Array.new(buffers) { node.sample(4800)[-1].to_f }
   end
 
+  # (a turned curve or end: `turn :"x/learn/curve", :exp` made every sample of
+  # the mix NaN from a range starting at 0)
+  it 'maps an :exp curve over a range from, to, or across 0' do
+    { 0..1 => [1e-3, 1], 1..0 => [1, 1e-3], -1..1 => [-1, 1], -2..0 => [-2, -2e-3], 0..0 => [0, 0], 3..3 => [3, 3] }.each do |range, (low, high)|
+      n = notes_for(nrpn(129, 0, 0.05r), nrpn(129, 16383, 0.15r), nrpn(129, 8192, 0.25r))
+      node = n.nrpn(129, range: range, curve: :exp, default: range.end)
+      lo, hi, mid = ends(node, 3)
+      expect([lo, hi, mid]).to all(be_finite)
+      expect(lo).to be_within(1e-6).of(low), range.to_s
+      expect(hi).to be_within(1e-6).of(high), range.to_s
+      expect(mid).to be_between(*[lo, hi].minmax)
+    end
+    expect(ends(notes_for.nrpn(129, range: 0..1, default: 0.7, curve: :exp), 1)[0]).to be_within(1e-6).of(0.7)
+  end
+
   it 'follows an NRPN at full 14-bit resolution, mapped onto its range' do
     n = notes_for(nrpn(129, 8192, 0.05r), nrpn(129, 16383, 0.15r), nrpn(130, 0, 0.25r))
     out = ends(n.nrpn(129, range: 100..300), 3)

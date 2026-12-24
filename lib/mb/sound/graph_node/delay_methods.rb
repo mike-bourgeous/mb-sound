@@ -4,119 +4,47 @@ module MB
       # Methods that append delays and reverbs to a graph.  Included in
       # GraphNode.
       module DelayMethods
-        # A delay line (Filter::Delay) of +time+ with feedback, smoothing, and
-        # inserts.  +time+ is a number of seconds, any length (`5.samples`,
-        # `250.ms`, `0.01.seconds`), a musical length that follows the tempo
-        # (`3.n16`, `1.n8.dotted`), or a graph node giving the time every sample
-        # (seconds, or samples with `node.samples`; musical-time nodes like
-        # `2.bars.lfo.square.at(3.n16..5.n16)` follow the tempo).  The time
-        # keeps its unit when the sample rate changes: inside #oversample,
-        # `5.samples` stays 5 samples at the oversampled rate and `0.01` stays
-        # 10 ms.  Buffers for musical lengths are sized for tempos down to
-        # Sequence::TempoNode::SLOWEST_BPM; +:max_delay+ (any length) sizes the
-        # initial buffer otherwise (buffers grow as needed).
-        #
-        # +:smooth+ glides delay time changes (including tempo changes) like
-        # a tape delay: true (the default), a rate in seconds per second, or
-        # a Filter (see the +:smoothing+ parameter of
-        # MB::Sound::Filter::Delay#initialize); pass `smooth: false` to jump
-        # instead.  (+:smoothing+ is accepted too.)
-        #
-        # +:seconds+ (the old spelling of +time+) is deprecated: it warns
-        # once per call site (graph documents still load it silently).
-        #
-        # The +:feedback+ gain and the +:wet+ and +:dry+ levels may be numbers
-        # or graph nodes (e.g. an LFO or a MIDI CC), read every sample.
-        # +:mix+ (0..1, a number or node) crossfades dry and wet at equal
-        # power: dry * sqrt(1 - mix), wet * sqrt(mix), times +:dry+ (then
-        # 1 by default) and +:wet+ (delays-2, the maintainer's "Equal power",
-        # 2026-10-30; ping_pong and tape_echo mix the same way).
-        #
-        # +:interpolation+ chooses how fractional and moving delays are read:
-        # :sinc (the default; band-limited, so sweeping delays don't dull
-        # high frequencies or alias), :cubic, or :linear (cheapest, and the
-        # lo-fi sound of older delays).  See MB::Sound::DelayLine.
-        #
-        # When the input ends, the delay rings out: its last echo plays, and
-        # with feedback the repeats go on until they fall below -90 dB (see
-        # MB::Sound::QuietRun#advance); then the delay ends.  Pass `ring_out: false`
-        # to end with the input instead (e.g. inside a structure with its own
-        # tail handling, like Reverb's extra_time).
-        #
-        # Examples (bin/sound.rb):
-        #     sig.delay(0.25, feedback: -6.db, dry: 1)           # seconds
-        #     sig.delay(250.ms, feedback: -6.db, dry: 1)         # the same
-        #     sig.delay(1.n8.dotted, feedback: -6.db, dry: 1)    # follows the tempo
-        #     sig.delay(96.samples)                              # samples at the running rate
-        #     sig.delay(lfo.at(10..20).samples)                  # a node in samples
-        #     sig.delay(0.3, feedback: 0.2.hz.lfo.at(0.2..0.8), dry: 1)  # swelling repeats
-        #
-        # This can be used for spectral distortion:
-        #
-        #     graph = (60.hz * 0.5.hz.saw.at(1..0).with_phase(-0.5))
-        #       .proc { |v| MB::Sound.real_fft(v) }
-        #       .delay(3208.4.samples, feedback: 0.9, dry: 1, wet: 1)
-        #       .proc { |v| MB::Sound.real_ifft(MB::M.shl(v, 0)) }
-        #
-        # With a block, the feedback runs through the block's nodes (an
-        # insert, e.g. a tape echo's tone filter and saturation) in a
-        # FeedbackLoop: the block gets the delayed signal and returns what the
-        # loop outputs and feeds back (times +:feedback+), one sample at a
-        # time, so inserts work at any delay length and block size.  The
-        # delay absorbs the insert's latency (an antialiased shaper's half
-        # sample, a lowpass's group delay), so repeats stay exactly +time+
-        # apart.  The output is +:wet+ times the loop plus +:dry+ times the
-        # input.  See GraphNode#feedback for what the block may contain.
-        #
-        #     sig.delay(0.3, feedback: 0.7, dry: 1) { |fb| fb.filter(:lowpass, cutoff: 3000).softclip(0.5, 1) }   # tape echo
-        #     sig.delay(lfo.at(1..5).ms, feedback: -0.8, dry: 1) { |fb| fb.softclip }                               # flanger
-        #
-        # Insert pipelines: when the block calls the builders on its argument
-        # (see InsertPipeline), `d.fb { |fb| ... }` processes only the
-        # recirculated signal (in the loop: the first echo is clean, every
-        # later repeat is processed once more), and `d.wet { |wet| ... }`
-        # processes every echo on its way out without feeding it back
-        # (outside the loop).  Either may be left out.
-        #
-        #     sig.delay(0.3, feedback: 0.7, dry: 1) { |d|
-        #       d.fb { |fb| fb.filter(3000.hz.lowpass).softclip }    # repeats get darker and dirtier
-        #       d.wet { |wet| wet.filter(5000.hz.lowpass) }          # every echo, once
-        #     }
-        #
-        # With d.fb the echoes come from a second delay line outside the
-        # loop (the loop's own delay reads early by the insert's latency),
-        # so pipeline delays cost about one more delay.
-        def delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: nil, wet: 1, mix: nil, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, ring_out: true, &insert)
-          time = DelayMethods.seconds_keyword(time, seconds)
-          DelayMethods.check_plain_time(time)
-          smoothing = DelayMethods.smooth_keyword(smooth, smoothing, true)
-          dry, wet = DelayMethods.mix_levels(dry.nil? ? (mix.nil? ? 0 : 1) : dry, wet, mix)
+        # What GraphNode#delay builds on one channel (+input+), for it and for
+        # the library's own effects, whose delays are theirs and take no
+        # settings of their own.  +cells+ is the section of the call, or nil.
+        def self.build(input, time = nil, smooth: true, max_delay: 1.0, feedback: false, dry: nil, wet: 1, mix: nil, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, ring_out: true, cells: nil, compensate: nil, settings: false, &insert)
+          dry, wet = mix_levels(dry.nil? ? (mix.nil? ? 0 : 1) : dry, wet, mix, cells: cells)
+          options = { smooth: smooth, max_delay: max_delay, dry: dry, wet: wet, interpolation: interpolation }
 
           if insert
             raise ArgumentError, "ring_out: false isn't supported with an insert block (the feedback loop rings out)" unless ring_out
 
-            return feedback_delay(
-              time, smooth: smoothing, max_delay: max_delay, feedback: feedback,
-              dry: dry, wet: wet, interpolation: interpolation, &insert
-            )
+            return echo(input, time, feedback: feedback, cells: cells, compensate: compensate, **options, &insert)
           end
 
-          if DelayMethods.feedback?(feedback)
+          if feedback?(feedback)
             # The feedback-loop engine (fast_loop), with nothing in the loop
             # but the gain: the samples Filter::Delay's own feedback kernel
             # gave, about 40% cheaper (smoothing-1)
             raise ArgumentError, "ring_out: false isn't supported with feedback: (the feedback loop rings out)" unless ring_out
 
-            return feedback_delay(
-              time, smooth: smoothing, max_delay: max_delay, feedback: feedback,
-              dry: dry, wet: wet, interpolation: interpolation
-            ) { |d| d }
+            return echo(input, time, feedback: feedback, cells: cells, compensate: compensate, **options) { |d| d }
           end
 
-          filter(MB::Sound::GraphNode::DelayMethods.delay_filter(
-            time, smooth: smoothing, max_delay: max_delay,
-            dry: dry, wet: wet, interpolation: interpolation, ring_out: ring_out
-          ))
+          f = delay_filter(time, ring_out: ring_out, **options)
+          f.no_settings! unless settings
+          input.filter(f)
+        end
+
+        # Seconds of buffer for delays of +times+ (numbers, lengths; a node's
+        # isn't known), at least +least+.
+        def self.room(times, least)
+          known = times.filter_map { |t|
+            next Sequence::TempoNode.max_seconds(t) if t.is_a?(Sequence::Duration)
+            t.is_a?(Length::Samples) ? nil : delay_seconds(t, 48000)
+          }
+          [least, *known.map { |t| t * 1.1 }].max
+        end
+
+        # +input+ delayed by +samples+, to line up with an effect's latency.
+        def self.latency(input, samples)
+          return build(input, samples.samples) unless input.is_a?(Channels)
+          Channels.new(input.outputs.map { |o| build(o, samples.samples) }, names: input.names)
         end
 
         # [dry, wet] levels for #delay, #ping_pong, and #tape_echo: +dry+ and
@@ -127,8 +55,13 @@ module MB
         # dry * (1 - mix), wet * mix: the maintainer's "Equal power").
         # +law+ picks another BlendMethods::CURVES law (#dual_delay's
         # +:mix_law+, e.g. :balance for the dB-T mix knob).
-        def self.mix_levels(dry, wet, mix, law: :power)
+        # With +cells+ (the call's BuilderSection) a mix that is a live
+        # setting works them out exactly while it rests (BuilderSection#derive).
+        def self.mix_levels(dry, wet, mix, law: :power, cells: nil)
           return [dry, wet] if mix.nil?
+          if cells && mix.is_a?(BuilderSection::Setting)
+            return [dry, wet].each_with_index.map { |level, i| cells.derive(mix) { |m| StereoDelayMethods.level_product(level, BlendMethods.gains(m, law)[i]) } }
+          end
 
           if mix.is_a?(Numeric)
             raise ArgumentError, "A delay's mix: is 0..1 (0 dry, 1 wet; got #{mix.inspect})" unless mix.real?
@@ -163,6 +96,7 @@ module MB
         # +time+ (a #delay time) in seconds at build time, or nil when it
         # moves (a node other than a knob or constant).
         def self.delay_seconds(time, sample_rate)
+          time = time.declared_value if time.is_a?(BuilderSection::Setting)
           case time
           when nil then nil
           when Numeric then time.to_f
@@ -201,21 +135,29 @@ module MB
 
         # #delay with a feedback insert block (see #delay).
         def feedback_delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: 0, wet: 1, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, &insert)
-          time = DelayMethods.seconds_keyword(time, seconds)
-          smoothing = DelayMethods.smooth_keyword(smooth, smoothing, true)
+          DelayMethods.echo(
+            self, DelayMethods.seconds_keyword(time, seconds), smooth: DelayMethods.smooth_keyword(smooth, smoothing, true),
+            max_delay: max_delay, feedback: feedback, dry: dry, wet: wet, interpolation: interpolation, &insert
+          )
+        end
 
+        # The feedback loop of #delay on one channel (see .build).
+        def self.echo(input, time, smooth:, max_delay:, feedback:, dry:, wet:, interpolation:, cells: nil, compensate: nil, &insert)
           if feedback.nil? || feedback == false
             raise ArgumentError, 'A delay with a feedback insert block needs a feedback: gain (a number or a node)'
           end
 
-          delay_opts = { smooth: smoothing, max_delay: max_delay, interpolation: interpolation }
+          line = ->(x) {
+            f = delay_filter(time, smooth: smooth, max_delay: max_delay, interpolation: interpolation)
+            x.filter(f.no_settings!).tap { |d| cells&.line(d) }
+          }
           pipeline = nil
 
           # (echo loops: no sustain shelf, whose pitch would be 1 / time;
           # compensation by the delay time, see DelayMethods.compensation)
           bare = false
-          loop = self.feedback(sustain: false, compensate: DelayMethods.compensation(time, sample_rate)) do |fb, input|
-            delayed = (input + fb * feedback).delay(time, **delay_opts)
+          loop = input.feedback(sustain: false, compensate: compensate || compensation(time, input.sample_rate)) do |fb, x|
+            delayed = line.(x + fb * feedback)
             pipeline = InsertPipeline.new(delayed)
             out = pipeline.call(insert)
             raise ArgumentError, "The delay's insert block must return a graph node (got #{out.inspect})" unless out.respond_to?(:sample)
@@ -228,25 +170,39 @@ module MB
           # and sign-changing gains and moving times), so the loop skips the
           # per-block pitch tracking (smoothing-1)
           loop.skip_compensation! if bare
+          cells&.block(pipeline.fb_insert || loop.body) unless bare
 
           echoes = loop
           if pipeline.pipeline? && pipeline.fb_insert
             # The loop outputs the processed repeats; the echoes on their
             # way out are the delay line's own output (first echo clean),
             # rebuilt outside the loop from the same input and repeats
-            echoes = DelayMethods.ring_sum(self, loop * feedback).delay(time, **delay_opts)
+            echoes = line.(ring_sum(input, loop * feedback))
           end
-          echoes = pipeline.apply_wet(echoes) if pipeline.pipeline?
+          if pipeline.pipeline?
+            cells&.mark(echoes)
+            echoes = pipeline.apply_wet(echoes)
+            cells&.block(pipeline.wet_insert) if pipeline.wet_insert
+          end
 
-          # Numeric levels on the loop itself: mixed in C after each block
+          # Levels on the loop itself: mixed in C after each block
           # (FeedbackLoop#output_mix), without a Tee and a Mixer
-          if echoes.equal?(loop) && DelayMethods.level?(wet) && DelayMethods.level?(dry) && loop.output_mix(wet, dry)
+          if echoes.equal?(loop) && [wet, dry].all? { |v| level?(v) || v.is_a?(BuilderSection::Setting) || v.is_a?(FromHeld) } && loop.output_mix(wet, dry)
             return loop
           end
 
           out = wet.is_a?(Numeric) && wet == 1 ? echoes : echoes * wet
-          out = DelayMethods.ring_sum(out, self * dry) unless dry.is_a?(Numeric) && dry == 0
+          out = ring_sum(out, input * dry) unless dry.is_a?(Numeric) && dry == 0
           out
+        end
+
+        # The Range each of the +gains+ of a loop's taps turns in (nil for a
+        # node or 0): they share the room up to 1 together, as the levels on
+        # a feedback loop do, so no hand makes the loop grow.
+        def self.gain_room(gains)
+          turning = gains.map { |g| g if g.is_a?(Numeric) && g.real? && g != 0 }
+          room = MB::M.max(1.0 - turning.compact.sum(&:abs), 0.0) / MB::M.max(turning.compact.length, 1)
+          turning.map { |g| next if g.nil?; g < 0 ? (g - room)..0.0 : 0.0..(g + room) }
         end
 
         # The feedback gains of #multitap's +count+ taps for +feedback+ (see
@@ -271,6 +227,15 @@ module MB
         # (and the dry signal) ends.
         def self.ring_sum(a, b)
           Mixer.new([a, b], sample_rate: a.sample_rate, stop_early: false)
+        end
+
+        # .ring_sum of two bundles or nodes, channel by channel.
+        def self.ring_mix(a, b)
+          as = a.outputs
+          bs = b.outputs
+          n = MB::M.max(as.length, bs.length)
+          outs = Array.new(n) { |i| ring_sum(as[as.length == 1 ? 0 : i], bs[bs.length == 1 ? 0 : i]) }
+          n == 1 && !a.is_a?(Channels) && !b.is_a?(Channels) ? outs[0] : Channels.new(outs)
         end
 
         # The argument of #delay's insert block: the delayed signal (a graph
@@ -448,24 +413,45 @@ module MB
         #     sig.multitap(150.ms, 400.ms, feedback: 0.6).to_a.sum                # one intensity knob
         def multitap(*delays, name: nil, initial_buffer: 1, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, smooth: nil, smoothing: nil, feedback: nil)
           smoothing = DelayMethods.smooth_keyword(smooth, smoothing, false)
-          unless feedback.nil? || feedback == false
-            raise ArgumentError, 'No delay taps were provided; give delay times (seconds, lengths, Durations, or graph nodes)' if delays.empty?
+          loops = !(feedback.nil? || feedback == false)
+          raise ArgumentError, 'No delay taps were provided; give delay times (seconds, lengths, Durations, or graph nodes)' if delays.empty?
 
-            return MB::Sound::GraphNode::DelayNetwork.new(
+          cells = EffectSection.new(MultitapSettings, :multitap, self)
+          room = [MB::Sound::Length.seconds(initial_buffer, sample_rate: sample_rate).to_f, DelayMethods.room(delays, 0)].max if cells.live?
+          keys = cells.members(:tap, :time, delays.length) { |i| i }
+          delays = delays.zip(keys).map { |d, k| cells.live_time(k, d) } if cells.live?
+          if loops
+            DelayMethods.tap_gains(feedback, delays.length) # (checks it)
+            gains = if !cells.live? then DelayMethods.tap_gains(feedback, delays.length)
+                    elsif feedback.is_a?(Array)
+                      cells.off(:feedback, 'each tap has its own')
+                      # (a tap at 0 or nil isn't fed back: it has no gain to turn)
+                      most = DelayMethods.gain_room(feedback)
+              names = cells.members(:tap, :gain, delays.length, param: ->(d, i) { most[i] ? d.with(range: most[i], default: feedback[i].to_f) : d }) { |i| [:feedback, i] }
+                      feedback.zip(names).map { |g, k| g.nil? || g == 0 ? (cells.off(k, 'at 0 the tap is not fed back'); g) : cells.live(k, g) }
+                    else
+                      cells.off(:gain, 'feedback: is one number for all the taps')
+                      g = cells.live(:feedback, feedback)
+                      Array.new(delays.length, cells.derive(g) { |v| v.is_a?(Numeric) ? v.to_f / delays.length : v * (1.0 / delays.length) })
+                    end
+            taps = MB::Sound::GraphNode::DelayNetwork.new(
               inputs: [self],
               taps: delays.map { |d| [0, d] },
-              gains: [DelayMethods.tap_gains(feedback, delays.length)],
-              initial_buffer: initial_buffer, interpolation: interpolation, smoothing: smoothing
-            ).named(name).taps.then { |taps| Channels.new(taps) }
+              gains: [gains],
+              initial_buffer: room || initial_buffer, interpolation: interpolation, smoothing: smoothing
+            ).named(name)
+          else
+            %i[feedback gain].each { |n| cells.off(n, 'without feedback: the taps are played once') }
+            taps = MB::Sound::GraphNode::MultitapDelay.new(
+              self,
+              *delays,
+              initial_buffer: room || initial_buffer,
+              interpolation: interpolation,
+              smoothing: smoothing
+            ).named(name)
           end
-
-          MB::Sound::GraphNode::MultitapDelay.new(
-            self,
-            *delays,
-            initial_buffer: initial_buffer,
-            interpolation: interpolation,
-            smoothing: smoothing
-          ).named(name).taps.then { |taps| Channels.new(taps) }
+          cells.hand(:interpolation, interpolation) { |m| taps.interpolation = m }
+          cells.built(Channels.new(taps.taps))
         end
         alias multitap_delay multitap
 

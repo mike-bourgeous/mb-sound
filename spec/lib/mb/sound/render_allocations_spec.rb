@@ -26,6 +26,15 @@ RSpec.describe('render-path allocations') do
     MB::Sound::Session.new(output: output, transport: transport, channels: 2, buffer_size: 128, realtime: false, raise_errors: true)
   }
 
+  # (as played: the specs' check of sleeping knobs allocates each block)
+  around do |example|
+    walk = MB::Sound::Session::Knobs.walk
+    MB::Sound::Session::Knobs.walk = :woken
+    example.run
+  ensure
+    MB::Sound::Session::Knobs.walk = walk
+  end
+
   after { session.close }
 
   def ctx(&block)
@@ -265,7 +274,8 @@ RSpec.describe('render-path allocations') do
       [nil, :sample].each do |ends|
         it "at 128 frames#{" with ends: #{ends.inspect}" if ends}" do
           start_kit(session, ends: ends)
-          expect_budget(objects: 95, bytes: 7_000) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB; piano-cost-1: 81.9, 5.6 kB, sleeping lanes' settled smoothers no longer render their steady event lists: Notes and MIDI stream Rationals lead; voice-ends-1: 86.9, 6.7 kB by default, ends: :envelope; 70.9, 4.9 kB with :sample)
+          # (one synth for clip and keys and trunk's numbered blocks each add under 0.2 kB: 7.1 kB with both)
+          expect_budget(objects: 95, bytes: 7_300) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB; piano-cost-1: 81.9, 5.6 kB, sleeping lanes' settled smoothers no longer render their steady event lists: Notes and MIDI stream Rationals lead; voice-ends-1: 86.9, 6.7 kB by default, ends: :envelope; 70.9, 4.9 kB with :sample)
         end
       end
 

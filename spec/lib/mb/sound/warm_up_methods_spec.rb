@@ -50,17 +50,37 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
 
   # (knobs fixes 3, cause Y: the first `wire`, a second cable, `undo`, and
   # `arm` compiled on the render thread at his first patch)
-  it 'patches a playing init voice with cables, undo, and arm in a closed sandbox, printing nothing' do
+  it 'patches a playing init voice with cables, undo, and arm, and moves the keys, in closed sandboxes, printing nothing' do
     sessions = []
     allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |s| sessions << s } }
     wires = []
     allow_any_instance_of(MB::Sound::Session).to receive(:wire_member).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |r| wires << r } }
     expect { MB::Sound.send(:warm_up_cables, 256) }.not_to output.to_stdout
     expect(wires).to eq([:"warm_lead/cutoff/velocity", :"warm_lead/decay/velocity", :"warm_lead/filter/drive/aftertouch", :"warm_lead/filter/drive/aftertouch[1]", :"warm_bass/cutoff/keytrack"])
+    expect(sessions.length).to eq(2)
+    expect(sessions).to all(be_closed)
+    expect(sessions.map(&:realtime?)).to eq([false, false])
+    expect(sessions.map(&:frame)).to all(be > 100 * 256)
+    expect(sessions[1].journal.changes.count { |e| e.kind == :arm }).to be >= 30
+  end
+
+  # (dropouts-real-1: the first instrument put on an armed track, a
+  # generator over a playing clip, and a cable to a sleeping voice compiled
+  # 730, 390, and 340 blocks where they landed)
+  it 'plays voices with plans off, new clips on a playing track, and cables in a closed sandbox, printing nothing' do
+    plans = []
+    allow_any_instance_of(MB::Sound::Synth).to receive(:sample).and_wrap_original { |m, *a| plans << MB::Sound::Plan.enabled; m.call(*a) }
+    sessions = []
+    allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |s| sessions << s } }
+    was = MB::Sound::Plan.enabled
+    expect { MB::Sound.send(:warm_up_changes, 256) }.not_to output.to_stdout
+    expect(MB::Sound::Plan.enabled).to eq(was)
+    expect(plans.first(60)).to all(eq(false))
     expect(sessions.length).to eq(1)
     expect(sessions[0]).to be_closed
-    expect(sessions[0].realtime?).to eq(false)
-    expect(sessions[0].frame).to be > 100 * 256
+    kinds = sessions[0].journal.changes.map(&:kind).tally
+    expect(kinds[:swap]).to eq(2 * MB::Sound::WarmUpMethods::CHANGE_ROUNDS), kinds.inspect
+    expect(kinds[:wire_param]).to eq(2 * MB::Sound::WarmUpMethods::CHANGE_ROUNDS), kinds.inspect
   end
 
   # (fixes-22: a fresh console's first live buffer compiled these on the

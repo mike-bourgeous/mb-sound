@@ -47,6 +47,15 @@ module MB
           @names = {}
         end
 
+        # Forgets the entries after the first +count+ (a document made again
+        # without what read them).
+        def drop_after(count)
+          @entries.slice!(count..).each do |e|
+            [@by_source, @by_table].each { |h| h.delete_if { |_, x| x.equal?(e) } }
+            @names.delete(File.basename(e.name))
+          end
+        end
+
         # True if nothing was asked for.
         def empty?
           @entries.empty?
