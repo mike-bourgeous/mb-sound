@@ -211,7 +211,7 @@ module MB
           # (set as the document loads; here first, so every loader has one
           # order of variables: Ruby warns about a class with 8 orders, and
           # reads its variables slower)
-          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = @own_tracks = nil
+          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = @own_sounds = nil
           @started = @header = @bound = @cabled = @file_context = nil
           raise ArgumentError, "trust: must be nil or :code (got #{trust.inspect})" unless trust.nil? || trust == :code
         end
@@ -422,7 +422,7 @@ module MB
           @inputs = {}
           whole = false
           Session.with_context(session: @session, **issuing_context) do
-            @own_tracks = tracks_of(body)
+            @own_sounds = sounds_of(body)
             bind_params
             legacy_tracks(body) if @old_routes
             reopen_designed(body)
@@ -487,9 +487,10 @@ module MB
           end
         end
 
-        # The names of the tracks set body +body+ defines.
-        def tracks_of(body)
-          body.filter_map { |s| sound_of(s) if s.is_a?(Prism::CallNode) && s.name == :track }
+        # The names of the sounds set body +body+ defines: its tracks, buses, and
+        # master.
+        def sounds_of(body)
+          body.filter_map { |s| sound_of(s) }
         end
 
         # The name of the sound that statement +s+ of a set defines (a track's,
@@ -968,11 +969,11 @@ module MB
         # a second demo declaring :cut in Hz raised a NoMethodError).  The
         # options and value of a knob the session has land as one change
         # at the load's time (a scheduled block's exact frame; see
-        # Session::Knobs#redefine_knob).  A number of a track the document
-        # defines, where that track's sound has it already, waits for the track
-        # line (Session::Sounds#line_knob).
+        # Session::Knobs#redefine_knob).  A number of a track, a bus, or the
+        # master the document defines, where its sound has it already, waits for
+        # its line (Session::Sounds#line_knob).
         def session_knob(name, value, opts)
-          k = if @own_tracks&.include?(@session.sound_owner(name)) && @session.knob_named(name)&.sound then @session.line_knob(name, value, **opts)
+          k = if @own_sounds&.include?(@session.sound_owner(name)) && @session.knob_named(name)&.sound then @session.line_knob(name, value, **opts)
               else @session.redefine_knob(name, value, **opts)
               end
           raise LoadError.new("#{@label}: knob #{name} can't be made (its name is taken in the session)", path: @path) unless k

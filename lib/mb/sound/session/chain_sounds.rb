@@ -135,7 +135,8 @@ module MB
         # A sound for a new chain of +name+, not its own yet (#take_chain_sound).
         def new_chain_sound(name)
           was = container?(name)
-          Container.new(self, name, inner: Containers.every_track, after: was, cables: !was.nil?, lines: Arrangement::TrackKnobs.loading?)
+          loading = Arrangement::TrackKnobs.loading?
+          Container.new(self, name, inner: Containers.every_track, after: was, cables: !was.nil? && !loading, lines: loading)
         end
 
         # Runs the block, which builds a chain, as a build of +sound+: numbers
@@ -145,8 +146,8 @@ module MB
         end
 
         # In the running command: the sound of +chain+, which +change+ starts, is
-        # that name's from here, with the edits and the knobs used elsewhere of
-        # the one before it, and +definition+ is what the set saves of it
+        # that name's from here, with the edits (but not where a set loads: they
+        # were the other set's) and the knobs used elsewhere of the one before it, and +definition+ is what the set saves of it
         # (#chain_definition).
         def take_chain_sound(change, chain, definition)
           sound = change.container = chain.container
@@ -154,7 +155,7 @@ module MB
           sound.had_start = true
           was = container?(name)
           unless was.nil? || was.equal?(sound)
-            Container.say(sound.go_on_from(was))
+            Container.say(sound.go_on_from(was)) unless Arrangement::TrackKnobs.loading? # (a set's are as it says)
             arrangement.share_outside_knobs(name, was, sound)
           end
           before = chain_definition(name)

@@ -289,6 +289,62 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
     end
   end
 
+  # (a set loaded over a bus of other code took over that code's number with the
+  # bus's knob: saved again its line said `written: 6.0`, the shimmer's, and the
+  # next load refused the 15; a wire of the other set's stayed on)
+  describe 'a set loaded over buses and a master that play' do
+    after { MB::Sound.bpm 120 }
+
+    saved = 'bpm 480; bus(:verb) { |x| x.reverb(:hall, mix: param(:wet, (0.0..1.0).at(0.8))).lp4(3000) }; master { |m| m.compress(threshold: -20.db, ratio: 3) }; ' \
+            'track(:keys, seq(48).n4.loop, send: { verb: 0.db }) { |c| c.tone.saw * c.amp_env }; bg :keys'
+    edits = 'turn :"verb/reverb/decay", 15; turn :"verb/wet", 0.6; turn :"master/compress/ratio", 7; wire :"verb/lp4/cutoff", 0.3.hz.lfo, 1.oct; link :"master/compress/makeup", :"verb/lp4/resonance"'
+
+    def typed(session, text) = line(session) { instance_eval(text) }
+    def lines_of(session) = MB::Sound::GraphIO.dump(session.arrangement).lines.grep_v(/^graph |^playing /).sort
+
+    let(:document) do
+      other = MB::Sound::Session.new(realtime: false, raise_errors: true)
+      typed(other, saved)
+      run(3, session: other)
+      typed(other, edits)
+      run(8, session: other, size: 4000)
+      MB::Sound::GraphIO.dump(other.arrangement)
+    ensure
+      other&.close
+    end
+
+    {
+      'the same code' => '',
+      'the same code, turned and wired' => 'turn :"verb/reverb/shimmer", 0.4; turn :"verb/reverb/decay", 3; turn :"verb/wet", 0.1; wire :"verb/reverb/mix", 2.hz.lfo, 0.1; turn :"master/compress/threshold", 0.5',
+      'other code' => 'bus(:verb) { |x| x.reverb(:shimmer, mix: 1) }; master { |m| m.compress(threshold: -10.db, ratio: 5).softclip(0.5, 0.9) }; turn :"verb/reverb/decay", 2',
+    }.each do |what, over|
+      (what == 'other code' ? [false, true] : [false]).each do |waits|
+        it "holds what it was saved with, over #{what}#{', waiting for its bar' if waits}, and undo brings the other back" do
+          MB::Sound.live = true
+          text = document
+          session = s
+          typed(s, saved)
+          run(3)
+          typed(s, over)
+          waits ? run(1) : run(8, size: 4000)
+          before = lines_of(s)
+          expect(capture_stdout { line { MB::Sound::GraphIO.load(text, session: session) } }).not_to match(/puts it back|kept your/)
+          run(8, size: 4000)
+          expect(lines_of(s)).to eq(text.lines.grep_v(/^graph |^playing /).sort)
+          expect(value(:"verb/reverb/decay")).to eq(15)
+          line { revert :verb; revert :master }
+          run(8, size: 4000)
+          expect([value(:"verb/reverb/decay"), value(:"master/compress/ratio")]).to match([be_within(0.01).of(7.04), 3])
+          steps = 0
+          (line { undo }; run(8, size: 4000); steps += 1) until lines_of(s) == before || steps > 20
+          expect(lines_of(s)).to eq(before)
+        ensure
+          MB::Sound.live = false
+        end
+      end
+    end
+  end
+
   it 'prints a bus and the master as the lines that play them as they are' do
     play
     line { master { |m| m.softclip(0.5, 0.9) }; turn :"verb/reverb/decay", 2; turn :"master/softclip/limit", 0.8 }
