@@ -39,8 +39,8 @@ turn :"bass/cutoff", 900
 turn :"bass/cutoff", 300, over: 2
 ```
 
-- `knobs :bass, :all` lists the rest: every number inside the filters and
-  envelopes.
+- `knobs :bass, :all` lists the rest: every number inside its filter,
+  envelopes, and effects.
 - `turn :bass, cutoff: 500, env: 3` turns two at once.
 - `undo` puts a turn back.
 
