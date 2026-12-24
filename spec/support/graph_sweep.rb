@@ -991,6 +991,48 @@ module GraphSweep
         }
       }],
 
+      # A builder's numbers as live settings (live knobs M5:
+      # GraphNode::BuilderSection::Setting), as a track's build makes them
+      ['flanger with its settings as cells (BuilderSection)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          c.sig.flanger(:jet, rate: 9, depth: 0.7) + c.stereo_sig.flanger(:orbit, feedback: 0.4, mix: 0.6).mixdown
+        }
+      }],
+
+      ['echoes with their settings as cells (EffectSection, a musical length)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          echo = c.sig.delay(1.n64, feedback: 0.4, mix: 0.4) { |d| d.lp4(2000) }
+          pong = c.stereo_sig.ping_pong(0.003, feedback: 0.5, spread: 0.7, low_cut: 200).mixdown
+          taps = c.sig(220).multitap(0.002, 0.003, feedback: [0.3, 0.2]).mixdown
+          echo + pong + taps + c.sig(110).tape_echo(time: 0.004, seed: 3)
+        }
+      }],
+
+      ['dynamics and modulation with their settings as cells (EffectSection)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          squashed = c.sig.compress(threshold: -20.db, ratio: 3, mix: 0.8).limit(ceiling: -6.db).squeeze(depth: 0.6)
+          squashed + c.sig(220).tremolo(9, depth: 9.db, mix: 0.7).phaser(:swirl, spread: 0).freq_shift(30, mix: 0.5) +
+            c.stereo_sig.rotary(:whirl, mix: 0.7).mixdown
+        }
+      }],
+
+      ['resonate with its settings as cells (BuilderSection, a turning beat)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          (c.sig * 0.02).resonate(:gong, 131.3, decay: 0.3, spread: 0.7) + (c.sig(220) * 0.02).resonate(:bowl, c.mod(200, 300), glide: 3, glide_time: 0.1)
+        }
+      }],
+
+      ['drums with the kit\'s accent and velocity curve as cells (AccentCurve)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands { c.s.tr808(c.s.grid(16, bd: 'X.x.', snare: '.x..', hat: 'xXxx')) }
+      }],
+
+      # Mixers whose positions rest in Constants, as in knobs (held numbers
+      # in Plan::Op::PanGain)
+      ['mixers at rest in constants (held pans and widths)', ->(c) {
+        l, r = c.stereo_sig.balance(0.3.constant, law: :add_channels).balance(-0.2.constant, law: :balance_3db).width(0.6.constant).to_a
+        c.sig.pan(-0.4.constant, law: :minus_4_5db).mixdown + l + r
+      }],
+
       # A strip's offset added after its wires (knobs fixes 2: the printer
       # read a Mixer's constant there, 0 for a strip, so night_bus's
       # `sig4 + 1` and tunnel_vision's `... + lfo * 1.5 + 3.5` saved as

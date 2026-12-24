@@ -460,7 +460,9 @@ RSpec.describe('UI sound-design screen', :aggregate_failures) do
       expect(shown.find { |n| n.what == 'amp env' }).to have_attributes(section: :amp, dest: ['amp'])
       expect(shown.find { |n| n.label == 'lfo' }).to have_attributes(section: :mod, dest: ['lp4 cutoff'])
       expect(shown.find { |n| n.label == 'lfo' }.knobs).to contain_exactly(:"bass/lfo_bars", :"bass/lfo_depth") # (both turn live: reese-params-2)
-      expect(shown.find { |n| n.label == 'highpass' }).to have_attributes(section: :fx, what: 'post-amp EQ', count: 2)
+      # (each side's highpass has its own numbers, as knobs, so a row of
+      # its own: live knobs M5)
+      expect(shown.select { |n| n.label == 'highpass' }).to match([have_attributes(section: :fx, what: 'post-amp EQ', count: 1)] * 2)
       expect(info.selected).to eq(lp4) # (by default the filter)
       expect(info.loose).to eq([]) # (every knob on a row's param)
       expect(info.hidden.values.sum).to be > 100

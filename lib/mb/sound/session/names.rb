@@ -12,9 +12,13 @@ module MB
         # Names no track, group, or knob may take.
         RESERVED = [:master, :cue, :tempo].freeze
 
-        def initialize
+        # +knobs+ (a Session) answers for the knobs that sounds own
+        # (Sounds#sound_knob?, #sound_knob_names), which claim no name: they
+        # come and go with their sound.
+        def initialize(knobs = nil)
           @kinds = {}
           @mutex = Mutex.new
+          @knobs = knobs
         end
 
         # Claims +name+ for a +kind+ (:track, :group, :knob, ...).  Claiming
@@ -45,7 +49,7 @@ module MB
 
         # The kind +name+ was claimed for, or nil.
         def kind(name)
-          @mutex.synchronize { @kinds[name] }
+          @mutex.synchronize { @kinds[name] } || (:knob if @knobs&.sound_knob?(name))
         end
 
         # Frees +name+.
@@ -55,7 +59,8 @@ module MB
 
         # A Hash from name to kind.
         def to_h
-          @mutex.synchronize { @kinds.dup }
+          own = @knobs ? @knobs.sound_knob_names.to_h { |n| [n, :knob] } : {}
+          own.merge(@mutex.synchronize { @kinds.dup })
         end
 
         # Joins name parts into a display path, e.g. `path(:bass, :cut, 3)`
@@ -236,8 +241,8 @@ module MB
             join(nm.base, full)
           end
 
-          # The hidden knob name of the send from player +name+ to bus
-          # +bus+ (:"keys>verb"; Session::Buses).
+          # The name of the send from player or bus +name+ to bus +bus+, its
+          # amount's knob (:"keys>verb"; Session::Rows).
           def send_knob(name, bus)
             :"#{name}>#{bus}"
           end
@@ -247,6 +252,12 @@ module MB
           # post-fader; Session::Buses).
           def send_mode_knob(name, bus)
             :"#{name}>#{bus}/pre"
+          end
+
+          # The hidden knob name of what mutes the send from +name+ to +bus+
+          # (:"keys>verb/on"; Session::Rows).
+          def send_gate_knob(name, bus)
+            :"#{name}>#{bus}/on"
           end
         end
 
@@ -298,6 +309,26 @@ module MB
         # True for a track's wire input name (:"lead/wire").
         def wire?
           @parts.length == 2 && @parts.last == WIRE
+        end
+
+        # True for the name of a send, and of its amount's knob (:"keys>verb").
+        def send?
+          plain? && @symbol.is_a?(Symbol) && @symbol.name.include?('>')
+        end
+
+        # Whose this is: the track, player, bus, or rack that a set needs for a
+        # line about it to mean something.  The #owner, but of a send and what
+        # is on it (:"keys>verb", :"keys>verb/lfo") the sender, :keys.  Only a
+        # Session knows a send from a track someone called :"a>b"
+        # (Session::Rows#whose).
+        def whose
+          first = @symbol.is_a?(Symbol) ? @parts.first : nil
+          first&.include?('>') ? first[/\A[^>]*/].to_sym : @owner
+        end
+
+        # The bus the send this is, or is on, goes to (:verb), or nil.
+        def send_to
+          @symbol.is_a?(Symbol) ? @parts.first[/>(.*)\z/, 1]&.to_sym : nil
         end
 
         # True for a player's level knob name (:"bass/level").

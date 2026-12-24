@@ -146,7 +146,8 @@ module MB
         #     play pad.tremolo(1.n4, depth: 0, law: :bounce)    # the gain bounces up off the trough
         def tremolo(rate = 5.0, depth: 12.db, shape: :sine, phase: 0, stereo_phase: 0, seam: nil, seam_mode: :line, law: :db,
                     floor: Tremolo::DEFAULT_FLOOR.db, smooth: nil, mix: 1, seed: nil)
-          amount = mix == 1 ? nil : BlendMethods.amount(mix)
+          cells = EffectSection.new(TremoloSettings, :tremolo, self)
+          amount = mix == 1 && !cells.live? ? nil : cells.live(:mix, BlendMethods.amount(mix))
           # (build-time settings: a graph document's params become their numbers)
           phase = GraphNode.build_setting(phase)
           stereo_phase = GraphNode.build_setting(stereo_phase)
@@ -179,6 +180,15 @@ module MB
           end
           smooth = nil if smooth.is_a?(Numeric) && smooth == 0
 
+          %i[stereo_phase phase].each { |n| cells.off(n, 'the LFO starts there: it is read once') }
+          if wave == :noise && smooth && !smooth.respond_to?(:sample) && smooth != RANDOM_SMOOTH then cells.off(:rate, 'it glides over one cycle of the rate written')
+          else rate = cells.live(:rate, rate)
+          end
+          written = depth.respond_to?(:sample) ? nil : Decibels.reduction_db(depth, 'depth')
+          depth = cells.live(:depth, 10.0 ** (-written / 20.0)) if written && cells.live?
+          written = nil unless cells.live?
+          nodes = []
+
           build = lambda do |src|
             inputs = src.outputs
             inputs = [inputs[0], inputs[0]] if inputs.length == 1 && stereo_phase != 0
@@ -188,12 +198,19 @@ module MB
             outs = inputs.each_with_index.map do |input, k|
               offset = count == 1 ? 0 : stereo_phase * k / (count - 1).to_f
               mod = (lfos[offset] ||= TremoloMethods.lfo(rate, wave, table, phase + offset, smooth, seed, input.sample_rate))
-              Tremolo.new(input, mod, depth: depth, law: law, floor: floor)
+              Tremolo.new(input, mod, depth: depth, law: law, floor: floor, written: written).tap { |t| nodes << t }
             end
             outs.length == 1 ? outs[0] : Channels.new(outs)
           end
 
-          amount ? blend(amount) { |s| build.(s) } : build.(self)
+          out = build.(self)
+          cells.hand(:law, law) { |v| nodes.each { |t| t.law = v } } if Tremolo::LAWS.include?(law)
+          cells.off(:law, 'it is a curve or a blend of the two') unless Tremolo::LAWS.include?(law)
+          cells.hand(:floor, cells.signed(:floor, floor)) { |v| nodes.each { |t| t.floor = v } }
+          return cells.built(out) if amount.nil?
+
+          dry = cells.derive(amount) { |m| BlendMethods.gains(m, :linear)[0] }
+          cells.built(self * dry + out * amount)
         end
         alias trem tremolo
         alias amplitude_modulation tremolo

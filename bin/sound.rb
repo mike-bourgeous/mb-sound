@@ -185,6 +185,11 @@ MB::Sound::UI::FirstLineSpaces.install!
 MB::Sound::UI::BackspaceJoins.install!
 MB::Sound::UI::NudgeKeys.install!
 
+# A line being typed is measured whole where its characters are plain, not a
+# character at a time (MB::Sound::UI::LineWidths: fewer objects while a line is
+# typed, so fewer collections beside the sound)
+MB::Sound::UI::LineWidths.install!
+
 # A switch out of the tiled screen from a key (NAV q, the palette) puts the
 # line being edited aside in order with the keys typed before it
 # (MB::Sound::UI::Switch::LineSave)

@@ -92,8 +92,9 @@ RSpec.describe('bin/sound.rb number nudge', :aggregate_failures) do
     # back two).
     playing_path = tmp_path('playing')
     playing = -> { File.read(playing_path).to_s rescue '' }
+    # (the cutoff is a knob on its track, live knobs M5)
     watcher = "Thread.new { loop { (pl = Session.current.instance_variable_get(:@players).values.find { _1.name == :t && _1.current? }; " \
-              "File.write(#{playing_path.inspect}, pl.input.graph.grep(MB::Sound::GraphNode::Constant).map(&:constant).select { _1 > 1000 }.inspect)) rescue nil; sleep 0.02 } }; nil"
+              "File.write(#{playing_path.inspect}, pl.input.graph.filter_map { |n| case n when MB::Sound::GraphNode::Knob::Reader then n.knob.latest_value when MB::Sound::GraphNode::Constant then n.constant end }.grep(Numeric).select { _1 > 1000 }.map(&:to_i).uniq.inspect)) rescue nil; sleep 0.02 } }; nil"
     # (a typed line's result: one more "=> " row than before it)
     run_line = lambda { |code|
       n = count.(/^=> /)
@@ -134,7 +135,7 @@ RSpec.describe('bin/sound.rb number nudge', :aggregate_failures) do
     end
 
     pl = 'pl = Session.current.instance_variable_get(:@players).values.find { _1.name == :t && _1.current? }'
-    consts = 'pl.input.graph.grep(MB::Sound::GraphNode::Constant).map(&:constant).select { _1 > 1000 }'
+    consts = 'pl.input.graph.filter_map { |n| case n when MB::Sound::GraphNode::Knob::Reader then n.knob.latest_value when MB::Sound::GraphNode::Constant then n.constant end }.grep(Numeric).select { _1 > 1000 }.map(&:to_i).uniq'
     # (patterns that don't match this probe line itself)
     redefs = 'changes.grep(/track :t redefined/).length'
     take = 'Take.current.recent_lines(20).map { |_, c| c[/cutoff: 12\d\d/] }.compact'

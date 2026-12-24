@@ -65,6 +65,8 @@ module MB
             duck: { amount: [-60.db..0.db] }, sidechain_duck: { amount: [-60.db..0.db] },
             ride: { target: [-40.0..0.0], start: [-24.db..24.db], range: [0.db..24.db], down: [0.1..30.0, :exp], up: [0.1..30.0, :exp], gate: [0.0..40.0] },
             squeeze: { time: [0.1..10.0, :exp] },
+            # a reverb's network (as ReverbSettings has them)
+            reverb: { shimmer: [0.0..1.0], crush: [0.0..16.0], freeze: [0.0..1.0], drive: [0.0..10.0], level: [0.0..2.0] },
             # a compander's ceiling on gains above full scale (dB)
             compand: { over: [-100.0..12.0] },
           }

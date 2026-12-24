@@ -1,6 +1,64 @@
 module MB
   module Sound
     module Drums
+      # The power a kit's voices raise their velocities to (Drums.accented),
+      # as one node they all read, from the kit's accent and velocity curve.
+      class AccentCurve < GraphNode::Constant
+        attr_reader :accent, :curve
+
+        # The curve as the kit was told: :grid or :midi, or :source for its
+        # source's (Drums.velocity_curve).
+        attr_reader :choice
+
+        def initialize(accent, given, by_source, sample_rate: 48000)
+          @accent = @written = accent
+          @choice = given || :source
+          @by_source = by_source
+          @curve = given || by_source
+          super(Drums.accent_exponent(accent, @curve), smoothing: false, sample_rate: sample_rate)
+        end
+
+        # The curve for a kit whose settings are live (a track's, the
+        # console's), else nil: its voices keep their number.  +given+ is the
+        # kit's velocity_curve: (nil for +by_source+, its source's).
+        def self.for(accent, given, by_source) = GraphNode::MapNode.operands_here? ? new(accent, given, by_source) : nil
+
+        # (the kit's accent and curve are its settings, not this number)
+        def param_info = {}.freeze
+
+        # (nothing: a number listed here counts as part of the graph, and a
+        # turn as a new graph)
+        def sources = {}
+
+        # True if a voice with +accent+ and +curve+ plays by this one.
+        def holds?(accent, curve) = @accent == accent && @curve == curve
+
+        # The accent as a gain (6.db is 1.995).
+        def gain = Decibels.db_of(@accent, 'accent').db.to_f
+
+        # Plays by an accent of gain +g+: the code's own where it is that (a
+        # gain and back is a rounding off).
+        def gain=(g)
+          set(accent: Decibels.db_of(@written, 'accent').db.to_f == g ? @written : (20 * Math.log10(g)).db)
+        end
+
+        # Plays by another curve (see #choice).  One track's kit is built for
+        # its clip and again for the pads that play over it, each with its
+        # source's curve, and both read one knob: :source lets each keep its own.
+        def choice=(c)
+          @choice = c
+          set(curve: c == :source ? @by_source : c)
+        end
+
+        # Plays by another accent (a gain) or curve from the next block on.
+        def set(accent: @accent, curve: @curve)
+          e = Drums.accent_exponent(accent, curve)
+          @accent = accent
+          @curve = curve
+          self.constant = e
+        end
+      end
+
       # A drum machine kit: the mixed sum of its Voices (see Drums).  Ends
       # when every voice has ended (see Voice; never for looping clips or
       # live MIDI).  Index it by voice name for single voices, e.g. to
@@ -13,6 +71,18 @@ module MB
         include GraphNode
         # (a mix of its voices, which keep the state)
         node_traits memory: :none
+
+        # The kit's own settings (GraphNode::Declared); its voices' are the
+        # panel's, and the numbers inside each.  A voice given an accent or a
+        # curve of its own keeps it.
+        include GraphNode::Declared
+        param :accent, -> { (0.db..24.db).at(6.db) }, role: :level, tier: :note, deliver: true, description: 'How much louder an accent plays than a plain hit',
+          read: -> { @accent_curve&.gain }, write: ->(v) { @accent_curve.gain = v.to_f }
+        option :velocity_curve, %i[source midi grid], role: :level, tier: :note, description: 'Velocities by what plays (source), as keys and pads play them, or as a grid writes them',
+          read: -> { @accent_curve&.choice }, write: ->(c) { @accent_curve.choice = c }
+        exempt :tune, 'a build knob: its turn builds the voices again'
+        exempt :flams, :pitched, :reversed, "whether the clip's notes carry those marks: worked out from it"
+        exempt :machine, :voices, :for_keys, :clip_notes, :silent, :design_voices, :accent_curve, 'what the kit is made of'
 
         # The machine name (e.g. :tr808).
         attr_reader :machine
@@ -33,14 +103,21 @@ module MB
         # this kit wasn't built with because its source doesn't play them
         # (see #design_voice?).
         #
+        # +:for_keys+ are more voices by name, drums the kit's clip doesn't play,
+        # there for a track's keys (Drums.rows_for_keys): heard in the mix, and
+        # in nothing else of the kit.  They aren't among its voices, its
+        # sources (so a panel and a sound's knobs are the clip's drums'), or
+        # what it ends with.
+        #
         # +tune+ is what the kit's whole tune was built from (a number, or
         # the track's knob :"drums/tune"; see Machine#kit): a knob shows as
         # the kit's param (#param_info), so the inspector and a control
         # surface's DESIGN page list it with the voices' settings.
         def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], design_voices: nil, sample_rate: 48000,
-                       tune: 0)
+                       tune: 0, accent_curve: nil, for_keys: {})
           raise ArgumentError, 'A drum kit needs at least one voice' if voices.empty?
 
+          @accent_curve = accent_curve
           @clip_notes = clip_notes&.uniq&.freeze
           @auto_curve = velocity_curve
           @flams = !!flams
@@ -49,6 +126,7 @@ module MB
 
           @voices = voices.dup.freeze
           @samplers = @voices.transform_values(&:get_sampler)
+          @for_keys = for_keys.values.freeze
           @silent = silent.map(&:to_sym).freeze
           unknown = @silent - @voices.keys
           raise ArgumentError, "No voice #{unknown.first.inspect} to make silent" unless unknown.empty?
@@ -95,6 +173,10 @@ module MB
         # The silent voices' names (played, never mixed).
         attr_reader :silent
 
+        # Every voice name of the kit's design, in its order, also those this
+        # kit doesn't build.
+        attr_reader :design_voices
+
         # True if the kit's design has a voice named +name+, whether or not
         # this kit plays it: a kit built for a clip has only the voices that
         # clip plays (a breakdown scene's grid without the kick), so a
@@ -127,6 +209,7 @@ module MB
           end
 
           return nil unless any
+          sample_for_keys(count) unless @for_keys.empty?
 
           # Voices end on exact frames (Voice#check_end): the kit ends with
           # the last of them, inside the buffer if they all did
@@ -149,6 +232,13 @@ module MB
           clip.values.all? { |v| @clip_notes.any? { |n| v == n } }
         end
 
+        # Gets the drums only the keys play ready where the graph is built
+        # (GraphNodeInput#prime finds the others itself).
+        def prime_render
+          @for_keys.each { |v| GraphNode.graph(v).each { |n| n.prime_render if n.respond_to?(:prime_render) } }
+          nil
+        end
+
         # True once every voice has ended.
         def ended?
           @voices.each_value.all?(&:ended?)
@@ -158,6 +248,7 @@ module MB
 
         def sample_rate=(rate)
           @voices.each_value { |v| v.sample_rate = rate }
+          @for_keys.each { |v| v.sample_rate = rate }
           @sample_rate = rate.to_f
           self
         end
@@ -173,6 +264,19 @@ module MB
 
         def to_s
           "#{@machine} kit (#{@voices.keys.join(', ')})"
+        end
+
+        private
+
+        # Mixes in the drums only the keys play.
+        def sample_for_keys(count)
+          i = 0
+          while i < @for_keys.length
+            data = @for_keys[i].sample(count)
+            i += 1
+            next if data.nil? || data.empty? || Kernels.add_at(@buf, 0, data, data.length, nil)
+            @buf[0...data.length] = @buf[0...data.length] + data
+          end
         end
       end
     end

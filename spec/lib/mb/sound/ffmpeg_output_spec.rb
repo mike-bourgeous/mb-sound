@@ -129,6 +129,13 @@ RSpec.describe MB::Sound::FFMPEGOutput do
       expect(info[:streams][0][:codec_name]).to eq('pcm_f32le')
     end
 
+    it 'defaults .w64 files to 32-bit float' do
+      name = tmp_path('test_out.w64')
+      data = [Numo::SFloat[1.5, 1e-6, -1.25]]
+      MB::Sound.write(name, data, sample_rate: 48000)
+      expect(MB::Sound.read(name)[0]).to eq(data[0])
+    end
+
     it 'accepts a different codec for .wav files' do
       name = tmp_path('test_out.wav')
       output = MB::Sound::FFMPEGOutput.new(name, sample_rate: 48000, channels: 1, codec: 'pcm_s16le')

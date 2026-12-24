@@ -190,6 +190,13 @@ module MB
           gm.time * Notes::GM_CONTROLS.fetch(GM_TIMES.fetch(role)).range.begin * @sample_rate
         end
 
+        # (scaled by GM2: at its controller's shortest factor)
+        def resting_time(name)
+          t = super
+          return t unless t && @gm
+          t * Notes::GM_CONTROLS.fetch(GM_TIMES.fetch(self.class.segment_role(names.index(name), release_node))).range.begin
+        end
+
         private
 
         # The time as the patch gave it, before GM2 scaling (see

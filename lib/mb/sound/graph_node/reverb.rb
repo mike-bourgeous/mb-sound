@@ -631,15 +631,76 @@ module MB
             upstream = input
           end
 
-          MB::Sound::GraphNode::Reverb.new(
+          cells = EffectSection.new(ReverbSettings, :reverb, input.is_a?(Array) ? input[0] : input)
+          inputs.each { |i| cells.beside(i) } if input.is_a?(Array)
+          params = live_settings(cells, params) if cells.live?
+
+          node = MB::Sound::GraphNode::Reverb.new(
             upstream: upstream,
             output_channels: output_channels,
             sample_rate: rate,
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
-            .yield_self { |n| output_channels > 1 ? Channels.new(n.outputs) : n }
+          cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
+          cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
+
+        # For internal use.  +params+ (#initialize's) with what the network
+        # reads as it plays live in +cells+ (EffectSection).
+        def self.live_settings(cells, params)
+          p = params.dup
+          if p[:mix].nil?
+            cells.off(:mix, 'without mix: the levels are dry: and wet:')
+            p[:wet] = cells.live(:wet, p.fetch(:wet, 1))
+            p[:dry] = cells.live(:dry, p.fetch(:dry, 1))
+          else
+            %i[wet dry].each { |n| cells.off(n, 'mix: sets the balance: turn that') }
+            raise ArgumentError, 'Mix must be a number from 0 to 1' if p[:mix].is_a?(Numeric) && !p[:mix].between?(0, 1)
+            p[:mix] = cells.live(:mix, p[:mix])
+          end
+          p[:level] = cells.live(:level, p.fetch(:level, 1))
+          p[:freeze] = 1 if p[:freeze] == true
+          loops = p[:feedback_enabled] != false
+          none = 'without feedback there are no loops for it'
+          { drive: 0, crush: 0, shimmer: 0 }.each { |n, d| loops ? p[n] = cells.live(n, p[n] || d) : cells.off(n, none) }
+          { freeze: 0, threshold: -30.db }.each { |n, d| p[n] = cells.live(n, p[n] || d) }
+
+          at_zero = ->(v) { v.nil? || v == false || (v.is_a?(Numeric) ? v == 0 : v.is_a?(Length) && v.fixed? && v.zero?) }
+          %i[lowpass highpass].each { |n| !loops ? cells.off(n, none) : at_zero.(p[n]) ? cells.off(n, "without #{n}: the loops have none") : p[n] = cells.live(n, p[n]) }
+          at_zero.(p[:predelay]) ? cells.off(:predelay, 'without predelay: there is no line for it') : p[:predelay] = cells.live_time(:predelay, p[:predelay])
+          if at_zero.(p[:gate]) then cells.off(:gate, 'without gate: it has none')
+          elsif p[:gate].is_a?(Sequence::Duration) then cells.off(:gate, 'it is a musical length: write seconds to turn it')
+          else p[:gate] = cells.live_time(:gate, p[:gate])
+          end
+          if !loops then cells.off(:stretch, none)
+          elsif p[:stretch].is_a?(Numeric) && !p.key?(:max_stretch) then cells.off(:stretch, 'its lines are as long as the number written needs: give max_stretch: to turn it')
+          elsif p[:stretch].nil? then cells.off(:stretch, 'without stretch: its lines keep their lengths')
+          else p[:stretch] = cells.live(:stretch, p[:stretch])
+          end
+          cells.off(:duck, 'without duck: it has none') if p[:duck].nil?
+          live_shifts(cells, p)
+          %i[modulation diffusion_modulation].each { |n| cells.off(n, 'its LFOs are built with the network, so another one is a new reverb') }
+          p
+        end
+
+        # For internal use.  .live_settings for the frequency shifts in +p+: a
+        # number turns, from 0 too (the kernel fades the shifters in, and at 0
+        # skips them); the cuts are coefficients of the network.
+        def self.live_shifts(cells, p)
+          idle = { shift: (p[:feedback_enabled] == false && 'without feedback there are no loops for it'), diffusion_shift: (p[:stages] == 0 && 'without diffusion stages there is nothing to shift') }
+          idle.each do |n, why|
+            v = p[n]
+            if why then cells.off(n, why)
+            elsif v.is_a?(Range) || v.is_a?(Array)
+              cells.off(n, "each line has its own shift in the code (#{v.is_a?(Range) ? 'a Range' : 'an Array'}): write one number to turn it, or knobs in an Array")
+            else p[n] = cells.live(n, v || 0)
+            end
+          end
+          %i[low_cut shift_low_cut].each { |n| cells.off(n, "#{n}: is built into the loops, so another one is a new reverb; highpass: cuts the loops' bass as it plays") }
+          cells.off(:shift_dc_block, 'the drain is built into the loops, so another one is a new reverb')
+        end
+        private_class_method :live_shifts
 
         # For internal use.  Fills in the room-size layout from
         # +:room_size:+ (0..1), +:decay:+, and +:damping:+ (see
@@ -789,7 +850,8 @@ module MB
         #             unity small-signal gain); +:drive_mode:+ :soft
         #             (default), :hard, or :fold (see Network::DRIVE_MODES).
         # +:crush:+ - bit depth to quantize the recirculated sound to (0
-        #             off; fractional bits work).
+        #             off; fractional bits work, and between 0 and 1 it goes
+        #             from clean to one bit, so a knob leaves 0 without a hole).
         # +:shimmer:+ - 0..1, how much of the feedback is pitch shifted by
         #               +:shimmer_pitch:+ (an Interval or semitones, default
         #               12) through two-grain shifters of
@@ -996,7 +1058,7 @@ module MB
           predelayed = inputs.map.with_index { |u, idx|
             # (a node predelay moves live: #delay's smoothed read position
             # glides to each new time at its slew limit)
-            !@predelay.respond_to?(:sample) && MB::Sound::Length.seconds(@predelay, sample_rate: @sample_rate) == 0 ? u : u.delay(@predelay, ring_out: false).named("Predelay #{idx}")
+            !@predelay.respond_to?(:sample) && MB::Sound::Length.seconds(@predelay, sample_rate: @sample_rate) == 0 ? u : DelayMethods.build(u, @predelay, ring_out: false).named("Predelay #{idx}")
           }
           @predelays = predelayed.reject.with_index { |u, idx| u.equal?(inputs[idx]) }.freeze # (see #carry_adopt)
 
@@ -1053,7 +1115,8 @@ module MB
             shimmer_window: MB::Sound::Length.seconds(shimmer_window, sample_rate: @sample_rate).to_f,
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
-            dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
+            # (a duck: of 0 dB too, which changes no sample: its knob turns)
+            dynamics: !duck.nil? || gate.is_a?(GraphNode) || !(gate.nil? || gate == false || gate == 0),
             shift: shift_settings(shift, diffusion_shift, shift_dc_block, shift_low_cut, low_cut.nil? ? self.class.cut_by_default?(modulation, shift_low_cut) : low_cut),
           )
 
@@ -1121,6 +1184,17 @@ module MB
         attr_reader :predelays
 
         # Returns the input sources and the network's live parameter nodes.
+        # The kernel's duck amount (dB of reduction, 0 for none) for
+        # +duck+: nil or a node (dB of reduction) as is, else
+        # Decibels.reduction_db (-12.db and 12.db both duck by 12 dB).
+        def duck_db(duck)
+          return 0 if duck.nil?
+          return duck if duck.is_a?(GraphNode)
+
+          d = Decibels.reduction_db(duck, 'duck')
+          d == 0 ? 0 : d
+        end
+
         def sources
           {
             **@upstreams.map.with_index { |u, idx|
@@ -1147,6 +1221,8 @@ module MB
           @line_samplers.each_value do |c|
             c.sample_rate = @sample_rate unless c.sample_rate == @sample_rate
           end
+          # (the gains' nodes too: a knob or an LFO there counts its frames)
+          [@wet, @dry, @level, @mix].each { |g| g.sample_rate = @sample_rate if g.respond_to?(:sample_rate=) && g.sample_rate != @sample_rate }
           self
         end
 
@@ -1256,6 +1332,9 @@ module MB
 
           held = @live_held[src.object_id]
           buf = src.sample(n)
+          # (a knob at rest as the number it holds: Held)
+          h = Held.exact_value(src) if buf && buf.length >= n
+          return h if h
           return held&.[](0) || 0.0 if buf.nil? || buf.empty?
 
           buf = buf.real if buf.is_a?(Numo::SComplex) || buf.is_a?(Numo::DComplex)
@@ -1458,17 +1537,6 @@ module MB
         end
 
         private
-
-        # The kernel's duck amount (dB of reduction, 0 for none) for
-        # +duck+: nil or a node (dB of reduction) as is, else
-        # Decibels.reduction_db (-12.db and 12.db both duck by 12 dB).
-        def duck_db(duck)
-          return 0 if duck.nil?
-          return duck if duck.is_a?(GraphNode)
-
-          d = Decibels.reduction_db(duck, 'duck')
-          d == 0 ? 0 : d
-        end
 
         # A cutoff (Hz number, Pitch, or node) for the kernel, 0 if nil.
         def hz(v)

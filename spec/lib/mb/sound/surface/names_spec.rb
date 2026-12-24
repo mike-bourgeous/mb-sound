@@ -37,26 +37,28 @@ RSpec.describe('Surface control names and the panel map') do
   it 'says each key with its role in the focus showing' do
     expect(mapper.spoken(:lower7)).to eq('lower row 7 (hold SAVE)')
     expect(mapper.spoken(:lower4)).to eq('lower row 4 (AUDITION)')
-    expect(mapper.spoken(:upper8)).to eq('upper row 8 (WATCH)')
+    expect(mapper.spoken(:upper8)).to eq('upper row 8 (REVERT)')
     expect(mapper.spoken(:lower8)).to eq('lower row 8 (DIM)')
     expect(mapper.spoken(:user4)).to eq('user bottom-right (SHIFT)')
     mapper.focus = :perform
     expect(mapper.spoken(:lower3)).to eq('lower row 3 (MUTE)')
     expect(mapper.spoken(:upper1)).to eq('upper row 1 (SELECT)')
+    expect(mapper.spoken(:upper8)).to eq('upper row 8 (WATCH)')
   end
 
   it 'draws the map for DESIGN, PERFORM, and MIX' do
     # (the same picture as the pane: the page and user keys at the side,
     # as on the unit, lit ones marked; surface-hands-on-2)
     expect(map_of(:design, 1).lines.map(&:rstrip)).to eq(<<~TEXT.lines.map(&:rstrip))
-      DESIGN  FILTER columns (bass)
+      DESIGN  FILTER 1/2 (bass)
 
                 1        2        3        4        5        6        7        8         │ page [1 SOURCE]    [●2 FILTER]
-      encoders  p1       p2       p3       p4       p5       p6       p7       phones    │      [3 AMP]       [4 MOD]
-      upper row REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   WATCH
+      encoders  p1       p2       p3       p4       p5       p6       p7       p8        │      [3 AMP]       [4 MOD]
+      upper row REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   REVERT
       lower row PREV     NEXT     COMPARE  AUDITION REV ALL  A/B      hold SAV DIM       │ user [●FOCUS left] [FOCUS right]
-      faders    p1       p2       p3       p4       p5       p6       p7       level     │      [PLAY]        [SHIFT]
-      SHIFT + page key 3: MOD (live cables)  SHIFT + page key 4: FX
+      faders    p1       p2       p3       p4       p5       p6       p7       p8        │      [PLAY]        [SHIFT]
+      hold a page key: its pages on the two rows (tap the lit one: the next)
+      SHIFT + fader 8: the listening level  lower row 8: motors  page key 3: MOD (live cables)  page key 4: FX
     TEXT
     expect(MB::Sound::Surface::PanelMap.text(mapper, width: 80)).to include("page keys [1 SOURCE]    [●2 FILTER]\n          [3 AMP]       [4 MOD]")
     perform = map_of(:perform)

@@ -211,7 +211,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
 
     it 'refuses a source that isn\'t per-note, and a path no voice reads' do
       l = chord(:around, written: false)
-      expect { run(l) { wire :"lead/around/base", :wobble, 0.2 } }.to raise_error(ArgumentError, /isn't a per-note source.*:velocity/)
+      expect { run(l) { wire :"lead/around/base", :wobble, 0.2 } }.to raise_error(ArgumentError, /no source is called :wobble.*:velocity.*:modwheel/)
       expect { run(l) { wire :"lead/around/base", :velocity } }.to raise_error(ArgumentError, /give an amount/)
     end
 
@@ -313,8 +313,11 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       blocks(l, 8)
       k = l.knob_named(:"lead/lp4/cutoff")
       expect(k.cables.map(&:name)).to eq([:velocity, :keytrack])
-      expect(k.cables.first.lanes.length).to be > before
-      live = l.container_track(:lead).synths.max_by { |syn| syn.notes.count { |n| !n.voice_idle? } }
+      # (the one playing to the bar, and the one that waits: not the line's
+      # check, which nothing plays)
+      expect(k.cables.map { |cb| cb.lanes.length }).to eq([before * 2] * 2)
+      blocks(l, 400) # (past the bar)
+      live = k.cables.first.lanes.map(&:synth).uniq(&:__id__).max_by { |syn| syn.rendered_frames }
       lp4s = live.lane_graphs.flat_map { |g| g.grep(MB::Sound::GraphNode::FourPole) }
       expect(lp4s).not_to be_empty
       expect(lp4s.map { |f| f.declared_value(:cutoff).class }.uniq).to eq([MB::Sound::GraphNode::MapNode])

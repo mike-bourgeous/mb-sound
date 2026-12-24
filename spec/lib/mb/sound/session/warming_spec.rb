@@ -157,6 +157,29 @@ RSpec.describe(MB::Sound::Session::Warming) do
     s&.close
   end
 
+  # (kn.rb of warm-wait-1's review: only a warm-up that was waited for went on
+  # to the end)
+  it 'warms the end of a one-shot whose warm-up its block went on without' do
+    s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: true, buffer_size: 256), channels: 2, buffer_size: 256,
+                               transport: MB::Sound::Sequence::Transport.new(bpm: 120), realtime: true)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.bg(:first, 220.hz.at(0.01))
+      s.warm_changes = true
+      s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 10.0, result: :played, reason: nil))
+      allow(s).to receive(:warm_sandbox).and_wrap_original { |m| sleep 1.2; m.call }
+      ends = []
+      allow(s).to receive(:play_to_end).and_wrap_original { |m, box, name| ends << name; m.call(box, name) }
+      MB::Sound.track(:hit) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(900) * v.amp_env(0.01, 0.1, 0.5, 0.05) * 0.05 } }
+      MB::Sound.at_bar(2) { MB::Sound.bg(:hit, MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8) }
+      wait_until!('the end to be warmed', timeout: 10) { !ends.empty? }
+      expect(ends).to eq([:hit])
+      expect(s.warmed.select { |w| w.name == :hit }.map(&:result)).to eq([:skipped, :late])
+      wait_until!('its threads to end', timeout: 10) { Thread.list.none? { |t| t.name.to_s.start_with?('mb-sound-warm') } }
+    end
+  ensure
+    s&.close
+  end
+
   it 'counts a block as one that went on without a warm-up until the next starts' do
     s = new_session(true)
     s.instance_variable_set(:@warm_given_up, 0r) # (as after a seek back to the block's time)
@@ -345,6 +368,25 @@ RSpec.describe(MB::Sound::Session::Warming) do
       s&.close
     end
 
+    # (dropouts-real-1's review: played before the change could land, a
+    # one-shot's end moved a line typed close to the bar to the next one)
+    it "lets a one-shot's change land before the end of its notes is warmed" do
+      s, gate = background_session
+      ended = Queue.new
+      allow(s).to receive(:play_to_end).and_wrap_original { |m, *a| m.call(*a).tap { ended << true } }
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.bg(:once, MB::Sound.seq(MB::Sound::C4).n4.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.05) * 0.1 })
+        2.times { gate << true } # (its two rounds, not the end's)
+        wait_released(s, :once)
+        expect(run(s, 4)[0].abs.max).to be > 0.01
+        expect(ended).to be_empty
+        gate << true
+        expect(ended.pop(timeout: 10)).to eq(true)
+      end
+    ensure
+      s&.close
+    end
+
     # (form-start-1: a held start doesn't move an idle timeline, so a
     # scene's tracks land where it stood, first notes included)
     it 'keeps an idle timeline where it is while the start waits, landing it there' do
@@ -495,5 +537,55 @@ RSpec.describe(MB::Sound::Session::Warming) do
     puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
     expect(cold.first).to be > 800 # (the case is the one that dropped)
     expect(warm.max).to be < 200
+  end
+
+  # dropouts-real-1: the longest dropout of the maintainer's evening (90 ms)
+  # came where the phrase of the surface's AUDITION ended: the voices of a
+  # Synth whose notes run out play unfused and are taken down, which no
+  # warm-up had played.
+  it 'leaves almost nothing for YJIT to compile where the notes of a warmed one-shot graph end' do
+    skip 'needs YJIT' unless defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
+
+    script = <<~'RUBY'
+      require 'mb/sound'
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, channels: 2)
+      s.warm_changes = true
+      MB::Sound::Session::Warming.prepend(Module.new { def warm_end(*) = nil }) if ENV['WARM'] == '0'
+      compiled = -> { RubyVM::YJIT.runtime_stats[:compiled_block_count] }
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.bg(:pad, 220.hz.saw.lp4(800, resonance: 0.3).at(0.1))
+        200.times { s.process_buffer }
+        if ENV['LOOP'] # (the same instrument looping first: its end isn't warmed by that)
+          MB::Sound.bg(:loop, MB::Sound::L.inst.init.(MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.loop))
+          200.times { s.process_buffer }
+          MB::Sound.stop(:loop)
+          200.times { s.process_buffer }
+        end
+        MB::Sound.bg(:once, MB::Sound::Library::Audition.playable(MB::Sound::L.inst.init))
+        s.process_buffer
+        raise 'not playing' unless s.players.key?(:once)
+        worst = 0
+        n = 0
+        while s.players.key?(:once) && n < 700
+          c = compiled.call
+          s.process_buffer
+          worst = [worst, compiled.call - c].max if n > 100 # (past the landing)
+          n += 1
+        end
+        raise 'not warmed' unless %i[played known].include?(s.warmed.last.result)
+        puts "worst #{worst}"
+      end
+      s.close
+    RUBY
+    # (warmed after a loop of the same instrument, whose own warm-up has no
+    # end: the harder case)
+    cold, warm = [['0', nil], ['1', '1']].map { |w, looping|
+      out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w, 'LOOP' => looping }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
+      expect(status).to be_success, out
+      Integer(out[/worst (\d+)/, 1])
+    }
+    puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    expect(cold).to be > 800 # (the case is the one that dropped)
+    expect(warm).to be < 300
   end
 end

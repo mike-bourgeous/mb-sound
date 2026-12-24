@@ -309,6 +309,7 @@ module MB
         if stream.nil? || stream.source.closed?
           # Switches the output only once the input has opened
           source = MB::Sound::MIDI::LiveSource.new(connect: connect)
+          midi_choice_note(connect, source.input) if connect
           live_midi_latency(quiet: quiet)
           source.output = Session.default.output
           stream = @live_midi_streams[connect] = MB::Sound::MIDI::Stream.new(source)
@@ -319,6 +320,19 @@ module MB
 
         input.input = stream unless input.input.equal?(stream)
         input
+      end
+
+      # Says which port +connect+ opened (+input+, a MIDI::Input) when it
+      # names several: an input takes the first ("KRONOS" is the synth's own
+      # USB port and the interface's port of that name).
+      def midi_choice_note(connect, input)
+        opened = input.connected_to or return
+        ports = MIDI::Ports.matching(MIDI::Ports.list(:in, api: input.api).reject(&:own), connect).map(&:name).uniq
+        return if ports.length < 2
+        others = (ports - [opened]).map(&:inspect).join(', ')
+        Internal.console_puts("MIDI input #{connect.inspect} matches #{ports.length} ports: opened #{opened.inspect} (not #{others}; more of the name picks one)")
+      rescue FastMIDI::Error, FastAudio::Error
+        nil # (the list can't be read: the input is open all the same)
       end
 
       # Points the live MIDI sources of #midi at the background session's

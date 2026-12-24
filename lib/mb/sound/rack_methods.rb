@@ -131,8 +131,8 @@ module MB
       # Asking for a knob again by name in the same application returns
       # the same knob (`knob(:space)` needs no default then; a name the
       # rack hasn't defined reads the Session knob of that name).  Returns
-      # the Knob (a graph node; `.mod(lfo, depth:)` adds modulation around
-      # it).
+      # the Knob (a graph node; `lfo.around(cut, 1.oct)` swings around it,
+      # or `wire :"dub/cut", lfo, 1.oct` while it plays).
       #
       #     arack :dub do |sig|
       #       space = knob :space, 0.3

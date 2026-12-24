@@ -25,23 +25,26 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
       dyn::Transfer.corners(-40, [[-40, 2.0, 1.0], [-20, 1.0, 0.25]], knee: 6).table
     }
 
-    def params(mode: 0, min: -60.0, max: 12.0, makeup: 1.5, hold_up: 1, link: 1, la: 0, auto: 0, ref: 0.0, trim: 0.0)
-      Numo::DFloat[mode, min, max, makeup, hold_up, link, la, auto, ref, trim]
+    def params(mode: 0, min: -60.0, max: 12.0, makeup: 1.5, hold_up: 1, link: 1, la: 0, auto: 0, ref: 0.0, trim: 0.0, turns: 0)
+      Numo::DFloat[mode, min, max, makeup, hold_up, link, la, auto, ref, trim, turns]
     end
 
     # Runs kernel and mirror in several blocks from the same state, expecting
     # identical samples, states, and delay lines.
+    # (+turned+: the params of the later blocks, where they changed)
     # (+controls+: the live shift, scale, and mix after the five times)
-    def compare(nch, n, ins:, sides: nil, prm: params, times: [480.0, 24.0, 2400.0, 5.0, 0.0], controls: [0.0, 1.0, 1.0], ndet: 1, blocks: [n], crv: curve)
+    def compare(nch, n, ins:, sides: nil, prm: params, times: [480.0, 24.0, 2400.0, 5.0, 0.0], controls: [0.0, 1.0, 1.0], ndet: 1, blocks: [n], crv: curve, turned: [])
       times += controls
       la = prm[6].to_i
-      sa = Numo::DFloat.zeros(ndet * 3 + 1)
+      sa = Numo::DFloat.zeros(ndet * 3 + 3)
+      sa[ndet * 3 + 1] = Float::NAN
       sb = sa.dup
       da = la > 0 ? Numo::DFloat.zeros(nch * la) : nil
       db = da&.dup
       out = []
       off = 0
-      blocks.each do |len|
+      blocks.each_with_index do |len, k|
+        prm = turned[k - 1] || prm if k > 0
         cut = ->(v) { v.is_a?(Numo::NArray) ? v[off...(off + len)] : v }
         a = Array.new(nch) { Numo::SFloat.zeros(len) }
         b = Array.new(nch) { Numo::SFloat.zeros(len) }
@@ -127,13 +130,26 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
       expect(moved.flatten.zip(built.flatten).map { |m, b| (m - b).abs.max }.max).to be < 1e-6
     end
 
+    it 'ramps to another makeup over the block after a turn, in its mirror too, and only then' do
+      x = Numo::SFloat.new(400).fill(0.5)
+      flat = dyn::Transfer.corners(-100, [[-100, 1.0, 1.0]], knee: 0).table
+      out = compare(1, 400, ins: [x], crv: flat, blocks: [100] * 4, prm: params(makeup: 0), turned: [params(makeup: 6, turns: 1)] * 3)
+      db = out.map { |o| o[0].to_a.map { |v| 20 * Math.log10(v / 0.5) } }
+      expect(db[0]).to all(be_within(1e-4).of(0))
+      expect(db[1]).to eq(db[1].sort)
+      expect([db[1][0], db[1][49], db[1][99]]).to match([be_within(1e-3).of(0.06), be_within(1e-3).of(3), be_within(1e-3).of(6)])
+      expect(db[2] + db[3]).to all(be_within(1e-4).of(6))
+      l = bursty(600)
+      compare(2, 600, ins: [l, l], prm: params(link: 0, auto: 0.5), ndet: 2, blocks: [200] * 3, controls: [-30.0, 1.0, 0.4], turned: [params(link: 0, auto: 1, trim: 3, turns: 2)] * 2)
+    end
+
     it 'treats nil inputs and sidechains as silence' do
       compare(2, 64, ins: [nil, bursty(64)], sides: [nil], prm: params(la: 3))
     end
 
     it 'rejects bad arguments' do
       out = [Numo::SFloat.zeros(4)]
-      st = Numo::DFloat.zeros(4)
+      st = Numo::DFloat.zeros(6)
       t = [0, 0, 0, 0, 0, 0, 1, 1]
       expect { fast.compand(out, [nil, nil], [nil], curve, params, t, st, nil) }.to raise_error(ArgumentError, /inputs/)
       expect { fast.compand(out, [nil], [], curve, params, t, st, nil) }.to raise_error(ArgumentError, /sidechain/)
@@ -149,24 +165,26 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
     let(:lim) { MB::Sound::GraphNode::Dynamics::Limiter }
     let(:phases) { lim.phases }
 
-    def compare(nch, ins, la:, tp:, link:, blocks:)
+    def compare(nch, ins, la:, tp:, link:, blocks:, ceilings: [0.5])
       ndet = link ? 1 : nch
       w = la + 1
-      prm = Numo::DFloat[0.5, Math.exp(-1.0 / 300), la, tp ? 1 : 0, link ? 1 : 0]
-      sa = Numo::DFloat.zeros(ndet + nch + 1)
+      prm = ceilings.each_with_index.map { |c, k| Numo::DFloat[c, Math.exp(-1.0 / 300), la, tp ? 1 : 0, link ? 1 : 0, k] }
+      sa = Numo::DFloat.zeros(ndet + nch + 3)
       sa[0...ndet] = 1
+      sa[ndet + nch + 1] = Float::NAN
       sb = sa.dup
       ra = Numo::DFloat.zeros(2 * ndet * w + nch * la + nch * 12)
       ra[0...(2 * ndet * w)] = 1
       rb = ra.dup
       off = 0
       outs = []
-      blocks.each do |len|
+      blocks.each_with_index do |len, k|
         a = Array.new(nch) { Numo::SFloat.zeros(len) }
         b = Array.new(nch) { Numo::SFloat.zeros(len) }
         i = ins.map { |v| v.is_a?(Numo::NArray) ? v[off...(off + len)] : v }
-        fast.limit(a, i, prm, sa, ra, phases)
-        lim.process_ruby(b, i, prm, sb, rb, phases)
+        q = prm[k] || prm.last
+        fast.limit(a, i, q, sa, ra, phases)
+        lim.process_ruby(b, i, q, sb, rb, phases)
         expect(a).to eq(b)
         expect(sa).to eq(sb)
         expect(ra).to eq(rb)
@@ -187,13 +205,21 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
       compare(1, [nil], la: 3, tp: false, link: true, blocks: [10])
     end
 
+    it 'ramps to another ceiling over the block after a turn' do
+      x = Numo::SFloat.cast(Array.new(1500) { |i| Math.sin(i * 0.05) })
+      outs = compare(1, [x], la: 12, tp: false, link: true, blocks: [500] * 3, ceilings: [0.5, 0.25])
+      expect(outs.map { |o| o[0][-130..].abs.max }).to match([be_within(0.01).of(0.5), be_within(0.03).of(0.27), be_within(0.01).of(0.25)])
+      y = outs.flatten.flat_map(&:to_a)
+      expect(y[200..].each_cons(2).map { |a, b| (b - a).abs }.max).to be < 0.03 # (0.025 at rest)
+    end
+
     it 'rejects bad arguments' do
       out = [Numo::SFloat.zeros(4)]
-      prm = Numo::DFloat[0.5, 0.9, 2, 1, 1]
-      st = Numo::DFloat.zeros(3)
+      prm = Numo::DFloat[0.5, 0.9, 2, 1, 1, 0]
+      st = Numo::DFloat.zeros(5)
       expect { fast.limit(out, [nil], prm, st, Numo::DFloat.zeros(3), phases) }.to raise_error(ArgumentError, /Rings/)
       expect { fast.limit(out, [nil], prm, st, Numo::DFloat.zeros(100), Numo::DFloat.zeros(47)) }.to raise_error(ArgumentError, /Phases/)
-      expect { fast.limit(out, [nil], Numo::DFloat[0, 0.9, 2, 1, 1], st, Numo::DFloat.zeros(100), phases) }.to raise_error(ArgumentError, /Ceiling/)
+      expect { fast.limit(out, [nil], Numo::DFloat[0, 0.9, 2, 1, 1, 0], st, Numo::DFloat.zeros(100), phases) }.to raise_error(ArgumentError, /Ceiling/)
     end
   end
 
@@ -211,7 +237,7 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
           [[0, 111], [111, 189]].each do |off, len|
             a = Array.new(bands.length) { Numo::SFloat.zeros(len) }
             b = Array.new(bands.length) { Numo::SFloat.zeros(len) }
-            fast.crossover(a, x[off...(off + len)], program, bands, sa, regs)
+            fast.crossover(a, x[off...(off + len)], program, bands, sa, regs, nil)
             xo.process_ruby(b, x[off...(off + len)], program, bands, sb, regs)
             expect(a).to eq(b)
             expect(sa).to eq(sb)
@@ -220,13 +246,30 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
       end
     end
 
+    it 'glides from the program before a turn to the new one over the block, as its mirror does' do
+      at, to = [[300, 2000], [3000, 9000]].map { |f| xo.new(1.constant, f, order: 4).program }
+      x = Numo::SFloat.cast(Numo::DFloat.new(400).seq.map { |i| Math.sin(i * 0.03) })
+      sa, sb, sc = Array.new(3) { Numo::DFloat.zeros(at[0].length / 9 * 2) }
+      runs = [[0...200, at[0], nil], [200...300, to[0], at[0]], [300...400, to[0], nil]].map { |r, program, from|
+        a, b, c = Array.new(3) { Array.new(3) { Numo::SFloat.zeros(r.size) } }
+        fast.crossover(a, x[r], program, at[1], sa, at[2], from)
+        xo.process_ruby(b, x[r], program, at[1], sb, at[2], from)
+        fast.crossover(c, x[r], program, at[1], sc, at[2], nil)
+        expect([a, sa]).to eq([b, sb])
+        [a, c]
+      }
+      glide, jump = [0, 1].map { |k| Array.new(3) { |b| runs.map { |r| r[k][b] }.reduce(:append) }.map { |y| (y[200..201] - y[199..200]).abs.max }.max }
+      expect(glide).to be < 0.3 * jump
+      expect { fast.crossover([Numo::SFloat.zeros(4)] * 3, nil, to[0], to[1], sa, to[2], Numo::DFloat[1]) }.to raise_error(ArgumentError, /before/)
+    end
+
     it 'rejects bad programs' do
       out = [Numo::SFloat.zeros(4)]
       st = Numo::DFloat.zeros(2)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 9, 0, 0, 1, 0, 0, 1, 1], [1], st, 2) }.to raise_error(ArgumentError, /register/)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 9, 1, 0, 0, 1, 1], [1], st, 2) }.to raise_error(ArgumentError, /kind/)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [5], st, 2) }.to raise_error(ArgumentError, /Band/)
-      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [1, 1], st, 2) }.to raise_error(ArgumentError, /one band/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 9, 0, 0, 1, 0, 0, 1, 1], [1], st, 2, nil) }.to raise_error(ArgumentError, /register/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 9, 1, 0, 0, 1, 1], [1], st, 2, nil) }.to raise_error(ArgumentError, /kind/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [5], st, 2, nil) }.to raise_error(ArgumentError, /Band/)
+      expect { fast.crossover(out, nil, Numo::DFloat[0, 1, 0, 1, 1, 0, 0, 1, 1], [1, 1], st, 2, nil) }.to raise_error(ArgumentError, /one band/)
     end
   end
 end

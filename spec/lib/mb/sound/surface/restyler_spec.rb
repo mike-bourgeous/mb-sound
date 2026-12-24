@@ -62,9 +62,9 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
     expect(profile.chains).to eq([]) # (SOURCE: one generic param, as the base preset)
 
     side.positions[:"bass/p3"] = 0.25
-    mapper.page = 1 # (FILTER: p1-p7)
-    expect(profile.chains).to eq([{ 2 => ['pan', 0.5], 3 => ['bar', 0.25], 4 => ['cut', 0.5] }])
-    expect(profile.unit_rings).to include(2 => 'pan', 3 => 'bar', 4 => 'cut', 1 => '12dot', 8 => 'bar')
+    mapper.page = 1 # (FILTER: p1-p8, column 8 a param like the others)
+    expect(profile.chains).to eq([{ 2 => ['pan', 0.5], 3 => ['bar', 0.25], 4 => ['cut', 0.5], 8 => ['12dot', 0.5] }])
+    expect(profile.unit_rings).to include(2 => 'pan', 3 => 'bar', 4 => 'cut', 1 => '12dot', 8 => '12dot')
     expect(profile.partial_uploads).to eq(1)
 
     seen = []
@@ -79,7 +79,7 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
     expect(profile.chains.length).to eq(1)
 
     mapper.focus = :perform # (a focus change: its encoders' kinds across its pages: macros, a send, pan differ)
-    expect(profile.chains.last).to eq({ 2 => ['12dot', 0.5], 3 => ['12dot', 0.5], 4 => ['12dot', 0.5] })
+    expect(profile.chains.last).to eq({ 2 => ['12dot', 0.5], 3 => ['12dot', 0.5], 4 => ['12dot', 0.5], 8 => ['bar', 0.0] }) # (8: the master's level again)
     expect(restyler.kinds[1]).to eq(%i[generic pages_differ])
 
     mapper.page = 3 # (PERFORM's pan page: encoders only, the faders stay)
@@ -153,17 +153,17 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
     mapper.page = 1
     expect(profile.chains.length).to eq(1)
     restyler.setting = :static
-    expect(profile.chains.last).to eq({ 2 => ['12dot', 0.5], 3 => ['12dot', 0.5], 4 => ['12dot', 0.5] })
+    expect(profile.chains.last).to eq({ 2 => ['12dot', 0.5], 3 => ['12dot', 0.5], 4 => ['12dot', 0.5], 8 => ['bar', 0.5] })
     mapper.page = 0
     mapper.page = 1
     expect(profile.chains.length).to eq(2)
 
     restyler.setting = :design # (the page showing gets its styles again)
-    expect(profile.chains.last.keys).to eq([2, 3, 4])
+    expect(profile.chains.last.keys).to eq([2, 3, 4, 8])
     expect { restyler.setting = :always }.to raise_error(ArgumentError, /ring_styles are :design .*:pages .*:static/)
   end
 
-  it 'resolves a ring from the page, then the set, then the param, else generic; encoder 8 is the master column\'s level' do
+  it 'resolves a ring from the page, then the set, then the param, else generic; encoder 8 keeps the master\'s bar while its column is empty' do
     focuses = MB::Sound::Surface::Mappings.parse(<<~RUBY)
       focus :design do
         page :mine do
@@ -191,7 +191,7 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
     at(11.0)
     model.input(:encoder2, :value, 0.3) # (a hand on encoder 2: quiet until 11.5)
     mapper.page = 1
-    expect(profile.chains).to eq([{ 3 => ['bar', 0.5], 4 => ['cut', 0.5] }])
+    expect(profile.chains).to eq([{ 3 => ['bar', 0.5], 4 => ['cut', 0.5], 8 => ['12dot', 0.5] }])
     expect(restyler).to be_waiting
     at(11.2)
     expect(restyler.flush).to be_nil

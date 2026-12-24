@@ -30,7 +30,8 @@ RSpec.describe('UI::Tiles REPL number nudge', :aggregate_failures) do
   # The constants above 1000 in :t's playing graph (its cutoff).
   def cutoffs
     pl = @session.instance_variable_get(:@players).values.find { |p| p.name == :t && p.current? }
-    pl.input.graph.grep(MB::Sound::GraphNode::Constant).map(&:constant).select { |c| c > 1000 }
+    # (a knob in every track since live knobs M5)
+    pl.input.graph.grep(MB::Sound::Filter::SampleWrapper).map { |f| f[:cutoff].value.round }.select { |c| c > 1000 }
   end
 
   # Renders +bars+ bars (960 bpm: a quarter second each).

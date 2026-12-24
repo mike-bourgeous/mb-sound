@@ -47,8 +47,10 @@ module MB
         # an undo bringing that graph back) and not counted as the name's
         # ringing player.  +max_tail+ is the seconds after the stop when the
         # cap fade begins (nil for Master::MAX_TAIL_SECONDS, Float::INFINITY
-        # for none; see #end_after).
-        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, keyword_init: true)
+        # for none; see #end_after).  +keys+: the keys still down play on until
+        # they are let go (Arrangement::OneSynth#leave_rest), and +cap_from+ is
+        # the session frame the tail counts from then.
+        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, :keys, :cap_from, keyword_init: true)
 
         # Ends the players named +name+ once every node of +nodes+ (nodes
         # with #ended?: a file's GraphNode::Ringdown, a Synth playing a MIDI
@@ -105,7 +107,7 @@ module MB
         # (applied by the change queue through #remove_now).  Returns false
         # (and does nothing) for players without clip sources.  Called with
         # @mutex held.
-        def start_ringing(p, time, choke: false, spill: false)
+        def start_ringing(p, time, choke: false, spill: false, keys: false)
           sources = p.timeline_nodes.grep(MIDI::ClipSource)
           return false if sources.empty?
 
@@ -113,7 +115,7 @@ module MB
           p.fade_out = nil
           p.fading_out = false
           quiet = QuietRun.new((RING_QUIET_SECONDS * output.sample_rate).round)
-          p.ring = Ring.new(stop_frame: nil, quiet: quiet, sources: sources, capped: false, active: true, choke: choke, spill: spill)
+          p.ring = Ring.new(stop_frame: nil, quiet: quiet, sources: sources, capped: false, active: true, choke: choke, spill: spill, keys: keys)
           true
         end
 
@@ -136,7 +138,7 @@ module MB
           ring = p.ring
           ring.stop_frame = base + stop_idx
           ring.quiet.reset(ring.stop_frame)
-          ring.sources.each { |s| s.ring_out(p.stop_at, choke: !!ring.choke) }
+          ring.sources.each { |s| s.ring_out(p.stop_at, choke: !!ring.choke, keys: !!ring.keys) }
         end
 
         # Ends ringing for +p+ when it is retired or kept stopped: its clip
@@ -183,7 +185,8 @@ module MB
           max_tail = ring.max_tail || Master::MAX_TAIL_SECONDS
           return if max_tail == Float::INFINITY
 
-          cap_frame = ring.stop_frame + (max_tail * rate).round
+          ring.cap_from = until_frame if ring.keys && ring.sources.any? { |s| s.port&.down? }
+          cap_frame = (ring.cap_from || ring.stop_frame) + (max_tail * rate).round
           return if cap_frame >= until_frame
 
           ring.capped = true

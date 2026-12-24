@@ -44,24 +44,26 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
     expect(@session.knobs[:"lead/sync"].value).to eq(0)
   end
 
-  # arm-monitor-fx-1: an armed track's monitor (the keyboard through the
-  # patch) kept the value it was built with
-  it "rebuilds an armed track's monitor with the new value at once, and undo puts the old monitor back" do
+  # (one synth: the keys get the new value where the track does)
+  it "rebuilds an armed track's synth with the new value at its launch point, and at once while only the keys play it" do
     start
     @session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
     run { arm :lead }
     @session.process_buffer
-    expect(synced(:'lead/live')).to eq(0)
-
+    expect(synced).to eq(0)
     run { turn :"lead/sync", 1 }
     @session.process_buffer
-    expect(synced(:'lead/live')).to be > 0 # (the track waits for its launch point)
-    expect(synced).to eq(0)
-    expect(@session.arrangement.copy_problems).to be_empty
+    expect(synced).to eq(0) # (it waits for its launch point)
+    run { undo(on: :now) }
 
+    expect { run { stop :lead } }.to output(/its keys still play it/).to_stderr
+    @session.process_buffer
+    run { turn :"lead/sync", 1 }
+    @session.process_buffer
+    expect(synced).to be > 0
     run { undo(on: :now) }
     4.times { @session.process_buffer }
-    expect(synced(:'lead/live')).to eq(0)
+    expect(synced).to eq(0)
     expect(@session.arrangement.copy_problems).to be_empty
     run { disarm :lead }
   end

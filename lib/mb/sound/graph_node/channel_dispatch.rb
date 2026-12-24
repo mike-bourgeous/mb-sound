@@ -140,6 +140,16 @@ module MB
             return yield
           end
 
+          each_channel(receiver, name, args, kwargs, count) { |channel, channel_args, channel_kwargs|
+            channel.public_send(name, *channel_args, **channel_kwargs, &block)
+          }
+        end
+
+        # The bundle of what the block makes for each of +count+ channels of
+        # +receiver+ (given the channel and its own args and kwargs), for
+        # call +name+ (see .call).  A builder with one section for all of its
+        # channels (GraphNode#delay: BuilderSection) runs its channels here.
+        def self.each_channel(receiver, name, args, kwargs, count)
           inputs = receiver.outputs
           channel_inputs = []
           picked = []
@@ -149,7 +159,7 @@ module MB
             channel_kwargs = kwargs.transform_values { |v| pick(v, i, count) }
             channel_inputs << channel
             picked << [channel_args, channel_kwargs]
-            channel.public_send(name, *channel_args, **channel_kwargs, &block)
+            yield channel, channel_args, channel_kwargs
           }
 
           arg_nodes = picked.flat_map { |(pa, pk)| (pa + pk.values).grep(GraphNode) }

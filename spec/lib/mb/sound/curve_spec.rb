@@ -135,6 +135,9 @@ RSpec.describe(MB::Sound::Curve) do
     it 'gives Glide its overshoot bump scale' do
       expect(MB::Sound::Notes::Glide.overshoot_k(0.1)).to eq(MB::Sound::Curve.back_k(0.1))
       g = ->(t, k) { t * t * (3 - 2 * t) + k * t**3 * (1 - t)**2 }
+      # (the peak beside its one top, as over the whole grid)
+      full = ->(a) { (1..999).map { |j| t = j / 1000.0; t * t * (3 - 2 * t) + a * t**3 * (1 - t)**2 }.max - 1 }
+      [3.001, 3.7, 5, 20, 400].each { |a| expect(MB::Sound::Curve.back_peak(a)).to eq(full.(a)) }
       k = MB::Sound::Curve.back_k(0.1)
       grid.to_a.each { |t| expect(MB::Sound::Curve.back(overshoot: 0.1).(t)).to be_within(1e-14).of(g.(t, k)) }
     end

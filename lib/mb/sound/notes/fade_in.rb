@@ -6,9 +6,14 @@ module MB
       # the fade-in of a delayed vibrato (see NotePitch#vibrato).  It is 1
       # before the first note and whenever the delay is 0.
       class FadeIn < Node::Held
+        include GraphNode::Declared
+        param :delay, -> { (0.0.seconds..5.0.seconds).at(0.0.seconds) }, role: :time, tier: :note, deliver: true, description: 'Time each note takes to fade in',
+          read: -> { @delay }, write: ->(v) { @seconds = v.to_f }
+
         def initialize(stream, delay:, notes: nil, sample_rate: 48000)
           super(stream, notes: notes, sample_rate: sample_rate)
           @delay = delay.respond_to?(:sample) ? delay.get_sampler : delay.to_f
+          @seconds = @delay.is_a?(Numeric) ? @delay : nil # (turned; @delay is the code's, which #sources lists)
           @position = nil
           @length = 0
           @node_type_name = 'Notes Fade In'
@@ -49,7 +54,7 @@ module MB
         def handle(event)
           return unless event.note_on?
           @position = 0
-          seconds = @delay_buf ? @delay_buf[MB::M.min(@segment_start, @delay_buf.length - 1)] : @delay
+          seconds = @delay_buf ? @delay_buf[MB::M.min(@segment_start, @delay_buf.length - 1)] : @seconds
           @length = (seconds * @sample_rate).round
         end
 

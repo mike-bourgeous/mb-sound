@@ -48,7 +48,8 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
       f = 220.hz.saw.lp4(t)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), realtime: false)
       @sessions << s
-      MB::Sound::Session::Container.new(s, :t, inner: true).adopt(f)
+      c = s.container(:t).tap { |x| x.inner = true }
+      c.adopt(f)
       m = MB::Sound::GraphNode.climb_tee_tree(f.declared_value(:cutoff))
       expect(m).to be_a(map)
       expect([s.knob_named(:"t/lp4/cutoff").value, s.knob_named(:"t/lp4/cutoff/lfo.amount").value]).to eq([1200, 800])

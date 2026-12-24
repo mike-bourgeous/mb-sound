@@ -166,9 +166,10 @@ RSpec.describe('undo of an instrument swap', :aggregate_failures) do
       s = session
       run(s, 'acid', 'bg :lead')
       quick(s, 'ladder_lead', 'ladder_lead')
-      expect(s.knob_named(:"lead/env/decay").value).to eq(3.5)
+      heard = -> { s.heard_view { s.knob_named(:"lead/env/decay") }.value }
+      expect(heard.()).to eq(3.5)
       130.times { s.process_buffer }
-      expect(s.knob_named(:"lead/env/decay").value).to eq(0.4)
+      expect(heard.()).to eq(0.4)
     end
   end
 

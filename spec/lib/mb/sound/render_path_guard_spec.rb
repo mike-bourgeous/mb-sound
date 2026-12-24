@@ -90,7 +90,6 @@ RSpec.describe('render path code guards') do
   # omnibus13).  Read per sample (or at the sample where it matters).
   RenderPathGuard::LAST_ALLOWED = [
     ['lib/mb/sound/graph_node/four_pole.rb', 'data[-1]', 'remembers the last input to pad one that ends, not a parameter'],
-    ['lib/mb/sound/graph_node/pitch_shifter.rb', 'data[-1]', 'holds a shift or mix node\'s last value past its end and pads a short buffer with it, read per sample otherwise'],
     ['lib/mb/sound/graph_node/knob.rb', 'buf[-1]', 'holds a followed node\'s last value past its end'],
     ['lib/mb/sound/graph_node/dynamics.rb', 'v[-1]', 'holds a live control node\'s last value past its end and pads a short buffer with it (delays-2), read per sample otherwise'],
     ['lib/mb/sound/graph_node/dynamics/transient_shaper.rb', 'v[-1]', 'holds an amount node\'s last value past its end and pads a short buffer with it (as Dynamics), read per sample otherwise (effects-2)'],

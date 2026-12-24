@@ -272,7 +272,8 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
       MB::Sound.track(:t) { |c| c.synth { |v| entry.(v) } }
     end
     4.times { s.process_buffer }
-    expect(s.knobs.keys).to eq(before)
+    # (the block's own synth around the bass's has rules of its own)
+    expect(s.knobs.keys.grep_v(%r{\At/synth\[1\]/})).to eq(before)
   end
 
   # The sweep of the drop: every shipped instrument and kit given to a
