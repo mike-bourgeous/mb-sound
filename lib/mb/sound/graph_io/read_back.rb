@@ -44,6 +44,10 @@ module MB
         # the effect, a rack only the console has.
         EFFECT = /\A\S*Fx::Error: fx (:.+?): no effect (:\S+?)(?:[;,.]? |\z)/
 
+        # What it tells of a wire that nobody hears, as it told when the line was
+        # typed: the wire comes back as it was.
+        UNHEARD = /\bwire :\S+ can't hear /
+
         # A name as a file and a finding write it: :bass, :"bass/cutoff".
         NAME = /:"(?:[^"\\]|\\.)*"|:[^\s"',;:()]+/
 
@@ -244,7 +248,7 @@ module MB
             $stderr = err
             # (a line that found no place, and a patch that raised, go to $stdout)
             lines = shown.string.lines.grep(/not applied|Error: /) + warned.string.lines
-            lines.map { |l| l.gsub(/\e\[[\d;]*m/, '').chomp }.reject(&:empty?).each { |l| told << Finding.new(about: l, text: l.sub(' (live mode: ignored)', '')) }
+            lines.reject { |l| l.match?(UNHEARD) }.map { |l| l.gsub(/\e\[[\d;]*m/, '').chomp }.reject(&:empty?).each { |l| told << Finding.new(about: l, text: l.sub(' (live mode: ignored)', '')) }
           end
         end
 

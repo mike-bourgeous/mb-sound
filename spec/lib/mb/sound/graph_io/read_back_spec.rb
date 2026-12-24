@@ -117,6 +117,16 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     end
   end
 
+  # (the load tells of the wire again, as it was told when typed)
+  it 'takes a wire that hears a bus or a track, which says it gets silence, for no loss' do
+    MB::Sound.live = true
+    s = nil
+    expect { s = set("#{SET}\nwire :\"lead/spread\", bus(:bass).mono.abs, 0.5\n") }.to output(/can't hear :bass/).to_stderr
+    expect(read_back(s)).to eq([])
+  ensure
+    MB::Sound.live = false
+  end
+
   it 'says a line that names nothing, and loads the rest' do
     found = read_back(set) { |text| text.sub(/^wire .*$/, 'wire :"lead/nothing", 3.hz.lfo, 1.oct') }
     expect(found).to include(/lead\/nothing/)
