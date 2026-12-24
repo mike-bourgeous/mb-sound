@@ -549,7 +549,7 @@ module MB
         super(
           name: name, default: default, range: range.frozen? ? range : range.dup.freeze, type: unit_type || :any, curve: c,
           unit: unit && String.new(unit).freeze, description: description && String.new(description).freeze, cc: cc, implied: implied,
-          types: Ractor.make_shareable(types.transform_values { |m| m.is_a?(String) ? String.new(m) : m }), keyword: keyword || name, primary: primary,
+          types: Internal.plain_copy(types), keyword: keyword || name, primary: primary,
           clamp: clamp
         )
       end

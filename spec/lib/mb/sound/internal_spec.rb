@@ -98,4 +98,52 @@ RSpec.describe(MB::Sound::Internal) do
       expect(File.exist?(File.join(flaky, 'console-latency', 'seconds.csv'))).to eq(true)
     end
   end
+
+  describe '.plain_copy' do
+    let(:live) { Struct.new(:tempo).new(+'120') }
+
+    it 'copies plain data without its hidden references, and freezes nothing it was given' do
+      name = 'filter'.dup
+      MB::Sound::GraphIO::FileGuard.register(name, live)
+      list = [name, { 'k' => +'v' }, 1..2, :a, nil, 2.5]
+      copy = described_class.plain_copy(list)
+      expect(copy).to eq(list)
+      expect(Ractor.shareable?(copy)).to eq(true)
+      expect(copy[0].instance_variables).to eq([])
+      expect([list, list[1], list[1]['k'], live, live.tempo].map(&:frozen?)).to all(eq(false))
+    end
+
+    it 'copies Data by its members' do
+      box = MB::Sound::Plot::Graph::Box.new(title: MB::Sound::GraphIO::FileGuard.register(+'saw', live))
+      copy = described_class.plain_copy(box)
+      expect(copy).to eq(box)
+      expect(Ractor.shareable?(copy)).to eq(true)
+      expect(live).not_to be_frozen
+    end
+
+    it 'makes unit values again from their numbers, leaving what they were read from' do
+      tone = 220.hz.saw
+      range = (tone.period * 0.5)..tone.period
+      copy = described_class.plain_copy(range)
+      expect(copy).to eq(range)
+      expect(described_class.plain_copy(tone.period)).to eq(tone.period)
+      expect(described_class.plain_copy(3.n16)).to eq(3.n16)
+      expect(described_class.plain_copy(3.n16).to_s).to eq(3.n16.to_s)
+      expect(described_class.plain_copy(800.hz).frequency).to eq(800)
+      expect(described_class.plain_copy(90.degrees)).to eq(90.degrees)
+      expect(described_class.plain_copy(100.bpm)).to eq(100.bpm)
+      expect(described_class.plain_copy(7.semitones)).to eq(7.semitones)
+      expect([copy, 3.n16, 800.hz, 90.degrees].map { |x| Ractor.shareable?(described_class.plain_copy(x)) }).to all(eq(true))
+      expect(tone).not_to be_frozen
+    end
+
+    it 'refuses a live object, freezing nothing' do
+      tone = 220.hz.saw
+      [tone, [1, { a: tone }], 3.hz.lfo.seconds, 3.hz.lfo.cycles, -> { tone }, live].each do |x|
+        expect { described_class.plain_copy(x) }.to raise_error(TypeError, /not plain data/)
+      end
+      expect(tone).not_to be_frozen
+      expect(live).not_to be_frozen
+    end
+  end
 end

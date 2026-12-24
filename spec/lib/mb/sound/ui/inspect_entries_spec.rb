@@ -146,6 +146,17 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(s.knob_named(:phase)).to be_nil # (no knob :phase was made to follow)
   end
 
+  # (draw-freeze-1: a length knows what it was read from, and the frozen
+  # copy of its range froze that oscillator)
+  it 'freezes no oscillator a delay time was read from' do
+    tone = nil
+    _s, _g, es = setup(->(n) { tone = n.hz.saw; 110.hz.saw.delay(55.hz.saw.tap { |t| tone = t }.period, feedback: 0.5) })
+    time = es.find { |e| e.line&.include?('delay') && e.label.include?('time') }
+    expect(time&.param).not_to be_nil
+    expect(tone).not_to be_frozen
+    expect(Ractor.shareable?(time.param)).to eq(true)
+  end
+
   # (the maintainer, 2026-12-14, for tempo knobs: "Stepped musical values:
   # 1/64 to 1 bar, straight, dotted, triplet; one value per detent")
   it 'gives a tempo length its musical lengths as choices, one per detent' do

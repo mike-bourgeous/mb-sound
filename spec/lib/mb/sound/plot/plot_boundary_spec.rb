@@ -28,6 +28,9 @@ module PlotBoundary
     "plot.rb loads mb-sound's previews and graph walk (MB_SOUND_SIDE); mb-sound would require them itself" => [
       'mb/sound/plot.rb: require_relative plot/panels', 'mb/sound/plot.rb: require_relative plot/presets', 'mb/sound/plot.rb: require_relative plot/graph_view',
     ],
+    "copies of what a graph drawing is given (Internal.plain_copy, draw-freeze-1: nothing live may be reached by its make_shareable): a plot gem would take its String, Array, Hash, Range, and Data cases along" => [
+      'mb/sound/plot/graph.rb: Internal',
+    ],
   }.freeze
 
   def self.crossings(files = FILES) = BoundaryCheck.crossings(files, requires: REQUIRES)
