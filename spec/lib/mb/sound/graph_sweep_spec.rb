@@ -99,10 +99,10 @@ RSpec.describe('graph sweep (memcheck light)', :check_shared) do
           rescue => e
             raise e.class, "#{name} (#{planned ? 'planned' : 'unplanned'}, #{value}): #{e.message}", e.backtrace
           end
-          clean = peaks.shift
-          next if clean < 1e-6
-
-          expect(peaks).to all(be_between(clean * 0.03, clean * 30)), "#{name} (#{planned ? 'planned' : 'unplanned'}): peaks #{peaks} after a NaN and an infinity, #{clean} without"
+          loudest, last = peaks.shift
+          where = "#{name} (#{planned ? 'planned' : 'unplanned'})"
+          expect(peaks.map(&:first)).to all(be <= loudest * GraphSweep::BAD_RUN[:louder] + 1e-6), "#{where}: finite buffers reach #{peaks.map(&:first)} with a NaN and an infinity, #{loudest} without"
+          expect(peaks.map(&:last)).to all(be >= last * GraphSweep::BAD_RUN[:quieter] - 1e-6), "#{where}: ends at #{peaks.map(&:last)} after a NaN and an infinity, #{last} without"
         end
       end
     end

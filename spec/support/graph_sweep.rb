@@ -93,8 +93,11 @@ module GraphSweep
   TONE_CONTROLS = ['filter banks'].freeze
 
   # Buffers of a bad-number run, and how many at its end must be finite:
-  # every node has let go of the last bad number 0.15 s after it.
-  BAD_RUN = { size: 800, buffers: 12, finite: 3 }.freeze
+  # every node has let go of the last bad number 0.15 s after it.  No finite
+  # buffer may be louder than +louder+ times the clean run's loudest (the
+  # most measured, 2026-12-24, is 1.34), and the last ones must play at
+  # +quieter+ times the clean run's level (the least is 0.42, `ride`).
+  BAD_RUN = { size: 800, buffers: 12, finite: 3, louder: 1.5, quieter: 0.25 }.freeze
 
   # The graph of +factory+ (called +name+) given +value+ as its bad number.
   def self.bad_graph(name, factory, value)
@@ -102,25 +105,31 @@ module GraphSweep
     factory.call(BadContext.new(value, controls: !name.start_with?(*TONE_CONTROLS)))
   end
 
-  # Runs +graph+ as BAD_RUN says and returns the peak of its last buffers;
-  # raises if they hold a number that isn't finite.
+  # Runs +graph+ as BAD_RUN says and returns [the peak of every buffer that
+  # is finite on all its outputs (what a Session plays), the peak of the last
+  # ones]; raises if those hold a number that isn't finite.
   def self.recover(graph, buffers: BAD_RUN[:buffers], finite: BAD_RUN[:finite])
     live = graph.respond_to?(:outputs) ? graph.outputs.to_a : [graph]
-    peak = 0.0
+    loudest = 0.0
+    last = 0.0
     buffers.times do |i|
+      peak = 0.0
       live = live.select { |o|
         buf = o.sample(BAD_RUN[:size])
         next false if buf.nil? || buf.empty?
-        next true if i < buffers - finite
 
         bad = buf.isfinite.count_false
-        raise "still #{bad} of #{buf.length} samples not finite in buffer #{i} of #{o}" if bad > 0
+        raise "still #{bad} of #{buf.length} samples not finite in buffer #{i} of #{o}" if bad > 0 && i >= buffers - finite
 
-        peak = [peak, buf.abs.max].max
+        peak = bad > 0 ? Float::INFINITY : [peak, buf.abs.max].max
         true
       }
+      next if peak.infinite?
+
+      loudest = [loudest, peak].max
+      last = [last, peak].max if i >= buffers - finite
     end
-    peak
+    [loudest, last]
   end
 
   # Every node of +graph+ (a node or bundle).
