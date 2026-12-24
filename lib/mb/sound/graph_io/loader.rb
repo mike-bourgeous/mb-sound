@@ -1084,6 +1084,13 @@ module MB
                 raise error(node, 'turn in a set document makes a knob follow a node or another knob (turn :"pad/cutoff", 2.bars.lfo.at(400..900), turn :cut, :sweep); knob lines hold values')
               end
               MB::Sound.turn(*args)
+            when :big, :scope
+              # (format 47: a picture as it was saved, whatever is there)
+              unless args.length == (name == :big ? 2 : 1) && args[0].is_a?(Symbol) && (name == :scope || args[1].is_a?(String) || args[1] == :typed) && (kwargs.keys - %i[color]).empty?
+                raise error(node, "#{name} in a set document takes a name#{', a text,' if name == :big} and color:")
+              end
+              Stage.check_color(kwargs[:color]) if kwargs[:color]
+              Stage::Board.of(@session).put(args[0], name, text: args[1], color: kwargs[:color], declared: @document.params.keys)
             when :link
               # (format 42: knobs that follow another, as it is or across a range)
               unless args.length > 0 && args.all?(Symbol) && (args.length > 1) ^ !kwargs.empty? && kwargs.all? { |k, v| k.is_a?(String) && v.is_a?(Range) }

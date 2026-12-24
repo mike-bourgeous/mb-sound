@@ -59,17 +59,17 @@ module MB
           # is a cell and a half; a Range grows with the amount).
           def fuzz(amount = 0, reach: USUAL[:fuzz][:reach], color: USUAL[:fuzz][:color], seed: nil)
             low, high = reach.is_a?(Range) ? [reach.begin, reach.end] : [reach, reach]
-            raise ArgumentError, "fuzz reach: is a number of dots or a Range of them (got #{reach.inspect})" unless [low, high].all? { |v| v.is_a?(Numeric) && v > 0 }
+            raise ArgumentError, "fuzz reach: is a number of dots or a Range of them (got #{reach.inspect})" unless [low, high].all? { |v| v.is_a?(Numeric) && v.real? && v > 0 && v < 1e6 }
 
-            step(:fuzz, amount, reach: reach, color: Stage.check_color(color), seed: seed || Effects.new_seed)
+            step(:fuzz, amount, reach: reach, color: Stage.check_color(color), seed: check_seed(seed))
           end
 
           # Bands of rows slip sideways, some with their colors apart, in new
           # places twice a beat (once above 150 bpm).
-          def tear(amount = 0, seed: nil) = step(:tear, amount, seed: seed || Effects.new_seed)
+          def tear(amount = 0, seed: nil) = step(:tear, amount, seed: check_seed(seed))
 
           # Falls to dust: dots go out one by one and those left drift.
-          def crumble(amount = 0, seed: nil) = step(:crumble, amount, seed: seed || Effects.new_seed)
+          def crumble(amount = 0, seed: nil) = step(:crumble, amount, seed: check_seed(seed))
 
           # Comes back +time+ later (an eighth; at most 2 seconds), a little
           # fainter and warmer each time.  Shows on what moves: the echo of a
@@ -114,6 +114,13 @@ module MB
 
           private
 
+          def check_seed(seed)
+            return Effects.new_seed if seed.nil?
+            raise ArgumentError, "seed: is a whole number (got #{seed.inspect})" unless seed.is_a?(Integer)
+
+            seed
+          end
+
           def step(name, amount, **options)
             if amount.is_a?(GraphNode)
               raise ArgumentError, "#{name} takes the number it starts at; a node moves it from outside: wire :\"title/#{name}\", #{amount.respond_to?(:to_ruby) ? '...' : amount}, 1"
@@ -143,10 +150,12 @@ module MB
           public_send(step.name, pic, amount, moment, memory, step.options)
         end
 
+        def seed_of(o) = o[:seed] & 0xffffffff
+
         def fuzz(pic, amount, moment, memory, o)
           out = room(memory, pic)
           low, high = o[:reach].is_a?(Range) ? [o[:reach].begin, o[:reach].end] : [o[:reach], o[:reach]]
-          Kernels.light_fuzz(out.light, pic.light, amount, (low + (high - low) * amount).to_f, o[:seed], (moment.beat * 10).floor, Stage.rgb(o[:color]))
+          Kernels.light_fuzz(out.light, pic.light, amount, (low + (high - low) * amount).to_f, seed_of(o), (moment.beat * 10).floor, Stage.rgb(o[:color]))
           out
         end
 
@@ -161,7 +170,7 @@ module MB
           y = 0
           band = 0
           while y < pic.height
-            a, b, c, d = Array.new(4) { |k| LightRuby.draw01(o[:seed], band * 4 + k, turn) }
+            a, b, c, d = Array.new(4) { |k| LightRuby.draw01(seed_of(o), band * 4 + k, turn) }
             h = 3 + (a * 12).floor
             slip = b * 2 - 1
             if slip.abs > 0.35 && y < pic.height
@@ -176,7 +185,7 @@ module MB
 
         def crumble(pic, amount, _moment, memory, o)
           out = room(memory, pic)
-          Kernels.light_crumble(out.light, pic.light, amount, o[:seed])
+          Kernels.light_crumble(out.light, pic.light, amount, seed_of(o))
           out
         end
 

@@ -137,6 +137,8 @@ module MB
           h, w = pair(out, light)
           raise ArgumentError, 'The reach is a positive number of dots' unless reach > 0
 
+          return nil if light.empty?
+
           out[true, true, true] = light
           d = distances(light, w, h)
           h.times do |y|
@@ -178,6 +180,8 @@ module MB
         # +light+ falling to dust as +gone+ goes from 0 to 1, into +out+.
         def crumble(out, light, gone, seed)
           h, w = pair(out, light)
+          return nil if light.empty?
+
           gone = unit(gone.to_f)
           out.fill(0)
           keep = 1.0 - 0.72 * gone

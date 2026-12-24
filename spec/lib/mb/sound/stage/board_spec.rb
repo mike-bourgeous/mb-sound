@@ -143,6 +143,33 @@ RSpec.describe MB::Sound::Stage::Board do
     [a, b].each { |s| s&.close }
   end
 
+  it 'loads as it was over a picture of the same name' do
+    a = played { |s| on(s) { big :title, 'New'; scope :wave; fx :wave, ->(pic) { pic.fuzz(0.1, seed: 2) }; turn :"wave/fuzz", 0.7 } }
+    a.process_buffer
+    text = MB::Sound::GraphIO.dump(a.arrangement)
+    b = played { |s| on(s) { big :title, 'Old', color: :warn; fx :title, ->(pic) { pic.fuzz(0.5) }; big :wave, 'a word' } }
+    MB::Sound::GraphIO.load(text, session: b)
+    2.times { b.process_buffer }
+    expect(described_class.of(b).elements).to eq(described_class.of(a).elements)
+    expect(b.knobs.keys).to match_array(a.knobs.keys)
+    expect(b.knob_named(:"wave/fuzz").value).to be_within(1e-6).of(0.7)
+  ensure
+    [a, b].each { |s| s&.close }
+  end
+
+  it 'turns an effect whose number was typed anew, and leaves the others where they are' do
+    on do
+      big :title, 'Hello'
+      fx :title, ->(pic) { pic.fuzz(0.1, seed: 1).tear(0.2, seed: 1) }
+      turn :"title/tear", 0.9
+      fx :title, ->(pic) { pic.fuzz(0.6, seed: 1).tear(0.2, seed: 1) }
+    end
+    board.tick(0.0)
+    board.tick(0.2)
+    expect(%i[fuzz tear].map { |w| board.value(title, w).round(5) }).to eq([0.6, 0.9])
+    expect { on { fx :title, ->(pic) { pic.fuzz(seed: 0.5) } } }.to raise_error(ArgumentError, /whole number/)
+  end
+
   it 'reads only effects from a set\'s fx line' do
     b = played
     ['fx :title, ->(pic) { pic.fuzz(0.1).instance_eval }', 'fx :title, ->(pic) { exit }', 'fx :title, :hall', 'fx :none, ->(pic) { pic.fuzz(0.1) }'].each do |line|

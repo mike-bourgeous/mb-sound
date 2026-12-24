@@ -45,7 +45,7 @@ module MB
           @blank = false
           @grids = [nil, nil]
           @run = nil
-          @started = [] # (players that slides started, still wanted)
+          @owners = {} # (players that slides started => the stay, a Run, that plays them)
           @lock = Mutex.new
           @picture_lock = Mutex.new
         end
@@ -106,21 +106,31 @@ module MB
           @leaving = true
         end
 
-        # Makes +names+ what the slides play, stopping at the next bar what
-        # they started before.
-        def playing(names, keep:)
-          gone = @lock.synchronize {
-            old = @started
-            @started = keep ? old | names : names
-            old - @started
+        # Notes that +run+ (a stay on a slide) started +names+: they are its
+        # until another stay starts them.  One that comes after its slide was
+        # left stops at once.
+        def started(run, names)
+          late = @lock.synchronize {
+            mine = names.reject { |n| run.left? && @owners[n] && !@owners[n].equal?(run) }
+            next mine if run.left?
+
+            mine.each { |n| @owners[n] = run }
+            []
           }
-          stop(gone, on: :bar)
+          stop(late)
         end
 
-        # Stops +names+, which a slide that was left started too late, unless
-        # the slide shown plays them.
-        def late(names)
-          stop(@lock.synchronize { names - @started })
+        # Stay +run+'s lines ended (or raised): what other slides started
+        # stops at the next bar, or is this one's with +keep+.
+        def settled(run, keep:)
+          gone = @lock.synchronize {
+            next [] if run.left?
+
+            others = @owners.reject { |_, r| r.equal?(run) }.keys
+            keep ? others.each { |n| @owners[n] = run } : others.each { |n| @owners.delete(n) }
+            keep ? [] : others
+          }
+          stop(gone, on: :bar)
         end
 
         # Runs the block, which changes the picture, by itself.
@@ -143,7 +153,18 @@ module MB
           return grid.tap(&:clear) if @blank
 
           @painter ||= Painter.new(@board)
-          @painter.paint(columns, rows, @board.tick(@clock.call), @feed&.take&.long_scope).draw(grid)
+          moment = guarded { @board.tick(@clock.call) } || @board.moment
+          guarded { @painter.paint(columns, rows, moment, @feed&.take&.long_scope) }&.draw(grid) || grid.tap(&:clear)
+        end
+
+        # The block's value, or nil where it raised: said once a slide, so that
+        # a picture that can't be drawn neither ends the show nor fills its log.
+        def guarded
+          yield
+        rescue StandardError => e
+          failed(@deck.slides[@at].name, e) unless (@said ||= {})[[@at, e.class, e.message]]
+          @said[[@at, e.class, e.message]] = true
+          nil
         end
 
         # Notes that slide +name+'s lines raised +error+.
@@ -198,7 +219,6 @@ module MB
             @clock = clock
             @left = false
             @up = false
-            @started = []
           end
 
           # True once its lines have put up what they show (they may be typing).
@@ -206,13 +226,14 @@ module MB
 
           def start
             @thread = Thread.new do
+              @thread = Thread.current # (its lines may run before Thread.new returns)
               Thread.current.report_on_exception = false
               Session.with_context(session: @session) { play }
             rescue Exception => e # rubocop:disable Lint/RescueException (a SystemStackError or an exit in a slide must not end the show)
               @show.failed(@slide.name, e) unless e.is_a?(Left)
             ensure
               @up = true
-              @show.late(@started) if @left
+              @show.settled(self, keep: @slide.keep)
             end
             @thread.name = "slide #{@slide.name}"
           end
@@ -244,7 +265,8 @@ module MB
             raise Left if @left
 
             result, changes = @session.unkept_command(&)
-            @started |= changes.select(&:starts).map(&:subject).grep(Symbol)
+            names = changes.select(&:starts).map(&:subject).grep(Symbol)
+            @show.started(self, names) unless names.empty?
             result
           end
 
@@ -273,7 +295,6 @@ module MB
             # (nothing of the slide before stays: a slide says all it shows)
             word(:big) { @board.clear }
             Words.new(self, @slide.home).instance_exec(&@slide.block)
-            @show.playing(@started, keep: @slide.keep) unless @left
           end
         end
 
@@ -281,8 +302,8 @@ module MB
         # methods of where the deck was written, and `type`.
         class Words < BasicObject
           def initialize(run, home)
-            @run = run
-            @home = home
+            @__run = run # (names no slide's own variable has)
+            @__home = home
           end
 
           # Shows the block's code in large letters as if typed, then runs it.
@@ -290,24 +311,27 @@ module MB
           def type(**knobs, &block)
             ::Kernel.raise ::ArgumentError, 'type takes the lines to type (type { bg :a, C2.saw })' unless block
 
-            @run.type(Deck.code_of(block, :type), { y: 22 }.merge(knobs), -> { instance_exec(&block) })
+            @__run.type(Deck.code_of(block, :type), { y: 22 }.merge(knobs), -> { instance_exec(&block) })
           end
 
           # `ui :tiles` in a slide ends the show there and opens the screen.
           def ui(...)
             args = ->(&go) { go.call(...) }
-            @run.leave_and { args.call { |*a, **o| ::MB::Sound.ui(*a, **o) } }
+            @__run.leave_and { args.call { |*a, **o| ::MB::Sound.ui(*a, **o) } }
           end
 
           def method_missing(name, ...)
             if ::MB::Sound.respond_to?(name)
-              @run.word(name) { ::MB::Sound.public_send(name, ...) }
+              @__run.word(name) { ::MB::Sound.public_send(name, ...) }
             else
-              @home.__send__(name, ...)
+              @__home.__send__(name, ...)
             end
           end
 
-          def respond_to_missing?(name, _private = false) = ::MB::Sound.respond_to?(name) || @home.respond_to?(name, true)
+          # (Kernel's own: it takes only a literal block)
+          define_method(:lambda, ::Kernel.instance_method(:lambda))
+
+          def respond_to_missing?(name, _private = false) = ::MB::Sound.respond_to?(name) || @__home.respond_to?(name, true)
         end
 
         # Seconds +code+ takes to type.

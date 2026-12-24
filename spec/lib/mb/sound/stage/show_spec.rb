@@ -104,6 +104,62 @@ RSpec.describe MB::Sound::Stage::Show do
     expect(session.playing_after_queue?(:a)).to be(false)
   end
 
+  it 'goes on past a picture that can\'t be drawn, saying so once' do
+    s = show(deck {
+      slide(:nan) { big :t, "a\xFFb"; wire :"t/size", 100.hz.sine.proc { |d| d * Float::NAN }, 1 }
+      slide(:boom) { big :t, 'x' }
+      slide(:good) { big :t, 'Good' }
+    })
+    s.go(0)
+    settle(s)
+    expect(s.frame(60, 12).to_text(:none).strip).not_to be_empty
+    s.go(1)
+    settle(s)
+    calls = 0
+    allow(MB::Sound::Stage::Letters).to receive(:cover).and_wrap_original { |m, *a| a[0] == 'x' ? (calls += 1; raise 'boom') : m.call(*a) }
+    3.times { expect(s.frame(60, 12).to_text(:none).strip).to be_empty }
+    expect(calls).to eq(3)
+    expect(s.log.string.scan('boom').length).to eq(2) # (the slide's name and the error, once)
+    s.go(2)
+    settle(s)
+    expect(s.frame(60, 12).to_text(:none).strip).not_to be_empty
+  end
+
+  it 'stops what a slide started though it raised or never ended, and keeps what a slide come back to started again' do
+    gate = Thread::Queue.new
+    s = show(deck {
+      slide(:a) { bg :a, 110.hz.sine.at(-20.db); gate.pop }
+      slide(:b) { bg :b, 110.hz.sine.at(-20.db); raise 'oops' }
+      slide(:c) { big :title, 'Quiet' }
+    })
+    run = -> { s.instance_variable_get(:@run) }
+    playing = -> { %i[a b].select { |n| session.playing_after_queue?(n) } }
+    s.go(0)
+    first = run.()
+    sleep 0.005 until playing.() == [:a]
+    s.go(1)
+    settle(s)
+    expect(playing.()).to eq([:b])
+    s.go(0)
+    second = run.()
+    sleep 0.005 until playing.().include?(:a)
+    2.times { gate << 1 }
+    [first, second].each { |r| r.join(10) }
+    200.times { session.process_buffer }
+    expect(playing.()).to eq([:a])
+    s.go(2)
+    settle(s)
+    expect(playing.()).to eq([])
+  end
+
+  it 'takes a lambda in a slide' do
+    s = show(deck { slide(:a) { f = lambda { |x| x * 2 }; big :title, 'ab' * f.(2) } })
+    s.go(0)
+    settle(s)
+    expect(s.log.string).to eq('')
+    expect(board.elements[:title].text).to eq('abababab')
+  end
+
   it 'leaves no undo steps, and the stage and output as they were' do
     MB::Sound::Session.with_context(session: session) do
       MB::Sound.big(:title, 'Mine', y: 12)

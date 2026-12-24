@@ -79,7 +79,7 @@ module MB
           text = if File.file?(file.to_s) then File.read(file)
                  elsif defined?(::Pry) && file == '(pry)' then ::Pry.line_buffer.drop(1).join
                  end
-          raise ArgumentError, "#{word} can't read its code (from #{file}): write the deck in a file and `load` it" if text.nil?
+          raise ArgumentError, "#{word} can't read its code (from #{file}): write the deck in a file that starts with require 'mb/sound/dsl', and `load` it" if text.nil?
 
           found = nil
           walk = ->(n) {

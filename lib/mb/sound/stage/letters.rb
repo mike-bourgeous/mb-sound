@@ -20,10 +20,12 @@ module MB
         WEIGHT = 0.27
         EDGE = 3.2
 
-        # The most covers kept (a size that moves makes a few hundred).
-        KEPT = 1500
+        # The most dots kept in covers, 4 bytes each: every letter of a few
+        # sizes, or a size that moves for a while.
+        KEPT = 6_000_000
 
         @covers = {}
+        @kept = 0
 
         class << self
           # The light of +char+ in +w+ x +h+ dots: an SFloat [h, w] of 0..1,
@@ -31,7 +33,8 @@ module MB
           def cover(char, w, h)
             key = [char, w, h].freeze
             @covers[key] ||= begin
-              @covers = {} if @covers.length >= KEPT
+              @covers, @kept = {}, 0 if @kept + w * h > KEPT
+              @kept += w * h
               draw(char, w, h).freeze
             end
           end
@@ -162,6 +165,13 @@ module MB
         c = color.is_a?(Array) ? color : MB::Term::Themes.rgb(color)
         c = MB::Term::ANSI.xterm(c) if c.is_a?(Integer)
         (c || [208, 208, 208]).map { |v| v / 255.0 }
+      end
+
+      # A frozen copy of +str+ that can be drawn and saved: UTF-8, with ? for
+      # bytes that aren't.
+      def self.text(str)
+        s = str.encoding == Encoding::BINARY ? str.dup.force_encoding(Encoding::UTF_8) : str.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: '?')
+        s.scrub('?').freeze
       end
 
       # +c+ if .rgb takes it, else an ArgumentError.

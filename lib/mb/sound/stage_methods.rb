@@ -78,9 +78,12 @@ module MB
         raise ArgumentError, 'a screen is up: `ui off` first, then deck' if UI.screen || UI.tiles&.hidden?
 
         show = Stage::Show.new(d, Session.current, from: from)
-        after = show.run
-        said = show.log.string.lines
-        puts "\e[2mdeck #{name.inspect}, while it was up:\e[0m", said.last(20) unless said.empty?
+        begin
+          after = show.run
+        ensure
+          said = show.log.string.lines
+          puts "\e[2mdeck #{name.inspect}, while it was up:\e[0m", said.last(20) unless said.empty?
+        end
         after&.call
         d
       rescue ArgumentError => e
@@ -99,7 +102,7 @@ module MB
         raise ArgumentError, "big takes a text, or :typed for the line run last (got #{text.inspect})" unless text.nil? || text.is_a?(String) || text == :typed
 
         Stage.check_color(color) if color
-        board.put(name, kind, text: text.is_a?(String) ? text.dup.freeze : text, color: color, knobs: knobs)
+        board.put(name, kind, text: text.is_a?(String) ? Stage.text(text) : text, color: color, knobs: knobs)
       rescue ArgumentError => e
         MB::Sound.live_error(e)
       end

@@ -28,11 +28,17 @@ module MB
         # Puts element +name+ on the stage, or changes the one there: what
         # isn't given stays.  +knobs+ ({ x: 10 }) are its knobs' values.
         # Returns the Element (nil if the name is another thing's).
-        def put(name, kind, text: nil, color: nil, fx: nil, knobs: {})
+        #
+        # +declared+ (a set's knob names, as it loads) makes it as if new: the
+        # color and effects of one there already go, and the knobs only if the
+        # set has no line for them.
+        def put(name, kind, text: nil, color: nil, fx: nil, knobs: {}, declared: nil)
           raise ArgumentError, "a picture's name is a Symbol (got #{name.inspect})" unless name.is_a?(Symbol)
           raise ArgumentError, "a picture's name is a plain one, without / or > (got #{name.inspect})" if name.name.match?(%r{[/>]})
 
           old = @elements[name]
+          was = old
+          old = nil if declared
           raise ArgumentError, "#{name.inspect} is a #{old.kind}; take it off first (#{old.kind} #{name.inspect}, :off)" if old && old.kind != kind
 
           new = Element.new(name: name, kind: kind, text: text || old&.text, color: color || old&.color || Element::COLORS.fetch(kind), fx: fx || old&.fx || Effects::Chain.new)
@@ -53,7 +59,12 @@ module MB
             @session.note_made_knobs(made)
             knobs.each { |word, v| @session.turn(new.knob(word), v) unless made.include?(new.knob(word)) }
             # (an effect taken out of the chain takes its knob along)
-            drop_knobs(old.knobs.keys - new.knobs.keys, old) if old
+            drop_knobs((was.knobs.keys - new.knobs.keys).reject { |w| declared&.include?(was.knob(w)) }, was) if was
+            # (an amount typed anew turns its knob)
+            old&.fx&.words&.zip(old.fx.steps)&.each do |word, step|
+              amount = new.fx.words.index(word)&.then { |i| new.fx.steps[i].amount }
+              @session.turn(new.knob(word), amount) if amount && amount != step.amount
+            end
           }
           new
         end
@@ -114,7 +125,8 @@ module MB
         # The value of element +e+'s knob +word+ now, its cables included.
         def value(e, word)
           k = @session.knob_named(e.knob(word))
-          k ? k.heard : e.knobs.dig(word, 0)
+          v = k&.heard
+          v&.finite? ? v : e.knobs.dig(word, 0) # (a cable may give NaN)
         end
 
         # Lets the knobs move while nothing plays, and returns the Moment to
