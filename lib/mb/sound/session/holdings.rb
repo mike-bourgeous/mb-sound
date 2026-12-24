@@ -123,7 +123,7 @@ module MB
         # --- knobs and cables -----------------------------------------------
 
         def knobs
-          @session.knobs.filter_map { |n, k| [n.to_s, knob(k)] if !@amounts.key?(k) && ours?(n) && !unbuilt?(k) }.to_h
+          @session.knobs.filter_map { |n, k| [n.to_s, knob(k)] if !@amounts.key?(k) && ours?(n) && !unbuilt?(k) && !(k.cell && alone?(@arrangement.tracks[@session.whose(n)])) }.to_h
         end
 
         # True for a number of a kit's voice as its code has it: another
@@ -222,8 +222,14 @@ module MB
           }.to_h
         end
 
+        # True where +tr+'s clip plays without a sound of the track's own
+        # (`track :bass, seq(...)` typed over an instrument's track, whose
+        # numbers the Session has aside).
+        def alone?(tr) = !tr.nil? && tr.patch.nil? && (tr.graph.is_a?(Sequence::Clip) || tr.graph.is_a?(Sequence::Kit))
+
         def own_clip(tr)
           c = tr.clip
+          c = tr.graph if alone?(tr)
           return nil unless c.is_a?(Sequence::Clip) || c.is_a?(Sequence::Kit)
 
           tr.clocked&.each { |src, view| return src if view.equal?(c) }
@@ -244,7 +250,7 @@ module MB
         # the calls that made its nodes.
         def sounds
           @arrangement.tracks.filter_map { |name, tr|
-            next if @without.include?(name)
+            next if @without.include?(name) || alone?(tr)
 
             c = @session.container?(name)
             entry = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)

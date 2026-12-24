@@ -242,6 +242,15 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     MB::Sound.live = false
   end
 
+  it "finds nothing where a clip was typed over an instrument's track" do
+    s = quietly { set("track :bass, L.inst.supersaw, seq(C3, E3).n8.loop\nbg :bass") }
+    quietly { run(s, 'track :bass, seq(D3, F3).n8.loop') }
+    20.times { s.process_buffer }
+    expect(read_back(s)).to eq([])
+    expect(File.read(tmp_path('gig.mbg.rb'))).to match(/^track :bass, seq\(D3, F3/)
+    expect(read_back(s) { |text| text.sub('seq(D3, F3', 'seq(D3, G3') }).to include(/\Atrack :bass's clip comes back/)
+  end
+
   # Every library instrument and kit, and every genre's set, some of their
   # numbers turned while they play.
   # Known: a modeled kit's snare names a number otherwise as it loads
