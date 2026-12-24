@@ -27,6 +27,24 @@ RSpec.describe(MB::Sound::Session::Name) do
     expect(described_class.cued(:"pad/cue")).to eq(:pad)
   end
 
+  it 'cuts names given as text' do
+    n = described_class
+    expect(n.split(:"lead/lp4/cutoff")).to eq(%w[lead lp4/cutoff])
+    expect(n.split(:lead)).to eq(['lead', nil])
+    expect(n.cut(:"lead/lp4/cutoff")).to eq(%w[lead/lp4 cutoff])
+    expect(n.cut(:lead)).to eq(['', 'lead'])
+    expect([n.under?(:"lead/cutoff", :lead), n.under?(:"leader/cutoff", :lead), n.under?(:lead, :lead)]).to eq([true, false, false])
+    expect(n.below(:"lead/lp4/cutoff", :lead)).to eq('lp4/cutoff')
+    expect(n.moved('a/env/attack', 'a/env', 'b/amp')).to eq('b/amp/attack')
+    expect(n.moved('a/envelope', 'a/env', 'b')).to eq('a/envelope')
+    expect(n.beginning('a/b/c') { |h| h == 'a' }).to eq(['a', '/b/c'])
+    expect(n.beginning('a/b/c') { false }).to be_nil
+    expect([n.numbered('lp4', 0), n.numbered('lp4', 2), n.word('lp4[2]'), n.number('lp4[2]'), n.number('lp4')]).to eq(['lp4', 'lp4[2]', 'lp4', 2, 0])
+    expect([n.cable_of('cutoff/lfo.amount'), n.cable_of('mix/saw.level'), n.cable_of('cutoff')]).to eq(['cutoff/lfo', 'mix/saw', nil])
+    expect(n.cable_leaf('env.amount')).to eq(%w[env amount])
+    expect([n.typed('lead/cutoff'), n.typed('Keyboard'), n.typed(:x)]).to eq([:"lead/cutoff", 'Keyboard', :x])
+  end
+
   # s-names (omnibus17): names like :"bass/cutoff" were split by hand in
   # about 12 places, and the Session layer knew the Arrangement's /live
   # rule; every site goes through Session::Name now.  New hand parsing or
