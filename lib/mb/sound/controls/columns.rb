@@ -32,7 +32,7 @@ module MB
           # "lead AMP ENV: 1 env/attack, ... 5 attack, 6 decay, ..." for
           # people: the knobs by their names on the track.
           def to_s
-            list = names.each_with_index.filter_map { |n, i| "#{i + 1} #{n.to_s.delete_prefix("#{track}/")}" if n }
+            list = names.each_with_index.filter_map { |n, i| "#{i + 1} #{Session::Name.below(n, track)}" if n }
             "#{track} #{title}: #{list.empty? ? 'nothing' : list.join(', ')}"
           end
         end

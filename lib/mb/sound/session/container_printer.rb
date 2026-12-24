@@ -21,7 +21,7 @@ module MB
           return player_ruby(root) unless @session.arrangement.tracks.key?(@name)
 
           panel = panel_knobs
-          leaf = ->(k) { k.name.to_s.delete_prefix("#{@name}/") }
+          leaf = ->(k) { Name.below(k.name, @name) }
           all = Container.walk(nodes)
           knob_nodes = {}.compare_by_identity
           all.each { |n|
@@ -62,7 +62,7 @@ module MB
         # parameter is under it.
         def section_ruby(rel)
           rel = Container.normal(rel).to_s
-          list = entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rel}/") }.uniq(&:knob)
+          list = entries.values.select { |e| e.knob && Name.under?(e.path, rel) }.uniq(&:knob)
           return nil if list.empty?
 
           turns = list.map { |e| "turn #{Name.join(@name, e.path).inspect}, #{e.knob.typed_text}" }
@@ -179,8 +179,8 @@ module MB
           # (and the instrument's params nothing declared reads: a build
           # knob such as the init voice's sync)
           all.each_value do |k|
-            leaf = k.name.to_s.delete_prefix("#{@name}/")
-            next if leaf == k.name.to_s || leaf.include?('/') || mine.include?(k)
+            leaf = Name.below(k.name, @name)
+            next if leaf == k.name.to_s || Name.path?(leaf) || mine.include?(k)
             next if Arrangement::TrackKnobs.written_value(k).nil?
             panel_cell(k)
             mine << k
@@ -236,7 +236,7 @@ module MB
             return c if section.is_a?(GraphNode::BuilderSection) && c.name != section.word
             o = section
           end
-          return c unless o.is_a?(GraphNode::Declared) && o.container_path&.to_s&.start_with?("#{@name}/")
+          return c unless o.is_a?(GraphNode::Declared) && Name.under?(o.container_path, @name)
 
           args = c.args.dup
           kwargs = c.kwargs.dup
@@ -423,7 +423,7 @@ module MB
           return false if o.is_a?(GraphNode::MapNode) && !(o.arithmetic? && o.curve == :linear) && o.spelling != :ops
           f = final_of(o)
           f[0].instance_variable_get(:@slot_cells)&.any? { |_, m| m[0].cell&.container.equal?(self) } ||
-            [f[0], o].any? { |n| n.is_a?(GraphNode::Declared) && n.container_path&.to_s&.start_with?("#{@name}/") }
+            [f[0], o].any? { |n| n.is_a?(GraphNode::Declared) && Name.under?(n.container_path, @name) }
         end
 
         # The node +o+'s numbers went into (a strip it is a wire of, the map

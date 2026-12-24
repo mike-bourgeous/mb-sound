@@ -136,7 +136,7 @@ module MB
         # True for a voice's setting +s+ (value +x+) that is a path into its
         # graph (see .inner_paths): a Hash, or a cable's or level's leaf.
         def inner_setting?(s, x)
-          x.is_a?(Hash) || s.to_s.include?('.')
+          x.is_a?(Hash) || !MB::Sound::Session::Name.cable_leaf(s).last.nil?
         end
 
         # +source+ with +entry+'s given transpose applied (the notes go to

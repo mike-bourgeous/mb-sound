@@ -494,7 +494,7 @@ module MB
         # returned.  Nothing for unnamed players, outside a Session, or for
         # names with a "/" (CUE's :"acid/cue").
         def follow_params(session, name, nodes)
-          return {} unless session && name.is_a?(Symbol) && !name.to_s.include?('/')
+          return {} unless session && name.is_a?(Symbol) && !Session::Name.path?(name)
           found = Array(nodes).flat_map { |n| n.respond_to?(:graph) ? [n, *n.graph] : [n] }
           docs = found.grep(GraphNode::Constant).filter_map(&:param_of).uniq(&:object_id) # (also inside other nodes: preset(...).at(-6.db))
           return {} if docs.empty?
@@ -713,8 +713,7 @@ module MB
         # .restore_noted: part of the sound a refused line or an undo puts
         # back (Session::Container#sound_state).
         def noted(session, name)
-          prefix = "#{name}/"
-          session.knobs.each_value.select { |k| k.name.to_s.start_with?(prefix) }.to_h { |k| [k, [written_values[k], preset_values[k]]] }.compare_by_identity
+          session.knobs.each_value.select { |k| Session::Name.under?(k.name, name) }.to_h { |k| [k, [written_values[k], preset_values[k]]] }.compare_by_identity
         end
 
         # Puts back +notes+ (.noted).

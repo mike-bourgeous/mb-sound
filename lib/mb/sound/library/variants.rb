@@ -194,7 +194,7 @@ module MB
             cell = k.cell or next
             next unless cell.container.equal?(c)
 
-            leaf = k.name.to_s.delete_prefix("#{name}/")
+            leaf = MB::Sound::Session::Name.below(k.name, name)
             case cell.kind
             when :panel
               pname = by_knob[k.name] or next
@@ -225,7 +225,7 @@ module MB
           return nil if settings.empty? && own.empty? && entry.given.empty?
 
           nest = own
-          settings.sort_by { |p, _| p.count('/') }.each do |path, v|
+          settings.sort_by { |p, _| MB::Sound::Session::Name.depth(p) }.each do |path, v|
             *nodes, leaf = MB::Sound::Session::Name[path.to_sym].parts
             h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym] : {} }
             h[leaf.to_sym] = number_text(v)

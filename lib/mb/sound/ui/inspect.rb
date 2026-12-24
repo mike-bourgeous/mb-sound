@@ -1291,7 +1291,7 @@ module MB
             n.params.values.each_key do |name|
               # (and since live knobs M3b a sum's levels on the accent and
               # the accent sweep: `acc * 0.36 + sweep * 0.112 + 0.55`)
-              out[name] = 'moves only accented notes; the clip has none'.freeze if name.to_s.match?(/(\A|\/)accent(_sweep)?(\[\d+\])?\.(amount|level)\z/)
+              out[name] = 'moves only accented notes; the clip has none'.freeze if %w[accent accent_sweep].include?((c = Session::Name.cable_of(name)) && Session::Name.word(Session::Name.cut(c).last))
             end
           end
           out.freeze

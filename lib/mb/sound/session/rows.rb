@@ -113,41 +113,6 @@ module MB
           c
         end
 
-        # The send whose row is called +name+ (:"keys>verb"), or nil.
-        def send_named(name)
-          return nil unless name.is_a?(Symbol) && name.name.include?('>')
-
-          @mutex.synchronize { @routes.each_value { |r| r.sends.each { |row| return row if !row.ends && Name.send_knob(row.from, row.to) == name } } }
-          nil
-        end
-
-        # Where a line that waits makes a send called +name+: [its Change, the
-        # player, the bus], or nil.
-        def send_coming(name)
-          return nil unless name.is_a?(Symbol) && name.name.include?('>')
-
-          waiting_routes.reverse_each do |c, plan|
-            plan.sends&.each { |bus, (level, _)| return [c, plan.name, bus] if level && level != :keep && Name.send_knob(plan.name, bus) == name }
-          end
-          nil
-        end
-
-        # True if +name+ is a send there is, or one a line that waits makes.
-        def send_name?(name) = !!(send_named(name) || send_coming(name))
-
-        # Whose +name+ is (Name#whose), a send's only where there is that send.
-        def whose(name)
-          nm = Name[name]
-          on_send?(nm) ? nm.whose : nm.owner
-        end
-
-        # True if +name+ (or a Name) is a send there is, or what is on one
-        # (:"keys>verb/lfo").
-        def on_send?(name)
-          nm = Name[name]
-          !nm.send_to.nil? && send_name?(nm.parts.first.to_sym)
-        end
-
         # The sends there are, by name, those muted alone with +muted+.
         def send_names(muted: false)
           @mutex.synchronize { @routes.values.flat_map(&:kept_sends) }.select { |row| !muted || row.muted? }.map { |row| Name.send_knob(row.from, row.to) }

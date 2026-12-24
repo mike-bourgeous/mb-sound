@@ -452,7 +452,7 @@ module MB
             legacy_osc_levels if @legacy_paths
             # (the track line may have given the lines to a sound of its own)
             @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }
-            @knob_nodes.each_key { |n| (k = @session.knob_named(n)) && @knob_nodes[n] = [k] }
+            @knob_nodes.each_key { |n| (k = @session.knob_called(n)) && @knob_nodes[n] = [k] }
             whole = true
           ensure
             @session.lines_done!(failed: !whole)
@@ -535,8 +535,7 @@ module MB
             arg = s.arguments&.arguments&.first
             next unless arg.is_a?(Prism::SymbolNode)
 
-            prefix = "#{arg.unescaped}/"
-            cells = names.select { |n| n.start_with?(prefix) && n.delete_prefix(prefix).include?('/') }
+            cells = names.select { |n| Session::Name.under?(n, arg.unescaped) && Session::Name.path?(Session::Name.below(n, arg.unescaped)) }
             next if cells.empty?
             c = definitions ? @session.container_track(arg.unescaped) : @session.container_track!(arg.unescaped)
             # (each line's `written:`, the code's number it was saved
@@ -971,7 +970,7 @@ module MB
         # defines, where that track's sound has it already, waits for the track
         # line (Session::Sounds#line_knob).
         def session_knob(name, value, opts)
-          k = if @own_tracks&.include?(@session.sound_owner(name)) && @session.knob_named(name)&.sound then @session.line_knob(name, value, **opts)
+          k = if @own_tracks&.include?(@session.sound_owner(name)) && @session.knob_called(name)&.sound then @session.line_knob(name, value, **opts)
               else @session.redefine_knob(name, value, **opts)
               end
           raise LoadError.new("#{@label}: knob #{name} can't be made (its name is taken in the session)", path: @path) unless k
@@ -1128,9 +1127,9 @@ module MB
         # has no knob now): that line is said and left out, as a `knob` line
         # for such a path is, and the rest of the set loads.
         def gone_path?(name, path)
-          return false unless %i[turn wire assign].include?(name) && path.is_a?(Symbol) && path.to_s.include?('/')
+          return false unless %i[turn wire assign].include?(name) && path.is_a?(Symbol) && Session::Name.path?(path)
           c = @session.container?(Session::Name[path].owner.to_sym) or return false
-          @session.knob_named(path).nil? && c.entry(path)&.knob.nil?
+          @session.knob_called(path).nil? && c.entry(path)&.knob.nil?
         end
 
         # True for a line about a send that isn't there: a set saved by a test
@@ -1175,7 +1174,7 @@ module MB
         # in a script too: one cable is no reason to refuse a song.  The set says a knob's cables: those the
         # session had on it go as the first is wired (a set loaded again).
         def cable_command(node, name, args, kwargs)
-          unless kwargs.except(:curve).empty? && (name == :wire || (args.any? && args.all? { |a| a.is_a?(Symbol) && a.to_s.include?('/') }))
+          unless kwargs.except(:curve).empty? && (name == :wire || (args.any? && args.all? { |a| a.is_a?(Symbol) && Session::Name.path?(a) }))
             raise error(node, "#{name} in a set document is about a live cable (wire :\"lead/cutoff\", 3.hz.lfo, 1.oct; mute :\"lead/cutoff/lfo\")")
           end
 
@@ -1238,8 +1237,8 @@ module MB
                     h[Session::Name[lv[0]].leaf.to_sym] = 1.0 - x
                     h[Session::Name[lv[1]].leaf.to_sym] = x
                   else
-                    h[full == Session::Name.join(k, p) ? p : full.to_s.delete_prefix("#{k}/").to_sym] = x
-                    twin_paths(full).each { |t| h[t.to_s.delete_prefix("#{k}/").to_sym] = x }
+                    h[full == Session::Name.join(k, p) ? p : Session::Name.below(full, k).to_sym] = x
+                    twin_paths(full).each { |t| h[Session::Name.below(t, k).to_sym] = x }
                   end
                 end
                 out[k] = h
@@ -1267,7 +1266,7 @@ module MB
         # Lists path +p+ of an old set, given +value+, if it names nothing now
         # (Session::Container#gone?).
         def gone_path(p, value)
-          return false unless p.to_s.include?('/')
+          return false unless Session::Name.path?(p)
           c = @session.container?(Session::Name[p].owner.to_sym)
           return false unless c&.legacy? && c.gone?(p)
           c.not_placed!(p, value.is_a?(Numeric) ? GraphNode::Knob.number(value) : (value.is_a?(String) ? value : 'line'), (value if value.is_a?(Numeric)))
@@ -1277,7 +1276,7 @@ module MB
         # Inner path +p+ (a Symbol) of a set before format 37 as its route
         # now (Session::Container#translate); anything else as it is.
         def legacy_path(p)
-          return p unless p.is_a?(Symbol) && p.to_s.include?('/')
+          return p unless p.is_a?(Symbol) && Session::Name.path?(p)
           c = @session.container?(Session::Name[p].owner.to_sym)
           unless c&.legacy?
             now = c&.current(c.relative(p))
@@ -1293,7 +1292,7 @@ module MB
         # set: the second synth's in a track, which has its own now
         # (Session::Container#twins).
         def twin_paths(p)
-          return [] unless @old_routes && p.is_a?(Symbol) && p.to_s.include?('/')
+          return [] unless @old_routes && p.is_a?(Symbol) && Session::Name.path?(p)
           c = @session.container?(Session::Name[p].owner.to_sym)
           c&.legacy? ? c.twins(p) : []
         end
@@ -1960,7 +1959,10 @@ module MB
         # What a set's knob lines hold for its filters made by type, which a
         # filter without its type doesn't read, as a clause for #misprinted_filter.
         def turned_filter_note
-          names = (@knobs || {}).keys.select { |k| k.to_s.match?(%r{/filter(\[\d+\])?/(cutoff|resonance|drive)\z}) }
+          names = (@knobs || {}).keys.select { |k|
+            node, setting = Session::Name[k].parts.drop(1).last(2)
+            Session::Name.word(node) == 'filter' && %w[cutoff resonance drive].include?(setting)
+          }
           names.empty? ? '' : ", without the values turned on it (of #{names.map(&:inspect).join(', ')})"
         end
 

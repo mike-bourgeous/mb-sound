@@ -863,7 +863,7 @@ module MB
           return piece if piece
           # (a section of a sound you are designing, :"lead/filter": the
           # turn and wire lines that put it back as it is)
-          owner, rest = sym.to_s.split('/', 2)
+          owner, rest = Session::Name.split(sym)
           if rest && (c = session.container?(owner.to_sym)) && (code = c.section_ruby(rest))
             return code
           end

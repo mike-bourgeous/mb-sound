@@ -208,11 +208,10 @@ module MB
         # for it, a bound number, one of the user's that its code reads) are its
         # own from here: called once a build of it is accepted.
         def take_in!
-          prefix = "#{@name}/"
           wanted, lines = @lock.synchronize { [@wanted || [], @lines || {}].tap { @wanted = @lines = nil } }
           lines.each { |n, k| @session.share_knob(k, self) unless @table.key?(n) }
           @session.loose_knobs.each { |k|
-            next unless k.name.to_s.start_with?(prefix) && !k.of_track
+            next unless Name.under?(k.name, @name) && !k.of_track
             @session.own_knob(k, self) if k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
           }
           self
@@ -333,11 +332,11 @@ module MB
         # isn't #legacy? or its builds so far have no node of that old key.
         def translate(path)
           s = path.to_s
-          full = s.start_with?("#{@name}/")
-          rel = full ? s.delete_prefix("#{@name}/") : s
+          full = Name.under?(s, @name)
+          rel = full ? Name.below(s, @name) : s
           map = @lock.synchronize { @legacy ? @legacy_map.dup : nil } or return path
           t = Container.translated(rel, map) or return path
-          t = full ? "#{@name}/#{t}" : t
+          t = Name.join(@name, t).to_s if full
           path.is_a?(Symbol) ? t.to_sym : t
         end
 
@@ -345,13 +344,13 @@ module MB
         # those of the second synth in a track (#legacy_paths!).
         def twins(path)
           s = path.to_s
-          rel = Container.normal(s.delete_prefix("#{@name}/"))
+          rel = Container.normal(Name.below(s, @name))
           heads = @lock.synchronize { @twins ? @twins.dup : EMPTY_TWINS }
           return [] if heads.empty?
           known = route_paths
           rel = ending_paths(rel).then { |e| e.length == 1 ? e[0] : rel } unless known.include?(rel)
           heads.filter_map { |n, first|
-            next unless rel == first || rel.start_with?("#{first}/")
+            next unless rel == first || Name.under?(rel, first)
             t = "#{n}#{rel[first.length..]}"
             next unless known.include?(t) && @lock.synchronize { twin_of(t) } == rel
             Name.join(@name, t)
@@ -369,13 +368,8 @@ module MB
           return map[rel] == rel ? nil : map[rel] if map.key?(rel)
           # (the longest beginning the map knows: a key may be a route,
           # :"lp4/cutoff/env")
-          head = rel
-          while (at = head.rindex('/'))
-            head = head[0...at]
-            next unless map.key?(head)
-            return map[head] == head ? nil : "#{map[head]}#{rel[head.length..]}"
-          end
-          nil
+          head, rest = Name.beginning(rel) { |h| map.key?(h) }
+          head.nil? || map[head] == head ? nil : "#{map[head]}#{rest}"
         end
 
         # True inside #same_sound.
@@ -602,7 +596,7 @@ module MB
             next if ends.empty?
             firsts = own_paths(ends)
             if firsts.length > 1
-              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{firsts.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+              raise Lookup::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{firsts.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
                                           'give more of its route'
             end
             [p, ends, o[:value], o]
@@ -638,10 +632,10 @@ module MB
         # `filter/cutoff/env/attack`), the nearest first.
         def self.ending_suggestions(path, have, max: 3)
           p = path.to_s
-          n = p.count('/') + 1
+          n = Name.depth(p) + 1
           limit = [1, p.length / 4].max
           have.filter_map { |c|
-            tail = c.split('/').last(n).join('/')
+            tail = Name.join(*Name.segments(c).last(n)).to_s
             d = DidYouMean::Levenshtein.distance(p, tail)
             [d, c.length, c] if d <= limit && c != p
           }.sort.first(max).map(&:last)
@@ -700,7 +694,7 @@ module MB
           k = nil unless k && @session.knob_named(k.name).equal?(k)
           return k if k
           # (a scene's or section's, typed or in a take, from before format 44)
-          k = @session.knob_named(Name.join(@name, path.to_s.delete_prefix("#{@name}/"))) if path.to_s.match?(PlayerWords::ANY)
+          k = @session.knob_called(Name.join(@name, Name.below(path, @name))) if path.to_s.match?(PlayerWords::ANY)
           return k if k
           why = @lock.synchronize { @offs[relative(path)] } or return nil
           raise ArgumentError, "#{Name.join(@name, relative(path)).inspect} doesn't turn as the code wrote it: #{why}"
@@ -710,9 +704,9 @@ module MB
         # class of the node there says (Declared's exempt), or that its
         # builder's call takes it once (`turn :"pad/reverb/output_channels", 4`).
         def exempt_reason(path)
-          at, _, leaf = Container.normal(path).rpartition('/')
+          at, leaf = Name.cut(Container.normal(path))
           return nil if at.empty?
-          e = entries.find { |p, _| p.to_s.rpartition('/').first == at }&.last or return nil
+          e = entries.find { |p, _| Name.cut(p).first == at }&.last or return nil
           node = e.nodes.first&.first
           section = node.is_a?(GraphNode::BuilderSection)
           holder = section ? node.builder : node.class
@@ -734,21 +728,21 @@ module MB
         # True if +rest+ is only the setting of a family's member in +path+ (`gain` in `eq/band[3]/gain`): too little to name
         # it.
         def inside_member?(path, rest)
-          word = path.delete_suffix("/#{rest}")[/([A-Za-z_]\w*)\[\d+\]\z/, 1]
-          !word.nil? && GraphNode::Declared.family_words.include?(word)
+          member = Name.segments(path)[-(Name.depth(rest) + 2)]
+          Name.numbered?(member) && GraphNode::Declared.family_words.include?(Name.word(member))
         end
         private :inside_member?
 
         # True if path +path+ ends with +rest+, at a segment, and +rest+ says
         # which member of a family it names (#inside_member?).
-        def ends?(path, rest) = path.end_with?("/#{rest}") && !inside_member?(path, rest)
+        def ends?(path, rest) = Name.ends?(path, rest) && !inside_member?(path, rest)
         private :ends?
 
         # +path+ relative to the container (:"filter/drive"), with `[0]`
         # dropped (the first of a kind is its word alone).
         def relative(path)
           s = path.to_s
-          s = s.delete_prefix("#{@name}/")
+          s = Name.below(s, @name)
           Container.normal(s).to_sym
         end
 
@@ -847,11 +841,11 @@ module MB
               next [n, done[twin]]
             end
             next [n, done[n] = k] unless used.include?(k) && !(n.respond_to?(:named?) && n.named?)
-            place, _, leaf = k.rpartition('/')
-            word = leaf.sub(/\[\d+\]\z/, '')
-            i = leaf[/\[(\d+)\]\z/, 1].to_i
-            i += 1 while used.include?(Container.normal([place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')))
-            nk = [place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')
+            place, leaf = Name.cut(k)
+            at = ->(i) { [place, Name.numbered(Name.word(leaf), i)].reject(&:empty?).join('/') }
+            i = Name.number(leaf)
+            i += 1 while used.include?(Container.normal(at.(i)))
+            nk = at.(i)
             used << nk
             [n, done[n] = nk]
           }
@@ -1014,7 +1008,7 @@ module MB
           n = Container.holder(n)
           n.is_a?(GraphNode::Declared) && !n.is_a?(GraphNode::BuilderSection::Setting) &&
             !(n.is_a?(GraphNode::MapNode) && n.derived?) &&
-            !(n.container_path && !n.container_path.to_s.start_with?("#{@name}/"))
+            !(n.container_path && !Name.under?(n.container_path, @name))
         end
 
         # The first channel copy of +n+ already keyed in +keys+, or nil.
@@ -1179,7 +1173,7 @@ module MB
               c.defined = c.written
               turns << [k, c.written] unless same?(now, c.written)
             elsif edited
-              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{link ? "(#{link})" : number(now, k)}"
+              kept << "#{Name.below(k.name, @name)} #{link ? "(#{link})" : number(now, k)}"
             end
             c.next_written = nil
             rename_kind!(e)
@@ -1189,9 +1183,9 @@ module MB
           # cutoff of its own)
           live = seen.to_h { |path| [entries[path]&.knob, true] }.compare_by_identity
           prune(seen) { |e| e.knob&.cell&.container.equal?(self) && !live.key?(e.knob) && @session.knob_named(e.knob.name).equal?(e.knob) }
-          written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
+          written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{Name.below(k.name, @name)}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
-          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
+          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{Name.below(k.name, @name)}/#{cb.name} (a live cable)" } }
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
         end
@@ -1284,7 +1278,7 @@ module MB
         def written_cables(entries, seen)
           found = []
           entries.each_value do |e|
-            next unless seen.include?(e.path) && e.path.to_s.end_with?('.amount')
+            next unless seen.include?(e.path) && Name.amount?(e.path)
             e.nodes.each do |m, pname|
               next unless m.is_a?(GraphNode::MapNode) && pname == :amount
               k = base_knob(m) or next
@@ -1377,7 +1371,7 @@ module MB
         # Every relative path, the cables' own among them (Strings).
         def route_paths
           all = paths.map(&:to_s)
-          (all + all.filter_map { |p| p.sub(/\.(amount|level)\z/, '') if p.match?(/\.(amount|level)\z/) }).uniq
+          (all + all.filter_map { |p| Name.cable_of(p) }).uniq
         end
 
         # 's' if knob +k+ is passed straight into a declared time of its
@@ -1482,9 +1476,9 @@ module MB
             before = translated.dup
             @saved = @saved.to_set.map { |name|
               next name if before.include?(name)
-              rel = name.delete_prefix("#{@name}/")
+              rel = Name.below(name, @name)
               t = Container.translated(rel, @legacy_build) or next name
-              to = "#{@name}/#{t}"
+              to = Name.join(@name, t).to_s
               translated << to
               renames << [name, to]
               to
@@ -1527,14 +1521,8 @@ module MB
         # +path+ too, or nil (#legacy_paths!).  (+@lock+ held)
         def twin_of(path)
           twins = @twins or return nil
-          head = path.to_s
-          rest = ''
-          until twins.key?(head)
-            at = head.rindex('/') or return nil
-            rest = "#{head[at..]}#{rest}"
-            head = head[0...at]
-          end
-          "#{twins[head]}#{rest}"
+          head, rest = Name.beginning(path) { |h| twins.key?(h) }
+          head && "#{twins[head]}#{rest}"
         end
 
         # The knob of an old set's line for the twin of +path+ that nothing
@@ -1619,7 +1607,7 @@ module MB
               # (a level two sums share, one folded into the other, is one
               # cell: the first one's)
               twin = n.respond_to?(:twin_of) && n.twin_of(name)
-              out[[n.__id__, name]] ||= (twin && out[[twin[0].__id__, twin[1]]]) || "#{place}/#{i == 0 ? w : "#{w}[#{i}]"}.#{leaf}"
+              out[[n.__id__, name]] ||= (twin && out[[twin[0].__id__, twin[1]]]) || "#{place}/#{Name.numbered(w, i)}.#{leaf}"
             end
           end
           out
@@ -1641,7 +1629,7 @@ module MB
           }
           @lock.synchronize { (@gone_keys ||= Set.new).merge(gone); (@gone_numbers ||= {}).merge!(numbers) }
           lost = @lock.synchronize {
-            @saved.to_a.select { |name| !@legacy_translated&.include?(name) && gone.any? { |g| name.start_with?("#{@name}/#{g}/") } }.each { |name| @saved.delete(name); @saved_written&.delete(name) }
+            @saved.to_a.select { |name| !@legacy_translated&.include?(name) && gone.any? { |g| Name.under?(name, Name.join(@name, g)) } }.each { |name| @saved.delete(name); @saved_written&.delete(name) }
           }
           lost.each do |name|
             k = @session.knob_named(name.to_sym) or next
@@ -1658,7 +1646,7 @@ module MB
         def not_placed!(path, shown, was = nil, whose: "the set's ", why: "was for a number inside this sound that has no path of its own any more (knobs #{@name.inspect}, :all lists what turns)")
           d = Lost.new(path: path, was: was, now: nil, line: nil, reason: "#{whose}#{shown} #{why}: not applied")
           return unless @lock.synchronize {
-            plays = @gone_numbers&.[](Container.normal(path.to_s.delete_prefix("#{@name}/")))
+            plays = @gone_numbers&.[](Container.normal(Name.below(path, @name)))
             next false if plays && was.is_a?(Numeric) && same?(plays, was)
             next false if @mismatches&.any? { |m| m.path == d.path && m.reason == d.reason } # (each build looks again)
             (@mismatches ||= []) << d
@@ -1676,17 +1664,17 @@ module MB
         # voices not played yet, which it builds as they come.
         def list_unplaced!
           names, wrote, read = @lock.synchronize { [@saved.to_a, @saved_written&.keys.to_a, @read_names.dup] }
-          names = names.select { |n| wrote.include?(n) || (legacy_rule == :calls && !n.end_with?('.amount')) }
+          names = names.select { |n| wrote.include?(n) || (legacy_rule == :calls && !Name.amount?(n)) }
           return if names.empty?
 
           track = @session.arrangement.tracks[@name]
           kit = @kit || (track&.patch && Arrangement::InstrumentPatch.entry_of(track.patch)&.kind == :kit)
-          heads = kit ? paths.map { |q| q.to_s[/\A[^\/]+/] }.uniq : []
+          heads = kit ? paths.map { |q| Name.split(q).first }.uniq : []
           names.each do |n|
             k = @session.knob_named(n.to_sym) or next
             @session.own_knob(k, self) unless k.sound || k.of_track # (a line of this sound's, whatever comes to read it)
             next if k.cell || read.include?(k.name) || Arrangement::TrackKnobs.written_value(k)
-            next if kit && !heads.include?(n.delete_prefix("#{@name}/")[/\A[^\/]+/])
+            next if kit && !heads.include?(Name.split(Name.below(n, @name)).first)
             not_placed!(n.to_sym, k.typed_text, k.latest_value, why: 'names nothing the sound has built')
           end
         end
@@ -1695,8 +1683,8 @@ module MB
         # True if +path+ (relative or full) is one a set before format 38 gave
         # a node that has none now.
         def gone?(path)
-          rel = Container.normal(path.to_s.delete_prefix("#{@name}/"))
-          @lock.synchronize { (@gone_keys || []).any? { |g| rel.start_with?("#{g}/") } } && translate(rel) == rel
+          rel = Container.normal(Name.below(path, @name))
+          @lock.synchronize { (@gone_keys || []).any? { |g| Name.under?(rel, g) } } && translate(rel) == rel
         end
         public :gone?
 
@@ -1742,9 +1730,9 @@ module MB
           order.each do |n|
             next unless n.is_a?(GraphNode::Knob::Reader) || n.is_a?(GraphNode::Knob)
             k = n.is_a?(GraphNode::Knob) ? n : n.knob
-            leaf = k.name.to_s.delete_prefix("#{@name}/")
+            leaf = Name.below(k.name, @name)
             @lock.synchronize { @read_names << k.name } if leaf != k.name.to_s
-            next if leaf == k.name.to_s || leaf.include?('/')
+            next if leaf == k.name.to_s || Name.path?(leaf)
             next if Arrangement::TrackKnobs.written_value(k).nil? && !k.cell
 
             note(leaf, :alias, k, n, nil, panel: true)
@@ -1994,7 +1982,7 @@ module MB
               return true
             end
             # (named: ux-test of live knobs M1b, friction 10)
-            leaf = pk.name.to_s.delete_prefix("#{@name}/")
+            leaf = Name.below(pk.name, @name)
             raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
           end
           k = case v
@@ -2182,7 +2170,7 @@ module MB
               # its cell, review 2 of K40, finding 14)
               k, f2, exposed = tw
               attach_slot([n, nm, f2], k, exposed)
-              note(k.name.to_s.delete_prefix("#{@name}/"), k.cell&.kind || kind, k, n, n.declared[nm])
+              note(Name.below(k.name, @name), k.cell&.kind || kind, k, n, n.declared[nm])
               next
             end
             # (a slot an earlier root adopted already, a nested strip keyed
@@ -2413,7 +2401,7 @@ module MB
           # (a knob through arithmetic, `300 + bright * 2000`: a macro's
           # cable, named by the knob's leaf; live knobs M3)
           k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
-          return Name[k.name].parts.last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
+          return Name.word(Name[k.name].parts.last) if k.is_a?(GraphNode::Knob) && k.name
           # (made by `new` where a loaded set reads the bus first)
           return word_of(n) if n.is_a?(GraphNode::BusTap)
           call = GraphNode::Recipe.record_of(n)&.call
@@ -2470,7 +2458,7 @@ module MB
         # range allows one.
         def time_curve(k)
           spec = spec_of(k)
-          return unless spec.curve == :linear && k.name.to_s.start_with?("#{@name}/") && spec.range.begin.to_f > 0
+          return unless spec.curve == :linear && Name.under?(k.name, @name) && spec.range.begin.to_f > 0
 
           @session.respec_sound(k, curve: :exp)
         end
@@ -2494,11 +2482,11 @@ module MB
           return if k.sound && !k.sound.equal?(self)
           # (the cell of a build that was refused is nobody's)
           return if k.cell && (k.sound || k.of_track || k.cell.container.equal?(self))
-          return unless k.name.to_s.start_with?("#{@name}/")
+          return unless Name.under?(k.name, @name)
           w = Arrangement::TrackKnobs.written_value(k)
           # (a knob deeper than the panel's top level is the panel's only
           # when the instrument made it: a kit voice's :"drums/kick/decay")
-          return if w.nil? && k.name.to_s.delete_prefix("#{@name}/").include?('/')
+          return if w.nil? && Name.path?(Name.below(k.name, @name))
 
           w = k.latest_value if w.nil?
           k.cell = GraphNode::Knob::Cell.new(container: k.of_track ? Sounds::TrackSound.new(session: @session, name: @name) : self, path: k.name, kind: :panel, written: w, defined: w)
@@ -2698,14 +2686,13 @@ module MB
         # the panel (live knobs M1b: a track's knobs are its panel until
         # M5), whether or not a node reads it.
         def panel_scan
-          prefix = "#{@name}/"
           @session.knobs.each_value do |k|
-            next unless k.name.to_s.start_with?(prefix)
+            next unless Name.under?(k.name, @name)
             next if k.cell && !k.cell.container.equal?(self)
             next if k.cell && k.cell.kind != :panel
             next if Arrangement::TrackKnobs.written_value(k).nil?
 
-            note(k.name.to_s.delete_prefix(prefix), :alias, k, k, nil, panel: true)
+            note(Name.below(k.name, @name), :alias, k, k, nil, panel: true)
           end
         end
         public :panel_scan

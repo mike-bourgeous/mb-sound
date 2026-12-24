@@ -410,7 +410,7 @@ module MB
 
               d = Settings.declaration(@session.knob_named(k))
               i = d.owner.declared.keys.index(d.member) if d.respond_to?(:owner) && d.owner.respond_to?(:declared)
-              [@at.length, k.to_s.rpartition('/').first, i || 99, k.to_s]
+              [@at.length, Session::Name.cut(k).first, i || 99, k.to_s]
             end
 
             # The same for a front setting of drum +v+: the drum's own knobs,

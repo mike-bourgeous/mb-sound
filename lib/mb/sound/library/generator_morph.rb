@@ -201,7 +201,7 @@ module MB
         # untouched; a turned knob keeps its place).  The same morph on the
         # same track gives the same clip.
         def morph_track_clip(value, m, track, session, reuse)
-          return value unless session && track.is_a?(Symbol) && !track.to_s.include?('/')
+          return value unless session && track.is_a?(Symbol) && !Session::Name.path?(track)
 
           homes = {}
           shared = {}

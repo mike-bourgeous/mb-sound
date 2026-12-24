@@ -288,7 +288,7 @@ module MB
             end
           end
           if follow.is_a?(Symbol) && !%i[notes design].include?(follow) && !session.arrangement.tracks.key?(follow) &&
-             session.knobs.keys.none? { |k| k.to_s.start_with?("#{follow}/") } # (a panel of knobs without a track)
+             session.knobs.keys.none? { |k| Session::Name.under?(k, follow) } # (a panel of knobs without a track)
             tracks = session.arrangement.tracks.keys
             near = DidYouMean::SpellChecker.new(dictionary: tracks.map(&:to_s)).correct(follow.to_s)
             raise ArgumentError, "follow: #{follow.inspect} is no track (:notes, :design, or a track: #{tracks.map(&:inspect).join(', ')})" \

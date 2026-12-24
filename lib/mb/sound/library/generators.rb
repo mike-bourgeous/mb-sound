@@ -237,7 +237,7 @@ module MB
               return value
             end
           free = knob_params(entry) - given.keys
-          ok = session && track.is_a?(Symbol) && !track.to_s.include?('/') && BLOCKS[entry]
+          ok = session && track.is_a?(Symbol) && !Session::Name.path?(track) && BLOCKS[entry]
           return value.is_a?(Entry) ? value.call : value if free.empty? || !ok
 
           knobs = free.to_h { |k|

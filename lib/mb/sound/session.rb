@@ -24,6 +24,7 @@ require_relative 'session/scheduler'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/sounds'
+require_relative 'session/lookup'
 require_relative 'session/containers'
 require_relative 'session/routes'
 require_relative 'session/voice_lanes'
@@ -116,6 +117,7 @@ module MB
       include GraphView
       include Knobs
       include Sounds
+      include Lookup
       include Containers
       include SoundEdits
       include Clocks
