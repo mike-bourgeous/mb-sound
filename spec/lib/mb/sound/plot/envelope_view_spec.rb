@@ -115,10 +115,10 @@ RSpec.describe(MB::Sound::Plot::Panels::EnvelopeView, :aggregate_failures) do
     info = g.call(s, { track: :bass, node: nil })
     expect(info.nodes.map(&:label)).to include('amp_env', 'filter_env')
     expect(info.nodes.reject { |n| n.section == :plumbing }.map(&:label)).not_to include('gm_time', 'GmTime')
-    # (in sections since sound-design-nav-1: the amp envelope in AMP; the
-    # filter envelope beside it, as the faders have them, since live knobs M5)
+    # (in sections since sound-design-nav-1: the amp envelope in AMP, the
+    # filter envelope in FILTER, as the faders have them)
     expect(info.nodes.find { |n| n.label == 'amp_env' }.section).to eq(:amp)
-    expect(info.nodes.find { |n| n.label == 'filter_env' }.then { |n| [n.section, n.what] }).to eq([:amp, 'filter env'])
+    expect(info.nodes.find { |n| n.label == 'filter_env' }.then { |n| [n.section, n.what] }).to eq([:filter, 'filter env'])
     info = g.call(s, { track: :bass, node: info.nodes.index { |n| n.label == 'amp_env' } })
     amp = info.selected
     expect(amp.label).to eq('amp_env')
