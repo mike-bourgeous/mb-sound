@@ -362,14 +362,14 @@ module MB
 
         # (what stands for a knob is as steady as it was: a ringing sum doesn't
         # wait for it to end)
-        private def put_input(index, node, branch)
+        private def put_input(index, node)
           old = @gains.keys[index]
           steady = steady?(old)
           at = @orig_to_samp.values.index { |v| v.equal?(old) }
-          @orig_to_samp = WiredInputs.with_key(@orig_to_samp, at, node).tap { |h| h[node] = branch }
-          @gains = WiredInputs.with_key(@gains, index, branch)
+          @orig_to_samp = WiredInputs.with_key(@orig_to_samp, at, node).tap { |h| h[node] = node }
+          @gains = WiredInputs.with_key(@gains, index, node)
           @steady.delete(old)
-          @steady[branch] = steady
+          @steady[node] = steady
           @ended&.delete(old)
           @live = nil
         end

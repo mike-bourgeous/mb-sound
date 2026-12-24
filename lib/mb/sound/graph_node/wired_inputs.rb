@@ -10,13 +10,16 @@ module MB
       # and an envelope, and no cable of the notes' could reach it).
       #
       # An includer has #wired_inputs, what it reads in order (sampler branches),
-      # and #put_input(index, node, branch), which takes +branch+ of +node+ in
-      # place of the one at +index+.
+      # and #put_input(index, node), which reads +node+ in place of the one at
+      # +index+.
       module WiredInputs
-        # Reads +node+ in place of input +index+ from now on.
+        # Reads +node+ (a cable's map node, or a reader of the knob) in place of
+        # input +index+ from now on.  Nothing else reads it, so it is read as it
+        # is, without a Tee, whose branch would make every plan that has it
+        # rebuild on the render thread as the cable leaves.
         def rewire_input(index, node)
           old = wired_inputs.fetch(index)
-          put_input(index, node, node.get_sampler)
+          put_input(index, node)
           old.destroy if old.is_a?(Tee::Branch)
           Plan.changed(self)
           node

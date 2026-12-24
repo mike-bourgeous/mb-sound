@@ -349,9 +349,8 @@ module MB
         include WiredInputs
         def wired_inputs = [source]
 
-        private def put_input(_index, node, branch)
-          @source_node = node
-          @source = branch
+        private def put_input(_index, node)
+          @source_node = @source = node
         end
 
         # The node this one's source is (not its branch).

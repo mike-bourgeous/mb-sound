@@ -62,8 +62,8 @@ module MB
         # See WiredInputs.
         def wired_inputs = [@input, *(@operand if @operand.respond_to?(:sample))]
 
-        private def put_input(index, _node, branch)
-          index == 0 ? @input = branch : @operand = branch
+        private def put_input(index, node)
+          index == 0 ? @input = node : @operand = node
         end
 
         # The next +count+ samples of the input (op) the operand, or nil

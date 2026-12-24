@@ -388,7 +388,7 @@ module MB
           def prepare_more(node, pname, stream, rate, synth)
             return nil unless @prepared
 
-            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth, @prepared) or return nil
+            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return nil
             added = @lock.synchronize {
               next unless @prepared
 
@@ -446,7 +446,7 @@ module MB
           def add_lane(node, pname, stream, rate, synth = nil)
             return unless @lanes
 
-            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth, @lanes) or return
+            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return
             commit_lane(l, follow: false)
             l
           end
@@ -616,7 +616,6 @@ module MB
               # (a build no Session plays now reads nothing until it plays,
               # and the worker rebuilds it before then: Synth#rendered_lately?)
               next if l.synth && !l.synth.rendered_lately?
-              next if list.any? { |x| x.plan && x.map.equal?(l.map) }
 
               locked.call { l.plan = Plan.install(l.map, lanes: false, leaves: leaves, transient: true) }
             end
@@ -670,11 +669,10 @@ module MB
           def prepare_all(fade_in, except: [])
             have = except.to_h { |l| [[l.root[0].__id__, l.root[1]], true] }
             notes = {}.compare_by_identity
-            @lanes_of.call.each_with_object([]) { |(node, pname, stream, rate, synth), list|
+            @lanes_of.call.filter_map { |node, pname, stream, rate, synth|
               next if have.key?([node.__id__, pname])
 
-              l = prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth, list)
-              list << l if l
+              prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
             }
           end
 
@@ -765,23 +763,14 @@ module MB
             reader.equal?(@knob) ? inner_reader(node) || reader : reader
           end
 
-          # (a lane's new nodes; nil for a node that doesn't read the knob.
-          # Where the voice reads one reader of the knob in several places, as
-          # `lp4(cut).hp(cut * 0.5)` may, they read one map node too, its lane
-          # among those just made, +made+: the plan that runs meanwhile reads it
-          # through that one reader.)
-          def prepare_lane(node, pname, stream, rate, notes, fade_in, synth = nil, made = [])
+          # (a lane's new nodes; nil for a node that doesn't read the knob)
+          def prepare_lane(node, pname, stream, rate, notes, fade_in, synth = nil)
             l = Lane.new(nil, nil, nil, nil, nil, stream, rate, synth)
             l.root = [node, pname]
             at = place(l) or return nil
 
             l.node, l.pname = at
             l.old = replaced(at)
-            twin = made.reverse_each.take_while { |x| x.stream.equal?(stream) }.find { |x| x.old.equal?(l.old) }
-            if twin
-              l.map, l.amount, l.followers, l.pressures = twin.map, twin.amount, twin.followers, twin.pressures
-              return l
-            end
 
             src = synth.is_a?(SharedPlace) ? synth.source(notes, @word) : notes.public_send(*MemberCable.source(@word))
             ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
@@ -857,6 +846,13 @@ module MB
               # writer's structural changes rebuilt every lane on the
               # render thread (`wire :"lead/decay", :velocity, 0.5` on the
               # init voice: a 29 ms block).
+              #
+              # (Where a voice reads one reader of the knob in several places,
+              # `lp4(cut).hp1(cut * 0.5)`, they all pass on the last one's map
+              # node until then; nothing hears the others fade in.)
+              if (other = l.old.follow)
+                @lanes.find { |x| x.map.equal?(other) }&.amount&.settle!
+              end
               l.old.follow!(l.map)
               l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &put) }
               hand_over(l, l.kept)

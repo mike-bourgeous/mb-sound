@@ -214,12 +214,12 @@ module MB
         # See WiredInputs.
         def wired_inputs = @multiplicands.keys
 
-        private def put_input(index, node, branch)
+        private def put_input(index, node)
           old, orig = @multiplicands.to_a[index]
           @multmap[orig].delete(old)
           @multmap.delete(orig) if @multmap[orig].empty?
-          (@multmap[node] ||= Set.new) << branch
-          @multiplicands = WiredInputs.with_key(@multiplicands, index, branch).tap { |h| h[branch] = node }
+          (@multmap[node] ||= Set.new) << node
+          @multiplicands = WiredInputs.with_key(@multiplicands, index, node).tap { |h| h[node] = node }
         end
 
         # See GraphNode#sources

@@ -43,6 +43,7 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     'a sum' => ->(v, c) { v.hz.saw.lp4(v.filter_env(0.01, 0.2, 0.3, 0.1) * 900 + c) * v.amp_env },
     'a power' => ->(v, c) { v.hz.saw.lp4((c / 100.0) ** (v.velocity + 1.5)) * v.amp_env },
     'a number' => ->(v, c) { v.hz.saw.lp4(c * 2) * v.amp_env },
+    'several places at once' => ->(v, c) { r = c.get_sampler; v.hz.saw.lp4(r).hp1(r * 0.25) * v.amp_env },
   }.freeze
 
   IN_VOICES.each do |what, voice|
@@ -116,6 +117,33 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     region = MB::Sound::Plan.holding_region(l.map)
     expect(region).not_to be_nil
     expect(region).to equal(MB::Sound::Plan.holding_region(l.node))
+  end
+
+  # (what a landing may not do on the render thread, counted as in
+  # member_cables_spec: 88 ms at digibrass's 10 voices when it did)
+  { 'in arithmetic in the voices' => -> { MB::Sound::L.inst.house_bass }, 'after the voices' => ->{ ->(c) { AFTER['several voices'][0].(c, MB::Sound.param(:cutoff, 500.0, range: 20.0..20000.0)) } } }.each do |what, sound|
+    it "lands and leaves #{what} with the plans running, rebuilt elsewhere, and no walk of a graph" do
+      rebuilds = MB::Sound::Plan.rebuilds
+      MB::Sound::Plan.rebuilds = :next_span
+      s = session
+      c = clip(CHORD)
+      code = sound.call
+      run(s) { code.is_a?(Proc) ? track(:x, c, &code) : track(:x, c, code); bg :x }
+      60.times { s.process_buffer }
+      counts = Hash.new(0)
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:note_change).and_wrap_original { |m, node| counts[:structural] += 1 if node.nil?; m.call(node) }
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:held?).and_wrap_original { |m, *a| m.call(*a).tap { |r| counts[:held] += 1 if r } }
+      allow(MB::Sound::GraphNode).to receive(:structure_changed_since).and_wrap_original { |m, *a| m.call(*a).tap { |r| counts[:walks] += 1 if r.nil? } }
+      run(s) { wire :'x/cutoff', :velocity, 1.oct }
+      40.times { s.process_buffer }
+      expect(counts).to eq({})
+      run(s) { unwire :'x/cutoff' }
+      40.times { s.process_buffer }
+      expect(counts).to eq({})
+      expect(s.knob_named(:'x/cutoff').resting?).to be(true)
+    ensure
+      MB::Sound::Plan.rebuilds = rebuilds
+    end
   end
 
   it 'goes with the track as its code is run again, one lane for each filter that plays' do
