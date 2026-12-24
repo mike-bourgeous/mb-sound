@@ -95,7 +95,7 @@ module MB
         # The same for the spectral modes' own (enum mb_ss_state and
         # mb_ss_settings in mb_spectral_shift.h).  The last states are lists.
         SPECTRAL_HITS = 8
-        SPECTRAL_LISTS = %i[hits places left].freeze
+        SPECTRAL_LISTS = %i[hits places left pres even].freeze
         SPECTRAL_STATE = %i[still last known far heard begun kind frame ratio before hit].each_with_index.to_h.then { |h| h.merge(SPECTRAL_LISTS.each_with_index.to_h { |name, i| [name, h.length + i * SPECTRAL_HITS] }) }.freeze
         SPECTRAL_SETTINGS = %i[size reach spread hop keep pre post].each_with_index.to_h.freeze
 
@@ -502,7 +502,7 @@ module MB
             voice = @nodes[0].mode == :voice
             pre = voice ? 0.0 : [0.015 * rate, reach - 0.003 * rate].min.clamp(0.0, nil)
             spread = 3 * (reach / 16)
-            values = { size: size, reach: reach, spread: spread, hop: reach / 4, keep: voice ? [(VOICE_REACH * size / rate).round, 1].max : 0, pre: pre, post: 0.025 * rate }
+            values = { size: size, reach: reach, spread: spread, hop: reach / 4, keep: voice ? [(VOICE_REACH * size / rate).round, 1].max : 0, pre: pre, post: [0.025 * rate, 75.0 / 32 * (reach / 4)].max } # (until the frames from before a hit are gone)
             @spectral_settings = Numo::DFloat[*SPECTRAL_SETTINGS.each_key.map { |k| values.fetch(k).to_f }]
             @latency = reach + spread
             room = [@latency + 3 * pre + values[:post] + DelayLine::MARGIN, size + spread].max.ceil
@@ -542,7 +542,7 @@ module MB
             @sums = Numo::DFloat.zeros(channels * @sums_size)
             @turn = Numo::DFloat.zeros(bins * (1 + 2 * channels))
             @work = Room.new(Numo::DFloat.zeros(bins * (4 * channels + 5) + 6 * (bins - 1) + 5))
-            @spectral_state = Numo::DFloat.zeros(SPECTRAL_STATE[:left] + SPECTRAL_HITS)
+            @spectral_state = Numo::DFloat.zeros(SPECTRAL_STATE[:even] + SPECTRAL_HITS)
             @spectral_state[SPECTRAL_STATE[:hits]...SPECTRAL_STATE[:left]] = -1.0
             { still: 1e6, last: 1.0, begun: -1.0 }.each { |name, v| @spectral_state[SPECTRAL_STATE[name]] = v }
           end
