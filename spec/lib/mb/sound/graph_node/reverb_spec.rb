@@ -710,8 +710,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       # (the oscillator goes on too, as Session::Carry's snapshot does)
       play_silent = ->(r) { 60.times { r.outputs.each { |c| c.sample(800) } } }
       expect(owner.(b).shimmer_nodes.length).to eq(8) # (two inputs, two shifts, a shifter and a delay each)
-      fits = owner.(b).shimmer_nodes.zip(owner.(a).shimmer_nodes).all? { |x, y| x.carry_fits?(y) }
-      expect(owner.(b).carry_fits?(owner.(a))).to be(fits)
+      expect(owner.(b).carry_fits?(owner.(a))).to be(true)
       expect(owner.(b).carry_fits?(owner.(0.constant.stereo.reverb(:hall)))).to be(false)
       play_silent.(b) # (its input at the old one's place)
       owner.(b).carry_adopt(owner.(a))
