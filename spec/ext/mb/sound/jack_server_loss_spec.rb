@@ -74,6 +74,7 @@ RSpec.describe('JACK clients after their server is gone', :aggregate_failures) d
       lost_at = reads
       100.times { fa.jack_info; pb.jack_ports; ports.each { |p| fa.jack_connections(p) } } # (and after)
     end
+    sleep 0.001 until reads > 0 || !reader.alive? # (else a busy machine loses the server before the first read)
     puts 'open'
     STDOUT.flush
     STDIN.gets
