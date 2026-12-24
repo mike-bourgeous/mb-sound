@@ -196,6 +196,13 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   # lows were: the peak 27 dB over the body, and 100-400 Hz 19 over it in
   # the first 10 ms, where the recorded steel snare has 25 and 12 and the
   # deep snare 24 and 13.
+  # (his pick by ear, 2026-12-24: the softer strike with half the stick)
+  it 'clicks the steel snare at half the stick it had' do
+    x, half, old = [{}, { tick: 0.6 }, { tick: 1.2 }].map { |how| hit(:steel_snare, seconds: 0.2, seed: 1, **how) }
+    expect(x).to eq(half)
+    expect((old - x)[0...240].abs.max / x[0...240].abs.max).to be > 0.05
+  end
+
   it 'strikes the steel snare as far over its body as recorded snares, and keeps its crack' do
     over = ->(xs, to, range = nil) { xs.sum { |x| level(x, 0, to, range) - level(x, 30, 150) } / xs.length }
     [{ velocity: 1.0 }, { velocity: 0.4 }, { tune: 309.0 }].each do |how|

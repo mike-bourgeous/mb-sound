@@ -145,7 +145,7 @@ module MB
             buzz: [0.2..2.0, 1.1, 'x', 'How long the wires rattle on'],
             tone: [-6.0..6.0, 1.5, 'dB', 'Tilt of the wires, an octave: up is brighter'],
             shell: [0.0..2.0, 0.35, nil, 'Level of the noise under 1 kHz, around the heads\' tones'],
-            tick: [0.0..3.0, 1.2, nil, 'Level of the stick\'s click'],
+            tick: [0.0..3.0, 0.6, nil, 'Level of the stick\'s click'],
             bend: [0.0..3.0, 0.5, 'semitones', 'How sharp the heads start'],
             low_head: [0.0..2.0, 0.6, nil, 'Level of the lower, longer of the top head\'s two tones'],
             reso: [0.0..2.0, 1.0, nil, 'Level of the bottom head'],
