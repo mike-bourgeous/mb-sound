@@ -79,6 +79,65 @@ RSpec.describe('graph sweep (memcheck light)', :check_shared) do
     expect(unfused).to eq([])
   end
 
+  # One NaN or infinity in every input (nan-guard-1): each node must be
+  # finite again soon after, planned and unplanned, and as loud as without
+  # it (Finite).  A new node is covered as soon as a factory builds it on
+  # the context's sources; the guard below checks that one does.
+  describe 'one bad number' do
+    GraphSweep.bad_factories.each do |name, factory|
+      it "leaves #{name} finite and sounding" do
+        next if GraphSweep.fed(GraphSweep.bad_graph(name, factory, 0.0)).empty? # (notes only: nothing to give one to)
+
+        # (a knob following one says so)
+        allow_any_instance_of(MB::Sound::GraphNode::Knob).to receive(:warn).with(/\AKnob :\w+ follows numbers that aren't finite/)
+        [true, false].each do |planned|
+          MB::Sound::Plan.enabled = planned
+          peaks = [0.0, Float::NAN, Float::INFINITY].map do |value|
+            graph = GraphSweep.bad_graph(name, factory, value)
+            MB::Sound::Plan.install(graph) if planned
+            GraphSweep.recover(graph)
+          rescue => e
+            raise e.class, "#{name} (#{planned ? 'planned' : 'unplanned'}, #{value}): #{e.message}", e.backtrace
+          end
+          clean = peaks.shift
+          next if clean < 1e-6
+
+          expect(peaks).to all(be_between(clean * 0.03, clean * 30)), "#{name} (#{planned ? 'planned' : 'unplanned'}): peaks #{peaks} after a NaN and an infinity, #{clean} without"
+        end
+      end
+    end
+
+    it 'leaves the Ruby mirrors finite too' do
+      names = ['shapers', 'ease (CurveShaper)', 'smooth (B-spline', 'inertia (', 'derivative and integral', 'ping (Resonator)', 'Biquad', 'Butterworth', 'compress (rms',
+               'bands LR2', 'feedback one-pole', 'feedback sine', 'multitap feedback', 'reverb parameter nodes', 'sync and softsync', 'phase_table']
+      names.each do |prefix|
+        name, factory = GraphSweep.factories.find { |n, _| n.start_with?(prefix) }
+        expect(name).not_to be_nil, "no factory starts with #{prefix.inspect}"
+        [Float::NAN, Float::INFINITY].each do |value|
+          MB::Sound.kernels = :ruby
+          GraphSweep.recover(GraphSweep.bad_graph(name, factory, value), buffers: 6, finite: 1)
+        rescue => e
+          raise e.class, "#{name} (Ruby kernels, #{value}): #{e.message}", e.backtrace
+        ensure
+          MB::Sound.kernels = :c
+        end
+      end
+    end
+
+    it 'reaches every node class that reads a signal, or says why not in NOT_FED' do
+      reads = Set.new
+      fed = Set.new
+      GraphSweep.bad_factories.each do |name, factory|
+        graph = GraphSweep.bad_graph(name, factory, Float::NAN)
+        GraphSweep.nodes(graph).each { |n| reads << n.class if n.sources.values.flatten.any? { |s| s.respond_to?(:sample) } }
+        GraphSweep.fed(graph).each { |n| fed << n.class }
+      end
+      missing = (reads - fed).map(&:name).compact.grep(/\AMB::Sound::/).sort
+      expect(missing - GraphSweep::NOT_FED.keys).to eq([])
+      expect(GraphSweep::NOT_FED.keys - missing).to eq([]) # NOT_FED lists classes a bad number does reach
+    end
+  end
+
   describe 'coverage guard' do
     def library_classes
       LibraryFiles.require_all
