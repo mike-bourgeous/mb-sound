@@ -98,7 +98,6 @@ module MB
           # every note node of a voice follows its notes (a controller only
           # one of the same number).
           def notes(olds, news)
-            news.each { |x| fresh(x) if x.is_a?(Synth) && !@seen[x.__id__] } # (one that the old voice had none of)
             kind = ->(x) { [x.class, x.instance_variable_get(:@node_type_name)] }
             by_kind = olds.select { |x| Carry.notes_side?(x) }.group_by(&kind)
             news.each do |x|

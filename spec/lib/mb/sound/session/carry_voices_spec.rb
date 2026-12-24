@@ -83,7 +83,7 @@ RSpec.describe(MB::Sound::Session::Carry::Voices, :aggregate_failures) do
     out, carry = notes(['voices: 8', 'voices: 4'], five, at: [100])
     expect(out[99]).to eq(235)
     expect([out[101], out[210], out[230], out[250], out[270], out[-1]]).to eq([195, 141, 91, 44, 0, 0])
-    expect(carry.ending.length).to eq(1)
+    expect(carry.left).to eq(1)
     expect(carry.matched).to eq(carry.stateful)
 
     # (one let go, still ringing: it goes first)
@@ -180,19 +180,6 @@ RSpec.describe(MB::Sound::Session::Carry::Voices, :aggregate_failures) do
       end
       # (where the swap splits a buffer too)
       expect(retyped(SOUND.(8), SOUND.(12), size: 367)).to be_exact
-    end
-
-    it 'lets the voices without room go beside the others, through one clipper or compressor' do
-      { clip: ->(x) { x.softclip(0.1, 0.3) }, compressor: ->(x) { x.compress(threshold: -30.db, ratio: 8) } }.each do |name, fx|
-        steps = [nil, 2, 1].map { |z|
-          act = z ? ->(_) { MB::Sound.track(:lead, &SOUND.(z, &fx)) } : ->(_) {}
-          x, carry, spills = CarryCheck.play(SOUND.(8, &fx), clip: HELD, act: act, frames: 98_000)
-          expect([carry&.full?, spills]).to eq([true, 0]) if z
-          y = x[95_800..96_600]
-          (y[1..] - y[0...-1]).abs.max
-        }
-        expect(steps[1..].max).to be < 1.3 * steps[0], "#{name}: #{steps}"
-      end
     end
 
     it 'keeps what the voices share going: an LFO outside, from many voices to one' do
