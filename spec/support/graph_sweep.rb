@@ -1248,6 +1248,12 @@ module GraphSweep
   # whose kernels carry more than a phase.
   BAD_FACTORIES = [
     ['bad: envelope times and levels', ->(c) { c.s.adsr(c.mod(0.001, 0.01), c.mod(0.001, 0.02), c.mod(0.2, 0.8), c.mod(0.001, 0.01), gate: c.notes.gate) * c.sig }],
+    # (bleep and steel_pan of the library: connected notes never start the
+    # envelope anew, and a level may come through arithmetic)
+    ['bad: a connected note envelope\'s level', ->(c) {
+      c.s.seq(c.s::C4.n8, c.s::E4.n8).loop.synth(voices: 1) { |v| v.hz.saw * v.env(0.002, 0.03, c.mod(0.3, 0.5), 0.06, gm: false).legato } +
+        c.s.seq(c.s::C4.n8, c.s::E4.n8).loop.synth(voices: 2) { |v| v.hz.saw * v.env(0.03, 0.05, c.mod(0.3, 0.5).aclip(0, 1) * 0.6, 0.5, gm: false) }
+    }],
     ['bad: synth voices', ->(c) {
       c.clip.synth(voices: 2) { |v| (c.sig(220) + v.hz.saw).lp4(c.mod(300, 2000)).softclip * v.amp_env(0.001, 0.01, 0.5, 0.01) } +
         c.clip.synth(voices: 2) { |v| (v.hz.saw * v.env(c.mod(0.001, 0.01), 0.01, 0.5, 0.01) * c.sig(55)).pan(0.3) }.mixdown
