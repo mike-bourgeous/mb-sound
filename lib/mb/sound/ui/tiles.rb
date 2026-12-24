@@ -1204,6 +1204,13 @@ module MB
           self
         end
 
+        # Opens a prompt line whose answer goes to pane +name+ (a
+        # PaneKeys::Ask, as a key of its own returns one): for the keys of a
+        # screen without a console (bin/record.rb's n).
+        def ask(name, question)
+          @input_lock.synchronize { pane_result(name, question) }
+        end
+
         # A note that stays on the status line instead of the hints (nil:
         # none), e.g. "song ended: q quits" for a script's screen.  (Was
         # #note until ui-scaffold-1, when `ui.note` became the UI notes.)
@@ -2580,7 +2587,8 @@ module MB
           want = want.with(focus: now.focus) if want.panes.include?(now.focus)
           return if now == want
           versions = [UI.tile_layouts[@layout_name] || UI.show_layouts[@layout_name], *UI.tile_layout_levels[@layout_name].values]
-          @tiler.layout = want if versions.any? { |v| v.panes.include?(now.focus) && v.with(focus: now.focus) == now }
+          # (no focus: a console-less screen's, bin/play.rb's and bin/record.rb's)
+          @tiler.layout = want if versions.any? { |v| (now.focus.nil? || v.panes.include?(now.focus)) && v.with(focus: now.focus) == now }
         end
 
         # Jump letters for the panes on screen ({name => letter}: Keys::JUMPS
@@ -2964,7 +2972,7 @@ module MB
         # where, play state, and bar:beat ("KRONOS>bass  ▶ 17:3 "), or ""
         # without a snapshot, kept while they stay.
         def status_right(snap, c)
-          return -'' unless snap
+          return -'' if snap.nil? || snap.bar.nil? # (no timeline: bin/record.rb's inputs)
           beat = snap.beat.floor
           k = @status_right_key ||= [nil, nil, nil, nil, nil, nil]
           unless k[0] == snap.playing && k[1] == snap.bar && k[2] == beat && k[3] == @glyphs && k[4] == snap.paused && k[5].equal?(snap.keys)
