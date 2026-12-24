@@ -52,6 +52,22 @@ RSpec.describe(MB::Sound::Session::Links, :aggregate_failures) do
     expect(linked?(s, LINK_CUTOFF)).to eq(true)
   end
 
+  # (he typed `links`, `wires` (`{}` with two links on), and `cables`: "plural
+  # should list", 2026-12-23)
+  it 'are listed by `links`, as their lines have them; `wires` lists streams and cables, and names `links` when there are only those' do
+    s = session
+    expect([run(s) { links }, run(s) { wires }]).to eq([{}, {}])
+    run(s) { link :bright, 'a/lp4/cutoff' => 400.hz..6000.hz, 'b/lp4/cutoff' => 1800.hz..150.hz }
+    run(s) { link :'a/lp4/resonance', LINK_RESONANCE }
+    go(s)
+    expect(run(s) { links }).to eq(bright: '"a/lp4/cutoff" => 400.hz..6000.hz, "b/lp4/cutoff" => 1800.hz..150.hz', 'a/lp4/resonance': ':"b/lp4/resonance"')
+    expect { expect(run(s) { wires }).to eq({}) }.to output(/`links` lists/).to_stdout
+    run(s) { wire :'a/lp4/drive', 3.hz.lfo, 0.5 }
+    go(s, 150)
+    expect(run(s) { wires }.to_a).to match([[:'a/lp4/drive/lfo', /\Alfo .*0\.5/]])
+    expect(MB::Sound::ErrorFormat.word_guess(:cables).call).to match(/wires .* links/)
+  end
+
   # (the file had no `link` line: until the bar, the leader's name is the new
   # instrument's knob)
   it 'is in a set saved while a new instrument of its leader waits for the bar' do

@@ -184,11 +184,17 @@ module MB
       # The wired tracks: a Hash from track name to the stream wired into
       # it, as Ruby (`live ...` for live streams); wires into the
       # keyboard's input follow, by source name (`"jack-keyboard" =>
-      # "midi(\"jack-keyboard\") into the keyboard's input"`).
+      # "midi(\"jack-keyboard\") into the keyboard's input"`), then the live
+      # cables of parameters, by the path that unwires each
+      # (`:"lead/cutoff/lfo" => "lfo 1 oct"`).  Knobs that follow one another
+      # are in `links`.
       def wires
         session = Session.current
         keyboard = Session::DeviceWires.for(session).entries
-        session.arrangement.wires.merge(keyboard.transform_values { |e| "#{e.text} into the keyboard's input" })
+        cables = session.cables_to_come.to_h { |k, cb, muted| [Session::Name.join(k.name, cb.name).to_sym, "#{cb.name} #{cb.amount_text}#{', muted' if muted}"] }
+        all = session.arrangement.wires.merge(keyboard.transform_values { |e| "#{e.text} into the keyboard's input" }, cables)
+        puts 'nothing is wired; `links` lists the knobs that follow one another' if all.empty? && !session.links.empty?
+        all
       end
 
       # Disarms tracks (every armed track if none are named) and stops

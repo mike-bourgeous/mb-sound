@@ -2098,7 +2098,7 @@ module MB
         energy: [0.8, over: 4] }`.  A name the track doesn't have suggests
         its knobs.
       TEXT
-      commands :knob, :knobs, :turn, :link, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :assign, :unassign, :smooth_gesture
+      commands :knob, :knobs, :turn, :link, :links, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :assign, :unassign, :smooth_gesture
       note :arrangement
       see :sets, :now
       example 'a filter knob' do
@@ -2256,7 +2256,7 @@ module MB
         `voice :trigger, silent: true` plays a row only for
         `duck(:drums, only: :trigger)`.
       TEXT
-      commands :bus, :buses, :feed, :routes, :sidechain, :sidechains
+      commands :bus, :unbus, :buses, :feed, :unfeed, :routes, :sidechain, :sidechains
       dsl :duck, :compress
       note :buses
       see :mixing, :dynamics

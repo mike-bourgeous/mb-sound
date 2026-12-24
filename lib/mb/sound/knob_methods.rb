@@ -266,6 +266,13 @@ module MB
         }
       end
 
+      # The links: a Hash from the knob that leads to what follows it, as its
+      # `link` line has it (`{ bright: '"pad/cutoff" => 400.hz..6000.hz' }`).
+      # What `wire` made is in `wires`.
+      def links
+        Session.current.links
+      end
+
       # Remembers every knob's value as snapshot +name+ (at the launch
       # point; now by default), or only the values of +knobs:+ (knob names;
       # a rack's knobs with `rack(:dub).snap :wide`), or with a path first

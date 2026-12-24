@@ -103,6 +103,14 @@ module MB
           map.is_a?(Link) && lead.is_a?(GraphNode::Knob) ? [lead, map] : nil
         end
 
+        # What follows what (console `links`), once what is queued has landed:
+        # { leader => what a `link` line has after it }.
+        def links
+          knobs.each_value.filter_map { |k| (l = link_of(k)) && [l[0].name, k, l[1].now] }.group_by(&:first).transform_values { |rows|
+            rows.map { |_, k, ends| ends ? "#{k.name.to_s.inspect} => #{link_range(k, ends)}" : k.name.inspect }.join(', ')
+          }
+        end
+
         # The set's `link` lines, for the knobs +list+: a leader's equal ones
         # together, and its ranges together.
         def link_lines(list)
