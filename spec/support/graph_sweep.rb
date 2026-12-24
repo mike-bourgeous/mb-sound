@@ -733,6 +733,15 @@ module GraphSweep
           c.sig.freq_shift(MB::Sound.channels(200, 260), back: c.mod(150, 250, 2), mix: c.mod(0, 1, 3)) { |s| s.lp1(3000) }.mixdown +
           c.stereo_sig.shifted(c.mod(50, 400, 2)) { |s| s.flanger(:steel) }.mixdown
       }],
+      ['pitch_shift (PitchShifter: up, down, through zero, live mix, linked and per-channel stereo)', ->(c) {
+        c.sig.pitch_shift(7) + c.sig.pitch_shift(-12, window: 0.02) + c.sig.pitch_shift(c.mod(-9, 9, 3), mix: c.mod(0, 1, 2)) +
+          c.stereo_sig.pitch_shift(c.mod(-24, 24, 40)).mixdown + c.stereo_sig.pitch_shift(MB::Sound.channels(-0.1, 3.0)).mixdown +
+          (c.sig * c.notes.amp_env(0.001, 0.004, 0.2, 0.003)).pitch_shift(12)
+      }],
+      ['pitch_shift by spectra (PitchShifter: mode :spectral and :voice, moving, live mix, linked stereo)', ->(c) {
+        c.sig.pitch_shift(7, mode: :spectral) + c.sig.pitch_shift(c.mod(-9, 9, 3), mode: :voice, mix: c.mod(0, 1, 2)) +
+          c.stereo_sig.pitch_shift(c.mod(-24, 24, 40), mode: :spectral, window: 0.043).mixdown
+      }],
 
       # Dynamics
       ['compress (rms, sidechain, lookahead, hold, upward, node times)', ->(c) {

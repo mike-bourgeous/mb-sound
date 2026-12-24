@@ -35,6 +35,7 @@ require_relative 'graph_node/blend_methods'
 require_relative 'graph_node/mastering_methods'
 require_relative 'graph_node/modulation_methods'
 require_relative 'graph_node/freq_shift_methods'
+require_relative 'graph_node/pitch_shift_methods'
 require_relative 'graph_node/tremolo_methods'
 require_relative 'graph_node/slot_methods'
 require_relative 'graph_node/signal_event_methods'
@@ -105,6 +106,7 @@ module MB
       include MasteringMethods
       include ModulationMethods
       include FreqShiftMethods
+      include PitchShiftMethods
       include TremoloMethods
       include SlotMethods
       include SignalEventMethods
@@ -651,6 +653,7 @@ require_relative 'graph_node/filter_bank'
 require_relative 'graph_node/formant'
 require_relative 'graph_node/phaser'
 require_relative 'graph_node/frequency_shifter'
+require_relative 'graph_node/pitch_shifter'
 require_relative 'graph_node/data_shuffler'
 require_relative 'graph_node/wavetable'
 require_relative 'graph_node/harmonic_table'
