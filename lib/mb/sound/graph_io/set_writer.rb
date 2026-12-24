@@ -996,8 +996,12 @@ module MB
         end
 
         # Track +tr+'s own clip (a Clip or Kit, the one before a track
-        # clock's view of it), or nil.
+        # clock's view of it), or nil.  Nil too where a clip plays alone
+        # (`track :bass, seq(...)` over an instrument's track, which keeps the
+        # clip it had aside): two on a line don't load.
         def track_clip(tr)
+          return nil if tr.patch.nil? && (tr.graph.is_a?(Sequence::Clip) || tr.graph.is_a?(Sequence::Kit))
+
           c = tr.clip
           return nil unless c.is_a?(Sequence::Clip) || c.is_a?(Sequence::Kit)
           tr.clocked&.each { |src, view| return src if view.equal?(c) }

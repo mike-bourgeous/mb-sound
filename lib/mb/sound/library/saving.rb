@@ -70,6 +70,8 @@ module MB
             asked = why == GraphIO::SetWriter::ASKED
             warn "#{name} was saved WITHOUT track #{n.inspect}#{": #{why}" if asked}#{", which can't be written as code: #{why}" unless asked}"
           end
+          # (off this thread, and only in the console: does it all come back?)
+          GraphIO::ReadBack.check(name, path, graph.session, without: left_out.keys) if graph.is_a?(Arrangement)
           path
         rescue GraphIO::DumpError => e
           Take.note_choice(:save, given, false)

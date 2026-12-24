@@ -274,7 +274,7 @@ module MB
             else
               # Like the old JACK input: open an unconnected port that can be
               # wired later (e.g. with qpwgraph) instead of failing.
-              warn "No MIDI source matches #{connect.inspect}; opening an unconnected port.  Sources:\n#{self.class.port_list(lists)}"
+              warn "No MIDI source matches #{connect.inspect}; opening an unconnected port.  Sources:\n#{self.class.port_list(lists)}" unless NoDevices.unsaid?
               connect = nil
             end
           end
