@@ -46,6 +46,15 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
     end
   end
 
+  it "keeps a clip's limits at 0 or above on their knobs where the code has them there" do
+    limits = ->(lo, hi) { 1.constant.aclip(lo, hi).then { |n| [n.declared[:min], n.declared[:max]].compact.map { |d| r = d.param_for(n).magnitude_range; [r.begin, r.end] } } }
+    expect(limits.(250, 5000)).to eq([[0, 5000]] * 2)
+    expect(limits.(0, 1)).to eq([[0, 1]] * 2)
+    expect(limits.(0.1, nil)).to all(eq([0, 1]))
+    expect(limits.(-0.5, 0.5)).to eq([[-1, 1]] * 2)
+    expect(limits.(nil, 2)).to all(eq([-2, 2]))
+  end
+
   it 'plays silence only for the blocks that hold a bad number, on every channel' do
     bad = GraphSweep::BadNumber.new(Float::INFINITY, at: 300)
     in_session do

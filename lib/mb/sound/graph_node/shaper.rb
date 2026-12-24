@@ -89,10 +89,13 @@ module MB
           @given[i] if @mode == mode && @given[i]&.finite?
         end
 
-        # The range of a clip's ends: past the larger one, either way.
+        # The range of a clip's ends: past the larger one, either way.  A
+        # clip whose lowest is 0 or above keeps its ends there: what reads it
+        # may count on that (dub_chord's gain is the root of a clip from 250
+        # to 5000, which has none below 0).
         def clip_span
           m = [@p1, @p2].select(&:finite?).map(&:abs).append(1.0).max
-          (-m..m).at(0.0)
+          @p1 >= 0 ? (0.0..m).at(0.0) : (-m..m).at(0.0)
         end
 
         # Another setting from the next block on.  A limit is never below
