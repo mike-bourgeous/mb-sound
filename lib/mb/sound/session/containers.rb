@@ -28,12 +28,10 @@ module MB
       # parameter's sharing rule (shared here; spread and per-member later)
       # says how a member reads its cell.
       class Container
-        # How a path was named (Knob::Cell#kind): the instrument's panel,
-        # a node named in the code, a node by its DSL word.
-        KINDS = [:panel, :named, :role].freeze
-
         # One parameter path: its +knob+ (the cell, or the knob a panel
-        # param or `knob(:x)` passed in), its +kind+ (KINDS, or :signal for
+        # param or `knob(:x)` passed in), its +kind+ (how the path
+        # was named, Knob::Cell#kind: :panel, the instrument's; :named, a node
+        # named in the code; :role, a node by its DSL word; or :signal for
         # a parameter a signal drives, :per_channel for one the code gave
         # each channel its own number: nothing to turn there yet), the
         # +nodes+ reading it ([node, param name] pairs, every member's),
@@ -2669,17 +2667,11 @@ module MB
 
       # A Session's containers by name (see Container).
       #
-      # Which sounds are containers in M1a (chosen overnight, 2026-12-19;
-      # every track joins in M1b): a track the sound-design screen opened
-      # (`design :lead`: the voice under your hands), and a named player
-      # played at the console (live) whose graph loads no graph document
-      # (`bg :wah, midi.hz.ramp.lp4(800)`; not a Synth's voices, built
-      # before the player was named: design a track for those).  Song
-      # scripts' players stay as they were (the golden set's songs moved
-      # when they were containers).  Library instruments elsewhere keep their
-      # numbers as numbers, so they play bit for bit as before: a cell is a
-      # knob, and plans read knobs as float32 registers until the double
-      # scalar C path (Linux's pass) reads a holding cell exactly.
+      # Every track is one, and so is a named player played at the console
+      # (live) whose graph loads no graph document (`bg :wah,
+      # midi.hz.ramp.lp4(800)`; not a Synth's voices, built before the player
+      # was named).  Song scripts' players stay as they were (the golden set's
+      # songs moved when they were containers).
       module Containers
         class << self
           # True (the default since live knobs M3b, his K2/K4) when every
