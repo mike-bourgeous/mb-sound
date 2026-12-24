@@ -13,7 +13,7 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
   end
 
   def line(session = s, &block) = MB::Sound::Session.with_context(session: session) { MB::Sound.instance_eval(&block) }
-  def run(blocks, session: s, size: 800) = Array.new(blocks) { session.process_buffer(size)[0].dup }.reduce(:concatenate)
+  def run(blocks, session: s, size: 800) = Array.new(blocks) { session.process_buffer(size)[0].dup }.then { |list| SpecBuffers.join(list) }
   def value(name, session: s) = session.knob_named(name)&.latest_value
   def heard(name) = s.heard_view { value(name) }
   def rms(x) = Math.sqrt((x**2).mean)

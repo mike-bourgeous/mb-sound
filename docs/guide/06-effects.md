@@ -118,6 +118,17 @@ send later, `unfeed :pluck, :verb` takes it out, and `buses` lists them.
 `unbus :verb` takes the bus out with everything that feeds it; `undo`
 brings it back.
 
+Every number in the bus's effects is a knob, named by the bus, the effect,
+and the number.  Make the hall ring longer while it plays:
+
+<!-- check: bars=1 -->
+```ruby
+turn :"verb/reverb/decay", 12
+```
+
+`knobs :verb, :all` lists them, `undo` takes the turn back, and the
+master's work the same way (`turn :"master/compress/threshold", -20.db`).
+
 ## Ducking
 
 Ducking turns a sound down while another plays, the pumping pad under a

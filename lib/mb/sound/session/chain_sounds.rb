@@ -39,8 +39,9 @@ module MB
         end
 
         # The sounds a set document keeps, with their knobs: the tracks', the
-        # buses', and the master's (not a console player's).
-        def saved_sound?(name) = !sound_kind(name).nil?
+        # buses', and the master's (not a console player's); a bus's too that an undo
+        # brings back at its bar.
+        def saved_sound?(name) = !sound_kind(name).nil? || returning_buses.key?(name)
 
         # Rebuilds the chain of bus +name+ (or the master's) with its sound as
         # it is, at +time+, else at LaunchPoint +point+ (the next bar by default

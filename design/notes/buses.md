@@ -1,14 +1,16 @@
 # Buses, sends, and bus sidechains
 
 <!-- summary -->
-`bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }` (`Session::Buses`, console `BusMethods`: `bus`, `buses`, `feed`, `routes`) makes a named bus, a master-like chain (`Master::Chain` machinery) with its own input, into the master or another bus (`to:`; loops refused).
-Routing belongs to player names: `track(:keys, send: { verb: -12.db })`, `track(:kick, to: :drums)`, `bg ..., send:`; sends are post-fader, `pre_send:` (before the level, after fades and mute), or `pre_mute_send:`; `feed :keys, :verb, -6.db, over: 2` (`pre: true`/`:mute`) is an undoable `:send` change.
-Readers (`GraphNode::BusTap`: `duck(:drums)`, `duck(:drums, only: :kick)`, `bus(:drums)`) work anywhere, hear tracks pre-fader (`key_level :kick, -6.db` sets how hard a track drives them); buses ring out and sleep on the 800-frame grid, so output is the same at any buffer size; `render(stems:)` stems sum to the pre-master mix.
+`bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }` (`Session::Buses`, console `BusMethods`) makes a named bus, a master-like chain (`Master::Chain`) with its own input, into the master or another bus (`to:`; loops refused).
+Its effects, and the master's, are a sound with knobs, by the tracks' code (`Session::ChainSounds`: `turn :"verb/reverb/decay", 4`, `design :verb`).
+Routing belongs to player names: `track(:keys, send: { verb: -12.db })`, `bg ..., send:` (post-fader; `pre_send:`, `pre_mute_send:`), `track(:kick, to: :drums)`; `feed :keys, :verb, -6.db, over: 2` is an undoable `:send` change.
+Readers (`GraphNode::BusTap`: `duck(:drums, only: :kick)`, `bus(:drums)`) work anywhere, pre-fader (`key_level`); buses ring out and sleep on the 800-frame grid, so output is the same at any buffer size; `render(stems:)` stems sum to the pre-master mix.
 <!-- /summary -->
 
 ## Quick reference
 
 - `bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }`, `buses`, `routes`; routing on players: `track(:keys, send: { verb: -12.db })`, `track(:kick, to: :drums)`, `feed :keys, :verb, -6.db, over: 2` (undoable); `unfeed :keys, :verb`, `unbus :verb` ("Taking one out" below).
+- Every number in a bus's or the master's effects is a knob: `turn :"verb/reverb/decay", 4`, `learn`, `link`, `wire`, `compare :verb`, `knobs :verb, :all`, `design :verb`, `ruby :verb` ("The effects are a sound" below).
 - Pre-fader and pre-mute sends: `track(:lead, pre_send: { verb: -6.db })` (`level :lead, 0` leaves only the reverb; mute cuts it), `pre_mute_send:` (muted, still sends); live `feed :lead, :verb, -6.db, pre: true` (`pre: :mute`, `pre: false`; level optional) ("Pre-fader and pre-mute sends" below).  They tap before the strip's pan; post-fader sends follow it (`pan :lead, 0.3`).
 - Readers anywhere: `duck(:drums)`, `duck(:drums, only: :kick)`, `bus(:drums)`, pre-fader; `key_level :kick, -6.db` (knob `:"kick/key"`) is how hard a track drives its readers; `render(stems:)` stems sum to the pre-master mix.
 - Resamplers in bus, master, and stem chains and in graphs reading a tap run `:min_phase` when given no `mode:` (latency 0, live and in renders: the same samples); given a mode they read ahead and the chain is `Chain#latency` frames late (`buses` shows it; PDC is a later project).  "Chains that read ahead" below.
@@ -60,6 +62,16 @@ A bus reuses `Session::Master`'s chain machinery (`Master::Chain`, `build_master
 A new bus's chain is built again in a sandbox and played there before its change is queued (`Session::Warming`, arrangement.md "Warming changes before they land"), so its landing buffer doesn't stall on YJIT compiling.  The first routed span sets no new instance variable on the Session (`@ui_bus_meter` is preset), which would make YJIT recompile every Session method.  Per-span bookkeeping (send rows, chain and bus snapshots, reader keys, segment positions) reuses its Arrays (graph_nodes.md, Allocation on the render path).
 
 Bus chains for stem copies are built on the render thread inside `Session.with_context(session: self)`, so blocks that call console commands such as `knob(:x)` find the rendering Session.
+
+### The effects are a sound
+
+"Buses should be containers using the same code that gives tracks knobs, if at all possible": the effects of a bus, and of the master, are a sound as a track's instrument is (`Session::ChainSounds`).  Each chain carries a `Session::Container` (`Master::Chain#container`) named by the bus or `:master`, built by the call a patch is built by (`Arrangement.building_sound`), so every number is a cell, a `param` in the block is a panel knob, and turns, `compare`, `revert`, `update!`, `link`, `wire`, snapshots, scenes, controllers, `ruby`, the inspector, the surface's DESIGN pages, and saved sets work by the bus's name.  There is no second table and no copy for buses.
+
+- **A new line is a new sound,** as another instrument is (`Sounds`): typed names mean it at once, hands move the one heard until its bar, the tail that spills over keeps its own numbers, and undo puts the old sound back whole.  It goes on with the edits that a patch block typed again keeps, by the same rule (`Container#again`): a `param`'s or named node's while the code's number is the same; an unnamed node's start fresh, and the line that puts one back is printed.  Controllers and live cables come along.
+- **What still asks which it is** (`#chain_name?`, `#sound_kind`): saving and printing (a `bus` line is written, not a `track`), `design` (no instrument, clip, or keyboard to give), a number read as the effects are built (the chain is built again, `#rebuild_chain`, and can't carry its running state), a per-note source (`wire ..., :velocity` is refused: no notes), and the surface's PREV, NEXT, AUDITION, and SAVE keys (no library entry).
+- **What a set saves of the line** (`#chain_definition`) goes back with undo; `panic` and `clear_set`'s undo build the chain again in the same sound.
+- **A bus's `:"verb/level"`** isn't there: buses have no fader.
+- **Cost:** a held number costs what it does in a track; a chain's nodes that no plan fuses read it from Ruby (Measurements).
 
 ### The table of rows
 
