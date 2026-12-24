@@ -63,6 +63,10 @@ A graph can make NaN or infinity (a power of a negative number, a log of 0, a di
 
 A knob following a signal holds its last finite value where that isn't finite, and says so (`Knob#follow_values`): levels, sends, and pans multiply after the check.
 
+A warm-up's rehearsal, whose knobs are at numbers of its own, says nothing.
+
+The library's sounds make none, wherever their knobs are (`library/bad_numbers_sweep_spec.rb`).  Where a patch takes a power of what a clip keeps above 0, the clip's knobs keep it there: a clip whose lowest is 0 or above has both ends from 0 up (`Shaper#clip_span`).  Where a knob can still bring a base below 0 (the plucks' `1 - brightness`), the patch says `.aabs ** 0.5`.
+
 Not chosen: zeroing only the bad samples (more of a half-broken track is heard, as clicks), dropping the track until it is changed (a single bad sample would end it), one check of the whole mix (a bad track would silence the others, and its sends would still reach the buses).
 
 ### Track levels (`session/faders.rb`)
