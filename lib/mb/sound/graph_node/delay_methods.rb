@@ -489,7 +489,8 @@ module MB
         # - in the feedback loop: +:damping:+ (+:damping_design:+) or
         #   +:lowpass:+, +:highpass:+, +:drive:+ (+:drive_mode:+), +:crush:+,
         #   +:shimmer:+ (+:shimmer_pitch:+; +shimmer_mode: :spectral+ makes
-        #   its octaves once, before the loop: no buzz), +:freeze:+, +:stretch:+,
+        #   its octaves once, before the loop: no buzz, and the :shimmer
+        #   preset's way), +:freeze:+, +:stretch:+,
         #   +:low_cut:+ (a steep bass cut in every pass: true is 80 Hz, on
         #   by default with the :lush, :chorus, and :seasick modulations)
         # - frequency shifts: +:shift:+ (Hz per pass of the feedback lines;

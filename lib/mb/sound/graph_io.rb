@@ -261,6 +261,11 @@ module MB
       # `scope` line for each picture and an `fx` line for its effects
       # (MB::Sound::Stage); older mb-sound refuses them.
       #
+      # Format 48 (his RV2, 2026-12-24): the :shimmer reverb makes its
+      # octaves once, before the network.  Older documents'
+      # `reverb(:shimmer)` loads with the settings it had then, and saves
+      # again with them (Loader#old_shimmer_arguments).
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -308,6 +313,7 @@ module MB
         44 => :player_words, # (43 is unused)
         45 => :snapshots,
         47 => :pictures, # (46 is filter-drive-output-1's)
+        48 => :spectral_shimmer,
       }.freeze
       FORMAT = FORMATS.keys.max
 

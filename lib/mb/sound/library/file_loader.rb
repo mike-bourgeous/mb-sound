@@ -59,8 +59,9 @@ module MB
         # sampler instruments without `ends:` gain `ends: :sample` before
         # format 3 (see GraphIO::Loader#old_ends_arguments), SoundFont
         # instruments without `dc:` gain `dc: :keep` before format 4 (see
-        # GraphIO::Loader#old_dc_arguments), and a `library N` line names
-        # the current format.  Text without changes to make
+        # GraphIO::Loader#old_dc_arguments), `reverb(:shimmer)` its settings
+        # before format 8 (GraphIO::Loader#old_shimmer_arguments), and a
+        # `library N` line names the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
           return text if version >= Library::FORMAT
@@ -86,6 +87,11 @@ module MB
               end
               if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
                 inserts << (n.closing_loc ? [n.closing_loc.start_offset, ', dc: :keep'] : [n.arguments.location.end_offset, ', dc: :keep'])
+              end
+              if version < 8 && n.name == :reverb && args[0].is_a?(Prism::SymbolNode) && args[0].unescaped == 'shimmer'
+                GraphNode::Reverb::OLD_SHIMMER.each do |k, v|
+                  inserts << [n.closing_loc ? n.closing_loc.start_offset : n.arguments.location.end_offset, ", #{k}: #{v.inspect}"] unless keyword?(kw, k.to_s)
+                end
               end
             end
             stack.concat(n.compact_child_nodes)
@@ -158,6 +164,8 @@ module MB
               @old_ends = version < 3
               # (format 3 SoundFont instruments kept their samples' DC)
               @old_dc = version < 4
+              # (format 7's :shimmer reverb shifted in its loops)
+              @old_shimmer = version < 8
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

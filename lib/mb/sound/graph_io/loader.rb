@@ -190,6 +190,9 @@ module MB
           # (documents before format 22, when no DC filter existed; see
           # #old_dc_arguments)
           @old_dc = false
+          # Whether the :shimmer reverb is the one before format 48 (see
+          # #old_shimmer_arguments)
+          @old_shimmer = false
           # Whether a Sample's #instrument without one_shot: plays each
           # note to its end (documents before format 24, when it had no
           # release; see #old_release_arguments)
@@ -720,6 +723,7 @@ module MB
               @old_tween = !GraphIO.since?(version, :tween_one_shot)
               @old_ends = !GraphIO.since?(version, :voice_ends)
               @old_dc = !GraphIO.since?(version, :sf2_dc)
+              @old_shimmer = !GraphIO.since?(version, :spectral_shimmer)
               @old_release = !GraphIO.since?(version, :sample_release)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
@@ -1702,6 +1706,7 @@ module MB
             constant(node)
           when Prism::CallNode
             v = eval_call(node, scope)
+            say_new_shimmer(v) if @old_shimmer && v.is_a?(Library::Entry)
             if @note_comments
               Comments.note(v, @note_comments[node]) if @note_comments.key?(node)
               Comments.args(v, @arg_comments[node]) if @arg_comments.key?(node)
@@ -1851,6 +1856,7 @@ module MB
           end
           kwargs = old_ends_arguments(receiver, name, args, kwargs) if @old_ends
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
+          kwargs = old_shimmer_arguments(name, args, kwargs) if @old_shimmer
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
@@ -1934,6 +1940,24 @@ module MB
           made ? kwargs.merge(dc: :keep) : kwargs
         end
         OLD_ENDS_CLASS_METHODS = %i[new layered].freeze
+
+        # Keywords for `reverb(:shimmer)` in a document older than format 48,
+        # when the preset's octaves went round in its loops: its settings of
+        # then where the call gave none (so it plays as it did, and saves
+        # again with them).
+        def old_shimmer_arguments(name, args, kwargs)
+          return kwargs unless name == :reverb && args[0] == :shimmer
+          kwargs.merge(GraphNode::Reverb::OLD_SHIMMER) { |_, given, _| given }
+        end
+
+        # `L.fx.shimmer` in such a document has no place for settings: it is
+        # the new one, and this says how to have the old.
+        def say_new_shimmer(entry)
+          return if @said_shimmer || entry.family != :reverb || entry.name != :shimmer || entry.settings[:shimmer_mode] != :spectral
+          @said_shimmer = true
+          say_legacy("L.fx.shimmer makes its octaves once now, before the reverb; as it was: " \
+                     "->(s) { s.reverb(:shimmer, #{GraphNode::Reverb::OLD_SHIMMER.map { |k, v| "#{k}: #{v.inspect}" }.join(', ')}) }")
+        end
 
         # Keywords for a Sample's #instrument in a document older than
         # format 24, when each note played the sample to its end:

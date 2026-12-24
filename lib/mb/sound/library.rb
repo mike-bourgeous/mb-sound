@@ -51,7 +51,12 @@ module MB
       # it (`clip :walk, seq(A2, C3, key: :a).n8.loop`), and a seq without
       # key: is written in the key where the shelf is read, in older files
       # too (no special case: "Use consistent behavior").
-      FORMAT = 5
+      # Format 8 (his RV2, 2026-12-24; 6 and 7 are other branches'): the
+      # :shimmer reverb makes its octaves once (GraphIO::FORMATS
+      # :spectral_shimmer); older files' `reverb(:shimmer)` calls load with
+      # the settings it had, and statements copied out of them gain them
+      # (FileLoader.upgrade).
+      FORMAT = 8
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).
