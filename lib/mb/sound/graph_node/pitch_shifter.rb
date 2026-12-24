@@ -103,6 +103,9 @@ module MB
         param :semitones, -> { (-LIMIT..LIMIT).at(0.0) }, role: :pitch, place: 0, unit: 'st',
           description: 'Shift in semitones: up if positive, down if negative'
         param :mix, -> { (0.0..1.0).at(1.0) }, role: :mix, description: 'Crossfade from the input (0) to the shifted sound (1)'
+        exempt :window, 'the size of its rings and frames, read once'
+        exempt :mode, 'how it shifts, by its name in the call'
+        exempt :index, 'its channel in its link'
 
         # The input (a sampler branch), and this node's channel in its link.
         attr_reader :input, :index
@@ -261,7 +264,9 @@ module MB
           value = name == :mix ? @mix : @semitones
           return value if value.is_a?(Float)
 
-          data = value.sample(count)
+          # (a knob at rest as the number it holds: Held)
+          data = Held.read(value, count)
+          return @last[name] = data.to_f if data.is_a?(Numeric)
           return @last[name] if data.nil? || data.empty?
           data = data.real if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
           @last[name] = data[-1].to_f
