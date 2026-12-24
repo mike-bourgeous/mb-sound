@@ -11,7 +11,8 @@ RSpec.describe('Drawing library sounds freezes nothing live') do
   draw_quick = %i[init acid tr909].freeze
   entries = (MB::Sound::L.inst.names + MB::Sound::L.kit.names).uniq
   draw_riff = MB::Sound.seq(MB::Sound::A1).n1
-  draw_grid = MB::Sound.grid(4, kick: 'x...', low_conga: 'x...', rimshot: 'x...')
+  draw_kick = MB::Sound.grid(4, kick: 'x...')
+  draw_rim = MB::Sound.grid(4, rimshot: 'x...')
 
   after { MB::Sound.rewind }
 
@@ -25,9 +26,9 @@ RSpec.describe('Drawing library sounds freezes nothing live') do
       names.each do |name|
         entry = MB::Sound::L.inst.names.include?(name) ? MB::Sound::L.inst[name] : MB::Sound::L.kit[name]
         node = begin
-          entry.(draw_riff)
+          entry.(name == :funk_perc ? draw_rim : draw_riff) # (a kit without a kick)
         rescue MB::Sound::GraphIO::LoadError, MB::Sound::SourceMismatch # (a kit plays its own voices only)
-          entry.(draw_grid)
+          entry.(draw_kick)
         end
         live = live_parts(node)
         expect(live.length).to be > 1, name.to_s
