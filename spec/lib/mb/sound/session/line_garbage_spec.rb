@@ -103,6 +103,34 @@ RSpec.describe('What a typed line builds', :aggregate_failures) do
     end
   end
 
+  # (a third more than measured 2026-12-24; before line-garbage-1 the three
+  # made 303,000, 40,000, and 125,000)
+  it 'makes no more objects than it did' do
+    s = new_session
+    poly = ->(n) { ->(c) { c.synth(voices: n) { |v| (v.tone.saw + v.tone.up(0.1).saw).lp4(1500) * v.env(0.01, 0.2, 0.6, 0.3) } } }
+    made = lambda { |&line|
+      was = GC.stat(:total_allocated_objects)
+      within(s, &line)
+      (GC.stat(:total_allocated_objects) - was).tap { 40.times { s.process_buffer } }
+    }
+    counts = nil
+    2.times do # (the first time also reads the library and fills tables)
+      counts = {
+        new: made.call { MB::Sound.track(:x, clip(MB::Sound::C3), MB::Sound::L.inst.dnb_pad); MB::Sound.bg(:x) },
+        again: made.call { MB::Sound.track(:y, clip(MB::Sound::C3), MB::Sound::L.inst.house_bass); MB::Sound.bg(:y) } && made.call { MB::Sound.track(:y, MB::Sound::L.inst.house_bass) },
+        voices: made.call { MB::Sound.track(:z, clip(MB::Sound::C3), &poly.(12)); MB::Sound.bg(:z) } && made.call { MB::Sound.track(:z, &poly.(8)) },
+      }
+      within(s) { %i[x y z].each { |n| MB::Sound.untrack(n) } }
+      200.times { s.process_buffer }
+    end
+    puts counts if ENV['LINE_COUNTS']
+    expect(counts[:new]).to be < 130_000
+    expect(counts[:again]).to be < 30_000
+    expect(counts[:voices]).to be < 105_000
+  ensure
+    s&.close
+  end
+
   it 'builds an instrument once for an effect, also after its clip was swapped' do
     s = new_session
     within(s) do
