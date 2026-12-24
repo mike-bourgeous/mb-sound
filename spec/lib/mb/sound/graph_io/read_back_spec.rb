@@ -250,6 +250,31 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       expect(&said).to output(/\Agig is saved; 1 thing still won't come back, as said at the last save\n\z/).to_stderr
     end
 
+    # (five minutes of samples took the check 5 GB: their playback tables)
+    it 'takes little more memory than its samples, at the lowest priority from its start' do
+      path = tmp_path('long.mbg.rb')
+      MB::Sound.write(tmp_path('long.wav'), [Numo::SFloat.new(48000 * 100).rand(-0.3, 0.3)])
+      File.write(path, <<~RUBY)
+        graph #{MB::Sound::GraphIO::FORMATS.keys.max}, name: "long", kind: :set
+        low = seq(C3).loop
+        track(:low, low) { |c| sampler(c, Sample["long.wav"]) }
+        playing :low
+      RUBY
+      priorities = []
+      allow(MB::Sound::Starter).to receive(:spawn).and_wrap_original { |m, *a, **o|
+        m.call(*a, **o).tap { |c| 20.times { priorities << Process.getpriority(Process::PRIO_PROCESS, c.pid); sleep 0.005 } }
+      }
+      room = 700 * 1024**2 # (1.6 GB before)
+      check = described_class::Check.new(:long, path, { 'track' => {} }, memory: room).start
+      expect { check.wait }.to output(/track :low comes back, though the set has none now/).to_stderr
+      expect(priorities.last).to eq(19)
+      expect(priorities.uniq.length).to be <= 2 # (`nice`, then all the rest)
+
+      expect { described_class::Check.new(:long, path, {}, memory: 50 * 1024**2).start.wait }.to output(
+        "long is saved, but wasn't read back to check it: there is too little memory to load it a second time\n"
+      ).to_stderr
+    end
+
     it "opens none of the set's devices, and says nothing of a synth that's off" do
       s = session(realtime: true)
       quietly do

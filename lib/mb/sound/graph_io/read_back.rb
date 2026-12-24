@@ -22,6 +22,14 @@ module MB
         # Seconds a check may take before it is given up.
         TIMEOUT = 120
 
+        # Bytes a check's process may take, and those it leaves the machine: a
+        # set that needs more is played on unread.
+        MEMORY = 2 * 1024**3
+        SPARE = 768 * 1024**2
+
+        # What is said then.
+        TOO_BIG = 'there is too little memory to load it a second time'
+
         # Findings said at the prompt; the rest are counted.
         SHOWN = 8
 
@@ -38,6 +46,20 @@ module MB
           def initialize(about:, text:, line: nil) = super
 
           def to_s = line ? "#{text} (after loading: #{line})" : text
+        end
+
+        # In a check's process, where nothing plays: a sample's playback table
+        # is its frames as they are, without the levels it plays high notes
+        # from (Sample::Audio) and the emphasis its interpolation asks for
+        # (Wavetable), which took 50 times the memory of the sample.
+        module OneLevel
+          def table(c, _mips = nil) = super(c, false)
+          def table?(c, _mips = nil) = super(c, false)
+        end
+
+        # See OneLevel.
+        module AsRecorded
+          def kernel_spec(sample_rate, interpolation = nil, **) = super(sample_rate, @mode == :sample ? :none : interpolation, **)
         end
 
         @console = false
@@ -57,6 +79,8 @@ module MB
             return nil unless console && MB::Sound.live? && session.realtime?
             # (starting a process here would hold the sound up)
             return nil if Starter.current.nil? && session.render_thread&.alive?
+
+            raise TOO_BIG unless room?
 
             held = Internal.yielding_to_render(session) { Session::Holdings.of(session, without: without) }
             check = Check.new(name, path, held, channels: session.channels)
@@ -93,13 +117,20 @@ module MB
           # ...] }, or { "error": message }, to +output+.
           def serve(input = $stdin, output = $stdout)
             NoDevices.shut!
+            Sample::Audio.prepend(OneLevel)
+            Wavetable.prepend(AsRecorded)
             MB::Sound.live = true
             job = JSON.parse(input.read)
+            within(job['memory'] || MEMORY, output)
             list = findings(job['path'], job['held'], channels: job['channels'])
             output.puts(JSON.generate('findings' => list.map { |f| [f.about, f.text, f.line] }))
           rescue StandardError, ScriptError => e
             output.puts(JSON.generate('error' => "#{e.class}: #{e.message.lines.first&.chomp}"))
           end
+
+          # True where a check has the memory it may take, as far as the
+          # machine says.
+          def room? = (ProcessStats.memory_available || Float::INFINITY) > SPARE * 2
 
           # Those of +findings+ about the set at +path+ that its last check didn't
           # say (each is said once).
@@ -112,6 +143,19 @@ module MB
           end
 
           private
+
+          # Ends this process (a check's) once it holds more than +bytes+, or
+          # the machine has little left; short of that the system ends it
+          # before the console.
+          def within(bytes, output)
+            ProcessStats.end_first!
+            Thread.new {
+              sleep 0.05 until ProcessStats.rss.to_i > bytes || (ProcessStats.memory_available || Float::INFINITY) < SPARE
+              output.puts(JSON.generate('error' => TOO_BIG))
+              output.flush
+              exit!(1)
+            }
+          end
 
           # What to say of the document at +path+, whose load raised +message+,
           # the tracks +lost+ (as :"names" inspected) being the reason if it
@@ -162,9 +206,9 @@ module MB
         class Check
           attr_reader :name, :findings
 
-          def initialize(name, path, held, channels: 2)
+          def initialize(name, path, held, channels: 2, memory: MEMORY)
             @name = name
-            @job = { path: path, held: held, channels: channels }
+            @job = { path: path, held: held, channels: channels, memory: memory }
             @findings = nil
             @closed = false
           end
@@ -198,7 +242,9 @@ module MB
             r_in, w_in = IO.pipe
             r_out, w_out = IO.pipe
             begin
-              @child = Starter.spawn(env, RbConfig.ruby, '-I', lib, '-e', code, in: r_in, out: w_out, err: :null)
+              # (at the lowest priority from the start: loading mb-sound is a
+              # second of its own)
+              @child = Starter.spawn(env, 'nice', '-n', '19', RbConfig.ruby, '-I', lib, '-e', code, in: r_in, out: w_out, err: :null)
             ensure
               r_in.close
               w_out.close
