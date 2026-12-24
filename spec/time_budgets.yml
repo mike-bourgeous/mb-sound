@@ -162,6 +162,10 @@ files:
     file: 48
     example: 10
     reason: lane allocation and sampler chops at one-sample buffers (1.1 s each, 52800 buffers per pass); runner 25 s; the slow tier's spec:full at PARALLEL=8 in the Mac container took 66.0-91.7 s over the 2026-10-30 to 2026-11-01 batches (up to 45.4 reference seconds at the idle calibration x2.02), its two lane-allocation examples 14.9 and 15.9 s (7.9 reference seconds, fix-batch-1101)
+  spec/lib/mb/sound/session/wire_shared_spec.rb:
+    file: 40
+    example: 12
+    reason: each rule is a render with the cable against one with the code that says the same, and four library sounds play with and without it (65 s alone in the Mac container at load 8, 2026-12-24, about 30 reference seconds; an estimate)
   spec/lib/mb/sound/help/guide_spec.rb:
     file: 70
     example: 24

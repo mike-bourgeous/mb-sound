@@ -124,15 +124,18 @@ module MB
         # Both ends as Ruby that reads back as exactly them (a set's line):
         # typed_text rounds to six digits.
         def link_range(k, ends)
-          ends.map { |v|
-            if k.cell&.literal? && k.spec.param&.type == :duration
-              next RubyValue.text(Sequence::Duration.new(Rational(v).rationalize(Rational(1, 1_000_000))))
-            end
-            t = k.typed_text(v)
-            next t if k.spec.choices? || t.to_f == v || (t.end_with?('.db') && Param.implied_unit(k.spec, k.name) != 'dB')
+          ends.map { |v| exact_text(k, v) }.join('..')
+        end
 
-            t.sub(/\A-?\d+(\.\d+)?(e[-+]?\d+)?/, v.to_f.inspect)
-          }.join('..')
+        # Value +v+ of knob +k+ as Ruby that reads back as exactly it.
+        def exact_text(k, v)
+          if k.cell&.literal? && k.spec.param&.type == :duration
+            return RubyValue.text(Sequence::Duration.new(Rational(v).rationalize(Rational(1, 1_000_000))))
+          end
+          t = k.typed_text(v)
+          return t if k.spec.choices? || t.to_f == v || (t.end_with?('.db') && Param.implied_unit(k.spec, k.name) != 'dB')
+
+          t.sub(/\A-?\d+(\.\d+)?(e[-+]?\d+)?/, v.to_f.inspect)
         end
 
         # [[leader, follower, nil], ...] of `link a, b, c`.

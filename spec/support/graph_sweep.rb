@@ -1202,6 +1202,7 @@ module GraphSweep
 
   # Node classes the sweep doesn't build, with reasons.
   EXEMPT = {
+    'MB::Sound::Notes::Newest' => "a cable of the notes' on a setting after the voices, made only by `wire` (knobs-gaps-1; pure Ruby); notes_newest_spec and wire_shared_spec run it",
     'MB::Sound::GraphNode::Knob::AmountReader' => "a member cable's per-lane reader of its amount knob (live knobs M4), made only by `wire` with a per-note source; member_cables_spec runs it, bit for bit with a written cable",
     'MB::Sound::Envelope::PreviewGate' => "the envelope preview copy's one-note gate (a display render); envelope_view_spec runs it",
     'MB::Sound::DeviceInput' => 'sound card input; device_input_spec runs it',

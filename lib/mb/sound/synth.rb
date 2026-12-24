@@ -791,6 +791,13 @@ module MB
         !c.nil? && MB::U.clock_now - c <= within
       end
 
+      # The notes that sound now, of every voice or of lane +idx+ (see
+      # MIDI::Allocator#notes_now).
+      def notes_now(idx = nil) = @allocator.notes_now(idx)
+
+      # True once this Synth has rendered a buffer.
+      def rendered? = !@rendered_clock.nil?
+
       # The indices of lanes that may be skipped while idle: with
       # +:skip_idle+ on (the default), lanes whose graphs have no node that
       # blocks sleeping (reverbs, FIR filters, tempo-following nodes:

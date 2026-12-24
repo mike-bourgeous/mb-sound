@@ -620,6 +620,7 @@ module MB
 end
 
 require_relative 'graph_node/arithmetic_node_helper'
+require_relative 'graph_node/wired_inputs'
 require_relative 'graph_node/frozen_copy'
 require_relative 'graph_node/frozen_view'
 require_relative 'graph_node/sample_rate_helper'
@@ -633,6 +634,7 @@ require_relative 'graph_node/effect_section'
 require_relative 'graph_node/from_held'
 require_relative 'graph_node/knob_cables'
 require_relative 'graph_node/member_cable'
+require_relative 'graph_node/shared_place'
 require_relative 'graph_node/knob_value_at'
 require_relative 'graph_node/silence'
 require_relative 'graph_node/time_limit'

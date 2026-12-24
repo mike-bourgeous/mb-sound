@@ -680,6 +680,14 @@ module MB
         memo(smooth_key(:aftertouch, smooth)) { Aftertouch.new(poly_pressure(smooth: smooth), pressure(smooth: smooth), sample_rate: @sample_rate) }
       end
 
+      # What the newest note says, smoothed, for what all the notes of a track
+      # share (a Notes::Newest of +word+: :velocity, :key, :pressure, or :gate).
+      # For internal use (the sources of live cables:
+      # GraphNode::Knob::SharedPlace).
+      def newest(word, mono: true)
+        memo([:newest, word, mono]) { Newest.new(note_stream, word: word, mono: mono, notes: self, sample_rate: @sample_rate) }
+      end
+
       # Envelope helpers: the MB::Sound::EnvelopeMethods presets (positional
       # attack, decay, sustain, release, plus any Envelope options) as
       # Notes::NoteEnvelopes wired to this instance's #gate, #trigger,
@@ -1456,4 +1464,5 @@ require_relative 'notes/note_envelope'
 require_relative 'notes/note_pitch'
 require_relative 'notes/filter_nodes'
 require_relative 'notes/poly_pressure'
+require_relative 'notes/newest'
 require_relative 'notes/plan_support'

@@ -2101,8 +2101,9 @@ module MB
         `snap :"pad/filter", :dark` remembers one section (or a track, or
         a parameter), so `recall :dark` leaves the rest as it is; `snap
         :dark` remembers every knob.  Knobs that follow a link stay with
-        it.  Snapshots last as long as the session: a saved set doesn't
-        keep them.
+        it.  A saved set keeps its snapshots, each as a line you can type
+        too: `snap :dark, "pad/cutoff" => 400.hz` remembers that value
+        and turns nothing.
 
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
@@ -2743,12 +2744,13 @@ module MB
         What you play is a source too, by name: `wire :"pad/cutoff",
         :velocity, 2.oct`, `:keytrack`, `:aftertouch`, `:modwheel`,
         `:breath`, `:foot`, `:expression`, `:sustain`, `:bend`, or any
-        controller by number, `cc(74)`.  These move each voice by its own
-        note, so they reach only knobs each voice reads directly: the
-        cutoff of :dnb_pad, :dnb_sub, or :init, but not of :house_bass or
-        :acid, where it is worked out with an envelope first (the console
-        says "no voice reads" it).  An LFO, or a fader you `learn`,
-        reaches both kinds.
+        controller by number, `cc(74)`.  `:gate` is 1 while a
+        key is down.  A setting each voice has for itself moves by that
+        voice's own note.  One that all the notes share (a filter after the
+        voices) moves by the newest note's velocity, key, or key pressure,
+        and stays there as keys are let go; the highest note of a chord
+        counts.  A drum kit, a bus, and a recording have no notes a cable can
+        follow: an LFO, or a fader you `learn`, reaches those.
 
         A rhythm is a source as well: `wire :"pad/cutoff", euclid(5,
         16).loop.env(0, 0.12, 0, 0.05), 3.oct` opens the filter on each
@@ -2987,10 +2989,10 @@ module MB
         `preset :gig` loads it stopped and says what starts it: `play`
         starts the tracks that were playing (`playing` lists them;
         `playing :drums` makes the next `play` start only :drums).  Cables,
-        links, sends, and learned controllers come back too (in a new
-        console a controller turns its knob after the first `arm` or `learn`); snapshots
-        (`snap`), undo, and a track's own mute don't, nor does a change
-        still waiting for its bar.
+        links, sends, snapshots (`snap`), and learned controllers come back
+        too, and their MIDI inputs open (one that isn't plugged in yet
+        joins when it is); undo and a track's own mute don't, nor does a
+        change still waiting for its bar.
 
         mb-sound comes with presets too (`presets`
         lists them): drum & bass, jungle, ambient, and funk instruments,

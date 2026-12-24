@@ -278,15 +278,18 @@ module MB
       # a rack's knobs with `rack(:dub).snap :wide`), or with a path first
       # those of a track or a section (`snap :"pad/filter", :dark`), so that
       # `recall :dark` moves nothing else.  Knobs that follow another by
-      # `link` aren't in it: they go where that one goes.  Returns the journal
-      # entry.
-      def snap(name, as = nil, at: nil, on: nil, in: nil, knobs: nil)
+      # `link` aren't in it: they go where that one goes.  With values
+      # (`snap :dark, "pad/cutoff" => 400.hz`, as a saved set has it) it
+      # remembers those, and no knob moves.  Returns the journal entry.
+      def snap(name, as = nil, at: nil, on: nil, in: nil, knobs: nil, **values)
         point = LaunchPoint.of(binding) or return nil
         raise ArgumentError, "snap takes a path (snap #{name.inspect}, #{as.inspect}) or knobs:, not both" if as && knobs
+        raise ArgumentError, 'snap takes values (snap :dark, "pad/cutoff" => 400.hz) alone, without a path or knobs:' if values.any? && (as || knobs)
         path, name = name, as if as
         session_command(name, label: "snap #{"#{path.inspect}, " if path}#{name.inspect}", kind: :snap, knobs: true) { |session, time|
           knobs = session.path_knobs(path) if path
-          session.snap(name, at: point, start_time: point.given? ? nil : time, knobs: knobs)
+          given = session.typed_snap(name, values) if values.any?
+          session.snap(name, at: point, start_time: point.given? ? nil : time, knobs: knobs, values: given)
         }
       end
 

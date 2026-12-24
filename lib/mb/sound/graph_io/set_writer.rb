@@ -33,7 +33,7 @@ module MB
       # metadata the set and its named pieces carry (`meta` lines at the
       # end; Meta), the session's captures (a `captures` line after the
       # clips), and knobs following a node as `turn` lines.  Not
-      # saved: the journal, undo, markers, snapshots, and
+      # saved: the journal, undo, markers, and
       # the MIDI log (takes keep those); what was playing only as the
       # `playing` line, which starts nothing until the next start.  Scene blocks print as their
       # source when they hold only Loader::SCENE_COMMANDS (`scene(:gap) {
@@ -236,6 +236,7 @@ module MB
           body = wired(body, after, above: above, clocks: clocks)
           scheduled_wires
           lost = lost_knob_lines(body + clocks)
+          snaps = snap_lines
 
           if @leave_out && @problems.empty? && !@track_problems.empty? && (kept_tracks.keys - @track_problems.keys).any?
             why = @track_problems.to_h { |n, list| [n, list.map { |t| t.delete_prefix("track #{n.inspect}: ") }.uniq.join('; ').gsub(/\s+/, ' ')] }
@@ -261,7 +262,7 @@ module MB
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
           end
           header.concat(@warnings.uniq.map { |w| "# WARNING(graph-io): #{w}" })
-          (header + [''] + body).join("\n") + "\n"
+          (header + [''] + body + snaps).join("\n") + "\n"
         end
 
         # The first lines of a set without some of its tracks.
@@ -907,6 +908,26 @@ module MB
             vars + expr
           }
           lines + @session.link_lines(links) # (format 42)
+        end
+
+        # The set's snapshots (format 45), after everything whose knobs they
+        # name.  They read none, so no number needs a line of its own for them.
+        def snap_lines
+          left = ->(name, gone) {
+            whose = gone.map { |n| @session.whose(n) }.uniq
+            @warnings << "snap #{name.inspect} is saved without the knobs of #{whose.map(&:inspect).join(', ')}, which #{whose.length == 1 ? "isn't" : "aren't"} in the set"
+          }
+          @session.snap_lines(left) { |n| snap_saved?(n) }
+        end
+
+        # True if the text has what knob +name+ of a snapshot belongs to: a
+        # track, a bus, the master, or the set itself.
+        def snap_saved?(name)
+          return false if left_out?(name)
+          nm = Session::Name[name]
+          return true if nm.plain? || @session.on_send?(nm)
+          owner = nm.owner
+          kept_tracks.key?(owner) || owner == :master || @session.bus_definitions.key?(owner) || (!@session.knob_named(name).nil? && !@session.container?(owner))
         end
 
         # The knobs whose links the set saves: inner numbers of library tracks
