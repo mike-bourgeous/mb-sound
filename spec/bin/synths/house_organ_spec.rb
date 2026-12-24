@@ -95,9 +95,10 @@ RSpec.describe('bin/synths/house_organ.rb') do
     short, long = [0.12, 0.4].map { |d| organ(note, perc_decay: d) }
     expect(sixth.(long, 0.05) - sixth.(short, 0.05)).to be > 4
     expect(sixth.(long, 0.7)).to be_within(0.2).of(sixth.(short, 0.7))
-    # (the overtone is the sixth harmonic alone: a twelfth sounds an octave higher)
+    # (the overtone is harmonic 6 with a little 18: a twelfth sounds an octave higher)
     spectrum = MB::Sound.real_fft(Numo::DFloat.cast((long - short)[4800...9600])).abs
     peak = ->(hz) { bin = (hz / 10.0).round; spectrum[(bin - 2)..(bin + 2)].max }
     expect(20 * Math.log10(peak.(1320) / peak.(660))).to be < -30
+    expect(20 * Math.log10(peak.(1980) / peak.(660))).to be_within(2).of(-22)
   end
 end
