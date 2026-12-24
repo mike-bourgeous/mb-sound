@@ -42,7 +42,9 @@ Things to put in a voice:
 
 ## Knobs on a voice
 
-Any number can be a knob, so you can turn it while the voice plays:
+Every number a track gives a filter or an envelope is a knob already,
+named by its place (more below).  Make one yourself to give it a short
+name and a range, or to use it in several places:
 
 <!-- check: bars=2 -->
 ```ruby
@@ -92,7 +94,7 @@ With nothing else playing and no clip on the track, it plays a phrase for
 its sound: held chords for a pad, a line for a bass, a figure for a pluck.
 The first note you play stops it.
 
-If a MIDI keyboard is armed (`arm :pad`, chapter 8), it follows you:
+If a MIDI keyboard is armed (`arm :pad`, chapter 7), it follows you:
 `design :bass` puts its keys on the bass, and `design off` gives them back
 to the pad.  A chord you are holding rings on where you played it until
 you let go.  Any other keyboard stays on its track, so you can play along
@@ -183,10 +185,5 @@ knobs, and `refine` lets the computer nudge your settings toward the
 reference while you keep playing.  `help :hand_tune` describes every
 step.
 
-## Where next
-
-- `help` and `help.topics` for everything else: wavetables, granular
-  clouds and stretches, generative music, MIDI, tracker modules, analysis.
-- `lesson` for the guided lessons.
-- `demo` loads a whole example set to take apart: `tracks`, `scenes`,
-  `go :groove`, `play_form demo.form`.
+Next: [knobs you can turn](11-knobs.md): faders, cables, links, and
+snapshots for every number you just heard.
