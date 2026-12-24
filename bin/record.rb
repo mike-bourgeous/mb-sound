@@ -6,7 +6,8 @@
 # Keys (? lists them): arrows move, Enter arms an input, p its pair, Space
 # records, pauses, and resumes, s finishes the file (Space then starts
 # another), k keeps the last 20 seconds of the armed inputs even if they
-# weren't recorded, - and + zoom the waveforms, c clears the held peaks, q
+# weren't recorded, a splits into a file per sound (< and > set the level
+# that starts one; bin/split.rb does it to a finished file), - and + zoom the waveforms, c clears the held peaks, q
 # quits.
 #
 # With a file name it records at once (--paused waits for Space); without
@@ -20,6 +21,7 @@
 #     $0 -d USB                        # look at every input of a USB interface, then arm and record
 #     $0 -d USB -a 5,6 organ.flac      # record inputs 5 and 6
 #     $0 -d USB -a 1-16 --paused all.w64
+#     $0 -d USB -a 5,6 --split bass.flac   # bass_01.flac, bass_02.flac, ...: a file per sound
 #     $0 --list                        # the inputs' names
 #     $0 --no-ui -a 1,2 x.flac         # plain lines; Ctrl-C stops
 
@@ -32,6 +34,9 @@ MB::Sound.script(
   arm: [nil, 'Inputs to record, from 1: 5,6 or 1-8 (default: the first two with a file, else none yet)', '-a', String],
   inputs: [nil, "Without JACK: the sound card's own number of inputs (another number mixes them)", '-i', Integer],
   paused: [false, 'With a file: wait for Space'],
+  split: [false, 'Record by level: a file for each sound, numbered (a on the screen)', '-s'],
+  threshold: [-50.0, 'With --split: the level in dB that starts a sound', '-t', Float],
+  gap: [0.5, 'With --split: seconds of silence that end one', '-g', Float],
   list: [false, 'List the inputs and exit'],
   ui: [true, 'Show the screen on a terminal (--no-ui: plain lines)']
 ) { |(file), p|
@@ -41,11 +46,12 @@ MB::Sound.script(
   end
 
   arm = p.arm && MB::Sound::InputRecorder.parse_inputs(p.arm)
-  if file && File.exist?(file)
+  if file && File.exist?(file) && !p.split # (pieces take numbers that are free)
     raise MB::Sound::ScriptRunner::InputError, "#{file} exists; choose another name" unless $stdin.tty?
     MB::U.prevent_overwrite(file, prompt: true)
   end
-  recorder = MB::Sound::InputRecorder.new(file, device: p.device, arm: arm, count: p.inputs, paused: p.paused, ui: p.ui ? :auto : false)
+  recorder = MB::Sound::InputRecorder.new(file, device: p.device, arm: arm, count: p.inputs, paused: p.paused,
+                                           split: p.split, threshold: p.threshold, gap: p.gap, ui: p.ui ? :auto : false)
   recorder.run
   exit 1 if recorder.failed.any?
 }

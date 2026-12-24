@@ -20,13 +20,17 @@ module MB
     # their own, so a slow or stuck disk holds up neither the input nor the
     # keys.
     #
+    # Splitting (+split+, or the screen's `a`) records by level: Space
+    # listens, and every sound on the armed inputs becomes a file of its own
+    # (SoundSplitter), numbered from _01.
+    #
     # While the sound card or the JACK server is away nothing is written:
     # the file goes on when they are back (Reconnector), and says where it
     # was interrupted.
     class InputRecorder
       # The actions the screen's keys send (UI::Keys::RECORDER_SCREEN; a
       # spec checks the keymap binds no others).
-      ACTIONS = %i[quit help up down left right arm arm_pair record finish keep zoom_in zoom_out clear].freeze
+      ACTIONS = %i[quit help up down left right arm arm_pair record finish split threshold_up threshold_down keep zoom_in zoom_out clear].freeze
 
       # The most channels a .flac holds.
       FLAC_CHANNELS = 8
@@ -73,7 +77,7 @@ module MB
       # A file being written: +inputs+ are indexes from 0, +frames+ and
       # +peak+ what was written so far, +pauses+ the seconds into the file
       # where it was paused, +breaks+ where the input went away.
-      Take = Struct.new(:path, :out, :inputs, :frames, :peak, :pauses, :breaks, :queue, :thread, :error, :warned, keyword_init: true)
+      Take = Struct.new(:path, :out, :inputs, :frames, :peak, :pauses, :breaks, :written, :queue, :thread, :error, :warned, keyword_init: true)
 
       # A finished file.
       Written = Data.define(:path, :inputs, :seconds, :peak, :pauses, :breaks) do
@@ -106,6 +110,10 @@ module MB
         }
       end
 
+      # True when recording splits into a file per sound, and the level (dB)
+      # that starts one.
+      attr_reader :split, :threshold
+
       # Input names; the armed inputs (indexes from 0, rising); the input
       # under the cursor; :ready, :recording, or :paused; files finished.
       attr_reader :names, :armed, :cursor, :state, :files
@@ -127,9 +135,11 @@ module MB
       # wins).  +arm+: inputs to record, from 1 (nil: the first two
       # with a +file+, else none yet).
       # +count+: how many channels to open where the backend doesn't say
-      # (not JACK).  +ui+: true, false, or :auto.  +source+: an opened
+      # (not JACK).  +split+: a file per sound, each from where the level
+      # reaches +threshold+ (dB) to +gap+ seconds of silence.  +ui+: true, false, or :auto.  +source+: an opened
       # input to read instead (specs).
       def initialize(file = nil, device: nil, arm: nil, count: nil, paused: false, folder: '.', ui: :auto, source: nil,
+                     split: false, threshold: SoundSplitter::DEFAULTS[:threshold], gap: SoundSplitter::DEFAULTS[:gap],
                      input: $stdin, output: $stdout, err: $stderr)
         @file = file
         @device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device
@@ -142,6 +152,12 @@ module MB
         @output = output
         @err = err
         @wanted = arm
+        @split = split
+        @threshold = SoundSplitter.db(threshold)
+        @gap = gap
+        @splitter = nil # (while listening)
+        @pieces = 0 # (files of this listening)
+        @piece_base = nil
         @ports = nil
         @unsure = @screened = false
         @lock = Monitor.new
@@ -237,7 +253,10 @@ module MB
         when :arm then toggle([@cursor])
         when :arm_pair then toggle([@cursor / 2 * 2, @cursor / 2 * 2 + 1].select { |i| i < @names.length })
         when :record then record
-        when :finish then @take ? finish(wait: @tiles.nil?) : say('nothing is recording (Space records)', :warn)
+        when :split then toggle_split
+        when :threshold_up then threshold_by(3)
+        when :threshold_down then threshold_by(-3)
+        when :finish then @take || @splitter ? finish(wait: @tiles.nil?) : say('nothing is recording (Space records)', :warn)
         when :keep then keep(wait: @tiles.nil?)
         when :zoom_in then @zoom_db = [@zoom_db + 6, 60].min
         when :zoom_out then @zoom_db = [@zoom_db - 6, 0].max
@@ -250,12 +269,14 @@ module MB
       # Arms all of +inputs+ (indexes from 0), or disarms them if they all
       # are.  An open file keeps the inputs it started with.
       def toggle(inputs)
-        return say('this file has its inputs; s finishes it, then arm others', :warn) if @take
+        return say('this file has its inputs; s finishes it, then arm others', :warn) if @take || @splitter
         arm_only((inputs - @armed).empty? ? @armed - inputs : @armed | inputs)
       end
 
-      # Records the armed inputs, pauses, or resumes into the same file.
+      # Records the armed inputs, pauses, or resumes into the same file;
+      # splitting, starts and stops listening.
       def record
+        return @splitter ? finish(wait: @tiles.nil?) : listen if @split
         case @state
         when :ready then start
         when :recording
@@ -305,7 +326,10 @@ module MB
       def finishing = @lock.synchronize { @finishing.keys.map { |p| File.basename(p) } }
 
       # Seconds of the current file still waiting for the disk.
-      def behind = (t = @take) ? t.queue.length * BLOCK / @rate : 0.0
+      def behind = (t = @take) ? (t.frames - t.written) / @rate : 0.0
+
+      # True while splitting waits for the next sound.
+      def listening? = !@splitter.nil? && @take.nil?
 
       # One block of every input (an Array of Numo::SFloat), from the loop
       # that reads them.
@@ -317,7 +341,11 @@ module MB
           @kept << data
           @kept_frames += n
           @kept_frames -= @kept.shift[0].length while @kept_frames - @kept[0][0].length > KEEP * @rate
-          write_take(data) if @take
+          if @splitter
+            split_block(data)
+          elsif @take
+            write_take(data)
+          end
         end
         self
       end
@@ -340,7 +368,10 @@ module MB
       def seconds = (t = @take) ? t.frames / @rate : 0.0
 
       # What #record would write to, for the screen.
-      def next_name = File.basename(@file && @named == 0 ? @file : next_path(@armed))
+      def next_name
+        return File.basename(piece_path(@piece_base || split_base, @pieces)) if @split
+        File.basename(@file && @named == 0 ? @file : next_path(@armed))
+      end
 
       # A UI::Snapshot of the armed inputs (the screen's scope, spectrum,
       # and meters); nil before the first block.
@@ -422,6 +453,10 @@ module MB
 
       # Takes the open file away from the input (under @lock).
       def drop_take
+        # (the last sound's end comes out of the splitter)
+        splitter = @splitter
+        @splitter = nil
+        splitter&.finish { |event, value| piece(event, value) }
         t = @take
         @take = nil
         @state = :ready
@@ -429,7 +464,73 @@ module MB
         t
       end
 
+      # Listens for sounds on the armed inputs.
+      def listen
+        return say('no input is armed (Enter arms one, p a pair)', :warn) if @armed.empty?
+        @failure = nil
+        check_room(@file) if @file
+        @lock.synchronize do
+          @piece_base = split_base
+          @pieces = 0
+          @splitter = SoundSplitter.new(sample_rate: @rate, threshold: @threshold, gap: @gap)
+          @state = :recording
+        end
+        nil
+      rescue ScriptRunner::InputError => e
+        raise unless @tiles
+        say(e.message, :warn)
+      end
+
+      # What the splitter found (under @lock): a file per sound.  Its ffmpeg
+      # starts on the file's own thread, so the input doesn't wait for it.
+      def piece(event, value)
+        case event
+        when :start
+          @pieces += 1 while @used[path = piece_path(@piece_base, @pieces)] || File.exist?(path)
+          @pieces += 1
+          @used[path] = true
+          @take = open_take(path, @armed, later: true)
+        when :data then put(@take, value) if @take
+        when :stop
+          t = @take or return
+          @take = nil
+          in_background(t.path, wait: false) { close_take(t) }
+        end
+      end
+
+      # [folder and name, extension] of the pieces.
+      def split_base
+        return [@file.delete_suffix(File.extname(@file)), File.extname(@file)] if @file
+        path = auto_path(@armed)
+        ext = File.extname(path)
+        [path.delete_suffix(ext), ext]
+      end
+
+      def piece_path((name, ext), index) = format('%s_%02d%s', name, index + 1, ext)
+
+      def toggle_split
+        return say('s finishes this first', :warn) if @take || @splitter
+        @split = !@split
+        say(@split ? "Space listens: a file for each sound over #{@threshold.round} dB" : 'Space records one file')
+      end
+
+      # (a new level counts from the next listening, or at once between sounds)
+      def threshold_by(db)
+        @lock.synchronize do
+          @threshold = (@threshold + db).clamp(-90.0, -6.0)
+          @splitter = SoundSplitter.new(sample_rate: @rate, threshold: @threshold, gap: @gap) if @splitter && @take.nil?
+        end
+        nil
+      end
+
       def run_plain
+        if @split
+          listen
+          @output.puts "Listening to #{list(@armed)}: a file for each sound over #{@threshold.round} dB, " \
+            "from #{piece_path(@piece_base, 0)} (Ctrl-C stops)"
+          read_block until @quit || @splitter.nil?
+          return
+        end
         start
         @output.puts "Recording #{list(@armed)} to #{@take.path} (Ctrl-C stops)" if @take
         read_block until @quit || @take.nil?
@@ -441,7 +542,7 @@ module MB
         TerminalInfo.query!
         on_action = ->(a) { act(a.name) if ACTIONS.include?(a.name) }
         on_key = ->(k) { act(:quit) if k == :interrupt }
-        start if @file && !@paused
+        record if @file && !@paused
         @tiles = UI::Tiles.new(
           layout: UI.show_layouts.fetch(:record), repl: :none, session: nil, panes: UI.panes.merge(UI::RecorderPanes.for(self)),
           source: method(:snapshot), play_keys: UI::Keys::RECORDER_SCREEN, on_action: on_action, on_key: on_key,
@@ -493,6 +594,7 @@ module MB
         @lock.synchronize do
           @card_away = true
           note_break
+          @splitter&.finish { |event, value| piece(event, value) } # (a sound can't go on over it)
           @level.fill(0.0)
         end
         say('the sound card is away: nothing is written until it is back', :bad)
@@ -586,6 +688,19 @@ module MB
         @bin_frames = 0
       end
 
+      # Gives a block to the splitter; a file that broke off ends the
+      # listening, as the disk is likely to refuse the next one too.
+      def split_block(data)
+        if @take&.error
+          t = @take
+          @take = nil
+          @splitter = nil
+          @state = :ready
+          return in_background(t.path, wait: false) { close_take(t) }
+        end
+        @splitter.push(@armed.map { |i| data[i] }) { |event, value| piece(event, value) }
+      end
+
       # Writes a block of the current take, fading at a pause and a resume.
       def write_take(data)
         if @take.error
@@ -635,15 +750,25 @@ module MB
         say(e.message, :warn)
       end
 
-      def open_take(path, inputs)
-        out = MB::Sound.file_output(path, sample_rate: @rate, channels: inputs.length, overwrite: path == @file,
-                                    loglevel: @screened ? 'quiet' : nil) # (its errors would land on the screen)
-        t = Take.new(path: path, out: out, inputs: inputs, frames: 0, peak: 0.0, pauses: [], breaks: [], queue: Queue.new)
+      # Opens a file at +path+, or with +later+ on its writing thread.
+      def open_take(path, inputs, later: false)
+        open = -> {
+          MB::Sound.file_output(path, sample_rate: @rate, channels: inputs.length, overwrite: path == @file,
+                                loglevel: @screened ? 'quiet' : nil) # (its errors would land on the screen)
+        }
+        t = Take.new(path: path, out: later ? nil : open.call, inputs: inputs, frames: 0, peak: 0.0, pauses: [], breaks: [],
+                     written: 0, queue: Queue.new)
         t.thread = Thread.new do
+          begin
+            t.out ||= open.call
+          rescue StandardError => e
+            t.error = e
+          end
           while (d = t.queue.pop)
             next if t.error
             begin
-              out.write(d)
+              t.out.write(d)
+              t.written += d[0].length
               @written += 1
             rescue StandardError => e
               t.error = e # (#write_take drops the file at the next block)
@@ -658,7 +783,7 @@ module MB
         take.queue << nil
         take.thread.join
         begin
-          take.out.close
+          take.out&.close
         rescue StandardError => e
           take.error ||= e
         end

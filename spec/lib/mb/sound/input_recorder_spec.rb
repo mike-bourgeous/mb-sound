@@ -324,6 +324,74 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     expect(err.string).to include('no input is armed')
   end
 
+  describe 'splitting by level' do
+    # Two tones of 0.3 s with 0.8 s of near silence around them, on input 2.
+    let(:audio) {
+      x = Numo::SFloat.zeros(48000 * 3)
+      t = Numo::SFloat.new(14400).seq
+      x[38400...52800] = Numo::NMath.sin(t * 0.05) * 0.5
+      x[91200...105600] = Numo::NMath.sin(t * 0.08) * 0.25
+      x
+    }
+
+    def play(rec, frames = 800)
+      quiet = Numo::SFloat.zeros(audio.length)
+      (0...audio.length).step(frames) { |i| rec.push([quiet[i...(i + frames)], audio[i...(i + frames)]].map { |c| c[0...[frames, audio.length - i].min] }) }
+    end
+
+    def closed(rec) = rec.instance_variable_get(:@closing).each(&:join)
+
+    it 'writes a numbered file for each sound, with its attack and tail, and listens on' do
+      rec = recorder(2, tmp_path('organ.wav'), arm: [2], split: true)
+      rec.act(:record)
+      expect(rec).to be_listening
+      play(rec)
+      expect(rec).to be_listening
+      rec.act(:finish)
+      closed(rec)
+      expect(rec.state).to eq(:ready)
+      files = rec.files.sort_by(&:path)
+      expect(files.map { |f| File.basename(f.path) }).to eq(%w[organ_01.wav organ_02.wav])
+      files.zip([38400, 91200]).each do |f, at|
+        data = MB::Sound.read(f.path)
+        expect(data.length).to eq(1)
+        # (50 ms before, 100 ms after, on a grid of 5 ms)
+        expect(data[0].length).to be_within(480).of(2400 + 14400 + 4800)
+        expect(difference(data[0], audio[(at - 2400)...(at - 2400 + data[0].length)])).to be < 1e-6
+      end
+    end
+
+    it 'ends a sound still playing when it is stopped, and takes free numbers the next time' do
+      rec = recorder(2, tmp_path('stop.wav'), arm: [2], split: true)
+      2.times do
+        rec.act(:record)
+        rec.push([audio[38400...48000]] * 2)
+        rec.act(:record)
+      end
+      closed(rec)
+      expect(rec.files.map { |f| File.basename(f.path) }).to match_array(%w[stop_01.wav stop_02.wav])
+      expect(rec.files.map(&:seconds)).to eq([0.2, 0.2])
+    end
+
+    it 'changes the level between sounds, and turns splitting on only between files' do
+      rec = recorder(2, nil, arm: [2])
+      rec.act(:split)
+      expect(rec.split).to eq(true)
+      7.times { rec.act(:threshold_up) }
+      expect(rec.threshold).to eq(-29)
+      rec.act(:record)
+      play(rec)
+      6.times { rec.act(:threshold_up) } # (-11 dB: under the first tone's peak, over the second's)
+      play(rec)
+      rec.act(:split)
+      expect(rec.split).to eq(true)
+      rec.act(:finish)
+      closed(rec)
+      expect(rec.files.length).to eq(3)
+      expect(rec.files.map { |f| File.basename(f.path) }).to all(match(/\Ain_2_\d+_\d+_0\d\.flac\z/))
+    end
+  end
+
   it 'reads input lists' do
     expect(described_class.parse_inputs('5,6')).to eq([5, 6])
     expect(described_class.parse_inputs('1-4, 9')).to eq([1, 2, 3, 4, 9])
