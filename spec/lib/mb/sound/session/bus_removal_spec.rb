@@ -237,7 +237,7 @@ RSpec.describe(MB::Sound::Session::BusRemoval, :aggregate_failures) do
   end
 
   it 'is gone from the saved set, a track, a mute, and a send with it' do
-    text = -> { MB::Sound::GraphIO.dump(s.arrangement) }
+    text = -> { MB::Sound::GraphIO.dump(s.arrangement).sub(/^graph .*$/, '') } # (its line has the second it was saved)
     line do
       bus(:verb) { |x| x * 0.1 }
       track(:pad, send: { verb: -6.db }) { |c| c.synth(voices: 1) { |v| v.hz.sine * v.amp_env } }
