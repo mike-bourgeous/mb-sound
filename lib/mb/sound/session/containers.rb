@@ -166,6 +166,7 @@ module MB
           @saved_written = @mismatches = @gone_keys = @gone_numbers = @uneven = nil
           @twins = @lined = nil # (#twin_of)
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
+          @old_withs = false # (#old_withs!)
           @kit = nil
           @copies = nil # (#note_copies)
           @new_copies = nil # (the build's under way)
@@ -255,10 +256,11 @@ module MB
         # the knobs its lines gave the sound of an earlier track line of it.
         def take_lines(from)
           @lines = from.table.select { |n, _| Arrangement::TrackKnobs.owned?(n) && @session.loose_knob(n).nil? }
-          from.instance_exec { @lock.synchronize { [@saved, @saved_written, @legacy].tap { @saved = Set.new; @saved_written = @legacy = nil } } }.then { |saved, written, legacy|
+          from.instance_exec { @lock.synchronize { [@saved, @saved_written, @legacy, @old_withs].tap { @saved = Set.new; @saved_written = @legacy = nil; @old_withs = false } } }.then { |saved, written, legacy, old_withs|
             @saved = saved
             @saved_written = written
             legacy!(legacy) if legacy
+            @old_withs = old_withs
           }
         end
         private :take_lines
@@ -302,6 +304,19 @@ module MB
         # for one before it (OldNames.calls).
         def legacy!(rule = :calls)
           @lock.synchronize { @legacy = rule; @legacy_map ||= {}; @legacy_build ||= {} }
+          self
+        end
+
+        # Marks this container's sound as the one a set of format 38 or later
+        # plays.  A set from before 38, loaded and saved until 2026-12-24, could
+        # keep in its `with` a name of its own format that nothing has now
+        # (`L.inst.clean_808.with(env: { sustain: 0.0 })`), and was refused.
+        # Such a name is told from a mistyped one by the old rules: one they
+        # gave a number of this very sound that has no name now
+        # (#note_old_withs) is said and left out, as in the old set, and any
+        # other is an error.
+        def old_withs!
+          @lock.synchronize { @old_withs = true }
           self
         end
 
@@ -537,6 +552,7 @@ module MB
             @held_lines = {}
             @candidates = []
             @old_lanes = []
+            @old_names = nil # (#note_old_withs)
             @legacy_build = {}
             @legacy_overrides_done = nil
           }
@@ -593,7 +609,8 @@ module MB
           }
           missed = missed.except(*routed.map(&:first))
           # (an old set's: the track plays without them, and says so)
-          nowhere = legacy? ? missed : {}
+          old = @lock.synchronize { @old_names }
+          nowhere = legacy? ? missed : missed.select { |path, _| old&.include?(path) }
           missed = missed.except(*nowhere.keys)
           if missed.empty?
             @lock.synchronize {
@@ -802,6 +819,7 @@ module MB
           # (every synth's old names before any takes a line by its new one)
           lanes.keys.each { |s, list| legacy_paths!(list, lanes.orders(s)[0], whole: lanes.whole(s)) if lanes.first?(s) }
           legacy_paths!(keys, chain, after: true)
+          note_old_withs(mine.map { |s| lanes.whole(s) }, chain, [*lanes.keys.values.flatten(1), *keys].map(&:first))
           adopt_lanes(lanes)
           adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
           # (the rest too, if something the graph doesn't show plays one)
@@ -1474,6 +1492,35 @@ module MB
             renames.each { |from, to| @saved_written[to] = @saved_written.delete(from) if @saved_written&.key?(from) }
           }
           rename_permutation(one_line_each(renames))
+        end
+
+        # Notes the names that format 37 and those before it gave the numbers of
+        # this build that have none now, being inside a builder, where a set's
+        # `with` may hold one (#old_withs!).  +wholes+ are the graphs of its
+        # synths' voices, +chain+ what comes after them, and +kept+ the nodes
+        # with a name now: an old name of one of those stays an error, since
+        # what else the `with` names may have moved too.
+        def note_old_withs(wholes, chain, kept)
+          return unless @lock.synchronize { @old_withs && !@overrides.empty? }
+
+          here = kept.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
+          gone = {}
+          named = Set.new
+          %i[routes calls].each do |rule|
+            lists = wholes.map { |order| OldNames.public_send(rule, order, @name).to_a }
+            lists << past_lanes(OldNames.public_send(rule, chain, @name).to_a, lists.flatten(1).map(&:last), apart: true)
+            lists.flatten(1).each do |n, key|
+              OldNames.settings(n).each do |port|
+                path = Container.normal("#{key}/#{port}")
+                here.key?(n) ? named << path : gone[path] ||= n.public_send(port)
+              end
+            end
+          end
+          gone = gone.except(*named)
+          @lock.synchronize {
+            (@old_names ||= Set.new).merge(gone.keys)
+            (@gone_numbers ||= {}).merge!(gone.select { |_, v| v.is_a?(Numeric) })
+          }
         end
 
         # The path (relative) whose line in an old set moved the number at

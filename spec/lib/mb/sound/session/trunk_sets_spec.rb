@@ -135,6 +135,16 @@ RSpec.describe('sets from before live knobs M5', :aggregate_failures) do
       expect(track_line(resave(saved).last)).to eq(track_line(saved))
     end
 
+    # (master-ai saved these, format 44)
+    it 'is left out of a later set too, where an old set would have had the name' do
+      said, saved = resave(set_text('track :lead, bass, L.inst.clean_808.with("env[1]": { sustain: 0.0 }, env: { sustain: 0.0 })', format: 44))
+      expect(said).not_to match(not_applied) # (it plays 0 there)
+      expect(track_line(saved)).to end_with(', :clean_808')
+
+      said, = resave(set_text('track :lead, bass, L.inst.clean_808.with(env: { sustain: 0.3 })', format: 44))
+      expect(said).to match(%r{lead/env/sustain: the set's 0\.3 .*not applied})
+    end
+
     it 'is an error where it is a mistyped name, in a set or typed' do
       ['envv: { sustain: 0.3 }', 'env: { sustian: 0.3 }', 'env: { sustain: 0.3 }, envv: { sustain: 0.1 }'].each do |with|
         wrong = with[/envv|sustian/]
@@ -164,5 +174,21 @@ RSpec.describe('sets from before live knobs M5', :aggregate_failures) do
       expect(saved).not_to include('lead/env', 'env/sustain":'), what
       expect(resave(saved).first).not_to match(not_applied), what
     end
+  end
+
+  it "saves a scene's block without its lines for such a number" do
+    block = ->(lines) { set_text("track :lead, bass, :clean_808\n#{lines}") }
+    said, saved = resave(block.(%(scene(:a) { |t| turn :"lead/env/sustain", 0.4; turn :"lead/tone", 0.7 })))
+    expect(said).to match(not_applied)
+    expect(saved).to include('scene(:a) { |t| turn :"lead/tone", 0.7 }')
+    expect(resave(saved, scene: :a).first).not_to match(not_applied)
+
+    _, saved = resave(block.(%(scene :a do |t|\n  turn :"lead/tone", 0.7\n  mute :"lead/env/sustain/lfo"\n  turn :"lead/env/sustain", 0.4\nend)))
+    expect(saved).to match(/do \|t\|\n\s*turn :"lead\/tone", 0\.7\n\s*end/)
+    expect(resave(saved, scene: :a).first).not_to match(not_applied)
+
+    # (one saved with it until 2026-12-24: the scene plays without that line)
+    said, = resave(set_text(%(track :lead, bass, :clean_808\nscene(:a) { |t| turn :"lead/env/sustain", 0.4; turn :"lead/tone", 0.7 }), format: 44), scene: :a)
+    expect(said).to match(/turn line names no knob of the sound: not applied/)
   end
 end
