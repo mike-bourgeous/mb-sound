@@ -1,0 +1,193 @@
+# A saved set read back (GraphIO::ReadBack): what the Session holds
+# (Session::Holdings) against what loading the text brings back.  The faults
+# are ones saved sets have had, planted in the text as the printer wrote it
+# then.
+RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
+  let(:sessions) { [] }
+
+  after do
+    sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  def session(realtime: false)
+    MB::Sound.rewind
+    output = MB::Sound::NullOutput.new(channels: 2, sleep: realtime ? :virtual : false)
+    MB::Sound::Session.new(output: output, transport: MB::Sound::Sequence::Transport.new(bpm: 120), tuning: MB::Sound::Tuning.new, realtime: realtime, buffer_size: 800, channels: 2).tap { |s| sessions << s }
+  end
+
+  def run(s, code) = MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(code) }
+
+  SET = <<~RUBY.freeze
+    bpm 126; key :d, :minor
+    knob :cut, 900.0, range: 100.0..8000.0, curve: :exp
+    knob :bright, 0.4, range: 0.0..1.0
+    master { |mix| mix.softclip(0.5, 0.97) }
+    bus(:verb) { |sig| sig.reverb(:room, mix: 1) }
+    bus(:slap) { |sig| sig.delay(1.n8, feedback: 0.3) * 0.5 }
+    feed :slap, :verb, -6.db
+    track(:bass, seq(D2, F2, A2).n8.loop.named(:line), send: { verb: -12.db, slap: -9.db }, level: -3.db) { |midi|
+      synth(midi, voices: 2) { |v| v.hz.saw.filter(:lp4, cutoff: knob(:cut)).softclip * v.amp_env(0.01, 0.1, 0.5, 0.1) }
+    }
+    track :lead, L.inst.supersaw, seq(D4, A4).n4.loop, fx: :juno1
+    track :drums, grid(16, kick: 'x...x...', snare: '....x...').loop, :tr909
+    turn :"lead/cutoff", 1200.0
+    turn :"bass/softclip/threshold", 0.3
+    wire :"lead/cutoff", 3.hz.lfo, 1.oct
+    link :bright, "lead/detune": 0.1..0.5
+    turn :"lead/spread", 0.2.hz.lfo.at(0.1..0.9)
+    assign :"lead/release", cc: 22
+    mute :"bass>slap"
+    scene :intro, bass: :on, lead: { cutoff: 900 }
+    scene :drop, bass: :on, drums: :on, cut: 2600.0
+    mutes :low, :bass
+    section :outro, 8, scene: :intro
+    bg :bass
+  RUBY
+
+  def set(code = SET)
+    s = session
+    run(s, code)
+    4.times { s.process_buffer }
+    s
+  end
+
+  # The findings of +s+'s set, its text changed by the block.
+  def read_back(s)
+    path = tmp_path('gig.mbg.rb')
+    lost = {}
+    path = run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement, left_out: lost) }
+    held = JSON.parse(JSON.generate(MB::Sound::Session::Holdings.of(s, without: lost.keys)))
+    if block_given?
+      text = File.read(path)
+      changed = yield(text)
+      expect(changed).not_to eq(text)
+      File.write(path, changed)
+    end
+    described_class.findings(path, held).map(&:to_s)
+  end
+
+  def run_in(s, &block) = MB::Sound::Session.with_context(session: s, &block)
+
+  it 'finds nothing in a set that comes back whole' do
+    expect(read_back(set)).to eq([])
+  end
+
+  {
+    'a cable that left no line' => [/^wire .*\n/, '', /\Athe cable on :"lead\/cutoff" \(3\.hz\.lfo\) doesn't come back/],
+    'a cable at another amount' => [/^(wire .*), 1\.0\.oct/, '\1, 0.5.oct', /cable on :"lead\/cutoff"'s amount comes back at 0\.5, not at 1\.0/],
+    'an edit left out' => [/^knob :"lead\/cutoff".*\n/, '', /\A:"lead\/cutoff" comes back at .*, not at 1200\.0.* \(after loading: turn :"lead\/cutoff", 1200\.0\)/],
+    'an edited inner number' => [/^knob :"bass\/softclip\/threshold".*\n/, '', /\A:"bass\/softclip\/threshold" comes back at .*, not at 0\.3/],
+    'a filter of another type' => ['filter(:lp4, cutoff: cut)', 'filter(:lowpass, cutoff: cut)', /numbers of :bass don't come back: filter\//],
+    'a knob the code no longer reads' => ['cutoff: cut', 'cutoff: 900.0', /\A:"bass\/filter\/cutoff" comes back as bass\/filter\/cutoff, not cut/],
+    'a link' => [/^link .*\n/, '', /\A:"lead\/detune"'s follows comes back without one, not knob bright/],
+    "a link's range" => [/^(link .*)0\.1\.\.0\.5/, '\10.1..0.3', /\A:"lead\/detune"'s link comes back/],
+    'a follow' => [/^turn :"lead\/spread".*\n/, '', /\A:"lead\/spread"'s follows comes back without one, not/],
+    'a muted send' => [/^mute .*\n/, '', /\Asend :"bass>slap"'s muted comes back false, not true \(after loading: mute :"bass>slap"\)/],
+    'an older routing' => [/, slap: -9\.db/, '', /\Asend :"bass>slap" .*doesn't come back/],
+    "a bus's send" => [/^feed .*\n/, '', /\Asend :"slap>verb" .*doesn't come back/],
+    "a bus's chain as it was" => ['feedback: 0.3', 'feedback: 0.6', /\Abus :slap's chain comes back with .*0\.6/],
+    "the master's chain as it was" => ['mix.softclip(0.5, 0.97)', 'mix.softclip(0.2, 0.97)', /\Athe master's chain comes back with .*threshold 0\.2.* for .*threshold 0\.5/],
+    'a controller' => [/^assign .*\n/, '', /\Aassign :"lead\/release", cc: 22 doesn't come back/],
+    "a scene's number" => ['cut: 2600.0', 'bright: 0.1', /\Ascene :drop's cut comes back without one, not at 2600\.0/],
+    'a range' => ['(100.0..8000.0)', '(100.0..1000.0)', /\A:cut's to comes back at 1000\.0, not at 8000\.0/],
+    'a note' => ['seq(D2, F2, A2', 'seq(D2, F2, B2', /\Atrack :bass's clip comes back/],
+    'the key' => [/^key :d, :minor/, 'key :c, :major', /\Athe key comes back key :c, :major, not key :d, :minor/],
+    'a mute group' => [/^mutes .*\n/, '', /\Agroup :low doesn't come back/],
+    'a section' => [/^section .*\n/, '', /\Asection :outro doesn't come back/],
+    'what plays' => [/^playing .*\n/, '', /\Atrack :bass's starts comes back false, not true/],
+    'a range over notes' => [/^knob :cut.*$/, 'knob :cut, C2..C4..', /\Ait doesn't load: /],
+  }.each do |what, (from, to, said)|
+    it "finds #{what}" do
+      found = read_back(set) { |text| text.sub(from, to) }
+      expect(found).to include(a_string_matching(said))
+      expect(found.length).to be <= 6
+    end
+  end
+
+  it 'says a line that names nothing, and loads the rest' do
+    found = read_back(set) { |text| text.sub(/^wire .*$/, 'wire :"lead/nothing", 3.hz.lfo, 1.oct') }
+    expect(found).to include(/lead\/nothing/)
+  end
+
+  it 'says what a set has no words for: a player, a tuning, snapshots, a named rack' do
+    s = set("#{SET}\nbg :riser, noise.at(0.01)\nsnap :one\ntuning a4: 432\n")
+    found = read_back(s)
+    expect(found).to include(':riser plays, but is no track, and a set saves its tracks', "snapshot :one doesn't come back",
+                             'the tuning comes back at 440.0, not at 432.0 (after loading: tuning a4: 432.0)')
+
+    s = set("arack(:warm) { |sig| sig.softclip(0.4, 0.9) }\nmaster :warm\ntrack :a, 0.1.constant")
+    expect(read_back(s)).to match([/\Ait doesn't load: line \d+: rack :warm isn't defined here.*`save :warm, rack\(:warm\)` saves that rack beside it/])
+  end
+
+  it "says a typed turn that hasn't landed, not what the set moves itself, nor what the file says" do
+    s = set
+    run(s, 'turn :cut, 3000.0, at: bar(5); turn :bright, 0.9, over: 4')
+    2.times { s.process_buffer }
+    expect(read_back(s)).to contain_exactly(/\A:cut was on its way to 3000\.0, and comes back at 900\.0 \(after loading: turn :cut, 3000\.0\)/, /\A:bright was on its way to 0\.9/)
+
+    s = set
+    run(s, 'at_bar(1, beat: 2) { turn :cut, 3000.0, over: 4 }')
+    40.times { s.process_buffer }
+    expect(s.knobs[:cut].mode).to eq(:ramp)
+    expect(read_back(s)).to eq([])
+  end
+
+  it "leaves out a track that isn't in the file, and what belongs to it" do
+    MB::Sound.live = true
+    s = set
+    run(s, 'track(:odd, seq(D4).loop) { |c| c.tone.sine.proc { |b| b * 0.5 }.lp4(800) }; bg :odd')
+    s.process_buffer
+    expect { expect(read_back(s)).to eq([]) }.not_to output(/odd/).to_stdout
+  ensure
+    MB::Sound.live = false
+  end
+
+  describe '.check' do
+    around do |example|
+      was = [described_class.console, MB::Sound.live?]
+      described_class.console = MB::Sound.live = true
+      example.run
+    ensure
+      described_class.console, MB::Sound.live = was
+    end
+
+    def saved(s, name = 'gig')
+      path = tmp_path("#{name}.mbg.rb")
+      run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement) }
+    end
+
+    it "reads a set back in a process of its own and says at the prompt what doesn't come back, once" do
+      s = session(realtime: true)
+      run(s, "#{SET.sub("bg :bass\n", '')}\nsnap :one")
+      path = saved(s)
+      said = -> { described_class.check(:gig, path, s).wait }
+      expect(&said).to output(/\Agig is saved, but loading it won't bring everything back:\n  snapshot :one doesn't come back\n  .*take\.save/).to_stderr
+      expect(&said).to output(/\Agig is saved; what loading it doesn't bring back is what it was at the last save \(1\)\n\z/).to_stderr
+    end
+
+    it 'ends a check still running when another save comes' do
+      s = session(realtime: true)
+      run(s, 'track :a, 0.1.constant; snap :one')
+      path = saved(s)
+      first = described_class.check(:gig, path, s)
+      second = described_class.check(:gig, path, s)
+      expect { [first, second].each(&:wait) }.to output(/\Agig is saved, but(?!.*gig is saved)/m).to_stderr
+      expect(first.findings).to be_nil
+      expect(second.findings.map(&:text)).to eq(["snapshot :one doesn't come back"])
+    end
+
+    it 'checks nothing in a script, a render, or where it is off' do
+      s = session
+      run(s, 'track :a, 0.1.constant')
+      path = saved(s)
+      expect(described_class.check(:gig, path, s)).to be_nil # (a render's Session)
+      live = session(realtime: true)
+      described_class.console = false
+      expect(described_class.check(:gig, path, live)).to be_nil
+      described_class.console = true
+      MB::Sound.live = false
+      expect(described_class.check(:gig, path, live)).to be_nil
+    end
+  end
+end

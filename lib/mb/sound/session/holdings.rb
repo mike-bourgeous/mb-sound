@@ -1,0 +1,351 @@
+require 'zlib'
+
+module MB
+  module Sound
+    class Session
+      # What a Session holds, as plain values: its tempo and key, knobs with
+      # their ranges and what they follow, live cables, tracks with their clips
+      # and sounds, sends, buses, master, scenes, sections, form, mute groups,
+      # and controllers.  Read from the objects that play, never from the text
+      # a save prints, so that two Sessions can be compared where the printer
+      # left something out (GraphIO::ReadBack: a saved set against the Session
+      # it came from).
+      #
+      #     Holdings.of(session)["knob"]["bass/cutoff"]   # => { "value" => 900.0, "from" => 20.0, ... }
+      #
+      # A Hash { kind => { name => { field => value } } } of Strings, numbers,
+      # true, false, and nil, which JSON holds: it goes to another process.
+      # What is queued for a later bar counts as landed, as a save has it.
+      class Holdings
+        # .of(session), without what belongs to the tracks +without+.
+        def self.of(session, without: [])
+          GraphNode::Knob.as_edited { Session.with_context(session: session) { new(session, without).to_h } }
+        end
+
+        # Numbers are compared at this many digits (a document prints a knob
+        # turned by a controller at fewer than a Float has).
+        DIGITS = 6
+
+        def initialize(session, without)
+          @session = session
+          @arrangement = session.arrangement
+          @without = without.map(&:to_sym)
+        end
+
+        def to_h
+          cables = cable_list
+          @amounts = cables.each_with_object({}.compare_by_identity) { |(_, cb, _), h| h[cb.amount] = true if cb.amount.is_a?(GraphNode::Knob) }
+          {
+            'setting' => settings, 'clock' => clocks, 'knob' => knobs, 'cable' => cables_of(cables), 'track' => tracks, 'player' => players, 'sound' => sounds,
+            'send' => sends, 'bus' => buses, 'master' => master, 'scene' => scenes, 'section' => sections, 'flow' => flow,
+            'group' => groups, 'controller' => controllers, 'capture' => captures, 'wire' => wires,
+            'snapshot' => snapshots, 'metadata' => metadata,
+          }
+        end
+
+        private
+
+        # +v+ as a value two Sessions compare.
+        def plain(v)
+          case v
+          when nil, true, false then v
+          when Integer then v
+          when Float then number(v)
+          when Rational then v.denominator == 1 ? v.numerator : number(v.to_f)
+          when Symbol, String then v.to_s
+          when Array then v.map { |x| plain(x) }.join(', ')
+          when Hash then v.map { |k, x| "#{k}: #{plain(x)}" }.join(', ')
+          when Numeric then v.real? ? number(v.to_f) : v.to_s
+          else described(v)
+          end
+        end
+
+        def number(v)
+          return v.to_s unless v.finite?
+
+          v == 0 ? 0.0 : MB::M.sigfigs(v, DIGITS).to_f
+        end
+
+        # An object that is no plain value, in Ruby where it has some.
+        def described(v)
+          case v
+          when GraphNode::Knob then "knob #{v.name}"
+          when GraphNode::Knob::Reader then "knob #{v.knob.name}"
+          when Sequence::Clip, Sequence::Kit then clip(v)
+          when GraphNode::Constant then plain(v.constant)
+          when GraphNode then ruby(GraphNode.climb_tee_tree(v))
+          else RubyValue.text(v) || ruby(v)
+          end
+        end
+
+        # +v+'s Ruby on one line (seeds drawn for it left out), or its class.
+        def ruby(v)
+          text = begin
+            v.to_ruby if v.respond_to?(:to_ruby)
+          rescue StandardError
+            nil
+          end
+          text ? text.gsub(/(, )?seed: drawn_seed\(\d+\)/, '').gsub(/\s+/, ' ') : v.class.name.to_s
+        end
+
+        # True if knob, cable, or send +name+ is the set's: not a left out
+        # track's, nor a console player's (`bg :x, 220.hz`), which goes with it.
+        def ours?(name)
+          name = name.to_sym
+          owner = @session.whose(name)
+          return false if @without.include?(owner)
+          return true if owner == name || @arrangement.tracks.key?(owner) || @session.bus_definitions.key?(owner)
+
+          k = @session.knob_named(name)
+          nm = Name[name]
+          !(k&.sound || k&.cell || nm.send? || nm.level? || nm.auto? || nm.pan? || nm.key?)
+        end
+
+        # --- the song -------------------------------------------------------
+
+        def settings
+          t = @session.transport
+          map = t.tempo_map
+          list = {
+            'tempo' => map.static? ? t.bpm : (map.base || t.bpm),
+            'key' => t.key.to_ruby,
+            'meter' => t.bar_length(0r),
+            'master gain' => @session.master_gain,
+            'master gain after the chain' => @session.master_gain_post? ? true : false,
+            'quant' => @arrangement.quant,
+            'tuning' => @session.tuning.frequency_of(69), # (of A4)
+          }
+          list.transform_values { |v| { 'value' => plain(v) } }
+        end
+
+        def clocks = @session.clocks.to_h { |n, c| [n.to_s, { 'value' => plain(c.line_args) }] }
+
+        # --- knobs and cables -----------------------------------------------
+
+        def knobs
+          @session.knobs.filter_map { |n, k| [n.to_s, knob(k)] if !@amounts.key?(k) && ours?(n) && !unbuilt?(k) }.to_h
+        end
+
+        # True for a number of a kit's voice as its code has it: another
+        # Session has the voice once it has played.
+        def unbuilt?(k) = k.sound&.kit? && k.cell&.literal? && !Library::Variants.edited?(k, @session) && k.cc.nil? && k.cables.empty?
+
+        def knob(k)
+          spec = @session.sound_spec(k) || k.spec
+          how, v = k.queued_state
+          node, map = k.follow_source
+          h = range(spec)
+          if node
+            h['follows'] = plain(node)
+            h['link'] = plain(map.now) if map.is_a?(Links::Link)
+          else
+            queued = @session.queued_turn_value(k)
+            v = k.latest_value unless how == :hold
+            if queued || k.mode == :ramp
+              # (what a scene, a flow, or a block moves, it moves again)
+              typed?(k) ? h['on its way'] = true : (queued, v = nil, k.latest_value)
+              h['moves'] = true unless h['on its way']
+            end
+            v = queued || v
+            h['value'] = spec.choices? && v.is_a?(Numeric) ? plain(spec.choice(v)) : plain(v)
+          end
+          h['controller'] = plain(k.cc.to_s) if k.cc
+          h['definition'] = plain(k.cell.defined) if k.cell&.literal? && k.cell.defined.is_a?(Numeric)
+          h
+        end
+
+        # True if the last turn of knob +k+ was typed or made by a hand.
+        def typed?(k)
+          @turned ||= @session.journal.entries.select { |e| e.kind == :turn }.to_h { |e| [e.subject, e.source] }
+          %i[set schedule].none?(@turned[k.name])
+        end
+
+        def range(spec)
+          r = spec.range
+          { 'from' => plain(spec.choices? ? spec.param.range.first : r.begin), 'to' => plain(spec.choices? ? spec.param.range.last : r.end),
+            'curve' => plain(spec.curve), 'unit' => plain(spec.unit) }
+        end
+
+        def cable_list = @session.cables_to_come.select { |k, _, _| ours?(k.name) }
+
+        # (by knob and place: `key[1]` left alone comes back as `key`)
+        def cables_of(list)
+          list.group_by { |k, _, _| k.name }.flat_map { |name, rows|
+            rows.each_with_index.map { |(_, cb, muted), i|
+              amount = cb.amount.is_a?(GraphNode::Knob) ? knob(cb.amount).slice('value', 'follows').values.first : plain(cb.amount)
+              ["#{name} #{i + 1}", { 'source' => plain(cb.source), 'amount' => amount, 'curve' => plain(cb.curve), 'muted' => muted ? true : false }]
+            }
+          }.to_h
+        end
+
+        # --- tracks -----------------------------------------------------------
+
+        def tracks
+          starts = @arrangement.tracks.keys.select { |n| @arrangement.clip_playing?(n) }
+          starts = @arrangement.start_tracks if starts.empty?
+          starts = [] if @arrangement.playback && !@arrangement.playback.ended?
+          routes = @session.route_definitions
+          @arrangement.tracks.filter_map { |name, tr|
+            next if @without.include?(name)
+
+            h = %i[q fade lead lead_max nudge clock].to_h { |f| [f.to_s, plain(tr[f])] }
+            h['clip'] = plain(own_clip(tr))
+            h['trigger'] = tr.trigger ? true : false
+            h['effects'] = tr.fx && !tr.fx.empty? ? plain(Arrangement::Fx.label(tr.fx)) : nil
+            h['plays into'] = plain(routes.dig(name, :to) || :master)
+            h['starts'] = starts.include?(name)
+            [name.to_s, h]
+          }.to_h
+        end
+
+        # What plays and is no track (`bg :riser, noise`).
+        def players
+          @session.sounding_names.filter_map { |n|
+            nm = Name[n]
+            next if nm.monitor? || nm.cue? || nm.wire? || @arrangement.tracks.key?(n) || @without.include?(nm.owner)
+
+            [n.to_s, { 'plays' => true }]
+          }.to_h
+        end
+
+        def own_clip(tr)
+          c = tr.clip
+          return nil unless c.is_a?(Sequence::Clip) || c.is_a?(Sequence::Kit)
+
+          tr.clocked&.each { |src, view| return src if view.equal?(c) }
+          c
+        end
+
+        # A clip or kit by what it plays: how much, and a sum over its notes.
+        # One that knobs steer plays what they say by then, so by its code.
+        def clip(c)
+          return ruby(Library::Generators.given_clip(c) || c) if c.is_a?(Sequence::Clip) && c.steered?
+          return "a kit of #{c.rows.map { |k, v| "#{k}: #{clip(v)}" }.join(', ')}" if c.is_a?(Sequence::Kit)
+
+          notes = c.events.map { |e| e.to_h.filter_map { |f, v| "#{f} #{plain(v)}" unless v.nil? || v == false }.join(' ') }
+          "#{notes.length} notes in #{plain(c.length)}#{', looping' if c.looping?} (#{Zlib.crc32(notes.join(';')).to_s(36)})"
+        end
+
+        # The numbers inside each track's sound: { path => what turns it }, and
+        # the calls that made its nodes.
+        def sounds
+          @arrangement.tracks.filter_map { |name, tr|
+            next if @without.include?(name)
+
+            c = @session.container?(name)
+            entry = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+            h = { 'instrument' => plain(entry&.name) }
+            c&.entries&.each { |path, e|
+              h["path #{path}"] = e.knob.name.to_s if e.knob
+              next if entry # (its own code runs)
+              # (a sound that waits for its bar has the nodes of the one
+              # playing beside its own)
+              made = e.nodes.filter_map { |n, _| made_by(n) }.uniq.sort
+              h["node #{path.to_s[%r{.*(?=/)}] || path}"] ||= made unless made.empty?
+            }
+            [name.to_s, h]
+          }.to_h
+        end
+
+        # The call that made node +n+, its name and the words given to it
+        # (numbers are its paths'), or nil for one no call made.
+        def made_by(n)
+          c = GraphNode::Recipe.call_of(n) or return nil
+          words = c.args.grep(Symbol).map(&:inspect) + c.kwargs.filter_map { |k, v| "#{k}: #{v.inspect}" if v.is_a?(Symbol) || v == true || v == false }.sort
+          "#{c.name}(#{words.join(', ')})"
+        end
+
+        # --- the mixer --------------------------------------------------------
+
+        def sends
+          muted = @session.coming_mutes
+          rows = @session.route_definitions.flat_map { |name, r|
+            Buses::SEND_KEYWORDS.flat_map { |kw| (r[kw] || {}).map { |bus, v| [name, bus, kw, v] } }
+          } + @session.bus_sends(saved: true).flat_map { |name, list| list.map { |bus, v| [name, bus, :send, v] } }
+          rows.filter_map { |name, bus, kw, v|
+            next if @without.include?(name)
+            next unless @arrangement.tracks.key?(name) || @session.bus_definitions.key?(name)
+
+            [Name.send_knob(name, bus).to_s, { 'level' => plain(v), 'as' => kw.to_s, 'muted' => muted.include?([name, bus]) }]
+          }.to_h
+        end
+
+        def buses
+          chains = @session.newest_chains
+          @session.bus_definitions.to_h { |n, (block, to, _)| [n.to_s, { 'plays into' => plain(to), 'block' => block ? true : false, 'chain' => chain(chains[n]) }] }
+        end
+
+        def master
+          preset = @session.master_preset
+          { 'chain' => { 'preset' => preset && plain(preset.call_ruby), 'block' => @session.master_block ? true : false, 'chain' => chain(@session.newest_chains[:master]) } }
+        end
+
+        # The numbers the nodes of chain +c+ (a Master::Chain) hold, which no
+        # path has: a node's own, and those it mixes and multiplies by.  Nil for
+        # no chain, or one that waits for its bar.
+        def chain(c)
+          return nil if c.nil? || c.bypass?
+
+          c.chain_graph.graph.filter_map { |n|
+            next plain(n).to_s if n.is_a?(Numeric) || n.is_a?(GraphNode::Constant)
+            next unless n.is_a?(GraphNode::Declared)
+
+            numbers = n.declared.keys.map { |k| [k, n.declared_value(k)] }.reject { |_, v| v.nil? }
+            "#{n.class.name.to_s[/\w+\z/]} (#{numbers.map { |k, v| "#{k} #{declared(v)}" }.join(', ')})" unless numbers.empty?
+          }.uniq.sort.join('; ')
+        end
+
+        def declared(v)
+          k = GraphNode::Declared.knob_of(v)
+          v.is_a?(GraphNode) && k.nil? && !v.is_a?(GraphNode::Constant) ? 'moves' : plain(k || v)
+        end
+
+        # --- the arrangement ----------------------------------------------------
+
+        def scenes
+          @arrangement.scenes.to_h { |name, sc|
+            h = sc.values.reject { |k, _| !ours?(k) }.to_h { |k, v| [k.to_s, plain(v)] }
+            h['q:'] = plain(sc.q)
+            h['fade:'] = plain(sc.fade)
+            h['others:'] = plain(sc.others)
+            h['block'] = sc.block ? true : false
+            [name.to_s, h]
+          }
+        end
+
+        def sections
+          @arrangement.sections.to_h { |name, s| [name.to_s, section(s)] }
+        end
+
+        def section(s)
+          h = %i[length times fill scene fade].to_h { |f| ["#{f}:", plain(s.public_send(f))] }
+          s.knobs.each { |k, v| h[k.to_s] = plain(v) if ours?(k) }
+          h
+        end
+
+        def flow
+          f = @arrangement.playback&.form || @arrangement.last_form or return {}
+          f.sections.to_h { |name, s| [name.to_s, section(s)] }.merge('order' => { 'value' => f.to_ruby })
+        end
+
+        def groups = @session.mute_groups.to_h { |g, names| [g.to_s, { 'tracks' => plain(names - @without) }] }
+
+        def controllers
+          @session.controls.bindings.filter_map { |b| [b.to_ruby, { 'there' => true }] if ours?(b.target) }.to_h
+        end
+
+        def captures = @arrangement.captures.to_h { |n, c| [n.to_s, { 'clip' => plain(c) }] }
+
+        def wires
+          @arrangement.wire_definitions.filter_map { |n, w| [n.to_s, { 'from' => w.lineage ? w.text.to_s : 'a live stream' }] unless @without.include?(n) }.to_h
+        end
+
+        def snapshots
+          @session.snapshots.to_h { |n, values| [n.to_s, values.filter_map { |k, v| [k.to_s, plain(v)] if ours?(k) }.to_h] }
+        end
+
+        def metadata = @session.metadata.to_h.to_h { |n, m| [n.to_s, { 'text' => plain(m.to_h) }] }
+      end
+    end
+  end
+end

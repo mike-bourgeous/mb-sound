@@ -1,0 +1,352 @@
+require 'json'
+require 'rbconfig'
+require 'timeout'
+
+module MB
+  module Sound
+    module GraphIO
+      # A saved set read back (save-reads-back-1): what the Session held as it
+      # was saved (Session::Holdings) against what comes back when the file is
+      # loaded, so that a line that doesn't load, or a knob, cable, or send that
+      # comes back otherwise, is said at the save and not weeks later.
+      #
+      # The console's `save :gig, set` does it (.check, turned on by
+      # bin/sound.rb with .console) in a process of its own at the lowest
+      # priority: loading a set of 24 tracks is seconds of Ruby and garbage,
+      # which in the console's process stopped the sound (measured; graph_io.md,
+      # Read back).  The console's part is a few milliseconds.  The file is
+      # written before, whatever comes of it, and nothing is said of a set that
+      # comes back whole.  A later save ends a check still running.  Never in a
+      # render, a script, or a take's replay.
+      module ReadBack
+        # Seconds a check may take before it is given up.
+        TIMEOUT = 120
+
+        # Findings said at the prompt; the rest are counted.
+        SHOWN = 8
+
+        # One thing that comes back otherwise: +about+ is the name it is
+        # known by (a track, a knob, ...), +text+ says what, and +line+ is what
+        # to type after loading, or nil.
+        Finding = Data.define(:about, :text, :line) do
+          def initialize(about:, text:, line: nil) = super
+
+          def to_s = line ? "#{text} (after loading: #{line})" : text
+        end
+
+        @console = false
+        @running = nil
+        @told = {}
+        @lock = Mutex.new
+
+        class << self
+          # True in the console (bin/sound.rb; MB_SOUND_READ_BACK=0 turns it
+          # off): a set saved while it is live is read back.
+          attr_accessor :console
+
+          # Reads back the set document at +path+, saved as +name+ from
+          # +session+ without the tracks +without+, and says what differs.
+          # Returns the Check, or nil where none is made.
+          def check(name, path, session, without: [])
+            return nil unless console && MB::Sound.live? && session.realtime?
+            # (starting a process here would hold the sound up)
+            return nil if Starter.current.nil? && session.render_thread&.alive?
+
+            held = Internal.yielding_to_render(session) { Session::Holdings.of(session, without: without) }
+            check = Check.new(name, path, held, channels: session.channels)
+            @lock.synchronize { @running.tap { @running = check } }&.close
+            check.start
+          rescue StandardError => e
+            warn "#{name} is saved, but wasn't read back to check it: #{e.message.lines.first&.chomp}"
+            nil
+          end
+
+          # The findings of the set document at +path+ against +held+ (see
+          # Session::Holdings), loaded into a silent Session here.  What the
+          # file says of itself (its warnings, tracks left out) isn't said again.
+          def findings(path, held, channels: 2)
+            said = File.foreach(path).select { |l| l.start_with?('# WARNING(graph-io): ', '# LEFT OUT: ') }.join
+            session = Session.new(output: NullOutput.new(channels: channels, sleep: false), transport: Sequence::Transport.new, tuning: Tuning.new,
+                                  channels: channels, realtime: false)
+            begin
+              told = loading { GraphIO.load(path, session: session) }
+              list = Compare.new(held, Session::Holdings.of(session)).findings
+              list.reject { |f| said.include?(f.about) } + told
+            rescue StandardError, ScriptError => e
+              [unloadable(path, e.message.strip)]
+            ensure
+              session.close
+            end
+          end
+
+          # What a check's process does: reads { "path", "held", "channels" }
+          # as JSON from +input+ and writes { "findings": [[about, text, line],
+          # ...] }, or { "error": message }, to +output+.
+          def serve(input = $stdin, output = $stdout)
+            Process.setpriority(Process::PRIO_PROCESS, 0, 19) rescue nil
+            MB::Sound.live = true
+            job = JSON.parse(input.read)
+            list = findings(job['path'], job['held'], channels: job['channels'])
+            output.puts(JSON.generate('findings' => list.map { |f| [f.about, f.text, f.line] }))
+          rescue StandardError, ScriptError => e
+            output.puts(JSON.generate('error' => "#{e.class}: #{e.message.lines.first&.chomp}"))
+          end
+
+          # Those of +findings+ about the set at +path+ that its last check didn't
+          # say (each is said once).
+          def news(path, findings)
+            @lock.synchronize do
+              before = @told[path] || []
+              @told[path] = findings.map(&:text)
+              findings.reject { |f| before.include?(f.text) }
+            end
+          end
+
+          private
+
+          # What to say of the document at +path+, whose load raised +message+.
+          def unloadable(path, message)
+            what = message.sub(/\A(\(graph document\)|#{Regexp.escape(path)}):(\d+): /) { "line #{$2}: " }
+            rack = what[/\brack (:\S+) isn't defined here/, 1]
+            Finding.new(about: '', text: "it doesn't load: #{what}#{"; `save #{rack}, rack(#{rack})` saves that rack beside it, and it loads" if rack}")
+          end
+
+          # Runs the block (a load) and returns the mistakes it told, which
+          # don't stop a live load.
+          def loading
+            out, err = $stdout, $stderr
+            $stdout = listed = StringIO.new
+            $stderr = told = StringIO.new
+            yield
+            # (a knob line that found no place is listed on $stdout)
+            lines = [listed.string.lines.grep(/not applied/), told.string.lines].flatten
+            lines.map { |l| l.gsub(/\e\[[\d;]*m/, '').chomp }.reject(&:empty?).map { |l| Finding.new(about: l, text: l.sub(' (live mode: ignored)', '')) }
+          ensure
+            $stdout = out
+            $stderr = err
+          end
+        end
+
+        # A saved set being read back in a process of its own.
+        class Check
+          attr_reader :name, :findings
+
+          def initialize(name, path, held, channels: 2)
+            @name = name
+            @job = { path: path, held: held, channels: channels }
+            @findings = nil
+            @closed = false
+          end
+
+          def start
+            @thread = Thread.new { run }
+            @thread.name = 'MB::Sound::GraphIO::ReadBack'
+            @thread.priority = -1
+            ExitClose.register(self)
+            self
+          end
+
+          # Waits for its end (specs).
+          def wait(seconds = TIMEOUT) = @thread&.join(seconds)
+
+          # Ends it: nothing more is said.
+          def close
+            @closed = true
+            @child&.kill(:KILL)
+            ExitClose.unregister(self)
+          end
+
+          private
+
+          def run
+            lib = File.expand_path('../../..', __dir__)
+            checkout = Internal.checkout_dir
+            code = "#{"require 'bundler/setup'; " if checkout}require 'mb-sound'; MB::Sound::GraphIO::ReadBack.serve"
+            env = { 'MB_SOUND_YJIT' => '0', 'RUBYOPT' => ENV['RUBYOPT'].to_s }
+            env['BUNDLE_GEMFILE'] = File.join(checkout, 'Gemfile') if checkout
+            r_in, w_in = IO.pipe
+            r_out, w_out = IO.pipe
+            begin
+              @child = Starter.spawn(env, RbConfig.ruby, '-I', lib, '-e', code, in: r_in, out: w_out, err: :null)
+            ensure
+              r_in.close
+              w_out.close
+            end
+            return @child.kill(:KILL) if @closed
+
+            w_in.write(JSON.generate(@job))
+            w_in.close
+            text = r_out.wait_readable(TIMEOUT) && r_out.read
+            return if @closed
+
+            raise 'it took too long' unless text
+            raise 'its process ended early' if text.empty?
+
+            back = JSON.parse(text)
+            raise back['error'] if back['error']
+
+            @findings = back['findings'].map { |about, what, line| Finding.new(about: about, text: what, line: line) }
+            say
+          rescue StandardError => e
+            warn "#{@name} is saved, but wasn't read back to check it: #{e.message}" unless @closed
+          ensure
+            [w_in, r_out].compact.each { |io| io.close unless io.closed? }
+            @child&.kill(:KILL)
+            ExitClose.unregister(self)
+          end
+
+          def say
+            return if @findings.empty? || @closed
+
+            news = ReadBack.news(@job[:path], @findings)
+            if news.empty?
+              return warn "#{@name} is saved; what loading it doesn't bring back is what it was at the last save (#{@findings.length})"
+            end
+            lines = news.first(SHOWN).map { |f| "  #{f}" }
+            more = @findings.length - lines.length
+            lines << "  and #{more} more" if more > 0
+            warn "#{@name} is saved, but loading it won't bring everything back:\n#{lines.join("\n")}\n" \
+                 '  It all plays on here, and `take.save` keeps a script that makes it again.'
+          end
+        end
+
+        # What of one Session's Holdings another's hasn't, or has otherwise.
+        class Compare
+          # What isn't said when only the loaded Session has it.
+          QUIET_EXTRAS = %w[knob sound metadata].freeze
+
+          # Where a track's own knobs start.
+          NEUTRAL = { 'level' => 1.0, 'auto' => 1.0, 'key' => 1.0, 'pan' => 0.0 }.freeze
+
+          def initialize(held, back)
+            @held = held
+            @back = back
+          end
+
+          def findings
+            @held.flat_map { |kind, names|
+              have = @back[kind] || {}
+              gone, there = names.partition { |name, _| !have.key?(name) }
+              there.flat_map { |name, fields| differing(kind, name, fields, have[name]) } + gone_knobs(kind, gone) +
+                (QUIET_EXTRAS.include?(kind) ? [] : (have.keys - names.keys).map { |n| found(kind, n, "#{label(kind, n)} comes back, though the set has none now") })
+            }.compact
+          end
+
+          private
+
+          def same?(a, b)
+            return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)
+
+            (a - b).abs <= 1e-5 * [a.abs, b.abs, 1e-6].max
+          end
+
+          def missing(kind, name, fields)
+            return [] if kind == 'sound' || gone_with_track?(kind, name) || (kind == 'knob' && neutral?(name, fields))
+            return [found(kind, name, "#{name.to_sym.inspect} plays, but is no track, and a set saves its tracks")] if kind == 'player'
+
+            what = fields['value'] || fields['source'] || fields['level']
+            [found(kind, name, "#{label(kind, name)}#{" (#{what})" if what} doesn't come back")]
+          end
+
+          # A track's strip knobs are made as they are first turned: one that
+          # stands where a track starts is as good as none.
+          def neutral?(name, fields)
+            at = NEUTRAL[Session::Name[name.to_sym].leaf.to_s]
+            !at.nil? && fields['value'] == at && fields['controller'].nil?
+          end
+
+          # What of +kind+ doesn't come back at all, the numbers of one track in
+          # a line.
+          def gone_knobs(kind, gone)
+            gone.group_by { |name, _| kind == 'knob' && name[%r{\A[^/]+(?=/)}] }.flat_map { |owner, list|
+              next list.flat_map { |name, fields| missing(kind, name, fields) } if !owner || list.length < 3
+              next [] if gone_with_track?(kind, list.first[0])
+
+              names = list.map { |name, _| name.delete_prefix("#{owner}/") }
+              found('track', owner, "#{list.length} numbers of #{owner.to_sym.inspect} don't come back: #{names.first(4).join(', ')}#{', ...' if names.length > 4}")
+            }
+          end
+
+          # (said of the track)
+          def gone_with_track?(kind, name)
+            owner = name.to_s[/\A[^\/>]+(?=[\/>])/]
+            %w[knob cable send].include?(kind) && owner && @held['track'].key?(owner) && !@back['track'].key?(owner)
+          end
+
+          def differing(kind, name, was, now)
+            return paths(name, was, now) if kind == 'sound'
+
+            (was.keys | now.keys).filter_map { |f|
+              a, b = was[f], now[f]
+              next if same?(a, b)
+              next if kind == 'knob' && f == 'value' && (was['follows'] || now['follows']) # (said as what it follows)
+              next if f == 'on its way' || f == 'moves' || (was['moves'] && f == 'value')
+              next found(kind, name, "#{label(kind, name)} was on its way to #{a}, and comes back #{shown(b, now)}", line(kind, name, f, a)) if was['on its way'] && f == 'value'
+
+              next chains(kind, name, a, b) if f == 'chain'
+
+              found(kind, name, "#{label(kind, name)}#{field(f)} comes back #{shown(b, now)}, not #{shown(a, was)}", line(kind, name, f, a))
+            }
+          end
+
+          # The nodes of a bus's or the master's chain: the first that differs.
+          # (One that waits for its bar has none yet.)
+          def chains(kind, name, was, now)
+            return nil if was.nil? || now.nil?
+
+            was, now = [was, now].map { |x| x.split('; ') }
+            lost, new = (was - now).first, (now - was).first
+            return nil if lost.nil? && new.nil? # (a channel's copy more or less)
+
+            found(kind, name, "#{label(kind, name)}'s chain comes back with #{new || 'nothing'} for #{lost || 'nothing'}")
+          end
+
+          # A track's inner numbers: the ones another knob turns, and nodes
+          # another call made.
+          def paths(name, was, now)
+            was.filter_map { |f, a|
+              b = now[f]
+              kind, path = f.split(' ', 2)
+              case kind
+              when 'node' then next if b.nil? || a.intersect?(b) # (nil: nothing holds the node any more)
+              when 'path' then next if a == b || (b.nil? && a == "#{name}/#{path}") # (said as a knob)
+              else next if a == b
+              end
+
+              found('track', name, "#{(path ? "#{name}/#{path}" : name).to_sym.inspect} comes back as #{Array(b).join(' or ').then { |t| t.empty? ? 'nothing' : t }}, not #{Array(a).join(' or ')}")
+            }
+          end
+
+          def shown(v, of) = v.nil? ? 'without one' : "#{'at ' if v.is_a?(Numeric)}#{v}#{" #{of['unit']}" if of['unit'] && v.is_a?(Numeric)}"
+
+          def field(f) = f == 'value' || f == 'there' ? '' : "'s #{f.delete_suffix(':')}"
+
+          def label(kind, name)
+            case kind
+            when 'knob' then name.to_sym.inspect
+            when 'cable' then "the cable on #{name.sub(/ \d+\z/, '').to_sym.inspect}"
+            when 'setting', 'master' then "the #{kind == 'master' ? 'master' : name}"
+            when 'controller' then name
+            else "#{kind} #{name.to_sym.inspect}"
+            end
+          end
+
+          def line(kind, name, f, value)
+            return nil if value.nil?
+
+            case [kind, f]
+            when %w[knob value], %w[knob follows] then "turn #{name.to_sym.inspect}, #{value.is_a?(String) && f == 'value' ? value.to_sym.inspect : value.to_s.sub(/\Aknob (.*)\z/) { $1.to_sym.inspect }}"
+            when %w[send level] then "turn #{name.to_sym.inspect}, #{value}"
+            when %w[setting value] then "tuning a4: #{value}" if name == 'tuning'
+            when %w[send muted] then "#{value ? 'mute' : 'unmute'} #{name.to_sym.inspect}"
+            end
+          end
+
+          def found(kind, name, text, line = nil)
+            Finding.new(about: %w[setting master controller].include?(kind) ? name : name.sub(/ \d+\z/, '').to_sym.inspect, text: text, line: line)
+          end
+        end
+      end
+    end
+  end
+end

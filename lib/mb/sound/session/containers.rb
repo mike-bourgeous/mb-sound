@@ -730,6 +730,10 @@ module MB
         # [[knob, cable], ...] of its live cables.
         def live_cables = @table.values.flat_map { |k| k.cables.map { |cb| [k, cb] } }
 
+        # True for a sound with a drum kit in it, whose voices are built as
+        # they play.
+        def kit? = !!@kit
+
         # The cells (knobs) of this container, in path order.
         def knobs
           entries.values.map(&:knob).compact.uniq
