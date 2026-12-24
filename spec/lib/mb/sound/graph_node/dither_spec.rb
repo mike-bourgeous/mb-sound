@@ -1,5 +1,7 @@
 # Dither (GraphNode::Dither) in the three quantizers: #crush, #quantize (the
 # antialiased one), and #aquantize.
+require_relative '../../../../support/setting_states'
+
 RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
   let(:m) { MB::Sound }
 
@@ -74,6 +76,49 @@ RSpec.describe(MB::Sound::GraphNode::Dither, :aggregate_failures) do
         plan&.uninstall
       end
     end
+  end
+
+  # (live knobs: the settings read as numbers here are knobs' readers on a
+  # track; the dither is one input more beside them)
+  {
+    'crush' => [->(x) { x.crush(bits: 5, rate: 7000, mix: 0.8, dither: 0.6, seed: 4) }, { bits: 3.4, mix: 0.45, dither: 0.1, rate: 3000 }],
+    'crush without a hold' => [->(x) { x.crush(bits: 5, rate: nil, mix: 0.8, dither: 0.6, seed: 4) }, { bits: 3.4, mix: 0.45, dither: 1 }],
+    'quantize' => [->(x) { x.quantize(0.1, dither: 0.6, seed: 4) }, { increment: 0.27, dither: 0.1 }],
+    'aquantize' => [->(x) { x.aquantize(0.1, dither: 0.6, seed: 4) }, { increment: 0.27, dither: 0.1 }],
+  }.each do |name, (make, turns)|
+    it "#{name} turns by a knob on every setting, planned or not, in C and the Ruby mirror" do
+      word = name.split.first
+      code = ->(c) { m.synth(c, voices: 1) { |v| (make.(v.hz.saw * 0.4) * 0.5 + 0.01) * v.amp_env(0.01, 0.05, 0.6, 0.05) } }
+      steps = turns.map { |k, to| [6, ->(s) { s.turn(:"x/#{word}/#{k}", to) }] }
+      riff = -> { m.seq(m::A3).n1.loop }
+      play = ->(list, **o) { SettingStates.play(code, [[6, nil], *list], riff: riff.(), **o)[0] }
+      got = play.(steps)
+      still = play.(steps.map { |n, _| [n, nil] })
+      expect(got[0]).to eq(still[0])
+      turns.keys.each_with_index { |k, i| expect((got[i + 1] - still[i + 1]).abs.max).to be > 1e-3, "#{k} turned nothing" }
+      expect(play.(steps, planned: false)).to eq(got)
+      expect(m::Kernels.with(:ruby) { play.(steps, planned: false) }).to eq(got)
+      expect(play.([[turns.length * 6, nil]], cells: false).then { |x| SpecBuffers.join(x) }).to eq(SpecBuffers.join(still))
+    ensure
+      MB::Sound.rewind
+    end
+  end
+
+  # (an undithered quantizer draws no seed, so nothing after it in a patch
+  # changes, and stays planned)
+  it 'has no knob where the code gives no amount, and draws no seed for it' do
+    code = ->(c) { m.synth(c, voices: 1) { |v| (v.hz.saw.crush(bits: 5) + v.hz.saw.aquantize(0.1) + v.hz.saw.quantize(0.1)) * v.amp_env } }
+    _, c = SettingStates.play(code, [[2, nil]])
+    expect(c.entries.keys.grep(/dither/)).to eq([])
+    m.seed(1)
+    saw.crush(bits: 5)
+    saw.quantize(0.1)
+    drawn = m.next_seed
+    m.seed(1)
+    expect(m.next_seed).to eq(drawn)
+    expect(saw.crush(bits: 5).plan_unsupported_reason).to be_nil
+  ensure
+    m.rewind
   end
 
   # The part of a quantizer's error that repeats with a 100 Hz sine 1.7 steps
