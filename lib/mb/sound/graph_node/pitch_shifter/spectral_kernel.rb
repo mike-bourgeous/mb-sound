@@ -49,8 +49,10 @@ module MB
               @o_heard = @s_attacks
               if @s_light[0] == 0
                 push(@o_hits, [@s_attack[0] - 0.5 * @pre, 0.0].max)
-                push(@o_places, -1.0)
+                push(@o_places, 0.0)
                 push(@o_left, 1.0)
+                push(@o_pres, 0.0)
+                push(@o_even, 0.0)
               end
             end
 
@@ -72,31 +74,38 @@ module MB
           # The input itself around an attack.
           def cover(out, n, now, r, still)
             (@o_hits.length - 1).downto(0) do |h|
-              tap, rest, delay = cover_at(h, now, r)
+              tap, rest, delay, speed = cover_at(h, now, r)
               next if tap == 0 || (still && delay == @behind)
-              @channels.times { |c| out[c] = rest * out[c] + tap * read(@x[c], n, delay, r) }
+              @channels.times { |c| out[c] = rest * out[c] + tap * read(@x[c], n, delay, speed) }
             end
           end
 
-          # [its share, the share of what it covers, where it reads] (mb_ss_cover)
+          # [its share, the share of what it covers, where it reads, how fast]
+          # (mb_ss_cover)
           def cover_at(h, now, r)
             hit = @o_hits[h]
             u = now - hit
             before = @o_hits[h + 1]
-            pre = before && before >= 0 ? [@set_pre, 0.5 * (hit - before) / [r, 1.0].max].min : @set_pre
-            return [0, 1, 0] if hit < 0 || u <= -pre || @o_left[h] <= 0
-            if @o_places[h] < 0
-              @o_places[h] = hit + r * u
+            begun = @o_pres[h] > 0
+            pre = @o_pres[h] if begun
+            pre ||= before && before >= 0 ? [@set_pre, 0.5 * (hit - before) / [r, 1.0].max].min : @set_pre
+            speed = r
+            return [0, 1, 0, r] if hit < 0 || u <= -pre || @o_left[h] <= 0
+            if begun
+              speed = (hit - @o_places[h]) / (1.0 - u) if u <= 0
+              @o_places[h] += speed
             else
-              @o_places[h] += r
-              @o_places[h] += (hit + r * u - @o_places[h]).clamp(-0.25, 0.25) if u <= 0
+              @o_places[h] = hit + r * u
+              @o_pres[h] = pre
+              @o_even[h] = @o_still > 0 ? 1.0 : 0.0
             end
             n = now + @behind
             delay = [n - @o_places[h], guard(1)].max
             if u < 0
               t = [1.25 * (u + pre) / pre, 1.0].min
               t = t * t * (3.0 - 2.0 * t)
-              return [Math.sin(0.5 * Math::PI * t), Math.cos(0.5 * Math::PI * t), delay]
+              return [t, 1.0 - t, delay, speed] if @o_even[h] == 1
+              return [Math.sin(0.5 * Math::PI * t), Math.cos(0.5 * Math::PI * t), delay, speed]
             end
             left = r > 1 ? (n - @o_places[h] - guard(r) - @watch) / (r - 1.0) : 1e9
             left = [(@o_hits[h - 1] - @o_places[h]) / r - @pre, left].min if h > 0
@@ -107,7 +116,7 @@ module MB
             end
             t = @o_left[h]
             t = t * t * (3.0 - 2.0 * t)
-            [t, 1.0 - t, delay]
+            [t, 1.0 - t, delay, speed]
           end
 
           def add(index, n, wave)

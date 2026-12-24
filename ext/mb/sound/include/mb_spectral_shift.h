@@ -48,9 +48,11 @@ enum mb_ss_state {
 	SS_BEFORE,
 	SS_HIT,     // the attack its phases start again from (-1: none)
 	SS_HITS,    // the last attacks that raised the level, newest first (-1: none)
-	SS_PLACES = SS_HITS + SS_HIT_COUNT, // where the input's own reader is for each (-1: not begun)
+	SS_PLACES = SS_HITS + SS_HIT_COUNT, // where the input's own reader is for each
 	SS_LEFT = SS_PLACES + SS_HIT_COUNT, // and how much of it is left
-	SS_STATES = SS_LEFT + SS_HIT_COUNT
+	SS_PRES = SS_LEFT + SS_HIT_COUNT, // how long before it that reader began (0: not yet)
+	SS_EVEN = SS_PRES + SS_HIT_COUNT, // 1 if it began at rest, where it reads what plays
+	SS_STATES = SS_EVEN + SS_HIT_COUNT
 };
 
 // How far the work on a frame has come: the last values of +work+, which only C
@@ -420,34 +422,36 @@ static void mb_ss_finish(struct mb_ss *s, long n)
 
 // Moves the input's own reader for attack +h+ (0 is the newest) on by a sample,
 // at speed +r+; +now+ is the input sample playing.  Returns how much of it plays
-// and leaves in *rest what remains of what it covers, and in *delay where it
-// reads.  It comes in at equal power, since the two don't match, and leaves
-// linearly, since they do.
-static double mb_ss_cover(struct mb_ss *s, int h, double now, double r, double *delay, double *rest)
+// and leaves in *rest what remains of what it covers, in *delay where it reads,
+// and in *speed how fast.  Up to the attack it goes at the speed that has it
+// there on time, whatever the shift does meanwhile.  It comes in at equal power,
+// since the two don't match (at rest they do), and leaves linearly, since they do.
+static double mb_ss_cover(struct mb_ss *s, int h, double now, double r, double *delay, double *speed, double *rest)
 {
 	double *st = s->st;
 	double hit = st[SS_HITS + h];
 	double u = now - hit;
-	double pre = s->set[SS_PRE];
-	double faster = r > 1 ? r : 1.0;
-	if (h + 1 < SS_HIT_COUNT && st[SS_HITS + h + 1] >= 0) {
+	double *place = st + SS_PLACES + h;
+	_Bool begun = st[SS_PRES + h] > 0;
+	double pre = begun ? st[SS_PRES + h] : s->set[SS_PRE];
+	if (!begun && h + 1 < SS_HIT_COUNT && st[SS_HITS + h + 1] >= 0) {
 		// (never back into the attack before)
-		double half = 0.5 * (hit - st[SS_HITS + h + 1]) / faster;
+		double half = 0.5 * (hit - st[SS_HITS + h + 1]) / (r > 1 ? r : 1.0);
 		pre = half < pre ? half : pre;
 	}
 	if (hit < 0 || u <= -pre || st[SS_LEFT + h] <= 0) {
 		return 0;
 	}
-	double *place = st + SS_PLACES + h;
-	if (*place < 0) {
+	*speed = r;
+	if (!begun) {
 		*place = hit + r * u;
+		st[SS_PRES + h] = pre;
+		st[SS_EVEN + h] = st[SS_STILL] > 0 ? 1 : 0;
 	} else {
-		*place += r;
 		if (u <= 0) {
-			// (the shift moved meanwhile: a little faster or slower, to be on time)
-			double off = hit + r * u - *place;
-			*place += off > 0.25 ? 0.25 : (off < -0.25 ? -0.25 : off);
+			*speed = (hit - *place) / (1.0 - u);
 		}
+		*place += *speed;
 	}
 	double n = now + (double)s->late;
 	double room = n - *place - mb_ps_guard(&s->ps, r) - s->ps.set[PS_WATCH];
@@ -481,8 +485,12 @@ static double mb_ss_cover(struct mb_ss *s, int h, double now, double r, double *
 		t = st[SS_LEFT + h];
 	}
 	t = t * t * (3.0 - 2.0 * t);
-	*rest = u < 0 ? cos(0.5 * M_PI * t) : 1.0 - t;
-	return u < 0 ? sin(0.5 * M_PI * t) : t;
+	if (u < 0 && st[SS_EVEN + h] == 0) {
+		*rest = cos(0.5 * M_PI * t);
+		return sin(0.5 * M_PI * t);
+	}
+	*rest = 1.0 - t;
+	return t;
 }
 
 // One sample of every channel, as mb_ps_step.
@@ -498,8 +506,10 @@ static inline _Bool mb_ss_step(struct mb_ss *s, const double *in, double amount,
 		if (heard[PS_LIGHT] == 0) {
 			double hit = heard[PS_ATTACK] - 0.5 * s->ps.set[PS_PRE];
 			mb_ps_push(st + SS_HITS, SS_HIT_COUNT, hit > 0 ? hit : 0);
-			mb_ps_push(st + SS_PLACES, SS_HIT_COUNT, -1);
+			mb_ps_push(st + SS_PLACES, SS_HIT_COUNT, 0);
 			mb_ps_push(st + SS_LEFT, SS_HIT_COUNT, 1);
+			mb_ps_push(st + SS_PRES, SS_HIT_COUNT, 0);
+			mb_ps_push(st + SS_EVEN, SS_HIT_COUNT, 0);
 		}
 	}
 
@@ -514,13 +524,13 @@ static inline _Bool mb_ss_step(struct mb_ss *s, const double *in, double amount,
 	}
 	if (s->set[SS_PRE] > 0) {
 		for (int h = SS_HIT_COUNT - 1; h >= 0; h--) {
-			double delay = 0, rest = 1;
-			double tap = mb_ss_cover(s, h, now, r, &delay, &rest);
+			double delay = 0, speed = r, rest = 1;
+			double tap = mb_ss_cover(s, h, now, r, &delay, &speed, &rest);
 			if (tap == 0 || (still && delay == (double)s->late)) {
 				continue; // (at rest it reads what plays anyway)
 			}
 			for (long c = 0; c < s->ps.channels; c++) {
-				out[c] = rest * out[c] + tap * mb_ps_read(s->ps.x + c * (s->ps.mask + 1), s->ps.mask, n, delay, r, &s->ps.k);
+				out[c] = rest * out[c] + tap * mb_ps_read(s->ps.x + c * (s->ps.mask + 1), s->ps.mask, n, delay, speed, &s->ps.k);
 			}
 		}
 	}

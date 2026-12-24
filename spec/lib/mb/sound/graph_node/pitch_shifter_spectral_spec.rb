@@ -171,6 +171,47 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter::SpectralLink, :aggregate_fail
       end
     end
 
+    it 'plays a hit on time when the shift steps just before it' do
+      x = bursts(1, 0, 24_000)
+      [[12, 0], [7, -5], [0, 12], [24, 0], [-24, 24]].each do |from, to|
+        [14, 10, 5, 2].each do |ms|
+          at = 9000 + late - ms * 48
+          y = Numo::DFloat.cast(collect(play(x).pitch_shift(play(Array.new(24_000) { |i| i < at ? from : to }), mode: :spectral)))
+          heard = (0...y.length).find { |i| y[i].abs > 0.15 }
+          expect(heard).to be_within(48).of(9000 + late), "#{from} to #{to}, #{ms} ms before: #{heard.inspect}"
+        end
+      end
+    end
+
+    # (it went from the input at rest to more than all of it at once, and fell
+    # out where a faster shift shortened a fade under way)
+    it 'has no click where the shift steps before a hit, at any phase, alone or the second of two' do
+      steepest = Math::PI * 230 / 48000
+      [[0, 0.5, 1], [0, 7, 1], [1, 12, 2], [1, 24, 2]].each do |from, to, hits|
+        [5, 8, 12].product((0...4).to_a).each do |ms, phase|
+          x = Numo::DFloat::Math.sin(Numo::DFloat.new(16_000).seq * (2 * Math::PI * 230 / 48000) + phase * Math::PI / 4) * 0.5
+          hits.times { |k| x[(9000 - 1440 * k)...(9040 - 1440 * k)] += bursts(1, 0, 11_000)[9000...9040] }
+          at = 9000 + late - ms * 48
+          jump, usual = [to, from].map { |then_by|
+            y = collect(play(x).pitch_shift(play(Array.new(16_000) { |i| i < at ? from : then_by }), mode: :spectral))
+            Numo::DFloat.cast(y)[(at - 2)..(at + 2)].diff.abs.max
+          }
+          expect(jump).to be < usual + steepest * ratio([from, to].max), "#{from} to #{to}, #{ms} ms before, phase #{phase}: #{jump}, without the step #{usual}"
+        end
+      end
+    end
+
+    it 'keeps a held note level after a hit with a long window' do
+      x = sine(330, 40_000) * 0.4
+      x[16_000...16_040] += bursts(1, 0, 11_000)[9000...9040]
+      node = play(x).pitch_shift(-5, mode: :spectral, window: 0.2)
+      at = 16_000 + node.latency
+      y = Numo::DFloat.cast(collect(node))
+      turn = Numo::NMath.exp(Numo::DComplex.new(480).seq * Complex(0, -2 * Math::PI * 330 * ratio(-5) / 48000))
+      levels = (6..40).map { |ms| (y[(at + ms * 48)...(at + ms * 48 + 480)] * turn).mean.abs * 2 / 0.4 }
+      expect(levels.min).to be > 0.8
+    end
+
     it 'keeps the strokes of a roll apart' do
       x = bursts(8, 1440, 40_000) # (30 ms)
       y = Numo::DFloat.cast(collect(play(x).pitch_shift(-5, mode: :spectral)))
