@@ -357,10 +357,10 @@ module MB
       # +legato: true+ leaves out legato note-ons (a Notes::LegatoTrigger):
       # notes that start while another is held, or that a mono Synth lane
       # gets marked legato, so slides and overlapping notes glide on
-      # without a new strike (the notes `v.hz.glide(t, legato: :overlap)`
+      # without a new strike (the notes `v.hz.glide(t, legato: true)`
       # glides; e.g. a pinged resonator voice, as the melodic 808 is).
       #
-      #     v.trigger(legato: true).ping(v.hz.glide(0.08, legato: :overlap).freq, decay: 2)
+      #     v.trigger(legato: true).ping(v.hz.glide(0.08, legato: true).freq, decay: 2)
       def trigger(legato: false)
         return memo(:legato_trigger) { LegatoTrigger.new(note_stream, notes: self, sample_rate: @sample_rate) } if legato
 

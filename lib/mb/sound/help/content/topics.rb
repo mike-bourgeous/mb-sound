@@ -3485,7 +3485,7 @@ module MB
         every node, plumbing too; a kit picks its voice with v/V.  A param
         this voice and clip can't make heard shows dim, `· not heard here`,
         the reason when picked (a filter envelope's release under a short
-        amp release; a legato glide when no notes touch or overlap).
+        amp release; a legato glide when no notes overlap).
 
         / finds: only the settings whose name has what you type (Esc
         clears it; a control surface's DESIGN pages follow the same find).

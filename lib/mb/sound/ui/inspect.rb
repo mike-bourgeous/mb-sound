@@ -1263,8 +1263,9 @@ module MB
         #
         # - an envelope's release, other than the amp envelope's, while the
         #   voice's amp envelope releases in MASKING_RELEASE or less;
-        # - a legato glide's time when +clip+ has no slides, overlapping,
-        #   or touching notes (acid's glide on his `legato(0.5)` eighths: -220 dB).
+        # - a legato glide's time when +clip+ has no slides or overlapping
+        #   notes (acid's glide on his `legato(0.5)` eighths: -220 dB), nor,
+        #   with `legato: :touching`, touching ones.
         def masked_of(nodes, sel, obj, clip: nil, knobs: {})
           n = nodes[sel]
           out = {}
@@ -1281,8 +1282,8 @@ module MB
               out[:release] = "heard only within the amp env's #{Panes.fmt(a * 1000)} ms release (it ends the note first)".freeze
             end
           end
-          if obj.is_a?(Notes::Glide) && obj.legato && n.params.values.key?(:time) && clip && !legato_notes?(clip, touch: obj.legato == true)
-            out[:time] = "glides only into notes that touch or overlap the last; the clip has none (#{glide_always(n)}: every note)".freeze
+          if obj.is_a?(Notes::Glide) && obj.legato && n.params.values.key?(:time) && clip && !legato_notes?(clip, touch: obj.legato == :touching)
+            out[:time] = glide_unheard(n, clip, obj.legato == :touching).freeze
           end
           # (an accent's cable, `accent * (a - d) + d` in acid_env: live
           # knobs M3 made its amount a cell)
@@ -1296,8 +1297,16 @@ module MB
           out.freeze
         end
 
-        # The line that makes glide row +n+ glide into every note.
-        def glide_always(n) = n.knob_of(:time) ? "turn :\"#{n.knob_of(:time)}/legato\", false" : 'legato: false'
+        # Why glide row +n+ isn't heard in +clip+, with the line that makes it
+        # glide there: into the clip's touching notes, if it has some and they
+        # don't count yet (+touch+), else into every note.
+        def glide_unheard(n, clip, touch)
+          line = ->(v) { n.knob_of(:time) ? "turn :\"#{n.knob_of(:time)}/legato\", #{v}" : "legato: #{v}" }
+          return "glides only into notes that touch or overlap the last; the clip has none (#{line.('false')}: every note)" if touch
+          return "glides only into notes that overlap the last; the clip's touch (#{line.(':touching')} glides there)" if legato_notes?(clip)
+
+          "glides only into notes that overlap the last; the clip has none (#{line.('false')}: every note)"
+        end
 
         # True if +clip+ has a note at or above the accent velocity
         # (Notes::ACCENT_THRESHOLD) or marked accented; true when that
