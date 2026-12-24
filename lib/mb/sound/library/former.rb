@@ -17,6 +17,10 @@ module MB
       # The numbers that a `with` can't reach (a level after the filter) come
       # with the mode: a document's by its text (#document), a patch method's
       # by asking #old? (Genre::Patches.acid).
+      #
+      # So the switch alone, turned on a track, never goes into the definition:
+      # `update!` leaves it an edit, which a set keeps as its knob line
+      # (#tuning_switch?).
       module Former
         # +given+: the panel's old values; +filter+: the driven filter's
         # path; +text+: what the shipped document's text had elsewhere.
@@ -48,6 +52,13 @@ module MB
           f = sound(entry) or return nil
           h = entry.given[f.filter]
           h[:drive_mode] if h.is_a?(Hash)
+        end
+
+        # True if +path+ (a knob's, inside its track: "lp4/drive_mode") is the
+        # switch that says +entry+'s tuning in its `with`.
+        def tuning_switch?(entry, path)
+          f = entry && sound(entry)
+          !f.nil? && path.to_s == "#{f.filter}/drive_mode"
         end
 
         # Library instrument +entry+ as a track line gives it: where #old?,

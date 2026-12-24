@@ -161,7 +161,7 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       MB::Sound::Session.with_context(session: s) { io.load(text, session: s); MB::Sound.go(:a, at: :now) }
       out = Numo::DFloat.cast(play(s, buffers: 60))
       rms = ->(x) { (10 * Math.log10((x**2).mean)).round(2) }
-      [Array.new(6) { |i| x = out[(i * 8000)...((i + 1) * 8000)]; [rms.(x), rms.(x[1..] - x[0..-2])] }, s]
+      [Array.new(6) { |i| x = out[(i * 8000)...((i + 1) * 8000)]; [rms.(x), rms.(x[1..] - x[0..-2])] }, s, out]
     end
 
     old_levels.each do |(sound, knob), levels|
@@ -203,6 +203,54 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
         MB::Sound.undo
         play(s)
         expect([s.knobs[:"lead/resonance"], s.knobs[:"lead/lp4/drive"]].map(&:value)).to eq([0.481, 2.5])
+      end
+    end
+
+    # (the switch in the `with` of these four means the whole old or new
+    # tuning, so `update!` of the switch alone leaves it a knob line)
+    { [MB::Sound::GraphIO::FORMAT, :input] => 'a new set', [37, :output] => 'an older set' }.each do |(format, mode), what|
+      %w[square_bass organ_reso digibrass acid].each do |sound|
+        it "keeps the sound of #{what}'s #{sound} turned to #{mode.inspect}, updated, saved, and loaded twice", slow: %w[organ_reso digibrass].include?(sound) do
+          switch = sound == 'acid' ? :"lead/diode/drive_mode" : :"lead/lp4/drive_mode"
+          drive = sound == 'acid' ? :"lead/drive" : :"lead/lp4/drive"
+          _, _, s = launched(set(format, "track :lead, L.inst.#{sound}"))
+          run = ->(&b) { MB::Sound::Session.with_context(session: s, &b).tap { play(s, buffers: 60) } }
+          now = ->(x = s) { x.knobs[switch].spec.choice(x.knobs[switch].value) }
+          numbers = ->(x) { x.container?(:lead).knobs.to_h { |k| [k.name, k.value] } }
+          was = format == io::FORMAT ? :output : :input
+          expect(now.()).to eq(was)
+
+          run.() { MB::Sound.turn(switch, mode) }
+          before = numbers.(s)
+          turned = second(io.dump(s.arrangement, name: 's')).last
+          line = run.() { MB::Sound.update!(:lead) }
+          expect(line).to include('nothing written').and include("#{switch.inspect} stays an edit, kept as a knob line")
+
+          text = io.dump(s.arrangement, name: 's')
+          2.times do
+            expect(text).to match(/^knob #{switch.inspect}, #{mode.inspect}.*written: #{was.inspect}/)
+            _, loaded, got = second(text)
+            expect((got - turned).abs.max).to be < 1e-6
+            expect(now.(loaded)).to eq(mode)
+            expect(numbers.(loaded)).to eq(before)
+            text = io.dump(loaded.arrangement, name: 's')
+          end
+
+          # (what else he turned is written in, and undo, COMPARE, and REVERT
+          # work as for any edit)
+          run.() { MB::Sound.turn(drive, 3) }
+          expect(run.() { MB::Sound.update!(:lead) }).to include('1 parameter written').and include("#{switch.inspect} stays an edit")
+          text = io.dump(s.arrangement, name: 's')
+          expect(text).to match(/^track .*drive: 3\.0.*drive_mode: #{was.inspect}/)
+          loaded = second(text)[1]
+          expect(numbers.(loaded)).to eq(numbers.(s))
+          2.times { |i| run.() { MB::Sound.compare(:lead) }; expect([now.(), s.knobs[drive].value]).to eq([i == 0 ? was : mode, 3]) }
+          run.() { MB::Sound.undo }
+          expect([now.(), s.knobs[drive].cell.defined]).to eq([mode, before[drive]])
+          run.() { MB::Sound.revert(:lead) }
+          expect(numbers.(s)).to eq(before.merge(switch => s.knobs[switch].cell.defined))
+          expect(now.()).to eq(was)
+        end
       end
     end
 
