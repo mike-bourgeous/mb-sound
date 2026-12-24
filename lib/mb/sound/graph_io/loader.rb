@@ -701,6 +701,7 @@ module MB
               @old_tempo = !GraphIO.since?(version, :tempo_live)
               @legacy_paths = !GraphIO.since?(version, :route_paths)
               @old_routes = @legacy_paths ? :calls : (:routes unless GraphIO.since?(version, :builder_paths))
+              @old_words = !GraphIO.since?(version, :player_words)
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
@@ -984,7 +985,7 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
-          if @old_routes
+          if @old_routes || @old_words
             return if gone_line(name, args)
             args, kwargs = legacy_paths(name, args, kwargs)
           end
@@ -1249,7 +1250,10 @@ module MB
         def legacy_path(p)
           return p unless p.is_a?(Symbol) && p.to_s.include?('/')
           c = @session.container?(Session::Name[p].owner.to_sym)
-          return p unless c&.legacy?
+          unless c&.legacy?
+            now = c&.current(c.relative(p))
+            return now ? Session::Name.join(c.name, now).to_sym : p
+          end
           t = c.translate(p)
           # (a number only the track's second synth has)
           rel = c.relative(t).to_s
@@ -1422,7 +1426,7 @@ module MB
             check_limits(st, MB::Sound, name, args, kwargs)
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
-            if @old_routes
+            if @old_routes || @old_words
               next if gone_line(name, args)
               args, kwargs = legacy_paths(name, args, kwargs)
             end

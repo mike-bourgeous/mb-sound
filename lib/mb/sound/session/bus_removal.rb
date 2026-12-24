@@ -13,8 +13,8 @@ module MB
       # @leaving_buses, not of @buses, so nothing but the render sees it.
       module BusRemoval
         # Undo: whether bus +name+ is there, and what it was.
-        BusPresence = Data.define(:name)
-        Undo.subject BusPresence, snapshot: :bus_presence_snapshot, restore: :restore_bus_presence
+        BusPresenceSubject = Data.define(:name)
+        Undo.subject BusPresenceSubject, snapshot: :bus_presence_snapshot, restore: :restore_bus_presence
 
         # A bus as it was: +state+ its Buses::BusState, +definition+ what the
         # set saves of it (Session#bus_definitions), +rows+ its own rows (a

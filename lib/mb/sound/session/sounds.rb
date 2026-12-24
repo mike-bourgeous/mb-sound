@@ -252,6 +252,11 @@ module MB
           owner = sound_owner(name)
           c = owner && sound_meant(owner) # (before the lock: it may take the render lock)
           k = @knob_lock.synchronize { c&.table&.[](name) || @knobs[name] }
+          # (a name of a set or take before format 44: Container::PlayerWords)
+          if k.nil? && c && name.name.match?(Container::PlayerWords::ANY) && (now = c.current(name.name.delete_prefix("#{owner}/")))
+            now = Name.join(owner, now).to_sym
+            k = @knob_lock.synchronize { c.table[now] || @knobs[now] } || c.entry(now)&.knob
+          end
           return k if k || !Thread.current[:mb_sound_names_mean].is_a?(OldLine)
           @containers[owner]&.table&.[](name)
         end
