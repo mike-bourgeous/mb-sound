@@ -2025,15 +2025,15 @@ module MB
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
               voices = carry.matched == carry.stateful
-              Carry.apply(carry, give_back: voices, failed: carry_failed(name))
+              broke = carry_apply(name, carry, give_back: voices)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
-              fade = voices ? nil : choke_bars
+              fade = voices && !broke ? nil : choke_bars
             else
-              Carry.apply(carry, failed: carry_failed(name))
+              broke = carry_apply(name, carry)
               carried_from.handed = true
               # (else the declick crossfade: the nodes that start fresh)
-              fade = carry.full? ? nil : declick_bars
+              fade = carry.full? && !broke ? nil : declick_bars
             end
             @last_carry = carry
           elsif carry
@@ -2785,15 +2785,20 @@ module MB
         player_failed(p, e)
       end
 
-      # Reports a node of player +name+ whose state didn't go over to its
-      # rebuilt graph (Carry.apply's +failed+): it starts fresh, and the sound
-      # goes on.  Nil with raise_errors:, which raises.
-      def carry_failed(name)
-        return nil if @raise_errors
+      # Carries Carry::Plan +carry+ into player +name+'s rebuilt graph
+      # (Carry.apply).  A node whose state won't go over is reported (once a
+      # landing; raised with raise_errors:), and the sound goes on: true then,
+      # so the two graphs crossfade rather than cut.
+      def carry_apply(name, carry, **options)
+        errors = []
+        Carry.apply(carry, **options, failed: @raise_errors ? nil : ->(e, node, fresh) { errors << [e, node, fresh] })
+        return false if errors.empty?
 
-        ->(e, node) {
-          warn "Player #{name.inspect}: #{node} started fresh, as its state didn't carry over: #{e.class}: #{e.message}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
-        }
+        e, node, fresh = errors[0]
+        more = errors.length > 1 ? " (and #{errors.length - 1} more)" : ''
+        warn "Player #{name.inspect}: #{node}#{more} #{fresh ? 'started fresh, as its state' : 'may have lost its place, as its state'} didn't carry over: " \
+             "#{e.class}: #{e.message}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
+        true
       end
 
       # Says that player +p+ stopped with error +e+, how to play it again,

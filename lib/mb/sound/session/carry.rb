@@ -181,7 +181,10 @@ module MB
           # One copied that doesn't (a smoother where a highpass was) starts
           # fresh as if it had no partner, under a crossfade; one that adopts
           # is +unfit+, below.
-          pairs = pairs.select { |o, n| adopt?(n) || fits?(o, n) }
+          # (an old one that rings on by itself, a delay where a highpass is
+          # now, was taken by nothing then: it spills)
+          pairs, apart = pairs.partition { |o, n| adopt?(n) || fits?(o, n) }
+          apart.each { |o, _| taken.delete(o.__id__) if uncarried?(o) || adopt?(o) || NodeTraits.of(o).memory == :long }
 
           stateful = all.select { |x| stateful?(x) }
           in_all = stateful.to_h { |x| [x.__id__, true] }
@@ -281,8 +284,10 @@ module MB
         # in turn, so the old graph keeps only what didn't move (a reverb of
         # another size, its tail) and its voices fall silent on the frame.
         #
-        # A node whose state won't go over (an error) starts fresh, and
-        # +failed+ is called with the error and the node (nil: it is raised).
+        # A node whose state won't go over (an error) is put back as it was
+        # built, if it copies; one that adopts, or a Synth's notes, may have gone
+        # over in part.  +failed+ is called with the error, the node, and
+        # whether it starts fresh (nil: the error is raised).
         def apply(plan, give_back: false, failed: nil)
           plan.sleepers.each(&:catch_up_sleepers)
           # (clip sources first: they take the old ones' notes in progress
@@ -299,12 +304,11 @@ module MB
           plan.pairs.each do |o, n|
             attempt(n, failed, fresh: plan.fresh[n]) do
               snap = o.plan_snapshot or next
-              fresh = give_back ? n.plan_snapshot : nil
               restore_carried(n, snap, chase: true, rate: o.sample_rate)
-            (by = shift(o, n)) && n.shift_phase(by)
-              restore_carried(o, fresh, chase: false, rate: n.sample_rate) if fresh
+              (by = shift(o, n)) && n.shift_phase(by)
               count += 1
             end
+            attempt(o, failed) { restore_carried(o, plan.fresh[n], chase: false, rate: n.sample_rate) } if give_back && plan.fresh[n]
           end
           # (adoption: the new node takes the old one's state holders, the
           # old one this one's fresh state; NodeTraits' +carry+)
@@ -322,9 +326,9 @@ module MB
           begin
             restore_carried(n, fresh, chase: false) if fresh
           rescue StandardError
-            nil # (the first error says it)
+            fresh = nil # (the first error says it)
           end
-          failed.call(e, n)
+          failed.call(e, n, !fresh.nil?)
           nil
         end
 

@@ -99,7 +99,48 @@ RSpec.describe('Session::Carry between every two kinds of state', :aggregate_fai
           40.times { s.process_buffer }
           type.(to)
           expect(Array.new(20) { s.process_buffer[0].abs.max }.last).to be > 0.02
+          expect([s.last_carry.full?, s.last_carry.matched < s.last_carry.stateful || !s.last_carry.unfit.empty?]).to eq([false, true]), s.last_carry.to_s
         end
+      end
+    end
+
+    # (one kind with other numbers, or the same line, is a cut as before)
+    it 'still cuts where the state fits' do
+      heard = ->(line, again) {
+        session do |s, type|
+          MB::Sound.rewind
+          type.(line)
+          MB::Sound::Session.with_context(session: s) { MB::Sound.bg(:x, MB::Sound.seq(MB::Sound::C3).n1.loop, on: :now) }
+          40.times { s.process_buffer }
+          type.(again) if again
+          [SpecBuffers.join(Array.new(20) { s.process_buffer[0].dup }), s.last_carry]
+        end
+      }
+      {
+        'v.hz.saw.smooth(0.0005)' => 'v.hz.saw.smooth(0.0005)',
+        'v.hz.saw.filter(:highpass, cutoff: 300)' => 'v.hz.saw.filter(:highpass, cutoff: 400)',
+        'v.hz.saw.compress(threshold: -20.db, ratio: 4, lookahead: 0.005)' => 'v.hz.saw.compress(threshold: -30.db, ratio: 3, lookahead: 0.005)',
+        'v.hz.saw.dual_delay(0.1, 0.15).mono' => 'v.hz.saw.dual_delay(0.1, 0.2).mono'
+      }.each do |line, changed|
+        plain, = heard.(line, nil)
+        same, carry = heard.(line, "(#{line}) * 1.0")
+        expect(carry).to be_full, "#{line}: #{carry}"
+        expect(same).to eq(plain), line
+        carry = heard.(line, "(#{changed}) * 1.0")[1]
+        expect(carry).to be_full, "#{changed}: #{carry}"
+      end
+    end
+
+    it 'lets a delay ring out that a filter takes the place of' do
+      session do |s, type|
+        MB::Sound::Session.with_context(session: s) {
+          MB::Sound.track(:x, q: :now) { |c| c.synth(voices: 2) { |v| v.hz.sine * v.amp_env(0.001, 0, 1, 0.01) }.delay(0.3, feedback: 0, dry: 0) }
+          MB::Sound.bg(:x, MB::Sound.seq(MB::Sound::C3).n1.loop, on: :now)
+        }
+        80.times { s.process_buffer }
+        MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, q: :now) { |c| c.synth(voices: 2) { |v| v.hz.sine * v.amp_env(0.001, 0, 1, 0.01) }.filter(:highpass, cutoff: 300) } }
+        20.times { s.process_buffer }
+        expect([s.last_carry.left, s.spills]).to eq([1, 1])
       end
     end
 
@@ -119,6 +160,8 @@ RSpec.describe('Session::Carry between every two kinds of state', :aggregate_fai
       tone = ->(phase, gain = '') { "200.hz.sine.with_phase(#{phase})#{gain}" }
       expect((played.(tone.(0), tone.(0.25)) - played.(tone.(0.25), nil)).abs.max).to be < 1e-5
       expect(played.(tone.(0.25), tone.(0.25, ' * 1.0'))).to eq(played.(tone.(0.25), nil))
+      # (in time with the bar too)
+      expect((played.('1.bar.lfo.with_phase(0)', '1.bar.lfo.with_phase(0.25)') - played.('1.bar.lfo.with_phase(0.25)', nil)).abs.max).to be < 1e-5
     end
 
     it 'starts a node fresh whose state raises on the way, and says so' do
@@ -136,8 +179,12 @@ RSpec.describe('Session::Carry between every two kinds of state', :aggregate_fai
         last = nil
         expect {
           type.('v.hz.sine.lp4(900) * 0.9') # (it lands here)
-          last = Array.new(20) { s.process_buffer[0].abs.max }.last
-        }.to output(/Player :x: .*started fresh, as its state didn't carry over: RuntimeError: no/).to_stderr
+          x = SpecBuffers.join(Array.new(20) { s.process_buffer[0].dup })
+          step = (x[1..240] - x[0...240]).abs.max # (the graphs crossfade: no click)
+          usual = (x[2401..] - x[2400...-1]).abs.max
+          expect(step).to be < 3 * usual
+          last = x[-256..].abs.max
+        }.to output(/Player :x: .*\(and 3 more\) started fresh, as its state didn't carry over: RuntimeError: no/).to_stderr
         expect(last).to be > 0.02
         expect(tried).to include(true, false) # (put back as it was built)
         expect(s.players.keys).to eq([:x])

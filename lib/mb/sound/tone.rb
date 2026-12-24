@@ -2417,7 +2417,7 @@ module MB
       end
 
       # True if the tone runs on from the phase its code gave, a number.
-      def free_start? = @reset.nil? && @lock.nil? && !@random_phase && @phase.is_a?(Numeric)
+      def free_start? = @reset.nil? && !@random_phase && @phase.is_a?(Numeric)
 
       # See GraphNode#sources.  Returns the frequency, phase modulation, and
       # other inputs of the tone, each either a number or a signal
