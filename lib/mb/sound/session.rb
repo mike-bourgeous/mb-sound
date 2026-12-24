@@ -559,6 +559,7 @@ module MB
         @exact_lanes = nil
         @input_lock = nil
         @ring = nil
+        @drive_mode = nil
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -1427,6 +1428,16 @@ module MB
 
       def ring=(mode)
         @ring = mode.nil? ? nil : GraphNode::Mixer.ring_value(mode)
+      end
+
+      # Where the drive of an lp4 or diode filter that doesn't say
+      # (+drive_mode:+) sits in graphs built for this Session: nil (the
+      # default, Filter::FourPole::DEFAULT_DRIVE_MODE) or a mode, :input
+      # while a take from before 2026-12-23 replays (Take::Replay).
+      attr_reader :drive_mode
+
+      def drive_mode=(mode)
+        @drive_mode = mode.nil? ? nil : Filter::FourPole.drive_mode_value(mode)
       end
 
       # Stops calling a block given to #add_tap.

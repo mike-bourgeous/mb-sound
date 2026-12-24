@@ -339,8 +339,10 @@ module MB
         # one undo step.  Returns a line.
         def update_sound!(name, **values)
           c, knobs = sound_scope(name)
+          entry = (tr = @arrangement&.tracks&.[](c.name)) && Arrangement::InstrumentPatch.entry_of(tr.patch)
           written = []
           following = []
+          switched = []
           command("update! #{name.inspect}") {
             end_comparing(c, knobs)
             values.each { |p, v| turn(Name.join(Container.normal(name), p), v) }
@@ -355,6 +357,13 @@ module MB
               v = q[0] == :hold ? q[1] : k.latest_value
               # (one that rebuilds its tracks lands with them, at the bar)
               v = edit_value(k) if @arrangement&.build_knob?(k.name)
+              # (in a `with`, this switch means the sound's whole old or new
+              # tuning: turned alone it stays an edit, which saves as its
+              # knob line; Library::Former)
+              if Library::Former.tuning_switch?(entry, k.name.to_s.delete_prefix("#{c.name}/"))
+                switched << k.name unless same_number?(k.cell.defined, v)
+                next
+              end
               written << k.name unless same_number?(k.cell.defined, v) && k.cables.all?(&:defined)
               k.cell.defined = v
               k.cables.each { |cb| cb.defined = true }
@@ -362,7 +371,10 @@ module MB
             note_undo_extra(c, before, c.undo_state)
           }
           kept = following.empty? ? '' : "; #{following.map(&:inspect).join(', ')} #{following.length == 1 ? 'follows' : 'follow'} a node, kept as a turn line (its definition stays)"
-          return "update! #{name.inspect}: nothing new (it plays as defined)#{kept}" if written.empty?
+          unless switched.empty?
+            kept += "; #{switched[0].inspect} stays an edit, kept as a knob line, because written into #{entry.name} it would change the sound's other numbers too"
+          end
+          return "update! #{name.inspect}: #{switched.empty? ? 'nothing new (it plays as defined)' : 'nothing written'}#{kept}" if written.empty?
           "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition#{kept}"
         end
 

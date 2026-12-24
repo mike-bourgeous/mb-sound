@@ -41,7 +41,7 @@ RSpec.describe('bin/synths/wave_voices.rb') do
       k = MB::Sound::Filter::FourPole.resonance_curve(s[:reso]) * MB::Sound::Filter::FourPole::MAX_K
       # (drive_makeup: false: the prototype's tanh(u d)/d has no makeup; lp4's
       # makeup since knobs fix round 2 keeps the level across drive, his K42)
-      lp4 = ->(drive) { MB::Sound::ArrayInput.new(data: [saw]).lp4(1200, resonance: s[:reso], drive: drive, drive_makeup: false, tuning: :hardware).sample(4800) }
+      lp4 = ->(drive) { MB::Sound::ArrayInput.new(data: [saw]).lp4(1200, resonance: s[:reso], drive: drive, drive_mode: :input, drive_makeup: false, tuning: :hardware).sample(4800) }
       # Linear: the same filter (the kernel's tan approximation aside)
       ref = Numo::SFloat.cast(proto_ladder(saw, 1200, k: k, drive: nil))
       expect(rms_db(lp4.(nil) - ref) - rms_db(ref)).to be < -90, name.to_s

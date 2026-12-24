@@ -1060,6 +1060,9 @@ module MB
               when :four_pole
                 op = e[3]
                 [value_of(op.cutoff, values), value_of(op.resonance, values)].map(&pts)
+              when :lag
+                op = e[3]
+                [four_pole_drive(op, values), value_of(op.cutoff, values), value_of(op.resonance, values)].map(&pts)
               end
             }
             t = pts.call(t)
@@ -1161,6 +1164,10 @@ module MB
                   # (in both passes: sustain makes up for SVFs only)
                   fc, res = params[k]
                   cr, ci = four_pole_point(e[3].filter, at.call(fc, i), at.call(res, i), w)
+                when :lag
+                  drive, fc, res = params[k]
+                  ph = w * four_pole_lag(e[3].filter, at.call(drive, i), at.call(fc, i), at.call(res, i))
+                  cr = Math.cos(ph); ci = -Math.sin(ph)
                 end
                 ha[k] = ha[x]; hb[k] = hb[x]
                 ar[k] = ar[x] * cr - ai[x] * ci; ai[k] = ar[x] * ci + ai[x] * cr
@@ -1397,7 +1404,10 @@ module MB
                       if @echo && ECHO_WIRE_MODES.include?(op.filter.mode)
                         x # (an echo loop's low cut or band: see ECHO_WIRES)
                       else
-                        x && emit.call([:four_pole, nil, x, op])
+                        x &&= emit.call([:four_pole, nil, x, op])
+                        # (the :output saturator's antialiasing: up to half a
+                        # sample, right after its filter)
+                        x && op.filter.drive_mode == :output ? emit.call([:lag, nil, x, op]) : x
                       end
                     end
                 memo[v] = r
@@ -1649,7 +1659,7 @@ module MB
                   ma = moments(op.a, values, memo)
                   svf_latency(op, ma, values)
                 when Plan::Op::FourPole
-                  four_pole_latency(op, moments(op.a, values, memo), values)
+                  four_pole_lag_latency(op, four_pole_latency(op, moments(op.a, values, memo), values), values)
                 when Op::FreqShift
                   moments(op.a, values, memo) # (a wire: see Op::FreqShift)
                 else
@@ -1703,6 +1713,38 @@ module MB
             else
               shift(m, four_pole_dc_delay(f, fc, res))
             end
+          end
+
+          # A four-pole's drive for the latency estimate: its drive node's
+          # value or values, else the filter's own.
+          def four_pole_drive(op, values)
+            op.drive.nil? ? op.filter.drive : value_of(op.drive, values)
+          end
+
+          # The delay in samples of a four-pole's :output saturator at drive
+          # +d+ (loop_pitch.c's pc_fp_lag): its antialiasing's half sample,
+          # blended in from drive 0 to 1 (FourPole.saturate_output; the
+          # normalized diode ladder's drive less its headroom).
+          def four_pole_lag(f, d, fc, res)
+            d = 0.0 if !(d >= 0.0) || !d.finite?
+            d /= Filter::FourPole.diode_headroom(f.kernel_coefficients(fc.to_f, res.to_f)[1]) if f.diode? && f.normalize?
+            d < 1.0 ? 0.5 * d : 0.5
+          end
+
+          # #four_pole_lag added to moments +m+, per sample where the drive
+          # or (diode ladder) the resonance moves.
+          def four_pole_lag_latency(op, m, values)
+            f = op.filter
+            return m if m.equal?(ZERO) || f.drive_mode != :output || (@echo && ECHO_WIRE_MODES.include?(f.mode))
+
+            ps = [four_pole_drive(op, values), value_of(op.cutoff, values), value_of(op.resonance, values)]
+            arrays = ps.grep(Numo::NArray)
+            return shift(m, four_pole_lag(f, *ps.map(&:to_f))) if arrays.empty?
+
+            n = arrays.map(&:length).min
+            d = Numo::DFloat.zeros(n)
+            n.times { |i| d[i] = four_pole_lag(f, *ps.map { |x| x.is_a?(Numo::NArray) ? x[i].to_f : x.to_f }) }
+            shift(m, d)
           end
 
           # A four-pole's group delay at DC in samples (loop_pitch.c's

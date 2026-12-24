@@ -197,6 +197,10 @@ module MB
           # note to its end (documents before format 24, when it had no
           # release; see #old_release_arguments)
           @old_release = false
+          # Whether an lp4's or diode's drive without drive_mode: sits
+          # before the filter (documents before format 46, when :input was
+          # the default; see #old_drive_arguments)
+          @old_drive = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -438,7 +442,7 @@ module MB
             # Graphs built here (graph tracks, clips' sums) keep the
             # first-input endings of documents before format 4 (patches:
             # see #build_proc)
-            run = -> {
+            load = -> {
               body.each do |s|
                 if s.is_a?(Prism::LocalVariableWriteNode)
                   eval_node(s, scope)
@@ -453,6 +457,10 @@ module MB
             # this load drops one or moves it to an instrument's value;
             # take-friction-3, Arrangement::TrackKnobs.owning)
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
+            # (and before format 46 a library sound's lp4 keeps its drive
+            # before the filter, on a track for every later build too:
+            # Arrangement#take_drive_mode)
+            run = @old_drive ? -> { Filter::FourPole.with_drive_mode(:input, &load) } : load
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
             legacy_osc_levels if @legacy_paths
             # (the track line may have given the lines to a sound of its own)
@@ -725,6 +733,7 @@ module MB
               @old_dc = !GraphIO.since?(version, :sf2_dc)
               @old_shimmer = !GraphIO.since?(version, :spectral_shimmer)
               @old_release = !GraphIO.since?(version, :sample_release)
+              @old_drive = !GraphIO.since?(version, :drive_after_filter)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -1858,6 +1867,7 @@ module MB
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_shimmer_arguments(name, args, kwargs) if @old_shimmer
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
+          kwargs = old_drive_arguments(name, kwargs) if @old_drive
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
           # resonance: beside it, the same setting twice, which lp4 refuses)
@@ -1967,6 +1977,20 @@ module MB
           return kwargs unless name == :instrument && receiver.is_a?(Sample) && !kwargs.key?(:one_shot) && !kwargs.key?(:release)
           kwargs.merge(one_shot: true)
         end
+
+        # Keywords for an lp4 or diode call in a document older than format
+        # 46, when a drive saturated before the filter unless given a
+        # `drive_mode:`: `drive_mode: :input` where it gave none and has a
+        # drive (so it plays as it did, and saves again with it); without
+        # one the modes sound alike.  A set's tracks keep the mode for every
+        # filter, since its drive may be turned (Session::Container
+        # #drive_mode).
+        def old_drive_arguments(name, kwargs)
+          return kwargs if !OLD_DRIVE_CALLS.include?(name) || kwargs[:drive_mode]
+          return kwargs unless kwargs[:drive] || kwargs[:self_oscillate]
+          kwargs.merge(drive_mode: :input)
+        end
+        OLD_DRIVE_CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder].freeze
 
         # Arguments for call +name+ of +receiver+ where a set saved before
         # filter-type-save-1 (2026-12-23) printed them wrong: a number of the

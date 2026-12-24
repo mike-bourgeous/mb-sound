@@ -14,8 +14,11 @@
 #   notes use the shortest, 0.52 s), times --env-mod octaves on the cutoff.
 # - Accent: velocity >= 0.8 (Notes#accent; `!A1` in a seq) adds level and
 #   the accent sweep (Notes#accent_sweep: the 303's capacitor, so runs of
-#   accents open the filter further), --accent sets how much.
+#   accents open the filter further and ring more), --accent sets how much.
 # - VEG: a gate-cut 3.5 s decay, not retriggered by slides.
+#
+# High drive on fast notes can ring over them: turn down --drive, --reso, or
+# the envelope (--env-mod).
 #
 # Examples:
 #     $0                                               # live MIDI (play legato for slides, hard for accents)
@@ -79,11 +82,28 @@ module MB::Sound
     # Accented notes trade some envelope depth for the sweep, as on the 303
     octaves = meg * (1 - acc * 0.5) * env_mod + sw * (accent * ACID_SWEEP_OCTAVES)
     cut = ((2 ** octaves) * cutoff * n.brightness).clip(20, 16000)
+
+    # The resonance opens with the note and shuts with its gate, in 2 ms
+    # (slides hold it): otherwise the filter envelope's jump sweeps the ring,
+    # and the clipper makes it a chirp at each end of the note.  60 dB down
+    # is shut; `around` keeps the resonance one knob.  With the drive before
+    # the filter, as an older take plays it, the ring is tame and nothing
+    # opens (Library::Former).
     res = reso.respond_to?(:sample) ? reso : n.reso(reso)
+    old = Library::Former.old?
+    unless old
+      open = n.gate.smooth(2.ms) - 1
+      # An accent rings less (up to 8 dB at the default +accent+) while the
+      # sweep is low, so the ring grows along a run of accents, and falls
+      # through a long or slid one
+      open -= acc * (1 - sw) * (accent * 0.1625) if sweep
+      res = open.around(res, 60.db)
+    end
+    place = old ? { drive_mode: :input } : {}
 
     filtered = case filter.to_sym
-               when :diode then osc.diode(cut, resonance: res, drive: drive)
-               when :lp4 then osc.lp4(cut, resonance: res, drive: drive)
+               when :diode then osc.diode(cut, resonance: res, drive: drive, **place)
+               when :lp4 then osc.lp4(cut, resonance: res, drive: drive, **place)
                else raise ArgumentError, "Unknown acid filter #{filter.inspect} (use :diode or :lp4)"
                end
 

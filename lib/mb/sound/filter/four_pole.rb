@@ -55,33 +55,33 @@ module MB
       # - +drive:+ (nil or 0 for linear) is the saturation amount: more
       #   drive adds saturation at about the same level.  The saturator is
       #   tanh(drive × v) / drive (unity gain for small signals, saturating
-      #   above about 1 / drive), and with :input and :stages drive the
+      #   above about 1 / drive), and except with :feedback drive the
       #   output gets a makeup gain (.drive_makeup: 1 up to drive 1, then
       #   rising to +13.7 dB at 16), so a saw at -6 dBFS keeps its level
       #   within about 1 dB from drive 0 to 16 (2026-12-20; before, the
       #   level fell as 1 / drive: -13.6 dB at 16).  A quieter or denser
       #   input still comes out about as loud as that saw once it is
-      #   saturated (a chord at the same peak up to +3.9 dB at 16), and a
-      #   resonant peak is tamed by saturation as before (drive lowers it).
+      #   saturated (a chord at the same peak up to +3.9 dB at 16).
       #   +drive_makeup: false+ is the falling level (the SQ-80 voice keeps
-      #   it).  +drive_mode:+ says where: :input (default) on the
-      #   cascade's input; :stages in every OTA stage (and the input), as
+      #   it).  +drive_mode:+ says where: :output (default since
+      #   2026-12-23, DEFAULT_DRIVE_MODE) on the filter's output, the
+      #   ladder linear, so the resonance survives and the new harmonics
+      #   sit above the cutoff; it is antialiased (.tanh_mean), so high
+      #   notes stay clean at high drive; a self-oscillating loop
+      #   saturates at drive 1 as :input's does, so it keeps its level.
+      #   :input (the default before) on the cascade's input, which squares
+      #   off a loud saw and collapses the resonant peak, and aliases on
+      #   high notes; :stages in every OTA stage (and the input), as
       #   each stage's drive current saturates; :feedback only on the
       #   resonance feedback (y4 - c x; +clip: :soft+ tanh or :hard, a clamp
       #   with a short knee), so the passband stays clean while the
       #   resonance clips and buzzes (the Korg MS-20's diode-clipper idea on
       #   this 4-pole; not an MS-20 filter emulation).  :stages and
-      #   :feedback default to drive 1.  Two prototypes for an A/B
-      #   (2026-12-20; the hardware test heard :input drive "square off"
-      #   a saw and seem to lower the cutoff as the resonant peak
-      #   collapsed): :output keeps the ladder linear and saturates its
-      #   output (a self-oscillating loop clips softly at drive 1), so
-      #   the resonance survives and the new harmonics sit above the
-      #   cutoff; :bias is :input with the saturator's zero moved by
-      #   DRIVE_BIAS (asymmetric, so a clipped saw keeps its even
-      #   harmonics), the rectified DC blocked at 5 Hz on the output (a
-      #   sixth state element).  Both take the makeup and the diode
-      #   ladder.  Measurements and renders:
+      #   :feedback default to drive 1.  :bias (a prototype, 2026-12-20) is
+      #   :input with the saturator's zero moved by DRIVE_BIAS (asymmetric,
+      #   so a clipped saw keeps its even harmonics), the rectified DC
+      #   blocked at 5 Hz on the output.  :output and :bias keep a sixth
+      #   state element (the last output, the DC).  Measurements and renders:
       #   `README.md` in the private Bench set four_pole (round 2).
       # - +mode:+ picks an output tap mix (Oberheim Xpander style): :lp4
       #   (default), :lp2, :bp2, :bp4, :hp2, :hp4.  Compensation only
@@ -218,6 +218,12 @@ module MB
         # Drive modes (the kernel's +drive_mode+): where the saturation is.
         DRIVE_MODES = { input: 0, stages: 1, feedback: 2, output: 3, bias: 4 }.freeze
 
+        # Where a drive saturates when nothing says (the maintainer,
+        # 2026-12-22: "I think I want the positive drive arrangement for
+        # both diode and lp4 (the output instead of input)"; it was :input
+        # before; see .default_drive_mode).
+        DEFAULT_DRIVE_MODE = :output
+
         # Drive modes whose filter needs saturation, so they default to
         # drive 1 (and a live drive keeps at least MIN_LIVE_DRIVE).
         SATURATING_DRIVE_MODES = [:stages, :feedback].freeze
@@ -263,12 +269,12 @@ module MB
         # class description for the options).
         def initialize(
           cutoff: 1000.0, resonance: 0.0, mode: :lp4, drive: nil, self_oscillate: false, compensation: nil,
-          resonance_curve: :db, drive_mode: :input, clip: :soft, normalize: true, tuning: :musical, drive_makeup: true,
+          resonance_curve: :db, drive_mode: nil, clip: :soft, normalize: true, tuning: :musical, drive_makeup: true,
           sample_rate: 48000
         )
           raise ArgumentError, "Unknown four-pole mode #{mode.inspect} (use one of #{MODES.keys.join(', ')})" unless MODES.include?(mode)
           raise ArgumentError, "Unknown resonance curve #{resonance_curve.inspect} (use :db or :linear)" unless RESONANCE_CURVES.include?(resonance_curve)
-          raise ArgumentError, "Unknown drive mode #{drive_mode.inspect} (use :input, :stages, :feedback, :output, or :bias)" unless DRIVE_MODES.include?(drive_mode)
+          drive_mode = self.class.drive_mode_value(drive_mode || self.class.default_drive_mode)
           raise ArgumentError, "Unknown clip #{clip.inspect} (use :soft or :hard)" unless CLIPS.include?(clip)
           raise ArgumentError, 'clip: only applies to drive_mode: :feedback' if clip != :soft && drive_mode != :feedback
           raise ArgumentError, 'The diode ladder takes drive_mode: :input, :feedback, :output, or :bias' if mode == :diode && drive_mode == :stages
@@ -445,9 +451,9 @@ module MB
           dc = value * (1.0 + passband_compensation(k) * k) / (1.0 + k)
           @state = [dc, dc, dc, dc]
           @state[0] += SELF_OSCILLATE_SEED if @self_oscillate
-          # (:bias's DC blocker settles on the steady output, after the
-          # flush grid count)
-          @state.push(0.0, dc * @mix.sum) if @drive_mode == :bias
+          # (:bias's DC blocker settles on the steady output, :output's
+          # last output is it, after the flush grid count)
+          @state.push(0.0, dc * @mix.sum) if %i[output bias].include?(@drive_mode)
           self
         end
 
@@ -585,7 +591,7 @@ module MB
         end
 
         def to_s
-          drive = @drive > 0 ? ", drive #{@drive}#{@drive_mode == :input ? '' : " #{@drive_mode}"}#{@clip == :hard ? ' hard' : ''}#{@drive_makeup ? '' : ' falling'}" : ''
+          drive = @drive > 0 ? ", drive #{@drive}#{@drive_mode == DEFAULT_DRIVE_MODE ? '' : " #{@drive_mode}"}#{@clip == :hard ? ' hard' : ''}#{@drive_makeup ? '' : ' falling'}" : ''
           "#{@mode}(#{@cutoff.round(2)} Hz, r=#{@resonance.round(3)}#{@resonance_curve == :linear ? ' linear' : ''}#{drive}#{@self_oscillate ? ', self-osc' : ''}#{@tuning == :musical ? '' : ", #{@tuning} tuning"})"
         end
 
@@ -705,10 +711,8 @@ module MB
 
             if drive_mode == 3
               if self_osc
-                # (a self-oscillating loop clips softly at drive 1)
-                r = g4 * u + sum - comp * x
-                kt = k * secant(r, 0)
-                u = (x * (1.0 + comp * kt) - kt * sum) / (1.0 + kt * g4)
+                # (a self-oscillating loop saturates as :input at drive 1)
+                u = tanh(u)
               end
             elsif driven
               if drive_mode == 0
@@ -754,7 +758,9 @@ module MB
 
             y = m0 * u + m1 * y1 + m2 * y2 + m3 * y3 + m4 * y4
             if drive_mode == 3
-              y = tanh(y * drive) * inv_drive if driven
+              last = sdc
+              sdc = y
+              y = saturate_output(last, y, drive, inv_drive) if driven
             elsif drive_mode == 4
               sdc += DC_BLOCK_W / rate * (y - sdc)
               y -= sdc
@@ -773,7 +779,7 @@ module MB
 
           [s0, s1, s2, s3].each_with_index { |s, j| state[j] = s }
           state[4] = fk.to_f
-          state[5] = sdc if drive_mode == 4
+          state[5] = sdc if drive_mode >= 3
 
           Kernels.inplace_result(buffer, out)
         end
@@ -920,10 +926,8 @@ module MB
             u = (x * in_gain - k * p4) * inv
             if drive_mode == 3
               if self_osc
-                # (a self-oscillating loop clips softly at drive 1)
-                fb = p4 + q4 * u - dcomp * x
-                kt = k * secant(fb, 0)
-                u = (x * (1.0 + dcomp * kt) - kt * p4) / (1.0 + kt * q4)
+                # (a self-oscillating loop saturates as :input at drive 1)
+                u = tanh(u / headroom) * headroom
               end
             elsif driven
               if drive_mode == 0
@@ -949,7 +953,9 @@ module MB
             s3 = 2.0 * y4 - s3
 
             if drive_mode == 3
-              y4 = tanh(y4 * sat_drive) * sat_inv if driven
+              last = sdc
+              sdc = y4
+              y4 = saturate_output(last, y4, sat_drive, sat_inv) if driven
             elsif drive_mode == 4
               sdc += DC_BLOCK_W / rate * (y4 - sdc)
               y4 -= sdc
@@ -968,16 +974,46 @@ module MB
 
           [s0, s1, s2, s3].each_with_index { |s, j| state[j] = s }
           state[4] = fk.to_f
-          state[5] = sdc if drive_mode == 4
+          state[5] = sdc if drive_mode >= 3
 
           Kernels.inplace_result(buffer, out)
         end
 
+        # The drive mode of filters made on this thread without a
+        # +drive_mode:+: the innermost .with_drive_mode block's, else the
+        # building track's (Session::Container#drive_mode: a library sound
+        # on a track of a set saved before format 46), else the Session's
+        # (Session#drive_mode: a take recorded before), else
+        # DEFAULT_DRIVE_MODE.
+        def self.default_drive_mode
+          mode = given_drive_mode and return mode
+          return DEFAULT_DRIVE_MODE unless defined?(MB::Sound::Session)
+          (mode = MB::Sound::Session::Container.current&.drive_mode) and return mode
+          session = MB::Sound::Session.context&.session
+          (session.respond_to?(:drive_mode) && session.drive_mode) || DEFAULT_DRIVE_MODE
+        end
+
+        # The innermost .with_drive_mode block's mode on this thread, or nil.
+        def self.given_drive_mode = Thread.current[:mb_sound_drive_mode]
+
+        # Gives filters made in the block without a +drive_mode:+ +mode+
+        # (:input for what was saved while that was the default).  Returns
+        # the block's value.
+        def self.with_drive_mode(mode)
+          MB::Sound::Internal.with_local(:mb_sound_drive_mode, drive_mode_value(mode)) { yield }
+        end
+
+        # +mode+ if it is one of DRIVE_MODES; raises otherwise.
+        def self.drive_mode_value(mode)
+          return mode if DRIVE_MODES.include?(mode)
+          raise ArgumentError, "Unknown drive mode #{mode.inspect} (use :input, :stages, :feedback, :output, or :bias)"
+        end
+
         # Whether a filter with +drive_mode+ (and +self_oscillate+) needs
         # saturation, so a missing drive means 1 (see MIN_LIVE_DRIVE).
-        # :output's self-oscillating loop clips at drive 1 by itself, but a
-        # live drive keeps the floor there too (harmless: the floor is near
-        # linear).
+        # :output's self-oscillating loop saturates at drive 1 by itself,
+        # but a live drive keeps the floor there too (harmless: the floor is
+        # near linear).
         def self.needs_saturation?(drive_mode, self_oscillate)
           !!self_oscillate || SATURATING_DRIVE_MODES.include?(drive_mode)
         end
@@ -989,10 +1025,11 @@ module MB
         end
         private_class_method :live_drive
 
-        # The :bias DC blocker's state from a kernel state Array (its sixth
-        # element; 0 in the other drive modes, which never write it).
+        # :output's last output before its saturator, or the :bias DC
+        # blocker's state, from a kernel state Array (its sixth element; 0
+        # in the other drive modes, which never write it).
         def self.dc_state(state, drive_mode)
-          return 0.0 unless drive_mode == 4 && state.length > 5
+          return 0.0 unless drive_mode >= 3 && state.length > 5
 
           v = state[5].to_f
           v.finite? ? v : 0.0
@@ -1375,6 +1412,31 @@ module MB
           return -1.0 if x < -3.0
           x2 = x * x
           x * (27.0 + x2) / (27.0 + 9.0 * x2)
+        end
+
+        # The mean of .tanh between +a+ and +b+ (fast_filter's
+        # fp_tanh_mean): the :output saturator's antialiasing.
+        def self.tanh_mean(a, b)
+          d = b - a
+          return tanh(0.5 * (a + b)) if d.abs < 1e-4
+          aa = a.abs
+          ab = b.abs
+          ca = aa > 3.0 ? 3.0 : aa
+          cb = ab > 3.0 ? 3.0 : ab
+          a2 = ca * ca
+          b2 = cb * cb
+          f = (ab - cb) - (aa - ca)
+          f += (b2 - a2) / 18.0 + 4.0 / 3.0 * Math.log((3.0 + b2) / (3.0 + a2)) if a2 != b2
+          f / d
+        end
+
+        # A ladder's output +y+ (+last+ the one before) through the :output
+        # saturator at drive +d+ (+inv+ its inverse): mb_fp_post.
+        def self.saturate_output(last, y, d, inv)
+          mean = tanh_mean(last * d, y * d) * inv
+          return mean unless d < 1.0
+          plain = tanh(y * d) * inv
+          plain + d * (mean - plain)
         end
 
         # Reads a signal input like mb_read_signal_input: an NArray (real

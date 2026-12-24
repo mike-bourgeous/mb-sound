@@ -161,6 +161,7 @@ module MB
           @comparing = nil
           @cables = []
           @same_sound = false
+          @drive_mode = nil # (see #drive_mode)
           @saved = Set.new
           @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
           # (all of them set here, nil until used, so every container has one
@@ -321,6 +322,18 @@ module MB
           self
         end
 
+        # Where the drive of this track's lp4 and diode filters that don't
+        # say sits (Filter::FourPole.default_drive_mode): nil (the
+        # default) or :input, on a track of a set saved before format 46,
+        # so a library sound whose drive that set turned plays as it did.
+        # Each definition of the track sets it (Arrangement#track), and undo
+        # brings it back with the sound (#sound_state).
+        def drive_mode = @lock.synchronize { @drive_mode }
+        def drive_mode=(mode)
+          mode = MB::Sound::Filter::FourPole.drive_mode_value(mode) unless mode.nil?
+          @lock.synchronize { @drive_mode = mode }
+        end
+
         # Marks this container's sound as the one a set of format 38 or later
         # plays.  A set from before 38, loaded and saved until 2026-12-24, could
         # keep in its `with` a name of its own format that nothing has now
@@ -405,6 +418,9 @@ module MB
         ensure
           @same_sound = false
         end
+
+        # True inside #same_sound.
+        def same_sound? = @same_sound
 
         # Prints a Rerun's lines at the console (dim live; plain in
         # scripts), if it has any.
@@ -495,9 +511,9 @@ module MB
 
         # What the container holds of its sound, for #restore_sound: its
         # routes, each cell's numbers and declaration, and which of the
-        # track's knobs are cells, with what TrackKnobs noted for its panel
-        # (not the knobs' values: those are turns, with their own undo; but a
-        # switch's place in its list, #rechoose).
+        # track's knobs are cells, with what TrackKnobs noted for its panel,
+        # and its filters' drive mode (not the knobs' values: those are turns,
+        # with their own undo; but a switch's place in its list, #rechoose).
         def sound_state
           noted = Arrangement::TrackKnobs.noted(@session, @name)
           @lock.synchronize {
@@ -507,7 +523,7 @@ module MB
               c = k&.cell or next
               cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil, c.kind] if c.container.equal?(self)
             end
-            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
+            { copies: @copies, seen: @last_seen, voiced: @last_voiced, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, drive_mode: @drive_mode, owned: noted.keys.map { |k| [k, k.cell] } }
           }
         end
 
@@ -517,6 +533,7 @@ module MB
         def restore_sound(state, specs: true)
           @lock.synchronize {
             @last_seen = state[:seen]
+            @drive_mode = state[:drive_mode]
             @copies = state[:copies]
             @new_copies = nil
             @last_voiced = state[:voiced]

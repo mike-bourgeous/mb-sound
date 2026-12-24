@@ -94,6 +94,23 @@ RSpec.describe('the front pages', :aggregate_failures) do
     end
   end
 
+  # (acid's resonance, once its code opened it with the note)
+  it 'keeps a setting a cable in the code moves where the plain number stands, before the panel, its amount after' do
+    pages = [->(_v) { 0.6 }, ->(v) { (v.gate.smooth(2.ms) - 1).around(0.6, 60.db) }].map { |reso|
+      make = lambda do
+        MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop) do |c|
+          c.synth(voices: 1) { |v| v.hz.saw.diode(MB::Sound.knob(:"lead/cutoff", 300.0, range: 40..4000), resonance: reso.(v), drive: MB::Sound.knob(:"lead/drive", 1.5, range: 0..4)) * v.amp_env }
+        end
+      end
+      played(make) { |i, s|
+        expect(problems(i, s)).to eq([])
+        i.slots.section(:filter)[0].slots.compact.map(&:name)
+      }
+    }
+    expect(pages[0].first(3)).to eq(%i[lead/cutoff lead/diode/resonance lead/drive])
+    expect(pages[1].first(3)).to eq(pages[0].first(3))
+  end
+
   it "puts a drum's own settings first and all of its inner numbers on pages behind every drum's" do
     played(-> { MB::Sound.track(:lead, MB::Sound.grid(kick: 'x...', snare: '..x.').loop, MB::Sound::L.kit.tr808) }) do |i, s|
       expect(problems(i, s)).to eq([])

@@ -342,7 +342,7 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	for (int j = 0; j < 4; j++) {
 		f->st[j] = mb_finite_entry(f->state, j);
 	}
-	f->st[4] = args.drive_mode == FP_DRIVE_BIAS && RARRAY_LEN(f->state) > 5 ? mb_finite_entry(f->state, 5) : 0.0;
+	f->st[4] = args.drive_mode >= FP_DRIVE_OUTPUT && RARRAY_LEN(f->state) > 5 ? mb_finite_entry(f->state, 5) : 0.0;
 	f->fk = mb_flush_count_read(f->state, 4);
 	f->pi_over_rate = M_PI / rate;
 	f->fc_max = rate * FP_MAX_CUTOFF_RATIO;
@@ -403,7 +403,7 @@ static void four_pole_write(struct four_pole_state *f)
 		rb_ary_store(f->state, j, rb_float_new(f->st[j]));
 	}
 	rb_ary_store(f->state, 4, rb_float_new((double)f->fk));
-	if (f->args.drive_mode == FP_DRIVE_BIAS) {
+	if (f->args.drive_mode >= FP_DRIVE_OUTPUT) {
 		rb_ary_store(f->state, 5, rb_float_new(f->st[4]));
 	}
 	if (!isnan(f->last_fc) || !isnan(f->last_res)) {

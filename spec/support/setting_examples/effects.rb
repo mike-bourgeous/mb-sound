@@ -2,7 +2,7 @@
 # and what an echo's line holds goes on through a turn and a re-run, so an echo
 # leaves something of the turn behind it for a while: `leaves:`.)
 ECHO_LEAVES = 'its line still holds what the turn played'.freeze
-PLAIN_LP4 = { 'delay/lp4/compensation' => 'its resonance is 0', 'delay/lp4/resonance_curve' => 'its resonance is 0', 'delay/lp4/drive_makeup' => 'the drive is 0' }.freeze
+PLAIN_LP4 = { 'delay/lp4/compensation' => 'its resonance is 0', 'delay/lp4/resonance_curve' => 'its resonance is 0', 'delay/lp4/drive_makeup' => 'the drive is 0', 'delay/lp4/drive_mode' => 'the drive is 0: both places are the same' }.freeze
 SettingStates.example('MB::Sound::Filter::Delay', 'delay', after: true, leaves: %w[delay dry wet smooth interpolation].to_h { |n| ["delay/#{n}", ECHO_LEAVES] },
                       silent: { 'delay/smooth' => 'the time rests' }) { |x| x.delay(0.0123, dry: 0.7, wet: 0.6) }
 SettingStates.example('MB::Sound::GraphNode::DelaySettings', 'delay', after: true, leaves: %w[delay feedback dry wet smooth interpolation].to_h { |n| ["delay/#{n}", ECHO_LEAVES] },

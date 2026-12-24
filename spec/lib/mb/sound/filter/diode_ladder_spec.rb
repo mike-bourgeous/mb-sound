@@ -298,7 +298,8 @@ RSpec.describe(MB::Sound::Filter::FourPole, 'mode: :diode') do
         out = ring(f, 2)
         tail = Numo::DFloat.cast(out[-48000..])
         lp4 = Numo::DFloat.cast(ring(fp.new(cutoff: 440, resonance: r, self_oscillate: true), 2)[-48000..])
-        expect(20 * Math.log10(tail.abs.max / lp4.abs.max)).to be_within(0.1).of(0)
+        # (:output's saturator has the headroom's lower drive: 0.13 dB at 1)
+        expect(20 * Math.log10(tail.abs.max / lp4.abs.max)).to be_within(0.15).of(0)
         crossings = (1...tail.length).count { |i| tail[i - 1] < 0 && tail[i] >= 0 }
         expect(crossings).to be_within(2).of(440)
       end

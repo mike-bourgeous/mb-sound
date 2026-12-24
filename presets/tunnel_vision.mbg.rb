@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 36,
+graph 46,
   name: "tunnel_vision",
   kind: :set,
-  saved: "2026-12-21T05:40:02Z",
-  mb_sound: "0.12.0.usegit (db33c74)",
+  saved: "2026-12-24T08:24:24Z",
+  mb_sound: "0.12.0.usegit (32e5a7d)",
   from: "bin/songs/tunnel_vision.rb",
   description: "Set :tunnel_vision (\"Tunnel Vision\", drum & bass at 174 BPM in F minor, the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, the basses ducked by the drums' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; its flow (play_form doc.form).  `demo :tunnel_vision` loads it.",
   meta: { origin: "From bin/songs/tunnel_vision.rb, Kez Volta's song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." }
@@ -114,6 +114,7 @@ track(:boom, send: { hall: 0.1 }, level: 0.4) { |clip|
 track(:riser, fade: 1/8r, send: { hall: -18.db }) { |_clip|
   noise(seed: drawn_seed(2615250280207662552)).filter(:bandpass, cutoff: tween([250, 10000], 8.bars, log: true, loop: false), quality: 3) * tween([0.03, 0.25], 8.bars, loop: false)
 }
+turn :"pluck>echo", :space
 scene :intro, drums: kit_intro, pad: pad, reese: bar, neuro: bar, cut: 250, air: 20
 scene :build, drums: kit_build, reese: riff, neuro: bar, cut: [2500, { from: 250, over: 8, curve: :smooth }]
 scene :drop, drums: kit_drop, reese: riff, sub: riff, neuro: bar, boom: boom, cut: 2400, air: 20
