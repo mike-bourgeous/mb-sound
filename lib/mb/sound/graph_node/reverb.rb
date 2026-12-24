@@ -64,12 +64,18 @@ module MB
         # per-line rate spread (rates 1 - spread to 1 + spread times
         # +:rate:+).  From common practice (design/notes/reverbs.md): ValhallaRoom
         # ~0.5 Hz to smooth, >1 Hz to chorus; Dattorro's plate tank
-        # ~0.17-0.27 ms at ~1 Hz; Lexicon "wander" is random.
+        # ~0.17-0.27 ms at ~1 Hz; Lexicon "wander" is random.  How far a
+        # held note's pitch swings goes with depth times rate: about 12 cents
+        # with :chorus, 70 with :seasick (the maintainer swapped the two
+        # swings by ear, 2026-12-23; until then :chorus was 2 ms at 1.5 Hz
+        # and :seasick 6 ms at 0.3 Hz, about 65 and 12 cents).  In a small
+        # room :seasick is deeper than the shortest lines are long: those
+        # stop at zero delay for part of each swing.
         MODULATION = {
           subtle: { depth: 0.00025, rate: 0.5, shape: :smooth, spread: 0.3 },
           lush: { depth: 0.0008, rate: 0.8, shape: :smooth, spread: 0.3 },
-          chorus: { depth: 0.002, rate: 1.5, shape: :sine, spread: 0.2 },
-          seasick: { depth: 0.006, rate: 0.3, shape: :smooth, spread: 0.5 },
+          chorus: { depth: 0.0004, rate: 1.5, shape: :sine, spread: 0.2 },
+          seasick: { depth: 0.015, rate: 0.6, shape: :smooth, spread: 0.5 },
         }.freeze
 
         # The MODULATION presets deep enough to sweep the room's low modes
@@ -106,8 +112,8 @@ module MB
         LOW_CUT = 80.0
 
         # The largest modulation depth (seconds) the lines are sized for
-        # when a depth is a node (pass +max_depth:+ in the modulation Hash
-        # for more).
+        # when a depth is a node (or the modulation preset's own depth if
+        # deeper; pass +max_depth:+ in the modulation Hash for more).
         DEFAULT_MAX_DEPTH = 0.01
 
         # Defaults of the room-size layout (see #reverb's factory form).
@@ -358,7 +364,9 @@ module MB
           lowpass: 3000,
           highpass: 200,
           crush: 8,
-          modulation: :chorus,
+          # (:chorus as it was when this preset was made, 65 cents of swing:
+          # the wobble is the point here)
+          modulation: { preset: :chorus, depth: 0.002 },
           seed: 5
 
         preset :gated, about: '1980s gated reverb: a big room cut off 0.25 s after the hit', tags: %i[eighties short],
@@ -1562,6 +1570,7 @@ module MB
             presets.fetch(setting) { raise ArgumentError, "Unknown modulation preset #{setting.inspect} (#{presets.keys.join(', ')})" }
           when Hash
             base = presets.fetch(setting[:preset] || :subtle)
+            preset_depth = base[:depth]
             unknown = setting.keys - [:depth, :rate, :shape, :spread, :max_depth, :preset]
             raise ArgumentError, "Unknown modulation settings: #{unknown.join(', ')}" unless unknown.empty?
             base.merge(setting.reject { |k, _| k == :preset })
@@ -1579,7 +1588,7 @@ module MB
           shape = settings[:shape]
           raise ArgumentError, "Unknown modulation shape #{shape.inspect} (#{Network::SHAPES.keys.join(', ')})" unless Network::SHAPES.key?(shape)
 
-          max_depth = settings[:max_depth] || (depth.is_a?(GraphNode) ? DEFAULT_MAX_DEPTH : depth)
+          max_depth = settings[:max_depth] || (depth.is_a?(GraphNode) ? [DEFAULT_MAX_DEPTH, preset_depth || 0].max : depth)
           max_depth = MB::Sound::Length.seconds(max_depth, sample_rate: @sample_rate).to_f
 
           # Per-line rates spread evenly (shuffled) over 1 +/- spread, start
