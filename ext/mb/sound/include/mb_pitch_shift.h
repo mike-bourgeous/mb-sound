@@ -40,6 +40,14 @@
 // How much a different amount of edge counts against a match
 #define MB_PS_EDGE 0.3
 
+// How alike the two ends of a jump must be to take it early: when the tap could
+// still go on for PS_EARLY, and when it is about to run out; how many looks
+// there are in between at most; and how alike the longer stretch before them.
+#define MB_PS_TAKE 0.98
+#define MB_PS_TAKE_LAST 0.93
+#define MB_PS_LOOKS 16.0
+#define MB_PS_LONG_ALIKE 0.8
+
 // How much alike (in shape and level) two pulses of one tone are at least
 #define MB_PS_SAME 0.75
 
@@ -95,6 +103,7 @@ enum mb_ps_settings {
 	PS_GRID,      // its grid, samples
 	PS_FALL,      // what is left of the held slope after one stretch of it
 	PS_APART,     // the least samples between two rises
+	PS_ONE,       // and between two attacks: a rise sooner is the first one still growing
 	PS_WATCH,     // how long a rise is watched before it counts, samples
 	PS_PULSES,    // how far back the pulses of a tone are looked for, samples
 	PS_DULL,      // and those of a dull one, whose beating may repeat more slowly
@@ -109,6 +118,9 @@ enum mb_ps_settings {
 	PS_HOME_FADE, // the crossfade going home
 	PS_MAX_DELAY, // the longest delay the rings hold
 	PS_QUIET,     // the smallest magnitude that isn't silent
+	PS_EARLY,     // how long before it must jump the tap takes a good match, in samples of its delay
+	PS_LOOK,      // the least samples between two looks for one
+	PS_LONG,      // samples of the search's copy that must agree for it
 	PS_SETTINGS
 };
 
@@ -238,14 +250,15 @@ static double mb_ps_likeness(const struct mb_ps *s, long p, long q)
 
 // The jump from the tap at delay +delay+ to the best match between +lo+ and
 // +hi+ samples back (+dir+ -1) or on (1), in samples; *rho gets how alike
-// the two places are.  First on the decimated copy in whole numbers (exact
-// sums, so the mirror picks the same lag), then at the full rate.
-static double mb_ps_search(const struct mb_ps *s, double delay, double lo, double hi, int dir, double *rho)
+// the two places are, up to +ahead+ samples past the tap (what the crossfade
+// is about to play, where it has come in).  First on the decimated copy in whole
+// numbers (exact sums, so the mirror picks the same lag), then at the full rate.
+static double mb_ps_search(const struct mb_ps *s, double delay, double lo, double hi, int dir, double ahead, double *rho)
 {
 	MB_PS_NO_CONTRACT
 	long now = (long)s->st[PS_N] - 1;
 	long dec = s->decimate;
-	long pos = now - (long)delay;
+	long pos = now - (long)delay + (long)ahead;
 	long c = pos / dec;
 	long m = (long)s->set[PS_TEMPLATE];
 	long l0 = (long)ceil(lo / (double)dec);
@@ -267,12 +280,9 @@ static double mb_ps_search(const struct mb_ps *s, double delay, double lo, doubl
 			top = v > top ? v : top;
 		}
 	}
-	if (!(top > 1e-6f)) {
-		*rho = 1;
-		return (double)(l1 * dec);
-	}
-
-	double scale = 1023.0 / (double)top;
+	// (a high sine all but vanishes in the copy: then any lag scores the same,
+	// and the full rate refines the longest)
+	double scale = top > 1e-6f ? 1023.0 / (double)top : 0.0;
 	int64_t cross[MB_PS_SEARCH_MAX];
 	int64_t energy[MB_PS_SEARCH_MAX];
 	for (long l = l0; l <= l1; l++) {
@@ -461,6 +471,46 @@ static inline double mb_ps_lead(const struct mb_ps *s, double at, double before,
 	return lead < set[PS_LATE] ? lead : set[PS_LATE];
 }
 
+// Whether a tap that must jump within +left+ samples of its delay looks for an
+// early jump now, at speed +r+; *take gets how alike the places must be.  Going
+// by the first good match, not by where the tap stands when it runs out, it
+// comes to a change of note with room to ride through it.
+static inline _Bool mb_ps_look(const struct mb_ps *s, double left, double r, double *take)
+{
+	double early = s->set[PS_EARLY];
+	if (!(left < early)) {
+		return 0;
+	}
+	double every = floor(early / (fabs(r - 1.0) * MB_PS_LOOKS));
+	every = every > s->set[PS_LOOK] ? every : s->set[PS_LOOK];
+	*take = MB_PS_TAKE_LAST + (MB_PS_TAKE - MB_PS_TAKE_LAST) * left / early;
+	return fmod(s->st[PS_N] - 1.0, every) == 0;
+}
+
+// Whether the search's copy is alike before sample numbers +p+ and +q+ over
+// PS_LONG, long enough for two pulses of a low tone: between its pulses any two
+// places match.
+static _Bool mb_ps_long(const struct mb_ps *s, double p, double q)
+{
+	MB_PS_NO_CONTRACT
+	long n = (long)s->set[PS_LONG];
+	long a = (long)p / s->decimate;
+	long b = (long)q / s->decimate;
+	double cross[4] = { 0, 0, 0, 0 }, energy[4] = { 0, 0, 0, 0 };
+	for (long c = 0; c < s->channels; c++) {
+		const float *d = s->d + c * (s->dmask + 1);
+		for (long i = 0; i + 4 <= n; i += 4) {
+			for (long j = 0; j < 4; j++) {
+				double u = d[(a - i - j) & s->dmask];
+				double v = d[(b - i - j) & s->dmask];
+				cross[j] += u * v;
+				energy[j] += u * u + v * v;
+			}
+		}
+	}
+	return 2.0 * (cross[0] + cross[1] + cross[2] + cross[3]) >= MB_PS_LONG_ALIKE * (energy[0] + energy[1] + energy[2] + energy[3]);
+}
+
 // Decides whether the tap jumps before this sample is read (no crossfade is
 // running), at speed +r+.
 static void mb_ps_decide(struct mb_ps *s, double r)
@@ -511,7 +561,7 @@ static void mb_ps_decide(struct mb_ps *s, double r)
 				least = set[PS_MIN_LAG];
 			}
 			if (free > set[PS_MIN_FADE] && back >= least) {
-				double lag = mb_ps_search(s, dly, least, back, -1, &rho);
+				double lag = mb_ps_search(s, dly, least, back, -1, 0, &rho);
 				double length = mb_ps_fade_length(s, r);
 				mb_ps_jump(s, dly + lag, rho, length < 0.5 * free ? length : 0.5 * free);
 			}
@@ -540,21 +590,32 @@ static void mb_ps_decide(struct mb_ps *s, double r)
 		double length = mb_ps_fade_length(s, r);
 		double near = mb_ps_guard(s, r) + (r - 1.0) * length;
 		double watch = r * (set[PS_WATCH] + set[PS_MIN_FADE]); // (never into a rise still being watched)
-		if (dly <= (near > watch ? near : watch)) {
+		double left = dly - (near > watch ? near : watch);
+		double take = -1;
+		if (left <= 0 || mb_ps_look(s, left, r, &take)) {
 			// Back, but never to before an attack that has played
-			double hi = set[PS_WINDOW];
+			double hi = left > 0 ? set[PS_WINDOW] - left : set[PS_WINDOW];
 			if (played >= 0 && pos > played && pos - played - set[PS_PRE] < hi) {
 				hi = pos - played - set[PS_PRE];
 			}
 			if (hi < set[PS_MIN_LAG]) {
 				hi = set[PS_MIN_LAG];
 			}
-			double lag = mb_ps_search(s, dly, set[PS_MIN_LAG], hi, -1, &rho);
+			double ahead = 0.5 * r * length < dly - 1.0 ? 0.5 * r * length : dly - 1.0;
+			double lag = mb_ps_search(s, dly, set[PS_MIN_LAG], hi, -1, ahead, &rho);
+			if (left > 0 && (rho < take || !mb_ps_long(s, pos, pos - lag))) {
+				return;
+			}
 			double most = 0.7 * lag / (r - 1.0);
 			length = length < most ? length : most;
 			mb_ps_jump(s, dly + lag, rho, length < free ? length : free);
 		}
-	} else if (r < 1 && dly >= set[PS_WINDOW] + mb_ps_guard(s, r)) {
+	} else if (r < 1) {
+		double left = set[PS_WINDOW] + mb_ps_guard(s, r) - dly;
+		double take = -1;
+		if (left > 0 && !mb_ps_look(s, left, r, &take)) {
+			return;
+		}
 		// On, but not so near that an attack couldn't still play +late+, nor
 		// past one that hasn't played, or the end
 		double hi = dly - (r * late > mb_ps_guard(s, 1) ? r * late : mb_ps_guard(s, 1));
@@ -568,7 +629,11 @@ static void mb_ps_decide(struct mb_ps *s, double r)
 			hi = st[PS_END] - late - pos; // (the last of it plays out in one piece)
 		}
 		if (hi >= set[PS_MIN_LAG]) {
-			double lag = mb_ps_search(s, dly, set[PS_MIN_LAG], hi, 1, &rho);
+			double ahead = 0.5 * r * set[PS_XFADE] < dly - hi - 1.0 ? 0.5 * r * set[PS_XFADE] : dly - hi - 1.0;
+			double lag = mb_ps_search(s, dly, set[PS_MIN_LAG], hi, 1, ahead > 0 ? ahead : 0, &rho);
+			if (left > 0 && (rho < take || !mb_ps_long(s, pos, pos + lag))) {
+				return;
+			}
 			mb_ps_jump(s, dly - lag, rho, set[PS_XFADE] < free ? set[PS_XFADE] : free);
 		}
 	}
@@ -817,7 +882,7 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 	st[PS_LEAPT] = steep ? 1 : 0;
 	if (seen >= 0 && (double)n >= seen + set[PS_WATCH]) {
 		// (looked at a moment later: what it is shows only then)
-		_Bool attack = st[PS_STEEP] != 0 && st[PS_WAITING] < 3 && !mb_ps_pulse(s, n);
+		_Bool attack = st[PS_STEEP] != 0 && st[PS_WAITING] < 3 && (st[PS_ATTACK] < 0 || seen - st[PS_ATTACK] >= set[PS_ONE]) && !mb_ps_pulse(s, n);
 		st[PS_SEEN] = -1;
 		mb_ps_push(st + PS_RISES, PS_RISE_COUNT, seen);
 		if (attack) {

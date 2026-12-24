@@ -11,6 +11,10 @@ module MB
           TAPS_MAX = 104
           SAME = 0.75
           EDGE = 0.3
+          TAKE = 0.98
+          TAKE_LAST = 0.93
+          LOOKS = 16.0
+          LONG_ALIKE = 0.8
 
           # See ruby_pitch_shift in ext/mb/sound/fast_delay/fast_delay.c.
           def self.process(outs, ins, amount, mix, ring, copy, state, settings, fir, kernel)
@@ -150,7 +154,7 @@ module MB
             end
             @s_leapt = steep > 0 ? 1.0 : 0.0
             if @s_seen >= 0 && n >= @s_seen + @watch
-              attack = @s_steep != 0 && @s_waiting < 3 && !pulse?(n)
+              attack = @s_steep != 0 && @s_waiting < 3 && (@s_attack[0] < 0 || @s_seen - @s_attack[0] >= @one) && !pulse?(n)
               push(@s_rises, @s_seen)
               if attack
                 push(@s_attack, @s_seen)
@@ -391,6 +395,33 @@ module MB
             lead < @late ? lead : @late
           end
 
+          # How alike a jump's places must be to be taken now, +left+ before the
+          # tap must jump, or nil when it isn't time to look.
+          def look(left, r)
+            return nil unless left < @early
+            every = (@early / ((r - 1.0).abs * LOOKS)).floor.to_f
+            every = @look unless every > @look
+            return nil unless (@s_n - 1.0) % every == 0
+            TAKE_LAST + (TAKE - TAKE_LAST) * left / @early
+          end
+
+          def long?(p, q)
+            a = (p.to_i.quo(@decimate)).truncate
+            b = (q.to_i.quo(@decimate)).truncate
+            cross = [0.0, 0.0, 0.0, 0.0]
+            energy = [0.0, 0.0, 0.0, 0.0]
+            @channels.times do |c|
+              d = @d[c]
+              (@long.to_i / 4 * 4).times do |i|
+                u = d[(a - i) & @copy_mask]
+                v = d[(b - i) & @copy_mask]
+                cross[i & 3] += u * v
+                energy[i & 3] += u * u + v * v
+              end
+            end
+            2.0 * (cross[0] + cross[1] + cross[2] + cross[3]) >= LONG_ALIKE * (energy[0] + energy[1] + energy[2] + energy[3])
+          end
+
           def decide(r)
             now = @s_n - 1.0
             dly = @s_delay
@@ -423,7 +454,7 @@ module MB
                 least = back if least > back
                 least = @min_lag if least < @min_lag
                 if free > @min_fade && back >= least
-                  lag, rho = search(dly, least, back, -1)
+                  lag, rho = search(dly, least, back, -1, 0)
                   length = fade_length(r)
                   jump(dly + lag, rho, length < 0.5 * free ? length : 0.5 * free)
                 end
@@ -446,22 +477,29 @@ module MB
             if r > 1 && !ended
               length = fade_length(r)
               watch = r * (@watch + @min_fade)
-              if dly <= [guard(r) + (r - 1.0) * length, watch].max
-                hi = @window
+              left = dly - [guard(r) + (r - 1.0) * length, watch].max
+              if left <= 0 || (take = look(left, r))
+                hi = left > 0 ? @window - left : @window
                 hi = pos - played - @pre if played >= 0 && pos > played && pos - played - @pre < hi
                 hi = @min_lag if hi < @min_lag
-                lag, rho = search(dly, @min_lag, hi, -1)
+                ahead = [0.5 * r * length, dly - 1.0].min
+                lag, rho = search(dly, @min_lag, hi, -1, ahead)
+                return if left > 0 && (rho < take || !long?(pos, pos - lag))
                 most = 0.7 * lag / (r - 1.0)
                 length = most unless length < most
                 jump(dly + lag, rho, length < free ? length : free)
               end
-            elsif r < 1 && dly >= @window + guard(r)
+            elsif r < 1
+              left = @window + guard(r) - dly
+              return if left > 0 && !(take = look(left, r))
               hi = dly - [r * @late, guard(1)].max
               hi = @window if hi > @window
               hi = coming - pos - @pre if waiting > 0 && coming - pos - @pre < hi
               hi = @s_end - @late - pos if ended && @s_end - @late - pos < hi
               if hi >= @min_lag
-                lag, rho = search(dly, @min_lag, hi, 1)
+                ahead = [[0.5 * r * @xfade, dly - hi - 1.0].min, 0].max
+                lag, rho = search(dly, @min_lag, hi, 1, ahead)
+                return if left > 0 && (rho < take || !long?(pos, pos + lag))
                 jump(dly - lag, rho, @xfade < free ? @xfade : free)
               end
             end
@@ -515,10 +553,10 @@ module MB
           end
 
           # [lag, likeness]
-          def search(delay, lo, hi, dir)
+          def search(delay, lo, hi, dir, ahead)
             now = @s_n.to_i - 1
             dec = @decimate
-            pos = now - delay.to_i
+            pos = now - delay.to_i + ahead.to_i
             c = pos.quo(dec).truncate
             m = @template
             l0 = (lo / dec.to_f).ceil
@@ -533,9 +571,7 @@ module MB
               Array.new(span) { |i| d[(newest - i) & @copy_mask] }
             }
             top = recent.map { |v| v.map(&:abs).max }.max
-            return [(l1 * dec).to_f, 1.0] unless top > single(1e-6)
-
-            scale = 1023.0 / top
+            scale = top > single(1e-6) ? 1023.0 / top : 0.0
             e0 = 0
             cross = Array.new(l1 + 1, 0)
             energy = Array.new(l1 + 1, 0)

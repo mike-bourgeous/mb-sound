@@ -8,7 +8,8 @@ module MB
       # One delay tap reads the input at the speed of the shift.  Reading
       # faster (up) it runs out of input, reading slower (down) it falls
       # behind; there it jumps by the lag, up to +window+, whose waveform
-      # matches best, and crossfades.  So a note keeps its exact pitch between
+      # matches best, and crossfades; it takes a good match a little before it
+      # has to, so a change of note finds it with room to spare.  So a note keeps its exact pitch between
       # jumps, a steady tone splices without a seam, and a chord's splices
       # are as good as the best common period within the window.  Formants
       # move with the pitch.
@@ -75,8 +76,8 @@ module MB
         }.freeze
         STATE = STATE_SIZES.keys.zip(STATE_SIZES.values.each_with_object([0]) { |n, at| at << at[-1] + n }).to_h.freeze
         SETTINGS = %i[
-          window late xfade min_lag min_fade decimate template fine level_coeff grid fall apart watch pulses dull bright alike wobble near pre
-          hit_fade rest_time rest_max home_fade max_delay quiet
+          window late xfade min_lag min_fade decimate template fine level_coeff grid fall apart one watch pulses dull bright alike wobble near pre
+          hit_fade rest_time rest_max home_fade max_delay quiet early look long
         ].each_with_index.to_h.freeze
 
         include Declared
@@ -298,6 +299,7 @@ module MB
             watch = (0.0015 * rate).round
             guard = (DelayLine::SINC_HALF * DelayLine::SINC_MAX_RATE).ceil + 2
             xfade = [0.008, 0.2 * @nodes[0].window].min * rate
+            long = (0.036 * rate / decimate / 4).ceil * 4 # (a period of 28 Hz)
             template = (0.012 * rate / decimate).round.clamp(4, 1024)
             # (past the longest delay a jump starts from: what a crossfade
             # falls further behind, or the last of an ended sound played at a
@@ -306,9 +308,10 @@ module MB
             values = {
               window: window, late: late, xfade: xfade, min_lag: 0.002 * rate, min_fade: [0.001 * rate, 1.0].max,
               decimate: decimate, template: template, fine: fine,
-              level_coeff: [1.0 / (0.001 * rate), 1.0].min, grid: grid, fall: Math.exp(-grid / (0.018 * rate)), apart: 0.008 * rate, watch: watch, pulses: pulses, dull: dull, bright: (2.0 * Math::PI * 500 / rate)**2, alike: alike, wobble: wobble,
+              level_coeff: [1.0 / (0.001 * rate), 1.0].min, grid: grid, fall: Math.exp(-grid / (0.018 * rate)), apart: 0.008 * rate, one: 0.0125 * rate, watch: watch, pulses: pulses, dull: dull, bright: (2.0 * Math::PI * 500 / rate)**2, alike: alike, wobble: wobble,
               near: near, pre: 0.001 * rate, hit_fade: 0.003 * rate,
               rest_time: (0.020 * rate).round, rest_max: (REST_MAX * rate).round, home_fade: 0.030 * rate, max_delay: max_delay, quiet: QuietRun::QUIET_LOUD,
+              early: 0.4 * window, look: (0.0015 * rate).round, long: long,
             }
             @settings = Numo::DFloat[*SETTINGS.each_key.map { |k| values.fetch(k).to_f }]
             taps = 6 * decimate
@@ -317,7 +320,7 @@ module MB
             @fir = Numo::DFloat[*fir.map { |v| v / sum }]
             @latency = late
             @ring_size = 1 << [max_delay + [fine, template * decimate].max + guard + taps, dull.ceil + alike + 2 * wobble + watch + guard + 4].max.bit_length
-            @copy_size = 1 << (max_delay / decimate + template + 4).bit_length
+            @copy_size = 1 << (max_delay / decimate + [template, long].max + 4).bit_length
           end
 
           # Forgets everything that came in.

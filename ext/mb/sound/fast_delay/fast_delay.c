@@ -628,6 +628,7 @@ static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, V
 			s.set[PS_LATE] > most || s.set[PS_WINDOW] < 1 || s.set[PS_WINDOW] > most || s.set[PS_NEAR] > most ||
 			s.set[PS_MIN_LAG] < 1 || s.set[PS_MIN_LAG] > s.set[PS_WINDOW] || s.set[PS_MIN_FADE] < 1 || s.set[PS_GRID] < 1 ||
 			s.set[PS_FINE] < 4 || s.set[PS_ALIKE] < 8 || s.set[PS_ALIKE] > 2 * MB_PS_ALIKE_MAX || s.set[PS_WOBBLE] > MB_PS_WOBBLE_MAX || s.set[PS_REST_TIME] < 1 || s.set[PS_TEMPLATE] < 1 || s.set[PS_TEMPLATE] > 1024 ||
+			s.set[PS_LOOK] < 1 || s.set[PS_EARLY] > s.set[PS_WINDOW] || !(most / s.decimate + s.set[PS_LONG] + 2 <= (double)s.dmask) ||
 			!(most / s.decimate + s.set[PS_TEMPLATE] + 2 <= (double)s.dmask) || s.fir_length > s.mask) {
 		rb_raise(rb_eArgError, "The pitch shifter's settings don't fit its rings");
 	}

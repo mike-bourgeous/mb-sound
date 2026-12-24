@@ -58,6 +58,17 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
 
   def ratio(st) = 2.0**(st / 12.0)
 
+  # [sample, likeness] of every jump +node+ makes in +total+ samples.
+  def jumps(node, total)
+    seen = 0
+    (0...total).step(16).filter_map { |at|
+      node.sample(16)
+      next if node.link[:jumps] == seen
+      seen = node.link[:jumps]
+      [at, node.link[:rho]]
+    }
+  end
+
   # Noise bursts of 5 ms over silence, starting at +starts+.
   def bursts(starts, n, seed: 3)
     rng = Random.new(seed)
@@ -80,6 +91,30 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       [-5, 7].each do |st|
         y = collect(play(x).pitch_shift(st), 96000)[48000..]
         expect(junk(y, [55.7, 83.46, 111.4].map { |f| f * ratio(st) })).to be < -22
+      end
+    end
+
+    # A sung note falls a fifth in 20 ms and dips: nothing matches while it moves.
+    it 'comes to a change of note with room to ride through it, splicing where the sound repeats' do
+      n = 36_000
+      [5, -5].each do |st|
+        poor = (0...8).flat_map { |k|
+          at = 24_000 + 171 * k
+          glide = ((Numo::DFloat.new(n).seq - at) / 960.0).clip(0, 1)
+          hz = 330 * (220.0 / 330)**glide
+          phase = (hz * 2 * Math::PI / 48000).cumsum
+          voice = (1..12).sum { |h| Numo::DFloat::Math.sin(phase * h + h * h) * (1 / (1 + ((hz * h - 440) / 120)**2) + 0.5 / (1 + ((hz * h - 1200) / 150)**2)) }
+          x = voice * (1 - 0.6 * Numo::DFloat::Math.sin(glide * Math::PI)) * 0.3
+          jumps(play(x).pitch_shift(st), n).select { |j, rho| j > at - 2400 && j < at + 4800 && rho < 0.9 }
+        }
+        expect(poor).to be_empty, "by #{st}: poor splices at #{poor}"
+      end
+    end
+
+    it 'splices a sine its search can\'t hear where it matches, at any window' do
+      [0.03, 0.041, 0.0437, 0.05].each do |window|
+        y = collect(play(sine(8000, 48_000)).pitch_shift(-5, window: window), 48_000)[12_000..]
+        expect(junk(y, [8000 * ratio(-5)])).to be < -60, "#{window} s: #{junk(y, [8000 * ratio(-5)]).round(1)} dB"
       end
     end
 
@@ -332,6 +367,17 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       end
     end
 
+    # A note swelling in: each pulse is louder than the last, 8 to 10 ms apart.
+    it 'takes a note swelling in for one attack, and splices it only where it matches' do
+      t = seconds(9600)
+      [0.02, 0.03, 0.05].product([100, 113.6, 125]).each do |length, hz|
+        x = (1..16).sum { |h| Numo::DFloat::Math.cos(2 * Math::PI * hz * h * (t - 0.0015)) } * (t / length).clip(0, 1) / 32
+        node = play(x).pitch_shift(7)
+        poor = jumps(node, 9600).select { |at, rho| at > 300 && rho < 0.8 }
+        expect([node.link[:attacks], poor]).to eq([1, []]), "#{hz} Hz over #{length} s: #{node.link[:attacks]} attacks, poor splices at #{poor}"
+      end
+    end
+
     it 'keeps a hit on time when the shift changes before it plays' do
       x = strokes([200], 14_400)
       [[12, -12], [12, 0], [0, 12], [-24, 24], [24, -24]].each do |from, to|
@@ -545,7 +591,7 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       bad = settings.dup
       bad[described_class::SETTINGS[:max_delay]] = 1e5
       expect { run.(settings: bad) }.to raise_error(ArgumentError, /don't fit/)
-      { min_lag: -1e6, near: 1e12, alike: 1e6, wobble: 1e6, late: Float::NAN, rest_time: 0, template: 5000 }.each do |name, v|
+      { min_lag: -1e6, near: 1e12, alike: 1e6, wobble: 1e6, late: Float::NAN, rest_time: 0, template: 5000, look: 0, early: 1e5, long: 1e5 }.each do |name, v|
         bad = settings.dup
         bad[described_class::SETTINGS[name]] = v
         expect { run.(settings: bad) }.to raise_error(ArgumentError, /don't fit|out of range/), name.to_s
