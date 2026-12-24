@@ -466,7 +466,7 @@ module MB
         # What is on the stage (format 47): each picture's line, and one for
         # its effects.  Its knobs have lines of their own.
         def stage_lines
-          Stage::Board.of(@session).elements.each_value.flat_map { |e| [e.to_ruby, (e.fx_ruby unless e.fx.empty?)].compact }
+          Stage::Board.of(@session).elements.each_value.reject { |e| e.kind == :code }.flat_map { |e| [e.to_ruby, (e.fx_ruby unless e.fx.empty?)].compact }
         end
 
         # The session's clocks as header lines (after the knobs their

@@ -54,7 +54,11 @@ module MB
         end
 
         def public_send_kind(e, pic, light, moment, channels, memory)
-          e.kind == :scope ? scope(e, pic, light, channels, memory) : big(e, pic, light, moment, memory)
+          case e.kind
+          when :scope then scope(e, pic, light, channels, memory)
+          when :code then code(e, pic, light, memory)
+          else big(e, pic, light, moment, memory)
+          end
         end
 
         # The place (in dots) of what is +w+ x +h+ dots, by its x and y.
@@ -85,6 +89,16 @@ module MB
               [0, chase ? -chase.call((start + k) * BEHIND * 60 / moment.bpm) / 100.0 * pic.height : 0]
             }
           end
+        end
+
+        # A line of Ruby (or a few) as if typed, from when it was first drawn.
+        def code(e, pic, light, memory)
+          memory.merge!(code: e.text, since: MB::U.clock_now) if memory[:code] != e.text
+          size = @board.value(e, :size)
+          wide = (pic.width * size.clamp(0.1, 1.0)).round
+          high = (pic.height * 0.5 * size).round
+          x, y = corner(e, pic, wide, high)
+          Letters.write_ruby(pic, e.text, x: x, y: y, w: wide, h: high, typed: ((MB::U.clock_now - memory[:since]) * Show::TYPING * [e.text.length / Show::TYPING / Show::MOST_TYPING, 1].max).ceil, light: light)
         end
 
         def rows_wide(text) = text.split("\n", -1).map(&:length).max

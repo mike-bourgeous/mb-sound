@@ -116,6 +116,23 @@ turn :"title/tear", 0.5, over: 1.bar
 `ui.show :typed` shows the line you just ran in large letters while you
 play.  `help :stage` has the other effects.
 
+Slides are the same lines in a deck, for a talk or a lesson:
+
+<!-- check: quiet -->
+```ruby
+deck :talk do
+  slide(:title) { big :title, 'Sample title' }
+  slide :code do
+    type { bg :a, C2.saw.lp4(2.hz.lfo.at(100..1500)).at(-18.db) }
+    scope :wave, y: -25
+  end
+end
+```
+
+`deck :talk` shows it on the whole terminal: Space goes forward, Left
+back, `q` ends it.  The code types itself in large letters, then plays.
+`deck :sample` is there to try.
+
 ## Notes to yourself
 
 `ui.note 'the hats are too bright here'` keeps a note with what was

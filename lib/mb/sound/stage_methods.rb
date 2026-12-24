@@ -43,6 +43,50 @@ module MB
         stage_picture(:scope, name, off, color, knobs)
       end
 
+      # Makes the deck +name+ of the slides in its block, or without one shows
+      # it on the whole terminal, from its first slide or +from:+ (a name or a
+      # number).  Each `slide` holds console lines that say all it shows: its
+      # pictures replace those of the slide before, and what the last slide
+      # played stops at the next bar unless this one plays it too (or says
+      # `keep: true`).  `type { ... }` writes its lines in large letters as if
+      # typed, then runs them.
+      #
+      # Keys: Space, Right, or PageDown (a clicker) forward, Left or PageUp
+      # back, b blank, Home the first slide, q out; no other does anything.
+      # They work while a slide is still building, and after one raised: what
+      # went wrong prints when the show is over, never on a slide.  A slide's
+      # `ui :tiles` ends the show there and opens that screen.
+      #
+      #     deck :talk do
+      #       slide :title do
+      #         big :title, 'Sample title'
+      #         wire :"title/x", 4.bars.lfo, 10
+      #       end
+      #       slide :code do
+      #         type { bg :a, C2.saw.lp4(2.hz.lfo.at(100..1500)).at(-12.db) }
+      #         scope :wave, y: -25
+      #       end
+      #     end
+      #     deck :talk                # or deck :sample, which is there already
+      def deck(name, from: nil, &block)
+        return Stage::Deck.new(name, &block) if block
+
+        d = Stage::Deck[name] or raise ArgumentError, "no deck is called #{name.inspect}#{GraphIO.suggest(name, Stage::Deck.all.keys | [:sample])}; deck #{name.inspect} do slide(:title) { big :title, 'Hello' } end makes one"
+        d.index(from) if from
+        return d if Session.context&.replaying? # (a take's line: nobody is at the keys)
+        raise ArgumentError, 'deck needs a terminal to show on' unless $stdin.tty? && $stdout.tty?
+        raise ArgumentError, 'a screen is up: `ui off` first, then deck' if UI.screen || UI.tiles&.hidden?
+
+        show = Stage::Show.new(d, Session.current, from: from)
+        after = show.run
+        said = show.log.string.lines
+        puts "\e[2mdeck #{name.inspect}, while it was up:\e[0m", said.last(20) unless said.empty?
+        after&.call
+        d
+      rescue ArgumentError => e
+        MB::Sound.live_error(e)
+      end
+
       private
 
       def stage_picture(kind, name, text, color, knobs)

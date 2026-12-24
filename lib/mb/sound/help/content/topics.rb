@@ -3257,8 +3257,24 @@ module MB
         crumble (to dust), echo (of what moves), and ring (the picture
         through a resonant filter, sideways).  They look the same again in
         a take: what they draw comes from their seed and the song's time.
+
+        `deck :sample` shows a few slides on the whole terminal, sound and
+        all: Space (or a clicker) goes forward, Left back, b blanks, Home
+        is the first slide, q ends it.  A deck of your own is console lines
+        in slides, each saying all it shows; `type { ... }` writes its lines
+        large as if typed, then runs them.  Forward and back work whatever a
+        slide's lines do, and their errors print when the show is over:
+
+            deck :talk do
+              slide(:title) { big :title, 'Sample title' }
+              slide :code do
+                type { bg :a, C2.saw.lp4(800).at(-18.db) }
+                scope :wave, y: -25
+              end
+            end
+            deck :talk
       TEXT
-      commands :big, :scope, :fx, :wire, :turn, :ui
+      commands :big, :scope, :fx, :deck, :wire, :turn, :ui
       note :stage
       see :knobs, :ui, :plots
       example 'a title that sways, its letters one after another', sound: false do

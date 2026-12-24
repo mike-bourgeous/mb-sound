@@ -63,6 +63,31 @@ module MB
             best || [[[0, line, 0]], fit(line, width, height, part: part, tall: tall)]
           end
 
+          # The most rows of a block shown.
+          ROWS = 8
+
+          # Writes +code+ (Ruby, one line or a block) into +pic+ as large as
+          # it goes in the +w+ x +h+ dots at (+x+, +y+), up to +typed+
+          # characters of it, colored.
+          def write_ruby(pic, code, x: 0, y: 0, w: pic.width, h: pic.height, typed: code.length, light: 1.0)
+            text = code.gsub("\t", '  ')
+            if text.include?("\n")
+              lines = text.lines.map(&:chomp)
+              lw, lh = fit(lines.first(ROWS).join("\n"), w, h, part: 0.94, tall: 0.9)
+              at = 0
+              rows = lines.map { |l| [at, l, 0].tap { at += l.length + 1 } }.first(ROWS)
+            else
+              rows, (lw, lh) = lay(text, w, h)
+            end
+            top = y + (h - lh * rows.length) / 2
+            roles = text.lines.flat_map { |l| ruby_roles(l) }
+            rows.each_with_index do |(start, part, indent), i|
+              shown = part[0, [typed - start, 0].max]
+              pic.write(shown, x + w * 0.03 + indent * lw, top + i * lh, lw, lh, roles: roles[start, part.length], light: light)
+            end
+            pic
+          end
+
           # The colors of a line of Ruby, a role a character: notes and
           # numbers, methods, punctuation, strings, comments.
           def ruby_roles(line)

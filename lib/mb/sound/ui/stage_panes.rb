@@ -63,34 +63,9 @@ module MB
             if new || state[:line] != line || state[:theme] != MB::Term::Themes.current
               state[:line] = line
               state[:theme] = MB::Term::Themes.current
-              Typed.write(pic.clear, line)
+              Sound::Stage::Letters.write_ruby(pic.clear, line)
             end
             pic.draw(c.grid, x: c.x, y: c.y)
-          end
-
-          # The most rows of a block shown.
-          ROWS = 8
-
-          # Writes +line+ (Ruby, one line or a block) into +pic+ as large as
-          # it goes, up to +typed+ characters of it.
-          def self.write(pic, line, typed: line.length)
-            text = line.gsub("\t", '  ')
-            if text.include?("\n")
-              lines = text.lines.map(&:chomp)
-              w, h = Sound::Stage::Letters.fit(lines.first(ROWS).join("\n"), pic.width, pic.height, part: 0.94, tall: 0.9)
-              at = 0
-              rows = lines.map { |l| [at, l, 0].tap { at += l.length + 1 } }.first(ROWS)
-            else
-              rows, (w, h) = Sound::Stage::Letters.lay(text, pic.width, pic.height)
-            end
-            left = pic.width * 0.03
-            top = (pic.height - h * rows.length) / 2
-            roles = text.lines.flat_map { |l| Sound::Stage::Letters.ruby_roles(l) }
-            rows.each_with_index do |(start, part, indent), i|
-              shown = part[0, [typed - start, 0].max]
-              pic.write(shown, left + indent * w, top + i * h, w, h, roles: roles[start, part.length])
-            end
-            pic
           end
         end
 

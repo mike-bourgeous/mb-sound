@@ -82,6 +82,29 @@ module MB
           @elements = elements
         end
 
+        # Takes every element off.
+        def clear = @elements.keys.each { |n| remove(n) }
+
+        # Takes every element off for a while, leaving no undo step: what
+        # #put_back takes.
+        def lift
+          elements = @elements
+          knobs = {}
+          @session.unkept_command {
+            elements.each_value { |e| knobs.merge!(drop_knobs(e.knobs.keys, e)) }
+            replace({})
+          }
+          [elements, knobs]
+        end
+
+        # Puts back what #lift took off, in place of what is there now.
+        def put_back(lifted)
+          elements, knobs = lifted
+          @session.unkept_command { clear }
+          Session::Knobs::KnobDrop.new(@session, Hash.new([].freeze)).restore_undo_state(knobs)
+          restore_undo_state(elements)
+        end
+
         # The elements of another set (Session#clear_set), whose names come
         # with it.
         def install(elements)

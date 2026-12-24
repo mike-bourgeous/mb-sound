@@ -2,7 +2,8 @@ module MB
   module Sound
     module Stage
       # One thing on the stage, as its line made it: its +name+, its +kind+
-      # (:big, a line of large letters; :scope, the sound as a thick line),
+      # (:big, a line of large letters; :scope, the sound as a thick line; :code,
+      # a slide's line of Ruby as if typed),
       # its +text+ (:typed for the console line run last; nil for a scope),
       # its +color+ (a theme's role or [r, g, b]), and its effects +fx+ (an
       # Effects::Chain).  Frozen: a new line makes a new one.
@@ -23,7 +24,7 @@ module MB
 
         # The line that makes it, without its effects and knobs.
         def to_ruby
-          args = [name.inspect, (text.inspect if kind == :big), ("color: #{RubyValue.text(color)}" if color != Element::COLORS[kind])].compact
+          args = [name.inspect, (text.inspect unless kind == :scope), ("color: #{RubyValue.text(color)}" if color != Element::COLORS[kind])].compact
           "#{kind} #{args.join(', ')}"
         end
 
@@ -44,7 +45,7 @@ module MB
       }.freeze
 
       # The color a kind has when none is given.
-      Element::COLORS = { big: :key, scope: :ok }.freeze
+      Element::COLORS = { big: :key, scope: :ok, code: :text }.freeze
     end
   end
 end

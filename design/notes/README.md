@@ -254,7 +254,7 @@ Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, 
 
 ### [Stage: pictures in the terminal](stage.md)
 
-`big :title, 'Hello'` and `scope :wave` put large letters and a thick scope on a Session's stage (`MB::Sound::Stage`; `ui :stage`, `ui.show :typed`, `ui.show :big_scope`).  A picture is light on square dots, 2x4 a cell (`Stage::Picture`, an SFloat); only the last step, the `light_cells` kernel, knows about characters (half blocks or Braille, whichever loses less).  Where an element is and how much of each effect it has are Session knobs under its name (`title/x`, `title/fuzz`), read once a picture with their cables (`Knob#heard`), so turn, wire, undo, and saved sets work as for sound.  Effects (`fx :title, ->(pic) { pic.fuzz(0.1).tear }`) draw from a seed and the song's time, never from a count of pictures.  With no render thread the painter moves the knobs (`Session#run_silent`).
+`big :title, 'Hello'` and `scope :wave` put large letters and a thick scope on a Session's stage (`MB::Sound::Stage`; `ui :stage`, `ui.show :typed`, `ui.show :big_scope`).  A picture is light on square dots, 2x4 a cell; only the last step, the `light_cells` kernel, knows about characters.  An element's place and how much of each effect it has are Session knobs under its name (`title/x`, `title/fuzz`), read once a picture with their cables, so turn, wire, undo, and saved sets work as for sound.  Effects (`fx :title, ->(pic) { pic.fuzz(0.1).tear }`) draw from a seed and the song's time.  With no render thread the painter moves the knobs (`Session#run_silent`).  `deck :talk` shows slides of console lines on the whole terminal (`Stage::Show`).
 
 ### [Sound-design screen (`ui :sound`)](sound_design_ui.md)
 
