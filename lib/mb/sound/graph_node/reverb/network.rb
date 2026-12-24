@@ -48,6 +48,7 @@ module MB
             [:threshold, :plain],
             [:decay_power, :plain], # (see #decay_power=)
           ].freeze
+          DECAY_POWER = PARAMS.index { |n, _| n == :decay_power }
 
           # The delays, gains, and mixing of a reverb network, all in
           # seconds or plain numbers so a new sample rate rebuilds the same
@@ -162,6 +163,7 @@ module MB
             @samplers = @params.map { |p| p.is_a?(GraphNode) ? p.get_sampler : p }
             @param_values = Array.new(@samplers.length) # (reused by #process)
             @outputs = []
+            @held_decay = nil # (see #hold_decay)
 
             self.sample_rate = sample_rate
           end
@@ -175,8 +177,17 @@ module MB
           # built, its gain raised to it: 2 halves the reverb time, 1 plays the
           # gains as built.  With per-line damping the high end keeps its share.
           def decay_power=(power)
-            @samplers[PARAMS.index { |n, _| n == :decay_power }] = power.is_a?(GraphNode) ? power.get_sampler : power
+            @samplers[DECAY_POWER] = power.is_a?(GraphNode) ? power.get_sampler : power
           end
+
+          # Keeps the lines decaying as in the last block, whatever #decay_power=
+          # gives, until #release_decay.
+          def hold_decay
+            v = @param_values[DECAY_POWER]
+            @held_decay = v.is_a?(Numeric) || v.nil? ? v : v[-1]
+          end
+
+          def release_decay = @held_decay = nil
 
           # Live parameters that are GraphNodes, for graph traversal.
           def sources
@@ -317,6 +328,8 @@ module MB
             while (idx += 1) < PARAMS.length # (no each_with_index: an imemo a call)
               params[idx] = params[idx] * @sample_rate if PARAMS[idx][1] == :seconds && params[idx].is_a?(Numeric)
             end
+
+            params[DECAY_POWER] = @held_decay if @held_decay
 
             if @outputs.empty? || @outputs[0].length != count
               @outputs = Array.new(@layout.lines) { Numo::SFloat.zeros(count) }

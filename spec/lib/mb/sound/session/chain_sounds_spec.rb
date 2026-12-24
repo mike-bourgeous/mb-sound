@@ -1,0 +1,242 @@
+# Knobs for a bus's and the master's effects, by the track's own code
+# (bus-containers-1; the maintainer, 2026-12-23: "buses should be containers
+# using the same code that gives tracks knobs, if at all possible").
+RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
+  let(:s) do
+    MB::Sound.rewind
+    MB::Sound::Session.new(realtime: false, raise_errors: true)
+  end
+
+  after do
+    s.close
+    MB::Sound.rewind
+  end
+
+  def line(session = s, &block) = MB::Sound::Session.with_context(session: session) { MB::Sound.instance_eval(&block) }
+  def run(blocks, session: s, size: 800) = Array.new(blocks) { session.process_buffer(size)[0].dup }.reduce(:concatenate)
+  def value(name, session: s) = session.knob_named(name)&.latest_value
+  def heard(name) = s.heard_view { value(name) }
+  def rms(x) = Math.sqrt((x**2).mean)
+
+  def capture_stdout
+    was = $stdout
+    $stdout = StringIO.new
+    yield
+    $stdout.string
+  ensure
+    $stdout = was
+  end
+
+  # A saw on :keys into :verb, playing.
+  def play(**routing)
+    routing = { send: { verb: 0.db } } if routing.empty?
+    line do
+      bus(:verb) { |x| x.lp4(4000).reverb(:hall, mix: 1) }
+      track(:keys, seq(MB::Sound::C3, MB::Sound::E3).n4.loop, **routing) { |c| c.tone.saw * c.amp_env(0.01, 0.1, 0.3, 0.1) }
+      bg :keys
+    end
+    run(3)
+  end
+
+  it 'gives every number in a bus and in the master a knob, by the names a track has' do
+    play
+    line { master { |m| m.compress(threshold: -12.db).softclip(0.5, 0.9) } }
+    line { track(:t) { |c| c.tone.saw.stereo.lp4(4000).reverb(:hall, mix: 1) } }
+    names = ->(owner) { s.knobs.keys.map(&:to_s).select { |n| n.start_with?("#{owner}/") }.map { |n| n.delete_prefix("#{owner}/") } }
+    own = ->(list) { list.grep(%r{\A(reverb|lp4)/(?!input)}) }
+    expect(own.(names.(:verb))).to match_array(own.(names.(:t)))
+    expect(names.(:master)).to include('compress/threshold', 'softclip/limit')
+    expect(s.containers.keys).to contain_exactly(:verb, :keys, :t, :master)
+  end
+
+  it 'turns, compares, reverts, snaps, and follows a bus as a track' do
+    play
+    line { turn :"verb/reverb/decay", 1 }
+    run(2)
+    expect(value(:"verb/reverb/decay")).to eq(1)
+    line { compare :verb }
+    run(2)
+    expect(value(:"verb/reverb/decay")).to be_within(0.1).of(7)
+    line { compare :verb }
+    run(2)
+    expect(value(:"verb/reverb/decay")).to eq(1)
+    line { snap :short; revert :"verb/reverb" }
+    run(2)
+    expect(value(:"verb/reverb/decay")).to be_within(0.1).of(7)
+    line { recall :short; link :bright, 'verb/lp4/cutoff' => 400.hz..4000.hz; turn :bright, 0 }
+    run(2)
+    expect([value(:"verb/reverb/decay"), value(:"verb/lp4/cutoff").round]).to eq([1, 400])
+    line { undo; undo }
+    run(2)
+    expect(value(:"verb/lp4/cutoff")).to eq(4000)
+  end
+
+  it 'plays a turned number: a shorter decay, an open filter wired to an LFO' do
+    play(to: :verb)
+    line { turn :"verb/lp4/cutoff", 40 }
+    run(40)
+    dark = rms(run(20))
+    line { turn :"verb/lp4/cutoff", 4000 }
+    run(40)
+    expect(rms(run(20))).to be > dark * 1.5
+    expect(line { wire :"verb/lp4/cutoff", 2.hz.lfo, 1.oct }).to eq(:"verb/lp4/cutoff/lfo")
+    line { undo }
+    expect(s.knob_named(:"verb/lp4/cutoff").cables).to be_empty
+  end
+
+  it 'refuses a per-note source on a bus, saying why' do
+    play
+    expect { line { wire :"verb/lp4/cutoff", :velocity, 1.oct } }.to raise_error(ArgumentError, /bus :verb plays no notes/)
+  end
+
+  describe 'a new line' do
+    it 'has knobs of its own from its bar on, and undo and redo! bring each sound back whole' do
+      play
+      line { turn :"verb/reverb/decay", 1 }
+      run(2)
+      out = capture_stdout { line { bus(:verb) { |x| x.lp4(4000).reverb(:hall, mix: 1).delay(0.2) } } }
+      expect(out).to include('verb/reverb/decay', 'puts it back')
+      # (typed: the new one's; heard until the bar: the old one's, as it was)
+      expect([value(:"verb/reverb/decay").round, heard(:"verb/reverb/decay"), value(:"verb/delay/delay")]).to eq([7, 1, 0.2])
+      run(130)
+      expect([heard(:"verb/reverb/decay").round, heard(:"verb/delay/delay")]).to eq([7, 0.2])
+      line { undo }
+      run(130)
+      expect([heard(:"verb/reverb/decay"), value(:"verb/reverb/decay"), value(:"verb/delay/delay")]).to eq([1, 1, nil])
+      line { redo! }
+      run(130)
+      expect([heard(:"verb/reverb/decay").round, value(:"verb/delay/delay")]).to eq([7, 0.2])
+    end
+
+    it 'keeps an edit of a param the code declares, and says what the code changed' do
+      play
+      code = ->(size, cut) { ->(x) { x.lp4(cut).reverb(:hall, mix: MB::Sound.param(:size, (0.0..1.0).at(size))) } }
+      line { bus(:verb, on: :now, &code.(0.3, 4000)); turn :"verb/size", 0.8 }
+      run(2)
+      out = capture_stdout { line { bus(:verb, on: :now, &code.(0.3, 900)) } }
+      expect([value(:"verb/size"), value(:"verb/lp4/cutoff")]).to eq([0.8, 900])
+      expect(out).to include('kept your edit: size 0.8')
+      out = capture_stdout { line { bus(:verb, on: :now, &code.(0.5, 900)) } }
+      expect(value(:"verb/size")).to eq(0.5)
+      expect(out).to include('the code changed it to 0.5')
+    end
+
+    it 'leaves the tail of the old effects at its own numbers' do
+      play
+      stub_const('MB::Sound::Session::Master::MAX_TAIL_SECONDS', 0.3)
+      line { bus(:verb, on: :now) { |x| x.reverb(:plate, mix: 1) } }
+      run(1)
+      chains = s.instance_variable_get(:@buses)[:verb].chains
+      expect(chains.map(&:container).uniq.length).to eq(chains.length)
+      old = chains[0].container
+      expect(old.table[:"verb/reverb/decay"].latest_value).to be_within(0.1).of(7)
+      run(40)
+      expect(s.instance_variable_get(:@walked_sounds)).not_to include(old)
+    end
+
+    it 'gives another track that reads a knob of the bus the new one of its name' do
+      play
+      line { track(:lfo, 3.hz.sine * knob(:"verb/lp4/cutoff")); bg :lfo }
+      run(130)
+      line { bus(:verb, on: :now) { |x| x.lp4(500).reverb(:hall, mix: 1) } }
+      run(5)
+      k = s.player_graph(:lfo)[0].graph.grep(MB::Sound::GraphNode::Knob::Reader).map(&:knob)
+      expect(k).to include(s.knob_named(:"verb/lp4/cutoff"))
+      expect(value(:"verb/lp4/cutoff")).to eq(500)
+    end
+  end
+
+  it 'takes the knobs out with `unbus`, and undo brings them back as they were' do
+    play
+    line { turn :"verb/reverb/decay", 1 }
+    run(2)
+    line { unbus :verb }
+    expect(s.knobs.keys.grep(%r{\Averb/})).to be_empty
+    run(4)
+    line { undo }
+    run(130)
+    expect(value(:"verb/reverb/decay")).to eq(1)
+    expect(s.instance_variable_get(:@buses)[:verb].chains.last.container).to equal(s.container?(:verb))
+  end
+
+  it 'keeps the numbers when panic clears the tails' do
+    play
+    line { master { |m| m.compress(threshold: -12.db) }; turn :"verb/reverb/decay", 1; turn :"master/compress/threshold", -30.db }
+    run(130)
+    s.reset_buses
+    s.reset_master
+    run(3)
+    expect(value(:"verb/reverb/decay")).to eq(1)
+    expect(value(:"master/compress/threshold")).to be_within(1e-6).of(-30.db.to_f)
+    expect(s.instance_variable_get(:@master_chains).last.container).to equal(s.container?(:master))
+  end
+
+  it 'builds the effects again for a knob they read as they are built, there and back' do
+    line { knob :size, 0.2, range: 0.0..1.0; bus(:room) { |x| x.reverb(room_size: knob(:size), mix: 1) } }
+    play
+    loops = -> { s.instance_variable_get(:@buses)[:room].chains.last.chain_graph.graph.grep(MB::Sound::GraphNode::Reverb)[0].feedback_delays.sum }
+    small = loops.call
+    line { turn :size, 1 }
+    run(130)
+    expect(loops.call).to be > small * 2
+    line { undo }
+    run(130)
+    expect([loops.call, value(:size)]).to eq([small, 0.2])
+    line { redo! }
+    run(130)
+    expect(loops.call).to be > small * 2
+  end
+
+  it 'saves and loads: turns, a wire, a link, `update!`, and the same text again' do
+    play
+    line do
+      master(:club) { |m| m.compress(threshold: -12.db) }
+      bus(:echo, to: :verb) { |x| x.delay(1.n8, feedback: 0.4) }
+      turn :"verb/reverb/decay", 0.5
+      turn :"master/compress/threshold", -20.db
+      turn :"echo/delay/delay", 1.n4
+      update! :echo
+      wire :"echo/delay/feedback", 0.3.hz.lfo, 0.2
+      link :"keys/amp_env/decay", :"verb/reverb/mix"
+    end
+    run(130)
+    text = MB::Sound::GraphIO.dump(s.arrangement)
+    expect(text).to include('x.delay(1.n4, feedback: 0.4)', 'written: 7.04', 'wire :"echo/delay/feedback"', 'link :"keys/amp_env/decay", :"verb/reverb/mix"')
+    # (only what isn't as the code says)
+    expect(text.scan(/^knob :"(\S+)"/).flatten).to contain_exactly('verb/reverb/decay', 'master/compress/threshold', 'echo/delay/feedback')
+    other = MB::Sound::Session.new(realtime: false, raise_errors: true)
+    begin
+      line(other) { MB::Sound::GraphIO.load(text, session: other) }
+      run(3, session: other)
+      expect(value(:"verb/reverb/decay", session: other)).to eq(0.5)
+      expect(other.knob_named(:"verb/reverb/decay").cell.written).to eq(7.04)
+      plain = ->(t) { t.lines.grep_v(/^graph /) }
+      expect(plain.(MB::Sound::GraphIO.dump(other.arrangement))).to eq(plain.(text))
+    ensure
+      other.close
+    end
+  end
+
+  it 'prints a bus and the master as the lines that play them as they are' do
+    play
+    line { master { |m| m.softclip(0.5, 0.9) }; turn :"verb/reverb/decay", 2; turn :"master/softclip/limit", 0.8 }
+    run(2)
+    expect(capture_stdout { line { puts ruby(:verb) } }).to include("bus(:verb) { |x|\n  x.lp4(4000).reverb(:hall, mix: 1)\n}", 'turn :"verb/reverb/decay", 2')
+    expect(capture_stdout { line { puts ruby(:master) } }).to include("master { |m|", 'turn :"master/softclip/limit", 0.8')
+  end
+
+  it 'shows a bus and the master in the inspector and on the surface as a sound' do
+    play
+    line { master(on: :now) { |m| m.compress(threshold: -12.db) } }
+    run(1)
+    expect(MB::Sound::UI::Inspect.track_names(s)).to eq(%i[keys verb master])
+    side = MB::Sound::Surface::SessionSide.new(s)
+    expect(side.sections(:verb)[:fx].map(&:knob)).to include(:"verb/reverb/decay")
+    expect(side.pages(:master)[:fx][0].bindings.compact.map(&:knob)).to include(:"master/compress/threshold")
+    expect(side.container(:verb)).to equal(s.container?(:verb))
+    expect([side.playing?(:verb), side.idle_actions(:verb)[1]]).to match([true, /effects/])
+    expect(line { MB::Sound::UI::Design.open(:verb) }.to_s).to include('design :verb: bus :verb')
+    expect { line { MB::Sound::UI::Design.open(:verb, :init) } }.to raise_error(ArgumentError, /takes no instrument/)
+    line { MB::Sound::UI::Design.close }
+  end
+end

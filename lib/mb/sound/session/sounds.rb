@@ -181,6 +181,10 @@ module MB
                 next unless p.current?
                 p.name == c.name ? heard[c.name] = c : heard[c.name] ||= c
               }
+              each_chain_sound { |c, here|
+                walked << c unless walked.any? { |x| x.equal?(c) }
+                heard[c.name] = c if here
+              }
             }
             # (the newest too: a track that comes back takes the sound that plays on,
             # and `knobs` lists the newest's)

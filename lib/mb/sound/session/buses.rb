@@ -80,7 +80,9 @@ module MB
 
         # A bus around a change, for undo: its chain's block (nil for
         # none), description, and destination.
-        BusState = Struct.new(:block, :description, :to, keyword_init: true)
+        # +sound+ is the chain's Container (ChainSounds), and +builds+ the numbers
+        # of the knobs read as it was built.
+        BusState = Struct.new(:block, :description, :to, :sound, :builds, keyword_init: true)
 
         # A send around a change, for undo: its level knob's state (a
         # Knobs::KnobState) and mode (0.0 post-fader, 1.0 pre-fader, 2.0
@@ -106,9 +108,10 @@ module MB
           check_bus_name(to, "bus #{name.inspect}'s to:") if to
           return nil unless @names.claim(name, :bus)
 
-          chain = build_master(block, description: description, label: name.to_s)
+          chain = build_master(block, description: description, label: name.to_s, sound: new_chain_sound(name))
           chain.mode, chain.fade = master_mode(fade)
           prepare_bus_chain(name, chain)
+          adopt_knobs(chain.nodes, player: name) unless chain.bypass? # (rack knobs, as a player's)
 
           created = bus_entry(name)
 
@@ -119,14 +122,16 @@ module MB
           end
           place_rows(plan) if created
 
-          @mutex.synchronize { @bus_defs[name] = [block, to || :master, description].freeze }
-
           warm_bus_chain(name, block, chain, warm_time(point, start_time)) # (its code compiled here, not where it lands; see Warming)
 
           time = start_time ? start_time.to_r : launch_time(point, chain.timeline_nodes)
-          c = change(:bus, name, time, data: { description: chain.description, fade: fade, to: to || :master }, graph: chain.chain_graph) { |t|
-            start_bus_chain(name, chain, block, t)
-            land_rows(plan, t) # (its new destination with its new chain)
+          c = nil
+          command("bus #{name.inspect}") {
+            c = change(:bus, name, time, data: { description: chain.description, fade: fade, to: to || :master }, graph: chain.chain_graph) { |t|
+              start_bus_chain(name, chain, block, t)
+              land_rows(plan, t) # (its new destination with its new chain)
+            }
+            take_chain_sound(c, chain, [block, to || :master, description].freeze)
           }
 
           start_thread if @realtime
@@ -472,8 +477,7 @@ module MB
           list = @mutex.synchronize { @buses.values }
           time = nil if time && time <= @transport.position
           list.each do |b|
-            chain = b.chains.last or next
-            bus(b.name, to: bus_out(b.name) || :master, on: :now, start_time: time, fade: 0, description: chain.description, &chain.block)
+            rebuild_chain(b.name, time: time || now, fade: 0)
           rescue => e
             raise if @raise_errors
             warn "Could not rebuild bus #{b.name.inspect} (#{e.class}: #{e.message})"
@@ -1407,7 +1411,7 @@ module MB
             wake_at: nil, playing: b.playing, frames: nil
           )
           # (built on the render thread: commands in the block use this Session)
-          c = Session.with_context(session: self) { build_master(block, description: chain&.description, label: bus.to_s) }
+          c = Session.with_context(session: self) { build_master(block, description: chain&.description, label: bus.to_s, sound: chain&.container) }
           prepare_bus_chain(bus, c)
           start_master_chain(c, @transport.position)
           sh.chains << c
@@ -1508,9 +1512,11 @@ module MB
           chains.each { |c| render_master_chain(c, seg, out, n, rate, @frame + p0) }
           chains.each { |c| c.read_to = @frame + p1 if c.started }
 
+          gone = false
           @mutex.synchronize {
-            chains.each { |c| b.chains.delete(c) if master_chain_done?(c, b.chains) }
+            chains.each { |c| gone = true if master_chain_done?(c, b.chains) && b.chains.delete(c) }
           }
+          sounds_changed! if gone
           out
         end
 
@@ -1596,7 +1602,7 @@ module MB
           # Stem copies of the bus switch chains with it
           @stem_shadows.each_value do |list|
             sh = list[name] or next
-            c = Session.with_context(session: self) { build_master(block, description: chain.description, label: name.to_s) }
+            c = Session.with_context(session: self) { build_master(block, description: chain.description, label: name.to_s, sound: chain.container) }
             prepare_bus_chain(name, c)
             c.mode, c.fade = chain.mode, chain.fade
             c.start = time
@@ -1669,18 +1675,18 @@ module MB
         def bus_undo_snapshot(subject)
           b = @mutex.synchronize { @buses[subject.name] }
           chain = b&.chains&.last
-          BusState.new(block: b&.block, description: chain&.description || 'bypass', to: bus_out(subject.name))
+          BusState.new(block: b&.block, description: chain&.description || 'bypass', to: bus_out(subject.name), sound: chain&.container, builds: build_numbers(subject.name))
         end
 
         # Rebuilds the bus chain from before +original+ at +time+.
         def restore_bus_change(subject, original, time)
           state = original.before
-          chain = build_master(state&.block, description: state&.description, label: subject.name.to_s)
+          chain = with_build_numbers(state&.builds) { build_master(state&.block, description: state&.description, label: subject.name.to_s, sound: state&.sound) }
           prepare_bus_chain(subject.name, chain)
           change(:bus, subject.name, time, data: { description: state&.description, to: state&.to || :master }, undoes: original.seq, graph: chain.chain_graph) { |t|
             start_bus_chain(subject.name, chain, state&.block, t)
             land_rows(RoutePlan.new(name: subject.name, to: state&.to), t)
-          }
+          }.tap { |c| c.container = chain.container }
         end
 
         # A send's level knob state and mode (a SendState), for undo (nil

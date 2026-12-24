@@ -699,11 +699,11 @@ module MB
         end
 
         # True if player +name+ is playing, stopped for #resume, waiting to
-        # start in the change queue, or an arrangement track.
+        # start in the change queue, or an arrangement track, a bus, or :master.
         def player_around?(name)
           @mutex.synchronize { @players.values.any? { |p| p.name == name && p.current? } || @stopped.key?(name) } ||
             @changes.dup.any? { |c| c.subject == name && c.starts } ||
-            !!@arrangement&.tracks&.key?(name)
+            !!@arrangement&.tracks&.key?(name) || chain_name?(name)
         end
 
         # Renames Session knob +k+ to +name+ (a rack's knobs becoming per

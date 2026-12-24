@@ -25,6 +25,7 @@ require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/sounds'
 require_relative 'session/containers'
+require_relative 'session/chain_sounds'
 require_relative 'session/routes'
 require_relative 'session/voice_lanes'
 require_relative 'session/shared_lane'
@@ -116,6 +117,7 @@ module MB
       include Knobs
       include Sounds
       include Containers
+      include ChainSounds
       include SoundEdits
       include Clocks
       include Gestures
@@ -2048,7 +2050,7 @@ module MB
           @players.each_value do |p|
             next unless p.name == name && p.current?
             if p.equal?(spiller)
-              start_ringing(p, start, choke: true, spill: true)
+              start_ringing(p, start, choke: true, spill: true, holds: carry&.unfit&.filter_map { |o, _| o if o.respond_to?(:hold_tail) })
               @spills += 1
               after = p.serial if carry
             elsif p.heard?

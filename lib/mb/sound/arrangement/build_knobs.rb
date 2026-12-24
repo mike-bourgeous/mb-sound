@@ -53,10 +53,10 @@ module MB
         end
 
         # The tracks whose patches read knob +name+ while building, playing
-        # now (or queued to).
+        # now (or queued to), and the buses (or :master) whose effects do.
         def build_knob_tracks(name)
           list = @build_knob_lock.synchronize { @build_knobs[name]&.dup } || []
-          list.select { |t| @tracks[t]&.patch? && @session.playing_after_queue?(t) }
+          list.select { |t| (@tracks[t]&.patch? && @session.playing_after_queue?(t)) || @session.chain_name?(t) }
         end
 
         # The names of every build knob (frozen; the terminal UI's poll:
@@ -97,11 +97,12 @@ module MB
             pairs.each { |k, v| k.build_value = v }
             begin
               tracks.each do |name|
-                tr = @tracks[name] or next
+                tr = @tracks[name]
+                next unless tr || @session.chain_name?(name)
                 cells = @session.container?(name)
                 sound = cells&.sound_state
-                c = rebuild_track(tr, point, fade, carry: true)
-                time = c&.time || resolve(tr.q || @quant, tr, point)
+                c = tr ? rebuild_track(tr, point, fade, carry: true) : @session.rebuild_chain(name, point: point, fade: fade)
+                time = c&.time || (tr ? resolve(tr.q || @quant, tr, point) : @session.now)
                 first ||= time
                 cells&.rebuilt!&.land(@session, time, after: c)
                 sound_change(name, sound)

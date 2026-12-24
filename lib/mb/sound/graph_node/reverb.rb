@@ -1176,6 +1176,12 @@ module MB
           -3 * loop / @sample_rate / Math.log10(@gains[idx])
         end
 
+        # Its tail rings out under another reverb of the same sound, whose
+        # decay time the knob they share has from here (Session::Tails): it
+        # keeps its own, until #release_tail where an undo brings it back.
+        def hold_tail = @network.hold_decay
+        def release_tail = @network.release_decay
+
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
         # reverb +old+'s network runs the same kernel design (lines, delays,
         # gains, modulation, seed) with as many inputs and predelays, so its

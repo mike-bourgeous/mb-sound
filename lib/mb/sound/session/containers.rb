@@ -236,7 +236,10 @@ module MB
         def copy_cable(cb, k)
           a = cb.amount
           amount = a.is_a?(GraphNode::Knob) ? @session.knob(Name.join(k.name, "#{cb.name}.amount"), nil, own: self, param: a.spec.param) : a
-          amount.start_at(GraphNode::Knob.as_edited { a.latest_value }) if a.is_a?(GraphNode::Knob)
+          if a.is_a?(GraphNode::Knob)
+            amount.cable_amount = true
+            amount.start_at(GraphNode::Knob.as_edited { a.latest_value })
+          end
           mine = if cb.member?
                    GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k),
                                                       builds: @session.cable_builds(k)).attach_unbuilt!
@@ -1115,32 +1118,25 @@ module MB
               # after acid had replaced it, and `lead/amp_env/decay` with
               # `turn :"lead/decay"`; his Linux test of M2/M3)
               next unless @session.knob_named(k.name).equal?(k)
-              if (!same?(now, c.defined) || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
-                dropped << Dropped.new(path: k.name, was: now, now: nil,
-                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(now, k)}")
-              end
+              dropped << gone_from_code(k, now) if (!same?(now, c.defined) || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
               next
             end
 
-            edited = !same?(now, c.written) || !same?(c.defined, c.written)
             link = @session.link_of(k) && @session.link_lines([k]).first # (wiring, as a cable: kept, unless the code types another number)
-            if c.next_written && !same?(c.next_written, c.written)
+            what, drop = again(k, c.kind, now, c.next_written, link)
+            dropped << drop if drop
+            case what
+            when :code
               new = c.next_written
-              if (edited || link) && !same?(now, new)
-                dropped << Dropped.new(path: k.name, was: now, now: new, reason: "the code changed it to #{number(new, k)}",
-                                       line: link || "turn #{k.name.inspect}, #{number(now, k)}")
-              end
               c.written = new
               c.defined = new
               c.next_written = nil
               fit!(k, new) if c.literal? && new.is_a?(Numeric)
               turns << [k, new] unless same?(now, new)
-            elsif c.role? && edited && !@same_sound && !link
-              dropped << Dropped.new(path: k.name, was: now, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
-                                     line: "turn #{k.name.inspect}, #{number(now, k)}")
+            when :fresh
               c.defined = c.written
               turns << [k, c.written] unless same?(now, c.written)
-            elsif edited
+            when :kept
               kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{link ? "(#{link})" : number(now, k)}"
             end
             c.next_written = nil
@@ -1157,6 +1153,69 @@ module MB
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
         end
+
+        # This sound, just built from new code, goes on with the edits of the one
+        # before it, +was+: what #rerun! keeps, for effects, whose new code is a
+        # sound of its own (Session::ChainSounds) while the old one still rings.
+        # Nobody hears this one yet, so its knobs start there.  Returns a Rerun,
+        # with nothing left to land.
+        def go_on_from(was)
+          kept = []
+          dropped = []
+          was.panel_scan
+          was.knobs.each do |w|
+            c = w.cell
+            next unless c&.container.equal?(was)
+            path = w.name.to_s.delete_prefix("#{@name}/")
+            now = was.sound_value(w)
+            k = @table[w.name]
+            if k&.cell.nil?
+              dropped << gone_from_code(w, now) if edited_now?(w, now)
+              next
+            end
+            link = @session.link_of(w) && @session.link_lines([w]).first
+            new = k.cell.written
+            what, drop = again(w, k.cell.kind, now, same?(new, c.written) ? nil : new, link)
+            dropped << drop if drop
+            unless what == :kept
+              kept.concat(k.cables.map { |cb| "#{path}/#{cb.name} (a live cable)" })
+              next
+            end
+            k.cell.defined = c.defined
+            how, v = GraphNode::Knob.as_edited { @session.edit_state(w) }
+            how == :follow ? k.refollow(v, frame: @session.frame) : (fit!(k, v); k.start_at(v))
+            kept << "#{path} #{link ? "(#{link})" : number(now, w)}"
+          end
+          Rerun.new(name: @name, kept: kept, dropped: dropped)
+        end
+
+        # What becomes of knob +k+'s value +now+ where its code runs again and
+        # writes +new+ there (nil: the number it wrote): :code (the code's new
+        # number wins), :fresh (an unnamed node's edit goes back to the code's),
+        # :kept, or :same, with a Dropped for an edit that goes.  +kind+ is the
+        # new cell's, +link+ the `link` line it follows by, or nil.
+        def again(k, kind, now, new, link)
+          c = k.cell
+          edited = edited_now?(k, now)
+          if new && !same?(new, c.written)
+            return :code unless (edited || link) && !same?(now, new)
+            return [:code, Dropped.new(path: k.name, was: now, now: new, reason: "the code changed it to #{number(new, k)}",
+                                       line: link || "turn #{k.name.inspect}, #{number(now, k)}")]
+          end
+          return :same unless edited
+          return :kept unless kind == :role && !@same_sound && !link
+          [:fresh, Dropped.new(path: k.name, was: now, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
+                               line: "turn #{k.name.inspect}, #{number(now, k)}")]
+        end
+        private :again
+
+        def edited_now?(k, now) = !same?(now, k.cell.written) || !same?(k.cell.defined, k.cell.written)
+        private :edited_now?
+
+        def gone_from_code(k, now)
+          Dropped.new(path: k.name, was: now, now: nil, reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(now, k)}")
+        end
+        private :gone_from_code
 
         # True if the latest build wrote a number a cell doesn't have yet.
         def new_numbers? = entries.any? { |_, e| (c = e.knob&.cell) && c.container.equal?(self) && !c.next_written.nil? }
@@ -2327,6 +2386,7 @@ module MB
           return Name[k.name].parts.last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
           # (made by `new` where a loaded set reads the bus first)
           return word_of(n) if n.is_a?(GraphNode::BusTap)
+          return 'mix_source' if n.is_a?(GraphNode::MixSource::Channel) # (what a bus or the master is given)
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?

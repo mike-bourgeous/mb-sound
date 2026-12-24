@@ -64,6 +64,7 @@ module MB
               apply_route(Rows::RoutePlan.new(name: n, to: to == name || bus_out(n) == name ? dest : :keep, sends: fed ? { name => nil } : {}, part: true), time: start_time, kind: :send_row)
             end
             c = change(:unbus, name, start_time) { |_| take_bus_out(name) }
+            drop_sound_of(name)
             unmute(name, start_time: start_time) if muted?(name)
             unsolo(name, start_time: start_time) if soloed?(name)
           }
@@ -119,13 +120,16 @@ module MB
 
         # Forgets the buses that have faded out.  At the start of a span.
         def settle_leaving_buses
+          left = false
           @mutex.synchronize {
             gone, @leaving_buses = @leaving_buses.partition { |b| b.asleep || b.strip_ramp.nil? }
             next if gone.empty?
 
             gone.each { |b| @bus_chain_copies.delete(b); @bus_shared_copies.delete(b) }
             @bus_order = nil
+            left = true
           }
+          sounds_changed! if left
         end
 
         def bus_presence_snapshot(subject)
@@ -145,7 +149,7 @@ module MB
             return change(:unbus, name, time, undoes: original.seq) { |_| take_bus_out(name) }
           end
 
-          chain = build_master(kept.state.block, description: kept.state.description, label: name.to_s)
+          chain = with_build_numbers(kept.state.builds) { build_master(kept.state.block, description: kept.state.description, label: name.to_s, sound: kept.state.sound) }
           prepare_bus_chain(name, chain)
           change(:unbus, name, time, undoes: original.seq, graph: chain.chain_graph) { |t|
             next unless [nil, :bus].include?(@names.kind(name)) # (something else took the name meanwhile)
@@ -158,7 +162,11 @@ module MB
             }
             start_bus_chain(name, chain, kept.state.block, t)
             land_rows(kept.rows, t) if kept.rows
-          }.tap { |c| c.target = kept if c.is_a?(Changes::Change) }
+          }.tap { |c|
+            next unless c.is_a?(Changes::Change)
+            c.target = kept
+            c.container = chain.container
+          }
         end
       end
     end

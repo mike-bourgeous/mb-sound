@@ -489,11 +489,17 @@ module MB
 
         # The names of the tracks set body +body+ defines.
         def tracks_of(body)
-          body.filter_map { |s|
-            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
-            arg = s.arguments&.arguments&.first
-            arg.unescaped.to_sym if arg.is_a?(Prism::SymbolNode)
-          }
+          body.filter_map { |s| sound_of(s) if s.is_a?(Prism::CallNode) && s.name == :track }
+        end
+
+        # The name of the sound that statement +s+ of a set defines (a track's,
+        # a bus's, or the master's), or nil.
+        def sound_of(s)
+          return nil unless s.is_a?(Prism::CallNode) && s.receiver.nil?
+          return Session::ChainSounds::MASTER if s.name == :master
+          return nil unless %i[track bus].include?(s.name)
+          arg = s.arguments&.arguments&.first
+          arg.unescaped.to_sym if arg.is_a?(Prism::SymbolNode)
         end
 
         # Marks every track's container of a set before format 38 as
@@ -527,15 +533,13 @@ module MB
 
           definitions = GraphIO.since?(@document.format || GraphIO::FORMAT, :saved_definitions)
           body.each do |s|
-            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
-            next unless definitions || s.block.is_a?(Prism::BlockNode)
-            arg = s.arguments&.arguments&.first
-            next unless arg.is_a?(Prism::SymbolNode)
+            name = sound_of(s) or next
+            next unless definitions || (s.name == :track && s.block.is_a?(Prism::BlockNode))
 
-            prefix = "#{arg.unescaped}/"
+            prefix = "#{name}/"
             cells = names.select { |n| n.start_with?(prefix) && n.delete_prefix(prefix).include?('/') }
             next if cells.empty?
-            c = definitions ? @session.container_track(arg.unescaped) : @session.container_track!(arg.unescaped)
+            c = definitions ? @session.container_track(name) : @session.container_track!(name)
             # (each line's `written:`, the code's number it was saved
             # against: a cell whose code writes another number now keeps
             # the code's, and the line is listed; K40 E)

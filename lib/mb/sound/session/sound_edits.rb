@@ -127,7 +127,7 @@ module MB
         def sound_scope(name)
           s = Container.normal(name).to_s
           owner, rest = s.split('/', 2)
-          c = sound_container(owner.to_sym) or raise ArgumentError, "#{owner.to_sym.inspect} is no track or named player (compare, revert, and update! take a track: compare :lead)#{GraphIO.suggest(owner.to_sym, arrangement.tracks.keys + containers.keys)}"
+          c = sound_container(owner.to_sym) or raise ArgumentError, "#{owner.to_sym.inspect} is no track, bus, or named player (compare, revert, and update! take one: compare :lead)#{GraphIO.suggest(owner.to_sym, (arrangement.tracks.keys + containers.keys).uniq)}"
           entries = c.entries
           list = if rest.nil?
                    entries.values
@@ -533,7 +533,9 @@ module MB
           # built only as their track starts: each is wired then)
           if cable.prepare!(locked: method(:with_render_lock)) == 0 && !(loaded && k.sound.nil?)
             forget_knobs([amount_knob.name]) if amount_knob && !had
-            raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
+            owner = k.sound&.name
+            why = owner && chain_name?(owner) ? "#{owner == ChainSounds::MASTER ? 'the master' : "bus #{owner.inspect}"} plays no notes (a graph node moves its effects: wire #{path.inspect}, 0.3.hz.lfo, ...)" : "no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
+            raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: #{why}"
           end
           command("wire #{path.inspect}") {
             note_made_knobs([amount_knob.name]) if amount_knob && !had
@@ -1126,6 +1128,14 @@ module MB
         end
         private :not_a_cable!, :cable_list
 
+        # Where knob +k+ ends up as Knob#state_at gives it: [:hold, value]
+        # (#edit_value), or [:follow, Follow] for one following a node, which
+        # COMPARE kept as the number it had just then, and lost.
+        def edit_state(k)
+          st = k.state_at(Float::INFINITY)
+          st[0] == :follow && queued_turn_value(k).nil? ? st : [:hold, edit_value(k)]
+        end
+
         private
 
         # The value knob +k+ ends up at: a turn queued for later (a launch
@@ -1138,14 +1148,6 @@ module MB
           return v unless v.nil?
           q = k.queued_state
           q[0] == :hold && q[1].is_a?(Numeric) ? q[1] : k.latest_value
-        end
-
-        # Where knob +k+ ends up as Knob#state_at gives it: [:hold, value]
-        # (#edit_value), or [:follow, Follow] for one following a node, which
-        # COMPARE kept as the number it had just then, and lost.
-        def edit_state(k)
-          st = k.state_at(Float::INFINITY)
-          st[0] == :follow && queued_turn_value(k).nil? ? st : [:hold, edit_value(k)]
         end
 
         # True if knob +k+ (a cell) is or will be away from its definition.
