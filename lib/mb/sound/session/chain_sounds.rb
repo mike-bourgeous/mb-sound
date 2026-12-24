@@ -51,7 +51,7 @@ module MB
         # Change, or nil for a name without effects.
         def rebuild_chain(name, time: nil, point: LaunchPoint::NONE, fade: nil)
           waiting = @render_lock.synchronize { @changes.reverse_each.find { |x| x.subject == name && x.graph.is_a?(Master::ChainGraph) } }
-          chain = waiting ? waiting.graph.chain : @mutex.synchronize { (name == MASTER ? @master_chains : @buses[name]&.chains)&.last }
+          chain = waiting ? waiting.graph.chain : @mutex.synchronize { chains_of(name)&.last }
           return nil if chain.nil? || (chain.block.nil? && chain.preset.nil?)
           time = [time, waiting.time].compact.max if waiting
 
@@ -69,12 +69,6 @@ module MB
           end
 
           def restore_undo_state(definition) = @session.send(:define_chain, @name, definition)
-        end
-
-        # The numbers at the output of chain +name+ as nodes (its newest chain's),
-        # for what lists or prints its sound (nil without effects).
-        def chain_nodes(name)
-          @mutex.synchronize { (name == MASTER ? @master_chains : @buses[name]&.chains)&.last&.nodes }
         end
 
         # Runs the block (a build of a chain as it was) with the knobs it reads as
@@ -102,6 +96,28 @@ module MB
           drop_knobs(knobs.reject { |n| sound_knob?(n) })
           drop_bindings(knobs)
           drop_container(name, keep: kept)
+        end
+
+        # The chains that play as +name+'s effects, the newest last, those before
+        # it still handing over, or nil.  (@mutex held)
+        def chains_of(name) = name == MASTER ? @master_chains : @buses[name]&.chains
+
+        # Has +chain+ take over in +list+ (#chains_of) at timeline position
+        # +time+, in place of one still waiting to.  Effects that had none pass
+        # the sound on until then, but +fresh+ ones, which heard nothing before.
+        # (@mutex held)
+        def hand_over(list, chain, time, label:, fresh: false)
+          list.unshift(build_master(nil, label: label).tap { |c| start_master_chain(c, @transport.position) }) if !fresh && list.none?(&:started)
+          list.reject! { |c| !c.started }
+          chain.start = time
+          list << chain
+        end
+
+        # Takes those of +chains+ that are over out of +list+; true if any was.
+        def drop_done_chains(chains, list)
+          gone = false
+          @mutex.synchronize { chains.each { |c| gone = true if master_chain_done?(c, list) && list.delete(c) } }
+          gone
         end
 
         # Starts +chain+, built, as that of +name+ at +time+ (its rows and what its

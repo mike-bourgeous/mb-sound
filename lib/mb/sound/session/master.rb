@@ -357,16 +357,7 @@ module MB
         # +time+ (applied by the change queue).
         def start_master(chain, time)
           @mutex.synchronize {
-            @master_chains ||= []
-
-            # The mix before any master chain was set is a bypass chain
-            if @master_chains.none?(&:started)
-              @master_chains.unshift(build_master(nil).tap { |c| start_master_chain(c, @transport.position) })
-            end
-
-            @master_chains.reject! { |c| !c.started }
-            chain.start = time
-            @master_chains << chain
+            hand_over(@master_chains ||= [], chain, time, label: 'master')
           }
         end
 
@@ -554,9 +545,8 @@ module MB
             render_master_chain(c, mix, out, count, rate)
           end
 
-          gone = false
+          gone = drop_done_chains(chains, @master_chains)
           @mutex.synchronize {
-            chains.each { |c| gone = true if master_chain_done?(c) && @master_chains.delete(c) }
             if @master_chains.length == 1 && @master_chains[0].bypass? && @master_chains[0].gain_step == 0
               @master_chains.clear
               gone = true
@@ -758,7 +748,7 @@ module MB
         # Returns true if a chain can be dropped: it was replaced and has
         # faded out or gone quiet.  +list+ is the chains it belongs to (a
         # bus's, see Buses).
-        def master_chain_done?(c, list = @master_chains)
+        def master_chain_done?(c, list)
           Handover.done?(c, list)
         end
 

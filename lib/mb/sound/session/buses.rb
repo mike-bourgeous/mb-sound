@@ -1518,11 +1518,7 @@ module MB
           chains.each { |c| render_master_chain(c, seg, out, n, rate, @frame + p0) }
           chains.each { |c| c.read_to = @frame + p1 if c.started }
 
-          gone = false
-          @mutex.synchronize {
-            chains.each { |c| gone = true if master_chain_done?(c, b.chains) && b.chains.delete(c) }
-          }
-          sounds_changed! if gone
+          sounds_changed! if drop_done_chains(chains, b.chains)
           out
         end
 
@@ -1596,12 +1592,7 @@ module MB
         def start_bus_chain(name, chain, block, time, fresh: false)
           @mutex.synchronize {
             b = @buses[name] or raise "No bus #{name.inspect}"
-            if !fresh && b.chains.none?(&:started)
-              b.chains.unshift(build_master(nil, label: name.to_s).tap { |c| start_master_chain(c, @transport.position) })
-            end
-            b.chains.reject! { |c| !c.started }
-            chain.start = time
-            b.chains << chain
+            hand_over(b.chains, chain, time, label: name.to_s, fresh: fresh)
             b.block = block
             if b.asleep
               b.wake_at = @landing_frame || @frame
@@ -1614,9 +1605,7 @@ module MB
             c = Session.with_context(session: self) { build_master(block, description: chain.description, label: name.to_s, sound: chain.container) }
             prepare_bus_chain(name, c)
             c.mode, c.fade = chain.mode, chain.fade
-            c.start = time
-            sh.chains.reject! { |x| !x.started }
-            sh.chains << c
+            hand_over(sh.chains, c, time, label: name.to_s, fresh: true)
             sh.wake_at = @landing_frame || @frame if sh.asleep
           end
         end
