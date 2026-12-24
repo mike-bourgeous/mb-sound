@@ -685,6 +685,20 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect((ref - rendered(rev.(shimmer: 0), 1.5)).abs.max).to be > 1e-3
     end
 
+    it 'ends on the sample where the reverb without a shimmer ends, mono and stereo' do
+      [->(s) { s }, ->(s) { s.stereo }].each do |form|
+        lengths = [{ shimmer: 0 }, { shimmer: 0.5, shimmer_mode: :spectral }].map { |o|
+          out = form.(220.hz.at(0.1).until(0.31)).reverb(:shimmer, **room, extra_time: 0.123, **o)
+          total = 0
+          while (b = out.outputs.map { |c| c.sample(800) }[0]) && !b.empty?
+            total += b.length
+          end
+          total
+        }
+        expect(lengths[1]).to eq(lengths[0])
+      end
+    end
+
     it 'keeps its sound across a rebuild, and prints and loads as written' do
       rev = -> { stereo = 220.hz.at(0.1).stereo; stereo.reverb(:hall, shimmer: 0.5, shimmer_mode: :spectral) }
       owner = ->(r) { r.outputs[0].sources[:reverb] }

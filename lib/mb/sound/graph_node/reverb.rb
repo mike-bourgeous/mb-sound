@@ -1556,7 +1556,9 @@ module MB
             level = i == 0 ? amount : amount * amount
             sums.each_with_index { |s, c| s << late[c] * level }
           end
-          sums.map(&:sum)
+          # (ending with the input: the shifters ring on past it, and the
+          # reverb ends where its dry sound does)
+          sums.map { |s| s.length > 1 ? s.sum.ring(:first) : s[0] }
         end
 
         # The kernel's duck amount (dB of reduction, 0 for none) for
