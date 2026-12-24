@@ -12,6 +12,7 @@ module MB
         include BufferHelper
         include SampleRateHelper
         include ArithmeticNodeHelper
+        include WiredInputs
         node_traits memory: :none
 
         # The constant value by which the output will be multiplied.
@@ -208,6 +209,17 @@ module MB
         # times it is multiplied in (x * x counts x twice).
         def multiplicand_counts
           @multmap.map { |m, samplers| [m, samplers.length] }
+        end
+
+        # See WiredInputs.
+        def wired_inputs = @multiplicands.keys
+
+        private def put_input(index, node, branch)
+          old, orig = @multiplicands.to_a[index]
+          @multmap[orig].delete(old)
+          @multmap.delete(orig) if @multmap[orig].empty?
+          (@multmap[node] ||= Set.new) << branch
+          @multiplicands = WiredInputs.with_key(@multiplicands, index, branch).tap { |h| h[branch] = node }
         end
 
         # See GraphNode#sources

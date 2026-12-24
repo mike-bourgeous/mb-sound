@@ -791,6 +791,9 @@ module MB
         !c.nil? && MB::U.clock_now - c <= within
       end
 
+      # True once this Synth has rendered a buffer.
+      def rendered? = !@rendered_clock.nil?
+
       # The indices of lanes that may be skipped while idle: with
       # +:skip_idle+ on (the default), lanes whose graphs have no node that
       # blocks sleeping (reverbs, FIR filters, tempo-following nodes:

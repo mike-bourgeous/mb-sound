@@ -16,6 +16,7 @@ module MB
         include BufferHelper
         include SampleRateHelper
         include ArithmeticNodeHelper
+        include WiredInputs
         node_traits memory: :none
 
         # The constant value added to the output sum before any summands.
@@ -354,6 +355,23 @@ module MB
           @ended = nil
           @live = nil
           Plan.changed(self)
+        end
+
+        # See WiredInputs.
+        def wired_inputs = @gains.keys
+
+        # (what stands for a knob is as steady as it was: a ringing sum doesn't
+        # wait for it to end)
+        private def put_input(index, node, branch)
+          old = @gains.keys[index]
+          steady = steady?(old)
+          at = @orig_to_samp.values.index { |v| v.equal?(old) }
+          @orig_to_samp = WiredInputs.with_key(@orig_to_samp, at, node).tap { |h| h[node] = branch }
+          @gains = WiredInputs.with_key(@gains, index, branch)
+          @steady.delete(old)
+          @steady[branch] = steady
+          @ended&.delete(old)
+          @live = nil
         end
 
         # Returns the number of summands (excluding a possible constant value).

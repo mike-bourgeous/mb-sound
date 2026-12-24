@@ -20,6 +20,7 @@ module MB
       class BinaryOperation
         include GraphNode
         include SampleRateHelper
+        include WiredInputs
         # (arithmetic on its inputs: no running state)
         node_traits memory: :none
 
@@ -56,6 +57,13 @@ module MB
         # The input and the operand (a number or node).
         def sources
           { input: @input, operand: @operand }
+        end
+
+        # See WiredInputs.
+        def wired_inputs = [@input, *(@operand if @operand.respond_to?(:sample))]
+
+        private def put_input(index, _node, branch)
+          index == 0 ? @input = branch : @operand = branch
         end
 
         # The next +count+ samples of the input (op) the operand, or nil

@@ -153,7 +153,8 @@ module MB
           @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
-          @voiced = nil # (the knobs the voices of the build read directly: #voiced?)
+          @voiced = nil # (the knobs the voices of the build read, or what is after them: #voiced?)
+          @shared_builds = nil
           @last_voiced = nil
           @comparing = nil
           @cables = []
@@ -789,6 +790,7 @@ module MB
           legacy_paths!(keys, chain, after: true)
           adopt_lanes(lanes)
           adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
+          wire_shared_cables(order)
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
           self
@@ -879,33 +881,71 @@ module MB
         # plans install.
         # +only+ ({ knob => true }) leaves out parameters that read another.
         def wire_member_cables(synth, idx, order, only: nil)
-          voiced = @lock.synchronize { @voiced ||= {}.compare_by_identity }
-          order.each do |node|
-            next unless node.is_a?(GraphNode::Declared)
-
-            node.declared.each do |pname, d|
-              next if d.option? || !d.writer
-
-              kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
-              next if only && !only.key?(kn)
-              voiced[kn] = true
-              at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
-              waiting = kn.waiting_cables
-              # (one that lands meanwhile is attached by now)
-              late = waiting.reject { |cb| cb.prepare_more(*at) }
-              (kn.cables + late).uniq.each do |cb|
-
-                # (a second cable on the knob goes inside the first's map node: MemberCable#place)
-                cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
-              end
-            end
-          end
+          each_place(order) { |node, at, v| wire_place(node, at, v, only) { [synth.lanes[idx], synth.sample_rate, synth] } }
         end
 
-        # False if no voice of the latest build reads knob +k+ directly, so
-        # that a per-note cable on it moves nothing there and can't be wired
-        # again (Session#wire_member): the knob is in the instrument's
-        # arithmetic, `param(:cutoff) * 2`.  True too for a build whose
+        # The same for what reads a knob after the voices, or in a sound
+        # without a synth: +nodes+ are the graph's, those in voices among them
+        # or not.
+        def wire_shared_cables(nodes, only: nil)
+          inside = @session.in_voices(nodes)
+          places = {}.compare_by_identity
+          # (the level of a filter's plain input is a strip of its own)
+          strips = nodes.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
+          each_place((nodes | strips).reject { |n| inside.key?(n) }) do |node, at, v|
+            # (another sound's: it hears the knob, not its cables)
+            r = GraphNode.climb_tee_tree(v)
+            next if r.is_a?(GraphNode::Knob::Reader) && r.by_name? && r.knob.sound
+
+            wire_place(node, at, v, only) {
+              place = places.fetch(node) { places[node] = GraphNode::Knob::SharedPlace.at(node, nodes, inside) }
+              place && [place.stream, place.rate, place]
+            }
+          end
+          list = places.each_value.compact.map(&:__id__)
+          @lock.synchronize { @shared_builds = [*@shared_builds, *list].last(SHARED_BUILDS) } unless list.empty?
+        end
+
+        # How many builds' places after the voices are remembered as there.
+        SHARED_BUILDS = 64
+
+        # The ids of the places after the voices of the latest builds
+        # (Session#cable_builds).
+        def shared_builds = @lock.synchronize { @shared_builds.to_a }
+
+        # The places of +nodes+ (MemberCable.places), all found before the
+        # first is wired: a cable that lands changes what a parameter reads.
+        def each_place(nodes, &)
+          list = []
+          GraphNode::Knob::MemberCable.places(nodes) { |node, at, v| list << [node, at, v] if GraphNode::Declared.knob_of(v) }
+          list.each(&)
+        end
+        private :each_place
+
+        # Wires the cables of the knob that place +at+ of +node+ reads
+        # (+value+), if it reads one; the block gives the lane there ([note
+        # stream, rate, Synth]), or nil where no notes play.
+        def wire_place(node, at, value, only)
+          kn = GraphNode::Declared.knob_of(value) or return
+          return if only && !only.key?(kn)
+
+          lane = yield or return
+          @lock.synchronize { (@voiced ||= {}.compare_by_identity)[kn] = true }
+          at = [node, at, *lane]
+          waiting = kn.waiting_cables
+          # (one that lands meanwhile is attached by now)
+          late = waiting.reject { |cb| cb.prepare_more(*at) }
+          (kn.cables + late).uniq.each do |cb|
+            # (a second cable on the knob goes inside the first's map node: MemberCable#place)
+            cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
+          end
+        end
+        private :wire_place
+
+        # False if nothing of the latest build reads knob +k+ where a cable
+        # of the notes' can enter (MemberCable.places), so that one on it moves
+        # nothing there and can't be wired again (Session#wire_member): the
+        # number is taken as the sound is built.  True too for a build whose
         # voices this container didn't adopt.
         def voiced?(k) = @last_voiced.nil? || @last_voiced.key?(k)
 

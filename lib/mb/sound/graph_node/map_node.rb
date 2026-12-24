@@ -344,6 +344,16 @@ module MB
           [@source_node, branch]
         end
 
+        # Its source, where arithmetic may read a knob (`knob * 2`; WiredInputs);
+        # the base and the amount are parameters.
+        include WiredInputs
+        def wired_inputs = [source]
+
+        private def put_input(_index, node, branch)
+          @source_node = node
+          @source = branch
+        end
+
         # The node this one's source is (not its branch).
         def source_node = @source_node
 

@@ -1,0 +1,210 @@
+# Cables of the notes' (`:modwheel`, `:velocity`, ...) on a setting that the
+# code computes with (`lp4(cutoff * env)`: acid, house_bass), and on one after
+# the voices, which all the notes share (the maintainer's GK3, 2026-12-24).
+RSpec.describe('wiring what the notes play into any setting', :aggregate_failures) do
+  before { @sessions = [] }
+
+  after do
+    @sessions.each(&:close)
+    MB::Sound.live = false
+    MB::Sound.rewind
+  end
+
+  def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_exec(&block) }
+
+  def session(size = 256)
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: size).tap { |s| @sessions << s }
+  end
+
+  WHEEL = { cc1: { points: [[1/16r, 0.0], [1/4r, 0.9], [3/4r, 0.2]] } }.freeze
+  # A line of single notes, and two held notes of a chord then a third.
+  LINE = [[0r, 3/16r, 36, 0.9], [1/4r, 3/16r, 48, 0.3], [1/2r, 1/4r, 43, 0.7]].freeze
+  CHORD = [[0r, 1r, 48, 0.9], [0r, 1r, 55, 0.4], [1/2r, 1/8r, 60, 0.2]].freeze
+
+  def clip(notes = LINE) = MB::Sound.events(*notes, length: 1r, controls: WHEEL).loop
+
+  # The blocks of track :x of +code+ (given its notes), +wire+ lines typed
+  # before the first; the first channel in one piece.
+  def played(code, wire = nil, notes: LINE, blocks: 200, size: 256, before: 0)
+    s = session(size)
+    c = clip(notes)
+    run(s) { knob :cut, 500.0, range: 20.0..20000.0, curve: :exp; track(:x, c, &code); bg :x }
+    before.times { s.process_buffer }
+    run(s, &wire) if wire
+    out = Array.new(blocks) { s.process_buffer[0].dup }
+    [Numo::SFloat.hstack(out), s]
+  end
+
+  # { what is computed => [a voice of a knob of 500 Hz, the same with +mod+ of the knob written] }
+  IN_VOICES = {
+    'a product' => ->(v, c) { v.hz.saw.lp4(c * (v.filter_env(0.01, 0.2, 0.3, 0.1) * 2 + 1)) * v.amp_env },
+    'a sum' => ->(v, c) { v.hz.saw.lp4(v.filter_env(0.01, 0.2, 0.3, 0.1) * 900 + c) * v.amp_env },
+    'a power' => ->(v, c) { v.hz.saw.lp4((c / 100.0) ** (v.velocity + 1.5)) * v.amp_env },
+    'a number' => ->(v, c) { v.hz.saw.lp4(c * 2) * v.amp_env },
+  }.freeze
+
+  IN_VOICES.each do |what, voice|
+    # (each kind by the velocity, one by the wheel and by the key too)
+    { velocity: ->(v) { v.velocity }, **(what == 'a product' ? { modwheel: ->(v) { v.cc(1) }, key: ->(v) { v.keytrack } } : {}) }.each do |word, source|
+      it "moves a knob in #{what} by #{word.inspect} in each voice, as written in the code" do
+        code, = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, source.(v).around(MB::Sound.knob(:cut), 1.5.oct)) } }, notes: CHORD)
+        plain, = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, MB::Sound.knob(:cut)) } }, notes: CHORD)
+        wired, s = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, MB::Sound.knob(:cut)) } },
+                          -> { wire :cut, word, 1.5.oct }, notes: CHORD)
+        expect((wired - code).abs.max).to be < 2e-4
+        expect((wired - plain).abs.max).to be > 0.01
+        expect(s.knob_named(:cut).cables.map(&:name)).to eq([word])
+      end
+    end
+  end
+
+  # One filter after the voices, and a sound without a synth.
+  AFTER = {
+    'one voice' => [->(c, k) { c.synth(voices: 1, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k) }, LINE],
+    'several voices' => [->(c, k) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k) }, CHORD],
+    'several voices, in arithmetic' => [->(c, k) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k * 2 + 50) }, CHORD],
+    'no synth' => [->(c, k) { n = c.notes; (n.hz.saw * n.amp_env).lp4(k) }, LINE],
+  }.freeze
+
+  AFTER.each do |what, (sound, notes)|
+    it "moves a filter after #{what} by the wheel, as written in the code, and by the notes" do
+      code, = played(->(c) { sound.(c, c.notes.cc(1).around(MB::Sound.knob(:cut), 1.5.oct)) }, notes: notes)
+      plain, = played(->(c) { sound.(c, MB::Sound.knob(:cut)) }, notes: notes)
+      wired, = played(->(c) { sound.(c, MB::Sound.knob(:cut)) }, -> { wire :cut, :modwheel, 1.5.oct }, notes: notes)
+      expect((wired - code).abs.max).to be < 2e-4
+      expect((wired - plain).abs.max).to be > 0.01
+      # (nothing is in the graph but the cable: at any buffer size alike)
+      small, = played(->(c) { sound.(c, MB::Sound.knob(:cut)) }, -> { wire :cut, :modwheel, 1.5.oct }, notes: notes, size: 100, blocks: 512)
+      expect((wired - small).abs.max).to be < 2e-4
+
+      %i[velocity key gate].each do |word|
+        moved, s = played(->(c) { sound.(c, MB::Sound.knob(:cut)) }, -> { wire :cut, word, 1.5.oct }, notes: notes)
+        expect((moved - plain).abs.max).to be > 0.01, "#{word} moved nothing"
+        expect(s.knob_named(:cut).cables[0].lanes.length).to eq(1)
+        next unless word == :velocity
+        again, = played(->(c) { sound.(c, MB::Sound.knob(:cut)) }, -> { wire :cut, word, 1.5.oct }, notes: notes, size: 100, blocks: 512)
+        expect((moved - again).abs.max).to be < 2e-4
+      end
+    end
+  end
+
+  it 'lands while it plays with no jump, comes out again, and undo and redo! have it back' do
+    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    plain, = played(code, notes: CHORD, before: 40, blocks: 400)
+    wired, s = played(code, -> { wire :cut, :gate, 1.oct }, notes: CHORD, before: 40, blocks: 100)
+    expect((wired - plain[0...wired.length]).abs[0...16].max).to be < 0.01
+    expect(wired.diff.abs.max).to be < plain.diff.abs.max * 1.5
+    expect(s.knob_named(:cut).cables.map(&:name)).to eq([:gate])
+    run(s) { undo }
+    more = Numo::SFloat.hstack(Array.new(300) { s.process_buffer[0].dup })
+    expect((more[-9600..] - plain[-9600..]).abs.max).to be < 1e-3
+    run(s) { redo! }
+    s.process_buffer
+    expect(s.knob_named(:cut).cables[0].lanes.length).to eq(1)
+    run(s) { unwire :cut }
+    s.process_buffer
+    expect(s.knob_named(:cut).cables).to be_empty
+  end
+
+  it 'runs in the plan of the filter once it has landed' do
+    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    _, s = played(code, -> { wire :cut, :velocity, 1.oct }, notes: CHORD, before: 40, blocks: 100)
+    l = s.knob_named(:cut).cables[0].lanes[0]
+    expect(l.old.follow).to be_nil
+    region = MB::Sound::Plan.holding_region(l.map)
+    expect(region).not_to be_nil
+    expect(region).to equal(MB::Sound::Plan.holding_region(l.node))
+  end
+
+  it 'goes with the track as its code is run again, one lane for each filter that plays' do
+    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    _, s = played(code, -> { wire :cut, :velocity, 1.oct }, notes: CHORD, blocks: 30)
+    3.times do |i|
+      c = clip(CHORD)
+      run(s) { track(:x, c) { |n| code.(n) * (0.5 + i * 0.1) } }
+      800.times { s.process_buffer }
+    end
+    cable = s.knob_named(:cut).cables[0]
+    expect(cable.lanes.length).to be_between(1, 4)
+    # (the one that plays has it)
+    node = s.instance_exec { @players.values.flat_map { |p| graph_nodes(p.input.nodes) }.grep(MB::Sound::GraphNode::FourPole) }
+    expect(node.any? { |f| cable.lanes.any? { |l| l.node.equal?(f) } }).to be(true)
+  end
+
+  it 'takes two cables and an LFO on one knob, each of them out again in any order' do
+    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    plain, = played(code, notes: CHORD, before: 20, blocks: 500)
+    _, s = played(code, -> { wire :cut, :velocity, 1.oct; wire :cut, :modwheel, 0.5.oct; wire :cut, 0.5.hz.lfo, 0.3.oct }, notes: CHORD, before: 20, blocks: 100)
+    expect(s.knob_named(:cut).cables.map(&:name)).to eq(%i[velocity modwheel lfo])
+    run(s) { unwire :'cut/velocity' }
+    50.times { s.process_buffer }
+    run(s) { unwire :cut }
+    rest = Numo::SFloat.hstack(Array.new(350) { s.process_buffer[0].dup })
+    expect((rest[-12800..] - plain[-12800..]).abs.max).to be < 1e-3
+  end
+
+  it 'moves a track\'s effect, and says why it can move no bus or drum kit' do
+    s = session
+    c = clip
+    run(s) do
+      track(:x, c, fx: ->(x) { x.lp4(knob(:wah, 900, range: 100..5000)) }) { |n| n.synth(voices: 2) { |v| v.hz.saw * v.amp_env } }
+      track(:d, seq(MB::Sound::C2).n4.loop) { |k| tr808(k).lp4(knob(:tone, 900, range: 100..5000)) }
+      bus(:b) { |x| x.lp4(knob(:room, 900, range: 100..5000)) }
+      bg :x
+      bg :d
+    end
+    4.times { s.process_buffer }
+    run(s) { wire :wah, :velocity, 1.oct }
+    expect(s.knob_named(:wah).cables[0].lanes.map { |l| l.synth.class }).to eq([MB::Sound::GraphNode::Knob::SharedPlace])
+    expect { run(s) { wire :tone, :velocity, 1.oct } }.to raise_error(ArgumentError, /no notes play what reads it \(a drum kit/)
+    expect { run(s) { wire :room, :modwheel, 1.oct } }.to raise_error(ArgumentError, /no notes play what reads it/)
+    expect(s.knobs.keys.grep(/velocity\.amount\z/)).to eq([:'wah/velocity.amount'])
+  end
+
+  it 'saves as its line, and a set of it loads and plays as it did' do
+    code = ->(c) { c.synth(voices: 2, seed: 4) { |v| v.hz.saw.lp4(MB::Sound.knob(:cut) * (v.filter_env(0.01, 0.2, 0.3, 0.1) + 1)) * v.amp_env }.lp4(MB::Sound.knob(:cut)) }
+    _, s = played(code, -> { wire :cut, :gate, 1.oct; wire :cut, :velocity, 0.5.oct }, notes: CHORD, blocks: 4)
+    text = run(s) { MB::Sound::GraphIO.dump(s.arrangement) }
+    expect(text).to match(/^wire :cut, :gate, 1\.0\.oct$/).and match(/^wire :cut, :velocity, 0\.5\.oct$/)
+    t = session
+    run(t) { MB::Sound::GraphIO.load(text, session: t); play }
+    got = Numo::SFloat.hstack(Array.new(200) { t.process_buffer[0].dup })
+    want, = played(code, -> { wire :cut, :gate, 1.oct; wire :cut, :velocity, 0.5.oct }, notes: CHORD, blocks: 200)
+    plain, = played(code, notes: CHORD, blocks: 200)
+    expect((got - want).abs.max).to be < 2e-4
+    expect((got - plain).abs.max).to be > 0.01
+  end
+
+  # Every library sound with a cutoff on its panel (the ones that can't would be
+  # named here with why; none are).  Before, 19 of 37 refused the wheel.
+  describe 'on a library sound' do
+    names = MB::Sound::L.inst.entries.select { |e| e.params.key?(:cutoff) }.map(&:name)
+    always = %i[acid breaks pulse_bass] # (one of each kind that refused)
+
+    it 'has sounds with a cutoff' do
+      expect(names.length).to be >= 37
+      expect(names).to include(*always, :house_bass)
+    end
+
+    def library(name, word = nil)
+      s = session
+      c = MB::Sound.events(*LINE, length: 1r, controls: { cc1: { points: [[0r, 1.0]] } }).loop
+      run(s) { track(:x, c, MB::Sound::L.inst[name]); bg :x; wire :'x/cutoff', word, -1.5.oct if word }
+      Numo::SFloat.hstack(Array.new(60) { s.process_buffer[0].dup })
+    end
+
+    def rms(x) = Math.sqrt((Numo::DFloat.cast(x)**2).mean)
+
+    SweepSample.rows(names, daily: 1, full: 8) do |name, i, tier|
+      tier = { swept: true } if always.include?(name)
+      it "moves #{name}'s cutoff by the wheel and the notes", **tier, render_budget: { seconds: 60, reason: 'an instrument played with and without its cables' } do
+        plain = library(name)
+        [:modwheel, *SweepSample.take(%i[velocity key gate], 1, i)].each do |word|
+          expect(rms(library(name, word) - plain) / rms(plain)).to be > 0.001, "#{word} doesn't move #{name}"
+        end
+      end
+    end
+  end
+end
