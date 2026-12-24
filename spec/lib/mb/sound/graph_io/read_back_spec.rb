@@ -67,6 +67,16 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     described_class.findings(path, held).map(&:to_s)
   end
 
+  # Runs the block without what live mode tells (a turn past a range).
+  def quietly
+    out, err = $stdout, $stderr
+    $stdout = $stderr = StringIO.new
+    yield
+  ensure
+    $stdout = out
+    $stderr = err
+  end
+
   def run_in(s, &block) = MB::Sound::Session.with_context(session: s, &block)
 
   it 'finds nothing in a set that comes back whole' do
@@ -177,6 +187,39 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     MB::Sound.live = false
   end
 
+  # Every library instrument and kit, and every genre's set, some of their
+  # numbers turned while they play.
+  # Known: a modeled kit's snare names a number otherwise as it loads
+  # (resonator[34] for resonate), and with it turned the track is lost.
+  it 'finds nothing in the library\'s instruments and genres with numbers turned' do
+    entries = MB::Sound::Library.index.entries.select { |e| %i[instrument kit].include?(e.kind) && e.name != :modeled } # (Known)
+    beat = "grid(16, kick: 'X...x...', snare: '....X...', hat: 'x.x.x.x.').loop"
+    sets = entries.map { |e| "track :lead, #{e.head_path}, #{e.kind == :kit ? beat : 'seq(C3, E3, C2, G2).n8.loop'}\nbg :lead" }.uniq + MB::Sound::Genre.names.map { |g| "genre(#{g.inspect}).setup" }
+    MB::Sound.live = true
+    lost = slow_tier(sets.sort_by(&:sum), keep: 3).filter_map { |code|
+      rng = Random.new(code.sum)
+      s = quietly { set(code) }
+      quietly {
+        run_in(s) {
+          s.knobs.each do |n, k|
+            spec = s.sound_spec(k) || k.spec
+            next if rng.rand < 0.5 || spec.choices?
+            MB::Sound.turn(n, spec.scale.value(rng.rand), smooth: 0)
+          rescue ArgumentError
+            next # (a number that takes no turn while it plays)
+          end
+        }
+        4.times { s.process_buffer }
+      }
+      found = read_back(s).grep_v(/'s (from|to) comes back/) # (a range made around the number the code has)
+      s.close
+      "#{code.lines.first.chomp}: #{found.first(3).join('; ')}" unless found.empty?
+    }
+    expect(lost).to eq([])
+  ensure
+    MB::Sound.live = false
+  end
+
   describe '.check' do
     around do |example|
       was = [described_class.console, MB::Sound.live?]
@@ -197,7 +240,7 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       path = saved(s)
       said = -> { described_class.check(:gig, path, s).wait }
       expect(&said).to output(/\Agig is saved, but loading it won't bring everything back:\n  snapshot :one doesn't come back\n  .*take\.save/).to_stderr
-      expect(&said).to output(/\Agig is saved; what loading it doesn't bring back is what it was at the last save \(1\)\n\z/).to_stderr
+      expect(&said).to output(/\Agig is saved; 1 thing still won't come back, as said at the last save\n\z/).to_stderr
     end
 
     it 'ends a check still running when another save comes' do

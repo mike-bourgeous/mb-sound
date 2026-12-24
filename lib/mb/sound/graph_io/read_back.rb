@@ -200,7 +200,7 @@ module MB
 
             news = ReadBack.news(@job[:path], @findings)
             if news.empty?
-              return warn "#{@name} is saved; what loading it doesn't bring back is what it was at the last save (#{@findings.length})"
+              return warn "#{@name} is saved; #{@findings.length == 1 ? '1 thing' : "#{@findings.length} things"} still won't come back, as said at the last save"
             end
             lines = news.first(SHOWN).map { |f| "  #{f}" }
             more = @findings.length - lines.length
@@ -283,6 +283,7 @@ module MB
               a, b = was[f], now[f]
               next if same?(a, b)
               next if kind == 'knob' && f == 'value' && (was['follows'] || now['follows']) # (said as what it follows)
+              next if f == 'definition' && a.nil? # (a voice the live kit hasn't built)
               next if f == 'on its way' || f == 'moves' || (was['moves'] && f == 'value')
               next found(kind, name, "#{label(kind, name)} was on its way to #{a}, and comes back #{shown(b, now)}", line(kind, name, f, a)) if was['on its way'] && f == 'value'
 
