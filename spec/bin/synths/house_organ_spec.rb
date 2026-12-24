@@ -63,6 +63,17 @@ RSpec.describe('bin/synths/house_organ.rb') do
     end
   end
 
+  it 'adds grit at the zero crossings, more with the amount, and none at 0' do
+    dry = organ(ORGAN_BASSLINE)
+    gritty = ->(amount) { render_patch(MB::Sound.organ_grit(MB::Sound::ArrayInput.new(data: [dry]), amount: amount), dry.length / 48000.0)[0] }
+    clean, some, more = [0.0, 0.1, 0.4].map { |a| gritty.(a) }
+    brights = [clean, some, more].map { |y| measures(dry, y)[1] }
+    expect(brights[0]).to be_within(0.5).of(measures(dry, dry)[1])
+    expect(brights[1]).to be > brights[0] + 3
+    expect(brights[2]).to be > brights[1] + 3
+    expect(lufs(some)).to be_within(0.5).of(lufs(dry))
+  end
+
   it 'reads every knob: turning one changes the sound' do
     plain = organ(ORGAN_BASSLINE)
     MB::Sound::HOUSE_ORGANS[:house_organ][:knobs].each do |knob, (default, range, _about)|
@@ -84,5 +95,9 @@ RSpec.describe('bin/synths/house_organ.rb') do
     short, long = [0.12, 0.4].map { |d| organ(note, perc_decay: d) }
     expect(sixth.(long, 0.05) - sixth.(short, 0.05)).to be > 4
     expect(sixth.(long, 0.7)).to be_within(0.2).of(sixth.(short, 0.7))
+    # (the overtone is the sixth harmonic alone: a twelfth sounds an octave higher)
+    spectrum = MB::Sound.real_fft(Numo::DFloat.cast((long - short)[4800...9600])).abs
+    peak = ->(hz) { bin = (hz / 10.0).round; spectrum[(bin - 2)..(bin + 2)].max }
+    expect(20 * Math.log10(peak.(1320) / peak.(660))).to be < -30
   end
 end

@@ -227,6 +227,8 @@ module MB::Sound
       [name, ['bin/synths/house_organ.rb', { drive: { value: value, range: range, description: about, **options } },
               ->(input, p) { organ_amp(input, name, drive: p[:drive]) }, { tags: amp[:tags] }]]
     },
+    organ_grit: ['bin/synths/house_organ.rb', { amount: %i[value range description].zip(ORGAN_GRIT[:amount]).to_h },
+                 ->(input, p) { organ_grit(input, amount: p[:amount]) }, { tags: ORGAN_GRIT[:tags] }],
   }.freeze
 
   # Rack presets (rack documents, racks R2): { name => [script, method,

@@ -73,6 +73,8 @@ module MB
           tags: %i[organ classic slow], about: 'A two-rotor organ cabinet at chorale (slow) speed (the defaults)'
         preset :whirl, speed: :fast, crossover: 800.0, horn: 1.0, drum: 1.0, doppler: 1.0, tremolo: 1.0, spread: 0.25, ramp: 1.0, mix: 1.0,
           tags: %i[organ fast], about: 'The same cabinet at tremolo (fast) speed'
+        preset :organ_whirl, speed: :fast, crossover: 800.0, horn: 1.0, drum: 1.0, doppler: 1.5, tremolo: 1.35, spread: 0.25, ramp: 1.0, mix: 1.0,
+          tags: %i[organ fast deep], about: 'The fast cabinet with deeper swings in pitch and level, for driven organs (doppler 2.2 and tremolo 1.7: deeper still)'
         preset :chorale, speed: :slow, crossover: 800.0, horn: 0.9, drum: 1.0, doppler: 0.6, tremolo: 0.5, spread: 0.4, ramp: 1.0, mix: 0.8,
           tags: %i[gentle subtle stereo], about: 'A gentle, wide slow rotation, a little dry mixed in, for pads and keys'
 

@@ -6,7 +6,8 @@
 # is the library's house_organ; the amps are the effects organ_glow,
 # organ_crunch, organ_growl, and organ_scream (bin/save_presets.rb saves
 # them all), each rougher and brighter than the one before, meant to go
-# before a rotary speaker.
+# before a rotary speaker (organ_whirl, a deep one).  organ_grit adds a
+# little edge at every zero crossing instead.
 #
 # Usage:
 #     bin/synths/house_organ.rb                                 # live MIDI
@@ -17,11 +18,11 @@
 #     bpm 124
 #     track :organ, seq([A2, C3, E3], rest, [G2, B2, D3], rest, [F2, A2, C3], rest, [G2, B2, D3], [A2, C3, E3]).n4.loop, L.inst.house_organ
 #     bg :organ
-#     fx :organ, [L.fx.organ_glow, L.fx.whirl]
+#     fx :organ, [L.fx.organ_glow, L.fx.organ_whirl]
 #     turn :"organ/bars", 0                             # the deep, hollow end
 #     turn :"organ/perc_decay", 0.4                     # a longer ping on every key
 #     turn :"organ/fx/drive", 2                         # more drive into the amp
-#     turn :"organ/fx/drive", 1; fx :organ, [L.fx.organ_scream, L.fx.whirl]   # (the knob keeps its place)
+#     turn :"organ/fx/drive", 1; fx :organ, [L.fx.organ_scream, L.fx.organ_whirl]   # (the knob keeps its place)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -37,7 +38,7 @@ module MB::Sound
       tags: %i[organ house keys drawbar],
       knobs: {
         bars: [1.0, 0.0..2.0, 'Drawbars: 0 deep and hollow, 1 full, 2 thin and bright (jazz), fading between them'],
-        perc: [1.0, 0.0..2.0, 'Level of the percussive overtone (harmonics 6 and 12) as a key goes down'],
+        perc: [1.0, 0.0..2.0, 'Level of the percussive overtone (the sixth harmonic) as a key goes down'],
         perc_decay: [0.12, 0.02..0.6, 'Seconds the percussive overtone takes to fall (0.4: a long ping)'],
         click: [0.8, 0.0..1.7, 'Key click'],
       },
@@ -61,7 +62,7 @@ module MB::Sound
       deep = o.chebyshev(h1: 1, h2: 0.06, h3: 0.28, h6: 0.23, h9: 0.02) * (1 - bars).aclip(0, 1)
       full = o.chebyshev(h1: 0.7, h2: 0.5, h3: 0.35, h6: 0.08, h9: 0.01) * (1 - (bars - 1).aabs).aclip(0, 1)
       jazz = o.chebyshev(h1: 0, h2: 0.5, h3: 0.4, h4: 0.18, h6: 0.35, h8: 0.01, h12: 0.12) * (bars - 1).aclip(0, 1)
-      ping = o.chebyshev(h1: 0, h6: 0.7, h12: 0.4) * v.env(0, perc_decay, 0, 0.01) * perc
+      ping = o.chebyshev(h6: 0.7) * v.env(0, perc_decay, 0, 0.01) * perc
       # (the click is a step 2 ms long, with more and more noise as it goes up)
       snap = v.env(0, 0.002, 0, 0.002) * 0.5 + noise.hp1(1000).lp4(3000) * v.env(0, 0.012, 0, 0.005) * click
       ((deep + full + jazz + ping) * v.amp_env(0.001, 0.01, 1, 0.012) + snap * click) * -7.db
@@ -124,9 +125,30 @@ module MB::Sound
     amp[:build].call(input, drive) * ORGAN_AMP_LEVELS.fetch(name).db
   end
 
-  # The description of +patch+ (the organ's or an amp's).
+  # The grit effect: +:amount+ is its knob, +:about+ and +:tags+ as the amps'.
+  ORGAN_GRIT = {
+    about: 'Grit for organs: a burst at every zero crossing, quiet under the clean sound; heard most on low notes',
+    tags: %i[grit distorted organ],
+    amount: [0.1, 0.0..0.4, 'How much of the grit is mixed in'],
+  }.freeze
+
+  # The grit's transfer curve: a bump that lifts what is near -60 dB to -20,
+  # so only the moments around each zero crossing change.
+  ORGAN_GRIT_CURVE = { -84.db => -84.db, -60.db => -20.db, -50.db => -50.db, 0.db => 0.db }.freeze
+
+  # dB off the input before the curve (and back after it): at an organ's own
+  # level a crossing passes the bump in about a sample.
+  ORGAN_GRIT_TRIM = 17.5
+
+  # +input+ with +amount+ (a number or a node) of the grit mixed in.
+  def self.organ_grit(input, amount: 0.1)
+    amount = amount.to_f.constant.named('amount') if amount.is_a?(Numeric)
+    (input * (-ORGAN_GRIT_TRIM).db).blend(amount) { |s| s.shape_db(ORGAN_GRIT_CURVE) } * ORGAN_GRIT_TRIM.db
+  end
+
+  # The description of +patch+ (the organ's or an effect's).
   def self.house_organ_description(patch = :house_organ)
-    (HOUSE_ORGANS[patch] || ORGAN_AMPS.fetch(patch))[:about]
+    (patch == :organ_grit ? ORGAN_GRIT : HOUSE_ORGANS[patch] || ORGAN_AMPS.fetch(patch))[:about]
   end
 
   # Where the sounds came from, for the documents' metadata.
@@ -143,7 +165,7 @@ module MB::Sound
       **HOUSE_ORGANS[:house_organ][:knobs].to_h { |n, (default, range, about)| [n, [default, Float, about, range]] },
     ) { |midi, p|
       organ = house_organ(midi, **HOUSE_ORGANS[:house_organ][:knobs].keys.to_h { |n| [n, p[n]] })
-      p.amp ? organ_amp(organ, :"organ_#{p.amp}", drive: p.drive).rotary(:whirl) : organ
+      p.amp ? organ_amp(organ, :"organ_#{p.amp}", drive: p.drive).rotary(:organ_whirl) : organ
     }
   end
 end
