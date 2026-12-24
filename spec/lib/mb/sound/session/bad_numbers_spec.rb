@@ -24,7 +24,7 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
     expect(&block).to output(/\A[^\n]*#{pattern}[^\n]*\n\z/).to_stderr
   end
 
-  power_hint = Regexp.escape("Its graph has `x ** 3.2`, and a negative x has no such power: write `x.aabs ** 3.2`, or `x * x.aabs ** 2.2` to keep x's sign.")
+  power_hint = Regexp.escape("Perhaps its `x ** 3.2`: a negative x has no such power.  `x.aabs ** 3.2` always has one, and `x * x.aabs ** 2.2` keeps x's sign.")
 
   it 'names the track once, keeps the others and a shared bus playing, and plays the track again when it is fixed' do
     in_session do
@@ -61,7 +61,7 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
       MB::Sound.bus(:verb) { |i| i**1.5 }
       MB::Sound.bg(:a, 100.hz.sine.at(0.2), send: { verb: 0.5 })
       one_warning('Bus :verb makes numbers.*, and everything else plays on.*`x \*\* 1.5`') { expect(mix(20).last.abs.max).to be > 0.15 }
-      one_warning('The master makes numbers.*: those blocks are silent\.  Its graph') do
+      one_warning('The master makes numbers.*: those blocks are silent\.  Perhaps its') do
         MB::Sound.master { |m| m**1.5 }
         mix(400) # (a bar)
       end
@@ -90,20 +90,73 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
 
   # What the messages say to write
   describe '.hint' do
-    it 'gives code that plays' do
-      x = -> { 100.hz.sine }
+    x = -> { 100.hz.sine }
+    hint = ->(g) { MB::Sound::Session::BadNumbers.hint(g.graph) }
+
+    # The code between backticks that a message says to write, all but the
+    # first (what the graph has).
+    advice = ->(text) { text.scan(/`([^`]+)`/).flatten.drop(1) }
+
+    it 'gives only code that plays, for any power, logarithm, or division' do
       [
-        -> { x.call.aabs**3.2 }, -> { s = x.call; s * s.aabs**2.2 }, -> { x.call.aclip(1e-6, nil).log }, -> { x.call / x.call.aclip(1e-3, nil) },
-      ].each { |g| expect(g.call.sample(4800).isfinite.all?).to eq(true) }
+        *[3.2, 1.5, 1.0001, 0.9, 0.5, 0.01, -0.01, -0.5, -1, -2, -3.2, -20.5].map { |e| x.call**e },
+        x.call**3.hz.lfo.at(0.5..2), x.call**3.hz.lfo.at(-2..2), x.call.aabs**3.hz.lfo.at(-2..2), x.call.aabs**-0.5,
+        x.call.log, x.call.log2, x.call.log10, x.call.aabs.log, x.call / x.call,
+      ].each do |g|
+        expect(g.sample(4800).isfinite.all?).to eq(false), "#{g} is finite"
+        code = advice.(hint.(g))
+        expect(code).not_to be_empty, "nothing to write for #{g}"
+        code.each do |ruby|
+          scope = TOPLEVEL_BINDING.dup
+          scope.local_variable_set(:x, x.call)
+          scope.local_variable_set(:y, 3.hz.lfo.at(-2..2))
+          out = scope.eval(ruby).sample(48000)
+          expect(out.isfinite.all?).to eq(true), "`#{ruby}` isn't finite"
+          expect(out.abs.max).to be > 0.01
+        end
+      end
     end
 
-    it 'names a power, a logarithm, or a division, and nothing it does not find' do
-      hint = ->(g) { described_class.hint(g.graph) }
-      expect(hint.(100.hz.sine**3.hz.lfo.at(1..2))).to include('`x.aabs ** y`')
-      expect(hint.(100.hz.sine.log)).to include('`x.aclip(1e-6, nil).log`')
-      expect(hint.(100.hz.sine / 3.hz.lfo)).to include('`x / y.aclip(1e-3, nil)`')
-      expect(hint.(100.hz.sine**2)).to start_with('Look for')
+    it 'words a power, a logarithm, or a division as a guess, and names nothing it does not find' do
+      expect(hint.(x.call**0.5)).to eq("Perhaps its `x ** 0.5`: a negative x has no such power.  `x.aabs ** 0.5` always has one, and `x * x.aabs.aclip(1e-6, nil) ** -0.5` keeps x's sign.")
+      expect(hint.(x.call**3.hz.lfo.at(1..2))).to start_with('Perhaps its `x ** y`').and include('`x.aabs.aclip(1e-3, nil) ** y`')
+      expect(hint.(x.call**-1)).to start_with('Perhaps its `x ** -1`')
+      expect(hint.(x.call.log)).to include('`x.aclip(1e-6, nil).log`')
+      expect(hint.(x.call / 3.hz.lfo)).to include('`x / y.aclip(0.1, nil)`')
+      expect(hint.(x.call**2)).to start_with('Look for')
       expect(hint.(10**(3.hz.lfo / 20))).to start_with('Look for')
+    end
+
+    it "blames a power only where its base can be negative, or 0 for a power below 0" do
+      expect(hint.((x.call.aabs**2.2).log)).to start_with('Perhaps its `x.log`')
+      expect(hint.((x.call.abs**2.2) / x.call)).to start_with('Perhaps its `x / y`')
+      expect(hint.((3.hz.lfo.at(0..1)**2.5) * (x.call / x.call))).to start_with('Perhaps its `x / y`')
+      expect(hint.(((x.call.aclip(0, nil) + 0.5)**0.5) / x.call)).to start_with('Perhaps its `x / y`')
+      expect(hint.((x.call * x.call.aabs)**0.5)).to start_with('Perhaps its `x ** 0.5`')
+      expect(hint.(x.call / (x.call.aabs + 0.1))).to start_with('Look for')
+      expect(hint.(x.call.aclip(0.1, 2)**-0.5)).to start_with('Look for')
+    end
+  end
+
+  describe '.bounds' do
+    it 'finds what a graph says about its values, and holds for what it plays' do
+      sine = -> { 100.hz.sine.at(1) }
+      {
+        sine.call.at(0..3) => [0, 3],
+        sine.call.aabs => [0, Float::INFINITY],
+        sine.call.clip(-0.5, 0.25) => [-0.5, 0.25],
+        sine.call * 0.5 + 2 => [1.5, 2.5],
+        2 - sine.call.aclip(0, 1) => [1, 2],
+        sine.call * -3 => [-3, 3],
+        MB::Sound::GraphNode::MapNode.at_numbers(sine.call, 1, 2) => [1, 2],
+        1234.hz.sine.fm_feedback(1).at(0..1) => [-Float::INFINITY, Float::INFINITY],
+        sine.call.lp1(500) => [-Float::INFINITY, Float::INFINITY],
+      }.each do |node, bounds|
+        expect(described_class.bounds(node)).to eq(bounds), "#{node}: #{described_class.bounds(node)}"
+        out = node.sample(4800)
+        expect(out.min).to be >= bounds[0] - 1e-6
+        expect(out.max).to be <= bounds[1] + 1e-6
+      end
     end
   end
 end
