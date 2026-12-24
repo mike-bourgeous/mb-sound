@@ -212,7 +212,7 @@ module MB
           wanted, lines = @lock.synchronize { [@wanted || [], @lines || {}].tap { @wanted = @lines = nil } }
           lines.each { |n, k| @session.share_knob(k, self) unless @table.key?(n) }
           @session.loose_knobs.each { |k|
-            next unless k.name.to_s.start_with?(prefix) && !k.of_track
+            next unless k.name.start_with?(prefix) && !k.of_track
             @session.own_knob(k, self) if k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
           }
           self
@@ -756,7 +756,10 @@ module MB
         # (:"lp4[0]/x" is :"lp4/x").  A family's first member keeps it
         # (:"band[0]/gain": the word alone is no path).
         def self.normal(path)
-          path.to_s.gsub(/([A-Za-z_]\w*)\[0\]/) { GraphNode::Declared.family_words.include?($1) ? $& : $1 }
+          path = path.to_s
+          return path unless path.include?('[0]')
+
+          path.gsub(/([A-Za-z_]\w*)\[0\]/) { GraphNode::Declared.family_words.include?($1) ? $& : $1 }
         end
 
         # [[knob, cable], ...] of its live cables.
@@ -781,7 +784,9 @@ module MB
         # numbers, and code printed from the graph names it alike (a chain
         # after them does count past a word only the new one has).  A synth
         # built inside another's voices is one synth, a copy in each voice.
-        def adopt(graph, waiting = [])
+        def adopt(graph, waiting = []) = Internal.one_trace { adopt_all(graph, waiting) }
+
+        def adopt_all(graph, waiting)
           roots = graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)
           roots = roots.select { |r| r.respond_to?(:sample) }
           order = roots.empty? ? [] : Container.walk(roots)
@@ -821,11 +826,16 @@ module MB
           legacy_paths!(keys, chain, after: true)
           note_old_withs(mine.map { |s| lanes.whole(s) }, chain, [*lanes.keys.values.flatten(1), *keys].map(&:first))
           adopt_lanes(lanes)
-          adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
+          unless chain.empty?
+            note_copies(keys, chain, lanes.synths.empty? ? routes : nil) if @inner
+            adopt_keyed(keys, replan: true, order: chain)
+          end
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
           self
         end
+
+        private :adopt_all
 
         # The Routes of the nodes +order+ (see #keys_for).
         def routes_of(order, **others) = Routes.new(order, **others) { |n| keyable?(n) }
@@ -882,7 +892,7 @@ module MB
             # (what the first voice found holds for the others: SharedLane)
             shared = SharedLane.new unless overriding?
             made = GraphNode::Tee.collect_branches {
-              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, idx, lane0, shared) }
+              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, idx, lane0, shared, routes: idx == 0 ? lanes.first_routes(synth) : nil) }
             }
             synth.built_branches(made)
           end
@@ -895,10 +905,12 @@ module MB
         # recorded calls in the same order).
         # +shared+ is the SharedLane of this synth's voices (nil: each looks
         # everything up).
-        def adopt_lane(synth, order, idx, lane0, shared = nil)
+        # +routes+ are the first lane's.
+        def adopt_lane(synth, order, idx, lane0, shared = nil, routes: nil)
           keys = shared&.nodes(order) { |n| keyable?(n) }
+          alike = !keys.nil?
           if keys.nil?
-            keys = keys_for(order)
+            keys = keys_for(order, routes || routes_of(order))
             shared&.first(order, keys)
           end
           unless keys.map { |n, _| n.class } == lane0.map(&:first)
@@ -910,6 +922,8 @@ module MB
             return
           end
           keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
+          # (the voices after the first have its copies)
+          note_copies(keys, order, routes) if @inner && !alike
           adopt_keyed(keys, replan: false, order: order, shared: shared)
           # (adopting gave a filter's plain input a strip with a level)
           strips = order.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
@@ -1105,6 +1119,10 @@ module MB
           a.respond_to?(:sample) && b.respond_to?(:sample)
         end
 
+        # { class => its word } (.word_of).
+        CLASS_WORDS = ObjectSpace::WeakKeyMap.new
+        private_constant :CLASS_WORDS
+
         # The class word of a declared node without a recorded call.
         def self.word_of(node)
           case node
@@ -1114,7 +1132,7 @@ module MB
           # (an anonymous class, a spec's or a script's own node: no name to
           # make a word of; every track's sums have wires named so since
           # live knobs M3b)
-          else (node.class.name || 'node').split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase
+          else CLASS_WORDS[node.class] ||= (node.class.name || 'node').split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase.freeze
           end
         end
 
@@ -1762,13 +1780,13 @@ module MB
           end
         end
 
-        # Adopts the keyed declared nodes (see #keys_for): first the nodes
+        # Adopts the keyed declared nodes (see #keys_for; #note_copies first:
+        # adoption adds nodes, a lone wire's level): first the nodes
         # that aren't map nodes, each parameter a map node drives naming
         # that chain's cells by its cable path; then map nodes no
         # parameter reached, by their own keys.
         def adopt_keyed(keys, replan:, order: nil, shared: nil)
           panel_readers(order) if order
-          note_copies(keys, order) if order && @inner # (first: adoption adds nodes, a lone wire's level)
           @loops = order&.grep(GraphNode::FeedbackLoop)
           done = {}.compare_by_identity
           split = per_channel(keys)
@@ -2711,7 +2729,7 @@ module MB
         def panel_scan
           prefix = "#{@name}/"
           @session.knobs.each_value do |k|
-            next unless k.name.to_s.start_with?(prefix)
+            next unless k.name.start_with?(prefix)
             next if k.cell && !k.cell.container.equal?(self)
             next if k.cell && k.cell.kind != :panel
             next if Arrangement::TrackKnobs.written_value(k).nil?

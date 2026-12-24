@@ -615,7 +615,7 @@ module MB
         # track +name+.
         def track_cables(name)
           prefix = "#{name}/"
-          knobs.each_value.flat_map { |k| k.cables.empty? || !k.name.to_s.start_with?(prefix) ? [] : k.cables.map { |cb| [k, cb] } }
+          knobs.each_value.with_object([]) { |k, list| k.cables.each { |cb| list << [k, cb] } if k.name.start_with?(prefix) }
         end
 
         # [[knob, cable, change], ...] of the `wire` lines on the knobs of track
@@ -638,9 +638,9 @@ module MB
         def prune_cable_voices(name)
           prefix = "#{name}/"
           # (and those of the set's and racks' knobs, which its voices may read)
-          shared = knobs.each_value.select { |k| k.sound.nil? }
-          waiting = knobs.each_value.flat_map { |k| k.name.to_s.start_with?(prefix) || k.sound.nil? ? k.waiting_cables : [] }
-          list = (track_cables(name).map(&:last) + shared.flat_map(&:cables) + waiting).uniq(&:__id__).select(&:member?)
+          list = []
+          knobs.each_value { |k| list.concat(k.cables, k.waiting_cables) if k.sound.nil? || k.name.start_with?(prefix) }
+          list = list.uniq(&:__id__).select(&:member?)
           return if list.empty?
 
           held = held_synths

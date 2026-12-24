@@ -140,8 +140,9 @@ module MB
 
           # Joins +parts+ into a name: join(:bass, :cutoff) is
           # :"bass/cutoff" (an Integer player name joins as its digits).
-          def join(*parts)
-            parts.join('/').to_sym
+          def join(first, *parts)
+            return :"#{first}/#{parts[0]}" if parts.length == 1 && !first.is_a?(Array) && !parts[0].is_a?(Array)
+            [first, *parts].join('/').to_sym
           end
 
           # The track whose monitor player +name+ is (:lead for

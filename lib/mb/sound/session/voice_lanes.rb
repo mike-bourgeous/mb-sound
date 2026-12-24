@@ -55,6 +55,10 @@ module MB
           # it.
           def whole(synth) = @whole[synth][0]
 
+          # The Routes of the first voice adopted, +synth+'s, by its own names;
+          # nil for a later synth, whose nodes may read ones changed since.
+          def first_routes(synth) = (routes(synth) if @keys.each_key.first.equal?(synth))
+
           # True for the one of its group whose first voice names them all.
           def first?(synth) = @group[synth][0].equal?(synth)
 
