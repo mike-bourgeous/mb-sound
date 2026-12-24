@@ -16,7 +16,11 @@ module MB
         # description:; the library's index words), and +meta:+ keys other
         # than those into the header's descriptive `meta: { ... }`.  Prints what happened; returns the path or nil.
         def save(name, graph, replace:, bump:, tags: nil, about: nil, **opts)
-          if (track = track_named(graph))
+          if (track = track_named(graph)) && TrackSound.own_code?(track)
+            # (a track of your own code, pasted from `ruby L.inst.acid` and
+            # changed: library-source-1)
+            return TrackSound.save_code(track, name, replace: replace, bump: bump, tags: tags, about: about, **opts)
+          elsif track
             unless tags.nil? && about.nil? && opts.empty?
               return MB::Sound.live_error(ArgumentError.new("#{replace ? 'save!' : 'save'} #{name.inspect}, #{track.inspect}: a track's sound keeps its instrument's tags and description; nothing was saved"))
             end

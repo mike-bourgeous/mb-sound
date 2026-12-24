@@ -409,6 +409,7 @@ module MB
         # Entry +entry+ in the building track (see .knob_for), or {}
         # outside a track's patch build.
         def entry_knobs(entry, names)
+          return names.filter_map { |n| (p = entry.params[n]) && [n, saved_number(p)] }.to_h if saving?
           track, session = current
           return {} unless track && session
           names.each_with_object({}) do |name, h|
@@ -449,7 +450,7 @@ module MB
         # track's build and for other kinds (generators' knobs are read by
         # their clips; kits by kind through Instrument.patch).
         def call_kwargs(entry, kwargs)
-          return kwargs unless entry.kind == :instrument && current
+          return kwargs unless entry.kind == :instrument && (current || saving?)
           names = entry_params(entry) or return kwargs
           free = names.reject { |n| kwargs.key?(n) }
           free.empty? ? kwargs : entry_knobs(entry, free).merge(kwargs)
@@ -485,15 +486,30 @@ module MB
         # {} outside a track's patch build.
         def params_for(doc, given)
           track, session = current
-          return {} unless track && session && !doc.params.empty?
+          return {} unless (saving? || (track && session)) && !doc.params.empty?
           decl = doc.declarations rescue (return {})
           doc.params.keys.each_with_object({}) do |name, h|
             next if given.key?(name)
             param = decl[name]
             next unless param.is_a?(MB::Sound::Param) && param.numeric?
-            k = knob_for(session, track, param)
+            k = saving? ? saved_number(param) : knob_for(session, track, param)
             h[name] = k if k
           end
+        end
+
+        # True while a track's own code builds to be saved
+        # (Library::TrackSound.save_code): what would be the track's knobs
+        # are numbers named after their params, which the document writes as
+        # its own `param` lines.
+        def saving? = !Session.context&.params_declared.nil?
+
+        # The number node for Param +decl+ while saving, at the track's value.
+        def saved_number(decl) = number_node(decl, Session.context.params_declared.call(decl))
+
+        # +value+ as the node a param outside a track is.
+        def number_node(decl, value)
+          v = value.to_f
+          (decl.unit ? v.constant(unit: decl.unit) : v.constant).named(decl.name.to_s)
         end
 
         # A named player's knobs for the graph documents in +nodes+ (bg

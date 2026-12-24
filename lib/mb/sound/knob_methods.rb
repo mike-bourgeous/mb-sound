@@ -183,8 +183,8 @@ module MB
         # sound otherwise)
         return k if k
 
-        number = MB::Sound::Param.magnitude(decl.default).to_f
-        (decl.unit ? number.constant(unit: decl.unit) : number.constant).named(name.to_s)
+        return Arrangement::TrackKnobs.saved_number(decl) if Arrangement::TrackKnobs.saving?
+        Arrangement::TrackKnobs.number_node(decl, MB::Sound::Param.magnitude(decl.default))
       end
 
       # COMPARE (live knobs M1a; the maintainer's word, 2026-12-18): the

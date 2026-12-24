@@ -177,7 +177,7 @@ module MB
           panel, inner = split(entry)
           unless panel.empty?
             free = panel.reject { |k, _| kwargs.key?(k) }
-            held = MB::Sound::Arrangement::TrackKnobs.current ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
+            held = MB::Sound::Arrangement::TrackKnobs.current || MB::Sound::Arrangement::TrackKnobs.saving? ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
             kwargs = free.merge(held).merge(kwargs)
           end
           unless inner.empty?

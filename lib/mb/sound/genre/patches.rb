@@ -69,8 +69,10 @@ module MB
         # weather, after bin/songs/tin_roof.rb's rain.)
         def rain(_source, level: 0.5, density: 70)
           side = -> {
+            # the wash: noise through a filter that wanders, and some hiss
             bed = MB::Sound.noise(:pink).filter(:bandpass, cutoff: MB::Sound.drift(0.31, range: 600..1700), quality: 0.9) * 0.35 +
               MB::Sound.noise.filter(:highpass, cutoff: 6500, quality: 0.5) * 0.03
+            # the drops: random clicks, each ringing at its own pitch
             drops = MB::Sound.dust(density, min_gap: 0.004)
             pitch = MB::Sound.noise.sample_hold(drops) * 450 + 3050
             gusts = MB::Sound.drift(0.07, range: 0.55..1.0)
@@ -128,7 +130,9 @@ module MB
         def house_bass(source, cutoff: 200, env: 2.5, resonance: 0.3, body: 0.7, decay: 1.n8.dotted, sustain: 0.25,
                        filter_decay: 0.12, filter_sustain: 0.08, level: 1.0)
           out = MB::Sound.synth(source, voices: 1) { |v|
+            # the filter opens env octaves on each note and falls back
             fenv = v.env(0.001, filter_decay, filter_sustain, 0.04, gm: false)
+            # the level, a little louder for harder notes
             amp = v.env(0.002, decay, sustain, 0.04, gm: false) * (v.velocity * 0.4 + 0.6)
             saw = v.hz.saw.lp4(2 ** (fenv * env) * cutoff, resonance: resonance)
             tone = body == 0 ? saw : saw + v.hz.sine * body
@@ -151,12 +155,14 @@ module MB
         def acid(source, cutoff: 300, reso: 0.6, env_mod: 3.0, glide: 0.06, drive: 1.5, gain: 3.0)
           old = Library::Former.old?
           out = MB::Sound.synth(source, voices: 1) { |v|
-            pitch = v.hz.glide(glide, legato: true)
-            acc = v.accent
-            meg = v.acid_env
+            pitch = v.hz.glide(glide, legato: true) # only slides (~A2) glide
+            acc = v.accent # 1 on accented notes (!A2)
+            meg = v.acid_env # opens the filter on each note, faster on accents
+            # accents in a row push the filter higher each time
             sweep = v.accent_sweep(meg, resonance: reso.respond_to?(:sample) ? 0.6 : reso)
             octaves = meg * (1 - acc * 0.5) * env_mod + sweep * (0.8 * 5.25)
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
+            # the level: a slow fall, held through slides
             veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).legato
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
             # The resonance opens with the note and shuts with its gate, in
@@ -183,10 +189,12 @@ module MB
         # noise and/or reverb, clashes with 808 kick").  Stereo.
         def roller(source, cutoff: 120, noise: 1.0, tone: 24, room: 0.35, level: 1.0)
           dry = MB::Sound.synth(source, voices: 1) { |v|
+            # the low end, and a tick of noise so small speakers hear the rhythm
             sub = (v.hz.sine * v.env(0.002, 0.14, 0.5, 0.04, gm: false)).filter(:lowpass, cutoff: cutoff, quality: 0.7)
             tick = MB::Sound.noise.filter(:bandpass, cutoff: v.freq * tone, quality: 1.4) * v.env(0.001, 0.05, 0, 0.03, gm: false)
             sub + tick * noise
           } * level
+          # only what is above 250 Hz goes to the room: the sub stays dry
           wet = dry.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:room, dry: 0, wet: room, output_channels: 2)
           leveled(:roller, MB::Sound.stereo(dry, dry) + wet)
         end
@@ -206,6 +214,7 @@ module MB
           threshold = 0.9 - 0.55 * drive
           out = MB::Sound.synth(source, voices: 1) { |v|
             pitch = v.hz.glide(0.035, legato: true)
+            # six saws, spread 0.32 semitones apart
             saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }
             lfo = 2 ** v.lfo(2.bars, shape: :sine, depth: 0.8)
             amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato

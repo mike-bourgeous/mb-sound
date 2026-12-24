@@ -801,6 +801,12 @@ module MB
       # player :a's graph too.  Other names raise with what they are, or
       # the names nearby.
       #
+      # A library entry prints as code that plays by itself, to paste and
+      # change into a sound of your own: `ruby L.inst.acid` is a `track
+      # :mine` with the sound's settings as `param` lines and its voice
+      # written out, `ruby L.fx.hall` an `fx :mine` with every setting
+      # (Library::Source).
+      #
       # Example (bin/sound.rb):
       #     s = 220.hz.saw.filter(:lowpass, cutoff: 800).softclip
       #     ruby s
@@ -812,6 +818,11 @@ module MB
       end
 
       private def print_ruby(graph, inputs, seeds)
+        return puts(Library::Source.text(graph)) if graph.is_a?(Library::Entry) || graph.is_a?(Library::Composed)
+        if graph.is_a?(Library::Heads::Query)
+          one = graph.entries.first
+          raise ArgumentError, "ruby prints one sound's code, and #{graph.path} is #{graph.entries.length}#{": ruby #{one.head_path}" if one} (#{graph.path} alone lists them)"
+        end
         if graph.is_a?(Symbol) || graph.is_a?(String)
           text = Named.text(graph, Session.existing, inputs: inputs, seeds: seeds)
           return puts(text) if text
