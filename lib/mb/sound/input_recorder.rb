@@ -1,0 +1,517 @@
+module MB
+  module Sound
+    # bin/record.rb's recorder (record-inputs-1, 2026-12-23; the maintainer:
+    # "record.rb would be really useful if it could choose a device and
+    # pause and resume recording to the same file"): every input of a sound
+    # card on a console-less tiled screen (a scrolling waveform and a meter
+    # each: UI::RecorderPanes), the ones to record armed with the cursor
+    # keys, and one file that pauses and resumes; or plain lines without a
+    # terminal or with ui: false.
+    #
+    #     MB::Sound::InputRecorder.new(device: 'USB').run                    # look first, arm, Space records
+    #     MB::Sound::InputRecorder.new('organ.flac', device: 'USB', arm: [5, 6]).run
+    #
+    # Inputs count from 1.  On JACK (and PipeWire's) they are the capture
+    # ports whose names contain +device+ (Jack.capture_ports), so one name
+    # can cover two sound cards; elsewhere the channels of one device.
+    #
+    # A pause fades out over FADE seconds and a resume fades in, so the
+    # joint doesn't click.  Files are written on a thread of their own, so a
+    # slow disk doesn't hold up the input.
+    class InputRecorder
+      # The actions the screen's keys send (UI::Keys::RECORDER_SCREEN; a
+      # spec checks the keymap binds no others).
+      ACTIONS = %i[quit help up down left right arm arm_pair record finish keep zoom_in zoom_out clear].freeze
+
+      # The most channels a .flac holds.
+      FLAC_CHANNELS = 8
+
+      # Bytes from which most programs misread a .wav (its sizes are 32
+      # bits); a .w64 has no such limit.
+      WAV_BYTES = 4_000_000_000
+
+      # Seconds of every input kept for #keep.
+      KEEP = 20
+
+      # Seconds of the fades at a pause and a resume.
+      FADE = 0.005
+
+      # Seconds of audio the input may hold while Ruby is busy.
+      LATENCY = 1.0
+
+      # Waveform columns per second, and how many are kept.
+      COLUMN_RATE = 24
+      COLUMNS = 2048
+
+      # Frames read at a time.
+      BLOCK = 800
+
+      # A file being written: +inputs+ are indexes from 0, +frames+ and
+      # +peak+ what was written so far, +pauses+ the seconds into the file
+      # where it was paused.
+      Take = Struct.new(:path, :out, :inputs, :frames, :peak, :pauses, :queue, :thread, :error, :warned, keyword_init: true)
+
+      # A finished file.
+      Written = Data.define(:path, :inputs, :seconds, :peak, :pauses) do
+        def clipped? = peak >= 0.999
+      end
+
+      # The names of the inputs +device+ matches (see #initialize): JACK's
+      # capture ports, or the other backends' devices.
+      def self.list_inputs(device = nil)
+        device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device
+        if DeviceOutput.backends.first == :jack
+          begin
+            Jack.open
+            return Jack.capture_ports(device)
+          rescue FastAudio::Error
+            nil # (no server: the other backends)
+          end
+        end
+        DeviceInput.devices.map { |d| d[:name] }.select { |n| device.nil? || n.downcase.include?(device.to_s.downcase) }
+      end
+
+      # The input numbers in +text+: "5,6" or "1-8,11".
+      def self.parse_inputs(text)
+        text.split(',').flat_map { |t|
+          m = t.strip.match(/\A(\d+)(?:-(\d+))?\z/) or
+            raise ScriptRunner::InputError, "--arm takes input numbers like 5,6 or 1-8 (got #{text.inspect})"
+          (m[1].to_i..(m[2] || m[1]).to_i).to_a
+        }
+      end
+
+      # Input names; the armed inputs (indexes from 0, rising); the input
+      # under the cursor; :ready, :recording, or :paused; files finished.
+      attr_reader :names, :armed, :cursor, :state, :files
+
+      # The waveforms' magnification in dB, and the current Take (or nil).
+      attr_reader :zoom_db, :take
+
+      # Inputs per column on the screen, for Left and Right (set by the
+      # inputs pane as it draws).
+      attr_accessor :per_column
+
+      # +file+: where to record, starting at once unless +paused+ (nil:
+      # wait for Space, and name files by input and time in +folder+).
+      # +device+: part of a device's or port's name (INPUT_DEVICE or DEVICE
+      # wins).  +arm+: inputs to record, from 1 (nil: the first two
+      # with a +file+, else none yet).
+      # +count+: how many channels to open where the backend doesn't say
+      # (not JACK).  +ui+: true, false, or :auto.  +source+: an opened
+      # input to read instead (specs).
+      def initialize(file = nil, device: nil, arm: nil, count: nil, paused: false, folder: '.', ui: :auto, source: nil,
+                     input: $stdin, output: $stdout, err: $stderr)
+        @file = file
+        @device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device
+        @count = count
+        @paused = paused
+        @folder = folder
+        @ui = ui
+        @source = source
+        @input = input
+        @output = output
+        @err = err
+        @wanted = arm
+        @ports = nil
+        @lock = Monitor.new
+        @state = :ready
+        @take = nil
+        @files = []
+        @cursor = 0
+        @zoom_db = 0
+        @per_column = nil
+        @resumed = @pausing = @quit = false
+        @tiles = nil
+        @seq = @frames = 0
+        @last = nil
+        @named = 0
+        @lost = 0
+        @names = @armed = [].freeze
+        @rate = 48000.0
+        @lo = @hi = @bin_lo = @bin_hi = @level = @hold = @ring = @meter = nil
+        @column = @bin_frames = 0
+        @kept = []
+        @kept_frames = 0
+      end
+
+      # True if this run draws a screen (see #initialize's +ui+).
+      def screen?
+        return @ui == true if @ui != :auto
+        @input.respond_to?(:tty?) && @input.tty? && @output.respond_to?(:tty?) && @output.tty? && ColorPolicy.animate?(@output)
+      end
+
+      # Records until q or Ctrl-C, on a screen or as plain lines.  Returns
+      # the finished files (Written).
+      def run
+        raise ScriptRunner::InputError, 'Without a screen, name a file to record (or --list the inputs)' if @file.nil? && !screen?
+        CtrlC.quits do
+          open_input
+          screen? ? run_screen : run_plain
+        end
+        @files
+      ensure
+        finish
+        @source&.close
+        @files.each { |f| @output.puts describe(f) }
+      end
+
+      # Opens the inputs and arms the ones asked for.  Returns self.
+      def open_input
+        @source ||= open_source
+        n = @source.channels
+        @rate = @source.sample_rate.to_f
+        ports = @source.respond_to?(:jack_ports) && @source.jack_ports ? @ports : nil
+        @names = (ports || Array.new(n) { |i| "input #{i + 1}" }).freeze
+        bad = (@wanted || []).reject { |i| i.between?(1, n) }
+        raise ScriptRunner::InputError, "Inputs go from 1 to #{n} (got #{bad.join(', ')})" unless bad.empty?
+
+        @lo = Array.new(n) { Array.new(COLUMNS, 0.0) }
+        @hi = Array.new(n) { Array.new(COLUMNS, 0.0) }
+        @bin_lo = Array.new(n, 0.0)
+        @bin_hi = Array.new(n, 0.0)
+        @level = Array.new(n, 0.0)
+        @hold = Array.new(n, 0.0)
+        @ring = UI::ScopeRing.new(n, UI::Feed::SCOPE_LENGTH)
+        arm_only(@wanted ? @wanted.map { |i| i - 1 } : @file ? [0, 1].first(n) : [])
+        @cursor = @armed.first || 0
+        check_room(@file) if @file
+        self
+      end
+
+      # Does +action+ (one of ACTIONS), as the screen's keys do.
+      def act(action)
+        case action
+        when :quit then @quit = true
+        when :help then @tiles&.key_help
+        when :up then move(-1)
+        when :down then move(1)
+        when :left then move(-(@per_column || 0))
+        when :right then move(@per_column || 0)
+        when :arm then toggle([@cursor])
+        when :arm_pair then toggle([@cursor / 2 * 2, @cursor / 2 * 2 + 1].select { |i| i < @names.length })
+        when :record then record
+        when :finish then finish or say('nothing is recording (Space records)', :warn)
+        when :keep then keep
+        when :zoom_in then @zoom_db = [@zoom_db + 6, 60].min
+        when :zoom_out then @zoom_db = [@zoom_db - 6, 0].max
+        when :clear then @lock.synchronize { @hold.fill(0.0) }
+        else raise ArgumentError, "Unknown action #{action.inspect} (#{ACTIONS.map(&:inspect).join(', ')})"
+        end
+        nil
+      end
+
+      # Arms all of +inputs+ (indexes from 0), or disarms them if they all
+      # are.  An open file keeps the inputs it started with.
+      def toggle(inputs)
+        return say('this file has its inputs; s finishes it, then arm others', :warn) if @take
+        arm_only((inputs - @armed).empty? ? @armed - inputs : @armed | inputs)
+      end
+
+      # Records the armed inputs, pauses, or resumes into the same file.
+      def record
+        case @state
+        when :ready then start
+        when :recording then @lock.synchronize { @pausing = true; @state = :paused }
+        when :paused then @lock.synchronize { @resumed = !@pausing; @pausing = false; @state = :recording }
+        end
+      end
+
+      # Finishes the file, so the next #record starts another.  Returns the
+      # Written (nil if none was open).
+      def finish
+        t = @lock.synchronize do
+          x = @take
+          @take = nil
+          @state = :ready
+          @pausing = @resumed = false
+          x
+        end
+        close_take(t) if t
+      end
+
+      # Writes the last KEEP seconds of the armed inputs, heard whether or
+      # not they were being recorded, to a file of its own.
+      def keep
+        inputs, blocks = @lock.synchronize { [@take&.inputs || @armed, @kept.dup] }
+        return say('nothing heard yet', :warn) if blocks.empty?
+        t = open_take(auto_path(inputs, 'kept'), inputs) or return
+        blocks.each { |b| put(t, inputs.map { |i| b[i] }) }
+        close_take(t)
+      end
+
+      # One block of every input (an Array of Numo::SFloat), from the loop
+      # that reads them.
+      def push(data)
+        n = data[0].length
+        return self if n == 0
+        @lock.synchronize do
+          measure(data, n)
+          @kept << data
+          @kept_frames += n
+          @kept_frames -= @kept.shift[0].length while @kept_frames - @kept[0][0].length > KEEP * @rate
+          write_take(data) if @take
+        end
+        self
+      end
+
+      # [level, held peak] of input +i+ (0..1).
+      def level(i) = @lock.synchronize { [@level[i], @hold[i]] }
+
+      # The last +count+ waveform columns of input +i+, oldest first: [low,
+      # high], or nil before the start.
+      def columns(i, count)
+        @lock.synchronize do
+          from = @column - count
+          lo = @lo[i]
+          hi = @hi[i]
+          Array.new(count) { |k| (at = from + k) < 0 || count - k > COLUMNS ? nil : [lo[at % COLUMNS], hi[at % COLUMNS]] }
+        end
+      end
+
+      # Seconds in the current file.
+      def seconds = (t = @take) ? t.frames / @rate : 0.0
+
+      # What #record would write to, for the screen.
+      def next_name = File.basename(@file && @named == 0 ? @file : next_path(@armed))
+
+      # A UI::Snapshot of the armed inputs (the screen's scope, spectrum,
+      # and meters); nil before the first block.
+      def snapshot
+        @lock.synchronize do
+          return @last if @frames == 0
+          all = @ring.to_a
+          @seq += 1
+          @last = UI::Snapshot.fake(
+            seq: @seq, time: MB::U.clock_now, frame: @frames, playing: true, bar: nil, sample_rate: @rate, buffer_size: BLOCK,
+            master: @meter&.take, scope: @armed.map { |i| all[i] }
+          )
+        end
+      end
+
+      private
+
+      def open_source
+        return NullInput.new(channels: @count || 2, sample_rate: 48000) if Internal.detect_input(@device) == :null
+
+        if DeviceOutput.backends.first == :jack
+          @ports = begin
+            Jack.open
+            Jack.capture_ports(@device)
+          rescue FastAudio::Error
+            nil # (no server: the other backends)
+          end
+          if @ports
+            raise ScriptRunner::InputError, "No input's name contains #{@device.inspect} (--list shows them)" if @ports.empty?
+            return DeviceInput.new(channels: @ports.length, device: @ports, latency: LATENCY)
+          end
+        end
+
+        DeviceInput.new(channels: @count || [2, *@wanted].max, device: @device, latency: LATENCY)
+      end
+
+      def run_plain
+        start
+        @output.puts "Recording #{list(@armed)} to #{@take.path} (Ctrl-C stops)" if @take
+        read_block until @quit || @take.nil?
+      end
+
+      def run_screen
+        UI.warm_up
+        TerminalInfo.query!
+        on_action = ->(a) { act(a.name) if ACTIONS.include?(a.name) }
+        on_key = ->(k) { act(:quit) if k == :interrupt }
+        start if @file && !@paused
+        @tiles = UI::Tiles.new(
+          layout: UI.show_layouts.fetch(:record), repl: :none, session: nil, panes: UI.panes.merge(UI::RecorderPanes.for(self)),
+          source: method(:snapshot), play_keys: UI::Keys::RECORDER_SCREEN, on_action: on_action, on_key: on_key,
+          probe: @input.tty?, input: @input, output: @output
+        )
+        UI.instance_variable_set(:@tiles, @tiles) # (UI.screen: warnings go to its messages pane)
+        out = $stdout
+        $stdout = UI::Messages::Writer.new(UI.messages, out)
+        @tiles.start
+        read_block until @quit
+      ensure
+        $stdout = out if out
+        UI.off if @tiles
+        @tiles = nil
+      end
+
+      def read_block
+        push(@source.read(BLOCK).map { |c| Numo::SFloat.cast(c) })
+        lost = @source.respond_to?(:stats) ? @source.stats[:skipped].to_i : 0
+        return if lost <= @lost
+        say("#{lost - @lost} samples of input were lost (Ruby was busy for over #{LATENCY} s)", :bad)
+        @lost = lost
+      end
+
+      def measure(data, n)
+        @ring.write(data)
+        @meter&.process(@armed.map { |i| data[i] })
+        fall = 0.1**(n / @rate * 4) # (20 dB in a quarter second)
+        data.each_with_index do |c, i|
+          lo, hi = c.minmax
+          @bin_lo[i] = lo if lo < @bin_lo[i]
+          @bin_hi[i] = hi if hi > @bin_hi[i]
+          a = -lo > hi ? -lo : hi
+          l = @level[i] * fall
+          @level[i] = a > l ? a : l
+          @hold[i] = a if a > @hold[i]
+        end
+        @frames += n
+        @bin_frames += n
+        return if @bin_frames < @rate / COLUMN_RATE
+
+        at = @column % COLUMNS
+        data.length.times do |i|
+          @lo[i][at] = @bin_lo[i]
+          @hi[i][at] = @bin_hi[i]
+        end
+        @bin_lo.fill(0.0)
+        @bin_hi.fill(0.0)
+        @column += 1
+        @bin_frames = 0
+      end
+
+      # Writes a block of the current take, fading at a pause and a resume.
+      def write_take(data)
+        return if @state == :paused && !@pausing
+
+        d = @take.inputs.map { |i| data[i] }
+        n = [(FADE * @rate).round, d[0].length].min
+        ramp = (Numo::SFloat.new(n).seq + 1) / n if @pausing || @resumed
+        if @pausing
+          d = d.map { |c| c[0...n] * (1 - ramp) }
+          @pausing = false
+          put(@take, d)
+          @take.pauses << @take.frames / @rate
+        else
+          d = d.map { |c| c = c.dup; c[0...n] = c[0...n] * ramp; c } if @resumed
+          @resumed = false
+          put(@take, d)
+        end
+
+        return if @take.warned || File.extname(@take.path).downcase != '.wav' || @take.frames * 4 * d.length < WAV_BYTES * 0.95
+        @take.warned = true
+        say('this .wav is near 4 GB, where most programs stop reading: s finishes it (a .w64 has no limit)', :bad)
+      end
+
+      # Adds +data+ to +take+'s file, on its writing thread.
+      def put(take, data)
+        take.frames += data[0].length
+        data.each { |c| (a = c.abs.max) > take.peak and take.peak = a }
+        take.queue << data
+      end
+
+      def start
+        return say('no input is armed (Enter arms one, p a pair)', :warn) if @armed.empty?
+        path = @file && @named == 0 ? @file : next_path(@armed)
+        check_room(path)
+        t = open_take(path, @armed) or return
+        @named += 1
+        @lock.synchronize { @take = t; @state = :recording }
+        nil
+      rescue ScriptRunner::InputError => e
+        raise unless @tiles
+        say(e.message, :warn)
+      end
+
+      def open_take(path, inputs)
+        out = MB::Sound.file_output(path, sample_rate: @rate, channels: inputs.length, overwrite: path == @file)
+        t = Take.new(path: path, out: out, inputs: inputs, frames: 0, peak: 0.0, pauses: [], queue: Queue.new)
+        t.thread = Thread.new do
+          while (d = t.queue.pop)
+            next if t.error
+            begin
+              out.write(d)
+            rescue StandardError => e
+              t.error = e
+              say("writing #{path} failed: #{e.message}", :bad)
+            end
+          end
+        end
+        t.thread.name = 'recorder file'
+        t
+      end
+
+      def close_take(take)
+        take.queue << nil
+        take.thread.join
+        begin
+          take.out.close
+        rescue StandardError => e
+          take.error ||= e
+        end
+        if take.error
+          @err.puts "Writing #{take.path} failed: #{take.error.message}" unless @tiles
+          say("writing #{take.path} failed: #{take.error.message}", :bad)
+          return nil
+        end
+        f = Written.new(path: take.path, inputs: take.inputs, seconds: take.frames / @rate, peak: take.peak, pauses: take.pauses.freeze)
+        @files << f
+        say(describe(f), f.clipped? ? :bad : :ok)
+        f
+      end
+
+      def describe(f)
+        joints = f.pauses.empty? ? '' : ", paused at #{f.pauses.map { |s| format('%.1f', s) }.join(', ')} s"
+        "#{f.path}: #{list(f.inputs)}, #{format('%.1f', f.seconds)} s, peak #{UI::Panes.db(f.peak > 0 ? 20 * Math.log10(f.peak) : -Float::INFINITY)} dB" \
+          "#{' (clipped)' if f.clipped?}#{joints}"
+      end
+
+      def list(inputs) = "input#{'s' unless inputs.length == 1} #{inputs.map { |i| i + 1 }.join(', ')}"
+
+      def move(by)
+        to = @cursor + by
+        @cursor = to if to.between?(0, @names.length - 1)
+      end
+
+      def arm_only(inputs)
+        @lock.synchronize do
+          @armed = inputs.uniq.sort.freeze
+          @meter = @armed.empty? ? nil : UI::MasterMeter.new(@armed.length, @rate)
+        end
+        nil
+      end
+
+      # Refuses a file that can't hold the armed inputs.
+      def check_room(path)
+        return unless File.extname(path).downcase == '.flac' && @armed.length > FLAC_CHANNELS
+        raise ScriptRunner::InputError, "a .flac holds #{FLAC_CHANNELS} channels at most (#{@armed.length} are armed): name a .wav or .w64"
+      end
+
+      # The next file's name: the given one numbered, else by input and time.
+      def next_path(inputs)
+        return auto_path(inputs) unless @file
+        ext = File.extname(@file)
+        unused(@file.delete_suffix(ext), ext, first: 2)
+      end
+
+      def auto_path(inputs, tag = nil)
+        numbers = inputs.map { |i| i + 1 }
+        # (a run of inputs by its ends: in_1-16)
+        text = numbers.length > 2 && numbers.last - numbers.first == numbers.length - 1 ? "#{numbers.first}-#{numbers.last}" : numbers.join('-')
+        folder = @file ? File.dirname(@file) : @folder
+        name = ['in', text, tag, Time.now.strftime('%Y%m%d_%H%M%S')].compact.join('_')
+        unused(folder == '.' ? name : File.join(folder, name), inputs.length > FLAC_CHANNELS ? '.w64' : '.flac')
+      end
+
+      def unused(base, ext, first: nil)
+        n = first || 1
+        path = first ? "#{base}_#{n}#{ext}" : "#{base}#{ext}"
+        path = "#{base}_#{n += 1}#{ext}" while File.exist?(path)
+        path
+      end
+
+      # Tells the screen's status line, or a terminal without one.
+      def say(text, role = :text)
+        if @tiles
+          @tiles.say(text, role)
+        elsif %i[warn bad].include?(role)
+          @err.puts text
+        end
+        nil
+      end
+    end
+  end
+end

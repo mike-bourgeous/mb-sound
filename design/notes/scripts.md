@@ -13,7 +13,7 @@ Plain song files start with `require 'mb/sound/dsl'`: the console's commands at 
 - Shebang `#!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby` (`spec/bin/shebang_spec.rb`); plain song files `require 'mb/sound/dsl'`.
 - Errors: full traces by default; `MB_SOUND_SHORT_ERRORS=1` (persona rooms) prints the file's own line and a summary (`ErrorFormat.script_text`), `MB_SOUND_TRACE=1` the whole trace again (below).
 - New scripts go in the smoke tables (`spec/bin/script_smoke_spec.rb`, `bundle exec rspec --tag smoke`); code `lib/mb/sound/script_runner.rb`.
-- `bin/play.rb a.flac tune.mod b.mid` (`MB::Sound::Player`, terminal_ui.md "The player screen"): screens by type, Space/Left/Right/Up/Down/-/+/n/p/q, plain lines with `--no-ui` or without a terminal; `bin/record.rb out.flac` shows the input on a `:vis` band.
+- `bin/play.rb a.flac tune.mod b.mid` (`MB::Sound::Player`, terminal_ui.md "The player screen"): screens by type, Space/Left/Right/Up/Down/-/+/n/p/q, plain lines with `--no-ui` or without a terminal; `bin/record.rb [-d NAME] [-a 5,6] [file]` (`MB::Sound::InputRecorder`, terminal_ui.md "The recorder screen"): every input of a sound card, armed ones recorded, pause and resume into one file.
 
 ## Intent
 

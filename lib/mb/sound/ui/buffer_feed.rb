@@ -3,8 +3,7 @@ module MB
     module UI
       # Snapshots of audio that isn't a Session's mix, for a band's meters
       # and scope (play-ui-1: the old cursor-up text meters, MB::Sound::Meter,
-      # gave way to the UI's meters everywhere): bin/record.rb's input and
-      # what a PlotOutput writes.  The audio thread #push-es each buffer
+      # gave way to the UI's meters everywhere): what a PlotOutput writes.  The audio thread #push-es each buffer
       # (MasterMeter and ScopeRing, as a Session's UI::Feed keeps them); the
       # painter takes #snapshot (a Band's +source:+).  Peaks between frames
       # are never missed.

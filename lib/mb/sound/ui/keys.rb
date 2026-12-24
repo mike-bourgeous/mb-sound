@@ -184,6 +184,27 @@ module MB
           doc 'Ctrl-]', 'NAV (zoom a pane, ...)'
         end
 
+        # bin/record.rb's screen (MB::Sound::InputRecorder acts on them:
+        # InputRecorder::ACTIONS).
+        RECORDER_SCREEN = Keymap.new(:recorder_screen) do
+          group 'Recorder'
+          on ' ', :record, help: 'record or pause (resuming into the same file)'
+          on 's', :finish, help: 'finish the file (Space then starts another)'
+          on :enter, :arm, help: 'arm (or disarm) this input'
+          on 'p', :arm_pair, help: 'arm the pair (1-2, 3-4, ...), or disarm it'
+          on :up, :up, help: 'move', label: 'Arrows'
+          on :down, :down, help: 'move', label: 'Arrows'
+          on :left, :left, help: 'move', label: 'Arrows'
+          on :right, :right, help: 'move', label: 'Arrows'
+          on 'k', :keep, help: 'keep the last 20 s (of the armed inputs, recorded or not)'
+          on ['+', '='], :zoom_in, help: 'zoom the waveforms', label: '- +'
+          on ['-', '_'], :zoom_out, help: 'zoom the waveforms', label: '- +'
+          on 'c', :clear, help: 'clear the held peaks'
+          on ['q', 'Q', :escape], :quit, help: 'quit (also Ctrl-C; an open file is finished)', label: 'q Esc'
+          on '?', :help, help: 'these keys'
+          doc 'Ctrl-]', 'NAV (zoom a pane, ...)'
+        end
+
         # A screen's status-line hints from its keymap ("q Esc quit  Space
         # pause ..."): the first words of each help line.
         # Kept per keymap until its bindings change (the status line reads
