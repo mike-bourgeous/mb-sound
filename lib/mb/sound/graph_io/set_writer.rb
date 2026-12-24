@@ -274,10 +274,9 @@ module MB
         # (another track's filter on `knob(:"lead/lp4/cutoff")`, a send's
         # level): they stay as knobs of the set, at their values.
         def lost_knob_lines(text)
-          return [] if @left_out.empty?
           code = text.reject { |l| l.start_with?('#') }.join("\n")
-          @session.knobs.select { |n, _| left_out?(n) && n.to_s.include?('/') && names?(code, n) }.flat_map { |n, k|
-            @warnings << "#{n.inspect} is a knob of track #{Session::Name[n].parts.first.to_sym.inspect}, which is left out: what reads it keeps it, at the value it had"
+          @session.knobs.select { |n, _| left_out?(n) && (n.to_s.include?('/') || @session.on_send?(n)) && names?(code, n) }.flat_map { |n, k|
+            @warnings << "#{n.inspect} is a knob of #{@session.whose(n).inspect}, which isn't in the set: what reads it keeps it, at the value it had"
             Writer.instance_method(:knob_lines).bind_call(self, @lit, k)
           }
         end
@@ -294,9 +293,9 @@ module MB
         def left_out?(name)
           return false unless name.is_a?(Symbol)
           nm = Session::Name[name]
-          return true if nm.send_to && !(sends_from?(nm.whose) && @session.bus_definitions.key?(nm.send_to))
+          return !(sends_from?(nm.whose) && @session.bus_definitions.key?(nm.send_to)) if @session.on_send?(nm)
           return false if @left_out.empty?
-          @left_out.key?(name) || @left_out.key?(nm.whose)
+          @left_out.key?(name) || @left_out.key?(nm.owner)
         end
 
         # True if the text has the track or bus +name+.
@@ -560,7 +559,7 @@ module MB
             }
           }
           feeds + @session.coming_mutes.map { |from, bus| Session::Name.send_knob(from, bus) }
-                .reject { |n| left_out?(n) || (only && Session::Name[n].whose != only) }.map { |n| "mute #{n.inspect}" }
+                .reject { |n| left_out?(n) || (only && @session.whose(n) != only) }.map { |n| "mute #{n.inspect}" }
         end
 
         # Track +name+'s level and pan as its line's options (format 21,
@@ -803,7 +802,7 @@ module MB
         def wired(before, after, above: 0, only: nil, clocks: [])
           return before + after if cables.empty?
 
-          mine = ->(row) { only.nil? || row.to == only || Session::Name[row.to].whose == only }
+          mine = ->(row) { only.nil? || row.to == only || @session.whose(row.to) == only }
           taken = [*@used, *@knobs.keys]
           wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
           header = @knobs.each_value.reject { |k| k.cable_amount && default_amount?(k) }.map { |k| k.name.inspect }
@@ -868,7 +867,7 @@ module MB
         def follow_lines(only: nil)
           links = saved_links(only)
           lines = @knobs.each_value.flat_map { |k|
-            next [] if only && Session::Name[k.name].whose != only
+            next [] if only && @session.whose(k.name) != only
             node, map = k.follow_source
             next [] unless node
 
@@ -911,7 +910,7 @@ module MB
         # too, which have no knob line at their definitions.
         def saved_links(only)
           @session.knobs.filter_map { |n, k|
-            next if left_out?(n) || (only && Session::Name[n].whose != only)
+            next if left_out?(n) || (only && @session.whose(n) != only)
             lead, = @session.link_of(k) || next
             next k if !left_out?(lead.name) && leads_by_name?(lead)
 
@@ -935,7 +934,7 @@ module MB
         def control_lines(only: nil)
           return [] unless @session.respond_to?(:controls)
           @session.controls.bindings.filter_map { |b|
-            next if (only && Session::Name[b.target].whose != only) || left_out?(b.target.to_sym)
+            next if (only && @session.whose(b.target) != only) || left_out?(b.target.to_sym)
             b.to_ruby
           }
         end
@@ -1279,7 +1278,7 @@ module MB
 
         # Section +s+ without the knob values of tracks left out.
         def kept_knobs(s)
-          return s if @left_out.empty? || s.knobs.none? { |k, _| left_out?(k) }
+          return s if s.knobs.none? { |k, _| left_out?(k) }
           s.with(knobs: s.knobs.reject { |k, _| left_out?(k) })
         end
 
@@ -1289,7 +1288,7 @@ module MB
 
           # (in the set's Session: section knob values of its tracks print as
           # track hashes, Form.knob_options)
-          text = Session.with_context_fields(session: @session) { @left_out.empty? ? f.to_ruby : Form.new(sections: f.sections.transform_values { |s| kept_knobs(s) }, order: f.order, phrase_fills: f.phrase_fills).to_ruby }
+          text = Session.with_context_fields(session: @session) { f.sections.each_value.none? { |s| s.knobs.any? { |k, _| left_out?(k) } } ? f.to_ruby : Form.new(sections: f.sections.transform_values { |s| kept_knobs(s) }, order: f.order, phrase_fills: f.phrase_fills).to_ruby }
           @problems << "the flow has a goto Proc (code), which set documents can't hold" if text.include?('->(f)')
           text.lines(chomp: true)
         end

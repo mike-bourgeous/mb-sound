@@ -670,6 +670,9 @@ module MB
           # (an entry of a build that is gone keeps its knob)
           k = nil unless k && @session.knob_named(k.name).equal?(k)
           return k if k
+          # (a scene's or section's, typed or in a take, from before format 44)
+          k = @session.knob_named(Name.join(@name, path.to_s.delete_prefix("#{@name}/"))) if path.to_s.match?(PlayerWords::ANY)
+          return k if k
           why = @lock.synchronize { @offs[relative(path)] } or return nil
           raise ArgumentError, "#{Name.join(@name, relative(path)).inspect} doesn't turn as the code wrote it: #{why}"
         end

@@ -318,7 +318,9 @@ module MB
 
         # Whose this is: the track, player, bus, or rack that a set needs for a
         # line about it to mean something.  The #owner, but of a send and what
-        # is on it (:"keys>verb", :"keys>verb/lfo") the sender, :keys.
+        # is on it (:"keys>verb", :"keys>verb/lfo") the sender, :keys.  Only a
+        # Session knows a send from a track someone called :"a>b"
+        # (Session::Rows#whose).
         def whose
           first = @symbol.is_a?(Symbol) ? @parts.first : nil
           first&.include?('>') ? first[/\A[^>]*/].to_sym : @owner
