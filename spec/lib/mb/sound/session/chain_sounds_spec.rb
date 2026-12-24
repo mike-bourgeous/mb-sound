@@ -345,6 +345,18 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
     end
   end
 
+  # (it named the level of what goes in `lp4/input/new.level`, by the input the
+  # writer builds the block with, and left that knob in the set)
+  it 'makes no knob as it saves a bus or a master whose first effect is a filter' do
+    play
+    line { master { |m| m.lp4(9000) } }
+    run(130)
+    before = s.knobs.keys
+    MB::Sound::GraphIO.dump(s.arrangement)
+    expect(s.knobs.keys - before).to eq([])
+    expect(before).to include(:"verb/lp4/input/mix_source.level", :"master/lp4/input/mix_source.level")
+  end
+
   it 'prints a bus and the master as the lines that play them as they are' do
     play
     line { master { |m| m.softclip(0.5, 0.9) }; turn :"verb/reverb/decay", 2; turn :"master/softclip/limit", 0.8 }

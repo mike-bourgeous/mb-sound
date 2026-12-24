@@ -2421,7 +2421,9 @@ module MB
           return Name[k.name].parts.last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
           # (made by `new` where a loaded set reads the bus first)
           return word_of(n) if n.is_a?(GraphNode::BusTap)
-          return 'mix_source' if n.is_a?(GraphNode::MixSource::Channel) # (what a bus or the master is given)
+          # (what a bus or the master is given; a save builds its block with one
+          # of its own)
+          return 'mix_source' if n.is_a?(GraphNode::MixSource::Channel) || n.is_a?(GraphNode::MixSource)
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = PlayerWords.call_word(n) if !old && PlayerWords::OLD.include?(w)
