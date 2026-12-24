@@ -131,7 +131,7 @@ RSpec.describe('sends and buses in a saved set', :aggregate_failures) do
     run(s) { track(:r, seq(MB::Sound::C3).n4.loop) { |c| c.tone.sine * knob(:'k>verb') * c.amp_env } }
     s.process_buffer
     text = nil
-    expect { text = dump(s, without: :k) }.to output(/k>verb.*isn't in the set/).to_stderr
+    expect { text = dump(s, without: :k) }.to output(/k>verb.*track :k, which is left out/).to_stderr
     expect(text).to match(/^knob :"k>verb"/)
     expect(load(text).arrangement.tracks.keys).to eq(%i[o r])
   end

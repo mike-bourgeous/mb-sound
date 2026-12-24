@@ -275,7 +275,9 @@ module MB
         def lost_knob_lines(text)
           code = text.reject { |l| l.start_with?('#') }.join("\n")
           @session.knobs.select { |n, _| left_out?(n) && (n.to_s.include?('/') || @session.on_send?(n)) && names?(code, n) }.flat_map { |n, k|
-            @warnings << "#{n.inspect} is a knob of #{@session.whose(n).inspect}, which isn't in the set: what reads it keeps it, at the value it had"
+            whose = @session.whose(n)
+            whose = @left_out.key?(whose) ? "track #{whose.inspect}, which is left out" : "#{whose.inspect}, which isn't in the set"
+            @warnings << "#{n.inspect} is a knob of #{whose}: what reads it keeps it, at the value it had"
             Writer.instance_method(:knob_lines).bind_call(self, @lit, k)
           }
         end
