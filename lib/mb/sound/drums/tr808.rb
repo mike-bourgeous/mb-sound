@@ -269,9 +269,13 @@ module MB
           # kit's: named alike in every scene, #kit_part, and the others keep it
           # when one's tune becomes a knob; a bank for one is that voice's)
           shared_tune, sharing = %i[closed_hat open_hat cymbal].map(&metal_tune).grep(Numeric).tally.max_by(&:last)
+          # (the drums there for the keys alone have a bank of their own: a bank
+          # with one reader rests between its hits, one with more runs on, so a
+          # lone hat would sound other than in a kit of the drums its clip plays)
+          keys_only = Session::Hands.building&.for_keys.to_a.dup
           metal_for = ->(voice_key) {
             tune = metal_tune.(voice_key)
-            tune.is_a?(Numeric) ? (banks[tune.to_f] ||= metal(tune).tap { |m| m.kit_part = KIT_PARTS[0] if sharing > 1 && tune == shared_tune }) : nil
+            tune.is_a?(Numeric) ? (banks[[tune.to_f, keys_only.include?(voice_key)]] ||= metal(tune).tap { |m| m.kit_part = KIT_PARTS[0] if sharing > 1 && tune == shared_tune }) : nil
           }
 
           # The open hat's choke reads the closed hat's notes through its own
