@@ -79,6 +79,8 @@ module MemcheckSelection
     'spec/lib/mb/sound/graph_node/filter_bank_spec.rb', # FastFilter.filter_bank (bands, pans, serial, normalize) against its mirror
     'spec/lib/mb/sound/graph_node/phaser_spec.rb',   # FastFilter.phaser through Phaser
     'spec/lib/mb/sound/graph_node/frequency_shifter_spec.rb', # FastFilter.freq_shift through FrequencyShifter, against its mirror
+    'spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb', # FastDelay.pitch_shift through PitchShifter, against its mirror
+    'spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb', # FastDelay.spectral_shift, against its mirror
     'spec/lib/mb/sound/graph_node/resonator_spec.rb', # FastResonator.ping
     'spec/lib/mb/sound/graph_node/decimator_spec.rb', # FastLofi.decimate through Decimator
     'spec/lib/mb/sound/graph_node/dither_spec.rb',   # FastLofi.crush, FastClip.shape_dither through the dithered quantizers

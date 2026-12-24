@@ -788,7 +788,8 @@ module GraphSweep
           # (frozen half the time: the hold and limiter; another bass cut; reverb-shift-2)
           c.sig.reverb(:room, shift: 3, freeze: c.mod(0.5, 1.5), shift_low_cut: 200) +
           # (the always-on low cut under a modulated room; reverb-shift-3)
-          c.sig.reverb(room_size: 0.2, decay: 0.4, mod: :lush, low_cut: 90, freeze: c.mod(0, 1))
+          c.sig.reverb(room_size: 0.2, decay: 0.4, mod: :lush, low_cut: 90, input_low_cut: 150, freeze: c.mod(0, 1)) +
+          c.sig.reverb(:room, shimmer: c.mod(0, 1), shimmer_mode: :spectral)
       }],
       ['reverb gain nodes (live mix, wet, dry, level, predelay; delays-2)', ->(c) {
         c.stereo_sig.reverb(:room, mix: c.mod(0, 1), level: c.mod(0.5, 1), predelay: c.mod(0.0005, 0.002)).mixdown + c.sig.reverb(:room, wet: c.mod(0, 1), dry: c.mod(0.2, 1))
@@ -843,6 +844,15 @@ module GraphSweep
           c.sig.shifted(300) { |s| s.phaser(:barberpole, rate: 3) } +
           c.sig.freq_shift(MB::Sound.channels(200, 260), back: c.mod(150, 250, 2), mix: c.mod(0, 1, 3)) { |s| s.lp1(3000) }.mixdown +
           c.stereo_sig.shifted(c.mod(50, 400, 2)) { |s| s.flanger(:steel) }.mixdown
+      }],
+      ['pitch_shift (PitchShifter: up, down, through zero, live mix, linked and per-channel stereo)', ->(c) {
+        c.sig.pitch_shift(7) + c.sig.pitch_shift(-12, window: 0.02) + c.sig.pitch_shift(c.mod(-9, 9, 3), mix: c.mod(0, 1, 2)) +
+          c.stereo_sig.pitch_shift(c.mod(-24, 24, 40)).mixdown + c.stereo_sig.pitch_shift(MB::Sound.channels(-0.1, 3.0)).mixdown +
+          (c.sig * c.notes.amp_env(0.001, 0.004, 0.2, 0.003)).pitch_shift(12)
+      }],
+      ['pitch_shift by spectra (PitchShifter: mode :spectral and :voice, moving, live mix, linked stereo)', ->(c) {
+        c.sig.pitch_shift(7, mode: :spectral) + c.sig.pitch_shift(c.mod(-9, 9, 3), mode: :voice, mix: c.mod(0, 1, 2)) +
+          c.stereo_sig.pitch_shift(c.mod(-24, 24, 40), mode: :spectral, window: 0.043).mixdown
       }],
 
       # Dynamics

@@ -426,7 +426,9 @@ module MB
         shifted tails hold; presets :spin, :rise, :fall.  `low_cut: true`
         (80 Hz) stops a modulated reverb's lows swelling; `mod: :lush`,
         `:chorus`, and `:seasick` have it built in (`low_cut: false`
-        takes it out).  Convolution
+        takes it out).  Drums into a reverb: `input_low_cut: true` keeps
+        the bass under 150 Hz out of it (add `low_cut: true` with a shift).
+        Convolution
         with impulse responses (`sig.ir('hall.wav')`, alias of `convolve`, zero
         latency, wet -10 dB; `reverb_match('hall.wav')` fits the FDN to one).
 
@@ -481,6 +483,17 @@ module MB
         hz, 2 hz, ...): `freq_shift(30, dc_block: true)` highpasses the
         sound at 5 Hz first (`dc_block: 20` at 20 Hz).
 
+        A pitch shifter (`pitch_shift(semitones)`) keeps the harmonics in
+        tune instead: 7 is a fifth up, -12 an octave down, `-0.1` ten cents.
+        It works on any sound, chords and drums included; hits play once,
+        12 ms late (a roll of one sample faster than 42 ms changes speed).  A node or a knob moves it (`5.hz.lfo.at(-0.3..0.3)`
+        is vibrato on anything), `mix:` crossfades with the sound itself,
+        and `lead + lead.pitch_shift(7)` keeps the lead on time.  A longer
+        `window:` (0.05 s, up to 0.1) smooths low chords; a shorter one
+        follows closer.  For pads and chords `mode: :spectral` moves each
+        partial on its own (51 ms late), and `mode: :voice` also keeps
+        the vowel, so a singer sings another note instead of shrinking.
+
         `tremolo` swings the level along an LFO shape or a drawn cycle
         (`shape: [[0, 1], [0.25, -1], [1, -1]]`), tempo-synced or in Hz,
         with its depth in dB; `stereo_phase: 0.5` makes it an auto-pan.
@@ -502,7 +515,7 @@ module MB
         of the aliasing (`crush(bits: 8, dither: 0.5)`).  The hiss
         stops with the sound.
       TEXT
-      dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :freq_shift, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :crush, :quantize, :ease, :oversample, :ring
+      dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :freq_shift, :pitch_shift, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :crush, :quantize, :ease, :oversample, :ring
       note :delays, :feedback_loops, :reverbs, :chorus, :phaser, :modulation
       see :dynamics, :mixing
       example 'a dotted-eighth echo' do
@@ -537,6 +550,18 @@ module MB
       end
       example 'a pad shifted down 150 Hz: metallic' do
         bg :try, (110.hz.saw + 165.hz.saw).at(-20.db).freq_shift(-150)
+      end
+      example 'a lead with a fifth above it' do
+        lead = seq(A3, C4, E4, D4, G4, E4, D4, B3).n8.loop
+        sound = lead.tone.saw.at(-20.db).lp4(2500) * lead.amp_env
+        bg :try, sound + sound.pitch_shift(7).at(-3.db)
+      end
+      example 'a chord diving an octave and coming back' do
+        bg :try, (A2.saw + C3.saw + E3.saw).at(-26.db).lp4(1800).pitch_shift(4.bars.lfo.at(-12..0))
+      end
+      example 'chords with their octave floating over them' do
+        pad = (A2.saw + E3.saw + C4.saw).at(-26.db).lp4(1500)
+        bg :try, pad.pitch_shift(12, mode: :spectral, mix: 0.4)
       end
       example 'a barber-pole phaser between two frequency shifters, the shift sweeping' do
         bg :try, (110.hz.saw + 165.hz.saw).at(-20.db).freq_shift(0.05.hz.lfo.at(100..600)) { |s| s.phaser(:barberpole) }

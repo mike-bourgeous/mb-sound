@@ -81,6 +81,7 @@ module MB
             'GraphNode::RotarySettings' => [%i[speed mix], %i[horn drum]],
             'GraphNode::FrequencyShifter' => [%i[mix], %i[hz]],
             'GraphNode::FreqShiftSettings' => [%i[mix], %i[hz]],
+            'GraphNode::PitchShifter' => [%i[mix], %i[semitones]],
 
             'GraphNode::DynamicsSettings::Compress' => GATE, 'GraphNode::DynamicsSettings::Expand' => GATE, 'GraphNode::DynamicsSettings::NoiseGate' => GATE,
             'GraphNode::DynamicsSettings::Compand' => GATE,

@@ -260,7 +260,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(values.flat_map(&:first).minmax).to all(be_between(-1, 1))
     end
 
-    it 'swings gently with :chorus and wide with :seasick, and keeps :lofi\'s wobble (reverb-swap-1)' do
+    it 'swings gently with :chorus and wide with :seasick, and keeps :lofi\'s wobble (reverb-verdicts-1)' do
       m = described_class::MODULATION
       expect(m[:chorus]).to include(depth: 0.0004, rate: 1.5)
       expect(m[:seasick]).to include(depth: 0.015, rate: 0.6)
@@ -576,7 +576,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       [
         '220.hz.saw.reverb(:hall, shift: 15..25)', '220.hz.saw.reverb(:hall, shift: -25..-15, diffusion_shift: -2..2)', '220.hz.saw.reverb(:hall, shift: 2.5.hz..5.hz)',
         '220.hz.saw.reverb(:hall, shift: [2, -2])', '220.hz.saw.reverb(:hall, shift: [20], diffusion_shift: [3, 0, -1.5])',
-        '220.hz.saw.reverb(:hall, shift: [0.2.hz.lfo.at(-3..3), -2])', '220.hz.saw.reverb(:hall, low_cut: true)',
+        '220.hz.saw.reverb(:hall, shift: [0.2.hz.lfo.at(-3..3), -2])', '220.hz.saw.reverb(:hall, low_cut: true)', '220.hz.saw.reverb(:hall, input_low_cut: true)',
       ].each do |code|
         node = MB::Sound.instance_eval(code)
         expect(node.to_ruby.strip).to end_with(code)
@@ -661,10 +661,141 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect { cfg.(low_cut: -1) }.to raise_error(ArgumentError, /low_cut/)
     end
 
+    it 'keeps the bass out of the reverb with input_low_cut:, the dry sound untouched (reverb-verdicts-1)' do
+      drums = -> { MB::Sound.with_seed(1) { MB::Sound.noise(seed: 3).at(0.1) + 55.hz.at(0.3) }.until(0.3) }
+      room = { room_size: 0.1, decay: 0.5, mod: :seasick, seed: 2, extra_time: 0.5 }
+      all = ->(node, block) { SpecBuffers.join(Array.new(40_000 / block) { node.sample(block)&.dup }.compact) }
+      # (the form he picked, before the option)
+      by_hand = drums.().filter(:highpass, cutoff: 150, quality: 0.7).reverb(**room, dry: 0, wet: 1)
+      cut = drums.().reverb(**room, input_low_cut: true, dry: 0, wet: 1)
+      ref = all.(by_hand, 800)
+      wet = all.(cut, 800)
+      expect(wet.length).to eq(ref.length)
+      # (up to the input's end, where the hand-made filter stops instead of
+      # ringing into the silence)
+      expect((wet - ref)[0...14_400].abs.max).to be < 1e-6
+      expect(ref[0...14_400].abs.max).to be > 0.01
+      expect(all.(drums.().reverb(**room, input_low_cut: 150.hz, dry: 0, wet: 1), 125)).to eq(wet)
+      expect(all.(drums.().reverb(**room, input_low_cut: true, dry: 1, wet: 0), 800)).to eq(all.(drums.().reverb(**room, dry: 1, wet: 0), 800))
+      expect(all.(drums.().reverb(**room, input_low_cut: false), 800)).to eq(all.(drums.().reverb(**room), 800))
+      # (past Nyquist it stops short of it, as low_cut: does)
+      expect(drums.().reverb(:hall, input_low_cut: 30_000, dry: 0).input_cuts[0].sample(800).abs.max).to be_between(1e-4, 0.1)
+      expect { drums.().reverb(:hall, input_low_cut: -1) }.to raise_error(ArgumentError, /input_low_cut/)
+    end
+
+    it 'keeps a kick\'s bass and the loop\'s rumble down with both cuts at every form of shift (reverb-verdicts-1)' do
+      low = ->(**o) {
+        kicks = 55.hz.at(0.5).adsr(0.001, 0.2, 0, 0.05, hold: 0.25).and_then(MB::Sound.silence(0.25))
+        rev = kicks.reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, dry: 0, wet: 1, extra_time: 3, **o)
+        x = Numo::DFloat.cast(SpecBuffers.join(Array.new(150) { rev.sample(800).dup }))
+        [band_db(x, 20, 120), band_db(x, 10, 45)]
+      }
+      [2, -4..4, [1, -3, 2, -4, 3, -1, 4, -2], [2, -2], 15..25, -25..-15].each do |shift|
+        bass, rumble = low.(shift: shift).zip(low.(shift: shift, low_cut: true, input_low_cut: true)).map { |bare, cut| bare - cut }
+        expect(bass).to be > 12, "#{shift.inspect}: #{bass}"
+        expect(rumble).to be > 12, "#{shift.inspect}: #{rumble}"
+      end
+    end
+
+    it 'keeps its state across a rebuild with input_low_cut: at another cutoff, and starts fresh when the cut comes or goes' do
+      rev = ->(v) { 100.hz.at(0.5).reverb(:hall, input_low_cut: v) }
+      a = rev.(150)
+      a.sample(800)
+      b = rev.(200)
+      expect(b.carry_fits?(a)).to be(true)
+      state = a.input_cuts[0].base_filter
+      b.carry_adopt(a)
+      expect(b.input_cuts[0].base_filter).to equal(state)
+      expect(b.sample(800).abs.max).to be > 0
+      expect(rev.(false).carry_fits?(a)).to be(false)
+      expect(a.carry_fits?(rev.(false))).to be(false)
+    end
+
     it 'lists shift nodes as sources' do
       lfo = 0.2.hz.lfo.at(0..3)
       rev = 0.constant.reverb(:hall, shift: lfo)
       expect(rev.sources.keys).to include(:shift)
+    end
+  end
+
+  describe 'shimmer_mode: :spectral (reverb-shimmer-1)' do
+    let(:room) { { mod: false, seed: 3, dry: 0, wet: 1, extra_time: 0 } }
+
+    def band_db(x, lo, hi)
+      n = x.length
+      p = Numo::Pocketfft.rfft(x * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(n).seq * 2 * Math::PI / n))).abs**2
+      10 * Math.log10(p[(lo * n / 48000.0).ceil..(hi * n / 48000.0).floor].sum / n / n + 1e-20)
+    end
+
+    def rendered(node, seconds, block = 800)
+      Numo::DFloat.cast(SpecBuffers.join(Array.new((seconds * 48000 / block).to_i) { node.sample(block).dup }))
+    end
+
+    it 'plays the octaves in tune, where the grains play the notes beside them' do
+      level = ->(hz, **o) {
+        x = rendered(337.hz.at(0.1).reverb(:shimmer, **room, **o), 4)[96_000..]
+        [band_db(x, hz * 2 - 3, hz * 2 + 3), band_db(x, hz * 2 - 25, hz * 2 - 10)]
+      }
+      note, beside = level.(337, shimmer_mode: :spectral, shimmer: 0.7)
+      expect(note).to be > beside + 25
+      note, beside = level.(337)
+      expect(note).to be < beside - 10
+    end
+
+    it 'is silent about octaves at 0 and takes a node for the amount, the same samples as its number at any buffer size' do
+      rev = ->(**o) { 220.hz.saw.at(0.1).reverb(:shimmer, **room, **o) }
+      expect(rendered(rev.(shimmer: 0, shimmer_mode: :spectral), 0.5)).to eq(rendered(rev.(shimmer: 0), 0.5))
+      ref = rendered(rev.(shimmer: 0.5, shimmer_mode: :spectral), 1.5)
+      moved = rev.(shimmer: 0.5.constant, shimmer_mode: :spectral)
+      expect(moved.sources.keys).to include(:shimmer)
+      expect((rendered(moved, 1.5) - ref).abs.max).to be < 1e-5
+      expect((rendered(rev.(shimmer: 0.5, shimmer_mode: :spectral), 1.5, 125) - ref).abs.max).to be < 1e-5
+      expect((ref - rendered(rev.(shimmer: 0), 1.5)).abs.max).to be > 1e-3
+    end
+
+    it 'ends on the sample where the reverb without a shimmer ends, mono and stereo' do
+      [->(s) { s }, ->(s) { s.stereo }].each do |form|
+        lengths = [{ shimmer: 0 }, { shimmer: 0.5, shimmer_mode: :spectral }].map { |o|
+          out = form.(220.hz.at(0.1).until(0.31)).reverb(:shimmer, **room, extra_time: 0.123, **o)
+          total = 0
+          while (b = out.outputs.map { |c| c.sample(800) }[0]) && !b.empty?
+            total += b.length
+          end
+          total
+        }
+        expect(lengths[1]).to eq(lengths[0])
+      end
+    end
+
+    it 'keeps its sound across a rebuild, and prints and loads as written' do
+      rev = -> { stereo = 220.hz.at(0.1).stereo; stereo.reverb(:hall, shimmer: 0.5, shimmer_mode: :spectral) }
+      owner = ->(r) { r.outputs[0].sources[:reverb] }
+      play = ->(r) { r.outputs.map { |c| c.sample(800).dup } }
+      a = rev.()
+      steady = rev.()
+      60.times { play.(a); play.(steady) }
+      b = rev.()
+      # (the oscillator goes on too, as Session::Carry's snapshot does)
+      play_silent = ->(r) { 60.times { r.outputs.each { |c| c.sample(800) } } }
+      expect(owner.(b).shimmer_nodes.length).to eq(8) # (two inputs, two shifts, a shifter and a delay each)
+      expect(owner.(b).carry_fits?(owner.(a))).to be(true)
+      # (a shimmer added keeps the tail; one taken away starts over)
+      plain = -> { 220.hz.at(0.1).stereo.reverb(:hall) }
+      expect(owner.(plain.()).carry_fits?(owner.(a))).to be(false)
+      ringing = plain.()
+      60.times { play.(ringing) }
+      added = rev.()
+      expect(owner.(added).carry_fits?(owner.(ringing))).to be(true)
+      owner.(added).carry_adopt(owner.(ringing))
+      expect(owner.(added).network.position).to eq(48_000)
+      play_silent.(b) # (its input at the old one's place)
+      owner.(b).carry_adopt(owner.(a))
+      play.(b).zip(play.(steady)).each { |x, y| expect((x - y).abs.max).to be < 1e-5 }
+      code = '220.hz.saw.reverb(:shimmer, shimmer: 0.7, shimmer_mode: :spectral)'
+      expect(MB::Sound.instance_eval(code).to_ruby.strip).to end_with(code)
+      expect { 0.constant.reverb(:shimmer, shimmer_mode: :spectral, shimmer_pitch: 30) }.to raise_error(ArgumentError, /24 semitones/)
+      expect(0.constant.reverb(:shimmer, shimmer_mode: :spectral, shimmer_pitch: 19).shimmer_nodes.length).to eq(2) # (38 is past the shifter: one copy)
+      expect { 0.constant.reverb(:shimmer, shimmer_mode: :tape) }.to raise_error(ArgumentError, /shimmer mode/)
     end
   end
 

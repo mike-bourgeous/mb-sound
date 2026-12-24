@@ -1800,7 +1800,9 @@
       ],
       "fast_delay": [
         "FastDelay.network",
-        "FastDelay.read"
+        "FastDelay.pitch_shift",
+        "FastDelay.read",
+        "FastDelay.spectral_shift"
       ],
       "fast_dynamics": [
         "FastDynamics.compand",
@@ -3052,6 +3054,8 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
+        "FastWavetable.half_means",
+        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -3291,6 +3295,66 @@
         "FastWavetable.harmonic_spectra",
         "FastWavetable.shape"
       ]
+    },
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb": {
+      "fast_arithmetic": [
+        "FastArithmetic.add_at",
+        "FastArithmetic.circular_read",
+        "FastArithmetic.circular_write",
+        "FastArithmetic.copy",
+        "FastArithmetic.fill_range",
+        "FastArithmetic.knob_ramp",
+        "FastArithmetic.mix",
+        "FastArithmetic.product",
+        "FastArithmetic.scale",
+        "FastArithmetic.wet_dry"
+      ],
+      "fast_delay": [
+        "FastDelay.pitch_shift",
+        "FastDelay.read"
+      ],
+      "fast_filter": [
+        "FastFilter.diode_ladder",
+        "FastFilter.four_pole",
+        "FastFilter.svf"
+      ],
+      "fast_plan": [
+        "FastPlan.gather_params",
+        "FastPlan.run"
+      ],
+      "fast_recipe": [
+        "FastRecipe.frame_binding"
+      ],
+      "fast_resample": [
+        "FastResample#initialize",
+        "FastResample#lookup_converter",
+        "FastResample#read",
+        "FastResample#setup_converter_type"
+      ],
+      "fast_sound": [
+        "FastSound.matrix_mix",
+        "FastSound.oscillate"
+      ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb": {
+      "fast_delay": [
+        "FastDelay.spectral_shift"
+      ],
+      "fast_sound": [
+        "FastSound.oscillate"
+      ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
     }
   },
   "structure": {
@@ -3435,13 +3499,19 @@
       "includes": [
         "ext/mb/sound/include/mb_biquad.h",
         "ext/mb/sound/include/mb_delay_interp.h",
-        "ext/mb/sound/include/mb_ext_helpers.h"
+        "ext/mb/sound/include/mb_ext_helpers.h",
+        "ext/mb/sound/include/mb_fft.h",
+        "ext/mb/sound/include/mb_pitch_shift.h",
+        "ext/mb/sound/include/mb_spectral_shift.h"
       ],
       "depend": {
         "fast_delay.o": [
           "ext/mb/sound/include/mb_biquad.h",
           "ext/mb/sound/include/mb_delay_interp.h",
-          "ext/mb/sound/include/mb_ext_helpers.h"
+          "ext/mb/sound/include/mb_ext_helpers.h",
+          "ext/mb/sound/include/mb_fft.h",
+          "ext/mb/sound/include/mb_pitch_shift.h",
+          "ext/mb/sound/include/mb_spectral_shift.h"
         ]
       }
     },
