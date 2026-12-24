@@ -43,10 +43,12 @@ module MB
         state
       end
 
-      # True if every value of +buf+ (a float NArray) is finite.
+      # True if every value of +buf+ (an NArray) is finite.
       def all?(buf)
         r = Kernels.all_finite(buf)
-        r.nil? ? buf.empty? || buf.isfinite.all? : r
+        return r unless r.nil?
+
+        buf.empty? || !buf.respond_to?(:isfinite) || buf.isfinite.all? # (integers have none)
       end
 
       # +buf+ (a float NArray) itself if every value is finite, else a copy

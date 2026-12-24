@@ -22,6 +22,9 @@ RSpec.describe(MB::Sound::Finite) do
     good = Numo::SFloat[1, 2].freeze
     expect(described_class.clean(good)).to equal(good)
 
+    whole = Numo::Int32[1, 2]
+    expect(described_class.clean(whole)).to equal(whole)
+
     bad = Numo::SFloat[1, nan, -inf].freeze
     expect(described_class.clean(bad)).to eq(Numo::SFloat[1, 0, 0])
     expect(bad[1]).to be_nan
