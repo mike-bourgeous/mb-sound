@@ -297,14 +297,19 @@ module MB
         # interpolation reach, so nothing can recirculate (see
         # Filter::Delay#sleep_ready?).
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
-        # network +old+ has as many lines, and taps reading the same lines,
-        # smoothed alike, the same way (tap times and gains may differ).
+        # network +old+ has as many lines, the same ones with an input (a
+        # ping-pong's second has none, a dual delay's does), and taps reading
+        # the same lines, smoothed alike, the same way (tap times and gains may
+        # differ).
         def carry_fits?(old)
           ol = old.instance_variable_get(:@lines)
-          old.class == self.class && old.interpolation == @interpolation && ol.length == @lines.length && old.taps.length == @taps.length &&
+          old.class == self.class && old.interpolation == @interpolation && ol.length == @lines.length && old.fed_lines == fed_lines && old.taps.length == @taps.length &&
             old.taps.zip(@taps).all? { |a, b| a.line == b.line && a.smoothing == b.smoothing } &&
             old.filters.map(&:length) == @filters.map(&:length)
         end
+
+        # For each line, true if it has an input.
+        def fed_lines = @inputs.map { |i| !i.nil? }
 
         # Takes over network +old+'s lines, its taps' read states and
         # smoothers, and its ring-out; the old one gets this one's fresh

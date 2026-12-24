@@ -2025,12 +2025,12 @@ module MB
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
               voices = carry.matched == carry.stateful
-              Carry.apply(carry, give_back: voices)
+              Carry.apply(carry, give_back: voices, failed: carry_failed(name))
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
               fade = voices ? nil : choke_bars
             else
-              Carry.apply(carry)
+              Carry.apply(carry, failed: carry_failed(name))
               carried_from.handed = true
               # (else the declick crossfade: the nodes that start fresh)
               fade = carry.full? ? nil : declick_bars
@@ -2783,6 +2783,17 @@ module MB
         retire(p)
         raise if @raise_errors
         player_failed(p, e)
+      end
+
+      # Reports a node of player +name+ whose state didn't go over to its
+      # rebuilt graph (Carry.apply's +failed+): it starts fresh, and the sound
+      # goes on.  Nil with raise_errors:, which raises.
+      def carry_failed(name)
+        return nil if @raise_errors
+
+        ->(e, node) {
+          warn "Player #{name.inspect}: #{node} started fresh, as its state didn't carry over: #{e.class}: #{e.message}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
+        }
       end
 
       # Says that player +p+ stopped with error +e+, how to play it again,

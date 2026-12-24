@@ -56,7 +56,9 @@ module MB
         # graph's nodes with running state no new node took (an effect the
         # rebuild took out or replaced: a track's `fx` swap, library-2), so
         # the swap spills them (they ring out) rather than cut them off.
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :old_input, :sleepers) do
+        # +fresh+ has the new nodes' own snapshots, for one whose restore
+        # raises (.apply).
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :old_input, :sleepers, :fresh) do
           # True if every stateful node of the new graph has a partner,
           # none holds uncarried memory, and every old node with state was
           # taken (the swap can cut instead of crossfading or spilling).
@@ -175,6 +177,12 @@ module MB
             end
           end
 
+          # State goes over only between nodes that say it fits (#carry_fits?).
+          # One copied that doesn't (a smoother where a highpass was) starts
+          # fresh as if it had no partner, under a crossfade; one that adopts
+          # is +unfit+, below.
+          pairs = pairs.select { |o, n| adopt?(n) || fits?(o, n) }
+
           stateful = all.select { |x| stateful?(x) }
           in_all = stateful.to_h { |x| [x.__id__, true] }
 
@@ -195,8 +203,10 @@ module MB
           left = old_all.count { |x| !taken[x.__id__] && (stateful?(x) || uncarried?(x)) && !notes_side?(x) }
 
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: synths.freeze, stateful: stateful.length,
-                   matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] },
-                   uncarried: all.count { |x| uncarried?(x) } + unfit.length, left: left, old_input: old_input, sleepers: sleepers.freeze)
+                   # (one that a changed setting moves crossfades, as a fresh one)
+                   matched: (pairs + adopts + unfit).count { |o, x| in_all[x.__id__] && !shift(o, x) },
+                   uncarried: all.count { |x| uncarried?(x) } + unfit.length, left: left, old_input: old_input, sleepers: sleepers.freeze,
+                   fresh: pairs.to_h { |_, n| [n, n.plan_snapshot] }.compare_by_identity)
         end
 
         # Every node of graph +roots+, once, with the owners of multi-output
@@ -244,14 +254,19 @@ module MB
           t.snapshot? || t.adopt?
         end
 
+        # How far a changed setting moves the state +n+ takes from +o+
+        # (Tone#carry_shift), or nil.
+        def shift(o, n) = n.is_a?(Tone) && o.is_a?(Tone) ? n.carry_shift(o) : nil
+
         # True if +node+ takes over its partner's state holders (NodeTraits'
         # carry :adopt).
         def adopt?(node)
           NodeTraits.of(node).adopt?
         end
 
-        # True if +old+'s running state fits adopting node +new+ (its
-        # #carry_fits?, if it has one; else the same class).
+        # True if +old+'s running state fits node +new+: its #carry_fits?, if
+        # it has one (nodes whose state has another form with other settings);
+        # else the same class.
         def fits?(old, new)
           new.respond_to?(:carry_fits?) ? new.carry_fits?(old) : old.class == new.class
         end
@@ -265,30 +280,52 @@ module MB
         # Session#add_now) the old nodes take the new ones' fresh snapshots
         # in turn, so the old graph keeps only what didn't move (a reverb of
         # another size, its tail) and its voices fall silent on the frame.
-        def apply(plan, give_back: false)
+        #
+        # A node whose state won't go over (an error) starts fresh, and
+        # +failed+ is called with the error and the node (nil: it is raised).
+        def apply(plan, give_back: false, failed: nil)
           plan.sleepers.each(&:catch_up_sleepers)
           # (clip sources first: they take the old ones' notes in progress
           # before anything reads the old streams ahead)
           sources, adopts = plan.adopts.partition { |_, n| n.is_a?(MIDI::ClipSource) }
-          sources.each { |o, n| n.carry_adopt(o) }
+          sources.each { |o, n| attempt(n, failed) { n.carry_adopt(o) } }
           adopted = sources.to_h { |o, _| [o.__id__, true] }
           shifts = {}
           plan.synths.each do |o, n|
-            shift = carry_synth(o, n, adopted)
+            shift = attempt(n, failed) { carry_synth(o, n, adopted) }
             shifts[n.__id__] = shift if shift
           end
           count = 0
           plan.pairs.each do |o, n|
-            snap = o.plan_snapshot or next
-            fresh = give_back ? n.plan_snapshot : nil
-            restore_carried(n, snap, chase: true, rate: o.sample_rate)
-            restore_carried(o, fresh, chase: false, rate: n.sample_rate) if fresh
-            count += 1
+            attempt(n, failed, fresh: plan.fresh[n]) do
+              snap = o.plan_snapshot or next
+              fresh = give_back ? n.plan_snapshot : nil
+              restore_carried(n, snap, chase: true, rate: o.sample_rate)
+            (by = shift(o, n)) && n.shift_phase(by)
+              restore_carried(o, fresh, chase: false, rate: n.sample_rate) if fresh
+              count += 1
+            end
           end
           # (adoption: the new node takes the old one's state holders, the
           # old one this one's fresh state; NodeTraits' +carry+)
-          adopts.each { |o, n| n.carry_adopt(o) }
+          adopts.each { |o, n| attempt(n, failed) { n.carry_adopt(o) } }
           count + plan.adopts.length
+        end
+
+        # The block's value; or, if it raises and +failed+ is given (see
+        # .apply), nil with node +n+ as snapshot +fresh+ has it.
+        def attempt(n, failed, fresh: nil)
+          yield
+        rescue StandardError => e
+          raise unless failed
+
+          begin
+            restore_carried(n, fresh, chase: false) if fresh
+          rescue StandardError
+            nil # (the first error says it)
+          end
+          failed.call(e, n)
+          nil
         end
 
         # The source at the root of MIDI stream +stream+ (through transforms

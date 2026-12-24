@@ -133,6 +133,12 @@ module MB
             @owner.plan_restore(snapshot) if @owner.respond_to?(:plan_restore)
           end
 
+          # For Session::Carry, as the owner's.
+          def carry_fits?(old)
+            return false unless old.class == self.class
+            @owner.respond_to?(:carry_fits?) ? @owner.carry_fits?(old.instance_variable_get(:@owner)) : @owner.class == old.instance_variable_get(:@owner).class
+          end
+
           # Short sidechain and time inputs are padded by the node (see
           # Dynamics#fit), so a block with one runs unfused (Region#gather).
           def plan_pads_inputs?
@@ -553,6 +559,12 @@ module MB
         # mode).
         def plan_snapshot
           [@state.to_a, @delay&.to_a, @flushing, @flushed, @ended]
+        end
+
+        # For Session::Carry: true if compander +old+ has as many detectors, and
+        # looks as far ahead over as many channels.
+        def carry_fits?(old)
+          old.class == self.class && %i[@state @delay].all? { |iv| old.instance_variable_get(iv)&.shape == instance_variable_get(iv)&.shape }
         end
 
         def plan_restore(snapshot)

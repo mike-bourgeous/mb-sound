@@ -2397,6 +2397,28 @@ module MB
         fresh.instance_variables.each { |iv| st.instance_variable_set(iv, fresh.instance_variable_get(iv)) }
       end
 
+      # For Session::Carry: how far (cycles) the code's starting phase is from
+      # that of +old+, whose running state this tone goes on from, or nil where
+      # it says nothing about where the tone is now: a tone that notes restart
+      # takes it at the next one, and a random one has its own draw.
+      #
+      # The running phase holds the one it started at, so it moves by as much:
+      # what plays goes on, and a changed `phase:` is heard at once.
+      def carry_shift(old)
+        return nil if [self, old].any? { |t| !t.free_start? }
+
+        d = (@phase - old.phase) % 1.0
+        d == 0 ? nil : d
+      end
+
+      # Moves the running phase by +cycles+ (#carry_shift).
+      def shift_phase(cycles)
+        state.phi = Tone.wrap_phase(state.phi + cycles)
+      end
+
+      # True if the tone runs on from the phase its code gave, a number.
+      def free_start? = @reset.nil? && @lock.nil? && !@random_phase && @phase.is_a?(Numeric)
+
       # See GraphNode#sources.  Returns the frequency, phase modulation, and
       # other inputs of the tone, each either a number or a signal
       # generator.
