@@ -103,15 +103,19 @@ module MB
         # resume like a launch (ux-friction-6: the maintainer armed a track
         # while paused, and the keys did nothing until he resumed).
         def live_while_paused?(p, from)
-          @tp_paused && p.start <= from && Name[p.name].monitor?
+          @tp_paused && p.start <= from && (Name[p.name].monitor? || keys_on?(p.name))
         end
 
         # True if queued change +c+ lands on a paused transport standing at
         # +from+ although its time doesn't lie inside the (empty) span: a
-        # monitor's start (see #live_while_paused?) whose warm-up held it
-        # past its time, which would have landed at once without one.
+        # monitor's start (see #live_while_paused?), or that of a synth for
+        # the keys and the keys' move with it (Arrangement::Keys), whose
+        # warm-up held it past its time, which would have landed at once
+        # without one.
         def lands_while_paused?(c, from)
-          @tp_paused && c.kind == :bg && c.time <= from && Name[c.subject].monitor?
+          return false unless @tp_paused && c.time <= from
+          return c.kind == :keys unless c.kind == :bg
+          Name[c.subject].monitor? || keys_on?(c.subject) || @changes.any? { |x| x.kind == :keys && x.follows.equal?(c) }
         end
 
         # The :pause change's action (render lock held).

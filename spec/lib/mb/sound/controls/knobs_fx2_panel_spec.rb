@@ -2,7 +2,8 @@
 # 2026-12-20, note 4): after `track :lead, L.inst.acid` replaced
 # jungle_keys the KRONOS's sliders turned nothing.  The controller
 # layer's column cache was keyed on the knob count, which stayed the same
-# across the swap.  Offline Sessions, a fake KRONOS input.
+# across the swap.  Offline Sessions, a fake KRONOS input.  Since live knobs
+# M5 the columns are a page's, ENV until another is picked.
 RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_failures) do
   let(:ev) { MB::Sound::MIDI::Event }
   let(:kronos) { MB::Sound::Controls::Profile.kronos_127 }
@@ -34,34 +35,42 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
 
   def render(s, frames) = (frames / 800).times { s.process_buffer(800) }
 
-  def slots(s) = (1..4).map { |i| s.controls.slot_of('KRONOS', :"slider#{i}") }
+  # (the profile's slider 5 is silent; its knob 5 is on the same column)
+  def slots(s) = (1..8).map { |i| s.controls.slot_of('KRONOS', i == 5 ? :knob5 : :"slider#{i}")&.to_s&.delete_prefix('lead/') }
 
-  # The panel's columns as the track's knobs say they should be.
-  def expected(s, t) = s.controls.send(:panel_knobs, t).first(4).then { |l| l + [nil] * (4 - l.length) }
+  # ENV on each instrument, by hand.
+  ENV_OF = {
+    jungle_keys: %w[sine[1]/phase_mod/env/attack sine[1]/phase_mod/env/decay sine[1]/phase_mod/env/sustain sine[1]/phase_mod/env/release amp_env/attack decay amp_env/sustain amp_env/release],
+    acid: [nil, nil, nil, nil, 'env/attack', 'env/decay', 'env/sustain', 'env/release'],
+    init: [nil, nil, nil, nil, 'attack', 'decay', 'sustain', 'release'],
+  }.freeze
 
-  # Sweeps slider 1 from the bottom to +value+ on the fake KRONOS input
+  # Sweeps knob 5 from the bottom to +value+ on the fake KRONOS input
   # (through the knob's position, so pickup takes it) and renders it in.
   def slide(s, value)
-    a = kronos.control(:slider1).address
+    a = kronos.control(:knob5).address
     events = (0..20).flat_map { |i| a.messages(value * i / 20.0).map { |b| ev.parse(b, time: 0.01r + i * 0.005r) } }
     s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
     render(s, 4800)
   end
 
-  it 'turns the new first knob after one instrument replaces another with as many knobs' do
+  it 'turns the same column after one instrument replaces another with as many knobs' do
+    # (the case his swap hit: the same count.  Which two have it changes with
+    # every number that becomes a knob, so knobs of no track make up what the
+    # second has fewer)
+    few = session.tap { |x| run(x, 'track :lead, seq(R).loop, L.inst.acid') }.knobs.length
     s = session
     run(s, 'track :lead, seq(R).loop, L.inst.jungle_keys')
     s.controls.device('KRONOS', profile: kronos, follow: :lead)
-    expect(slots(s).first).to eq(:"lead/decay")
+    expect(slots(s)).to eq(ENV_OF[:jungle_keys])
     count = s.knobs.length
 
-    run(s, 'track :lead, seq(R).loop, L.inst.acid')
-    expect(s.knobs.length).to eq(count) # (the case his swap hit: the same count)
-    acid = expected(s, :lead)
-    expect(acid.first).not_to be_nil
-    expect(slots(s)).to eq(acid)
+    expect(count).to be >= few
+    run(s, "track :lead, seq(R).loop, L.inst.acid; #{count - few}.times { |i| knob :\"other/k\#{i}\", 0.5 }")
+    expect(s.knobs.length).to eq(count)
+    expect(slots(s)).to eq(ENV_OF[:acid])
 
-    k = s.knob_named(acid.first)
+    k = s.knob_named(:"lead/env/attack")
     was = k.value
     slide(s, 0.9)
     expect(k.value).not_to eq(was)
@@ -73,19 +82,20 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
     s = session
     run(s, 'track :lead, seq(R).loop, L.inst.jungle_keys')
     s.controls.device('KRONOS', profile: kronos, follow: :lead)
-    steps = [
-      'track :lead, seq(R).loop, L.inst.acid',
-      'undo',
-      'redo!',
-      'design :lead',
-      'track :lead, :init',
-      'design :lead',
-      'track :lead, seq(R).loop, L.inst.jungle_keys',
-    ]
-    steps.each do |code|
+    steps = {
+      'track :lead, seq(R).loop, L.inst.acid' => :acid,
+      'undo' => :jungle_keys,
+      'redo!' => :acid,
+      'design :lead' => :acid,
+      'track :lead, :init' => :init,
+      'turn :"lead/sync", 1' => :init,
+      'track :lead, seq(R).loop, L.inst.jungle_keys' => :jungle_keys,
+    }
+    steps.each do |code, inst|
       slots(s) # (the cache filled before the step)
       run(s, code)
-      expect(slots(s)).to eq(expected(s, :lead)), "after #{code.inspect}"
+      render(s, 96_000) # (it plays since `design`: past the launch point)
+      expect(slots(s)).to eq(ENV_OF[inst]), "after #{code.inspect}: #{slots(s).inspect}"
     end
   end
 end

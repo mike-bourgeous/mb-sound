@@ -29,6 +29,9 @@ module MB
         # (its count of time played: #carry_adopt)
         node_traits memory: :short, timeline: true, carry: :adopt
 
+        include Declared
+        exempt :length, 'when it ends: once it has, nothing is left to turn'
+
         # The source node.
         attr_reader :source
 

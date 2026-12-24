@@ -256,7 +256,7 @@ RSpec.describe('UI::Tiles KEYS mode', :aggregate_failures) do
     MB::Sound::Session.with_context(session: @session) do
       MB::Sound.track(:l_bass, q: 1) { |c| c.equal?(MB::Sound::Arrangement::PatchCheck.probe) ? c.number : c.synth { |v| v.nosuch_patch_method } } # (passes the definition check)
       MB::Sound.track(:lead, q: 1) { |c| c.synth { |v| v.hz.saw * v.amp_env } }
-      expect { MB::Sound.arm(:l_bass) }.to output(/l_bass can't monitor/).to_stdout # (live: at the prompt; see Arrangement::PatchCheck)
+      expect { MB::Sound.arm(:l_bass) }.to output(/l_bass can't play the keys/).to_stdout # (live: at the prompt; see Arrangement::PatchCheck)
       MB::Sound.arm(:lead)
     end
     50.times { @session.process_buffer }
@@ -343,7 +343,7 @@ RSpec.describe('UI::Tiles KEYS mode', :aggregate_failures) do
     start(keyboard: keyboard)
     @tiles.keys
     expect(@term.wait_for(' KEYS ')).to eq(true)
-    expect(wait_until { @session.players.key?(:'lead/live') }).to eq(true)
+    expect(wait_until { @session.keys_on?(:lead) && @session.players.key?(:lead) }).to eq(true)
     @term.type('z', delay: 0.12)
     @term.type('c', delay: 0.12)
     @term.type('b', delay: 0.12)

@@ -8,7 +8,7 @@ RSpec.describe('MB::Sound::FastLoop') do
     Numo::Int32.cast([nregs, 2, ninputs, 0, nrings, 0, *(ninputs > 0 ? [0] : []), *ring_objects, *body])
   end
 
-  let(:scalars) { Numo::DFloat[0.5, 1.0] }
+  let(:scalars) { Numo::DFloat[0.5, 1.0, 8.0] }
   let(:body) { [op[:muls], 1, 0, 0, op[:adds], 2, 1, 1, op[:end]] }
 
   it 'runs a program per sample' do
@@ -45,7 +45,7 @@ RSpec.describe('MB::Sound::FastLoop') do
     out = Numo::SFloat.zeros(4)
     ins = [Numo::SFloat[1, 2, 3, 4]]
     ring = [Numo::SFloat.zeros(64), 0, [], 1, nil, true]
-    read_write = [op[:dread], 1, 0, op[:dwrite], 0, 0, op[:copy], 2, 1, op[:end]]
+    read_write = [op[:dread], 1, 0, op[:dwrite], 0, 0, 2, op[:copy], 2, 1, op[:end]]
     w = words(*read_write, nrings: 1, ring_objects: [0])
 
     MB::Sound::FastLoop.run(w, scalars, [ring], ins, [], [3], out, 4)
@@ -54,7 +54,7 @@ RSpec.describe('MB::Sound::FastLoop') do
     expect(ring[2][0]).to eq(3.0)
 
     expect { MB::Sound::FastLoop.run(words(op[:dread], 1, 0, op[:end], nrings: 1, ring_objects: [0]), scalars, [ring], ins, [], [3], out, 4) }.to raise_error(ArgumentError, /never written/)
-    expect { MB::Sound::FastLoop.run(words(*read_write[0..5], op[:dwrite], 0, 0, op[:end], nrings: 1, ring_objects: [0]), scalars, [ring], ins, [], [3], out, 4) }.to raise_error(ArgumentError, /twice/)
+    expect { MB::Sound::FastLoop.run(words(*read_write[0..6], op[:dwrite], 0, 0, 2, op[:end], nrings: 1, ring_objects: [0]), scalars, [ring], ins, [], [3], out, 4) }.to raise_error(ArgumentError, /twice/)
     expect { MB::Sound::FastLoop.run(w, scalars, [[1, 2]], ins, [], [3], out, 4) }.to raise_error(ArgumentError, /ring 0 must be/)
     expect { MB::Sound::FastLoop.run(w, scalars, [[Numo::SFloat.zeros(64), 99, [], 1, nil, true]], ins, [], [3], out, 4) }.to raise_error(ArgumentError, /write offset/)
     expect { MB::Sound::FastLoop.run(w, scalars, [[Numo::SFloat.zeros(64), 0, [], 7, nil, true]], ins, [], [3], out, 4) }.to raise_error(ArgumentError, /interpolation/)

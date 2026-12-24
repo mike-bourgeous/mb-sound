@@ -47,6 +47,7 @@ module MB
           # here: a knob counts its Session's frames).
           def value_at(pos = nil, frame: nil, transport: nil, stream: nil)
             return @joined.value_at(pos, frame: frame) if @joined
+            return now.value_at(pos, frame: frame) unless now.equal?(self)
 
             pos = pos&.to_r
             if @session && pos && (d = @session.replayed_decision(name, pos))

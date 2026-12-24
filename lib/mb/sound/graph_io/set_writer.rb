@@ -48,7 +48,21 @@ module MB
         # Warnings (parts left out).
         attr_reader :warnings
 
-        def initialize(arrangement, name: nil, meta: {}, assets: nil, from: nil)
+        # The tracks the text is without: { name => why }.
+        attr_reader :left_out
+
+        # The word an asked-for leaving out (+without:+) gives as its reason.
+        ASKED = 'the save asked for it'
+
+        # +without+ names tracks to leave out.  With +leave_out: true+ a track
+        # that can't be written as code is left out too, instead of keeping
+        # the whole set from being written (his K102); #left_out has them, and
+        # the text says so at its top.
+        def initialize(arrangement, name: nil, meta: {}, assets: nil, from: nil, without: nil, leave_out: false)
+          @left_out = Array(without).to_h { |n| [n.to_sym, ASKED] }
+          unknown = @left_out.keys - arrangement.tracks.keys
+          raise ArgumentError, "without: names tracks of the set (no track #{unknown.map(&:inspect).join(', ')})" unless unknown.empty?
+          @leave_out = leave_out
           @arrangement = arrangement
           @session = arrangement.session
           @graph = arrangement
@@ -65,8 +79,32 @@ module MB
         end
 
         def to_s
-          building { text }
+          building do
+            files = @assets&.entries&.length
+            MB::Sound.keeping_random_state { text }
+          rescue TrackProblems => e
+            # (again without them: their knobs, clips, scene values, cables,
+            # and files; each time with fewer tracks)
+            @left_out = @left_out.merge(e.tracks)
+            (@lost_code ||= {}).merge!(e.code)
+            @assets&.drop_after(files)
+            retry
+          end
         end
+
+        # Raised by #text for tracks that can't be written, where they may be
+        # left out: +tracks+ is { name => why }, +code+ { name => the lines it
+        # could print }.
+        class TrackProblems < StandardError
+          attr_reader :tracks, :code
+
+          def initialize(tracks, code)
+            @tracks = tracks
+            @code = code
+            super(tracks.keys.join(', '))
+          end
+        end
+        private_constant :TrackProblems
 
         # The lines this document prints for one +name+ of the set, as the
         # console's `ruby :name` shows them (replay-save-1, the maintainer,
@@ -128,7 +166,7 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              wired((own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
+              wired((own ? @clip_lines[own] : []) + tracks(only: name) + row_lines(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
             elsif @session.bus_definitions.key?(name)
               buses(only: name)
             elsif @knobs.key?(name)
@@ -138,6 +176,7 @@ module MB
             end
           return nil unless body
 
+          @problems.concat(@track_problems.values.flatten)
           unless @problems.empty?
             raise DumpError.new("can't print #{name.inspect} yet: #{@problems.uniq.join('; ')}", problems: @problems.uniq, code: body.join("\n"))
           end
@@ -153,11 +192,13 @@ module MB
         # Sets up what #text and #piece_text share.
         def start_text
           @problems = []
+          @track_text = {}
+          @track_problems = {} # (each a track's own: { name => [text] })
           @warnings = []
           @lit = GraphNode::Recipe::RubyWriter.new(nil)
           # (a library track's inner cells print in its `with`, not as knob
           # lines: Library::Variants; live knobs M1b)
-          @knobs = @session.knobs.reject { |_, k| variant_cell?(k) }
+          @knobs = @session.knobs.reject { |n, k| variant_cell?(k) || left_out?(n) }
           # (knobs print as the names the set's `knob` lines define; a name
           # that isn't a Ruby identifier, like a bound literal's :"bass/resonance",
           # as knob(:"bass/resonance"))
@@ -182,6 +223,7 @@ module MB
           body.concat(master)
           body.concat(buses)
           body.concat(tracks)
+          body.concat(row_lines)
           body.concat(wire_lines)
           after = follow_lines
           after.concat(control_lines)
@@ -193,25 +235,85 @@ module MB
           after.concat(meta_lines)
           body = wired(body, after, above: above, clocks: clocks)
           scheduled_wires
+          lost = lost_knob_lines(body + clocks)
 
+          if @leave_out && @problems.empty? && !@track_problems.empty? && (kept_tracks.keys - @track_problems.keys).any?
+            why = @track_problems.to_h { |n, list| [n, list.map { |t| t.delete_prefix("track #{n.inspect}: ") }.uniq.join('; ').gsub(/\s+/, ' ')] }
+            raise TrackProblems.new(why, why.to_h { |n, _| [n, piece_lines(n)] })
+          end
+          @problems.concat(@track_problems.values.flatten)
           unless @problems.empty?
             raise DumpError.new("can't save this set yet: #{@problems.uniq.join('; ')}", problems: @problems.uniq, code: body.join("\n"))
           end
 
-          header = []
+          header = left_out_lines
           header << '# mb-sound set document: a Ruby subset that MB::Sound.preset and'
           header << '# MB::Sound::GraphIO.load read without running it (no eval).'
           header << graph_line(@lit, {})
           code = (body + clocks).join("\n")
           @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless (@strip_knobs.include?(k.name) || at_definition?(k) || amount_said?(k, code)) && !read_by_name?(k, code) }
-          # (a library track's inner number that something reads by name)
-          @session.knobs.each { |n, k| header.concat(knob_lines(@lit, k)) if !@knobs.key?(n) && read_by_name?(k, code) }
+          # (a library track's inner number that something reads by name; one of
+          # a track left out: #lost_knob_lines)
+          @session.knobs.each { |n, k| header.concat(knob_lines(@lit, k)) if !@knobs.key?(n) && !left_out?(n) && read_by_name?(k, code) }
+          header.concat(lost)
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
           end
           header.concat(@warnings.uniq.map { |w| "# WARNING(graph-io): #{w}" })
           (header + [''] + body).join("\n") + "\n"
+        end
+
+        # The first lines of a set without some of its tracks.
+        def left_out_lines
+          @left_out.map { |n, why| "# LEFT OUT: track #{n.inspect} is not in this file: #{"it can't be written as code, " unless why == ASKED}#{why}" }
+        end
+
+        # The knob lines of tracks left out that the +text+ kept still reads
+        # (another track's filter on `knob(:"lead/lp4/cutoff")`, a send's
+        # level): they stay as knobs of the set, at their values.
+        def lost_knob_lines(text)
+          code = text.reject { |l| l.start_with?('#') }.join("\n")
+          @session.knobs.select { |n, _| left_out?(n) && (n.to_s.include?('/') || @session.on_send?(n)) && names?(code, n) }.flat_map { |n, k|
+            whose = @session.whose(n)
+            whose = @left_out.key?(whose) ? "track #{whose.inspect}, which is left out" : "#{whose.inspect}, which isn't in the set"
+            @warnings << "#{n.inspect} is a knob of #{whose}: what reads it keeps it, at the value it had"
+            Writer.instance_method(:knob_lines).bind_call(self, @lit, k)
+          }
+        end
+
+        # True if Ruby +code+ has the Symbol +name+.
+        def names?(code, name)
+          code.match?(/(?<![\w:])#{Regexp.escape(name.inspect)}(?![\w\/])/)
+        end
+
+        # True if +name+ (a track, or a path under it: :"lead/cutoff") is, or
+        # belongs to, a track the text is without.  So is a send
+        # (:"keys>verb") whose track or bus the text doesn't have, whatever
+        # holds it still: an `untrack`ed track's routes, a `bg` player's.
+        def left_out?(name)
+          return false unless name.is_a?(Symbol)
+          nm = Session::Name[name]
+          return !(sends_from?(nm.whose) && @session.bus_definitions.key?(nm.send_to)) if @session.on_send?(nm)
+          return false if @left_out.empty?
+          @left_out.key?(name) || @left_out.key?(nm.owner)
+        end
+
+        # True if the text has the track or bus +name+.
+        def sends_from?(name) = (@arrangement.tracks.key?(name) && !@left_out.key?(name)) || @session.bus_definitions.key?(name)
+
+        # The tracks the text has.
+        def kept_tracks = @left_out.empty? ? @arrangement.tracks : @arrangement.tracks.except(*@left_out.keys)
+
+        # Runs the block (which prints something of the tracks +names+) and
+        # makes what it adds to the problems theirs.  Returns its value.
+        def tracks_own(names)
+          n = @problems.length
+          v = yield
+          mine = @problems.slice!(n..)
+          return v if mine.nil? || mine.empty?
+          names.empty? ? @problems.concat(mine) : names.each { |t| (@track_problems[t] ||= []).concat(mine) }
+          v
         end
 
         def lit(v)
@@ -226,12 +328,16 @@ module MB
         # cutoff).
         def knob_lines(writer, knob)
           c = knob.cell
-          queued = nil
+          # (an inner number that lands with a sound, or its undo, too)
+          queued = c && @session.landing_turn(knob)&.first
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end
+          # (a turn waiting to rebuild the tracks that read the knob as they
+          # build: `bind :lead, saw: :phase, as: :warp`, then `turn :warp, 0.25`)
+          queued ||= @session.queued_turn_value(knob) if c.nil? && @arrangement.build_knob?(knob.name)
           queued ||= landing_amount(knob) if knob.cable_amount
-          super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob))
+          super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob), spec: @session.sound_spec(knob))
         end
 
         # The number the printed code writes at inner cell +knob+'s path,
@@ -245,8 +351,25 @@ module MB
           return nil unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
           tr = @arrangement.tracks[c.container.name]
           library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
-          v = library || @placed.include?(knob) ? c.defined : c.written
+          v = (printed_first(knob) unless library) || (library || @placed.include?(knob) ? c.defined : c.written)
+          spec = @session.sound_spec(knob)
+          return spec.choice(v) if spec.choices? && v.is_a?(Numeric)
           v.is_a?(Numeric) ? v : nil
+        end
+
+        # The number the printed code writes at +knob+, one copy of a unison,
+        # where that isn't its own: a unison's block prints once, at the first
+        # copy's numbers (`p.saw.lp4(600)` for `lp4(600 + i * 300)`), so the
+        # others' go in knob lines.  Nil for any other knob, and in a library
+        # sound, whose own code runs.
+        def printed_first(knob)
+          c = knob.cell
+          return nil unless c&.container
+          tr = @arrangement.tracks[c.container.name]
+          return nil if tr.nil? || (tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch))
+          first = c.container.first_copy(knob)&.cell or return nil
+          a = @placed.include?(c.container.first_copy(knob)) ? first.defined : first.written
+          a if a.is_a?(Numeric) && c.defined.is_a?(Numeric) && (a - c.defined).abs > 1e-9 * [a.abs, 1].max
         end
 
         # The `turn` lines of library track +name+'s live edits (its
@@ -296,7 +419,7 @@ module MB
           lines = ['', '# Metadata: what the set and its pieces carry from where they came from (no effect on the sound; help :meta)']
           own = store[nil]
           lines.concat(Meta.statement(nil, own)) unless own.empty?
-          store.to_h.each { |name, m| lines.concat(Meta.statement(name, m)) }
+          store.to_h.reject { |name, _| left_out?(name) }.each { |name, m| lines.concat(Meta.statement(name, m)) }
           lines
         end
 
@@ -408,14 +531,38 @@ module MB
           opts[:to] = r[:to] if r[:to]
           Session::Buses::SEND_KEYWORDS.each do |kw|
             sends = (r[kw] || {}).to_h { |bus, v|
-              unless v.is_a?(Numeric) || v.is_a?(Symbol)
-                @problems << "track #{name.inspect}: its send to #{bus.inspect} follows a node that isn't a session knob (set documents save gains and knob names)"
-              end
-              [bus, v]
+              [bus, send_level(name, bus, v)]
             }
             opts[kw] = sends unless sends.empty?
           end
           opts
+        end
+
+        # Level +v+ of the send from +name+ to +bus+ as a line has it: a gain or a
+        # knob's name.  One that follows a node (`turn :"keys>verb", lfo`) has
+        # the level it was at, and #follow_lines says what it follows.
+        def send_level(name, bus, v)
+          return v if v.is_a?(Numeric) || v.is_a?(Symbol)
+
+          k = @session.knob_named(Session::Name.send_knob(name, bus))
+          (k ? k.value : 0).to_f.clamp(Session::Rows::SEND_RANGE.begin, Session::Rows::SEND_RANGE.end)
+        end
+
+        # The sends that no track line says (format 41): those of buses
+        # (`feed :slap, :verb, -6.db`), and the muted ones (`mute :"keys>verb"`).
+        # The knobs of the rest print only where they have a range or a
+        # controller of their own.
+        def row_lines(only: nil)
+          @knobs.each_value do |k|
+            @strip_knobs << k.name if @session.send_named(k.name) && k.cc.nil? && k.spec.range == Session::Rows::SEND_RANGE && !k.spec.param.description
+          end
+          feeds = @session.bus_sends(saved: true).select { |n, _| only.nil? || n == only }.flat_map { |name, sends|
+            sends.map { |bus, v|
+              "feed #{name.inspect}, #{bus.inspect}, #{lit(send_level(name, bus, v))}"
+            }
+          }
+          feeds + @session.coming_mutes.map { |from, bus| Session::Name.send_knob(from, bus) }
+                .reject { |n| left_out?(n) || (only && @session.whose(n) != only) }.map { |n| "mute #{n.inspect}" }
         end
 
         # Track +name+'s level and pan as its line's options (format 21,
@@ -442,48 +589,83 @@ module MB
           routes = @session.route_definitions
           @arrangement.tracks.flat_map { |name, tr|
             next [] if only && name != only
-            opts = {}
-            opts[:q] = tr.q if tr.q
-            opts[:fade] = tr.fade if tr.fade
-            opts[:lead] = tr.lead if tr.lead
-            opts[:lead_max] = tr.lead_max if tr.lead_max
-            opts[:nudge] = tr.nudge if tr.nudge
-            opts[:clock] = tr.clock if tr.clock
-            # (the effect insert: library effects by name, blocks built on a
-            # stand-in input, #fx_value; Arrangement::Fx)
-            fxv, fx_vars = fx_value(tr)
-            opts[:fx] = fxv if fxv
-            opts.merge!(route_options(name, routes))
-            opts.merge!(strip_options(name))
-            # (the track's own clip, by its name in the clips above:
-            # `track :drums, drums, :tr909`; sidechain(:pump, clip) would
-            # play it, so a trigger track with a clip is a track(..., trigger: true))
-            own = track_clip(tr)
-            clip_text = own ? [@clip_names[own]] : []
-            fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
-              # A trigger track (SidechainMethods#sidechain): its patch as a block
-              block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}", values: definitions(name))
-            elsif tr.patch && (sym = instrument_symbol(tr.patch, name))
-              # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
-              # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
-              opts[:trigger] = true if tr.trigger
-              sym = sym.is_a?(Symbol) ? sym.inspect : sym
-              ["track #{[name.inspect, *clip_text, sym, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}"]
-            elsif tr.patch && !tr.patch.respond_to?(:literal_bindings) && (voice = Arrangement::InstrumentPatch.voice_of(tr.patch))
-              # A sampler instrument playing the track's clips (`track
-              # :drums, sf2(...)`; InstrumentPatch.voice?): printed as given,
-              # a font as the preset it plays (`sf2(path, preset: [0, 0])`)
-              opts[:trigger] = true if tr.trigger
-              voice = voice.instrument if voice.is_a?(Sampler::SF2::Font)
-              graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
-            elsif tr.patch
-              opts[:trigger] = true if tr.trigger
-              block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name))
-            else
-              opts[:trigger] = true if tr.trigger
-              graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name))
-            end
+            # (what could be printed of one without code: to mend by hand)
+            next (@lost_code || {}).fetch(name, []).flat_map { |l| l.lines(chomp: true) }.map { |l| "# #{l}".rstrip } if left_out?(name)
+            @track_text[name] = tracks_own([name]) { track_lines(name, tr, routes) }
           }
+        end
+
+        # Track +name+'s own clip and its line, as #tracks printed them.
+        def piece_lines(name)
+          own = track_clip(@arrangement.tracks[name])
+          (own ? @clip_lines[own] || [] : []) + @track_text.fetch(name, [])
+        end
+
+        # Track +name+'s lines (+tr+), its effect insert's variables first.
+        def track_lines(name, tr, routes)
+          opts = {}
+          opts[:q] = tr.q if tr.q
+          opts[:fade] = tr.fade if tr.fade
+          opts[:lead] = tr.lead if tr.lead
+          opts[:lead_max] = tr.lead_max if tr.lead_max
+          opts[:nudge] = tr.nudge if tr.nudge
+          opts[:clock] = tr.clock if tr.clock
+          # (the effect insert: library effects by name, blocks built on a
+          # stand-in input, #fx_value; Arrangement::Fx)
+          fxv, fx_vars = fx_value(tr)
+          opts[:fx] = fxv if fxv
+          opts.merge!(route_options(name, routes))
+          opts.merge!(strip_options(name))
+          # (the track's own clip, by its name in the clips above:
+          # `track :drums, drums, :tr909`; sidechain(:pump, clip) would
+          # play it, so a trigger track with a clip is a track(..., trigger: true))
+          own = track_clip(tr)
+          clip_text = own ? [@clip_names[own]] : []
+          fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
+            # A trigger track (SidechainMethods#sidechain): its patch as a block
+            block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}", values: definitions(name), copies: held_copies(name))
+          elsif tr.patch && (sym = instrument_symbol(tr.patch, name))
+            # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
+            # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
+            opts[:trigger] = true if tr.trigger
+            sym = sym.is_a?(Symbol) ? sym.inspect : sym
+            ["track #{[name.inspect, *clip_text, sym, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}", *bind_lines(name, tr.patch)]
+          elsif tr.patch && !tr.patch.respond_to?(:literal_bindings) && (voice = Arrangement::InstrumentPatch.voice_of(tr.patch))
+            # A sampler instrument playing the track's clips (`track
+            # :drums, sf2(...)`; InstrumentPatch.voice?): printed as given,
+            # a font as the preset it plays (`sf2(path, preset: [0, 0])`)
+            opts[:trigger] = true if tr.trigger
+            voice = voice.instrument if voice.is_a?(Sampler::SF2::Font)
+            graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
+          elsif tr.patch
+            opts[:trigger] = true if tr.trigger
+            code = block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name), copies: held_copies(name))
+            [*code, *(code.empty? ? [] : build_bind_lines(name, tr.patch))]
+          else
+            opts[:trigger] = true if tr.trigger
+            graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name), copies: held_copies(name))
+          end
+        end
+
+        # The `bind` lines of library track +name+'s bound numbers
+        # (`bind :lead, saw: :phase`; format 39, his K100), which give its
+        # sound's code the knobs again: the knob lines hold their values.
+        def bind_lines(name, patch, bindings = patch.respond_to?(:literal_bindings) ? patch.literal_bindings : [])
+          bindings.map { |t, knob|
+            own = Session::Name.param(name, t.param).to_sym == knob
+            next "bind #{name.inspect}, #{t.param}: #{knob.inspect}" if t.kind == :document && !own
+            Arrangement::LiteralBinding.line(name, t, as: own ? nil : knob)
+          }
+        end
+
+        # .bind_lines for a track written as code: only of the numbers read
+        # while its graph builds, which its code prints as numbers (`bind :lead,
+        # unison: :mix` prints `unison(3, mix: 0.3)`), so their knobs would
+        # move nothing once loaded.  The rest read their knobs in the code.
+        def build_bind_lines(name, patch)
+          return [] unless patch.respond_to?(:literal_bindings)
+
+          bind_lines(name, patch, patch.literal_bindings.select { |t, _| t.kind == :call && t.build? })
         end
 
         # Track +tr+'s effect insert as its line's fx: value and the
@@ -561,7 +743,7 @@ module MB
         # point: now, while nothing plays).
         def wire_lines(only: nil)
           @arrangement.wire_definitions.filter_map { |name, w|
-            next if only && name != only
+            next if (only && name != only) || left_out?(name)
             text = Arrangement::Wire.ruby(w.lineage, clip_text: ->(c) { @clip_names[c] || 'clip' }, lit: @lit)
             if text
               "wire #{name.inspect}, #{text}"
@@ -580,7 +762,7 @@ module MB
           order = @arrangement.tracks.keys
           @cables ||= @session.cables_to_come.each_with_index.sort_by { |(k, _, _), i|
             [order.index(Session::Name[k.name].owner) || -1, k.name.to_s, i]
-          }.map(&:first).select { |k, cb, _|
+          }.map(&:first).reject { |k, _, _| left_out?(k.name) }.select { |k, cb, _|
             next true if (c = k.cell&.container).nil? || @arrangement.tracks.key?(c.name)
 
             @warnings << "cable #{Session::Name.join(k.name, cb.name).inspect} is on #{c.name.inspect}, a player and not a track; set documents don't save it"
@@ -623,7 +805,7 @@ module MB
         def wired(before, after, above: 0, only: nil, clocks: [])
           return before + after if cables.empty?
 
-          mine = ->(row) { only.nil? || row.to == only || Session::Name[row.to].owner == only }
+          mine = ->(row) { only.nil? || row.to == only || @session.whose(row.to) == only }
           taken = [*@used, *@knobs.keys]
           wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
           header = @knobs.each_value.reject { |k| k.cable_amount && default_amount?(k) }.map { |k| k.name.inspect }
@@ -686,12 +868,17 @@ module MB
         # without Ruby) is a warning naming the knob and its source, and
         # its knob line keeps the value it had when saved.
         def follow_lines(only: nil)
-          @knobs.each_value.flat_map { |k|
-            next [] if only && Session::Name[k.name].owner != only
+          links = saved_links(only)
+          lines = @knobs.each_value.flat_map { |k|
+            next [] if only && @session.whose(k.name) != only
             node, map = k.follow_source
             next [] unless node
 
             label = GraphNode::Knob.label_of(node)
+            if map.is_a?(Session::Links::Link)
+              @followed << k if links.include?(k)
+              next []
+            end
             if map
               @warnings << "#{k.name.inspect} follows #{label} through a mapping set documents can't hold; it saves the value it had"
               next []
@@ -719,6 +906,28 @@ module MB
             expr[0] = "turn #{k.name.inspect}, #{expr[0]}"
             vars + expr
           }
+          lines + @session.link_lines(links) # (format 42)
+        end
+
+        # The knobs whose links the set saves: inner numbers of library tracks
+        # too, which have no knob line at their definitions.
+        def saved_links(only)
+          @session.knobs.filter_map { |n, k|
+            next if left_out?(n) || (only && @session.whose(n) != only)
+            lead, = @session.link_of(k) || next
+            next k if !left_out?(lead.name) && leads_by_name?(lead)
+
+            @warnings << "#{n.inspect} is linked to #{lead.name.inspect}, which isn't in the set; it saves the value it had"
+            nil
+          }
+        end
+
+        # True if a `link` line that names knob +lead+ links to it: its name is
+        # its own, or that of the instrument waiting to take its sound's place,
+        # which takes its links as it lands.
+        def leads_by_name?(lead)
+          now = @session.knob_named(lead.name) or return false
+          now.equal?(lead) || @session.heard_view { @session.knob_named(lead.name) }.equal?(lead)
         end
 
         # The set's controller bindings (live knobs M2; format 32): what
@@ -728,14 +937,15 @@ module MB
         def control_lines(only: nil)
           return [] unless @session.respond_to?(:controls)
           @session.controls.bindings.filter_map { |b|
-            next if only && Session::Name[b.target].owner != only
+            next if (only && @session.whose(b.target) != only) || left_out?(b.target.to_sym)
             b.to_ruby
           }
         end
 
         # The Symbol naming the library instrument +patch+ plays (see
-        # Arrangement::InstrumentPatch), if it names it back; nil for patch
-        # blocks and bound literals (printed as their blocks).
+        # Arrangement::InstrumentPatch), if it names it back, its bound
+        # numbers in lines of their own (#bind_lines); nil for patch blocks
+        # (printed as their blocks, bound numbers and all).
         # A kit entry given settings that the track's knobs don't hold (a
         # transpose, a shuffle) gives its Ruby instead (a String:
         # `L.kit.tr909.transpose(2)`; Library::KitEntry.saved_text), or nil
@@ -746,7 +956,6 @@ module MB
         # `L.inst.init.with(cutoff: 900.0, filter: { drive: 1.99526 })`;
         # Library::Variants.text, live knobs M1b).
         def instrument_symbol(patch, name = nil)
-          return nil if patch.respond_to?(:literal_bindings)
           entry = Arrangement::InstrumentPatch.entry_of(patch) or return nil
           if name && (variant = Library::Variants.text(entry, @session, name))
             return variant
@@ -788,7 +997,7 @@ module MB
         # prints the call with the block's own parameter names.  Seeds come
         # from the save's running random state (see #to_s).  Returns
         # the lines, or none with a problem if the block raised.
-        def block_statement(name, args, kwargs, block, block_args, what, values: nil)
+        def block_statement(name, args, kwargs, block, block_args, what, values: nil, copies: nil)
           call = GraphNode::Recipe::Call.new(MB::Sound, name, args, kwargs, block, :build, nil, nil, 0, nil, nil)
           # (a track's patch wrapper: its user block, built in its context)
           inner = block.respond_to?(:patch_block) ? block.patch_block : block
@@ -800,7 +1009,7 @@ module MB
           # recipe is this call prints as the statement
           holder = Sequence::Clip.new([])
           holder.instance_variable_set(:@graph_recipe, GraphNode::Recipe::Record.new(holder, call))
-          writer = writer_for(holder, {}, values: values)
+          writer = writer_for(holder, {}, values: values, copies: copies)
           vars, expr = writer.parts
           collect(writer, what)
           vars + expr
@@ -810,8 +1019,8 @@ module MB
         end
 
         # `head graph, opts` with the graph's variables first.
-        def graph_statement(head, graph, opts, values: nil)
-          writer = writer_for(graph, {}, values: values)
+        def graph_statement(head, graph, opts, values: nil, copies: nil)
+          writer = writer_for(graph, {}, values: values, copies: copies)
           vars, expr = writer.parts
           collect(writer, head)
           expr = expr.dup
@@ -820,11 +1029,11 @@ module MB
           vars + expr
         end
 
-        def writer_for(root, inputs, values: nil, sources: true)
+        def writer_for(root, inputs, values: nil, copies: nil, sources: true)
           inputs = wires.inputs.merge(inputs) if sources && @clip_names
           named = (@clip_names || {}).each_with_object({}) { |(obj, n), h| h[n] = obj unless inputs.values.any? { |i| i.equal?(obj) } || root.equal?(obj) }
           GraphNode::Recipe::RubyWriter.new(
-            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values
+            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values, copies: copies
           )
         end
 
@@ -839,6 +1048,10 @@ module MB
           c.definition_values(@placed)
         end
 
+        # The RubyWriter +copies:+ hook for track +name+
+        # (Session::Container#copies_hold?), or nil.
+        def held_copies(name) = @session.container?(name)&.method(:copies_hold?)
+
         # True for a cell of a track's sound (a node's parameter,
         # :"a/lp4/cutoff") that plays its definition, which the code
         # printed holds (#definitions): it needs no knob line, and loads at
@@ -848,7 +1061,7 @@ module MB
         def at_definition?(k)
           c = k.cell or return false
           return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
-          return false if k.cc || !k.cables.empty?
+          return false if k.cc || !k.cables.empty? || printed_first(k)
           # (a follow saved as its turn line: the cell loads at its
           # definition, the turn makes the follow; #follow_lines)
           return c.defined.is_a?(Numeric) if @followed.include?(k)
@@ -880,8 +1093,11 @@ module MB
         # order they were made, referring to the ones before by name.
         def clips
           list = []
+          users = Hash.new { |h, k| h[k] = [] }.compare_by_identity # (the tracks that play each)
           @arrangement.scenes.each_value do |sc|
-            sc.values.each_value do |v|
+            sc.values.each do |k, v|
+              next if left_out?(k)
+              users[v] << k if @arrangement.tracks.key?(k)
               list << v if (v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit)) && !list.any? { |x| x.equal?(v) }
             end
           end
@@ -889,8 +1105,9 @@ module MB
           # it last, so starting the loaded track plays it; fix-batch-1102b)
           @track_clip_owner = {}.compare_by_identity
           shared = {}.compare_by_identity
-          @arrangement.tracks.each do |name, tr|
+          kept_tracks.each do |name, tr|
             v = track_clip(tr) or next
+            users[v] << name
             shared[v] = true if @track_clip_owner.key?(v)
             @track_clip_owner[v] ||= name
             list << v unless list.any? { |x| x.equal?(v) }
@@ -900,9 +1117,11 @@ module MB
           # M1b, friction 6)
           shared.each_key { |v| @track_clip_owner.delete(v) }
           # (the clips wired streams read: `wire :lead, riff.stream.echo(...)`)
-          @arrangement.wire_definitions.each_value do |w|
+          @arrangement.wire_definitions.each do |name, w|
+            next if left_out?(name)
             root = w.lineage&.root
             v = root.is_a?(MIDI::ClipSource) ? root.clip : nil
+            users[v] << name if v
             list << v if v && !list.any? { |x| x.equal?(v) }
           end
           # (the session's captures, oldest first: a capture lives in
@@ -925,7 +1144,7 @@ module MB
             name = @clip_names[c]
             writer = writer_for(c, {})
             vars, expr = writer.parts
-            collect(writer, "clip #{name}")
+            tracks_own(users[c].uniq) { collect(writer, "clip #{name}") }
             expr = expr.dup
             expr[0] = "#{name} = #{expr[0]}"
             @clip_lines[c] = vars + expr
@@ -941,8 +1160,9 @@ module MB
         def playing_lines
           pb = @arrangement.playback
           return [] if pb && !pb.ended?
-          names = @arrangement.tracks.keys.select { |n| @session.playing_after_queue?(n) }
+          names = @arrangement.tracks.keys.select { |n| @arrangement.clip_playing?(n) }
           names = @arrangement.start_tracks if names.empty?
+          names = names.reject { |n| left_out?(n) }
           names.empty? ? [] : ["playing #{names.map(&:inspect).join(', ')}"]
         end
 
@@ -978,7 +1198,7 @@ module MB
             # (a track's knob values as its track hash, `drums: { clip:
             # beat, energy: 0.8 }`: Arrangement.track_hash_pairs;
             # form-knobs-1)
-            pairs = Arrangement.track_hash_pairs(sc.values, @session) { |o| @arrangement.tracks.key?(o) }
+            pairs = Arrangement.track_hash_pairs(sc.values.reject { |k, _| left_out?(k) }, @session) { |o| @arrangement.tracks.key?(o) }
             pairs.each do |k, v|
               text = v.is_a?(Hash) && @arrangement.tracks.key?(k) ? "{ #{v.map { |p, pv| "#{@lit.key_text(p)} #{scene_value(name, k, pv)}" }.join(', ')} }" : scene_value(name, k, v)
               parts << "#{@lit.key_text(k)} #{text}"
@@ -1003,12 +1223,16 @@ module MB
               "its source wasn't found"
             elsif !(outer = GraphNode::Recipe.outer_locals(block, src)).empty?
               "it uses #{outer.join(', ')} from the code around it"
+            elsif (gone = @left_out.keys.find { |n| src.match?(/(?::["']?|["'])#{Regexp.escape(n.to_s)}(?!\w)|(?<![\w:])#{Regexp.escape(n.to_s)}: /) })
+              "it names track #{gone.inspect}, which is left out"
             else
               Loader.scene_block_problem(src)
             end
           return dedent(src) unless problem
 
-          MB::Sound.live_error(DumpError.new("scene #{name.inspect}'s block can't be saved: #{problem}"))
+          # (once: a set without some track is made twice)
+          MB::Sound.live_error(DumpError.new("scene #{name.inspect}'s block can't be saved: #{problem}")) unless (@said_scenes ||= {})[name] == problem
+          @said_scenes[name] = problem
           @warnings << "scene #{name.inspect}'s block was left out (#{problem})"
           nil
         end
@@ -1034,15 +1258,23 @@ module MB
         def mute_groups(only: nil)
           @session.mute_groups.filter_map { |g, names|
             next if only && g != only
+            names = names.reject { |n| left_out?(n) }
+            next if names.empty? && !@left_out.empty?
             "mutes #{[g, *names].map(&:inspect).join(', ')}"
           }
         end
 
         def sections
           @arrangement.sections.map { |name, s|
-            parts = [name.inspect, Form.ruby_value(s.length), *s.options(@session).map { |k, v| Form.option_text(k, v) }]
+            parts = [name.inspect, Form.ruby_value(s.length), *kept_knobs(s).options(@session).map { |k, v| Form.option_text(k, v) }]
             "section #{parts.join(', ')}"
           }
+        end
+
+        # Section +s+ without the knob values of tracks left out.
+        def kept_knobs(s)
+          return s if s.knobs.none? { |k, _| left_out?(k) }
+          s.with(knobs: s.knobs.reject { |k, _| left_out?(k) })
         end
 
         def form
@@ -1051,7 +1283,7 @@ module MB
 
           # (in the set's Session: section knob values of its tracks print as
           # track hashes, Form.knob_options)
-          text = Session.with_context_fields(session: @session) { f.to_ruby }
+          text = Session.with_context_fields(session: @session) { f.sections.each_value.none? { |s| s.knobs.any? { |k, _| left_out?(k) } } ? f.to_ruby : Form.new(sections: f.sections.transform_values { |s| kept_knobs(s) }, order: f.order, phrase_fills: f.phrase_fills).to_ruby }
           @problems << "the flow has a goto Proc (code), which set documents can't hold" if text.include?('->(f)')
           text.lines(chomp: true)
         end

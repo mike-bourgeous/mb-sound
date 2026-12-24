@@ -44,7 +44,8 @@ module MB
 
       # Opens and starts recording from the sound card: +:channels+ channels
       # at +:sample_rate+, from +:device+ (an index or part of a name; default:
-      # the system default input).  +:profile+, +:buffer_size+ (the default
+      # the system default input; on JACK also an Array of full port names,
+      # one per channel).  +:profile+, +:buffer_size+ (the default
       # read size for graphs), +:period+, +:latency+ (the most audio kept
       # waiting before the oldest is skipped), +:backends+, +:device_rate+,
       # and +:resample+ work as for DeviceOutput.  +:test_pattern+ replaces
@@ -62,7 +63,8 @@ module MB
         }
         @profile = profile
 
-        device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device
+        # (an Array names JACK ports already chosen)
+        device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device unless device.is_a?(Array)
         requested_rate = Integer(ENV['AUDIO_SAMPLE_RATE'] || sample_rate)
         latency = Float(ENV['AUDIO_LATENCY'] || latency || settings[:latency])
         period = Integer(ENV['AUDIO_PERIOD'] || period || settings[:period] || 0)

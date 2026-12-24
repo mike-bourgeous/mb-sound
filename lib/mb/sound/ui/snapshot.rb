@@ -7,7 +7,7 @@ module MB
       # render lock.  Frozen plain data.
       Slow = Data.define(:tracks, :scenes, :scene, :queued, :recording, :armed, :form, :knob_specs, :buses, :routes, :landed, :clips, :midi,
                          :matrix, :racks, :clocks, :inspector, :render_source, :cue_heard, :stopped, :build_knobs, :knob_users, :editor,
-                         :inner_knobs) do
+                         :inner_knobs, :keys, :keys_to) do
         # (The fields ux-1 r3 added default to empty: +buses+ BusInfos,
         # +routes+ (player => { to:, send: { bus => level } }), +landed+
         # LandedInfos (newest last), +clips+ ClipInfos, +midi+ a MidiInfo;
@@ -26,10 +26,13 @@ module MB
         # each track's patch read; clip-editor-1: +editor+ an EditorInfo
         # while a pane needs :edit, else nil; live knobs M3b: +inner_knobs+
         # the names of the tracks' inner numbers, cells, which the knobs
-        # pane leaves out at its first zoom)
+        # pane leaves out at its first zoom; device model: +keys+ which
+        # keyboard `design` moved and where, "KRONOS>bass" (or nil), and
+        # +keys_to+ the tracks what is played is captured into: the armed
+        # ones, or the one `design` has the keys on)
         def initialize(tracks:, scenes:, scene:, queued:, recording:, armed:, form:, knob_specs:, buses: [].freeze, routes: {}.freeze,
                        landed: [].freeze, clips: [].freeze, midi: nil, matrix: nil, racks: [].freeze, clocks: [].freeze, inspector: nil, render_source: nil,
-                       cue_heard: false, stopped: [].freeze, build_knobs: [].freeze, knob_users: {}.freeze, editor: nil, inner_knobs: Set.new.freeze)
+                       cue_heard: false, stopped: [].freeze, build_knobs: [].freeze, knob_users: {}.freeze, editor: nil, inner_knobs: Set.new.freeze, keys: nil, keys_to: armed)
           super
         end
 
@@ -267,6 +270,8 @@ module MB
         def queued = slow.queued
         def recording = slow.recording
         def armed = slow.armed
+        def keys = slow.keys
+        def keys_to = slow.keys_to
         def form = slow.form
         def buses = slow.buses
         def routes = slow.routes

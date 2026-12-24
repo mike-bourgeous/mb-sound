@@ -27,6 +27,12 @@ module MB
         # (its count since the last loud sample: #carry_adopt)
         node_traits memory: :short, carry: :adopt
 
+        include Declared
+        param :hold, -> { (0.0.seconds..10.0.seconds).at(1.0.seconds) }, role: :time, deliver: true, description: 'Time it stays open after the last sound',
+          read: -> { seconds_of(@hold_length) }, write: ->(v) { set_lengths(v, @fade_length) }
+        param :fade, -> { (0.0.seconds..10.0.seconds).at(0.5.seconds) }, role: :time, deliver: true, description: 'Time it takes to close',
+          read: -> { seconds_of(@fade_length) }, write: ->(v) { set_lengths(@hold_length, v) }
+
         # The source node (or Channels bundle).
         attr_reader :source
 
@@ -161,6 +167,19 @@ module MB
         end
 
         private
+
+        # +length+ in seconds, or nil for one counted in samples.
+        def seconds_of(length)
+          length.is_a?(Numeric) ? length.to_f : (length.to_r.to_f if length.is_a?(Length::Seconds))
+        end
+
+        def set_lengths(hold, fade)
+          @hold_length = hold
+          @fade_length = fade
+          @hold_time = MB::Sound::Length::Source.new(hold)
+          @fade_time = MB::Sound::Length::Source.new(fade)
+          update_lengths
+        end
 
         # The usual case for a sounding source, when +hold+ is at least a
         # buffer: from its first loud sample on, every gap is shorter than

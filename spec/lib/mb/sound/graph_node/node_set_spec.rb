@@ -57,6 +57,22 @@ RSpec.describe(MB::Sound::GraphNode::NodeSet, :aggregate_failures) do
     expect(upstream).to contain_exactly(:d, :e)
   end
 
+  # (a pad's reader on a lead's cutoff goes on to another knob with every
+  # instrument the lead is given; nobody asks for the list meanwhile)
+  it 'keeps no node that came and went between two looks at the list' do
+    reader = node(:reader, node(:first))
+    set = described_class.of(node(:root, reader))
+    set.nodes
+    20.times { |i|
+      count = MB::Sound::GraphNode.structure_changes
+      edit(reader, [node(:"n#{i}")])
+      set.follow(MB::Sound::GraphNode.structure_changed_since(count))
+    }
+    kept = set.instance_variables.map { |v| set.instance_variable_get(v) }.grep(Array).flatten.map(&:name)
+    expect(kept.grep(/\An\d/).uniq).to contain_exactly(:n19, :n18) # (the last one taken out: #removed)
+    expect(set.nodes.map(&:name)).to contain_exactly(:root, :reader, :n19)
+  end
+
   it 'ignores changes to nodes it doesn\'t list, and gives up where a new edge makes the sources loop' do
     a = node(:a)
     b = node(:b, a)

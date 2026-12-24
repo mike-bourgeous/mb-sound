@@ -21,6 +21,35 @@ module MB
       class LinearFollower < Filter
         node_traits memory: :short
 
+        # Declared parameters (live knobs M5; read and written on the
+        # SampleWrapper around it, as Filter::SVF's are), once a block:
+        # `clip_rate(rise, fall)`.  A fall the call leaves out is its rise's
+        # number, so it prints once they differ.
+        extend GraphNode::Declared::ClassMethods
+        param :max_rise, -> { (0.01..100000.0).at(10.0) }, role: :time, curve: :exp, clamp: false, deliver: true, place: { nil => nil, clip_rate: 0 },
+          description: 'Fastest rise, per second', read: -> { @base_filter.rise }, write: ->(v) { @base_filter.rise = v }
+        param :max_fall, ->(node) { (0.01..100000.0).at((node.base_filter.rise || 10.0).clamp(0.01, 100000.0)) }, role: :time, curve: :exp, clamp: false, deliver: true,
+          place: { nil => nil, clip_rate: 1 }, description: 'Fastest fall, per second', read: -> { @base_filter.fall }, write: ->(v) { @base_filter.fall = v }
+        option :absolute, [false, true], role: :shape, place: { nil => nil }, description: "Follows the signal's size, not its value",
+          read: -> { @base_filter.absolute }, write: ->(v) { @base_filter.absolute = v }
+        exempt :reset, 'where the output starts: read once, before the first block'
+
+        # The fastest rise and fall in units per second (positive), or nil
+        # for no limit.
+        attr_reader :rise, :fall
+
+        def rise=(v)
+          return if v == @rise
+          @rise = v && v.abs.to_f
+          @max_rise = @rise && @rise / @sample_rate
+        end
+
+        def fall=(v)
+          return if v == @fall
+          @fall = v && v.abs.to_f
+          @max_fall = @fall && @fall / @sample_rate
+        end
+
         # The sample rate given to the constructor or to #sample_rate=, in Hz.
         attr_reader :sample_rate
 
@@ -32,7 +61,7 @@ module MB
 
         # Whether the absolute value of the signal is followed (true), or the
         # original unmodified signal (false).
-        attr_reader :absolute
+        attr_accessor :absolute
 
         # Initializes a velocity-limited signal follower.
         #
@@ -65,6 +94,9 @@ module MB
           # parameters are rate per second, internal storage is rate per sample
           @max_fall = max_fall && max_fall.abs.to_f / @sample_rate
           @max_rise = max_rise && max_rise.abs.to_f / @sample_rate
+
+          @fall = max_fall && max_fall.abs.to_f
+          @rise = max_rise && max_rise.abs.to_f
 
           @absolute = !!absolute
 

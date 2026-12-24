@@ -76,9 +76,9 @@ module MB
         # backpressure to playback in that case.
         buffer_size ||= format ? 2048 : 32768
 
-        # Default to 32-bit floating point samples in .wav files if no codec is
-        # specified.
-        codec ||= 'pcm_f32le' if @extname&.downcase == '.wav'
+        # Default to 32-bit floating point samples in .wav and .w64 files if
+        # no codec is specified (ffmpeg's own default is 16 bits).
+        codec ||= 'pcm_f32le' if %w[.wav .w64].include?(@extname&.downcase)
 
         # no shellescape because no shell
         super(

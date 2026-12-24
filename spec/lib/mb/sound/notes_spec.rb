@@ -677,6 +677,62 @@ RSpec.describe(MB::Sound::Notes) do
       expect(n[9600 + 1199]).to be_within(1e-3).of(66)
     end
 
+    # (the maintainer, 2026-12-24: "an option per patch, or maybe even per
+    # oscillator.  Default to overlap")
+    it 'glides into a note on the sample the last ended with legato: :touching, in either event order, and not with true or :overlap' do
+      touch = [ev.note_on(60), ev.note_off(60, time: 2/10r), ev.note_on(72, time: 2/10r)]
+      gap = [ev.note_on(60), ev.note_off(60, time: 2/10r - 2/48000r), ev.note_on(72, time: 2/10r)]
+      [touch, [touch[0], touch[2], touch[1]], [touch[0], touch[1].with(time: 0.1 + 0.1 + 1e-12), touch[2]]].each do |events|
+        n = glide_numbers(*events, legato: :touching)
+        expect(n[9600]).to be_within(0.01).of(60)
+        expect(n[9600 + 1199]).to be_within(1e-3).of(66)
+        expect(n[9600 + 2400]).to eq(72)
+      end
+      [true, :overlap].each { |l| expect(glide_numbers(*touch, legato: l)[9600]).to eq(72) }
+      expect(glide_numbers(*gap, legato: :touching)[9600]).to eq(72)
+      expect(glide_numbers(*overlap, legato: :touching)).to eq(glide_numbers(*overlap, legato: true))
+      expect { glide_numbers(*touch, legato: :touch) }.to raise_error(ArgumentError, /:touching/)
+    end
+
+    # How many pitches each glide of a synth of +voices+ passes through
+    def glided(notes, voices, legato)
+      MB::Sound.rewind
+      # (:voice: by default a polyphonic synth sends its lanes :glide events)
+      g = MB::Sound.synth(notes, voices: voices, spares: 0, glide_mode: :voice) { |v| v.hz.glide(0.05, legato: legato).sine * v.env(0.001, 0.01, 0.5, 0.01) }
+      seen = g.graph.grep(MB::Sound::Notes::Glide).uniq.map { |n| [n, []] }
+      60.times { g.sample(480); seen.each { |n, l| l << n.value } }
+      seen.map { |_, l| l.uniq.length }
+    end
+
+    it 'glides between every note, touching notes, or overlapping ones, from a clip and from a MIDI file alike' do
+      line = MB::Sound.seq(MB::Sound::C3, MB::Sound::C4, MB::Sound::C3, MB::Sound::C4).n16
+      Dir.mktmpdir do |dir|
+        { 0.9 => [true, false, false], 1 => [true, true, false], 1.2 => [true, true, true] }.each do |length, glides|
+          clip = line.legato(length)
+          path = File.join(dir, "#{length}.mid")
+          MB::Sound.save_midi(path, clip)
+          [-> { clip }, -> { MB::Sound.midi_file(path) }].each do |notes|
+            got = [false, :touching, true].map { |l| glided(notes.call, 1, l).all? { |n| n > 6 } }
+            expect(got).to eq(glides), "legato(#{length}): #{got}"
+          end
+        end
+      end
+    end
+
+    it 'never glides between the touching chords of a polyphonic synth' do
+      chords = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3], [MB::Sound::F3, MB::Sound::A3, MB::Sound::C4]).n16.loop
+      expect(glided(chords, 3, :touching)).to all(be <= 3)
+    end
+
+    it 'has a choice for each oscillator' do
+      v = MB::Sound::Notes.new(MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.note_on(60), ev.note_off(60, time: 2/10r), ev.note_on(72, time: 2/10r))))
+      a, b = v.hz.glide(0.05, legato: :touching), v.hz.glide(0.05, legato: true)
+      g = a.sine + b.sine
+      slides, jumps = [:touching, true].map { |l| g.graph.grep(MB::Sound::Notes::Glide).find { |n| n.legato == l } }
+      21.times { g.sample(480) }
+      expect([slides.value, jumps.value]).to match([be_between(60.01, 71), 72])
+    end
+
     it 'glides the next note from a :glide event or CC 84, never moving a sounding note' do
       n = glide_numbers(ev.note_on(60), ev.note_off(60, time: 1/10r), ev.glide(48, time: 1/10r), ev.note_on(72, time: 2/10r), legato: true)
       expect(n[4800...9600].to_a.uniq).to eq([60])

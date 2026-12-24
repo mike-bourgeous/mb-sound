@@ -77,9 +77,10 @@ module MB
           # +values+ (a Proc of an object and its Call, returning a Call)
           # puts live values in place of recorded ones: a container's
           # parameters (live knobs M1a; Session::Container#to_ruby).
-          def initialize(root, inputs: {}, seeds: false, knobs: {}, knob_nodes: {}, assets: nil, define_racks: false, rack_defs: nil, values: nil)
+          def initialize(root, inputs: {}, seeds: false, knobs: {}, knob_nodes: {}, assets: nil, define_racks: false, rack_defs: nil, values: nil, copies: nil)
             @root = root
             @values = values
+            @copies = copies # (true for a unison copies' values that are kept elsewhere: no warning)
             @define_racks = define_racks
             @shared_rack_defs = rack_defs
             @assets = assets
@@ -1168,6 +1169,8 @@ module MB
                 printed[0]
               elsif per_voice
                 per_voice_text(templates.map { |(_, slots)| slots[i][1] }, printed)
+              elsif @copies&.call(templates.map { |(_, slots)| slots[i][1] })
+                printed[0]
               else
                 @warnings << "#{c.name}'s block calls differ in values (#{printed.uniq.join(', ')}); printed the first call's"
                 printed[0]

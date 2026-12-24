@@ -58,6 +58,17 @@ RSpec.describe(MergeGate) do
     steps = MergeGate.batch_steps(base: 5000)
     expect(steps.map(&:first)).to eq(%w[suite smoke golden soak])
     expect(steps.first[1]).to include('SLOW' => '1')
-    expect(steps.last.last).to eq([:soak, 48, 400, 5000])
+    expect(steps.last.last).to eq([:soak, 48, 400, 5000, 40])
+  end
+
+  it 'runs the big sweeps whole after the fuzzers, and fails with them' do
+    Dir.mktmpdir do |dir|
+      ran = []
+      allow(MergeGate).to receive(:system) { |env, *cmd, **k| ran << [env, cmd.last]; File.write(k[:out], "spec:parallel: 9 examples, 1 failure\n"); false }
+      ok = nil
+      expect { ok = MergeGate.soak(0, 0, 5000, 0, dir) }.to output(/spec:sweeps SWEEP_SEED=5000.*FAILED spec:parallel: 9 examples/m).to_stdout
+      expect(ok).to be(false)
+      expect(ran).to eq([[{ 'SWEEP_SEED' => '5000' }, 'spec:sweeps']])
+    end
   end
 end

@@ -114,7 +114,9 @@ bg :pluck, pluck, send: { verb: -6.db }
 
 The bus plays only the reverb (`mix: 1`); the part plays dry and its send
 sets how much reaches the reverb.  `feed :pluck, :verb, -12.db` changes a
-send later, and `buses` lists them.
+send later, `unfeed :pluck, :verb` takes it out, and `buses` lists them.
+`unbus :verb` takes the bus out with everything that feeds it; `undo`
+brings it back.
 
 ## Ducking
 

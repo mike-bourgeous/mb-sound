@@ -14,6 +14,26 @@ module MB
         include SampleRateHelper
         node_traits memory: :short
 
+        # Declared parameters (live knobs M5; GraphNode::Declared), once a
+        # block: the words of the mode it was made for (softclip's threshold
+        # and limit, clip's min and max where it has them, quantize's step),
+        # and the antialiasing, `softclip` or `asoftclip`.
+        include Declared
+        param :threshold, -> { (0.0..1.0).at(0.25) }, role: :level, deliver: true, place: [0], description: 'Where the curve starts to bend',
+          read: -> { setting_of(:softclip, 0) }, write: ->(v) { set_param(0, v) }
+        param :limit, -> { (0.01..4.0).at(1.0) }, role: :level, deliver: true, place: [1], description: 'The level it never passes',
+          read: -> { setting_of(:softclip, 1) }, write: ->(v) { set_param(1, v) }
+        param :min, ->(node) { node.clip_span }, role: :level, deliver: true, place: [0], description: 'The lowest value that passes',
+          read: -> { setting_of(:clip, 0) }, write: ->(v) { set_param(0, v) }
+        param :max, ->(node) { node.clip_span }, role: :level, deliver: true, place: [1], description: 'The highest value that passes',
+          read: -> { setting_of(:clip, 1) }, write: ->(v) { set_param(1, v) }
+        param :increment, -> { (0.0001..1.0).at(0.1) }, role: :tone, curve: :exp, deliver: true, place: [0], description: 'The size of a step',
+          read: -> { setting_of(:quantize, 0) }, write: ->(v) { set_param(0, v) }
+        option :antialias, [true, false], role: :tone, place: { nil => nil }, description: 'Antialiased (half a sample late), or plain',
+          write: ->(v) { @antialias = v }
+        exempt :mode, 'another word makes another shaper: softclip, clip, abs, quantize'
+        exempt :p1, :p2, "the settings by their mode's words"
+
         # :softclip, :clip, :abs, or :quantize.
         attr_reader :mode
 
@@ -33,6 +53,8 @@ module MB
         def initialize(source, mode:, p1: 0.0, p2: 0.0, antialias: true)
           raise ArgumentError, "Unknown shaper #{mode.inspect}" unless MB::Sound::Shaper::MODES.include?(mode)
 
+          # (a knob given for one is that knob: read here, no cell of its own)
+          @given = [p1, p2].map { |v| v.to_f unless v.nil? || v.is_a?(GraphNode) }
           p1 = GraphNode.build_value(p1) if p1.is_a?(GraphNode)
           p2 = GraphNode.build_value(p2) if p2.is_a?(GraphNode)
           @source = source.get_sampler
@@ -46,6 +68,47 @@ module MB
           @buf = nil
           @node_type_name = "#{antialias ? '' : 'a'}#{mode}"
         end
+
+        # Setting +i+ (0 or 1) as the code gave it to a shaper of +mode+, or
+        # nil.
+        def setting_of(mode, i)
+          @given[i] if @mode == mode && @given[i]&.finite?
+        end
+
+        # The range of a clip's ends: past the larger one, either way.
+        def clip_span
+          m = [@p1, @p2].select(&:finite?).map(&:abs).append(1.0).max
+          (-m..m).at(0.0)
+        end
+
+        # Another setting from the next block on.  A limit is never below
+        # its threshold, nor a max below its min.
+        def set_param(i, v)
+          @given[i] = v.to_f
+          @p1 = @given[0] if @given[0]
+          @p2 = @given[1] if @given[1]
+          @p2 = @p1 if (@mode == :softclip || @mode == :clip) && @p2 < @p1
+        end
+
+        # Call +c+ with +values+ for printing (Session::Container):
+        # `softclip(0.25, 0.8)`.  (Antialiasing is another word, and with it
+        # another path: it prints as a `turn` line.)
+        def print_setting_call(c, values)
+          return nil unless [@mode, :"a#{@mode}"].include?(c.name)
+          names = CALL_SETTINGS[@mode] or return nil
+          was = names.each_index.map { |i| c.args[i].is_a?(Numeric) || c.args[i].is_a?(Decibels) ? c.args[i].to_f : (DEFAULT_SOFTCLIP[i] if @mode == :softclip) }
+          fit_pair(values, *names, *was) { |lo, hi| lo.nil? || hi.nil? || lo <= hi } if names.length == 2
+          args = c.args.dup
+          names.each_with_index { |n, i|
+            v = turned_value(values, n) or next
+            args[0] = DEFAULT_SOFTCLIP[0] if i == 1 && args.empty?
+            args[i] = args[i].is_a?(Decibels) && v > 0 ? v.to_db.db : v
+          }
+          c.dup.tap { |d| d.args = args }
+        end
+        CALL_SETTINGS = { softclip: %i[threshold limit], clip: %i[min max], quantize: %i[increment] }.freeze
+        DEFAULT_SOFTCLIP = [0.25, 1.0].freeze
+        private_constant :CALL_SETTINGS, :DEFAULT_SOFTCLIP
 
         # Settings for the transfer curve preview (Plot::Panels).
         def preview_data
