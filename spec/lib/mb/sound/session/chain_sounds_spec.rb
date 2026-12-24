@@ -203,6 +203,34 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
     expect(s.bus?(:verb)).to eq(false)
   end
 
+  it 'replays a take with turns, a wire, a new line, and undo on a bus and the master, sample for sample' do
+    lines = {
+      0 => ['bus(:verb) { |x| x.lp4(4000).reverb(:hall, mix: 1) }',
+            'track(:keys, seq(C3, E3).n8.loop, send: { verb: 0.db }) { |c| c.tone.saw * c.amp_env(0.01, 0.1, 0.3, 0.1) }; bg :keys',
+            'master { |m| m.compress(threshold: -20.db) }'],
+      4 => ['turn :"verb/reverb/decay", 1.5', 'turn :"master/compress/threshold", -40.db'],
+      9 => ['wire :"verb/lp4/cutoff", 3.hz.lfo, 1.oct'],
+      15 => ['bus(:verb, on: :now) { |x| x.lp4(900).reverb(:plate, mix: 1) }'],
+      20 => ['turn :"verb/lp4/cutoff", 2000'],
+      26 => ['undo; undo'],
+    }
+    b = MB::Sound::Take.console_binding
+    take = MB::Sound::Take.new(session: s)
+    MB::Sound.seed(1)
+    live = Array.new(150) { |i|
+      lines.fetch(i, []).each { |code| MB::Sound::Session.with_context(session: s) { take.line(code, b) } }
+      s.process_buffer(800)[0].dup
+    }.then { |list| SpecBuffers.join(list) }
+    data = []
+    MB::Sound.seed(1)
+    take.replay.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [800], tail: 0) { |mix| data << mix[0].dup }
+    data = SpecBuffers.join(data)
+    n = [data.length, live.length].min
+    expect(n).to be > 26 * 800
+    expect(rms(live)).to be > 0.01
+    expect((data[0...n] - live[0...n]).abs.max).to be < 1e-6
+  end
+
   it 'keeps the numbers when panic clears the tails' do
     play
     line { master { |m| m.compress(threshold: -12.db) }; turn :"verb/reverb/decay", 1; turn :"master/compress/threshold", -30.db }
