@@ -1,7 +1,7 @@
 # 11. Knobs you can turn
 
-Every number in a track's sound is a knob while it plays.  Turn one from
-the console, put it on a fader, let a slow wave or the mod wheel move it,
+Nearly every number in a track's sound is a knob while it plays: its
+filters, envelopes, levels, and effects.  Turn one from the console, put it on a fader, let a slow wave or the mod wheel move it,
 tie several to one hand, and get back to where you were.
 
 ## Turn any number
@@ -59,9 +59,12 @@ learn :"bass/cutoff"
 The console says what it caught, and from then on that fader is the
 bass's cutoff.  If the fader stands somewhere else than the knob, nothing
 happens until it passes the knob's value, so the sound never jumps; a
-motor fader moves there by itself.  `unlearn :"bass/cutoff"` lets it go.
+motor fader on a surface you connected (`surface 'BCF2000'`) moves there
+by itself.  `unlearn :"bass/cutoff"` lets it go.
 
-`learn` passes by keys, wheels, and pedals: those are for playing.
+`learn` waits half a minute.  It passes by keys, the pitch wheel, and
+aftertouch, but on a keyboard mb-sound doesn't know it takes a mod wheel
+or a pedal like any other control, so touch only the one you mean.
 
 ## Play over a clip
 
@@ -106,7 +109,7 @@ The screen you had comes back, and your keys are on the pad again.
 `wire` runs a cable to a knob.  Here a slow wave moves the pad's cutoff
 an octave up and down, around wherever the knob is:
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 wire :"pad/cutoff", 0.25.hz.lfo, 1.oct
 ```
@@ -136,11 +139,63 @@ wire :"pad/cutoff", :modwheel, 2.oct
 
 Push the wheel while you play the pad.
 
-These follow each note, so they reach only what each note has for
-itself.  In `:dnb_pad`, `:dnb_sub`, and `:init` every note has its own
-filter.  In `:house_bass` and `:acid` all the notes go through one, and
-the console answers "no voice reads" that knob.  A slow wave reaches it
-all the same, and so does a fader.
+These follow each note, so they reach only knobs the notes read
+directly.  The cutoff of `:dnb_pad`, `:dnb_sub`, and `:init` is one.  In
+`:house_bass`, `:acid`, and many others the cutoff is worked out together
+with an envelope first, and the console answers "no voice reads" it.  A
+slow wave reaches it all the same, and so does a fader.
+
+## Play a rhythm into a knob
+
+Any clip can move a knob.  `.env` opens on each of its notes, as an
+envelope does on a synth: here five hits spread over sixteen steps, each
+opening the pad's filter and letting it fall shut.
+
+<!-- check: bars=1 -->
+```ruby
+unwire :"pad/cutoff"
+turn :"pad/cutoff", 500
+pulse = euclid(5, 16).loop.env(0, 0.12, 0, 0.05)
+wire :"pad/cutoff", pulse, 3.oct
+```
+
+- `euclid(5, 16, rotate: 2)` starts the same rhythm two steps on.
+- A `grid` or a `seq` works as well, and louder notes open it further:
+  `grid(16, 'X..3..x.').loop.env(0, 0.12, 0, 0.05)`.
+- The four numbers are attack, decay, sustain, and release, as for any
+  envelope (chapter 1).
+
+In a sound of your own, `around` does what `wire` does: it starts at the
+number you give and goes up from there.  Times the sound itself, the same
+rhythm is a gate:
+
+<!-- check: bars=1 -->
+```ruby
+bg :stab, A2.saw.lp4(pulse.around(200.hz, 4.oct)).at(-16.db) * pulse
+```
+
+- `.at(200..4000)` is for waves that swing both ways, like an `lfo`.  An
+  envelope would rest in the middle, at 2100, and never close.
+- For a hard chop, multiply by
+  `euclid(5, 16).loop.gate.smooth(5.ms)` instead.
+
+Now two rhythms against each other: five on the pad's filter still, and
+three on its loudness.
+
+<!-- check: bars=1 -->
+```ruby
+stop :stab, fade: 0
+fx :pad, ->(s) { s * euclid(3, 8).loop.env(0, 0.2, 0, 0.05) }
+```
+
+And back to a plain pad:
+
+<!-- check: quiet -->
+```ruby
+fx :pad, nil
+unwire :"pad/cutoff"
+turn :"pad/cutoff", 2600
+```
 
 ## One knob for many
 
@@ -150,11 +205,10 @@ pad opens.
 
 <!-- check: bars=1 -->
 ```ruby
-unwire :"pad/cutoff"
 link :bright, "pad/cutoff" => 400.hz..6000.hz, "bass/cutoff" => 1800.hz..150.hz
 ```
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 turn :bright, 1, over: 4
 ```
@@ -184,8 +238,8 @@ turn :"pad/lp4/resonance", 0.6
 recall :smooth, over: 1
 ```
 
-- `"pad/lp4"` is the pad's filter.  `snap :pad, :soft` remembers the
-  whole pad, `snap :verse` every knob there is.
+- `"pad/lp4"` is the pad's filter.  `snap :pad, :soft` remembers all
+  the pad's own knobs (not its sends), `snap :verse` every knob there is.
 - A knob that follows a link stays with its link.
 - `snaps` lists them.
 
@@ -194,7 +248,7 @@ recall :smooth, over: 1
 A send to a bus (chapter 6) has a name, `:"pad>echo"`, and that name is a
 knob:
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 bus(:echo) { |s| s.delay(1.n8.dotted, feedback: 0.5) }
 feed :pad, :echo, -9.db
@@ -256,7 +310,8 @@ compare :bass
 
 - `revert :bass` gives up your changes for good (`undo` has them back).
 - `update! :bass` makes them the sound's own: what `compare` and `revert`
-  go back to from now on.
+  go back to from now on.  (A knob that follows a link keeps its old
+  number there.)
 - `ruby :bass` prints the track as code, your numbers in it.
 
 ## Save it, and what comes back
@@ -266,11 +321,13 @@ compare :bass
 save :evening, set
 ```
 
-Next time, or after `clear_set`, `preset` loads it and `play` starts
-what was playing:
+(`save! :evening, set` saves over it.)  Next time, or after `clear_set`,
+`preset` loads it and `play` starts what was playing.  `clear_set` waits
+for you to take your hands off, so `disarm` comes first:
 
 <!-- check: bars=1 -->
 ```ruby
+disarm
 clear_set
 preset :evening
 play
@@ -278,13 +335,18 @@ play
 
 - What comes back: the tracks and their clips, every knob where you left
   it, the links and cables (a muted one still muted), the buses and
-  sends, and the faders you taught with `learn`.
-- What doesn't: `snap`s, the `undo` history, and a track's own `mute`.
-  A change still waiting for its bar isn't in the file either, so save
-  after it lands.
-- `save :my_pad, :pad` keeps just the pad, as an instrument for any set
-  (chapter 5).  A few, `:house_bass` among them, can't be saved alone
-  yet: the console says so, and the set keeps their numbers.
+  sends, and the faders you taught with `learn` (in a new console they
+  wake up with the first `arm` or `learn`).
+- What doesn't: `snap`s, the `undo` history, a track's own `mute` or
+  `solo`, and which track is armed.  A change still waiting for its bar
+  isn't in the file either, and a slow turn is saved where it has got to,
+  so save after they land.
+- `save :my_pad, :pad` keeps the pad with its front knobs, the ones
+  `knobs :pad` shows, as an instrument for any set (chapter 5).  Numbers
+  further inside and cables stay with the set; the console names them.
+- Some can't be saved alone yet: `:house_bass`, `:acid`, the 808s, the
+  bells and bars, and sounds you wrote in a track's block.  The console
+  says so, and the set keeps their numbers.
 
 <!-- check: quiet -->
 ```ruby

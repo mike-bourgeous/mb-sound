@@ -1999,8 +1999,9 @@ module MB
         is on while held, or `button: :toggle` on its `assign` line
         (`button: :unit_toggle` for a switch that sends on and off at
         alternate presses by itself, as the KRONOS's panel switches do).
-        Play controls (keys, wheels, joystick, pedals, aftertouch) are
-        never learned.  `ui.show :midi_cc_history` lists controllers as
+        Keys, pitch bend, and aftertouch are never learned, nor the
+        wheels, joystick, and pedals of a device with a profile
+        (`surface`); any other keyboard's mod wheel or pedal is.  `ui.show :midi_cc_history` lists controllers as
         they move, named.  An NRPN or RPN moved is learned as itself at full
         14-bit resolution, by its 14-bit number as a BCF2000 shows it
         (`nrpn: 151`; a knob's own `cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; its MSB and LSB, `{ nrpn:
@@ -2733,10 +2734,16 @@ module MB
         :velocity, 2.oct`, `:keytrack`, `:aftertouch`, `:modwheel`,
         `:breath`, `:foot`, `:expression`, `:sustain`, `:bend`, or any
         controller by number, `cc(74)`.  These move each voice by its own
-        note, so they reach only knobs each voice reads for itself: the
+        note, so they reach only knobs each voice reads directly: the
         cutoff of :dnb_pad, :dnb_sub, or :init, but not of :house_bass or
-        :acid, whose notes share one filter (the console says "no voice
-        reads" it).  An LFO, or a fader you `learn`, reaches both kinds.
+        :acid, where it is worked out with an envelope first (the console
+        says "no voice reads" it).  An LFO, or a fader you `learn`,
+        reaches both kinds.
+
+        A rhythm is a source as well: `wire :"pad/cutoff", euclid(5,
+        16).loop.env(0, 0.12, 0, 0.05), 3.oct` opens the filter on each
+        hit (any clip's `.env`, louder notes further), and `fx :pad, ->(s)
+        { s * euclid(3, 8).loop.env(0, 0.2, 0, 0.05) }` gates the sound.
 
         A cable belongs to the instrument it
         was wired on: another one leaves it behind (`undo` has it back),
@@ -2970,7 +2977,8 @@ module MB
         `preset :gig` loads it stopped and says what starts it: `play`
         starts the tracks that were playing (`playing` lists them;
         `playing :drums` makes the next `play` start only :drums).  Cables,
-        links, sends, and learned controllers come back too; snapshots
+        links, sends, and learned controllers come back too (in a new
+        console a controller turns its knob after the first `arm` or `learn`); snapshots
         (`snap`), undo, and a track's own mute don't, nor does a change
         still waiting for its bar.
 
