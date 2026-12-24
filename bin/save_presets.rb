@@ -175,7 +175,7 @@ module MB::Sound
     ghost_voice: -7.7,
     grain_pad: -0.4,
     growl_bass: -3.2,
-    house_organ: -2.5,
+    house_organ: -2.8,
     plate_reed: 3.4,
     hammered_dulcimer: 0.4,
     harpsichord: -3.0,

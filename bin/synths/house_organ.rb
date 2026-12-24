@@ -39,7 +39,7 @@ module MB::Sound
       knobs: {
         bars: [1.0, 0.0..2.0, 'Drawbars: 0 deep and hollow, 1 full, 2 thin and bright (jazz), fading between them'],
         perc: [1.0, 0.0..2.0, 'Level of the percussive overtone (the sixth harmonic) as a key goes down'],
-        perc_decay: [0.12, 0.02..0.6, 'Seconds the percussive overtone takes to fall (0.4: a long ping)'],
+        perc_decay: [0.15, 0.02..0.8, 'Seconds until the percussive overtone is gone (0.4: a long ping)'],
         click: [0.8, 0.0..1.7, 'Key click'],
       },
     },
@@ -62,7 +62,10 @@ module MB::Sound
       deep = o.chebyshev(h1: 1, h2: 0.06, h3: 0.28, h6: 0.23, h9: 0.02) * (1 - bars).aclip(0, 1)
       full = o.chebyshev(h1: 0.7, h2: 0.5, h3: 0.35, h6: 0.08, h9: 0.01) * (1 - (bars - 1).aabs).aclip(0, 1)
       jazz = o.chebyshev(h1: 0, h2: 0.5, h3: 0.4, h4: 0.18, h6: 0.35, h8: 0.01, h12: 0.12) * (bars - 1).aclip(0, 1)
-      ping = o.chebyshev(h6: 0.7) * v.env(0, perc_decay, 0, 0.01) * perc
+      # (the overtone is harmonic 6 and, 22 dB under it, 18, both falling in
+      # a straight line to nothing; no 18 where it would pass 24 kHz)
+      eighteen = v.hz.transpose(12 * Math.log2(18)).sine * ((88 - v.number) * 0.056).aclip(0, 0.056)
+      ping = (o.chebyshev(h6: 0.7) + eighteen) * v.env(0, perc_decay, 0, 0.01, curve: :linear) * perc
       # (the click is a step 2 ms long, with more and more noise as it goes up)
       snap = v.env(0, 0.002, 0, 0.002) * 0.5 + (noise * click).hp1(1000).lp4(3000) * v.env(0, 0.012, 0, 0.005)
       ((deep + full + jazz + ping) * v.amp_env(0.001, 0.01, 1, 0.012) + snap * click) * -7.db

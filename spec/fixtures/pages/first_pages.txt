@@ -291,7 +291,7 @@ house_bass fx FX: softclip/threshold | body | mix/sine.level | mix/lp4.level | s
 house_organ source SOURCE: click | perc_decay | perc | env/attack | env/sustain | env/release | env[2]/attack | env[2]/decay
 house_organ filter FILTER: hp1/cutoff | - | chebyshev[3]/drive | lp4/cutoff | lp4/resonance | lp4/drive | chebyshev[3]/h1 | chebyshev[3]/h2
 house_organ amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | amp_env/release
-house_organ amp AMP: bars | env[1]/attack | env[1]/decay | env[1]/sustain | env[1]/release | aclip[2]/min | aclip[2]/max | -
+house_organ amp AMP: bars | env[1]/attack | env[1]/decay | env[1]/sustain | env[1]/release | aclip[3]/min | aclip[3]/max | aclip[2]/min
 house_piano source SOURCE: bright | detune | mix[1]/env[1].level | mix[1]/env.level | wavetable/scan/mix/aclip.level | wavetable/scan/mix/bright.level | wavetable/scan/mix[1]/aftertouch.level | wavetable/scan/mix[1]/cc.level
 house_piano filter FILTER: filter/cutoff | filter/quality | hammer | - | - | - | - | -
 house_piano amp ENV: wavetable/scan/env/attack | wavetable/scan/env/decay | wavetable/scan/env/sustain | release | env[1]/attack | decay | env[1]/sustain | release
