@@ -93,7 +93,7 @@ files:
     file: 24
     reason: 27 examples running bin/midi/midi_roll.rb (8.0-8.8 s alone in the Mac container); 48.4 s in batch 30's idle PARALLEL=8 suite at x2.34 = 20.7 reference seconds against the default 20. No regression from omnibus19 (alternating runs at 065847ce 8.8/8.5 s vs 2c1bd815 8.0/8.0 s, 2026-11-11), so it sits at the default's edge under contention
   spec/lib/mb/sound/ui/inspect_editability_spec.rb:
-    file: 26
+    file: 32
     reason: the editability guard walks every param the inspector shows on every shipped instrument preset and the tr909 and tr808 kits (85 examples, the longest under 1 s), so it grows with the library (library-additions-1 added 13 presets); 15.4-16.0 s alone, 20.19 s in a busy SLOW suite and 20.10 s in an idle one (other work 0.33 cores) at PARALLEL=12 on the 7950X container against the default 20 (merge trains 69 and 70, 2026-12-13)
   spec/lib/mb/sound/ui/inspect_audible_spec.rb:
     example: 12
@@ -195,3 +195,15 @@ files:
   spec/lib/mb/sound/surface/sync_switch_jack_spec.rb:
     example: 14
     reason: new in knobs fix round 2 (04a1d3f46); a fake BCF2000 on the JACK dummy sweeps the init voice's sync fader with 8.5 s of wall-clock settles by design (1.5 s proving a rest makes no turn, and twice 3.5 s for a rebuild that waits for the next 2 s bar at 120 BPM to land) plus the JACK client and two builds; 11.1 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 11.6 s twice alone in the Mac container (wall clock, so it doesn't scale with the host)
+  spec/lib/mb/sound/session/cable_oversample_spec.rb:
+    file: 42
+    reason: live cables inside `.oversample`, wired, unwired, undone, and run again at two rates, each case a session of its own (32.0 s alone with SLOW=1 on the 7950X, 33-38 in the suite, trains 148-153, 2026-12-23)
+  spec/lib/mb/sound/session/carry_rate_spec.rb:
+    file: 46
+    reason: a track run again with `.oversample` put around part of its voice or taken away, for each kind of voice and rate (34.8 s alone with SLOW=1 on the 7950X, 38-40 in the suite, trains 148-153, 2026-12-23)
+  spec/bin/sound_exit_termios_spec.rb:
+    file: 25
+    reason: starts the console and ends it in every way it can end, one process each (20.8-21.1 s in the suite, trains 151-153, 2026-12-23)
+  spec/bin/sound_short_play_spec.rb:
+    example: 10
+    reason: a console process from its start to the prompt after a very short sound (8.1 s in train 153, 2026-12-23)
