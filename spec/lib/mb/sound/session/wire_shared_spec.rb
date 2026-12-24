@@ -96,7 +96,8 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     plain, = played(code, notes: CHORD, before: 40, blocks: 400)
     wired, s = played(code, -> { wire :cut, :gate, 1.oct }, notes: CHORD, before: 40, blocks: 100)
     expect((wired - plain[0...wired.length]).abs[0...16].max).to be < 0.01
-    expect(wired.diff.abs.max).to be < plain.diff.abs.max * 1.5
+    # (the gate is open: brighter, and no step as it opens)
+    expect(wired[0...2560].diff.abs.max).to be < wired[2560..].diff.abs.max * 1.2
     expect(s.knob_named(:cut).cables.map(&:name)).to eq([:gate])
     run(s) { undo }
     more = Numo::SFloat.hstack(Array.new(300) { s.process_buffer[0].dup })
@@ -203,6 +204,76 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     plain, = played(code, notes: CHORD, blocks: 200)
     expect((got - want).abs.max).to be < 2e-4
     expect((got - plain).abs.max).to be > 0.01
+  end
+
+  # (each voice's own arithmetic follows its own note; this is one number for
+  # them all, and followed the first voice's)
+  it 'moves arithmetic that all the voices read by the newest note, in time through rests' do
+    code = ->(c) { m = MB::Sound.knob(:cut) * 2; c.synth(voices: 3, seed: 3) { |v| v.hz.saw.lp4(m) * v.amp_env } }
+    inside = ->(c) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw.lp4(MB::Sound.knob(:cut) * 2) * v.amp_env } }
+    out, s = played(code, -> { wire :cut, :velocity, 1.5.oct }, notes: CHORD)
+    lanes = s.knob_named(:cut).cables[0].lanes
+    expect(lanes.map { |l| l.synth.class }).to eq([MB::Sound::GraphNode::Knob::SharedPlace])
+    # (the last note, at 0.2, is the newest from 1 s on)
+    expect(lanes[0].map.source_node.cursor).to eq(200 * 256 / 48000r)
+    expect(lanes[0].map.source_node.value).to be_within(0.01).of(0.2)
+    # (the wheel is one for the keyboard: the same wherever the `* 2` is)
+    wheel = [code, inside].map { |c| played(c, -> { wire :cut, :modwheel, 1.5.oct }, notes: CHORD)[0] }
+    expect((wheel[0] - wheel[1]).abs.max).to be < 2e-4
+    small, = played(code, -> { wire :cut, :velocity, 1.5.oct }, notes: CHORD, size: 100, blocks: 512)
+    expect((small - out).abs.max).to be < 2e-4
+
+    # (every voice asleep for most of a bar)
+    _, s = played(code, -> { wire :cut, :velocity, 1.5.oct }, notes: [[0r, 1/8r, 48, 0.9]], blocks: 1500)
+    expect(s.knob_named(:cut).cables[0].lanes[0].map.source_node.cursor).to be_within(0.2).of(1500 * 256 / 48000r)
+  end
+
+  it 'starts from the notes held as it is typed: their gate, the newest one\'s velocity and key' do
+    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    held = [[0r, 1r, 48, 0.9], [1/8r, 7/8r, 55, 0.4]]
+    { gate: 1.0, velocity: 0.4, key: -5 / 12.0 }.each do |word, value|
+      _, s = played(code, -> { wire :cut, word, 1.oct }, notes: held, before: 100, blocks: 30)
+      expect(s.knob_named(:cut).cables[0].lanes[0].map.source_node.value).to be_within(0.01).of(value), word.to_s
+    end
+    # (the same as wired from the start, once it has faded in)
+    late, = played(code, -> { wire :cut, :gate, 1.oct }, notes: held, before: 100, blocks: 200)
+    early, = played(code, -> { wire :cut, :gate, 1.oct }, notes: held, blocks: 300)
+    expect((late[-12800..] - early[-12800..]).abs.max).to be < 2e-3
+    # (in a voice too)
+    voice = ->(c) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw.lp4(MB::Sound.knob(:cut)) * v.amp_env } }
+    _, s = played(voice, -> { wire :cut, :gate, 1.oct }, notes: held, before: 100, blocks: 30)
+    expect(s.knob_named(:cut).cables[0].lanes.map { |l| l.map.source_node.value }.max(2)).to eq([1.0, 1.0])
+  end
+
+  # (the cable was listed and moved nothing)
+  it 'moves a rack\'s filter after the voices, also as the track\'s code is run again and after a load' do
+    line = ->(seed) {
+      proc {
+        dub = arack(:dub) { |x| x.lp4(knob(:cut, 700.0, range: 100.0..8000.0, curve: :exp)) }
+        track(:x, events(*LINE, length: 1r).loop) { |c| dub.(c.synth(voices: 3, seed: seed) { |v| v.hz.saw * v.amp_env }) }
+      }
+    }
+    moved = ->(s) {
+      node = s.instance_exec { @players.values.select(&:current?).flat_map { |p| graph_nodes(p.input.nodes) }.grep(MB::Sound::GraphNode::FourPole) }
+      k = s.knobs.values.find { |x| x.name.to_s.end_with?('dub/cut') }
+      node.length == 1 && MB::Sound::GraphNode.climb_tee_tree(node[0].declared_value(:cutoff)).then { |m| k.cables[0].lanes.any? { |l| l.node.equal?(node[0]) && l.map.equal?(m) } }
+    }
+    s = session
+    run(s, &line.(3))
+    run(s) { bg :x }
+    20.times { s.process_buffer }
+    run(s) { wire :'dub/cut', :velocity, 2.oct }
+    20.times { s.process_buffer }
+    expect(moved.(s)).to be(true)
+    text = run(s) { MB::Sound::GraphIO.dump(s.arrangement) }
+    run(s, &line.(4))
+    600.times { s.process_buffer }
+    expect(moved.(s)).to be(true)
+
+    t = session
+    run(t) { arack(:dub) { |x| x.lp4(knob(:cut, 700.0, range: 100.0..8000.0, curve: :exp)) }; MB::Sound::GraphIO.load(text, session: t); play }
+    20.times { t.process_buffer }
+    expect(moved.(t)).to be(true)
   end
 
   # Every library sound with a cutoff on its panel (the ones that can't would be

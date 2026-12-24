@@ -28,6 +28,14 @@ module MB
           entry
         end
 
+        # Holds +count+ note-ons of a key that is down already.
+        def hold(channel, note, velocity, count)
+          @entries.push(Entry.new([channel, note], note, velocity, count, nil))
+        end
+
+        # The held entries, oldest first.
+        def entries = @entries.dup
+
         # Removes one note-on of the note-off Event's key.  Returns true if
         # the key was held.
         def note_off(event)

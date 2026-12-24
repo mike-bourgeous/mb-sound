@@ -155,6 +155,7 @@ module MB
           @last_seen = []
           @voiced = nil # (the knobs the voices of the build read, or what is after them: #voiced?)
           @shared_builds = nil
+          @sharing = nil # (#voices_share?)
           @last_voiced = nil
           @comparing = nil
           @cables = []
@@ -881,7 +882,11 @@ module MB
         # plans install.
         # +only+ ({ knob => true }) leaves out parameters that read another.
         def wire_member_cables(synth, idx, order, only: nil)
-          each_place(order) { |node, at, v| wire_place(node, at, v, only) { [synth.lanes[idx], synth.sample_rate, synth] } }
+          each_place(order) do |node, at, v|
+            next if voices_share?(synth, node)
+
+            wire_place(node, at, v, only) { [synth.lanes[idx], synth.sample_rate, synth] }
+          end
         end
 
         # The same for what reads a knob after the voices, or in a sound
@@ -902,9 +907,18 @@ module MB
               place && [place.stream, place.rate, place]
             }
           end
+          @sharing = nil
           list = places.each_value.compact.map(&:__id__)
           @lock.synchronize { @shared_builds = [*@shared_builds, *list].last(SHARED_BUILDS) } unless list.empty?
         end
+
+        # True for a node that several voices of +synth+ read (kept for the
+        # synth asked about last: its lanes are asked one after another).
+        def voices_share?(synth, node)
+          @sharing = [synth, @session.between_voices(synth)] unless @sharing && @sharing[0].equal?(synth)
+          @sharing[1].key?(node)
+        end
+        private :voices_share?
 
         # How many builds' places after the voices are remembered as there.
         SHARED_BUILDS = 64

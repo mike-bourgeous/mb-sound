@@ -793,6 +793,15 @@ module MB
             voices && [own, voices]
           end
 
+          # Has what follows the newest note start from those that sound now.
+          def start_newest(l)
+            list = l.followers.grep(MB::Sound::Notes::Newest)
+            return if list.empty? || l.synth.nil?
+
+            now = l.synth.notes_now(l.index)
+            list.each { |n| n.start_from(now) }
+          end
+
           # Has the cable start at the pressure held now where its voice
           # reads that itself.
           def start_pressure(l)
@@ -822,6 +831,7 @@ module MB
             l.rendered = l.synth&.rendered_frames
             l.synth&.follow_lane(l.index, l.followers, l.root[0])
             start_pressure(l)
+            start_newest(l)
             l.amount.settle! if asleep?(l)
             v = value_at(at)
             unless l.node.equal?(at[0]) && (v.equal?(l.old) || GraphNode.climb_tee_tree(v).equal?(l.old) || v.equal?(@knob))

@@ -656,7 +656,7 @@ module MB
           nodes = held_graphs.flatten(1) + graph_nodes(chains.flat_map { |g| g.nodes || [] })
           return "no notes play what reads it (a drum kit, a bus, or a recording has none a cable can follow); an LFO or an envelope moves it (wire #{k.name.inspect}, 0.3.hz.lfo, 1.oct)" if wired_place?(nodes, k)
 
-          "nothing that plays reads it where a cable can enter (its number may be taken as the sound is built, or its track may not play yet); `turn` moves it"
+          "nothing that plays reads it where a cable can enter (the code may change it on the way, as `.smooth` does, or take it once as the sound is built, or its track may not play yet); `turn` moves it"
         end
         private :unwired_reason
 
@@ -716,10 +716,12 @@ module MB
               end
               synths.each do |syn|
                 graphs_of = syn.lane_graphs or next
+                between = nil
                 graphs_of.each_with_index do |g, idx|
                   live = nil
                   GraphNode::Knob::MemberCable.places(g.select { |node| syn.reads?(idx, node) }) do |node, at, v|
                     next unless reads_knob?(v, k)
+                    next if (between ||= between_voices(syn)).key?(node) # (a SharedPlace's: below)
                     # (arithmetic a parameter did on its knob before a cable was
                     # there and gone is in the list still)
                     next if at.is_a?(Integer) && !(live ||= graph_nodes(syn.lane_output_nodes[idx]).to_h { |n| [n.__id__, true] }).key?(node.__id__)
@@ -754,17 +756,30 @@ module MB
         end
         private :shared_lanes
 
-        # The nodes of +list+ that are in the voices of a synth or a drum kit
-        # ({ node => true }).
+        # The nodes of +list+ that are in a voice of a synth or a drum kit
+        # ({ node => true }), without those that several voices read (`cut =
+        # knob(:cut) * 2` written before the synth): they are no voice's own.
         def in_voices(list)
           found = {}.compare_by_identity
+          shared = {}.compare_by_identity
           list.each do |n|
             case n
-            when MB::Sound::Synth then graph_nodes(n.lane_output_nodes.flatten).each { |x| found[x] = true } # (as they are now, cables and all)
+            when MB::Sound::Synth
+              graph_nodes(n.lane_output_nodes.flatten).each { |x| found[x] = true } # (as they are now, cables and all)
+              shared.merge!(between_voices(n))
             when MB::Sound::Drums::Voice then GraphNode.graph(n).each { |x| found[x] = true }
             end
           end
+          shared.each_key { |n| found.delete(n) }
           found
+        end
+
+        # The nodes that more than one voice of +synth+ reads ({ node => true }).
+        def between_voices(synth)
+          seen = {}.compare_by_identity
+          synth.lane_graphs.each_with_index.with_object({}.compare_by_identity) { |(g, i), found|
+            g.each { |n| (seen[n] ||= i) == i || found[n] = true }
+          }
         end
 
         # Voices of a graph about to play whose parameters read knobs that only
@@ -821,18 +836,6 @@ module MB
 
           refused.each { |e| warn e.message }
           done
-        end
-
-        # Voices of a graph about to play whose parameters read knobs that only
-        # now joined the Session (a rack's, #adopt_knobs) get the per-note
-        # cables those have; a voice's other knobs had theirs as it was built.
-        # +joined+: { knob => true }.
-        def wire_joined_voices(container, found, joined)
-          return if container.nil? || joined.each_key.none? { |k| (k.cables + k.waiting_cables).any?(&:member?) }
-
-          found.grep(MB::Sound::Synth).uniq(&:__id__).each do |syn|
-            syn.lane_graphs&.each_with_index { |g, idx| container.wire_member_cables(syn, idx, g.to_a, only: joined) }
-          end
         end
 
         # The sounds whose voices may read knob +k+: its own, or every one for a

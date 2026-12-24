@@ -791,6 +791,10 @@ module MB
         !c.nil? && MB::U.clock_now - c <= within
       end
 
+      # The notes that sound now, of every voice or of lane +idx+ (see
+      # MIDI::Allocator#notes_now).
+      def notes_now(idx = nil) = @allocator.notes_now(idx)
+
       # True once this Synth has rendered a buffer.
       def rendered? = !@rendered_clock.nil?
 
