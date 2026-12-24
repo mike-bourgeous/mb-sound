@@ -239,7 +239,7 @@ module MB
             @mutex.synchronize {
               @arrangement = state.arrangement
               @names = state.names
-              @knobs = state.knobs
+              @knob_lock.synchronize { change_walk(*@knobs.values, *state.knobs.values) { @knobs = state.knobs } }
               @containers = state.containers
               @container_tracks = state.container_tracks
               @snapshots = state.snapshots

@@ -387,7 +387,8 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     k = s.knob_named(path)
     other = MB::Sound::GraphNode::Knob.new(path, 500, session: s, range: 20..20000)
     knobs = s.instance_variable_get(:@knobs)
-    knobs[path] = other
+    lock = s.instance_variable_get(:@knob_lock)
+    lock.synchronize { s.send(:change_walk, k, other) { knobs[path] = other } }
     run { undo }
     run { undo }
     expect(k.cables + k.waiting_cables).to eq([])
@@ -397,7 +398,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     expect(k.cables.map(&:name)).to eq(%i[velocity keytrack])
     expect(other.cables).to eq([])
   ensure
-    knobs[path] = k if knobs
+    lock&.synchronize { s.send(:change_walk, k, other) { knobs[path] = k } }
   end
 
   it 'keeps what update! made of a cable, and lands at once with an amount of an earlier one' do

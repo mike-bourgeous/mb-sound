@@ -142,7 +142,7 @@ A trigger route (`route(name, trigger: true)`, made by `sidechain :pump, clip` o
 
 ### Mute and solo
 
-A muted bus sleeps (its senders' sends are dropped, their direct sound is untouched).  Solo is solo-in-place through the routing: a soloed track keeps the buses it feeds audible (so its reverb stays), and a soloed bus keeps the tracks feeding it audible (dry too: a track's sends and main out are one strip).  Tracks sending to the same bus that aren't soloed are silent as usual.  Sidechain sources keep feeding readers when muted (above).
+A muted bus sleeps (its senders' sends are dropped, their direct sound is untouched), unless something reads it: then it plays on for its reader, rests when quiet, and wakes with its input.  Solo is solo-in-place through the routing: a soloed track keeps the buses it feeds audible (so its reverb stays), and a soloed bus keeps the tracks feeding it audible (dry too: a track's sends and main out are one strip).  Tracks sending to the same bus that aren't soloed are silent as usual.  Sidechain sources keep feeding readers when muted (above).
 
 ### Tails and sleep
 

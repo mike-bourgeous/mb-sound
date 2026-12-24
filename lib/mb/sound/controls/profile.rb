@@ -120,9 +120,17 @@ module MB
         def control_for(e, decoder = nil)
           a = Address.of(e) or return nil
           return nil if decoder && a.kind == :cc && decoder.claims?(e.channel.to_i, a.number)
-          list = @by_key[a.key] || (a.kind == :note ? @by_key[[:note, nil]] : nil) or return nil
-          list.find { |c| c.address.channel.nil? || c.address.channel == a.channel }
+          list = @by_key[a.key] || (a.kind == :note ? @by_key[ANY_NOTE] : nil) or return nil
+          i = 0
+          while (c = list[i])
+            return c if c.address.channel.nil? || c.address.channel == a.channel
+            i += 1
+          end
+          nil
         end
+
+        ANY_NOTE = [:note, nil].freeze # (Address#key)
+        private_constant :ANY_NOTE
 
         # The panel controls, and the play controls.
         def panel = @controls.select(&:panel?)

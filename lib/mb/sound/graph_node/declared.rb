@@ -411,8 +411,13 @@ module MB
           fams = self.class.declared_families
           return self.class.declared if fams.empty?
 
+          # (a landing asks hundreds of times: nothing is made while the counts
+          # are those of the last)
+          if (kept = @family_declared)
+            i = -1
+            return kept[1] if fams.all? { |_, f| instance_exec(&f.count) == kept[0][i += 1] }
+          end
           counts = fams.each_value.map { |f| instance_exec(&f.count) }
-          return @family_declared[1] if @family_declared && @family_declared[0] == counts
 
           h = self.class.declared.dup
           fams.values.zip(counts).group_by { |f, _| f.word }.each_value do |list|
