@@ -35,6 +35,14 @@ module MB
 
         # The console shows the line that makes it.
         def inspect = "#<#{to_ruby}>"
+
+        # The control it is, for the knobs it moves (Knob#controller_move's
+        # source:), one object while it stays so: a move makes none.
+        def source
+          s = @source
+          return s if s && s[0].equal?(device) && s[1].equal?(address.key) && s[2] == serial
+          @source = (serial ? [device, address.key, serial] : [device, address.key]).freeze
+        end
       end
 
       # The one controller layer (live knobs M2, plan.md section 1b): every
@@ -85,6 +93,9 @@ module MB
           @learning = nil
           @learns = 0
           @state = {}
+          @moving = {} # ({ device name => [its Columns, { control => Binding }] }: #column_binding)
+          @moving_sound = {}.compare_by_identity # ({ knob => Binding }: #sound_binding)
+          @fresh = {} # ({ device name => the track its columns were found fresh for }, in a span: #stale?)
           @toggles = {}.compare_by_identity # (knob => [last press, its frame]: #switch_position)
           @moved_by = {}
           @column_serial = 0 # (never one twice: a device that comes back picks up anew)
@@ -94,7 +105,7 @@ module MB
           @event_frame = nil # (the frame of the event resolving now)
           @moved_frame = {} # (the frame each device's panel last moved)
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
-          @sound_cache = nil # ([knob generation, controller generation, list]: #sound_list)
+          @sound_cache = nil # ([walk generation, controller generation, list]: #sound_list)
           @span_armed = nil # (the armed tracks, once a span: #focus_track)
           @said = Set.new # (what #once said)
         end
@@ -365,7 +376,7 @@ module MB
         def targets_on(input, control)
           name = input.respond_to?(:name) ? input.name&.to_s : input
           addr = Address.new(kind: :cc, number: control)
-          set = (@set_index[[name, addr.key]] || []).map(&:target)
+          set = (@set_index.dig(name, addr.key) || []).map(&:target)
           return set unless set.empty?
           sound_list.select { |k| sound_match_cc?(k, control) }.map(&:name)
         end
@@ -376,6 +387,7 @@ module MB
         def dispatch(inputs, frame, count)
           @span_sound = nil
           @span_armed = nil
+          @fresh.clear
           inputs.each do |m|
             span = m.span or next
             next if span.events.empty? || m.wire_input? # (streams wired into a track play it, as before)
@@ -438,7 +450,7 @@ module MB
           return set if set
 
           if (k = sound_for(e, addr, decoder, dev))
-            return Binding.new(layer: :sound, device: name, address: addr, target: k.name, takeover: ctrl&.motor ? :jump : nil, control: ctrl)
+            return sound_binding(k, name, addr, ctrl)
           end
 
           return nil unless ctrl&.slot && dev
@@ -450,9 +462,26 @@ module MB
             return nil
           end
           cols = columns_now(dev, @event_frame) or return nil
+          column_binding(name, cols, ctrl)
+        end
+
+        # The binding of control +ctrl+ of device +name+ with its columns
+        # +cols+ (nil: an empty column), kept while the columns are those.
+        def column_binding(name, cols, ctrl)
           t = cols.names[ctrl.slot] or return nil
-          Binding.new(layer: :profile, device: name, address: ctrl.address, target: t, takeover: ctrl.motor ? :jump : :pickup, button: ctrl.button, control: ctrl,
-                      serial: cols.serials[ctrl.slot])
+          kept = @moving[name]
+          kept = @moving[name] = [cols, {}.compare_by_identity] unless kept && kept[0].equal?(cols)
+          kept[1][ctrl] ||= Binding.new(layer: :profile, device: name, address: ctrl.address, target: t, takeover: ctrl.motor ? :jump : :pickup, button: ctrl.button, control: ctrl,
+                                        serial: cols.serials[ctrl.slot])
+        end
+
+        # The binding of knob +k+'s own controller, moved by control +ctrl+ (or
+        # nil) of device +name+ on +addr+, kept while that is so.
+        def sound_binding(k, name, addr, ctrl)
+          b = @moving_sound[k]
+          return b if b && b.target == k.name && b.device == name && b.address == addr && b.control.equal?(ctrl)
+          @moving_sound.clear if @moving_sound.length >= 256 # (knobs come and go all evening)
+          @moving_sound[k] = Binding.new(layer: :sound, device: name, address: addr, target: k.name, takeover: ctrl&.motor ? :jump : nil, control: ctrl)
         end
 
         # A drum played on device +dev+ (note event +e+ at frame +f+) brings
@@ -563,7 +592,7 @@ module MB
           return nil if @set.empty?
           d = @devices[name.to_s] or return nil
           c = d.profile&.control?(id) or return nil
-          (@set_index[[d.name, c.address.key]] || []).first&.target
+          @set_index.dig(d.name, c.address.key)&.first&.target
         end
 
         private
@@ -579,7 +608,7 @@ module MB
           say(text)
         end
 
-        def state(device, address) = (@state[[device, address.key]] ||= {})
+        def state(device, address) = ((@state[device] ||= {})[address.key] ||= {})
 
         # The knobs other than +target+ whose set bindings hold +address+
         # on device +device+ (a learn taking that control over).
@@ -644,7 +673,7 @@ module MB
 
         def reindex
           idx = {}
-          @set.each { |b| (idx[[b.device, b.address.key]] ||= []) << b }
+          @set.each { |b| ((idx[b.device] ||= {})[b.address.key] ||= []) << b }
           @set_index = idx.freeze
         end
 
@@ -689,32 +718,36 @@ module MB
 
         # The set binding on device +name+ for +e+, or nil.
         def set_for(name, e, addr, decoder)
-          return nil if @set_index.empty?
-          list = @set_index[[name, addr.key]]
+          here = @set_index[name] or return nil
+          list = here[addr.key]
           if e.type == :param && addr.kind == :cc14
             # (a set binding on a plain controller follows its pair while
             # the decoder holds it as one, as knobs' cc: do)
-            pl = @set_index[[name, [:cc, addr.number]]]&.reject { |b| b.bits == 7 }
+            pl = here[[:cc, addr.number]]&.reject { |b| b.bits == 7 }
             list = list ? list + pl : pl if pl && !pl.empty?
           elsif list && e.type == :cc && e.note < 32 && decoder&.decodes_pair?(e.channel.to_i, e.note)
             list = list.select { |b| b.bits == 7 } # (the pair's :param event moves the others)
           end
           return nil if list.nil? || list.empty?
-          list.find { |b| b.address.channel.nil? || b.address.channel == addr.channel }
+          i = 0
+          while (b = list[i])
+            return b if b.address.channel.nil? || b.address.channel == addr.channel
+            i += 1
+          end
+          nil
         end
 
         # Knobs with their own controller (`cc:`), the sound's bindings:
-        # kept until the Session's knobs or any knob's controller change
-        # (GraphNode::Knob.controller_generation), so a busy span costs no
-        # copy of every knob.
+        # kept until the knobs that sound or any knob's controller change
+        # (Session::KnobWalk#walk_generation,
+        # GraphNode::Knob.controller_generation), so a busy span costs no
+        # copy of every knob, nor does one beside a track being built.
         def sound_list
-          n = @session.knob_generation
+          n = @session.walk_generation
           g = GraphNode::Knob.controller_generation
           c = @sound_cache
           return c[2] if c && c[0] == n && c[1] == g
-          list = []
-          @session.heard_view { @session.knobs }.each_value { |k| list << k if k.cc && !k.listening }
-          list.freeze
+          list = @session.controller_knobs.reject(&:listening).freeze
           @sound_cache = [n, g, list]
           list
         end
@@ -722,8 +755,12 @@ module MB
         # The sound binding's knob for +e+, or nil: one knob, the device's
         # focused track's first if several hold the address.
         def sound_for(e, addr, decoder, dev)
+          list = (@span_sound ||= sound_list)
+          return nil if list.empty?
           found = nil
-          (@span_sound ||= sound_list).each do |k|
+          i = 0
+          while (k = list[i]) # (a return out of a block makes an object)
+            i += 1
             next unless k.controller_match?(e, decoder)
             return k if dev.nil? || Session::Name[k.name].owner == focus_track(dev)
             found ||= k
@@ -776,10 +813,19 @@ module MB
           replaying = @session.midi_replaying?
           t = focus_track(d) unless replaying && !@code_order
           return t && @finder.code_order(t) if replaying && @code_order
-          @finder.look(d) if !replaying && @finder.stale?(d, t)
+          @finder.look(d) if !replaying && stale?(d, t)
           cols = landed_columns(d.name, f)
           return cols if replaying || @finder.live?
           cols if cols && cols.track == t
+        end
+
+        # ColumnFinder#stale?, asked once a span while the columns are fresh:
+        # what they were found from changes between spans.
+        def stale?(d, t)
+          return false if t && @fresh[d.name] == t
+          return true if @finder.stale?(d, t)
+          @fresh[d.name] = t
+          false
         end
 
         # Device +name+'s Columns at session frame +f+: before a page that
@@ -799,13 +845,13 @@ module MB
             on = addr.value_of(e) >= 0.5
             pos = switch_position(b, k, on, f) or return
             st[:in] = pos
-            k.controller_move(f, pos, takeover: :jump, source: [b.device, b.address.key])
+            k.controller_move(f, pos, takeover: :jump, source: b.source)
             return
           end
 
           if e.type == :param && e.param.step
             st[:in] = nil
-            k.controller_move(f, nil, delta: e.param.step * (k.spec.step || GraphNode::Knob::PARAM_STEP), takeover: b.takeover, source: [b.device, b.address.key])
+            k.controller_move(f, nil, delta: e.param.step * (k.spec.step || GraphNode::Knob::PARAM_STEP), takeover: b.takeover, source: b.source)
             return
           end
 
@@ -818,7 +864,7 @@ module MB
             return
           end
           st[:in] = v
-          k.controller_move(f, v, takeover: b.takeover, source: b.serial ? [b.device, b.address.key, b.serial] : [b.device, b.address.key])
+          k.controller_move(f, v, takeover: b.takeover, source: b.source)
         end
 
         # A switch binding's knob position for a press (+on+ true) or a

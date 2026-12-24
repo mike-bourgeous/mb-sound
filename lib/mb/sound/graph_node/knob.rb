@@ -864,6 +864,7 @@ module MB
           @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
           @step_position = nil
           @step_value = nil # (a stepped knob's value from that move: Spec#stepped_value's +from+)
+          @spent_moves = nil # (Moves that landed: #controller_move uses them again)
           @picked_up = false
           @cc_position = nil
           @cc_source = nil # (the control the last controller move came from: Move#cc)
@@ -1973,7 +1974,9 @@ module MB
         # Starts +seg+ (from the pending list) on its frame.
         def begin_segment(seg)
           if seg.is_a?(Move)
-            seg = move_segment(seg)
+            mv = seg
+            seg = move_segment(mv)
+            (@spent_moves ||= []) << mv if @spent_moves.nil? || @spent_moves.length < 16
             return if seg.nil?
           end
 
@@ -2096,7 +2099,13 @@ module MB
         def controller_move(frame, position, delta: nil, takeover: nil, source: nil)
           @lock.synchronize {
             f = frame < @next_frame ? @next_frame : frame
-            mv = Move.new(f, position&.to_f, source, delta, takeover)
+            # (one that landed, used again: a hand on a slider makes hundreds a second)
+            mv = @spent_moves&.pop || Move.new
+            mv.start = f
+            mv.position = position&.to_f
+            mv.cc = source
+            mv.delta = delta
+            mv.takeover = takeover
             idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
             @pending.insert(idx, mv)
             wake
