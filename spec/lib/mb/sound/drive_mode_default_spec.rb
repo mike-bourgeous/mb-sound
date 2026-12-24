@@ -137,7 +137,8 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
     it 'warns about a library sound only where the saved set would play its drive elsewhere' do
       saved = ->(track, more = '') { io.dump(launched(set(37, track) + more).last.arrangement, name: 's') }
       expect { saved.('track :lead, L.inst.init') }.not_to output.to_stderr
-      expect { saved.('track :lead, L.inst.acid') }.not_to output.to_stderr # (its code says :input)
+      expect { saved.('track :lead, L.inst.square_bass') }.not_to output.to_stderr # (its code says :output)
+      expect { saved.('track :lead, L.inst.acid') }.to output(%r{lead/diode/drive.*before the filter}).to_stderr
       expect { saved.('track :lead, L.inst.init', %(scene :b, lead: line, "lead/filter/drive": 6\n)) }.to output(%r{lead/filter/drive.*before the filter}).to_stderr
     end
 

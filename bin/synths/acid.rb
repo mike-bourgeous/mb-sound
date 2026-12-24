@@ -40,7 +40,7 @@
 #     n.accent                                    # 1 on accented notes, else 0
 #     meg = n.acid_env(decay: 1.3)                # the MEG (curve 30); accented notes decay in 0.52 s
 #     n.accent_sweep(meg, resonance: 0.7)         # accents build up: 0.57, 0.78, 0.86
-#     n.hz.glide(60.ms, legato: true).saw.diode(2 ** (meg * 3) * 250, resonance: 0.7, drive: 1.5, drive_mode: :input)
+#     n.hz.glide(60.ms, legato: true).saw.diode(2 ** (meg * 3) * 250, resonance: 0.7, drive: 1.5)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -79,12 +79,16 @@ module MB::Sound
     # Accented notes trade some envelope depth for the sweep, as on the 303
     octaves = meg * (1 - acc * 0.5) * env_mod + sw * (accent * ACID_SWEEP_OCTAVES)
     cut = ((2 ** octaves) * cutoff * n.brightness).clip(20, 16000)
-    res = reso.respond_to?(:sample) ? reso : n.reso(reso)
 
-    # (the drive before the filter tames the resonance; the voice is tuned so)
+    # The resonance opens with the note (5 ms) and shuts with its gate (4
+    # ms; slides keep it open): otherwise the filter envelope's jump sweeps
+    # the ring, and the clipper makes it a chirp at each end of the note
+    res = reso.respond_to?(:sample) ? reso : n.reso(reso)
+    res = n.env([[1, 0.005], [0, 0.004]], release_at: 1, sensitivity: 1.0..1.0, gm: false).legato * res
+
     filtered = case filter.to_sym
-               when :diode then osc.diode(cut, resonance: res, drive: drive, drive_mode: :input)
-               when :lp4 then osc.lp4(cut, resonance: res, drive: drive, drive_mode: :input)
+               when :diode then osc.diode(cut, resonance: res, drive: drive)
+               when :lp4 then osc.lp4(cut, resonance: res, drive: drive)
                else raise ArgumentError, "Unknown acid filter #{filter.inspect} (use :diode or :lp4)"
                end
 

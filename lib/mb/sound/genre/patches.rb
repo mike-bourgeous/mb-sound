@@ -12,7 +12,7 @@ module MB
         # bin/save_presets.rb --levels measures).  Genre roles playing a
         # patch were lowered by the same amount, so templates sound as
         # before.
-        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -4.6, roller: -0.3, stab: -4.4 }.freeze
+        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -5.7, roller: -0.3, stab: -4.4 }.freeze
 
         module_function
 
@@ -148,10 +148,11 @@ module MB
             cut = ((2 ** octaves) * cutoff).clip(20, 16000)
             veg = v.env(0.002, 3.5, 0.0, 0.008, sensitivity: 1.0..1.0, curve: [0, 30, 0], gm: false).legato
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
-            # (tuned with the drive before the filter, which tames the
-            # squelch; after it, the resonance and everything over 800 Hz
-            # stand 8-20 dB higher)
-            (pitch.saw.diode(cut, resonance: reso, drive: drive, drive_mode: :input) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
+            # The resonance opens with the note and shuts with its gate, or
+            # the envelope's jump sweeps the filter's ring: a chirp at each
+            # end of the note (2026-12-24)
+            ring = v.env([[1, 0.005], [0, 0.004]], release_at: 1, sensitivity: 1.0..1.0, gm: false).legato * reso
+            (pitch.saw.diode(cut, resonance: ring, drive: drive) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
           leveled(:acid, out)
         end
