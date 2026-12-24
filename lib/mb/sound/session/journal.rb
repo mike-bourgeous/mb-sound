@@ -158,6 +158,10 @@ module MB
           @mutex.synchronize { @next_seq += 1 }
         end
 
+        # The sequence number given last: the same as before means nothing was
+        # changed since (landings of what was issued before don't count).
+        def last_seq = @mutex.synchronize { @next_seq }
+
         # Appends an entry (or a status change of an existing +seq+).  Returns
         # the entry.
         def add(entry)
