@@ -339,6 +339,11 @@ module MB
           targets(device, output: false).reject { |n| n.start_with?(own) || (!monitors && n.split(':', 2).last.match?(/\Amonitor/i)) }
         end
 
+        # Those of +names+ (full names) that are on the server now.
+        def present(names)
+          names & FastAudio.jack_ports(nil, nil, 0)
+        end
+
         # True if a port named +name+ (full name) is on the server.
         def port?(name)
           FastAudio.jack_ports(nil, nil, 0).include?(name)

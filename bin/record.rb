@@ -30,7 +30,7 @@ MB::Sound.script(
   args: 0..1,
   device: [nil, "Part of the device's (JACK: the ports') name; INPUT_DEVICE wins", '-d', String],
   arm: [nil, 'Inputs to record, from 1: 5,6 or 1-8 (default: the first two with a file, else none yet)', '-a', String],
-  inputs: [nil, "Without JACK: how many channels to open (the sound card's own count)", '-i', Integer],
+  inputs: [nil, "Without JACK: the sound card's own number of inputs (another number mixes them)", '-i', Integer],
   paused: [false, 'With a file: wait for Space'],
   list: [false, 'List the inputs and exit'],
   ui: [true, 'Show the screen on a terminal (--no-ui: plain lines)']
@@ -41,6 +41,9 @@ MB::Sound.script(
   end
 
   arm = p.arm && MB::Sound::InputRecorder.parse_inputs(p.arm)
-  MB::U.prevent_overwrite(file, prompt: true) if file
+  if file && File.exist?(file)
+    raise MB::Sound::ScriptRunner::InputError, "#{file} exists; choose another name" unless $stdin.tty?
+    MB::U.prevent_overwrite(file, prompt: true)
+  end
   MB::Sound::InputRecorder.new(file, device: p.device, arm: arm, count: p.inputs, paused: p.paused, ui: p.ui ? :auto : false).run
 }

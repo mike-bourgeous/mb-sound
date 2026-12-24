@@ -16,8 +16,13 @@ module MB
     # can cover two sound cards; elsewhere the channels of one device.
     #
     # A pause fades out over FADE seconds and a resume fades in, so the
-    # joint doesn't click.  Files are written on a thread of their own, so a
-    # slow disk doesn't hold up the input.
+    # joint doesn't click.  Files are written and finished on threads of
+    # their own, so a slow or stuck disk holds up neither the input nor the
+    # keys.
+    #
+    # While the sound card or the JACK server is away nothing is written:
+    # the file goes on when they are back (Reconnector), and says where it
+    # was interrupted.
     class InputRecorder
       # The actions the screen's keys send (UI::Keys::RECORDER_SCREEN; a
       # spec checks the keymap binds no others).
@@ -46,13 +51,22 @@ module MB
       # Frames read at a time.
       BLOCK = 800
 
+      # Seconds between looks at whether the chosen ports are still there.
+      PORT_CHECK = 1.0
+
+      # Seconds of audio waiting for the disk before the screen says so.
+      BEHIND = 3.0
+
+      # What a file may be called.
+      EXTENSIONS = %w[.flac .wav .w64 .aif .aiff .caf .ogg .opus .mp3 .m4a].freeze
+
       # A file being written: +inputs+ are indexes from 0, +frames+ and
       # +peak+ what was written so far, +pauses+ the seconds into the file
-      # where it was paused.
-      Take = Struct.new(:path, :out, :inputs, :frames, :peak, :pauses, :queue, :thread, :error, :warned, keyword_init: true)
+      # where it was paused, +breaks+ where the input went away.
+      Take = Struct.new(:path, :out, :inputs, :frames, :peak, :pauses, :breaks, :queue, :thread, :error, :warned, keyword_init: true)
 
       # A finished file.
-      Written = Data.define(:path, :inputs, :seconds, :peak, :pauses) do
+      Written = Data.define(:path, :inputs, :seconds, :peak, :pauses, :breaks) do
         def clipped? = peak >= 0.999
       end
 
@@ -76,7 +90,9 @@ module MB
         text.split(',').flat_map { |t|
           m = t.strip.match(/\A(\d+)(?:-(\d+))?\z/) or
             raise ScriptRunner::InputError, "--arm takes input numbers like 5,6 or 1-8 (got #{text.inspect})"
-          (m[1].to_i..(m[2] || m[1]).to_i).to_a
+          list = (m[1].to_i..(m[2] || m[1]).to_i).to_a
+          raise ScriptRunner::InputError, "--arm #{t.strip} goes backward; write #{m[2]}-#{m[1]}" if list.empty?
+          list
         }
       end
 
@@ -86,6 +102,10 @@ module MB
 
       # The waveforms' magnification in dB, and the current Take (or nil).
       attr_reader :zoom_db, :take
+
+      # What went wrong with the last file, until the next one starts, and
+      # a sentence on the inputs that are away (each nil if nothing is).
+      attr_reader :failure, :away
 
       # Inputs per column on the screen, for Left and Right (set by the
       # inputs pane as it draws).
@@ -113,6 +133,7 @@ module MB
         @err = err
         @wanted = arm
         @ports = nil
+        @unsure = @screened = false
         @lock = Monitor.new
         @state = :ready
         @take = nil
@@ -132,6 +153,14 @@ module MB
         @column = @bin_frames = 0
         @kept = []
         @kept_frames = 0
+        @failure = @away = nil
+        @failed = [] # ([path, message] of files that broke off, for the end)
+        @closing = [] # (threads finishing files)
+        @finishing = {} # (their paths)
+        @used = {} # (every path given out: ffmpeg may not have made the file yet)
+        @ports_away = [].freeze
+        @ports_checked_at = nil
+        @behind_said = false
       end
 
       # True if this run draws a screen (see #initialize's +ui+).
@@ -144,6 +173,7 @@ module MB
       # the finished files (Written).
       def run
         raise ScriptRunner::InputError, 'Without a screen, name a file to record (or --list the inputs)' if @file.nil? && !screen?
+        check_name(@file) if @file
         CtrlC.quits do
           open_input
           screen? ? run_screen : run_plain
@@ -153,6 +183,8 @@ module MB
         finish
         @source&.close
         @files.each { |f| @output.puts describe(f) }
+        @failed.each { |path, message| @err.puts "#{path} BROKE OFF: #{message}" }
+        @finishing.each_key { |path| @err.puts "#{path} was not finished: the disk is not answering" }
       end
 
       # Opens the inputs and arms the ones asked for.  Returns self.
@@ -181,7 +213,7 @@ module MB
       # Does +action+ (one of ACTIONS), as the screen's keys do.
       def act(action)
         case action
-        when :quit then @quit = true
+        when :quit then @quit = @quit ? :now : true # (again: without waiting for the disk)
         when :help then @tiles&.key_help
         when :up then move(-1)
         when :down then move(1)
@@ -190,8 +222,8 @@ module MB
         when :arm then toggle([@cursor])
         when :arm_pair then toggle([@cursor / 2 * 2, @cursor / 2 * 2 + 1].select { |i| i < @names.length })
         when :record then record
-        when :finish then finish or say('nothing is recording (Space records)', :warn)
-        when :keep then keep
+        when :finish then @take ? finish(wait: @tiles.nil?) : say('nothing is recording (Space records)', :warn)
+        when :keep then keep(wait: @tiles.nil?)
         when :zoom_in then @zoom_db = [@zoom_db + 6, 60].min
         when :zoom_out then @zoom_db = [@zoom_db - 6, 0].max
         when :clear then @lock.synchronize { @hold.fill(0.0) }
@@ -211,33 +243,45 @@ module MB
       def record
         case @state
         when :ready then start
-        when :recording then @lock.synchronize { @pausing = true; @state = :paused }
-        when :paused then @lock.synchronize { @resumed = !@pausing; @pausing = false; @state = :recording }
+        when :recording
+          @lock.synchronize do
+            # (a resume that no block has heard yet is just taken back)
+            @resumed ? @resumed = false : @pausing = true
+            @state = :paused if @take # (its writing may just have failed)
+          end
+        when :paused then @lock.synchronize { @resumed = !@pausing; @pausing = false; @state = :recording if @take }
         end
       end
 
       # Finishes the file, so the next #record starts another.  Returns the
-      # Written (nil if none was open).
-      def finish
-        t = @lock.synchronize do
-          x = @take
-          @take = nil
-          @state = :ready
-          @pausing = @resumed = false
-          x
-        end
-        close_take(t) if t
+      # Written (nil if none was open or it broke off), or with +wait+ false
+      # the Thread that finishes it.
+      def finish(wait: true)
+        t = @lock.synchronize { drop_take }
+        in_background(t.path, wait: wait) { close_take(t) } if t
       end
 
       # Writes the last KEEP seconds of the armed inputs, heard whether or
-      # not they were being recorded, to a file of its own.
-      def keep
+      # not they were being recorded, to a file of its own.  Returns as
+      # #finish does.
+      def keep(wait: true)
         inputs, blocks = @lock.synchronize { [@take&.inputs || @armed, @kept.dup] }
+        return say('no input is armed (Enter arms one, p a pair)', :warn) if inputs.empty?
         return say('nothing heard yet', :warn) if blocks.empty?
-        t = open_take(auto_path(inputs, 'kept'), inputs) or return
-        blocks.each { |b| put(t, inputs.map { |i| b[i] }) }
-        close_take(t)
+        path = auto_path(inputs, 'kept')
+        @used[path] = true # (before its thread starts: k again may come first)
+        in_background(path, wait: wait) do
+          t = open_take(path, inputs)
+          blocks.each { |b| put(t, inputs.map { |i| b[i] }) }
+          close_take(t)
+        end
       end
+
+      # The files being finished (names without their folders).
+      def finishing = @lock.synchronize { @finishing.keys.map { |p| File.basename(p) } }
+
+      # Seconds of the current file still waiting for the disk.
+      def behind = (t = @take) ? t.queue.length * BLOCK / @rate : 0.0
 
       # One block of every input (an Array of Numo::SFloat), from the loop
       # that reads them.
@@ -306,7 +350,39 @@ module MB
           end
         end
 
-        DeviceInput.new(channels: @count || [2, *@wanted].max, device: @device, latency: LATENCY)
+        # (a card opened with another number of channels than its own gets
+        # them mixed together, and the backend doesn't tell its number)
+        if @count.nil? && (@wanted || []).any? { |i| i > 2 }
+          raise ScriptRunner::InputError, 'Without JACK, give the sound card\'s own number of inputs too (--inputs 8): with another number they arrive mixed'
+        end
+        @unsure = @count.nil?
+        DeviceInput.new(channels: @count || 2, device: @device, latency: LATENCY)
+      end
+
+      # Runs the block, which writes the file at +path+: here and now, or
+      # on a thread of its own, which it returns.
+      def in_background(path, wait:)
+        return yield if wait
+        @lock.synchronize { @finishing[path] = true }
+        th = Thread.new do
+          yield
+        rescue StandardError => e
+          broke_off(path, e)
+        ensure
+          @lock.synchronize { @finishing.delete(path) }
+        end
+        th.name = 'recorder finish'
+        @closing << th
+        th
+      end
+
+      # Takes the open file away from the input (under @lock).
+      def drop_take
+        t = @take
+        @take = nil
+        @state = :ready
+        @pausing = @resumed = @behind_said = false
+        t
       end
 
       def run_plain
@@ -316,6 +392,7 @@ module MB
       end
 
       def run_screen
+        @screened = true
         UI.warm_up
         TerminalInfo.query!
         on_action = ->(a) { act(a.name) if ACTIONS.include?(a.name) }
@@ -330,7 +407,11 @@ module MB
         out = $stdout
         $stdout = UI::Messages::Writer.new(UI.messages, out)
         @tiles.start
+        warn 'Two inputs are open.  If the sound card has more, start again with --inputs and their number: these two are a mix of them.' if @unsure
         read_block until @quit
+        # (q again, or Ctrl-C, leaves files a stuck disk won't take)
+        finish(wait: false)
+        sleep 0.02 until @closing.none?(&:alive?) || @quit == :now
       ensure
         $stdout = out if out
         UI.off if @tiles
@@ -338,11 +419,75 @@ module MB
       end
 
       def read_block
-        push(@source.read(BLOCK).map { |c| Numo::SFloat.cast(c) })
+        return away_for_a_block if @source.respond_to?(:reconnect_needed?) && @source.reconnect_needed?
+        check_ports
+        data = @source.read(BLOCK)
+        # (it went away while waiting: that was silence made up by #read)
+        return away_for_a_block if @source.respond_to?(:stopped?) && @source.stopped?
+        came_back if @away && @ports_away.empty?
+        push(data.map { |c| Numo::SFloat.cast(c) })
+        sleep(BLOCK / @rate) if @source.is_a?(NullInput) # (nothing else paces it)
+        late = behind
+        if late > BEHIND && !@behind_said
+          @behind_said = true
+          say("the disk is #{late.round} s behind; nothing is lost while there is memory", :bad)
+        end
         lost = @source.respond_to?(:stats) ? @source.stats[:skipped].to_i : 0
         return if lost <= @lost
         say("#{lost - @lost} samples of input were lost (Ruby was busy for over #{LATENCY} s)", :bad)
         @lost = lost
+      end
+
+      # Waits a block's time without the input, writing nothing.
+      def away_for_a_block
+        # (reading a stopped input starts Reconnector, and returns at once)
+        @source.read(BLOCK)
+        went_away('the sound card is away: nothing is written until it is back')
+        sleep(BLOCK / @rate)
+      end
+
+      # Notes what is away (+what+, for the screen), and where in the file.
+      def went_away(what)
+        return if @away == what
+        @lock.synchronize do
+          at = @take.frames / @rate if @take && @state == :recording
+          @take.breaks << at if at && @take.breaks.last != at
+          @away = what
+          @level.fill(0.0)
+        end
+        say(what, :bad)
+      end
+
+      def came_back
+        @lock.synchronize do
+          @away = nil
+          @resumed = true if @state == :recording && !@pausing # (fades in)
+        end
+        say('the input is back', :ok)
+      end
+
+      # Connects the chosen ports again when they return: a card unplugged
+      # and plugged in while the server stays up (Reconnector watches only
+      # outputs' ports).  Connections someone changes by hand stay as they
+      # are.
+      def check_ports
+        return if @ports.nil?
+        now = MB::U.clock_now
+        return if @ports_checked_at && now - @ports_checked_at < PORT_CHECK
+        @ports_checked_at = now
+
+        gone = @ports - Jack.present(@ports)
+        mine = @source.jack_ports
+        (@ports_away - gone).each do |p|
+          Jack.connect([mine[@ports.index(p)]], [p], output: false)
+        end
+        return if gone == @ports_away
+        @ports_away = gone.freeze
+        return if gone.empty?
+        @away = nil if @away # (another set of inputs)
+        went_away("#{list(gone.map { |p| @ports.index(p) })} #{gone.length == 1 ? 'is' : 'are'} away: silence until connected again")
+      rescue FastAudio::Error
+        nil # (the server went away just now: the next block sees it)
       end
 
       def measure(data, n)
@@ -375,6 +520,10 @@ module MB
 
       # Writes a block of the current take, fading at a pause and a resume.
       def write_take(data)
+        if @take.error
+          t = drop_take
+          return in_background(t.path, wait: false) { close_take(t) }
+        end
         return if @state == :paused && !@pausing
 
         d = @take.inputs.map { |i| data[i] }
@@ -405,9 +554,11 @@ module MB
 
       def start
         return say('no input is armed (Enter arms one, p a pair)', :warn) if @armed.empty?
+        @failure = nil
         path = @file && @named == 0 ? @file : next_path(@armed)
         check_room(path)
-        t = open_take(path, @armed) or return
+        @used[path] = true
+        t = open_take(path, @armed)
         @named += 1
         @lock.synchronize { @take = t; @state = :recording }
         nil
@@ -417,16 +568,16 @@ module MB
       end
 
       def open_take(path, inputs)
-        out = MB::Sound.file_output(path, sample_rate: @rate, channels: inputs.length, overwrite: path == @file)
-        t = Take.new(path: path, out: out, inputs: inputs, frames: 0, peak: 0.0, pauses: [], queue: Queue.new)
+        out = MB::Sound.file_output(path, sample_rate: @rate, channels: inputs.length, overwrite: path == @file,
+                                    loglevel: @screened ? 'quiet' : nil) # (its errors would land on the screen)
+        t = Take.new(path: path, out: out, inputs: inputs, frames: 0, peak: 0.0, pauses: [], breaks: [], queue: Queue.new)
         t.thread = Thread.new do
           while (d = t.queue.pop)
             next if t.error
             begin
               out.write(d)
             rescue StandardError => e
-              t.error = e
-              say("writing #{path} failed: #{e.message}", :bad)
+              t.error = e # (#write_take drops the file at the next block)
             end
           end
         end
@@ -442,19 +593,24 @@ module MB
         rescue StandardError => e
           take.error ||= e
         end
-        if take.error
-          @err.puts "Writing #{take.path} failed: #{take.error.message}" unless @tiles
-          say("writing #{take.path} failed: #{take.error.message}", :bad)
-          return nil
-        end
-        f = Written.new(path: take.path, inputs: take.inputs, seconds: take.frames / @rate, peak: take.peak, pauses: take.pauses.freeze)
+        return broke_off(take.path, take.error) if take.error
+        f = Written.new(path: take.path, inputs: take.inputs, seconds: take.frames / @rate, peak: take.peak,
+                        pauses: take.pauses.freeze, breaks: take.breaks.freeze)
         @files << f
         say(describe(f), f.clipped? ? :bad : :ok)
         f
       end
 
+      # Notes a file that couldn't be written to its end.
+      def broke_off(path, error)
+        @failed << [path, error.message]
+        @failure = "#{File.basename(path)}: #{error.message}"
+        say("#{path} broke off: #{error.message}", :bad)
+      end
+
       def describe(f)
-        joints = f.pauses.empty? ? '' : ", paused at #{f.pauses.map { |s| format('%.1f', s) }.join(', ')} s"
+        joints = { 'paused' => f.pauses, 'input away' => f.breaks }.reject { |_, at| at.empty? }
+          .map { |what, at| ", #{what} at #{at.map { |s| format('%.1f', s) }.join(', ')} s" }.join
         "#{f.path}: #{list(f.inputs)}, #{format('%.1f', f.seconds)} s, peak #{UI::Panes.db(f.peak > 0 ? 20 * Math.log10(f.peak) : -Float::INFINITY)} dB" \
           "#{' (clipped)' if f.clipped?}#{joints}"
       end
@@ -472,6 +628,14 @@ module MB
           @meter = @armed.empty? ? nil : UI::MasterMeter.new(@armed.length, @rate)
         end
         nil
+      end
+
+      # Refuses a name ffmpeg can't write, and a folder that isn't there.
+      def check_name(path)
+        folder = File.dirname(File.expand_path(path))
+        raise ScriptRunner::InputError, "There is no folder #{folder}" unless File.directory?(folder)
+        return if EXTENSIONS.include?(File.extname(path).downcase)
+        raise ScriptRunner::InputError, "#{path} needs an ending that says its format: #{EXTENSIONS.join(' ')}"
       end
 
       # Refuses a file that can't hold the armed inputs.
@@ -499,7 +663,7 @@ module MB
       def unused(base, ext, first: nil)
         n = first || 1
         path = first ? "#{base}_#{n}#{ext}" : "#{base}#{ext}"
-        path = "#{base}_#{n += 1}#{ext}" while File.exist?(path)
+        path = "#{base}_#{n += 1}#{ext}" while File.exist?(path) || @used[path]
         path
       end
 

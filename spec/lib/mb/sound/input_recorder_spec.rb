@@ -29,6 +29,12 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     (a - b).abs.max
   end
 
+  def eventually(seconds = 10)
+    d = MB::U.clock_now + seconds
+    sleep 0.005 until (r = yield) || MB::U.clock_now > d
+    expect(r).to be_truthy
+  end
+
   def feed(rec, blocks, frames = 800)
     source = rec.instance_variable_get(:@source)
     blocks.times { rec.push(source.read(frames)) }
@@ -141,6 +147,15 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     expect(difference(MB::Sound.read(f.path)[0], (Numo::SFloat.new(4800).seq / 1_000_000.0) + 0.15)).to be < 1e-6
   end
 
+  it 'gives keeps in quick succession files of their own' do
+    rec = recorder(2, nil, arm: [1])
+    feed(rec, 2)
+    Array.new(4) { rec.keep(wait: false) }.each(&:join)
+    expect(rec.files.map(&:path).uniq.length).to eq(4)
+    expect(rec.files.map { |f| MB::Sound.read(f.path)[0].length }).to eq([1600] * 4)
+    expect(rec.finishing).to be_empty
+  end
+
   it 'keeps no more than its last seconds' do
     stub_const("#{described_class}::KEEP", 0.1)
     rec = recorder(1, nil, arm: [1])
@@ -155,13 +170,90 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     rec = recorder(2, nil, arm: [1, 2])
     rec.record
     allow(rec.take.out).to receive(:write).and_raise(IOError, 'disk full')
-    feed(rec, 2)
-    expect(rec.finish).to be_nil
+    feed(rec, 1)
+    eventually { rec.take.error }
+    feed(rec, 1) # (the block that finds the file gone)
+    expect(rec.state).to eq(:ready)
+    eventually { rec.failure }
+    expect(rec.failure).to include('disk full')
     expect(rec.files).to be_empty
-    expect(err.string).to include('disk full')
+    expect(err.string).to include('broke off: disk full')
     rec.record
     feed(rec, 1)
     expect(rec.finish.seconds).to be > 0
+  end
+
+  it 'writes nothing while the sound card is away, then goes on in the same file with a fade' do
+    path = tmp_path('away.wav')
+    rec = recorder(2, path)
+    source = rec.instance_variable_get(:@source)
+    away = false
+    source.define_singleton_method(:reconnect_needed?) { away }
+    rec.act(:record)
+    2.times { rec.send(:read_block) }
+    away = true
+    t = MB::U.clock_now
+    3.times { rec.send(:read_block) }
+    expect(MB::U.clock_now - t).to be > 0.045 # (as long as the audio would be: no racing ahead)
+    expect(rec.away).to include('sound card is away')
+    away = false
+    2.times { rec.send(:read_block) }
+    expect(rec.away).to be_nil
+    written = rec.finish
+    expect(written.breaks).to eq([1600 / 48000.0])
+    data = MB::Sound.read(path)[0]
+    expect(data.length).to eq(4 * 800)
+    fade = (Numo::SFloat.new(240).seq + 1) / 240
+    expect(difference(data[1600...1840], ((Numo::SFloat.new(240).seq + 5 * 800) / 1_000_000.0 + 0.05) * fade)).to be < 1e-6
+  end
+
+  it 'connects its ports again when a card comes back, and says which are away' do
+    rec = recorder(2, nil, arm: [1])
+    source = rec.instance_variable_get(:@source)
+    source.define_singleton_method(:jack_ports) { ['record:in_1', 'record:in_2'] }
+    rec.instance_variable_set(:@ports, ['Card:1', 'Card:2'])
+    stub_const("#{described_class}::PORT_CHECK", 0)
+    there = ['Card:1', 'Card:2']
+    allow(MB::Sound::Jack).to receive(:present) { |names| names & there }
+    allow(MB::Sound::Jack).to receive(:connect)
+    rec.send(:read_block)
+    there = ['Card:1']
+    rec.send(:read_block)
+    expect(rec.away).to include('input 2 is away')
+    there = ['Card:1', 'Card:2']
+    rec.send(:read_block)
+    expect(MB::Sound::Jack).to have_received(:connect).once.with(['record:in_2'], ['Card:2'], output: false)
+    expect(rec.away).to be_nil
+  end
+
+  it 'takes back a resume no block has heard, without a click' do
+    path = tmp_path('flutter.wav')
+    rec = recorder(1, path)
+    rec.act(:record)
+    feed(rec, 1)
+    rec.act(:record)
+    feed(rec, 1)
+    2.times { rec.act(:record) }
+    feed(rec, 1)
+    rec.act(:record)
+    feed(rec, 1)
+    rec.finish
+    data = MB::Sound.read(path)[0]
+    expect(data.length).to eq(800 + 240 + 800)
+    expect(data[1039].abs).to be < 1e-6
+    expect(data[1040].abs).to be < 0.001
+  end
+
+  it 'refuses names and folders it could not write, and k with nothing armed' do
+    error = MB::Sound::ScriptRunner::InputError
+    expect { described_class.new('take9', ui: false).run }.to raise_error(error, /take9 needs an ending/)
+    expect { described_class.new('/no/such/folder/x.flac', ui: false).run }.to raise_error(error, %r{no folder /no/such/folder})
+    expect { described_class.parse_inputs('8-1') }.to raise_error(error, /write 1-8/)
+    rec = recorder(2)
+    feed(rec, 1)
+    rec.act(:keep)
+    expect(rec.files).to be_empty
+    expect(err.string).to include('no input is armed')
   end
 
   it 'reads input lists' do

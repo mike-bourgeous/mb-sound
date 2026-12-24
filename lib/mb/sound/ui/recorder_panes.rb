@@ -26,15 +26,20 @@ module MB
 
           def draw_body(c, _s, _state)
             t = @r.take
+            return c.line(0, ['AWAY   ', :bad], [@r.away, :bad]) if @r.away
             if t.nil?
+              return c.line(0, ['FAILED ', :bad], [@r.failure, :bad], ['  Space starts another file', :dim]) if @r.failure
+              busy = @r.finishing
+              return c.line(0, ['WRITING ', :warn], ['finishing ', :text], [busy.join(', '), :name], ['  (q again leaves without it)', :dim]) if busy.any?
               return c.line(0, ['READY  ', :dim], ['no input armed: ', :warn], ['Enter arms one, p a pair', :text]) if @r.armed.empty?
               return c.line(0, ['READY  ', :ok], ['Space records ', :text], [numbers(@r.armed), :key], [' to ', :text], [@r.next_name, :name])
             end
             paused = @r.state == :paused
             sec = @r.seconds
+            late = @r.behind
             time = format('%d:%04.1f  ', sec.to_i / 60, sec % 60)
             c.line(0, paused ? ['PAUSED ', :warn] : ['REC    ', :rec], [time, :key], [numbers(t.inputs), :text], ['  ', :dim],
-                   [File.basename(t.path), :name], [paused ? '  Space resumes, s finishes' : '  Space pauses, s finishes', :dim])
+                   [File.basename(t.path), :name], late > 1 ? ["  the disk is #{late.round} s behind", :bad] : [paused ? '  Space resumes, s finishes' : '  Space pauses, s finishes', :dim])
           end
 
           private
