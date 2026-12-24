@@ -68,7 +68,9 @@ module MB
           # (marked: the inspector shows the insert apart; built as the
           # track's insert, so library effects' params are its knobs)
           owner = patch.respond_to?(:knob_owner) ? patch.knob_owner : nil
-          Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          graph = Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          (owner&.last || Session.current).container?(name)&.wire_insert!(graph) unless fx.nil? || fx.empty?
+          graph
         end
 
         # +clip+ on the track's clock (the same clocked copy each time, so

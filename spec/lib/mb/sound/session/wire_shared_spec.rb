@@ -334,4 +334,53 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
       end
     end
   end
+
+  # The insert is put on once the patch's own nodes have their cables: one on
+  # its settings went dead, still listed, as the track was built again.
+  describe 'on a setting of the track\'s effect insert' do
+    chains = {
+      'a library effect\'s' => [-> { MB::Sound::L.fx.bass_echo_bus }, :"x/fx/drive", 0.5],
+      'a knob of the set\'s in a block' => [-> { ->(x) { x.lp4(MB::Sound.knob(:wah, 900, range: 100..5000)) } }, :wah, 1.5.oct],
+    }
+    ways = { 'plays from its next `bg`' => :bg, 'is typed again' => :line }
+
+    # Largest difference that the cable makes after +way+ (nil: wired before
+    # the track plays), and its session.
+    def cable_moves(chain, name, amount, way)
+      last = nil
+      outs = [true, false].map { |wired|
+        s = last = session(256)
+        c = clip
+        line = -> { track(:x, c, MB::Sound::L.inst.acid, fx: chain.call) }
+        run(s, &line)
+        run(s) { bg :x } if way
+        40.times { s.process_buffer }
+        run(s) { wire name, :velocity, amount } if wired
+        case way
+        when :line then run(s, &line); 400.times { s.process_buffer }
+        when :bg then run(s) { stop :x }; 60.times { s.process_buffer }; run(s) { bg :x, on: :now }
+        else run(s) { bg :x }
+        end
+        60.times { s.process_buffer }
+        out = Numo::SFloat.hstack(Array.new(200) { s.process_buffer[0].dup })
+        next out unless wired
+        yield s if block_given?
+        out
+      }
+      (outs[0] - outs[1]).abs.max
+    end
+
+    chains.each do |what, (chain, name, amount)|
+      ways.each { |how, way| it("goes on moving #{what} as the track #{how}") { expect(cable_moves(chain, name, amount, way)).to be > 0.005 } }
+      it("moves #{what} where it was wired before the track played") { expect(cable_moves(chain, name, amount, nil)).to be > 0.005 }
+    end
+
+    it 'is saved with the set' do
+      chain, name, amount = chains.values[0]
+      text = nil
+      cable_moves(chain, name, amount, ways.values[0]) { |s| text = run(s) { MB::Sound::GraphIO.dump(s.arrangement) } }
+      expect(text).to match(%r{^wire :"x/fx/drive", :velocity})
+      expect(text).not_to include("isn't saved")
+    end
+  end
 end
