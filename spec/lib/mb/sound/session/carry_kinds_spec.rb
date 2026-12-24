@@ -207,7 +207,9 @@ RSpec.describe('Session::Carry between every two kinds of state', :aggregate_fai
           MB::Sound.wire(:a, lfo, 0.5)
           line.()
           MB::Sound.bg(:x, MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop)
-          lfo.spy { |b| values.concat(b.to_a) if b }
+          last = nil
+          # (one buffer may be told twice, by the node and by its plan)
+          lfo.spy { |b| b.nil? || (b = b.to_a) == last || values.concat(last = b) }
           200.times { s.process_buffer }
           values.clear # (a spy's first buffers aren't all of it)
           line.()

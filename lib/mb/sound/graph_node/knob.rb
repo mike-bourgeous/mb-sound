@@ -477,8 +477,9 @@ module MB
             self
           end
 
-          # How many of the knob's frames +count+ samples read.
-          def knob_frames(count) = @rate ? [(count * (voice_knob || @knob).sample_rate / @rate).round, 1].max : count
+          # How many frames of +knob+ (the knob read, or a voice's copy of it)
+          # +count+ samples read.
+          def knob_frames(count, knob = @knob) = @rate ? [(count * knob.sample_rate / @rate).round, 1].max : count
 
           # A plan read the knob for this reader (it held) up to frame +frame+,
           # further than the block at the Session's frame +clock+ went: from
@@ -486,7 +487,7 @@ module MB
           # (Plan::Region#watch_pace).
           def read_ahead!(clock, frame)
             @reads_ahead = true
-            return if @clock == clock # (it was asked in that block)
+            return if @home_knob || @clock == clock # (it counts the voice's frames, or was asked in that block)
 
             @clock = clock
             @frame = frame
@@ -498,7 +499,7 @@ module MB
           def knob_readers = [self]
 
           private def sample_at_rate(count)
-            n = knob_frames(count)
+            n = knob_frames(count, voice_knob || @knob)
             v = read_knob(next_frame_for(n), n)
             unless v.is_a?(Numo::NArray)
               @held = v.to_f
@@ -1709,6 +1710,9 @@ module MB
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
           add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure, read))
+          # (it may wait for a track now: Session::WireOrder)
+          Session::Container::Run.wires_changed! if Session::Container::Run.enabled
+          self
         end
 
         # True if +node+'s value is a function of the timeline position
