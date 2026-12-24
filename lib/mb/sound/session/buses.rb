@@ -761,6 +761,7 @@ module MB
 
           buf = bus_signal_buffer(key, 1)[0]
           n = MB::M.min(count, buf.length - pos)
+          data = Finite.clean(data) if data # (heard before the strip's check; see BadNumbers)
           if n > 0 && data
             m = MB::M.min(n, data.length)
             if m > 0
@@ -1432,6 +1433,7 @@ module MB
           )
           # (built on the render thread: commands in the block use this Session)
           c = Session.with_context(session: self) { build_master(block, description: chain&.description, label: bus.to_s, sound: chain&.container) }
+          c.bad_warned = true # (its bus says so)
           prepare_bus_chain(bus, c)
           start_master_chain(c, @transport.position)
           sh.chains << c

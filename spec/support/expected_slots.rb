@@ -17,7 +17,8 @@
 # 2026-12-21): only their names changed here, each column's value compared
 # with the one before.  The init voice's SOURCE is the one row whose settings
 # changed: its `mix` became level1 (OSC1's row, `mix`'s column) and level2
-# (OSC2's row; tune2, am, and glide each one column later; K18).
+# (OSC2's row; tune2, am, and glide each one column later; K18).  fm_ep's own
+# tine, index, and ratio come before its operators' depths (2026-12-22).
 #
 # A reverb's decay turns as it plays since bus-containers-1, so it has a column
 # before the reverb's amount, in the order Inspect::Settings::MAIN has them: on
@@ -60,14 +61,14 @@ module ExpectedSlots
     # index envelopes, the body's with the declared release first)
     fm_ep: {
       source: [
-        ['sine[1]/phase_mod/tone.level', 'tine', 'index', 'sine/phase_mod/tone.level', 'mix[1]/env[1].level', 'mix[1]/env.level', 'env[3]/attack', 'env[3]/decay'],
+        ['tine', 'index', 'sine[1]/phase_mod/tone.level', 'sine/phase_mod/tone.level', 'mix[1]/env[1].level', 'mix[1]/env.level', 'env[3]/attack', 'env[3]/decay'],
         ['env[3]/sustain', 'env[3]/release', 'env[4]/attack', 'env[4]/decay', 'env[4]/sustain', 'env[4]/release', 'phase', nil],
       ],
       amp: [
         ['env/attack', 'env/decay', 'env/sustain', 'release', 'env[2]/attack', 'decay', 'env[2]/sustain', 'release'],
         ['env[1]/attack', 'env[1]/decay', 'env[1]/sustain', nil, nil, nil, nil, nil],
       ],
-      mod: [['tone[1]/frequency/freq.level', 'ratio', 'tone_phase', nil, nil, nil, nil, nil]],
+      mod: [['ratio', 'tone[1]/frequency/freq.level', 'tone_phase', nil, nil, nil, nil, nil]],
       fx: [['cutoff', 'quality', nil, nil, nil, nil, nil, nil]],
     },
     # (struck: no envelope; `space`, on no row, after SOURCE's own)

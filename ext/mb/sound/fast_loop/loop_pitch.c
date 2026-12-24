@@ -140,10 +140,21 @@ static inline double pc_ratio(double m0, double m1)
 	return m0 == 0 ? 0.0 : m1 / m0;
 }
 
+// +v+, or +lo+ if below it or NaN (#at_least): the track measures a bad
+// number's filter at the lowest setting, so its state stays finite
+// (mb_svf_design passes a NaN on)
+static inline double pc_at_least(double v, double lo)
+{
+	return v >= lo ? v : lo;
+}
+
 // An SVF's response at +w+ for its design (#svf_point)
 static void pc_svf_point(int type, double fc, double q, double G, double rate, double w, double *cr, double *ci)
 {
 	double g, k, m[3];
+	fc = pc_at_least(fc, SVF_MIN_CUTOFF);
+	q = pc_at_least(q, SVF_MIN_QUALITY);
+	G = pc_at_least(G, SVF_MIN_GAIN);
 	mb_svf_design(type, fc, q, G, M_PI / rate, rate * PC_SVF_MAX_CUTOFF_RATIO, &g, &k, m);
 
 	double sr = 0.0;
@@ -159,7 +170,7 @@ static void pc_svf_point(int type, double fc, double q, double G, double rate, d
 static void pc_shelf_lp(double fc, double rate, double w, double *lr, double *li)
 {
 	double g, k, m[3];
-	mb_svf_design(SVF_LOWPASS, fc, PC_SUSTAIN_SHELF_Q, 1.0, M_PI / rate, rate * PC_SVF_MAX_CUTOFF_RATIO, &g, &k, m);
+	mb_svf_design(SVF_LOWPASS, pc_at_least(fc, SVF_MIN_CUTOFF), PC_SUSTAIN_SHELF_Q, 1.0, M_PI / rate, rate * PC_SVF_MAX_CUTOFF_RATIO, &g, &k, m);
 
 	double si = tan(w * 0.5) / g;
 	double nr = m[2], ni = m[1] * si;

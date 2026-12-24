@@ -56,11 +56,28 @@ module MB
         # graph's nodes with running state no new node took (an effect the
         # rebuild took out or replaced: a track's `fx` swap, library-2), so
         # the swap spills them (they ring out) rather than cut them off.
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :old_input, :sleepers) do
+        #
+        # +voices+ are the Voices of synths whose lanes don't go by number:
+        # which of their pairs carry is known only where the swap lands
+        # (#landed, which puts them with the others and +lanes+, { new Synth
+        # => { old lane => new lane } }, in the Plan it returns).
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :old_input, :sleepers, :voices, :lanes) do
+          # The Plan as the notes that sound now have it; on the swap frame.
+          def landed
+            return self if voices.empty?
+
+            out = {
+              pairs: pairs.dup, adopts: adopts.dup, unfit: unfit.dup, synths: synths.dup, stateful: stateful, matched: matched,
+              uncarried: uncarried, left: left, voices: [].freeze, lanes: {}.compare_by_identity
+            }
+            voices.each { |v| v.land(out) }
+            with(**out)
+          end
+
           # True if every stateful node of the new graph has a partner,
           # none holds uncarried memory, and every old node with state was
           # taken (the swap can cut instead of crossfading or spilling).
-          def full? = matched == stateful && uncarried == 0 && left == 0
+          def full? = matched == stateful && uncarried == 0 && left == 0 && voices.all?(&:full?)
 
           def to_s
             "#{matched}/#{stateful} stateful nodes, #{synths.length} synth#{'s' unless synths.length == 1}" \
@@ -73,6 +90,15 @@ module MB
         # bookkeeping (the rest is the old node's held notes and values).
         NOTES_KEEP = %i[@generation @frames_read @tail @grid_end @grid_generation @smooth_generation].freeze
 
+        class << self
+          # Whether a synth with another number of voices takes over the
+          # notes of the one it replaces (Voices; true unless
+          # MB_SOUND_CARRY_COUNTS=0, which has the notes as they were before
+          # m7-handover-1).
+          attr_accessor :counts
+        end
+        self.counts = ENV['MB_SOUND_CARRY_COUNTS'] != '0'
+
         module_function
 
         # Matches graph +new_nodes+ (the outputs of the graph about to
@@ -83,57 +109,11 @@ module MB
           old_nodes = old_input.instance_variable_get(:@nodes) || []
           all = graph_nodes(new_nodes, found)
           old_all = nil
-          pairs = []
-          synths = []
-          seen = {}
-          taken = {}
-          pair = ->(o, n) {
-            seen[n.__id__] = true
-            taken[o.__id__] = true
-            pairs << [o, n] if stateful?(n)
-          }
-
-          # Nodes of the same class at the same place: from the outputs,
-          # through the same source names
-          queue = old_nodes.zip(new_nodes).reject { |o, n| o.nil? || n.nil? }
-          until queue.empty?
-            o, n = queue.shift
-            o = GraphNode.climb_tee_tree(o)
-            n = GraphNode.climb_tee_tree(n)
-            next if seen[n.__id__] || taken[o.__id__] || o.equal?(n) || o.class != n.class
-            pair.(o, n)
-            if o.is_a?(Synth)
-              synths << [o, n]
-              queue.concat(Container::Voice.held_pairs(o, n)) # (what its voices hold is carried with them)
-            end
-            next unless o.respond_to?(:sources) && n.respond_to?(:sources)
-            os = o.sources
-            n.sources.each do |name, src|
-              next if src.is_a?(Numeric) || !(old = os[name]) || old.is_a?(Numeric)
-              queue << [old, src]
-            end
-          end
-
-          # Inside nodes whose #sources don't lead to their inputs (a
-          # multiband compander's bands): the k-th node of a class pairs with
-          # the old graph's k-th of that class when both graphs have as many
-          # (Synths first, so their lanes pair by voice below)
-          unless all.all? { |x| seen[x.__id__] || !(stateful?(x) || x.is_a?(Synth)) }
-            old_all = graph_nodes(old_nodes)
-            by_class = ->(list) { list.select { |x| stateful?(x) || x.is_a?(Synth) }.group_by(&:class) }
-            olds = by_class.(old_all)
-            news = by_class.(all)
-            news.keys.sort_by.with_index { |k, i| [k <= Synth ? 0 : 1, i] }.each do |klass|
-              list = news[klass]
-              old_list = olds[klass] || []
-              next unless old_list.length == list.length
-              list.zip(old_list).each do |x, o|
-                next if seen[x.__id__] || taken[o.__id__]
-                pair.(o, x)
-                synths << [o, x] if o.is_a?(Synth)
-              end
-            end
-          end
+          m = Matcher.new
+          m.places(old_nodes.zip(new_nodes).reject { |o, n| o.nil? || n.nil? })
+          m.inside(all) { old_all = graph_nodes(old_nodes) }
+          pairs = m.pairs
+          seen = m.seen
 
           # Clip sources the matching above left alone (the new patch reads
           # its clip in more or fewer places: `it.tone ... cutoff: it.hz +
@@ -158,27 +138,15 @@ module MB
             end
           end
 
-          # Notes nodes the new graph has where the old had none (a unison
-          # whose detune became a knob reads note numbers of its own): each
-          # takes the state of an old node of its kind in the same voice,
-          # since every note node of a voice follows its notes (a
-          # controller only one of the same number)
-          kind = ->(x) { [x.class, x.instance_variable_get(:@node_type_name)] }
-          synths.each do |o, n|
-            olanes = o.instance_variable_get(:@lane_graphs) || []
-            nlanes = n.instance_variable_get(:@lane_graphs) || []
-            nlanes.each_with_index do |g, i|
-              by_kind = (olanes[i] || []).select { |x| notes_side?(x) }.group_by(&kind)
-              g.each do |x|
-                next unless notes_side?(x) && !seen[x.__id__] && stateful?(x)
-                partner = by_kind[kind.(x)]&.first or next
-                seen[x.__id__] = true
-                pairs << [partner, x]
-              end
-            end
+          anew = m.voices.map(&:new)
+          m.synths.each do |o, n|
+            next if anew.any? { |x| x.equal?(n) }
+            olds = o.instance_variable_get(:@lane_graphs) || []
+            (n.instance_variable_get(:@lane_graphs) || []).each_with_index { |g, i| m.notes(olds[i] || [], g) }
           end
 
-          stateful = all.select { |x| stateful?(x) }
+          rest = m.own.empty? ? all : all.reject { |x| m.own[x.__id__] } # (the lanes' own: Voices)
+          stateful = rest.select { |x| stateful?(x) }
           in_all = stateful.to_h { |x| [x.__id__, true] }
 
           # Old sleepers (Synths, drum voices) catch their random streams up
@@ -195,12 +163,17 @@ module MB
 
           # Old nodes with state that nothing in the new graph took (their
           # sound would end on the swap: spilled instead)
-          left = old_all.count { |x| !taken[x.__id__] && (stateful?(x) || uncarried?(x)) && !notes_side?(x) }
+          left = old_all.count { |x| !m.taken[x.__id__] && !m.own[x.__id__] && leaves?(x) }
 
-          Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: synths.freeze, stateful: stateful.length,
+          Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
                    matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] },
-                   uncarried: all.count { |x| uncarried?(x) } + unfit.length, left: left, old_input: old_input, sleepers: sleepers.freeze)
+                   uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: left, old_input: old_input, sleepers: sleepers.freeze,
+                   voices: m.voices.freeze, lanes: nil)
         end
+
+        # True if old node +node+ has something to ring out with, should no new
+        # one take its state.
+        def leaves?(node) = (stateful?(node) || uncarried?(node)) && !notes_side?(node)
 
         # Every node of graph +roots+, once, with the owners of multi-output
         # nodes' outputs (a crossover's bands read their owner's input as
@@ -269,6 +242,7 @@ module MB
         # in turn, so the old graph keeps only what didn't move (a reverb of
         # another size, its tail) and its voices fall silent on the frame.
         def apply(plan, give_back: false)
+          plan = plan.landed
           plan.sleepers.each(&:catch_up_sleepers)
           # (clip sources first: they take the old ones' notes in progress
           # before anything reads the old streams ahead)
@@ -277,7 +251,7 @@ module MB
           adopted = sources.to_h { |o, _| [o.__id__, true] }
           shifts = {}
           plan.synths.each do |o, n|
-            shift = carry_synth(o, n, adopted)
+            shift = carry_synth(o, n, adopted, plan.lanes&.[](n))
             shifts[n.__id__] = shift if shift
           end
           count = 0
@@ -343,18 +317,21 @@ module MB
 
         # Carries Synth +o+'s voice allocation into Synth +n+ (the lanes
         # holding notes, the held keys, the mono note stack), with times
-        # moved to +n+'s stream time.  Returns the shift (old time - new
-        # time), or nil if the synths' lanes don't match.
-        def carry_synth(o, n, adopted = {})
+        # moved to +n+'s stream time.  +lanes+ says which lane goes on as
+        # which ({ old => new }; nil: by number).  Returns the shift (old
+        # time - new time), or nil if the synths' lanes don't match.
+        def carry_synth(o, n, adopted = {}, lanes = nil)
           a = o.instance_variable_get(:@allocator)
           b = n.instance_variable_get(:@allocator)
-          return nil unless a && b && a.lanes.length == b.lanes.length && a.mono? == b.mono?
+          return nil unless a && b && (lanes || (a.lanes.length == b.lanes.length && a.mono? == b.mono?))
+          lanes ||= a.lanes.each_index.to_h { |i| [i, i] }
           shift = a.read_to - b.read_to
           time = ->(t) { t.nil? ? nil : t - shift }
           old_states = a.instance_variable_get(:@voice_states)
           new_states = b.instance_variable_get(:@voice_states)
-          old_states.each_with_index do |s, i|
-            t = new_states[i]
+          lanes.each do |i, j|
+            s = old_states[i]
+            t = new_states[j]
             t.state = s.state
             t.channel = s.channel
             t.note = s.note
@@ -365,15 +342,7 @@ module MB
             t.choke_end = time.(s.choke_end)
             t.last_time = time.(s.last_time)
           end
-          slots = {}.compare_by_identity
-          remap = ->(slot) { slots[slot] ||= MIDI::Allocator::Slot.new(slot.voice && new_states[slot.voice.index]) }
-          new_states.each_with_index { |t, i| t.slots = old_states[i].slots.map(&remap) }
-          b.instance_variable_set(:@held, a.instance_variable_get(:@held).transform_values { |list| list.map(&remap) })
-          # (mono: the note stack's events, and the playing one by identity)
-          stack = a.instance_variable_get(:@stack)
-          playing = a.instance_variable_get(:@playing)
-          b.instance_variable_set(:@stack, stack.dup)
-          b.instance_variable_set(:@playing, playing)
+          carry_held(a, b, lanes)
           b.instance_variable_set(:@seq, a.instance_variable_get(:@seq))
 
           # The carried notes' note-offs: the new graph's source never
@@ -387,22 +356,92 @@ module MB
 
           # The lanes' idle bookkeeping (asleep lanes stay asleep, on the
           # same grid of the synth's own time)
-          SYNTH_STATE.each do |iv|
-            v = o.instance_variable_get(iv)
-            n.instance_variable_set(iv, v.frozen? ? v : Marshal.load(Marshal.dump(v))) # (Arrays, QuietRuns: copies)
+          (SYNTH_STATE - LANE_STATE).each do |iv|
+            n.instance_variable_set(iv, copied(o.instance_variable_get(iv)))
+          end
+          LANE_STATE.each do |iv|
+            from = o.instance_variable_get(iv)
+            to = n.instance_variable_get(iv)
+            lanes.each { |i, j| to[j] = copied(from[i]) } if from && to
           end
           # (stream times measured by the old synth, moved to the new
           # allocator's stream time like the voice states' times above)
           SYNTH_STREAM_TIMES.each do |iv|
-            n.instance_variable_set(iv, n.instance_variable_get(iv).map { |t| time.(t) })
+            to = n.instance_variable_get(iv)
+            lanes.each_value { |j| to[j] = time.(to[j]) }
           end
-          carry_skip_generations(o, n, a, b)
+          carry_skip_generations(o, n, a, b, lanes)
+          carry_new_lanes(n, a, b, lanes)
           # The mix highpass (Synth +:highpass+, the DC filter of SoundFont
           # instruments): its integrator states, so a rebuild doesn't step
           # the offset it was removing
           carry_highpass(o, n)
           shift
         end
+
+        # Hands the notes allocator +a+ holds to +b+, whose lanes +lanes+ says
+        # (see .carry_synth).  A mono synth has a stack of the notes that are
+        # down, the poly one each note's lane: a chord's other notes wait
+        # behind the one that goes on, and those that waited end unheard.  A
+        # note whose lane didn't go on keeps its place in line for its
+        # note-off, so that doesn't end the key's next note.
+        def carry_held(a, b, lanes)
+          old_states = a.instance_variable_get(:@voice_states)
+          new_states = b.instance_variable_get(:@voice_states)
+          held = a.instance_variable_get(:@held)
+          stack = a.instance_variable_get(:@stack)
+          playing = a.instance_variable_get(:@playing)
+          voice = ->(s) { s && (j = lanes[s.index]) && new_states[j] }
+          if b.mono?
+            unless a.mono?
+              playing = nil
+              stack = old_states.select { |s| s.state == :sounding }.sort_by(&:on_seq).flat_map { |s|
+                e = MIDI::Event.note_on(s.note, s.velocity, channel: s.channel, time: b.read_to)
+                playing = e if lanes.key?(s.index)
+                more = MB::M.max(s.slots.length - 1, 0)
+                # (struck again as it was held, its nodes count the strikes, and
+                # one voice in all gets one note-off for the key: the others now)
+                if lanes.key?(s.index)
+                  more.times { b.lanes[0].source.push(MIDI::Event.note_off(s.note, channel: s.channel, time: b.read_to)) }
+                end
+                [*Array.new(more) { e.dup }, e] # (a key's first note-offs leave it on)
+              }
+            end
+            b.instance_variable_set(:@stack, stack.dup)
+            b.instance_variable_set(:@playing, playing)
+          elsif a.mono?
+            into = Hash.new { |h, k| h[k] = [] }
+            stack.each { |e|
+              slot = MIDI::Allocator::Slot.new(e.equal?(playing) ? new_states[lanes[0]] : nil)
+              slot.voice&.slots&.push(slot)
+              into[[e.channel, e.note]] << slot
+            }
+            b.instance_variable_set(:@held, {}.merge(into))
+          else
+            slots = {}.compare_by_identity
+            remap = ->(slot) { slots[slot] ||= MIDI::Allocator::Slot.new(voice.(slot.voice)) }
+            lanes.each { |i, j| new_states[j].slots = old_states[i].slots.map(&remap) }
+            b.instance_variable_set(:@held, held.transform_values { |list| list.map(&remap) })
+          end
+        end
+
+        # Readies the lanes of Synth +n+ (allocator +b+) that go on for none
+        # of +a+'s: their quiet cells are counted from here, and they glide
+        # from the last note that started, as the free lanes of +a+ do.
+        def carry_new_lanes(n, a, b, lanes)
+          fresh = b.lanes.each_index.to_a - lanes.values
+          return if fresh.empty?
+
+          runs = n.instance_variable_get(:@lane_runs)
+          at = n.instance_variable_get(:@skip_position)
+          last = a.instance_variable_get(:@voice_states).select(&:on_seq).max_by(&:on_seq)
+          fresh.each { |j|
+            runs[j].reset(at) if runs && at
+            b.lanes[j].source.push(MIDI::Event.glide(last.note, channel: last.channel, time: b.read_to)) if last && b.glide_mode == :last
+          }
+        end
+
+        def copied(v) = v.frozen? ? v : Marshal.load(Marshal.dump(v)) # (Arrays, QuietRuns)
 
         # Moves Synth +o+'s sleeping lanes' stream generations (the
         # @skip_generation copied with SYNTH_STATE, of +o+'s allocator +a+)
@@ -419,18 +458,19 @@ module MB
         # jungle_sub's lane was skippable).  A new source hasn't started
         # yet (its start is a jump: MIDI::ClipSource#timeline_start), so a
         # carried lane holds a Synth::CarriedSleep until it has.
-        def carry_skip_generations(o, n, a, b)
+        def carry_skip_generations(o, n, a, b, lanes)
           old = o.instance_variable_get(:@skip_generation) or return
           same = stream_root(a.stream).equal?(stream_root(b.stream))
-          moved = old.each_with_index.map { |g, i|
-            nl = b.lanes[i]
-            if g != a.lanes[i].generation
-              :jumped # (never a generation: the lane wakes)
-            elsif same
-              nl.generation
-            else
-              Synth::CarriedSleep.new(nl.generation)
-            end
+          moved = Array.new(b.lanes.length)
+          lanes.each { |i, j|
+            nl = b.lanes[j]
+            moved[j] = if old[i] != a.lanes[i].generation
+                         :jumped # (never a generation: the lane wakes)
+                       elsif same
+                         nl.generation
+                       else
+                         Synth::CarriedSleep.new(nl.generation)
+                       end
           }
           n.instance_variable_set(:@skip_generation, moved)
         end
@@ -464,6 +504,9 @@ module MB
           @skipping @skip_generation @lane_runs @skip_position @out_position @grid_offset @grid_started @exact_lanes @quiet @quiet_pos
           @peaks @cell_lo @cell_hi @cell_fresh @done @end_quiet
         ].freeze
+
+        # The SYNTH_STATE entries that are Arrays by lane.
+        LANE_STATE = %i[@skipping @skip_generation @lane_runs @quiet @quiet_pos @peaks @cell_lo @cell_hi @cell_fresh @done].freeze
 
         # The SYNTH_STATE entries holding stream times of the synth's
         # allocator (per lane, nil where none): where each lane's quiet
@@ -513,3 +556,6 @@ module MB
     end
   end
 end
+
+require_relative 'carry/matcher'
+require_relative 'carry/voices'

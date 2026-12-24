@@ -144,7 +144,11 @@ RSpec.describe('live threads with a screen up', :aggregate_failures) do
     take.define_singleton_method(:to_ruby) { |**| look.(Thread.current.name); '' }
     take.autosave!(every: 0.01, dir: tmp_path('autosave'))
     expect(seen.pop(timeout: MB::Sound::Take::Versions::STATUS_TIMEOUT + 5)).to eq(['take autosave', true, true])
+    # (stop_autosave waits a second for its thread, which a full machine can
+    # keep off the CPU longer: a last look came after the clear once)
+    saver = Thread.list.find { |t| t.name == 'take autosave' }
     take.stop_autosave(save: false)
+    expect(wait_until { !saver&.alive? }).to eq(true)
     seen.clear
 
     profile = MB::Sound::BControl::Profile.new

@@ -26,6 +26,12 @@ module MB
           :with_phase, :reset, :free, :random_phase, :rnd, :noise, :wavetable, :harmonics, :additive,
         ].freeze
 
+        # True if calling +name+ on this waiting unison sets its copies' wave
+        # (makes another waiting unison), and is no effect on it.
+        def wave_call?(name)
+          WAVES.include?(name) || OSCILLATORS.include?(name) || %i[at gain].include?(name) && !@pending.chain.empty?
+        end
+
         # The methods are defined on each including class itself (as its
         # own methods), so the recipe recorder wraps them like the DSL
         # surface of Pitch and Tone (see GraphNode::Recipe::Surface): a

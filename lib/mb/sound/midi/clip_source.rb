@@ -602,11 +602,14 @@ module MB
           @ring_clip = old.instance_variable_get(:@ring_clip)
           @swap_anchor = old.instance_variable_get(:@swap_anchor)
           @graph_origin = old.instance_variable_get(:@graph_origin)
-          @carried_early = old.instance_variable_get(:@early)
-          @carried_origin = old.instance_variable_get(:@origin)
+          # (what +old+ carried itself, if it has yet to start: two rebuilds
+          # landed on one frame)
+          waits = old.instance_variable_get(:@carried_origin)
+          @carried_early = old.instance_variable_get(waits ? :@carried_early : :@early)
+          @carried_origin = waits || old.instance_variable_get(:@origin)
           # (its notes in progress, kept past the start's jump: their
           # note-offs, or a later jump's, end them)
-          s = old.instance_variable_get(:@sounding)
+          s = old.instance_variable_get(:@carried_sounding) || old.instance_variable_get(:@sounding)
           @carried_sounding = s ? s.dup : {}
           # (and the key moves of those notes, for their note-offs)
           chains = old.instance_variable_get(:@key_chains)

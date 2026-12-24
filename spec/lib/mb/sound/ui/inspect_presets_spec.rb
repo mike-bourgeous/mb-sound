@@ -135,7 +135,9 @@ RSpec.describe(MB::Sound::UI::Inspect, :aggregate_failures) do
       expect(seen).to eq(want), "#{label}: #{d > 0 ? 'Down' : 'Up'} out of display order"
     end
     # (one list: the rows drawn, every row open, are the rows stepped)
-    lines, = draw.(st, snap.(), 100, 80)
+    # (tall enough for all of them: overtone_dance has 40 rows and more, and
+    # a pane too short folds the later sections to a line each)
+    lines, = draw.(st, snap.(), 100, 240)
     fit = ui::Canvas.new(MB::Term::Cells.new(1, 1), 0, 0, 1, 1)
     titles = info.nodes.each_index.to_h { |i| [i, fit.pad(pane.send(:row_title, info.nodes[i]), 14).rstrip] }
     drawn = lines.filter_map { |l| l[1, 14].to_s.rstrip if l.match?(/\A[ ▸]\S/) && titles.value?(l[1, 14].to_s.rstrip) }

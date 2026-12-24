@@ -424,7 +424,7 @@ module MB
           Session.with_context(session: @session, **issuing_context) do
             @own_tracks = tracks_of(body)
             bind_params
-            legacy_tracks(body) if @old_routes
+            legacy_tracks(body)
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
@@ -504,12 +504,15 @@ module MB
 
         # Marks every track's container of a set before format 38 as
         # naming its inner cells by its format's rule
-        # (Session::Container#legacy!), before anything builds.
+        # (Session::Container#legacy!), before anything builds.  A later set
+        # may hold a `with` of one before it (#old_withs!).
         def legacy_tracks(body)
           body.each do |s|
             next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
             arg = s.arguments&.arguments&.first
-            @session.container_track(arg.unescaped).legacy!(@old_routes) if arg.is_a?(Prism::SymbolNode)
+            next unless arg.is_a?(Prism::SymbolNode)
+            c = @session.container_track(arg.unescaped)
+            @old_routes ? c.legacy!(@old_routes) : c.old_withs!
           end
         end
 
@@ -1433,15 +1436,29 @@ module MB
             node = st.arguments&.arguments&.first
             next unless node.is_a?(Prism::SymbolNode)
             path = node.unescaped.to_sym
+            loc = st.location
+            if st.arguments.arguments.grep(Prism::SymbolNode).any? { |n| gone_path(n.unescaped.to_sym, block_value(st)) }
+              # (a number the sound has no more: said, and not saved again)
+              rest = text.byteslice(loc.end_offset - start..)[/\A[ \t]*(?:;[ \t]*|\n[ \t]*)?/]
+              text = put.(text, loc.start_offset - start, loc.length + rest.bytesize, '')
+              next
+            end
             now = legacy_path(path)
             others = twin_paths(now)
             next if now == path && others.empty?
-            loc = st.location
             nl = node.location
             lines = [now, *others].map { |p| put.(st.slice, nl.start_offset - loc.start_offset, nl.length, p.inspect) }
             text = put.(text, loc.start_offset - start, loc.length, lines.join('; '))
           end
           text
+        end
+
+        # What a scene block's command +st+ gives its path, as #gone_line says it.
+        def block_value(st)
+          v = st.arguments.arguments[1]
+          return "#{st.name} line" if st.name != :turn || v.nil?
+          return v.unescaped.to_sym if v.is_a?(Prism::SymbolNode)
+          v.is_a?(Prism::FloatNode) || v.is_a?(Prism::IntegerNode) ? v.value : v.slice
         end
 
         # Runs a scene block's statements (see #scene_proc).
@@ -1466,7 +1483,9 @@ module MB
             rescue GraphIO::LoadError
               raise
             rescue StandardError => e
-              raise error(st, "#{st.name} raised #{e.class}: #{e.message}")
+              raise error(st, "#{st.name} raised #{e.class}: #{e.message}") unless gone_path?(name, args[0])
+              # (as at the top of a set: said, and the scene plays without it)
+              @session.container?(Session::Name[args[0]].owner.to_sym).not_placed!(args[0], "#{name} line", why: 'names no knob of the sound')
             end
           end
           nil
