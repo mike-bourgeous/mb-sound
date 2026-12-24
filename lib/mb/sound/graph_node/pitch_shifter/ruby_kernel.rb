@@ -10,6 +10,7 @@ module MB
           FINE_MAX = 72
           TAPS_MAX = 104
           SAME = 0.75
+          SWELL = 0.65
           EDGE = 0.3
           TAKE = 0.98
           TAKE_LAST = 0.93
@@ -157,7 +158,7 @@ module MB
             end
             @s_leapt = steep > 0 ? 1.0 : 0.0
             if @s_seen >= 0 && n >= @s_seen + @watch
-              attack = @s_steep != 0 && @s_waiting < 3 && (@s_attack[0] < 0 || @s_seen - @s_attack[0] >= @one) && !pulse?(n)
+              attack = @s_steep != 0 && @s_waiting < 3 && !swell?(n) && !pulse?(n)
               push(@s_rises, @s_seen)
               if attack
                 push(@s_attack, @s_seen)
@@ -268,6 +269,11 @@ module MB
             sum
           end
 
+          def swell?(n)
+            last = @s_attack[0]
+            last >= 0 && @s_seen - last < @one && @s_light[0] == 0 && same?(n, (last + @watch).to_i, swell: true)
+          end
+
           def pulse?(n)
             same = 0
             last = n
@@ -301,7 +307,8 @@ module MB
             sum
           end
 
-          def same?(n, at)
+          def same?(n, at, swell: false)
+            own = 0.0
             half = @alike.to_i / 2
             lags = 2 * @wobble.to_i + 1
             from = at + @wobble.to_i
@@ -310,6 +317,7 @@ module MB
             @channels.times do |c|
               x = @x[c]
               now = Array.new(half) { |i| slope(x, n - 2 * i) }
+              now.each { |v| own += v * v }
               past = Array.new(2 * half + lags - 1) { |i| from - i <= n ? slope(x, from - i) : 0.0 }
               lags.times do |l|
                 a = [0.0, 0.0, 0.0, 0.0]
@@ -319,14 +327,14 @@ module MB
                   u = now[i]
                   v = past[l + 2 * i]
                   a[i & 3] += u * v
-                  b[i & 3] += u * u + v * v
+                  b[i & 3] += v * v
                   i += 1
                 end
                 cross[l] += a[0] + a[1] + a[2] + a[3]
                 energy[l] += b[0] + b[1] + b[2] + b[3]
               end
             end
-            lags.times.any? { |l| 2.0 * cross[l] > SAME * energy[l] }
+            lags.times.any? { |l| swell ? cross[l] > SWELL * Math.sqrt(own * energy[l]) : 2.0 * cross[l] > SAME * (own + energy[l]) }
           end
 
           def guard(rate)
@@ -408,11 +416,12 @@ module MB
           # How alike a jump's places must be to be taken now, +left+ before the
           # tap must jump, or nil when it isn't time to look.
           def look(left, r)
-            return nil unless left < @early
-            every = (@early / ((r - 1.0).abs * LOOKS)).floor.to_f
+            early = [@soon * (r - 1.0).abs, @early].min
+            return nil unless left < early
+            every = (early / ((r - 1.0).abs * LOOKS)).floor.to_f
             every = @look unless every > @look
             return nil unless (@s_n - 1.0) % every == 0
-            TAKE_LAST + (TAKE - TAKE_LAST) * left / @early
+            TAKE_LAST + (TAKE - TAKE_LAST) * left / early
           end
 
           def long?(p, q)

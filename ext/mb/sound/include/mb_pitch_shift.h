@@ -51,6 +51,10 @@
 // How much alike (in shape and level) two pulses of one tone are at least
 #define MB_PS_SAME 0.75
 
+// How much alike in shape alone a rise and the attack just before it are when
+// both are pulses of one note swelling in
+#define MB_PS_SWELL 0.65
+
 // The most slopes a pulse is compared over, and the most lags either way
 #define MB_PS_ALIKE_MAX 640
 #define MB_PS_WOBBLE_MAX 1408
@@ -103,7 +107,7 @@ enum mb_ps_settings {
 	PS_GRID,      // its grid, samples
 	PS_FALL,      // what is left of the held slope after one stretch of it
 	PS_APART,     // the least samples between two rises
-	PS_ONE,       // and between two attacks: a rise sooner is the first one still growing
+	PS_ONE,       // and between two attacks of one shape: a rise sooner is a note swelling in
 	PS_WATCH,     // how long a rise is watched before it counts, samples
 	PS_PULSES,    // how far back the pulses of a tone are looked for, samples
 	PS_DULL,      // and those of a dull one, whose beating may repeat more slowly
@@ -119,6 +123,7 @@ enum mb_ps_settings {
 	PS_MAX_DELAY, // the longest delay the rings hold
 	PS_QUIET,     // the smallest magnitude that isn't silent
 	PS_EARLY,     // how long before it must jump the tap takes a good match, in samples of its delay
+	PS_SOON,      // and at most this many samples before it, at the shift's speed
 	PS_LOOK,      // the least samples between two looks for one
 	PS_LONG,      // samples of the search's copy that must agree for it
 	PS_SETTINGS
@@ -477,7 +482,8 @@ static inline double mb_ps_lead(const struct mb_ps *s, double at, double before,
 // comes to a change of note with room to ride through it.
 static inline _Bool mb_ps_look(const struct mb_ps *s, double left, double r, double *take)
 {
-	double early = s->set[PS_EARLY];
+	double early = s->set[PS_SOON] * fabs(r - 1.0); // (a vibrato turns back before it gets there)
+	early = early < s->set[PS_EARLY] ? early : s->set[PS_EARLY];
 	if (!(left < early)) {
 		return 0;
 	}
@@ -703,9 +709,10 @@ static double mb_ps_edge(const struct mb_ps *s, long n, long length)
 	return sum;
 }
 
-// True if the slope just before sample +n+ was the same in shape and level,
-// over PS_ALIKE samples, at sample +at+ or within PS_WOBBLE of it.
-static _Bool mb_ps_same(const struct mb_ps *s, long n, long at)
+// True if the slope just before sample +n+ was the same in shape and level, or
+// with +swell+ in shape alone, over PS_ALIKE samples, at sample +at+ or within
+// PS_WOBBLE of it.
+static _Bool mb_ps_same(const struct mb_ps *s, long n, long at, _Bool swell)
 {
 	MB_PS_NO_CONTRACT
 	long half = (long)s->set[PS_ALIKE] / 2;
@@ -714,6 +721,7 @@ static _Bool mb_ps_same(const struct mb_ps *s, long n, long at)
 	double now[MB_PS_ALIKE_MAX];
 	double then[2 * MB_PS_ALIKE_MAX + 2 * MB_PS_WOBBLE_MAX + 1];
 	double cross[2 * MB_PS_WOBBLE_MAX + 1], energy[2 * MB_PS_WOBBLE_MAX + 1];
+	double own = 0;
 	for (long l = 0; l < lags; l++) {
 		cross[l] = energy[l] = 0;
 	}
@@ -725,13 +733,16 @@ static _Bool mb_ps_same(const struct mb_ps *s, long n, long at)
 		for (long i = 0; i < 2 * half + lags - 1; i++) {
 			then[i] = from - i <= n ? mb_ps_slope(x, s->mask, from - i) : 0.0;
 		}
+		for (long i = 0; i < half; i++) {
+			own += now[i] * now[i];
+		}
 		for (long l = 0; l < lags; l++) {
 			double a[4] = { 0, 0, 0, 0 }, b[4] = { 0, 0, 0, 0 };
 			for (long i = 0; i + 4 <= half; i += 4) {
 				for (long j = 0; j < 4; j++) {
 					double u = now[i + j], v = then[l + 2 * (i + j)];
 					a[j] += u * v;
-					b[j] += u * u + v * v;
+					b[j] += v * v;
 				}
 			}
 			cross[l] += a[0] + a[1] + a[2] + a[3];
@@ -739,7 +750,7 @@ static _Bool mb_ps_same(const struct mb_ps *s, long n, long at)
 		}
 	}
 	for (long l = 0; l < lags; l++) {
-		if (2.0 * cross[l] > MB_PS_SAME * energy[l]) {
+		if (swell ? cross[l] > MB_PS_SWELL * sqrt(own * energy[l]) : 2.0 * cross[l] > MB_PS_SAME * (own + energy[l])) {
 			return 1;
 		}
 	}
@@ -782,7 +793,7 @@ static _Bool mb_ps_pulse(const struct mb_ps *s, long n)
 			// (much more edge than anywhere near then is something new, though
 			// the smoothed slopes match: a hat over a bass note's edge)
 			double then = mb_ps_edge(s, at + wobble, length + 2 * wobble);
-			if (now <= 3.0 * then && mb_ps_same(s, n, at)) {
+			if (now <= 3.0 * then && mb_ps_same(s, n, at, 0)) {
 				if (++same == 2) {
 					return 1;
 				}
@@ -792,6 +803,15 @@ static _Bool mb_ps_pulse(const struct mb_ps *s, long n)
 		}
 	}
 	return 0;
+}
+
+// True if the rise seen PS_WATCH samples before sample +n+ belongs to the last
+// attack: soon after it and of its shape, whatever its level, a note swelling
+// in.  A flam's strokes differ, and a kick is no hat.
+static _Bool mb_ps_swell(const struct mb_ps *s, long n)
+{
+	double last = s->st[PS_ATTACK];
+	return last >= 0 && s->st[PS_SEEN] - last < s->set[PS_ONE] && s->st[PS_LIGHT] == 0 && mb_ps_same(s, n, (long)(last + s->set[PS_WATCH]), 1);
 }
 
 // Puts +v+ in front of a list of +count+ values.
@@ -888,7 +908,7 @@ static inline long mb_ps_hear(struct mb_ps *s, const double *in, _Bool copy)
 	st[PS_LEAPT] = steep ? 1 : 0;
 	if (seen >= 0 && (double)n >= seen + set[PS_WATCH]) {
 		// (looked at a moment later: what it is shows only then)
-		_Bool attack = st[PS_STEEP] != 0 && st[PS_WAITING] < 3 && (st[PS_ATTACK] < 0 || seen - st[PS_ATTACK] >= set[PS_ONE]) && !mb_ps_pulse(s, n);
+		_Bool attack = st[PS_STEEP] != 0 && st[PS_WAITING] < 3 && !mb_ps_swell(s, n) && !mb_ps_pulse(s, n);
 		st[PS_SEEN] = -1;
 		mb_ps_push(st + PS_RISES, PS_RISE_COUNT, seen);
 		if (attack) {

@@ -89,13 +89,14 @@ module MB
         STATE = STATE_SIZES.keys.zip(STATE_SIZES.values.each_with_object([0]) { |n, at| at << at[-1] + n }).to_h.freeze
         SETTINGS = %i[
           window late xfade min_lag min_fade decimate template fine level_coeff grid fall apart one watch pulses dull bright alike wobble near pre
-          hit_fade rest_time rest_max home_fade max_delay quiet early look long
+          hit_fade rest_time rest_max home_fade max_delay quiet early soon look long
         ].each_with_index.to_h.freeze
 
         # The same for the spectral modes' own (enum mb_ss_state and
-        # mb_ss_settings in mb_spectral_shift.h).  The last state is a list.
+        # mb_ss_settings in mb_spectral_shift.h).  The last states are lists.
         SPECTRAL_HITS = 8
-        SPECTRAL_STATE = %i[still last known far heard begun kind frame ratio before hit hits].each_with_index.to_h.freeze
+        SPECTRAL_LISTS = %i[hits places left].freeze
+        SPECTRAL_STATE = %i[still last known far heard begun kind frame ratio before hit].each_with_index.to_h.then { |h| h.merge(SPECTRAL_LISTS.each_with_index.to_h { |name, i| [name, h.length + i * SPECTRAL_HITS] }) }.freeze
         SPECTRAL_SETTINGS = %i[size reach spread hop keep pre post].each_with_index.to_h.freeze
 
         include Declared
@@ -242,7 +243,7 @@ module MB
         def to_s
           st = @semitones.is_a?(Float) ? "#{'+' if @semitones > 0}#{MB::M.sigfigs(@semitones, 4)} st" : 'moving'
           mix = @mix.is_a?(Float) ? (@mix == 1 ? '' : ", mix #{MB::M.sigfigs(@mix, 3)}") : ', mix moving'
-          "PitchShifter #{"#{@mode} " unless @mode == :splice}#{st}#{mix}, #{MB::M.sigfigs(@window * 1000, 3)} ms window"
+          "PitchShifter #{"#{@mode} " unless @mode == :splice}#{st}#{mix}, #{MB::M.sigfigs(@mode == :splice ? @window * 1000 : @link.window * 1000, 3)} ms window"
         end
 
         # Do not use directly: the +count+ samples of this channel's input,
@@ -340,7 +341,7 @@ module MB
               level_coeff: [1.0 / (0.001 * rate), 1.0].min, grid: grid, fall: Math.exp(-grid / (0.018 * rate)), apart: 0.008 * rate, one: 0.0125 * rate, watch: watch, pulses: pulses, dull: dull, bright: (2.0 * Math::PI * 500 / rate)**2, alike: alike, wobble: wobble,
               near: near, pre: 0.001 * rate, hit_fade: 0.003 * rate,
               rest_time: (0.020 * rate).round, rest_max: (REST_MAX * rate).round, home_fade: 0.030 * rate, max_delay: max_delay, quiet: QuietRun::QUIET_LOUD,
-              early: 0.4 * window, look: (0.0015 * rate).round, long: long,
+              early: 0.4 * window, soon: 0.1 * rate, look: (0.0015 * rate).round, long: long,
             }
             @settings = Numo::DFloat[*SETTINGS.each_key.map { |k| values.fetch(k).to_f }]
             taps = 6 * decimate
@@ -388,7 +389,7 @@ module MB
           end
 
           def fits?(other)
-            other.class == self.class && other.nodes.length == @nodes.length && other.settings == @settings
+            other.class == self.class && other.nodes.length == @nodes.length && other.settings == settings
           end
 
           # Swaps sound and state with link +other+.
@@ -521,12 +522,16 @@ module MB
           end
 
           def self.make_tables(size, reach, hop)
+            math = Numo::DFloat::Math
+            hann = ->(at) { 0.5 - 0.5 * math.cos(at * Math::PI) }
             rise = size - reach / 2
-            hann = ->(at) { 0.5 - 0.5 * Math.cos(Math::PI * at) }
-            weigh = Array.new(size) { |i| hann.(i < rise ? (i + 0.5) / rise : 1.0 + (i + 0.5 - rise) / (reach / 2))**0.7 }
-            play = Array.new(reach) { |i| hann.(2.0 * (i + 0.5) / reach) / weigh[size - reach + i] * 2.0 * hop / reach }
-            turn = Array.new(size) { |k| 2.0 * Math::PI * k / size }
-            Numo::DFloat[*weigh, *play, *turn.map { |a| Math.cos(a) }, *turn.map { |a| Math.sin(a) }].freeze
+            at = Numo::DFloat.new(size).seq + 0.5
+            at[0...rise] = at[0...rise] / rise
+            at[rise..] = (at[rise..] - rise) / (reach / 2) + 1.0
+            weigh = hann.(at)**0.7
+            play = hann.((Numo::DFloat.new(reach).seq + 0.5) * 2.0 / reach) / weigh[(size - reach)..] * (2.0 * hop / reach)
+            turn = Numo::DFloat.new(size).seq * (2.0 * Math::PI / size)
+            Numo::DFloat.hstack([weigh, play, math.cos(turn), math.sin(turn)]).freeze
           end
 
           def reset
@@ -536,11 +541,14 @@ module MB
             @copy = nil # (it doesn't search)
             @sums = Numo::DFloat.zeros(channels * @sums_size)
             @turn = Numo::DFloat.zeros(bins * (1 + 2 * channels))
-            @work = Room.new(Numo::DFloat.zeros(bins * (4 * channels + 5) + 6 * (bins - 1) + 4))
-            @spectral_state = Numo::DFloat.zeros(SPECTRAL_STATE.length - 1 + SPECTRAL_HITS)
-            @spectral_state[SPECTRAL_STATE[:hits]..] = -1.0
+            @work = Room.new(Numo::DFloat.zeros(bins * (4 * channels + 5) + 6 * (bins - 1) + 5))
+            @spectral_state = Numo::DFloat.zeros(SPECTRAL_STATE[:left] + SPECTRAL_HITS)
+            @spectral_state[SPECTRAL_STATE[:hits]...SPECTRAL_STATE[:left]] = -1.0
             { still: 1e6, last: 1.0, begun: -1.0 }.each { |name, v| @spectral_state[SPECTRAL_STATE[name]] = v }
           end
+
+          # The window in seconds, as rounded.
+          def window = @spectral_settings[0] / @nodes[0].sample_rate
 
           # A frame the C kernel is working on.
           Room = Struct.new(:values)

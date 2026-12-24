@@ -131,6 +131,46 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter::SpectralLink, :aggregate_fail
       end
     end
 
+    it 'plays a hit on the first sample as sharp as any' do
+      [0, 23, 30].each do |start|
+        x = bursts(1, 0, 24_000)[(9000 - start)..]
+        [7, -5].each do |st|
+          y = Numo::DFloat.cast(collect(play(x).pitch_shift(st, mode: :spectral)))
+          at = start + late
+          before = Math.sqrt((y[(at - 480)...(at - 24)]**2).mean / (y[at...(at + 480)]**2).mean)
+          expect(before).to be < 0.05, "hit at #{start} by #{st}: #{before}"
+        end
+      end
+    end
+
+    # (the input's own reader, going faster, came to the second stroke early)
+    it 'plays each of two close strokes once, going up too' do
+      [[7, 20], [12, 20], [12, 25], [12, 30], [24, 30]].each do |st, gap|
+        y = Numo::DFloat.cast(collect(play(bursts(2, gap * 48, 24_000)).pitch_shift(st, mode: :spectral)))
+        level = ->(at) { Math.sqrt((y[at...(at + 96)]**2).mean) }
+        first = level.(9000 + late)
+        between = ((gap * 24)..(gap * 48 - 144)).step(48).map { |i| level.(9000 + late + i) }.max
+        expect(between).to be < 0.8 * first, "#{gap} ms by #{st}: #{between / first} of the first stroke before the second"
+        expect(level.(9000 + late + gap * 48)).to be > 0.6 * first, "#{gap} ms by #{st}"
+      end
+    end
+
+    # (a step of the shift moved the reader by as much as it had gone since the hit)
+    it 'has no click where the shift steps just after a hit, or before it' do
+      x = sine(230, 40_000) * 0.5
+      x[9000...9100] += bursts(1, 0, 11_000)[9000...9100] # (over before the shift steps)
+      steepest = Math::PI * 230 / 48000
+      [[7, 7.3], [7, 8], [7, -5], [0, 7], [24, -24], [1, 24]].each do |from, to|
+        [-8, 5, 12.5, 14.6, 20].each do |ms|
+          at = 9000 + late + (ms * 48).to_i
+          amount = Array.new(40_000) { |i| i < at ? from : to }
+          y = Numo::DFloat.cast(collect(play(x).pitch_shift(play(amount), mode: :spectral)))
+          jump = y[(at - 2)..(at + 2)].diff.abs.max
+          expect(jump).to be < 0.12 + steepest * ratio([from, to].max), "#{from} to #{to}, #{ms} ms after the hit: #{jump}"
+        end
+      end
+    end
+
     it 'keeps the strokes of a roll apart' do
       x = bursts(8, 1440, 40_000) # (30 ms)
       y = Numo::DFloat.cast(collect(play(x).pitch_shift(-5, mode: :spectral)))
@@ -168,6 +208,16 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter::SpectralLink, :aggregate_fail
         }
         expect(off[:voice]).to be < 5, "by #{st}: #{off}"
         expect(off[:voice]).to be < 0.6 * off[:spectral], "by #{st}: #{off}"
+      end
+    end
+
+    it 'doesn\'t raise a quiet sound under highs that leave the range or move' do
+      x = sine(13_000) * 0.3 + sine(200) * 0.001
+      [7, 12].each do |st|
+        y = Numo::DFloat.cast(collect(play(x).pitch_shift(st, mode: :voice))[24_000...72_000])
+        turn = Numo::DFloat.new(48_000).seq * (2 * Math::PI * 200 * ratio(st) / 48000)
+        hum = 2 * Math.hypot((y * Numo::NMath.cos(turn)).mean, (y * Numo::NMath.sin(turn)).mean)
+        expect(hum).to be_between(0.0003, 0.002), "by #{st}: #{hum}"
       end
     end
 
