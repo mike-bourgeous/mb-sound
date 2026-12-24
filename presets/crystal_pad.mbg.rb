@@ -3,8 +3,8 @@
 graph 37,
   name: "crystal_pad",
   kind: :synth,
-  saved: "2026-12-24T04:14:41Z",
-  mb_sound: "0.12.0.usegit (b073f17)",
+  saved: "2026-12-24T05:59:46Z",
+  mb_sound: "0.12.0.usegit (7fd8fe2)",
   from: "bin/synths/jungle_voices.rb",
   description: "A late-90s digital pad in two halves: a glassy FM chime and a puff of tuned air at the strike, and a soft wavetable body that swells in under them, wide in stereo; harder notes chime more, and the mod wheel and aftertouch move the body from round to glassy.",
   tags: [:pad, :digital, :glassy, :wavetable, :soft],
@@ -24,7 +24,7 @@ synth(Notes.new(midi), voices: 8) { |v|
   osc = sig.transpose(-0.06).wavetable(wavetable_of(:sine, [1, 0.5, 0.12, 0.2, 0.03, 0.08], [0.9, 0.25, 0.5, 0.1, 0.35, 0.05, 0.2, 0.02, 0.12], [0.7, 0.5, 0.35, 0.45, 0.3, 0.35, 0.2, 0.25, 0.15, 0.18, 0.1, 0.12, 0.08, 0.1], normalize: :loudness), scan: fx)
   osc2 = sig.transpose(0.06).wavetable(wavetable_of(:sine, [1, 0.5, 0.12, 0.2, 0.03, 0.08], [0.9, 0.25, 0.5, 0.1, 0.35, 0.05, 0.2, 0.02, 0.12], [0.7, 0.5, 0.35, 0.45, 0.3, 0.35, 0.2, 0.25, 0.15, 0.18, 0.1, 0.12, 0.08, 0.1], normalize: :loudness), scan: fx)
   env = v.env(attack, 1.5, 0.85, release, gm: false)
-  sig2 = (osc + osc2) * env * 0.32 + sig.transpose(12).sine.pm((sig.transpose(31).sine * v.env(0.002, 0.16, 0, 0.1, gm: false) * 1.4).radians) * chime * 0.4 * v.env(0.002, 0.55, 0, 0.3, gm: false) + noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(20, 9000), quality: 5) * air * 4 * v.env(0.002, 0.12, 0, 0.1, gm: false)
+  sig2 = (osc + osc2) * env * 0.32 + sig.transpose(12).sine.pm((sig.transpose(31).sine * v.env(0.002, 0.54, 0, 0.26, gm: false) * 1.48).radians) * chime * 0.4 * v.env(0.002, 0.77, 0, 0.38, gm: false) + noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(20, 9000), quality: 5) * air * 4 * v.env(0.002, 0.51, 0, 0.26, gm: false)
   sig3 = (osc - osc2) * env * width * 0.32
   stereo(sig2 + sig3, sig2 - sig3)
 }.filter(:highpass, cutoff: 110, quality: 0.7071) * 0.4132

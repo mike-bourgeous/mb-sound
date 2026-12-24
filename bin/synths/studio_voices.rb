@@ -134,7 +134,7 @@ module MB::Sound
     {
       gap: [gap, 0.3..2.0, 'Width of the pickup\'s field, in swings of a hard C4: narrow barks early, wide stays clean'],
       offset: [offset, 0.05..1.5, 'How far to the side of the pickup it rests: near 0 hollow and an octave up, further cleaner until a hard note reaches it'],
-      clang: [0.25, 0.0..1.0, 'Level of the metal\'s own upper tones at the strike, which are out of tune with the note'],
+      clang: [0.125, 0.0..1.0, 'Level of the metal\'s own upper tones at the strike, which are out of tune with the note'],
       tone: [1800.0, 200.0..8000.0, 'Hammer hardness: the strike\'s lowpass in Hz at C4 and medium velocity'],
       decay: [decay, 0.2..12.0, 'Seconds it rings at C4'],
       release: [release, 0.02..4.0, 'Damper time in seconds'],

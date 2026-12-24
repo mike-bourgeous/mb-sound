@@ -3,8 +3,8 @@
 graph 37,
   name: "plate_reed",
   kind: :synth,
-  saved: "2026-12-24T04:32:36Z",
-  mb_sound: "0.12.0.usegit (0eeef05)",
+  saved: "2026-12-24T05:59:47Z",
+  mb_sound: "0.12.0.usegit (7fd8fe2)",
   from: "bin/synths/studio_voices.rb",
   description: "Electric reed piano: a steel reed swinging through a slot in a charged plate; soft notes stay on one side and are round and clean, hard ones pass through and out the other side and bark; the mod wheel brings a tremolo",
   tags: [:keys, :piano, :electric, :reed],
@@ -13,7 +13,7 @@ graph 37,
 inputs midi: :notes
 param :gap, (0.3..2.0).at(0.9), description: "Width of the pickup's field, in swings of a hard C4: narrow barks early, wide stays clean"
 param :offset, (0.05..1.5).at(0.35), description: "How far to the side of the pickup it rests: near 0 hollow and an octave up, further cleaner until a hard note reaches it"
-param :clang, (0.0..1.0).at(0.25), description: "Level of the metal's own upper tones at the strike, which are out of tune with the note"
+param :clang, (0.0..1.0).at(0.125), description: "Level of the metal's own upper tones at the strike, which are out of tune with the note"
 param :tone, (200.0..8000.0).at(1800.0), description: "Hammer hardness: the strike's lowpass in Hz at C4 and medium velocity"
 param :decay, (0.2..12.0).at(5.0), description: "Seconds it rings at C4"
 param :release, (0.02..4.0).at(0.12), description: "Damper time in seconds"

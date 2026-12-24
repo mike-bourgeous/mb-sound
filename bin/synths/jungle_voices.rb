@@ -148,10 +148,10 @@ module MB::Sound
         low, high = [-0.06, 0.06].map { |st| v.hz.transpose(st).wavetable(table, scan: scan) }
         # (the glass goes first and leaves the chime's own sine, which fades
         # into the body; the air is gone sooner still)
-        strike = v.env(0.002, 0.55, 0, 0.3, gm: false)
-        glass = v.env(0.002, 0.16, 0, 0.1, gm: false)
-        puff = v.env(0.002, 0.12, 0, 0.1, gm: false)
-        chime = v.hz.transpose(12).sine.pm((v.hz.transpose(31).sine * glass * 1.4).radians) * k[:chime] * 0.4
+        strike = v.env(0.002, 0.77, 0, 0.38, gm: false)
+        glass = v.env(0.002, 0.54, 0, 0.26, gm: false)
+        puff = v.env(0.002, 0.51, 0, 0.26, gm: false)
+        chime = v.hz.transpose(12).sine.pm((v.hz.transpose(31).sine * glass * 1.48).radians) * k[:chime] * 0.4
         air = noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(20, 9000), quality: 5) * k[:air] * 4
         body = v.env(k[:attack], 1.5, 0.85, k[:release], gm: false)
         middle = (low + high) * body * 0.32 + chime * strike + air * puff
@@ -294,8 +294,8 @@ module MB::Sound
       voices: 1,
       level: 0.5254,
       knobs: {
-        dive: [7.0, -24.0..24.0, 'Semitones above the note each strike starts (below 0: it climbs up to the note)'],
-        fall: [0.27, 0.01..2.0, 'Seconds the pitch takes to land, in a straight line'],
+        dive: [3.0, -24.0..24.0, 'Semitones above the note each strike starts (below 0: it climbs up to the note)'],
+        fall: [0.06, 0.01..2.0, 'Seconds the pitch takes to land, in a straight line'],
         dark: [0.0, 0.0..1.0, 'How far the filter closes for the dive, open again half way down (0: open, a brighter front)'],
         swirl: [0.6, 0.0..1.0, 'How far the LFOs move the pulse widths'],
         cutoff: [5000.0, 200.0..16000.0, 'Lowpass cutoff in Hz at C4'],

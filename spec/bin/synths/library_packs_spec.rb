@@ -104,7 +104,7 @@ RSpec.describe('the library packs', :aggregate_failures) do
   it 'darkens the hoover\'s dive on every note, touching or not' do
     line = MB::Sound.events([0r, 1 / 4r, 62, 0.8], [1 / 4r, 1 / 4r, 65, 0.8], [1 / 2r, 1 / 4r, 62, 0.8], length: 1r)
     open, dark = [0.0, 1.0].map { |d|
-      data = MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.preset(:hoover, midi: MB::Sound::Notes.new(line), dark: d), 1.5) }
+      data = MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.preset(:hoover, midi: MB::Sound::Notes.new(line), dark: d, dive: 7.0, fall: 0.27), 1.5) }
       Numo::DFloat.cast(data[0])
     }
     [0.0, 0.5, 1.0].each { |at| expect(above(seconds(dark, at + 0.01, at + 0.06), 2000)).to be < above(seconds(open, at + 0.01, at + 0.06), 2000) - 6, "#{at} s" }
