@@ -134,8 +134,11 @@ module MB
 
           # What a check's process does: reads { "path", "held", "channels" }
           # as JSON from +input+ and writes { "findings": [[about, text, line],
-          # ...] }, or { "error": message }, to +output+.
-          def serve(input = $stdin, output = $stdout)
+          # ...] }, or { "error": message }, to +output+: by default this
+          # process's stdout, which nothing else writes from here on (a knob
+          # bound to a synth that isn't there says so, on a thread of its own,
+          # and its line landed in the answer).
+          def serve(input = $stdin, output = answers_only)
             NoDevices.shut!
             Sample::Audio.prepend(OneLevel)
             Wavetable.prepend(AsRecorded)
@@ -163,6 +166,12 @@ module MB
           end
 
           private
+
+          # The process's stdout for the caller alone: whatever is printed goes
+          # nowhere.
+          def answers_only
+            $stdout.dup.tap { |out| out.sync = true; $stdout.reopen(File::NULL, 'w') }
+          end
 
           # What makes +finding+ the same one at the next save: not the number a
           # ramp has come to by then.

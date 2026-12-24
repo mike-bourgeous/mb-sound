@@ -2,6 +2,8 @@
 # (Session::Holdings) against what loading the text brings back.  The faults
 # are ones saved sets have had, planted in the text as the printer wrote it
 # then.
+require 'open3'
+
 RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
   let(:sessions) { [] }
 
@@ -405,6 +407,17 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       expect(described_class.news(path, at.(922.86)).length).to eq(1)
       expect(described_class.news(path, at.(1022.1))).to eq([])
       expect(described_class.news(path, [described_class::Finding.new(about: ':cut', text: ':cut was on its way to 500.0, and comes back at 900.0')]).length).to eq(1)
+    end
+
+    # (a knob bound to a synth that isn't there says so on a thread of its
+    # own, which landed beside the answer: "wasn't read back ... unexpected
+    # token")
+    it 'answers alone, whatever its process prints meanwhile' do
+      code = "require 'mb-sound'; Thread.new { loop { puts 'assign: not here yet'; sleep 0.001 } }; sleep 0.05; MB::Sound::GraphIO::ReadBack.serve"
+      job = JSON.generate('path' => tmp_path('none.mbg.rb'), 'held' => {}, 'channels' => 2)
+      out, = Open3.capture2({ 'MB_SOUND_YJIT' => '0' }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', code, stdin_data: job)
+      expect(out.lines.grep_v(/not here yet/).map { |l| JSON.parse(l).keys }).to eq([['error']])
+      expect(out.lines.last).not_to match(/not here yet/)
     end
 
     it 'checks nothing in a script, a render, or where it is off' do
