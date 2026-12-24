@@ -416,6 +416,8 @@ module MB
           def part(d, out_gain)
             title, name = title_of(d)
             rows = d[:rows]
+            back = read_back(d)
+            rows += [['time', "#{Wiring.number(back * 1000.0 / @rate)} ms"]] if back
             over = nil
             if out_gain
               text = gain_text(out_gain)
@@ -426,18 +428,17 @@ module MB
             Part.new(
               title: String.new(title).freeze, name: String.new(name).freeze, kind: d[:kind],
               rows: rows.map { |r| r.map { |t| String.new(t).freeze }.freeze }.freeze,
-              wave: wave, input: d[:input], pitch: d[:pitch], slow: slow?(d), curve: Curves.of(d, @at, @span, @rate), read_back: read_back(d),
+              wave: wave, input: d[:input], pitch: d[:pitch], slow: slow?(d), curve: Curves.of(d, @at, @span, @rate), read_back: back,
               copies: [].freeze, over: over, full: out_gain && out_gain > 0 ? 1.0 / out_gain : 1.0
             )
           end
 
+          # The time a delay holds still at, in samples, or nil.
           def read_back(d)
             return nil unless d[:kind] == :delay
 
-            t = d[:node].respond_to?(:params) ? d[:node].params.find { |k, v| k.to_s.match?(/delay|time/) && v.is_a?(Numeric) } : nil
-            t && t[1] > 0 ? (t[1] * @rate).round : nil
-          rescue StandardError
-            nil
+            f = d[:node].is_a?(Filter::SampleWrapper) ? d[:node].base_filter : d[:node]
+            f.delay.is_a?(Numeric) && f.delay > 0 ? (f.delay * @rate).round : nil
           end
 
           # --- The window --------------------------------------------------
