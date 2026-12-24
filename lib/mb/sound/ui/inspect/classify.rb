@@ -222,7 +222,7 @@ module MB
             end
             # (a node named without a name, a chorus's multitap, falls through:
             # an empty title was a row Up and Down landed on with nothing drawn)
-            return n.graph_node_name.to_s if n.respond_to?(:named?) && n.named? && !n.graph_node_name.to_s.empty?
+            return Internal.plain_copy(n.graph_node_name.to_s) if n.respond_to?(:named?) && n.named? && !n.graph_node_name.to_s.empty?
             d = preview(n)
             return d[:filter_type].to_s if d.is_a?(Hash) && d[:filter_type]
             return d[:mode].to_s if d.is_a?(Hash) && d[:mode]
@@ -452,7 +452,7 @@ module MB
             rows = rows.map { |r| short_class(r.nodes.first) == 'MIDI::ClipSource' ? r.with(knobs: generator_knobs(r.nodes.first)) : r }
             voice_knobs = all.each_with_object({}) { |n, h|
               next unless short_class(n) == 'Drums::Voice' && n.respond_to?(:knobs) && n.knobs.is_a?(Hash)
-              h[n.name] ||= Ractor.make_shareable(n.knobs.select { |_, v| v.is_a?(Numeric) || v.is_a?(Symbol) }.transform_values { |v| v.is_a?(Numeric) ? v.to_f : v })
+              h[n.name] ||= Internal.plain_copy(n.knobs.select { |_, v| v.is_a?(Numeric) || v.is_a?(Symbol) }.transform_values { |v| v.is_a?(Numeric) ? v.to_f : v })
             }.freeze
             Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.length, lanes: lanes, voice_knobs: voice_knobs)
           end

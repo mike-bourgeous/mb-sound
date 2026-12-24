@@ -749,7 +749,7 @@ module MB
           def flag_param(name, v)
             return nil unless v.equal?(true) || v.equal?(false)
 
-            Ractor.make_shareable(Param.new(name: name.to_sym, default: v, range: [false, true]))
+            Internal.plain_copy(Param.new(name: name.to_sym, default: v, range: [false, true]))
           rescue StandardError
             nil
           end
@@ -795,7 +795,7 @@ module MB
                       t = lb.target(entry[:roots], n, name, all: all)
                       (entry[:targets] ||= {})[[sel, name]] = t
                       kname, qualified = lb.knob_name(track, t, entry[:roots], all: all, knobs: knobs)
-                      default = (Ractor.make_shareable(lb.knob_ranged(t)) rescue nil) # (InspectInfo is shareable)
+                      default = (Internal.plain_copy(lb.knob_ranged(t)) rescue nil) # (InspectInfo is shareable)
                       Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil, default: default)
                     rescue StandardError => e
                       Bind.new(line: nil, knob: nil, reason: (e.is_a?(lb::Error) ? e.message : "#{e.class}: #{e.message}").dup.freeze)
@@ -822,7 +822,7 @@ module MB
             begin
               line, knob, default = lb.insert_bind(session, track, entry[:roots], n, name, all: entry[:all] ||= lb.nodes(entry[:roots]),
                                                    link: entry[:nodes][sel]&.link)
-              default = (Ractor.make_shareable(default) rescue nil) # (InspectInfo is shareable)
+              default = (Internal.plain_copy(default) rescue nil) # (InspectInfo is shareable)
               Bind.new(line: line.freeze, knob: knob, reason: nil, default: default)
             rescue lb::LibraryEffect
               Bind.new(line: nil, knob: nil, reason: INSERT_UNBOUND)
@@ -1399,7 +1399,7 @@ module MB
               when Length::Samples then [v.value, 'samples']
               else [v.is_a?(Integer) ? v : v.to_f, nil]
               end
-            h[name] = GraphNode::Traversable::ParamValue.new(value: num, type: :control, unit: unit&.freeze, range: nil, label: nil, detail: LITERAL)
+            h[name] = GraphNode::Traversable::ParamValue.new(value: num, type: :control, unit: Internal.plain_copy(unit), range: nil, label: nil, detail: LITERAL)
           }
         rescue StandardError
           {}
@@ -1496,7 +1496,7 @@ module MB
         end
 
         def label_of(node)
-          return node.graph_node_name.to_s.freeze if node.respond_to?(:named?) && node.named?
+          return Internal.plain_copy(node.graph_node_name.to_s) if node.respond_to?(:named?) && node.named?
           d = node.respond_to?(:preview_data) ? (node.preview_data rescue nil) : nil
           return d[:filter_type].to_s.freeze if d.is_a?(Hash) && d[:filter_type]
           return d[:mode].to_s.freeze if d.is_a?(Hash) && d[:mode]
