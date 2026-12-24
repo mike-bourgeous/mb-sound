@@ -190,8 +190,7 @@ module MB
           def plain_param(p)
             r = p.magnitude_range
             d = p.default.nil? ? nil : Param.magnitude(p.default).to_f
-            q = p.with(range: r || p.range, default: d)
-            Ractor.shareable?(q) ? q : Ractor.make_shareable(q)
+            Internal.plain_copy(p.with(range: r || p.range, default: d))
           rescue StandardError
             nil
           end
@@ -210,11 +209,12 @@ module MB
           # A frozen Param for +name+ at +ranged+ (a Param::Ranged), or nil
           # when it doesn't make one.
           def param_for(name, ranged)
-            # (fresh values: a literal Length or Pitch from the code, or a
+            # (a copy: a literal Length or Pitch from the code, or a
             # names-table range end, stays the graph's and unfrozen)
-            fresh = ->(x) { x.is_a?(Length) ? x.dup : (x.is_a?(Numeric) && !x.is_a?(GraphNode) ? x : Param.retype(x, Param.magnitude(x))) }
-            r = ranged.range
-            Ractor.make_shareable(Param.new(name: name.to_sym, default: (fresh.(r.begin)..fresh.(r.end)).at(fresh.(ranged.default))))
+            r = Internal.plain_copy(ranged)
+            return nil unless r.range.is_a?(Range) # (a tempo length's list of choices)
+
+            Internal.plain_copy(Param.new(name: name.to_sym, default: r))
           rescue StandardError
             nil
           end

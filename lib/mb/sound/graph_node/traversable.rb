@@ -146,13 +146,14 @@ module MB
         # #preview_data.  Safe to take from a poll thread; previews are a
         # pure function of it (Plot::Panels.preview).
         def param_snapshot
-          name = respond_to?(:named?) && named? ? graph_node_name.to_s.dup.freeze : nil
-          Params.new(node_class: self.class, name: name, values: param_info, preview: Ractor.make_shareable(preview_data))
+          name = respond_to?(:named?) && named? ? Internal.plain_copy(graph_node_name.to_s) : nil
+          Params.new(node_class: self.class, name: name, values: param_info, preview: Internal.plain_copy(preview_data))
         end
 
         # Settings a panel preview needs beyond #param_info (a filter's type
         # and sample rate, a shaper's mode), as a Hash of plain values, or
-        # nil (the default).  Deep-frozen by #param_snapshot.
+        # nil (the default).  #param_snapshot keeps a deep-frozen copy
+        # (Internal.plain_copy: a node or a Proc in it raises TypeError).
         def preview_data
           nil
         end
@@ -204,21 +205,20 @@ module MB
 
         # One #param_info entry for value +v+ (frozen).
         def self.describe_param(v, range = nil)
-          range = range&.frozen? ? range : range&.dup&.freeze
-          f = ->(x) { x.is_a?(String) ? x.dup.freeze : x }
-          v = what_it_reads(v)
+          range = Internal.plain_copy(range)
+          v = what_it_reads(v) # (a node shared through a Tee: the node itself)
           case v
           when Numeric
             ParamValue.new(value: v, type: :control, unit: nil, range: range, label: nil, detail: nil)
           when Constant
-            ParamValue.new(value: v.constant, type: :control, unit: f.(v.unit), range: range || v.range, label: nil, detail: nil)
+            ParamValue.new(value: v.constant, type: :control, unit: Internal.plain_copy(v.unit), range: range || Internal.plain_copy(v.range), label: nil, detail: nil)
           when Knob::Reader, Knob
             k = ValueSource.knob_of(v)
-            ParamValue.new(value: k.value, type: :control, unit: f.(k.spec.unit), range: range || k.spec.range, label: k.name, detail: k.to_s.dup.freeze)
+            ParamValue.new(value: k.value, type: :control, unit: Internal.plain_copy(k.spec.unit), range: range || Internal.plain_copy(k.spec.range), label: k.name, detail: Internal.plain_copy(k.to_s))
           else
             type = port_type_of(v)
             ParamValue.new(value: nil, type: type == :notes ? :notes : :control, unit: nil, range: range,
-              label: v.respond_to?(:named?) && v.named? ? v.graph_node_name.to_s.dup.freeze : nil, detail: words_of(v).dup.freeze)
+              label: v.respond_to?(:named?) && v.named? ? Internal.plain_copy(v.graph_node_name.to_s) : nil, detail: Internal.plain_copy(words_of(v)))
           end
         end
 

@@ -150,6 +150,29 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(s.knob_named(:phase)).to be_nil # (no knob :phase was made to follow)
   end
 
+  # (draw-freeze-1: an instrument's node names come from its document, and
+  # lead to what plays)
+  it "reaches nothing live through an instrument's node names" do
+    s, g, = setup(:init, clip: MB::Sound.seq(MB::Sound::A1).n1.loop)
+    info = g.call(s, { track: :x })
+    expect(info.nodes.map(&:label)).to include('osc1', 'filter')
+    texts = info.nodes.flat_map { |n| [n.label, n.what, *n.dest, n.params.name, *n.params.values.values.flat_map { |v| [v.unit, v.label, v.detail] }] }.grep(String)
+    expect(texts.reject { |x| Ractor.shareable?(x) }).to eq([])
+    expect(Ractor.shareable?(info.slots)).to eq(true)
+    expect(s.transport).not_to be_frozen
+  end
+
+  # (draw-freeze-1: a length knows what it was read from, and the frozen
+  # copy of its range froze that oscillator)
+  it 'freezes no oscillator a delay time was read from' do
+    tone = nil
+    _s, _g, es = setup(->(n) { tone = n.hz.saw; 110.hz.saw.delay(55.hz.saw.tap { |t| tone = t }.period, feedback: 0.5) })
+    time = es.find { |e| e.line&.include?('delay') && e.label.include?('time') }
+    expect(time&.param).not_to be_nil
+    expect(tone).not_to be_frozen
+    expect(Ractor.shareable?(time.param)).to eq(true)
+  end
+
   # (the maintainer, 2026-12-14, for tempo knobs: "Stepped musical values:
   # 1/64 to 1 bar, straight, dotted, triplet; one value per detent")
   it 'gives a tempo length its musical lengths as choices, one per detent' do
