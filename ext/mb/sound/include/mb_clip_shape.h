@@ -9,6 +9,9 @@
 
 #include <math.h>
 
+#include "mb_ext_helpers.h"
+#include "mb_dither.h"
+
 // Inputs closer than this use the shaper at their midpoint instead of the
 // divided difference.
 #define CLIP_TINY 1e-6
@@ -188,8 +191,14 @@ static inline const char *mb_clip_setup(struct clip_params *cp, enum clip_mode m
 // the old arithmetic.  The quantizer's high band keeps w = 1 (its steps
 // follow the identity; mean slopes of a fine staircase flip between 0 and
 // 1 and alias).
-static inline void mb_clip_run(const struct clip_params *cp, const float *in, float *out, size_t length, _Bool aa,
-		double *x1p, double *ap_x1p, double *ap_y1p, _Bool *primedp)
+//
+// With +dither+ (NULL for none; the antialiased quantizer only: see
+// FastClip.shape_dither), at +amount+, the staircase is averaged between the
+// two inputs plus one random number n: both ends get the same one, so the
+// whole stretch is dithered evenly.  Two different numbers would mix to less
+// dither between them and leave some of the tone at full dither.
+static inline void mb_clip_run_dithered(const struct clip_params *cp, const float *in, float *out, size_t length, _Bool aa,
+		double *x1p, double *ap_x1p, double *ap_y1p, _Bool *primedp, struct mb_dither *dither, const struct mb_signal *amount)
 {
 	double x1 = *x1p, ap_x1 = *ap_x1p, ap_y1 = *ap_y1p;
 	_Bool primed = *primedp;
@@ -214,8 +223,23 @@ static inline void mb_clip_run(const struct clip_params *cp, const float *in, fl
 		double d = x - x1;
 		double m = 0.5 * (x + x1);
 		double fx = clip_f(cp, x);
+		double n = 0;
+		if (dither) {
+			mb_dither_tick(dither, fabs(x), cp->p1);
+			mb_dither_draw(dither, mb_signal_at(amount, i));
+			n = dither->noise * cp->p1;
+		}
 		double g;
-		if (fabs(d) < CLIP_TINY) {
+		if (n != 0) {
+			// (g is the mean of f(x + n) - x: the noise is in the output)
+			double xn = x + n, x1n = x1 + n, mn = m + n;
+			if (fabs(d) < CLIP_TINY) {
+				g = clip_f(cp, mn) - m;
+			} else {
+				double gn = (clip_g_integral(cp, xn) - clip_g_integral(cp, x1n)) / d;
+				g = gn + n;
+			}
+		} else if (fabs(d) < CLIP_TINY) {
 			g = clip_f(cp, m) - m;
 		} else {
 			g = (clip_g_integral(cp, x) - clip_g_integral(cp, x1)) / d;
@@ -236,6 +260,13 @@ static inline void mb_clip_run(const struct clip_params *cp, const float *in, fl
 	*ap_x1p = ap_x1;
 	*ap_y1p = ap_y1;
 	*primedp = primed;
+}
+
+// The shaper loop without dither.
+static inline void mb_clip_run(const struct clip_params *cp, const float *in, float *out, size_t length, _Bool aa,
+		double *x1p, double *ap_x1p, double *ap_y1p, _Bool *primedp)
+{
+	mb_clip_run_dithered(cp, in, out, length, aa, x1p, ap_x1p, ap_y1p, primedp, NULL, NULL);
 }
 
 #endif

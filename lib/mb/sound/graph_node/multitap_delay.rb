@@ -298,7 +298,7 @@ module MB
           # Later taps may have longer delays (growing keeps the block)
           longest = delays.is_a?(Numeric) ? delays : delays_max(delays)
           @longest = longest if longest.finite? && longest > @longest
-          @line.prepare(@audio_buf.length, longest.ceil, @audio_buf.class)
+          @line.prepare(@audio_buf.length, longest, @audio_buf.class)
           @line.write(@audio_buf) unless @sampled.any?
 
           @sampled << tap.index

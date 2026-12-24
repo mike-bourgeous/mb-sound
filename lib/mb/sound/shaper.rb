@@ -26,7 +26,9 @@ module MB
     # shapers, exact for control signals.  See GraphNode::Shaper.
     #
     # The C kernel is MB::Sound::FastClip.shape (the fast_clip extension);
-    # .shape_ruby mirrors it exactly for testing.
+    # .shape_ruby mirrors it exactly for testing.  The quantizer with dither
+    # (GraphNode::Dither) is FastClip.shape_dither, mirrored by
+    # .shape_dither_ruby.
     module Shaper
       TINY = 1e-6
       ALLPASS = 1.0 / 3.0
@@ -76,7 +78,7 @@ module MB
         when :abs
           x.abs
         when :quantize
-          cp[:p1] * (x / cp[:p1] + 0.5).floor.to_f
+          cp[:p1] * Finite.floor(x / cp[:p1] + 0.5)
         end
       end
 
@@ -125,7 +127,7 @@ module MB
         when :abs
           x < 0 ? -x * x : 0.0
         when :quantize
-          d = x - cp[:p1] * (x / cp[:p1] + 0.5).floor.to_f
+          d = x - cp[:p1] * Finite.floor(x / cp[:p1] + 0.5)
           -0.5 * d * d
         end
       end
@@ -133,8 +135,36 @@ module MB
       # Ruby mirror of MB::Sound::FastClip.shape: returns +data+ (an SFloat)
       # through the shaper, updating +state+ like the C version.
       def self.shape_ruby(data, mode, p1, p2, antialias, state)
-        cp = params(mode, p1, p2)
-        x1, ap_x1, ap_y1, primed = state
+        run_ruby(data, params(mode, p1, p2), antialias, state)
+      end
+
+      # Ruby mirror of MB::Sound::FastClip.shape_dither: the antialiased
+      # quantizer with GraphNode::Dither's noise.
+      def self.shape_dither_ruby(data, step, amount, state, dither_state, dither_rng, sample_rate)
+        dither = GraphNode::Dither
+        raise ArgumentError, 'The sample rate must be positive' unless sample_rate > 0
+
+        fs = sample_rate.to_f
+        amounts = amount.is_a?(Numo::NArray) ? Numo::SFloat.cast(amount.is_a?(Numo::SComplex) || amount.is_a?(Numo::DComplex) ? amount.real : amount).to_a : nil
+        raise ArgumentError, 'array length does not match sample buffer length' if amounts && amounts.length != data.length
+
+        cp = params(:quantize, step, 0)
+        ds = dither_state.to_a
+        counter = [dither_rng[0].to_i]
+        out = run_ruby(data, cp, true, state) { |x, i|
+          dither.tick(ds, counter, x.abs, cp[:p1])
+          dither.draw(ds, counter, amounts ? amounts[i] : amount.to_f, fs)
+          ds[0] * cp[:p1]
+        }
+        dither_state[0..] = ds
+        dither_rng[0] = counter[0]
+        out
+      end
+
+      # The loop of .shape_ruby and .shape_dither_ruby (mb_clip_run_dithered):
+      # the block gives the noise to add for input +x+ at index +i+.
+      def self.run_ruby(data, cp, antialias, state)
+        x1, ap_x1, ap_y1, primed = Finite.state!(state)
         primed = primed != 0
         fx1 = antialias && primed ? f(cp, x1) : 0.0
         lo = cp[:lo]
@@ -156,7 +186,14 @@ module MB
           d = x - x1
           m = 0.5 * (x + x1)
           fx = f(cp, x)
-          g = if d.abs < TINY
+          n = block_given? ? yield(x, i) : 0.0
+          g = if n != 0
+                if d.abs < TINY
+                  f(cp, m + n) - m
+                else
+                  (g_integral(cp, x + n) - g_integral(cp, x1 + n)) / d + n
+                end
+              elsif d.abs < TINY
                 f(cp, m) - m
               else
                 (g_integral(cp, x) - g_integral(cp, x1)) / d
@@ -176,8 +213,10 @@ module MB
         state.replace([x1, ap_x1, ap_y1, 1]) if antialias && data.length > 0
         Kernels.inplace_result(data, out)
       end
+      private_class_method :run_ruby
 
       Kernels.register :shape, c: FastClip.method(:shape), ruby: Shaper.method(:shape_ruby)
+      Kernels.register :shape_dither, c: FastClip.method(:shape_dither), ruby: Shaper.method(:shape_dither_ruby)
     end
   end
 end

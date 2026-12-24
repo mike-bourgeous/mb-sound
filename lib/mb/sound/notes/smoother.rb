@@ -373,6 +373,12 @@ module MB
         # ramp, longest ramp] (samples as Floats).
         def self.adaptive_ruby(x, out, from, to, state)
           y, last, start, since, t, pos, lo, hi = state.to_a
+          before = y
+          if from < to && !(y.finite? && last.finite? && start.finite?)
+            # Nothing good to go on from (see .held)
+            y = last = start = x[from]
+            pos = t
+          end
 
           (from...to).each do |i|
             v = x[i]
@@ -394,6 +400,11 @@ module MB
             out[i] = y
           end
 
+          unless y.finite? && last.finite? && start.finite?
+            y = last = start = held(out, from, to, before)
+            pos = t
+          end
+
           state[0...8] = [y, last, start, since, t, pos, lo, hi]
           out
         end
@@ -404,6 +415,12 @@ module MB
         # input, output, pole, unused, settled].
         def self.damped_ruby(x, out, from, to, state)
           y1, last, y2, p, _, settled = state.to_a
+          before = y2
+          if from < to && !(y1.finite? && last.finite? && y2.finite?)
+            # Nothing good to go on from (see .held)
+            y1 = last = y2 = x[from]
+            settled = 1.0
+          end
 
           (from...to).each do |i|
             v = x[i]
@@ -427,11 +444,42 @@ module MB
             out[i] = y2
           end
 
+          unless y1.finite? && last.finite? && y2.finite?
+            y1 = last = y2 = held(out, from, to, before)
+            settled = 1.0
+          end
+
           state[0] = y1
           state[1] = last
           state[2] = y2
           state[5] = settled
           out
+        end
+
+        # What a smoother holds after a bad number in its input (see
+        # mb_smooth_held in mb_smooth.h): the last finite value of
+        # out[from...to], or +before+, the output before it.
+        def self.held(out, from, to, before)
+          (to - 1).downto(from) { |i| return out[i] if out[i].finite? }
+          before
+        end
+
+        # True if a curve smoother's base and its moving steps' targets are
+        # finite.
+        def self.curve_finite?(base, newest, slots, count, head, cap)
+          base.finite? && newest.finite? && count.times.all? { |k| slots[2 * ((head + k) % cap) + 1].finite? }
+        end
+
+        # The value of a curve smoother's steps where they are.
+        def self.curve_output(base, slots, count, head, cap, table, n)
+          y = prev = base
+          count.times do |k|
+            j = (head + k) % cap
+            target = slots[2 * j + 1]
+            y += (target - prev) * table[[slots[2 * j].to_i, n - 1].min]
+            prev = target
+          end
+          y
         end
 
         # The Ruby mirror of FastControl.curve (mb_curve_smooth_run in
@@ -447,6 +495,13 @@ module MB
           head = head.to_i
           cap = cap.to_i
           raise ArgumentError, 'Bad curve smoother state' if n < 1 || n > table.length || cap < 1 || cap * 2 > slots.length || count > cap || head >= cap
+          before = from < to && !x[from].finite? ? curve_output(base, slots, count, head, cap, table, n) : Float::NAN
+          if from < to && !curve_finite?(base, newest, slots, count, head, cap)
+            # Nothing good to go on from (see .held)
+            base = newest = x[from]
+            since = gap
+            count = head = 0
+          end
 
           (from...to).each do |i|
             v = x[i]
@@ -491,6 +546,12 @@ module MB
             out[i] = y
           end
 
+          unless curve_finite?(base, newest, slots, count, head, cap)
+            base = last = newest = held(out, from, to, before)
+            since = gap
+            count = head = 0
+          end
+
           state[0] = base
           state[1] = last
           state[2] = newest
@@ -512,6 +573,15 @@ module MB
           ref, last, s1, s2, p1, p2, since = state.to_a
           p1 = p1.to_i
           p2 = p2.to_i
+          before = from < to && !x[from].finite? ? (since >= settle ? last : ref + s2 / n2.to_f) : Float::NAN
+          if from < to && !(ref.finite? && last.finite? && s1.finite? && s2.finite?)
+            # Nothing good to go on from (see .held)
+            ref = last = x[from]
+            ring1.fill(0)
+            ring2.fill(0)
+            s1 = s2 = 0.0
+            since = settle
+          end
 
           (from...to).each do |i|
             v = x[i]
@@ -547,6 +617,14 @@ module MB
 
               out[i] = ref + s2 / n2.to_f
             end
+          end
+
+          unless ref.finite? && last.finite? && s1.finite? && s2.finite?
+            ref = last = held(out, from, to, before)
+            ring1.fill(0)
+            ring2.fill(0)
+            s1 = s2 = 0.0
+            since = settle
           end
 
           state[0...7] = [ref, last, s1, s2, p1.to_f, p2.to_f, since]
@@ -611,16 +689,7 @@ module MB
           elsif st.length == DAMPED_STATE
             st[2]
           elsif st.length == CURVE_STATE
-            y = st[0]
-            prev = st[0]
-            head = st[7].to_i
-            st[6].to_i.times do |k|
-              j = (head + k) % CURVE_SLOTS
-              age = [@ring1[2 * j].to_i, @kernel_samples - 1].min
-              y += (@ring1[2 * j + 1] - prev) * @ring2[age]
-              prev = @ring1[2 * j + 1]
-            end
-            y
+            self.class.curve_output(st[0], @ring1, st[6].to_i, st[7].to_i, CURVE_SLOTS, @ring2, @kernel_samples)
           elsif st[6] >= (@ring1.length + @ring2.length - 2)
             st[1]
           else

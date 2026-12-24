@@ -50,9 +50,9 @@ module MB
             'GraphNode::FilterBank' => [[], %i[fundamental_hz ratio gain]],
             'GraphNode::Formant' => [%i[morph width], %i[shift]],
 
-            'GraphNode::Shaper' => [%i[threshold], %i[limit min max increment]],
+            'GraphNode::Shaper' => [%i[threshold], %i[limit min max increment dither]],
             'GraphNode::Decimator' => [%i[mix rate], %i[jitter]],
-            'GraphNode::Crusher' => [%i[rate mix], %i[bits]],
+            'GraphNode::Crusher' => [%i[rate mix], %i[bits dither]],
             'GraphNode::DbShaper' => [%i[mix]],
             'GraphNode::Chebyshev' => [%i[drive], (1..15).map { |i| :"h#{i}" }],
             'GraphNode::Inertia' => [%i[rate]],
@@ -159,22 +159,16 @@ module MB
             # True for inner knob +k+ that gives way to a panel's knobs: a level
             # on a sum or of an oscillator, how far a cable written in the code
             # moves something, a stage of an envelope.  A sound has many of
-            # them and its panel says which matter.  (An FM operator's depth
-            # and its ratio are its sound: they keep their places.)
+            # them and its panel says which matter, an FM operator's depth
+            # included (where a sound has no knob of its own among them, they
+            # keep their places: Slots#panel_first).
             def yields?(k)
               return false unless inner?(k)
 
               d = declaration(k)
-              return !operator?(Session::Name[k.name].parts) unless declared?(k)
+              return true unless declared?(k)
 
               d.owner == MB::Sound::Envelope || d.owner == MB::Sound::Tone && d.role == :level
-            end
-
-            # True for the path +parts+ of an amount that is an operator's depth
-            # (what it adds to a phase, `sine/phase_mod/tone.amount`) or, of
-            # one inside another, its ratio (`.../phase_mod/tone/frequency/...`).
-            def operator?(parts)
-              %w[phase_mod feedback].include?(parts[-2]) || parts[-2] == 'frequency' && parts[0...-2].include?('phase_mod')
             end
 
             def short(owner) = owner.name.to_s.delete_prefix('MB::Sound::')
@@ -258,7 +252,7 @@ module MB
             # row whose node no call of that word made (a ping-pong's width).
             def label(n, shown, label)
               s = shown&.section or return label
-              Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : s.graph_node_name.to_s.dup.freeze
+              Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : Internal.plain_copy(s.graph_node_name.to_s)
             end
 
             # { name => knob } of the numbers the code gave node +n+ that are

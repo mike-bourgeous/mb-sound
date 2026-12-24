@@ -431,7 +431,7 @@ module MB
 
       # Like mb_wrap() in the C extensions (Ruby's %, written out to match C).
       def self.wrap(x)
-        x - x.floor
+        x - Finite.floor(x)
       end
 
       # If moving from phase +e+ by +d+ cycles crosses phase +b+, returns the
@@ -690,11 +690,11 @@ module MB
       # See blit_derivative in fast_synth.c.
       def self.blit_derivative(shape, theta, h)
         if shape == :complex_ramp
-          n = [(h - 1.0).floor.to_f, 0.0].max
+          n = h.nan? ? 0.0 : [(h - 1.0).floor.to_f, 0.0].max
           re, im = blit_all(theta + Math::PI, n, blit_weight(n + 1.0, h))
           [re * (-2.0 / Math::PI), im * (-2.0 / Math::PI)]
         else
-          m = [(0.5 * ((h - 1.0).floor + 1.0)).floor.to_f, 0.0].max
+          m = h.nan? ? 0.0 : [(0.5 * ((h - 1.0).floor + 1.0)).floor.to_f, 0.0].max
           frac = blit_weight(2.0 * m + 1.0, h)
           scale = shape == :complex_square ? 4.0 / Math::PI : 8.0 / (Math::PI * Math::PI)
           re, im = blit_odd(shape == :complex_square ? theta : theta + 0.5 * Math::PI, m, frac)
@@ -706,7 +706,7 @@ module MB
       def self.blit_start(shape, theta, h, delta)
         yre = yim = gre = gim = 0.0
 
-        top = h.ceil
+        top = h > 0 ? h.ceil : 0 # (NaN: none)
         (1..top).each do |k|
           w = blit_weight(k.to_f, h)
           break if w == 0
@@ -760,7 +760,8 @@ module MB
         phi = state[0].to_f
         phi = Tone.wrap_phase(phi) if freqs # a running phase (mb_phase.h)
         yre, yim, gre, gim, prev_p, prev_inc, primed = blit_state
-        primed = primed != 0
+        # (after a bad number, see Finite: again from the steady state)
+        primed = primed != 0 && blit_state.all?(&:finite?)
 
         out = Numo::SComplex.zeros(count)
         grid = freqs ? nil : Tone.grid_phase_start(state, phi, freq * advance) # (mb_phase.h)
@@ -968,7 +969,7 @@ module MB
       # See sync_table in fast_synth.c.
       def self.sync_table(table, os, taps, t)
         x = t * os
-        return 0.0 if x < 0 || x >= (taps * os).to_f
+        return 0.0 if !(x >= 0) || x >= (taps * os).to_f
 
         idx = x.to_i
         frac = x - idx
@@ -1112,10 +1113,10 @@ module MB
       # in both.  See sync_sine_lookup in fast_synth.c.
       def self.sync_sine_lookup(flat, rows, len, os, taps, g, t)
         gr = g.abs * SYNC_SINE_ROWS_PER_CYCLE
-        return [0.0, 0.0] if gr >= rows - 1
-
         x = t * os
-        return [0.0, 0.0] if x < 0 || x >= (taps * os).to_f
+        unless gr < rows - 1 && x >= 0 && x < (taps * os).to_f
+          return (gr + x).nan? ? [Float::NAN, Float::NAN] : [0.0, 0.0] # (a bad frequency has no row)
+        end
 
         r = gr.to_i
         fg = gr - r
@@ -1248,9 +1249,11 @@ module MB
         if bl && sine_table && wave_type == :sine
           sine = [sine_flat(sine_table), sine_table.shape[0], sine_table.shape[1], os, taps, m1]
         end
-        acc = ring.to_a
+        acc = Finite.state!(ring.to_a)
 
         p, prev_inc, dir, pos, primed = sync_state
+        p = Finite.value(p)
+        prev_inc = Finite.value(prev_inc)
         pos %= taps
         primed = primed != 0
 

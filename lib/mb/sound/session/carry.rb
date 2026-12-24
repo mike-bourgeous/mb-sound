@@ -61,12 +61,14 @@ module MB
         # the new graph, so the two crossfade, +handing+ being the [old, new]
         # Synths whose voices do.  +outside+ counts the new
         # graph's nodes that start fresh though no voice holds them.
+        # +fresh+ has the new nodes' own snapshots, for one whose restore
+        # raises (.apply).
         #
         # +voices+ are the Voices of synths whose lanes don't go by number:
         # which of their pairs carry is known only where the swap lands
         # (#landed, which puts them with the others and +lanes+, { new Synth
         # => { old lane => new lane } }, in the Plan it returns).
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes) do
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes, :fresh) do
           # The Plan as the notes that sound now have it; on the swap frame.
           def landed
             return self if voices.empty?
@@ -157,6 +159,15 @@ module MB
             (n.instance_variable_get(:@lane_graphs) || []).each_with_index { |g, i| m.notes(olds[i] || [], g) }
           end
 
+          # State goes over only between nodes that say it fits (#carry_fits?).
+          # One copied that doesn't (a smoother where a highpass was) starts
+          # fresh as if it had no partner, under a crossfade; one that adopts
+          # is +unfit+, below.
+          # (an old one that rings on by itself, a delay where a highpass is
+          # now, was taken by nothing then: it spills)
+          pairs, apart = pairs.partition { |o, n| goes_over?(o, n) }
+          apart.each { |o, _| m.taken.delete(o.__id__) if rings_on?(o) }
+
           rest = m.own.empty? ? all : all.reject { |x| m.own[x.__id__] } # (the lanes' own: Voices)
           stateful = rest.select { |x| stateful?(x) }
           in_all = stateful.to_h { |x| [x.__id__, true] }
@@ -174,7 +185,7 @@ module MB
           adopts -= unfit
 
           # What voices hold that starts fresh or went (VoiceChanges)
-          paired = (pairs + adopts + unfit).to_h { |_, x| [x.__id__, true] }
+          paired = (pairs + adopts + unfit).filter_map { |o, x| [x.__id__, true] unless shift(o, x) }.to_h
           fresh = stateful.reject { |x| paired[x.__id__] }
           changes = VoiceChanges.new(m, fresh, rest, adopts + unfit)
           outside = changes.outside
@@ -191,15 +202,17 @@ module MB
           # Old nodes with state that nothing in the new graph took (their
           # sound would end on the swap: spilled instead)
           gone = old_all.select { |x| !m.taken[x.__id__] && !m.own[x.__id__] && leaves?(x) }
-          unless gone.empty?
+          unless gone.empty? || !counts?
             inside, gone = gone.partition { |x| changes.old_voice?(x) && !rings_on?(x) }
           end
           handing, forgiven, changed = changes.settle(inside || [])
 
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
-                   matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] } + forgiven,
+                   # (one that a changed setting moves crossfades, as a fresh one)
+                   matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] && paired[x.__id__] } + forgiven,
                    uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: gone.length, changed: changed, handing: handing.freeze, outside: outside,
-                   old_input: old_input, sleepers: sleepers.freeze, voices: m.voices.freeze, lanes: nil)
+                   old_input: old_input, sleepers: sleepers.freeze, voices: m.voices.freeze, lanes: nil,
+                   fresh: (pairs.map(&:last) + m.voices.flat_map(&:copied)).to_h { |x| [x, x.plan_snapshot] }.compare_by_identity)
         end
 
         # True if old node +node+ has something to ring out with, should no new
@@ -208,7 +221,7 @@ module MB
 
         # True for a node of a voice that rings on by itself once the voice is
         # silent (a delay, a reverb), not only as long as its note does.
-        def rings_on?(node) = !counts? || NodeTraits.of(node).memory == :long || uncarried?(node)
+        def rings_on?(node) = NodeTraits.of(node).memory == :long || uncarried?(node)
 
         def counts? = Carry.counts
 
@@ -237,6 +250,10 @@ module MB
 
         # How many of node +x+'s sources are +node+'s outputs.
         def reads(x, node) = x.sources.each_value.count { |s| !s.is_a?(Numeric) && GraphNode.climb_tee_tree(s).equal?(node) }
+
+        # True if the pair [+o+, +n+] keeps its state: one that adopts is asked
+        # apart (+unfit+).
+        def goes_over?(o, n) = adopt?(n) || fits?(o, n)
 
         # Every node of graph +roots+, once, with the owners of multi-output
         # nodes' outputs (a crossover's bands read their owner's input as
@@ -285,14 +302,19 @@ module MB
           t.snapshot? || t.adopt?
         end
 
+        # How far a changed setting moves the state +n+ takes from +o+
+        # (Tone#carry_shift), or nil.
+        def shift(o, n) = n.is_a?(Tone) && o.is_a?(Tone) ? n.carry_shift(o) : nil
+
         # True if +node+ takes over its partner's state holders (NodeTraits'
         # carry :adopt).
         def adopt?(node)
           NodeTraits.of(node).adopt?
         end
 
-        # True if +old+'s running state fits adopting node +new+ (its
-        # #carry_fits?, if it has one; else the same class).
+        # True if +old+'s running state fits node +new+: its #carry_fits?, if
+        # it has one (nodes whose state has another form with other settings);
+        # else the same class.
         def fits?(old, new)
           new.respond_to?(:carry_fits?) ? new.carry_fits?(old) : old.class == new.class
         end
@@ -306,30 +328,37 @@ module MB
         # Session#add_now) the old nodes take the new ones' fresh snapshots
         # in turn, so the old graph keeps only what didn't move (a reverb of
         # another size, its tail) and its voices fall silent on the frame.
-        def apply(plan, give_back: false)
+        #
+        # A node whose state won't go over (an error) is put back as it was
+        # built, if it copies; one that adopts, or a Synth's notes, may have gone
+        # over in part.  +failed+ is called with the error, the node, and
+        # whether it starts fresh (nil: the error is raised).
+        def apply(plan, give_back: false, failed: nil)
           plan = plan.landed
           plan.sleepers.each(&:catch_up_sleepers)
           # (clip sources first: they take the old ones' notes in progress
           # before anything reads the old streams ahead)
           sources, adopts = plan.adopts.partition { |_, n| n.is_a?(MIDI::ClipSource) }
-          sources.each { |o, n| n.carry_adopt(o) }
+          sources.each { |o, n| attempt(n, failed) { n.carry_adopt(o) } }
           adopted = sources.to_h { |o, _| [o.__id__, true] }
           shifts = {}
           plan.synths.each do |o, n|
-            shift = carry_synth(o, n, adopted, plan.lanes&.[](n))
+            shift = attempt(n, failed) { carry_synth(o, n, adopted, plan.lanes&.[](n)) }
             shifts[n.__id__] = shift if shift
           end
           count = 0
           plan.pairs.each do |o, n|
-            snap = o.plan_snapshot or next
-            fresh = give_back ? n.plan_snapshot : nil
-            restore_carried(n, snap, chase: true, rate: o.sample_rate)
-            restore_carried(o, fresh, chase: false, rate: n.sample_rate) if fresh
-            count += 1
+            went = attempt(n, failed, fresh: plan.fresh[n]) do
+              snap = o.plan_snapshot or next
+              restore_carried(n, snap, chase: true, rate: o.sample_rate)
+              (by = shift(o, n)) && n.shift_phase(by)
+              count += 1
+            end
+            attempt(o, failed) { restore_carried(o, plan.fresh[n], chase: false, rate: n.sample_rate) } if went && give_back && plan.fresh[n]
           end
           # (adoption: the new node takes the old one's state holders, the
           # old one this one's fresh state; NodeTraits' +carry+)
-          adopts.each { |o, n| n.carry_adopt(o) }
+          adopts.each { |o, n| attempt(n, failed) { n.carry_adopt(o) } }
           count + plan.adopts.length
         end
 
@@ -338,6 +367,22 @@ module MB
         # voices, fading over +seconds+ (Synth#hand_over).
         def hand_over(plan, seconds)
           plan.handing.each { |o, n| n.hand_over(o, seconds) }
+        end
+
+        # The block's value; or, if it raises and +failed+ is given (see
+        # .apply), nil with node +n+ as snapshot +fresh+ has it.
+        def attempt(n, failed, fresh: nil)
+          yield
+        rescue StandardError => e
+          raise unless failed
+
+          begin
+            restore_carried(n, fresh, chase: false) if fresh
+          rescue StandardError
+            fresh = nil # (the first error says it)
+          end
+          failed.call(e, n, !fresh.nil?)
+          nil
         end
 
         # The source at the root of MIDI stream +stream+ (through transforms

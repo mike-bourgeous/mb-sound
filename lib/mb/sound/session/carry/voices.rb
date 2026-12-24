@@ -17,11 +17,12 @@ module MB
         class Voices
           # What a lane of one shape gives a lane of another: +pairs+ and
           # +adopts+ (see Plan) and +synths+, as places in the lanes' lists,
-          # and the counts of Plan for the lane.  +crosses+ is true if the two
-          # can crossfade (VoiceChanges).
-          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left, :changed, :crosses) do
+          # and the counts of Plan for the lane; +moved+ of the pairs go over
+          # moved by a changed setting (Carry.shift).  +crosses+ is true if the
+          # two can crossfade (VoiceChanges).
+          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left, :changed, :moved, :crosses) do
             # True if a lane goes on whole as the other.
-            def whole? = stateful == pairs.length + adopts.length && uncarried == 0 && left == 0 && changed == 0
+            def whole? = stateful == pairs.length + adopts.length && moved == 0 && uncarried == 0 && left == 0 && changed == 0
           end
 
           # The new Synth.
@@ -77,6 +78,9 @@ module MB
             [from_own, to_own].each { |ids| matcher.own.update(ids) }
           end
 
+          # The new lanes' own nodes that may take a snapshot.
+          def copied = @to.each_with_index.flat_map { |l, j| @matches.flat_map { |m| m[@to_shapes[j]].pairs.map(&:last) }.uniq.map { |k| l[k] } }
+
           # True if every lane can go on whole in some new one.
           def full? = @matches.all? { |l| l.any?(&:whole?) }
 
@@ -104,7 +108,7 @@ module MB
               out[:stateful] += m.stateful
               out[:uncarried] += m.uncarried + unfit
               out[:left] += m.left
-              found = m.pairs.length + m.adopts.length
+              found = m.pairs.length + m.adopts.length - m.moved
               if m.crosses && !@inside
                 out[:matched] += found
                 out[:changed] += m.changed
@@ -185,15 +189,26 @@ module MB
             ids = {}
             first = []
             list = lanes.each_with_index.map { |l, i|
-              ids[l.map { |n| [n.class, n.respond_to?(:sources) ? n.sources.keys : nil] }] ||= (first << i).length - 1
+              ids[l.map { |n| [n.class, n.respond_to?(:sources) ? n.sources.keys : nil, form(n)] }] ||= (first << i).length - 1
             }
             [list, first]
+          end
+
+          # What else tells a lane's node from the same one of a lane built with
+          # other settings (`|v, i|`), where what goes over depends on it.
+          def form(n)
+            case n
+            when Tone then n.free_start? ? n.phase : nil
+            when Filter::SampleWrapper then Filter::SampleWrapper.state_kind(n.base_filter)
+            end
           end
 
           def match(found, from, to, from_own, to_own)
             x = from.each_with_index.to_h { |n, k| [n.__id__, k] }
             y = to.each_with_index.to_h { |n, k| [n.__id__, k] }
             mine = found.pairs.select { |o, n| from_own[o.__id__] && to_own[n.__id__] }
+            mine, apart = mine.partition { |o, n| Carry.goes_over?(o, n) }
+            apart.each { |o, _| found.taken.delete(o.__id__) if Carry.rings_on?(o) }
             at = ->(list) { list.map { |o, n| [x[o.__id__], y[n.__id__]].freeze }.freeze }
             adopts, pairs = mine.partition { |_, n| Carry.adopt?(n) }
             own = to.select { |n| to_own[n.__id__] }
@@ -201,7 +216,7 @@ module MB
             Match.new(
               pairs: at.(pairs), adopts: at.(adopts), synths: at.(found.synths.select { |o, n| from_own[o.__id__] && to_own[n.__id__] }),
               stateful: own.count { |n| Carry.stateful?(n) }, uncarried: own.count { |n| Carry.uncarried?(n) },
-              left: left.length, changed: changed.length,
+              left: left.length, changed: changed.length, moved: mine.count { |o, n| Carry.shift(o, n) },
               crosses: adopts.all? { |_, n| n.is_a?(MIDI::ClipSource) } && own.none? { |n| Carry.uncarried?(n) }
             )
           end
