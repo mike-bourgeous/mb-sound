@@ -6,7 +6,7 @@
 # Keys (? lists them): arrows move, Enter arms an input, p its pair, Space
 # records, pauses, and resumes, s finishes the file (Space then starts
 # another), k keeps the last 20 seconds of the armed inputs even if they
-# weren't recorded, a splits into a file per sound (< and > set the level
+# weren't recorded, n names the next file, a splits into a file per sound (< and > set the level
 # that starts one; bin/split.rb does it to a finished file), - and + zoom the waveforms, c clears the held peaks, q
 # quits.
 #
@@ -46,11 +46,19 @@ MB::Sound.script(
   end
 
   arm = p.arm && MB::Sound::InputRecorder.parse_inputs(p.arm)
-  if file && File.exist?(file) && !p.split # (pieces take numbers that are free)
+  overwrite = false
+  if file && File.exist?(file) && !p.split # (split files take numbers that are free)
     raise MB::Sound::ScriptRunner::InputError, "#{file} exists; choose another name" unless $stdin.tty?
     MB::U.prevent_overwrite(file, prompt: true)
+    overwrite = true
   end
-  recorder = MB::Sound::InputRecorder.new(file, device: p.device, arm: arm, count: p.inputs, paused: p.paused,
+  begin
+    MB::Sound::SoundSplitter.new(sample_rate: 48000, threshold: p.threshold, gap: p.gap)
+  rescue ArgumentError => e
+    raise MB::Sound::ScriptRunner::InputError, e.message
+  end
+
+  recorder = MB::Sound::InputRecorder.new(file, overwrite: overwrite, device: p.device, arm: arm, count: p.inputs, paused: p.paused,
                                            split: p.split, threshold: p.threshold, gap: p.gap, ui: p.ui ? :auto : false)
   recorder.run
   exit 1 if recorder.failed.any?

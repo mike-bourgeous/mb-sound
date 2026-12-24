@@ -86,7 +86,7 @@ module MB
         d.para('`bin/record.rb -d NAME` (from a shell) shows every input of the sound card whose name contains NAME, ' \
                'with its waveform and level.  Arm inputs with the arrows and Enter (p for a pair); Space records, ' \
                'pauses, and resumes into the same file; s finishes it; k keeps the last 20 seconds of the armed ' \
-               'inputs, recorded or not; a splits by level, a file for each sound (`bin/split.rb` does that to a file).  A .flac holds up to 8 channels, a .wav or .w64 any number.')
+               'inputs, recorded or not; n names the next file; a splits by level, a file for each sound (`bin/split.rb` does that to a file).  A .flac holds up to 8 channels, a .wav or .w64 any number.')
         d.heading('Latency and PipeWire')
         d.para('`latency :low` keeps its 11 ms queue through occasional dropouts (xruns on the status row; ' \
                '`dropouts` explains them); three within 10 s raise it, at most to 21 ms, and it comes back ' \

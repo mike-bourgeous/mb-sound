@@ -373,9 +373,81 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
       expect(rec.files.map(&:seconds)).to eq([0.2, 0.2])
     end
 
+    it 'never writes over a file that was there, also after splitting is turned off' do
+      path = tmp_path('old.wav')
+      MB::Sound.write(path, [Numo::SFloat[0.1, 0.2, 0.3]], sample_rate: 48000)
+      FileUtils.cp(path, path.sub('.wav', '_01.wav'))
+      rec = recorder(2, path, arm: [2], split: true)
+      expect(rec.next_name).to eq('old_02.wav')
+      rec.act(:record)
+      play(rec)
+      rec.act(:finish)
+      rec.act(:auto_split)
+      rec.act(:record)
+      feed(rec, 1)
+      closed(rec)
+      rec.finish
+      expect(rec.files.map { |f| File.basename(f.path) }).to match_array(%w[old_02.wav old_03.wav old_2.wav])
+      [path, path.sub('.wav', '_01.wav')].each { |f| expect(MB::Sound.read(f)[0].length).to eq(3) }
+
+      asked = recorder(2, path, overwrite: true)
+      asked.record
+      feed(asked, 1)
+      expect(asked.finish.path).to eq(path)
+    end
+
+    it 'stops listening when a sound could not be written, however short' do
+      dir = File.join(folder, 'gone')
+      Dir.mkdir(dir)
+      rec = recorder(2, File.join(dir, 'x.wav'), arm: [2], split: true)
+      rec.act(:record)
+      Dir.rmdir(dir)
+      play(rec)
+      eventually { rec.failure }
+      eventually { !rec.listening? }
+      expect(rec.state).to eq(:ready)
+      closed(rec)
+    end
+
+    it 'applies a new level at once, in the middle of a sound too, and keeps the lead of the next one' do
+      rec = recorder(2, tmp_path('level.wav'), arm: [2], split: true)
+      rec.act(:record)
+      rec.push([audio[0...43200]] * 2)
+      14.times { rec.act(:threshold_up) } # (to -8 dB: over the second tone's peak of -12)
+      rec.push([audio[43200...86400]] * 2)
+      rec.push([audio[86400..]] * 2)
+      rec.act(:finish)
+      closed(rec)
+      expect(rec.files.length).to eq(1)
+    end
+
+    it 'counts sounds that wait for the disk after their end' do
+      rec = recorder(2, tmp_path('slow.wav'), arm: [2], split: true)
+      go = Queue.new
+      allow(MB::Sound).to receive(:file_output).and_wrap_original { |m, *a, **o| go.pop; m.call(*a, **o) }
+      rec.act(:record)
+      play(rec)
+      expect(rec).to be_listening
+      expect(rec.behind).to be_within(0.03).of(2 * 0.45)
+      2.times { go << true }
+      closed(rec)
+      expect(rec.behind).to eq(0)
+    end
+
+    it 'starts a new series under a typed name, while it listens' do
+      rec = recorder(2, tmp_path('one.wav'), arm: [2], split: true)
+      rec.act(:record)
+      play(rec)
+      expect(rec.name_file('jazz organ')).to eq('jazz organ_01.flac')
+      play(rec)
+      rec.act(:finish)
+      closed(rec)
+      expect(rec.files.map { |f| File.basename(f.path) }).to match_array(['one_01.wav', 'one_02.wav', 'jazz organ_01.flac', 'jazz organ_02.flac'])
+    end
+
     it 'changes the level between sounds, and turns splitting on only between files' do
       rec = recorder(2, nil, arm: [2])
-      rec.act(:split)
+      rec.act(:auto_split)
       expect(rec.split).to eq(true)
       7.times { rec.act(:threshold_up) }
       expect(rec.threshold).to eq(-29)
@@ -383,13 +455,32 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
       play(rec)
       6.times { rec.act(:threshold_up) } # (-11 dB: under the first tone's peak, over the second's)
       play(rec)
-      rec.act(:split)
+      rec.act(:auto_split)
       expect(rec.split).to eq(true)
       rec.act(:finish)
       closed(rec)
       expect(rec.files.length).to eq(3)
       expect(rec.files.map { |f| File.basename(f.path) }).to all(match(/\Ain_2_\d+_\d+_0\d\.flac\z/))
     end
+  end
+
+  it 'names the next file from the screen, and refuses what it could not write' do
+    rec = recorder(16, tmp_path('first.wav'), arm: [1, 2])
+    expect(rec.name_file('bass v1.5')).to eq('bass v1.5.flac')
+    rec.record
+    expect(rec.name_file('pad.wav')).to eq('after this one: pad.wav')
+    feed(rec, 1)
+    expect(rec.finish.path).to eq(File.join(folder, 'bass v1.5.flac'))
+    rec.record
+    feed(rec, 1)
+    expect(File.basename(rec.finish.path)).to eq('pad.wav')
+    expect(rec.name_file('pad.wav')).to be_nil
+    expect(rec.name_file('/no/such/x')).to be_nil
+    expect(err.string).to match(/pad\.wav exists.*There is no folder/m)
+    expect(rec.next_name).to eq('pad_2.wav')
+    expect(rec.name_file(' ')).to match(/\Ain_1-2_/)
+    rec.toggle((2..15).to_a)
+    expect(rec.name_file('all')).to eq('all.w64')
   end
 
   it 'reads input lists' do
@@ -402,6 +493,8 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     actions = MB::Sound::UI::Keys::RECORDER_SCREEN.entries.map(&:action).uniq
     expect(actions - described_class::ACTIONS).to be_empty
     expect(described_class::ACTIONS - actions).to be_empty
+    # (the screen does an action it has a method for itself, and never hands it on)
+    expect(actions.select { |a| MB::Sound::UI::Tiles.method_defined?(a) }).to be_empty
   end
 
   it 'keeps pairs together when inputs spill into more columns' do

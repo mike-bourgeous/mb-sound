@@ -27,6 +27,19 @@ RSpec.describe('bin/split.rb', :aggregate_failures) do
       expect(data[0].length / 44_100.0).to be_within(0.011).of(0.25 + 0.15)
     end
 
+    aiff = tmp_path('deep.aiff')
+    MB::Sound.file_output(aiff, sample_rate: 48_000, channels: 1, codec: 'pcm_s24be').tap { |o| o.write([Numo::SFloat.new(24_000).fill(0.123456)]) }.close
+    text, status = split(aiff, '--threshold', '-30')
+    expect(status).to be_success, text
+    expect(MB::Sound::FFMPEGInput.parse_info(aiff.sub('.aiff', '_01.aiff'))[:streams][0][:codec_name]).to eq('pcm_s24be')
+
+    empty = tmp_path('empty.wav')
+    File.write(empty, '')
+    expect_script_warnings(/Can't read/)
+    text, status = split('-n', empty, path)
+    expect(status).not_to be_success
+    expect(text).to match(/Can't read .*empty\.wav.*two_01\.wav/m)
+
     text, status = split(path)
     expect(status).not_to be_success
     expect(text).to include('two_01.wav exists; choose another folder with -o')

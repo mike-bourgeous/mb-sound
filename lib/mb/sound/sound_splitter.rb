@@ -54,8 +54,7 @@ module MB
         # (what follows one piece and leads into the next is in one of them)
         @gap = [hops.(gap), @before + @after, 1].max
         @shortest = [hops.(shortest), 1].max
-        @on = 10.0**(@threshold / 20.0)
-        @off = 10.0**(@release / 20.0)
+        levels
 
         @state = :quiet
         @rest = nil # (frames short of a hop)
@@ -64,6 +63,15 @@ module MB
         @loud = 0
         @frame = 0 # (of the hop being looked at)
         @data = []
+      end
+
+      # Moves the threshold (dB) from here on, the release with it; what was
+      # heard so far stays.
+      def threshold=(level)
+        by = SoundSplitter.db(level) - @threshold
+        @threshold += by
+        @release += by
+        levels
       end
 
       # The dB of +level+: a Decibels, or a number at or under 0.
@@ -79,7 +87,7 @@ module MB
         channels = @rest.zip(channels).map { |a, b| a.concatenate(b) } if @rest
         n = channels[0].length
         whole = n / @hop
-        whole.times { |i| look(channels.map { |c| c[(i * @hop)...((i + 1) * @hop)] }, &block) }
+        whole.times { |i| look(channels.map { |c| c[(i * @hop)...((i + 1) * @hop)].dup }, &block) }
         @rest = whole * @hop == n ? nil : channels.map { |c| c[(whole * @hop)..].dup }
         give(&block)
         self
@@ -101,6 +109,11 @@ module MB
       end
 
       private
+
+      def levels
+        @on = 10.0**(@threshold / 20.0)
+        @off = 10.0**(@release / 20.0)
+      end
 
       def look(hop, &block)
         level = hop.map { |c| c.abs.max }.max

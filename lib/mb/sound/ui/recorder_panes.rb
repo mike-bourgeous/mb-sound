@@ -24,14 +24,18 @@ module MB
             @r = recorder
           end
 
+          # The typed name (InputRecorder#act :name_next opens the prompt).
+          def key_name_file(_state, text) = @r.name_file(text)
+
           def draw_body(c, _s, _state)
             t = @r.take
+            late = @r.behind
             # (beside the state, not in its place)
             away = (a = @r.away) ? ["#{a}  ", :bad] : ''
             if t.nil?
               if @r.listening?
                 return c.line(0, ['LISTEN ', :warn], away, [numbers(@r.armed), :key], [" over #{@r.threshold.round} dB to ", :text], [@r.next_name, :name],
-                              ['  Space stops, < > level', :dim])
+                              late > 1 ? ["  the disk is #{late.round} s behind", :bad] : ['  Space stops, < > level, n names', :dim])
               end
               return c.line(0, ['FAILED ', :bad], away, [@r.failure, :bad], ['  Space starts another file', :dim]) if @r.failure
               busy = @r.finishing
@@ -42,7 +46,6 @@ module MB
             end
             paused = @r.state == :paused
             sec = @r.seconds
-            late = @r.behind
             time = format('%d:%04.1f  ', sec.to_i / 60, sec % 60)
             c.line(0, paused ? ['PAUSED ', :warn] : ['REC    ', :rec], [time, :key], away, [numbers(t.inputs), :text], ['  ', :dim],
                    [File.basename(t.path), :name], late > 1 ? ["  the disk is #{late.round} s behind", :bad] : [paused ? '  Space resumes, s finishes' : @r.split ? '  until silence' : '  Space pauses, s finishes', :dim])

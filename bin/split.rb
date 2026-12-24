@@ -2,8 +2,9 @@
 # Splits sound files at their silences: a file for each sound, numbered from
 # _01, beside the original or in another folder (MB::Sound::SoundSplitter;
 # bin/record.rb --split does the same while recording).  Channels, sample
-# rate, and format stay as they are, the original isn't changed, and no file
-# is written over.
+# rate, and the samples stay as they are (a 16-bit .flac's pieces are 24-bit
+# ones holding the same values), the original isn't changed, and no file is
+# written over.
 #
 # Usage: $0 [options] file [...]
 #
@@ -25,8 +26,16 @@ MB::Sound.script(
   dry_run: [false, 'List the pieces without writing them', '-n']
 ) { |files, p|
   error = MB::Sound::ScriptRunner::InputError
+  begin
+    MB::Sound::SoundSplitter.new(sample_rate: 48000, threshold: p.threshold, gap: p.gap, before: p.before, after: p.after)
+  rescue ArgumentError => e
+    raise error, e.message
+  end
+
+  unread = 0
   files.each do |file|
     raise error, "There is no file #{file}" unless File.file?(file)
+    raise error, "#{file} has no ending that says its format" if File.extname(file).empty?
     folder = p.output || File.dirname(file)
     raise error, "There is no folder #{folder}" unless File.directory?(folder)
     ext = File.extname(file)
@@ -35,7 +44,16 @@ MB::Sound.script(
     old = Dir.children(folder).find { |f| f.match?(numbered) }
     raise error, "#{old} exists; choose another folder with -o" if old && !p.dry_run
 
-    input = MB::Sound.file_input(file, resample: nil)
+    begin
+      input = MB::Sound.file_input(file, resample: nil)
+    rescue StandardError => e
+      warn "Can't read #{file}: #{e.message.lines.first.strip}"
+      unread += 1
+      next
+    end
+    # (uncompressed samples as they were: ffmpeg would choose 16 bits for .aiff)
+    codec = input.info[:codec_name].to_s
+    codec = nil unless codec.start_with?('pcm_')
     rate = input.sample_rate
     splitter = MB::Sound::SoundSplitter.new(sample_rate: rate, threshold: p.threshold, gap: p.gap, before: p.before, after: p.after)
     count = 0
@@ -47,7 +65,7 @@ MB::Sound.script(
         count += 1
         from = value
         peak = 0.0
-        out = MB::Sound.file_output(format('%s_%02d%s', base, count, ext), sample_rate: rate, channels: input.channels) unless p.dry_run
+        out = MB::Sound.file_output(format('%s_%02d%s', base, count, ext), sample_rate: rate, channels: input.channels, codec: codec) unless p.dry_run
       when :data
         peak = [peak, *value.map { |c| c.abs.max }].max
         out&.write(value)
@@ -65,4 +83,5 @@ MB::Sound.script(
     input.close
     puts "#{file}: no sound over #{p.threshold} dB (-t sets the level)" if count == 0
   end
+  exit 1 if unread > 0
 }

@@ -30,7 +30,7 @@ module MB
     class InputRecorder
       # The actions the screen's keys send (UI::Keys::RECORDER_SCREEN; a
       # spec checks the keymap binds no others).
-      ACTIONS = %i[quit help up down left right arm arm_pair record finish split threshold_up threshold_down keep zoom_in zoom_out clear].freeze
+      ACTIONS = %i[quit help up down left right arm arm_pair record finish name_next auto_split threshold_up threshold_down keep zoom_in zoom_out clear].freeze
 
       # The most channels a .flac holds.
       FLAC_CHANNELS = 8
@@ -131,6 +131,7 @@ module MB
 
       # +file+: where to record, starting at once unless +paused+ (nil:
       # wait for Space, and name files by input and time in +folder+).
+      # +overwrite+: whether that file may be written over.
       # +device+: part of a device's or port's name (INPUT_DEVICE or DEVICE
       # wins).  +arm+: inputs to record, from 1 (nil: the first two
       # with a +file+, else none yet).
@@ -138,10 +139,13 @@ module MB
       # (not JACK).  +split+: a file per sound, each from where the level
       # reaches +threshold+ (dB) to +gap+ seconds of silence.  +ui+: true, false, or :auto.  +source+: an opened
       # input to read instead (specs).
-      def initialize(file = nil, device: nil, arm: nil, count: nil, paused: false, folder: '.', ui: :auto, source: nil,
+      def initialize(file = nil, overwrite: false, device: nil, arm: nil, count: nil, paused: false, folder: '.', ui: :auto, source: nil,
                      split: false, threshold: SoundSplitter::DEFAULTS[:threshold], gap: SoundSplitter::DEFAULTS[:gap],
                      input: $stdin, output: $stdout, err: $stderr)
         @file = file
+        @overwrite = overwrite
+        @takes = {} # (files taking what is heard now, until they are finished)
+        @listening_to = {} # (paths of this listening's files)
         @device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device
         @count = count
         @paused = paused
@@ -253,7 +257,8 @@ module MB
         when :arm then toggle([@cursor])
         when :arm_pair then toggle([@cursor / 2 * 2, @cursor / 2 * 2 + 1].select { |i| i < @names.length })
         when :record then record
-        when :split then toggle_split
+        when :name_next then @tiles&.ask(:take, UI::PaneKeys::Ask['Next file: ', @file.to_s, :name_file, select: true])
+        when :auto_split then toggle_split
         when :threshold_up then threshold_by(3)
         when :threshold_down then threshold_by(-3)
         when :finish then @take || @splitter ? finish(wait: @tiles.nil?) : say('nothing is recording (Space records)', :warn)
@@ -325,8 +330,8 @@ module MB
       # The files being finished (names without their folders).
       def finishing = @lock.synchronize { @finishing.keys.map { |p| File.basename(p) } }
 
-      # Seconds of the current file still waiting for the disk.
-      def behind = (t = @take) ? (t.frames - t.written) / @rate : 0.0
+      # Seconds of what was recorded still waiting for the disk.
+      def behind = @lock.synchronize { @takes.each_key.sum { |t| t.frames - t.written } / @rate }
 
       # True while splitting waits for the next sound.
       def listening? = !@splitter.nil? && @take.nil?
@@ -369,8 +374,36 @@ module MB
 
       # What #record would write to, for the screen.
       def next_name
-        return File.basename(piece_path(@piece_base || split_base, @pieces)) if @split
-        File.basename(@file && @named == 0 ? @file : next_path(@armed))
+        return File.basename(piece_path(*free_piece)) if @split
+        File.basename(first_path || next_path(@armed))
+      end
+
+      # Names the next file +text+ (a folder and an ending are optional; the
+      # ending is .flac, or .w64 for more than 8 inputs); splitting, the
+      # next sounds are +text+_01 and on.  Empty: names by input and time
+      # again.  Returns what to tell him.
+      def name_file(text)
+        text = text.strip
+        path = nil
+        unless text.empty?
+          path = text.start_with?('~') ? File.expand_path(text) : text
+          path = File.join(@folder, path) if @folder != '.' && File.dirname(path) == '.'
+          path += @armed.length > FLAC_CHANNELS ? '.w64' : '.flac' unless EXTENSIONS.include?(File.extname(path).downcase)
+          check_name(path)
+          check_room(path)
+          raise ScriptRunner::InputError, "#{path} exists; choose another name" if !@split && (File.exist?(path) || @used[path])
+        end
+        @lock.synchronize do
+          @file = path
+          @named = 0
+          @overwrite = false
+          @failure = nil unless @splitter || @take
+          @piece_base = split_base if @splitter
+          @pieces = 0
+        end
+        "#{'after this one: ' if @take}#{next_name}"
+      rescue ScriptRunner::InputError => e
+        say(e.message, :bad)
       end
 
       # A UI::Snapshot of the armed inputs (the screen's scope, spectrum,
@@ -457,6 +490,8 @@ module MB
         splitter = @splitter
         @splitter = nil
         splitter&.finish { |event, value| piece(event, value) }
+        @piece_base = nil
+        @pieces = 0
         t = @take
         @take = nil
         @state = :ready
@@ -472,6 +507,7 @@ module MB
         @lock.synchronize do
           @piece_base = split_base
           @pieces = 0
+          @listening_to = {}
           @splitter = SoundSplitter.new(sample_rate: @rate, threshold: @threshold, gap: @gap)
           @state = :recording
         end
@@ -486,10 +522,12 @@ module MB
       def piece(event, value)
         case event
         when :start
-          @pieces += 1 while @used[path = piece_path(@piece_base, @pieces)] || File.exist?(path)
-          @pieces += 1
-          @used[path] = true
+          base, n = free_piece
+          path = piece_path(base, n)
+          @pieces = n + 1
+          @used[path] = @listening_to[path] = true
           @take = open_take(path, @armed, later: true)
+          @takes[@take] = true
         when :data then put(@take, value) if @take
         when :stop
           t = @take or return
@@ -506,6 +544,14 @@ module MB
         [path.delete_suffix(ext), ext]
       end
 
+      # The base and number of the next piece: the first that is free.
+      def free_piece
+        base = @piece_base || split_base
+        n = @pieces
+        n += 1 while @used[path = piece_path(base, n)] || File.exist?(path)
+        [base, n]
+      end
+
       def piece_path((name, ext), index) = format('%s_%02d%s', name, index + 1, ext)
 
       def toggle_split
@@ -514,11 +560,10 @@ module MB
         say(@split ? "Space listens: a file for each sound over #{@threshold.round} dB" : 'Space records one file')
       end
 
-      # (a new level counts from the next listening, or at once between sounds)
       def threshold_by(db)
         @lock.synchronize do
           @threshold = (@threshold + db).clamp(-90.0, -6.0)
-          @splitter = SoundSplitter.new(sample_rate: @rate, threshold: @threshold, gap: @gap) if @splitter && @take.nil?
+          @splitter&.threshold = @threshold
         end
         nil
       end
@@ -527,7 +572,7 @@ module MB
         if @split
           listen
           @output.puts "Listening to #{list(@armed)}: a file for each sound over #{@threshold.round} dB, " \
-            "from #{piece_path(@piece_base, 0)} (Ctrl-C stops)"
+            "from #{piece_path(*free_piece)} (Ctrl-C stops)"
           read_block until @quit || @splitter.nil?
           return
         end
@@ -738,12 +783,12 @@ module MB
       def start
         return say('no input is armed (Enter arms one, p a pair)', :warn) if @armed.empty?
         @failure = nil
-        path = @file && @named == 0 ? @file : next_path(@armed)
+        path = first_path || next_path(@armed)
         check_room(path)
         @used[path] = true
         t = open_take(path, @armed)
         @named += 1
-        @lock.synchronize { @take = t; @state = :recording }
+        @lock.synchronize { @take = t; @takes[t] = true; @state = :recording }
         nil
       rescue ScriptRunner::InputError => e
         raise unless @tiles
@@ -753,7 +798,7 @@ module MB
       # Opens a file at +path+, or with +later+ on its writing thread.
       def open_take(path, inputs, later: false)
         open = -> {
-          MB::Sound.file_output(path, sample_rate: @rate, channels: inputs.length, overwrite: path == @file,
+          MB::Sound.file_output(path, sample_rate: @rate, channels: inputs.length, overwrite: path == @file && @overwrite,
                                 loglevel: @screened ? 'quiet' : nil) # (its errors would land on the screen)
         }
         t = Take.new(path: path, out: later ? nil : open.call, inputs: inputs, frames: 0, peak: 0.0, pauses: [], breaks: [],
@@ -782,6 +827,7 @@ module MB
       def close_take(take)
         take.queue << nil
         take.thread.join
+        @lock.synchronize { @takes.delete(take) }
         begin
           take.out&.close
         rescue StandardError => e
@@ -800,6 +846,9 @@ module MB
         @failed << [path, error.message]
         @failure = "#{File.basename(path)}: #{error.message}"
         say("#{path} broke off: #{error.message}", :bad)
+        # (the next sound's file would fare no better: stop, so it's seen)
+        finish(wait: false) if @splitter && @listening_to[path]
+        nil
       end
 
       def describe(f)
@@ -836,6 +885,12 @@ module MB
       def check_room(path)
         return unless File.extname(path).downcase == '.flac' && @armed.length > FLAC_CHANNELS
         raise ScriptRunner::InputError, "a .flac holds #{FLAC_CHANNELS} channels at most (#{@armed.length} are armed): name a .wav or .w64"
+      end
+
+      # The name given, for its first file, or nil: used, or there already
+      # and not to be written over.
+      def first_path
+        @file if @file && @named == 0 && !@used[@file] && (@overwrite || !File.exist?(@file))
       end
 
       # The next file's name: the given one numbered, else by input and time.

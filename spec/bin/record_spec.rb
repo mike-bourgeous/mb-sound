@@ -34,6 +34,14 @@ RSpec.describe('bin/record.rb', :aggregate_failures) do
         expect(wait.(/REC /)).to eq(true), text.call
         w.write('s')
         expect(wait.('rec_2.wav')).to eq(true), text.call
+        w.write('n')
+        expect(wait.('Next file:')).to eq(true), text.call
+        w.write("organ q\r") # (typed over the selected name; q is no quit here)
+        expect(wait.('to organ q.flac')).to eq(true), text.call
+        w.write('a')
+        expect(wait.('Space listens')).to eq(true), text.call
+        w.write(' ')
+        expect(wait.(/LISTEN .*organ q_01.flac/)).to eq(true), text.call
         w.write('q')
       end
       expect(status).to be_success

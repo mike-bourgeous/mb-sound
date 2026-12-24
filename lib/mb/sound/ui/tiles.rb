@@ -1204,6 +1204,13 @@ module MB
           self
         end
 
+        # Opens a prompt line whose answer goes to pane +name+ (a
+        # PaneKeys::Ask, as a key of its own returns one): for the keys of a
+        # screen without a console (bin/record.rb's n).
+        def ask(name, question)
+          @input_lock.synchronize { pane_result(name, question) }
+        end
+
         # A note that stays on the status line instead of the hints (nil:
         # none), e.g. "song ended: q quits" for a script's screen.  (Was
         # #note until ui-scaffold-1, when `ui.note` became the UI notes.)
