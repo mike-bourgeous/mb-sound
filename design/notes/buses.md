@@ -115,6 +115,16 @@ For playing audio into an effect without hearing the dry sound (a reverb lead-in
 
 Each span renders players and buses in dependency order: a player before the buses it feeds, a bus before the bus it feeds, any source before a graph that reads it (`bus(:x)`, `duck(:x)`).  Ranks come from the longest path; equal ranks keep the existing order, so sessions without buses or readers keep their summation order.  A cycle goes through `live_error` when it is made (`bus`, `track`, `bg`, a reader added) and is broken at render time (the reader gets silence) if one appears anyway.
 
+**One order for everything that runs** (`Session::WireOrder`, off by default: `MB_SOUND_CONTAINERS=1` in the environment).  Without the switch, the sources of `wire` lines and the knobs all run before the first track, so a wire from a track or bus gets silence and says so.  With it, the Session is a container that runs what it holds in one list: sources, knobs, tracks, buses, and last the master.  A wire whose source reads a track puts that source and its knob after the track and before what the knob moves, a track, a bus, or the master's effects:
+
+```ruby
+wire :"lead/lp4/cutoff", bus(:k).mono.abs, 4.oct   # :k, the source, the cutoff, :lead
+```
+
+- It plays as the same source written in the code, sample for sample, at any buffer size; a loop is refused as it is typed.
+- The rows are read off the wires and the graphs that play whenever either changes, never kept by hand, so undo and a new sound need no word of their own.
+- The list is made between two blocks on the render thread, so it makes almost no objects: only a knob with a wire on it, or one that follows another, can wait, and the rest are passed over (11,344 objects each time at 24 tracks before that, with up to 87 ms of the garbage collector; 111 and about 1.3 ms now, `c7ca25046`).
+
 ### Readers
 
 `GraphNode::BusTap`: `bus(:name)` is a bundle of the Session's channels; `bus(:name, only: :kick)` is mono.  They read the current span's signal of their source: a bus's output (before its mute), a player name's output (after its fades, before its level, mute, solo, and routing), or with `only:` a node inside the named track's graph (a drum `Voice` named like it, or a node given `.named(:kick)`), read through a spy as the track renders (before the track's fade and mute: it's the voice itself).  Exact at any buffer size (the source renders first in the same span).  A reader outside a Session reads silence.  Readers are plan boundaries, so a `duck(:drums)` fuses with its sidechain as a boundary input.
