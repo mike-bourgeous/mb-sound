@@ -434,6 +434,33 @@ RSpec.describe(MB::Sound::ScheduleMethods) do
       expect(session.late_blocks[0][:late]).to be_between(0.9, 1.0) # the block ran half a bar early, then took a bar
     end
 
+    # (a jump to another section while a slow launch ran said "finished 2117 ms
+    # after its time": that was the jump)
+    it 'say the timeline jumped, not that they are late, where it moved while they ran, and nothing of a form\'s own' do
+      MB::Sound.live = true
+      jump = ->(name) {
+        MB::Sound.bg(name, 2.constant)
+        transport.advance(1)
+        allow(session).to receive(:epoch).and_return(session.epoch + 1) # (as a seek leaves it)
+      }
+      said = []
+      ran = []
+      allow(MB::Sound).to receive(:warn) { |m| said << m }
+      within { MB::Sound.bg(:a, 1.constant); MB::Sound.at_bar(2) { jump.(:b) } }
+      run(96000)
+      expect(said.length).to eq(1)
+      expect(said[0]).to match(/LateBlock: Scheduled block for bar 2: the timeline jumped while it ran, so its commands were skipped/)
+      expect(session.players.keys).to eq([:a])
+      expect(session.late_blocks).to eq([])
+
+      said.clear
+      session.schedule(transport.position + 1, description: 'form: one ends', owner: :form) { ran << :c; jump.(:c) }
+      run(96000 * 2)
+      expect(said).to eq([])
+      expect(ran).to eq([:c])
+      expect(session.players.keys).to eq([:a])
+    end
+
     it 'warn in live mode, still skipping the collected commands' do
       MB::Sound.live = true
       late_block

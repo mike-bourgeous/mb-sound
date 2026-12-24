@@ -995,9 +995,11 @@ module MB
 
         # The number knob +k+ has in the sound the lines so far made (see
         # #sound_spec): held in the one being built, landing with one that
-        # waits, else its latest.
+        # waits, else the one it was given last (while it still glides there it
+        # looked like an edit by hand: a line typed again right after its last
+        # landing said "the code changed it", and undo went to a number between).
         def sound_number(k)
-          specs_ahead&.held&.[](k) || (k.put_aside ? nil : landing_turn(k)&.first) || k.latest_value
+          specs_ahead&.held&.[](k) || (k.put_aside ? nil : landing_turn(k)&.first) || k.given_value
         end
 
         # The SpecsAhead of the patch building on this thread for this
