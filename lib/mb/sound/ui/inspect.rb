@@ -1285,6 +1285,10 @@ module MB
           if obj.is_a?(Notes::Glide) && obj.legato && n.params.values.key?(:time) && clip && !legato_notes?(clip, touch: obj.legato == :touching)
             out[:time] = glide_unheard(n, clip, obj.legato == :touching).freeze
           end
+          # (a random start is the draw alone: Tone#initial_state)
+          if obj.is_a?(Tone) && obj.random_phase? && n.params.values.key?(:phase)
+            out[:phase] = 'each note starts at a random phase, whatever this says'
+          end
           # (an accent's cable, `accent * (a - d) + d` in acid_env: live
           # knobs M3 made its amount a cell)
           if clip && !accented_notes?(clip)
