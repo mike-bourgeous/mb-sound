@@ -1047,8 +1047,8 @@ module MB
 
               Settings.outputs_of(n).filter_map { |o| insert[o] }.min
             end
-            rows = rows.map { |n, info, list, ex, *more|
-              l = info.section == :plumbing ? nil : link_of.(n)
+            rows = rows.each_with_index.map { |(n, info, list, ex, *more), i|
+              l = info.section == :plumbing || i < cls.own - cut ? nil : link_of.(n) # (never the patch's own)
               [n, l ? info.with(section: :track_fx, link: l) : info, list, ex, *more]
             }
           end

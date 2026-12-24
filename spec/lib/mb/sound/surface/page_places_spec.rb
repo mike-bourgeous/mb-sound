@@ -425,15 +425,15 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
       reverb: ->(x) { x.reverb(mix: 0.2) },
     }.freeze
 
-    # What each of INSERTS moves of the sound +make+ (called in a session)
+    # What each of +inserts+ moves of the sound +make+ (called in a session)
     # plays, as a session has it that the insert comes to and as one that
     # starts with it.
-    def moved_by_inserts(name, &make)
+    def moved_by_inserts(name, inserts = INSERTS, &make)
       s = session
       run(s, &make)
       step(s, 2)
       was = places(s)
-      INSERTS.flat_map do |word, effect|
+      inserts.flat_map do |word, effect|
         run(s) { fx :lead, effect, on: :now }
         step(s, 4)
         other = session
@@ -460,6 +460,22 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
         }
       end
       broken += moved_by_inserts('hall') { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(800) * v.amp_env }.reverb(mix: 0.3) } }
+      expect(broken).to eq([])
+    end
+
+    # (an effect that hands on its input, or a side of it, was taken for what
+    # made it: the review of page-hold-1)
+    it 'moves no knob of a panned or stereo sound under effects that hand on their input, or work on one side' do
+      amp = INSERTS[:amp]
+      same = ->(x) { x }
+      list = { handed_on: [same, INSERTS[:reverb]], named: [->(x) { x.named(:whole) }, amp], after: [amp, same],
+               one_side: ->(x) { MB::Sound.stereo(x.left.lp4(500), x.right) }, other_side: [->(x) { MB::Sound.stereo(x.left, x.right.lp4(500)) }, amp], right_first: ->(x) { (x.right + x.left).lp4(300) } }
+      sounds = {
+        mono: ->(c) { c.synth(voices: 2) { |v| v.hz.saw.lp4(800) * v.amp_env } * MB::Sound.knob(:"lead/lvl", (0.0..1.0).at(0.5)) },
+        panned: ->(c) { c.synth(voices: 2) { |v| v.hz.saw.lp4(800) * v.amp_env }.pan(MB::Sound.knob(:"lead/pos", (-1.0..1.0).at(0.2))) },
+        sides: ->(c) { x = c.synth(voices: 2) { |v| v.hz.saw * v.amp_env }; MB::Sound.stereo(x.lp4(MB::Sound.knob(:"lead/lcut", (100.0..4000.0).at(700))), x.hp1(MB::Sound.knob(:"lead/rcut", (100.0..4000.0).at(300))).chebyshev(h1: 1, h2: 0.1)) },
+      }
+      broken = sounds.flat_map { |name, patch| moved_by_inserts(name, (name == :mono ? list.reject { |w, _| w.match?(/side|right/) } : list)) { track(:lead, seq(MB::Sound::C3).n4.loop, &patch) } }
       expect(broken).to eq([])
     end
 
