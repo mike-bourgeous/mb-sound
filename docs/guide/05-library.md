@@ -182,6 +182,48 @@ bg :mine, preset(:fat_bass).until(2.bars)
   a git repository).  When you work in a song folder with its own
   `presets/` folder, they go there instead.
 
+## Build your own from one
+
+`ruby` prints a library sound as code that plays by itself:
+
+<!-- check: quiet -->
+```ruby
+ruby L.inst.house_bass
+```
+
+It is a track named `:mine`: a clip, a level, the sound's settings as
+`param` lines (they become the track's knobs, `turn :"mine/cutoff", 900`),
+and the voice, written out.  Paste it, change two numbers, and run it
+again; here the filter starts higher and falls more slowly, and a second
+saw joins in:
+
+<!-- check: bars=2 -->
+```ruby
+track :mine, seq(A1, A1, R, A2, R, A1, C2, R).n16.loop, level: -14.db do |midi|
+  cutoff = param :cutoff, (40.0..2000.0).at(350.0), unit: 'Hz'
+  fall = param :fall, (0.01..2.0).at(0.3), unit: 's'
+
+  synth(midi, voices: 1) { |v|
+    opening = v.env(0.001, fall, 0.08, 0.04, gm: false)
+    saws = v.hz.saw + v.hz.transpose(0.1).saw
+    saws.lp4(2 ** (opening * 2.5) * cutoff, resonance: 0.3) * v.amp_env(0.002, 0.3, 0.25, 0.04)
+  }.softclip(0.7, 0.97)
+end
+bg :mine
+```
+
+When you like it, keep it:
+
+<!-- check: quiet -->
+```ruby
+save :my_bass, :mine
+```
+
+and `track :bass, L.inst.my_bass` plays it anywhere.  Effects print as the
+`fx` of that track (`ruby L.fx.hall`), and drum kits with every drum's
+settings (`ruby L.kit.tr909`).  A comment says what can't be written out:
+a recording, or a voice that is one word.
+
 `help :library` and `help :presets` have the details: shelves, library
 files, and saving whole sets.
 

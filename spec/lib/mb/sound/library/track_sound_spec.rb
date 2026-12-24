@@ -216,8 +216,9 @@ RSpec.describe MB::Sound::Library::TrackSound do
     s, = session(MB::Sound::L.inst.bell)
     MB::Sound::Session.with_context(session: s) do
       expect { MB::Sound.save(:bell_tuned, :bass) }.to raise_error(ArgumentError, /Not saved: save: track :bass plays struck :bell, which has no graph document/)
+      # (a track of your own code saves by name: source_spec.rb; not over nothing)
       MB::Sound.track(:pad) { |c| c.synth { |v| v.hz.sine * v.amp_env } }
-      expect { MB::Sound.save(:pad_x, :pad) }.to raise_error(ArgumentError, /track :pad plays its own patch/)
+      expect { described_class.save(:pad) }.to raise_error(ArgumentError, /track :pad plays its own patch/)
       expect { MB::Sound.save(:x, :nope) }.to raise_error(ArgumentError, /:nope is a name; save takes a graph .*or a track playing a library instrument/)
 
       MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese)

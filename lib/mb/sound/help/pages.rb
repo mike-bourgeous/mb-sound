@@ -48,9 +48,11 @@ module MB
 
         # A random runnable example from any topic (the welcome screen shows
         # one): its code and how to play it; `help.tip.try` plays it.
-        def tip(random: Random.new)
-          topic = TOPICS.values.reject { |t| t.examples.empty? }.sample(random: random)
-          Tip.new(topic, random.rand(topic.examples.length))
+        # +lines+: only tips that short, and at most 80 columns wide.
+        def tip(random: Random.new, lines: nil)
+          tips = TOPICS.values.map { |t| t.examples.each_index.map { |i| Tip.new(t, i) } }
+          tips.each { |list| list.select! { |tip| tip.fits?(lines) } } if lines
+          tips.reject(&:empty?).sample(random: random).sample(random: random)
         end
 
         # The listening level (see Help::Level): the monitor trim for live
@@ -81,6 +83,12 @@ module MB
         def example = topic.examples[i]
 
         def try(**opts) = Try.run(example, **opts)
+
+        # True if it prints in +lines+ lines of 80 columns.
+        def fits?(lines)
+          return false if example.source.lines.length + 2 > lines
+          to_s.lines.all? { |l| Text.visible_length(l.chomp) <= 80 }
+        end
 
         def to_s
           [

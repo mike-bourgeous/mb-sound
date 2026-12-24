@@ -8,7 +8,7 @@ Every named thing (presets at every scale: effects, instruments, kits, clips, ge
 
 - Presettable classes: `extend Presettable`, `preset_family :reverb, kind:, keys:, apply:`, `param`, one `preset :hall, ..., tags:, about:, aliases:` line each; `X.presets`, `.preset_settings(:hall)`, `.preset_entry`.  Migrated classes: the table below (`.from_preset` builds); Genre::Patches, tr808/tr909, and fitted kits (`Drums::Fits`) register entries in code.
 - Library files: `library 3`, family lines (`reverb :big_plate, decay: 3.5, tags: %i[bright]`), `instrument :x do |midi| ... end` (irack), `chain :x do |sig| ... end` (arack), `clip :x, seq(...)`.
-- Console help: `help :library`.  DSL methods on effects: `fx :drums, L.fx.room_smash.limit` (`Library::Composed`; below).  On a track its params are knobs (`:"pad/fx/mix"`).  Curated knobs: the synth scripts' `*_KNOBS` (bin/save_presets.rb).  Instruments never humanize or swing their input.
+- `help :library`; a sound's code to build on: `ruby L.inst.acid` (below).  DSL methods on effects: `fx :drums, L.fx.room_smash.limit` (`Library::Composed`; below).  On a track its params are knobs (`:"pad/fx/mix"`).  Curated knobs: the synth scripts' `*_KNOBS` (bin/save_presets.rb).  Instruments never humanize or swing their input.
 - Struck instruments: `struck(clip, :bar)`, `L.inst.bar` (each resonator preset), `L.fx.bar.ping(C5)`; booms `boom(G1, :trailer)`; 808 bass `bass808(clip)`; auditions: `play L.fx.bar` / `play L.inst.x` / `play L.fx.hall` (`Library::Audition`; effects on the 4-bar audition mix).
 - Params over time: give a node (`preset :dnb_reese, midi: clip, lfo_depth: 0, cutoff: tween([300.hz, 3000.hz], 4.bars)`, `knob(:cut)`); on a track `turn :"bass/cutoff", 0 => 400, 2.bars => 3000`; choice params are given, not knobs (`slope: 12`; below, The Reese's LFO params, slope and low cut).
 - Bench sets: `bin/preset_bench.rb reverb -d /app/tmp/listening` (or `L.fx.reverb.bench`), `--vs master-ai`, `--notes export.json SET_ID`; `L.fx.hall.audition(:break)`, `.auditions` (below).  A playing track given another instrument rebuilds at its launch point, one undo step (arrangement.md, Library instruments).
@@ -153,6 +153,25 @@ The user shelf's git history (`Library::Git`): every save, collect, and promote 
 ### Heads (`library/heads.rb`)
 
 Root `L`; word heads (provisional): `L.inst`, `L.fx`, `L.kit`, `L.seq`, `L.master`, `L.set`, `L.env`, `L.edit`, `L.mfx` (note effects), `L.analyze` (audio-to-notes and control racks), `L.mod`, and `L.all`, `L.find`.  A head is a `Query` (the entries of its kind, read when made).  A word gives the entry named so, else narrows by a family or tag (always a Query), else by a word of the names (an Entry when one is left).  Words are singleton methods of each Query (Tab, did_you_mean); words named like Query's own methods or Object's go through `q[:word]`.  `UI::Completion` completes `L.fx.re<Tab>` by walking the words (`Heads.completions`), never by evaluating the chain.  `Entry#head_path` is the shortest path (the family is added when another family under the head has the name: `L.fx.reverb.plate` vs `L.fx.resonator.plate`).
+
+### A sound's code (`library/source.rb`)
+
+`ruby entry` (his words, 2026-12-24: "how to inspect the source of a library preset, so personas can build their own sounds from them if they want") prints code to paste, run, and change; `Library::Source.text(entry)` is the text.  Nothing is kept twice: the code is read from where the sound lives.
+
+| Family | Read from | Printed as |
+|---|---|---|
+| `preset` (graph documents, yours too) | the document's text, comments kept | `track :mine, clip, level: -12.db do \|midi\|`, or `fx :mine, ->(sig) {` for an effect; `param` lines become variables |
+| `genre_patch` | the method's body (`Source::PatchMethod`, by Prism): `MB::Sound.` dropped, `leveled` written as its `.at` | the same; its keywords are `param`s where a track has a knob (`PATCH_KNOBS`), else plain numbers |
+| `struck`, `resonator` | the ModalResonator preset | its `synth` and `resonate` with the partials as a list |
+| `boom`, `bass808` | the preset over the declared defaults | the command with every setting, the track's knobs as `param`s; the voice stays inside |
+| other effects | the preset's settings | the call with every setting (`sig.reverb(:hall, ...)`); a squeeze's band thresholds stay inside |
+| `machine`, `installed` kits | the entry's params | `L.kit.x.with(...)`, a line for each drum; the voices stay inside |
+
+- The clip is one for the sound's role (`Source::CLIPS`, by `Bench.role_of`), or its own (`OWN_CLIPS`: a 303 line with slides and accents).
+- `with` values are the numbers printed; values inside named nodes follow as `turn` lines.  Generators, flows, masters, envelopes, and sets print the line that uses them.
+- Comments inside Genre::Patches' methods are printed, so they are written for the person building from them.
+- `save :my_acid, :mine` keeps a track of your own code (`TrackSound.save_code`): its block is built once with number nodes for its params (`TrackKnobs.saving?`, those of library sounds inside it too), at the knobs' values, and written as a graph document that is loaded once before anything is replaced.  Comments and the track's `fx` aren't in it (the `fx` it says).
+- Sameness: spec/lib/mb/sound/library/source_spec.rb renders one entry of each source and, in the slow tier, every shipped entry against its printed code (measured 2026-12-24: all the same sample for sample but eight effects: `L.fx.barberpole`, four torn woofers, and the tape echoes `reel`, `slapback`, and `ping_pong`, -104 to -148 dB off, probably since their track knobs read settings in float32).
 
 ### Param positions (`Param#position`, `#value`)
 

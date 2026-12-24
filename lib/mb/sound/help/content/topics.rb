@@ -3117,6 +3117,15 @@ module MB
         (note effects), `L.analyze` (audio to notes or control), `L.mod`,
         `L.all`.
 
+        `ruby L.inst.acid` prints a sound's code: a `track :mine` that
+        plays by itself, with the sound's settings as `param` lines (the
+        track's knobs) and its voice written out.  Paste it, change two
+        numbers, run it again, and `save :my_acid, :mine` keeps it as an
+        instrument of your own.  `ruby L.fx.hall` prints an effect as the
+        `fx :mine` it is, every setting spelled out, `ruby
+        L.kit.tr909` a kit with each drum's.  A comment says what stays
+        inside (a recording, a voice that is one word).
+
         Generators are entries too: `L.gen.beat.techno(seed: 3, energy:
         knob(:energy))` is the demo songs' evolving beat as a clip (a word
         given keywords builds; `L.gen.beat.techno.()` at the defaults,
@@ -3200,6 +3209,9 @@ module MB
       end
       example 'walk the heads', sound: false do
         L.fx.reverb
+      end
+      example 'a sound\'s code, to paste and change', sound: false do
+        ruby L.inst.acid
       end
       example 'a struck resonator from notes' do
         bg :try, struck(seq(C5, E5, G5, C6).n8.loop, :marimba).at(-12.db)
