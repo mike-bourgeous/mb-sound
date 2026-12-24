@@ -44,6 +44,103 @@ module GraphSweep
     end
   end
 
+  # Silence but for one +value+ (a NaN, an infinity) at sample +at+.
+  class BadNumber
+    include MB::Sound::GraphNode
+    include MB::Sound::GraphNode::SampleRateHelper
+
+    def initialize(value, at:)
+      @value = value
+      @at = at
+      @position = 0
+      @sample_rate = 48000.0
+    end
+
+    def sources
+      {}
+    end
+
+    def sample(count)
+      out = Numo::SFloat.zeros(count)
+      out[@at - @position] = @value if @at.between?(@position, @position + count - 1)
+      @position += count
+      out
+    end
+  end
+
+  # A Context whose audio sources and control inputs hold one bad number
+  # each: every source at sample BAD_SIGNAL, every control at BAD_CONTROL
+  # (+controls: false+: none, for a factory that takes only tones there).
+  class BadContext < Context
+    BAD_SIGNAL = 100
+    BAD_CONTROL = 900
+
+    def initialize(value, controls: true)
+      @value = value
+      @controls = controls
+    end
+
+    def sig(f = 110)
+      super + BadNumber.new(@value, at: BAD_SIGNAL)
+    end
+
+    def mod(lo, hi, rate = 7)
+      @controls ? super + BadNumber.new(@value, at: BAD_CONTROL) : super
+    end
+  end
+
+  # Factories whose controls must stay tones (see BadContext).
+  TONE_CONTROLS = ['filter banks'].freeze
+
+  # Buffers of a bad-number run, and how many at its end must be finite:
+  # every node has let go of the last bad number 0.15 s after it.
+  BAD_RUN = { size: 800, buffers: 12, finite: 3 }.freeze
+
+  # The graph of +factory+ (called +name+) given +value+ as its bad number.
+  def self.bad_graph(name, factory, value)
+    MB::Sound.seed(1)
+    factory.call(BadContext.new(value, controls: !name.start_with?(*TONE_CONTROLS)))
+  end
+
+  # Runs +graph+ as BAD_RUN says and returns the peak of its last buffers;
+  # raises if they hold a number that isn't finite.
+  def self.recover(graph, buffers: BAD_RUN[:buffers], finite: BAD_RUN[:finite])
+    live = graph.respond_to?(:outputs) ? graph.outputs.to_a : [graph]
+    peak = 0.0
+    buffers.times do |i|
+      live = live.select { |o|
+        buf = o.sample(BAD_RUN[:size])
+        next false if buf.nil? || buf.empty?
+        next true if i < buffers - finite
+
+        bad = buf.isfinite.count_false
+        raise "still #{bad} of #{buf.length} samples not finite in buffer #{i} of #{o}" if bad > 0
+
+        peak = [peak, buf.abs.max].max
+        true
+      }
+    end
+    peak
+  end
+
+  # Every node of +graph+ (a node or bundle).
+  def self.nodes(graph)
+    roots = graph.respond_to?(:outputs) ? graph.outputs.to_a : [graph]
+    roots.flat_map { |r| r.respond_to?(:graph) ? [r, *r.graph] : [r] }.uniq(&:__id__).select { |n| n.respond_to?(:sources) }
+  end
+
+  # The nodes of +graph+ that a BadNumber reaches.
+  def self.fed(graph)
+    nodes = self.nodes(graph)
+    fed = nodes.grep(BadNumber).to_h { |n| [n.__id__, n] }
+    loop do
+      more = nodes.reject { |n| fed.key?(n.__id__) }.select { |n| n.sources.values.flatten.any? { |s| fed.key?(s.__id__) } }
+      return fed.values if more.empty?
+
+      more.each { |n| fed[n.__id__] = n }
+    end
+  end
+
   # Writes a source's buffers into a MixSource and samples a chain built on
   # it, as Session's master effects do.
   class MixFeeder
@@ -1062,6 +1159,46 @@ module GraphSweep
     'MB::Sound::GraphNode::DataShuffler' => 'test/debug helper with no DSL entry point',
     'MB::Sound::MIDI::OutNode' => "a MIDI out track's graph (silent audio; pure Ruby, no C): destination_spec runs it at 800/367/128/1-frame buffers, destination_jack_spec through JACK; set documents save it as `track :x, midi_out(...)`, not as a graph",
   }.freeze
+
+  # Node classes with inputs that no factory gives a bad number, with
+  # reasons (see BadContext).
+  NOT_FED = {
+    'MB::Sound::Pitch' => "a note's constant frequency",
+    'MB::Sound::Notes::NoteEnvelope::GmTime' => 'reads a note stream',
+    'MB::Sound::Notes::EnvelopeInputs::Port' => 'reads a note stream',
+    'MB::Sound::Notes::Aftertouch' => 'reads a note stream',
+    'MB::Sound::Notes::Cutoff' => 'reads a note stream',
+    'MB::Sound::Notes::Resonance' => 'reads a note stream',
+    'MB::Sound::Notes::Quality' => 'reads a note stream',
+    'MB::Sound::SQ80::TimeScale' => 'reads a note stream',
+    'MB::Sound::Bass808::Turns' => 'reads a note stream',
+    'MB::Sound::Drums::Kit' => 'a drum synth played by notes',
+    'MB::Sound::Drums::Voice' => 'a drum synth played by notes',
+    'MB::Sound::Drums::Flams' => 'reads a note stream',
+    'MB::Sound::Drums::ChokeGate' => 'reads a note stream',
+    'MB::Sound::Drums::Repeats' => 'reads a note stream',
+    'MB::Sound::GraphNode::SubLane' => "a sampler layer's sleeper, which passes its layer's samples on",
+    'MB::Sound::GraphNode::ZoneValue' => "a value per note of a sampler's zone",
+    'MB::Sound::GraphNode::Knob::Reader' => 'reads a knob, which holds its last value in place of a bad number',
+    'MB::Sound::GraphNode::InputChannelSplit::InputChannelNode' => 'a channel of an input stream',
+    'MB::Sound::GraphNode::Chorus::HissGate' => "follows the chorus's own input, which its factory gives a bad number",
+  }.freeze
+
+  # Graphs only the bad-number run needs, for classes that the factories
+  # play from notes alone: envelopes with moving times and levels, and
+  # voices that make a bad number each.
+  BAD_FACTORIES = [
+    ['bad: envelope times and levels', ->(c) { c.s.adsr(c.mod(0.001, 0.01), c.mod(0.001, 0.02), c.mod(0.2, 0.8), c.mod(0.001, 0.01), gate: c.notes.gate) * c.sig }],
+    ['bad: synth voices', ->(c) {
+      c.clip.synth(voices: 2) { |v| (c.sig(220) + v.hz.saw).lp4(c.mod(300, 2000)).softclip * v.amp_env(0.001, 0.01, 0.5, 0.01) } +
+        c.clip.synth(voices: 2) { |v| (v.hz.saw * v.env(c.mod(0.001, 0.01), 0.01, 0.5, 0.01) * c.sig(55)).pan(0.3) }.mixdown
+    }],
+  ].freeze
+
+  # Every graph of the bad-number run.
+  def self.bad_factories
+    factories + BAD_FACTORIES
+  end
 
   # Buffer size and count of the Notes reference path pass (Kernels
   # notes_fast: :ruby, the Ruby mirror of the Notes fast paths) for graphs

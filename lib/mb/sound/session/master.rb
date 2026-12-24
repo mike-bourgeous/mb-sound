@@ -74,6 +74,8 @@ module MB
           :instance, # (a rack instance slot's content: the Rack applied; see Session::Slots)
           :ring, # (seconds the chains this one replaces by spill-over ring at most, nil for MAX_TAIL_SECONDS; slot swaps' ring:, racks-r3-2)
           :max_tail, # (seconds this chain's spill-over tail rings at most, nil for MAX_TAIL_SECONDS; see Handover.start)
+          :label, # ('master' or its bus's name; nil for a slot's)
+          :bad_warned, # (true once its bad numbers were reported; BadNumbers)
           keyword_init: true
         ) do
           def bypass?
@@ -384,7 +386,8 @@ module MB
             tail_done: false,
             slow_warned: false,
             preset: preset,
-            rng: rng
+            rng: rng,
+            label: label
           )
 
           if block.nil? && preset.nil?
@@ -699,7 +702,7 @@ module MB
           elapsed = MB::U.clock_now - t
           c.cpu = (c.cpu || 0.0) + elapsed if @ui_feed
           check_master_speed(c, Session.without_gc(elapsed, gc), count)
-          data
+          finite_data(data, c)
 
         rescue => e
           raise if @raise_errors
