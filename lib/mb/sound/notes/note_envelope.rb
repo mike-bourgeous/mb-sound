@@ -143,6 +143,15 @@ module MB
           self
         end
 
+        # #advance by +count+ samples, but not past stream time +now+ (see
+        # Node#pass_over).
+        def pass_over(count, now)
+          ahead = ((now - @time) * @sample_rate.to_r).floor
+          count = ahead if ahead < count
+          advance(count) if count > 0
+          self
+        end
+
         # True if the stream's last event was before the start of the next
         # buffer (never for looping and live streams).
         def stream_over?
@@ -189,13 +198,12 @@ module MB
           @gm && @base_times.key?(name) ? @base_times[name] : super
         end
 
-        # #sample in a Synth lane (Notes#envelope_grid? is false): nil once
-        # the stream ended before this buffer, every envelope of the Notes
-        # is idle, and the lane is quiet (Notes#quiet?), so in-lane filters
-        # ring out below -90 dB first; the Synth ends on its own grid (see
-        # Synth#check_end).
+        # #sample in a Synth lane (Notes#envelope_grid? is false), which
+        # doesn't end: the Synth does (see Node#finished?).  In a lane that
+        # doesn't rest (Notes#rests?), nil once the stream ended before this
+        # buffer, every envelope of the Notes is idle, and the lane is quiet.
         def lane_sample(count)
-          return nil if idle? && stream_over? && @notes.envelopes_idle? && @notes.quiet?
+          return nil if !@notes.rests? && idle? && stream_over? && @notes.envelopes_idle? && @notes.quiet?
 
           @start_time = @time
           @idle_at_start = idle?
@@ -251,19 +259,24 @@ module MB
             Length.seconds(time, sample_rate: @sample_rate).to_f == 0
 
           role = self.class.segment_role(names.index(segment), release_node)
+          # (made at the controller's rate, then read at this envelope's:
+          # they differ in a live change inside `.oversample`.  A product
+          # sets what it reads to its first input's rate, and so moved the
+          # controller, for all that read it, to the time's)
           factor = @notes.public_send(GM_TIMES.fetch(role))
+          rate = factor.sample_rate
           node = case time
                  when Numeric
-                   GmTime.new(factor, time.to_f, sample_rate: @sample_rate)
+                   GmTime.new(factor, time.to_f, sample_rate: rate)
                  when Length
                    return time if time.respond_to?(:node) && time.node # node lengths stay unscaled
-                   GmTime.new(factor, Length.seconds(time, sample_rate: @sample_rate).to_f, sample_rate: @sample_rate)
+                   GmTime.new(factor, Length.seconds(time, sample_rate: @sample_rate).to_f, sample_rate: rate)
                  else
                    return time unless time.respond_to?(:sample)
-                   time * factor
+                   GraphNode::Tee.at_rate(time, rate) * factor
                  end
 
-          @gm_nodes[segment] = node
+          @gm_nodes[segment] = GraphNode::Tee.at_rate(node, @sample_rate)
           node
         end
 

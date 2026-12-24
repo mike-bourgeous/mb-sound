@@ -95,6 +95,30 @@ module MB
         end
 
         class << self
+          # Notes that +reader+ (a BufferAdapter or a Resample) reads
+          # everything above +upstream+ at sizes of its own.  A Tee with
+          # another reader too copies its source's buffer for them: sampling
+          # the source again inside a block overwrites a buffer the other
+          # reader may still hold (`x + x.oversample(2)` read parts of the
+          # next piece, up to 0.5 off).
+          def read_at(reader, upstream)
+            stack = [upstream]
+            seen = {}.compare_by_identity
+            while (n = stack.pop)
+              next if seen[n] || !n.respond_to?(:sources)
+
+              seen[n] = true
+              if n.is_a?(Branch)
+                # (its reader marked everything above it when it was made)
+                next if n.sized_by
+
+                n.sized_by = reader
+              end
+              srcs = n.sources
+              srcs.each_value { |v| v.is_a?(Array) ? stack.concat(v) : stack << v } if srcs.respond_to?(:each_value)
+            end
+          end
+
           # The Branch => true set of branches #pin_rates is pinning on
           # this thread, or nil.
           def rate_pins
@@ -153,6 +177,18 @@ module MB
             ensure
               Thread.current[:mb_sound_tee_rate_pins] = nil
             end
+          end
+
+          # Sets +node+ and what it reads to +rate+, for a node there about
+          # to read it in a graph that plays (a live change inside
+          # `.oversample`), as a region sets its inputs when it is built:
+          # branches of nodes read elsewhere too are pinned, so those keep
+          # their rate.  Returns +node+.
+          def at_rate(node, rate)
+            return node if !node.respond_to?(:sample_rate=) || node.sample_rate == rate
+
+            pin_rates([node]) { node.sample_rate = rate }
+            node
           end
 
           # A count of branches added to and removed from every Tee, for
@@ -232,6 +268,15 @@ module MB
           # IdleReader until the Tee leaves lockstep for the first time).
           attr_writer :reader
 
+          # The node that reads this branch, maybe through others, at sizes of
+          # its own (a BufferAdapter or a Resample; see Tee.read_at), or nil.
+          attr_reader :sized_by
+
+          def sized_by=(reader)
+            @sized_by = reader
+            @tee.sizes_changed
+          end
+
           # For internal use by Tee: the last shared frame this branch read.
           attr_accessor :frame
 
@@ -267,6 +312,7 @@ module MB
           def initialize(tee, index, reader)
             @owner = tee
             @tee = tee
+            @sized_by = nil
             @index = index
             @reader = reader
             # Where the branch was made, for error messages: one frozen
@@ -321,9 +367,29 @@ module MB
 
             raise BranchDestroyedError, "Branch #{index} has been destroyed." unless @reader
 
-            return resampler.sample(count) if @rate && @rate != @tee.sample_rate
+            if @rate && @rate != @tee.sample_rate
+              buf = resampler.sample(count)
+              @given += buf.length if buf
+              return buf
+            end
 
             @tee.internal_sample(self, count)
+          end
+
+          # Reads on over +frames+ at +rate+ (the Session's) for a graph that
+          # doesn't play (Session::Strip#read_while_asleep).  This branch may
+          # give another number for them: it, or the node it shares, is inside
+          # `.oversample`.  What is left of one waits for the next call.
+          # Read as its own, a muted or stopped graph fell behind the playing
+          # one.
+          def pass(frames, rate)
+            own = sample_rate
+            return sample(frames) if own == rate
+
+            @passing = (@passing || 0r) + frames * own.to_r / rate.to_r
+            n = @passing.floor
+            @passing -= n
+            sample(n) if n > 0
           end
 
           # The rate this branch gives: the source's, unless an oversample
@@ -366,6 +432,7 @@ module MB
             return if rate == @rate
 
             @rate = rate
+            @tee.start_with_others(self) if @resampler.nil? && resampled?
             Plan.changed(self)
           end
 
@@ -387,6 +454,13 @@ module MB
           # hasn't given yet (0 for one that has overflowed).
           def unread
             @tee.unread(self)
+          end
+
+          # The source's frames its Tee has read from what this branch gives
+          # next on: those unread, and those its resampler has taken and not
+          # given yet (it reads ahead for its filter).
+          def lag
+            unread + (@resampler && resampled? ? @rate_reader.taken - (@given * @resampler_from / @rate).round : 0)
           end
 
           # The number the Tee's source held for the buffer this branch last
@@ -413,8 +487,9 @@ module MB
             from = @tee.sample_rate.to_f
             unless @resampler && @resampler_from == from && @resampler.sample_rate == @rate
               mode = @tee.original_source.is_a?(Constant) ? :libsamplerate_zoh : Resample::DEFAULT_MODE
-              @resampler = Resample.new(upstream: RateReader.new(self), sample_rate: @rate, mode: mode)
+              @resampler = Resample.new(upstream: @rate_reader = RateReader.new(self), sample_rate: @rate, mode: mode)
               @resampler_from = from
+              @given = 0
             end
             @resampler
           end
@@ -435,12 +510,20 @@ module MB
         # The source side of a resampled Branch (see Branch#sample_rate=):
         # reads the branch's share of the Tee at the source's rate.
         class RateReader
+          # The frames read for the branch's resampler (Branch#lag).  Not
+          # those skipped on the branch itself, which never go through it (a
+          # graph that starts inside a buffer: Session::Strip#catch_up_graph).
+          attr_reader :taken
+
           def initialize(branch)
             @branch = branch
+            @taken = 0
           end
 
           def sample(count)
-            @branch.internal_raw_sample(count)
+            buf = @branch.internal_raw_sample(count)
+            @taken += buf.length if buf
+            buf
           end
 
           def sample_rate
@@ -501,6 +584,8 @@ module MB
           @buffered = false
           @copying = false
           @views = nil # a FrozenView, made when first needed
+          @sizes_version = nil # (#sizes_differ?)
+          @sizes_differ = false
 
           # The numbers the source held (GraphNode::Held), so a branch knows
           # the number of the buffer it read however it read it: the
@@ -527,6 +612,7 @@ module MB
           Tee.branch_changes += 1
 
           @branches << branch
+          start_with_others(branch)
           if (made = Thread.current[:mb_sound_tee_new_branches])
             made[branch] = true
           end
@@ -541,6 +627,24 @@ module MB
           Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
 
           branch
+        end
+
+        # For internal use: puts the new +branch+ where the furthest of the
+        # others at its rate is, not where the source is: a resampled one has
+        # read ahead (Branch#lag).
+        def start_with_others(branch)
+          return unless @buffered && @branches.any? { |b| !b.equal?(branch) && b.resampled? }
+
+          lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && b.sample_rate == branch.sample_rate && !b.reader.overflowed? }.min
+          return if lag.nil? || lag > @cbuf.buffer_size
+
+          branch.reader.close
+          branch.reader = @cbuf.reader(lag)
+        end
+
+        # For internal use by Branch#sized_by=.
+        def sizes_changed
+          @sizes_version = nil
         end
 
         # For internal use by Branch#destroy.
@@ -645,8 +749,7 @@ module MB
 
             r = branch.reader
             if r.overflowed?
-              r.close
-              branch.reader = @cbuf.reader(lead)
+              r.restart(lead)
               skipped = nil
             else
               skipped = r.length - lead
@@ -661,8 +764,7 @@ module MB
           skipped = 0
           if branch.reader.overflowed?
             # Every other reader is empty in lockstep
-            branch.reader.close
-            branch.reader = @cbuf.reader
+            branch.reader.restart
             skipped = nil
           end
 
@@ -672,6 +774,31 @@ module MB
           end
 
           skipped
+        end
+
+        # #catch_up for each of +list+ (branches of this Tee), looking for the
+        # leader once: 32 voices' branches of one controller took 32 * 32 looks.
+        def catch_up_all(list)
+          return list.each { |b| catch_up(b) } unless @buffered && @branches.length > 1
+
+          lead = nil
+          @branches.each do |b|
+            next if b.reader.overflowed?
+
+            len = b.reader.length
+            lead = len if lead.nil? || len < lead
+          end
+          return if lead.nil?
+
+          list.each do |b|
+            r = b.reader
+            if r.overflowed?
+              r.restart(lead)
+            elsif r.length > lead
+              r.discard(r.length - lead)
+            end
+          end
+          resume_lockstep
         end
 
         # See Branch#unread.  (A Tee's only branch reads from the source
@@ -702,6 +829,8 @@ module MB
             return
           end
 
+          buf = buf.dup if sizes_differ?
+
           # A frozen source buffer is shared as it is (e.g. Notes nodes'
           # constant buffers, whose identity and generation say they are
           # unchanged); a reused one gets the same reused frozen view with a
@@ -709,6 +838,16 @@ module MB
           @frame_data = buf.frozen? ? buf : (@views ||= FrozenView.new).of(buf)
           @frame_snapshot = buf.to_binary if Tee.shared_check && !@copying
           @frame_held = source_held
+        end
+
+        # True if branches read at sizes of different readers (see
+        # Tee.read_at).
+        def sizes_differ?
+          if @sizes_version != @branch_version
+            @sizes_version = @branch_version
+            @sizes_differ = @branches.any? { |b| !b.sized_by.equal?(@branches[0].sized_by) }
+          end
+          @sizes_differ
         end
 
         # The shared buffer, or a copy for each branch once a Tee has been
@@ -859,6 +998,12 @@ module MB
         # case the upstreams were restarted.
         def reset
           @done = false
+        end
+
+        # Ends every branch, as reading the source's end through one does: for
+        # a plan, which reads the source itself (Plan::EndedInputs).
+        def end_branches
+          @done = true
         end
       end
     end

@@ -151,6 +151,12 @@ module MB
           @pending.built.outputs
         end
 
+        # One, known without building: printing `u = pitch.unison(3); u.saw`
+        # asked +u+, which built a second unison to answer, and the pitch's
+        # branches it made, which nothing reads, stopped the track a second
+        # later (a look in the inspector prints the track).
+        def channel_count = 1
+
         def sources
           { unison: @pending.built }
         end

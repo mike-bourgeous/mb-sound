@@ -23,10 +23,17 @@ module MB
         # Filter::FourPole), a cell in the kernel's live-drive mode, kept at
         # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
         # keeps a live drive.
+        # (Only these calls: a rack that ends in one is recorded as `then`.)
+        # `filter(:lp4, ...)` makes one too, its type first and the cutoff by
+        # keyword; it takes no drive.
         include Declared
-        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: 0, description: 'Cutoff frequency'
-        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone,
+          place: { lp4: 0, four_pole: 0, lowpass4: 0, diode: 0, diode_ladder: 0, filter: :cutoff, nil => nil }, description: 'Cutoff frequency'
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, place: { lp4: :resonance, four_pole: :resonance, lowpass4: :resonance, diode: :resonance, diode_ladder: :resonance, filter: :resonance, nil => nil },
+          instead_of: [:quality, ->(n, q) { n.resonance_said(q) }],
+          description: 'Resonance (1 at the edge of self-oscillation)'
         param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
+          place: { lp4: :drive, four_pole: :drive, lowpass4: :drive, diode: :drive, diode_ladder: :drive, nil => nil },
           description: 'Saturation at about the same level (0 linear)',
           read: -> { @drive || @filter.drive.to_f },
           write: ->(node) {
@@ -105,6 +112,14 @@ module MB
           QualityResonance.new(quality, curve: curve, diode: diode, tuning: tuning)
         end
 
+        # The resonance the call that made this filter meant by quality +q+
+        # (a number; see #lp4), or nil for a node.
+        def resonance_said(q)
+          return nil unless q.is_a?(Numeric)
+          diode = @filter.mode == :diode && (@filter.tuning != :hardware || !@filter.normalize?)
+          self.class.quality_resonance(q, @filter.resonance_curve, diode: diode, tuning: @filter.tuning)
+        end
+
         # The 2-pole quality (a number, or a node from +resonance+'s node)
         # whose gain at the cutoff is lp4's (or the diode ladder's) at
         # +resonance+ (0..1 on the :db curve; a number or node such as a
@@ -157,6 +172,7 @@ module MB
         # Sets the filter state as if +value+ had been the input for a long
         # time (see MB::Sound::Filter::FourPole#reset).
         include Plan::Describable
+        include Plan::EndedInputs
 
         # Plan layer (see Plan::Describable and Plan::Op::FourPole): the
         # filter as one op, its cutoff and resonance numbers or Values.  Node
@@ -172,15 +188,6 @@ module MB
 
         def plan_inputs
           [@source, @cutoff, @resonance, @drive].select { |v| v.respond_to?(:sample) }
-        end
-
-        # Called by a region when the optional boundary input +source+ (a
-        # cutoff or resonance node) ended: the block replays unfused, and
-        # the parameter is its last value from the next plan on.
-        def plan_input_ended(source)
-          (@plan_ended ||= {}.compare_by_identity)[source] = true
-          Plan.changed(self, structure: :ended)
-          :replay
         end
 
         # True: short parameter buffers are padded with their last value
@@ -255,8 +262,7 @@ module MB
         def plan_param(p, key, value)
           return value if value.is_a?(Numeric)
 
-          node = Plan.origin(value)
-          return last_of(key) if @plan_ended&.key?(node)
+          return last_of(key) if plan_ended?(p, value)
 
           v = p.optional(value)
           v = v.real if v.complex?

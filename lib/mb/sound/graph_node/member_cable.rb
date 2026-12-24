@@ -155,8 +155,10 @@ module MB
             velocity: :velocity, keytrack: :keytrack, key: :keytrack, aftertouch: :aftertouch, pressure: :aftertouch,
           }.freeze
 
+          include Printed
+
           attr_reader :name, :word, :amount, :curve, :knob
-          attr_accessor :defined
+          attr_accessor :defined, :wired
 
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's
@@ -222,7 +224,7 @@ module MB
           end
 
           # The source as code (`ruby :lead` prints `wire ..., :velocity, ...`).
-          def source_text = @word.inspect
+          def source_ruby = @word.inspect
 
           def attached? = !@lanes.nil?
 
@@ -256,10 +258,13 @@ module MB
           def prepare!(fade_in: true, locked: nil, again: false)
             list = prepare_all(fade_in)
             plan_lanes(list, locked) if locked
-            @lock.synchronize {
+            was = @lock.synchronize {
+              was = @prepared
               @prepared = list
               @again = again
+              was
             }
+            was&.each { |l| l.amount.release! } # (two undos that wait bring it back)
             @knob.cable_waiting(self)
             list.length
           end
@@ -612,6 +617,7 @@ module MB
 
           # (makes parameter +at+ ([node, name]) read +value+)
           def write(at, value)
+            Tee.at_rate(value, at[0].sample_rate) # (a knob's reader back in its place: made at the session's)
             Recipe.quietly { at[0].instance_exec(value, &at[0].declared.fetch(at[1]).writer) }
           end
 
@@ -682,6 +688,7 @@ module MB
           # lane asleep, or its plan rebuilding after an unwire).
           def commit_lane(l, follow: true, inside: [])
             at = place(l, inside) or return l.amount.release!
+            Tee.at_rate(l.map, at[0].sample_rate) # (made at the session's; the voice may be inside `.oversample`)
             l.rendered = l.synth&.rendered_frames
             l.synth&.follow_lane(l.stream.index, l.followers, l.root[0])
             start_pressure(l)

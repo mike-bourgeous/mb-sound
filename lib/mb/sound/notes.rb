@@ -288,6 +288,7 @@ module MB
         @ending = nil # the nodes of @voice_ends by identity
         @quiet_check = nil
         @level_check = nil
+        @rests = false
       end
 
       # A Proc (or anything with #call) returning true once the output of
@@ -1110,11 +1111,19 @@ module MB
 
       # True if this instance's envelopes may end its graph on their grid
       # (see #envelope_end?): not for a Synth lane's Notes (with a
-      # #quiet_check), whose envelopes end the lane when the lane is quiet
-      # at a buffer start, as before; the Synth ends on its grid (see
-      # Synth#check_end).
+      # #quiet_check).
       def envelope_grid?
         @quiet_check.nil?
+      end
+
+      # Set by Synth for a lane's Notes: true if the nodes and envelopes of
+      # the lane don't end when the stream is over, since the Synth ends, on
+      # its grid (see Synth#check_end, Node#finished?).
+      attr_writer :rests
+
+      # See #rests=.
+      def rests?
+        @rests
       end
 
       # The frame (of the note nodes' and envelopes' own output, counted

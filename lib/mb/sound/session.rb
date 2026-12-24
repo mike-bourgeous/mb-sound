@@ -25,6 +25,8 @@ require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/containers'
 require_relative 'session/container_printer'
+require_relative 'session/wire_text'
+require_relative 'session/cable_rows'
 require_relative 'session/sound_edits'
 require_relative 'session/clocks'
 require_relative 'session/gestures'
@@ -796,7 +798,7 @@ module MB
 
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
-        hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found) || group_hold_for_add
+        hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found, carry: carry && !name.nil?) || group_hold_for_add
 
         default = @players.empty? && !queued_start? ? :now : :bar # (launch_time's :auto, kept for a held change's re-time)
         time = start_time ? start_time.to_r : launch_time(point, timeline_nodes, default: default)
@@ -1653,6 +1655,16 @@ module MB
         # takes this span's controls)
         dispatch_controls(@frame, count) unless @knobs.empty?
 
+        # (a reused copy, taken under the lock: every span; dropouts-2)
+        players = (@span_player_list ||= [])
+        @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
+        @span_players = players # for Strip#asleep_reads
+        @span_graphs = nil
+        # Graphs waiting to start keep in step with shared nodes (see Strip;
+        # before the knobs, whose cables read some)
+        note_cables
+        catch_up_waiting(players)
+
         # Knobs move before anything reads them (see Knobs)
         advance_knobs(@frame, count) unless @knobs.empty?
         # Clocks: tempo points and variable-speed cells (see Clocks)
@@ -1668,14 +1680,6 @@ module MB
 
         # Held places stay held, graphs started meanwhile too
         hold_timeline_nodes if paused
-
-        # (a reused copy, taken under the lock: every span; dropouts-2)
-        players = (@span_player_list ||= [])
-        @mutex.synchronize { players.clear; @players.each_value { |p| players << p } }
-        @span_players = players # for Strip#asleep_reads
-        @span_graphs = nil
-        # Graphs waiting to start keep in step with shared nodes (see Strip)
-        catch_up_waiting(players)
 
         mix = span_mix(count)
         begin_cue_span(count)
@@ -1945,7 +1949,11 @@ module MB
               fade = carry.full? ? nil : declick_bars
             end
             @last_carry = carry
-          elsif spill && !carry
+          elsif carry
+            # (one asleep, muted or held, has nothing to carry but the clip it
+            # plays next: a clip launched there, before an `fx`, was lost)
+            carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
+          elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
           end
 

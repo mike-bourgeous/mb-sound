@@ -109,6 +109,21 @@ module MB
             leaf(v, '')
           end
 
+          # The names of the objects printed as free inputs beside those
+          # given (objects without a recipe).
+          def free_inputs
+            to_s
+            @inputs.keys - @given_inputs.keys.map(&:to_s)
+          end
+
+          # The objects the text is made of that a call made (not inside a
+          # block), each after those its call reads.
+          def recorded
+            reset!
+            @text = nil
+            analyze(nil, @root.is_a?(Array) ? @root : [@root])[:order]
+          end
+
           # The text split into [variable lines, the final expression's
           # lines] (without the header comments), for writers that put the
           # expression into a statement of their own (set documents).

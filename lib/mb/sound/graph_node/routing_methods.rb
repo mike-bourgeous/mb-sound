@@ -73,7 +73,9 @@ module MB
 
         # Marks this node's output as a phase in radians (a Phase of this / 2
         # pi).  E.g. a modulator whose level is a PM index in radians:
-        # `110.hz.pm(330.hz.at(2.4).radians)`.  Also available as #rad.
+        # `110.hz.pm(330.hz.at(2.4).radians)`.  Also available as #rad.  Not for
+        # a knob or param over phases (`knob :i, (0.radians..6.radians).at(2.4
+        # .radians)`), which gives cycles already: `110.hz.pm(mod, knob(:i))`.
         def radians
           Phase.radians(self)
         end

@@ -331,6 +331,50 @@ RSpec.describe(MB::Sound::Session::Strip) do
       s&.close
     end
 
+    # (a branch of the LFO inside `.oversample`, or the LFO itself where the
+    # playing graph has it there, counts frames at its own rate: read half or
+    # a quarter of them, it was late, then overflowed)
+    [[1, 2], [1, 4], [2, 2], [4, 2]].each do |playing, quiet|
+      it "keeps a stopped or muted graph in step where the shared node is inside .oversample (x#{playing} plays, x#{quiet} is quiet)" do
+        over = ->(node, x) { x == 1 ? node : node.oversample(x) }
+        %i[stop mute].product([9600, 96_000], [[800], [128, 801, 7]]).each do |how, gap, sizes|
+          play = lambda do |hush|
+            lfo = 3.hz.lfo
+            s = new_session
+            s.add(over.(lfo * 0.0001, playing), name: :a)
+            s.add(over.((lfo * 0.5).proc { |b| b }, quiet), name: :b, fade: 0)
+            run_in(s, 24_000, sizes)
+            (how == :stop ? s.remove(:b, fade: 0) : s.mute(:b, fade: 0)) if hush
+            run_in(s, gap, sizes)
+            (how == :stop ? s.resume(:b, fade: 0, on: :now) : s.unmute(:b, fade: 0)) if hush
+            run_in(s, 12_000, sizes)
+          ensure
+            s&.close
+          end
+          want = play.(false)
+          expect(want.abs.max).to be > 0.4
+          expect((play.(true)[2000..] - want[2000..]).abs.max).to be < 1e-3, "#{how}, #{gap}, #{sizes}"
+        end
+      end
+    end
+
+    it 'starts a graph inside a buffer in step with a node that a playing one has inside .oversample' do
+      [2, 4].each do |x|
+        got = [4096, 800, 7].map do |size|
+          lfo = 3.hz.lfo
+          s = new_session
+          s.add((lfo * 0.0001).oversample(x), name: :a)
+          run_in(s, 1600, [size])
+          s.add((lfo * 0.5).oversample(2), name: :b, fade: 0, start_time: 1/4r)
+          run_in(s, 30_000, [size])
+        ensure
+          s&.close
+        end
+        expect(got[1].abs.max).to be > 0.4
+        got.values_at(0, 2).each { |o| expect((o - got[1]).abs.max).to be < 2e-3, "x#{x}" }
+      end
+    end
+
     # fixes-11: a graph queued to start later wasn't read while it waited,
     # so it played a node it shares with a playing graph late by its wait,
     # and after more than a second its first read raised
@@ -357,6 +401,81 @@ RSpec.describe(MB::Sound::Session::Strip) do
           s&.close
         end
       end
+    end
+
+    # shared-start-1: two graphs that start together and share a node of
+    # their own (`$m = $l * 0.5`) over one that plays.  Each left $m's branch
+    # of $l to the other, and neither had started: $m played late by the
+    # time $l had played, and past a second the first read raised
+    # BranchBufferOverflow.
+    {
+      'now' => [nil, nil],
+      'on one frame inside a buffer' => [333, 333],
+      'on two frames of one buffer' => [333, 555],
+      'on two frames, the first added last' => [555, 333],
+      'some buffers apart' => [333, 3333],
+    }.each do |what, starts|
+      [0.3, 1.5].each do |played|
+        it "starts two graphs that share a node over a playing one's in step with it, #{what}, after #{played} s" do
+          added = (played * 48000).round
+          [[800], [128, 801, 7]].each do |sizes|
+            [1, 2].each do |depth|
+              lfo = 3.hz.lfo
+              mid = depth == 1 ? lfo * 0.5 : (lfo * 0.25) * 2
+              s = new_session
+              s.add(lfo * 0.5, name: :a)
+              run_in(s, added, sizes)
+              [[:b, 0.3], [:d, 0.2]].zip(starts) do |(name, gain), at|
+                s.add(mid * gain, name: name, fade: 0, **(at ? { start_time: Rational(added + at, 96000) } : { on: :now }))
+              end
+              data = run_in(s, 24000, sizes)
+
+              expected = never_stopped(added + 24000)[added..]
+              from = starts.compact.max || 0
+              expect((data[from..] - expected[from..]).abs.max).to be < 1e-6, "buffers #{sizes}, #{depth} between"
+            ensure
+              s&.close
+            end
+          end
+        end
+      end
+    end
+
+    it 'starts a track and a master chain that share a node in step with it' do
+      [[800], [128, 801, 7]].each do |sizes|
+        lfo = 3.hz.lfo
+        mid = lfo * 0.5
+        s = new_session
+        s.add(lfo * 0.5, name: :a)
+        run_in(s, 72_000, sizes)
+        s.add(mid * 0.3, name: :b, fade: 0, on: :now)
+        s.master(on: :now) { |mix| mix + mid * 0.2 }
+        data = run_in(s, 24_000, sizes)
+        # (the chain comes in over a crossfade)
+        expect((data[4800..] - never_stopped(96_000)[76_800..]).abs.max).to be < 1e-6
+      ensure
+        s&.close
+      end
+    end
+
+    # (while the timeline is paused they wait in every span: looking for the
+    # branches again each time took 8 ms of a buffer with 8 tracks)
+    it 'looks once for what graphs starting together share, while nothing changes' do
+      lfo = 3.hz.lfo
+      mid = lfo * 0.5
+      s = new_session
+      s.add(lfo * 0.5, name: :a)
+      run_in(s, 1600, [800])
+      s.pause_transport
+      %i[b d].each { |n| s.add(mid * 0.1 + MB::Sound.seq(MB::Sound::C3).n4.loop.number * 0, name: n, fade: 0, on: :now) }
+      kept = Array.new(4) { run_in(s, 800, [800]); s.instance_variable_get(:@together) }
+      expect(kept[0][5].length).to eq(1)
+      expect(kept.uniq(&:object_id).length).to eq(1)
+      s.play_on
+      run_in(s, 1600, [800])
+      expect(s.instance_variable_get(:@together)).to be_nil # (it holds the graphs)
+    ensure
+      s&.close
     end
 
     it 'starts a queued replacement in step with a shared node' do

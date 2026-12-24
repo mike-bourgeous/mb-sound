@@ -33,9 +33,16 @@ files:
     example: 8
     reason: the slow tier plays about 300 short songs (0.07 s each), the orders of wiring, unwiring, undoing, and re-running the track with two and three cables on every kind of parameter (52 s alone at load 11 on the 7950X, 2026-12-22); 7 s without it
   spec/lib/mb/sound/demo_methods_spec.rb:
-    file: 40
+    file: 46
     example: 16
     reason: every shipped demo (3) loaded and started as the console does it (fixes-17's guard for warm-up errors and the go-while-playing deadlock) on a realtime Session paced to its scheduler, the warm-up with its rehearsal, 2 bars, then a go to each scene with 1.25 bars each (12 scenes for the N109 demo); the demo examples took 4.7-7.8 s at load 5-9 and up to 10.9 s, the file 28.3 s, under spec:quick at PARALLEL=2 and load about 30 (7950X container, 2026-11-22)
+  spec/lib/mb/sound/drums/modeled_spec.rb:
+    file: 30
+    reason: the modeled drums are judged by rendered hits of several noise seeds (levels, spectra, and falls in place of an ear), 18 examples, the longest about 3.5 s; 20-22 s alone at load 16 and 22.5 s in the SLOW suite at PARALLEL=8 and load 11-15 (7950X container, 2026-12-22), after its seeds were cut to the fewest that hold
+  spec/lib/mb/sound/session/compare_save_spec.rb:
+    file: 56
+    example: 12
+    reason: 28 sessions compared, saved, loaded, and undone, each building its instruments (42 s alone at load 15 on the 7950X, 2026-12-23, its slowest example 8 s)
   spec/lib/mb/sound/pipewire_period_spec.rb:
     file: 40
     example: 12
@@ -53,7 +60,7 @@ files:
     example: 90
     reason: the slow tier of MIDI out's first-note timing (tagged :slow, SLOW=1 only), its own file so the everyday file keeps its budget; 120 fresh JACK outputs, each paced by the dummy JACK server in real time (about 0.35 s of wall clock each, which a faster machine doesn't shorten); 42.6 s alone at load about 2.5 on the 7950X container (midi-out-first-note-2, 2026-11-22; 80 outputs took 28.4 s)
   spec/lib/mb/sound/library/variants_sweep_spec.rb:
-    file: 35
+    file: 40
     reason: new with live knobs M1b (every track a container); a variant of every library sound entry made, played, compared, reverted, and printed (108 examples); 24.4 s alone with SLOW=1 and 28.5-29.0 s in two SLOW suites at PARALLEL=12 on the 7950X container against the default 20 (knobs M1a/M1b train, 2026-12-19)
   spec/lib/mb/sound/library/generators_endless_melodic_slow_spec.rb:
     file: 300
@@ -119,7 +126,7 @@ files:
     example: 12
     reason: example raised 10 -> 12 (2026-12-21; 10.06-10.19 s in four runs on the 7950X with live knobs' builds, 10.15 s in train 128's suite).  Before, two real processes (tuner-fixes-1 added the sound screen with --design -q and --type, 9.6 s alone in the Mac container, 2026-11-08); one playing bin/ui_demo.rb's song for 2.5 s after its form warm-up (about 7-10 s in the Mac container since alloc-2's per-track warm-up exercise, 2026-10-25), with the band drawn and measured; 18.99 s at PARALLEL=8 under load against the default 8 x2.33 = 18.6
   spec/lib/mb/sound/session/route_paths_sweep_spec.rb:
-    file: 36
+    file: 42
     example: 11
     reason: the slow tier plays, turns, saves, and loads every shipped instrument and kit (27.2 s in the SLOW suite at PARALLEL=12 on the idle 7950X, 2026-12-21) and, since knobs-exact-route-1, the instruments whose paths end longer ones a second time (about 3 s)
   spec/lib/mb/sound/ui/inspect_presets_spec.rb:
@@ -175,7 +182,7 @@ files:
     example: 125
     reason: raised 120/110 -> 135/125 in the knobs M1a/M1b train (2026-12-19); 120.9 s (example 112.3 s) in its SLOW suite at PARALLEL=12, idle machine, while alone it takes what it did (81.5 s at master-ai 1c7be1429, about 82 s at the train's tip); the slow tier around it grew (containers' lane sweeps), not this file;  the slow tier turns every knob of every shipped effect (84 presets, 686 knobs) toward both ends as a track insert, rendering the effect once per turn; one example per family, the torn woofer family's 139 knobs the longest (73.9 s); 81.4 s for the file alone with SLOW=1 and 87.2 s in the SLOW suite at PARALLEL=12 on the 7950X container (example 78.9 s) against the defaults of 20 and 8; the everyday run turns one preset per family (about 14 s on the Mac) (merge train 80, 2026-12-13)
   spec/lib/mb/sound/arrangement/track_knobs_spec.rb:
-    file: 64
+    file: 76
     reason: the slow tier plays every shipped instrument preset (41) and genre patch twice, with its params as numbers and as track knobs, building each patch twice per run (about 0.2 s a build for an SQ-80 or FM preset); 47.7-57.8 s in the Mac container's spec:full at PARALLEL=8 in the 2026-10-31 and 2026-11-01 batches since library-2's preset and genre knobs, up to 28.6 reference seconds at the idle calibration x2.02 (fix-batch-1101); take-friction-2's slow-tier sweep keeping every shipped instrument's and kit's knobs "given again and called from a block" grew it to 46.6 s alone with SLOW=1 at load about 4 (287 examples) and 51.6 s in the SLOW suite under 2.61 cores of other work on the 7950X container, against the old 32 (merge train 85, 2026-12-14); the everyday run keeps 5
   spec/bin/songs/generative_steer_spec.rb:
     example: 10
@@ -195,3 +202,15 @@ files:
   spec/lib/mb/sound/surface/sync_switch_jack_spec.rb:
     example: 14
     reason: new in knobs fix round 2 (04a1d3f46); a fake BCF2000 on the JACK dummy sweeps the init voice's sync fader with 8.5 s of wall-clock settles by design (1.5 s proving a rest makes no turn, and twice 3.5 s for a rebuild that waits for the next 2 s bar at 120 BPM to land) plus the JACK client and two builds; 11.1 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 11.6 s twice alone in the Mac container (wall clock, so it doesn't scale with the host)
+  spec/lib/mb/sound/session/cable_oversample_spec.rb:
+    file: 42
+    reason: live cables inside `.oversample`, wired, unwired, undone, and run again at two rates, each case a session of its own (32.0 s alone with SLOW=1 on the 7950X, 33-38 in the suite, trains 148-153, 2026-12-23)
+  spec/lib/mb/sound/session/carry_rate_spec.rb:
+    file: 46
+    reason: a track run again with `.oversample` put around part of its voice or taken away, for each kind of voice and rate (34.8 s alone with SLOW=1 on the 7950X, 38-40 in the suite, trains 148-153, 2026-12-23)
+  spec/bin/sound_exit_termios_spec.rb:
+    file: 25
+    reason: starts the console and ends it in every way it can end, one process each (20.8-21.1 s in the suite, trains 151-153, 2026-12-23)
+  spec/bin/sound_short_play_spec.rb:
+    example: 10
+    reason: a console process from its start to the prompt after a very short sound (8.1 s in train 153, 2026-12-23)

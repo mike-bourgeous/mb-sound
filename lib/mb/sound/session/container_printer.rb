@@ -2,6 +2,18 @@ module MB
   module Sound
     class Session
       class Container
+        # What #to_ruby has printed so far: the knobs whose values its calls
+        # hold (+in_place+), and those the calls have no place for
+        # (+unplaced+; #unplaced_lines).
+        class Printed
+          attr_reader :in_place, :unplaced
+
+          def initialize
+            @in_place = Set.new.compare_by_identity
+            @unplaced = []
+          end
+        end
+
         # The code of this container's sound with its values in place (live
         # knobs M1a: `ruby :lead`, "its code: paste it into your file, run
         # it"): a designed track as the `track` block that defines it again,
@@ -14,6 +26,7 @@ module MB
         # every value as it plays now.  Returns the text, or nil when the
         # sound isn't playing or built.
         def to_ruby
+          @printed = Printed.new
           nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
           return nil if nodes.nil? || Array(nodes).empty?
           nodes = Array(nodes)
@@ -38,16 +51,23 @@ module MB
           src ||= call.receiver if call && !call.receiver.nil? && !call.receiver.is_a?(MB::Sound::Synth)
           inputs = src ? { midi: src } : {}
 
-          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values))
+          cables = cable_rows(knobs)
+          wires = wire_text(cables)
+          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs.merge(wires.inputs), knob_nodes: knob_nodes, values: method(:print_values))
           body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
-          lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k))}" } + body
+          follows = follow_lines
+          wires.settle(body, taken: [*panel.map(&leaf), 'midi', 'clip'])
+          lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k), cables, wires)}" } + body
           # (a muted cable on the panel too: code has no muted cable, so
           # its wire and mute lines follow the block; and a panel knob's
           # member cables, which need the voice's own source the panel
           # lines above the voice can't name)
-          wires = knobs.flat_map { |k| k.cables.select { |cb| !panel.include?(k) || cb.muted? || cb.member? }.flat_map { |cb| cable_lines(k, cb) } }
-          ["track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
-           *lines.map { |l| "  #{l}" }, 'end', *wires, *follow_lines].join("\n")
+          around = panel.flat_map { |k| k.cables.select { |cb| written_around?(cb, cables, wires) } }
+          wired = wires.lines(cables.printed(wires, follows, except: around))
+          wires.named([*wires.variables, "track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
+                       *lines.map { |l| "  #{l}" }, 'end', *wired, *unplaced_lines, *follows]).join("\n")
+        ensure
+          @printed = nil
         end
 
         # A section of this sound (+rel+, :"filter" or :"lp4[1]") as the
@@ -60,8 +80,9 @@ module MB
           return nil if list.empty?
 
           turns = list.map { |e| "turn #{Name.join(@name, e.path).inspect}, #{e.knob.typed_text}" }
-          wires = list.flat_map { |e| e.knob.cables.flat_map { |cb| cable_lines(e.knob, cb) } }
-          [*turns, *wires].join("\n")
+          cables = cable_rows(list.map(&:knob))
+          wires = wire_text(cables).settle
+          [*turns, *wires.variables, *wires.lines(cables.printed(wires, turns))].join("\n")
         end
 
         # A RubyWriter +values:+ hook printing this container's cells at
@@ -82,14 +103,46 @@ module MB
         # that make them.  Statements before the graph's last expression
         # (its local variables) come first, as the console takes them.
         def player_ruby(root)
-          writer = GraphNode::Recipe::RubyWriter.new(root, values: method(:print_values))
-          body = writer.to_s.lines(chomp: true)
+          cables = cable_rows(knobs)
+          wires = wire_text(cables)
+          writer = GraphNode::Recipe::RubyWriter.new(root, inputs: wires.inputs, values: method(:print_values))
+          body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
           # (the last expression starts on the last line at the left edge
           # that doesn't close a block)
           start = body.rindex { |l| l.match?(/\A[^\s#})\]]/) && !l.start_with?('end') } || 0
           body[start] = "bg #{@name.inspect}, #{body[start]}"
-          wires = knobs.flat_map { |k| k.cables.flat_map { |cb| cable_lines(k, cb) } }
-          [*body, *wires, *follow_lines].join("\n")
+          follows = follow_lines
+          wires.settle(body)
+          wires.named([*wires.variables, *body, *wires.lines(cables.printed(wires, follows)), *unplaced_lines, *follows]).join("\n")
+        end
+
+        # The `turn` lines of values the printed calls have no place for
+        # (#print_values_of), and of turned cells whose nodes a call made
+        # inside its own (a stereo lp4's filters, `saw.adsr(...)`'s
+        # envelope), which the writer never prints by themselves; a
+        # following knob has its own line.
+        def unplaced_lines
+          inside = knobs.select { |k|
+            c = k.cell
+            c&.container.equal?(self) && c.literal? && !@printed.in_place.include?(k) && c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric) && !same?(k.latest_value, c.written)
+          }
+          (@printed.unplaced | inside).reject(&:follow_source).map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
+        end
+
+        # The live cables of +list+ (knobs) as rows to print.
+        def cable_rows(list)
+          CableRows.new(list.flat_map { |k| k.cables.map { |cb| [k, cb, cb.muted?] } })
+        end
+
+        # The printer of +cables+ (CableRows) for code to paste.
+        def wire_text(cables)
+          WireText.new(cables.rows) { |node, named| GraphNode::Recipe::RubyWriter.new(node, inputs: named) }
+        end
+
+        # True for a panel knob's cable that code can write around the
+        # param (see #param_text).
+        def written_around?(cb, cables, wires)
+          !cb.muted? && !cb.member? && wires.printable?(cables.of(cb))
         end
 
         # The `turn` lines of this container's knobs that follow a node
@@ -134,7 +187,7 @@ module MB
         # `param(:cutoff, (20.0..20000.0).at(900.0), description: "...")`
         # for panel knob +k+ at its value now, around which its live cables
         # move it (`lfo.around(param(...), 1.oct)`).
-        def param_text(k, leaf)
+        def param_text(k, leaf, cables, wires)
           p = k.spec.param
           # (a following panel knob: its definition, the follow a `turn`
           # line after the block; #follow_lines)
@@ -143,39 +196,9 @@ module MB
           # its value as an Integer too: (0..1).at(1))
           r = p.range
           v = v.round if v.is_a?(Float) && v == v.round && r.is_a?(Range) && [r.begin, r.end].compact.all?(Integer)
-          decl = p.with(name: leaf.to_sym, default: p.typed(v))
+          decl = p.with(name: leaf.to_sym, range: p.range_holding(p.typed(v)), default: p.typed(v))
           text = decl.to_ruby.sub(/\Aparam /, 'param(') + ')'
-          k.cables.reject { |cb| cb.muted? || cb.member? }.reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
-        end
-
-        # A live cable on an inner cell as the `wire` line that makes it.
-        def wire_text(k, cb)
-          "wire #{k.name.inspect}, #{source_text(cb)}, #{amount_text(cb)}"
-        end
-
-        # A live cable's lines: its `wire` line, and a muted one's `mute`
-        # line after it (live knobs M4; `wire ..., on: false` would read as
-        # `wire`'s launch point).
-        def cable_lines(k, cb)
-          return [wire_text(k, cb)] unless cb.muted?
-
-          [wire_text(k, cb), "mute #{Name.join(k.name, cb.name).inspect}"]
-        end
-
-        def source_text(cb)
-          return cb.source_text if cb.respond_to?(:source_text) # (a member cable's source by name: :velocity)
-
-          GraphNode::Recipe::RubyWriter.new(GraphNode.climb_tee_tree(cb.source)).to_s.lines(chomp: true).drop_while { |l| l.start_with?('#') }.join(' ')
-        end
-
-        def amount_text(cb)
-          v = cb.amount_value
-          n = MB::Sound::RubyValue.number(v)
-          case cb.curve
-          when :pitch then "#{n}.oct"
-          when :db then "#{n}.db"
-          else n
-          end
+          k.cables.select { |cb| written_around?(cb, cables, wires) }.reduce(text) { |t, cb| wires.around(cables.of(cb), t) }
         end
 
         # The recorded call +c+ of +o+ with this container's cells' values
@@ -224,7 +247,23 @@ module MB
           o.declared.each_value do |d|
             next if d.option?
             v = print_value(o, d.name) or next
-            place = d.place
+            # (a filter object given whole holds its settings itself)
+            place = args.first.is_a?(MB::Sound::Filter) ? nil : d.place_in(c.name)
+            if place.nil?
+              # (this call has no place for it: `filter(:lp4, ...)`'s drive)
+              next placed!(o, d.name, v, v) if same?(v, o.cell_of(d.name).cell.written)
+              @printed&.unplaced&.push(o.cell_of(d.name))
+              next
+            end
+            other, meant = d.instead_of
+            if other && kwargs.key?(other) && !kwargs.key?(place)
+              # (the code said it another way, lp4's `quality: 3`: it stands
+              # until the value changes)
+              next placed!(o, d.name, v, v) if same?(v, meant.(o, kwargs[other]))
+              kwargs.delete(other)
+            end
+            # (`amp_env(release: 0.5)`: where the code gave it)
+            place = d.name if place.is_a?(Integer) && kwargs.key?(d.name)
             if place.is_a?(Integer)
               if args.length > place
                 next placed!(o, d.name, v, v) if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
@@ -233,7 +272,7 @@ module MB
               else
                 default = d.param_for(o).default
                 next if default.nil?
-                next placed!(o, d.name, v, v) if same?(v, MB::Sound::Param.magnitude(default).to_f)
+                next placed!(o, d.name, v, v) if left_out?(o, d, v, default)
                 args.fill(nil, args.length...place)
                 args[place] = typed(v, nil, o, d)
                 placed!(o, d.name, v, args[place])
@@ -245,7 +284,7 @@ module MB
                 placed!(o, d.name, v, kwargs[place])
               else
                 default = d.param_for(o).default
-                next placed!(o, d.name, v, v) if !default.nil? && same?(v, MB::Sound::Param.magnitude(default).to_f)
+                next placed!(o, d.name, v, v) if left_out?(o, d, v, default)
                 kwargs[place] = typed(v, nil, o, d)
                 placed!(o, d.name, v, kwargs[place])
               end
@@ -254,6 +293,13 @@ module MB
           end
           c = c.dup.tap { |d| d.args = args; d.kwargs = kwargs } if changed
           lone_level(o, c)
+        end
+
+        # True if a call that doesn't give +o+'s parameter +d+ needn't for it
+        # to be +v+: its declared +default+, and what the code made of it
+        # (a call's own default can be another: acid_env's attack).
+        def left_out?(o, d, v, default)
+          !default.nil? && same?(v, MB::Sound::Param.magnitude(default).to_f) && same?(v, o.cell_of(d.name).cell.written)
         end
 
         # Call +c+ of a node whose audio input is a strip of one wire (a
@@ -311,6 +357,7 @@ module MB
           slot = n.instance_variable_get(:@slot_cells)&.[](name)
           if slot
             k, f, exposed, w = slot
+            @printed&.in_place&.add(k)
             return nil unless k.cell&.container.equal?(self) || k.cell.nil?
             v = (@defined || k.follow_source) && k.cell ? k.cell.defined : k.latest_value
             return nil unless v.is_a?(Numeric)
@@ -442,6 +489,7 @@ module MB
           k = o.cell_of(name) or return nil
           c = k.cell
           return nil unless c&.container.equal?(self) && c.kind != :panel
+          @printed&.in_place&.add(k)
           # (a knob following a node prints its definition here and the
           # follow as a `turn` line after the code: #follow_lines)
           return k.latest_value unless @defined || k.follow_source

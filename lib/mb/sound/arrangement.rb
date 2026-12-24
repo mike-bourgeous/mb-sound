@@ -661,8 +661,9 @@ module MB
           # before (there, a stop, so a later `resume` warned)
           @session.command("track #{name.inspect} redefined") {
             # (not playing: the knobs take their values now)
-            landings.each { |k, v| @session.turn_with_sound(k, v, build: true) unless v == k.value }
-            cells&.reset!&.land(@session)
+            back = leave_comparing(cells)
+            landings.each { |k, v| @session.turn_with_sound(k, v, build: true) unless !back.include?(k) && v == GraphNode::Knob.as_edited { k.value } }
+            cells&.reset!(back)&.land(@session)
             # (dropped first: the re-run forgets the routes of the knobs
             # that went)
             drop_track_knobs(name, unread, fresh)
@@ -880,16 +881,26 @@ module MB
       # turns its cells to the new numbers there too (Container#reset!).
       def change_instrument(tr, entry, before, landings = {}, carry: false, unread: [], fresh: [], cells: nil, sound: nil)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
+          back = leave_comparing(cells)
           c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: carry, spill: true)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
-          landings.each { |k, v| @session.turn_with_sound(k, v, time, build: true) unless v == (@session.landing_turn(k)&.first || k.value) }
-          cells&.reset!&.land(@session, time)
+          landings.each { |k, v| @session.turn_with_sound(k, v, time, build: true) unless !back.include?(k) && v == TrackKnobs.standing_value(k) }
+          cells&.reset!(back)&.land(@session, time)
           drop_track_knobs(tr.name, unread, fresh)
           yield if block_given?
           @session.note_undo_extra(self, before, undo_state)
           sound_change(tr.name, sound)
         }
       end
+
+      # Ends COMPARE on the track whose Container is +cells+ (nil: the same
+      # instrument, which keeps it) for a new instrument: its edits play again
+      # until that lands, and undo brings them back.  A save's own entry is the
+      # same sound.  Returns the knobs put back.
+      def leave_comparing(cells)
+        cells.nil? || cells.same_sound? ? [] : @session.end_comparing(cells, cells.knobs)
+      end
+      private :leave_comparing
 
       # Notes in the running command that track +name+'s sound changed:
       # +sound+ is its container's state before it

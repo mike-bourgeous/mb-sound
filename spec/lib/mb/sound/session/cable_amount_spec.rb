@@ -96,11 +96,13 @@ RSpec.describe('the amount a live cable is wired with', :aggregate_failures) do
     end
   end
 
-  it 'stays when a second cable of its name is refused' do
+  # (the second was refused at its bar)
+  it 'stays when a second cable of its source lands beside it' do
     s, = play({ 5 => proc { at_bar(1.25r) { wire path, :velocity, 0.5.oct; wire path, :velocity, 1.oct } } }, count: 10)
-    expect { 200.times { s.process_buffer } }.to output(/has a cable named :velocity already/).to_stderr
-    expect(s.knob_named(path).cables.length).to eq(1)
+    200.times { s.process_buffer }
+    expect(s.knob_named(path).cables.map(&:name)).to eq(%i[velocity velocity[1]])
     expect(value(s, amount)).to be_within(1e-9).of(0.5)
+    expect(value(s, :"#{path}/velocity[1].amount")).to be_within(1e-9).of(1)
   end
 
   it 'is the new one for a cable every voice shares' do

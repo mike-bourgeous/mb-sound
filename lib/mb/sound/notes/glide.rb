@@ -103,7 +103,7 @@ module MB
         # Declared parameters (live knobs M1a; GraphNode::Declared): the
         # glide time in seconds (nil for :gm and :length glides: no cell).
         include GraphNode::Declared
-        param :time, -> { (0.0.seconds..2.0.seconds).at(0.05.seconds) }, role: :time, place: 0, clamp: false,
+        param :time, -> { (0.0.seconds..2.0.seconds).at(0.05.seconds) }, role: :time, place: { glide: 0, nil => nil }, clamp: false,
           description: 'Glide time between notes',
           read: -> { @time_node || @seconds },
           write: ->(n) {
@@ -211,6 +211,17 @@ module MB
 
         def sources
           @time_node ? { stream: @stream, time: @time_node } : super
+        end
+
+        # Keeps the place in a glide in progress.
+        def sample_rate=(rate)
+          old = @sample_rate
+          super
+          if @gliding && old != @sample_rate
+            @position = (@position * @sample_rate / old).round
+            @length = (@length * @sample_rate / old).round
+          end
+          self
         end
 
         private

@@ -53,7 +53,7 @@ module RelationFuzz
     # fix-batch23, seed 776870 (:plan_exact, :plan_fast): the sum's ended
     # summand rebuilt the installation while the lane group of the
     # product's two channels ran, and the regrouped channels computed
-    # their block again (LaneGroup#hand_off_block)
+    # their block again
     '((110.hz.saw.at(0.5).until(0.011) + 110.hz.triangle.at(0.2)) * (110.hz.saw.at(0.5) * 110.hz.saw.at(0.5).pan(-0.107)))',
     # fuzz-meta-roundtrip-1, seed 811782 (:meta): the metadata this code
     # draws puts { options: false } on the sum and on a limiter channel

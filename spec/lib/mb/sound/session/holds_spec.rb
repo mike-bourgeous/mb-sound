@@ -123,4 +123,33 @@ RSpec.describe(MB::Sound::Session::Holds, :aggregate_failures) do
       expect(MB::Sound::GraphNode.method_defined?(n)).to eq(false), "#{n} is a GraphNode method"
     end
   end
+
+  # (a muted player sleeps with the launched clip waiting, and a rebuild
+  # carried nothing from it: the old clip came back at the unmute)
+  it 'keeps a clip launched on a muted or held track through a rebuild there' do
+    start = ['track(:x, seq(C2).n1.loop) { |c| c.number }', 'bg :x']
+    d2, g2 = MB::Sound::D2.number, MB::Sound::G2.number
+    changes = {
+      'fx :x, ->(s) { s * 2 }, on: :now' => d2 * 2,
+      'track(:x) { |c| c.number * 3 }' => d2 * 3,
+      # (its own clip wins, as on a track that plays)
+      'fx :x, ->(s) { s * 2 }, on: :now; bg :x, seq(G2).n1.loop, on: :now' => g2 * 2,
+    }
+    [%w[mute unmute], %w[hold unhold], [nil, nil]].product(changes.to_a).each do |(off, on), (line, value)|
+      lines = { 0 => start, 9600 => ["#{off} :x"], 19_200 => ['bg :x, seq(D2).n1.loop, on: :now'], 28_800 => [line], 192_000 => ["#{on} :x"] }
+      lines = lines.except(9600, 192_000) unless off
+      out = perform(new_session, lines, 288_000)
+      expect(out[-1]).to be_within(1e-3).of(value), "#{off || 'playing'}, #{line}: #{out[-1]}, not #{value}"
+    end
+  end
+
+  it 'gives a muted track retyped with another clip what a playing one gets' do
+    line = 'track(:x, seq(G2).n1.loop) { |c| c.number * 2 }'
+    ends = [nil, 'mute'].map { |off|
+      lines = { 0 => ['track(:x, seq(C2).n1.loop) { |c| c.number }', 'bg :x'], 28_800 => [line] }
+      lines.update(9600 => ['mute :x'], 192_000 => ['unmute :x']) if off
+      perform(new_session, lines, 288_000)[-1]
+    }
+    expect(ends.uniq.length).to eq(1), ends.inspect
+  end
 end

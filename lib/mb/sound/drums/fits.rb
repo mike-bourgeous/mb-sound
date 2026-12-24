@@ -33,7 +33,7 @@ module MB
               body = h.body(h.tune, decay: h.decay, sweep: h.punch * 5, sweep_time: 0.08, drop: h.drop, drop_time: 0.037723)
               drive = Drums.exp2(h.drive * 2)
               punch = (body * drive).softclip(0.205115, 1.0) * (1.25 / (1 + 0.25 * drive))
-              tick = Drums.scale(h.noise(decay: 0.035986, highpass: 482.059, lowpass: 4882.476), h.tick)
+              tick = Drums.layer(h.tick) { h.noise(decay: 0.035986, highpass: 482.059, lowpass: 4882.476) }
               h.mix(punch, h.click(h.attack * 0.9, tone: 0.090532), tick)
             end
           end

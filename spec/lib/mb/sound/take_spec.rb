@@ -1150,6 +1150,54 @@ RSpec.describe(MB::Sound::Take) do
     take.stop_autosave(save: false)
   end
 
+  # (dropouts-real-1: an evening's take has 19 000 MIDI rows, and writing
+  # them all again every minute stopped the render thread each time)
+  it 'writes only what was played since the last save, with the same text as writing it all' do
+    log = session.instance_variable_get(:@midi_log)
+    played = ->(from, n) { n.times { |i| log << [i.even? ? nil : 'keys', 0, Rational(from + i, 375), [176, 1, i % 128]] } }
+    steps = [[0, 0.25], [1024, 0.5]].freeze
+    gestures = [[:cut, 0, 3/375r, steps]]
+    take.define_singleton_method(:gestures) { gestures }
+    fresh = -> { MB::Sound::Take.new(session: session).tap { |t| t.instance_variable_set(:@midi_from, 0); t.instance_variable_set(:@start, take.start); t.define_singleton_method(:gestures) { gestures } }.to_ruby }
+
+    played.(0, 10)
+    first = take.to_ruby
+    expect(first).to eq(fresh.call)
+    expect(first).to include("r.midi [\n    [0, 0r, [176, 1, 0]],", '], input: "keys"', '[:cut, 0, 1/125r, [[0, 0.25], [1024, 0.5]]],')
+
+    played.(10, 2000)
+    gestures << [:cut, 0, 5/375r, [[0, 0.5], [512, 0.75]].freeze]
+    expect(take.to_ruby).to eq(fresh.call)
+    expect(take.to_ruby.scan('[176, 1,').length).to eq(2010)
+
+    count = -> { a = GC.stat(:total_allocated_objects); take.to_ruby; GC.stat(:total_allocated_objects) - a }
+    before = count.call
+    log.concat(Array.new(10) { [nil, 0, 7r, [176, 1, 0]] })
+    expect(count.call).to be < before + 400 # (10 rows, not 2020: about 11 objects a row)
+  end
+
+  it 'keeps every row when a save is cut off partway, and starts over for another session' do
+    log = session.instance_variable_get(:@midi_log)
+    row = ->(i) { [nil, 0, Rational(i, 375), [176, 1, i % 128]] }
+    take # (it starts before the first row)
+    log.concat(Array.new(50, &row))
+    take.to_ruby
+    log.concat(Array.new(50) { |i| row.(50 + i) })
+    n = 0
+    allow(take).to receive(:ruby_value).and_wrap_original { |m, v| raise Interrupt if v.is_a?(Rational) && (n += 1) == 30; m.call(v) }
+    expect { take.to_ruby }.to raise_error(Interrupt)
+    positions = ->(t) { t.to_ruby.scan(/^    \[0, (\S+)r, \[176/).map { |(p)| Rational(p) } }
+    expect(positions.(take)).to eq(Array.new(100) { |i| Rational(i, 375) })
+
+    other = MB::Sound::Session.new(output: null_output, transport: MB::Sound::Sequence::Transport.new, channels: 2, buffer_size: 800, realtime: false)
+    other.instance_variable_get(:@midi_log) << row.(7)
+    take.instance_variable_set(:@midi_from, 0)
+    take.instance_variable_set(:@session, other)
+    expect(positions.(take)).to eq([7/375r])
+  ensure
+    other&.close
+  end
+
   it 'gives the user data directory per platform' do
     ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
     expect(described_class.data_dir).to end_with('mb-sound/takes')
