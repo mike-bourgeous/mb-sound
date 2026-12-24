@@ -1,5 +1,7 @@
 require 'fileutils'
 
+require_relative '../../../../support/graph_sweep'
+
 RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
   # Direct convolution in double precision (the reference).
   def direct(x, h)
@@ -342,6 +344,28 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
   end
 
   describe 'node behavior' do
+    # (nan-guard-1: one bad sample was silence for the impulse's length)
+    it 'lets a bad number through where it came in, and nowhere after' do
+      ir = Numo::SFloat.zeros(24000)
+      ir[0] = 1
+      ir[23999] = 0.5
+      [Float::NAN, Float::INFINITY].each do |value|
+        run = ->(v) do
+          input = 220.hz.saw.at(0.3) + GraphSweep::BadNumber.new(v, at: 1000)
+          node = input.convolve(ir)
+          Numo::SFloat.hstack(Array.new(40) { node.sample(800).dup })
+        end
+        out = run.(value)
+        clean = run.(0.0)
+        expect(out.isfinite.where2[1].to_a).to eq([1000])
+        out[1000] = 0
+        clean[1000] = 0
+        # (the bad sample itself reads as 0: its echo is missing)
+        out[24999] = clean[24999]
+        expect((out - clean).abs.max).to be < 1e-6
+      end
+    end
+
     it 'may sleep once its input has been silent for the impulse length' do
       h = impulse(900, 13) # (longer than a brief? one)
       conv = input(noise(200, 14).concatenate(Numo::SFloat.zeros(3000))).convolve(h, wet: 1)

@@ -77,6 +77,7 @@ A NaN or an infinity in a node's input must not stay in the node.  A kernel take
 - A NaN (or -Infinity) in an SVF's or filter bank's cutoff, quality, or gain comes out as NaN (`mb_svf_at_least`), so the track is silent for the block and named; clamped to the lowest settings instead (1 Hz, quality 1e-10), it turned the energy in the filter's states into a peak of 2700.  Biquads and four-poles read a NaN cutoff as 1 Hz (a biquad then peaks up to 5 times its usual level at quality 0.9, a four-pole no louder than before), and a loop's pitch track measures a bad SVF at its lowest settings, since its own state is carried.
 - The SVF, four-poles, phasers, and frequency shifters also flush such states on their 800-sample grid (filters.md, "Denormal flushing"), within a buffer.
 - Nodes whose Ruby arithmetic raises on such a number (`Float#floor`, a table index) read their input through `Finite.clean`: `SpeakerCone`, `SignalEvents::Detector`, the four-pole's tuning tables.
+- `Convolver` gives its engine 0 for a bad sample, which would come back for the impulse's length, and puts NaN out where it came in, so the track is still silent for that block and named.
 - A mirror that runs a loop one sample at a time (`Plan::Loop`'s) lets go of a bad number a sample later instead of at the next buffer, so `:check` mode can report a mismatch there after one.
 
 The graph sweep gives every node class one NaN and one infinity (testing.md).  What a track, bus, or master chain that makes them plays, and what is said: arrangement.md, "Bad numbers in a track".
