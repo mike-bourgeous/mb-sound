@@ -186,7 +186,7 @@ module MB::Sound
     # settles onto the fret instead of jumping)
     glide_time = hammer ? hammer_glide : glide
     glide_time = glide_time.to_f if glide_time.is_a?(MB::Sound::Length)
-    freq = glide_time > 0 ? v.hz.glide(glide_time, legato: true).freq : v.freq
+    freq = glide_time > 0 ? v.hz.glide(glide_time, legato: hammer ? :overlap : true).freq : v.freq
     period = glide_time > 0 ? 1 / freq : v.period
 
     # How much of the clean voice (0 = bright, 1 = clean): a number, or a

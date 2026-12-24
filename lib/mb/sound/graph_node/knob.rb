@@ -1587,6 +1587,18 @@ module MB
           self
         end
 
+        # Holds +value+, forgetting what it held and what waits: a knob taken up
+        # again that nothing reads (a send that comes back).
+        def restart(value)
+          @lock.synchronize {
+            @pending.clear
+            @value = @spec.clamp(value).to_f
+            @segment = Hold.new(@next_frame, @value)
+            wake
+          }
+          self
+        end
+
         # Jumps to +value+ on frame +frame+ (gliding over the Spec's +smooth+
         # seconds unless +smooth+ is given; 0 for an exact jump).  The value
         # is limited to the range.  Returns self.

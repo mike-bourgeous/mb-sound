@@ -125,6 +125,11 @@ module MB
 
           time = start_time ? start_time.to_r : launch_time(point, chain.timeline_nodes)
           c = change(:bus, name, time, data: { description: chain.description, fade: fade, to: to || :master }, graph: chain.chain_graph) { |t|
+            # (an `unbus` in the same block took the one there was)
+            if bus_entry(name)
+              @names.claim(name, :bus) if @names.kind(name).nil?
+              @mutex.synchronize { @bus_defs[name] = [block, to || :master, description].freeze }
+            end
             start_bus_chain(name, chain, block, t)
             land_rows(plan, t) # (its new destination with its new chain)
           }
@@ -1578,10 +1583,13 @@ module MB
 
         # Hands a chain built by #bus to bus +name+ (applied by the change
         # queue), like Master#start_master.
-        def start_bus_chain(name, chain, block, time)
+        #
+        # +fresh+: the bus has no input before it, so nothing passes through it
+        # until this chain plays.
+        def start_bus_chain(name, chain, block, time, fresh: false)
           @mutex.synchronize {
             b = @buses[name] or raise "No bus #{name.inspect}"
-            if b.chains.none?(&:started)
+            if !fresh && b.chains.none?(&:started)
               b.chains.unshift(build_master(nil, label: name.to_s).tap { |c| start_master_chain(c, @transport.position) })
             end
             b.chains.reject! { |c| !c.started }
@@ -1678,6 +1686,8 @@ module MB
           chain = build_master(state&.block, description: state&.description, label: subject.name.to_s)
           prepare_bus_chain(subject.name, chain)
           change(:bus, subject.name, time, data: { description: state&.description, to: state&.to || :master }, undoes: original.seq, graph: chain.chain_graph) { |t|
+            next unless @mutex.synchronize { @buses.key?(subject.name) } # (an undone `unbus` that couldn't bring it back)
+
             start_bus_chain(subject.name, chain, state&.block, t)
             land_rows(RoutePlan.new(name: subject.name, to: state&.to), t)
           }

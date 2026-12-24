@@ -91,7 +91,101 @@ RSpec.describe(MB::Sound::Session::BusRemoval, :aggregate_failures) do
     expect(outs[0]).to eq(outs[1])
     after = outs[0][8000..].to_a
     expect(after.each_cons(2).map { |a, b| (a - b).abs }.max).to be < 0.05
-    expect(after[400..].uniq).to eq([1.0]) # (no echo rings on)
+    expect(after[480..].uniq).to eq([1.0]) # (no echo rings on)
+  end
+
+  # (the review: a line landing on a buffer's first frame stepped from the full
+  # send to nothing, and its undo played the send dry for a buffer)
+  it 'glides on a held signal too, over a send, a main out, and the undo, at any buffer size' do
+    lines = {
+      unfeed: ->(s) { s.unfeed(:pad, :echo) }, unbus: ->(s) { s.unbus(:echo) }, main: ->(s) { s.unbus(:out) }, mute: ->(s) { s.send_on(:'pad>echo', false) },
+    }
+    lines.each do |what, go|
+      outs = [128, 367, 800].map do |size|
+        s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, buffer_size: size, realtime: false, raise_errors: true,
+                                   transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+        s.bus(:echo) { |x| x * 0.5 }
+        s.bus(:out) { |x| x * 1 }
+        what == :main ? s.add(0.5.constant, name: :pad, to: :out) : s.add(0.5.constant, name: :pad, send: { echo: 1.0 })
+        rest = what == :main ? 0.5 : 0.75
+        play = ->(n) { SpecBuffers.join((n / size).ceil.times.map { s.process_buffer(size)[0].dup }) }
+        play.(4800)
+        go.(s)
+        data = [play.(9600.0)]
+        s.undo unless what == :mute
+        data << play.(120_000.0) unless what == :mute
+        [*data.map(&:to_a), rest].then { |list| what == :mute ? [list[0], nil, rest] : list }
+      ensure
+        s&.close
+      end
+      outs.each do |gone, back, rest|
+        expect(gone.last).to be_within(1e-5).of(0.5), "#{what}: #{gone.last}"
+        expect(gone.minmax).to match([be >= (what == :main ? 0.49 : 0.4999), be <= 0.7501]), "#{what}: #{gone.minmax}"
+        expect(gone.each_cons(2).map { |a, b| (a - b).abs }.max).to be < 0.01, what.to_s
+        next if back.nil?
+
+        expect(back.last).to be_within(1e-5).of(rest), "undo of #{what}: #{back.last}"
+        expect(back.minmax).to match([be >= (what == :main ? 0.49 : 0.4999), be <= 0.7501]), "undo of #{what}: #{back.minmax}"
+        expect(back.each_cons(2).map { |a, b| (a - b).abs }.max).to be < 0.01, "undo of #{what}"
+      end
+    end
+  end
+
+  it 'leaves a set that loads: a bus that played into it is saved playing where it plays, and undone, into it again' do
+    line { bus(:echo) { |x| x * 0.5 }; bus(:pre, to: :echo) { |x| x * 1 } }
+    line { unbus :echo }
+    expect(s.bus_definitions[:pre][1]).to eq(:master)
+    text = MB::Sound::GraphIO.dump(s.arrangement)
+    other = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, realtime: false)
+    expect { MB::Sound::GraphIO.load(text, session: other) }.not_to raise_error
+    other.close
+    line { undo on: :now }
+    run(800)
+    expect(s.bus_definitions[:pre][1]).to eq(:echo)
+  end
+
+  it 'may be followed by a new bus of the name in the same block' do
+    s.add(1.constant, name: :pad)
+    line { bus(:echo) { |x| x * 0.5 }; feed :pad, :echo, 1.0 }
+    run(1600)
+    line { at_bar(2) { unbus :echo; bus(:echo) { |x| x * 3 }; feed :pad, :echo, 1.0 } }
+    expect(last(run(96000 * 2))).to eq(4.0)
+    expect([s.bus_names, s.bus_definitions.keys, s.names.kind(:echo)]).to eq([[:echo], [:echo], :bus])
+  end
+
+  it 'takes out a bus that an undo is about to bring back, and undo puts a waiting line as it was' do
+    s.add(1.constant, name: :pad)
+    line { bus(:echo) { |x| x * 0.5 }; feed :pad, :echo, 1.0 }
+    run(1600)
+    line { unbus :echo; undo; unbus :echo }
+    expect(last(run(96000 + 4800))).to eq(1.0)
+    expect(s.bus_names).to eq([])
+    line { undo on: :now }
+    expect(last(run(4800))).to eq(1.5)
+
+    s.route(:pad, to: :echo, start_time: 3r)
+    line { unbus :echo; undo on: :now }
+    run(96000 * 3)
+    expect(s.routes[:pad][:to]).to eq(:echo)
+  end
+
+  it 'is refused while a scene names it or a send into it, and takes the controllers of its sends' do
+    line { bus(:echo) { |x| x * 0.5 }; track(:pad, send: { echo: 0.5 }) { |c| c.tone.sine } }
+    line { assign :'pad>echo', cc: 20 }
+    line { scene :a, 'pad>echo': -3.db }
+    [proc { unbus :echo }, proc { unfeed :pad }].each { |go| expect { line(&go) }.to raise_error(ArgumentError, /scene :a gives it a value; take it out/) }
+    expect(s.bus_names).to eq([:echo])
+    s.arrangement.scenes.each_key { |n| s.arrangement.instance_variable_get(:@scenes).delete(n) }
+    line { unbus :echo }
+    expect(s.controls.bindings).to eq([])
+    line { undo on: :now }
+    expect(s.controls.bindings.map(&:target)).to eq([:'pad>echo'])
+  end
+
+  it 'says so where something else took the name before the undo' do
+    line { bus(:echo) { |x| x * 0.5 }; unbus :echo }
+    s.names.claim(:echo, :knob)
+    expect { s.undo(on: :now) }.to output(/undo: bus :echo can't come back while a knob has its name/).to_stderr
   end
 
   it "takes the bus's mute and solo with it, and a new bus of the name starts from its own" do
