@@ -68,7 +68,9 @@ module MB
         # held note's pitch swings goes with depth times rate: about 12 cents
         # with :chorus, 70 with :seasick (the maintainer swapped the two
         # swings by ear, 2026-12-23; until then :chorus was 2 ms at 1.5 Hz
-        # and :seasick 6 ms at 0.3 Hz, about 65 and 12 cents).
+        # and :seasick 6 ms at 0.3 Hz, about 65 and 12 cents).  In a small
+        # room :seasick is deeper than the shortest lines are long: those
+        # stop at zero delay for part of each swing.
         MODULATION = {
           subtle: { depth: 0.00025, rate: 0.5, shape: :smooth, spread: 0.3 },
           lush: { depth: 0.0008, rate: 0.8, shape: :smooth, spread: 0.3 },
@@ -884,6 +886,7 @@ module MB
         #             any cut inside the loop.  With a +:shift:+ use it with
         #             +:low_cut:+, since the loop turns the little that gets
         #             in into rumble under 45 Hz.  It thins pads and drones.
+        #             Fixed when built, as the other two cuts are.
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
@@ -1023,7 +1026,7 @@ module MB
           @input_cuts = []
           if input_low_cut > 0
             predelayed = predelayed.map.with_index { |u, idx|
-              u.filter(:highpass, cutoff: input_low_cut, quality: INPUT_LOW_CUT_QUALITY).named("Input low cut #{idx}")
+              u.filter(:highpass, cutoff: [input_low_cut, 0.45 * @sample_rate].min, quality: INPUT_LOW_CUT_QUALITY).named("Input low cut #{idx}")
             }
             @input_cuts = predelayed
           end

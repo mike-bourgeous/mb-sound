@@ -610,18 +610,22 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(all.(drums.().reverb(**room, input_low_cut: 150.hz, dry: 0, wet: 1), 125)).to eq(wet)
       expect(all.(drums.().reverb(**room, input_low_cut: true, dry: 1, wet: 0), 800)).to eq(all.(drums.().reverb(**room, dry: 1, wet: 0), 800))
       expect(all.(drums.().reverb(**room, input_low_cut: false), 800)).to eq(all.(drums.().reverb(**room), 800))
+      # (past Nyquist it stops short of it, as low_cut: does)
+      expect(drums.().reverb(:hall, input_low_cut: 30_000, dry: 0).input_cuts[0].sample(800).abs.max).to be_between(1e-4, 0.1)
       expect { drums.().reverb(:hall, input_low_cut: -1) }.to raise_error(ArgumentError, /input_low_cut/)
     end
 
     it 'keeps a kick\'s bass and the loop\'s rumble down with both cuts at every form of shift (reverb-verdicts-1)' do
-      low = ->(lo, hi, **o) {
+      low = ->(**o) {
         kicks = 55.hz.at(0.5).adsr(0.001, 0.2, 0, 0.05, hold: 0.25).and_then(MB::Sound.silence(0.25))
         rev = kicks.reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, dry: 0, wet: 1, extra_time: 3, **o)
-        band_db(Numo::DFloat.cast(SpecBuffers.join(Array.new(150) { rev.sample(800).dup })), lo, hi)
+        x = Numo::DFloat.cast(SpecBuffers.join(Array.new(150) { rev.sample(800).dup }))
+        [band_db(x, 20, 120), band_db(x, 10, 45)]
       }
       [2, -4..4, [1, -3, 2, -4, 3, -1, 4, -2], [2, -2], 15..25, -25..-15].each do |shift|
-        bare = low.(20, 120, shift: shift)
-        expect(low.(20, 120, shift: shift, low_cut: true, input_low_cut: true)).to be < bare - 12, shift.inspect
+        bass, rumble = low.(shift: shift).zip(low.(shift: shift, low_cut: true, input_low_cut: true)).map { |bare, cut| bare - cut }
+        expect(bass).to be > 12, "#{shift.inspect}: #{bass}"
+        expect(rumble).to be > 12, "#{shift.inspect}: #{rumble}"
       end
     end
 
