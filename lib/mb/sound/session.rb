@@ -2023,6 +2023,7 @@ module MB
           carried_from = carry && @players.each_value.find { |p| p.name == name && p.current? && p.heard? && !p.asleep && p.input.equal?(carry.old_input) }
           spiller = nil
           if carried_from
+            carry = carry.landed # (which voices go on: Carry::Voices)
             # (spill-over only where something can't carry: an unfit pair or
             # a kind that starts fresh; voices that changed alone crossfade)
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
