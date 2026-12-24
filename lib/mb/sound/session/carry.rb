@@ -65,18 +65,15 @@ module MB
         # +voices+ are the Voices of synths whose lanes don't go by number:
         # which of their pairs carry is known only where the swap lands
         # (#landed, which puts them with the others and +lanes+, { new Synth
-        # => { old lane => new lane } }, in the Plan it returns).  +ending+ are
-        # [old Synth, new Synth, { old node of a voice that goes on => true }] of
-        # those with fewer voices than notes: the new one plays the others as they
-        # end (Synth#let_go).
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes, :ending) do
+        # => { old lane => new lane } }, in the Plan it returns).
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :handing, :outside, :old_input, :sleepers, :voices, :lanes) do
           # The Plan as the notes that sound now have it; on the swap frame.
           def landed
             return self if voices.empty?
 
             out = {
               pairs: pairs.dup, adopts: adopts.dup, unfit: unfit.dup, synths: synths.dup, stateful: stateful, matched: matched,
-              uncarried: uncarried, left: left, changed: changed, handing: handing.dup, voices: [].freeze, lanes: {}.compare_by_identity, ending: []
+              uncarried: uncarried, left: left, changed: changed, handing: handing.dup, voices: [].freeze, lanes: {}.compare_by_identity
             }
             voices.each { |v| v.land(out) }
             with(**out)
@@ -186,7 +183,7 @@ module MB
           # the old graph to sound on without its line
           multi, adopts = adopts.partition { |o, n| n.is_a?(GraphNode::MultitapDelay) && n.taps.length != o.taps.length }
           unless multi.empty?
-            ok, no = multi.partition { |o, n| outside == 0 && !changes.voice?(n) && plain_taps?(o, old_all) && plain_taps?(n, all) }
+            ok, no = multi.partition { |o, n| outside == 0 && changes.same_channels? && !changes.voice?(n) && (k = plain_taps(o, old_all)) && k == plain_taps(n, all) }
             adopts += ok
             unfit += no
           end
@@ -202,7 +199,7 @@ module MB
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
                    matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] } + forgiven,
                    uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: gone.length, changed: changed, handing: handing.freeze, outside: outside,
-                   old_input: old_input, sleepers: sleepers.freeze, voices: m.voices.freeze, lanes: nil, ending: [].freeze)
+                   old_input: old_input, sleepers: sleepers.freeze, voices: m.voices.freeze, lanes: nil)
         end
 
         # True if old node +node+ has something to ring out with, should no new
@@ -221,15 +218,15 @@ module MB
           fits?(old, new) && !(new.is_a?(GraphNode::MultitapDelay) && old.taps.length != new.taps.length)
         end
 
-        # True if every tap of multitap +node+ is read once, by a plain sum or
-        # mean, in the graph of +nodes+: there one that went can fade out
+        # :sum or :mean if every tap of multitap +node+ is read once, by a plain
+        # one, in the graph of +nodes+, else nil: there one that went can fade out
         # through another's place, and one that stays is as loud as it was.
-        def plain_taps?(node, nodes)
+        def plain_taps(node, nodes)
           readers = nodes.select { |x| !x.equal?(node) && !x.is_a?(GraphNode::NodeOutput) && !x.is_a?(GraphNode::Tee) && x.respond_to?(:sources) && reads(x, node) > 0 }
-          return false unless readers.sum { |x| reads(x, node) } == node.taps.length
+          return nil unless readers.sum { |x| reads(x, node) } == node.taps.length
 
-          return true if readers.length == 1 && readers[0].is_a?(GraphNode::ChannelMixer::Mono)
-          readers.all? { |x| x.is_a?(GraphNode::Mixer) && (x.is_a?(GraphNode::Strip) ? x.levels : x.gains).all? { |g| level_of(g) == 1 } }
+          return :mean if readers.length == 1 && readers[0].is_a?(GraphNode::ChannelMixer::Mono)
+          :sum if readers.all? { |x| x.is_a?(GraphNode::Mixer) && (x.is_a?(GraphNode::Strip) ? x.levels : x.gains).all? { |g| level_of(g) == 1 } }
         end
 
         # What a level is now: a number, or a knob's cell read by a node.
@@ -323,10 +320,9 @@ module MB
             shifts[n.__id__] = shift if shift
           end
           count = 0
-          # (a synth that lets voices go plays only those of the old one)
           plan.pairs.each do |o, n|
             snap = o.plan_snapshot or next
-            fresh = give_back || plan.ending.any? { |_, _, ids| ids.key?(o) } ? n.plan_snapshot : nil
+            fresh = give_back ? n.plan_snapshot : nil
             restore_carried(n, snap, chase: true, rate: o.sample_rate)
             restore_carried(o, fresh, chase: false, rate: n.sample_rate) if fresh
             count += 1
@@ -334,7 +330,6 @@ module MB
           # (adoption: the new node takes the old one's state holders, the
           # old one this one's fresh state; NodeTraits' +carry+)
           adopts.each { |o, n| n.carry_adopt(o) }
-          plan.ending.each { |o, n, _| n.let_go(o, Envelope::CHOKE_TIME) }
           count + plan.adopts.length
         end
 

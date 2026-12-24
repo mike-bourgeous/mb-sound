@@ -27,14 +27,14 @@ RSpec.describe('Session::Carry of voices that changed', :aggregate_failures) do
 
   # Plays patch +from+, then +to+ half a second in, at once.  Returns the mix from 0.1 s
   # before it to 0.1 s after (nil +to+: not typed), and the Session's carry.
-  def landing(from, to)
+  def landing(from, to, clip: HELD_C3)
     MB::Sound.rewind
     MB::Sound.seed(1)
     out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 256)
     s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 256, master_gain: 1)
     MB::Sound::Session.with_context(session: s) {
       MB::Sound.track(:a, q: :now, &from)
-      MB::Sound.bg(:a, HELD_C3, on: :now)
+      MB::Sound.bg(:a, clip, on: :now)
     }
     s.process_buffer while s.frame < 24_000
     at = s.frame
@@ -127,15 +127,32 @@ RSpec.describe('Session::Carry of voices that changed', :aggregate_failures) do
       expect(bend(x, 4700..)).to be < 0.001
     end
 
+    it 'keeps to one reader of the old synth with fewer voices and an effect added in one line' do
+      line = ->(n, fx) { ->(c) { x = c.synth(voices: n, seed: 1) { |v| v.hz.sine * env.(v) }.at(0.1); fx ? x.lp4(3000) : x } }
+      chord = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3, MB::Sound::B3]).n1.loop
+      x, = landing(line.(8, false), line.(2, true), clip: chord)
+      expect(bend(x, 4700..)).to be < 0.002 # (0.2 with two)
+    end
+
+    it 'crosses from complex voices to real ones, and back' do
+      line = ->(k) { ->(c) { c.synth(voices: 2, seed: 1) { |v| (k ? v.hz.complex_sine : v.hz.sine.lp4(900)) * env.(v) }.at(0.25) } }
+      [[true, false], [false, true]].each do |a, b|
+        x, = landing(line.(a), line.(b))
+        expect(x.isnan.count_true).to eq(0)
+        expect(x[-2400..].abs.max).to be > 0.05
+      end
+    end
+
     it 'starts a multitap with other taps empty, the old one ringing out, where its taps have gains or filters of their own' do
       voice = ->(c) { c.synth(voices: 2, seed: 1) { |v| v.hz.sine * env.(v) }.at(0.25) }
       few = ->(c) { a, b = voice.(c).multitap(0.05, 0.1).to_a; a * 0.5 + b }
       {
         gains: [->(c) { a, b, d = voice.(c).multitap(0.05, 0.1, 0.15).to_a; a * 0.5 + b + d * 0.7 }, false],
         filters: [->(c) { voice.(c).multitap(0.05, 0.1, 0.15).to_a.map { |t| t.lp1(2000) }.sum }, false],
+        mean_to_sum: [->(c) { voice.(c).multitap(0.05, 0.1, 0.15).mono }, false],
         plain: [->(c) { voice.(c).multitap(0.05, 0.1, 0.15).to_a.sum }, true]
       }.each do |name, (line, goes_on)|
-        _, carry = landing(goes_on ? ->(c) { voice.(c).multitap(0.05, 0.1).to_a.sum } : few, line)
+        _, carry = landing(goes_on || name == :mean_to_sum ? ->(c) { voice.(c).multitap(0.05, 0.1).to_a.sum } : few, line)
         expect(carry.unfit.empty?).to eq(goes_on), name.to_s
       end
     end

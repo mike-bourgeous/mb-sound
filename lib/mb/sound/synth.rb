@@ -300,8 +300,7 @@ module MB
         @followed = nil # (the @time_frames each lane's were last moved at)
         @handovers = nil # (#follow_handover)
         @rendered_clock = nil
-        @before = nil # (#let_go, #hand_over)
-        @before_cross = false
+        @before = nil # (#hand_over)
         @before_at = @before_length = 0
         @grid_offset = nil
         @zeros = nil
@@ -785,32 +784,17 @@ module MB
         move_handovers(list.select { |node, *| part.pauses?(node) }, stream_time + (pos - @skip_position) / @sample_rate.to_r)
       end
 
-      # Plays Synth +old+, whose notes this one has taken over (Session::Carry),
-      # under its own voices from its next frame on, crossfading to them over
-      # +seconds+.
+      # Plays Synth +old+, whose notes this one has taken over
+      # (Session::Carry.hand_over), under its own voices from its next frame
+      # on, crossfading to them over +seconds+.
       def hand_over(old, seconds)
-        play_before(old, seconds, true)
-      end
-
-      # Plays the voices of Synth +old+ that this one, which goes on for it with
-      # fewer (Session::Carry), has no room for, as they end: fading out over
-      # +seconds+ from its next frame on, beside its own, so what follows hears
-      # one sum (a compressor or a clipper of the old graph's, with nothing else
-      # in it, clicked).
-      def let_go(old, seconds)
-        old.allocator.close_for(seconds)
-        play_before(old, seconds, false)
-      end
-
-      private def play_before(old, seconds, cross)
         old.drop_before
-        @before_cross = cross
         @before = old
         @before_at = 0
         @before_length = MB::M.max((seconds * @sample_rate).round, 1)
       end
 
-      # Ends a #let_go or #hand_over in progress.
+      # Ends a #hand_over in progress.
       def drop_before
         @before = nil
       end
@@ -2250,18 +2234,23 @@ module MB
         @before ? fade_before(all, count) : all
       end
 
-      # This synth's channels +bufs+, a block of +count+, with the one of
-      # #let_go or #hand_over beside them.
+      # Fades from the synth of #hand_over to this one's channels +bufs+, a
+      # block of +count+ (its last block here is read whole, unlike a player's
+      # that stops: nothing reads it after).
       def fade_before(bufs, count)
         old = Array.new(@channels) { |c| @before.sample_channel(count, c) }
-        n = MB::M.min(@before_length - @before_at, count)
-        fade = 1 - Numo::SFloat.new(n).seq(@before_at + 1) / (@before_length + 1)
+        from = @before_at
+        n = MB::M.min(@before_length - from, count)
+        ramp = Numo::SFloat.new(n).seq(from + 1) / (@before_length + 1)
         out = bufs.each_with_index.map { |b, c|
-          k = old[c] ? MB::M.min(n, MB::M.min(b.length, old[c].length)) : 0
-          next b if k <= 0
+          m = MB::M.min(n, b.length)
+          next b if m <= 0
           b = b.dup
-          b[0...k] = b[0...k] * (1 - fade[0...k]) if @before_cross
-          b[0...k] = b[0...k] + old[c][0...k] * fade[0...k]
+          b[0...m] = b[0...m] * ramp[0...m]
+          o = old[c]
+          k = o ? MB::M.min(m, o.length) : 0
+          o = o.real if k > 0 && (o.is_a?(Numo::SComplex) || o.is_a?(Numo::DComplex)) && !b.is_a?(o.class) # (a real synth's buffer stays real)
+          b[0...k] = b[0...k] + o[0...k] * (1 - ramp[0...k]) if k > 0
           b
         }
         @before_at += count

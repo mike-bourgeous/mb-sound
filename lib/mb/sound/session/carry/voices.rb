@@ -84,7 +84,6 @@ module MB
           # the Arrays and counts of +out+ (a Hash of Plan's fields).
           def land(out)
             map = lanes
-            going = {}.compare_by_identity
             hands = false
             out[:lanes][@new] = map
             a = @old.allocator
@@ -93,7 +92,7 @@ module MB
               from = @from[i]
               to = @to[j]
               m.synths.each { |x, y| out[:synths] << [from[x], to[y]] }
-              m.pairs.each { |x, y| going[from[x]] = true; out[:pairs] << [from[x], to[y]] }
+              m.pairs.each { |x, y| out[:pairs] << [from[x], to[y]] }
               unfit = 0
               m.adopts.each_with_index { |(x, y), k|
                 fits = @fits[i][j][k]
@@ -114,12 +113,10 @@ module MB
                 out[:matched] += m.stateful # (cut: see VoiceChanges)
               end
             }
-            # (voices there is no room for: the new synth lets them go, as
-            # stolen ones; with other channels they spill)
-            gone = a.lanes.length.times.count { |i| !map.key?(i) && sounds?(a, i) }
-            return out[:handing] << [@old, @new] if hands # (the old ones all fade)
-            return if gone == 0
-            @old.channel_count == @new.channel_count ? out[:ending] << [@old, @new, going] : out[:left] += gone
+            # (voices there is no room for: spilled, as stolen ones are, unless
+            # all the old ones fade)
+            return out[:handing] << [@old, @new] if hands
+            out[:left] += a.lanes.length.times.count { |i| !map.key?(i) && sounds?(a, i) }
           end
 
           # { old lane => new lane } for the lanes that go on.  Fewer voices

@@ -31,6 +31,10 @@ module MB
           def voice?(x) = @tops.any? { |_, _, _, has| has[x.__id__] }
           def old_voice?(x) = @tops.any? { |_, _, had, _| had[x.__id__] }
 
+          # True if every Synth has as many channels as before (else the graphs
+          # crossfade whole: Plan#voices_alone?).
+          def same_channels? = @tops.all? { |o, n, _, _| o.channel_count == n.channel_count }
+
           # The Synths that hand over ([[old, new], ...]), how many of the fresh
           # nodes are in voices that cut instead, and how many of +gone+ (the
           # old voices' nodes no new one goes on for) are in those that don't.
