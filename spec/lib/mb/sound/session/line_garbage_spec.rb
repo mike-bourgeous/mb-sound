@@ -121,6 +121,49 @@ RSpec.describe('What a typed line builds', :aggregate_failures) do
       expect(taken.call { |_| allow(File).to receive(:stat).with(file).and_return(double(mtime: stat.mtime + 1, size: stat.size)) }).to eq(false)
     end
 
+    # (the second read: the refused line let go of the kept build's voices, and
+    # `bg` played it: the cable was heard, and nothing moved it)
+    {
+      'unwire' => -> { MB::Sound.unwire(:'x/cutoff/key') },
+      'mute' => -> { MB::Sound.mute(:'x/cutoff/key') },
+      'turning its amount' => -> { MB::Sound.turn(:'x/cutoff/key.amount', -2.oct) },
+    }.each do |what, change|
+      it "has a cable of the track's voices answer #{what} after a refused line" do
+        refused = [-> { MB::Sound.track(:x, line) { |_| raise 'no' } }, -> { MB::Sound.track(:x, nudge: 5) }]
+        render = lambda { |s, bad, act|
+          MB::Sound::Internal.restore_rng(Random.new(7), 7)
+          within(s) {
+            MB::Sound.track(:x, line, MB::Sound::L.inst.init)
+            MB::Sound.bg(:x)
+            30.times { s.process_buffer }
+            MB::Sound.wire(:'x/cutoff', :key, 2.oct)
+            60.times { s.process_buffer }
+            MB::Sound.stop(:x)
+            400.times { s.process_buffer }
+            MB::Sound.track(:x, line, MB::Sound::L.inst.init)
+            expect { bad.call }.to raise_error(ArgumentError)
+            MB::Sound.bg(:x, on: :now)
+            60.times { s.process_buffer }
+            act&.call
+            Array.new(100) { s.process_buffer.map(&:to_binary) }
+          }
+        }
+        # (against the same lines with nothing kept)
+        rendered = lambda do |bad, act: change, keep: true|
+          s = new_session
+          allow(s.arrangement).to receive(:keep_build) unless keep
+          render.call(s, bad, act)
+        ensure
+          s&.close
+        end
+        refused.each do |bad|
+          again = rendered.call(bad, keep: false)
+          expect(again == rendered.call(bad, act: nil, keep: false)).to eq(false)
+          expect(rendered.call(bad) == again).to eq(true)
+        end
+      end
+    end
+
     it 'builds it again for another clip' do
       other = clip(MB::Sound::G2)
       sound, rng, builds = play(MB::Sound::L.inst.rain, on: other)

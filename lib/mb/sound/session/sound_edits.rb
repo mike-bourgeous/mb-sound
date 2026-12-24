@@ -644,6 +644,7 @@ module MB
           return if list.empty?
 
           held = held_synths
+          arrangement.kept_synths.each { |x| held[x] = true } # (of another track's `track` line, for its `bg`)
           with_render_lock { list.each { |cb| cb.keep_lanes { |l| l.synth.nil? || held.key?(l.synth) } } }
         end
 

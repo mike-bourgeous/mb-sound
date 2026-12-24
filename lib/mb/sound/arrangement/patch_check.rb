@@ -290,6 +290,12 @@ module MB
           stale.each { |n| @session.prune_cable_voices(n) }
         end
 
+        # The Synths of the builds kept for a play to come (#keep_build).
+        def kept_synths
+          graphs = @mutex.synchronize { @kept_builds.each_value.map { |cb, _| cb.graph } }
+          graphs.flat_map { |g| GraphNode.graphs(g.respond_to?(:outputs) ? g.outputs : [g]) }.grep(MB::Sound::Synth)
+        end
+
         # The build kept for track +tr+ playing +clip+ (#keep_build), taken,
         # with the root generator where that build left it; nil if a build now
         # would be another: something was changed or drew a seed since.

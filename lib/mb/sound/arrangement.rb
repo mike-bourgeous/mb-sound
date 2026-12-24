@@ -734,7 +734,13 @@ module MB
         @session.stop_ahead(specs) if specs
         drop_checked_build unless ahead
         # (after the kept build's: one for a play to come is wired too)
-        @session.prune_cable_voices(name) unless ahead || (for_play && @kept_builds.key?(name))
+        # (a build kept by an earlier line of the track goes first, also where
+        # this one was refused: its voices are among those let go, and played
+        # then, their cables would answer no `unwire` or `mute`)
+        unless ahead || (for_play && @kept_builds[name]&.first.equal?(for_play))
+          @mutex.synchronize { @kept_builds.delete(name) }
+          @session.prune_cable_voices(name)
+        end
       end
 
       # Track +name+'s cells after a redefinition of it (see #track).
