@@ -181,7 +181,7 @@ dub_chord filter FILTER: cutoff | resonance | drift | filter/quality | filter/cu
 dub_chord amp ENV: - | - | - | - | env/attack | decay | env/sustain | env/release
 dub_chord amp AMP: aclip/min | aclip/max | - | - | - | - | - | -
 dub_chord mod MOD: filter/cutoff/drift/rate | - | - | - | - | - | - | -
-dub_chord fx FX: quality | softclip/threshold | filter_quality | ping_pong/time | ping_pong/feedback | ping_pong/dry | echo | ping_pong/feedback/echo.amount
+dub_chord fx FX: filter[1]/quality | softclip/threshold | filter[2]/quality | ping_pong/time | ping_pong/feedback | ping_pong/dry | echo | ping_pong/feedback/echo.amount
 dub_siren source SOURCE: shape | depth | filter/mix[1]/aclip.level | filter/mix[1]/lfo.level | filter/glide/time | phase | square_phase | -
 dub_siren filter FILTER: cutoff | filter/resonance | filter/drive | filter/cutoff/mix/aftertouch.level | filter/cutoff/mix/velocity.level | - | - | -
 dub_siren amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | release
@@ -192,7 +192,7 @@ electric_grand amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | r
 electric_grand amp AMP: bark | mix[2]/aclip.level | mix[2]/bark.level | aclip/min | aclip/max | - | - | -
 electric_grand mod MOD: balance/position/lfo/frequency | phase | - | - | - | - | - | -
 electric_grand fx FX: filter[1]/cutoff | filter[1]/quality | filter[2]/cutoff | filter[2]/quality | softclip/threshold | tremolo | mix[1]/resonate[1].level | mix[1]/resonate.level
-felt_piano source SOURCE: wear | noise[3]/gain | noise[2]/gain/aease.amount | noise[2]/gain | env/attack | env/decay | env/sustain | env/release
+felt_piano source SOURCE: wear | noise[3]/gain | noise[4]/gain/aease.amount | noise[4]/gain | env/attack | env/decay | env/sustain | env/release
 felt_piano filter FILTER: felt | filter[1]/quality | decay | body | beat | action | filter[2]/quality | filter/cutoff
 felt_piano amp ENV: - | - | - | - | env[1]/attack | env[1]/decay | env[1]/sustain | env[1]/release
 felt_piano amp AMP: mix[1]/resonate[4].level | mix[1]/resonate[3].level | mix[1]/resonate[2].level | mix[1]/resonate[1].level | mix[1]/resonate.level | mix[3]/filter.level | mix[3]/resonate[5].level | mix[7]/cc[1].level
