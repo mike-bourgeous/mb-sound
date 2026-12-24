@@ -817,8 +817,11 @@ module MB
       # skipped, or rests, or the sub-lane that +node+ is in, or the synth has yet to
       # render at all (a track that waits for its bar).
       def asleep?(idx, node)
-        @rendered_clock.nil? || !!@skipping&.[](idx) || !!@resting&.[](idx) || !!@parts&.[](idx)&.any? { |p| p.asleep? && p.pauses?(node) }
+        idle_lane?(idx) || !!@parts&.[](idx)&.any? { |p| p.asleep? && p.pauses?(node) }
       end
+
+      # True while lane +idx+ as a whole isn't computed (see #asleep?).
+      def idle_lane?(idx) = @rendered_clock.nil? || !!@skipping&.[](idx) || !!@resting&.[](idx)
 
       # The indices of the lanes being skipped right now.
       def skipped_lanes

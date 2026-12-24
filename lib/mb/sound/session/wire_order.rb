@@ -70,8 +70,19 @@ module MB
 
           @wire_order_key = [Container::Run.wire_changes, @walked_generation, playing_graphs]
           @wire_order = make_wire_order(@wire_order_key[2])
+          cut_leaving_wires if @wire_order
           @running_version = nil
           @mutex.synchronize { @bus_order = nil }
+        end
+
+        # Where a wire that was taken out and still fades closes a loop with one
+        # that came for it (`wire` the other way around), it goes at once.
+        def cut_leaving_wires
+          leaving = @wire_order.waiting.select { |x| x.is_a?(GraphNode::Knob) && x.moving_cables.length > x.cables.length }
+          return if leaving.empty? || @mutex.synchronize { bus_ranks_for(bus_edges) }
+
+          leaving.each(&:let_go)
+          @wire_order = make_wire_order(@wire_order_key[2])
         end
 
         # (no knobs, no wires)

@@ -18,7 +18,7 @@ module MB
         # takes its own cables later, and compares) or a number, +curve+
         # :linear, :pitch, or :db.  +on+ is false while it is switched off
         # (COMPARE, or `mute` on its path): it fades to the knob's value
-        # over one span and keeps its amount.  +muted+ is true while `mute`
+        # over 5 ms and keeps its amount.  +muted+ is true while `mute`
         # holds it off (live knobs M4): COMPARE leaves a muted cable off
         # and doesn't count it, and `ruby :x` prints its `mute` line.
         # +defined+ is true once it is part of the sound's definition
@@ -47,8 +47,7 @@ module MB
             @defined = defined
             @muted = false
             @on = true
-            @level = 1.0 # (the fade: 1 on, 0 off)
-            @target = 1.0
+            @gate = Gate.new
             @buf = nil
             @heard = nil
           end
@@ -61,32 +60,42 @@ module MB
           def places = [Place.new(synth: nil, lane: nil, source: @source)]
 
           # True while it fades on or off.
-          def fading? = @level != @target
+          def fading? = turning? || @gate.moving?
 
           # True while it moves the knob (or fades out).
           def on? = @on
 
-          # Switches it on or off, fading over the next span.
+          # Switches it on or off, fading (Gate).
           def on=(v)
             catch_up if v && !active?
             Knob.cable_changes += 1
             @on = !!v
-            fade_to(@on)
           end
 
-          # The rule of every broadcast cable's fades, wherever it is placed: to
-          # 1 or 0 over the next span, but nothing to fade out in one that
-          # wasn't heard yet (a set's muted cable).
-          def fade_to(on)
-            @target = on ? 1.0 : 0.0
-            @level = 0.0 if !on && @buf.nil?
-          end
-          private :fade_to
+          # True once it is on or off and its gate has yet to be told.
+          def turning? = @gate.open? != on?
+
+          # Opens or closes its gate as it is on or off now.  It glides where
+          # +heard+ (the knob's sound plays: Session::Knobs#knob_heard?), and a
+          # cable there from a sound's first sample is all there from it.
+          def turn_gate(heard = heard_here?) = @gate.turn(on?, glide: heard)
+
+          # Ends a fade at once: nothing heard it.
+          def settle! = turn_gate(false)
+
+          # Taken out: it fades, and leaves once it is #gone? (Leaving).
+          def leave! = self.on = false
+
+          # True once nothing of it is heard.
+          def gone?(_frames) = !turning? && @gate.shut?
+
+          # It moved its knob before, so some of it may be heard.
+          private def heard_here? = !@buf.nil?
 
           # True while `mute` holds it off (see Session#cable_on).
           def muted? = @muted
 
-          # Mutes it (true: off, fading over the next span) or unmutes it
+          # Mutes it (true: off, fading) or unmutes it
           # (on again), its amount kept either way.
           def muted=(v)
             @muted = !!v
@@ -94,7 +103,7 @@ module MB
           end
 
           # True while it has anything to add (on, or fading out).
-          def active? = @on || @level > 0
+          def active? = on? || !@gate.shut?
 
           # The amount's value now (a number).
           def amount_value
@@ -105,6 +114,7 @@ module MB
           # knob's span) by this cable over +count+ samples starting at
           # +frame+, returning an SFloat (written into +out+).
           def apply(out, base, frame, count)
+            turn_gate if turning?
             s = source_values(frame, count)
             n = count
             s = s.real if s.is_a?(Numo::SComplex) || s.is_a?(Numo::DComplex)
@@ -118,13 +128,10 @@ module MB
             end
             t.inplace!
             t = (t * amt).not_inplace!
-            # (the fade on and off: a linear ramp over the span)
-            if @level != @target || @level != 1.0
-              ramp = Numo::SFloat.linspace(@level, @target, n)
+            if (levels = @gate.glide(n, rate_here) || (0.0 if @gate.shut?))
               t.inplace!
-              t = (t * ramp).not_inplace!
-              @level = @target
-              Knob.cable_changes += 1 if @level == 0 # (it reads no more)
+              t = (t * levels).not_inplace!
+              Knob.cable_changes += 1 if @gate.shut? # (it reads no more)
             end
             out[true] = base
             case @curve
@@ -171,6 +178,9 @@ module MB
             node.sources.each_value { |s| (s.is_a?(Array) ? s : [s]).each { |n| catch_up_from(n, read, seen) } }
           end
           private :catch_up_from
+
+          # (the rate its knob's values are computed at)
+          private def rate_here = @knob&.sample_rate || @source.sample_rate
 
           # (Session::Container::Placed reads what its container kept)
           private def source_values(_frame, count) = @source.sample(count)
@@ -244,9 +254,46 @@ module MB
         end
         Cable.include(Printed)
 
+        # Waits until a cable that was taken out is silent, and lets go of it.
+        # The knob polls it each span (Knob#follows_begin).
+        class Leaving
+          def initialize(cable, knob)
+            @cable = cable
+            @knob = knob
+            @since = nil
+          end
+
+          def fused?(frame)
+            @since ||= frame
+            return true unless @knob.leaving?(@cable) # (an undo brought it back, or it was let go)
+            return false unless @cable.gone?(frame - @since)
+
+            @knob.let_go(@cable)
+            true
+          end
+        end
+
         # The knob's live cables (see Cable), in the order they were wired.
         def cables
           @cables || []
+        end
+
+        # Those, and the ones taken out that still fade.
+        def moving_cables = @leaving ? [*@cables, *@leaving].sort_by(&:wired) : cables
+
+        # True while +cable+, taken out, fades.
+        def leaving?(cable) = !!@leaving&.any? { |c| c.equal?(cable) }
+
+        # Lets go of +cable+, or of every cable that was taken out, silent or not.
+        def let_go(cable = nil)
+          gone = @lock.synchronize {
+            gone, left = (@leaving || []).partition { |c| cable.nil? || c.equal?(cable) }
+            next [] if gone.empty?
+            @leaving = left.empty? ? nil : left
+            cables_changed
+            gone
+          }
+          gone.each { |c| c.detach! if c.member? }
         end
 
         # Member cables built for this knob that wait to land (for a later
@@ -338,16 +385,24 @@ module MB
           raise
         end
 
-        # Removes the cable named +cname+, returning it (nil if none).
-        def remove_cable(cname)
+        # Removes the cable named +cname+, returning it (nil if none).  It is no
+        # cable of the knob's from here on, and is heard until it has faded; at
+        # once without +fade+, or a Session to run the knob.
+        def remove_cable(cname, fade: !@session.nil?)
           c = @lock.synchronize {
             c = (@cables || []).find { |x| x.name == cname.to_sym } or return nil
             @cables = @cables - [c]
             @cables = nil if @cables.empty?
+            @leaving = [*@leaving, c] if fade
             cables_changed
             c
           }
-          c.detach! if c.member?
+          if fade
+            c.leave!
+            follows_begin(Leaving.new(c, self))
+          elsif c.member?
+            c.detach!
+          end
           c
         end
 
@@ -374,10 +429,11 @@ module MB
 
           c, muted = state
           remove_cable(cname) if now && !now.equal?(c) && cable(cname).equal?(now)
-          c.catch_up unless c.member? || cable(cname).equal?(c)
+          c.catch_up unless c.member? || cable(cname).equal?(c) || leaving?(c)
           later = @lock.synchronize {
             other = cable(cname)
             raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
+            @leaving = nil if (@leaving = @leaving&.reject { |x| x.equal?(c) })&.empty?
             c.muted = muted
             c.on = false if compared
             @cables = [*@cables, c].uniq(&:__id__).sort_by(&:wired)
@@ -397,20 +453,20 @@ module MB
         # The wires on this knob whose sources +holder+ holds: the Session
         # (those that move every reader), or a voice (Session::Container::Run).
         def wires_in(holder)
-          @cables&.select { |c| c.is_a?(Session::Container::Wire) && c.member? == !holder.equal?(@session) } || []
+          moving_cables.select { |c| c.is_a?(Session::Container::Wire) && c.member? == !holder.equal?(@session) }
         end
 
         # The Sources the Session holds for the voices' wires on this knob
         # (`$l` in `track.velocity * $l`).
         def wires_through_voices
-          @in_voices ? @cables.select { |c| c.is_a?(Session::Container::Wire) && c.member? }.flat_map { |w| w.outside.map { |n| @session.held_source(n) } } : []
+          @in_voices ? moving_cables.select { |c| c.is_a?(Session::Container::Wire) && c.member? }.flat_map { |w| w.outside.map { |n| @session.held_source(n) } } : []
         end
 
         # True if a cable is on it or it follows a node, now or from a frame to
         # come: without, nothing but turns moves it.  (Asked of every knob
         # between two blocks: it makes no object.)
         def moved_by_another?
-          return true if @cables && !@cables.empty?
+          return true if (@cables && !@cables.empty?) || @leaving
 
           @segment.is_a?(Follow) || (!@pending.empty? && @pending.any?(Follow))
         end
@@ -427,15 +483,16 @@ module MB
         # (the broadcast cables apart, and the next read renders the span
         # with them; called with the lock held)
         def cables_changed
-          b = @cables&.reject(&:member?)
+          all = moving_cables
+          b = all.reject(&:member?)
           if Session::Container::Run.enabled
-            b = b&.map { |c| c.is_a?(Session::Container::Wire) ? @session.placed(c) : c }
+            b = b.map { |c| c.is_a?(Session::Container::Wire) ? @session.placed(c) : c }
             was = @in_voices
-            @in_voices = !!@cables&.any? { |c| c.is_a?(Session::Container::Wire) && c.member? }
+            @in_voices = all.any? { |c| c.is_a?(Session::Container::Wire) && c.member? }
             Plan.settings_changed! if was != @in_voices # (plans ask its readers in Ruby: Reader#plan_param_state)
             Session::Container::Run.wires_changed!
           end
-          @broadcast = b.nil? || b.empty? ? nil : b
+          @broadcast = b.empty? ? nil : b
           @span_frame = nil
           wake
           Knob.cable_changes += 1

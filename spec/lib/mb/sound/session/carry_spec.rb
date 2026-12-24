@@ -499,6 +499,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   # only by the render mechanics listed here, each with why the carried
   # player's own state is the right one there.)
   STARTED_READS = {
+    ['knobs.rb', 'knob_heard?'] => "a cable is there from its sound's first sample, a carried graph's too",
     ['session.rb', 'render_span'] => 'a seek restarts the graphs that played; a carried one jumps at its own start (ClipSource#carry_seeked)',
     ['session.rb', 'render_player'] => "starting a graph's timeline nodes, and the clock wait of one that played",
     ['strip.rb', 'catch_up_waiting'] => 'graphs whose input nothing has read yet',

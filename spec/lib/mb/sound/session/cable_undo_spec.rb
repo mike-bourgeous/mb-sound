@@ -418,6 +418,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     undo
+    blocks(4) # (until then it fades, still in the voices)
     asked = 0
     allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:follow!).and_wrap_original do |original, node|
       raise ArgumentError, 'refused' if (asked += 1) == 3

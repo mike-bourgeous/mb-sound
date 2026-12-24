@@ -935,6 +935,7 @@ module MB
           # (set as cables come, a controller is learned, the first mix is
           # rendered: named here so every knob has one shape)
           @cables_wired = 0 # (Cable#wired of the last)
+          @leaving = nil # (cables taken out that still fade: #let_go)
           @waiting_cables = nil
           @in_voices = false # (#in_voices?)
           @follows = nil
@@ -1272,6 +1273,7 @@ module MB
           return if resting?
 
           poll_follows(frame) if @follows
+          turn_gates if @broadcast
           out = read(frame, count)
           if out.is_a?(Numo::NArray) || @follows
             # (a reader following a member cable's map node until it fuses
@@ -1409,6 +1411,12 @@ module MB
             @state_mirrors = nil if @state_mirrors.empty?
           }
           self
+        end
+
+        # Has the gates of cables that came on or went off follow, gliding if
+        # someone hears this knob.
+        private def turn_gates
+          @broadcast.each { |c| c.turn_gate(@session.nil? || @session.knob_heard?(self)) if c.turning? }
         end
 
         private def poll_follows(frame)
