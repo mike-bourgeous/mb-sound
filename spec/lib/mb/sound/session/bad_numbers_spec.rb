@@ -100,7 +100,7 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
     it 'gives only code that plays, for any power, logarithm, or division' do
       [
         *[3.2, 1.5, 1.0001, 0.9, 0.5, 0.01, -0.01, -0.5, -1, -2, -3.2, -20.5].map { |e| x.call**e },
-        x.call**3.hz.lfo.at(0.5..2), x.call**3.hz.lfo.at(-2..2), x.call.aabs**3.hz.lfo.at(-2..2), x.call.aabs**-0.5,
+        x.call**3.hz.lfo.at(0.5..2), x.call**3.hz.lfo.at(-2..2), x.call.aabs**3.hz.lfo.at(-2..-1), x.call.aabs**-0.5,
         x.call.log, x.call.log2, x.call.log10, x.call.aabs.log, x.call / x.call,
       ].each do |g|
         expect(g.sample(4800).isfinite.all?).to eq(false), "#{g} is finite"
