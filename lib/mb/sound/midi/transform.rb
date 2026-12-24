@@ -26,6 +26,9 @@ module MB
           @input = parent.reader
           @position = @input.cursor
           @seen_generation = parent.generation
+          # Set when asked for (here so every transform has one instance variable
+          # layout; see GraphNode::IvarPreset)
+          @chased = @mapped_chase = @feedback_sources = @graph_node_name = nil
         end
 
         # The parent's generation (content jumps happen at the root source).

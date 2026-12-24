@@ -332,7 +332,13 @@ module MB
         PARAM_STEP = 1/128r
 
         @controller_generation = 0
+        @cable_changes = 0
+
         class << self
+          # Counts changes to any knob's list of cables, for what is kept
+          # about their sources (Session::Strip#cable_reads).
+          attr_accessor :cable_changes
+
           # Counts changes to any knob's own controller (cc:, bits:, a
           # stream it listens to): the controller layer keeps its list of
           # the sound's bindings until it moves (Controls::Layer).
@@ -489,7 +495,7 @@ module MB
           # Knob::MemberCable).  The knob stops holding for plans meanwhile
           # (Knob#follows_begin), so every block calls #plan_param.
           def follow!(node)
-            raise ArgumentError, "#{name}: a reader at another rate can't follow a cable yet" if @rate
+            raise ArgumentError, "#{name}: a reader at #{sample_rate} Hz can't follow a node at #{node.sample_rate}" if node.sample_rate != sample_rate
             @follow = node
             @held = nil
             self
@@ -508,7 +514,7 @@ module MB
           # (see #follow!: the followed node's samples, the reader's own
           # frames kept counting)
           private def follow_read(count)
-            next_frame_for(count)
+            next_frame_for(@rate ? [(count * @knob.sample_rate / @rate).round, 1].max : count)
             @held = nil
             @follow.sample(count)
           end
@@ -584,8 +590,29 @@ module MB
         # The sample rate frames are counted at.
         attr_reader :sample_rate
 
+        # Runs the block (a save, or code printed to keep) with the knobs
+        # COMPARE has at their definition reading as the edits it put aside
+        # (Session::SoundEdits#put_aside), on this thread: a save keeps what
+        # was made, whatever is listened to.  The sound is computed on
+        # another thread, or outside the block, and doesn't change.
+        def self.as_edited(&) = Internal.with_local(:mb_sound_knobs_as_edited, true, &)
+
+        # Runs the block with the knobs as they play, also inside .as_edited.
+        def self.as_heard(&) = Internal.with_local(:mb_sound_knobs_as_edited, nil, &)
+
+        # Inside .as_edited, the edit COMPARE put aside: [:hold, value] or
+        # [:follow, Follow] as #state_at gives them; else nil.
+        def put_aside
+          return nil unless @cell && Thread.current[:mb_sound_knobs_as_edited]
+
+          @session&.put_aside(self)
+        end
+
         # The value on the last frame rendered (the default before any).
-        attr_reader :value
+        def value
+          how, v = put_aside
+          how == :hold ? v : @value
+        end
 
         # The value a graph building now reads (GraphNode.build_value): the
         # value a turn of a build knob is heading to (#build_value=, set by
@@ -665,6 +692,7 @@ module MB
           Knob.controllers_changed! if @cc
           @midi = nil
           @learning = nil
+          @learn_from = nil
           @learn_bits = nil
           @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
           @step_position = nil
@@ -680,7 +708,11 @@ module MB
           @implicit = false
           @build_value = nil
           @cell = nil
+          @cable_amount = nil # (set at birth like the rest: a knob's shapes stay few)
           @cables = nil
+          # (set as cables come, a controller is learned, the first mix is
+          # rendered: named here so every knob has one shape)
+          @cables_wired = @waiting_cables = @learn_from = @cable_bufs = @cable_flip = @cable_views = nil
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
@@ -689,6 +721,11 @@ module MB
         # True for a knob a live graph read before it was defined
         # (Session::Knobs#knob: 0.5 of 0..1 until `knob :x, ...` defines it).
         attr_accessor :implicit
+
+        # True for a knob that is a live cable's amount, or was one's: it
+        # stays when the cable is unwired, and the next `wire` there takes
+        # it over (Session::SoundEdits#cable_amount_knob).
+        attr_accessor :cable_amount
 
         # A parameter's cell (live knobs M1a; Session::Container): what
         # the code wrote and what the sound's definition holds, beside the
@@ -1075,6 +1112,9 @@ module MB
 
         # What the knob is doing: :hold, :ramp, or :follow.
         def mode
+          how, = put_aside
+          return how if how
+
           case @segment
           when Ramp then :ramp
           when Follow then :follow
@@ -1086,6 +1126,9 @@ module MB
         # (nil while it follows a node).  Changes landing later aren't
         # counted.
         def target
+          how, v = put_aside
+          return (v if how == :hold) if how
+
           s = @segment
           s.is_a?(Follow) ? nil : s.is_a?(Ramp) ? s.to : s.value
         end
@@ -1095,6 +1138,9 @@ module MB
         # the last queued hold, ramp, or follow, else the current segment
         # (set documents save send levels set but not yet rendered).
         def queued_state
+          how, v = put_aside
+          return [how, how == :follow ? v.source : v] if how
+
           @lock.synchronize {
             seg = @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment
             case seg
@@ -1107,6 +1153,9 @@ module MB
 
         # The source node while following one (else nil).
         def following
+          how, v = put_aside
+          return (v.source if how == :follow) if how
+
           @segment.is_a?(Follow) ? @segment.source : nil
         end
 
@@ -1118,7 +1167,7 @@ module MB
         # (knobs fixes 2, his hardware test's note 14: a followed LFO
         # printed and saved as one sampled number).
         def follow_source
-          seg = @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
+          seg = put_aside&.last || @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
           return nil unless seg.is_a?(Follow)
           src = GraphNode.climb_tee_tree(seg.source)
           src = src.knob if src.is_a?(Reader)
@@ -1135,6 +1184,9 @@ module MB
         # (track-strip-2).  With +ramps+ false only a hold counts (readers
         # showing a value: a ramp starting now is still moving).
         def settled_value(ramps: true)
+          how, v = put_aside
+          return (v if how == :hold) if how
+
           @lock.synchronize {
             return nil unless @segment.is_a?(Hold)
             seg = @pending.select { |x| x.start <= @next_frame && !x.is_a?(Move) }.last
@@ -1156,12 +1208,17 @@ module MB
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
         def moves_after_next_frame?
+          return false if put_aside
+
           @lock.synchronize { @pending.any? { |x| x.start > @next_frame } }
         end
 
         # True while the knob ramps, follows a node, or has changes queued
         # (graph-io can't save moves yet, only values).
         def moving?
+          how, = put_aside
+          return how == :follow if how
+
           @lock.synchronize { !@segment.is_a?(Hold) || !@pending.empty? }
         end
 

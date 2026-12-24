@@ -361,4 +361,87 @@ RSpec.describe(MB::Sound::GraphNode::Tee, aggregate_failures: true) do
       expect(x).to eq(Numo::SFloat.new(10).seq + 20)
     end
   end
+
+  # (a branch inside `.oversample` of a node also read outside it; its
+  # resampler reads ahead for its filter)
+  describe 'a branch at another rate than its source' do
+    # A slow ramp, so a value says where a branch is: 1 is 1000 frames.
+    def ramp
+      n = 0
+      MB::Sound::GraphNode::ProcNode.new(0.constant, sample_rate: 48000) { |buf| (Numo::SFloat.new(buf.length).seq + n).tap { n += buf.length } / 1000 }
+    end
+
+    def at_96k(tee, branch)
+      described_class.pin_rates([branch]) { branch.sample_rate = 96_000 }
+      branch
+    end
+
+    # Where +branch+ is, in frames of the source, over its next 64.
+    def place(branch)
+      (branch.sample(128)[64..].mean * 1000).round
+    end
+
+    # As Session::Strip#catch_up_graph skips the frames of a buffer before a
+    # graph's start.  Counted as given to the resampler, they put the next
+    # new branch behind by as many (or raised, with no resampler made yet).
+    [[0, 'before its resampler is made'], [4, 'once it has one']].each do |blocks, label|
+      it "leaves a new branch at its rate where it is after skipping frames #{label}" do
+        tee = described_class.new(ramp, 2)
+        outside, inside = tee.branches
+        at_96k(tee, inside)
+        blocks.times do
+          outside.sample(256)
+          inside.sample(512)
+        end
+        outside.sample(256)
+        inside.internal_raw_sample(100)
+        inside.sample(312)
+        4.times do
+          outside.sample(256)
+          inside.sample(512)
+        end
+        expect(inside.lag).to be_between(100, 300)
+
+        added = at_96k(tee, tee.add_branch)
+        outside.sample(256)
+        expect(place(added)).to be_within(1).of(place(inside))
+      end
+    end
+  end
+
+  # A reader with sizes of its own makes the Tee sample its source again
+  # inside a block, into the buffer the other reader was given and may still
+  # hold: `x + x.oversample(2)` read parts of the next piece.
+  describe 'a sound read at two sizes' do
+    source = -> { (220.hz.saw * 0.5).lp4(900) }
+    {
+      'with_buffer' => ->(a, b) { a * b.with_buffer(200) },
+      'with_buffer behind a gain' => ->(a, b) { a + (b * 0.5).with_buffer(200) },
+      'with_buffer, a filter in between' => ->(a, b) { 110.hz.saw.lp4(a * 300 + 900) * b.with_buffer(200) },
+      'until, cut inside a block' => ->(a, b) { a.until(0.0201) + b * 0.5 },
+      'oversample' => ->(a, b) { a + b.oversample(2) },
+      'oversample, a filter in between' => ->(a, b) { 110.hz.saw.lp4(a * 300 + 900) + b.oversample(4) },
+      'resample' => ->(a, b) { a + b.resample(96000).resample(48000) },
+    }.each do |name, graph|
+      it "gives each reader what a sound of its own would (#{name})" do
+        old = MB::Sound::Plan.enabled
+        [false, true].each do |planned|
+          MB::Sound::Plan.enabled = planned
+          [128, 333].each do |size|
+            shared, separate = [true, false].map { |one|
+              a = source.()
+              # (a second branch keeps the separate one at its own rate too)
+              b = one ? a : source.().tee(2)[0]
+              g = graph.(a, b)
+              MB::Sound::Plan.install(g)
+              Array.new(12) { g.sample(size).to_a }
+            }
+            expect(shared == separate).to eq(true), "blocks of #{size}, plans #{planned}"
+          end
+        end
+      ensure
+        MB::Sound::Plan.enabled = old
+      end
+    end
+  end
 end

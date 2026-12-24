@@ -46,7 +46,12 @@ module MB
 
         # A key change in the key map (see #key_at): from timeline position
         # +pos+ (whole notes) the session key is +key+ (a MusicalKey).
-        KeyEntry = Data.define(:pos, :key)
+        # +known_at+ is where a replayed take line typed it ([epoch,
+        # position]; nil: known all along; Session::KeyChanges
+        # #planned_key_at).
+        KeyEntry = Data.define(:pos, :key, :known_at) do
+          def initialize(pos:, key:, known_at: nil) = super
+        end
 
         def initialize(bpm: 120, bar_length: 1)
           @position = 0r
@@ -388,10 +393,12 @@ module MB
         end
 
         # The key in effect at timeline position +pos+ (whole notes),
-        # through the key map (see #key_change).
-        def key_at(pos)
+        # through the key map (see #key_change).  With +as_of+ ([epoch,
+        # position]), without the changes known only after it.
+        def key_at(pos, as_of: nil)
           list = @keys
           return list[0].key if list.length == 1
+          list = list.reject { |e| e.known_at && e.known_at[0] == as_of[0] && e.known_at[1] > as_of[1] } if as_of
           pos = pos.to_r
           (list.reverse_each.find { |e| e.pos <= pos } || list.first).key
         end
@@ -412,10 +419,10 @@ module MB
         # (now by default), forgetting key changes at or after it (like
         # #meter).  The Session's `key`/`mode` commands call this when their
         # journaled change lands.  Returns the KeyEntry.
-        def key_change(key, at: nil)
+        def key_change(key, at: nil, known_at: nil)
           raise ArgumentError, "Expected a MusicalKey (got #{key.inspect})" unless key.is_a?(MusicalKey)
           at = at.nil? ? @position : at.to_r
-          entry = KeyEntry.new(pos: at, key: key)
+          entry = KeyEntry.new(pos: at, key: key, known_at: known_at)
           @keys = (@keys.reject { |e| e.pos >= at } + [entry]).freeze
           entry
         end

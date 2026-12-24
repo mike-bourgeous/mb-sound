@@ -103,4 +103,14 @@ RSpec.describe(MB::Sound::Drums::TR909, :aggregate_failures) do
     loaded = MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(k, name: :t))
     expect(collect(loaded, 0.5)).to eq(collect(k, 0.5))
   end
+
+  # (the snare lost its hits: the noise, built and left out at snappy 0,
+  # kept the trigger from being oversampled)
+  it 'plays oversampled with a layer turned off' do
+    level = ->(k) { x = Numo::DFloat.hstack(Array.new(12) { Numo::DFloat.cast(k.sample(800)) }); 10 * Math.log10((x**2).mean) }
+    { snare: { snappy: 0 }, kick: { attack: 0 } }.each do |voice, settings|
+      plain, over = [1, 2].map { |m| MB::Sound.tr909(MB::Sound.grid(16, voice => 'X...'), seed: 1, voice => settings).then { |k| m == 1 ? k : k.oversample(m) } }
+      expect(level.(over)).to be_within(1).of(level.(plain)), voice.inspect
+    end
+  end
 end

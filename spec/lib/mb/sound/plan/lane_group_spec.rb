@@ -290,9 +290,12 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
       }
     end
 
+    # (block-numbers-1: a member that gave nothing, sounded, and was read
+    # once more in the same block was taken for the next block's first)
+    found = [62, 97, 435, 557, 559, 695, 701]
     seeds = ENV['SLOW'] ? 1000 : 60
     it "gives the unplanned samples (#{seeds} seeds)" do
-      bad = (0...seeds).reject { |seed| play(seed, true) == play(seed, false) }
+      bad = [*0...seeds, *found].uniq.reject { |seed| play(seed, true) == play(seed, false) }
       expect(bad).to eq([])
     end
   end
@@ -407,11 +410,14 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
         # Never read, but made outside the voice block, so they count as
         # readers (fixes-9: unread branches made in the block don't)
         _outside = bands.map { |b| b * 0.5 }
-        [render(s, [800] * 80), s]
+        # (counted while the notes play: voices that are over rest, ungrouped)
+        first = render(s, [800] * 40)
+        runs = s.lane_groups&.groups&.sum(&:lane_runs)
+        [first + render(s, [800] * 40), runs]
       }
-      a, s = run.(true)
+      a, runs = run.(true)
       b, _ = run.(false)
-      expect(s.lane_groups.groups.sum(&:lane_runs)).to be > 0
+      expect(runs).to be > 0
       expect(a.length).to be > 48000
       expect(a).to eq(b)
     end
@@ -448,10 +454,16 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
         taps = []
         bands[0].spy { |d| taps << d.dup if d }
         skipped = []
-        out = 150.times.map { b = s.sample(800).dup; skipped << s.skipped_lanes.dup; b }
+        groups = nil
+        out = 150.times.map { |i|
+          b = s.sample(800).dup
+          skipped << s.skipped_lanes.dup
+          groups = s.lane_groups.groups.map { |g| g.members.length } if i == 125 # (the second note playing)
+          b
+        }
         [
           SpecBuffers.join(out), SpecBuffers.join(taps), s.skippable_lanes, skipped,
-          s.lane_groups.groups.map { |g| g.members.length }, s.shared_inputs.sources.length,
+          groups, s.shared_inputs.sources.length,
         ]
       }
 
@@ -474,8 +486,8 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
     # read ran the new group, which computed the left channel's next block
     # early, reading the pan's left output again, so the pan computed a new
     # frame and the right channel got it a block early (off by 0.5 from
-    # sample 0, C and Ruby mirror alike).  The new group now leaves out
-    # members delivered in the block still in progress.
+    # sample 0, C and Ruby mirror alike).  A new group now
+    # leaves out members read in this block (LaneGroup#joins?).
     [:c, :ruby].each do |engine|
       it "leaves a member delivered before a rebuild out of the new group's block (#{engine})" do
         trig = -> { MB::Sound.seq(MB::Sound::C4.n64, MB::Sound::E4.n64).loop.notes.trigger }

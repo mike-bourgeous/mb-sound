@@ -114,6 +114,18 @@ module MB
           @resolver.call(self, handle, node, false, true)
         end
 
+        # Has the region go on reading +handle+, an optional input the node
+        # being described has as ended (EndedInputs), and tell the node if it
+        # gives something again.  False, with nothing read, if the region
+        # computes the node behind it.
+        def ended(handle)
+          op = optional(handle).op
+          return false unless op.is_a?(Op::Input)
+
+          op.ended_for << node unless op.ended_for.any? { |n| n.equal?(node) }
+          true
+        end
+
         # Like #[], but always reads +handle+ as a boundary input, never
         # described inside the plan.  +optional: true+ for inputs that may
         # end without ending the node (the Value is then missing for the

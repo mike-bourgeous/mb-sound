@@ -64,6 +64,12 @@ module MB
             @entry.owner
           end
 
+          # True if the block's code calls a method named +name+ (read from
+          # its bytecode: one typed at the console has no file to read).
+          def calls?(name)
+            RubyVM::InstructionSequence.of(@entry.block)&.disasm&.match?(/<calldata!mid:#{name},/) || false
+          end
+
           # The command that scheduled it (e.g. "at_bar 9"), or the
           # description.
           def label
@@ -646,6 +652,7 @@ module MB
           }
 
           started = MB::U.clock_now
+          @session.send(:warm_block_starts)
           batch = Batch.new
           begin
             # (builds allocate in bursts: no major GC stopping the render

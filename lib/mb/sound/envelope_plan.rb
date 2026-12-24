@@ -9,9 +9,11 @@ module MB
     # envelope then reads the input's ended value as #sample does: 0 for
     # gates, triggers, and chokes, else its last value, which the plan keeps
     # up to date for boundary inputs), and the input is a constant at its
-    # ended value from the next plan on.
+    # ended value from the next plan on, until it comes back
+    # (Plan::EndedInputs).
     class Envelope
       include Plan::Describable
+      include Plan::EndedInputs
 
       # The kernel's state (an Array of STATE_* values in a DFloat).
       def plan_state
@@ -51,15 +53,6 @@ module MB
           velocity: plan_param(p, :velocity, @velocity), choke: plan_param(p, :choke, @choke),
           lift: plan_param(p, :lift, @lift), octaves: plan_param(p, :octaves, @octaves)
         )
-      end
-
-      # Called by a region when the optional boundary input +source+ ended:
-      # the block replays unfused, and the input is a constant from the next
-      # plan on (see the description above).
-      def plan_input_ended(source)
-        (@plan_ended ||= {}.compare_by_identity)[source] = true
-        Plan.changed(self, structure: :ended)
-        :replay
       end
 
       # True: short buffers from inputs are padded (see #fit), so a block
@@ -110,8 +103,12 @@ module MB
       # has, over the new segment's whole time; a sustained note glides to
       # the new sustain level over the new decay; idle, ended, choking,
       # and pending envelopes stay so.
-      def restore_state(state, layout = nil)
+      #
+      # +rate+ is the sample rate of the envelope it was taken from (one
+      # inside `.oversample`, one not): its positions count samples.
+      def restore_state(state, layout = nil, rate: @sample_rate)
         @state[0..] = state
+        rescale_state(rate) if rate != @sample_rate
         own = state_layout
         translate_state!(layout) if layout && layout != own
         seg = @state[STATE_SEGMENT]
@@ -120,6 +117,13 @@ module MB
       end
 
       private
+
+      # Moves the state's positions from +old_rate+ to this envelope's rate.
+      def rescale_state(old_rate)
+        @state[STATE_POSITION] = (@state[STATE_POSITION] * @sample_rate / old_rate).round
+        @state[STATE_NOTE_POSITION] = (@state[STATE_NOTE_POSITION] * @sample_rate / old_rate).round
+        @state[STATE_PLANNED] = 0
+      end
 
       # Moves the copied state's segment from +layout+ (the old envelope's
       # [segments, release node, loop node]) to this envelope's segments
@@ -167,12 +171,12 @@ module MB
         return nil if value.nil?
         return value.to_f if value.is_a?(Numeric)
 
-        node = Plan.origin(value)
-        return plan_ended_value(key) if @plan_ended&.key?(node)
+        return plan_ended_value(key) if plan_ended?(p, value)
 
         v = p.optional(value)
+        ends = may_end?(v)
         v = v.real if v.complex?
-        p.keep_last(v, @last, key) if v.op.is_a?(Plan::Op::Input) || v.op.is_a?(Plan::Op::Part) && v.op.a.op.is_a?(Plan::Op::Input)
+        p.keep_last(v, @last, key) if ends
         v
       end
 
@@ -180,16 +184,15 @@ module MB
       def plan_length(p, key, source)
         return source.constant_samples(@sample_rate) unless source.node?
 
-        node = Plan.origin(source.node)
-        return plan_ended_value(key) if @plan_ended&.key?(node)
+        return plan_ended_value(key) if plan_ended?(p, source.node)
 
         v = p.optional(source.node)
-        boundary = v.op.is_a?(Plan::Op::Input)
+        ends = may_end?(v)
         v = v.real if v.complex?
         # (a knob's or Constant's held seconds as exact samples, as
         # #read_length reads them; any other node's product as before)
         v = p.seconds_to_samples(v, @sample_rate) if source.unit == :seconds
-        p.keep_last(v, @last, key) if boundary
+        p.keep_last(v, @last, key) if ends
         v
       end
     end

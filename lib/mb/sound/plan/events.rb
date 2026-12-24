@@ -307,7 +307,7 @@ module MB
         # order of first appearance.
         def group_feeders(feeders)
           groupable = feeders.select { |f| f.class.respond_to?(:plan_group) }
-          return feeders if groupable.length < 2
+          return feeders if groupable.empty?
 
           by_class = groupable.group_by { |f| f.class.method(:plan_group).owner }
           grouped = by_class.values.flat_map { |list| list[0].class.plan_group(list) }

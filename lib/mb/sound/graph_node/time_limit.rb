@@ -81,9 +81,14 @@ module MB
           remaining = musical? ? musical_samples_left : @time.constant_samples(@sample_rate).round - @elapsed
           return nil if remaining <= 0
 
-          count = remaining if count > remaining
+          cut = count > remaining
+          count = remaining if cut
           data = @source.sample(count)
           return nil if data.nil?
+
+          # (another reader of the source goes on in this block: the source
+          # samples the rest into the buffer given here)
+          data = data.dup if cut
 
           if musical?
             @remaining -= data.length * whole_notes_per_sample unless timeline_paused? || @hold_on
@@ -92,6 +97,17 @@ module MB
           end
 
           data
+        end
+
+        # Counts +count+ samples that nobody read (a Synth's voice that rested:
+        # Synth#wake_lanes).
+        def pass_over(count, _now = nil)
+          if musical?
+            @remaining -= count * whole_notes_per_sample unless timeline_paused? || @hold_on
+          else
+            @elapsed += count
+          end
+          self
         end
 
         # Changes the sample rate, keeping the elapsed time in seconds (a

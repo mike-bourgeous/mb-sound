@@ -133,13 +133,21 @@ module MB
       # multi-segment envelope declares none of them here (nil: no cell);
       # its segments become a family later (plan.md M5).
       include GraphNode::Declared
-      param :attack, -> { (0.0001.seconds..10.0.seconds).at(0.01.seconds) }, role: :time, clamp: false, place: 0,
+
+      # Where each call takes a setting: the env words at index +i+, acid_env
+      # by keyword +name+ (it has no sustain).
+      def self.env_place(i, name = nil)
+        { env: i, amp_env: i, fm_env: i, filter_env: i, adsr: i, acid_env: name, nil => nil }
+      end
+      private_class_method :env_place
+
+      param :attack, -> { (0.0001.seconds..10.0.seconds).at(0.01.seconds) }, role: :time, clamp: false, place: env_place(0, :attack),
         description: 'Attack time', read: -> { declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
-      param :decay, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: 1,
+      param :decay, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: env_place(1, :decay),
         description: 'Decay time', read: -> { declared_time(1) }, write: ->(n) { set_time(@names[1], n) }
-      param :sustain, -> { (0.0..1.0).at(0.7) }, role: :level, place: 2, description: 'Sustain level (of the peak)',
+      param :sustain, -> { (0.0..1.0).at(0.7) }, role: :level, place: env_place(2), description: 'Sustain level (of the peak)',
         read: -> { multi? ? nil : @levels[@names[@release_node - 1]] }, write: ->(n) { set_level(@names[@release_node - 1], n) }
-      param :release, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: 3,
+      param :release, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: env_place(3, :release),
         description: 'Release time', read: -> { declared_time(@release_node) }, write: ->(n) { set_time(@names[@release_node], n) }
 
       # Seconds a choke takes to release to 0 (linearly).
@@ -1087,11 +1095,7 @@ module MB
       def sample_rate=(new_rate)
         old_rate = @sample_rate
         super
-        if @sample_rate != old_rate
-          @state[STATE_POSITION] = (@state[STATE_POSITION] * @sample_rate / old_rate).round
-          @state[STATE_NOTE_POSITION] = (@state[STATE_NOTE_POSITION] * @sample_rate / old_rate).round
-          @state[STATE_PLANNED] = 0
-        end
+        rescale_state(old_rate) if @sample_rate != old_rate
         changed!
         self
       end

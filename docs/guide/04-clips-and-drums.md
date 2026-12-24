@@ -161,6 +161,38 @@ bg :drums, kit(grid(16, kick: 'X..x..x...x..x..', snare: '....X.......X...', hat
 }.at(-14.db)
 ```
 
+Finished drums can be borrowed into a kit as well.  `:dnb_kick` is a
+drum-and-bass kick with five knobs from -1 to 1 that keep it one:
+`drop`, `sustain`, `bite`, `dust`, and `lofi`:
+
+<!-- check: bars=2 -->
+```ruby
+bg :drums, kit(grid(16, kick: 'X.........X.....', snare: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop) {
+  borrow :dnb_kick, kick: { drop: 0.2, lofi: 0.6 }
+  tr909 :snare, :closed_hat
+}.at(-15.db)
+```
+
+`L.kit.dnb` lists more kicks of its kind.  They have the same five
+knobs, which may take each of them somewhere else.
+
+`L.kit.modeled` is a whole kit of drums that sound struck, built from
+measured tones and noise instead of samples.  Its hats have a knob,
+`full`, from thin and clicky (-1) to soft and full (1), and a little past
+both; `tune` and `wash` set a snare's pitch and how noisy it is, and
+`vary` (0 to 1) how much its hits differ from each other.  Digits in
+the snare row play the quiet ghost notes of a breakbeat.  The drums peak
+high, as real ones do; `softclip` rounds the peaks off:
+
+<!-- check: bars=2 -->
+```ruby
+bg :drums, L.kit.modeled.(grid(16,
+  kick:  'x.x...x...x..x..',
+  snare: '....x..3.3..x..3',
+  hat:   'x.3.x.3.x.33x.3.',
+  oh:    '..............x.').loop, closed_hat: { full: 0.5 }).softclip(0.4).at(-14.db)
+```
+
 ## Patterns that write themselves
 
 When you want variation without writing every bar:

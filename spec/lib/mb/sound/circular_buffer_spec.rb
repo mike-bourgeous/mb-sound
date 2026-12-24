@@ -94,6 +94,21 @@ RSpec.describe(MB::Sound::CircularBuffer, :aggregate_failures) do
       end
     end
 
+    describe '#restart' do
+      it 'reads again after an overflow, from the given delay' do
+        b = MB::Sound::CircularBuffer.new(buffer_size: 4)
+        behind = b.reader
+        ahead = b.reader
+        [[1, 2, 3], [4, 5, 6]].each { |x| b.write(Numo::SFloat[*x]); ahead.read(3) }
+        expect(behind.overflowed?).to eq(true)
+        behind.restart(2)
+        expect(behind.overflowed?).to eq(false)
+        expect(behind.read(2)).to eq(Numo::SFloat[5, 6])
+        b.write(Numo::SFloat[7])
+        expect(behind.read(1)).to eq(Numo::SFloat[7])
+      end
+    end
+
     describe '#overflowed?' do
       it 'returns true if this reader is too far behind' do
         r1 = cbuf.reader(6)

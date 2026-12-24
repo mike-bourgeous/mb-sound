@@ -136,6 +136,19 @@ module MB
           @overflowed = true
         end
 
+        # Lets a reader that overflowed read again, from +delay_samples+
+        # before the write position, as a new one from CircularBuffer#reader
+        # would, without a new buffer of its own.
+        def restart(delay_samples = 0)
+          raise ReaderClosedError, "Reader #{@index} has been closed." if @closed
+
+          setup_buffer(length: @cbuf.buffer_size, complex: @cbuf.complex, double: @cbuf.double)
+          @read_pos = (@cbuf.write_pos - delay_samples) % @cbuf.buffer_size
+          @length = delay_samples
+          @overflowed = false
+          self
+        end
+
         # Returns true if this reader can no longer be used due to buffer
         # overflow.
         def overflowed?

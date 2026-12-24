@@ -36,6 +36,33 @@ RSpec.describe('DESIGN keys on a designed track', :aggregate_failures) do
     model.input(id, :release)
   end
 
+  # (COMPARE let go after WRITE or REV ALL had ended it compared again, and
+  # stayed so with no key down)
+  it 'writes and reverts the edits while COMPARE is held, and is over when it is let go' do
+    { lower7: [900.0, 900.0], lower5: [1200.0, 1200.0] }.each do |key, (value, defined)|
+      MB::Sound.rewind
+      now[0] = 10.0
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false))
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) { MB::Sound.design(:lead, MB::Sound.seq(MB::Sound::A3).n8.loop) }
+      4.times { s.process_buffer }
+      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"lead/cutoff", 900.hz) }
+      2.times { s.process_buffer }
+      m = MB::Sound::Surface::Mapper.new(model, MB::Sound::Surface::SessionSide.new(s), track: :lead, worker: false, clock: clock, out: ->(_) {})
+      cutoff = s.knob_named(:"lead/cutoff")
+      model.input(:lower3, :press)
+      s.process_buffer
+      expect(cutoff.value).to eq(1200.0)
+      model.input(key, :press)
+      at(m, 11.5) # (SAVE on a hold)
+      model.input(key, :release)
+      s.process_buffer
+      model.input(:lower3, :release)
+      2.times { s.process_buffer }
+      expect([cutoff.value, cutoff.cell.defined, s.comparing?(:lead)]).to eq([value, defined, false]), key.to_s
+    end
+  end
+
   it 'compares, reverts, and writes through the container' do
     MB::Sound.rewind
     s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false))

@@ -370,7 +370,7 @@ module MB
             @document_scan = Thread.new do
               Thread.current.name = 'MB::Sound library scan'
               Thread.current.priority = -1
-              scan_documents
+              Internal.yielding_to_render { scan_documents } # (it starts while a line is typed)
             rescue StandardError, ScriptError
               nil
             end

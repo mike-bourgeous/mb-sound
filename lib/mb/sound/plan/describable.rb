@@ -118,16 +118,11 @@ module MB
       module Planned
         def sample(count)
           unless @plan_bypass
-            # A block a lane group computed for this root's replaced region
-            # (see LaneGroup#hand_off)
-            if (handoff = @plan_handoff)
-              @plan_handoff = nil
-              buf = handoff[0].take_handoff(handoff[1], count)
-              return buf unless buf.equal?(LaneGroup::NO_HANDOFF)
-            end
-
             if (region = @plan_region)
               return region.sample(count) unless region.unfused
+            elsif @plan_kept&.left?
+              # (computed before a rebuild took this root's region away)
+              return Plan.take_kept(self, count) { |n| (buf = sample(n)) && [buf] }&.[](0)
             elsif (region = @plan_member) && !region.unfused
               region.foreign_read(self)
             elsif (watch = @plan_restart) && watch.restarted?

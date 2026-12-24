@@ -116,6 +116,99 @@ RSpec.describe(MB::Sound::Session::Warming) do
     expect(list.find { |w| w.name == :verb2 }.result).to eq(:known)
   end
 
+  # (tunnel_vision's riser landed 115 ms after its bar on a busy machine: the
+  # block waited for a warm-up that took longer than the last one had)
+  it 'goes on without a warm-up that would cost a scheduled block its bar, and lets it end' do
+    s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: true, buffer_size: 256), channels: 2, buffer_size: 256,
+                               transport: MB::Sound::Sequence::Transport.new(bpm: 120), realtime: true)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.bg(:first, 220.hz.at(0.01))
+      s.warm_changes = true
+      s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 10.0, result: :played, reason: nil)) # (so there seems to be time)
+      rounds = 0
+      allow(s).to receive(:warm_sandbox).and_wrap_original { |m| rounds += 1; sleep 1.2 if rounds == 1; m.call }
+      MB::Sound.at_bar(2) {
+        MB::Sound.bg(:late, 330.hz.triangle.at(0.01).lp4(900))
+        MB::Sound.bg(:beside, 330.hz.square.at(0.01).hp1(90))
+      }
+
+      late = -> { s.journal.entries.reverse_each.find { |e| e.subject == :late } }
+      wait_until!('the change to land', timeout: 10) { late.()&.status == :landed }
+      expect(late.().lands.pos).to eq(1)
+      warms = -> { s.warmed.select { |w| w.name == :late } }
+      expect(warms.()[0]).to have_attributes(result: :skipped, reason: /still running 0\.\d\d s before the block's time, which went on without it/)
+      # (its first round ends on its own thread, and the second is left out)
+      wait_until!('the warm-up to end', timeout: 10) { warms.().length == 2 }
+      expect(warms.()[1]).to have_attributes(result: :late, reason: /its last round left out/)
+      expect(rounds).to eq(1)
+
+      # (the block's next graph isn't warmed: each wait was half of what the
+      # last had left, and the fifth track of a scene missed its bar)
+      expect(s.journal.entries.reverse_each.find { |e| e.subject == :beside }.lands.pos).to eq(1)
+      expect(s.warmed.select { |w| w.name == :beside }.map { |w| [w.result, w.reason] }).to eq([[:skipped, 'its block had gone on without an earlier one']])
+
+      # (a later block's is: the time the late one took doesn't count)
+      MB::Sound.at_bar(s.transport.bar_at(s.transport.position).floor + 2) { MB::Sound.bg(:next, 330.hz.saw.at(0.01).softclip(0.1, 0.2)) }
+      wait_until!('the next to be warmed', timeout: 10) { s.warmed.any? { |w| w.name == :next } }
+      expect(s.warmed.find { |w| w.name == :next }.result).to eq(:played)
+      wait_until!('its threads to end') { Thread.list.none? { |t| t.name.to_s.start_with?('mb-sound-warm') } }
+    end
+  ensure
+    s&.close
+  end
+
+  it 'counts a block as one that went on without a warm-up until the next starts' do
+    s = new_session(true)
+    s.instance_variable_set(:@warm_given_up, 0r) # (as after a seek back to the block's time)
+    seen = nil
+    MB::Sound::Session.with_context(session: s, time: 0r) { expect(s.send(:warm_given_up?)).to be(true) }
+    s.schedule(0r) { seen = s.send(:warm_given_up?) }
+    run(s, 2)
+    expect(seen).to be(false)
+  ensure
+    s&.close
+  end
+
+  it 'starts a warm-up that leaves its block as long again as the last one took, a given-up one not counted' do
+    s = new_session(true)
+    s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 800.0, result: :played, reason: nil))
+    s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :before, ms: 5000.0, result: :late, reason: nil))
+    # (1.5 s and 1.7 s left: 2 whole notes are 4 s)
+    { 3/4r => :skipped, 17/20r => :played }.each do |time, result|
+      MB::Sound::Session.with_context(session: s, time: s.transport.position + time) { s.add(330.hz.triangle.at(0.01).lp4(900), name: :a) }
+      expect(s.warmed.last).to have_attributes(name: :a, result: result)
+    end
+  ensure
+    s&.close
+  end
+
+  it 'waits to the end for a warm-up with Warming.always' do
+    s = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, buffer_size: 256, realtime: true)
+    { false => false, true => true }.each do |always, done|
+      described_class.always = always
+      lefts = [1.0]
+      allow(s).to receive(:scheduled_time_left) { lefts.shift || 0.1 }
+      worker = Thread.new { sleep 0.1 }
+      expect(s.send(:join_in_time, worker)).to be(done)
+      worker.join
+    end
+  ensure
+    described_class.always = false
+    s&.close
+  end
+
+  it 'reports a warm-up its block went on without that took the render lock' do
+    s = new_session(true)
+    error = described_class::LockOrderError.new('spec')
+    worker = Thread.new { Thread.current.report_on_exception = false; raise error }
+    expect(MB::Sound).to receive(:live_error).with(error)
+    noted = nil
+    s.send(:finish_later, worker, []) { |e| noted = e }.join
+    expect(noted).to be(error)
+  ensure
+    s&.close
+  end
+
   it 'skips a warm-up in a scheduled block without the time for it' do
     s = new_session(true)
     s.add(110.hz.saw.at(0.1), name: :a)
@@ -125,6 +218,40 @@ RSpec.describe(MB::Sound::Session::Warming) do
       s.bus(:late) { |sig| sig.reverb(:room, mix: 1) }
     end
     expect(s.warmed.last).to have_attributes(name: :late, result: :skipped, reason: /0.10 s before the block's time/)
+  ensure
+    s&.close
+  end
+
+  # (typed-lines-1's review: a carry's warm-up plays two copies, and its first
+  # was judged by the short guess of a kind never warmed, so a scheduled `fx`
+  # ran one it had no time for and landed late)
+  it 'expects a carry to take twice the last graph warm-up, and the exercise, before one was played' do
+    s = new_session(true)
+    exercised = described_class.carry_exercised?
+    s.send(:note_warm, described_class::Warm.new(kind: :graph, name: :a, ms: 800.0, result: :played, reason: nil))
+    described_class.instance_variable_set(:@carry_exercised, false)
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(1.6 + described_class::CARRY_EXERCISE_SECONDS)
+    described_class.instance_variable_set(:@carry_exercised, true)
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(1.6)
+    s.send(:note_warm, described_class::Warm.new(kind: :carry, name: :a, ms: 700.0, result: :played, reason: nil))
+    expect(s.send(:warm_estimate, :carry)).to be_within(1e-9).of(0.7)
+    expect(s.send(:warm_estimate, :bus)).to eq(described_class::WARM_GUESS)
+  ensure
+    described_class.instance_variable_set(:@carry_exercised, exercised)
+    s&.close
+  end
+
+  it 'warms a carry with one copy when the second fails to build' do
+    s = new_session(true)
+    described_class.forget!
+    MB::Sound::Session.with_context(session: s) do
+      s.add(110.hz.saw.at(0.1), name: :a)
+      run(s, 4)
+      builds = 0
+      s.add(110.hz.saw.lp1(900).at(0.1), name: :a, carry: true, warm: -> { (builds += 1).odd? ? 110.hz.saw.lp1(900).at(0.1) : raise('once') })
+      expect(builds).to be >= 2
+    end
+    expect(s.warmed.last).to have_attributes(kind: :carry, name: :a, result: :played)
   ensure
     s&.close
   end
@@ -327,5 +454,46 @@ RSpec.describe(MB::Sound::Session::Warming) do
     # (~70 ms), warm 184 (~7 ms), the rest the feed's undo snapshot and
     # knob glide)
     expect(worst[1]).to be < [400, worst[0] / 4].min
+  end
+
+  # typed-lines-1: an effect added to a playing track dropped audio in every
+  # run (the maintainer adds effects while playing).  The rebuild carries the
+  # playing graph's state (Session::Carry), and no warm-up had ever carried
+  # anything, so YJIT compiled all of it, and every node class's snapshot
+  # code, in the landing block: 1,600 blocks, ~100 ms on the render thread.
+  # Counted like the bus above, so machine load doesn't matter.
+  it 'leaves almost nothing for YJIT to compile where a rebuild carrying the running state lands' do
+    skip 'needs YJIT' unless defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
+
+    script = <<~'RUBY'
+      require 'mb/sound'
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256, channels: 2)
+      s.warm_changes = ENV['WARM'] == '1'
+      compiled = -> { RubyVM::YJIT.runtime_stats[:compiled_block_count] }
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:lead, MB::Sound.seq([MB::Sound::C3, MB::Sound::G3]).n1.loop) { |c|
+          MB::Sound.synth(c, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env(0.005, 0.2, 0.7, 0.1) } * 0.2
+        }
+        MB::Sound.bg(:lead)
+        400.times { s.process_buffer }
+        added = nil
+        [:hall, ->(sig) { sig.lp1(3000) }, :off].each { |fx|
+          MB::Sound.fx(:lead, fx)
+          worst = 400.times.map { c = compiled.call; s.process_buffer; compiled.call - c }.max
+          added ||= worst
+          puts "worst #{worst}"
+        }
+        raise 'nothing carried' unless s.instance_variable_get(:@last_carry)&.matched.to_i > 0
+      end
+      s.close
+    RUBY
+    cold, warm = %w[0 1].map { |w|
+      out, status = Open3.capture2e({ 'MB_SOUND_YJIT' => '1', 'WARM' => w }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', script)
+      expect(status).to be_success, out
+      out.scan(/worst (\d+)/).map { |(n)| Integer(n) }
+    }
+    puts "cold #{cold} warm #{warm}" if ENV['SHOW_COUNTS']
+    expect(cold.first).to be > 800 # (the case is the one that dropped)
+    expect(warm.max).to be < 200
   end
 end

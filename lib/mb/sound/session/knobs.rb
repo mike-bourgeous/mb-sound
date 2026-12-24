@@ -1093,7 +1093,7 @@ module MB
             f = @frame
             g = @knob_gestures[k.name]
             unless g
-              mode, before = k.state_at(f)
+              mode, before = aside_before(k) || k.state_at(f)
               g = @knob_gestures[k.name] = KnobGesture.new(name: k.name, frame: f, pos: @transport.position, before: KnobState.new(mode: mode, value: before), steps: [],
                                                            per_sample: @transport.whole_notes_per_frame(clock_rate), fitted: nil)
             end
@@ -1367,6 +1367,7 @@ module MB
           @knob_frame = frame
           list = @knob_list # (a reused copy, taken under the lock; dropouts-2)
           @knob_lock.synchronize { list.clear; @knobs.each_value { |k| list << k } }
+          list.each { |k| k.catch_up_cables(frame) } # (before any reads this span)
           list.each { |k| k.begin_span(frame, count) }
         end
 
@@ -1579,7 +1580,8 @@ module MB
           g = @committing_gesture
           return g.before.dup if g && g.name == subject.name && @knob_gestures[g.name].equal?(g)
           k = @knob_lock.synchronize { @knobs[subject.name] } or return nil
-          mode, value = k.state_at(@landing_frame || @frame)
+          # (undo is about what was made: the edit COMPARE has aside)
+          mode, value = aside_before(k) || k.state_at(@landing_frame || @frame)
           KnobState.new(mode: mode, value: value)
         end
 
