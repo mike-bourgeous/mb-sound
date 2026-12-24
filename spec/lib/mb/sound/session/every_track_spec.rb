@@ -249,6 +249,8 @@ RSpec.describe('every track a container (live knobs M1b)', :aggregate_failures) 
 
     it 'takes the path the inspector shows as the Hash that names it' do
       expect(MB::Sound::L.inst.init.with('filter/drive': 2).given).to eq(filter: { drive: 2 })
+      both = { 'filter/drive': 2, filter: { resonance: 0.3 } }
+      [both, both.to_a.reverse.to_h].each { |given| expect(MB::Sound::L.inst.init.with(**given).given).to eq(filter: { drive: 2, resonance: 0.3 }) }
       expect { run(session, "track :t, EVERY_RIFF, L.inst.init.with('filter/drve': 2)") }.to raise_error(ArgumentError, /did you mean filter: \{ drive: \}/)
     end
 

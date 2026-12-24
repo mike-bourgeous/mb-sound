@@ -69,6 +69,8 @@ module MB
             head = MB::Sound::Session::Name[k].parts.first.to_sym
             if panel.key?(head) && (v.is_a?(Hash) || k != head)
               v.is_a?(Hash) ? out.merge!(paths(k, v)) : out[k] = v
+            elsif v.is_a?(Hash) && out.key?(k)
+              paths(k, v).each { |path, x| place(out, path, x) } # (after a path into the same node)
             elsif k == head || full.key?(k) || v.is_a?(Hash)
               out[k] = v
             else
