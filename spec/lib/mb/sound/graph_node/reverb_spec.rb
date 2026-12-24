@@ -738,7 +738,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       }
       note, beside = level.(337, shimmer_mode: :spectral, shimmer: 0.7)
       expect(note).to be > beside + 25
-      note, beside = level.(337)
+      note, beside = level.(337, shimmer_mode: :grains)
       expect(note).to be < beside - 10
     end
 
@@ -751,6 +751,31 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect((rendered(moved, 1.5) - ref).abs.max).to be < 1e-5
       expect((rendered(rev.(shimmer: 0.5, shimmer_mode: :spectral), 1.5, 125) - ref).abs.max).to be < 1e-5
       expect((ref - rendered(rev.(shimmer: 0), 1.5)).abs.max).to be > 1e-3
+    end
+
+    it 'is the :shimmer preset (octaves at 0.7) unless the grains\' window is given, and documents saved before keep the grains' do
+      rev = ->(**o) { rendered(220.hz.saw.at(0.1).reverb(:shimmer, **room, **o), 1) }
+      expect(rev.()).to eq(rev.(shimmer: 0.7, shimmer_mode: :spectral))
+      old = described_class::OLD_SHIMMER
+      expect(rev.(shimmer_window: 0.05)).to eq(rev.(shimmer: 0.7, shimmer_mode: :grains))
+      io = MB::Sound::GraphIO
+      first = io::FORMATS.key(:spectral_shimmer)
+      load = ->(version, call) { io.load("graph #{version}, name: \"s\"\ninputs :input\ninput.#{call}\n", inputs: { input: 220.hz.saw.at(0.1) }) }
+      play = ->(node) { rendered(node, 1) }
+      before = load.(first - 1, 'reverb(:shimmer, mix: 0.4)')
+      expect(play.(before)).to eq(play.(220.hz.saw.at(0.1).reverb(:shimmer, mix: 0.4, **old)))
+      expect(io.dump(before)).to include('reverb(:shimmer, mix: 0.4, shimmer: 0.5, shimmer_mode: :grains)')
+      expect(io.dump(load.(first - 1, 'reverb(:shimmer, shimmer: 0.2)'))).to include('reverb(:shimmer, shimmer: 0.2, shimmer_mode: :grains)')
+      expect(io.dump(load.(first, 'reverb(:shimmer, mix: 0.4)'))).to include('reverb(:shimmer, mix: 0.4)')
+      up = MB::Sound::Library::FileLoader.upgrade("library 7\neffect(:x) { |s| s.reverb(:shimmer, mix: 0.2) }\n", 7)
+      expect(up).to include('s.reverb(:shimmer, mix: 0.2, shimmer: 0.5, shimmer_mode: :grains)').and start_with("library #{MB::Sound::Library::FORMAT}")
+      # (an entry has no place for settings: the load says how to have the old)
+      set = ->(version) {
+        text = "graph #{version}, name: \"s\", kind: :set\n\ntrack :a, seq(A3).n1.loop, fx: L.fx.shimmer do |c|\n  c.hz.sine\nend\n"
+        MB::Sound::Session.with_context(session: MB::Sound::Session.new) { io.load(text) }
+      }
+      expect { set.(first - 1) }.to output(/L\.fx\.shimmer makes its octaves once now.*reverb\(:shimmer, shimmer: 0\.5, shimmer_mode: :grains\)/).to_stdout
+      expect { set.(first) }.not_to output(/octaves/).to_stdout
     end
 
     it 'ends on the sample where the reverb without a shimmer ends, mono and stereo' do

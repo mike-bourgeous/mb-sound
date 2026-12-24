@@ -119,6 +119,10 @@ module MB
         # How +:shimmer:+ makes its octaves (see #initialize).
         SHIMMER_MODES = %i[grains spectral].freeze
 
+        # The :shimmer preset's sound until 2026-12-24, which documents saved
+        # before then keep (GraphIO::FORMATS :spectral_shimmer).
+        OLD_SHIMMER = { shimmer: 0.5, shimmer_mode: :grains }.freeze
+
         # When the :spectral shimmer's first and second shifts reach the
         # reverb, in seconds after the input (the shifter's latency
         # included), and the shifter's window: the timing the maintainer
@@ -359,7 +363,9 @@ module MB
           decay: 6,
           damping: 0.6,
           highpass: 150,
-          shimmer: 0.5,
+          # (his pick by ear, 2026-12-24; until then 0.5 of the :grains)
+          shimmer: 0.7,
+          shimmer_mode: :spectral,
           modulation: :lush,
           seed: 3
 
@@ -628,6 +634,8 @@ module MB
             params = { room_size: ROOM_DEFAULTS[:room_size] }
           end
           params = params.merge(options)
+          # (the grains' own setting asks for them)
+          params[:shimmer_mode] = :grains if options.key?(:shimmer_window) && !options.key?(:shimmer_mode)
           params.delete(:feedback_gain) if options.key?(:decay) && !options.key?(:feedback_gain)
 
           rate = (input.is_a?(Array) ? input : input.outputs)[0].sample_rate
@@ -895,7 +903,8 @@ module MB
         #               +:shimmer_pitch:+ (an Interval or semitones, default
         #               12) through two-grain shifters of
         #               +:shimmer_window:+ (default 50 ms).
-        # +:shimmer_mode:+ - :grains (default), those shifters in the loop:
+        # +:shimmer_mode:+ - :grains (default, but for the :shimmer preset
+        #               without a +:shimmer_window:+), those shifters in the loop:
         #               every pass shifts again, and their grains buzz.
         #               :spectral shifts outside the loop instead: the
         #               input goes in with copies of itself one and two
