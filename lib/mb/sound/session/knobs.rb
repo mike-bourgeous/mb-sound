@@ -1045,13 +1045,17 @@ module MB
 
         # Remembers every knob's value (or where it is heading, while it
         # ramps) as snapshot +name+, when the launch point arrives (now by
-        # default).  Returns the Change.
-        def snap(name, at: nil, on: nil, in: nil, start_time: nil, knobs: nil)
+        # default).  With +values+ ({ knob name or path => value }) it
+        # remembers those instead (Snaps).  Returns the Change.
+        def snap(name, at: nil, on: nil, in: nil, start_time: nil, knobs: nil, values: nil)
           point = LaunchPoint.of(binding) or return nil
           raise ArgumentError, "Snapshot names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
           only = knobs&.map { |n| knob!(n).name }
+          given = values&.to_h { |n, v| [n.to_sym, v] }&.freeze
 
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          return change(:snap, name, time, data: { knobs: given.keys }) { |_t| put_snapshot(name, given) } if given
+
           change(:snap, name, time, data: only ? { knobs: only } : {}) { |_t|
             frame = @landing_frame || @frame
             list = self.knobs
@@ -1061,7 +1065,7 @@ module MB
             list = list.reject { |n, k| k.state_at(frame)[0] == :follow && send_named(n) } unless only
             list = list.reject { |_, k| link_of(k) } # (it goes where its leader goes)
             values = list.transform_values { |k| st = k.state_at(frame); st[0] == :follow ? k.value : st[1] }
-            @knob_lock.synchronize { @snapshots[name] = values.freeze }
+            put_snapshot(name, values.freeze)
           }
         end
 

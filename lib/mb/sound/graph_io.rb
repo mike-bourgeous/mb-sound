@@ -253,6 +253,10 @@ module MB
       # mb-sound refuses these sets; the old names go on being read, in sets
       # and takes, and save again as the new.
       #
+      # Format 45 (his GK2, 2026-12-24): a set has its snapshots, each a
+      # `snap :dark, "pad/cutoff" => 400.0.hz, ...` line (Session::Snaps).
+      # Older mb-sound refuses these sets; older sets have none.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -298,6 +302,7 @@ module MB
         41 => :send_rows, # (40 is gen-harmony-2's)
         42 => :links,
         44 => :player_words, # (43 is filter-drive-output-1's)
+        45 => :snapshots,
       }.freeze
       FORMAT = FORMATS.keys.max
 

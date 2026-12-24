@@ -466,12 +466,12 @@ module MB
         end
 
         # True if +step+ changes knobs and their cables and nothing else
-        # (turns, `wire` lines, and their undos; no Set-level extras but an
+        # (turns, `wire` and `snap` lines, and their undos; no Set-level extras but an
         # amount's, no cancelled changes of other commands): #revert_step
         # lands it at once by default.
         def knob_step?(step)
           !step.changes.empty? && step.extras.all? { |participant, before, after| amount_extra?(participant, before, after) } &&
-            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
+            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) || snap_change?(c) }
         end
 
         # True for what a `wire` or `unwire` line notes of its amount's knob:
