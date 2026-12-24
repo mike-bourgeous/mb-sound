@@ -254,6 +254,64 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       end
     end
 
+    describe 'saved to the library' do
+      let(:lib) { MB::Sound::Library }
+
+      around do |ex|
+        old = ENV.to_h.slice('MB_SOUND_USER_PRESETS', 'MB_SOUND_PRESETS')
+        ENV.delete('MB_SOUND_PRESETS')
+        ENV['MB_SOUND_USER_PRESETS'] = File.dirname(tmp_path('user/x'))
+        lib.reload!
+        ex.run
+      ensure
+        %w[MB_SOUND_USER_PRESETS MB_SOUND_PRESETS].each { |k| ENV[k] = old[k] }
+        lib.reload!
+      end
+
+      def track(sound) = "track :lead, L.inst.#{sound}"
+
+      def far(a, b) = (a - b).abs.max
+
+      %w[square_bass organ_reso digibrass].each do |sound|
+        it "saves an older set's #{sound} as it sounds, played in a new set and in the older one", slow: sound != 'square_bass' do
+          _, s, old = second(set(37, track(sound)))
+          MB::Sound::Session.with_context(session: s) do
+            expect { MB::Sound.save(:kept_sound, :lead) }.to output(/Saved kept_sound/).to_stdout
+            play(s, buffers: 60)
+          end
+          expect(far(second(set(io::FORMAT, track('kept_sound'))).last, old)).to be < 1e-6
+          # (the set, whose track plays the saved one now)
+          text = io.dump(s.arrangement, name: 's')
+          expect(text).to match(/^track :lead, lead, .*kept_sound/)
+          expect(far(second(text).last, old)).to be < 1e-6
+
+          # (saved with its own name, which stands before the shipped one)
+          _, s = second(set(37, track(sound)))
+          MB::Sound::Session.with_context(session: s) { expect { MB::Sound.save(sound.to_sym, :lead) }.to output(/Saved/).to_stdout }
+          [37, io::FORMAT].each { |format| expect(far(second(set(format, track(sound))).last, old)).to be < 1e-6, "format #{format}" }
+        end
+
+        it "saves a new set's #{sound} in its new tuning, and with a copy on a shelf each set plays its own", slow: sound != 'square_bass' do
+          texts = [set(37, track(sound)), set(io::FORMAT, track(sound))]
+          _, s, old = second(texts[0])
+          texts << io.dump(s.arrangement, name: 's')
+          _, s, new = second(texts[1])
+          expect(far(old, new)).to be > 0.01
+          expect { MB::Sound.promote(sound.to_sym) }.to output(/Promoted/).to_stdout
+          expect(lib.index.entries(family: :preset).find { |e| e.name == sound.to_sym }.shelf.name).to eq(:user)
+          texts.zip([old, new, old]).each { |text, was| expect(far(second(text).last, was)).to be < 1e-6, text }
+          MB::Sound::Session.with_context(session: s) { expect { MB::Sound.save(:kept_sound, :lead) }.to output(/Saved/).to_stdout }
+          expect(far(second(set(io::FORMAT, track('kept_sound'))).last, new)).to be < 1e-6
+        end
+      end
+
+      # (it plays a patch method, with no document to write)
+      it 'refuses acid, saying why, in an older set too' do
+        _, s = second(set(37, track('acid')))
+        MB::Sound::Session.with_context(session: s) { expect { MB::Sound.save(:kept_sound, :lead) }.to raise_error(ArgumentError, /Not saved: .*:acid, which has no graph document/) }
+      end
+    end
+
     # (`filter` takes no drive_mode:, so its switch's knob line says it)
     it 'keeps the mode of a filter made by type over two saves, a switch turned there too' do
       ['filter(:lp4, cutoff: 900, resonance: 0.6)', 'filter(:lowpass, cutoff: 900, slope: 24, quality: 4)'].each do |call|

@@ -18,6 +18,10 @@ module MB
       # with the mode: a document's by its text (#document), a patch method's
       # by asking #old? (Genre::Patches.acid).
       #
+      # A track's sound saved to the library is written in the tuning the track
+      # plays (#track_document), and a plain copy of a shipped document
+      # (`promote`, `collect`) plays either, as the shipped one does (#copy?).
+      #
       # So the switch alone, turned on a track, never goes into the definition:
       # `update!` leaves it an edit, which a set keeps as its knob line
       # (#tuning_switch?).
@@ -44,8 +48,25 @@ module MB
         # True where a drive that doesn't say sits before the filter.
         def old? = Filter::FourPole.default_drive_mode == :input
 
-        # +entry+'s Sound, or nil (one of the user's own of the name isn't it).
-        def sound(entry) = entry.shelf.shipped? && entry.kind == :instrument ? SOUNDS[entry.name.to_sym] : nil
+        # +entry+'s Sound, or nil (one of the user's own of the name isn't it,
+        # a copy of the shipped one is).
+        def sound(entry)
+          f = entry.kind == :instrument ? SOUNDS[entry.name.to_sym] : nil
+          f if f && (entry.shelf.shipped? || copy?(entry.location))
+        end
+
+        # True if the document at +path+ is a shipped one of SOUNDS as it was
+        # copied to another shelf (but for the stamps a new save of the
+        # shipped ones writes).
+        def copy?(path)
+          return false unless path && SOUNDS[document_name(path)] && File.file?(path)
+          shipped = File.join(GraphIO.library_presets_dir, File.basename(path))
+          File.file?(shipped) && unstamped(path) == unstamped(shipped)
+        end
+
+        def document_name(path) = File.basename(path).delete_suffix('.rb').delete_suffix('.mbg').to_sym
+
+        def unstamped(path) = File.read(path).gsub(/^  (saved|mb_sound): .*\n/, '')
 
         # The drive mode +entry+'s `with` gives its filter, or nil.
         def given_mode(entry)
@@ -78,14 +99,19 @@ module MB
         # The text of the shipped document at +path+ with its old numbers, or
         # nil where it plays as it is.
         def document(path)
-          return nil unless old? && File.dirname(File.expand_path(path)) == GraphIO.library_presets_dir
-          f = SOUNDS[File.basename(path).delete_suffix('.rb').delete_suffix('.mbg').to_sym]
+          return nil unless old?
+          f = SOUNDS[document_name(path)]
           return nil if f.nil? || f.text.empty?
+          return nil unless File.dirname(File.expand_path(path)) == GraphIO.library_presets_dir || copy?(path)
           f.text.reduce(File.read(path)) { |text, (now, was)|
             raise "#{path} has no #{now.inspect}: Library::Former's old numbers are for another version of it" unless text.include?(now)
             text.sub(now) { was }
           }
         end
+
+        # The document text of +entry+, a graph document, in the tuning its
+        # `with` says: what a track playing it saves to the library.
+        def track_document(entry) = building(entry) { document(entry.location) } || File.read(entry.location)
       end
     end
   end

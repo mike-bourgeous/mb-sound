@@ -73,7 +73,7 @@ module MB
         # descriptive metadata kept and `tuned_from:` added (see #text).
         # Returns [text, changed].
         def entry_text(e, values, name)
-          source = File.read(e.location)
+          source = Former.track_document(e) # (a sound tuned again since, on an older set's track: its old numbers)
           text, changed, = FitPatch.retext(source, values)
           meta = GraphIO.parse(source).meta.without(*GraphIO::Document::STAMP_KEYS, :tuned).to_h.dup
           meta[:tuned_from] = { name: e.name, shelf: e.shelf.name, mb_sound: GraphIO.library_version }
