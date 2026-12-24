@@ -1991,7 +1991,7 @@ module MB
           if seg.is_a?(Move)
             mv = seg
             seg = move_segment(mv)
-            (@spent_moves ||= []) << mv if @spent_moves.nil? || @spent_moves.length < 16
+            (@spent_moves ||= []) << mv if @spent_moves.nil? || @spent_moves.length < 64
             return if seg.nil?
           end
 

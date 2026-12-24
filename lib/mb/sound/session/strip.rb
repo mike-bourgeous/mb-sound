@@ -477,10 +477,11 @@ module MB
           changes = GraphNode::Knob.cable_changes
           return c[3] if c && c[0] == structure && c[1] == changes && c[2] == @cabled_generation
 
+          generation = @cabled_generation # (before the knobs are listed)
           set = {}.compare_by_identity
           each_cabled_knob { |k| k.cable_branches(set) }
           set = c[3] if c && c[3].length == set.length && set.each_key.all? { |b| c[3].key?(b) }
-          @cable_reads = [structure, changes, @cabled_generation, set]
+          @cable_reads = [structure, changes, generation, set]
           set
         end
 

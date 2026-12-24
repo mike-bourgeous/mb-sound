@@ -331,6 +331,29 @@ RSpec.describe('the knob walk', :aggregate_failures) do
       expect(s.walk_generation).to be > n
     end
 
+    # (its review: a pane that listed the knobs as the count moved kept the
+    # old sound's as the new count's until the next change)
+    it 'counts a landing only once the names mean the new sound' do
+      s = session(:woken)
+      a, b = l.acid, l.house_bass
+      n = notes
+      run(s) { track :a, n, a; bg :a, on: :now }
+      3.times { s.process_buffer }
+      seen = []
+      landings = []
+      s.define_singleton_method(:change_walk) { |*k, &blk| super(*k, &blk).tap { seen << @heard_sounds[:a] } }
+      s.define_singleton_method(:sounds_changed!) {
+        was = heard_sound(:a)
+        seen.clear
+        super().tap { landings << seen.dup unless heard_sound(:a).equal?(was) }
+      }
+      run(s) { track :a, n, b }
+      500.times { s.process_buffer } # (its bar)
+      expect(landings.length).to eq(1)
+      expect(landings[0]).to all(equal(s.heard_sound(:a)))
+      expect(landings[0]).not_to be_empty
+    end
+
     # Random lines of an evening, a block or a few between them: after each
     # block the knobs walked are those a list made anew has, in its order, and
     # the sound is that of looking at every knob.

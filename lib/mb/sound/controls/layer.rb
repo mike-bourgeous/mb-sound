@@ -480,7 +480,6 @@ module MB
         def sound_binding(k, name, addr, ctrl)
           b = @moving_sound[k]
           return b if b && b.target == k.name && b.device == name && b.address == addr && b.control.equal?(ctrl)
-          @moving_sound.clear if @moving_sound.length >= 256 # (knobs come and go all evening)
           @moving_sound[k] = Binding.new(layer: :sound, device: name, address: addr, target: k.name, takeover: ctrl&.motor ? :jump : nil, control: ctrl)
         end
 
@@ -748,6 +747,7 @@ module MB
           c = @sound_cache
           return c[2] if c && c[0] == n && c[1] == g
           list = @session.controller_knobs.reject(&:listening).freeze
+          @moving_sound = {}.compare_by_identity # (it keeps no knob that is gone)
           @sound_cache = [n, g, list]
           list
         end

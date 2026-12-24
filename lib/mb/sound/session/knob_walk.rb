@@ -24,15 +24,18 @@ module MB
         attr_reader :walk_generation
 
         # The knobs with a controller of their own (`cc:`) that a hand moves
-        # now, in the order they were made (those of #knobs in #heard_view).
+        # now, in the order of #knobs in #heard_view: as they were made, but a
+        # sound's knob that hides one of the Session's own has that one's place
+        # if it is the earlier (two knobs may hold one cc: the first moves).
         def controller_knobs
           heard_view {
             sounds = sounds_meant
-            by_name(@knob_lock.synchronize {
-              own = @knobs.each_value.select { |k| k.cc && sounds.none? { |c| c.table.key?(k.name) } }
-              sounds.each { |c| c.table.each_value { |k| own << k if k.cc } }
-              own
-            }, names: false)
+            places = {}.compare_by_identity
+            @knob_lock.synchronize {
+              @knobs.each_value { |k| places[k] = k.serial if k.cc && sounds.none? { |c| c.table.key?(k.name) } }
+              sounds.each { |c| c.table.each_value { |k| places[k] = [k.serial, @knobs[k.name]&.serial].compact.min if k.cc } }
+            }
+            places.sort_by(&:last).map(&:first)
           }
         end
 

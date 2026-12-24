@@ -190,15 +190,15 @@ module MB
             back = walked.reject { |c| @walked_sounds.any? { |x| x.equal?(c) } }
             before = (@heard_sounds.keys | heard.keys).to_h { |n| [n, heard_sound(n)] }
             @newest_sounds = newest.freeze
+            @heard_sounds = heard.freeze # (before the counts below: a screen may list the knobs as soon as they move)
             @knob_lock.synchronize {
               # (the sounds that come or go)
               moving = (walked + @walked_sounds).select { |c| walked.any? { |x| x.equal?(c) } != @walked_sounds.any? { |x| x.equal?(c) } }
               change_walk(*moving.flat_map { |c| c.table.values }) { @walked_sounds = walked.freeze }
               @walk_generation += 1 # (the names may mean others, whatever the walk)
             }
-            @heard_sounds = heard.freeze
             before.each { |n, c| @sounds_left = @sounds_left.merge(n => [c, frame].freeze).freeze if c && !c.equal?(heard_sound(n)) }
-            back.each { |c| c.table.each_value.select(&:cables_itself?).each { |k| k.cables.each { |cb| cb.catch_up unless cb.member? } } }
+            back.each { |c| c.table.values.each { |k| k.cables.each { |cb| cb.catch_up unless cb.member? } if k.cables_itself? } }
             outside_readers_go_on(frame)
           }
         end

@@ -424,5 +424,23 @@ RSpec.describe(MB::Sound::Controls::Layer) do
         expect(s.controller_knobs.map(&:name)).to eq(all.())
       }
     end
+
+    it 'moves the same of two knobs on one cc where a sound hides a knob of the Session\'s own' do
+      s = new_session
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:a, MB::Sound.seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.house_bass)
+        s.knob(:"a/env_mod", 0.2)
+        s.knob(:z, 0.5, cc: 30)
+        MB::Sound.track(:a, MB::Sound::L.inst.acid)
+        MB::Sound.bg(:a, on: :now)
+        render(s, 1600)
+        k = s.knob_named(:"a/env_mod")
+        expect(k.sound).not_to be_nil
+        expect(k.serial).to be > s.knob_named(:z).serial
+        k.cc = 30
+        expect(s.controller_knobs.map(&:name)).to eq(%i[a/env_mod z])
+        expect(s.controller_knobs).to eq(s.heard_view { s.knobs }.values.select(&:cc))
+      }
+    end
   end
 end
