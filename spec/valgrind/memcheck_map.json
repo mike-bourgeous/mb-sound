@@ -90,6 +90,7 @@
       "fast_arithmetic": [
         "FastArithmetic.accumulate",
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.cast_copy",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
@@ -281,6 +282,9 @@
       ]
     },
     "spec/ext/mb/sound/fast_dynamics_spec.rb": {
+      "fast_arithmetic": [
+        "FastArithmetic.all_finite"
+      ],
       "fast_dynamics": [
         "FastDynamics.compand",
         "FastDynamics.crossover",
@@ -687,6 +691,9 @@
       ]
     },
     "spec/ext/mb/sound/jack_server_loss_spec.rb": {
+      "fast_audio": [
+        "FastAudio.jack_close"
+      ],
       "fast_midi": [
         "FastMIDI::Output#close",
         "FastMIDI::Output.new"
@@ -787,6 +794,7 @@
     },
     "spec/lib/mb/sound/delay_line_spec.rb": {
       "fast_arithmetic": [
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write"
       ],
@@ -830,6 +838,7 @@
     "spec/lib/mb/sound/device_output_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.fill_range"
       ],
       "fast_audio": [
@@ -1015,6 +1024,9 @@
         "FastSound.cookbook",
         "FastSound.oscillate"
       ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
       "fast_ui": [
         "FastUI::GVLYield.priority"
       ]
@@ -1109,6 +1121,7 @@
     "spec/lib/mb/sound/graph_node/convolver_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
@@ -1218,8 +1231,53 @@
         "FastUI::GVLYield.priority"
       ]
     },
+    "spec/lib/mb/sound/graph_node/dither_spec.rb": {
+      "fast_arithmetic": [
+        "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
+        "FastArithmetic.copy",
+        "FastArithmetic.fill_range",
+        "FastArithmetic.knob_ramp",
+        "FastArithmetic.last_at_least",
+        "FastArithmetic.min_max",
+        "FastArithmetic.mix",
+        "FastArithmetic.product",
+        "FastArithmetic.scale"
+      ],
+      "fast_clip": [
+        "FastClip.shape",
+        "FastClip.shape_dither"
+      ],
+      "fast_envelope": [
+        "FastEnvelope.process"
+      ],
+      "fast_lofi": [
+        "FastLofi.crush",
+        "FastLofi.decimate"
+      ],
+      "fast_plan": [
+        "FastPlan.gather_params",
+        "FastPlan.run"
+      ],
+      "fast_recipe": [
+        "FastRecipe.frame_binding"
+      ],
+      "fast_sound": [
+        "FastSound.fast_math?",
+        "FastSound.matrix_mix",
+        "FastSound.number_to_freq",
+        "FastSound.oscillate"
+      ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
     "spec/lib/mb/sound/graph_node/dynamics/transient_shaper_spec.rb": {
       "fast_arithmetic": [
+        "FastArithmetic.all_finite",
         "FastArithmetic.copy",
         "FastArithmetic.product"
       ],
@@ -1243,6 +1301,7 @@
     "spec/lib/mb/sound/graph_node/dynamics_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
@@ -1287,6 +1346,7 @@
     },
     "spec/lib/mb/sound/graph_node/feedback_loop_spec.rb": {
       "fast_arithmetic": [
+        "FastArithmetic.all_finite",
         "FastArithmetic.cast_copy",
         "FastArithmetic.circular_write",
         "FastArithmetic.complex_part",
@@ -1382,6 +1442,7 @@
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
         "FastArithmetic.fill_range",
+        "FastArithmetic.min_max",
         "FastArithmetic.mix",
         "FastArithmetic.product",
         "FastArithmetic.wet_dry"
@@ -1531,69 +1592,10 @@
         "FastUI::GVLYield.priority"
       ]
     },
-    "spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb": {
-      "fast_arithmetic": [
-        "FastArithmetic.add_at",
-        "FastArithmetic.circular_read",
-        "FastArithmetic.circular_write",
-        "FastArithmetic.copy",
-        "FastArithmetic.fill_range",
-        "FastArithmetic.knob_ramp",
-        "FastArithmetic.mix",
-        "FastArithmetic.product",
-        "FastArithmetic.scale",
-        "FastArithmetic.wet_dry"
-      ],
-      "fast_delay": [
-        "FastDelay.pitch_shift",
-        "FastDelay.read"
-      ],
-      "fast_filter": [
-        "FastFilter.diode_ladder",
-        "FastFilter.four_pole",
-        "FastFilter.svf"
-      ],
-      "fast_plan": [
-        "FastPlan.gather_params",
-        "FastPlan.run"
-      ],
-      "fast_recipe": [
-        "FastRecipe.frame_binding"
-      ],
-      "fast_resample": [
-        "FastResample#initialize",
-        "FastResample#lookup_converter",
-        "FastResample#read",
-        "FastResample#setup_converter_type"
-      ],
-      "fast_sound": [
-        "FastSound.matrix_mix",
-        "FastSound.oscillate"
-      ],
-      "fast_synth": [
-        "FastSynth.oscillate_bl"
-      ],
-      "fast_ui": [
-        "FastUI::GVLYield.priority"
-      ]
-    },
-    "spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb": {
-      "fast_delay": [
-        "FastDelay.spectral_shift"
-      ],
-      "fast_sound": [
-        "FastSound.oscillate"
-      ],
-      "fast_synth": [
-        "FastSynth.oscillate_bl"
-      ],
-      "fast_ui": [
-        "FastUI::GVLYield.priority"
-      ]
-    },
     "spec/lib/mb/sound/graph_node/resample_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
@@ -1707,6 +1709,7 @@
         "FastArithmetic.product"
       ],
       "fast_resonator": [
+        "FastResonator.modes",
         "FastResonator.ping"
       ],
       "fast_sound": [
@@ -1748,6 +1751,7 @@
       "fast_arithmetic": [
         "FastArithmetic.accumulate",
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.cast_copy",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
@@ -1772,7 +1776,8 @@
         "FastClip.curve_lookup",
         "FastClip.shape",
         "FastClip.shape_curve",
-        "FastClip.shape_db"
+        "FastClip.shape_db",
+        "FastClip.shape_dither"
       ],
       "fast_control": [
         "FastControl.adaptive",
@@ -1827,6 +1832,7 @@
         "FastGenerative.start"
       ],
       "fast_lofi": [
+        "FastLofi.crush",
         "FastLofi.decimate"
       ],
       "fast_loop": [
@@ -1881,7 +1887,8 @@
         "FastSynth.jump_queue",
         "FastSynth.oscillate_bl",
         "FastSynth.oscillate_sync",
-        "FastSynth.sync_pulse_edges"
+        "FastSynth.sync_pulse_edges",
+        "FastSynth.sync_running_phases"
       ],
       "fast_texture": [
         "FastTexture.drift",
@@ -1912,10 +1919,12 @@
         "FastAudio.jack_generation",
         "FastAudio.jack_graph_changes",
         "FastAudio.jack_info",
+        "FastAudio.jack_lost?",
         "FastAudio.jack_open",
         "FastAudio.jack_period_changes",
         "FastAudio.jack_ports",
         "FastAudio.jack_server?",
+        "FastAudio.jack_wait_graph",
         "FastAudio.jack_wake_graph",
         "FastAudio::Capture#backend",
         "FastAudio::Capture#close",
@@ -1936,6 +1945,7 @@
         "FastAudio::JackMIDIOutput#initialize",
         "FastAudio::Playback#backend",
         "FastAudio::Playback#close",
+        "FastAudio::Playback#closed?",
         "FastAudio::Playback#device_name",
         "FastAudio::Playback#device_rate",
         "FastAudio::Playback#initialize",
@@ -1947,6 +1957,7 @@
         "FastAudio::Playback#repeated",
         "FastAudio::Playback#resampling?",
         "FastAudio::Playback#sample_rate",
+        "FastAudio::Playback#stopped?",
         "FastAudio::Playback#underruns",
         "FastAudio::Playback#write"
       ],
@@ -2160,6 +2171,7 @@
         "FastRecipe.frame_binding"
       ],
       "fast_sound": [
+        "FastSound.biquad_narray",
         "FastSound.fast_math=",
         "FastSound.matrix_mix",
         "FastSound.number_to_freq",
@@ -2179,6 +2191,7 @@
     },
     "spec/lib/mb/sound/plan/dynamics_ops_spec.rb": {
       "fast_arithmetic": [
+        "FastArithmetic.all_finite",
         "FastArithmetic.copy",
         "FastArithmetic.divide",
         "FastArithmetic.fill_range",
@@ -2205,6 +2218,7 @@
     },
     "spec/lib/mb/sound/plan/ended_inputs_spec.rb": {
       "fast_arithmetic": [
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy_range",
@@ -2274,6 +2288,7 @@
     },
     "spec/lib/mb/sound/plan/filter_ops_spec.rb": {
       "fast_arithmetic": [
+        "FastArithmetic.all_finite",
         "FastArithmetic.copy",
         "FastArithmetic.mix",
         "FastArithmetic.product"
@@ -2302,6 +2317,7 @@
     "spec/lib/mb/sound/plan/glide_time_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.copy",
         "FastArithmetic.fill_range",
         "FastArithmetic.knob_ramp",
@@ -2331,6 +2347,7 @@
     "spec/lib/mb/sound/plan/held_constants_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
@@ -2384,6 +2401,7 @@
     "spec/lib/mb/sound/plan/held_params_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.fill_range",
         "FastArithmetic.knob_ramp",
         "FastArithmetic.min_max",
@@ -2417,6 +2435,7 @@
     "spec/lib/mb/sound/plan/held_scalar_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.fill_range",
         "FastArithmetic.knob_ramp",
         "FastArithmetic.min_max",
@@ -2470,6 +2489,7 @@
     "spec/lib/mb/sound/plan/installation_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.complex_part",
@@ -2763,6 +2783,8 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
+        "FastWavetable.half_means",
+        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -2770,6 +2792,7 @@
     "spec/lib/mb/sound/plan/numbered_blocks_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
@@ -2826,6 +2849,7 @@
     "spec/lib/mb/sound/plan/rebuild_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
@@ -2833,6 +2857,7 @@
         "FastArithmetic.last_at_least",
         "FastArithmetic.min_max",
         "FastArithmetic.mix",
+        "FastArithmetic.power",
         "FastArithmetic.product",
         "FastArithmetic.scale",
         "FastArithmetic.wet_dry"
@@ -2857,7 +2882,15 @@
       "fast_recipe": [
         "FastRecipe.frame_binding"
       ],
+      "fast_resonator": [
+        "FastResonator.ping"
+      ],
+      "fast_sampler": [
+        "FastSampler.play"
+      ],
       "fast_sound": [
+        "FastSound.biquad_narray",
+        "FastSound.cookbook",
         "FastSound.fast_math=",
         "FastSound.number_to_freq",
         "FastSound.oscillate"
@@ -2966,6 +2999,11 @@
         "FastUnison.scale"
       ]
     },
+    "spec/lib/mb/sound/plan/snapshot_spec.rb": {
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
     "spec/lib/mb/sound/plan/stream_restart_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.circular_read",
@@ -3067,6 +3105,7 @@
     "spec/lib/mb/sound/sampler_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.all_finite",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
         "FastArithmetic.fill_range",
@@ -3259,6 +3298,82 @@
         "FastWavetable.harmonic_spectra",
         "FastWavetable.shape"
       ]
+    },
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb": {
+      "fast_arithmetic": [
+        "FastArithmetic.add_at",
+        "FastArithmetic.circular_read",
+        "FastArithmetic.circular_write",
+        "FastArithmetic.copy",
+        "FastArithmetic.fill_range",
+        "FastArithmetic.knob_ramp",
+        "FastArithmetic.mix",
+        "FastArithmetic.product",
+        "FastArithmetic.scale",
+        "FastArithmetic.wet_dry"
+      ],
+      "fast_delay": [
+        "FastDelay.pitch_shift",
+        "FastDelay.read"
+      ],
+      "fast_filter": [
+        "FastFilter.diode_ladder",
+        "FastFilter.four_pole",
+        "FastFilter.svf"
+      ],
+      "fast_plan": [
+        "FastPlan.gather_params",
+        "FastPlan.run"
+      ],
+      "fast_recipe": [
+        "FastRecipe.frame_binding"
+      ],
+      "fast_resample": [
+        "FastResample#initialize",
+        "FastResample#lookup_converter",
+        "FastResample#read",
+        "FastResample#setup_converter_type"
+      ],
+      "fast_sound": [
+        "FastSound.matrix_mix",
+        "FastSound.oscillate"
+      ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb": {
+      "fast_delay": [
+        "FastDelay.spectral_shift"
+      ],
+      "fast_sound": [
+        "FastSound.oscillate"
+      ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
+    "spec/ext/mb/sound/fast_ui_light_spec.rb": {
+      "fast_term": [
+        "FastTerm::Grid#initialize",
+        "FastTerm::Grid#lines",
+        "FastTerm::Grid#put_text"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority",
+        "FastUI::Light.cells",
+        "FastUI::Light.crumble",
+        "FastUI::Light.fuzz",
+        "FastUI::Light.over",
+        "FastUI::Light.stamp",
+        "FastUI::Light.trace"
+      ]
     }
   },
   "structure": {
@@ -3340,6 +3455,7 @@
       "includes": [
         "ext/mb/sound/include/mb_clip_shape.h",
         "ext/mb/sound/include/mb_curve_lookup.h",
+        "ext/mb/sound/include/mb_dither.h",
         "ext/mb/sound/include/mb_dynamics.h",
         "ext/mb/sound/include/mb_ext_helpers.h"
       ],
@@ -3347,6 +3463,7 @@
         "fast_clip.o": [
           "ext/mb/sound/include/mb_clip_shape.h",
           "ext/mb/sound/include/mb_curve_lookup.h",
+          "ext/mb/sound/include/mb_dither.h",
           "ext/mb/sound/include/mb_dynamics.h",
           "ext/mb/sound/include/mb_ext_helpers.h"
         ]
@@ -3401,6 +3518,7 @@
       "includes": [
         "ext/mb/sound/include/mb_biquad.h",
         "ext/mb/sound/include/mb_delay_interp.h",
+        "ext/mb/sound/include/mb_ext_helpers.h",
         "ext/mb/sound/include/mb_fft.h",
         "ext/mb/sound/include/mb_pitch_shift.h",
         "ext/mb/sound/include/mb_spectral_shift.h"
@@ -3409,6 +3527,7 @@
         "fast_delay.o": [
           "ext/mb/sound/include/mb_biquad.h",
           "ext/mb/sound/include/mb_delay_interp.h",
+          "ext/mb/sound/include/mb_ext_helpers.h",
           "ext/mb/sound/include/mb_fft.h",
           "ext/mb/sound/include/mb_pitch_shift.h",
           "ext/mb/sound/include/mb_spectral_shift.h"
@@ -3518,11 +3637,13 @@
       ],
       "includes": [
         "ext/mb/sound/include/mb_decimate.h",
+        "ext/mb/sound/include/mb_dither.h",
         "ext/mb/sound/include/mb_ext_helpers.h"
       ],
       "depend": {
         "fast_lofi.o": [
           "ext/mb/sound/include/mb_decimate.h",
+          "ext/mb/sound/include/mb_dither.h",
           "ext/mb/sound/include/mb_ext_helpers.h"
         ]
       }
@@ -3542,6 +3663,7 @@
         "ext/mb/sound/include/mb_biquad.h",
         "ext/mb/sound/include/mb_clip_shape.h",
         "ext/mb/sound/include/mb_delay_interp.h",
+        "ext/mb/sound/include/mb_dither.h",
         "ext/mb/sound/include/mb_ext_helpers.h",
         "ext/mb/sound/include/mb_four_pole.h",
         "ext/mb/sound/include/mb_four_pole_tuning.h",
@@ -3554,6 +3676,7 @@
           "ext/mb/sound/include/mb_biquad.h",
           "ext/mb/sound/include/mb_clip_shape.h",
           "ext/mb/sound/include/mb_delay_interp.h",
+          "ext/mb/sound/include/mb_dither.h",
           "ext/mb/sound/include/mb_ext_helpers.h",
           "ext/mb/sound/include/mb_four_pole.h",
           "ext/mb/sound/include/mb_four_pole_tuning.h",
@@ -3649,6 +3772,7 @@
         "ext/mb/sound/include/mb_calculus.h",
         "ext/mb/sound/include/mb_clip_shape.h",
         "ext/mb/sound/include/mb_decimate.h",
+        "ext/mb/sound/include/mb_dither.h",
         "ext/mb/sound/include/mb_dynamics.h",
         "ext/mb/sound/include/mb_envelope.h",
         "ext/mb/sound/include/mb_ext_helpers.h",
@@ -3672,6 +3796,7 @@
           "ext/mb/sound/include/mb_bl_osc.h",
           "ext/mb/sound/include/mb_calculus.h",
           "ext/mb/sound/include/mb_clip_shape.h",
+          "ext/mb/sound/include/mb_dither.h",
           "ext/mb/sound/include/mb_envelope.h",
           "ext/mb/sound/include/mb_ext_helpers.h",
           "ext/mb/sound/include/mb_filter_bank.h",
@@ -3686,7 +3811,8 @@
         ],
         "plan_biquad.o": [
           "ext/mb/sound/fast_plan/plan_filters.h",
-          "ext/mb/sound/include/mb_biquad.h"
+          "ext/mb/sound/include/mb_biquad.h",
+          "ext/mb/sound/include/mb_ext_helpers.h"
         ],
         "plan_dynamics.o": [
           "ext/mb/sound/fast_plan/plan_filters.h",
@@ -3929,7 +4055,8 @@
       "sources": [
         "fast_ui.c",
         "gvl_probe.c",
-        "gvl_yield.c"
+        "gvl_yield.c",
+        "light.c"
       ],
       "modules": [
         "FastUI"
@@ -3944,6 +4071,9 @@
         ],
         "gvl_yield.o": [
           "ext/mb/sound/include/mb_thread_sched.h"
+        ],
+        "light.o": [
+          "gems/mb-term/ext/mb/term/include/mb_term_grid.h"
         ]
       }
     },

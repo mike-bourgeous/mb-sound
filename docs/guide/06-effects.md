@@ -113,6 +113,20 @@ bg :pad, pad.pitch_shift(12, mode: :spectral, mix: 0.4)
 For a voice, `mode: :voice` does the same and leaves the vowel where it was,
 so the singer reaches another note instead of turning into a smaller singer.
 
+## Fewer bits: tones or hiss
+
+`crush` plays a sound with fewer bits, at a lower sample rate.  As a note
+fades, the rounding turns into buzzy tones that follow it.  `dither` adds
+a little noise first: at 1 the buzz is all hiss, and at 0.5 some of it stays:
+
+<!-- check: bars=2 -->
+```ruby
+bg :pluck, pluck.crush(bits: 6, dither: 0.5)
+```
+
+The hiss stops when the sound does.  `dither` can move too: give it a
+knob, or a slow wave like `4.bars.lfo.at(0..1)`.
+
 ## Drive and a moving filter
 
 A filter after drive, opened and closed by a slow wave (an LFO) locked to

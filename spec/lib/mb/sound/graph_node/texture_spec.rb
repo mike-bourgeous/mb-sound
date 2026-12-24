@@ -260,4 +260,20 @@ RSpec.describe('texture nodes', :aggregate_failures) do
       expect { MB::Sound.drift(1, range: 1.constant..2) }.to raise_error(ArgumentError, /range/)
     end
   end
+
+  it 'gives a mode bank at rest the kernel\'s silence, and wakes on the strike, as the Ruby mirror does' do
+    table = Numo::DFloat[1.0, 0.0, -0.5, 1.0, 2.7, 0.3, 0.4, 0.5]
+    runs = [MB::Sound::FastResonator.method(:modes), MB::Sound::GraphNode::ModalResonator.method(:process_ruby)].map { |kernel|
+      state = Numo::DFloat.zeros(4)
+      [[nil, 100], [0, 100], [57, 100], [nil, 100]].map { |strike, n|
+        x = Numo::SFloat.zeros(n)
+        x[strike] = 0.7 if strike
+        out = Numo::SFloat.ones(n)
+        kernel.call(out, x, 220.0, 2000.0, table, state, 48000)
+        [out.to_binary, state.to_binary]
+      }
+    }
+    expect(runs[0]).to eq(runs[1])
+    expect(runs[0][0][0]).to eq(Numo::SFloat.zeros(100).to_binary)
+  end
 end

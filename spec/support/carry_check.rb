@@ -136,10 +136,55 @@ module CarryCheck
   # as fresh graphs (Session#add_now applied no plan; empty if none).
   def fresh_frames = @fresh_frames || []
 
+  # Prepended once to Synth: while a rebuild of .recounting builds on this
+  # thread, synths get other numbers of voices.
+  module Recount
+    def initialize(source, voices: 8, **options, &block)
+      by = Thread.current[:carry_check_recount]
+      voices = MB::M.max(voices + by, 1) if by && !options[:mono]
+      super(source, voices: voices, **options, &block)
+    end
+  end
+
+  # Runs the block with every synth built on this thread having +by+ more
+  # voices (fewer: negative; at least one, a mono synth).
+  def recounting(by)
+    MB::Sound::Synth.prepend(Recount) unless MB::Sound::Synth.include?(Recount)
+    old = Thread.current[:carry_check_recount]
+    Thread.current[:carry_check_recount] = by
+    yield
+  ensure
+    Thread.current[:carry_check_recount] = old
+  end
+
+  # What is wrong with the notes that Synth +new+ holds after a carry from
+  # +old+, given what +old+ held (.held), or nil: a voice whose note nothing
+  # will end, a note that +old+ didn't hold, or one missing though there is room.
+  def held_problem(before, new)
+    b = new.allocator
+    after = held(b)
+    return "#{after} sound, of #{before}" unless (after - before).empty?
+
+    room = b.mono? ? 1 : MB::M.min(before.length, b.voices + b.reserve)
+    return "#{after.length} of #{before} sound, with room for #{room}" if after.length < MB::M.min(before.length, room)
+
+    ends = b.mono? ? b.instance_variable_get(:@stack).map { |e| [e.channel, e.note] } : b.instance_variable_get(:@held).select { |_, l| l.any?(&:voice) }.keys
+    stuck = after - ends
+    stuck.empty? ? nil : "nothing ends #{stuck}"
+  end
+
+  # The [channel, note] of each sounding voice of Allocator +a+.
+  def held(a)
+    a.lanes.each_index.map { |i| a.lane_state(i) }.select { |s| s.state == :sounding }.map(&:key)
+  end
+
   # For SessionFuzz's :carry relation (a line of a generated song, run in a
   # scheduled block): the carrying rebuild a bind makes, of track +name+ of
   # the current Session, if it plays a patch; else nothing.
-  def fuzz_rebuild(name)
+  # +by+: with that many more voices (.recounting).
+  def fuzz_rebuild(name, by = nil)
+    return recounting(by) { fuzz_rebuild(name) } if by
+
     s = MB::Sound::Session.current
     arr = s.arrangement
     tr = arr.tracks[name]
@@ -197,8 +242,12 @@ module CarryCheck
         MB::Sound::Session.prepend(SessionHook) unless MB::Sound::Session.include?(SessionHook)
       end
 
-      def start = @mutex.synchronize { @plans = []; @fresh = [] }
+      def start = @mutex.synchronize { @plans = []; @fresh = []; @problems = [] }
       def stop = @mutex.synchronize { @plans = nil; @fresh = nil }
+
+      # What .held_problem said of the carries since the last start.
+      def problems = @mutex.synchronize { @problems.dup }
+      def problem(text) = @mutex.synchronize { @problems&.push(text) }
       def plans = @mutex.synchronize { @plans.dup }
       def fresh = @mutex.synchronize { @fresh.dup }
       def recording? = @mutex.synchronize { !@plans.nil? }
@@ -210,7 +259,12 @@ module CarryCheck
     module Hook
       def apply(plan, **options)
         Recorder.note(plan)
-        super
+        return super unless Recorder.recording? && plan.lanes
+
+        before = plan.lanes.keys.map { |n| CarryCheck.held(plan.synths.find { |_, x| x.equal?(n) }[0].allocator) }
+        r = super
+        plan.lanes.keys.zip(before) { |n, held| (p = CarryCheck.held_problem(held, n)) && Recorder.problem(p) }
+        r
       end
     end
 

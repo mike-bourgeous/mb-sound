@@ -163,7 +163,7 @@ module MB
           fs = first&.to_a
           rs = rate.is_a?(Numo::NArray) ? Numo::SFloat.cast(rate).to_a : nil
           r0 = rs ? nil : rate.to_f
-          y, v, prev = state.to_a
+          y, v, prev = Finite.state!(state.to_a)
           last = (substeps - 1).to_f
           ys = Array.new(n)
           n.times do |i|

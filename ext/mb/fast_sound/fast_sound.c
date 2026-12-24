@@ -772,15 +772,21 @@ static VALUE ruby_biquad_complex(VALUE self, VALUE b0, VALUE b1, VALUE b2, VALUE
 	return complex_to_num(result);
 }
 
-#define BIQUAD_LOOP(buf_type, coeff_type, conv_from_rb, conv_to_rb, filter_func) do { \
+// +z+, or 0 if either part isn't finite (mb_finite)
+static inline double complex finite_complex(double complex z)
+{
+	return isfinite(creal(z)) && isfinite(cimag(z)) ? z : 0.0;
+}
+
+#define BIQUAD_LOOP(buf_type, coeff_type, conv_from_rb, conv_to_rb, finite, filter_func) do { \
 	buf_type *data = (buf_type *)(nary_get_pointer_for_read_write(buf) + nary_get_offset(buf)); \
 \
 	coeff_type x0 = 0; \
-	coeff_type x1 = conv_from_rb(rb_ary_entry(state, 1)); \
-	coeff_type x2 = conv_from_rb(rb_ary_entry(state, 2)); \
+	coeff_type x1 = finite(conv_from_rb(rb_ary_entry(state, 1))); \
+	coeff_type x2 = finite(conv_from_rb(rb_ary_entry(state, 2))); \
 	coeff_type y0 = 0; \
-	coeff_type y1 = conv_from_rb(rb_ary_entry(state, 3)); \
-	coeff_type y2 = conv_from_rb(rb_ary_entry(state, 4)); \
+	coeff_type y1 = finite(conv_from_rb(rb_ary_entry(state, 3))); \
+	coeff_type y2 = finite(conv_from_rb(rb_ary_entry(state, 4))); \
 \
 	coeff_type b0 = conv_from_rb(rb0); \
 	coeff_type b1 = conv_from_rb(rb1); \
@@ -860,13 +866,13 @@ static VALUE ruby_biquad_narray(VALUE self, VALUE rb0, VALUE rb1, VALUE rb2, VAL
 	size_t length = RNARRAY_SHAPE(buf)[0];
 
 	if (buf_type == numo_cSFloat) {
-		BIQUAD_LOOP(float, double, NUM2DBL, DBL2NUM, biquad_filter);
+		BIQUAD_LOOP(float, double, NUM2DBL, DBL2NUM, mb_finite, biquad_filter);
 	} else if (buf_type == numo_cDFloat) {
-		BIQUAD_LOOP(double, double, NUM2DBL, DBL2NUM, biquad_filter);
+		BIQUAD_LOOP(double, double, NUM2DBL, DBL2NUM, mb_finite, biquad_filter);
 	} else if (buf_type == numo_cSComplex) {
-		BIQUAD_LOOP(float complex, double complex, num_to_complex, complex_to_num, biquad_complex);
+		BIQUAD_LOOP(float complex, double complex, num_to_complex, complex_to_num, finite_complex, biquad_complex);
 	} else if (buf_type == numo_cDComplex) {
-		BIQUAD_LOOP(double complex, double complex, num_to_complex, complex_to_num, biquad_complex);
+		BIQUAD_LOOP(double complex, double complex, num_to_complex, complex_to_num, finite_complex, biquad_complex);
 	} else {
 		rb_raise(rb_eException, "BUG: Buffer was not SFloat, DFloat, SComplex, or DComplex");
 	}
@@ -961,8 +967,8 @@ static VALUE ruby_dynamic_biquad(VALUE self, VALUE samples, VALUE cutoffs, VALUE
 		.a2 = NUM2DBL(rb_ary_entry(coeffs, 4)),
 	};
 	double st[4] = {
-		NUM2DBL(rb_ary_entry(state, 0)), NUM2DBL(rb_ary_entry(state, 1)),
-		NUM2DBL(rb_ary_entry(state, 2)), NUM2DBL(rb_ary_entry(state, 3)),
+		mb_finite_entry(state, 0), mb_finite_entry(state, 1),
+		mb_finite_entry(state, 2), mb_finite_entry(state, 3),
 	};
 	mb_dynamic_biquad_run(ftype, rate, g, samp, samp, cut, q, length, &bq, st);
 	double x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];

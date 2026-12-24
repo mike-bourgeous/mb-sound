@@ -760,6 +760,7 @@ module MB
 
           buf = bus_signal_buffer(key, 1)[0]
           n = MB::M.min(count, buf.length - pos)
+          data = Finite.clean(data) if data # (heard before the strip's check; see BadNumbers)
           if n > 0 && data
             m = MB::M.min(n, data.length)
             if m > 0
@@ -1276,7 +1277,7 @@ module MB
           read = into.nil? && bus_tapped?(b.name)
           muted = b.strip_level <= 0 && b.strip_ramp.nil? && !read
           if b.asleep || muted
-            wake = bus_wake_index(b, input, frame, count)
+            wake = bus_wake_index(b, input, frame, count, read: read)
             if wake.nil? || muted
               b.asleep = true
               b.wake_at = nil if b.wake_at && b.wake_at < frame + count
@@ -1321,7 +1322,7 @@ module MB
               # (session-2: it slept through the rest of the span, so a send
               # turned up on a grid frame reached the bus a buffer late,
               # where the next buffer started: SessionFuzz seed 16)
-              w = bus_wake_index(b, input, frame, count, from: p0)
+              w = bus_wake_index(b, input, frame, count, from: p0, read: read)
               if w.nil? || w >= e
                 b.asleep = true
                 break
@@ -1426,6 +1427,7 @@ module MB
           )
           # (built on the render thread: commands in the block use this Session)
           c = Session.with_context(session: self) { build_master(block, description: chain&.description, label: bus.to_s) }
+          c.bad_warned = true # (its bus says so)
           prepare_bus_chain(bus, c)
           start_master_chain(c, @transport.position)
           sh.chains << c
@@ -1438,9 +1440,11 @@ module MB
         # or above QuietRun::QUIET, an unmute ramp's start, or a chain
         # change's landing frame; nil to keep sleeping.  +from+: the first
         # frame of the span to look at (a bus falling asleep inside it).
-        def bus_wake_index(b, input, frame, count, from: 0)
+        # +read+: something reads the bus, which plays on for it while muted
+        # (its input wakes it as ever).
+        def bus_wake_index(b, input, frame, count, from: 0, read: false)
           candidates = []
-          if b.strip_level <= 0
+          if b.strip_level <= 0 && !read
             # Muted: only the unmute ramp's start wakes it (input before it
             # is dropped, whatever the buffer size)
             return nil unless b.strip_ramp && b.strip_ramp.to > 0

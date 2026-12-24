@@ -187,7 +187,8 @@ module MB
       def prepare(length, max_delay, type = @buffer.class)
         promote(type)
         # (a delay below 0 reads as 0, #clamp, but the block must fit)
-        needed = length + MB::M.max(max_delay.ceil, 0) + MARGIN
+        # (nor can it grow for an infinite one, which reads the oldest sample)
+        needed = length + (max_delay.finite? ? MB::M.max(max_delay.ceil, 0) : 0) + MARGIN
         grow(MB::M.max(needed, 2 * capacity)) if needed > capacity
         self
       end
@@ -376,6 +377,7 @@ module MB
         ins = inputs.map { |b| b&.to_a }
         ds = delays.map { |d| d = lines[0].send(:real_delay, d); d.is_a?(Numo::NArray) ? d.to_a : d }
         gs = gains.map { |row| row.map { |g| g.is_a?(Numo::NArray) ? g.to_a : g } }
+        filters&.each { |f| Finite.state!(f[1]) if f }
         offs = lines.map(&:write_offset_for_network)
         bufs = lines.map(&:network_buffer)
 
@@ -409,7 +411,7 @@ module MB
             unless acc.abs <= bound # (NaN too)
               x = ins[j] ? ins[j][i] : 0.0
               back = acc - x
-              acc = x + (back.nan? ? 0.0 : back.clamp(-bound, bound))
+              acc = Finite.value(x + (back.finite? ? back.clamp(-bound, bound) : 0.0)) # (a bad input would come around again)
             end
             bufs[j][w[j]] = acc
           end

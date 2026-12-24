@@ -314,10 +314,15 @@ module MB
           NodeTraits.variant(self.class, memory: f.memory == :long ? :long : :short, idle_check: f.idle_check && :filter_idle?, carry: carry)
         end
 
-        # Session::Carry's adoption (see #node_traits): true if wrapper
-        # +old+'s filter fits this one's (Filter::Delay#carry_fits?).
+        # For Session::Carry (see #node_traits): true if wrapper +old+'s filter
+        # keeps its state as this one's does, or fits it (Filter::Delay#carry_fits?).
         def carry_fits?(old)
-          old.class == self.class && old.base_filter.class == @base_filter.class && @base_filter.carry_fits?(old.base_filter)
+          return false unless old.class == self.class
+
+          kind = SampleWrapper.state_kind(@base_filter)
+          return kind == SampleWrapper.state_kind(old.base_filter) if kind
+
+          old.base_filter.class == @base_filter.class && @base_filter.respond_to?(:carry_fits?) && @base_filter.carry_fits?(old.base_filter)
         end
 
         # Takes over wrapper +old+'s filter state and ring-out (the old one
@@ -336,11 +341,19 @@ module MB
         end
 
         # True if .filter_state keeps filter +f+'s state.
-        def self.filter_state?(f)
+        def self.filter_state?(f) = !state_kind(f).nil?
+
+        # The form .filter_state keeps filter +f+'s state in (a chain's: every
+        # filter's), or nil if it doesn't.  Filters of one kind can take each
+        # other's.
+        def self.state_kind(f)
           case f
-          when MB::Sound::Filter::Cookbook, MB::Sound::Filter::SVF, MB::Sound::Filter::Smooth then true
-          when MB::Sound::Filter::FilterChain then f.filters.all? { |x| filter_state?(x) }
-          else false
+          when MB::Sound::Filter::Cookbook then :cookbook
+          when MB::Sound::Filter::SVF then :svf
+          when MB::Sound::Filter::Smooth then [:smooth, f.smoother.adaptive?, f.smoother.curve?]
+          when MB::Sound::Filter::FilterChain
+            kinds = f.filters.map { |x| state_kind(x) }
+            kinds.include?(nil) ? nil : kinds
           end
         end
 

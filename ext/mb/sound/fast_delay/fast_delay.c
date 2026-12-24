@@ -19,6 +19,7 @@
 
 #include "numo/narray.h"
 
+#include "mb_ext_helpers.h"
 #include "mb_delay_interp.h"
 #include "mb_biquad.h"
 #include "mb_pitch_shift.h"
@@ -313,13 +314,13 @@ static inline double run_tap_filters(const double *co, double *st, long sections
 }
 
 // The sample of line input +x+ and the echoes in +acc+, their sum, where that
-// is past +bound+ or NaN: the echoes within the bound (NaN as 0).  Gains over 1
+// is past +bound+ or NaN: the echoes within the bound (NaN and infinity as 0).  Gains over 1
 // saturate there and die away when turned back, where they grew to infinity
 // and NaN stayed in the line (DelayLine::NETWORK_BOUND has the number).
 static double bounded_echo(double acc, double x, double bound)
 {
 	double back = acc - x;
-	if (back != back) back = 0;
+	if (!isfinite(back)) back = 0;
 	if (back > bound) back = bound;
 	if (back < -bound) back = -bound;
 	return x + back;
@@ -484,6 +485,7 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 		nsec[t] = nc / 5;
 		fco[t] = (const double *)(nary_get_pointer_for_read(co) + nary_get_offset(co));
 		fst[t] = (double *)(nary_get_pointer_for_write(st) + nary_get_offset(st));
+		mb_finite_state(fst[t], 4 * (size_t)nsec[t]);
 	}
 
 	// Gains: an index into gctl per (line, tap), -1 for none
@@ -538,7 +540,8 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 					acc = acc + creal(control_value(&gctl[g], i)) * v[t];
 				}
 			}
-			buf[j][w[j]] = fabs(acc) <= bound ? acc : bounded_echo(acc, in[j] ? in[j][i] : 0.0, bound);
+			// (a bad number in the input would come around again)
+			buf[j][w[j]] = fabs(acc) <= bound ? acc : mb_finitef((float)bounded_echo(acc, in[j] ? in[j][i] : 0.0, bound));
 		}
 
 		for (long t = 0; t < taps; t++) {

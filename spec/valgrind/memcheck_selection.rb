@@ -83,6 +83,7 @@ module MemcheckSelection
     'spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb', # FastDelay.spectral_shift, against its mirror
     'spec/lib/mb/sound/graph_node/resonator_spec.rb', # FastResonator.ping
     'spec/lib/mb/sound/graph_node/decimator_spec.rb', # FastLofi.decimate through Decimator
+    'spec/lib/mb/sound/graph_node/dither_spec.rb',   # FastLofi.crush, FastClip.shape_dither through the dithered quantizers
     'spec/lib/mb/sound/graph_node/modal_resonator_spec.rb', # FastResonator.modes through ModalResonator
     'spec/lib/mb/sound/graph_node/texture_spec.rb',  # FastTexture.dust/drift through Dust and Drift
     'spec/lib/mb/sound/sampler_spec.rb',             # FastSampler.play through SamplerVoice (synths, chops, SFZ)

@@ -190,11 +190,15 @@ module MB
             back = walked.reject { |c| @walked_sounds.any? { |x| x.equal?(c) } }
             before = (@heard_sounds.keys | heard.keys).to_h { |n| [n, heard_sound(n)] }
             @newest_sounds = newest.freeze
-            @walked_sounds = walked.freeze
-            @heard_sounds = heard.freeze
+            @heard_sounds = heard.freeze # (before the counts below: a screen may list the knobs as soon as they move)
+            @knob_lock.synchronize {
+              # (the sounds that come or go)
+              moving = (walked + @walked_sounds).select { |c| walked.any? { |x| x.equal?(c) } != @walked_sounds.any? { |x| x.equal?(c) } }
+              change_walk(*moving.flat_map { |c| c.table.values }) { @walked_sounds = walked.freeze }
+              @walk_generation += 1 # (the names may mean others, whatever the walk)
+            }
             before.each { |n, c| @sounds_left = @sounds_left.merge(n => [c, frame].freeze).freeze if c && !c.equal?(heard_sound(n)) }
-            back.each { |c| c.table.values.each { |k| k.cables.each { |cb| cb.catch_up unless cb.member? } } }
-            knobs_changed!
+            back.each { |c| c.table.values.each { |k| k.cables.each { |cb| cb.catch_up unless cb.member? } if k.cables_itself? } }
             outside_readers_go_on(frame)
           }
         end
@@ -295,16 +299,6 @@ module MB
         end
         private :sounds_meant
 
-        # The knobs the render thread walks, in the order they were made: the
-        # Session's and those of every sound that plays or is a track's newest.
-        # Kept until knobs come or go.  (@knob_lock held)
-        def walked_knobs
-          return @walk_list if @walk_list_generation == @knob_generation
-          @walk_list_generation = @knob_generation
-          @walk_list = by_name(@knobs.values + @walked_sounds.flat_map { |c| c.table.values }, names: false).freeze
-        end
-        private :walked_knobs
-
         # +list+ in the order the knobs were made: { name => knob } (a sound's
         # over the Session's own of its name), or the Array without +names+.
         def by_name(list, names: true)
@@ -315,10 +309,6 @@ module MB
           out
         end
         private :by_name
-
-        # True if the render thread walks knob +k+.  (@knob_lock held)
-        def walked?(k) = @knobs[k.name].equal?(k) || @walked_sounds.any? { |c| c.table[k.name].equal?(k) }
-        private :walked?
 
         # True without any knob to walk.
         def no_knobs? = @knobs.empty? && @walked_sounds.all? { |c| c.table.empty? }
@@ -337,10 +327,11 @@ module MB
         # (Container#take_in!).
         def own_knob(k, sound)
           mine = @knob_lock.synchronize {
-            sound.table[k.name] = k
-            k.sound = sound
-            @knob_generation += 1
-            @knobs[k.name].equal?(k) && @knobs.delete(k.name)
+            change_walk(k, sound.table[k.name]) {
+              sound.table[k.name] = k
+              k.sound = sound
+              @knobs[k.name].equal?(k) && @knobs.delete(k.name)
+            }
           }
           @names.release(k.name) if mine
           k
@@ -375,7 +366,7 @@ module MB
 
         # Takes knob +k+ out of the Session's own as +name+; true if it was there.
         def drop_loose_knob(name, k)
-          @knob_lock.synchronize { @knob_generation += 1; @knobs[name].equal?(k) && @knobs.delete(name) } or return false
+          @knob_lock.synchronize { change_walk(k) { @knobs[name].equal?(k) && @knobs.delete(name) } } or return false
           @names.release(name)
           true
         end
@@ -393,7 +384,7 @@ module MB
         # (one that more than the sound uses: Arrangement#outside_knobs).
         # Both have the very knob, which is the newest one's.
         def share_knob(k, sound)
-          @knob_lock.synchronize { sound.table[k.name] = k; k.sound = sound; @knob_generation += 1 }
+          @knob_lock.synchronize { change_walk(k, sound.table[k.name]) { sound.table[k.name] = k; k.sound = sound } }
           k
         end
 
@@ -416,8 +407,9 @@ module MB
         # Takes knob +name+ out of +holders+ (#take_out_knob).
         def drop_knob_from(name, holders)
           @knob_lock.synchronize {
-            @knob_generation += 1
-            holders.empty? ? @knobs.delete(name) : holders.each { |c| c.table.delete(name) } && nil
+            change_walk(*(holders.empty? ? [@knobs] : holders.map(&:table)).map { |t| t[name] }) {
+              holders.empty? ? @knobs.delete(name) : holders.each { |c| c.table.delete(name) } && nil
+            }
           } and @names.release(name)
         end
 
@@ -425,7 +417,7 @@ module MB
         # has +k+.
         def own_amount(a, k)
           holders = holders_of(k)
-          @knob_lock.synchronize { holders.each { |c| c.table[a.name] = a }; @knob_generation += 1 }
+          @knob_lock.synchronize { change_walk(a, *holders.map { |c| c.table[a.name] }) { holders.each { |c| c.table[a.name] = a } } }
           a
         end
 
@@ -446,7 +438,7 @@ module MB
           tables = holders.empty? ? [@knobs] : holders.map(&:table)
           return if @knob_lock.synchronize { tables = tables.reject { |t| t.key?(name) } }.empty?
           return if holders.empty? && !@names.claim(name, :knob)
-          @knob_lock.synchronize { tables.each { |t| t[name] = k }; @knob_generation += 1 }
+          @knob_lock.synchronize { change_walk(k, *tables.map { |t| t[name] }) { tables.each { |t| t[name] = k } } }
         end
 
         # --- other tracks' readers ------------------------------------------
@@ -491,8 +483,6 @@ module MB
           @sounds_left = {}.freeze # ({ track => [the sound before, the frame it left] }: #heard_knob)
           @sound_steps = {}
           @doc_lines = {} # ({ name => [knob, value, options] }: #line_knob)
-          @walk_list = [].freeze # (see #walked_knobs)
-          @walk_list_generation = nil
           @knob_lists = {}.freeze # ({ view => [generation, { name => knob }] }: #knobs)
           @outside_readers = ObjectSpace::WeakMap.new
         end

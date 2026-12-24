@@ -695,6 +695,26 @@ RSpec.describe(MB::Sound::Session::Buses) do
       expect(play.([367, 368], 1/8r, 0, 1/2r + 1/9600r)).to eq(c)
     end
 
+    # (only an unmute woke it: a pad stopped ducking by a muted bus once that
+    # had rested for a second)
+    it 'hears a muted bus again after it rested, and one that slept before the reader came' do
+      [false, true].each do |late|
+        s = new_session
+        reader = -> { s.add(MB::Sound::Session.with_context(session: s) { MB::Sound.bus(:grp).mono } * 1, name: :reader, on: :now) }
+        s.bus(:grp) { |sig| sig * 0.5 }
+        s.add(1.constant.until(0.1), name: :x, to: :grp)
+        s.mute(:grp)
+        reader.() unless late
+        run(96_000, s: s)
+        expect(bus_struct(:grp, s: s).asleep).to eq(true)
+        reader.() if late
+        run(800, s: s)
+        s.add(1.constant.until(0.1), name: :x, to: :grp, on: :now)
+        expect(run(1600, s: s)[-800..].to_a.uniq).to eq([0.5]), "reader #{late ? 'last' : 'first'}"
+        s.close
+      end
+    end
+
     it 'keeps ducking while the pad is soloed (a source a reader reads renders while muted)' do
       kick_graph = -> { MB::Sound.grid(4, 'x...').loop.trigger.ping(50, decay: 0.3) }
       ref = new_session

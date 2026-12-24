@@ -1,1 +1,1 @@
-fast_delay.o: $(srcdir)/../include/mb_delay_interp.h $(srcdir)/../include/mb_biquad.h $(srcdir)/../include/mb_pitch_shift.h $(srcdir)/../include/mb_spectral_shift.h $(srcdir)/../include/mb_fft.h
+fast_delay.o: $(srcdir)/../include/mb_ext_helpers.h $(srcdir)/../include/mb_delay_interp.h $(srcdir)/../include/mb_biquad.h $(srcdir)/../include/mb_pitch_shift.h $(srcdir)/../include/mb_spectral_shift.h $(srcdir)/../include/mb_fft.h

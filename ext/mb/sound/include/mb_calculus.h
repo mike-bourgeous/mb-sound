@@ -16,6 +16,8 @@
 #include <math.h>
 #include <stddef.h>
 
+#include "mb_ext_helpers.h"
+
 #if defined(__clang__)
 #define MB_CALCULUS_NO_CONTRACT _Pragma("clang fp contract(off)")
 #else
@@ -84,7 +86,7 @@ static inline void mb_derivative(float *d, const float *x, double *st, int centr
 static inline void mb_integral(float *d, const float *x, const float *reset, double *st, double scale, double leak, int clamp, double lo, double hi, size_t n)
 {
 	MB_CALCULUS_NO_CONTRACT
-	double y = st[0];
+	double y = mb_finite(st[0]);
 	double prev = st[1];
 	int leaking = leak != 1.0;
 	for (size_t i = 0; i < n; i++) {

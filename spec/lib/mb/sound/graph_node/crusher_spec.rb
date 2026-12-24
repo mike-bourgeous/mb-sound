@@ -48,7 +48,7 @@ RSpec.describe(MB::Sound::GraphNode::Crusher, :aggregate_failures) do
     expect(b).to eq(a)
     node = make.()
     expect(node.sources.keys).to eq(%i[input rate bits mix])
-    expect(node.param_info.keys).to eq(%i[bits rate mix])
+    expect(node.param_info.keys).to eq(%i[bits rate mix dither])
     expect(collect(220.hz.saw.crush(bits: 6.constant, rate: 4000), 4800)).to eq(collect(220.hz.saw.crush(bits: 6, rate: 4000), 4800))
   end
 
@@ -58,8 +58,8 @@ RSpec.describe(MB::Sound::GraphNode::Crusher, :aggregate_failures) do
     expect(node.param_info[:bits].value).to eq(8.0)
     expect(node.param_info[:bits].range).to eq(1.0..24.0)
     expect(node.param_info[:rate].value).to eq(8000.0)
-    expect(node.params).to eq(bits: 8.0, rate: 8000.0, mix: 1.0)
-    expect(220.hz.saw.crush(rate: nil).params.keys).to eq(%i[bits mix])
+    expect(node.params).to eq(bits: 8.0, rate: 8000.0, mix: 1.0, dither: 0.0)
+    expect(220.hz.saw.crush(rate: nil).params.keys).to eq(%i[bits mix dither])
   end
 
   it 'has the alias bitcrush, prints back as crush, and describes itself' do

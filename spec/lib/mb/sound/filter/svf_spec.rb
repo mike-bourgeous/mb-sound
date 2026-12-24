@@ -31,7 +31,7 @@ RSpec.describe(MB::Sound::Filter::SVF, :aggregate_failures) do
         expect(s1.all?(&:finite?)).to eq(true)
       end
 
-      it "give identical samples for #{type} with constant parameters and NaN inputs" do
+      it "give identical samples for #{type} with constant parameters, and after NaN inputs" do
         s1 = [0.0, 0.0]
         s2 = [0.0, 0.0]
         c = MB::Sound::FastFilter.svf(noise.dup, 1234.5, 0.7, nil, id, s1, 44100)
@@ -41,9 +41,36 @@ RSpec.describe(MB::Sound::Filter::SVF, :aggregate_failures) do
         nan = Numo::SFloat.new(n).fill(Float::NAN)
         c = MB::Sound::FastFilter.svf(noise.dup, nan, nan, nan, id, s1, 44100)
         ruby = SVFF.process_ruby(noise.dup, nan, nan, nan, id, s2, 44100)
-        expect(c).to eq(ruby)
+        expect(c.isnan).to eq(ruby.isnan)
+        expect(s1.map(&:to_s)).to eq(s2.map(&:to_s))
+
+        # ...and are finite again from the next buffer on
+        [s1, s2].each { |s| expect(s.first(2).map { |v| MB::Sound::Finite.value(v) }).to eq([0.0, 0.0]) }
+        c = MB::Sound::FastFilter.svf(noise.dup, 1234.5, 0.7, nil, id, s1, 44100)
+        expect(c).to eq(SVFF.process_ruby(noise.dup, 1234.5, 0.7, nil, id, s2, 44100))
         expect(c.isfinite.all?).to eq(true)
-        expect(s1).to eq(s2)
+      end
+    end
+
+    # (nan-guard-1: NaN read as 1 Hz and quality 1e-10 turned the energy in
+    # the states into peaks of 1100 to 2700, with no message)
+    it 'gives a bad number in its settings back as one, never as a loud peak' do
+      saw = 110.hz.saw.at(0.3).sample(800)
+      bad = [Float::NAN, -Float::INFINITY]
+      SVFF::FILTER_TYPES.each_index do |id|
+        [id, *(id + SVFF::MATCHED if SVFF::TYPE_IDS.include?(id + SVFF::MATCHED))].each do |type|
+          bad.product(bad, (200..220).step(4).to_a).each do |fc_bad, q_bad, at|
+            fc = Numo::SFloat.new(800).fill(1000)
+            q = Numo::SFloat.new(800).fill(2)
+            fc[at] = fc_bad
+            q[at] = q_bad
+            [MB::Sound::FastFilter.method(:svf), SVFF.method(:process_ruby)].each do |kernel|
+              out = kernel.call(saw.dup, fc, q, 2.0, type, [0.0, 0.0], 48000)
+              expect(out[at].finite?).to eq(false)
+              expect(out[out.isfinite].abs.max).to be < 1.5
+            end
+          end
+        end
       end
     end
 

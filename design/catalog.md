@@ -68,8 +68,8 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `asoftclip(threshold, limit)` The plain (aliased) version of #softclip
 - `clip(min, max)` Hard-clips this node between min and max (nil for no limit), antialiased
 - `aclip(min, max)` Hard-clips like #clip without antialiasing: exact, for control signals
-- `quantize(increment)` Adds a quantizer to the node graph
-- `aquantize(increment)` The plain (aliased) version of #quantize, the classic bitcrusher
+- `quantize(increment, dither:, seed:)` Adds a quantizer to the node graph
+- `aquantize(increment, dither:, seed:)` The plain (aliased) version of #quantize, the classic bitcrusher
 - `decimate/crush_rate/srr(rate, jitter:, seed:, ...)` Sample-rate reduction to rate Hz, aliasing on purpose (GraphNode::Decimator)
 - `crush/bitcrush(bits:, rate:, ...)` A bitcrusher: fewer bits and a lower sample rate (GraphNode::Crusher)
 - `ease/shape_curve(curve, range:, edges:, ...)` Shapes this signal through a tweening curve

@@ -29,18 +29,37 @@ module MB
           super(kind: kind, number: number, channel: channel)
         end
 
+        # The address on any channel ([kind, number]: index keys), the same
+        # Array each time.
+        def key = Address.key(kind, number)
+
+        def self.key(kind, number) = (@keys[kind] ||= {})[number] ||= [kind, number].freeze
+        @keys = {}
+
+        # (the addresses .of gave: { kind, number, and channel as one Integer
+        # => Address }, a few hundred at most in an evening)
+        @seen = {}
+
         # The address event +e+ (a MIDI::Event, decoded :param events
         # included) came on, with its channel, or nil for messages that are
-        # no control's (program changes, SysEx, clock).
+        # no control's (program changes, SysEx, clock).  The same Address
+        # each time: a slider sends hundreds of events a second, and each asks.
         def self.of(e)
-          ch = e.channel.nil? ? nil : e.channel.to_i + 1
-          case e.type
-          when :cc then new(kind: :cc, number: e.note, channel: ch)
-          when :param then new(kind: e.param.kind, number: e.note, channel: ch)
-          when :note_on, :note_off then new(kind: :note, number: e.note, channel: ch)
-          when :bend then new(kind: :bend, channel: ch)
-          when :channel_pressure then new(kind: :pressure, channel: ch)
-          end
+          kind = case e.type
+                 when :cc then :cc
+                 when :param then e.param.kind
+                 when :note_on, :note_off then :note
+                 when :bend then :bend
+                 when :channel_pressure then :pressure
+                 else return nil
+                 end
+          number = e.note unless kind == :bend || kind == :pressure
+          channel = e.channel&.to_i
+          # (in a take from when channels counted from 0, #initialize counts so)
+          return new(kind: kind, number: number, channel: channel && channel + 1) if MIDI::Channel.zero_based? || !(number.nil? || number.is_a?(Integer))
+
+          id = (((number || -1) + 1) * 17 + (channel || -1) + 1) * KINDS.length + KINDS.index(kind)
+          @seen[id] ||= new(kind: kind, number: number, channel: channel && channel + 1)
         end
 
         # An Address from a knob's controller (`cc:`: an Integer, a
@@ -78,9 +97,6 @@ module MB
           a = Address.of(e) or return false
           a.kind == kind && (number.nil? || a.number == number) && (channel.nil? || a.channel == channel)
         end
-
-        # The address on any channel ([kind, number]: index keys).
-        def key = [kind, number]
 
         # The resolution of a value on it (7 or 14 bits).
         def bits = %i[cc note pressure].include?(kind) ? 7 : 14
