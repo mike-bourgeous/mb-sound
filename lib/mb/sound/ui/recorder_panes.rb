@@ -68,16 +68,20 @@ module MB
             }.max_by { |cols, per, rows| [rows, per <= h ? 1 : 0, -cols] }
           end
 
+          # Short names for the ports +all+: without what they all start
+          # with (up to a separator), nor JACK's "capture_" (they all are).
+          def self.short(all)
+            same = all.reduce { |a, b| a[0, a.each_char.zip(b.each_char).take_while { |x, y| x == y }.length] }.to_s
+            same = all.length > 1 ? same[/.*[ :_-]/].to_s : ''
+            names = all.map { |n| n.delete_prefix(same).sub(/(\A|:)capture_/, '\1') }
+            names.each_with_index.all? { |n, i| n == (i + 1).to_s } ? names.map { '' } : names # (else the number says it)
+          end
+
           def initialize(recorder)
             super(:inputs, rate: 20, height: 10, width: 70, title: 'inputs', min_height: 4,
                            description: 'every input: waveform, level, and held peak')
             @r = recorder
-            all = recorder.names
-            same = all.reduce { |a, b| a[0, a.each_char.zip(b.each_char).take_while { |x, y| x == y }.length] }.to_s
-            # (names less what they all start with, up to a separator)
-            same = all.length > 1 ? same[/.*[ :_-]/].to_s : ''
-            @names = all.map { |n| n.delete_prefix(same) }
-            @names.map! { '' } if @names.each_with_index.all? { |n, i| n == (i + 1).to_s } # (the number says it)
+            @names = self.class.short(recorder.names)
           end
 
           def draw_body(c, _s, state)

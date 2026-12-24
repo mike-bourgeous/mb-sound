@@ -344,6 +344,14 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     (1..40).each { |n| [60, 120, 240].each { |w| expect(arrange.(n, w, 30)[1]).to be_even } }
   end
 
+  it 'shows what tells the inputs apart' do
+    short = MB::Sound::UI::RecorderPanes::Inputs.method(:short)
+    expect(short.(['Card A Pro:capture_AUX0', 'Card A Pro:capture_AUX1', 'Card B Pro:capture_AUX0'])).to eq(['A Pro:AUX0', 'A Pro:AUX1', 'B Pro:AUX0'])
+    expect(short.(['Synth:capture_FL', 'Synth:capture_FR'])).to eq(%w[FL FR])
+    expect(short.(['system:capture_1', 'system:capture_2'])).to eq(['', ''])
+    expect(short.(['Synth:capture_MONO'])).to eq(['Synth:MONO'])
+  end
+
   describe 'the ports a name chooses' do
     before do
       allow(MB::Sound::Jack).to receive(:client_name).and_return('record')
