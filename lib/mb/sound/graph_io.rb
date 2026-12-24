@@ -257,6 +257,10 @@ module MB
       # `snap :dark, "pad/cutoff" => 400.0.hz, ...` line (Session::Snaps).
       # Older mb-sound refuses these sets; older sets have none.
       #
+      # Format 47 (stage-1, a proposal): what is on the stage, a `big` or
+      # `scope` line for each picture and an `fx` line for its effects
+      # (MB::Sound::Stage); older mb-sound refuses them.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -301,8 +305,9 @@ module MB
         39 => :saved_binds,
         41 => :send_rows, # (40 is gen-harmony-2's)
         42 => :links,
-        44 => :player_words, # (43 is filter-drive-output-1's)
+        44 => :player_words, # (43 is unused)
         45 => :snapshots,
+        47 => :pictures, # (46 is filter-drive-output-1's)
       }.freeze
       FORMAT = FORMATS.keys.max
 

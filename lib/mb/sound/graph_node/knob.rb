@@ -803,6 +803,15 @@ module MB
           how == :hold ? v : @value
         end
 
+        # What its readers hear: #value moved by its cables, on the last frame
+        # rendered (a frame or so behind, read without a lock: for a picture,
+        # which the painter draws).
+        def heard
+          out = @span_out
+          out = out[-1] if out.is_a?(Numo::NArray) && !out.empty?
+          (out.is_a?(Numeric) ? out : value).to_f
+        end
+
         # The value a graph building now reads (GraphNode.build_value): the
         # value a turn of a build knob is heading to (#build_value=, set by
         # Session#turn before the rebuild it causes, which may build before

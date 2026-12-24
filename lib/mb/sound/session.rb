@@ -62,6 +62,7 @@ require_relative 'session/safety_limiter'
 require_relative 'session/rows'
 require_relative 'session/links'
 require_relative 'session/snaps'
+require_relative 'session/silent_run'
 require_relative 'session/bus_removal'
 require_relative 'session/wire_order'
 require_relative 'session/buses'
@@ -151,6 +152,7 @@ module MB
       include Rows
       include Links
       include Snaps
+      include SilentRun
       include BusRemoval
       include WireOrder
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)

@@ -402,7 +402,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track feed bind sidechain wire unwire mute assign turn link snap captures scene mutes section flow playing meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track feed bind sidechain wire unwire mute assign turn link snap captures big big_scope fx scene mutes section flow playing meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -988,6 +988,8 @@ module MB
         # Runs set command +node+ (see SET_COMMANDS) on the set's Session.
         def set_command(node, scope)
           name = node.name
+          return picture_fx(node, scope) if name == :fx
+
           @fx_lambdas = name == :track ? fx_lambdas(node) : nil
           begin
             args, kwargs = call_args(node, scope)
@@ -1092,6 +1094,13 @@ module MB
                 raise error(node, 'turn in a set document makes a knob follow a node or another knob (turn :"pad/cutoff", 2.bars.lfo.at(400..900), turn :cut, :sweep); knob lines hold values')
               end
               MB::Sound.turn(*args)
+            when :big, :big_scope
+              # (format 47: a picture as it was saved, whatever is there)
+              unless args.length == (name == :big ? 2 : 1) && args[0].is_a?(Symbol) && (name == :big_scope || args[1].is_a?(String) || args[1] == :typed) && (kwargs.keys - %i[color]).empty?
+                raise error(node, "#{name} in a set document takes a name#{', a text,' if name == :big} and color:")
+              end
+              Stage.check_color(kwargs[:color]) if kwargs[:color]
+              Stage::Board.of(@session).put(args[0], name, text: args[1], color: kwargs[:color], declared: @document.params.keys)
             when :link
               # (format 42: knobs that follow another, as it is or across a range)
               unless args.length > 0 && args.all?(Symbol) && (args.length > 1) ^ !kwargs.empty? && kwargs.all? { |k, v| k.is_a?(String) && v.is_a?(Range) }
@@ -1125,6 +1134,37 @@ module MB
             raise error(node, "#{name} raised #{e.class}: #{e.message}") unless gone_path?(name, args[0])
             @session.container?(Session::Name[args[0]].owner.to_sym).not_placed!(args[0], "#{name} line", why: 'names no knob of the sound')
           end
+        end
+
+        # A set's `fx` line: the effects of a picture (format 47; a track's
+        # are on its line), a Proc whose body calls effects one after another
+        # on its parameter (Stage::Effects::Chain).
+        def picture_fx(node, scope)
+          args = node.arguments&.arguments || []
+          name = args[0].is_a?(Prism::SymbolNode) ? args[0].unescaped.to_sym : nil
+          lam = args[1]
+          param = lam.is_a?(Prism::LambdaNode) && lam.parameters.is_a?(Prism::BlockParametersNode) ? lam.parameters.parameters&.requireds&.first : nil
+          body = lam.body.body if param && lam.body.is_a?(Prism::StatementsNode)
+          unless name && args.length == 2 && node.block.nil? && param.is_a?(Prism::RequiredParameterNode) && body&.length == 1
+            raise error(node, 'fx in a set document takes a picture and its effects (fx :title, ->(pic) { pic.fuzz(0.1).tear })')
+          end
+
+          calls = []
+          at = body[0]
+          while at.is_a?(Prism::CallNode) && at.receiver
+            raise error(at, "no effect on a picture is called #{at.name} (#{Stage::Effects::NAMES.join(', ')})") unless Stage::Effects::NAMES.include?(at.name) && at.block.nil?
+            calls.unshift(at)
+            at = at.receiver
+          end
+          raise error(at, "a picture's effects are called on #{param.name}") unless at.is_a?(Prism::LocalVariableReadNode) && at.name == param.name
+
+          chain = calls.reduce(Stage::Effects::Chain.new) { |c, call|
+            a, kw = call_args(call, scope)
+            c.public_send(call.name, *a, **kw)
+          }
+          raise error(node, "fx #{name.inspect}: there is no such picture") if Stage::Board.of(@session).fx(name, chain).nil?
+        rescue ArgumentError, KeyError => e
+          raise error(node, "fx: #{e.message}")
         end
 
         # Binds what a set's `bind` line says (ArrangementMethods#bind) to the

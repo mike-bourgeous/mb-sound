@@ -691,6 +691,9 @@
       ]
     },
     "spec/ext/mb/sound/jack_server_loss_spec.rb": {
+      "fast_audio": [
+        "FastAudio.jack_close"
+      ],
       "fast_midi": [
         "FastMIDI::Output#close",
         "FastMIDI::Output.new"
@@ -3355,6 +3358,22 @@
       "fast_ui": [
         "FastUI::GVLYield.priority"
       ]
+    },
+    "spec/ext/mb/sound/fast_ui_light_spec.rb": {
+      "fast_term": [
+        "FastTerm::Grid#initialize",
+        "FastTerm::Grid#lines",
+        "FastTerm::Grid#put_text"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority",
+        "FastUI::Light.cells",
+        "FastUI::Light.crumble",
+        "FastUI::Light.fuzz",
+        "FastUI::Light.over",
+        "FastUI::Light.stamp",
+        "FastUI::Light.trace"
+      ]
     }
   },
   "structure": {
@@ -4036,7 +4055,8 @@
       "sources": [
         "fast_ui.c",
         "gvl_probe.c",
-        "gvl_yield.c"
+        "gvl_yield.c",
+        "light.c"
       ],
       "modules": [
         "FastUI"
@@ -4051,6 +4071,9 @@
         ],
         "gvl_yield.o": [
           "ext/mb/sound/include/mb_thread_sched.h"
+        ],
+        "light.o": [
+          "gems/mb-term/ext/mb/term/include/mb_term_grid.h"
         ]
       }
     },
