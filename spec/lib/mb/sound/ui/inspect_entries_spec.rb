@@ -41,6 +41,14 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(es.select { |e| e.value == 0.55 }.map { |e| [e.name.to_s.end_with?('/tone/frequency'), e.state] }).to eq([[true, :live]])
   end
 
+  # (five sounds of the library round a control: dither came before
+  # overtone_dance's own steps)
+  it 'puts a dither the code gives with the main settings, and one it leaves out behind them' do
+    _, _, es = setup(->(c) { c.synth(voices: 1) { |v| v.hz.saw.crush(bits: 5, dither: 0.4) * v.amp_env }.quantize(0.1) }, clip: MB::Sound.seq(MB::Sound::C3).n4.loop)
+    by = es.select { |e| e.label.end_with?('dither') }.to_h { |e| [e.state, e.relevance] }
+    expect(by).to eq(live: 2, rebuild: inspect::Entries::DETAIL)
+  end
+
   # (overtone_dance: `aclip 0..1`'s 22nd was the second `aclip 0..12`)
   it 'numbers rows named by a range so that none reads as another range' do
     entry = inspect::Entry.new(id: [1], name: nil, label: 'max', kind: :structural, state: :fixed, value: 1, param: nil, range_from: :guess, relevance: 3)

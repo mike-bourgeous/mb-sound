@@ -401,7 +401,8 @@ module MB
               list = yield(list) if block_given?
               detail, front = list.partition { |k| detail?(k) }
               phases, others = front.partition { |k| (@entry[k]&.label || leaf(k)).to_s.split.last.to_s.match?(PHASE) }
-              panel_first(others) + phases + detail
+              # (what a touch would rebuild the sound for, after what turns)
+              panel_first(others) + phases + detail.partition { |k| @entry[k]&.state != :rebuild }.flatten(1)
             end
 
             # +list+ with the inner numbers that give way to a panel's knobs

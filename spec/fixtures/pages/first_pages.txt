@@ -195,7 +195,7 @@ electric_grand fx FX: filter[1]/cutoff | filter[1]/quality | filter[2]/cutoff | 
 felt_piano source SOURCE: wear | noise[3]/gain | noise[2]/gain/aease.amount | noise[2]/gain | env/attack | env/decay | env/sustain | env/release
 felt_piano filter FILTER: felt | filter[1]/quality | decay | body | beat | action | filter[2]/quality | filter/cutoff
 felt_piano amp ENV: - | - | - | - | env[1]/attack | env[1]/decay | env[1]/sustain | env[1]/release
-felt_piano amp AMP: mix[7]/cc[1].level | mix[7]/cc.level | mix[1]/resonate[4].level | mix[1]/resonate[3].level | mix[1]/resonate[2].level | mix[1]/resonate[1].level | mix[1]/resonate.level | mix[3]/filter.level
+felt_piano amp AMP: mix[1]/resonate[4].level | mix[1]/resonate[3].level | mix[1]/resonate[2].level | mix[1]/resonate[1].level | mix[1]/resonate.level | mix[3]/filter.level | mix[3]/resonate[5].level | mix[7]/cc[1].level
 felt_piano mod MOD: delay/delay/drift/rate | delay/delay/lfo/frequency | from | phase | - | - | - | -
 felt_piano fx FX: mix[13]/noise[1].level | mix[13]/noise.level | delay/wet | delay/dry | filter[3]/cutoff | filter[3]/quality | filter[3]/cutoff/wear.amount | max_delay
 fm_bass source SOURCE: sub | fm_feedback/feedback | feedback | sine/phase | fm_feedback/phase | - | - | -
@@ -378,7 +378,7 @@ overtone_dance filter FILTER: cutoff | lp4/resonance | filter/quality | filter/c
 overtone_dance amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | release
 overtone_dance amp AMP: tension | play | filter/cutoff/mix[16]/aftertouch.level | filter/cutoff/mix[16]/mod.level | filter/cutoff/mix[15]/aclip.level | filter/cutoff/mix[15]/tension.level | mix[5]/sample_hold[1].level | mix[5]/sample_hold.level
 overtone_dance mod MOD: arc | depth | pace | dancers | lfo/mix/aclip_0_0_32999999999999996.level | lfo/mix/lfo.level | drift[1]/rate | drift/rate
-overtone_dance fx FX: filter/cutoff/aquantize/increment | filter[1]/cutoff/aquantize/increment | filter[2]/cutoff/aquantize/increment | filter[4]/cutoff/aquantize/increment | filter[3]/cutoff/aquantize/increment | aquantize/increment | - | -
+overtone_dance fx FX: filter/cutoff/aquantize/increment | filter[1]/cutoff/aquantize/increment | filter[2]/cutoff/aquantize/increment | filter[4]/cutoff/aquantize/increment | filter[3]/cutoff/aquantize/increment | aquantize/increment | dither | aquantize_dither
 overtone_drone source SOURCE: tone/frequency/drift.amount | tone/frequency/freq.amount | phase | - | - | - | - | -
 overtone_drone filter FILTER: cutoff | lp4/resonance | filter/quality | focus | lp4/drive | - | - | -
 overtone_drone amp ENV: - | - | - | - | attack | env/decay | env/sustain | release

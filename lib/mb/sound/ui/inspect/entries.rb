@@ -105,6 +105,9 @@ module MB
             # (a kit voice's tune, decay, and level first: a kit has many)
             return KIT_FIRST.include?(name.to_s.delete_prefix("#{voice}_")) ? 1 : 2 if voice
             return DETAIL if kind != :structural && name.to_s.end_with?('_curve') # (an envelope written in points has one a point)
+            # (a quantizer the code gave no dither: most round a control, a
+            # pitch to its steps, where noise is no main setting)
+            return DETAIL if kind == :default && name.to_s == 'dither'
             return 3 if kind == :structural || name.to_s.match?(RARE)
             return 1 if Param.name_entry(name) || Param.time_entry(name) || MAIN_AMOUNTS.include?(name.to_s)
             return 1 if call && Arrangement::LiteralBinding.positional_names(call)&.include?(name)

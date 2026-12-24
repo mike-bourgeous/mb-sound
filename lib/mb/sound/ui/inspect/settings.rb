@@ -50,9 +50,9 @@ module MB
             'GraphNode::FilterBank' => [[], %i[fundamental_hz ratio gain]],
             'GraphNode::Formant' => [%i[morph width], %i[shift]],
 
-            'GraphNode::Shaper' => [%i[threshold], %i[limit min max increment]],
+            'GraphNode::Shaper' => [%i[threshold], %i[limit min max increment dither]],
             'GraphNode::Decimator' => [%i[mix rate], %i[jitter]],
-            'GraphNode::Crusher' => [%i[rate mix], %i[bits]],
+            'GraphNode::Crusher' => [%i[rate mix], %i[bits dither]],
             'GraphNode::DbShaper' => [%i[mix]],
             'GraphNode::Chebyshev' => [%i[drive], (1..15).map { |i| :"h#{i}" }],
             'GraphNode::Inertia' => [%i[rate]],
