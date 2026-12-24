@@ -154,10 +154,24 @@ module MB
           h
         end
 
-        # True if the last turn of knob +k+ was typed or made by a hand.
+        # True if the last turn of knob +k+ was typed or made by a hand, not by
+        # a scene that lands with it, whose numbers (a track's `level:` among
+        # them, on its /auto) the set has in the scene.
         def typed?(k)
+          return false if Name[k.name].auto? || of_scene?(k)
+
           @turned ||= @session.journal.entries.select { |e| e.kind == :turn }.to_h { |e| [e.subject, e.source] }
           %i[set schedule].none?(@turned[k.name])
+        end
+
+        # True if the last queued turn of knob +k+ is one of a queued scene's.
+        def of_scene?(k)
+          @queued ||= @session.queued
+          turn = @queued.reverse_each.find { |e| e.kind == :turn && e.subject == k.name } or return false
+          @queued.any? { |e|
+            e.kind == :scene && e.seq < turn.seq && e.commits == turn.commits &&
+              (v = @arrangement.scenes[e.data[:scene]]&.values&.[](k.name)) && plain(v.is_a?(Array) ? v.first : v) == plain(turn.data[:value])
+          }
         end
 
         def range(spec)

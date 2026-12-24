@@ -176,6 +176,17 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     expect(read_back(s)).to eq([])
   end
 
+  it "takes a scene's numbers for the scene's while it waits for its bar, and a turn typed after it for his" do
+    s = set("#{SET}\nscene :b, bass: { level: -9.db }, cut: 5000.0, bright: [0.8, over: 2]")
+    run(s, 'send(:go, :b)')
+    s.process_buffer
+    expect(s.queued.map(&:subject)).to include(:cut, :bright, :'bass/auto')
+    expect(read_back(s)).to eq([])
+
+    run(s, 'turn :cut, 2000.0, at: bar(9)')
+    expect(read_back(s)).to match([/\A:cut was on its way to 2000\.0/])
+  end
+
   it 'finds nothing where a new master chain waits for its bar' do
     s = set
     run(s, 'master { |mix| mix.softclip(0.1, 0.8) }')
