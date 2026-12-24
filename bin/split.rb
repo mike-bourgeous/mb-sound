@@ -41,7 +41,7 @@ MB::Sound.script(
     ext = File.extname(file)
     base = File.join(folder, File.basename(file, ext))
     numbered = /\A#{Regexp.escape(File.basename(base))}_\d\d+#{Regexp.escape(ext)}\z/
-    old = Dir.children(folder).find { |f| f.match?(numbered) }
+    old = Dir.children(folder).sort.find { |f| f.match?(numbered) } # (a folder lists its files in any order)
     raise error, "#{old} exists; choose another folder with -o" if old && !p.dry_run
 
     begin

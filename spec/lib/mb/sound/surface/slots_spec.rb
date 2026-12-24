@@ -586,6 +586,33 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(sliders(s).first).to eq('glide')
     end
 
+    # (a bank of envelopes, no AMP page: "filter env is on amp page; this is
+    # wrong" took it off AMP, and must not leave four sliders dead)
+    it 'has both envelopes on ENV, after a swap of instrument too, while AMP\'s page has the amp\'s alone' do
+      s = session
+      run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.jungle_keys); bg :lead, on: :now }
+      2.times { s.process_buffer }
+      kronos(s)
+      expect(sliders(s).first).to eq(now(:jungle_keys, 'env[1]/attack')) # (a modulator's: AMP's own)
+      run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.acid) }
+      130.times { s.process_buffer }
+      both = %w[attack decay sustain release].then { |st| st.map { |x| "diode/cutoff/acid_env/#{x}" } + st.map { |x| "env/#{x}" } }
+      names = -> { bare(s.controls.send(:columns_now, s.controls.devices['KRONOS']).names) }
+      expect(names.()).to eq(both)
+      expect(s.controls.send(:columns_now, s.controls.devices['KRONOS']).title).to eq('ENV')
+      expect(table(s)[:amp][0]).to eq([nil] * 4 + both.last(4))
+      expect(table(s)[:filter][0].last(4)).to eq(both.first(4))
+      slide(s, :slider1, (0..20).map { |i| i / 20.0 })
+      expect(pos(s, :"lead/diode/cutoff/acid_env/attack")).to be_within(0.02).of(1.0)
+
+      # (a surface on AMP shows it with four empty faders: the sliders are those)
+      b = surface(s)
+      b.tap.(:page3)
+      expect(sliders(s)).to eq([nil] * 4 + both.last(4))
+      run(s) { b.mapper.focus = :mix }
+      expect(sliders(s).first(4)).to eq(both.first(4))
+    end
+
     # "a voice he plays always lands on the sliders"
     it 'brings the page of the drum played on it to the sliders, not under a hand on them' do
       s = session
@@ -638,7 +665,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       names.each_index { |i| expect(live.map { |v| v[i] }.uniq.length).to be > 3, names[i].to_s }
       cols = take.lines.map(&:code).grep(/columns/)
       expect(cols.length).to eq(3)
-      expect(cols.first).to include('controls.columns("KRONOS", :lead, "AMP ENV", [nil, nil, nil, nil, :"lead/env/attack"')
+      expect(cols.first).to include('controls.columns("KRONOS", :lead, "ENV", [:"lead/diode/cutoff/acid_env/attack"')
 
       again = []
       other = nil
