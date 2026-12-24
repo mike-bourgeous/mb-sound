@@ -40,6 +40,12 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter::SpectralLink, :aggregate_fail
   def saw(hz, n = 96_000) = (1..(20_000 / hz).to_i).sum { |k| sine(hz * k, n) / k } * 0.3
   def ratio(st) = 2.0**(st / 12.0)
 
+  # How many hits after the start :spectral played as such.
+  def heard(node)
+    at = MB::Sound::GraphNode::PitchShifter::SPECTRAL_STATE[:hits]
+    node.link.instance_variable_get(:@spectral_state)[at...(at + 8)].to_a.count { |h| h > 4800 }
+  end
+
   # The share of +x+'s power that isn't within 4 Hz of +partials+, in dB.
   def junk(x, partials)
     n = x.length
@@ -190,10 +196,12 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter::SpectralLink, :aggregate_fail
       [[0, 0.5, 1], [0, 7, 1], [1, 12, 2], [1, 24, 2]].each do |from, to, hits|
         [5, 8, 12].product((0...4).to_a).each do |ms, phase|
           x = Numo::DFloat::Math.sin(Numo::DFloat.new(16_000).seq * (2 * Math::PI * 230 / 48000) + phase * Math::PI / 4) * 0.5
-          hits.times { |k| x[(9000 - 1440 * k)...(9040 - 1440 * k)] += bursts(1, 0, 11_000)[9000...9040] }
+          hits.times { |k| x[(9000 - 1440 * k)...(9100 - 1440 * k)] += bursts(1, 0, 11_000)[9000...9100] * 3 }
           at = 9000 + late - ms * 48
           jump, usual = [to, from].map { |then_by|
-            y = collect(play(x).pitch_shift(play(Array.new(16_000) { |i| i < at ? from : then_by }), mode: :spectral))
+            node = play(x).pitch_shift(play(Array.new(16_000) { |i| i < at ? from : then_by }), mode: :spectral)
+            y = collect(node)
+            expect(heard(node)).to eq(hits)
             Numo::DFloat.cast(y)[(at - 2)..(at + 2)].diff.abs.max
           }
           expect(jump).to be < usual + steepest * ratio([from, to].max), "#{from} to #{to}, #{ms} ms before, phase #{phase}: #{jump}, without the step #{usual}"
@@ -203,10 +211,11 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter::SpectralLink, :aggregate_fail
 
     it 'keeps a held note level after a hit with a long window' do
       x = sine(330, 40_000) * 0.4
-      x[16_000...16_040] += bursts(1, 0, 11_000)[9000...9040]
+      x[16_000...16_100] += bursts(1, 0, 11_000)[9000...9100] * 3
       node = play(x).pitch_shift(-5, mode: :spectral, window: 0.2)
       at = 16_000 + node.latency
       y = Numo::DFloat.cast(collect(node))
+      expect(heard(node)).to eq(1)
       turn = Numo::NMath.exp(Numo::DComplex.new(480).seq * Complex(0, -2 * Math::PI * 330 * ratio(-5) / 48000))
       levels = (6..40).map { |ms| (y[(at + ms * 48)...(at + ms * 48 + 480)] * turn).mean.abs * 2 / 0.4 }
       expect(levels.min).to be > 0.8
