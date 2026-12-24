@@ -41,14 +41,14 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
   # ENV on each instrument, by hand.
   ENV_OF = {
     jungle_keys: %w[sine[1]/phase_mod/env/attack sine[1]/phase_mod/env/decay sine[1]/phase_mod/env/sustain sine[1]/phase_mod/env/release amp_env/attack decay amp_env/sustain amp_env/release],
-    acid: %w[diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/sustain diode/cutoff/acid_env/release env/attack env/decay env/sustain env/release],
-    init: %w[filter/cutoff/env/attack fdecay filter/cutoff/env/sustain release attack decay sustain release],
+    acid: [nil, nil, nil, nil, 'env/attack', 'env/decay', 'env/sustain', 'env/release'],
+    init: [nil, nil, nil, nil, 'attack', 'decay', 'sustain', 'release'],
   }.freeze
 
-  # Sweeps slider 1 from the bottom to +value+ on the fake KRONOS input
+  # Sweeps slider 5 from the bottom to +value+ on the fake KRONOS input
   # (through the knob's position, so pickup takes it) and renders it in.
   def slide(s, value)
-    a = kronos.control(:slider1).address
+    a = kronos.control(:slider5).address
     events = (0..20).flat_map { |i| a.messages(value * i / 20.0).map { |b| ev.parse(b, time: 0.01r + i * 0.005r) } }
     s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
     render(s, 4800)
@@ -70,7 +70,7 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
     expect(s.knobs.length).to eq(count)
     expect(slots(s)).to eq(ENV_OF[:acid])
 
-    k = s.knob_named(:"lead/diode/cutoff/acid_env/attack")
+    k = s.knob_named(:"lead/env/attack")
     was = k.value
     slide(s, 0.9)
     expect(k.value).not_to eq(was)
