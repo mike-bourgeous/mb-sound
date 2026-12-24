@@ -169,8 +169,9 @@ module MB
           # another sound waits for its launch point: the graph playing has
           # the places it was given, in a view opened now too, nothing is
           # remembered, and the instrument's knobs that no row shows are left
-          # out (the ones there are the next patch's).
-          def build(info, session, design_voices: nil, voice_settings: {}, part_voices: {}, params: [], instrument: nil, graph: nil, own: true)
+          # out (the ones there are the next patch's).  +cutoff+: the name of
+          # the instrument's declared `cutoff` (Classify.own_filters).
+          def build(info, session, design_voices: nil, voice_settings: {}, part_voices: {}, params: [], instrument: nil, graph: nil, own: true, cutoff: nil)
             pages, second = LOCK.synchronize do
               all = (MEMORY[session] ||= {})[info.track] ||= { sounds: {}, playing: nil }
               if own
@@ -180,7 +181,7 @@ module MB
                 instrument = all[:playing]&.first == graph ? all[:playing].last : nil
                 memory = (all[:sounds][instrument] || {}).transform_values(&:dup)
               end
-              b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own)
+              b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own, cutoff)
               [b.pages(memory), b.second]
             end
             index = {}
@@ -208,8 +209,9 @@ module MB
             # The row of the envelope on ENV's columns 1-4 (#env_page).
             attr_reader :second
 
-            def initialize(info, session, design_voices, voice_settings, part_voices, params, instrument, own)
+            def initialize(info, session, design_voices, voice_settings, part_voices, params, instrument, own, cutoff)
               @info = info
+              @cutoff = cutoff
               @session = session
               @voices = design_voices
               @instrument = instrument
@@ -254,7 +256,7 @@ module MB
               env = @voices ? nil : env_page
               filter = @voices ? nil : filter_columns
               out[:source] = @voices ? voice_pages : fill(:source, 'SOURCE', rest(:source) { |list| loose(list) })
-              out[:filter] = fill(:filter, 'FILTER', filter&.include?(FREE) ? panel_ahead(rest(:filter)) : rest(:filter), first: filter)
+              out[:filter] = fill(:filter, 'FILTER', filter&.include?(FREE) ? panel_ahead(rest(:filter)) : fitted(rest(:filter), COLUMNS - (filter&.length || 0)), first: filter)
               amp = rest(:amp)
               # (a kit's own settings, its tune: SOURCE's keys are its voices')
               amp = rest(:source) { |list| loose(list) } + amp if @voices
@@ -289,7 +291,17 @@ module MB
               own = n.entries.find { |e| @key[e] && (leaf(e.name) == param.to_s || e.label.to_s.split.last == param.to_s) }
               return @key[own] if own
 
-              [n.knob_of(param), *n.param_feeds[param]].find { |k| k && @entry.key?(k) }
+              [n.knob_of(param), *n.param_feeds[param]].find { |k| k && @entry.key?(k) && !((v = @own[k] || @session.knob_named(k)) && Settings.yields?(v)) }
+            end
+
+            # What the column of a meaning says: +word+, or the name of the
+            # knob +k+ there where it is the panel's and only takes part in row
+            # +n+'s setting +param+ (brass_section's `blare` in its cutoff).
+            def meaning(n, param, k, word)
+              fed = n.knob_of(param) != k && n.param_feeds[param]&.include?(k)
+              # (one named after another stage, a decay in the release too: the
+              # stage's, so no two columns say the same)
+              fed && (v = @own[k] || @session.knob_named(k)) && !Settings.inner?(v) && STAGES.none? { |s| s.name == leaf(k) } ? leaf(k) : word
             end
 
             # How many of row +n+'s settings are on the instrument's own
@@ -319,7 +331,8 @@ module MB
               @memory[:amp_env] = a
               @memory[:second_env] = b
               word = second && second.what.delete_suffix(' env')
-              columns = b.each_with_index.map { |k, i| k && slot(k, "#{word} #{STAGES[i]}") } + a.each_with_index.map { |k, i| k && slot(k, STAGES[i].name) }
+              columns = b.each_with_index.map { |k, i| k && slot(k, meaning(second, STAGES[i], k, "#{word} #{STAGES[i]}")) } +
+                        a.each_with_index.map { |k, i| k && slot(k, meaning(amp, STAGES[i], k, STAGES[i].name)) }
               Page.new(title: 'ENV', seat: nil, voice: nil, nth: 0, slots: columns)
             end
 
@@ -330,6 +343,14 @@ module MB
             # to fill: the envelope's amount before a drive or a second filter.
             def panel_ahead(list)
               list.partition { |k| (v = @session.knob_named(@entry[k]&.name || k)) && Session::Knobs.panel_knob?(v) }.flatten(1)
+            end
+
+            # +list+, with the panel's knobs first if one of them would miss the
+            # front page's +room+ columns for a number inside the sound
+            # (felt_piano's `action`, behind the cutoffs of its other filters).
+            def fitted(list, room)
+              ahead = panel_ahead(list)
+              list.first(room).to_set == ahead.first(room).to_set ? list : ahead
             end
 
             # The knobs of envelope +n+'s stages (nil for none).
@@ -344,7 +365,7 @@ module MB
               main = main_filter || [nil, nil]
               if (env = filter_env)
                 @memory[:filter_env] = k = stages(env)
-                [*main, FREE, FREE, *k.each_with_index.map { |x, i| x && slot(x, STAGES[i].name) }]
+                [*main, FREE, FREE, *k.each_with_index.map { |x, i| x && slot(x, meaning(env, STAGES[i], x, STAGES[i].name)) }]
               elsif @memory[:filter_env] && was && was == @memory[:cutoff]
                 [*main, FREE, FREE, nil, nil, nil, nil]
               else
@@ -357,11 +378,14 @@ module MB
             # that has a cutoff.
             def main_filter
               list = rows.select { |n| n.section == :filter && !n.what.to_s.end_with?(' env') }
-              n = pick_row(list, %i[cutoff], @memory[:cutoff]) or return nil
+              # (the one the instrument's declared `cutoff` turns, before one
+              # another knob of its panel does: roller's `tone`)
+              own = list.select { |r| @cutoff && knob_for(r, :cutoff) == @cutoff }
+              n = pick_row(own.empty? ? list : own, %i[cutoff], @memory[:cutoff]) or return nil
               cut = knob_for(n, :cutoff)
               @memory[:cutoff] = [cut]
               res = RESONANCE.filter_map { |r| knob_for(n, r.to_sym) }.first
-              [slot(cut, 'cutoff'), res && slot(res)]
+              [slot(cut, meaning(n, :cutoff, cut, 'cutoff')), res && slot(res)]
             end
 
             # Section +sec+'s entries not on a column yet, in the

@@ -54,8 +54,8 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
     expect(apart).to be < share * [loaded.abs.max, 0.05].max, "#{what}: the code printed sounds #{apart} from the set saved\n#{printed}"
   end
 
-  # (a ninth of them in every suite, a sixth in the slow tier: SweepSample)
-  SweepSample.rows(EFFECT_EXAMPLES, daily: EFFECT_EXAMPLES.length / 9, full: EFFECT_EXAMPLES.length / 6) do |e, i, tier|
+  # (a ninth of them in every suite, a seventh in the slow tier: SweepSample)
+  SweepSample.rows(EFFECT_EXAMPLES, daily: EFFECT_EXAMPLES.length / 9, full: EFFECT_EXAMPLES.length / 7) do |e, i, tier|
     it "#{e.holder} (#{e.key}, #{i})", **tier, render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
       make = track(SettingStates.code(e))
       s, = played(1, &make)

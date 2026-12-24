@@ -391,8 +391,13 @@ module MB
           # The Knob read.
           attr_reader :knob
 
-          def initialize(knob)
+          # The params it is of the instrument whose graph this is
+          # (Arrangement::TrackKnobs.declaring), or nil.
+          attr_reader :declares
+
+          def initialize(knob, declares: nil)
             @knob = knob
+            @declares = declares
             @frame = nil
             @node_type_name = 'Knob'
             @held = nil
@@ -1069,7 +1074,7 @@ module MB
         # session), the Reader reads the sandbox's copy of this knob
         # instead (#sandbox_twin).
         def get_sampler
-          Reader.new(sandbox_twin || self)
+          Reader.new(sandbox_twin || self, declares: Arrangement::TrackKnobs.declared_as(self))
         end
 
         # The copy of this knob in the warm-up sandbox building a graph now

@@ -549,6 +549,50 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures, ever
     expect((detune - plain).abs.max).to eq(0)
   end
 
+  # (`v.hz.unison(3).saw`: the saw's call made the mixer, and the unison's
+  # numbers are the call before it; the inspector offered `saw: :mix`, and
+  # bind refused it)
+  { 'mono' => {}, 'stereo' => { spread: 0.5 } }.each do |name, opts|
+    it "binds the detune and mix of a #{name} unison that waited for its wave, by the unison's name" do
+      patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.3, **opts).saw.lp4(1200.hz) * v.amp_env } }
+      _, plain, = play(REBUILD, patch: patch)
+      s, detune, = play(->(_) { MB::Sound.bind(:lead, unison: :detune) }, patch: patch)
+      expect(code_of(s)).to include('knob(:"lead/detune")')
+      expect((detune - plain).abs.max).to eq(0)
+
+      _, mix, = play(->(_) { MB::Sound.bind(:lead, unison: :mix) }, patch: patch)
+      expect((mix - plain).abs.max).to eq(0)
+      _, turned, = play(->(x) { MB::Sound.bind(:lead, unison: :mix); 4.times { x.process_buffer }; MB::Sound.turn(:'lead/mix', 0.2) }, patch: patch)
+      expect((turned[0...plain.length] - plain).abs.max).to be > 0.01
+    end
+  end
+
+  it "binds a waiting unison's numbers behind a whole chain of wave calls" do
+    [->(v) { v.hz.unison(3, detune: 0.12).saw.at(0.5) }, ->(v) { v.hz.unison(3, detune: 0.12, spread: 1).square.pwm(0.3).at(0.5) }].each do |wave|
+      s, = play(->(_) { MB::Sound.bind(:lead, unison: :mix) }, patch: ->(c) { c.synth(voices: 2) { |v| wave.(v) * v.amp_env } })
+      expect(code_of(s)).to match(/unison\(3, .*mix: 1\)/) # (a build knob prints its number)
+    end
+  end
+
+  # (an effect on a unison that plays as saws was taken for the unison: the
+  # inspector's own `unison: :mix` moved the reverb's)
+  it "tells an effect on a unison without a wave from the unison" do
+    patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.12, mix: 0.8).reverb(mix: 0.47) } }
+    s, = play(->(_) { MB::Sound.bind(:lead, unison: :mix) }, patch: patch, buffers: 20)
+    expect(s.knob_named(:"lead/mix").value).to eq(0.8)
+
+    patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.12, spread: 0.7).lp4(800, resonance: 0.2) * v.amp_env } }
+    s, = play(->(_) { MB::Sound.bind(:lead, lp4: :resonance) }, patch: patch, buffers: 20)
+    expect(s.knob_named(:"lead/resonance")).not_to be_nil
+
+    patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.12, mix: 0.8).phaser(0.3) * v.amp_env } }
+    expect { play(->(_) { MB::Sound.bind(:lead, phaser: :mix) }, patch: patch, buffers: 20) }.to raise_error(described_class::Error, /mix isn't an argument of phaser/)
+
+    # (with_phase's own 0.1 has no name to bind by; the unison's phase isn't it)
+    patch = ->(c) { c.synth(voices: 2) { |v| v.hz.unison(3, detune: 0.1, phase: 0.25).with_phase(0.1) * v.amp_env } }
+    expect { play(->(_) { MB::Sound.bind(:lead, with_phase: :phase) }, patch: patch, buffers: 20) }.to raise_error(described_class::Error, /the unison's is unison: :phase/)
+  end
+
   it 'lets the inspector bind a picked literal param with Enter, naming what it rebuilds first' do
     ui = MB::Sound::UI
     s, = play(nil, buffers: 2)

@@ -44,7 +44,7 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     sections(g, s, es).each_value { |l| expect(l.map(&:label).uniq.length).to eq(l.length), l.map(&:label).inspect }
 
     by = es.to_h { |e| [e.label, e] }
-    expect(by['cutoff'] || by['lowpass cutoff']).to have_attributes(kind: :declared, state: :live, name: :"x/cutoff")
+    expect(es.find { |e| e.name == :"x/cutoff" }).to have_attributes(kind: :declared, state: :live, label: 'cutoff')
     expect(by['attack']).to have_attributes(kind: :written, state: :bind, name: :"x/attack", relevance: 1, range_from: :names)
     expect(by['attack'].line).to eq('bind :x, env: :attack')
     expect(by['count']).to have_attributes(kind: :structural, state: :fixed)

@@ -427,6 +427,10 @@ module MB
             nil
           end
 
+          # True while another sound waits for track +track+'s launch point: a
+          # new patch, or one an undo or redo brings back (:restore).
+          def waiting?(session, track) = session.queued(track).any? { |e| e.kind == :bg || e.kind == :restore }
+
           # +nodes+ (frozen NodeInfos of +entry+'s graph) with their
           # entries (see #entries_of), the knobs' values and the touched
           # marks read again.
@@ -457,17 +461,15 @@ module MB
             n = session.knob_generation
             hit = entry[:slots]
             unless hit && hit[0].equal?(entry[:entries]) && hit[1] == n && hit[2] == info.insert_knobs
-              # (another sound waiting for its launch point, a new patch or
-              # one an undo or redo brings back (:restore): the graph
-              # playing keeps the places it has, and the other one's knobs,
-              # made already, get theirs once it plays)
-              waiting = !info.idle && session.queued(track).any? { |e| e.kind == :bg || e.kind == :restore }
+              # (the graph playing keeps the places it has, and the other
+              # one's knobs, made already, get theirs once it plays)
+              waiting = !info.idle && waiting?(session, track)
               if !waiting || hit.nil?
                 patch = session.arrangement.tracks[track]&.patch
                 source = waiting ? nil : Arrangement::InstrumentPatch.entry_of(patch)
                 instrument = source&.head_path&.to_s
                 hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings], part_voices: entry[:part_voices],
-                                                                                      params: source&.params&.keys || [], instrument: instrument, graph: entry[:roots][0].object_id, own: !waiting)]
+                                                                                      params: source&.params&.keys || [], instrument: instrument, graph: entry[:roots][0].object_id, own: !waiting, cutoff: entry[:cutoff])]
                 entry[:slots] = hit unless waiting
               end
             end
@@ -1065,7 +1067,7 @@ module MB
           # recorded bundle it is an output of; editability-1)
           code = roots.filter_map { |r| (r = r.respond_to?(:to_ruby) ? r : GraphNode::Recipe.bundle_of(r)) && r.respond_to?(:to_ruby) ? (r.to_ruby rescue nil) : nil }.uniq.join("\n").freeze
           {
-            all: all, nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
+            all: all, cutoff: cls.cutoff, nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
             shown: rows.map { |r| r[4] }.freeze, twins: rows.map { |r| r[5] }.freeze,
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
             insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
@@ -1195,7 +1197,7 @@ module MB
             next if src.is_a?(Numeric)
             s = GraphNode.climb_tee_tree(src)
             next if s.is_a?(GraphNode::Knob::Reader) || s.is_a?(GraphNode::Knob)
-            found = knobs_in(s, 6, arithmetic: true, shapers: true).uniq
+            found = knobs_in(s, 12, arithmetic: true, shapers: true).uniq
             h[name] = found.freeze if found.length > 1
           }.freeze
         end
@@ -1445,12 +1447,15 @@ module MB
         # NodeInfo#param_feeds).
         def knobs_in(src, depth, arithmetic: false, nearest: false, shapers: false)
           out = []
+          seen = {}.compare_by_identity # (arithmetic shares nodes: each once)
           frontier = [src]
           (depth + 1).times do
             break if nearest && !out.empty?
             nxt = []
             frontier.each do |s|
               s = Settings.unwrap(s)
+              next if seen[s]
+              seen[s] = true
               k = ValueSource.knob_of(s)
               if k
                 if k.name && !out.include?(k.name)
