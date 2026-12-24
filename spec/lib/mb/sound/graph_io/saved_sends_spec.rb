@@ -94,11 +94,12 @@ RSpec.describe('sends and buses in a saved set', :aggregate_failures) do
   # rows, on master-ai too)
   it 'saves a bus as an undo left it' do
     s = session
-    text = dump(s)
+    body = -> { dump(s).sub(/^graph .*$/, '') } # (its line has the second it was saved)
+    text = body.()
     run(s) { bus(:verb, to: :slap) { |x| x * 0.9 } }
-    expect(dump(s)).not_to eq(text)
+    expect(body.()).not_to eq(text)
     run(s) { undo }
-    expect(dump(s)).to eq(text)
+    expect(body.()).to eq(text)
     run(s) { redo! }
     expect(dump(s)).to match(/bus\(:verb, to: :slap\)/)
     run(s) { bus(:nu) { |x| x * 0.1 }; undo }
@@ -130,7 +131,7 @@ RSpec.describe('sends and buses in a saved set', :aggregate_failures) do
     run(s) { track(:r, seq(MB::Sound::C3).n4.loop) { |c| c.tone.sine * knob(:'k>verb') * c.amp_env } }
     s.process_buffer
     text = nil
-    expect { text = dump(s, without: :k) }.to output(/k>verb.*isn't in the set/).to_stderr
+    expect { text = dump(s, without: :k) }.to output(/k>verb.*track :k, which is left out/).to_stderr
     expect(text).to match(/^knob :"k>verb"/)
     expect(load(text).arrangement.tracks.keys).to eq(%i[o r])
   end

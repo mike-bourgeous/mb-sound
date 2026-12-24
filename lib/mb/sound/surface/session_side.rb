@@ -67,6 +67,7 @@ module MB
           @sections = {}
           @pages = {}
           @rows = {}
+          @filter_envs = {}
           @voices = {}
           # (build knobs moved during a gesture: knob => the last value;
           # #preview on the link's thread, #commit on the mapper's worker)
@@ -102,6 +103,18 @@ module MB
         def pages(track)
           all_sections(track)
           @pages[track] || {}
+        end
+
+        # The eight envelope stages of +track+ for a bank of sliders (Bindings
+        # and nils; after #pages): the filter envelope's on 1-4, the amp's on
+        # 5-8.  Nil without a filter envelope, or where AMP's own page has
+        # another on 1-4.
+        def env_bank(track)
+          pages = @pages[track] or return nil
+          amp, filter = pages[:amp]&.first, pages[:filter]&.first
+          return nil unless @filter_envs[track] && amp && filter && amp.bindings.first(4).none?
+
+          filter.bindings.last(4) + amp.bindings.last(4)
         end
 
         # The page of row +node+ (InspectInfo#nodes' index) of track
@@ -245,6 +258,7 @@ module MB
             }.freeze
           }.freeze
           @pages[track] = pages
+          @filter_envs[track] = info.slots.filter_env
           @rows[track] = info.nodes.map { |n| (at = n.columns.each_value.min) && [n.voice || n.part ? :source : n.section, at[0] - 1].freeze }.freeze
           UI::Inspect::SECTIONS.filter_map { |sec|
             list = (pages[sec] || []).flat_map { |c| c.bindings.compact }.uniq { |b| b.knob || b.entry&.id }

@@ -2505,10 +2505,10 @@ module MB
         input: 'KRONOS'`), as sources (`v.mod`, `midi.cc(1)`); its knobs and
         sliders 1-8 turn the eight columns of a page of that track, the one
         the surface's DESIGN shows for it, else the last one shown or
-        picked in the inspector, else ENV (the amp envelope's attack,
-        decay, sustain, release on 5-8), picking a value up (no motors:
-        nothing moves until the control passes the value); a drum played on
-        it brings that drum's page.  `surface 'KRONOS'` and the :surface
+        picked in the inspector, else ENV (the filter envelope's attack,
+        decay, sustain, release on 1-4, the amp's on 5-8), picking a
+        value up (no motors: nothing moves until the control passes the
+        value); a drum played on it brings that drum's page.  `surface 'KRONOS'` and the :surface
         pane say what each one holds.  Its sixteen switches are learned (`learn`).  `surface
         'KRONOS', follow: :design` turns DESIGN's track instead (or a
         track's name); `roles: { ribbon: :panel }` re-roles a control.  A
