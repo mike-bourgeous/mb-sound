@@ -348,6 +348,8 @@ module MB
               return nil
             end
 
+            return nil if @reader.nil? # (two places a cable took over read it, and each lets go of it)
+
             @tee.remove_branch(self)
             @reader.close
             @reader = nil

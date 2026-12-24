@@ -260,6 +260,18 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   end
 
   # (the cable was listed and moved nothing)
+  # (a stage's time is read by the parameter and by its GM scaling, and both let
+  # go of one branch: the second stopped the render, seed 186 of knobs-next-3's
+  # fuzz)
+  it "moves the time of a stage of digibrass's envelope" do
+    s = session(800)
+    run(s) { track(:x, seq(36, [48, 52, 55], nil, 55).n8.loop, MB::Sound::L.inst.digibrass); bg :x }
+    10.times { s.process_buffer }
+    %i[modwheel velocity].each { |src| run(s) { wire :"x/env[3]/segment[3]/time", src, 1.0 }; 60.times { s.process_buffer } }
+    expect(run(s) { wires.length }).to eq(2)
+    expect(5.times.map { s.process_buffer[0].abs.max }.max).to be > 0.001
+  end
+
   it 'moves a rack\'s filter after the voices, also as the track\'s code is run again and after a load' do
     line = ->(seed) {
       proc {
