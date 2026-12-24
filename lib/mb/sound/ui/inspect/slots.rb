@@ -187,7 +187,7 @@ module MB
             end
             index = {}
             pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
-            Ractor.make_shareable(Table.new(pages: pages, index: index, second: second, filter_env: filter_env))
+            Internal.plain_copy(Table.new(pages: pages, index: index, second: second, filter_env: filter_env))
           end
 
           # A page's +title+ with its section's before it ("AMP ENV"; FILTER's
