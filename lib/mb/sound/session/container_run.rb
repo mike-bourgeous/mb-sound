@@ -748,6 +748,9 @@ module MB
           end
           alias to_s inspect
 
+          # (a set's lines are read with it)
+          def public_send(name, *args, **keys, &block) = method_missing(name, *args, **keys, &block)
+
           def method_missing(name, *args, **keys, &block) = PerVoice.new(@calls + [[name, args, keys, block]], nil, @number)
           def respond_to_missing?(*) = false
         end

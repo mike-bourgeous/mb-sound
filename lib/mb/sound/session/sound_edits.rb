@@ -557,8 +557,9 @@ module MB
           raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: #{unvoiced(path, k)}" if voices.empty? && !voices_to_come?(k, loaded)
           text = source.inspect
           return text.delete_prefix(':') if text.start_with?(':')
-          # (without a voice to build one in: by the last thing asked of it)
-          voices.empty? ? text[/([a-z_]\w*)[^.]*\z/, 1] || 'voice' : Container.source_word(Container::PerVoice.of(source, voices[0]))
+          # (without a voice yet: one built from notes nobody plays, so its
+          # name is the one it had as it was typed)
+          Container.source_word(voices.empty? ? source.build(MB::Sound::Notes.new(MB::Sound.seq(60), sustain: false)) { |_| 1.constant } : Container::PerVoice.of(source, voices[0]))
         end
         private :per_voice_word
 

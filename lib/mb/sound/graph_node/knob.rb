@@ -1563,6 +1563,12 @@ module MB
           [src, seg.map]
         end
 
+        # The knobs that what it follows reads (`knob(:m) * 2`: :m), or [].
+        def followed_knobs
+          seg = @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
+          seg.is_a?(Follow) ? seg.knobs.to_a : []
+        end
+
         # The value the knob holds once the changes landing on its next
         # frame have landed (a hold's value, a ramp's target), when it holds
         # still now and nothing rendered them yet; nil when none lands
@@ -1710,9 +1716,6 @@ module MB
           end
           pure = transport && time && map.nil? && Knob.timeline_pure?(node) ? node : nil
           add_segment(Follow.new(frame, source, map, nodes, label || Knob.label_of(node), time, pure, read))
-          # (it may wait for a track now: Session::WireOrder)
-          Session::Container::Run.wires_changed! if Session::Container::Run.enabled
-          self
         end
 
         # True if +node+'s value is a function of the timeline position
@@ -1915,6 +1918,7 @@ module MB
             @picked_up = false unless seg.is_a?(Move)
             wake
           }
+          order_changed if seg.is_a?(Follow)
           self
         end
 
@@ -2029,7 +2033,14 @@ module MB
           end
           seg.from ||= @value if seg.is_a?(Ramp)
           @value = seg.value if seg.is_a?(Hold)
+          order_changed if seg.is_a?(Follow) || @segment.is_a?(Follow)
           @segment = seg
+        end
+
+        # A follow came or went: the knob may wait for a track now, or no
+        # longer (Session::WireOrder).
+        def order_changed
+          Session::Container::Run.wires_changed! if Session::Container::Run.enabled
         end
 
         # A ramp's values for +n+ frames from frame +f+: the value on frame

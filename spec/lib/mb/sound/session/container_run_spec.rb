@@ -266,6 +266,32 @@ RSpec.describe('containers that run what they hold', :aggregate_failures) do
     expect { run(s) { wire :"lead/lp4/cutoff", 3.hz.lfo * track.velocity, 1.oct } }.to raise_error(ArgumentError, /track\.velocity/)
   end
 
+  # (each load added another; on a rack's knob the set was refused)
+  it 'has a wire from `track` once, by its name, however often its set is loaded' do
+    { env: ->(t) { t.env(0.1, 0.2, 0.3, 0.1) }, velocity: ->(t) { t.velocity * 0.5 }, smooth: ->(t) { t.velocity.smooth(0.1) } }.each do |name, source|
+      rack = ->(s, track) {
+        run(s) {
+          d = arack(:dub) { |sig| sig.lp4(knob(:cut, 900.0, range: 200.0..8000.0, curve: :exp)) }
+          track(track, seq(48).n8.loop) { |c| c.synth(voices: 1) { |v| d.(v.hz.saw) * v.amp_env } }
+        }
+      }
+      s = session
+      rack.(s, :keys)
+      run(s) { bg :keys }
+      play(s, 4800)
+      run(s) { mute wire(:"dub/cut", source.(track), 1.oct) }
+      play(s, 4800)
+      text = MB::Sound::GraphIO.dump(s.arrangement)
+      other = session
+      rack.(other, :other)
+      [s, s, other].each do |to|
+        expect { MB::Sound::GraphIO.load(text, session: to) }.to output(/.*/m).to_stdout
+        play(to, 96_000)
+        expect(to.knobs[:"dub/cut"].cables.map { |c| [c.name, c.muted?] }).to eq([[name, true]])
+      end
+    end
+  end
+
   it 'says where .oversample has nothing to clean up' do
     s = session
     lfo = 3.hz.lfo

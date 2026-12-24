@@ -141,6 +141,27 @@ RSpec.describe(MB::Sound::Session::WireOrder, :aggregate_failures) do
     expect((out[0] - out[2]).abs.max).to be > 0.05
   end
 
+  it 'moves a knob that follows such a one through arithmetic, and again after an undo' do
+    s = set_up(size: 128)
+    cutoff = -> { Array.new(200) { s.process_buffer; s.knobs[:"lead/lp4/cutoff"].value }.minmax }
+    run(s) { knob(:m, 400, range: 100..8000, curve: :exp); wire(:m, bus(:k).mono.abs, 3.oct) }
+    run(s) { turn(:"lead/lp4/cutoff", knob(:m) * 1.0) }
+    play(s, 0.1)
+    low, high = cutoff.()
+    expect(high).to be > low * 1.5
+    run(s) { turn(:"lead/lp4/cutoff", 1000) }
+    play(s, 1)
+    expect(cutoff.().uniq).to eq([1000])
+    # (it waits for :k no more, so :k may wait for :lead)
+    expect(s.heard_rows.map { |r| [r.from, r.to] }).not_to include([:k, :lead])
+    run(s) { mute :"m/abs" }
+    play(s, 0.1)
+    2.times { run(s) { undo } }
+    play(s, 0.1)
+    low, high = cutoff.()
+    expect(high).to be > low * 1.5
+  end
+
   it 'lands at a bar, and undo leaves nothing of it' do
     at_both_sizes { |z|
       s = set_up(size: z)

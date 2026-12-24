@@ -150,8 +150,7 @@ module MB
             }.uniq
           else
             wires = x.wires_in(self)
-            followed = x.follow_source&.first
-            [*wires.map { |w| placed(w).held }, *wires.map(&:amount).grep(GraphNode::Knob), *(followed if followed.is_a?(GraphNode::Knob))]
+            [*wires.map { |w| placed(w).held }, *wires.map(&:amount).grep(GraphNode::Knob), *x.followed_knobs]
           end
         end
 
