@@ -3,15 +3,15 @@
 graph 37,
   name: "wobble_bass",
   kind: :synth,
-  saved: "2026-12-22T11:06:52Z",
-  mb_sound: "0.12.0.usegit (1d88df6)",
+  saved: "2026-12-24T04:14:42Z",
+  mb_sound: "0.12.0.usegit (b073f17)",
   from: "bin/synths/drop_voices.rb",
   description: "A wobble bass: detuned saws and squares driven through a resonant four-pole that opens and closes in time, starting again with each note, over a clean mono sub; harder notes open further, the mod wheel shifts the wobble up through two, three, and four times its rate, and aftertouch opens the filter.",
   tags: [:bass, :dubstep, :wobble, :mono, :tempo],
   meta: { origin: "From bin/synths/drop_voices.rb (library-pack-1, 2026-12-21)." },
   options: { patch: :wobble_bass }
 inputs midi: :notes
-param :rate, (0.25..8.0).at(2.0), description: "Wobbles per beat (2: eighths, 3: triplets, 4: sixteenths; the mod wheel multiplies it by 1 to 4)"
+param :rate, (0.25..16.0).at(2.0), description: "Wobbles per beat (2: eighths, 3: triplets, 4: sixteenths, 16: a growl; the mod wheel multiplies it by 1 to 4)"
 param :depth, (0.0..6.0).at(3.5), unit: "oct", description: "Octaves each wobble opens the filter"
 param :cutoff, (40.0..2000.0).at(160.0), description: "Lowpass cutoff in Hz with the wobble closed"
 param :reso, (0.0..0.95).at(0.35), description: "lp4 resonance 0..1"

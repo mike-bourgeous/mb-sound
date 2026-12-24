@@ -377,9 +377,8 @@ Twelve slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/s
 |---|---|---|---|
 | rimmed_bowl | two sines `beat` Hz apart through odd Chebyshev harmonics and a square (so the harmonics grow with the swing), each side swelling four times a turn; noise, chatter, and a tap ring two `:bowl` banks | bow speed attack decay strike beat | press harder |
 | felt_piano | `ambient_piano` with a thick felt, `ambient_tape` | felt decay beat action body wear | lift the dampers (the wheel and the pedal let the other strings ring along) |
-| open_grand | `ambient_piano` with bare hammers | hammer decay beat action body | lift the dampers (the wheel and the pedal let the other strings ring along) |
 | overtone_drone | two saws under lp4, a narrow bandpass on a whole-numbered harmonic that wanders | overtone focus wander cutoff attack release | climb the series |
-| overtone_dance | the same drone under up to five narrow bandpasses, each stepping through `DRONE_TENSION` (13 overtones from settled to restless), as far as `tension` and an `arc`-second lean allow, home at its end | tension arc dancers pace focus cutoff release | more tension |
+| overtone_dance | the same drone under up to five narrow bandpasses, each stepping through `DRONE_TENSION` (13 overtones from settled to restless), as far as `tension` and an `arc`-second lean allow, home at its end | tension arc dancers pace focus cutoff release play | more tension |
 | tidal_pad | plain partials detuned by the same Hz at every pitch, three groups on LFOs of 29.9, 23.5, and 19.7 s; with `evolve`, two more voices that take another of the note's fourths, fifths, and ninths each time they are silent | beat tide air evolve attack release | more air |
 | pump_organ | three pulse ranks (the detuned one lowpassed at 1.5 times the note, or its upper harmonics flutter at 5 to 15 Hz as the cutoff opens) whose pitch, level, and lowpass follow an unsteady wind | beat octave bellows cutoff attack release | open the swell box |
 | bamboo_flute | one gliding voice from a clear pipe to a windy one on `blend`, at one loudness (one fundamental, two sets of harmonics), noise in bands at the harmonics, a soft start, a late shake | blend breath scoop vibrato attack release glide |
@@ -424,8 +423,6 @@ House, techno, and garage instruments for playing (`bin/synths/club_voices.rb`, 
 
 | entry | for | knobs |
 |---|---|---|
-| organ_bass | bass lines low, organ stabs higher | cutoff perc click decay hold drive |
-| club_organ | a triangle and one thin wave at a harmonic the knob picks (4, 6, 8), nothing else | upper mix cutoff decay hold release |
 | garage_bass | hollow FM warp over a clean mono sine, one voice, glides | warp sweep hold sub width glide |
 | house_piano | bright, squeezed chords | bright hammer decay detune width release |
 | chord_stab | one key plays a four-note chord | cutoff reso third top decay width |
@@ -505,7 +502,7 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 | velvet_keys | an electric piano whose held notes bloom into strings an octave up | bark halo swell cutoff decay release | the wheel deepens the tremolo, aftertouch opens the strings |
 | steel_pan | upper partials that bloom after the strike | bright thunk roll width decay release | the wheel rolls the mallets and holds the note |
 | rave_stab | one key plays a chord, a fifth to a minor ninth on a knob | chord cutoff reso fenv decay release grit | velocity, wheel, aftertouch open it |
-| hoover | two swirling pulses diving onto the note, mono | dive fall swirl cutoff glide attack release | the wheel speeds the swirl, aftertouch opens it |
+| hoover | two swirling pulses diving onto the note, mono | dive fall dark swirl cutoff glide attack release | the wheel speeds the swirl, aftertouch opens it |
 | fretless_bass | a filter that plucks, closes, and opens again (the mwah), over a sine the filter leaves alone, mono | cutoff mwah sub glide decay release | the wheel is finger vibrato, aftertouch opens it |
 
 - **`MB::Sound.played_cutoff`** gives each filter its cutoff: cables (`#around`) for the keys, velocity around 0.75, the mod wheel, and aftertouch, so the inspector shows each as an amount.
@@ -514,7 +511,7 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 
 ### Studio voices (`bin/synths/studio_voices.rb`)
 
-Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`, `chant_lead` (a sung syllable a note).  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
+Keys, strings, brass, and retro synths for roles no other instrument filled ("build out the library instruments"; library-pack-1): `electric_grand`, `plate_reed`, `coil_tine`, `string_clav`, `harpsichord`, `hammered_dulcimer`, `brass_section`, `short_strings`, `tension_pulse`, `neon_poly`, `chip_lead`.  Every one answers velocity with brightness as well as level, and the mod wheel with whatever a player would reach for (a wah, an octave stop, hammer rebounds, a swell).  They are dry, except the chip lead's echoing channel.
 
 The struck and plucked strings are modal banks: `MB::Sound.studio_string` makes a mode list for `resonate` (each partial's level from where the string is struck or picked up, its own decay, piano stretch, two-stage decay), the strike is the note's trigger through a lowpass that velocity opens, and a short envelope on the key's release is the damper.  That costs less than a feedback loop per string and stays in tune.  Spec: `spec/bin/synths/studio_voices_spec.rb` (brightness by velocity, both wheels, both ends of every knob).
 

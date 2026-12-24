@@ -23,7 +23,7 @@ RSpec.describe('the library packs', :aggregate_failures) do
   include_examples 'a pack sound after its clip', :hammered_dulcimer
 
   it 'keeps drive from being a volume knob' do
-    %i[organ_bass hypno_pluck].each do |name|
+    %i[hypno_pluck].each do |name|
       range = MB::Sound::CLUB_VOICES.fetch(name)[:knobs][:drive][1]
       home = rms_db(level(name))
       expect(rms_db(level(name, drive: range.end))).to be_within(5).of(home), name.to_s
@@ -32,7 +32,7 @@ RSpec.describe('the library packs', :aggregate_failures) do
   end
 
   it 'rounds the peaks of a chord whose strikes line up' do
-    %i[organ_bass club_organ hypno_pluck].each do |name|
+    %i[hypno_pluck].each do |name|
       expect(level(name, [48, 55, 63, 70]).abs.max / level(name, [48]).abs.max).to be < 2.5, name.to_s
     end
   end
@@ -62,23 +62,6 @@ RSpec.describe('the library packs', :aggregate_failures) do
     expect(levels.each_cons(2)).to all(satisfy { |a, b| b > a + 1 })
   end
 
-  it 'plays the plain organ\'s bright wave at the harmonic it is asked for' do
-    power = ->(x, n) {
-      p = Numo::Pocketfft.rfft(x * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(x.length).seq * (2 * Math::PI / x.length)))).abs
-      bin = (n * 440 * 2**((36 - 69) / 12.0) * x.length / 48_000).round
-      p[(bin - 2)..(bin + 2)].max
-    }
-    without = level(:club_organ, [36], mix: 0.0, cutoff: 6000.0)
-    [4, 6, 8].each do |u|
-      with = level(:club_organ, [36], upper: u.to_f, mix: 0.5, cutoff: 6000.0)
-      # (a triangle has no even harmonics, and a wave lower down would bring
-      # its own overtones to the asked one)
-      expect(power.(with, u)).to be > power.(without, u) * 10, u.to_s
-      (2...u).step(2) { |n| expect(power.(with, n)).to be < power.(with, u) * 0.05, "#{u}: #{n}" }
-    end
-    expect(level(:club_organ, [36], upper: 5.6)).to eq(level(:club_organ, [36], upper: 6.0))
-  end
-
   # (vary: 0, or a key's own quill counts too)
   it 'opens the harpsichord\'s quill over the whole knob' do
     treble = ->(x) { rms_db(x[1..] - x[0..-2]) - rms_db(x) }
@@ -103,18 +86,6 @@ RSpec.describe('the library packs', :aggregate_failures) do
     expect(above(level(:dub_chord, [57, 60, 64], echo: 0.0), 5000)).to be < -30
   end
 
-  it 'breathes through the whole chant lead note on its breath knob, to a whisper' do
-    share = [0.0, 0.5, 1.0].map { |b|
-      x = seconds(level(:chant_lead, [62], breath: b), 0.2, 0.45)
-      # (a saw repeats each period; air doesn't)
-      period = (48_000 / (440 * 2**((62 - 69) / 12.0)) * 2).round
-      a, c = x[0...-period], x[period..]
-      rms_db(a - c) - rms_db(x)
-    }
-    expect(share.each_cons(2)).to all(satisfy { |a, b| b > a })
-    expect(share.last).to be > share.first + 6
-  end
-
   it 'moves the color stab slowly through the middle of its color knob' do
     at = [0.0, 0.4, 0.6, 1.0].map { |c| level(:color_stab, [53, 56, 60], color: c) }
     apart = at.each_cons(2).map { |x, y| rms_db(x - y) }
@@ -128,18 +99,14 @@ RSpec.describe('the library packs', :aggregate_failures) do
     expect(rates.count { |r| r < 1 }).to eq(3), rates.inspect
   end
 
-  # (its filter rose to open and stayed open, so only the first note of a
-  # line was dark, and he would have compared the same sound twice)
-  it 'gives him hoover versions that differ on every note, touching or not' do
-    require_relative '../../../bin/synths/pack_picks'
+  # (its filter once rose to open and stayed open, so only the first note of
+  # a line was dark)
+  it 'darkens the hoover\'s dive on every note, touching or not' do
     line = MB::Sound.events([0r, 1 / 4r, 62, 0.8], [1 / 4r, 1 / 4r, 65, 0.8], [1 / 2r, 1 / 4r, 62, 0.8], length: 1r)
-    plays = { plain: nil, hoover_glide: 0, hoover_dark: 0, hoover_both: 0 }.to_h { |n, pick|
-      data = MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(pick ? MB::Sound.pack_pick(MB::Sound::Notes.new(line), n) : MB::Sound.preset(:hoover, midi: MB::Sound::Notes.new(line)), 1.5) }
-      [n, Numo::DFloat.cast(data[0])]
+    open, dark = [0.0, 1.0].map { |d|
+      data = MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.preset(:hoover, midi: MB::Sound::Notes.new(line), dark: d), 1.5) }
+      Numo::DFloat.cast(data[0])
     }
-    [0.0, 0.5, 1.0].each do |at|
-      strike = plays.transform_values { |x| seconds(x, at + 0.01, at + 0.06) }
-      strike.to_a.combination(2) { |(a, x), (b, y)| expect(rms_db(x - y) - rms_db(x)).to be > -20, "#{a} and #{b} at #{at} s" }
-    end
+    [0.0, 0.5, 1.0].each { |at| expect(above(seconds(dark, at + 0.01, at + 0.06), 2000)).to be < above(seconds(open, at + 0.01, at + 0.06), 2000) - 6, "#{at} s" }
   end
 end

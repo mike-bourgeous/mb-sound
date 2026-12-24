@@ -1,0 +1,33 @@
+# mb-sound graph document: a Ruby subset that MB::Sound.preset and
+# MB::Sound::GraphIO.load read without running it (no eval).
+graph 37,
+  name: "plate_reed",
+  kind: :synth,
+  saved: "2026-12-24T04:15:29Z",
+  mb_sound: "0.12.0.usegit (b073f17)",
+  from: "bin/synths/studio_voices.rb",
+  description: "Electric reed piano: a steel reed swinging through a slot in a charged plate; soft notes stay on one side and are round and clean, hard ones pass through and out the other side and bark; the mod wheel brings a tremolo",
+  tags: [:keys, :piano, :electric, :reed],
+  meta: { origin: "From bin/synths/studio_voices.rb, library-pack-1 (pack E), 2026-12-21." },
+  options: { patch: :plate_reed }
+inputs midi: :notes
+param :gap, (0.3..2.0).at(0.9), description: "Width of the pickup's field, in swings of a hard C4: narrow barks early, wide stays clean"
+param :offset, (0.05..1.5).at(0.35), description: "How far to the side of the pickup it rests: near 0 hollow and an octave up, further cleaner until a hard note reaches it"
+param :clang, (0.0..1.0).at(0.25), description: "Level of the metal's own upper tones at the strike, which are out of tune with the note"
+param :tone, (200.0..8000.0).at(1800.0), description: "Hammer hardness: the strike's lowpass in Hz at C4 and medium velocity"
+param :decay, (0.2..12.0).at(5.0), description: "Seconds it rings at C4"
+param :release, (0.02..4.0).at(0.12), description: "Damper time in seconds"
+param :tremolo, (0.0..1.0).at(0.0), description: "Tremolo depth (the mod wheel adds to it)"
+
+notes = Notes.new(midi)
+(synth(notes, voices: 8, retrigger: :string) { |v|
+  sig = v.keytrack
+  sig2 = v.velocity
+  sig3 = v.trigger.filter(:lowpass, cutoff: (tone * 2 ** (sig * 0.5 + sig2 * 3 - 1.8)).aclip(100, 18000), quality: 0.6) * (sig2 * 1.1 * 2 ** (sig * -0.35))
+  sig4 = decay * 2 ** (sig * -0.5)
+  sig5 = v.freq
+  sig6 = (sig3.resonate([[1, 1, 1]], sig5, decay: sig4, normalize: false) + sig3.resonate([[6.27, 0.16, 0.12], [17.5, 0.06, 0.04]], sig5, decay: sig4, normalize: false) * clang) * v.env(0.003, 0, 1, release, gm: false).no_velocity
+  sig7 = offset / gap
+  sig8 = 1 / (sig7 * sig7 + 1)
+  sig6 * (sig6 + offset * 2) * (1 / (((sig6 + offset) / gap) ** 2 + 1)) * sig8 / (gap * (sig7 * sig8 * sig8 * 2 + 0.12))
+}.filter(:highpass, cutoff: 60, quality: 0.7).peq(900.hz => [3.db, 0.9]) * (1 - (tremolo + notes.cc(1)).aclip(0, 1) * (5.6.hz.lfo + 1) * 0.35) * 0.4).at(3.4.db)

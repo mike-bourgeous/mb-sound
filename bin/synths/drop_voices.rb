@@ -160,7 +160,7 @@ module MB::Sound
              'wobble up through two, three, and four times its rate, and aftertouch opens the filter',
       tags: %i[bass dubstep wobble mono tempo],
       knobs: {
-        rate: [2.0, 0.25..8.0, 'Wobbles per beat (2: eighths, 3: triplets, 4: sixteenths; the mod wheel multiplies it by 1 to 4)'],
+        rate: [2.0, 0.25..16.0, 'Wobbles per beat (2: eighths, 3: triplets, 4: sixteenths, 16: a growl; the mod wheel multiplies it by 1 to 4)'],
         depth: [3.5, 0.0..6.0, 'Octaves each wobble opens the filter', { unit: 'oct' }],
         cutoff: [160.0, 40.0..2000.0, 'Lowpass cutoff in Hz with the wobble closed'],
         reso: [0.35, 0.0..0.95, 'lp4 resonance 0..1'],
@@ -273,15 +273,15 @@ module MB::Sound
     },
 
     drop_pluck: {
-      about: 'A drop pluck: four detuned saws and a square snapping shut through a resonant four-pole, with a tiny pitch blip ' \
-             'and a tick of tuned noise inside the filter, wide and quick; higher notes are shorter, harder ones brighter, and the mod ' \
+      about: 'A drop pluck: four detuned saws and a square snapping shut through a resonant four-pole, with a pitch blip ' \
+             'and a tick of tuned noise on a knob, wide and quick; higher notes are shorter, harder ones brighter, and the mod ' \
              'wheel holds the filter open',
       tags: %i[chord pluck saw wide bright short],
       knobs: {
         cutoff: [800.0, 80.0..8000.0, 'Lowpass cutoff in Hz at C4 once the pluck has closed'],
         reso: [0.25, 0.0..0.9, 'lp4 resonance 0..1'],
         decay: [0.35, 0.03..3.0, 'Seconds the filter takes to close at C4 (the level a little longer; higher notes shorter)'],
-        snap: [0.4, 0.0..1.0, 'The blip of pitch and the tick of noise at the strike'],
+        snap: [0.0, 0.0..1.0, 'The blip of pitch and the tick of noise at the strike'],
         detune: [0.16, 0.0..1.0, 'Detune of the outer saws in semitones'],
         width: [0.9, 0.0..1.0, 'Stereo width of the saws (0: mono)'],
         release: [0.3, 0.01..3.0, 'Release in seconds'],

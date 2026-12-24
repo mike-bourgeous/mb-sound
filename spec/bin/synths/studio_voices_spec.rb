@@ -123,12 +123,11 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
     expect((rise.(0.4, touch: 0.0) - rise.(1.0, touch: 0.0)).abs).to be <= 2
   end
 
-  describe 'the versions to choose from (studio_picks.rb)' do
-    before { require File.expand_path('../../../bin/synths/studio_picks.rb', __dir__) }
+  describe 'the electric reed and tine, and the chip lead\'s peaks' do
 
     def pick(name, notes, velocity, **knobs)
       source = MB::Sound.events(*notes.map { |n| [0r, 1 / 4r, n, velocity] }, length: 1 / 2r)
-      data = MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_pick(source, name, **knobs), 0.8) }
+      data = MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_voice(source, name, **knobs), 0.8) }
       Numo::DFloat.cast(data[0])
     end
 
@@ -143,7 +142,7 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
     end
 
     it 'evens the chip lead\'s peaks at a thin duty without changing its loudness; neither has DC' do
-      plain, even = %i[plain even].map { |w| (w == :even ? pick(:chip_even, [69], 0.75, duty: 0.06, echo: 0.0) : chord(:chip_lead, [69], 0.75, duty: 0.06, echo: 0.0))[4800...16_800] }
+      plain, even = [0.0, 1.0].map { |e| chord(:chip_lead, [69], 0.75, duty: 0.06, echo: 0.0, even: e)[4800...16_800] }
       expect([plain.mean.abs, even.mean.abs]).to all(be < 0.001)
       expect(plain.max / -plain.min).to be > 4
       expect(even.max / -even.min).to be_within(0.25).of(1)
@@ -153,12 +152,12 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
     it 'restrikes a ringing reed and tine, or gives their voice to another key, without a jump' do
       %i[plate_reed coil_tine].each do |name|
         line = MB::Sound.events([0r, 1 / 4r, 50, 0.4], [1 / 4r, 1 / 4r, 50, 1.0], length: 1 / 2r)
-        x = Numo::DFloat.cast(MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_pick(line, name), 0.9) }[0])
+        x = Numo::DFloat.cast(MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_voice(line, name), 0.9) }[0])
         single = pick(name, [50], 1.0)
         expect(x.abs.max).to be < single.abs.max * 1.6
         # (one voice, taken over by another key while its damper falls)
         line = MB::Sound.events([0r, 1 / 8r, 50, 1.0], [9 / 64r, 1 / 8r, 57, 1.0], length: 1 / 2r)
-        x = Numo::DFloat.cast(MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_pick(line, name, voices: 1), 0.9) }[0])
+        x = Numo::DFloat.cast(MB::Sound.with_seed(0) { MB::Sound.rewind; render_patch(MB::Sound.studio_voice(line, name, voices: 1), 0.9) }[0])
         expect(x.abs.max).to be < single.abs.max * 1.6
       end
     end
@@ -168,15 +167,28 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
     it 'ends a MIDI file, or plays an empty one, without a click' do
       %i[plate_reed coil_tine].each do |name|
         file = MB::Sound.midi_file(File.expand_path('../../test_data/c2_sustain.mid', __dir__))
-        x = Numo::DFloat.cast(render_patch(MB::Sound.studio_pick(file, name), 4)[0])
+        x = Numo::DFloat.cast(render_patch(MB::Sound.studio_voice(file, name), 4)[0])
         expect(x.abs.max).to be_between(0.01, 0.9), name.to_s
         empty = MB::Sound.midi_file(File.expand_path('../../test_data/empty.mid', __dir__))
-        expect(Numo::DFloat.cast(render_patch(MB::Sound.studio_pick(empty, name), 1)[0]).abs.max).to eq(0), name.to_s
+        expect(Numo::DFloat.cast(render_patch(MB::Sound.studio_voice(empty, name), 1)[0]).abs.max).to eq(0), name.to_s
       end
     end
 
-    it 'sweeps the clav\'s wah at its own defaults, unlike the string clav' do
-      expect(rms_db(pick(:clav_sweep, [50], 0.9) - chord(:string_clav, [50], 0.9))).to be > rms_db(pick(:clav_sweep, [50], 0.9)) - 20
+    # (his words, 2026-12-23: the inharmonic part "a bit too prominent"; it is
+    # the bar's upper modes, not the pickup folding the fundamental)
+    it 'keeps the metal\'s out-of-tune tones well under the note, and brings them back with clang' do
+      stray = ->(x, note) {
+        p = Numo::Pocketfft.rfft(x * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(x.length).seq * (2 * Math::PI / x.length)))).abs**2
+        hz = Numo::DFloat.new(p.length).seq * (48_000.0 / x.length)
+        f = 440 * 2**((note - 69) / 12.0)
+        away = ((hz / f) - (hz / f).round).abs * f > 25
+        10 * Math.log10(p[away & (hz > 60)].sum / p.sum)
+      }
+      { plate_reed: 43, coil_tine: 50 }.each do |name, note|
+        home, full = [nil, 1.0].map { |c| stray.(pick(name, [note], 0.8, **{ clang: c }.compact)[0...5760], note) }
+        expect(home).to be < -24, "#{name} #{home}"
+        expect(full).to be > home + 6, "#{name} #{full}"
+      end
     end
   end
 
@@ -200,6 +212,13 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
 
   it 'swells the brass section with aftertouch' do
     expect(rms_db(render(:brass_section, clip(pressure: 1.0)))).to be > rms_db(render(:brass_section)) + 2
+  end
+
+  it 'swells the brass gradually over the whole wheel, in level and brightness' do
+    plays = [0.0, 0.25, 0.5, 0.75, 1.0].map { |w| render(:brass_section, clip(velocity: 0.6, cc1: w)) }
+    levels, tones = plays.map { |x| rms_db(x) }, plays.map { |x| brightness(x) }
+    expect(levels.each_cons(2).map { |a, b| b - a }).to all(be_between(0.8, 5))
+    expect(tones.each_cons(2).map { |a, b| b - a }).to all(be_between(0.3, 8))
   end
 
   it 'names the knobs it has when given another' do

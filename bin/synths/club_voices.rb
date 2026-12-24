@@ -2,9 +2,9 @@
 # Club voices: finished, playable instruments for house, techno, and garage,
 # from library nodes only.  Each patch is also a library preset
 # (bin/save_presets.rb saves it with its knobs as params), so
-# `track :bass, :organ_bass`, `L.inst.organ_bass`, and
-# `preset :organ_bass, midi: clip, perc: 1` all play it, and on a track every
-# knob is a track knob (:"bass/perc").
+# `track :bass, :garage_bass`, `L.inst.garage_bass`, and
+# `preset :garage_bass, midi: clip, warp: 1` all play it, and on a track every
+# knob is a track knob (:"bass/warp").
 #
 # Every patch follows velocity in level and brightness, and the mod wheel
 # (CC 1) and aftertouch do the same thing, whichever the keyboard sends:
@@ -14,10 +14,6 @@
 # restarting their oscillators.
 #
 # Patches (-p):
-#   organ_bass   drawbars through a lowpass, a twelfth pinging at the strike
-#                and a key click; low for bass lines, higher for stabs
-#   club_organ   a plainer one: a triangle and one thin wave some harmonics
-#                above it
 #   garage_bass  a hollow FM warp over a clean sine sub, one voice with
 #                glide: short 2-step lines, and long bending ones
 #   house_piano  a bright, hard, squeezed piano for chords that push
@@ -32,13 +28,13 @@
 #                short and dull, hard ones long and bright
 #
 # Usage:
-#     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
-#     bin/synths/club_voices.rb -p organ_bass --perc 1 song.mid bass.flac
+#     bin/synths/club_voices.rb -p garage_bass                      # live MIDI
+#     bin/synths/club_voices.rb -p garage_bass --warp 1 song.mid bass.flac
 #
 # Snippets (bin/sound.rb):
 #     bpm 126
-#     track :bass, seq(C2, R, C2, Eb2, R, C2, R, Bb1).n16.loop, :organ_bass; bg :bass
-#     turn :"bass/cutoff", 300 => 5000, 8.bars
+#     track :bass, seq(C2, R, C2, Eb2, R, C2, R, Bb1).n16.loop, :garage_bass; bg :bass
+#     turn :"bass/warp", 1 => 6, 8.bars
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -61,10 +57,6 @@ module MB::Sound
     (drive * (1.0 / home)) ** -0.5
   end
 
-  # organ_bass's drawbars (harmonics of the note) and its percussion.
-  CLUB_ORGAN_BARS = [1.0, 0.85, 0.25, 0.5, 0, 0.28, 0, 0.32, 0, 0.12, 0, 0.14, 0, 0.04, 0, 0.12, 0, 0, 0, 0.05, 0, 0, 0, 0.06].freeze
-  CLUB_ORGAN_PING = [0, 0, 1.0, 0, 0, 0.6, 0, 0, 0.3, 0, 0, 0.35].freeze
-
   # house_piano's frames, from the late, mellow string to a hard strike: a
   # hammer about an eighth of the way along the string (so every eighth
   # harmonic is weak), the upper harmonics dying first.  The signs scatter
@@ -81,61 +73,6 @@ module MB::Sound
   # the options are a Param's, such as its curve), and +:build+, a Proc of
   # the MIDI source and the knobs (named Constants or nodes).
   CLUB_VOICES = {
-    organ_bass: {
-      about: 'An organ bass: drawbars through a lowpass, the twelfth pinging at the strike, a key click, a soft clip; ' \
-             'four voices, so it plays bass lines low down and organ stabs higher up',
-      tags: %i[bass organ house garage],
-      knobs: {
-        cutoff: [1500.0, 150.0..9000.0, 'Lowpass at C2 before the strike opens it (follows the keys by half)', CLUB_HZ],
-        perc: [0.7, 0.0..1.5, 'Percussion: the twelfth pinging at the strike'],
-        click: [0.35, 0.0..1.0, 'Key click'],
-        decay: [0.9, 0.1..5.0, 'Seconds the level takes to fall to its held share', CLUB_SECONDS],
-        hold: [0.3, 0.0..1.0, 'Level kept while the key is held: 0 a pluck, 1 an organ'],
-        drive: [1.5, 0.5..6.0, 'Gain into the soft clipper', CLUB_RATIO],
-      },
-      build: ->(midi, k) {
-        bars = wavetable_of(CLUB_ORGAN_BARS)
-        ping = wavetable_of(CLUB_ORGAN_PING)
-        synth(midi, voices: 4) { |v|
-          vel = v.velocity
-          hand = club_hand(v)
-          perc = v.hz.wavetable(ping) * v.env(0.001, 0.3, 0, 0.05, gm: false).sensitivity(0.3..1) * k[:perc]
-          click = noise.filter(:bandpass, cutoff: 2400, quality: 0.8) * v.env(0.0005, 0.03, 0, 0.01, gm: false).sensitivity(0..1) * k[:click]
-          strike = v.env(0.001, 0.25, 0, 0.05, gm: false).sensitivity(0..1)
-          cut = k[:cutoff] * 2 ** ((v.number - 36) / 24.0 + strike * 1.6 + vel * 1.2 - 0.9 + hand * 2)
-          amp = v.env(0.002, k[:decay], k[:hold], 0.07, gm: false).sensitivity(0.35..1)
-          tone = (v.hz.wavetable(bars) + perc) * 1.1 + click
-          (tone.lp4(cut.aclip(40, 16000), resonance: 0.1) * amp * k[:drive] * (hand + 1)).softclip(0.45, 0.95) * club_makeup(k[:drive], 1.5)
-        }.softclip(0.95, 1.6) # (a chord's strikes line up: their peaks rounded)
-      },
-    },
-
-    club_organ: {
-      about: 'A plain organ bass: a round triangle with one thin, bright wave a few harmonics above it, and nothing else; ' \
-             'it speaks at once and settles, short lines low down or stabs higher up',
-      tags: %i[bass organ house garage simple],
-      knobs: {
-        upper: [4.0, 2.0..8.0, 'Which harmonic the bright wave plays, rounded: 4 two octaves up, 6 a fifth above that, 8 three octaves'],
-        mix: [0.35, 0.0..1.0, 'Level of the bright wave against the round one'],
-        cutoff: [1800.0, 150.0..9000.0, 'Lowpass at C2 (follows the keys by half; the strike opens it a little)', CLUB_HZ],
-        decay: [1.9, 0.1..6.0, 'Seconds the level takes to fall to its held share', CLUB_SECONDS],
-        hold: [0.4, 0.0..1.0, 'Level kept while the key is held: 0 a pluck, 1 an organ'],
-        release: [0.2, 0.02..2.0, 'Release in seconds', CLUB_SECONDS],
-      },
-      build: ->(midi, k) {
-        synth(midi, voices: 4) { |v|
-          low = v.hz.triangle
-          above = v.freq * k[:upper].aquantize(1)
-          # (faded out where it would pass what a sample rate holds)
-          high = above.tone.pulse(0.2) * ((20_000 - above) / 4000).aclip(0, 1)
-          strike = v.env(0.002, 0.3, 0, 0.1, gm: false).no_velocity
-          cut = k[:cutoff] * 2 ** ((v.number - 36) / 24.0 + strike * 0.8 + v.velocity * 1.2 - 0.9 + club_hand(v) * 2)
-          (low + high * k[:mix] * 0.8).filter(:lowpass, cutoff: cut.aclip(40, 16000), quality: 0.7) *
-            v.env(0.002, k[:decay], k[:hold], k[:release], gm: false).sensitivity(0.35..1)
-        }.softclip(0.95, 1.6) # (a chord's strikes line up: their peaks rounded)
-      },
-    },
-
     garage_bass: {
       about: 'A two-step garage bass: sines bent by the octave above them, hollow at first and snarling as the warp ' \
              'goes up, falling after each strike, spread a little above a clean mono sine; one voice, gliding between touching notes',
@@ -343,7 +280,7 @@ module MB::Sound
   # file, or a Stream), its knobs from +knobs+ (numbers or nodes; numbers
   # become Constants named after the knob, so a saved document has them as
   # params).
-  def self.club_voice(midi, patch = :organ_bass, **knobs)
+  def self.club_voice(midi, patch = :garage_bass, **knobs)
     s = CLUB_VOICES.fetch(patch) { raise ArgumentError, "Unknown club voice #{patch.inspect} (#{CLUB_VOICES.keys.join(', ')})" }
     extra = knobs.keys - s[:knobs].keys
     raise ArgumentError, "Club voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
@@ -371,7 +308,7 @@ module MB::Sound
     synth_script(
       description: ->(p) { club_voices_description(p.patch) },
       origin: method(:club_voices_origin),
-      patch: [:organ_bass, Symbol, '-p', 'Patch to play', CLUB_VOICES.keys],
+      patch: [:garage_bass, Symbol, '-p', 'Patch to play', CLUB_VOICES.keys],
       **knob_names.to_h { |n|
         users = CLUB_VOICES.select { |_, s| s[:knobs].key?(n) }
         specs = users.values.map { |s| s[:knobs][n] }

@@ -50,7 +50,7 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
       press = render(name, 1.8, source: note.(MB::Sound::MIDI::Event.channel_pressure(1.0, time: 0r)))
       expect(rms_db(soft[0])).to be < rms_db(plain[0]) - 1.5
       # (the pianos' wheel holds their dampers off: nothing until the key is up)
-      next if %i[felt_piano open_grand].include?(name)
+      next if %i[felt_piano].include?(name)
 
       expect(difference_db(plain, wheel)).to be > -30
       expect(difference_db(plain, press)).to be > -30
@@ -107,7 +107,7 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
   def levels(data, *times) = times.map { |t| rms_db(seconds(data, t, t + 0.1)) }
 
   it 'rings the pianos like strings: high notes die fast, then slowly, and stiffer strings run sharper' do
-    low, high = [48, 84].map { |n| render(:open_grand, 2.2, source: patch_notes([n, 0, 9.0, 0.8]), beat: 0)[0] }
+    low, high = [48, 84].map { |n| render(:felt_piano, 2.2, source: patch_notes([n, 0, 9.0, 0.8]), beat: 0)[0] }
     a, b, c = levels(low, 0.05, 0.6, 2.0)
     expect(a - b).to be_between(4, 14)
     x, y, z = levels(high, 0.05, 0.6, 2.0)
@@ -157,7 +157,7 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
     MB::Sound::AMBIENT_VOICES.each do |name, s|
       expect(s[:about]).to match(/\A[A-Z].{40,}[^.]\z/m), name.to_s
       expect(s[:tags] & %i[bass lead keys pad pluck]).not_to be_empty, name.to_s
-      expect(s[:knobs].length).to be_between(4, 7)
+      expect(s[:knobs].length).to be_between(4, 8)
       s[:knobs].each_value { |default, range, description| expect([range.cover?(default), description.length > 8]).to eq([true, true]) }
     end
   end
@@ -169,14 +169,32 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
       data = MB::Sound.with_seed(0) { render(name, 0.6, source: source, action: 0.0)[0] }
       rms_db(Numo::DFloat.cast(data))
     }
-    %i[felt_piano open_grand].each do |name|
+    %i[felt_piano].each do |name|
       [43, 56, 68, 80].each { |low| expect(level.(name, low)).to be_within(3.2).of(level.(name, low + 1)), "#{name} #{low}" }
     end
-    [43.5, 68.5].each { |key| expect(level.(:open_grand, key)).to be_within(4).of(level.(:open_grand, key.floor)), key.to_s }
+    [43.5, 68.5].each { |key| expect(level.(:felt_piano, key)).to be_within(4).of(level.(:felt_piano, key.floor)), key.to_s }
   end
 
   it 'rains hundreds of short drops without DC' do
     x = Numo::DFloat.cast(render(:rain_chord, 1.5, source: patch_notes([36, 0, 2]), rate: 300.0, decay: 0.05, height: 0.0)[0])[24_000..]
     expect(x.mean.abs).to be < Math.sqrt((x**2).mean) * 0.1
+  end
+
+  it 'sings the drone\'s overtones nearest the keys played over it' do
+    # D2 held; A3, F4, and C5 are its 3rd, 5th, and 7th overtones, near enough
+    { 57 => 3, 65 => 5, 72 => 7 }.each do |key, overtone|
+      x = Numo::DFloat.cast(render(:overtone_dance, 1.5, source: patch_notes([38, 0, 2], [key, 0.1, 2]), play: 1.0, focus: 1.0)[0])[36_000..]
+      alone = Numo::DFloat.cast(render(:overtone_dance, 1.5, source: patch_notes([38, 0, 2]), play: 1.0, focus: 1.0)[0])[36_000..]
+      gain = (2..12).to_h { |n| [n, bin_db(x, 73.416 * n) - bin_db(alone, 73.416 * n)] }
+      expect(gain.max_by(&:last).first).to eq(overtone), "#{key}: #{gain}"
+      expect(gain[overtone]).to be > 6
+    end
+  end
+
+  # The strongest bin within 4 Hz of +hz+, in dB.
+  def bin_db(x, hz)
+    p = Numo::Pocketfft.rfft(x).abs
+    at = hz * x.length / 48_000.0
+    20 * Math.log10(p[((at - 3).round)..((at + 3).round)].max + 1e-9)
   end
 end

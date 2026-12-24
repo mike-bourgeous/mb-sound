@@ -90,6 +90,57 @@ module MB::Sound
     stereo(*sides)
   end
 
+  # What a pickup hears of +x+, a reed or tine swinging about a point
+  # +offset+ to the side of the pickup's center: the field there, 1 / (1 +
+  # u^2) at u gaps from the center, less its value at rest, scaled so small
+  # swings pass at their own level.  A swing shorter than +offset+ stays on
+  # one slope of the field (nearly straight: clean); a longer one goes over
+  # the top and down the other side, folding its peaks into octaves.
+  #
+  # (the difference from rest as a product, so no swing is no output: as one
+  # level less the other, a source that ended left the resting level alone
+  # for a moment, a step the coil heard as a click 30 dB over the notes)
+  def self.studio_pickup(x, gap:, offset:)
+    rest = offset / gap
+    field = 1 / (((x + offset) / gap) ** 2 + 1)
+    home = 1 / (rest * rest + 1)
+    x * (x + offset * 2) * field * home / (gap * (rest * home * home * 2 + 0.12))
+  end
+
+  # A struck reed's or tine's voice in front of an electric pickup
+  # (.studio_pickup): the bar's fundamental, and its +upper+ modes, which are
+  # no harmonics of the note, at the clang knob's level.  +coil+: true to hear
+  # how fast the field changes.
+  STUDIO_ELECTRIC_BAR = ->(low, upper, coil:) {
+    ->(v, k) {
+      key = v.keytrack
+      hit = v.trigger.filter(:lowpass, cutoff: (k[:tone] * 2 ** (key * 0.5 + v.velocity * 3 - 1.8)).aclip(100, 18000), quality: 0.6)
+      # (a trigger is as high as its velocity; harder keys swing further
+      # than in proportion, and low bars further than high ones.  The strike
+      # is scaled, not the swing: a bar struck again while it rings would
+      # jump, and so would one taken over by another key without the 3 ms
+      # rise)
+      force = hit * (v.velocity * 1.1 * 2 ** (key * -0.35))
+      ring = k[:decay] * 2 ** (key * -0.5)
+      bar = force.resonate(low, v.freq, decay: ring, normalize: false) + force.resonate(upper, v.freq, decay: ring, normalize: false) * k[:clang]
+      heard = studio_pickup(bar * v.env(0.003, 0, 1, k[:release], gm: false).no_velocity, gap: k[:gap], offset: k[:offset])
+      coil ? heard.derivative(per: :sample) * (48_000 / (2 * Math::PI)) / v.freq : heard
+    }
+  }
+
+  # The knobs of the reed and the tine.
+  STUDIO_ELECTRIC_KNOBS = ->(gap:, offset:, decay:, release:) {
+    {
+      gap: [gap, 0.3..2.0, 'Width of the pickup\'s field, in swings of a hard C4: narrow barks early, wide stays clean'],
+      offset: [offset, 0.05..1.5, 'How far to the side of the pickup it rests: near 0 hollow and an octave up, further cleaner until a hard note reaches it'],
+      clang: [0.25, 0.0..1.0, 'Level of the metal\'s own upper tones at the strike, which are out of tune with the note'],
+      tone: [1800.0, 200.0..8000.0, 'Hammer hardness: the strike\'s lowpass in Hz at C4 and medium velocity'],
+      decay: [decay, 0.2..12.0, 'Seconds it rings at C4'],
+      release: [release, 0.02..4.0, 'Damper time in seconds'],
+      tremolo: [0.0, 0.0..1.0, 'Tremolo depth (the mod wheel adds to it)'],
+    }
+  }
+
   # The patches: +:about+ (the preset's description), +:tags+, +:voices+,
   # +:retrigger+ (Synth's), +:level+ (the output gain), +:knobs+ ({ name =>
   # [default, range, description] }: the preset's params), +:build+, a Proc
@@ -123,7 +174,7 @@ module MB::Sound
         # together would beat against each other's sums, a rough noise)
         hard = ((v.velocity - 0.7) * 3.4).aclip(0, 1)
         swing = x.filter(:lowpass, cutoff: v.freq * 2, quality: 0.7)
-        x + swing * swing * (k[:bark] * hard * 2.5)
+        x + swing * swing * ((k[:bark] + ((k[:bark] - 0.5).aclip(0, 1) ** 2) * 4) * hard * 2.5)
       },
       out: ->(sig, k, notes) {
         (sig * 0.3).filter(:highpass, cutoff: 45, quality: 0.7).peq(260.hz => [-3.db, 0.9], 1300.hz => [3.5.db, 0.8], 3600.hz => [2.db, 1.0])
@@ -132,6 +183,32 @@ module MB::Sound
       },
     },
 
+    plate_reed: {
+      about: 'Electric reed piano: a steel reed swinging through a slot in a charged plate; soft notes stay on one side and are ' \
+             'round and clean, hard ones pass through and out the other side and bark; the mod wheel brings a tremolo',
+      tags: %i[keys piano electric reed],
+      voices: 8,
+      retrigger: :string,
+      level: 0.4,
+      knobs: STUDIO_ELECTRIC_KNOBS.(gap: 0.9, offset: 0.35, decay: 5.0, release: 0.12),
+      build: STUDIO_ELECTRIC_BAR.([[1, 1, 1]], [[6.27, 0.16, 0.12], [17.5, 0.06, 0.04]], coil: false),
+      out: ->(sig, k, notes) {
+        sig.filter(:highpass, cutoff: 60, quality: 0.7).peq(900.hz => [3.db, 0.9]) * (1 - (k[:tremolo] + notes.cc(1)).aclip(0, 1) * (5.6.hz.lfo + 1) * 0.35)
+      },
+    },
+    coil_tine: {
+      about: 'Electric tine piano: a tine swinging across a magnet, its coil hearing how fast the field changes; round and ' \
+             'bell-like when soft, glassy and barking when hard; the mod wheel sways it from side to side',
+      tags: %i[keys piano electric tine],
+      voices: 8,
+      retrigger: :string,
+      level: 0.4,
+      knobs: STUDIO_ELECTRIC_KNOBS.(gap: 0.9, offset: 0.5, decay: 9.0, release: 0.25),
+      build: STUDIO_ELECTRIC_BAR.([[1, 1, 1], [2.0, 0.05, 0.5]], [[7.1, 0.07, 0.1], [15.8, 0.03, 0.04]], coil: true),
+      out: ->(sig, k, notes) {
+        sig.filter(:highpass, cutoff: 45, quality: 0.7).stereo.balance(4.8.hz.lfo * ((k[:tremolo] + notes.cc(1)).aclip(0, 1) * 0.8))
+      },
+    },
     string_clav: {
       about: 'String clav: short struck strings under two pickups, damped the moment the key lifts with a small click; ' \
              'a wah that velocity opens on a knob and the mod wheel',
@@ -255,8 +332,11 @@ module MB::Sound
       },
       build: ->(v, k) {
         blow = v.env(k[:attack], 0.45, 0.75, k[:release], gm: false).no_velocity
-        push = ((v.velocity - 0.75).aclip(0, 1) * 3 + v.mod + v.aftertouch).aclip(0, 1.3)
-        breath = v.velocity * 0.8 + push * 0.5
+        # (the wheel and aftertouch swell: louder all the way, brighter faster
+        # near the top, and never in one step)
+        lean = (v.mod + v.aftertouch).aclip(0, 1).smooth(0.12)
+        push = ((v.velocity - 0.75).aclip(0, 1) * 3 + lean * (lean * 0.7 + 0.3)).aclip(0, 1.3)
+        breath = v.velocity * 0.8 + (v.velocity - 0.75).aclip(0, 1) * 1.5 + lean * 0.9
         lip = v.env(0, 0.09, 0, 0.05, gm: false).no_velocity * (k[:scoop] * -1)
         horns = v.hz.transpose(lip).vibrato(4.8, depth: v.env(0.7, 0, 1, 0.3, gm: false).no_velocity * 0.07).unison(3, detune: k[:detune], spread: k[:width], detune_mode: :interp).saw
         cut = 300 * 2 ** (v.keytrack * 0.5 + blow * (v.velocity * 2 + push * k[:blare] * 4.5 + 0.8))
@@ -362,54 +442,31 @@ module MB::Sound
         decay: [0.9, 0.03..5.0, 'Seconds the volume steps take to fall'],
         echo: [0.35, 0.0..0.8, 'Level of the echoing channel'],
         glide: [0.0, 0.0..0.5, 'Slide between overlapping notes in seconds'],
+        even: [1.0, 0.0..1.0, 'The pulse\'s shape at the same tone and loudness: 1 its peaks evened out, kinder to clippers and mastering, 0 the plain lopsided pulse'],
       },
       build: ->(v, k) {
         front = (v.env(0, 0.034, 0, 0.001, gm: false, curve: :linear).no_velocity * 100).aclip(0, 1)
         depth = k[:vibrato] * v.env(0.35, 0, 1, 0.1, gm: false).no_velocity + v.mod * 0.5
         f = v.hz.glide(k[:glide], legato: true).transpose(front * k[:flick]).vibrato(6.5, depth: depth)
         steps = v.env(0.001, k[:decay], 0.35, 0.05, gm: false).aquantize(1.0 / 15).smooth(0.001)
-        f.pwm(k[:duty] - (v.velocity - 0.75) * 0.1).square.free * steps
+        pulse = f.pwm(k[:duty] - (v.velocity - 0.75) * 0.1).square.free
+        # (allpasses: they move the harmonics' phases, not their levels)
+        spread = [1.5, 4, 10].reduce(pulse) { |x, n| x.filter(:allpass, cutoff: (v.freq * n).aclip(20, 20000), quality: 0.5) }
+        (pulse * (1 - k[:even]) + spread * k[:even]) * steps
       },
       out: ->(sig, k, _notes) {
         sig.filter(:highpass, cutoff: 120, quality: 0.7).lp1(10000).delay(3.n16, feedback: k[:echo] * 0.6, dry: 1, wet: k[:echo])
       },
     },
 
-    chant_lead: {
-      about: 'Chant lead: a sung syllable on every note, opening from oo toward the vowel on the mouth knob (wah, weh, ' \
-             'wee), scooping up into pitch; size makes the singer smaller or larger, harder notes open wider',
-      tags: %i[lead vocal formant syllable],
-      voices: 4,
-      level: 0.4,
-      knobs: {
-        mouth: [0.5, 0.0..1.0, 'Vowel each note opens to: 0 oo, 0.25 oh, 0.5 ah, 0.75 eh, 1 ee'],
-        speed: [0.09, 0.02..1.5, 'Seconds the mouth takes to open'],
-        size: [0.0, -7.0..7.0, 'Formants up or down in semitones: down a larger singer, up a smaller one'],
-        scoop: [1.5, 0.0..7.0, 'How far under the note each one starts, in semitones'],
-        breath: [0.25, 0.0..1.0, 'Air in the voice: a puff on the front of each note, then through all of it, to a whisper at 1'],
-        release: [0.12, 0.02..2.0, 'Release in seconds'],
-      },
-      build: ->(v, k) {
-        depth = v.env(0.6, 0, 1, 0.1, gm: false).no_velocity * 0.12 + v.mod * 0.4
-        slide = v.env(0, 0.11, 0, 0.05, gm: false).no_velocity * (k[:scoop] * -1)
-        f = v.hz.transpose(slide).vibrato(5.5, depth: depth)
-        open = v.env(k[:speed], 0.6, 0.8, k[:release], gm: false).no_velocity * (v.velocity * 0.5 + 0.55)
-        puff = v.env(0.002, 0.09, 0.2, 0.05, gm: false).no_velocity
-        air = noise.filter(:bandpass, cutoff: 3000, quality: 0.5) * (puff * k[:breath] + k[:breath] ** 2 * 0.9)
-        cords = (f.saw * 0.6 + f.pulse(0.14) * 0.5) * (1 - k[:breath] ** 2 * 0.92) + air
-        cords.formant(:u, :o, :a, :e, :i, voice: :alto, morph: (k[:mouth] * open).aclip(0, 1), shift: k[:size] + v.keytrack * 2) * v.env(0.012, 0.35, 0.8, k[:release], gm: false) * (v.velocity * 0.6 + 0.4)
-      },
-      out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 130, quality: 0.7).compress(threshold: -14.db, ratio: 3, attack: 0.008, release: 0.12, makeup: 0.db) },
-    },
   }.freeze
 
   # Studio voice +patch+ playing +midi+ (Notes, a Clip, a MIDI file, or a
   # Stream).  +knobs+ override the patch's (numbers, or nodes such as a
   # knob); each becomes a Constant named after it (a preset param when
-  # saved).  +voices+ overrides the patch's polyphony; +from+ is the table
-  # the patch is in (studio_picks.rb's versions).
-  def self.studio_voice(midi, patch = :electric_grand, voices: nil, from: STUDIO_VOICES, **knobs)
-    s = from.fetch(patch) { raise ArgumentError, "Unknown studio voice #{patch.inspect} (#{from.keys.join(', ')})" }
+  # saved).  +voices+ overrides the patch's polyphony.
+  def self.studio_voice(midi, patch = :electric_grand, voices: nil, **knobs)
+    s = STUDIO_VOICES.fetch(patch) { raise ArgumentError, "Unknown studio voice #{patch.inspect} (#{STUDIO_VOICES.keys.join(', ')})" }
     extra = knobs.keys - s[:knobs].keys
     raise ArgumentError, "Studio voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
     k = s[:knobs].to_h { |name, (default, _range, _description)|

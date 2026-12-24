@@ -146,11 +146,15 @@ module MB::Sound
         table = wavetable_of(*CRYSTAL_FRAMES, normalize: :loudness)
         scan = (k[:color] + (v.velocity - 0.75) * 0.3 + v.mod * 0.5 + v.aftertouch * 0.4).aclip(0, 1)
         low, high = [-0.06, 0.06].map { |st| v.hz.transpose(st).wavetable(table, scan: scan) }
-        strike = v.env(0.002, 1.1, 0, 0.5, gm: false)
-        chime = v.hz.transpose(12).sine.pm((v.hz.transpose(31).sine * strike * 1.6).radians) * k[:chime] * 0.4
+        # (the glass goes first and leaves the chime's own sine, which fades
+        # into the body; the air is gone sooner still)
+        strike = v.env(0.002, 0.55, 0, 0.3, gm: false)
+        glass = v.env(0.002, 0.16, 0, 0.1, gm: false)
+        puff = v.env(0.002, 0.12, 0, 0.1, gm: false)
+        chime = v.hz.transpose(12).sine.pm((v.hz.transpose(31).sine * glass * 1.4).radians) * k[:chime] * 0.4
         air = noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(20, 9000), quality: 5) * k[:air] * 4
         body = v.env(k[:attack], 1.5, 0.85, k[:release], gm: false)
-        middle = (low + high) * body * 0.32 + (chime + air) * strike
+        middle = (low + high) * body * 0.32 + chime * strike + air * puff
         side = (low - high) * body * k[:width] * 0.32
         stereo(middle + side, middle - side)
       },
@@ -222,14 +226,14 @@ module MB::Sound
 
     steel_pan: {
       about: 'A steel pan: the note, its octave, and its twelfth, the upper two blooming a moment after the strike as the ' \
-             'metal passes its energy up, under a soft tap of tone, notes placed across the stereo field by key; ' \
+             'metal passes its energy up, with a soft tap of tone on a knob, notes placed across the stereo field by key; ' \
              'harder notes ring brighter, and the mod wheel (or roll) keeps the mallets rolling and the note sounding',
       tags: %i[keys percussion sunny metal],
       voices: 8,
       level: 0.3875,
       knobs: {
         bright: [0.6, 0.0..1.0, 'Level of the octave and the partials above it (velocity scales it)'],
-        thunk: [0.4, 0.0..1.0, 'Level of the mallet\'s tap, a short tone with no noise in it'],
+        thunk: [0.0, 0.0..1.0, 'Level of the mallet\'s tap, a short tone with no noise in it'],
         roll: [0.0, 0.0..1.0, 'Depth of a mallet roll, 13 strokes a second (the mod wheel adds to it)'],
         width: [0.5, 0.0..1.0, 'How far the keys spread from left (low) to right (high)'],
         decay: [1.6, 0.05..6.0, 'Decay in seconds at C4 (shorter up the keys)'],
@@ -288,10 +292,11 @@ module MB::Sound
              'with velocity, the mod wheel spinning the swirl faster',
       tags: %i[lead rave pwm mono chorus],
       voices: 1,
-      level: 0.5439,
+      level: 0.5254,
       knobs: {
         dive: [7.0, -24.0..24.0, 'Semitones above the note each strike starts (below 0: it climbs up to the note)'],
-        fall: [0.18, 0.01..2.0, 'Seconds the pitch takes to land'],
+        fall: [0.27, 0.01..2.0, 'Seconds the pitch takes to land, in a straight line'],
+        dark: [0.0, 0.0..1.0, 'How far the filter closes for the dive, opening as it lands (0: open, a brighter front)'],
         swirl: [0.6, 0.0..1.0, 'How far the LFOs move the pulse widths'],
         cutoff: [5000.0, 200.0..16000.0, 'Lowpass cutoff in Hz at C4'],
         glide: [0.07, 0.0..1.0, 'Glide between overlapping notes in seconds'],
@@ -299,29 +304,31 @@ module MB::Sound
         release: [0.25, 0.01..4.0, 'Release in seconds'],
       },
       build: ->(v, k) {
-        dive = v.env(0, k[:fall], 0, 0.05, gm: false).no_velocity * k[:dive]
+        # (straight: a curved fall spent most of its semitones in 20 ms, a chirp)
+        dive = v.env(0, k[:fall], 0, 0.05, gm: false, curve: :linear).no_velocity * k[:dive]
         f = v.hz.glide(k[:glide], legato: true).transpose(dive)
         rate = v.mod.around(3.7.hz, 1.5.oct)
         depth = k[:swirl] * 0.42
         upper = f.square.pwm(rate.tone.sine.lfo * depth + 0.5).free
         lower = f.transpose(-11.93).square.pwm((rate * 0.77).tone.sine.lfo.with_phase(0.35) * depth + 0.5).free
         oscs = (upper + lower) * 0.8 + f.transpose(0.11).saw.free * 0.7 + f.transpose(-24.05).square.free * 0.35
-        (oscs * 0.35).lp4(played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 0), resonance: 0.12) *
+        shut = v.env(0, k[:fall] * 0.53, 0, 0.05, gm: false, curve: :linear).no_velocity * k[:dark] * -2.5
+        (oscs * 0.35).lp4(shut.around(played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 0), 1.oct), resonance: 0.12) *
           v.env(k[:attack], 0.4, 0.85, k[:release], gm: false).legato
       },
       after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 90, quality: 0.7071).chorus(:juno2) },
     },
 
     fretless_bass: {
-      about: 'A round fretless bass: a saw and a triangle through a resonant four-pole that plucks, closes, and then opens ' \
+      about: 'A round fretless bass: a saw and a triangle through a four-pole that plucks, closes, and then opens ' \
              'again a moment later (the mwah of a fretless), over a clean sine at the note that keeps the low end ' \
              'steady; one mono voice that slides between overlapping notes, the mod wheel a slow finger vibrato',
       tags: %i[bass mono round fretless warm],
       voices: 1,
-      level: 0.5655,
+      level: 0.5278,
       knobs: {
         cutoff: [600.0, 60.0..5000.0, 'Lowpass cutoff in Hz at C4 before the pluck and the mwah'],
-        mwah: [0.6, 0.0..1.0, 'The second opening: how far, and how resonant (0: a plain plucked bass)'],
+        mwah: [0.6, 0.0..1.0, 'The second opening: how far (0: a plain plucked bass)'],
         sub: [0.5, 0.0..1.0, 'Level of the sine at the note, which the filter leaves alone'],
         glide: [0.06, 0.0..0.6, 'Slide between overlapping notes in seconds'],
         decay: [2.5, 0.05..10.0, 'Seconds a held note takes to settle to half'],
@@ -333,8 +340,8 @@ module MB::Sound
         mwah = v.env(0.17, 0.55, 0.1, k[:release], gm: false, curve: [-24, 24, 24]).no_velocity # (a slow start: the pluck closes first)
         cut = mwah.around(pluck.around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
         # (free: a note taking over a sounding one keeps the phase, no click)
-        strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.6)
-        (strings * (k[:mwah] * 0.5 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false).legato
+        strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.15)
+        (strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false).legato
       },
     },
   }.freeze
@@ -342,9 +349,8 @@ module MB::Sound
   # Patch +patch+ (a JUNGLE_VOICES name) playing +midi+ (Notes, a Clip, a
   # MIDI file, or a Stream), its knobs from +knobs+ (numbers or nodes;
   # numbers become Constants named after the knob, so a saved document has
-  # them as params).  +voices+ overrides the patch's
-  # polyphony, +build+ its voice (pack_picks.rb's versions).
-  def self.jungle_voice(midi, patch = :dawn_pad, voices: nil, build: nil, **knobs)
+  # them as params).  +voices+ overrides the patch's polyphony.
+  def self.jungle_voice(midi, patch = :dawn_pad, voices: nil, **knobs)
     s = JUNGLE_VOICES.fetch(patch) { raise ArgumentError, "Unknown jungle voice #{patch.inspect} (#{JUNGLE_VOICES.keys.join(', ')})" }
     extra = knobs.keys - s[:knobs].keys
     raise ArgumentError, "Jungle voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
@@ -356,7 +362,7 @@ module MB::Sound
     # (one Notes for the voices and the wheel after them, so a saved
     # document reads the wheel from any MIDI source it is given)
     notes = Notes.new(midi)
-    out = synth(notes, voices: voices || s[:voices]) { |v| (build || s[:build]).call(v, k) }
+    out = synth(notes, voices: voices || s[:voices]) { |v| s[:build].call(v, k) }
     out = s[:after].call(out, notes, k) if s[:after]
     out * s[:level]
   end
