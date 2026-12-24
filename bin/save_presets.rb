@@ -13,7 +13,8 @@
 # prototype patches, grit a param), the library voices, and Kez Volta's
 # "N109" sounds (bin/synths/halftime.rb), and instruments from songs
 # (bin/synths/song_voices.rb: converted songs and the persona panel's
-# later rounds); each
+# later rounds), and the house organ and its amps
+# (bin/synths/house_organ.rb); each
 # document's description says what it sounds like (the scripts'
 # <script>_description) and its metadata where it came from (`meta: {
 # origin: }`, the scripts' <script>_origin; fixes-21: library listings
@@ -42,6 +43,7 @@ require_relative 'synths/init_voice'
 require_relative 'synths/library_voices'
 require_relative 'synths/halftime'
 require_relative 'synths/song_voices'
+require_relative 'synths/house_organ'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -152,6 +154,7 @@ module MB::Sound
     funk_talkbox: -1.7,
     ghost_voice: -7.7,
     grain_pad: -0.4,
+    house_organ: -2.5,
     init: -5.0,
     jungle_breaks: 0.9,
     jungle_flute: 8.3,
@@ -217,6 +220,12 @@ module MB::Sound
       params = e[:params].to_h { |k, (value, range, about)| [k, { value: value, range: range, description: about }] }
       trim = -> { e[:trim] ? LIBRARY_LEVELS.fetch(e[:trim], 0.0) : 0.0 }
       [name, ['bin/synths/song_voices.rb', params, ->(input, p) { song_voice_effect(input, name, trim: trim.(), **p) }, { channels: e[:channels] }]]
+    },
+    # The organ's amps (bin/synths/house_organ.rb)
+    **ORGAN_AMPS.to_h { |name, amp|
+      value, range, about, options = ORGAN_AMP_DRIVE
+      [name, ['bin/synths/house_organ.rb', { drive: { value: value, range: range, description: about, **options } },
+              ->(input, p) { organ_amp(input, name, drive: p[:drive]) }, { tags: amp[:tags] }]]
     },
   }.freeze
 
@@ -316,11 +325,12 @@ module MB::Sound
   LIBRARY_PATCH_TABLES = [
     [HALFTIME_PATCHES, :halftime_patch, 'bin/synths/halftime.rb', :halftime_description, :halftime_origin],
     [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
+    [HOUSE_ORGANS, :house_organ, 'bin/synths/house_organ.rb', :house_organ_description, :house_organ_origin],
   ].freeze
 
   def self.library_preset_names
-    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_EFFECTS.keys +
-      LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
+    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PATCH_TABLES.flat_map { |table, *| table.keys } +
+      LIBRARY_PRESET_EFFECTS.keys + LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
   end
 
   # Saves library preset +name+ into +dir+ (presets/ by default), returning
@@ -414,7 +424,8 @@ module MB::Sound
           origin = MB::Sound.public_send(:"#{family}_origin", name)
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), graph,
-            inputs: { input: input }, params: params, from: script, kind: :effect, meta: { description: description, origin: origin }
+            inputs: { input: input }, params: params, from: script, kind: :effect,
+            meta: { description: description, origin: origin, tags: options&.fetch(:tags, nil) }.compact
           )
         end
       end

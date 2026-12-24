@@ -158,7 +158,7 @@ RSpec.describe('bin/save_presets.rb') do
       expect(doc.params.keys).to eq(params.keys)
       expect(doc.description).not_to match(provenance_words)
       expect(doc.meta[:origin]).to start_with('From bin/synths/')
-      expect(doc.meta[:origin]).to include(script.end_with?('song_voices.rb') ? 'library-additions-1' : 'first made by')
+      expect(doc.meta[:origin]).to include({ 'song_voices.rb' => 'library-additions-1', 'house_organ.rb' => 'house-organ-1' }.fetch(File.basename(script), 'first made by'))
 
       mono = -> { 110.hz.saw.at(0.3) * MB::Sound.adsr(0.01, 0.2, 0, 0.1) }
       source = options&.dig(:channels) == 2 ? -> { mono.().pan(-0.3) } : mono
@@ -249,8 +249,8 @@ RSpec.describe('bin/save_presets.rb') do
       key, lufs, peak, trim = MB::Sound.library_level_of(name)
       expect(trim.abs).to be <= 0.25, "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
     end
-    expect(MB::Sound::LIBRARY_LEVELS.keys - MB::Sound::LIBRARY_PRESET_PATCHES.keys - MB::Sound::LIBRARY_PRESET_VOICES - MB::Sound::LIBRARY_PRESET_HALFTIME -
-           MB::Sound::LIBRARY_PRESET_SONG_VOICES).to eq([])
+    expect(MB::Sound::LIBRARY_LEVELS.keys - MB::Sound::LIBRARY_PRESET_PATCHES.keys - MB::Sound::LIBRARY_PRESET_VOICES -
+           MB::Sound::LIBRARY_PATCH_TABLES.flat_map { |table, *| table.keys }).to eq([])
   end
 
   it 'loads presets by name with `preset`, taking params' do

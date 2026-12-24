@@ -421,6 +421,15 @@ Starting points for tuning presets by hand: the synth sounds that came out of co
 - **Names the library refuses**: a knob named `open` saves but never loads (forbidden in graph documents; such an entry is missing from `L.inst`, listed only in `Index#problems`); an effect param named `input` collides with the effect document's input (the bus's gain is `drive`); `fifth_pad` is bin/synths/fifth_pad.rb's method (the pad is `low_fifth_pad`).  No guard catches these (Open and deferred).
 - Not in the library: gong_hit ("I don't think I'd include this one").
 
+### The house organ and its amps
+
+`L.inst.house_organ` and the effects `organ_glow`, `organ_crunch`, `organ_growl`, `organ_scream`, all from `bin/synths/house_organ.rb` (tables `HOUSE_ORGANS` and `ORGAN_AMPS`; saved by bin/save_presets.rb).  They began as a house organ to play basslines and chords on, "amp presets before the rotary", and the target for the gentle one was a real reed piano's cabinet.
+
+- **The organ** is one sine through `chebyshev`, so each harmonic is exactly as given and nothing lies between them.  `bars` fades between three drawbar settings (deep, full, thin), `perc` and `perc_decay` are the level and length of a sixth harmonic at the strike, and `click` is a 2 ms step plus noise (the noise goes up with the square of the knob).
+- **The amps are a ladder**: each is rougher and brighter than the one before, on single notes and on chords.  Roughness is the share of the output that no filter of the clean organ explains (1 minus the coherence, A-weighted), brightness the A-weighted power over 2 kHz against the whole; both agreed with his ordering of an earlier round by ear.  On the bassline / chords: glow -15 / -10 dB rough and -22 / -26 dB bright, crunch -9 / -7 and -20 / -22, growl -5 / -4 and -15 / -15, scream -3 / -2 and -8 / -7.
+- **`drive` is 1 at the sound as named.**  Growl and scream have two clipping stages and it moves both; each amp divides by a power of it, so a turn changes the tone more than the level.  Their gains expect an instrument at the library level (-12 LUFS): a much quieter source sounds cleaner, a hotter one rougher.
+- Guards: `spec/bin/synths/house_organ_spec.rb` (the ladder's order in both measures, the knobs), save_presets_spec (documents play as the script).
+
 ### Rules learned
 
 - `from_preset` is the builder wherever a class's `preset` built from a preset (Envelope, ModalResonator, Mastering, and an Envelope subclass inheriting it), so one class method never means two things by argument shape.
