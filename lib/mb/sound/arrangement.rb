@@ -69,7 +69,8 @@ module MB
           # track's insert, so library effects' params are its knobs)
           owner = patch.respond_to?(:knob_owner) ? patch.knob_owner : nil
           graph = Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
-          (owner&.last || Session.current).container?(name)&.wire_insert!(graph) unless fx.nil? || fx.empty?
+          # (the container that took the patch: a warm-up's copy has its own, .building_sound)
+          (Session.context&.session || owner&.last || Session.current).container?(name)&.wire_insert!(graph) unless fx.nil? || fx.empty?
           graph
         end
 

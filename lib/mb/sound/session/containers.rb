@@ -477,13 +477,10 @@ module MB
         # their places in +graph+, the patch through its insert: #adopt had the
         # patch alone, so such a cable went dead as the track was built again.
         def wire_insert!(graph)
-          patch = @patch_nodes
-          @patch_nodes = nil
-          return if patch.nil?
-
           roots = (graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)).select { |x| x.respond_to?(:sample) }
           all = Container.walk(roots)
-          wire_shared_cables(all.reject { |n| patch.key?(n) }, all: all)
+          insert = Arrangement::Fx.insert_nodes(roots, all: all)
+          wire_shared_cables(all.select { |n| insert.key?(n) }, all: all) unless insert.empty?
         end
 
         # Puts back what the container held before its latest build, which
@@ -855,7 +852,6 @@ module MB
           adopt_lanes(lanes)
           adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
           wire_shared_cables(order)
-          @patch_nodes = order.to_h { |n| [n, true] }.compare_by_identity
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
           self
