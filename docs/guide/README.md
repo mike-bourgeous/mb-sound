@@ -25,6 +25,9 @@ Every example runs as written; type them in order and listen.
    keyboard, plots.
 10. [Sound design](10-sound-design.md): voices in code, knobs, the
     sound-design screen, keeping a voice as an instrument.
+11. [Knobs you can hold](11-knobs.md): any number on a fader, playing
+    over a clip, cables from slow waves and the mod wheel, one knob for
+    many, snapshots, compare, and what a saved set brings back.
 
 In the console, `guide` lists these chapters and `guide :drums` (or
 `guide 4`) shows one.  `help` is the one-screen sheet of commands,

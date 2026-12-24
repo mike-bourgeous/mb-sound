@@ -125,6 +125,9 @@ turn :cut, 3000, over: 2.bars
   others across their own ranges.
 - `learn :cut` connects the next MIDI controller you move to the knob.
 
+Chapter 11 is all about knobs: faders, slow waves and the mod wheel on
+them, one that moves many, and finding your way back.
+
 ## Muting, soloing, and levels
 
 `mute :lead` and `unmute :lead`, `solo :bass` and `unsolo :bass` (all
