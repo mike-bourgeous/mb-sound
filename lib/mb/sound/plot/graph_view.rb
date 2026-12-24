@@ -14,12 +14,13 @@ module MB
       # +max_boxes+ stops the walk (the inputs left unwalked show "…");
       # +replace+ ({ node => node }) draws each value where the walk meets
       # its key (Session#graph_view joins the players' mix to where the
-      # master chain reads it; an Array gives a multi-output node's outputs).
+      # master chain reads it; an Array gives a multi-output node's
+      # outputs); +note+ is a line below the drawing.
       #
       #     MB::Sound::Plot.graph(110.hz.saw.filter(:lowpass, cutoff: 800)).show
       #     110.hz.saw.lp4(1200).draw     # the same, as a node method
-      def self.graph(node, ports: nil, port_types: nil, out: false, title: nil, max_boxes: GraphView::MAX_BOXES, replace: nil)
-        GraphView.new(node, ports: ports, port_types: port_types, out: out, title: title, max_boxes: max_boxes, replace: replace).graph
+      def self.graph(node, ports: nil, port_types: nil, out: false, title: nil, max_boxes: GraphView::MAX_BOXES, replace: nil, note: nil)
+        GraphView.new(node, ports: ports, port_types: port_types, out: out, title: title, max_boxes: max_boxes, replace: replace, note: note).graph
       end
 
       # The walk behind Plot.graph (mb-sound's side of the plot boundary).
@@ -33,7 +34,7 @@ module MB
         # The graph node of each box (by box index; an output box has none).
         attr_reader :nodes
 
-        def initialize(node, ports: nil, port_types: nil, out: false, title: nil, max_boxes: MAX_BOXES, replace: nil)
+        def initialize(node, ports: nil, port_types: nil, out: false, title: nil, max_boxes: MAX_BOXES, replace: nil, note: nil)
           @max = max_boxes
           @replace = replace&.to_h { |from, to| [from, to] }&.compare_by_identity
           @port_types = port_types || {}
@@ -59,8 +60,8 @@ module MB
             @boxes << Graph::Box.new(title: 'out', ins: ins, outs: [], kind: :out)
             root_keys.each_with_index { |(n, idx), k| @wires << Graph::Wire.new(from: @ids[n], out: idx, to: o, in: k, type: output_type(n)) }
           end
-          note = @dropped > 0 ? "(#{@dropped} more node#{'s' if @dropped != 1} not drawn: max_boxes #{@max})" : nil
-          @graph = Graph.new(boxes: @boxes, wires: @wires, title: title, note: note)
+          dropped = @dropped > 0 ? "(#{@dropped} more node#{'s' if @dropped != 1} not drawn: max_boxes #{@max})" : nil
+          @graph = Graph.new(boxes: @boxes, wires: @wires, title: title, note: [note, dropped].compact.join(' ').then { |t| t unless t.empty? })
         end
 
         # The node drawn for graph value +x+ (plumbing folded away: see #key).
