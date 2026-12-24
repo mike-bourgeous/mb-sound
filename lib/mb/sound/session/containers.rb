@@ -463,13 +463,27 @@ module MB
         # after the patch, whose build's list (#end_build) hasn't them, and
         # they are part of the sound that a check which plays has built
         # (PatchCheck#check_build).
-        def insert_built!
+        def insert_built!(graph)
           @lock.synchronize { @seen = (@last_seen || []).dup }
           panel_scan
           @lock.synchronize {
             @last_seen = @seen if @seen
             @seen = nil
           }
+          wire_insert!(graph)
+        end
+
+        # Gives the notes' cables on the settings of a track's effect insert
+        # their places in +graph+, the patch through its insert: #adopt had the
+        # patch alone, so such a cable went dead as the track was built again.
+        def wire_insert!(graph)
+          patch = @patch_nodes
+          @patch_nodes = nil
+          return if patch.nil?
+
+          roots = (graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)).select { |x| x.respond_to?(:sample) }
+          all = Container.walk(roots)
+          wire_shared_cables(all.reject { |n| patch.key?(n) }, all: all)
         end
 
         # Puts back what the container held before its latest build, which
@@ -841,6 +855,7 @@ module MB
           adopt_lanes(lanes)
           adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
           wire_shared_cables(order)
+          @patch_nodes = order.to_h { |n| [n, true] }.compare_by_identity
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
           self
@@ -951,8 +966,8 @@ module MB
         # The same for what reads a knob after the voices, or in a sound
         # without a synth: +nodes+ are the graph's, those in voices among them
         # or not.
-        def wire_shared_cables(nodes, only: nil)
-          inside = @session.in_voices(nodes)
+        def wire_shared_cables(nodes, only: nil, all: nodes)
+          inside = @session.in_voices(all)
           places = {}.compare_by_identity
           # (the level of a filter's plain input is a strip of its own)
           strips = nodes.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
@@ -962,7 +977,7 @@ module MB
             next if r.is_a?(GraphNode::Knob::Reader) && r.by_name? && r.knob.sound
 
             wire_place(node, at, v, only) {
-              place = places.fetch(node) { places[node] = GraphNode::Knob::SharedPlace.at(node, nodes, inside) }
+              place = places.fetch(node) { places[node] = GraphNode::Knob::SharedPlace.at(node, all, inside) }
               place && [place.stream, place.rate, place]
             }
           end
