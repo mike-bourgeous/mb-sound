@@ -2974,8 +2974,12 @@ module MB
 
         # Stop the thread and close the output cleanly at exit (held
         # weakly: an at_exit block would keep this Session and every graph
-        # it played alive until exit)
+        # it played alive until exit), this one first: an output that replaced
+        # the first (`latency :low`) closed while the thread still wrote, which
+        # printed "Background session stopped with an error: IOError: This
+        # output is closed" at the maintainer's exit (2026-12-23)
         ExitClose.register(self)
+        ExitClose.close_after(@output, self)
       end
 
       # The bar number (counting from 1) of a timeline position.

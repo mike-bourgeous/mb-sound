@@ -77,6 +77,22 @@ RSpec.describe(MB::Sound::Session::OutputSwap, :aggregate_failures) do
       MB::Sound.use_output(nil)
     end
 
+    # (his exit after three `latency` lines: "Background session stopped with
+    # an error: IOError: This output is closed"; the newest output, registered
+    # after the Session, closed first, under its render thread)
+    it 'close the session before its newest output at exit, with no error' do
+      MB::Sound.latency(:default)
+      session = MB::Sound::Session.default
+      MB::Sound.bg(:hum, 220.hz.sine.at(0.01), on: :now)
+      %i[low video low].each { |profile| MB::Sound.latency(profile) }
+      out = session.output
+      mine = MB::Sound::ExitClose.objects & [session, out]
+      expect { mine.each { |o| o.close; sleep 0.05 } }.not_to output(/stopped/).to_stderr
+      expect(mine).to eq([session, out])
+      expect(out).to be_closed
+      expect(MB::Sound::ExitClose.objects & mine).to eq([])
+    end
+
     it 'switch profiles while a set plays, keeping its tracks, scenes, knobs, and players, with none stuck' do
       MB::Sound.latency(:default)
       session = MB::Sound::Session.default

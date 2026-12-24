@@ -44,6 +44,17 @@ module MB
           object
         end
 
+        # Has +object+ close right after +user+, which uses it, if it would
+        # close before (it was registered later: the output `latency` or
+        # `use_output` gives a Session that plays already).  Does nothing for
+        # one that isn't registered.
+        def close_after(object, user)
+          @mutex.synchronize do
+            mine, first = @registry[object], @registry[user]
+            @registry[object] = first - 0.5 if mine && first && mine > first
+          end
+        end
+
         # Forgets +object+ (call from #close).  Returns +object+.
         def unregister(object)
           @mutex.synchronize { @registry.delete(object) }
