@@ -128,7 +128,7 @@ turn :"pad/cutoff/lfo.amount", 0.5.oct
 
 A cable can come from your playing too.  `:velocity` is how hard each
 note is struck, `:modwheel` the wheel on the keyboard, and there are
-`:aftertouch`, `:breath`, `:sustain`, `:bend`, and `cc(74)` for any other
+`:key` (higher notes further), `:gate` (while a key is down), `:aftertouch`, `:breath`, `:sustain`, `:bend`, and `cc(74)` for any other
 controller by number:
 
 <!-- check: quiet -->
@@ -139,11 +139,11 @@ wire :"pad/cutoff", :modwheel, 2.oct
 
 Push the wheel while you play the pad.
 
-These follow each note, so they reach only knobs the notes read
-directly.  The cutoff of `:dnb_pad`, `:dnb_sub`, and `:init` is one.  In
-`:house_bass`, `:acid`, and many others the cutoff is worked out together
-with an envelope first, and the console answers "no voice reads" it.  A
-slow wave reaches it all the same, and so does a fader.
+Where every note has a filter of its own, as in `:dnb_pad`, each follows
+its own velocity, and a chord's soft notes stay dark beside the hard ones.
+Where all the notes go through one filter, that follows the newest note,
+and letting a key go changes nothing.  Only a drum kit and a bus take none
+of these; a slow wave reaches them all the same, and so does a fader.
 
 ## Play a rhythm into a knob
 
@@ -335,9 +335,9 @@ play
 
 - What comes back: the tracks and their clips, every knob where you left
   it, the links and cables (a muted one still muted), the buses and
-  sends, and the faders you taught with `learn` (in a new console they
-  wake up with the first `arm` or `learn`).
-- What doesn't: `snap`s, the `undo` history, a track's own `mute` or
+  sends, the `snap`s, and the faders you taught with `learn`.  A keyboard
+  that isn't plugged in yet joins when it is.
+- What doesn't: the `undo` history, a track's own `mute` or
   `solo`, and which track is armed.  A change still waiting for its bar
   isn't in the file either, and a slow turn is saved where it has got to,
   so save after they land.
