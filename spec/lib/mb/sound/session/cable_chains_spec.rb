@@ -176,6 +176,22 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     pair(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(:cutoff, ops, want, voices: 2, label: label) }
   end
 
+  # (each of the others compares one unit, where the order is rounding)
+  it 'nests the first wired around the others, which octaves over hertz let hear' do
+    render = lambda { |x, wires = nil|
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) { track(:lead, seq(72).n8.loop) { |c| c.synth(voices: 1, seed: 3) { |v| v.hz.saw.lp4(x.(v)) * v.amp_env(0.01, 0.1, 0.6, 0.1) } }; bg :lead }
+      run(s, &wires) if wires
+      Array.new(120) { s.process_buffer.first.dup }.last(80)
+    }
+    live = render.(->(_) { 600.0 }, ->(*) { wire :"lead/lp4/cutoff", :velocity, 1.oct; wire :"lead/lp4/cutoff", :keytrack, 1500 })
+    expect(live).to eq(render.(->(v) { v.velocity.around(v.keytrack.around(600.0, 1500), 1.oct) }))
+    expect(live).not_to eq(render.(->(v) { v.keytrack.around(v.velocity.around(600.0, 1.oct), 1500) }))
+  end
+
   # (the voices are built with the cables on them; each then has their map
   # nodes in the graph it was built with, where the next cable took them
   # for one more place that reads the knob, and landed twice)

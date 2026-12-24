@@ -641,8 +641,10 @@ module MB
           # (see Source#at_frame)
           def at_frame(frame) = @next_frame = frame
 
-          # What moves it here: a Placed for each wire.
-          def placed = @knob.wires_in(@voice).map { |w| @voice.placed(w) }
+          # What moves it here: a Placed for each wire, the last wired on the
+          # knob itself and the first around the others, as per-note cables
+          # nest (Knob::MemberCable): octaves over hertz are heard.
+          def placed = @knob.wires_in(@voice).reverse.map { |w| @voice.placed(w) }
 
           # Plan layer: the sound's knob moved by the voice's cables, in the
           # float steps of Knob::Kept#with_cables.
