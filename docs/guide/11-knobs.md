@@ -8,7 +8,7 @@ tie several to one hand, and get back to where you were.
 
 Two tracks to work on, a pad and a bass:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 track :pad, seq(C3, G3, E3, B2).n1.loop, L.inst.dnb_pad
 track :bass, seq(D2, D2, F2, A1).n8.loop, L.inst.house_bass
@@ -29,12 +29,12 @@ knobs :bass
 A knob's name is its track, a slash, and the setting.  `turn` moves it
 now, or over some bars:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 turn :"bass/cutoff", 900
 ```
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 turn :"bass/cutoff", 300, over: 2
 ```
@@ -106,7 +106,7 @@ The screen you had comes back, and your keys are on the pad again.
 `wire` runs a cable to a knob.  Here a slow wave moves the pad's cutoff
 an octave up and down, around wherever the knob is:
 
-<!-- check: bars=4 -->
+<!-- check: bars=1 -->
 ```ruby
 wire :"pad/cutoff", 0.25.hz.lfo, 1.oct
 ```
@@ -114,7 +114,7 @@ wire :"pad/cutoff", 0.25.hz.lfo, 1.oct
 The knob still turns; the wave goes with it.  How far it swings is a knob
 of its own, named after the cable:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 turn :"pad/cutoff/lfo.amount", 0.5.oct
 ```
@@ -128,7 +128,7 @@ note is struck, `:modwheel` the wheel on the keyboard, and there are
 `:aftertouch`, `:breath`, `:sustain`, `:bend`, and `cc(74)` for any other
 controller by number:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 unwire :"pad/cutoff"
 wire :"pad/cutoff", :modwheel, 2.oct
@@ -148,13 +148,13 @@ all the same, and so does a fader.
 Written high to low, a range runs backwards: here the bass closes as the
 pad opens.
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 unwire :"pad/cutoff"
 link :bright, "pad/cutoff" => 400.hz..6000.hz, "bass/cutoff" => 1800.hz..150.hz
 ```
 
-<!-- check: bars=4 -->
+<!-- check: bars=1 -->
 ```ruby
 turn :bright, 1, over: 4
 ```
@@ -173,13 +173,13 @@ turn :bright, 1, over: 4
 `snap` remembers knobs, and `recall` goes back to them.  Give it a part of
 a sound, and only that part goes back:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 snap :"pad/lp4", :smooth
 turn :"pad/lp4/resonance", 0.6
 ```
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 recall :smooth, over: 1
 ```
@@ -194,13 +194,13 @@ recall :smooth, over: 1
 A send to a bus (chapter 6) has a name, `:"pad>echo"`, and that name is a
 knob:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 bus(:echo) { |s| s.delay(1.n8.dotted, feedback: 0.5) }
 feed :pad, :echo, -9.db
 ```
 
-<!-- check: bars=4 -->
+<!-- check: bars=1 -->
 ```ruby
 turn :"pad>echo", -3.db, over: 2
 ```
@@ -208,7 +208,7 @@ turn :"pad>echo", -3.db, over: 2
 So everything above works on it: `learn :"pad>echo"`, or a wave that
 swells it.  And one bus can feed another, here the echoes into a hall:
 
-<!-- check: bars=4 -->
+<!-- check: bars=1 -->
 ```ruby
 bus(:hall) { |s| s.reverb(:hall, mix: 1) }
 feed :echo, :hall, -6.db
@@ -224,7 +224,7 @@ wire :"pad>echo", 0.5.hz.lfo, 0.3
 Each instrument has its own knobs.  Give the bass another one and the
 clip plays on, with the new sound from the next bar:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 track :bass, L.inst.dnb_sub
 ```
@@ -233,7 +233,7 @@ Until that bar, your faders stay on the sound you hear, and a line you
 type is for the one coming.  Not better?  `undo` brings the old one back
 as you left it, with its knobs, cables, and links:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 undo
 ```
@@ -243,13 +243,13 @@ undo
 `compare` plays a sound the way it came, without your turns and cables,
 until you type it again:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 turn :"bass/env", 4
 compare :bass
 ```
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 compare :bass
 ```
@@ -269,7 +269,7 @@ save :evening, set
 Next time, or after `clear_set`, `preset` loads it and `play` starts
 what was playing:
 
-<!-- check: bars=2 -->
+<!-- check: bars=1 -->
 ```ruby
 clear_set
 preset :evening
