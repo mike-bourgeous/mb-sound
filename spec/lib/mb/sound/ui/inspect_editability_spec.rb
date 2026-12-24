@@ -52,11 +52,31 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:sync_lead, 'sine', :frequency] => 'vibrato internals', [:sync_lead, 'sine', :phase] => 'vibrato internals',
     [:sync_lead, 'phasor', :phase] => 'sync master internals',
     [:supersaw, 'ramp', :phase] => 'unison copy phases',
-    # The song voices (library-additions-1): the pulse bass as its song
-    # wrote it, a square given its width by `.pwm(0.3)`.  (Its decay of a
-    # dotted eighth, a tempo length, binds since take-friction-3: a knob of
-    # musical lengths.)
-    [:pulse_bass, 'square', :width] => 'pwm width from a chained call',
+    # The jungle voices (library-pack-1): the same internals.
+    [:dawn_pad, 'ramp', :phase] => 'unison copy phases', [:velvet_keys, 'ramp', :phase] => 'unison copy phases',
+    [:hoover, 'triangle', :frequency] => 'chorus LFO internals', [:hoover, 'triangle', :phase] => 'chorus LFO internals',
+    [:fretless_bass, 'sine', :frequency] => 'vibrato internals', [:fretless_bass, 'sine', :phase] => 'vibrato internals',
+    # The drop voices (library-pack-1): a lead's vibrato and unison copies'
+    # phases, and one-sided voice LFOs, as above.
+    [:anthem_lead, 'sine', :frequency] => 'vibrato internals', [:anthem_lead, 'sine', :phase] => 'vibrato internals',
+    [:anthem_lead, 'ramp', :phase] => 'unison copy phases',
+    [:foghorn, 'lfo', :constant] => 'Notes#lfo internals', [:wobble_bass, 'lfo', :constant] => 'Notes#lfo internals',
+    [:chord_riser, 'lfo', :constant] => 'Notes#lfo internals', [:dub_siren, 'lfo', :constant] => 'Notes#lfo internals',
+    # The club voices (library-pack-1): a lead's vibrato, as above; the
+    # width of an echo's spread.
+    [:bleep, 'sine', :frequency] => 'vibrato internals', [:bleep, 'sine', :phase] => 'vibrato internals',
+    [:bleep, 'width', :amount] => 'ping_pong spread internals', [:dub_chord, 'width', :amount] => 'ping_pong spread internals',
+    # The studio voices (library-pack-1): vibratos, a Juno chorus's LFOs,
+    # voice LFOs' offsets, and unison copies' phases, as above; the mix of a
+    # unison and the quality of a one-pole, which the calls that made them
+    # don't take.
+    [:brass_section, 'sine', :frequency] => 'vibrato internals', [:brass_section, 'sine', :phase] => 'vibrato internals',
+    [:chip_lead, 'sine', :frequency] => 'vibrato internals', [:chip_lead, 'sine', :phase] => 'vibrato internals',
+    [:neon_poly, 'triangle', :frequency] => 'chorus LFO internals', [:neon_poly, 'triangle', :phase] => 'chorus LFO internals',
+    [:neon_poly, 'lfo', :constant] => 'Notes#lfo internals', [:tension_pulse, 'lfo', :constant] => 'Notes#lfo internals',
+    [:brass_section, 'ramp', :phase] => 'unison copy phases', [:short_strings, 'ramp', :phase] => 'unison copy phases',
+    [:brass_section, 'unison', :mix] => 'unison mix internals', [:short_strings, 'unison', :mix] => 'unison mix internals',
+    [:chip_lead, 'lowpass1p', :quality] => 'one-pole quality internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells
     # and the LFO's map node is a row of its own: live knobs M3b)
     [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',
@@ -64,6 +84,12 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.
     [:ambient_harp, 'lowpass', :quality] => 'call key missing on a copy', [:ambient_koto, 'lowpass', :quality] => 'call key missing on a copy',
+    # The ambient voices (library-pack-1): a vibrato and a Notes#lfo's offset,
+    # as above; the tape's lowpass, as ambient_koto's.
+    [:bamboo_flute, 'sine', :frequency] => 'vibrato internals', [:bamboo_flute, 'sine', :phase] => 'vibrato internals',
+    [:tidal_pad, 'lfo', :constant] => 'Notes#lfo internals',
+    [:felt_piano, 'lowpass', :quality] => 'call key missing on a copy',
+    [:overtone_dance, 'lfo', :constant] => 'Notes#lfo internals', [:overtone_dance, 'phasor', :phase] => 'Notes#lfo internals',
   }.freeze
 
   # One bind line test-built per preset (each a full patch build, about
@@ -307,6 +333,22 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
       session&.close
       MB::Sound.rewind
     end
+  end
+
+  # (written out as two highpasses, each had a cutoff of its own, so a turn
+  # moved one of them and the crossover went soft: review of library-pack-1)
+  it 'turns the whole of a mono_below\'s crossover with one knob' do
+    session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+    MB::Sound::Session.with_context(session: session) do
+      MB::Sound.track(:t) { |c| c.synth(voices: 1) { |v| v.hz.unison(2, detune: 0.1, spread: 1).saw * v.amp_env }.mono_below(130) }
+      MB::Sound.bg(:t, EDIT_CLIP)
+    end
+    2.times { session.process_buffer }
+    entries = inspect::Gatherer.new.call(session, { track: :t }).nodes.flat_map(&:entries)
+    expect(entries.select { |e| e.value == 130 }.filter_map(&:line)).to eq(['bind :t, mono_below: :frequency'])
+  ensure
+    session&.close
+    MB::Sound.rewind
   end
 
   EDIT_ENTRIES.each do |name|

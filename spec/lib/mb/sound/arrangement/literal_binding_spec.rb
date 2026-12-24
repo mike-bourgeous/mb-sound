@@ -243,6 +243,20 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures, ever
     expect(s.arrangement.copy_problems).to be_empty
   end
 
+  it 'shows a tone\'s width once, as the number its pwm, skew, or pulse gave, before and after its bind' do
+    { pwm: ->(v) { v.hz.square.pwm(0.3) }, skew: ->(v) { v.hz.triangle.skew(0.3) }, pulse: ->(v) { v.hz.tone.saw.pulse(0.3) } }.each do |name, osc|
+      s, = play(patch: ->(c) { c.synth(voices: 1) { |v| osc.(v) * v.amp_env(0.05, 0.2, 0.5, 0.3) } }, buffers: 1)
+      g = MB::Sound::UI::Inspect::Gatherer.new
+      widths = -> { g.call(s, { track: :lead }).nodes.flat_map(&:entries).select { |e| e.label.include?('width') } }
+      before = widths.()
+      expect(before.length).to eq(1), "#{name}: #{before.map(&:label)}"
+      expect(before[0]).to have_attributes(value: 0.3, line: /\Abind :lead, #{name}: :width/)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval("#{before[0].line}, on: :now") }
+      8.times { s.process_buffer }
+      expect(widths.().map(&:name)).to eq([:"lead/width_#{name}"]), name.to_s
+    end
+  end
+
   it 'says why a param can\'t be bound' do
     s, = play(nil, buffers: 2)
     MB::Sound::Session.with_context(session: s) do

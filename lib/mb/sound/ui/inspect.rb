@@ -598,7 +598,7 @@ module MB
                   add.(Entry.new(id: id, name: nil, label: name.to_s, kind: :structural, state: :fixed, value: v, param: param, range_from: from,
                                  relevance: 3, reason: b.reason))
                 else
-                  ranged, from = (Param.value_range(name, v) rescue [nil, :guess]) if v.is_a?(Numeric)
+                  ranged, from = (Param.value_range(name, v, method: call&.then { |c| c.written || c.name }) rescue [nil, :guess]) if v.is_a?(Numeric)
                   add.(Entry.new(id: id, name: nil, label: name.to_s, kind: written.key?(name) ? :written : :default, state: :fixed, value: v,
                                  param: ranged && Inspect::Entries.param_for(name, ranged), range_from: from || :guess, relevance: 2, reason: b.reason))
                 end
