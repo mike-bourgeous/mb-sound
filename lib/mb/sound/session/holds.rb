@@ -3,7 +3,7 @@ module MB
     class Session
       # Holds (ux-notes-2, the maintainer's "Arm + hold the clip",
       # 2026-11-02): `hold :bass` silences what feeds a track other than
-      # live input (its clip player :bass, its cue player :"bass/cue", and
+      # live input (its clip, its cue player :"bass/cue", and
       # the stream wired into it), while its monitor (:"bass/live") keeps
       # playing; `unhold :bass` brings them back in time, as unmute does.
       # The sound-design screen's KEYS mode holds the inspected track so the
@@ -45,7 +45,7 @@ module MB
           point = LaunchPoint.of(binding) or return nil
           if names.empty?
             time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
-            return [change(:unhold, :hold, time, data: {}) { |_t| @held_tracks.clear; apply_strip(nil) }]
+            return [change(:unhold, :hold, time, data: {}) { |_t| @held_tracks.clear; hold_hands; apply_strip(nil) }]
           end
           hold_change(:unhold, names, point, start_time) { |n| @held_tracks.delete(n) }
         end
@@ -76,16 +76,19 @@ module MB
           names.map { |n|
             change(kind, n, time, data: {}) { |_t|
               update.call(n)
+              hold_hands
               apply_strip(nil)
             }
           }
         end
 
         # Strip rule: a held track's own player and its cue player are
-        # silent; its monitor is left to the other rules.
+        # silent; its monitor is left to the other rules.  A track that keys
+        # play isn't: its clip alone goes silent, in the synth both play
+        # (Hands#hold_clip).
         def hold_strip_rule(name)
           return nil if @held_tracks.empty?
-          return false if @held_tracks.include?(name)
+          return (h = @hands[name])&.ports? && h.playing? ? nil : false if @held_tracks.include?(name)
           base = Session::Name.cued(name)
           base && @held_tracks.include?(base) ? false : nil
         end
@@ -108,6 +111,7 @@ module MB
         def restore_hold_change(subject, original, time)
           change(:restore, subject.name, time, data: { hold: true }, undoes: original.seq) { |_t|
             @held_tracks.replace(original.before)
+            hold_hands
             apply_strip(nil)
           }
         end

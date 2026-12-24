@@ -107,23 +107,40 @@ module MB
       # The bump scale k for which x²(3 - 2x) + k x³(1 - x)² peaks at 1 +
       # +overshoot+ (found by bisection; 0 for no overshoot).  The bump
       # only passes the target once k > 3, so tiny overshoots still need k
-      # near 3.  (Notes::Glide.overshoot_k.)
+      # near 3.  (Notes::Glide.overshoot_k, for each block its knob moves:
+      # 0.06 ms.)
       def self.back_k(overshoot)
         return 0.0 if overshoot <= 0
+        last, k = @back_k # (the voices of a synth ask alike)
+        return k if last == overshoot
 
-        (@back_k ||= {})[overshoot] ||= begin
-          peak = ->(k) {
-            (1..999).map { |j| t = j / 1000.0; t * t * (3 - 2 * t) + k * t**3 * (1 - t)**2 }.max - 1
-          }
-          lo = 3.0
-          hi = 6.0
-          hi *= 2 while peak.(hi) < overshoot
-          60.times do
-            mid = (lo + hi) / 2
-            peak.(mid) < overshoot ? lo = mid : hi = mid
-          end
-          (lo + hi) / 2
+        lo = 3.0
+        hi = 6.0
+        hi *= 2 while back_peak(hi) < overshoot
+        60.times do
+          mid = (lo + hi) / 2
+          back_peak(mid) < overshoot ? lo = mid : hi = mid
         end
+        k = (lo + hi) / 2
+        @back_k = [overshoot, k].freeze
+        k
+      end
+
+      # How far the bump scale +k+ passes the target, on a grid of 1000: the
+      # curve has one peak, where 5kx² - 3kx - 6 = 0, so only the grid's
+      # points beside it count.
+      def self.back_peak(k)
+        j = (100 * (3 + Math.sqrt(9 + 120.0 / k))).floor
+        last = MB::M.min(j + 3, 999)
+        j = MB::M.max(j - 2, 1)
+        most = 0.0
+        while j <= last
+          t = j / 1000.0
+          y = t * t * (3 - 2 * t) + k * t**3 * (1 - t)**2
+          most = y if y > most
+          j += 1
+        end
+        most - 1
       end
 
       # Passes the target by +overshoot+ (a fraction of the distance, 0 to
@@ -165,30 +182,36 @@ module MB
       # The decay k of .elastic for a first swing of +overshoot+ with
       # +cycles+ (bisection on a 2001-point grid).
       def self.elastic_k(overshoot, cycles)
-        (@elastic_k ||= {})[[overshoot, cycles]] ||= begin
-          x = Numo::DFloat.linspace(0, 1, 2001)
-          w = 2.0 * Math::PI * cycles
-          base = (1.0 - x) * (1.0 - x) * Numo::NMath.cos(w * x)
-          peak = ->(k) { (-(Numo::NMath.exp(-k * x) * base)).max }
-          max = peak.(0.0)
-          if overshoot >= max
-            raise ArgumentError, "Elastic overshoot must be below #{MB::M.sigfigs(max, 4)} with #{cycles} cycles (got #{overshoot})"
-          end
-
-          if overshoot <= 0
-            1e3
-          else
-            lo = 0.0
-            hi = 1.0
-            hi *= 2 while peak.(hi) > overshoot
-            60.times do
-              mid = (lo + hi) / 2
-              peak.(mid) > overshoot ? lo = mid : hi = mid
-            end
-            (lo + hi) / 2
-          end
+        x, base = elastic_swing(cycles)
+        peak = ->(k) { (-(Numo::NMath.exp(-k * x) * base)).max }
+        max = peak.(0.0)
+        if overshoot >= max
+          raise ArgumentError, "Elastic overshoot must be below #{MB::M.sigfigs(max, 4)} with #{cycles} cycles (got #{overshoot})"
         end
+        return 1e3 if overshoot <= 0
+
+        lo = 0.0
+        hi = 1.0
+        hi *= 2 while peak.(hi) > overshoot
+        60.times do
+          mid = (lo + hi) / 2
+          peak.(mid) > overshoot ? lo = mid : hi = mid
+        end
+        (lo + hi) / 2
       end
+
+      # The points of the 2001-point grid in .elastic's first swing past the
+      # target (half a cycle, the largest at any decay), and the curve's
+      # distance from it there without the decay.
+      def self.elastic_swing(cycles)
+        a = (500.0 / cycles).floor
+        b = MB::M.min((1500.0 / cycles).ceil, 2000)
+        x = Numo::DFloat.linspace(0, 1, 2001)[a..b]
+        [x, (1.0 - x) * (1.0 - x) * Numo::NMath.cos(2.0 * Math::PI * cycles * x)]
+      end
+
+      # The most .elastic can overshoot with +cycles+.
+      def self.elastic_limit(cycles) = -elastic_swing(cycles)[1].min
 
       # Where .squiggle's glide arrives (as a fraction of the time).
       SQUIGGLE_ARRIVE = 0.6
@@ -266,7 +289,7 @@ module MB
         # Each bounce: [start, middle, 1 / half-width, height]
         segments = []
         start = t0
-        (1..n).each do |i|
+        (1..(r > 0 ? n : 0)).each do |i| # (without a rebound it just lands)
           half = t0 * r**i
           segments << [start, start + half, 1.0 / half, r**(2 * i)]
           start += 2 * half

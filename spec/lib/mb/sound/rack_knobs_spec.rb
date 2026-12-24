@@ -248,7 +248,15 @@ RSpec.describe('rack knobs') do
     end
   end
 
+  # (what takes and sets from before live knobs M6 say: Knob#mod)
   describe 'mod' do
+    it 'prints as the cable it makes, and reads from an old set' do
+      k = MB::Sound::GraphNode::Knob.new(:cut, 400, range: 100..1600, curve: :exp)
+      expect(k.mod(3.hz.lfo, depth: 0.25).to_ruby).to match(/\A3\.hz\.lfo\.around\(.*, 1\.0\.oct\)\.aclip\(100\.0, 1600\.0\)\z/m)
+      g = s::GraphIO.load("graph 41, kind: :graph\nknob :cut, (100.0..1600.0).at(400.0), curve: :exp\n\n110.hz.saw.lp4(cut.mod(3.hz.lfo, depth: 0.25))\n")
+      expect(g.sample(800).abs.max).to be > 0
+    end
+
     it 'adds modulation in fractions of the range around the knob (linear)' do
       k = MB::Sound::GraphNode::Knob.new(:x, 0.5, range: 0..2)
       out = k.mod(1.constant, depth: 0.25).sample(10)
@@ -308,11 +316,11 @@ RSpec.describe('rack knobs') do
     it 'prints knobs inside the rack block and round-trips through graph documents' do
       r = s.arack { |sig|
         cut = s.knob(:cut, 800, range: 100..8000, curve: :exp)
-        sig.filter(:lowpass, cutoff: cut.mod(0.5.hz.lfo, depth: 0.1)) * s.knob(:space, 0.3) + sig * s.knob(:space)
+        sig.filter(:lowpass, cutoff: 0.5.hz.lfo.around(cut, 0.6.oct)) * s.knob(:space, 0.3) + sig * s.knob(:space)
       }
       g = 220.hz.saw.then(&r)
       text = g.to_ruby
-      expect(text).to include('knob(:cut, (100..8000).at(800), curve: :exp).mod(0.5.hz.lfo, depth: 0.1)')
+      expect(text).to include('0.5.hz.lfo.around(knob(:cut, (100..8000).at(800), curve: :exp), 0.6.oct)')
       expect(text).to include('knob(:space, 0.3)')
 
       doc = s::GraphIO.dump(g, name: 'rack_knob_test')

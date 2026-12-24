@@ -85,6 +85,52 @@ module MB
         # Waveforms for +substitute+.
         WAVEFORMS = %i[sine triangle square saw].freeze
 
+        # Declared parameters (live knobs M5; GraphNode::Declared), read at
+        # each unit: what doesn't change how far it looks ahead.  A setting
+        # that needs a number to act on (a quirk, a band, a wave put in) turns
+        # where the code gave one.
+        include Declared
+        %i[omit reverse].each do |what|
+          ivar = :"@#{what}_chance"
+          param :"#{what}_chance", -> { (0.0..1.0).at(0.0) }, role: :mod, deliver: true, description: "Share of units #{what == :omit ? 'left silent' : 'played backwards'}",
+            read: -> { instance_variable_get(ivar) || 0.0 }, write: ->(v) { instance_variable_set(ivar, v > 0 ? v : nil) }
+        end
+        param :repeat, -> { (1..16).at(1) }, role: :tone, deliver: true, place: [:repeat], description: 'Times each unit plays', write: ->(v) { @repeat = v.round.clamp(1, 16) }
+        param :multiply, -> { (1..16).at(1) }, role: :pitch, deliver: true, place: [:multiply], description: 'Cycles in the time of one (its pitch times this)',
+          read: -> { @multiply unless @harmonics || @divide > 1 }, write: ->(v) { @multiply = v.round.clamp(1, 16) }
+        param :quirk, -> { (0.1..8.0).at(1.0) }, role: :shape, curve: :exp, deliver: true, description: 'Power each unit is raised to', write: ->(v) { @quirk = v }
+        param :band_low, -> { (20.0.hz..20000.0.hz).at(80.0.hz) }, role: :tone, deliver: true, place: [:band], description: 'Units lower than this are silent',
+          read: -> { @band && @band[0] > 0 ? @band[0] : nil }, write: ->(v) { @band = [v, @band[1]] }
+        param :band_high, -> { (20.0.hz..20000.0.hz).at(400.0.hz) }, role: :tone, deliver: true, place: [:band], description: 'Units higher than this are silent',
+          read: -> { @band && @band[1].finite? ? @band[1] : nil }, write: ->(v) { @band = [@band[0], v] }
+        param :envelope_units, -> { (1..32).at(4) }, role: :time, deliver: true, place: [:envelope_units], description: 'Units in a rise or fall', read: -> { @envelope_units if @envelope }, write: ->(v) { @envelope_units = v.round.clamp(1, 32) }
+        option :substitute, -> { WAVEFORMS }, role: :tone, description: 'The wave put in place of each unit', read: -> { @substitute if @substitute.is_a?(Symbol) }, write: ->(w) { @substitute = w }
+        option :envelope, -> { ENVELOPES }, role: :shape, description: 'How levels move across the units', write: ->(e) { @envelope = e }
+        exempt :seed, 'a new seed is a new take'
+        exempt :harmonics, 'a list of amplitudes: data'
+        exempt :detect, 'a signal'
+        exempt :omit_every, :reverse_every, 'one of every n, or a of every b: a pair, not a number'
+
+        # Call +c+ with its counts whole and its band, for printing
+        # (Session::Container).  (A band turned upside down passes nothing,
+        # and the call takes none: a line says it.)
+        def print_setting_call(c, values)
+          return nil unless c.name == :wavesets
+          kwargs = c.kwargs.dup
+          { repeat: 1, multiply: 1, envelope_units: 4 }.each { |k, default|
+            v = values[k]&.round
+            kwargs[k] = v if v && v != (c.kwargs[k] || default)
+          }
+          if (r = c.kwargs[:band]).is_a?(Range)
+            was = %i[band_low band_high].map { |n| cell_of(n)&.cell&.written }
+            fit_pair(values, :band_low, :band_high, *was) { |lo, hi| lo.nil? || hi.nil? || lo < hi }
+            low = turned_value(values, :band_low)
+            high = turned_value(values, :band_high)
+            kwargs[:band] = (low || r.begin)..(high || r.end) if low || high
+          end
+          c.dup.tap { |d| d.kwargs = kwargs }
+        end
+
         # Envelopes for +envelope+.
         ENVELOPES = %i[rise fall trough peak].freeze
 

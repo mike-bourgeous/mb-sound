@@ -66,17 +66,29 @@ module MB
           return with(entry, kwargs) if args.empty? && block.nil?
 
           source, *rest = args
-          merged = merge(MB::Sound::Drums::KitSettings.nest(entry.given.except(*OWN)), held_numbers(entry, MB::Sound::Drums::KitSettings.nest(kwargs)))
-          merged, inner = inner_paths(merged)
+          # (each split before they merge: a track's knob for a hat's `tone`
+          # would take the place of `tone: { ... }`, its oscillators')
+          nested = [entry.given.except(*OWN), kwargs].map { |x| MB::Sound::Drums::KitSettings.nest(x) }
+          nested[1] = held_numbers(entry, nested[1])
+          parts = nested.map { |x| inner_paths(x) { |k, v| kit_word?(entry, k, v) } }
+          merged = merge(parts[0][0], parts[1][0])
+          inner = parts[0][1].merge(parts[1][1])
           unless inner.empty?
             c = MB::Sound::Session::Container.current
             unless c
               raise ArgumentError, "#{entry.head_path}.with(...) sets nodes inside its voices (#{inner.keys.join(', ')}), which a track holds for now: " \
                                    "track :name, clip, #{entry.head_path}.with(...)"
             end
-            c.override(inner)
+            c.override(inner, kit_parts(entry))
           end
           [source_for(entry, source), *rest, merged]
+        end
+
+        # The first words of kit +entry+'s inner paths: its drums and what they
+        # share, of which a build has those its clip plays.
+        def kit_parts(entry)
+          machine = (MB::Sound::Drums.design(entry) rescue nil)
+          [*machine&.names, *MB::Sound::Drums::KIT_PARTS].map(&:to_s)
         end
 
         # [settings, inner] of nested kit +settings+: the voices' own
@@ -86,15 +98,18 @@ module MB
         # which a track's container places as cells
         # (Session::Container#override; K40, knobs fixes 3: a set saving a
         # kit track's edited inner cell as `with(kick: { env: { ... } })`
-        # wouldn't load).
+        # wouldn't load).  The block says which keys are the kit itself, not a
+        # voice (#kit_word?), whose settings are all the track's.
         def inner_paths(settings)
           inner = {}
           out = settings.to_h { |k, v|
             next [k, v] unless v.is_a?(Hash)
             own = {}
+            kit = block_given? && yield(k, v)
             v.each do |s, x|
               path = MB::Sound::Session::Name.join(k, s)
               if x.is_a?(Hash) then Variants.flatten(path, x, inner)
+              elsif kit then inner[path] = x.is_a?(Symbol) ? x : Variants.number(x, nil)
               elsif inner_setting?(s, x) then inner[path] = Variants.number(x, nil)
               else own[s] = x
               end
@@ -102,6 +117,20 @@ module MB
             [k, own]
           }
           [out.reject { |_, v| v.is_a?(Hash) && v.empty? }, inner.transform_keys(&:to_s)]
+        end
+
+        # True where +k+ => +v+ gives settings of kit +entry+ itself, by the
+        # word its track names it with (`tr808: { accent: 9.db }`, as a set
+        # saves a turned one): what Drums::Kit declares, under a key that is
+        # no voice (one may have an accent of its own); or of a part its
+        # voices share (`metal: { tone: { frequency: 210 } }`), which the
+        # track checks as it builds.
+        def kit_word?(entry, k, v)
+          return false unless v.is_a?(Hash) && !v.empty?
+          part = MB::Sound::Drums::KIT_PARTS.include?(k.to_sym)
+          return false unless part || (v.keys.map(&:to_sym) - MB::Sound::Drums::Kit.declared.keys).empty?
+          machine = MB::Sound::Drums.design(entry) rescue nil
+          (machine || MB::Sound::Drums::TR808).voice_name(k).nil?
         end
 
         # True for a voice's setting +s+ (value +x+) that is a path into its
@@ -216,7 +245,9 @@ module MB
           return params if given.empty?
 
           params.each_with_object({}) do |(name, prm), out|
-            next out[name] = prm unless given.key?(name)
+            # (a Hash is for the node of that name: a hat's `tone` is its
+            # setting and its oscillators, `tone: { amplitude: 0.2 }`)
+            next out[name] = prm if !given.key?(name) || given[name].is_a?(Hash)
 
             v = given[name]
             v = v.semitones if v.is_a?(MB::Sound::Interval)
@@ -300,7 +331,7 @@ module MB
           settings = MB::Sound::Drums::KitSettings.nest(settings)
           if entry.family == :installed
             # (a voice's inner paths are the track's to place: .inner_paths)
-            extra = settings.reject { |_, v| v.is_a?(Hash) && v.all? { |st, x| inner_setting?(st, x) } }.keys - %i[tune transpose]
+            extra = settings.reject { |k, v| v.is_a?(Hash) && (kit_word?(entry, k, v) || v.all? { |st, x| inner_setting?(st, x) }) }.keys - %i[tune transpose]
             unless extra.empty?
               raise ArgumentError, "#{entry.head_path} takes tune: only (got #{extra.map { |k| "#{k}:" }.join(', ')}; " \
                                    "#{entry.head_path}.tune(-3) pitches every drum)#{Library.suggest(extra.first, [:tune])}"
@@ -322,6 +353,7 @@ module MB
             end
 
             voice = machine.voice_name(k)
+            next [k, v] if kit_word?(entry, k, v)
             unless voice
               raise ArgumentError, "#{entry.head_path} has no #{k.inspect} voice (voices: #{machine.names.join(', ')})#{Library.suggest(k, machine.names)}"
             end

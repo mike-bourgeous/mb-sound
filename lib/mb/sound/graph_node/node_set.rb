@@ -138,6 +138,10 @@ module MB
             # (not those listed and taken out again in this batch)
             @removed = removed.keys.select { |n| ids.key?(n.__id__) }
             removed.each_key { |n| ids.delete(n.__id__) }
+            # (added by an earlier follow, gone again before anyone asked for the
+            # list: a pad's reader on a lead's cutoff, which goes on to another
+            # knob with every instrument the lead is given, kept them all)
+            @pending.select! { |n| ids.key?(n.__id__) } unless @pending.empty?
             @stale_list = true
           end
           fresh = added.select { |n| sources.key?(n) && !ids.key?(n.__id__) }.uniq(&:__id__)

@@ -48,8 +48,10 @@ module MB
         # out of the middle of it (see #render_loop).
         def write_output(bufs)
           output.write(bufs)
-          # (an opt-in minor collection right after the write: GCTidy)
-          GCTidy.after_write if GCTidy.free_slots && Thread.current[:mb_sound_render_session].equal?(self)
+          if Thread.current[:mb_sound_render_session].equal?(self)
+            GCQuiet.after_write # (a switch of its setting that waited for a collection to end)
+            GCTidy.after_write if GCTidy.free_slots # (an opt-in minor collection right after the write)
+          end
         rescue FastAudio::Error, IOError => e
           raise unless Thread.current[:mb_sound_render_session].equal?(self) && output.respond_to?(:reconnect_needed?) && output.reconnect_needed?
           @output_lost = e
@@ -68,6 +70,8 @@ module MB
 
           @output_lost = nil
           raise e unless Reconnector.session_stopped(self, e)
+        ensure
+          GCQuiet.writing_ended
         end
       end
     end

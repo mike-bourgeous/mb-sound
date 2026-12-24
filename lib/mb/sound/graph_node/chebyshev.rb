@@ -36,7 +36,9 @@ module MB
           apply: ->(name, input, **options) { input.chebyshev(name, **options) },
           code: ->(e) { "sig.chebyshev(#{e.name.inspect})" }
 
-        param :drive, 1.0, range: 0.0..8.0, description: 'Input gain before the curve (1: a full-scale sine gets exactly the amounts)'
+        # (an amount is its place among the amounts, `chebyshev(1, 0.3)`)
+        (1..MAX_HARMONIC).each { |n| param :"h#{n}", 0.0, range: -1.0..1.0, role: :tone, place: n - 1, description: "Harmonic #{n}, for a full-scale sine" }
+        param :drive, 1.0, range: 0.0..8.0, role: :tone, description: 'Input gain before the curve (1: a full-scale sine gets exactly the amounts)'
 
         preset :triode, h1: 1.0, h2: 0.3, h3: 0.08, drive: 1.0,
           tags: %i[warm even subtle], about: 'Mostly second harmonic with a little third: a warm, even-order glow'
@@ -95,9 +97,23 @@ module MB
             raise ArgumentError, "chebyshev drive: is a gain of at least 0 (a number, Decibels, or a node; got #{d.inspect})"
           end
 
+          cells = BuilderSection.new(self, :chebyshev, input)
+          even = a.each_with_index.any? { |v, n| n.even? && v != 0 }
+          amounts = (1..MAX_HARMONIC).map { |n|
+            next a[n] if n.even? && !even && cells.off(:"h#{n}", 'no even harmonic here, so nothing takes out the DC they make').nil?
+            cells.live(:"h#{n}", a[n])
+          }
+          d = cells.live(:drive, d)
           x = d.is_a?(Numeric) && d == 1 ? input : input * d
           out = x.ease(curve(a), in: -1.0..1.0, out: -1.0..1.0, antialias: antialias)
-          a.each_with_index.any? { |v, n| n.even? && v != 0 } ? out.hp1(DC_CUTOFF) : out
+          if cells.live?
+            live = amounts.grep(BuilderSection::Setting)
+            at = live.map { |s| s.setting.to_s.delete_prefix('h').to_i }
+            BuilderSection.channels(out).each { |o|
+              GraphNode.climb_tee_tree(o).follow(live) { |*v| curve(a.dup.tap { |b| at.zip(v) { |n, x| b[n] = x } }) }
+            }
+          end
+          cells.built(even ? out.hp1(DC_CUTOFF) : out)
         end
 
         # The Curve on 0..1 (the input's -1..1) whose output range -1..1

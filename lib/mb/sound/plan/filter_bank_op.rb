@@ -48,6 +48,8 @@ module MB
 
           def run_ruby(env, count)
             at = ->(v) {
+              h = v.is_a?(Value) && held_number(env, v)
+              next h if h && !v.equal?(@a)
               next Kernels::Arithmetic.f32(v.parts[0]) if v.is_a?(Const)
 
               buf = env.fetch(v)

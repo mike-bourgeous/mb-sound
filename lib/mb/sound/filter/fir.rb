@@ -31,6 +31,9 @@ module MB
       #     rotation = Complex.polar(1, Math::PI / 4)
       #     MB::Sound::Filter::FIR.new(gains: { 20 => rotation, 100 => rotation })
       class FIR < Filter
+        extend GraphNode::Declared::ClassMethods
+        exempt :gains, :filter_length, :window_length, 'the filter is designed from them once: data, not knobs'
+
         node_traits memory: :long
 
         attr_reader :filter_length, :window_length, :sample_rate, :gain_map, :filter_fft, :gains, :impulse

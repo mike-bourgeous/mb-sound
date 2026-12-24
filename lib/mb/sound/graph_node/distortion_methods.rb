@@ -65,7 +65,7 @@ module MB
           c = MB::Sound::Curve.from(curve, **{ overshoot: overshoot, cycles: cycles }.compact)
           CurveShaper.new(
             self, curve: c, input: io.fetch(:in, range || (0.0..1.0)), output: io.fetch(:out, range || (0.0..1.0)),
-            edges: edges, symmetric: symmetric, antialias: antialias
+            edges: edges, symmetric: symmetric, antialias: antialias, written: [curve, { overshoot: overshoot, cycles: cycles }.compact]
           )
         end
         alias shape_curve ease

@@ -260,7 +260,7 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
       expect(session.output.profile).to eq(:low)
       expect(entry).to be_a(MB::Sound::Session::Journal::Entry)
       expect(session.arrangement.armed).to eq({ piano: nil })
-      expect(wait_until { session.players.key?(:'piano/live') }).to eq(true)
+      expect(wait_until { session.players.key?(:piano) && session.keys_on?(:piano) }).to eq(true)
       keyboard.ready = true
       expect(wait_until { peak > 0.01 }).to eq(true) # (a quiet monitor before: silence)
       expect(session.midi_in.held_notes.map(&:note)).to eq([60])

@@ -61,12 +61,13 @@ RSpec.describe('the amount a live cable is wired with', :aggregate_failures) do
     expect(value(s, amount)).to be_within(1e-9).of(300)
   end
 
+  # (its knob goes with the cable, and comes back with it)
   it 'comes back as it was with undo and redo!' do
     s, = play({ 20 => proc { wire path, :velocity, 0.5.oct }, 30 => proc { unwire :"#{path}/velocity" }, 40 => proc { wire path, :velocity, 1.oct } }, count: 60)
-    step = ->(&op) { run(s, &op); 3.times { s.process_buffer }; [s.knob_named(path).cables.length, value(s, amount).round(9)] }
-    expect(step.() { undo }).to eq([0, 0.5])
+    step = ->(&op) { run(s, &op); 3.times { s.process_buffer }; [s.knob_named(path).cables.length, s.knob_named(amount)&.latest_value&.round(9)] }
+    expect(step.() { undo }).to eq([0, nil])
     expect(step.() { undo }).to eq([1, 0.5])
-    expect(step.() { redo! }).to eq([0, 0.5])
+    expect(step.() { redo! }).to eq([0, nil])
     expect(step.() { redo! }).to eq([1, 1.0])
   end
 
@@ -109,6 +110,9 @@ RSpec.describe('the amount a live cable is wired with', :aggregate_failures) do
     lfo = :"#{path}/lfo.amount"
     s, = play({ 20 => proc { wire path, 2.hz.lfo, 0.5.oct }, 30 => proc { unwire :"#{path}/lfo" }, 40 => proc { wire path, 3.hz.lfo, 1.oct } }, count: 60)
     expect(value(s, lfo)).to be_within(1e-9).of(1)
+    run(s) { undo }
+    3.times { s.process_buffer }
+    expect(s.knob_named(lfo)).to be_nil
     run(s) { undo }
     3.times { s.process_buffer }
     expect(value(s, lfo)).to be_within(1e-9).of(0.5)

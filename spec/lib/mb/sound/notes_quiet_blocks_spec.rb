@@ -137,6 +137,16 @@ RSpec.describe('blocks in which no note or controller moves', :aggregate_failure
     expect(told(p.plan_nodes[0])).to eq(0.75)
   end
 
+  # (a knob on the setting: `turn :"x/learn/high", 200`, no key or controller moving)
+  it 'takes a setting that is turned between two blocks' do
+    g = group([event.cc_raw(1, 127, time: 0r), event.note_off(60, time: 9r)]) { |v| [v.learn(range: 0..100)] }
+    expect(told(g.plan_nodes[0])).to be_within(1e-3).of(100)
+    g.plan_nodes[0].deliver_setting(:high, 200.0)
+    expect(feeds(g) { g.plan_feed(100) }).to eq(1)
+    expect(told(g.plan_nodes[0])).to be_within(1e-3).of(200)
+    expect(feeds(g) { 5.times { g.plan_feed(100) } }).to eq(0)
+  end
+
   it 'counts the frames of a stream that ends with no last event to see coming' do
     closed = false
     g = group(held) { |v| [v.gate] }

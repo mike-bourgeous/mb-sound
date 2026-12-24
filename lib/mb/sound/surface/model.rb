@@ -232,6 +232,22 @@ module MB
           nil
         end
 
+        # Sends control +id+ its value again (a motor that was off when it
+        # changed), once no hand is on it.
+        def resend(id)
+          c = control(id)
+          now = @clock.call
+          @lock.synchronize do
+            v = @values[id] or next
+            if (q = free_at(c, now)) && now < q
+              @deferred[id] ||= [v, true, true]
+              next
+            end
+            send_value(c, v, true, now, force: true)
+          end
+          nil
+        end
+
         # True while motor fader +id+ is held: a hand moved it in the last
         # +held+ seconds (see the class comment).
         def held?(id)
@@ -501,12 +517,12 @@ module MB
             c = @controls[id]
             next if (q = free_at(c, now)) && now < q
 
-            v, jump = @deferred.delete(id)
+            v, jump, force = @deferred.delete(id)
             old = @values[id]
             # (a fader the hand left: only a real difference moves the motor)
-            next if old && (c.motor && @moved_at.key?(id) ? (v - old).abs <= grit(c) : v == old)
+            next if !force && old && (c.motor && @moved_at.key?(id) ? (v - old).abs <= grit(c) : v == old)
 
-            send_value(c, v, jump, now)
+            send_value(c, v, jump, now, force: force)
           end
           if @snapshot_until && now > @snapshot_until
             events = [] if events.frozen?

@@ -12,6 +12,7 @@ MB::Sound::NodeTraits.attach(MB::Sound::GraphNode)
 require_relative 'graph_node/nameable'
 require_relative 'graph_node/traversable'
 require_relative 'graph_node/declared'
+require_relative 'graph_node/declared_time'
 require_relative 'graph_node/node_output'
 require_relative 'graph_node/multi_output'
 require_relative 'graph_node/ports'
@@ -192,7 +193,7 @@ module MB
         when Knob::Reader, Knob
           k = ValueSource.knob_of(v)
           MB::Sound::Arrangement::TrackKnobs.note_build_read(k)
-          k.build_value
+          MB::Sound::Arrangement::TrackKnobs.build_number(k)
         else
           raise ArgumentError, "A setting read while the graph builds must be a number, a param, or a knob (got #{v.class.name.split('::').last})"
         end
@@ -203,6 +204,8 @@ module MB
       def self.build_param?(v)
         return false unless v.is_a?(GraphNode)
         v = climb_tee_tree(v)
+        # (a builder's own live setting is read as it plays, never once)
+        return false if v.is_a?(BuilderSection::Setting)
         v.is_a?(Constant) || v.is_a?(Knob) || v.is_a?(Knob::Reader)
       end
 
@@ -329,42 +332,68 @@ module MB
       # #sources form a loop (walked by .graph_by_paths).  For caches that
       # follow later changes edge by edge (Session::Strip#graph_node_set).
       def self.graph_with_sources(node, include_tees)
+        # (by identity, about a third less time than by the nodes' #hash: a
+        # typed line walks graphs of a thousand nodes thirty times.  What
+        # Ruby compares by value, equal numbers, stays one node: +same+)
+        same = {}
+        sources = {}.compare_by_identity
         root = graph_key(node, include_tees)
+        root = same[root] ||= root unless root.respond_to?(:sources)
+        list = walked_source_list(root, include_tees, same)
+        sources[root] = list
 
         # Depth-first walk for the nodes, their sources, and a topological
         # order (reverse post-order), finding loops
-        sources = { root => graph_source_list(root, include_tees) }
-        open = { root => true }
+        open = {}.compare_by_identity
+        open[root] = true
         post = []
-        stack = [[root, 0]]
-        until stack.empty?
-          frame = stack.last
-          n = frame[0]
-          list = sources[n]
-          i = frame[1]
+        nodes = [root]
+        lists = [list]
+        places = [0]
+        n = root
+        i = 0
+        until nodes.empty?
           if i < list.length
-            frame[1] = i + 1
             s = list[i]
-            if sources.include?(s)
-              return [graph_by_paths(node, include_tees: include_tees), nil] if open[s]
-            else
-              sources[s] = graph_source_list(s, include_tees)
-              open[s] = true
-              stack << [s, 0]
+            i += 1
+            if sources.key?(s)
+              return [graph_by_paths(node, include_tees: include_tees), nil] if open.key?(s)
+              next
             end
+            below = walked_source_list(s, include_tees, same)
+            sources[s] = below
+            if below.empty?
+              post << s
+              next
+            end
+            places[-1] = i
+            open[s] = true
+            nodes << (n = s)
+            lists << (list = below)
+            places << (i = 0)
           else
             open.delete(n)
             post << n
-            stack.pop
+            nodes.pop
+            lists.pop
+            places.pop
+            n = nodes.last
+            list = lists.last
+            i = places.last
           end
         end
 
         # Longest path from the root to each node
-        depth = { root => 0 }
-        post.reverse_each do |n|
-          d = depth[n] + 1
-          sources[n].each do |s|
-            depth[s] = d if (depth[s] || -1) < d
+        depth = {}.compare_by_identity
+        depth[root] = 0
+        post.reverse_each do |x|
+          list = sources[x]
+          next if list.empty?
+
+          d = depth[x] + 1
+          list.each do |s|
+            was = depth[s]
+            depth[s] = d if was.nil? || was < d
           end
         end
 
@@ -372,21 +401,21 @@ module MB
         # before (insertion-ordered Hashes; delete and store moves a key to
         # the end)
         result = []
-        level = { root => true }
+        level = [root]
         d = 0
         until level.empty?
-          result.concat(level.keys)
+          result.concat(level)
           d += 1
-          following = {}
-          level.each_key do |n|
-            sources[n].each do |s|
+          following = {}.compare_by_identity
+          level.each do |x|
+            sources[x].each do |s|
               next unless depth[s] == d
 
               following.delete(s)
               following[s] = true
             end
           end
-          level = following
+          level = following.keys
         end
 
         [result, sources]
@@ -430,6 +459,21 @@ module MB
 
         s.sources.values.map { |v| graph_key(v, include_tees) }
       end
+
+      # .graph_source_list for .graph_with_sources: +same+ ({ value => value })
+      # gives equal numbers (and other values that aren't nodes) one key.
+      def self.walked_source_list(s, include_tees, same)
+        return [] unless s.respond_to?(:sources)
+
+        list = s.sources.values
+        list.map! { |v|
+          next (include_tees ? v : climb_tee_tree(v)) if v.respond_to?(:sources)
+          v = graph_key(v, include_tees)
+          v.respond_to?(:sources) ? v : same[v] ||= v
+        }
+        list
+      end
+      private_class_method :walked_source_list
 
       # The original #graph traversal, used now only for graphs whose
       # #sources form a loop (see .graph): walks every path from +node+,
@@ -586,6 +630,9 @@ require_relative 'graph_node/graph_node_array_mixin'
 require_relative 'graph_node/constant'
 require_relative 'graph_node/held'
 require_relative 'graph_node/knob'
+require_relative 'graph_node/builder_section'
+require_relative 'graph_node/effect_section'
+require_relative 'graph_node/from_held'
 require_relative 'graph_node/knob_cables'
 require_relative 'graph_node/member_cable'
 require_relative 'graph_node/knob_value_at'
@@ -677,3 +724,7 @@ require_relative 'graph_node/slot'
 # Generates per-channel DSL methods, so it must load after every *Methods module
 require_relative 'graph_node/channel_dispatch'
 require_relative 'graph_node/ring_hint'
+require_relative 'graph_node/delay_settings'
+require_relative 'graph_node/dynamics_settings'
+require_relative 'graph_node/family_settings'
+require_relative 'graph_node/modulation_settings'

@@ -216,6 +216,9 @@ module MB
             Thread.current[:mb_sound_tee_new_branches] = outer
             made&.each { |b, v| outer[b] = v } if outer
           end
+
+          # The map #collect_branches is filling on this thread, or nil.
+          def collecting = Thread.current[:mb_sound_tee_new_branches]
         end
 
         class << self

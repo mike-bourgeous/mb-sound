@@ -148,8 +148,10 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       t = live_session
       run(t) { bg :pad, (MB::Sound::C3.saw + MB::Sound::E3.saw.named(:sw2)).lp4(1200).named(:f).at(-18.db) }
       t.process_buffer
-      expect { run(t) { turn :"pad/sw2/frequency", 330 } }.to raise_error(ArgumentError, /\ANo knob :"pad\/sw2\/frequency" \(:pad's knobs: :"pad\/f\/cutoff", :"pad\/f\/resonance", :"pad\/f\/drive", :"pad\/f\/input\/saw.level", :"pad\/f\/input\/sw2.level"\)\z/)
-      # (since live knobs M3b each wire into the sum has a level, the named one by its name)
+      expect { run(t) { turn :"pad/sw2/frequency", 330 } }.to raise_error(ArgumentError, /\ANo knob :"pad\/sw2\/frequency" \(:pad has \d+ knobs: knobs :pad, :all lists them\)\z/)
+      run(t) { bg :pan, MB::Sound::C3.saw.pan(0.3).named(:p) }
+      t.process_buffer
+      expect { run(t) { turn :"pan/x", 330 } }.to raise_error(ArgumentError, /\ANo knob :"pan\/x" \(:pan's knobs: :"pan\/[^)]*position", :"pan\/[^)]*law"\)\z/)
     end
 
     it 'lists a sound\'s or a section\'s knobs with knobs :name' do

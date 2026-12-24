@@ -316,6 +316,8 @@ module MB
           # the player reading it now is the one it was started for.
           def note(list, id, e, stamp)
             return unless stamp
+            # (what the keys play isn't the song's; a key can end a note of it)
+            return if e.live && !(e.note_off? && @source_held[id].key?([e.channel, e.note]))
 
             rp = @session.reading_player
             return unless rp && rp.serial == @source_serial[id]

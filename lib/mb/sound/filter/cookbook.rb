@@ -32,6 +32,40 @@ module MB
           quality: { si: false, unit: ' Q', range: 0..100 },
         }.freeze
 
+        # Declared parameters (live knobs M5; read and written on the
+        # SampleWrapper around it, as Filter::SVF's are): `filter(...,
+        # structure: :biquad)`.  The cutoff and quality are read per sample,
+        # the gain once a block.
+        extend GraphNode::Declared::ClassMethods
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, description: 'Cutoff or center frequency',
+          read: -> { written_input(:cutoff) }, write: ->(n) { read_input(:cutoff, n) }
+        param :quality, -> { (0.1..50.0).at(0.5 ** 0.5) }, role: :tone, curve: :exp, description: 'Quality (higher is narrower, or more resonant)',
+          read: -> { written_input(:quality) unless written_resonance }, write: ->(n) { read_input(:quality, n) }
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: "Resonance, on lp4's scale",
+          read: -> { written_resonance }, write: ->(n) { read_resonance(n) }
+        param :gain, -> { (-60.db..24.db).at(0.db) }, role: :level, clamp: false, deliver: true, description: 'Gain of the band, peak, or shelf',
+          read: -> { @base_filter.gain }, write: ->(v) { @base_filter.gain = v }
+        option :filter_type, ->(node) { node.base_filter.type_choices(resonance: node.written_resonance) }, role: :tone, place: [0], # (SampleWrapper#print_setting_call)
+          description: 'What the filter passes', read: -> { @base_filter.filter_type }, write: ->(t) { @base_filter.filter_type = t }
+        exempt :f_samp, 'wiring'
+        exempt :f_center, :center_frequency, :db_gain, 'other names of the cutoff and the gain'
+        exempt :bandwidth_oct, :shelf_slope, 'made into the quality'
+
+        # The gain as a factor (nil without one).
+        def gain = @db_gain && 10.0 ** (@db_gain / 20.0)
+
+        # Another gain, from the next block on.
+        def gain=(gain)
+          return if gain == self.gain
+          set_parameters(@filter_type, @sample_rate, @center_frequency, db_gain: 20.0 * Math.log10([gain, 1e-10].max), quality: @quality)
+        end
+
+        # The types it can turn to while it plays (Filter::SVF#type_choices).
+        def type_choices(resonance: nil)
+          return [@filter_type] if resonance
+          @db_gain.nil? ? FILTER_TYPES - SVF::GAIN_REQUIRED : FILTER_TYPES
+        end
+
         attr_reader :filter_type, :sample_rate, :center_frequency, :omega, :db_gain
         # The lowest cutoff in Hz of #dynamic_process (cutoffs from graph
         # nodes; NaN and negative values included), like

@@ -235,6 +235,8 @@ module MB
           @body_handle = body.get_sampler
           @fallback = nil
           @latency = nil
+          @on_loop = nil # (see #on_loop?)
+          @settings_seen = nil # (Plan.settings_generation the program holds)
           @out = nil
           @out_views = {}
           # (reused every block; dropouts-2)
@@ -250,12 +252,34 @@ module MB
           @complex_seen = nil
           @complex_out = nil
           @mix = nil
+          @mix_levels = nil
           # The ring-out after an input ends (see #sample_program)
           @ring = nil
           @ended_inputs = nil
           @ring_zeros = nil
 
           compile
+        end
+
+        # Reads the loop's numbers again as its nodes have them now: a track's
+        # container gave them cells (Session::Container#adopt_keyed), which a
+        # program compiled at the numbers wouldn't follow.  Before the loop
+        # plays (it starts at rest).
+        def cells_attached!
+          compile unless @fallback
+        end
+
+        # True if +node+ is on the loop: its output comes around again, so a
+        # level on it is loop gain.
+        # (found from the graph: a loop that runs as a block graph has no
+        # program)
+        def on_loop?(node)
+          @on_loop ||= {}.compare_by_identity
+          return true if node.equal?(@variable)
+          return @on_loop[node] if @on_loop.key?(node)
+
+          @on_loop[node] = false
+          @on_loop[node] = node.respond_to?(:sources) && node.sources.each_value.any? { |x| !x.is_a?(Numeric) && x.respond_to?(:sample) && on_loop?(Plan.origin(x)) }
         end
 
         # Turns latency compensation off after building, for loops with
@@ -270,17 +294,20 @@ module MB
         # its input (numbers), mixed in C after each block (FastArithmetic
         # .wet_dry, the kernel Filter::Delay mixes with) instead of through a
         # Multiplier, a Tee, and a Mixer: #delay's echo loops (smoothing-1;
-        # at 128-sample blocks the nodes cost more than the loop).  Returns
+        # at 128-sample blocks the nodes cost more than the loop).  Either may
+        # be a node (a builder's live setting, BuilderSection), read once a
+        # block as the number it holds, or as samples while it moves.  Returns
         # false (and changes nothing) for a loop that couldn't compile or
         # doesn't read its input.
         def output_mix(wet, dry)
           return false if @fallback || @input.nil?
-          return true if wet == 1 && dry == 0
+          return true if wet.is_a?(Numeric) && dry.is_a?(Numeric) && wet == 1 && dry == 0
 
           i = @input_ops.index { |op| op.source.equal?(@input) }
           return false unless i
 
-          @mix = [wet.to_f, dry.to_f, i]
+          @mix = [wet, dry].map { |v| v.respond_to?(:sample) ? v.get_sampler : v.to_f } << i
+          @mix_levels = [@mix[0], @mix[1]]
           true
         end
 
@@ -296,6 +323,8 @@ module MB
           src = {}
           src[:input] = @input if @input.respond_to?(:sample)
           src[:body] = @body
+          src[:wet] = @mix[0] if @mix && !@mix[0].is_a?(Numeric)
+          src[:dry] = @mix[1] if @mix && !@mix[1].is_a?(Numeric)
           src
         end
 
@@ -379,6 +408,11 @@ module MB
           "#{node_type_name}#{@fallback ? ' (fallback)' : ''}"
         end
 
+        # True if a param of the loop reads +node+ as the exact number it holds:
+        # a knob's reader, or a builder's live setting or what it works out
+        # from one.
+        def self.exact?(node) = node.is_a?(Knob::Reader) || node.is_a?(FromHeld) || node.is_a?(BuilderSection::Setting)
+
         # What runs inside a feedback loop, for messages.
         LOOP_OPS = 'delays, arithmetic, shapers, SVF and biquad filters, frequency shifters, and lp4/diode ladders run inside loops'
 
@@ -408,7 +442,9 @@ module MB
           @inputs = Array.new(@input_ops.length)
           @params = Array.new(@param_ops.length)
           @values = {}.compare_by_identity
+          @bound_op = @input && (@input_ops + @param_ops).find { |op| op.respond_to?(:source) && op.source.equal?(@input) || op.respond_to?(:constant) && op.constant.equal?(@input) }
           @delays = Array.new(@program.rings.length)
+          @settings_seen = Plan.settings_generation
 
         rescue Plan::Unsupported => e
           message, label = FeedbackLoop.unsupported_message(e)
@@ -416,7 +452,7 @@ module MB
 
           @fallback_reason = e.message
           @program = nil
-          @fallback = Fallback.new(self, @variable, @body_handle, compensate: @compensate)
+          @fallback = Fallback.new(self, @variable, @body_handle, compensate: @compensate, input: @input)
         end
 
         # The loop's work for a block (see the class description).
@@ -478,6 +514,11 @@ module MB
             @complex_parts[i] = (@ring_zeros ||= {})[count] ||= Numo::SFloat.zeros(count)
           end
 
+          unless @settings_seen == Plan.settings_generation
+            @settings_seen = Plan.settings_generation
+            @program.refresh_settings
+          end
+
           @param_ops.each_with_index do |op, i|
             next if op.is_a?(Plan::Loop::Op::SustainParam) # (set below)
 
@@ -487,7 +528,9 @@ module MB
             # Tee) or a param's node: fix-batch-1106, a biquad allpass's
             # quality 1.2 and 1.2.constant differed by -50 dB, the loop's
             # pitch latency unwrapping to another period at the double)
-            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray)
+            # (a knob's as its exact number, as one written in its place,
+            # where a number isn't made a Constant)
+            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || (FeedbackLoop.exact?(op.constant) && !op.as_samples)
             @params[i] = v
             @values[op.dst] = v
           end
@@ -530,6 +573,9 @@ module MB
             end
           end
 
+          @program.bound_input(@values[@bound_op.dst]) if @bound_op
+
+          return nil if @mix && !read_mix(n)
           return run_complex(n, ringing ? 0 : (ring_start || 0)) if @complex_parts || @imag_state
 
           out = run(n)
@@ -537,11 +583,29 @@ module MB
           @mix ? mix_output(out, @inputs[@mix[2]]) : out
         end
 
+        # Reads #output_mix's levels for a block of +n+ samples; nil once one
+        # that is a node has ended.
+        def read_mix(n)
+          @mix_levels[0] = Held.read(@mix[0], n) or return nil
+          @mix_levels[1] = Held.read(@mix[1], n)
+        end
+
         # Applies #output_mix to +out+ (in place) with the input +data+.
         def mix_output(out, data)
-          wet, dry, _ = @mix
+          wet, dry = @mix_levels
           data = data[0...out.length] if data.length > out.length
-          return out if MB::Sound::Kernels.wet_dry(out, out, wet, data, dry == 0 ? nil : dry)
+          if wet.is_a?(Numeric) && dry.is_a?(Numeric)
+            return out if MB::Sound::Kernels.wet_dry(out, out, wet, data, dry == 0 ? nil : dry)
+          else
+            # (levels that move: wet * out + dry * data in +out+)
+            n = out.length
+            wet = wet[0...n] if wet.is_a?(Numo::NArray) && wet.length > n
+            dry = dry[0...n] if dry.is_a?(Numo::NArray) && dry.length > n
+            if n > 0 && MB::Sound::Kernels.scale(out, wet)
+              out.inplace + data * dry unless MB::Sound::Kernels.accumulate(out, 0, data, 0, n, dry, 0, nil, 0)
+              return out.not_inplace!
+            end
+          end
 
           out[true] = out * wet + data * dry
           out
@@ -1075,7 +1139,7 @@ module MB
           # the previous sample).
           attr_reader :block
 
-          def initialize(loop, variable, body_handle, compensate:)
+          def initialize(loop, variable, body_handle, compensate:, input: nil)
             @loop = loop
             @y = variable
             @body = body_handle
@@ -1095,6 +1159,8 @@ module MB
 
             @hist = Numo::SFloat.zeros(@block)
             @out = nil
+            @input = input.get_sampler if input.respond_to?(:get_sampler) # (for the bound)
+            @bound = Plan::Loop::BOUND
           end
 
           def sample(count)
@@ -1109,6 +1175,8 @@ module MB
               buf = Numo::SFloat.cast(buf)
               got = buf.length
               @out[pos...(pos + got)] = buf
+              @bound = Plan::Loop.bound_for(@bound, @input.sample(b)) if @input
+              buf = Plan::Loop.bound(buf, @bound)
               @hist = @block > got ? @hist[got..].concatenate(buf) : buf[(got - @block)..].dup
               pos += got
               return @out[0...pos] if got < b

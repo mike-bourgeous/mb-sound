@@ -175,6 +175,16 @@ module MB
         # See the class description (valid during a sink call).
         attr_reader :last_hz, :last_interval, :last_count, :last_swing
 
+        # How far past a level counts as a crossing, and the shortest time
+        # (samples) between two events of a kind, from the next sample on.
+        def hysteresis=(v)
+          @hysteresis = @hyst = v.to_f
+        end
+
+        def holdoff=(samples)
+          @holdoff = samples.to_f
+        end
+
         # +sink+ receives events (see the class description).  +hysteresis+
         # and +holdoff+ (samples) as described there; +window+ the samples a
         # long half-cycle's extreme (and a limit's or onset's report) waits

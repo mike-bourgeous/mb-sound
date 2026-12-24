@@ -277,11 +277,8 @@ RSpec.describe(MB::Sound::Session::TransportPause, :aggregate_failures) do
       # a key 0.25 s after the arm (stream time counts from the arm's span)
       session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 72, 100], time: 1/4r), ev.parse([0x80, 72, 64], time: 1/2r)))
       MB::Sound::Session.with_context(session: session) { MB::Sound.arm(:keys) }
-      if warm == :background
-        # (the monitor's start waits in the queue for its warm-up, which
-        # finishes while the transport stands)
-        wait_until! { session.warmed.any? { |w| w.name == :'keys/live' } && session.instance_variable_get(:@changes).none? { |c| session.send(:held?, c) } }
-      end
+      # (one synth, playing: the arm builds nothing, so nothing waits for a warm-up)
+      expect(session.instance_variable_get(:@changes)).to eq([])
       data = run(48000)
       expect(session.transport_paused?).to eq(true)
       expect(transport.position).to eq(1/4r)
@@ -289,6 +286,33 @@ RSpec.describe(MB::Sound::Session::TransportPause, :aggregate_failures) do
       expect(rms(data[12000...24000])).to be > 0.1 # (the key, while paused)
     ensure
       MB::Sound::Session.with_context(session: session) { MB::Sound.disarm(:keys) } if set.armed?(:keys)
+    end
+  end
+
+  # (a track without a clip: its synth starts while the transport stands)
+  %i[arm design].each do |how|
+    it "plays the keys on a track without a clip given them by #{how} while paused, its warm-up in the background" do
+      MB::Sound::Session::Warming.forget!
+      ev = MB::Sound::MIDI::Event
+      env_track(:keys)
+      env_track(:pad)
+      session.add(0.constant, name: :clock, on: :now)
+      run(800)
+      set.arm(:pad) if how == :design
+      run(24000)
+      session.warm_changes = true
+      session.warm_background = true
+      session.pause_transport
+      run(9600)
+      session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 72, 100], time: 1/4r), ev.parse([0x80, 72, 64], time: 1/2r)))
+      MB::Sound::Session.with_context(session: session) { how == :arm ? set.arm(:keys) : set.design_keys(:keys) }
+      wait_until! { session.instance_variable_get(:@changes).none? { |c| c.follows.nil? && session.send(:held?, c) } }
+      run(800)
+      expect(session.players.keys).to include(:keys)
+      expect(session.keys_on?(:keys)).to eq(true)
+      expect(session.keys_on?(:pad)).to eq(false)
+      expect(rms(run(24000))).to be > 0.05 # (the key, while paused)
+      expect(session.transport_paused?).to eq(true)
     end
   end
 

@@ -77,13 +77,13 @@ RSpec.describe(MB::Sound::Arrangement::Wires) do
       expect(d[215999]).to eq(60)         # C4 held up to the rewire...
       expect(d[216000]).to eq(69)         # ...where hop plays in phase (its third eighth, A4)
       expect(d[216000 + 12000]).to eq(71)
-      expect(d[288000 + 240..].abs.max).to eq(0) # unwired on bar 4 (the monitor's 5 ms declick)
+      expect(d[288000 + 240..].abs.max).to eq(0) # unwired on bar 4
 
       kinds = s.journal.changes.select { |e| [:lead, :"lead/live", :"lead/wire"].include?(e.subject) }.map { |e| [e.kind, e.subject, e.lands.to_s] }
-      expect(kinds).to eq([
-        [:arm, :lead, '1:1.333'], [:wire, :"lead/wire", '2:1'], [:bg, :"lead/live", '2:1'],
-        [:arm, :lead, '3:1.5'], [:wire, :"lead/wire", '3:2'], # (the monitor plays on)
-        [:stop, :"lead/live", '4:1'], [:unwire, :"lead/wire", '4:1'], [:disarm, :lead, '4:1'],
+      expect(kinds.reject { |k, *| k == :rung_out }).to eq([
+        [:bg, :lead, '1:1.333'], [:arm, :lead, '1:1.333'], [:wire, :"lead/wire", '2:1'], # (its synth rests until the stream plays it)
+        [:arm, :lead, '3:1.5'], [:wire, :"lead/wire", '3:2'],
+        [:unwire, :"lead/wire", '4:1'], [:disarm, :lead, '4:1'], [:stop, :lead, '4:1'],
       ])
       expect(s.arrangement.wires).to eq({})
       expect(s.arrangement.arm_problems).to eq([])
@@ -96,10 +96,9 @@ RSpec.describe(MB::Sound::Arrangement::Wires) do
       MB::Sound::Session.with_context(session: s) do
         expect(b.eval('wires')).to eq({ lead: 'hop.stream' })
         expect(s.arrangement.track_info[:lead]).to eq('q:1 riff (playing, wired: hop.stream)')
-        expect(s.players.keys).to include(:lead, :"lead/live")
-        expect(s.players[:"lead/live"]).to include('wired: hop.stream')
+        expect(s.players.keys).to eq(%i[clock lead])
         expect(MB::U.remove_ansi(b.eval('now').to_s)).to include('unwire :lead  stops the stream wired into :lead (its clip plays on)')
-        expect { b.eval('stop :lead') }.to output(/stop :lead: its wire \(hop\.stream\) still plays through :"lead\/live" \(unwire :lead\)/).to_stderr
+        expect { b.eval('stop :lead') }.to output(/stop :lead: its clip stops; its wire \(hop\.stream\) still plays it \(unwire :lead\)/).to_stderr
       end
     end
 
@@ -247,7 +246,7 @@ RSpec.describe(MB::Sound::Arrangement::Wires) do
         expect { b.eval('unwire :Lead') }.to raise_error(ArgumentError, /No stream is wired into :Lead \(nothing is wired\)\nDid you mean\?  :lead/)
         s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) # (no device)
         b.eval('arm :lead')
-        expect { b.eval('unwire :lead') }.to raise_error(ArgumentError, /\(nothing is wired\); :lead is armed from the keyboard: disarm :lead stops the live monitor\z/)
+        expect { b.eval('unwire :lead') }.to raise_error(ArgumentError, /\(nothing is wired\); :lead is armed from the keyboard: disarm :lead takes the keys off\z/)
         b.eval('disarm :lead')
       end
     end

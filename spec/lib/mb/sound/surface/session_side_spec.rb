@@ -450,17 +450,18 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound::Session.with_context(session: s) { MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese) }
       expect(labels(side, :pad)).to eq(
         # (surface-friction-2: a :rebuild literal without its knob yet binds
-        # on its first touch, *; phases last on their page)
-        source: ['mix*', 'detune*', 'glide', 'spread*', 'count#', 'layout#', 'normalize#', 'detune_mode#', 'saw phase*', 'unison phase#'],
+        # on its first touch, *; phases last on their page; live knobs M5:
+        # what turns on its pages' columns, then the fixed)
+        source: ['mix*', 'detune*', 'glide', 'spread*', 'saw phase*', 'count#', 'layout#', 'normalize#', 'detune_mode#', 'unison phase#'],
         amp: %w[attack decay sustain release gm#], # (cells, live without a bind: every track's inner numbers are, live knobs M3b)
         # (live-params-2: filter types and in-place switches are plumbing,
         # no longer entries)
-        fx: ['lowpass cutoff', 'lowpass quality*', 'sweep', 'highpass cutoff*', 'highpass quality*', 'amount*']
+        fx: ['lowpass cutoff', 'lowpass quality', 'sweep', 'highpass cutoff', 'highpass quality', 'amount'] # (knobs: live knobs M5)
       )
       spread = side.sections(:pad)[:source][3]
       expect(spread.bind).to eq('bind :pad, unison: :spread')
       expect(side.binding_position(spread)).to be_within(1e-6).of(spread.default.position(0.5).to_f) # (its entry's Param)
-      expect(side.sections(:pad)[:source][4].fixed).to start_with('count of unison is a count')
+      expect(side.sections(:pad)[:source][5].fixed).to start_with('count of unison is a count')
 
       now = [100.0]
       model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
@@ -572,23 +573,33 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       got = labels(side, :pad)
       # (surface-entries-1: the entries, defaults included, by relevance;
       # ~ a knob each turn of which rebuilds the track)
-      # (wet and max_delay: defaults bound while building, binding on their
-      # first touch until their knobs exist; surface-friction-2)
-      expect(got[:fx]).to eq(%w[time* feedback* wet* max_delay* ring_out#]) # (wet: an effect's main amount, relevance 1)
+      # (max_delay: a default bound while building, binding on its first
+      # touch until its knob exists; surface-friction-2.  The echo's own
+      # settings are knobs, smooth, no main one, on a page behind; live
+      # knobs M5)
+      expect(got[:fx]).to eq(%w[delay feedback wet dry max_delay* smooth ring_out#])
       # (space: the effect's knob read only through its delay's feedback
       # arithmetic, a loose knob, after its effect's params)
       # (the blocks' literals bind on a touch, fx-recipes-1; the library
       # effect's own settings are read-only; TRACK FX by effect)
       # (live-params-2: a filter call's type and in-place switch are
       # plumbing, no longer entries)
-      expect(got[:track_fx]).to eq(['frequency#', '1 quality#', 'tone', 'space', 'phase#', '2 cutoff*', '2 quality#', '3 cutoff*', '3 quality#'])
-      expect(side.sections(:pad)[:track_fx][1].fixed).to eq(MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
+      expect(got[:track_fx]).to eq(['tone', 'space', '2 cutoff*', '3 cutoff*', 'frequency#', '1 quality#', 'phase#', '2 quality#', '3 quality#'])
+      expect(side.sections(:pad)[:track_fx][5].fixed).to eq(MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
 
       now = [100.0]
       said = []
       model, mapper = fx_mapper(s, side, said, now)
-      # (params that turn first, then fixed ones: surface-hands-on-2)
-      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'wet*', 'max_delay*', 'tone', 'space', '2 cutoff*'])
+      # (the insert on a page of its own after the patch's effects, so it
+      # moves none of their columns: live knobs M5)
+      expect(mapper.columns.map { _2 }).to eq(['delay', 'feedback', 'wet', 'dry', 'max_delay*', nil, nil, nil])
+      # (after every page of the patch's own, whose numbers are the
+      # inspector's: with an insert or without, FX 2 is its second)
+      MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page4, a) } }
+      expect(mapper.title).to eq('DESIGN  FX 2/2 (pad, not playing)')
+      MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page4, a) } }
+      expect(mapper.title).to eq('DESIGN  FX TRACK FX (pad, not playing)')
+      expect(mapper.columns.map { _2 }).to eq(['tone', 'space', '2 cutoff*', '3 cutoff*', nil, nil, nil, nil])
       now[0] = 101.0
       model.tick(101.0)
       expect(s.arrangement.tracks[:pad].fx.length).to eq(3)
@@ -597,8 +608,8 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       tone = s.knob_named(:"pad/fx/tone")
       space = s.knob_named(:"pad/fx/space")
       MB::Sound::Session.with_context(session: s) do
-        model.input(:fader5, :value, 0.25)
-        model.input(:fader6, :value, 0.75)
+        model.input(:fader1, :value, 0.25)
+        model.input(:fader2, :value, 0.75)
       end
       MB::Sound::Session.with_context(session: s) { 3.times { |i| now[0] = 101.5 + i; model.tick(now[0]); mapper.tick(now[0]) } }
       expect(tone.latest_value).to be_within(0.01).of(tone.spec.value(0.25).to_f) # (the landed turn is rounded for its line)
@@ -617,13 +628,8 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       mix = s.knob_named(:"pad/fx/mix")
       m0 = MB::Sound::GraphNode::BlendMethods.mix_of(1.0, (-20.db).to_f, :linear)[0]
       expect(mix.latest_value).to be_within(1e-9).of(m0)
-      # (train-89: the entries order the hall's TRACK FX settings by
-      # relevance, so mix comes after room_size, decay, and damping: past the
-      # seven columns the FX page shows after the patch's own fx entries, it is
-      # the first encoder of the page opened wide (its key pressed again); the
-      # control there sits at the derived mix)
-      MB::Sound::Session.with_context(session: s) { mapper.send(:choose_page, mapper.page_index) }
-      expect(mapper.view).to eq(:wide)
+      # (on TRACK FX, after the patch's own two FX pages)
+      MB::Sound::Session.with_context(session: s) { (%i[press release] * 2).each { |a| model.input(:page4, a) } }
       col = mapper.columns.index { _3.to_s.start_with?("mix") }
       expect(col).not_to be_nil
       MB::Sound::Session.with_context(session: s) { 2.times { |i| now[0] = 101.0 + i; model.tick(now[0]); mapper.tick(now[0]) } }
@@ -661,17 +667,18 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     it "binds an effect block's literal on its first touch with the gatherer's line" do
       s = insert_session([->(g) { g.lp1(3000) }, ->(g) { g.lp1(5000) }])
       side = described_class.new(s)
-      expect(labels(side, :pad)[:track_fx]).to eq(['1 cutoff*', '1 quality#', '2 cutoff*', '2 quality#'])
+      expect(labels(side, :pad)[:track_fx]).to eq(['1 cutoff*', '2 cutoff*', '1 quality#', '2 quality#'])
       now = [100.0]
       said = []
       model, mapper = fx_mapper(s, side, said, now)
       MB::Sound::Session.with_context(session: s) do
+        (%i[press release] * 2).each { |a| model.input(:page4, a) } # (TRACK FX, after the patch's two FX pages)
         now[0] = 101.0
         model.tick(101.0)
-        model.input(:fader5, :value, 0.8) # (after time, feedback, max_delay, wet)
+        model.input(:fader1, :value, 0.8)
       end
       expect(said.first).to eq('surface: binding 1 cutoff: bind :pad, lp1: :cutoff, nth: 1')
-      expect(mapper.columns[4][1]).to eq('1 cutoff')
+      expect(mapper.columns.first(2).map { _2 }).to eq(['1 cutoff', '2 cutoff*'])
       k = s.knob_named(:"pad/fx/cutoff")
       expect(k.latest_value).to be_within(0.01).of(k.spec.value(0.8).to_f) # (to the knob's step)
       expect(MB::Sound::Session.with_context(session: s) { MB::Sound.fx(:pad) }.inspect).to eq('[->(g) { g.lp1(knob(:"pad/fx/cutoff")) }, ->(g) { g.lp1(5000) }]')
@@ -773,19 +780,17 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
 
     it "never moves a fader the hand is on while a kit voice's knobs turn on others, the page changes and back, and the console turns knobs" do
       s = playing_session(:kick, MB::Sound::L.kit.fit909_kick, MB::Sound.grid(kick: '6...5...6...7.2.').loop)
-      # (SOURCE: the kit's tune, then the kick's knobs: level, tune, decay,
-      # punch, drop, drive; the hand on the kick's tune)
+      # (SOURCE, the kick's page: tune, decay, level, punch, drop, drive; the
+      # hand on its level)
       moves = held_moves(3)
       [2, 4, 5, 6].each_with_index { |n, j| (0..7).each { |k| moves << [101.0 + j + k * 0.04, n, 0.3 + 0.02 * k] } }
       acts = {
         102.6 => ->(m) { m.page = 1 }, # (FILTER, then SOURCE again: a refresh of every fader)
         102.9 => ->(m) { m.page = 0 },
-        104.2 => ->(_) { MB::Sound.turn(:"kick/kick/tune", 90) }, # (the console turns the held fader's knob)
+        104.2 => ->(_) { MB::Sound.turn(:"kick/kick/level", 0.5) }, # (the console turns the held fader's knob)
         105.3 => ->(_) { MB::Sound.turn(:"kick/kick/decay", 0.8) },
       }
-      # (live-params-2: the kit's own tune is "kit tune" beside the kick's
-      # "tune": the library's labels are unique on a kit page)
-      under, said = hand_run(s, :kick, moves, acts) { |m| expect(m.columns.first(7).map { _2 }).to eq(['kit tune~', *%w[level tune decay punch drop drive]]) }
+      under, said = hand_run(s, :kick, moves, acts) { |m| expect(m.columns.first(7).map { _2 }).to eq(%w[tune decay level punch drop drive attack]) }
       expect(said.grep(/Error/)).to eq([])
       expect(under).to eq([])
     end
@@ -901,10 +906,12 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       end
     end
 
-    it "binds a playing house bass's phases on their first touches, keeps both on the page, and turns them by rebuilding" do
+    # (a house bass's, until live knobs M5 made the phase notes start at a
+    # knob: a tone that never restarts has a starting phase only its build
+    # reads)
+    it "binds two free oscillators' phases on their first touches, keeps both on the page, and turns them by rebuilding" do
       s = session do
-        # (as the maintainer made it: a library instrument in a track's block)
-        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.track(:bass) { |c| c.synth { |v| (v.hz.sine.free + v.hz.saw.free) * v.amp_env } }
         MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
       end
       run(s, 4)
@@ -946,7 +953,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     # under one step; and encoder 1 its value again)
     it "moves no motor when a rebuild knob's turn lands at the launch point" do
       s = session do
-        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.track(:bass) { |c| c.synth { |v| (v.hz.sine.free + v.hz.saw.free) * v.amp_env } }
         MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
       end
       run(s, 4)
@@ -997,9 +1004,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       now = [100.0]
       said = []
       model, _side, mapper = design_mapper(s, :drums, said, now)
-      expect(mapper.columns.first(7).map { _2 }).to eq(['kit tune~', *%w[level tune decay punch drop drive]])
-      expect(mapper.left_off).to eq('fixed: name; nothing turns on FILTER (14 fixed), AMP (4 fixed)')
-      expect(MB::Sound::Surface::PanelMap.text(mapper)).to include("\nfixed: name; nothing turns on FILTER (14 fixed), AMP (4 fixed)\n")
+      expect(mapper.columns.first(7).map { _2 }).to eq(%w[tune decay level punch drop drive attack])
+      expect(mapper.left_off).to eq('fixed: name; nothing turns on FILTER (14 fixed)')
+      expect(MB::Sound::Surface::PanelMap.text(mapper)).to include("\nfixed: name; nothing turns on FILTER (14 fixed)\n")
 
       # (page key 2, FILTER: skipped, the frame stays on SOURCE)
       model.input(:page2, :press)
@@ -1008,8 +1015,10 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(mapper.message).to eq('FILTER: nothing on it turns (14 fixed)')
       expect(said).to eq([]) # (the pane's message line, not the console)
       # (a page chosen otherwise lands on the first page that has something)
-      MB::Sound::Session.with_context(session: s) { mapper.page = 2 }
+      MB::Sound::Session.with_context(session: s) { mapper.page = 1 }
       expect(mapper.page.section).to eq(:source)
+      MB::Sound::Session.with_context(session: s) { mapper.page = 2 } # (AMP: the kit's own settings)
+      expect(mapper.columns.first(2).map { _2 }).to eq(['kit tune~', nil])
 
       # (the kit's tune is read while the kit builds: one plain turn at the
       # gesture's end, a rebuild; it printed "takes plain values" before)
@@ -1089,7 +1098,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       enc = text.lines.find { |l| l.start_with?('encoders') }
       labels = m.columns.first(7).each_index.map { |i| enc[10 + i * 9, 9].strip }
       expect(labels.uniq.length).to eq(7) # (alike labels on one page made different: their voices first, else their columns)
-      expect(labels).to include('cla tune')
+      expect(labels).to include('sna tune')
 
       s2 = MB::Sound::Session.new(realtime: false)
       @sessions << s2
@@ -1098,22 +1107,22 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound::UI::Inspect.filter = /cut/
       tick2.(101.0)
       MB::Sound::Session.with_context(session: s2) { m2.page = m2.focus.pages.index { |pg| pg.section == :fx } }
-      expect(m2.columns.filter_map { _2 }).to eq(['lowpass cutoff', 'highpass cutoff*'])
+      expect(m2.columns.filter_map { _2 }).to eq(['lowpass cutoff', 'highpass cutoff'])
       MB::Sound::UI::Inspect.filter = nil
       tick2.(102.0)
       expect(m2.columns.filter_map { _2 }.length).to eq(6) # (the whole FX page again)
     end
 
-    it 'shows one setting across the voices, a column a voice, paging as wide sections do' do
+    it 'shows one setting across the voices, a column a voice in the kits\' one order, eight a page' do
       s = kit_session
       _model, _side, m, tick = mapper_on(s, :drums)
       MB::Sound::Session.with_context(session: s) { m.across = :decay }
       tick.(101.0)
-      expect(m.title).to eq('DESIGN  ACROSS columns (drums)  across :decay')
-      expect(m.columns.first(7).map { _2 }).to eq(['clap', 'claves', 'closed hat', 'cowbell', 'cymbal', 'high conga', 'high tom'])
-      expect(m.column_knobs.first(2).map { _2 }).to eq([:"drums/clap/decay", :"drums/claves/decay"])
-      MB::Sound::Session.with_context(session: s) { 2.times { m.send(:choose_page, m.instance_variable_get(:@page_index)) } } # (the lit page key twice: the next 14)
-      expect(m.columns.first(3).map { _2 }).to eq(['rimshot', 'snare', nil]) # (16 voices: the last two)
+      expect(m.title).to eq('DESIGN  ACROSS 1/2 (drums)  across :decay')
+      expect(m.columns.map { _2 }).to eq(['kick', 'snare', 'clap', 'rimshot', 'closed hat', 'open hat', 'cymbal', 'cowbell'])
+      expect(m.column_knobs.first(2).map { _2 }).to eq([:"drums/kick/decay", :"drums/snare/decay"])
+      MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| m.model.input(:page1, a) } } # (the lit page key: the next eight)
+      expect(m.columns.map { _2 }).to eq(['low tom', 'mid tom', 'high tom', 'low conga', 'mid conga', 'high conga', 'claves', 'maracas'])
       expect { m.across = 'decay' }.to raise_error(ArgumentError, /a setting's name as a Symbol \(:decay\)/)
       MB::Sound::Session.with_context(session: s) { m.across = nil }
       expect(m.title).not_to include('ACROSS')
@@ -1126,7 +1135,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       play_note(s, 38, 1000) # (a snare)
       tick.(101.01)
       expect(m.voice).to eq(:snare)
-      expect(m.title).to end_with('voice snare')
+      expect(m.title).to eq('DESIGN  SOURCE SNARE 2/16 (drums)')
       expect(m.columns.first(3).map { _2 }).to eq(%w[tune decay level])
 
       play_note(s, 36, 2000) # (a kick at once: inside FOLLOW_SETTLE)
