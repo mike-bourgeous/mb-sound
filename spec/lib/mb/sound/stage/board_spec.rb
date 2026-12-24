@@ -104,15 +104,15 @@ RSpec.describe MB::Sound::Stage::Board do
   end
 
   it 'refuses names that are other things, and options there are not' do
-    on { track(:bass) { 100.hz.saw }; scope :wave }
+    on { track(:bass) { 100.hz.saw }; big_scope :wave }
     {
       -> { big :bass, 'x' } => /already a track/,
       -> { big :title } => /needs its text/,
       -> { big :title, 'x', spin: 3 } => /spin/,
       -> { big :title, 'x', color: :mauve } => /color/,
       -> { big :"a/b", 'x' } => /plain/,
-      -> { big :wave, 'x' } => /is a scope/,
-      -> { scope :wave, chase: 2 } => /chase/,
+      -> { big :wave, 'x' } => /is a big_scope/,
+      -> { big_scope :wave, chase: 2 } => /chase/,
       -> { big :nothing, :off } => /nothing on the stage/,
     }.each { |line, says| expect { on(&line) }.to raise_error(ArgumentError, says) }
     expect(board.elements.keys).to eq([:wave])
@@ -124,7 +124,7 @@ RSpec.describe MB::Sound::Stage::Board do
         big :title, "Sample\ntitle", color: [255, 200, 0], y: 10
         wire :"title/x", 0.5.hz.lfo, 20
         fx :title, ->(pic) { pic.fuzz(0.1, reach: 5, seed: 3).echo(0.5, time: 1.n16).tear(seed: 1) }
-        scope :wave, y: -25
+        big_scope :wave, y: -25
         turn :"title/tear", 0.5
       end
     end
@@ -144,7 +144,7 @@ RSpec.describe MB::Sound::Stage::Board do
   end
 
   it 'loads as it was over a picture of the same name' do
-    a = played { |s| on(s) { big :title, 'New'; scope :wave; fx :wave, ->(pic) { pic.fuzz(0.1, seed: 2) }; turn :"wave/fuzz", 0.7 } }
+    a = played { |s| on(s) { big :title, 'New'; big_scope :wave; fx :wave, ->(pic) { pic.fuzz(0.1, seed: 2) }; turn :"wave/fuzz", 0.7 } }
     a.process_buffer
     text = MB::Sound::GraphIO.dump(a.arrangement)
     b = played { |s| on(s) { big :title, 'Old', color: :warn; fx :title, ->(pic) { pic.fuzz(0.5) }; big :wave, 'a word' } }

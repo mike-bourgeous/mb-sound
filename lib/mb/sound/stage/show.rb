@@ -249,7 +249,7 @@ module MB
           # Words that change the picture: quick, and never after the slide's
           # stay (what another word builds may take a while, and is stopped if
           # it comes too late: Show#late).
-          QUICK = %i[big scope fx wire unwire turn].freeze
+          QUICK = %i[big big_scope fx wire unwire turn].freeze
 
           # Runs console word +name+ of the slide, noting what it starts.
           # Leaves no undo step: a deck isn't part of the set.  (A patch

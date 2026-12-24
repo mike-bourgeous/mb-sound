@@ -89,4 +89,11 @@ RSpec.describe 'Panes of large pictures' do
   ensure
     s&.close
   end
+
+  it 'gives the stage words that name nothing else on the screens' do
+    words = MB::Sound::StageMethods.public_instance_methods
+    expect(words).to contain_exactly(:big, :big_scope, :slides)
+    named = words.flat_map { |w| ui::HelpIndex.named(w) }.map(&:label)
+    expect(named).to eq(['pane big_scope']) # (the same thick line, alone)
+  end
 end

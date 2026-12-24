@@ -55,7 +55,7 @@ module MB
 
         def public_send_kind(e, pic, light, moment, channels, memory)
           case e.kind
-          when :scope then scope(e, pic, light, channels, memory)
+          when :big_scope then scope(e, pic, light, channels, memory)
           when :code then code(e, pic, light, memory)
           else big(e, pic, light, moment, memory)
           end

@@ -175,7 +175,7 @@ module MB
       #     fx :keys, :glue                # a rack (master.save_rack :glue)
       #     fx :keys, :off
       #
-      # A picture (`big :title, 'Hello'`, `scope :wave`) takes effects too, a
+      # A picture (`big :title, 'Hello'`, `big_scope :wave`) takes effects too, a
       # Proc of the picture: `fx :title, ->(pic) { pic.fuzz(0.1).tear }`.
       # Each has a knob of 0..1 named after it (:"title/fuzz"), which turns
       # and takes cables; :off takes them all out (help :stage).

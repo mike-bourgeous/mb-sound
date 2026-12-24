@@ -61,7 +61,7 @@ RSpec.describe MB::Sound::Stage::Painter do
     MB::Sound::UI.typed_line = "C2.saw\n"
     on { big :title, :off; big :line, :typed }
     expect(paint.max).to be > 0.7
-    on { big :line, :off; scope :wave }
+    on { big :line, :off; big_scope :wave }
     loud = paint(0.0, data: [Numo::SFloat[*Array.new(4096) { |i| Math.sin(i / 60.0) * 0.9 }]])
     expect(loud.max(axis: [1, 2]).gt(0.5).count).to be > 40
     expect(paint.max(axis: [1, 2]).gt(0.5).count).to be < 8

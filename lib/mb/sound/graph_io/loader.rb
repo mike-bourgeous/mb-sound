@@ -402,7 +402,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track feed bind sidechain wire unwire mute assign turn link captures big scope fx scene mutes section flow playing meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track feed bind sidechain wire unwire mute assign turn link captures big big_scope fx scene mutes section flow playing meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -1084,9 +1084,9 @@ module MB
                 raise error(node, 'turn in a set document makes a knob follow a node or another knob (turn :"pad/cutoff", 2.bars.lfo.at(400..900), turn :cut, :sweep); knob lines hold values')
               end
               MB::Sound.turn(*args)
-            when :big, :scope
+            when :big, :big_scope
               # (format 47: a picture as it was saved, whatever is there)
-              unless args.length == (name == :big ? 2 : 1) && args[0].is_a?(Symbol) && (name == :scope || args[1].is_a?(String) || args[1] == :typed) && (kwargs.keys - %i[color]).empty?
+              unless args.length == (name == :big ? 2 : 1) && args[0].is_a?(Symbol) && (name == :big_scope || args[1].is_a?(String) || args[1] == :typed) && (kwargs.keys - %i[color]).empty?
                 raise error(node, "#{name} in a set document takes a name#{', a text,' if name == :big} and color:")
               end
               Stage.check_color(kwargs[:color]) if kwargs[:color]

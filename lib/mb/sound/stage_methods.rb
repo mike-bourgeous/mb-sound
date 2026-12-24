@@ -10,7 +10,7 @@ module MB
     #     wire :"title/chase", 2.bars.lfo, 10        # letters after each other
     #     fx :title, ->(pic) { pic.fuzz(0.1).tear }  # a knob each: title/fuzz, title/tear
     #     turn :"title/fuzz", 1, over: 2
-    #     scope :wave, y: -25
+    #     big_scope :wave, y: -25
     #     big :title, :off
     module StageMethods
       # Puts +text+ on the stage as picture +name+, in letters that fill the
@@ -36,11 +36,11 @@ module MB
       # and knobs as for #big, without a text and +chase:+.  :off takes it
       # away.
       #
-      #     scope :wave, y: -25, color: :ok
-      def scope(name, off = nil, color: nil, **knobs)
-        return MB::Sound.live_error(ArgumentError.new("scope takes a name and options (scope :wave, y: -25); got #{off.inspect}")) unless off.nil? || off == :off
+      #     big_scope :wave, y: -25, color: :ok
+      def big_scope(name, off = nil, color: nil, **knobs)
+        return MB::Sound.live_error(ArgumentError.new("big_scope takes a name and options (big_scope :wave, y: -25); got #{off.inspect}")) unless off.nil? || off == :off
 
-        stage_picture(:scope, name, off, color, knobs)
+        stage_picture(:big_scope, name, off, color, knobs)
       end
 
       # Makes the deck +name+ of the slides in its block, or without one shows
@@ -57,32 +57,32 @@ module MB
       # went wrong prints when the show is over, never on a slide.  A slide's
       # `ui :tiles` ends the show there and opens that screen.
       #
-      #     deck :talk do
+      #     slides :talk do
       #       slide :title do
       #         big :title, 'Sample title'
       #         wire :"title/x", 4.bars.lfo, 10
       #       end
       #       slide :code do
       #         type { bg :a, C2.saw.lp4(2.hz.lfo.at(100..1500)).at(-12.db) }
-      #         scope :wave, y: -25
+      #         big_scope :wave, y: -25
       #       end
       #     end
-      #     deck :talk                # or deck :sample, which is there already
-      def deck(name, from: nil, &block)
+      #     slides :talk                # or slides :sample, which is there already
+      def slides(name, from: nil, &block)
         return Stage::Deck.new(name, &block) if block
 
-        d = Stage::Deck[name] or raise ArgumentError, "no deck is called #{name.inspect}#{GraphIO.suggest(name, Stage::Deck.all.keys | [:sample])}; deck #{name.inspect} do slide(:title) { big :title, 'Hello' } end makes one"
+        d = Stage::Deck[name] or raise ArgumentError, "no slides are called #{name.inspect}#{GraphIO.suggest(name, Stage::Deck.all.keys | [:sample])}; slides #{name.inspect} do slide(:title) { big :title, 'Hello' } end makes one"
         d.index(from) if from
         return d if Session.context&.replaying? # (a take's line: nobody is at the keys)
-        raise ArgumentError, 'deck needs a terminal to show on' unless $stdin.tty? && $stdout.tty?
-        raise ArgumentError, 'a screen is up: `ui off` first, then deck' if UI.screen || UI.tiles&.hidden?
+        raise ArgumentError, 'slides needs a terminal to show on' unless $stdin.tty? && $stdout.tty?
+        raise ArgumentError, 'a screen is up: `ui off` first, then slides' if UI.screen || UI.tiles&.hidden?
 
         show = Stage::Show.new(d, Session.current, from: from)
         begin
           after = show.run
         ensure
           said = show.log.string.lines
-          puts "\e[2mdeck #{name.inspect}, while it was up:\e[0m", said.last(20) unless said.empty?
+          puts "\e[2mdeck #{name.inspect}, while they were up:\e[0m", said.last(20) unless said.empty?
         end
         after&.call
         d

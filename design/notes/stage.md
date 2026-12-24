@@ -1,16 +1,16 @@
 # Stage: pictures in the terminal
 
 <!-- summary -->
-`big :title, 'Hello'` and `scope :wave` put large letters and a thick scope on a Session's stage (`MB::Sound::Stage`; `ui :stage`, `ui.show :typed`, `ui.show :big_scope`).  A picture is light on square dots, 2x4 a cell; only the last step, the `light_cells` kernel, knows about characters.  An element's place and how much of each effect it has are Session knobs under its name (`title/x`, `title/fuzz`), read once a picture with their cables, so turn, wire, undo, and saved sets work as for sound.  Effects (`fx :title, ->(pic) { pic.fuzz(0.1).tear }`) draw from a seed and the song's time.  With no render thread the painter moves the knobs (`Session#run_silent`).  `deck :talk` shows slides of console lines on the whole terminal (`Stage::Show`).
+`big :title, 'Hello'` and `big_scope :wave` put large letters and a thick scope on a Session's stage (`MB::Sound::Stage`; `ui :stage`, `ui.show :typed`, `ui.show :big_scope`).  A picture is light on square dots, 2x4 a cell; only the last step, the `light_cells` kernel, knows about characters.  An element's place and how much of each effect it has are Session knobs under its name (`title/x`, `title/fuzz`), read once a picture with their cables, so turn, wire, undo, and saved sets work as for sound.  Effects (`fx :title, ->(pic) { pic.fuzz(0.1).tear }`) draw from a seed and the song's time.  With no render thread the painter moves the knobs (`Session#run_silent`).  `slides :talk` shows slides of console lines on the whole terminal (`Stage::Show`).
 <!-- /summary -->
 
 ## Quick reference
 
-- Commands: `big name, text, color:, x:, y:, size:, light:, chase:` (`:typed` for the console line run last), `scope name, ...`, `:off` for either, `fx name, ->(pic) { ... }`.  Set documents hold them from format 47.
+- Commands: `big name, text, color:, x:, y:, size:, light:, chase:` (`:typed` for the console line run last), `big_scope name, ...`, `:off` for either, `fx name, ->(pic) { ... }`.  Set documents hold them from format 47.
 - `Stage::Board.of(session)`: `#elements` (a frozen Hash the painter reads without a lock), `#tick` (the knobs' time while nothing plays; returns a `Moment`), `#value(element, word)`.
 - `Stage::Painter#paint(columns, rows, moment, channels)` returns the `Picture`; `Picture#draw(grid, x:, y:)` puts it in a rectangle, as `Plot::Graph#draw` does.  Scopes read `UI::Snapshot#long_scope` (4096 samples while a pane needs `:long_scope`).
 - Kernels (`ext/mb/sound/fast_ui/light.c`, mirrors in `stage/light.rb`): `light_cells`, `light_stamp` (a letter at a fractional place), `light_trace` (a thick line), `light_fuzz`, `light_crumble`, `light_over` (the brighter of two).
-- `deck name do slide(:a, keep: false) { ... } end` (`Stage::Deck`), `deck name, from:` (`Stage::Show`; its KEYS); in a slide `type { ... }` shows and then runs its lines, `ui :tiles` ends the show there.  `deck :sample` is `stage/sample_deck.rb`.
+- `slides name do slide(:a, keep: false) { ... } end` (`Stage::Deck`), `slides name, from:` (`Stage::Show`; its KEYS); in a slide `type { ... }` shows and then runs its lines, `ui :tiles` ends the show there.  `slides :sample` is `stage/sample_deck.rb`.
 - A new effect: a method on `Effects::Chain` that adds a `Step`, a function of the same name in `Effects`, its name in `NAMES`.
 
 ## Intent
@@ -39,4 +39,4 @@ The maintainer, 2026-12-23: "using mb-sound to render the "slides" ... using the
 - Cables that listen to a track or bus (`bus(:bass)...`): they give silence outside a player's render.
 - Knob values reach the picture when rendered, a queue ahead of the speakers (about 20 to 40 ms); scopes are held back to what is heard.
 - Letters beyond ASCII.
-- For decks: notes in a second window, a check that plays every slide, a plain copy, a take that replays a show (a `deck` line in a take shows nothing), and going back to a `keep: true` slide with the sound it had.
+- For decks: notes in a second window, a check that plays every slide, a plain copy, a take that replays a show (a `slides` line in a take shows nothing), and going back to a `keep: true` slide with the sound it had.

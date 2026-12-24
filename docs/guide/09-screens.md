@@ -101,7 +101,7 @@ the back of a room.  Their places are knobs, so a title moves by the same
 big :title, 'Sample title'
 wire :"title/x", 4.bars.lfo, 20
 wire :"title/chase", 2.bars.lfo, 10
-scope :wave, y: -30
+big_scope :wave, y: -30
 ```
 
 The title sways by a fifth of the width, its letters rising one after
@@ -120,18 +120,18 @@ Slides are the same lines in a deck, for a talk or a lesson:
 
 <!-- check: quiet -->
 ```ruby
-deck :talk do
+slides :talk do
   slide(:title) { big :title, 'Sample title' }
   slide :code do
     type { bg :a, C2.saw.lp4(2.hz.lfo.at(100..1500)).at(-18.db) }
-    scope :wave, y: -25
+    big_scope :wave, y: -25
   end
 end
 ```
 
-`deck :talk` shows it on the whole terminal: Space goes forward, Left
+`slides :talk` shows it on the whole terminal: Space goes forward, Left
 back, `q` ends it.  The code types itself in large letters, then plays.
-`deck :sample` is there to try.
+`slides :sample` is there to try.
 
 ## Notes to yourself
 

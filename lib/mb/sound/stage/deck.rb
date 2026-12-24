@@ -2,7 +2,7 @@ module MB
   module Sound
     module Stage
       # Slides: named blocks of console lines, each saying all that its slide
-      # shows and plays (StageMethods#deck).  A Show puts them on the whole
+      # shows and plays (StageMethods#slides).  A Show puts them on the whole
       # terminal.
       class Deck
         # One slide: its +name+, its +block+, +keep+, true where the sound of
@@ -27,7 +27,7 @@ module MB
 
           @name = name
           @slides = Builder.new.read(block)
-          raise ArgumentError, "deck #{name.inspect} has no slides (slide(:title) { big :title, 'Hello' })" if @slides.empty?
+          raise ArgumentError, "slides #{name.inspect} has no slides (slide(:title) { big :title, 'Hello' })" if @slides.empty?
           Deck.all[name] = self
         end
 
@@ -36,10 +36,10 @@ module MB
           i = name.is_a?(Integer) ? name - 1 : @slides.index { |s| s.name == name }
           return i if i&.between?(0, @slides.length - 1)
 
-          raise ArgumentError, "deck #{@name.inspect} has no slide #{name.inspect}#{GraphIO.suggest(name, @slides.map(&:name))}"
+          raise ArgumentError, "slides #{@name.inspect} has no slide #{name.inspect}#{GraphIO.suggest(name, @slides.map(&:name))}"
         end
 
-        def inspect = "#<deck #{@name.inspect}: #{@slides.map { |s| s.name.inspect }.join(', ')}>"
+        def inspect = "#<slides #{@name.inspect}: #{@slides.map { |s| s.name.inspect }.join(', ')}>"
         alias to_s inspect
 
         def pretty_print(q) = q.text(inspect)

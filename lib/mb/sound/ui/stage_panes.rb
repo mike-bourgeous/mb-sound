@@ -24,13 +24,13 @@ module MB
           def tiny?(c) = c.w < 8 || c.h < 2
         end
 
-        # What is on the stage (`big :title, 'Hello'`, `scope :wave`; help
+        # What is on the stage (`big :title, 'Hello'`, `big_scope :wave`; help
         # :stage): Stage::Painter's picture of the Session's Board, moving also
         # while nothing plays.
         class Stage < Pane
           include PicturePane
 
-          def initialize = super(:stage, rate: 30, height: 24, width: 100, needs: [:long_scope], min_height: 2, description: 'pictures: large letters and a thick scope moved by knobs and cables (big :title, \'Hello\'; scope :wave; fx :title, ->(pic) { pic.fuzz(0.2) })')
+          def initialize = super(:stage, rate: 30, height: 24, width: 100, needs: [:long_scope], min_height: 2, description: 'pictures: large letters and a thick scope moved by knobs and cables (big :title, \'Hello\'; big_scope :wave; fx :title, ->(pic) { pic.fuzz(0.2) })')
 
           def draw(c, s, state)
             session = Session.existing

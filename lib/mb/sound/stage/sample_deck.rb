@@ -1,8 +1,8 @@
-# The deck `deck :sample` shows: one slide for each thing a slide can do.
+# The deck `slides :sample` shows: one slide for each thing a slide can do.
 # All its text is filler.
 module MB
   module Sound
-    deck :sample do
+    slides :sample do
       slide :title do
         big :title, 'Sample title'
         wire :"title/x", 4.bars.lfo, 5
@@ -11,7 +11,7 @@ module MB
 
       slide :code do
         type { bg :a, C2.saw.lp4(2.hz.lfo.at(100..1500)).at(-18.db) }
-        scope :wave, y: -25
+        big_scope :wave, y: -25
       end
 
       slide :fuzz, keep: true do

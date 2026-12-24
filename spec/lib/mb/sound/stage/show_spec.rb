@@ -89,7 +89,7 @@ RSpec.describe MB::Sound::Stage::Show do
           bg :a, 110.hz.sine.at(-20.db)
         end
       end
-      slide(:more, keep: true) { scope :wave }
+      slide(:more, keep: true) { big_scope :wave }
       slide(:quiet) { big :title, 'Quiet' }
     })
     s.go(0)
