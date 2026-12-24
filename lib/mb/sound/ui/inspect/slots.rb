@@ -106,8 +106,9 @@ module MB
           # A track's pages by section: { section => [Page, ...] }, frozen.
           # +index+ the places of each knob (#places); +second+ the row (an
           # index of the info's nodes) whose settings ENV's columns 1-4 are,
-          # or nil.
-          Table = Data.define(:pages, :index, :second) do
+          # or nil; +filter_env+ true where FILTER's columns 5-8 are a filter
+          # envelope's.
+          Table = Data.define(:pages, :index, :second, :filter_env) do
             # Section +sec+'s pages ([] for none).
             def section(sec) = pages.fetch(sec, NO_PAGES)
 
@@ -119,7 +120,7 @@ module MB
             def voice_page(v) = section(:source).index { |p| p.voice == v }
           end
 
-          EMPTY = Table.new(pages: {}.freeze, index: {}.freeze, second: nil)
+          EMPTY = Table.new(pages: {}.freeze, index: {}.freeze, second: nil, filter_env: false)
 
           # The envelope stages, by column.
           STAGES = %i[attack decay sustain release].freeze
@@ -172,7 +173,7 @@ module MB
           # out (the ones there are the next patch's).  +cutoff+: the name of
           # the instrument's declared `cutoff` (Classify.own_filters).
           def build(info, session, design_voices: nil, voice_settings: {}, part_voices: {}, params: [], instrument: nil, graph: nil, own: true, cutoff: nil)
-            pages, second = LOCK.synchronize do
+            pages, second, filter_env = LOCK.synchronize do
               all = (MEMORY[session] ||= {})[info.track] ||= { sounds: {}, playing: nil }
               if own
                 all[:playing] = [graph, instrument].freeze
@@ -182,11 +183,11 @@ module MB
                 memory = (all[:sounds][instrument] || {}).transform_values(&:dup)
               end
               b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own, cutoff)
-              [b.pages(memory), b.second]
+              [b.pages(memory), b.second, b.filter_env?]
             end
             index = {}
             pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
-            Ractor.make_shareable(Table.new(pages: pages, index: index, second: second))
+            Ractor.make_shareable(Table.new(pages: pages, index: index, second: second, filter_env: filter_env))
           end
 
           # A page's +title+ with its section's before it ("AMP ENV"; FILTER's
@@ -208,6 +209,9 @@ module MB
           class Builder
             # The row of the envelope on ENV's columns 1-4 (#env_page).
             attr_reader :second
+
+            # True if FILTER's page has a filter envelope (after #pages).
+            def filter_env? = @voices.nil? && !filter_env.nil?
 
             def initialize(info, session, design_voices, voice_settings, part_voices, params, instrument, own, cutoff)
               @info = info
