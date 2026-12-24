@@ -68,6 +68,18 @@ Function dispatchers are generated methods (`def svf__c(...) = ::MB::Sound::Fast
 
 Mirrors match the C kernels' in-place rules (`Kernels.inplace_result`: an inplace contiguous SFloat is written where it is, as `mb_ensure_inplace_sfloat` does; `Kernels.inplace_buffer` for outputs), declines (`Kernels::Arithmetic`'s type and shape checks), and return values (nil where C returns nil).  A buffer from `Numo::SFloat.new` has no memory until written: the C kernels' write pointer allocates it, while Numo's range stores raise "cannot read/write unallocated NArray", so the mirrors of the write-only kernels (`fill_range`, `copy`, `copy_range`, `cast_copy`, `complex_part`, `circular_read`, `ease_plain`, `knob_ramp`, `wet_dry`, `pan`, `matrix_mix`) call `Arithmetic.write_ready` (Numo's `#allocate`, a no-op on a buffer with memory) after their checks.  Kernel state that C consumes is part of the check state (the tone kernel's pending clean reset target, `@sync_reset`).
 
+### Bad numbers
+
+A NaN or an infinity in a node's input must not stay in the node.  A kernel takes a carried value that isn't finite as 0 where it reads its state at the start of a buffer: `mb_finite`, `mb_finite_entry`, `mb_finite_state` (`mb_ext_helpers.h`), `MB::Sound::Finite` in the mirrors.  Finite values pass bit for bit, and the per-sample loops don't change.  The rest of the buffer after the bad sample may still be bad.
+
+- Smoothers start again settled on their input (a cutoff gliding up from 0 would be a second accident).
+- A loop writes 0 to its delay line in place of a bad number (`mb_finitef`), which would come around again: `FastLoop`'s rings and histories, `FastDelay.network`, the reverb's lines.
+- The SVF, four-poles, phasers, and frequency shifters also flush such states on their 800-sample grid (filters.md, "Denormal flushing"), within a buffer.
+- Nodes whose Ruby arithmetic raises on such a number (`Float#floor`, a table index) read their input through `Finite.clean`: `SpeakerCone`, `SignalEvents::Detector`, the four-pole's tuning tables.
+- A mirror that runs a loop one sample at a time (`Plan::Loop`'s) lets go of a bad number a sample later instead of at the next buffer, so `:check` mode can report a mismatch there after one.
+
+The graph sweep gives every node class one NaN and one infinity (testing.md).  What a track, bus, or master chain that makes them plays, and what is said: arrangement.md, "Bad numbers in a track".
+
 ### Check mode
 
 Check mode is generic: arguments are deep-copied (`Kernels.deep_copy`: NArrays keeping inplace and frozen flags, Arrays, Hashes, Strings; objects with `#kernel_copy`/`#kernel_state`, like DelayLine and Plot::Raster, copy and compare themselves; identity within the arguments is kept), the mirror runs first on the copies, then C on the originals, and results, every array argument, and the state are compared by value (NaN equals NaN; a zero's sign isn't compared, which the feedback loop check accepts; complex scalars compare within a tolerance part by part).  Frozen buffers are shared with the mirror's half instead of copied, since they can't change during a check and copies hide their identity from caches keyed on frozen buffers.  A copy of a fresh (unallocated) buffer zero-fills the caller's first, so a partial write compares defined values.  A kernel called inside another kernel's check runs the half in progress (`Kernels.nested` counts these: compared through the outer kernel).

@@ -402,7 +402,10 @@ module MB
             x0 = out[idx]
             f0 = cutoff[idx]
             f0 = DYNAMIC_MIN_CUTOFF unless f0 >= DYNAMIC_MIN_CUTOFF
-            set_parameters(@filter_type, @sample_rate, f0, db_gain: @db_gain, quality: quality[idx])
+            f0 = @f0_max if f0 > @f0_max
+            q = quality[idx]
+            q = 1e-10 unless q >= 1e-10 # (NaN too, as C's fmax)
+            set_parameters(@filter_type, @sample_rate, f0, db_gain: @db_gain, quality: q)
             y0 = Kernels.biquad(@b0, @b1, @b2, @a1, @a2, x0, x1, x2, y1, y2)
             out[idx] = y0
             y2 = y1
