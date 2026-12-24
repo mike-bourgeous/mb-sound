@@ -256,6 +256,10 @@ module MB
           set
         end
 
+        # True if it has live cables of its own (not the voices': see
+        # #cable_branches), on or off.
+        def cables_itself? = !@broadcast.nil?
+
         # True if it has cables of its own and was read up to +frame+.
         def cables_read_to?(frame)
           !@broadcast.nil? && !@next_frame.nil? && @next_frame >= frame

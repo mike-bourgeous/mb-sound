@@ -870,6 +870,7 @@ module MB
           @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
           @step_position = nil
           @step_value = nil # (a stepped knob's value from that move: Spec#stepped_value's +from+)
+          @spent_moves = nil # (Moves that landed: #controller_move uses them again)
           @picked_up = false
           @cc_position = nil
           @cc_source = nil # (the control the last controller move came from: Move#cc)
@@ -899,7 +900,6 @@ module MB
           @taken = nil # (the last value every node took: #put_back)
           @paced_at = nil # (the frame a moving knob's paced settings last took: #in_pace)
           @awake = true # (see #wake; its first span puts its number into its plan state)
-          @walk_order = 0
         end
 
         # True for a knob a live graph read before it was defined
@@ -1261,21 +1261,36 @@ module MB
 
           @delivered = v
           x = delivered_value(v)
-          list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
+          # (node, name, node, name, ...: a moving knob comes here every block)
+          list = []
+          @lock.synchronize { @deliveries.each { |node, name| list << node << name } }
           list = in_pace(list, moving)
           refused = false
-          list.each { |node, name| refused = true if takes_list?(node, name) && !deliver_one(node, name, x) }
+          i = 0
+          while i < list.length
+            node = list[i]
+            name = list[i + 1]
+            i += 2
+            refused = true if takes_list?(node, name) && !deliver_one(node, name, x)
+          end
           return @taken = v unless refused
           put_back(@taken || @cell&.written)
         end
 
         # Those of +list+ (#deliver) that take a value on this block.
         private def in_pace(list, moving)
-          return list.tap { @paced_at = nil } if moving.nil?
-          due = list.reject { |node, name|
-            pace = node.respond_to?(:declared) ? node.declared[name]&.pace : nil
-            pace && @paced_at && moving - @paced_at < pace * @sample_rate
-          }
+          if moving.nil?
+            @paced_at = nil
+            return list
+          end
+          due = list
+          if @paced_at
+            due = []
+            list.each_slice(2) { |node, name|
+              pace = node.respond_to?(:declared) ? node.declared[name]&.pace : nil
+              due << node << name unless pace && moving - @paced_at < pace * @sample_rate
+            }
+          end
           # (one that waits has yet to take where the knob lands)
           due.length == list.length ? @paced_at = moving : @delivered = nil
           due
@@ -1379,9 +1394,9 @@ module MB
         # block at 1,000 cells: live knobs M5, spike 1).
         def awake? = @awake
 
-        # The knob's place in its Session's walk (Session::Knobs; the render
-        # thread's).
-        attr_accessor :walk_order
+        # The knob's place in its Session's walk (Session::Knobs): the knobs
+        # move in the order they were made.
+        def walk_order = @serial
 
         # True if the knob sleeps though it doesn't rest: something changed
         # it without waking it (Session::Knobs.walk = :check).
@@ -1980,7 +1995,9 @@ module MB
         # Starts +seg+ (from the pending list) on its frame.
         def begin_segment(seg)
           if seg.is_a?(Move)
-            seg = move_segment(seg)
+            mv = seg
+            seg = move_segment(mv)
+            (@spent_moves ||= []) << mv if @spent_moves.nil? || @spent_moves.length < 64
             return if seg.nil?
           end
 
@@ -2119,7 +2136,13 @@ module MB
         def controller_move(frame, position, delta: nil, takeover: nil, source: nil)
           @lock.synchronize {
             f = frame < @next_frame ? @next_frame : frame
-            mv = Move.new(f, position&.to_f, source, delta, takeover)
+            # (one that landed, used again: a hand on a slider makes hundreds a second)
+            mv = @spent_moves&.pop || Move.new
+            mv.start = f
+            mv.position = position&.to_f
+            mv.cc = source
+            mv.delta = delta
+            mv.takeover = takeover
             idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
             @pending.insert(idx, mv)
             wake

@@ -519,7 +519,7 @@ module MB
               had = @dropped_sends[full]
               had&.restart(0.0)
               k = had || GraphNode::Knob.new(full, 0.0, session: self, sample_rate: output_open? ? sample_rate : 48000, frame: @frame, range: SEND_RANGE, curve: :send)
-              @knob_lock.synchronize { @knobs[full] = k; @knob_generation += 1 }
+              @knob_lock.synchronize { change_walk(k) { @knobs[full] = k } }
             end
             @send_knobs << k unless @send_knobs.any? { |x| x.equal?(k) }
             k
@@ -544,8 +544,7 @@ module MB
             @knob_lock.synchronize { list.each { |k|
               next unless k.cc.nil? && @knobs[k.name].equal?(k)
 
-              @knobs.delete(k.name)
-              @knob_generation += 1
+              change_walk(k) { @knobs.delete(k.name) }
               @dropped_sends[k.name] = k
             } }
           }
