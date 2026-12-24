@@ -711,12 +711,22 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       play_silent = ->(r) { 60.times { r.outputs.each { |c| c.sample(800) } } }
       expect(owner.(b).shimmer_nodes.length).to eq(8) # (two inputs, two shifts, a shifter and a delay each)
       expect(owner.(b).carry_fits?(owner.(a))).to be(true)
-      expect(owner.(b).carry_fits?(owner.(0.constant.stereo.reverb(:hall)))).to be(false)
+      # (a shimmer added keeps the tail; one taken away starts over)
+      plain = -> { 220.hz.at(0.1).stereo.reverb(:hall) }
+      expect(owner.(plain.()).carry_fits?(owner.(a))).to be(false)
+      ringing = plain.()
+      60.times { play.(ringing) }
+      added = rev.()
+      expect(owner.(added).carry_fits?(owner.(ringing))).to be(true)
+      owner.(added).carry_adopt(owner.(ringing))
+      expect(owner.(added).network.position).to eq(48_000)
       play_silent.(b) # (its input at the old one's place)
       owner.(b).carry_adopt(owner.(a))
       play.(b).zip(play.(steady)).each { |x, y| expect((x - y).abs.max).to be < 1e-5 }
       code = '220.hz.saw.reverb(:shimmer, shimmer: 0.7, shimmer_mode: :spectral)'
       expect(MB::Sound.instance_eval(code).to_ruby.strip).to end_with(code)
+      expect { 0.constant.reverb(:shimmer, shimmer_mode: :spectral, shimmer_pitch: 30) }.to raise_error(ArgumentError, /24 semitones/)
+      expect(0.constant.reverb(:shimmer, shimmer_mode: :spectral, shimmer_pitch: 19).shimmer_nodes.length).to eq(2) # (38 is past the shifter: one copy)
       expect { 0.constant.reverb(:shimmer, shimmer_mode: :tape) }.to raise_error(ArgumentError, /shimmer mode/)
     end
   end

@@ -826,7 +826,11 @@ module MB
         #               at +:shimmer:+ and +:shimmer:+ squared (0.7 is a
         #               full shimmer).  No buzz, nothing folds over, and
         #               it can't build up; it costs about twice as
-        #               much.
+        #               much.  The pitch goes to 24 semitones either way,
+        #               and past 12 there is only the first copy.  The
+        #               late copies count as input: +:gate:+ and
+        #               +:duck:+ hold 0.67 s longer, and a freeze leaves
+        #               out the copies still on their way.
         # +:freeze:+ - 0..1: 1 mutes the input and holds the tail (loop gain
         #              1, damping and highpass bypassed).
         # After the network (on the wet sound, keyed by the input's peak):
@@ -1159,7 +1163,10 @@ module MB
           ip = old.instance_variable_get(:@padded_inputs)
           a.config == b.config && old.input_cuts.length == @input_cuts.length && ip&.length == @padded_inputs&.length &&
             old.predelays.length == @predelays.length && old.predelays.zip(@predelays).all? { |x, y| y.carry_fits?(x) } &&
-            old.shimmer_nodes.length == @shimmer_nodes.length && old.shimmer_nodes.zip(@shimmer_nodes).all? { |x, y| y.carry_fits?(x) }
+            # (a shimmer added to a reverb without one starts its shifters
+            # fresh and keeps the tail)
+            (old.shimmer_nodes.empty? || (old.shimmer_nodes.length == @shimmer_nodes.length &&
+              old.shimmer_nodes.zip(@shimmer_nodes).all? { |x, y| y.carry_fits?(x) }))
         end
 
         # Takes over reverb +old+'s network state (its kernel object: lines,
@@ -1175,7 +1182,7 @@ module MB
             NodeTraits.swap_contents(@padded_inputs[0].ended, op[0].ended)
           end
           @predelays.zip(old.predelays).each { |a, b| a.carry_adopt(b) }
-          @shimmer_nodes.zip(old.shimmer_nodes).each { |a, b| a.carry_adopt(b) }
+          @shimmer_nodes.zip(old.shimmer_nodes).each { |a, b| a.carry_adopt(b) } unless old.shimmer_nodes.empty?
           # (the filters hold only their state: the cutoff is each wrapper's input)
           @input_cuts.zip(old.input_cuts).each { |a, b| NodeTraits.swap_ivars(a, b, CUT_ADOPT_IVARS) }
         end
@@ -1537,6 +1544,9 @@ module MB
         # at levels +amount+ (a number or node) and its square.
         def spectral_shimmer(nodes, amount, semitones)
           semitones = GraphNode.build_setting(semitones).to_f
+          if semitones.abs > PitchShifter::LIMIT
+            raise ArgumentError, "Reverb shimmer_pitch: goes to #{PitchShifter::LIMIT.round} semitones either way with shimmer_mode: :spectral (got #{semitones})"
+          end
           if amount.respond_to?(:sample)
             @shimmer_amount = amount.get_sampler
             check_rate(@shimmer_amount, 'shimmer')
