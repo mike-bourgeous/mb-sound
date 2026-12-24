@@ -18,9 +18,9 @@ module MB
           # What a lane of one shape gives a lane of another: +pairs+ and
           # +adopts+ (see Plan) and +synths+, as places in the lanes' lists,
           # and the counts of Plan for the lane.
-          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left) do
+          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left, :changed) do
             # True if a lane goes on whole as the other.
-            def whole? = stateful == pairs.length + adopts.length && uncarried == 0 && left == 0
+            def whole? = stateful == pairs.length + adopts.length && uncarried == 0 && left == 0 && changed == 0
           end
 
           # The new Synth.
@@ -96,6 +96,7 @@ module MB
               out[:matched] += m.pairs.length + m.adopts.length
               out[:uncarried] += m.uncarried + unfit
               out[:left] += m.left
+              out[:changed] += m.changed
             }
             # (voices there is no room for: spilled, as stolen ones are)
             out[:left] += a.lanes.length.times.count { |i| !map.key?(i) && sounds?(a, i) }
@@ -179,10 +180,11 @@ module MB
             at = ->(list) { list.map { |o, n| [x[o.__id__], y[n.__id__]].freeze }.freeze }
             adopts, pairs = mine.partition { |_, n| Carry.adopt?(n) }
             own = to.select { |n| to_own[n.__id__] }
+            left, changed = from.select { |o| from_own[o.__id__] && !found.taken[o.__id__] && Carry.leaves?(o) }.partition { |o| Carry.rings_on?(o) }
             Match.new(
               pairs: at.(pairs), adopts: at.(adopts), synths: at.(found.synths.select { |o, n| from_own[o.__id__] && to_own[n.__id__] }),
               stateful: own.count { |n| Carry.stateful?(n) }, uncarried: own.count { |n| Carry.uncarried?(n) },
-              left: from.count { |o| from_own[o.__id__] && !found.taken[o.__id__] && Carry.leaves?(o) }
+              left: left.length, changed: changed.length
             )
           end
         end

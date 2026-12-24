@@ -56,19 +56,23 @@ module MB
         # graph's nodes with running state no new node took (an effect the
         # rebuild took out or replaced: a track's `fx` swap, library-2), so
         # the swap spills them (they ring out) rather than cut them off.
+        # +changed+ counts those that were part of a voice and keep no long
+        # memory (an oscillator taken out of the line): the voices play on in
+        # the new graph, so the two crossfade.  +outside+ counts the new
+        # graph's nodes that start fresh though no voice holds them.
         #
         # +voices+ are the Voices of synths whose lanes don't go by number:
         # which of their pairs carry is known only where the swap lands
         # (#landed, which puts them with the others and +lanes+, { new Synth
         # => { old lane => new lane } }, in the Plan it returns).
-        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :old_input, :sleepers, :voices, :lanes) do
+        Plan = Data.define(:pairs, :adopts, :unfit, :synths, :stateful, :matched, :uncarried, :left, :changed, :outside, :old_input, :sleepers, :voices, :lanes) do
           # The Plan as the notes that sound now have it; on the swap frame.
           def landed
             return self if voices.empty?
 
             out = {
               pairs: pairs.dup, adopts: adopts.dup, unfit: unfit.dup, synths: synths.dup, stateful: stateful, matched: matched,
-              uncarried: uncarried, left: left, voices: [].freeze, lanes: {}.compare_by_identity
+              uncarried: uncarried, left: left, changed: changed, voices: [].freeze, lanes: {}.compare_by_identity
             }
             voices.each { |v| v.land(out) }
             with(**out)
@@ -77,7 +81,13 @@ module MB
           # True if every stateful node of the new graph has a partner,
           # none holds uncarried memory, and every old node with state was
           # taken (the swap can cut instead of crossfading or spilling).
-          def full? = matched == stateful && uncarried == 0 && left == 0 && voices.all?(&:full?)
+          def full? = matched == stateful && uncarried == 0 && left == 0 && changed == 0 && voices.all?(&:full?)
+
+          # True if only what the voices hold differs: they hand over inside
+          # their Synths (Carry.hand_over), and what follows them goes on
+          # uncut, echoes and all.  (Crossfading the graphs whole, the old
+          # one faded out without its delay lines, which had moved: a step.)
+          def voices_alone? = !full? && outside == 0 && uncarried == 0 && left == 0 && !synths.empty?
 
           def to_s
             "#{matched}/#{stateful} stateful nodes, #{synths.length} synth#{'s' unless synths.length == 1}" \
@@ -91,10 +101,11 @@ module MB
         NOTES_KEEP = %i[@generation @frames_read @tail @grid_end @grid_generation @smooth_generation].freeze
 
         class << self
-          # Whether a synth with another number of voices takes over the
-          # notes of the one it replaces (Voices; true unless
-          # MB_SOUND_CARRY_COUNTS=0, which has the notes as they were before
-          # m7-handover-1).
+          # Whether a line typed again with other counts goes on without a
+          # stuck note or a click (true unless MB_SOUND_CARRY_COUNTS=0, which
+          # has it as it was before m7-handover-1): the notes of a synth with
+          # another number of voices (Voices), and new oscillators that
+          # start as new (.notes_side?).
           attr_accessor :counts
         end
         self.counts = ENV['MB_SOUND_CARRY_COUNTS'] != '0'
@@ -149,6 +160,11 @@ module MB
           stateful = rest.select { |x| stateful?(x) }
           in_all = stateful.to_h { |x| [x.__id__, true] }
 
+          in_voice = {}
+          m.synths.each { |_, n| n.lane_graphs.each { |g| g.each { |x| in_voice[x.__id__] = true } } }
+          paired = pairs.to_h { |_, x| [x.__id__, true] }
+          outside = stateful.count { |x| !paired[x.__id__] && !in_voice[x.__id__] }
+
           # Old sleepers (Synths, drum voices) catch their random streams up
           # before their nodes' states are copied (NodeTraits' +random+
           # trait: a sleeping voice's noise is behind until it wakes)
@@ -163,17 +179,27 @@ module MB
 
           # Old nodes with state that nothing in the new graph took (their
           # sound would end on the swap: spilled instead)
-          left = old_all.count { |x| !m.taken[x.__id__] && !m.own[x.__id__] && leaves?(x) }
+          gone = old_all.select { |x| !m.taken[x.__id__] && !m.own[x.__id__] && leaves?(x) }
+          unless gone.empty?
+            inside = old_all.grep(Synth).each_with_object({}) { |s, ids| s.lane_graphs.each { |g| g.each { |x| ids[x.__id__] = true } } }
+            changed, gone = gone.partition { |x| inside[x.__id__] && !rings_on?(x) }
+          end
 
           Plan.new(pairs: pairs.freeze, adopts: adopts.freeze, unfit: unfit.freeze, synths: m.synths.freeze, stateful: stateful.length,
                    matched: (pairs + adopts + unfit).count { |_, x| in_all[x.__id__] },
-                   uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: left, old_input: old_input, sleepers: sleepers.freeze,
+                   uncarried: rest.count { |x| uncarried?(x) } + unfit.length, left: gone.length, changed: changed ? changed.length : 0, outside: counts? ? outside : 1, old_input: old_input, sleepers: sleepers.freeze,
                    voices: m.voices.freeze, lanes: nil)
         end
 
         # True if old node +node+ has something to ring out with, should no new
         # one take its state.
         def leaves?(node) = (stateful?(node) || uncarried?(node)) && !notes_side?(node)
+
+        # True for a node of a voice that rings on by itself once the voice is
+        # silent (a delay, a reverb), not only as long as its note does.
+        def rings_on?(node) = !counts? || NodeTraits.of(node).memory == :long || uncarried?(node)
+
+        def counts? = Carry.counts
 
         # Every node of graph +roots+, once, with the owners of multi-output
         # nodes' outputs (a crossover's bands read their owner's input as
@@ -206,9 +232,11 @@ module MB
         end
 
         # True for a voice's note-following nodes (Notes nodes, note
-        # envelopes, note frequencies).
+        # envelopes, note frequencies), not its oscillators: a new one
+        # starts as new (`v.hz.saw`, a Notes::KeyedTone, took the state of the
+        # voice's first, so nothing seemed new and the handover cut: a click).
         def notes_side?(node)
-          node.class.name.to_s.start_with?('MB::Sound::Notes::')
+          node.class.name.to_s.start_with?('MB::Sound::Notes::') && !(counts? && node.is_a?(Tone))
         end
 
         # True if +node+ keeps running state that carries through its plan
@@ -266,6 +294,15 @@ module MB
           # old one this one's fresh state; NodeTraits' +carry+)
           adopts.each { |o, n| n.carry_adopt(o) }
           count + plan.adopts.length
+        end
+
+        # On the swap frame, after .apply for a Plan whose #voices_alone?: each
+        # Synth of the new graph plays the one it replaces under its own
+        # voices, fading over +seconds+ (Synth#hand_over).
+        def hand_over(plan, seconds)
+          held = {}
+          plan.synths.each { |o, _| o.lane_graphs.each { |g| g.each { |x| held[x.__id__] = true if x.is_a?(Synth) } } }
+          plan.synths.each { |o, n| n.hand_over(o, seconds) unless held[o.__id__] }
         end
 
         # The source at the root of MIDI stream +stream+ (through transforms

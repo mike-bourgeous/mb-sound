@@ -106,9 +106,20 @@ module MB
               @seen[x.__id__] = true
               @pairs << [partner, x]
             end
+            tones(olds, news) if Carry.counts?
           end
 
           private
+
+          # An oscillator of voice +olds+ that has no partner (the line has it
+          # in another place: `v.hz.saw` became `v.hz.saw + ...`) goes on as the
+          # first new one of its wave: one each, so one added starts as new.
+          def tones(olds, news)
+            kind = ->(x) { [x.class, x.wave_type] }
+            free = olds.select { |x| x.is_a?(Tone) && !@taken[x.__id__] }.group_by(&kind)
+            return if free.empty?
+            news.each { |x| (o = !@seen[x.__id__] && x.is_a?(Tone) && free[kind.(x)]&.shift) && pair(o, x) }
+          end
 
           def carries?(x) = Carry.stateful?(x) || x.is_a?(Synth)
 
