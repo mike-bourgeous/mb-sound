@@ -24,6 +24,12 @@ module MB
         # Findings said at the prompt; the rest are counted.
         SHOWN = 8
 
+        # What a finding about the whole load is about.
+        LOAD = 'the load'
+
+        # What a load tells of a track whose patch raised: the track, and why.
+        PATCH = /\APatchError: track (:\S+): the patch raised [\w:]+: (.*)\z/
+
         # One thing that comes back otherwise: +about+ is the name it is
         # known by (a track, a knob, ...), +text+ says what, and +line+ is what
         # to type after loading, or nil.
@@ -70,10 +76,12 @@ module MB
             begin
               told = []
               loading(told) { GraphIO.load(path, session: session) }
+              told = plainly(told)
               list = Compare.new(held, Session::Holdings.of(session)).findings
               told + list.reject { |f| said.include?(f.about) } # (what the load says is why the rest is gone)
             rescue StandardError, ScriptError => e
-              [*told, unloadable(path, e.message.strip)]
+              told = plainly(told)
+              [unloadable(path, e.message.strip, told.map(&:about)), *told]
             ensure
               session.close
             end
@@ -104,11 +112,33 @@ module MB
 
           private
 
-          # What to say of the document at +path+, whose load raised +message+.
-          def unloadable(path, message)
+          # What to say of the document at +path+, whose load raised +message+,
+          # the tracks +lost+ (as :"names" inspected) being the reason if it
+          # says one of them isn't there.
+          def unloadable(path, message, lost)
             what = message.sub(/\A(\(graph document\)|#{Regexp.escape(path)}):(\d+): /) { "line #{$2}: " }
+            if (track = lost.find { |t| what.end_with?("(no track #{t})") })
+              return Finding.new(about: LOAD, text: "it doesn't load at all, for want of track #{track}", line: nil)
+            end
+
             rack = what[/\brack (:\S+) isn't defined here/, 1]
-            Finding.new(about: '', text: "it doesn't load: #{what}#{"; `save #{rack}, rack(#{rack})` saves that rack beside it, and it loads" if rack}")
+            Finding.new(about: LOAD, text: "it doesn't load: #{what}#{"; `save #{rack}, rack(#{rack})` saves that rack beside it, and it loads" if rack}")
+          end
+
+          # What a load told (+told+), for one who saved and didn't load: a track
+          # whose sound can't be made again by its name and why, and not the
+          # scenes that miss it.
+          def plainly(told)
+            lost = []
+            list = told.map { |f|
+              track, why = f.text.match(PATCH)&.captures
+              next f if track.nil?
+
+              lost << track
+              why = why.delete_prefix("#{track.delete_prefix(':')}: ").sub(/ \((?:a node named in its code|built from) .*/, '')
+              Finding.new(about: track, text: "track #{track} is lost: its sound can't be made again from what was saved (#{why})")
+            }
+            list.reject { |f| lost.any? { |t| f.text.include?(" names #{t}, which isn't a track") } }
           end
 
           # Runs the block (a load), adding the mistakes it tells to +told+: a
@@ -205,7 +235,10 @@ module MB
             lines = news.first(SHOWN).map { |f| "  #{f}" }
             more = @findings.length - lines.length
             lines << "  and #{more} more" if more > 0
-            warn "#{@name} is saved, but loading it won't bring everything back:\n#{lines.join("\n")}\n" \
+            lost = @findings.filter_map { |f| f.about if f.text.include?(' is lost: ') }.uniq
+            but = @findings.any? { |f| f.about == LOAD } ? "the file won't load" : "loading it won't bring everything back"
+            rest = "  `save! #{@name.inspect}, set, without: #{lost.length == 1 ? lost[0] : "[#{lost.join(', ')}]"}` saves the rest so that it loads.\n" unless lost.empty?
+            warn "#{@name} is saved, but #{but}:\n#{lines.join("\n")}\n#{rest}" \
                  '  It all plays on here, and `take.save` keeps a script that makes it again.'
           end
         end

@@ -120,15 +120,14 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     expect(found).to include(/lead\/nothing/)
   end
 
-  it "says why a track is lost first, and not each of its numbers" do
+  it "says why a track is lost in plain words, and not each of its numbers or scenes" do
     MB::Sound.live = true
     broken = ->(text) { text.sub('.softclip *', '.softclipp *') }
-    found = read_back(set, &broken)
-    expect([found.first, found.last]).to match([/softclipp/, /\Ait doesn't load: line \d+: playing .*no track :bass/])
+    lost = /\Atrack :bass is lost: its sound can't be made again from what was saved \(.*softclipp isn't a graph method/
+    expect(read_back(set, &broken)).to match(["it doesn't load at all, for want of track :bass", lost])
     found = read_back(set) { |text| broken.(text).sub(/^playing.*\n/, '') }
-    expect(found[0]).to match(/softclipp/)
-    expect(found).to include("track :bass doesn't come back")
-    expect(found.grep(%r{:"bass/})).to eq([])
+    expect(found[0]).to match(lost)
+    expect(found.join).not_to match(%r{:"bass/|PatchError|fix the track})
   ensure
     MB::Sound.live = false
   end
@@ -249,6 +248,18 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       said = -> { described_class.check(:gig, path, s).wait }
       expect(&said).to output(/\Agig is saved, but loading it won't bring everything back:\n  snapshot :one doesn't come back\n  .*take\.save/).to_stderr
       expect(&said).to output(/\Agig is saved; 1 thing still won't come back, as said at the last save\n\z/).to_stderr
+    end
+
+    it 'says that the file won\'t load, and how to save the rest' do
+      s = session(realtime: true)
+      run(s, "track(:a, seq(C4).loop) { |c| c.tone.saw.softclip }\ntrack :b, 0.1.constant\nbg :a")
+      path = saved(s)
+      File.write(path, File.read(path).sub('.softclip', '.softclipp').sub(/^playing.*$/, 'playing :a'))
+      expect { described_class.check(:gig, path, s).wait }.to output(
+        /\Agig is saved, but the file won't load:\n  it doesn't load at all, for want of track :a\n  track :a is lost: .*\n  `save! :gig, set, without: :a` saves the rest so that it loads\.\n/
+      ).to_stderr
+      run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement, without: :a) }
+      expect { described_class.check(:gig, path, s, without: [:a]).wait }.not_to output.to_stderr
     end
 
     it 'ends a check still running when another save comes' do
