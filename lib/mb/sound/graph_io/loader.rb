@@ -1276,7 +1276,7 @@ module MB
           return false unless p.to_s.include?('/')
           c = @session.container?(Session::Name[p].owner.to_sym)
           return false unless c&.legacy? && c.gone?(p)
-          c.not_placed!(p, value.is_a?(Numeric) ? GraphNode::Knob.number(value) : (value.is_a?(String) ? value : 'line'))
+          c.not_placed!(p, value.is_a?(Numeric) ? GraphNode::Knob.number(value) : (value.is_a?(String) ? value : 'line'), (value if value.is_a?(Numeric)))
           true
         end
 
