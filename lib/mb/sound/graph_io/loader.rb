@@ -1139,10 +1139,17 @@ module MB
                   when :link then args + kwargs.keys
                   else return false
                   end
-          gone = paths.select { |p| (p.is_a?(Symbol) || p.is_a?(String)) && Session::Name[p.to_sym].send_to && !@session.send_name?(Session::Name[p.to_sym].parts.first.to_sym) }
+          gone = paths.select { |p|
+            next unless (p.is_a?(Symbol) || p.is_a?(String)) && Session::Name[p.to_sym].send_to
+
+            # (or a track, or a knob, someone gave such a name)
+            first = Session::Name[p.to_sym].parts.first.to_sym
+            !@session.send_name?(first) && !@session.knob_named(first) && @session.names.kind(first).nil?
+          }
           return false if gone.empty?
 
           $stdout.puts("#{@label}: left out `#{name} #{gone.map(&:inspect).join(', ')}`: there is no such send")
+          return true if name == :link && gone.include?(args.first)
           args.reject! { |p| gone.include?(p) } if name == :link
           kwargs.reject! { |p, _| gone.include?(p) } if name == :link
           name != :link || (args.length < 2 && kwargs.empty?)

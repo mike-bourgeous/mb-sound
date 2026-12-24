@@ -105,6 +105,47 @@ RSpec.describe('sends and buses in a saved set', :aggregate_failures) do
     expect(dump(s)).to match(/^bus :nu, to: :master$/) # (it stays, passing sound on; unbus :nu takes it out)
   end
 
+  # (`>` is only a send where there is that send)
+  it "keeps a track and a knob someone gave a name with a >" do
+    s = empty
+    run(s) do
+      knob :'a>b', 3.0, range: 0..10
+      track(:'t>u', seq(MB::Sound::C3).n4.loop) { |c| c.tone.sine.lp4(knob(:'a>b') * 100 + 200) * c.amp_env }
+      turn :'t>u/lp4/resonance', 0.4
+      assign :'t>u/lp4/resonance', cc: 9
+      knob :'dark>bright', 0.5, range: 0..1
+      link :'dark>bright', 't>u/level' => 0.1..0.8
+      bg :'t>u', on: :now
+    end
+    s.process_buffer
+    text = dump(s)
+    expect(text).to match(/^track.*:"t>u"/).and match(/^knob :"a>b"/).and match(/^assign/).and match(/^link :"dark>bright"/)
+    l = nil
+    expect { l = load(text) }.not_to output(/left out/).to_stdout
+    expect([l.knob_named(:'a>b').value, l.knob_named(:'t>u/lp4/resonance').value]).to match([3.0, be_within(1e-6).of(0.4)])
+  end
+
+  it 'keeps the knob of a send left out that a track kept reads' do
+    s = session
+    run(s) { track(:r, seq(MB::Sound::C3).n4.loop) { |c| c.tone.sine * knob(:'k>verb') * c.amp_env } }
+    s.process_buffer
+    text = nil
+    expect { text = dump(s, without: :k) }.to output(/k>verb.*isn't in the set/).to_stderr
+    expect(text).to match(/^knob :"k>verb"/)
+    expect(load(text).arrangement.tracks.keys).to eq(%i[o r])
+  end
+
+  it "leaves a removed track's send out of a section, and a whole link that one led" do
+    s = session
+    run(s) { section :a, 4, 'k>verb': 0.3; untrack :k }
+    s.process_buffer
+    text = dump(s)
+    expect(text).to match(/section :a/)
+    expect(text).not_to match(/k>verb/)
+    expect(load(text).arrangement.tracks.keys).to eq([:o])
+    expect { load("#{text}\nlink :\"k>verb\", \"o/level\" => 0.1..0.8\n") }.to output(/left out `link/).to_stdout
+  end
+
   # (a take from before format 44: its `controls.columns` line has the names
   # of then)
   it "turns the number an old name on a keyboard's column was for" do
