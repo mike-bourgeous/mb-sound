@@ -927,7 +927,7 @@ module MB
           # (nobody hears the name yet: in place before it starts; else with
           # the new sound, after its change)
           routing = (apply_route(routing); nil) if routing && !route_heard?(name)
-          knobs_read_by(input, found) if @wire_taps
+          knob_readers_of(input, found) if @wire_taps
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
 

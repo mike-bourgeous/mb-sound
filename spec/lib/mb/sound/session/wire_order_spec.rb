@@ -95,6 +95,31 @@ RSpec.describe(MB::Sound::Session::WireOrder, :aggregate_failures) do
     end
   end
 
+  # (a map keyed by the graphs compared a bus's chain by its fields, which move
+  # every block: each order went through its graph again, between two blocks)
+  it 'goes through a graph once for the knobs it reads, however often the order is made' do
+    s = set_up
+    run(s) {
+      bus(:verb) { |x| x.lp4(3000).delay(0.1) }
+      feed :lead, :verb, 0.5
+      wire :"lead/lp4/cutoff", bus(:k).mono.abs, 4.oct
+    }
+    play(s, 0.1)
+    kept = s.send(:playing_graphs).each_slice(2).map { |_, g| g.knob_readers }
+    expect(kept.length).to eq(3)
+    expect(kept).to all(be_an(Array))
+    made = 0
+    allow(s).to receive(:make_wire_order).and_wrap_original { |m, *a| made += 1; m.call(*a) }
+    3.times do
+      run(s) { mute :"lead/lp4/cutoff/abs" }
+      play(s, 0.05)
+      run(s) { unmute :"lead/lp4/cutoff/abs" }
+      play(s, 0.05)
+    end
+    expect(made).to be >= 6
+    expect(s.send(:playing_graphs).each_slice(2).map { |_, g| g.knob_readers }.zip(kept)).to all(satisfy { |a, b| a.equal?(b) })
+  end
+
   it 'lands at a bar, and undo leaves nothing of it' do
     at_both_sizes { |z|
       s = set_up(size: z)

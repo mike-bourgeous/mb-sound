@@ -74,6 +74,7 @@ module MB
           :recipe, # (a slot content's recorded `slot` call; see GraphNode::Slot)
           :instance, # (a rack instance slot's content: the Rack applied; see Session::Slots)
           :ring, # (seconds the chains this one replaces by spill-over ring at most, nil for MAX_TAIL_SECONDS; slot swaps' ring:, racks-r3-2)
+          :knob_readers, # (a reader of each knob its nodes read, or nil; see WireOrder#knob_readers_of)
           :max_tail, # (seconds this chain's spill-over tail rings at most, nil for MAX_TAIL_SECONDS; see Handover.start)
           keyword_init: true
         ) do
@@ -116,6 +117,11 @@ module MB
           # The nodes at the chain's output, as a player's input gives its
           # graph's (UI::Inspect.roots).
           def nodes = chain.nodes || []
+
+          def knob_readers = chain.knob_readers
+          def knob_readers=(list)
+            chain.knob_readers = list
+          end
 
           def graph(include_tees: true)
             nodes = chain.nodes
@@ -416,7 +422,9 @@ module MB
 
           with_render_lock { listen_to_held(chain.nodes.uniq) } if Container::Run.enabled
           chain.timeline_nodes = chain.nodes.uniq.flat_map { |n| [n, *n.graph] }.grep(Sequence::TimelineNode).uniq
-          read_by_name(graph_nodes(chain.nodes.uniq).uniq(&:__id__), chain.container&.name)
+          found = graph_nodes(chain.nodes.uniq).uniq(&:__id__)
+          read_by_name(found, chain.container&.name)
+          knob_readers_of(chain, found) if @wire_taps
           bind_bus_taps(chain.nodes, :master) if label == 'master' # readers of buses and players (see Buses)
           chain.description = description || shorten(
             if block.is_a?(MasterRack::Block)

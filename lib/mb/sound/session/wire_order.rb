@@ -34,15 +34,15 @@ module MB
           @wire_order = nil
           @wire_taps = false # (true once a source held here read a tap)
           @wire_order_key = [nil, nil, []]
-          @knobs_read = ObjectSpace::WeakKeyMap.new # (graph => the knobs it reads: #knobs_read_by)
         end
 
-        # The knobs that +graph+ (a player's input, a chain) reads, as { knob =>
-        # true } by identity: looked up once, as it is added or as the first
-        # such wire is typed, since going through a voice's graph takes
-        # milliseconds.
-        def knobs_read_by(graph, found = nil)
-          @knobs_read[graph] ||= (found || graph_nodes(graph.nodes || [])).grep(GraphNode::Knob::Reader).to_h { |x| [x.knob, true] }.compare_by_identity
+        # A reader of each knob that +graph+ (a player's input, a chain) reads:
+        # looked up once, as it is added or as the first such wire is typed,
+        # since going through a voice's graph takes milliseconds.  The graph
+        # keeps the list.  (Readers, not their knobs: one that reads by name
+        # goes on to the knob of another sound, Knob::Reader#go_on_to.)
+        def knob_readers_of(graph, found = nil)
+          graph.knob_readers ||= (found || graph_nodes(graph.nodes || [])).grep(GraphNode::Knob::Reader).uniq { |x| x.knob.__id__ }
         end
 
         # Gives the taps in the graph of a source held here the Session's sound.
@@ -56,8 +56,9 @@ module MB
           @mutex.synchronize { taps.each { |t| @bus_only[t.source_name] << t.only if t.only } }
           spy_for(taps)
           @wire_taps = true
-          playing_graphs.each_slice(2) { |_, g| knobs_read_by(g) }
-          with_render_lock { @changes.filter_map(&:graph) }.each { |g| knobs_read_by(g) }
+          playing_graphs.each_slice(2) { |_, g| knob_readers_of(g) }
+          # (a slot's new content waits in a graph of its own; what it reads is its track's)
+          with_render_lock { @changes.filter_map(&:graph) }.each { |g| knob_readers_of(g) if g.respond_to?(:knob_readers) }
         end
 
         # Brings the Order up to date, once the changes of a span have landed.
@@ -112,10 +113,10 @@ module MB
           @awake_knobs.each(&note)
           i = 1
           while i < graphs.length
-            knobs_read_by(graphs[i]).each_key(&note)
+            knob_readers_of(graphs[i]).each { |r| note.(r.knob) }
             i += 2
           end
-          readers = ->(k) { graphs.each_slice(2).filter_map { |name, g| name if knobs_read_by(g).key?(k) }.uniq }
+          readers = ->(k) { graphs.each_slice(2).filter_map { |name, g| name if knob_readers_of(g).any? { |r| r.knob.equal?(k) } }.uniq }
           edges = []
           waiting = {}.compare_by_identity # (thing => true, false while it is looked at)
           look = ->(x) {
