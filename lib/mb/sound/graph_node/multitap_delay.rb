@@ -73,6 +73,15 @@ module MB
             @time.max_samples(sample_rate)
           end
 
+          # Reads another line's place on (MultitapDelay#carry_over): +state+,
+          # of the tap that read it there.
+          def carry_state(state)
+            NodeTraits.swap_contents(@read_state, state)
+          end
+
+          # This tap's previous delay, for the read speed.
+          attr_reader :read_state
+
           # The smoothing setting (see #initialize).
           attr_reader :smoothing
 
@@ -190,7 +199,18 @@ module MB
           # source ends; see #frame_input), and the samples left to ring
           @longest = longest.to_f
           @tail_left = nil
+
+          @last_delays = Array.new(@taps.length) # (what each tap read last, in samples)
+          @carry_level = 1.0
+          @leaving = nil # (#carry_over)
+          @joining = nil
+          @carried = 0
+          @held = 0
         end
+
+        # How loud a tap that goes on from another multitap starts here, for
+        # it to be as loud as it was (ChannelMixer::Mono#carry_from).
+        attr_writer :carry_level
 
         # Reads fractional delays another way from the next block on.
         def interpolation=(mode)
@@ -222,10 +242,13 @@ module MB
 
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
         # multitap +old+ has as many taps, smoothed alike, and reads its line
-        # the same way (the tap times may differ: smoothed taps glide).
+        # the same way (the tap times may differ: smoothed taps glide), or
+        # has another number of them (#carry_over).
         def carry_fits?(old)
-          old.class == self.class && old.interpolation == @interpolation && old.taps.length == @taps.length &&
-            old.taps.zip(@taps).all? { |a, b| a.smoothing == b.smoothing }
+          return false unless old.class == self.class && old.interpolation == @interpolation
+          return Session::Carry.counts if old.taps.length != @taps.length
+
+          old.taps.zip(@taps).all? { |a, b| a.smoothing == b.smoothing }
         end
 
         # Takes over multitap +old+'s line, its taps' read states and
@@ -234,7 +257,13 @@ module MB
         def carry_adopt(old)
           @line.swap_state(old.instance_variable_get(:@line))
           NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
-          @taps.zip(old.taps).each { |a, b| a.carry_adopt(b) }
+          return @taps.zip(old.taps).each { |a, b| a.carry_adopt(b) } if old.taps.length == @taps.length
+
+          last = old.instance_variable_get(:@last_delays)
+          @leaving = old.taps.each_with_index.filter_map { |t, i| [last[i], t.read_state] if last[i] }
+          @joining = Array.new(@taps.length)
+          @carried = 0
+          @held = @line.capacity
         end
 
         ADOPT_IVARS = %i[@tail_left @longest].freeze
@@ -278,10 +307,48 @@ module MB
           # Each tap reads into its own reused buffer
           out = (@tap_bufs ||= {})[tap.index]
           out = @tap_bufs[tap.index] = @line.buffer_class.zeros(length) unless out && out.class == @line.buffer_class && out.length == length
+          @last_delays[tap.index] = delays.is_a?(Numeric) ? delays : delays[-1]
+          return carry_over(tap, length, delays, state, out) if @joining
+
           @line.read(length, delays, interpolation: @interpolation, state: state, out: out)
         end
 
         private
+
+        # Seconds the taps cross over in when their number changed.
+        CARRY_SECONDS = 0.005
+
+        # #internal_sample while this takes over from a multitap with another
+        # number of taps (#carry_adopt): a tap at the delay of one there goes
+        # on as it, a new one fades in (from where the line has something for
+        # it), and those without one here fade out in the last tap's output.
+        def carry_over(tap, length, delays, state, out)
+          n = (CARRY_SECONDS * @sample_rate).round
+          from, wait = @joining[tap.index] ||= join(tap, delays.is_a?(Numeric) ? delays : delays[0], length)
+          out = @line.read(length, delays, interpolation: @interpolation, state: state, out: out)
+          at = @carried
+          out[true] = out * (from + (1 - from) * ((Numo::SFloat.new(length).seq(at + 1) - wait) / n).clip(0, 1)) if at < wait + n && from != 1
+
+          if @sampled.length == @taps.length # (the frame's last)
+            if at < n
+              fade = (1 - Numo::SFloat.new(length).seq(at + 1) / n).clip(0, 1) * @carry_level
+              @leaving.each { |d, s| out[true] = out + @line.read(length, d, interpolation: @interpolation, state: s) * fade }
+            end
+            @carried += length
+            @joining = @leaving = nil if @carried >= n + @joining.map(&:last).max
+          end
+          out
+        end
+
+        # [the level tap +tap+, at +delay+ samples, starts at; how long it
+        # waits] (this block of +length+ is written already, over the oldest)
+        def join(tap, delay, length)
+          i = @leaving.index { |d, _| (d - delay).abs < 1 }
+          return [0.0, MB::M.max(delay.ceil + DelayLine::MARGIN + length - @held, 0)] if i.nil?
+
+          tap.carry_state(@leaving.delete_at(i)[1])
+          [@carry_level, 0]
+        end
 
         # The input for a new graph frame of up to +n+ samples.  After the
         # source ends (nil or a short buffer), the taps ring out: silence

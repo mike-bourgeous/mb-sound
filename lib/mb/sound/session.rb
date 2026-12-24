@@ -2047,7 +2047,7 @@ module MB
             # a kind that starts fresh; voices that changed alone crossfade)
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
-              voices = carry.matched == carry.stateful
+              voices = carry.matched == carry.stateful && carry.changed == 0
               broke = carry_apply(name, carry, give_back: voices)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
@@ -2055,8 +2055,10 @@ module MB
             else
               broke = carry_apply(name, carry)
               carried_from.handed = true
+              alone = carry.voices_alone? && !broke # (one reader of the old Synths)
+              Carry.hand_over(carry, Fades::DECLICK_SECONDS) if alone
               # (else the declick crossfade: the nodes that start fresh)
-              fade = carry.full? && !broke ? nil : declick_bars
+              fade = (carry.full? || alone) && !broke ? nil : declick_bars
             end
             @last_carry = carry
           elsif carry

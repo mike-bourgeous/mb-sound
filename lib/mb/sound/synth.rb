@@ -300,6 +300,8 @@ module MB
         @followed = nil # (the @time_frames each lane's were last moved at)
         @handovers = nil # (#follow_handover)
         @rendered_clock = nil
+        @before = nil # (#hand_over)
+        @before_at = @before_length = 0
         @grid_offset = nil
         @zeros = nil
         @skippable_base = nil
@@ -793,6 +795,21 @@ module MB
       def catch_up_handovers(idx, pos, part)
         list = @handovers&.[](idx) or return
         move_handovers(list.select { |node, *| part.pauses?(node) }, stream_time + (pos - @skip_position) / @sample_rate.to_r)
+      end
+
+      # Plays Synth +old+, whose notes this one has taken over
+      # (Session::Carry.hand_over), under its own voices from its next frame
+      # on, crossfading to them over +seconds+.
+      def hand_over(old, seconds)
+        old.drop_before
+        @before = old
+        @before_at = 0
+        @before_length = MB::M.max((seconds * @sample_rate).round, 1)
+      end
+
+      # Ends a #hand_over in progress.
+      def drop_before
+        @before = nil
       end
 
       # True if this Synth rendered a buffer in the last +within+ seconds
@@ -2200,6 +2217,7 @@ module MB
 
         out = apply_gain(sum_into(@buf, data), count)
         out = apply_highpass(out, 0) if out
+        out = fade_before([out], count)[0] if out && @before
         n < count && out ? out[0...n] : out
       end
 
@@ -2232,13 +2250,38 @@ module MB
         gain = gain_data(count)
         return :ended if @gain && gain.nil?
 
-        Array.new(@channels) { |c|
+        all = Array.new(@channels) { |c|
           out = sum_into(bufs[c], data, c)
           bufs[c] = out if out.length == count && !out.equal?(bufs[c]) # a promoted (e.g. complex) buffer
           out = gain ? scale(out, gain) : out
           out = apply_highpass(out, c)
           n < count ? out[0...n] : out
         }
+        @before ? fade_before(all, count) : all
+      end
+
+      # Fades from the synth of #hand_over to this one's channels +bufs+, a
+      # block of +count+ (its last block here is read whole, unlike a player's
+      # that stops: nothing reads it after).
+      def fade_before(bufs, count)
+        old = Array.new(@channels) { |c| @before.sample_channel(count, c) }
+        from = @before_at
+        n = MB::M.min(@before_length - from, count)
+        ramp = Numo::SFloat.new(n).seq(from + 1) / (@before_length + 1)
+        out = bufs.each_with_index.map { |b, c|
+          m = MB::M.min(n, b.length)
+          next b if m <= 0
+          b = b.dup
+          b[0...m] = b[0...m] * ramp[0...m]
+          o = old[c]
+          k = o ? MB::M.min(m, o.length) : 0
+          o = o.real if k > 0 && (o.is_a?(Numo::SComplex) || o.is_a?(Numo::DComplex)) && !b.is_a?(o.class) # (a real synth's buffer stays real)
+          b[0...k] = b[0...k] + o[0...k] * (1 - ramp[0...k]) if k > 0
+          b
+        }
+        @before_at += count
+        @before = nil if @before_at >= @before_length
+        out
       end
 
       # Where the synth ends once every lane has ended (nil from #sample_lanes)
