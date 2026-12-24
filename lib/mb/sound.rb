@@ -300,6 +300,7 @@ require_relative 'sound/arrangement/one_synth'
 require_relative 'sound/form'
 require_relative 'sound/midi/export' # (MIDI files of clips, songs, and takes; after Take, Form, Drums)
 
+require_relative 'sound/stage'
 require_relative 'sound/plot_output'
 require_relative 'sound/filter'
 require_relative 'sound/loudness'
