@@ -249,7 +249,7 @@ static VALUE ruby_inertia(VALUE self, VALUE x, VALUE out, VALUE first, VALUE lag
 	mb_signal_input(&rate, length, "The rate", &r);
 
 	double *st = dfloat_ptr(state);
-	double y = st[0], v = st[1], prev = st[2];
+	double y = mb_finite(st[0]), v = mb_finite(st[1]), prev = mb_finite(st[2]);
 	const float *xp = (const float *)(nary_get_pointer_for_read(x) + nary_get_offset(x));
 	float *op = mb_sfloat_ptr(out);
 	double last = (double)(substeps - 1);

@@ -859,6 +859,7 @@ module MB
           @ramp_scratch = nil
           @follow_buf = nil
           @follow_range = nil
+          @bad_follow = nil # (the follow whose bad numbers were reported)
           @cc = @spec.cc
           @bits = @spec.bits
           Knob.controllers_changed! if @cc
@@ -2055,10 +2056,26 @@ module MB
           sc
         end
 
+        # #followed_values with the last finite value before each one that
+        # isn't (the knob's own if the piece starts with one; levels, sends,
+        # and pans read knobs after the strip's check, Session::BadNumbers),
+        # warning once per follow.
+        def follow_values(seg, n)
+          values = followed_values(seg, n)
+          return values if !values.is_a?(Numo::NArray) || Finite.all?(values)
+
+          unless seg.equal?(@bad_follow)
+            @bad_follow = seg
+            nodes = seg.source.respond_to?(:graph) ? seg.source.graph : [seg.source]
+            warn "Knob #{name.inspect} follows numbers that aren't finite (NaN or infinity), and holds its last value there.  #{Session::BadNumbers.hint(nodes)}"
+          end
+          Finite.hold(values, @value.to_f)
+        end
+
         # +n+ frames of the followed node (holding its last value once it
         # ends), limited to the range or through the Follow's map; a Float where
         # a link's leader holds one number.
-        def follow_values(seg, n)
+        def followed_values(seg, n)
           buf = seg.source.sample(n)
           if buf.nil? || buf.empty?
             @segment = Hold.new(@next_frame, @value)

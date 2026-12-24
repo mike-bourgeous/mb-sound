@@ -78,7 +78,7 @@ module MB
         when :abs
           x.abs
         when :quantize
-          cp[:p1] * (x / cp[:p1] + 0.5).floor.to_f
+          cp[:p1] * Finite.floor(x / cp[:p1] + 0.5)
         end
       end
 
@@ -127,7 +127,7 @@ module MB
         when :abs
           x < 0 ? -x * x : 0.0
         when :quantize
-          d = x - cp[:p1] * (x / cp[:p1] + 0.5).floor.to_f
+          d = x - cp[:p1] * Finite.floor(x / cp[:p1] + 0.5)
           -0.5 * d * d
         end
       end
@@ -164,7 +164,7 @@ module MB
       # The loop of .shape_ruby and .shape_dither_ruby (mb_clip_run_dithered):
       # the block gives the noise to add for input +x+ at index +i+.
       def self.run_ruby(data, cp, antialias, state)
-        x1, ap_x1, ap_y1, primed = state
+        x1, ap_x1, ap_y1, primed = Finite.state!(state)
         primed = primed != 0
         fx1 = antialias && primed ? f(cp, x1) : 0.0
         lo = cp[:lo]

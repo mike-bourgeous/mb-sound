@@ -348,6 +348,7 @@ module MB
           clamp = clamp != 0
           leaking = leak != 1.0
           y, prev = state.to_a
+          y = Finite.value(y)
           rs = reset&.to_a
           xs = x.to_a
           ys = Array.new(n)
