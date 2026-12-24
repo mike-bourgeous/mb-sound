@@ -438,7 +438,7 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
       rec = recorder(2, tmp_path('Same.wav'), arm: [2], split: true)
       rec.act(:record)
       rec.push([audio[0...48000]] * 2) # (in the middle of the first sound: its file isn't there yet)
-      expect(rec.name_file(File.join(folder, '..', File.basename(folder), 'same.wav'))).to end_with('same_02.wav')
+      expect(rec.name_file(File.join(folder, '..', File.basename(folder), 'same.wav'))).to start_with('after this one: same_02.wav in ')
       rec.push([audio[48000..]] * 2)
       rec.act(:finish)
       closed(rec)
@@ -462,14 +462,14 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
       expect(rec.failed.length).to eq(1)
       expect(rec.behind).to eq(0)
       expect(rec.instance_variable_get(:@takes)).to be_empty
-      expect(rec.name_file('jazz')).to eq('jazz_01.flac')
+      expect(rec.name_file('jazz')).to start_with('jazz_01.flac in ')
     end
 
     it 'starts a new series under a typed name, while it listens' do
       rec = recorder(2, tmp_path('one.wav'), arm: [2], split: true)
       rec.act(:record)
       play(rec)
-      expect(rec.name_file('jazz organ')).to eq('jazz organ_01.flac')
+      expect(rec.name_file('jazz organ')).to start_with('jazz organ_01.flac in ')
       play(rec)
       rec.act(:finish)
       closed(rec)
@@ -497,9 +497,9 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
 
   it 'names the next file from the screen, and refuses what it could not write' do
     rec = recorder(16, tmp_path('first.wav'), arm: [1, 2])
-    expect(rec.name_file('bass v1.5')).to eq('bass v1.5.flac')
+    expect(rec.name_file('bass v1.5')).to start_with('bass v1.5.flac in ')
     rec.record
-    expect(rec.name_file('pad.wav')).to eq('after this one: pad.wav')
+    expect(rec.name_file('pad.wav')).to start_with('after this one: pad.wav in ')
     feed(rec, 1)
     expect(rec.finish.path).to eq(File.join(folder, 'bass v1.5.flac'))
     rec.record
@@ -511,7 +511,7 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     expect(rec.next_name).to eq('pad_2.wav')
     expect(rec.name_file(' ')).to match(/\Ain_1-2_/)
     rec.toggle((2..15).to_a)
-    expect(rec.name_file('all')).to eq('all.w64')
+    expect(rec.name_file('all')).to start_with('all.w64 in ')
   end
 
   it 'keeps the armed meters steady when the screen looks more often than audio comes' do
@@ -532,6 +532,34 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     expect(falling.each_cons(2).map { |a, b| a - b }).to all(be_between(0.5, 3))
     rec.toggle([0, 1])
     expect(rec.snapshot.master).to be_nil
+  end
+
+  it 'keeps files in the last folder named, and never makes one' do
+    sub = File.join(folder, 'samples')
+    Dir.mkdir(sub)
+    Dir.mkdir(File.join(folder, 'drums'))
+    rec = recorder(2, tmp_path('start.wav'), arm: [1])
+    take = -> { rec.record; feed(rec, 1); rec.finish.path }
+    expect(take.()).to eq(File.join(folder, 'start.wav'))
+    rec.name_file('samples/organ')
+    expect(take.()).to eq(File.join(sub, 'organ.flac'))
+    rec.name_file('jazz')
+    expect(take.()).to eq(File.join(sub, 'jazz.flac'))
+    rec.name_file('')
+    expect(File.dirname(take.())).to eq(sub)
+    expect(rec.name_file('../drums/')).to match(%r{\Ain_1_.* in .*/drums\z})
+    expect(File.dirname(take.())).to eq(File.join(folder, 'drums'))
+    rec.name_file('..')
+    expect(File.dirname(take.())).to eq(folder)
+    rec.name_file('samples') # (a bare name is a file's, folder or not)
+    expect(take.()).to eq(File.join(folder, 'samples.flac'))
+    expect(rec.name_file('nowhere/')).to be_nil
+    expect(rec.name_file('nowhere/x')).to be_nil
+    expect(err.string.scan('There is no folder').length).to eq(2)
+    expect(rec.folder_text).to eq(folder)
+    allow(Dir).to receive(:home).and_return(folder)
+    rec.name_file('samples/')
+    expect(rec.folder_text).to eq('~/samples')
   end
 
   it 'reads input lists' do

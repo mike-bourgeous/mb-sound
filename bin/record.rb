@@ -6,7 +6,8 @@
 # Keys (? lists them): arrows move, Enter arms an input, p its pair, Space
 # records, pauses, and resumes, s finishes the file (Space then starts
 # another), k keeps the last 20 seconds of the armed inputs even if they
-# weren't recorded, n names the next file, a splits into a file per sound (< and > set the level
+# weren't recorded, n names the next file
+# (~/samples/ goes to that folder, and stays), a splits into a file per sound (< and > set the level
 # that starts one; bin/split.rb does it to a finished file), - and + zoom the waveforms, c clears the held peaks, q
 # quits.
 #

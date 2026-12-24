@@ -149,7 +149,7 @@ module MB
         @device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device
         @count = count
         @paused = paused
-        @folder = folder
+        @folder = File.expand_path(file ? File.dirname(file) : folder)
         @ui = ui
         @source = source
         @input = input
@@ -258,7 +258,7 @@ module MB
         when :arm then toggle([@cursor])
         when :arm_pair then toggle([@cursor / 2 * 2, @cursor / 2 * 2 + 1].select { |i| i < @names.length })
         when :record then record
-        when :name_next then @tiles&.ask(:take, UI::PaneKeys::Ask['Next file: ', @file.to_s, :name_file, select: true])
+        when :name_next then @tiles&.ask(:take, UI::PaneKeys::Ask['Next file: ', @file ? File.basename(@file) : '', :name_file, select: true])
         when :auto_split then toggle_split
         when :threshold_up then threshold_by(3)
         when :threshold_down then threshold_by(-3)
@@ -379,22 +379,31 @@ module MB
         File.basename(first_path || next_path(@armed))
       end
 
-      # Names the next file +text+ (a folder and an ending are optional; the
-      # ending is .flac, or .w64 for more than 8 inputs); splitting, the
-      # next sounds are +text+_01 and on.  Empty: names by input and time
-      # again.  Returns what to tell him.
+      # Where files go, with ~ for his home.
+      def folder_text = @folder.sub(/\A#{Regexp.escape(Dir.home)}(?=\/|\z)/, '~')
+
+      # Names the next file +text+ (the ending is optional: .flac, or .w64
+      # for more than 8 inputs); splitting, the next sounds are +text+_01
+      # and on.  It goes into #folder, or a folder in +text+ becomes that;
+      # only a folder (`~/samples/`) moves there and names files by input
+      # and time, as nothing at all does.  Returns what to tell him.
       def name_file(text)
         text = text.strip
-        path = nil
-        unless text.empty?
-          path = text.start_with?('~') ? File.expand_path(text) : text
-          path = File.join(@folder, path) if @folder != '.' && File.dirname(path) == '.'
+        to = Pathname(File.expand_path(text.empty? ? '.' : text, @folder))
+        if text.empty? || text.end_with?('/') || (text.match?(%r{/|\A[~.]+\z}) && to.directory?)
+          raise ScriptRunner::InputError, "There is no folder #{to}" unless to.directory?
+          folder = to.to_s
+          path = nil
+        else
+          path = to.to_s
           path += @armed.length > FLAC_CHANNELS ? '.w64' : '.flac' unless EXTENSIONS.include?(File.extname(path).downcase)
           check_name(path)
           check_room(path)
           raise ScriptRunner::InputError, "#{path} exists; choose another name" if !@split && (File.exist?(path) || claimed?(path))
+          folder = File.dirname(path)
         end
         @lock.synchronize do
+          @folder = folder
           @file = path
           @named = 0
           @overwrite = false
@@ -402,7 +411,7 @@ module MB
           @piece_base = split_base if @splitter
           @pieces = 0
         end
-        "#{'after this one: ' if @take}#{next_name}"
+        "#{'after this one: ' if @take}#{next_name} in #{folder_text}"
       rescue ScriptRunner::InputError => e
         say(e.message, :bad)
       end
@@ -932,9 +941,8 @@ module MB
         numbers = inputs.map { |i| i + 1 }
         # (a run of inputs by its ends: in_1-16)
         text = numbers.length > 2 && numbers.last - numbers.first == numbers.length - 1 ? "#{numbers.first}-#{numbers.last}" : numbers.join('-')
-        folder = @file ? File.dirname(@file) : @folder
         name = ['in', text, tag, Time.now.strftime('%Y%m%d_%H%M%S')].compact.join('_')
-        unused(folder == '.' ? name : File.join(folder, name), inputs.length > FLAC_CHANNELS ? '.w64' : '.flac')
+        unused(File.join(@folder, name), inputs.length > FLAC_CHANNELS ? '.w64' : '.flac')
       end
 
       def unused(base, ext, first: nil)

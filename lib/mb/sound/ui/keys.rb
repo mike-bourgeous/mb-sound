@@ -196,7 +196,7 @@ module MB
           on :down, :down, help: 'move', label: 'Arrows'
           on :left, :left, help: 'move', label: 'Arrows'
           on :right, :right, help: 'move', label: 'Arrows'
-          on 'n', :name_next, help: 'name the next file (empty: by input and time)'
+          on 'n', :name_next, help: 'name the next file, or a folder/ to go to (empty: by input and time)'
           on 'a', :auto_split, help: 'auto-split (a file for each sound), or one file'
           on [',', '<'], :threshold_down, help: 'level that starts a sound: 3 dB down, up', label: '< >'
           on ['.', '>'], :threshold_up, help: 'level that starts a sound: 3 dB down, up', label: '< >'

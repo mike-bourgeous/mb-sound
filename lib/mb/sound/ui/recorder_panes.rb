@@ -169,9 +169,13 @@ module MB
           end
 
           def draw_body(c, _s, _state)
+            # (the folder, its end when it's long)
+            to = @r.folder_text
+            to = "#{Canvas::ELLIPSIS}#{to[-(c.w - 4)..]}" if to.length > c.w - 3 && c.w > 5
+            c.puts ['in ', :dim], [to, :text]
             files = @r.files
             return c.puts(['none yet; k keeps the last ', :dim], ["#{InputRecorder::KEEP} s", :key]) if files.empty?
-            files.last(c.h).reverse_each do |f|
+            files.last([c.h - 1, 1].max).reverse_each do |f|
               c.puts [format('%.1fs ', f.seconds), :text], [Panes.db(RecorderPanes.dbfs(f.peak)), f.clipped? ? :bad : :text], ['dB ', :dim],
                      [File.basename(f.path), :name]
             end
