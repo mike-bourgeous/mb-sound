@@ -136,6 +136,7 @@ module MB
           @after = after
           @keeps_cables = cables
           @overrides = {}
+          @with_places = {} # (#with_places)
           @late = {}
           @made = {}
           @held_lines = {}
@@ -165,6 +166,7 @@ module MB
           @saved_written = @mismatches = @gone_keys = @gone_numbers = @uneven = nil
           @twins = @lined = nil # (#twin_of)
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
+          @old_withs = false # (#old_withs!)
           @kit = nil
           @copies = nil # (#note_copies)
           @new_copies = nil # (the build's under way)
@@ -254,10 +256,11 @@ module MB
         # the knobs its lines gave the sound of an earlier track line of it.
         def take_lines(from)
           @lines = from.table.select { |n, _| Arrangement::TrackKnobs.owned?(n) && @session.loose_knob(n).nil? }
-          from.instance_exec { @lock.synchronize { [@saved, @saved_written, @legacy].tap { @saved = Set.new; @saved_written = @legacy = nil } } }.then { |saved, written, legacy|
+          from.instance_exec { @lock.synchronize { [@saved, @saved_written, @legacy, @old_withs].tap { @saved = Set.new; @saved_written = @legacy = nil; @old_withs = false } } }.then { |saved, written, legacy, old_withs|
             @saved = saved
             @saved_written = written
             legacy!(legacy) if legacy
+            @old_withs = old_withs
           }
         end
         private :take_lines
@@ -301,6 +304,19 @@ module MB
         # for one before it (OldNames.calls).
         def legacy!(rule = :calls)
           @lock.synchronize { @legacy = rule; @legacy_map ||= {}; @legacy_build ||= {} }
+          self
+        end
+
+        # Marks this container's sound as the one a set of format 38 or later
+        # plays.  A set from before 38, loaded and saved until 2026-12-24, could
+        # keep in its `with` a name of its own format that nothing has now
+        # (`L.inst.clean_808.with(env: { sustain: 0.0 })`), and was refused.
+        # Such a name is told from a mistyped one by the old rules: one they
+        # gave a number of this very sound that has no name now
+        # (#note_old_withs) is said and left out, as in the old set, and any
+        # other is an error.
+        def old_withs!
+          @lock.synchronize { @old_withs = true }
           self
         end
 
@@ -536,6 +552,7 @@ module MB
             @held_lines = {}
             @candidates = []
             @old_lanes = []
+            @old_names = nil # (#note_old_withs)
             @legacy_build = {}
             @legacy_overrides_done = nil
           }
@@ -560,7 +577,7 @@ module MB
         # refused naming both.
         def end_build
           panel_scan
-          missed = late = held = have = nil
+          missed = placed = late = held = have = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
             @copies = @new_copies if @new_copies
@@ -571,6 +588,7 @@ module MB
             # there for every drum)
             built = (@last_seen || []).filter_map { |x| Name[x].parts.then { |a| a[0].to_s if a.length > 2 } }.to_set
             missed = @overrides.reject { |x, o| o[:used] || (o[:part] && !built.include?(Name[x.to_sym].parts.first.to_s)) }
+            placed = @overrides.each_value.select { |o| o[:used] }
             late = @late || {}
             held = @held_lines || {}
             have = @candidates.dup
@@ -579,6 +597,7 @@ module MB
             @held_lines = {}
           }
           routed = missed.filter_map { |p, o|
+            next if legacy? && gone?(p) # (an old set's name, whole: not the end of another's)
             ends = late.keys.select { |c| ends?(c, p) || ends?(old_path(c), p) }
             next if ends.empty?
             firsts = own_paths(ends)
@@ -586,15 +605,20 @@ module MB
               raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{firsts.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
                                           'give more of its route'
             end
-            [p, ends, o[:value]]
+            [p, ends, o[:value], o]
           }
           missed = missed.except(*routed.map(&:first))
-          if legacy?
-            # (an old set's: the track plays without it, and says so)
-            missed.each { |path, o| not_placed!(Name.join(@name, path), o[:value].is_a?(Numeric) ? GraphNode::Knob.number(o[:value]) : o[:value].inspect, o[:value]) }
-            missed = {}
-          end
+          # (an old set's: the track plays without them, and says so)
+          old = @lock.synchronize { @old_names }
+          nowhere = legacy? ? missed : missed.select { |path, _| old&.include?(path) }
+          missed = missed.except(*nowhere.keys)
           if missed.empty?
+            @lock.synchronize {
+              placed.each { |o| o[:given].each { |g| @with_places[g] = o[:at] } }
+              routed.each { |_, routes, _, o| o[:given].each { |g| @with_places[g] = routes } }
+              nowhere.each_value { |o| o[:given].each { |g| @with_places[g] = [] } }
+            }
+            nowhere.each { |path, o| not_placed!(Name.join(@name, path), o[:value].is_a?(Numeric) ? GraphNode::Knob.number(o[:value]) : o[:value].inspect, o[:value]) }
             routed.each { |_, routes, v| routes.each { |route| late[route].each { |place| place.call(v) } } }
             held.each_value(&:call)
             return
@@ -635,10 +659,18 @@ module MB
           @lock.synchronize {
             values.each { |path, v|
               rel = Container.normal(path).to_s
-              @overrides[rel] = { value: v, used: false, part: parts.include?(Name[rel.to_sym].parts.first.to_s) }
+              @overrides[rel] = { value: v, used: false, part: parts.include?(Name[rel.to_sym].parts.first.to_s), given: [rel], at: [] }
             }
           }
           self
+        end
+
+        # The paths that `with` path +path+ (as it was given) turned out to be
+        # when the sound was built: none where it is from an old set and names
+        # nothing any more (#not_placed!), nil where no build has had it yet (a
+        # drum the clip doesn't play).
+        def with_places(path)
+          @lock.synchronize { @with_places[Container.normal(path).to_s]&.dup }
         end
 
         # :"filter/drive" as the with text that names it ("filter: { drive: ... }").
@@ -787,6 +819,7 @@ module MB
           # (every synth's old names before any takes a line by its new one)
           lanes.keys.each { |s, list| legacy_paths!(list, lanes.orders(s)[0], whole: lanes.whole(s)) if lanes.first?(s) }
           legacy_paths!(keys, chain, after: true)
+          note_old_withs(mine.map { |s| lanes.whole(s) }, chain, [*lanes.keys.values.flatten(1), *keys].map(&:first))
           adopt_lanes(lanes)
           adopt_keyed(keys, replan: true, order: chain) unless chain.empty?
           # (the rest too, if something the graph doesn't show plays one)
@@ -1437,13 +1470,13 @@ module MB
             @legacy_map = @legacy_map.merge(@legacy_build)
             done = (@legacy_overrides_done ||= Set.new)
             prior = done.dup
-            @overrides = @overrides.to_h { |p, o|
-              next [p, o] if prior.include?(p)
+            @overrides = @overrides.each_with_object({}) { |(p, o), out|
               # (one no node here has waits for the rest of the build: the
               # chain after a synth)
-              t = Container.translated(p, @legacy_build) or next [p, o]
-              done << t
-              [t, o]
+              t = Container.translated(p, @legacy_build) unless prior.include?(p)
+              done << t if t
+              o = o.merge(given: out[t][:given] | o[:given]) if t && out.key?(t) # (two old names of one number)
+              out[t || p] = o
             }
             # (each line's name once, all at once: a line already given its
             # route keeps it, and the renames form a permutation; review 2,
@@ -1463,6 +1496,35 @@ module MB
             renames.each { |from, to| @saved_written[to] = @saved_written.delete(from) if @saved_written&.key?(from) }
           }
           rename_permutation(one_line_each(renames))
+        end
+
+        # Notes the names that format 37 and those before it gave the numbers of
+        # this build that have none now, being inside a builder, where a set's
+        # `with` may hold one (#old_withs!).  +wholes+ are the graphs of its
+        # synths' voices, +chain+ what comes after them, and +kept+ the nodes
+        # with a name now: an old name of one of those stays an error, since
+        # what else the `with` names may have moved too.
+        def note_old_withs(wholes, chain, kept)
+          return unless @lock.synchronize { @old_withs && !@overrides.empty? }
+
+          here = kept.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
+          gone = {}
+          named = Set.new
+          %i[routes calls].each do |rule|
+            lists = wholes.map { |order| OldNames.public_send(rule, order, @name).to_a }
+            lists << past_lanes(OldNames.public_send(rule, chain, @name).to_a, lists.flatten(1).map(&:last), apart: true)
+            lists.flatten(1).each do |n, key|
+              OldNames.settings(n).each do |port|
+                path = Container.normal("#{key}/#{port}")
+                here.key?(n) ? named << path : gone[path] ||= n.public_send(port)
+              end
+            end
+          end
+          gone = gone.except(*named)
+          @lock.synchronize {
+            (@old_names ||= Set.new).merge(gone.keys)
+            (@gone_numbers ||= {}).merge!(gone.select { |_, v| v.is_a?(Numeric) })
+          }
         end
 
         # The path (relative) whose line in an old set moved the number at
@@ -2616,6 +2678,7 @@ module MB
               return nil
             end
             o[:used] = put_back.nil?
+            put_back.nil? ? o[:at] |= [key] : o[:at] -= [key]
             @overrides[was][:used] = o[:used] if was != key && @overrides.key?(was) # (given by both names)
             put_back.nil? ? o[:value] : nil
           }
