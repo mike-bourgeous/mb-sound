@@ -213,6 +213,47 @@ RSpec.describe('every track a container (live knobs M1b)', :aggregate_failures) 
       end
     end
 
+    # (bamboo_flute: its panel's vibrato is a depth, and the shake itself is
+    # a node of that name with settings of its own)
+    it 'names a panel number and a setting inside a node of the same name together, and saves both' do
+      flute = MB::Sound::L.inst.bamboo_flute
+      typed = [
+        flute.with(vibrato: 0.35, 'vibrato/aclip/max': 0.7),
+        flute.with(vibrato: { aclip: { max: 0.7 } }).with(vibrato: 0.35),
+        flute.with(vibrato: 0.35).with(vibrato: { aclip: { max: 0.7 } }),
+      ]
+      stub_const('EVERY_FLUTES', typed)
+      typed.each_index do |i|
+        s = session
+        run(s, "track :t, EVERY_RIFF, EVERY_FLUTES[#{i}]; bg :t")
+        s.process_buffer
+        expect(%w[vibrato vibrato/aclip/max].map { |n| s.knob_named(:"t/#{n}").cell.defined }).to eq([0.35, 0.7])
+        expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'flute')).to include('bamboo_flute.with(vibrato: 0.35, "vibrato/aclip/max": 0.7)')
+      end
+
+      # (an inner turn dropped the panel's number from the saved line)
+      s = session
+      run(s, 'track :t, EVERY_RIFF, L.inst.bamboo_flute.with(vibrato: 0.35); bg :t')
+      s.process_buffer
+      run(s, 'turn :"t/vibrato/aclip/max", 0.8, smooth: 0')
+      s.process_buffer
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'flute')
+      expect(text).to include('bamboo_flute.with(vibrato: 0.35, "vibrato/aclip/max": 1.0)')
+      l = session
+      MB::Sound::Session.with_context(session: l) { MB::Sound::GraphIO.load(text, session: l); MB::Sound.bg(:t) }
+      l.process_buffer
+      expect(l.knob_named(:'t/vibrato').cell.defined).to eq(0.35)
+      expect(l.knob_named(:'t/vibrato/aclip/max').latest_value).to eq(0.8)
+      expect(l.container?(:t).mismatches).to eq([])
+    end
+
+    it 'takes the path the inspector shows as the Hash that names it' do
+      expect(MB::Sound::L.inst.init.with('filter/drive': 2).given).to eq(filter: { drive: 2 })
+      both = { 'filter/drive': 2, filter: { resonance: 0.3 } }
+      [both, both.to_a.reverse.to_h].each { |given| expect(MB::Sound::L.inst.init.with(**given).given).to eq(filter: { drive: 2, resonance: 0.3 }) }
+      expect { run(session, "track :t, EVERY_RIFF, L.inst.init.with('filter/drve': 2)") }.to raise_error(ArgumentError, /did you mean filter: \{ drive: \}/)
+    end
+
     it 'refuses a with naming a path the entry does not have, with the paths it has' do
       s = session
       expect { run(s, 'track :t, EVERY_RIFF, L.inst.init.with(filter: { drve: 6.db })') }.to raise_error(ArgumentError, /filter: \{ drve: \}.*did you mean filter: \{ drive: \}/m)

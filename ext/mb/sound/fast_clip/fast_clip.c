@@ -46,6 +46,7 @@
 #include "mb_clip_shape.h"
 #include "mb_curve_lookup.h"
 #include "mb_dynamics.h"
+#include "mb_dither.h"
 
 static ID sym_softclip, sym_clip, sym_abs, sym_quantize;
 
@@ -85,9 +86,9 @@ static VALUE ruby_shape(VALUE self, VALUE buffer, VALUE mode, VALUE p1v, VALUE p
 	if (RARRAY_LEN(state) != 4) {
 		rb_raise(rb_eArgError, "Shaper state must have four elements");
 	}
-	double x1 = NUM2DBL(rb_ary_entry(state, 0));
-	double ap_x1 = NUM2DBL(rb_ary_entry(state, 1));
-	double ap_y1 = NUM2DBL(rb_ary_entry(state, 2));
+	double x1 = mb_finite_entry(state, 0);
+	double ap_x1 = mb_finite_entry(state, 1);
+	double ap_y1 = mb_finite_entry(state, 2);
 	_Bool primed = NUM2INT(rb_ary_entry(state, 3)) != 0;
 	_Bool aa = RTEST(antialias);
 
@@ -110,6 +111,83 @@ static VALUE ruby_shape(VALUE self, VALUE buffer, VALUE mode, VALUE p1v, VALUE p
 	}
 
 	RB_GC_GUARD(buffer);
+
+	return buffer;
+}
+
+/*
+ * The antialiased quantizer with dither, on +buffer+ like .shape:
+ *   shape_dither(buffer, step, amount, state, dither_state, dither_rng, sample_rate)
+ * +step+ is a positive number, +amount+ (0..1) a number or an NArray of one
+ * value per sample, +state+ .shape's, and +dither_state+ and +dither_rng+
+ * GraphNode::Dither's.
+ *
+ * The loop is .shape's (mb_clip_run_dithered), so with a noise of 0 the
+ * samples are too.  The Ruby mirror is MB::Sound::Shaper.shape_dither_ruby.
+ */
+static VALUE ruby_shape_dither(VALUE self, VALUE buffer, VALUE step, VALUE amount, VALUE state,
+		VALUE dither_state, VALUE dither_rng, VALUE sample_rate)
+{
+	struct clip_params cp;
+	const char *err = mb_clip_setup(&cp, CLIP_QUANTIZE, NUM2DBL(step), 0);
+	if (err) {
+		rb_raise(rb_eArgError, "%s", err);
+	}
+	double fs = NUM2DBL(sample_rate);
+	if (!(fs > 0)) {
+		rb_raise(rb_eArgError, "The sample rate must be positive");
+	}
+
+	Check_Type(state, T_ARRAY);
+	if (RARRAY_LEN(state) != 4) {
+		rb_raise(rb_eArgError, "Shaper state must have four elements");
+	}
+	rb_check_frozen(state);
+	double x1 = mb_finite_entry(state, 0);
+	double ap_x1 = mb_finite_entry(state, 1);
+	double ap_y1 = mb_finite_entry(state, 2);
+	_Bool primed = NUM2INT(rb_ary_entry(state, 3)) != 0;
+
+	if (CLASS_OF(dither_state) != numo_cDFloat || RNARRAY_NDIM(dither_state) != 1 ||
+			RNARRAY_SHAPE(dither_state)[0] != MB_DITHER_STATE_LENGTH || !RTEST(nary_check_contiguous(dither_state))) {
+		rb_raise(rb_eArgError, "The dither state must be a contiguous DFloat of %d values", MB_DITHER_STATE_LENGTH);
+	}
+	if (CLASS_OF(dither_rng) != numo_cUInt64 || RNARRAY_NDIM(dither_rng) != 1 || RNARRAY_SHAPE(dither_rng)[0] != 1 ||
+			!RTEST(nary_check_contiguous(dither_rng))) {
+		rb_raise(rb_eArgError, "The dither's random state must be a contiguous one-value UInt64");
+	}
+	rb_check_frozen(dither_state);
+	rb_check_frozen(dither_rng);
+
+	_Bool was_inplace;
+	mb_ensure_inplace_sfloat(&buffer, &was_inplace);
+	size_t length = RNARRAY_SHAPE(buffer)[0];
+	float *data = mb_sfloat_ptr(buffer);
+
+	struct mb_signal as;
+	mb_signal_input(&amount, length, "The dither amount", &as);
+
+	double *ds = (double *)(nary_get_pointer_for_write(dither_state) + nary_get_offset(dither_state));
+	uint64_t *dr = (uint64_t *)(nary_get_pointer_for_write(dither_rng) + nary_get_offset(dither_rng));
+	struct mb_dither dither;
+	mb_dither_open(&dither, ds, *dr, fs);
+
+	mb_clip_run_dithered(&cp, data, data, length, 1, &x1, &ap_x1, &ap_y1, &primed, &dither, &as);
+	mb_dither_close(&dither, ds, dr);
+
+	if (length > 0) {
+		rb_ary_store(state, 0, rb_float_new(x1));
+		rb_ary_store(state, 1, rb_float_new(ap_x1));
+		rb_ary_store(state, 2, rb_float_new(ap_y1));
+		rb_ary_store(state, 3, INT2NUM(1));
+	}
+
+	if (!was_inplace) {
+		UNSET_INPLACE(buffer);
+	}
+
+	RB_GC_GUARD(buffer);
+	RB_GC_GUARD(amount);
 
 	return buffer;
 }
@@ -503,9 +581,9 @@ static VALUE ruby_shape_curve(VALUE self, VALUE buffer, VALUE form, VALUE coeffs
 	if (RARRAY_LEN(state) != 4) {
 		rb_raise(rb_eArgError, "Shaper state must have four elements");
 	}
-	double x1 = NUM2DBL(rb_ary_entry(state, 0));
-	double ap_x1 = NUM2DBL(rb_ary_entry(state, 1));
-	double ap_y1 = NUM2DBL(rb_ary_entry(state, 2));
+	double x1 = mb_finite_entry(state, 0);
+	double ap_x1 = mb_finite_entry(state, 1);
+	double ap_y1 = mb_finite_entry(state, 2);
 	_Bool primed = NUM2INT(rb_ary_entry(state, 3)) != 0;
 	_Bool sym = RTEST(symmetric);
 
@@ -707,6 +785,7 @@ void Init_fast_clip(void)
 	sym_quantize = rb_intern("quantize");
 
 	rb_define_module_function(fast_clip, "shape", ruby_shape, 6);
+	rb_define_module_function(fast_clip, "shape_dither", ruby_shape_dither, 7);
 	rb_define_module_function(fast_clip, "shape_curve", ruby_shape_curve, 10);
 	rb_define_module_function(fast_clip, "curve_lookup", ruby_curve_lookup, 5);
 	rb_define_module_function(fast_clip, "shape_db", ruby_shape_db, 6);

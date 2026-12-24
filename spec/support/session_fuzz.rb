@@ -31,7 +31,9 @@
 #   knob's turn does; Session::Carry, carry-1) at a point drawn from the
 #   song gives the same mix, bit for bit, when every swap was a cut
 #   (CarryCheck, spec/support/carry_check.rb), up to the first rebuild
-#   that landed fresh (a muted track asleep since its mute: by design)
+#   that landed fresh (a muted track asleep since its mute: by design);
+#   and with 3 voices more or fewer in the rebuilds, the song plays through
+#   and each landing keeps the notes held (CarryCheck.held_problem)
 # - :meta: the song without its metadata (the `meta` lines and the
 #   `.note(...)`/`.with_meta(...)` calls of the `meta` command, metadata-2)
 #   gives the same mix, bit for bit: metadata never acts as data
@@ -1720,6 +1722,14 @@ module SessionFuzz
 
       got = nil
       plans = CarryCheck.recording { got = render((song.header + song.lines + extra).join("\n"), song.bars) }
+      by = song.bars.odd? ? 3 : -3
+      problems = nil
+      CarryCheck.recording {
+        render((song.header + song.lines + extra.map { |l| l.sub(/fuzz_rebuild\((:\w+)\)/, "fuzz_rebuild(\\1, #{by})") }).join("\n"), song.bars)
+        problems = CarryCheck::Recorder.problems
+      }
+      return "with #{by} voices in the rebuilds, #{problems.first(3).join('; ')}" unless problems.empty?
+
       # (crossfades start fresh state on purpose; no rebuild landed: nothing to check)
       return :skip if plans.empty? || !plans.all?(&:full?)
 

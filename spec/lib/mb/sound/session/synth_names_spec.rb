@@ -411,4 +411,40 @@ RSpec.describe('the names of several synths in one track', :aggregate_failures) 
       expect(cells(l)).to eq('lp4/cutoff': 9000.0, 'lp4[1]/cutoff': 1000.0, 'lp4[2]/cutoff': 9000.0)
     end
   end
+
+  # (dub_chord of library-pack-1: the lowpass after its voices had the clip of
+  # the bandpass in them, since the library labels both (`aclip 40..12000`),
+  # so the voices' band never went under the lowpass's 300 Hz)
+  it 'numbers two filters or clips after a synth apart, each with its knobs' do
+    s = playing { |c| voice(c, 500).lp4(600).lp4(700) }
+    expect(cells(s)).to eq('lp4/cutoff': 500.0, 'lp4[1]/cutoff': 600.0, 'lp4[2]/cutoff': 700.0)
+    run(s) { turn :'x/lp4[2]/cutoff', 2000 }
+    play(s, 2)
+    expect(code(s).scan(/lp4\((\d+)\)/).flatten).to eq(%w[500 600 2000])
+    expect(cells(reloaded(dump(s)))).to eq('lp4/cutoff': 500.0, 'lp4[1]/cutoff': 600.0, 'lp4[2]/cutoff': 2000.0)
+
+    s = playing { |c| voice(c) { |v| (v.hz.saw * 0.8).aclip(-0.5, 0.5) * v.amp_env }.aclip(-0.4, 0.4).lp4(3000).aclip(-0.3, 0.3) }
+    expect(cells(s, /aclip.*max\z/).values).to eq([0.5, 0.4, 0.3])
+    expect(cells(s, /aclip.*min\z/).values).to eq([-0.5, -0.4, -0.3])
+  end
+
+  it "gives a clip after a synth its own knobs, not those of the clip inside its voices" do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:x, MB::Sound.seq(MB::Sound::C3).n1.loop) { |c|
+        cut = MB::Sound.knob(:"x/cutoff", 350, range: 50..5000)
+        c.synth(voices: 2) { |v| v.hz.saw.filter(:bandpass, cutoff: (cut * 2 ** v.env(0.002, 0.5, 0, 0.2, gm: false)).aclip(40, 12000), quality: 2) * v.amp_env }
+          .filter(:highpass, cutoff: (cut * 0.4).aclip(40, 110), quality: 0.7)
+      }
+      MB::Sound.bg(:x)
+    end
+    2.times { s.process_buffer }
+    tops = s.container?(:x).entries.select { |p, _| p.to_s.end_with?('/max') }
+    expect(tops.values.map { |e| e.knob.value.to_f }).to contain_exactly(12000, 110)
+    tops.each_value { |e| expect(e.nodes.map(&:first).uniq(&:__id__).map(&:p2).uniq).to eq([e.knob.value.to_f]) }
+  ensure
+    s&.close
+    MB::Sound.rewind
+  end
 end

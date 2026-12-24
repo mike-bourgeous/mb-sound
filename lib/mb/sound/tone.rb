@@ -2394,7 +2394,11 @@ module MB
         # (#state: a tone that hasn't played yet makes its State here, e.g.
         # a rebuilt graph taking the old one's state; Session::Carry)
         st = state
+        own = st.noise
         fresh.instance_variables.each { |iv| st.instance_variable_set(iv, fresh.instance_variable_get(iv)) }
+        # (a noise after an LFO that was in its place, or the other way: a noise
+        # without a generator can't play, and stopped the track)
+        st.noise = own if st.noise.nil? != own.nil?
       end
 
       # See GraphNode#sources.  Returns the frequency, phase modulation, and
@@ -3308,7 +3312,7 @@ module MB
       # one sample at a time with the C kernel's operations in its order.
       def feedback_ruby(count, freq, phase_mod, fb, fb_gain)
         phases, increments = phases_ruby(freq, count)
-        y1, y2, dc = @state.feedback
+        y1, y2, dc = Finite.state!(@state.feedback)
         remove_dc = !@feedback_dc
         dc_k = 2.0 * Math::PI * FEEDBACK_DC_RATIO
         values = Numo::DFloat.zeros(count)

@@ -337,8 +337,8 @@ module MB
           d_in = signal_values(decay, n)
           fs = rate.to_f
 
-          zr = state[0]
-          zi = state[1]
+          zr = Finite.value(state[0])
+          zi = Finite.value(state[1])
           last_f = last_d = nil
           c = s = 0.0
 

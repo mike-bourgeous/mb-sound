@@ -404,7 +404,7 @@ module MB
           raise ArgumentError, "Modes must have #{FIELDS} values per mode" if m == 0 || table.length % FIELDS != 0
           raise ArgumentError, "State must be a contiguous Numo::DFloat of 2 values per mode" unless state.length == 2 * m
 
-          z = state.to_a
+          z = Finite.state!(state.to_a)
           coef = Array.new(2 * m, 0.0)
           radius = Array.new(m, 0.0)
           last_f = last_d = nil

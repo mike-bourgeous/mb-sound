@@ -417,6 +417,14 @@ static inline int mb_env_process(const struct mb_env_args *a, float *o, size_t n
 	double release_scale = st[ST_RELEASE_SCALE];
 	double y_prev = st[ST_PREV_LEVEL];
 	int plan_shape = (int)st[ST_PLAN_SHAPE];
+	// (a bad level, scaled or held, would stay for good where notes connect:
+	// on from 0, with a new plan; see mb_finite in mb_ext_helpers.h)
+	if (!(isfinite(y) && isfinite(y_prev) && isfinite(peak) && isfinite(y0) && isfinite(scale) && isfinite(w) && isfinite(g))) {
+		y = isfinite(y) ? y : 0;
+		y_prev = isfinite(y_prev) ? y_prev : 0;
+		peak = isfinite(peak) ? peak : 0;
+		planned = 0;
+	}
 	struct env_s_plan sp = {
 		.e0 = e0, .y0 = y0, .scale = scale, .w = w, .g = g,
 		.u = st[ST_PHASE],

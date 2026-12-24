@@ -105,6 +105,9 @@ module MB
             # (a kit voice's tune, decay, and level first: a kit has many)
             return KIT_FIRST.include?(name.to_s.delete_prefix("#{voice}_")) ? 1 : 2 if voice
             return DETAIL if kind != :structural && name.to_s.end_with?('_curve') # (an envelope written in points has one a point)
+            # (a quantizer the code gave no dither: most round a control, a
+            # pitch to its steps, where noise is no main setting)
+            return DETAIL if kind == :default && name.to_s == 'dither'
             return 3 if kind == :structural || name.to_s.match?(RARE)
             return 1 if Param.name_entry(name) || Param.time_entry(name) || MAIN_AMOUNTS.include?(name.to_s)
             return 1 if call && Arrangement::LiteralBinding.positional_names(call)&.include?(name)
@@ -142,7 +145,7 @@ module MB
               again.each_value do |list|
                 front = list.reject { |i| rows[i][4].relevance == DETAIL }
                 list = front + (list - front)
-                list.each_with_index { |i, k| out[i] = k == 0 ? out[i] : "#{rows[i][1]}#{k + 1} #{base[i]}" }
+                list.each_with_index { |i, k| out[i] = k == 0 ? out[i] : "#{numbered(rows[i][1], k + 1)} #{base[i]}" }
               end
             end
             # (a kit page shows the whole kit's settings beside one voice's:
@@ -157,6 +160,10 @@ module MB
             end
             rows.each_with_index.map { |r, i| r[4].with(label: out[i].dup.freeze, voice: r[2]) }
           end
+
+          # Row label +row+ as the +n+th of its name: `env2`; one that ends in a
+          # range by a space, `aclip 0..1 2` (`aclip 0..12` is another row's).
+          def numbered(row, n) = row.to_s.match?(/\.\.\S*\d\z/) ? "#{row} #{n}" : "#{row}#{n}"
 
           # True for the short list of a focused zoom level: an instrument's
           # declared knobs (its preset params), a drum voice's tune, decay,
