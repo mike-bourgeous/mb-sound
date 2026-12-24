@@ -34,7 +34,7 @@ now, or over some bars:
 turn :"bass/cutoff", 900
 ```
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 turn :"bass/cutoff", 300, over: 2
 ```
@@ -114,7 +114,7 @@ wire :"pad/cutoff", 0.25.hz.lfo, 1.oct
 The knob still turns; the wave goes with it.  How far it swings is a knob
 of its own, named after the cable:
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 turn :"pad/cutoff/lfo.amount", 0.5.oct
 ```
@@ -128,7 +128,7 @@ note is struck, `:modwheel` the wheel on the keyboard, and there are
 `:aftertouch`, `:breath`, `:sustain`, `:bend`, and `cc(74)` for any other
 controller by number:
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 unwire :"pad/cutoff"
 wire :"pad/cutoff", :modwheel, 2.oct
@@ -179,7 +179,7 @@ snap :"pad/lp4", :smooth
 turn :"pad/lp4/resonance", 0.6
 ```
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 recall :smooth, over: 1
 ```
@@ -233,7 +233,7 @@ Until that bar, your faders stay on the sound you hear, and a line you
 type is for the one coming.  Not better?  `undo` brings the old one back
 as you left it, with its knobs, cables, and links:
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 undo
 ```
@@ -249,7 +249,7 @@ turn :"bass/env", 4
 compare :bass
 ```
 
-<!-- check: bars=1 -->
+<!-- check: quiet -->
 ```ruby
 compare :bass
 ```
