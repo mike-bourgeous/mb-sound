@@ -41,6 +41,9 @@ module MB
         # (#insert_nodes; surface-design-params-1).
         LINKS = ObjectSpace::WeakMap.new
 
+        # { an output of a track's patch => its channel }.
+        PATCH_ORDER = ObjectSpace::WeakMap.new
+
         module_function
 
         # +graph+ (a patch's output) through +chain+ as #apply does, with
@@ -58,10 +61,27 @@ module MB
 
         # Marks +out+ (a node or a channel bundle's nodes) as coming out of
         # place +place+ of a track's build (LINKS).  Returns +out+.
+        #
+        # The first mark stays: an effect that hands on its input, or one side
+        # of it, made none of it.
         def mark_link(out, place)
-          (out.is_a?(GraphNode::Channels) ? out.to_a : [out]).each { |n| LINKS[n] = place if n.is_a?(GraphNode) }
+          nodes = (out.is_a?(GraphNode::Channels) ? out.to_a : [out]).grep(GraphNode)
+          # (a reverb's two outputs stand for the reverb, where a walk of the
+          # graph starts: without its mark a reverb as the insert was taken for
+          # the patch's own; page-hold-1)
+          [*nodes, *nodes.map { |n| UI::Inspect.root_of(n) }].uniq(&:__id__).each_with_index do |n, i|
+            next if place != 0 && LINKS.key?(n)
+
+            LINKS[n] = place
+            PATCH_ORDER[n] = i if place == 0
+          end
           out
         end
+
+        # The nodes among +all+ that are the output of a track's patch, before
+        # its effect insert (marked by #apply_marked), in its channels' order,
+        # whichever the insert reads first; empty without one.
+        def patch_roots(all) = all.select { |n| LINKS[n] == 0 }.sort_by { |n| PATCH_ORDER[n] || 0 }
 
         # { node => effect number (1 for the insert's first effect) } for
         # the nodes of graph +roots+ (Arrays of nodes, as UI::Inspect.roots

@@ -11,6 +11,7 @@ module MB
       #     play 110.hz.saw.at(-12.db).crush                       # 8 bits, 8000 Hz
       #     play drums.crush(bits: 4, rate: 6000, mix: 0.5)
       #     play 220.hz.square.crush(bits: 0.5.hz.lfo.at(3..10))    # the depth moving
+      #     play 220.hz.sine.crush(dither: 0.5)                    # half dithered: some aliasing left
       #
       # Plain (aliasing on purpose, no antialiasing), like #decimate and
       # #aquantize: both halves of a crusher alias by design, and the held
@@ -25,6 +26,12 @@ module MB
       # Decimator's.  +mix+ (0..1, a number or a node) is the crushed share,
       # applied after both reductions.
       #
+      # +dither+ (0..1, a number or a node; default 0) is noise before the
+      # rounding, its peak in steps of the bit depth: 0 leaves the rounding
+      # error following the sound, 1 turns all of it into hiss (see Dither).
+      # Each held sample gets one random number, so the hiss is crushed too.
+      # It has its own random numbers from +seed+: the jitter's stay the same.
+      #
       # The output is the same at any buffer size.  Ends when the input or
       # a node setting ends.
       class Crusher < Decimator
@@ -38,6 +45,9 @@ module MB
         param :bits, -> { (1.0..24.0).at(8.0) }, role: :tone, description: 'Bit depth (8: steps of 1/128 of full scale)',
           write: ->(n) { read_bits(n) }
         param :mix, -> { (0.0..1.0).at(1.0) }, role: :mix, description: 'Crushed share (1: all crushed)', write: ->(n) { read_mix(n) }
+        # (where the code gives one: at 0 it draws no noise, and stays planned)
+        param :dither, -> { Dither::PARAM }, role: :tone, description: Dither::PARAM.description,
+          read: -> { @dither&.amount }, write: ->(n) { @dither.amount = setting_node(n) }
 
         def holds? = @hold
 
@@ -55,6 +65,7 @@ module MB
           bits: MB::Sound::Param.declare(:bits, 8.0, range: 1.0..24.0, description: 'Bit depth (8: steps of 1/128 of full scale)'),
           rate: MB::Sound::Param.declare(:rate, 8000.0, range: 100.0..48000.0, type: :frequency, description: 'Hold rate (the crushed sample rate)'),
           mix: MB::Sound::Param.declare(:mix, 1.0, range: 0.0..1.0, description: 'Crushed share (1: all crushed)'),
+          dither: Dither::PARAM,
         }.freeze
 
         # The fewest bits (a step of 2, the whole range in one step); fewer
@@ -71,11 +82,19 @@ module MB
           Numo::SFloat::Math.exp2(-(Numo::SFloat.cast(bits).clip(MIN_BITS, Float::INFINITY) - 1.0))
         end
 
+        # The Dither, or nil.
+        attr_reader :dither
+
+        # The seed of the jitter, or without one of the dither (nil: neither
+        # draws).
+        def seed = @seed || @dither&.seed
+
         # Creates a crusher on +input+ (see the class description).
-        def initialize(input, bits: 8, rate: 8000, jitter: 0, seed: nil, mix: 1, interpolation: :hold, sample_rate: nil)
+        def initialize(input, bits: 8, rate: 8000, jitter: 0, seed: nil, mix: 1, interpolation: :hold, dither: 0, sample_rate: nil)
           @bits = nil
           @step = nil
           @inc = nil
+          @dither = nil
           @hold = !rate.nil?
           @step_node = @wet_node = @dry_node = nil # (#read_bits, #read_mix)
           super(input, rate: rate.nil? ? 48000 : rate, jitter: rate.nil? ? 0 : jitter, seed: seed, mix: mix, interpolation: interpolation, sample_rate: sample_rate)
@@ -95,7 +114,16 @@ module MB
             raise ArgumentError, "Crusher bits must be a number of bits, a node, or nil (got #{bits.inspect})" unless bits.respond_to?(:sample)
             @bits = bits.get_sampler
           end
+          Dither.check(dither, 'Crusher')
+          @dither = Dither.build(@bits.nil? ? 0 : dither, seed || @seed, 'Crusher')
+          @held = nil # (the dithered inputs' last values, for #catch_up_draws)
           @node_type_name = 'Crusher'
+        end
+
+        # Restarts the hold clock, the jitter, and the dither.
+        def reset
+          @dither&.reset
+          super
         end
 
         def sample(count)
@@ -120,6 +148,12 @@ module MB
             x = x[0...b.length] if b.length < x.length
           end
 
+          a = @dither&.read(x.length)
+          if @dither
+            return nil if a.nil?
+            x = x[0...a.length] if a.is_a?(Numo::NArray) && a.length < x.length
+          end
+
           m = @mix
           if @wet_node
             m = @wet_node.sample(x.length)
@@ -137,9 +171,22 @@ module MB
           r = r[0...n] if r.is_a?(Numo::NArray) && r.length > n
           r = held_or(r, @rate, n)
           b = b[0...n] if b.is_a?(Numo::NArray) && b.length > n
+          a = a[0...n] if a.is_a?(Numo::NArray) && a.length > n
           m = m[0...n] if m.is_a?(Numo::NArray) && m.length > n
 
           @buf = Numo::SFloat.zeros(n) if @buf.nil? || @buf.length != n
+          if @dither
+            step = @step_node || !b.is_a?(Numo::NArray) ? (@step || b) : steps_of(b, n)
+            r = nil unless @hold
+            @held ||= Array.new(4)
+            @held[0] = held_real(x)
+            @held[1] = held_real(r)
+            @held[2] = held_real(step)
+            @held[3] = held_real(a)
+            out = Kernels.crush(@buf, x, r, step, a, @state, @rng, @dither.state, @dither.rng, @sample_rate, @jitter, @mode)
+            return blended(out, x, m, dry)
+          end
+
           out =
             if @hold
               Kernels.decimate(@buf, x, r, @state, @rng, @sample_rate, @jitter, @mode)
@@ -160,11 +207,7 @@ module MB
             out.inplace * @step
           end
 
-          return m == 1.0 ? out : Decimator.mix(out, x, m) unless @wet_node
-
-          out.inplace * m
-          out.inplace + (x.is_a?(Numo::SComplex) || x.is_a?(Numo::DComplex) ? x.real : x) * dry[0...n]
-          out
+          blended(out, x, m, dry)
         end
 
         def sources
@@ -172,6 +215,7 @@ module MB
           s[:rate] = @rate if @rate.respond_to?(:sample)
           s[:bits] = @bits if @bits.respond_to?(:sample)
           s[:mix] = @mix unless @mix.is_a?(Numeric)
+          s[:dither] = @dither.amount if @dither&.node?
           s
         end
 
@@ -182,6 +226,7 @@ module MB
           h[:bits] = @bits.nil? ? nil : GraphNode.climb_tee_tree(@bits)
           h[:rate] = @hold ? (@rate.is_a?(Numeric) ? @rate : GraphNode.climb_tee_tree(@rate)) : nil
           h[:mix] = @mix.is_a?(Numeric) ? @mix : GraphNode.climb_tee_tree(@mix)
+          h[:dither] = @dither ? @dither.value : 0.0 unless @bits.nil?
           h.compact
         end
 
@@ -201,6 +246,7 @@ module MB
           parts << (@hold ? (@rate.is_a?(Numeric) ? "#{MB::M.sigfigs(@rate, 4)} Hz" : 'node Hz') : nil)
           parts << "jitter #{MB::M.sigfigs(@jitter, 3)}" if @jitter > 0
           parts << 'linear' if @hold && @mode == 1
+          parts << @dither.to_s if @dither
           parts << (@mix.is_a?(Numeric) ? (@mix == 1 ? nil : "mix #{MB::M.sigfigs(@mix, 3)}") : 'mix node')
           "Crusher #{parts.compact.join(', ')}".rstrip
         end
@@ -212,6 +258,7 @@ module MB
         def plan_unsupported_reason
           return 'a moving bit depth' if @bits.respond_to?(:sample) && @step_node.nil?
           return 'a moving mix' if @mix.respond_to?(:sample) && @wet_node.nil?
+          return 'dither' if @dither
 
           nil
         end
@@ -231,7 +278,51 @@ module MB
           out * @mix + x * (1.0 - @mix)
         end
 
+        # NodeTraits: jitter's as the Decimator's; with dither alone, a voice
+        # that slept skips the noise it missed (#catch_up_draws).
+        def node_traits
+          @dither && !@draws ? NodeTraits.variant(self.class, random: :catch_up_draws) : super
+        end
+
+        # NodeTraits' catch-up: renders (and drops) +frames+ samples of the
+        # values last read, so the hold clock and its random numbers are
+        # where they would be if the voice had stayed awake.  At an amount of
+        # 0 only the noise moves on: the hold clock stops while asleep, as
+        # an undithered crusher's does, so a knob at 0 stays the same as no
+        # dither.
+        def catch_up_draws(frames)
+          return if @dither.nil? || @held.nil?
+
+          x, rate, step, amount = @held
+          return @dither.skip(frames) unless amount && amount > 0
+
+          Kernels.crush(NodeTraits.scratch(frames), x, rate, step, amount, @state, @rng, @dither.state, @dither.rng, @sample_rate, @jitter, @mode)
+          nil
+        end
+
+        # (the dither's part last, so a rebuild that adds or removes it
+        # carries the rest)
+        def plan_snapshot
+          @dither ? [*super, @dither.snapshot, @held&.dup] : super
+        end
+
+        def plan_restore(snapshot)
+          super
+          @dither&.restore(snapshot[2])
+          @held = snapshot[3].dup if @dither && snapshot[3]
+        end
+
         private
+
+        # Crushed +out+ (modified) blended with the input +x+: by the shares
+        # +m+ and +dry+ a knob's mix gives, or by the mix +m+.
+        def blended(out, x, m, dry)
+          return m == 1.0 ? out : Decimator.mix(out, x, m) unless @wet_node
+
+          out.inplace * m
+          out.inplace + (x.is_a?(Numo::SComplex) || x.is_a?(Numo::DComplex) ? x.real : x) * dry[0...out.length]
+          out
+        end
 
         # Reads +node+ as the bit depth: a knob's reader through the step
         # worked out from it, another node per sample.
@@ -247,21 +338,34 @@ module MB
           @wet_node, @dry_node = @mix.is_a?(Knob::Reader) ? [FromHeld.new(@mix, sample_rate: @sample_rate, &:itself), FromHeld.new(@mix.knob.get_sampler, sample_rate: @sample_rate) { |m| 1.0 - m }] : nil
         end
 
+        # The last value of input +v+ (NodeTraits.held), its real part as the
+        # kernel reads it.
+        def held_real(v)
+          v = NodeTraits.held(v)
+          v.is_a?(Complex) ? v.real : v
+        end
+
         # Rounds +out+ in place to steps of 0.5 ** (bits - 1), +bits+ an
         # array of bit depths (one per sample; below MIN_BITS reads as
         # MIN_BITS).
         def quantize_by(out, bits)
-          @inc = Numo::SFloat.zeros(out.length) if @inc.nil? || @inc.length != out.length
+          inc = steps_of(bits, out.length)
+          out.inplace / inc
+          out.inplace.round
+          out.inplace * inc
+          out
+        end
+
+        # The steps of an array of +n+ bit depths (a reused buffer).
+        def steps_of(bits, n)
+          @inc = Numo::SFloat.zeros(n) if @inc.nil? || @inc.length != n
           inc = @inc
           inc[0..] = bits.is_a?(Numo::SComplex) || bits.is_a?(Numo::DComplex) ? bits.real : bits
           inc.inplace.clip(MIN_BITS, Float::INFINITY)
           inc.inplace - 1.0
           inc.inplace * -1.0
           Numo::SFloat::Math.exp2(inc.inplace) # (exact for whole bit depths, as a fixed depth's step is)
-          out.inplace / inc
-          out.inplace.round
-          out.inplace * inc
-          out
+          inc
         end
       end
     end

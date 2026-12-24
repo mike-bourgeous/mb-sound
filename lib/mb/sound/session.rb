@@ -11,6 +11,7 @@ require_relative 'session/changes'
 require_relative 'session/fades'
 require_relative 'session/undo' # (before the modules registering undo subjects)
 require_relative 'session/strip'
+require_relative 'session/bad_numbers'
 require_relative 'session/holds'
 require_relative 'session/faders'
 require_relative 'session/handover'
@@ -113,6 +114,7 @@ module MB
       include Undo
       include Master
       include Tails
+      include BadNumbers
       include ClipSwaps
       include Seeks
       include GraphView
@@ -187,6 +189,7 @@ module MB
         :ends_tail, # (that ring-out's cap in seconds, nil for Master::MAX_TAIL_SECONDS; Tails#end_after)
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
+        :bad_warned, # (true once its bad numbers were reported; BadNumbers)
         keyword_init: true
       ) do
         # True unless this player is being replaced or stopped.
@@ -2023,6 +2026,7 @@ module MB
           carried_from = carry && @players.each_value.find { |p| p.name == name && p.current? && p.heard? && !p.asleep && p.input.equal?(carry.old_input) }
           spiller = nil
           if carried_from
+            carry = carry.landed # (which voices go on: Carry::Voices)
             # (spill-over only where something can't carry: an unfit pair or
             # a kind that starts fresh; voices that changed alone crossfade)
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
@@ -2687,6 +2691,7 @@ module MB
             retire(p, at: base + offset)
             return
           end
+          data = finite_data(data, p)
 
           # A ringing tail stops on the sample where it has been quiet long
           # enough, or fades out once it has rung too long

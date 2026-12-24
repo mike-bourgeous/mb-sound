@@ -15,11 +15,29 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "mb_ext_helpers.h"
+
 #if defined(__clang__)
 #define MB_SMOOTH_NO_CONTRACT _Pragma("clang fp contract(off)")
 #else
 #define MB_SMOOTH_NO_CONTRACT
 #endif
+
+// After a bad number in their input (see mb_finite) the smoothers hold the
+// last finite value they gave, settled, so the next segment glides on from
+// there to its input as it would have; from a state that never had one they
+// start settled on the input.  That value is the last finite one of
+// op[from...to], or +before+, the output before the segment, which each
+// kernel works out only where the first input is bad.
+static inline double mb_smooth_held(const float *op, long from, long to, double before)
+{
+	for (long i = to - 1; i >= from; i--) {
+		if (isfinite(op[i])) {
+			return op[i];
+		}
+	}
+	return before;
+}
 
 // Smooths xp[from...to] into op[from...to] with the state st (7 doubles:
 // ref, last, sum1, sum2, p1, p2, since) and rings r1 (n1) and r2 (n2).
@@ -38,6 +56,16 @@ static inline int mb_smooth_run(const float *xp, float *op, long from, long to, 
 	double d2 = (double)n2;
 	if (p1 >= n1 || p2 >= n2) {
 		return -1;
+	}
+	double before = from < to && !isfinite(xp[from]) ? (since >= settle ? last : ref + s2 / d2) : NAN;
+	if (from < to && !(isfinite(ref) && isfinite(last) && isfinite(s1) && isfinite(s2))) {
+		// Nothing good to go on from (see mb_smooth_held)
+		ref = last = xp[from];
+		memset(r1, 0, n1 * sizeof(double));
+		memset(r2, 0, n2 * sizeof(double));
+		s1 = 0.0;
+		s2 = 0.0;
+		since = settle;
 	}
 
 	for (long i = from; i < to; i++) {
@@ -81,6 +109,15 @@ static inline int mb_smooth_run(const float *xp, float *op, long from, long to, 
 		}
 	}
 
+	if (!(isfinite(ref) && isfinite(last) && isfinite(s1) && isfinite(s2))) {
+		ref = last = mb_smooth_held(op, from, to, before);
+		memset(r1, 0, n1 * sizeof(double));
+		memset(r2, 0, n2 * sizeof(double));
+		s1 = 0.0;
+		s2 = 0.0;
+		since = settle;
+	}
+
 	st[0] = ref;
 	st[1] = last;
 	st[2] = s1;
@@ -110,6 +147,12 @@ static inline void mb_adaptive_run(const float *xp, float *op, long from, long t
 	double pos = st[5];
 	double lo = st[6];
 	double hi = st[7];
+	double before = y;
+	if (from < to && !(isfinite(y) && isfinite(last) && isfinite(start))) {
+		// Nothing good to go on from (see mb_smooth_held)
+		y = last = start = xp[from];
+		pos = t;
+	}
 
 	for (long i = from; i < to; i++) {
 		double v = xp[i];
@@ -133,12 +176,44 @@ static inline void mb_adaptive_run(const float *xp, float *op, long from, long t
 		op[i] = (float)y;
 	}
 
+	if (!(isfinite(y) && isfinite(last) && isfinite(start))) {
+		y = last = start = mb_smooth_held(op, from, to, before);
+		pos = t;
+	}
+
 	st[0] = y;
 	st[1] = last;
 	st[2] = start;
 	st[3] = since;
 	st[4] = t;
 	st[5] = pos;
+}
+
+// True if a curve smoother's base and the targets of its moving steps are
+// finite (see mb_curve_smooth_run).
+static inline int mb_curve_smooth_finite(double base, double newest, const double *slots, size_t count, size_t head, size_t cap)
+{
+	int ok = isfinite(base) && isfinite(newest);
+	for (size_t k = 0; k < count && ok; k++) {
+		ok = isfinite(slots[2 * ((head + k) % cap) + 1]);
+	}
+	return ok;
+}
+
+// The value of a curve smoother's steps where they are (as
+// Notes::Smoother#current_output).
+static inline double mb_curve_smooth_output(double base, const double *slots, size_t count, size_t head, size_t cap, const double *table, size_t n)
+{
+	MB_SMOOTH_NO_CONTRACT
+	double y = base;
+	double prev = base;
+	for (size_t k = 0; k < count; k++) {
+		size_t j = (head + k) % cap;
+		size_t age = (size_t)slots[2 * j];
+		y += (slots[2 * j + 1] - prev) * table[age < n ? age : n - 1];
+		prev = slots[2 * j + 1];
+	}
+	return y;
 }
 
 // Curve smoothing (Notes::Smoother with a curve; Ruby mirror
@@ -168,6 +243,13 @@ static inline int mb_curve_smooth_run(const float *xp, float *op, long from, lon
 	size_t cap = (size_t)st[8];
 	if (n < 1 || n > ntable || cap < 1 || cap * 2 > nslots || count > cap || head >= cap) {
 		return -1;
+	}
+	double before = from < to && !isfinite(xp[from]) ? mb_curve_smooth_output(base, slots, count, head, cap, table, n) : NAN;
+	if (from < to && !mb_curve_smooth_finite(base, newest, slots, count, head, cap)) {
+		// Nothing good to go on from (see mb_smooth_held)
+		base = newest = xp[from];
+		since = gap;
+		count = head = 0;
 	}
 
 	for (long i = from; i < to; i++) {
@@ -215,6 +297,12 @@ static inline int mb_curve_smooth_run(const float *xp, float *op, long from, lon
 		op[i] = (float)y;
 	}
 
+	if (!mb_curve_smooth_finite(base, newest, slots, count, head, cap)) {
+		base = last = newest = mb_smooth_held(op, from, to, before);
+		since = gap;
+		count = head = 0;
+	}
+
 	st[0] = base;
 	st[1] = last;
 	st[2] = newest;
@@ -233,7 +321,7 @@ static inline int mb_curve_smooth_run(const float *xp, float *op, long from, lon
 // be the same.
 static inline void mb_slew_run(const void *x, void *out, size_t n, int is_double, double *s, double rise, double fall, int absolute)
 {
-	double y = *s;
+	double y = mb_finite(*s);
 	for (size_t i = 0; i < n; i++) {
 		double v = is_double ? ((const double *)x)[i] : (double)((const float *)x)[i];
 		if (absolute) v = fabs(v);
@@ -271,6 +359,12 @@ static inline void mb_damped_run(const float *xp, float *op, long from, long to,
 	double y2 = st[2];
 	double p = st[3];
 	double settled = st[5];
+	double before = y2;
+	if (from < to && !(isfinite(y1) && isfinite(last) && isfinite(y2))) {
+		// Nothing good to go on from (see mb_smooth_held)
+		y1 = last = y2 = xp[from];
+		settled = 1.0;
+	}
 
 	for (long i = from; i < to; i++) {
 		double v = xp[i];
@@ -292,6 +386,11 @@ static inline void mb_damped_run(const float *xp, float *op, long from, long to,
 			settled = 1.0;
 		}
 		op[i] = (float)y2;
+	}
+
+	if (!(isfinite(y1) && isfinite(last) && isfinite(y2))) {
+		y1 = last = y2 = mb_smooth_held(op, from, to, before);
+		settled = 1.0;
 	}
 
 	st[0] = y1;

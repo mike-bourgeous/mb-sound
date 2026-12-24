@@ -212,8 +212,10 @@ module MB::Sound
         bright_amp = Math.sqrt(brightness_amount)
       else
         dark = 1 - brightness_amount
-        dark_amp = dark ** 0.5
-        bright_amp = brightness_amount ** 0.5
+        # (.aabs: the curve's ends are knobs on a track, and past 0..1 a share
+        # below 0 has no root)
+        dark_amp = dark.aabs ** 0.5
+        bright_amp = brightness_amount.aabs ** 0.5
       end
       clean_share = mix == 0 ? dark_amp : mix + (1 - mix) * dark_amp
       bright_share = mix == 0 ? bright_amp : (1 - mix) * bright_amp

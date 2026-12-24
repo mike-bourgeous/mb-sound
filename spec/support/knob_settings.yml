@@ -195,6 +195,7 @@
   "threshold": live
   "limit": live
   "mode": swap
+  "dither": live
   "antialias": switch
 "GraphNode::CurveShaper":
   "range": live
@@ -222,6 +223,7 @@
   "rate": live
   "mix": live
   "jitter": live
+  "dither": live
   "interpolation": switch
   "seed": exempt
 "GraphNode::Decimator":
@@ -232,6 +234,7 @@
   "seed": exempt
 "GraphNode::Quantize":
   "increment": live
+  "dither": live
 "GraphNode::SampleHold":
   "range": live
   "seed": exempt

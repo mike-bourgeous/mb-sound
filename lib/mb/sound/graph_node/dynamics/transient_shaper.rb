@@ -212,6 +212,7 @@ module MB
             ndet = link ? 1 : nch
             raise ArgumentError, "State must have at least #{ndet * 4} elements" if state.length < ndet * 4
 
+            Finite.state!(state)
             x_in = ins.map { |v| Dynamics.signal_values(v, n) }
             am = amounts.map { |v| Dynamics.signal_values(v, n) }
             x = Array.new(nch, 0.0)

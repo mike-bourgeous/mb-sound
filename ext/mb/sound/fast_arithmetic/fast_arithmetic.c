@@ -47,6 +47,8 @@
  * .accumulate is add_at with offsets and two factors (bus deliveries and
  * sends), .last_at_least finds a bus's last loud sample, and .copy_range
  * copies part of a buffer into part of another (bus taps; alloc-2).
+ * .all_finite tells whether a buffer is free of NaN and infinities (the
+ * Session's strips; MB::Sound::Finite).
  *
  * Buffer types: SFloat (SFloat inputs), DFloat (DFloat), SComplex (SComplex
  * or SFloat), DComplex (DComplex or DFloat), every input exactly as long as
@@ -55,6 +57,7 @@
  */
 
 #include <string.h>
+#include <stdint.h>
 #include <math.h>
 
 #include <ruby.h>
@@ -821,6 +824,49 @@ static VALUE ruby_min_max(VALUE self, VALUE buf, VALUE result)
 
 	RB_GC_GUARD(buf);
 	return result;
+}
+
+/*
+ * call-seq: MB::Sound::FastArithmetic.all_finite(buf) -> true, false, or nil
+ *
+ * True if no value of the contiguous 1D float +buf+ (real or complex) is
+ * NaN or infinite, false if one is; nil for anything else.  Reads the
+ * exponent bits (all set for both), so the loop is a few integer
+ * operations the compiler vectorizes.
+ */
+static VALUE ruby_all_finite(VALUE self, VALUE buf)
+{
+	enum mb_arith_type t = arith_type(buf);
+	if (t == MB_ARITH_NONE || RNARRAY_NDIM(buf) != 1 || !RTEST(nary_check_contiguous(buf))) {
+		return Qnil;
+	}
+
+	size_t n = RNARRAY_SIZE(buf);
+	if (n == 0) {
+		return Qtrue;
+	}
+
+	uint32_t bad = 0;
+	if (t == MB_ARITH_SF || t == MB_ARITH_SC) {
+		const char *p = (const char *)read_ptr(buf);
+		size_t m = t == MB_ARITH_SC ? 2 * n : n;
+		for (size_t i = 0; i < m; i++) {
+			uint32_t b;
+			memcpy(&b, p + i * sizeof(b), sizeof(b));
+			bad |= (b & 0x7f800000u) == 0x7f800000u;
+		}
+	} else {
+		const char *p = (const char *)read_ptr(buf);
+		size_t m = t == MB_ARITH_DC ? 2 * n : n;
+		for (size_t i = 0; i < m; i++) {
+			uint64_t b;
+			memcpy(&b, p + i * sizeof(b), sizeof(b));
+			bad |= (b & 0x7ff0000000000000u) == 0x7ff0000000000000u;
+		}
+	}
+
+	RB_GC_GUARD(buf);
+	return bad ? Qfalse : Qtrue;
 }
 
 // Checks a real, contiguous, writable output for .divide and .power;
@@ -1602,6 +1648,7 @@ void Init_fast_arithmetic(void)
 	rb_define_module_function(fast_arithmetic, "knob_ramp", ruby_knob_ramp, 11);
 	rb_define_module_function(fast_arithmetic, "knob_ramp_fader", ruby_knob_ramp_fader, 11);
 	rb_define_module_function(fast_arithmetic, "min_max", ruby_min_max, 2);
+	rb_define_module_function(fast_arithmetic, "all_finite", ruby_all_finite, 1);
 	rb_define_module_function(fast_arithmetic, "divide", ruby_divide, 2);
 	rb_define_module_function(fast_arithmetic, "power", ruby_power, 2);
 	rb_define_module_function(fast_arithmetic, "power_fast", ruby_power_fast, 2);

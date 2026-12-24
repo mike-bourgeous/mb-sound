@@ -43,19 +43,26 @@ module MB
             @used = used
             @given = given
             @anchors = {}
+            @named = Set.new   # (the paths of nodes the code named)
+            @worded = Set.new  # (and of those named by a word)
+            @spare = {}        # ({ such a name both have => the first number no other has })
             @inside = order.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
             readers = {}.compare_by_identity
             order.each do |n|
               next unless n.respond_to?(:sources)
               n.sources.each_value { |x| readers[x] = true unless x.is_a?(Numeric) }
             end
-            @keys = {}.compare_by_identity
-            @places = {}.compare_by_identity # (every node's that takes a word)
-            @seen = {}.compare_by_identity
-            @tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
-            @kits = {} # (a voice's anchors => its kit's)
-            # (each entry: node, anchor segments (names), route segments below them)
-            walk(order.reject { |n| readers.key?(n) }.map { |r| [r, [], [], true] }, Hash.new(0))
+            tops = order.reject { |n| readers.key?(n) }
+            name_all(tops)
+            # (a `.named("filter")` upstream of a `.filter(:highpass)`: one name
+            # for both, so the settings they don't share had no knob.  The name
+            # the code gave stays, and the first of the word takes the number
+            # after the others', `filter[2]` beside a `filter[1]`: none of
+            # those moves)
+            return if (both = @named & @worded).empty?
+
+            both.each { |at| @spare[at] = @counts[at] }
+            name_all(tops)
           end
 
           # Nodes that only pass others on: one output of several, a voice's
@@ -106,6 +113,17 @@ module MB
           end
 
           private
+
+          # Names every node reached from the graph's ends +tops+.
+          def name_all(tops)
+            @keys = {}.compare_by_identity
+            @places = {}.compare_by_identity # (every node's that takes a word)
+            @seen = {}.compare_by_identity
+            @tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
+            @kits = {} # (a voice's anchors => its kit's)
+            # (each entry: node, anchor segments (names), route segments below them)
+            walk(tops.map { |r| [r, [], [], true] }, @counts = Hash.new(0))
+          end
 
           # Names what +list+ ([[node, anchors, route, root?], ...]) reaches,
           # depth-first in its order, counting words by place in +counts+.
@@ -166,7 +184,8 @@ module MB
                   elsif own then sc + [own] # (a name is an anchor: never under a route)
                   else sc + pre + [counted(Container.route_word(n), sc + pre, counts)]
                   end
-            @places[n] = key.join('/')
+            @places[n] = path = key.join('/')
+            (own ? @named : @worded) << path unless known || copy
             [key, own]
           end
 
@@ -175,6 +194,10 @@ module MB
             i = counts[at]
             i += 1 while taken?(at, i)
             counts[at] = i + 1
+            if i == 0 && (spare = @spare[at])
+              i = spare
+              i += 1 while taken?(at, i)
+            end
             Name.numbered(word, i)
           end
 

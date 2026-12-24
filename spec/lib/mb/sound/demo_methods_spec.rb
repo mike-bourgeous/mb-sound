@@ -134,10 +134,10 @@ RSpec.describe(MB::Sound::DemoMethods) do
   # realtime Session): every demo loaded and started as the console does
   # it (live mode, a realtime Session on a virtual clock, the warm-up and
   # its rehearsal), then launched scene by scene, warns of nothing.  The
-  # slow tier plays the first 8 bars of one of them (SweepSample; rake
-  # spec:sweeps of each) and lands each scene as the console does
-  # (quantized, 1.25 bars each); the others, and the everyday run, play 2
-  # bars and go to each scene now for a quarter bar.
+  # everyday run plays 2 bars and goes to each scene now for a quarter bar;
+  # the slow tier lands two scenes of one demo as the console does
+  # (quantized, 1.25 bars each), rake spec:sweeps every scene of each, after
+  # 8 bars (SweepSample).
   describe 'every demo, started as the console starts it' do
     before { allow(MB::Sound::JIT).to receive(:compiling?).and_return(true) } # (the rehearsal runs only with YJIT)
 
@@ -195,7 +195,7 @@ RSpec.describe(MB::Sound::DemoMethods) do
         @live = MB::Sound::Session.new(output: out, realtime: true, channels: 2, buffer_size: 800, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
         MB::Sound.live = true
         slow = (SPEC_SLOW || SweepSample::WHOLE) && long.include?(name)
-        bars = slow ? 8 : 2
+        bars = SweepSample::WHOLE ? 8 : 2
         status = nil
         expect {
           expect {
@@ -208,9 +208,12 @@ RSpec.describe(MB::Sound::DemoMethods) do
               # seek crossing each section launch; the slow tier: the
               # console's quantized landing and 1.25 bars, about four times
               # the audio: night_bus's 12 scenes, fixes-18)
-              @live.arrangement.scenes.each_key do |scene|
-                slow ? MB::Sound.go(scene) : MB::Sound.go(scene, on: :now)
-                paced(@live, ((slow ? 1.25r : 1/4r) * bar).to_f)
+              scenes = @live.arrangement.scenes.keys
+              landed = slow ? SweepSample.take(scenes, 2, 1) : []
+              scenes.each do |scene|
+                lands = landed.include?(scene)
+                lands ? MB::Sound.go(scene) : MB::Sound.go(scene, on: :now)
+                paced(@live, ((lands ? 1.25r : 1/4r) * bar).to_f)
               end
             end
           }.not_to output.to_stderr

@@ -13,7 +13,8 @@
 # prototype patches, grit a param), the library voices, and Kez Volta's
 # "N109" sounds (bin/synths/halftime.rb), and instruments from songs
 # (bin/synths/song_voices.rb: converted songs and the persona panel's
-# later rounds); each
+# later rounds), and the library packs' tables
+# (LIBRARY_PATCH_TABLES); each
 # document's description says what it sounds like (the scripts'
 # <script>_description) and its metadata where it came from (`meta: {
 # origin: }`, the scripts' <script>_origin; fixes-21: library listings
@@ -42,6 +43,11 @@ require_relative 'synths/init_voice'
 require_relative 'synths/library_voices'
 require_relative 'synths/halftime'
 require_relative 'synths/song_voices'
+require_relative 'synths/drop_voices'
+require_relative 'synths/jungle_voices'
+require_relative 'synths/club_voices'
+require_relative 'synths/ambient_voices'
+require_relative 'synths/studio_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -126,12 +132,21 @@ module MB::Sound
     ambient_koto: 3.4,
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
+    anthem_lead: 2.9,
+    bleep: -0.6,
     bowed_glass: -2.9,
     braam: -3.2,
+    brass_section: -2.0,
     breath_vowel: -0.2,
     cheby_bass: -0.8,
+    chip_lead: -3.3,
+    coil_tine: -0.7,
+    chord_riser: 1.0, # (where its climb lands with a triad: the held-note phrase stops halfway up)
+    chord_stab: -1.6,
     clack_kit: 4.8,
+    clang: 2.7,
     clean_reese: -3.7,
+    color_stab: -1.4,
     digibrass: -3.0,
     dnb_boom: 3.5,
     dnb_drums: -1.4,
@@ -140,9 +155,14 @@ module MB::Sound
     dnb_pluck: 5.0,
     dnb_reese: 1.0,
     dnb_sub: -5.3,
+    drop_pluck: 0.5,
+    dub_chord: 1.4,
+    dub_siren: -3.9,
+    electric_grand: 0.4,
     fm_bass: -0.4,
     fm_bell_piano: -4.8,
     fm_ep: 1.5,
+    foghorn: 1.3,
     funk_bass: 5.4,
     funk_choir: 1.5,
     funk_clav: 3.6,
@@ -150,8 +170,14 @@ module MB::Sound
     funk_kit: 1.5,
     funk_perc: 5.9,
     funk_talkbox: -1.7,
+    garage_bass: -1.7,
     ghost_voice: -7.7,
     grain_pad: -0.4,
+    growl_bass: -3.2,
+    plate_reed: 3.4,
+    hammered_dulcimer: 0.4,
+    harpsichord: -3.0,
+    hypno_pluck: 1.8,
     init: -5.0,
     jungle_breaks: 0.9,
     jungle_flute: 8.3,
@@ -163,6 +189,7 @@ module MB::Sound
     ladder_lead: 0.2,
     low_fifth_pad: -4.3,
     membrane_thud: 10.0,
+    neon_poly: 4.9,
     noise_bands: 5.5,
     notch_reese: 0.8,
     nylon_pluck: 5.3,
@@ -174,6 +201,7 @@ module MB::Sound
     reed_piano: -0.9,
     ring_mod_bell: 0.7,
     scan_pad: -1.1,
+    short_strings: -1.6,
     sine_sub: -2.1,
     sq80_chop: -0.5,
     sq80_classic: -0.9,
@@ -183,15 +211,19 @@ module MB::Sound
     sq80_vox_lead: -2.5,
     square_bass: -2.3,
     square_pluck: 8.1,
+    string_clav: -0.3,
     supersaw: 3.0,
     sync_lead: -1.1,
     talking_sub: -3.1,
     tape_pad: -10.4,
     tape_pad_high: -8.5,
+    tension_pulse: 1.6,
     tine_crunch: 3.5,
     tine_piano: 2.7,
     vinyl_specks: 12.8,
+    warm_sub: -2.6,
     window_rain: 17.0,
+    wobble_bass: -0.8,
   }.freeze
 
   LIBRARY_PRESET_EFFECTS = {
@@ -316,11 +348,16 @@ module MB::Sound
   LIBRARY_PATCH_TABLES = [
     [HALFTIME_PATCHES, :halftime_patch, 'bin/synths/halftime.rb', :halftime_description, :halftime_origin],
     [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
+    [DROP_VOICES, :drop_voice, 'bin/synths/drop_voices.rb', :drop_voices_description, :drop_voices_origin],
+    [JUNGLE_VOICES, :jungle_voice, 'bin/synths/jungle_voices.rb', :jungle_voices_description, :jungle_voices_origin],
+    [CLUB_VOICES, :club_voice, 'bin/synths/club_voices.rb', :club_voices_description, :club_voices_origin],
+    [AMBIENT_VOICES, :ambient_voice, 'bin/synths/ambient_voices.rb', :ambient_voices_description, :ambient_voices_origin],
+    [STUDIO_VOICES, :studio_voice, 'bin/synths/studio_voices.rb', :studio_voices_description, :studio_voices_origin],
   ].freeze
 
   def self.library_preset_names
-    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_EFFECTS.keys +
-      LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
+    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PATCH_TABLES.flat_map { |table, *| table.keys } +
+      LIBRARY_PRESET_EFFECTS.keys + LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
   end
 
   # Saves library preset +name+ into +dir+ (presets/ by default), returning
@@ -393,7 +430,7 @@ module MB::Sound
       MB::Sound.with_seed(0) do
         Dir.chdir(root) do
           midi = Notes.new(LIBRARY_PRESET_MIDI)
-          params = s[:knobs].to_h { |k, (value, range, about)| [k, { value: value, range: range, description: about }] }
+          params = s[:knobs].to_h { |k, (value, range, about, options)| [k, { value: value, range: range, description: about, **options.to_h }] }
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(public_send(builder, midi, name), name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: script, kind: :synth,

@@ -63,9 +63,9 @@ RSpec.describe(MB::Sound::Session::MidiInput::LiveClip, :aggregate_failures) do
     end
   end
 
-  [0, 1].each do |half|
-    it "builds and plays every library instrument on live input (an armed or wired track monitors it; half #{half + 1})" do
-      expect(live_failures(instruments.select.with_index { |_, i| i % 2 == half })).to eq([])
+  4.times do |part|
+    it "builds and plays every library instrument on live input (an armed or wired track monitors it; part #{part + 1} of 4)" do
+      expect(live_failures(instruments.select.with_index { |_, i| i % 4 == part })).to eq([])
     end
   end
 

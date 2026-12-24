@@ -127,6 +127,7 @@ static inline void mb_dyn_compand(float *const *out, long nch, const struct mb_s
 	long ndet = link ? 1 : nch;
 	double gain[ndet];
 
+	mb_finite_state(st, (size_t)(ndet * DYN_DET_STATE));
 	long pos = (long)st[ndet * DYN_DET_STATE];
 	if (la > 0 && (pos < 0 || pos >= la)) {
 		pos = 0;
