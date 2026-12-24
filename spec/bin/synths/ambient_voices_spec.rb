@@ -191,6 +191,23 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
     end
   end
 
+  # (a voice that asked all the time which key was the lowest became a drone
+  # of its own as a chord was let go, with a click)
+  it 'keeps singing overtones as a played chord is released, whatever order its keys lift in' do
+    [[1.0, 1.0, 1.0], [0.9, 1.0, 1.1], [1.1, 1.0, 0.9]].each do |ends|
+      x = Numo::DFloat.cast(render(:overtone_dance, 2.4, source: patch_notes([50, 0, ends[0]], [57, 0, ends[1]], [62, 0, ends[2]]), play: 1.0)[0])
+      expect(bin_db(x[60_000..100_000], 220.0)).to be < bin_db(x[60_000..100_000], 146.832) - 40, ends.inspect
+      bend = (x[2..] - x[1..-2] * 2 + x[0..-3]).abs
+      expect(bend[40_000..].max).to be < bend[24_000...40_000].max * 2, ends.inspect
+    end
+  end
+
+  it 'keeps the drone under seven played keys' do
+    keys = [38, 57, 60, 62, 64, 66, 69]
+    x, few = [7, 3].map { |n| Numo::DFloat.cast(render(:overtone_dance, 3, source: patch_notes(*keys.first(n).each_with_index.map { |q, i| [q, i * 0.1, 3] }), play: 1.0)[0])[96_000..] }
+    expect(bin_db(x, 73.416)).to be > bin_db(few, 73.416) - 6
+  end
+
   # The strongest bin within 4 Hz of +hz+, in dB.
   def bin_db(x, hz)
     p = Numo::Pocketfft.rfft(x).abs

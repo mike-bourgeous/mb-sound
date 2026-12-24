@@ -373,7 +373,7 @@ Guards: each document plays bit for bit like its patch, with its tags and params
 
 ### Ambient voices
 
-Twelve slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/synths/ambient_voices.rb` (`MB::Sound.ambient_voice(midi, :rimmed_bowl, bow: 0.8)`; the script plays them; saved through `LIBRARY_PATCH_TABLES`).  They are dry, so a set gives them one shared room (`bus(:room) { |s| s.reverb(:spin, dry: 0, wet: 1) }`, sends around -18 dB: the reverb is far louder than the dry sound on held tones).  The mod wheel and aftertouch both lean on every one (`ambient_lean`).
+Eleven slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/synths/ambient_voices.rb` (`MB::Sound.ambient_voice(midi, :rimmed_bowl, bow: 0.8)`; the script plays them; saved through `LIBRARY_PATCH_TABLES`).  They are dry, so a set gives them one shared room (`bus(:room) { |s| s.reverb(:spin, dry: 0, wet: 1) }`, sends around -18 dB: the reverb is far louder than the dry sound on held tones).  The mod wheel and aftertouch both lean on every one (`ambient_lean`).
 
 | preset | how it is made | knobs | wheel and aftertouch |
 |---|---|---|---|

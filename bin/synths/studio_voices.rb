@@ -104,7 +104,8 @@ module MB::Sound
     rest = offset / gap
     field = 1 / (((x + offset) / gap) ** 2 + 1)
     home = 1 / (rest * rest + 1)
-    x * (x + offset * 2) * field * home / (gap * (rest * home * home * 2 + 0.12))
+    # (the 0.5 holds the gain down as offset nears 0, where only the octave is left)
+    x * (x + offset * 2) * field * home * 1.5 / (gap * (rest * home * home * 2 + 0.5))
   end
 
   # A struck reed's or tine's voice in front of an electric pickup
@@ -442,7 +443,7 @@ module MB::Sound
         decay: [0.9, 0.03..5.0, 'Seconds the volume steps take to fall'],
         echo: [0.35, 0.0..0.8, 'Level of the echoing channel'],
         glide: [0.0, 0.0..0.5, 'Slide between overlapping notes in seconds'],
-        even: [1.0, 0.0..1.0, 'The pulse\'s shape at the same tone and loudness: 1 its peaks evened out, kinder to clippers and mastering, 0 the plain lopsided pulse'],
+        even: [1.0, 0.0..1.0, 'The pulse\'s shape at the same tone and loudness, a switch: 1 its peaks evened out, kinder to clippers and mastering, 0 the plain lopsided pulse'],
       },
       build: ->(v, k) {
         front = (v.env(0, 0.034, 0, 0.001, gm: false, curve: :linear).no_velocity * 100).aclip(0, 1)
@@ -452,7 +453,9 @@ module MB::Sound
         pulse = f.pwm(k[:duty] - (v.velocity - 0.75) * 0.1).square.free
         # (allpasses: they move the harmonics' phases, not their levels)
         spread = [1.5, 4, 10].reduce(pulse) { |x, n| x.filter(:allpass, cutoff: (v.freq * n).aclip(20, 20000), quality: 0.5) }
-        (pulse * (1 - k[:even]) + spread * k[:even]) * steps
+        # (one or the other: mixed, they cancel)
+        even = k[:even].aquantize(1).smooth(0.01)
+        (pulse * (1 - even) + spread * even) * steps
       },
       out: ->(sig, k, _notes) {
         sig.filter(:highpass, cutoff: 120, quality: 0.7).lp1(10000).delay(3.n16, feedback: k[:echo] * 0.6, dry: 1, wet: k[:echo])

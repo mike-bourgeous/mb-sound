@@ -3,8 +3,8 @@
 graph 37,
   name: "plate_reed",
   kind: :synth,
-  saved: "2026-12-24T04:15:29Z",
-  mb_sound: "0.12.0.usegit (b073f17)",
+  saved: "2026-12-24T04:32:36Z",
+  mb_sound: "0.12.0.usegit (0eeef05)",
   from: "bin/synths/studio_voices.rb",
   description: "Electric reed piano: a steel reed swinging through a slot in a charged plate; soft notes stay on one side and are round and clean, hard ones pass through and out the other side and bark; the mod wheel brings a tremolo",
   tags: [:keys, :piano, :electric, :reed],
@@ -29,5 +29,5 @@ notes = Notes.new(midi)
   sig6 = (sig3.resonate([[1, 1, 1]], sig5, decay: sig4, normalize: false) + sig3.resonate([[6.27, 0.16, 0.12], [17.5, 0.06, 0.04]], sig5, decay: sig4, normalize: false) * clang) * v.env(0.003, 0, 1, release, gm: false).no_velocity
   sig7 = offset / gap
   sig8 = 1 / (sig7 * sig7 + 1)
-  sig6 * (sig6 + offset * 2) * (1 / (((sig6 + offset) / gap) ** 2 + 1)) * sig8 / (gap * (sig7 * sig8 * sig8 * 2 + 0.12))
+  sig6 * (sig6 + offset * 2) * (1 / (((sig6 + offset) / gap) ** 2 + 1)) * sig8 * 1.5 / (gap * (sig7 * sig8 * sig8 * 2 + 0.5))
 }.filter(:highpass, cutoff: 60, quality: 0.7).peq(900.hz => [3.db, 0.9]) * (1 - (tremolo + notes.cc(1)).aclip(0, 1) * (5.6.hz.lfo + 1) * 0.35) * 0.4).at(3.4.db)

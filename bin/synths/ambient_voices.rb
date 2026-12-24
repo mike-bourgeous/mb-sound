@@ -305,10 +305,10 @@ module MB::Sound
       about: 'A drone whose overtones dance: up to five of them whistle over the same two old oscillators, each stepping in its own time, ' \
              'resting on octaves, fifths, and thirds, then straying to sevenths, ninths, and notes between the keys and coming ' \
              'home.  The tension knob is how far they stray at the top of each arc, and the mod wheel and aftertouch push them ' \
-             'there; velocity is how loud they sing',
+             'there; velocity is how loud they sing.  Or play them: hold a low key and the ones above it sing its overtones',
       tags: %i[pad drone harmonics evolving generative],
-      voices: 5,
-      lowest: true,
+      voices: 6,
+      lowest: true, # (a node of the lowest key held, and that key's voice is never stolen)
       knobs: {
         tension: [0.6, 0.0..1.0, 'How far from consonant the overtones stray before they come home: 0 never'],
         arc: [16.0, 2.0..90.0, 'Seconds from home, away, and back', { curve: :exp, unit: 's' }],
@@ -317,14 +317,19 @@ module MB::Sound
         focus: [0.6, 0.0..1.0, 'How far the overtones stand out of the drone'],
         cutoff: [400.0, 80.0..6000.0, 'Lowpass on the drone under them in Hz, at C3', { curve: :exp, unit: 'Hz' }],
         release: [3.5, 0.05..15.0, 'Release in seconds', { curve: :exp, unit: 's' }],
-        play: [0.0, 0.0..1.0, 'Who picks the overtones: 0 they dance by themselves, 1 your keys do: the lowest one held is the drone, each one above it sings the drone\'s overtone nearest its note'],
+        play: [0.0, 0.0..1.0, 'A switch: 0 the overtones dance by themselves, 1 your keys pick them: the lowest one held is the drone, each one struck above it sings the drone\'s overtone nearest its note'],
       },
       level: 0.4253,
       build: ->(v, k) {
         # Played, a key above the lowest one held sings over the same drone.
-        sings = ((v.number - k[:lowest] - 0.5) * 1000).aclip(0, 1) * k[:play]
-        f = (k[:lowest].freq - v.freq) * sings + v.freq
-        asked = ambient_overtone((v.number - k[:lowest]) / 12.0)
+        # A voice settles which it is as it's struck and stays so: asked all
+        # the time, the last keys of a chord let go turned into drones.
+        play = k[:play].aquantize(1)
+        struck = v.number.sample_hold(v.trigger)
+        drone = k[:lowest].sample_hold(v.trigger)
+        sings = (((struck - drone - 0.5) * 1000).aclip(0, 1) * play.sample_hold(v.trigger)).smooth(0.015)
+        f = ((drone + v.number - struck).freq - v.freq) * sings + v.freq
+        asked = ambient_overtone((struck - drone) / 12.0)
         old = (f + ambient_drift(0.07, -0.2, 0.2)).tone.saw + (f + 0.43 + ambient_drift(0.05, -0.2, 0.2)).tone.saw
         bed = old.lp4((k[:cutoff] * 2 ** ((v.number - 48) / 24.0)).aclip(40, 12000), resonance: 0.08) * 0.5
         # (away in two thirds of the arc, home in the last: a slow lean, then a release)
@@ -332,7 +337,7 @@ module MB::Sound
         stray = (k[:tension] * away + ambient_lean(v) * 0.8).aclip(0, 1)
         reach = stray * (1 - 4.0 / DRONE_TENSION.length) + 4.0 / DRONE_TENSION.length
         singers = 5.times.map { |i|
-          here = (k[:dancers] - i).aclip(0, 1) * (1 - k[:play])
+          here = (k[:dancers] - i).aclip(0, 1) * (1 - play.smooth(0.05))
           here += sings * k[:dancers] ** 0.4 if i.zero? # (choir evens the dancers' number out)
           pick = drift(k[:pace] / k[:dancers], range: 0..1, smooth: :step, jitter: 0.6)
           # (the more restless, the more a pick leans to the far end of what it may reach)
@@ -344,7 +349,7 @@ module MB::Sound
         choir = k[:focus] * 1.4 * (0.4 + 0.6 * v.velocity) * k[:dancers] ** -0.4
         left = singers[0] + singers[2] + singers[4] * 0.7 + singers[1] * 0.35 + singers[3] * 0.35
         right = singers[1] + singers[3] + singers[4] * 0.7 + singers[0] * 0.35 + singers[2] * 0.35
-        amp = v.env(k[:play] * -1.65 + 1.8, 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
+        amp = v.env(play * -1.65 + 1.8, 0, 1, k[:release], gm: false, curve: :gentle).no_velocity
         bed *= 1 - sings # (one drone, the lowest key's)
         middle = singers[0] * sings * 0.65 # (a played one in both ears)
         stereo(bed + left * choir, bed + (right + middle) * choir) * amp * (0.5 + 0.5 * v.velocity)
@@ -607,7 +612,7 @@ module MB::Sound
     # a saved document reads the wheel from any MIDI source it is given)
     notes = s[:out] || s[:lowest] ? Notes.new(midi) : midi
     k = k.merge(lowest: synth(notes, voices: 1, priority: :low) { |v| v.number }) if s[:lowest]
-    out = synth(notes, voices: voices || s[:voices], **s.slice(:retrigger)) { |v| s[:build].call(v, k) * s[:level] }
+    out = synth(notes, voices: voices || s[:voices], **s.slice(:retrigger), **(s[:lowest] ? { protect: :lowest } : {})) { |v| s[:build].call(v, k) * s[:level] }
     out = s[:out].call(out, k, notes) if s[:out]
     s[:tape] ? ambient_tape(out.stereo, wear: k[:wear]) : out
   end

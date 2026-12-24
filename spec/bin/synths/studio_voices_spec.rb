@@ -142,7 +142,8 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
     end
 
     it 'evens the chip lead\'s peaks at a thin duty without changing its loudness; neither has DC' do
-      plain, even = [0.0, 1.0].map { |e| chord(:chip_lead, [69], 0.75, duty: 0.06, echo: 0.0, even: e)[4800...16_800] }
+      plain, even, half = [0.0, 1.0, 0.6].map { |e| chord(:chip_lead, [69], 0.75, duty: 0.06, echo: 0.0, even: e)[4800...16_800] }
+      expect(half).to eq(even) # (a switch: the two shapes mixed cancel)
       expect([plain.mean.abs, even.mean.abs]).to all(be < 0.001)
       expect(plain.max / -plain.min).to be > 4
       expect(even.max / -even.min).to be_within(0.25).of(1)

@@ -296,7 +296,7 @@ module MB::Sound
       knobs: {
         dive: [7.0, -24.0..24.0, 'Semitones above the note each strike starts (below 0: it climbs up to the note)'],
         fall: [0.27, 0.01..2.0, 'Seconds the pitch takes to land, in a straight line'],
-        dark: [0.0, 0.0..1.0, 'How far the filter closes for the dive, opening as it lands (0: open, a brighter front)'],
+        dark: [0.0, 0.0..1.0, 'How far the filter closes for the dive, open again half way down (0: open, a brighter front)'],
         swirl: [0.6, 0.0..1.0, 'How far the LFOs move the pulse widths'],
         cutoff: [5000.0, 200.0..16000.0, 'Lowpass cutoff in Hz at C4'],
         glide: [0.07, 0.0..1.0, 'Glide between overlapping notes in seconds'],

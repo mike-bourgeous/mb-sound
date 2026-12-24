@@ -3,8 +3,8 @@
 graph 37,
   name: "coil_tine",
   kind: :synth,
-  saved: "2026-12-24T04:15:29Z",
-  mb_sound: "0.12.0.usegit (b073f17)",
+  saved: "2026-12-24T04:32:37Z",
+  mb_sound: "0.12.0.usegit (0eeef05)",
   from: "bin/synths/studio_voices.rb",
   description: "Electric tine piano: a tine swinging across a magnet, its coil hearing how fast the field changes; round and bell-like when soft, glassy and barking when hard; the mod wheel sways it from side to side",
   tags: [:keys, :piano, :electric, :tine],
@@ -29,5 +29,5 @@ notes = Notes.new(midi)
   sig6 = (sig3.resonate([[1, 1, 1], [2.0, 0.05, 0.5]], sig5, decay: sig4, normalize: false) + sig3.resonate([[7.1, 0.07, 0.1], [15.8, 0.03, 0.04]], sig5, decay: sig4, normalize: false) * clang) * v.env(0.003, 0, 1, release, gm: false).no_velocity
   sig7 = offset / gap
   sig8 = 1 / (sig7 * sig7 + 1)
-  (sig6 * (sig6 + offset * 2) * (1 / (((sig6 + offset) / gap) ** 2 + 1)) * sig8 / (gap * (sig7 * sig8 * sig8 * 2 + 0.12))).derivative(per: :sample) * 7639.437268410977 / sig5
+  (sig6 * (sig6 + offset * 2) * (1 / (((sig6 + offset) / gap) ** 2 + 1)) * sig8 * 1.5 / (gap * (sig7 * sig8 * sig8 * 2 + 0.5))).derivative(per: :sample) * 7639.437268410977 / sig5
 }.filter(:highpass, cutoff: 45, quality: 0.7).stereo.balance(4.8.hz.lfo * ((tremolo + notes.cc(1)).aclip(0, 1) * 0.8)) * 0.4).at(-0.7.db)
