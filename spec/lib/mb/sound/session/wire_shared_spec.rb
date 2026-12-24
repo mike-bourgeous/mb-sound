@@ -259,19 +259,21 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     expect(s.knob_named(:cut).cables[0].lanes.map { |l| l.map.source_node.value }.max(2)).to eq([1.0, 1.0])
   end
 
-  # (the cable was listed and moved nothing)
-  # (a stage's time is read by the parameter and by its GM scaling, and both let
-  # go of one branch: the second stopped the render, seed 186 of knobs-next-3's
-  # fuzz)
+  # (a stage's time is read by the parameter and by its GM scaling; both were
+  # places, so the cable moved it twice, and both let go of one branch: the
+  # second stopped the render, seed 186 of knobs-next-3's fuzz)
   it "moves the time of a stage of digibrass's envelope" do
     s = session(800)
     run(s) { track(:x, seq(36, [48, 52, 55], nil, 55).n8.loop, MB::Sound::L.inst.digibrass); bg :x }
     10.times { s.process_buffer }
     %i[modwheel velocity].each { |src| run(s) { wire :"x/env[3]/segment[3]/time", src, 1.0 }; 60.times { s.process_buffer } }
     expect(run(s) { wires.length }).to eq(2)
+    cables = s.param_knob(:"x/env[3]/segment[3]/time").cables
+    expect(cables.map { |c| c.lanes.map { |l| l.root[1] }.tally }).to eq([{ 'segment[3]/time': 10 }] * 2)
     expect(5.times.map { s.process_buffer[0].abs.max }.max).to be > 0.001
   end
 
+  # (the cable was listed and moved nothing)
   it 'moves a rack\'s filter after the voices, also as the track\'s code is run again and after a load' do
     line = ->(seed) {
       proc {

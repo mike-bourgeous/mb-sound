@@ -197,8 +197,9 @@ module MB
           end
 
           # The nodes that parameters of +nodes+ given a knob read it through
-          # ({ node => true }): what the port of the parameter's name has
-          # between the knob and the node.
+          # ({ node => true }): what is between the knob and the node, by the
+          # port of the parameter's name, or by any where none has it (an
+          # envelope stage's `segment[3]/time` is port t4).
           def self.own_nodes(nodes)
             found = {}.compare_by_identity
             nodes.each do |node|
@@ -212,17 +213,29 @@ module MB
                 next unless v.is_a?(Reader) || v.is_a?(Knob)
 
                 ports ||= node.sources
-                todo = ports.key?(pname) ? [ports[pname]] : (v.is_a?(Knob) ? ports.values : [])
-                until todo.empty?
-                  n = todo.pop
-                  next if found.key?(n) || n.is_a?(Reader) || n.is_a?(MapNode) || n.is_a?(Knob) || !n.respond_to?(:sources)
+                from = ports.key?(pname) ? [ports[pname]] : ports.values
+                # (read as it is: nothing between)
+                next if from.any? { |n| n.respond_to?(:sample) && GraphNode.climb_tee_tree(n).equal?(v) }
 
-                  found[n] = true
-                  todo.concat(n.sources.values)
-                end
+                seen = {}.compare_by_identity
+                from.each { |n| between(n, v, seen, found) }
               end
             end
             found
+          end
+
+          # Adds to +found+ the nodes from +node+ down to +knob+ (a Knob, or the
+          # one Reader of it); true if +node+ reads it.
+          def self.between(node, knob, seen, found)
+            return node.equal?(knob) || (knob.is_a?(Knob) && node.knob.equal?(knob)) if node.is_a?(Reader)
+            return node.equal?(knob) if node.is_a?(Knob)
+            return false if node.is_a?(MapNode) || !node.respond_to?(:sources)
+            return seen[node] if seen.key?(node)
+
+            seen[node] = false # (a loop)
+            reads = node.sources.each_value.map { |s| between(s, knob, seen, found) }.any?
+            found[node] = true if reads
+            seen[node] = reads
           end
 
           # The readers of knob +knob+ below +node+ (other cables' map nodes
