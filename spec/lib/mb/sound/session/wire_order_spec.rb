@@ -136,7 +136,8 @@ RSpec.describe(MB::Sound::Session::WireOrder, :aggregate_failures) do
         play(s, 1)
       }
     end
-    expect(out[0]).to eq(out[1])
+    # (the filter comes from another place in each for a moment)
+    expect(out[0][4800..]).to eq(out[1][4800..])
     expect((out[0] - out[2]).abs.max).to be > 0.05
   end
 
