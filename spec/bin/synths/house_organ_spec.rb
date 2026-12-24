@@ -50,7 +50,7 @@ RSpec.describe('bin/synths/house_organ.rb') do
     end
   end
 
-  it 'gets rougher as the drive goes up, without a jump in level' do
+  it 'gets rougher as the drive goes up, giving back most of its 24 dB' do
     dry = organ(ORGAN_CHORDS)
     MB::Sound::ORGAN_AMPS.each_key do |name|
       outs = [0.25, 1.0, 4.0].map { |drive| amped(dry, name, drive: drive) }

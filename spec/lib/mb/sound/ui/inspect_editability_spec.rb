@@ -63,6 +63,8 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # dotted eighth, a tempo length, binds since take-friction-3: a knob of
     # musical lengths.)
     [:pulse_bass, 'square', :width] => 'pwm width from a chained call',
+    # The house organ: its click's noise goes through hp1, which takes no quality.
+    [:house_organ, 'highpass1p', :quality] => 'one-pole quality internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells
     # and the LFO's map node is a row of its own: live knobs M3b)
     [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',

@@ -2,7 +2,7 @@
 # A house organ from drawbar harmonics, and four amps to play it through, gentle to screaming (-a).
 #
 # The organ is one sine through Chebyshev polynomials (each harmonic exact,
-# nothing between them), a short percussive overtone, and a key click.  It
+# nothing between them below about C7), a short percussive overtone, and a key click.  It
 # is the library's house_organ; the amps are the effects organ_glow,
 # organ_crunch, organ_growl, and organ_scream (bin/save_presets.rb saves
 # them all), each rougher and brighter than the one before, meant to go
@@ -21,7 +21,7 @@
 #     turn :"organ/bars", 0                             # the deep, hollow end
 #     turn :"organ/perc_decay", 0.4                     # a longer ping on every key
 #     turn :"organ/fx/drive", 2                         # more drive into the amp
-#     fx :organ, [L.fx.organ_scream, L.fx.whirl]
+#     turn :"organ/fx/drive", 1; fx :organ, [L.fx.organ_scream, L.fx.whirl]   # (the knob keeps its place)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -37,7 +37,7 @@ module MB::Sound
       tags: %i[organ house keys drawbar],
       knobs: {
         bars: [1.0, 0.0..2.0, 'Drawbars: 0 deep and hollow, 1 full, 2 thin and bright (jazz), fading between them'],
-        perc: [1.0, 0.0..2.0, 'Level of the percussive overtone (the sixth harmonic) as a key goes down'],
+        perc: [1.0, 0.0..2.0, 'Level of the percussive overtone (harmonics 6 and 12) as a key goes down'],
         perc_decay: [0.12, 0.02..0.6, 'Seconds the percussive overtone takes to fall (0.4: a long ping)'],
         click: [0.8, 0.0..1.7, 'Key click'],
       },
@@ -76,7 +76,7 @@ module MB::Sound
   # input and the drive.  The division at the end takes back much of the
   # level a turn of the drive adds (it is no volume knob), and is exactly 1
   # at drive 1.
-  ORGAN_AMP_DRIVE = [1.0, 0.25..4.0, 'Drive into the amp: 1 as named, less cleaner, more rougher (close to one loudness)', { curve: :exp }].freeze
+  ORGAN_AMP_DRIVE = [1.0, 0.25..4.0, 'Drive into the amp: 1 as named, less is cleaner, more is rougher (it gives back most of the level)', { curve: :exp }].freeze
   ORGAN_AMPS = {
     organ_glow: {
       about: 'A gentle tube amp for organs and electric pianos: rounded peaks with a little second harmonic, and a ' \
@@ -88,7 +88,7 @@ module MB::Sound
       },
     },
     organ_crunch: {
-      about: 'An amp just breaking up, for organs and electric pianos: chords crunch, single notes stay round',
+      about: 'An amp just breaking up, for organs and electric pianos: chords crunch, single notes are rounder',
       tags: %i[amp crunch organ],
       build: ->(s, drive) {
         (s.hp1(90) * 3.2 * drive).softclip(0.05, 0.6).peq({ 1200 => 4.db })

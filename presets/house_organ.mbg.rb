@@ -3,8 +3,8 @@
 graph 37,
   name: "house_organ",
   kind: :synth,
-  saved: "2026-12-24T06:16:46Z",
-  mb_sound: "0.12.0.usegit (90c57a1)",
+  saved: "2026-12-24T06:37:37Z",
+  mb_sound: "0.12.0.usegit (0cb6a66)",
   from: "bin/synths/house_organ.rb",
   description: "A drawbar house organ for basslines and chords: a hollow deep tone, a full one, or a thin bright one on one knob, a short percussive overtone as each key goes down, and a key click",
   tags: [:organ, :house, :keys, :drawbar],
@@ -12,7 +12,7 @@ graph 37,
   options: { patch: :house_organ }
 inputs midi: :notes
 param :bars, (0.0..2.0).at(1.0), description: "Drawbars: 0 deep and hollow, 1 full, 2 thin and bright (jazz), fading between them"
-param :perc, (0.0..2.0).at(1.0), description: "Level of the percussive overtone (the sixth harmonic) as a key goes down"
+param :perc, (0.0..2.0).at(1.0), description: "Level of the percussive overtone (harmonics 6 and 12) as a key goes down"
 param :perc_decay, (0.02..0.6).at(0.12), description: "Seconds the percussive overtone takes to fall (0.4: a long ping)"
 param :click, (0.0..1.7).at(0.8), description: "Key click"
 

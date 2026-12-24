@@ -3,13 +3,13 @@
 graph 37,
   name: "organ_crunch",
   kind: :effect,
-  saved: "2026-12-24T06:18:18Z",
-  mb_sound: "0.12.0.usegit (90c57a1)",
+  saved: "2026-12-24T06:37:37Z",
+  mb_sound: "0.12.0.usegit (0cb6a66)",
   from: "bin/synths/house_organ.rb",
-  description: "An amp just breaking up, for organs and electric pianos: chords crunch, single notes stay round",
+  description: "An amp just breaking up, for organs and electric pianos: chords crunch, single notes are rounder",
   tags: [:amp, :crunch, :organ],
   meta: { origin: "From bin/synths/house_organ.rb, house-organ-1, 2026-12-23." }
 inputs input: :audio
-param :drive, (0.25..4.0).at(1.0), curve: :exp, description: "Drive into the amp: 1 as named, less cleaner, more rougher (close to one loudness)"
+param :drive, (0.25..4.0).at(1.0), curve: :exp, description: "Drive into the amp: 1 as named, less is cleaner, more is rougher (it gives back most of the level)"
 
 (input.hp1(90) * 3.2 * drive).softclip(0.05, 0.6).peq({ 1200 => 4.db }).filter(:lowpass, cutoff: 5000, quality: 0.8) / drive ** 0.5 * -3.0.db
