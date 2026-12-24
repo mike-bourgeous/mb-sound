@@ -73,6 +73,23 @@ RSpec.describe(MB::Sound::Plot::Wiring::View) do
     end
   end
 
+  it 'draws strips one above the other on one time axis, cables in the gutter' do
+    d = bass.strips.drawing(width: 60)
+    out = d.lines(color: :none)
+    expect(d.width).to eq(60)
+    expect(out.join("\n")).to include('▸lp4  cutoff 200…911', 'saw  frequency 55 ♪', '▸sum  in -3.1 dB', 'softclip', '±0.5')
+    # every module once, each starting at the same column and none over another
+    expect(d.places.length).to eq(8)
+    expect(d.places.map(&:first).uniq.length).to eq(1)
+    d.places.each_cons(2) { |a, b| expect(b[1]).to eq(a[1] + a[3]) }
+    # a cable's arrow points at every module something feeds
+    fed = bass.snapshot.cables.map(&:to).uniq
+    expect(out.each_index.select { |r| out[r].include?('▸') }).to eq(fed.map { |i| d.places[i][1] }.sort)
+
+    loop_ = 110.hz.saw.at(0.3).feedback { |fb, i| i + fb.delay(0.05) * 0.5 }.draw(waves: true).strips.lines(color: :none, width: 60)
+    expect(loop_.join).to include('╔', '║', '╚')
+  end
+
   it 'draws without waves what it cannot copy, saying why' do
     out = 110.hz.saw.proc { |b| puts b; b }.draw(waves: true).lines(color: :none).join("\n")
     expect(out).to include('proc', '(no waves: ')

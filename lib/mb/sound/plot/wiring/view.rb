@@ -9,6 +9,7 @@ module MB
         #     d.near(:lp4)          # that box, what feeds it, and what it feeds
         #     d.near(:lp4).right    # the box it feeds (left: what feeds it)
         #     d.lens(:lp4)          # that box, large
+        #     d.strips              # one above the other, for a narrow, tall terminal
         #
         # A map too big for the terminal leaves out its modulators, then its
         # sums and products; one still too wide shows the last box with its
@@ -20,7 +21,7 @@ module MB
           # The index of the box picked, or nil for the whole map.
           attr_reader :picked
 
-          # +show+ is :map, :near, or :lens.
+          # +show+ is :map, :near, :lens, or :strips.
           def initialize(snapshot, show: :map, picked: nil)
             @snapshot = snapshot
             @show = show
@@ -36,6 +37,10 @@ module MB
           # output, FM as pitch, wave, and partials, a filter's response
           # over its partials.
           def lens(which = @picked || -1) = with(:lens, @snapshot.index(which))
+
+          # Every module as a strip, one above the other on one time axis,
+          # its cables at the left: fits a narrow terminal, and is tall.
+          def strips = with(:strips, nil)
 
           # The box that the picked one feeds (itself at the output).
           def right = step(:right)
@@ -64,6 +69,7 @@ module MB
           # may be taller).
           def drawing(width: Terminal.width, height: [Terminal.height - 2, 12].max)
             case @show
+            when :strips then Strips.draw(@snapshot, width)
             when :lens then Lens.draw(@snapshot, @picked, [width, 100].min, [height, 32].min)
             when :near then map(@snapshot.near(@picked), width, height, kept: [@picked]) || Lens.draw(@snapshot, @picked, width, [height, 24].min)
             else Map.draw(@snapshot, width, height, less: true) || Map.draw(@snapshot, width, nil, less: true) || too_wide(width, height)
@@ -97,7 +103,7 @@ module MB
 
           def with(show, picked) = View.new(@snapshot, show: show, picked: picked)
 
-          def step(way) = with(@show == :map ? :near : @show, View.neighbor(@snapshot, @picked || @snapshot.parts.length - 1, way))
+          def step(way) = with(@show == :lens ? :lens : :near, View.neighbor(@snapshot, @picked || @snapshot.parts.length - 1, way))
 
           def map(snap, w, h, kept: nil)
             picked = kept && snap.parts.index { |p| p.equal?(@snapshot.parts[kept[0]]) }

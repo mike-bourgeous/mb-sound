@@ -3078,7 +3078,8 @@ module MB
         instants, a filter or shaper over what went in with its curve
         below.  `.near(:lp4)` on it shows one box with its neighbors
         (`.right` and `.left` step along the cables), `.lens(:lp4)` one
-        box large.  It listens to a second copy, never to what plays.  A
+        box large, `.strips` every module one above the other (for a
+        narrow terminal).  It listens to a second copy, never to what plays.  A
         wave in red goes over full scale at the output.
       TEXT
       commands :plot, :spectrum, :spectrogram, :time_freq, :hist, :density, :mag_phase, :overlay, :overlay_chart, :table, :chart, :figure, :vis

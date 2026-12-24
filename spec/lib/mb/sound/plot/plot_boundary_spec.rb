@@ -44,7 +44,7 @@ end
 
 RSpec.describe('plot boundary') do
   it 'covers the plot files except the previews of mb-sound' do
-    expect(PlotBoundary::FILES.length).to eq(28)
+    expect(PlotBoundary::FILES.length).to eq(29)
     expect(PlotBoundary::FILES).to include('mb/sound/plot.rb', 'mb/sound/plot/text.rb', 'mb/sound/plot/live.rb')
     PlotBoundary::MB_SOUND_SIDE.each { |f| expect(File.exist?(File.join(BoundaryCheck::LIB, f))).to eq(true), "#{f} is gone" }
   end
