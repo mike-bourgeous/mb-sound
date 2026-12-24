@@ -651,16 +651,15 @@ module MB
           def plan_describe(p)
             v = p.param(@base, complex: false)
             list = placed.select(&:active?)
-            return v if list.empty?
-            v = list.reduce(v) { |b, x| x.plan_steps(p, b) }
-            spec.clamp? ? p.clip(v, range.begin, range.end) : v
+            list.reduce(v) { |b, x| x.plan_steps(p, b) }
           end
 
           # (the fast 2 ** x, as Cable#apply: Plan::Op::Pow)
           def fast_power_base = true
 
-          def range = @knob.range
-          def spec = @knob.spec
+          # (A per-note cable may move a voice past the knob's range, as one
+          # written in the code does; the sound's knob stays inside its own.)
+          def cables_clamped? = false
           def clock_frame = @voice.frame_here
 
           def read(frame, count)

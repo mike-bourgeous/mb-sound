@@ -411,6 +411,7 @@ module MB
             @home_knob = nil # (@home's own copy of the knob, once read there)
             @clock = nil
             @ahead = 0 # (#frame_after)
+            @reads_ahead = false # (#read_ahead!)
           end
 
           # The voice this reader is in (Session::Container::Voice), whose own
@@ -476,8 +477,28 @@ module MB
             self
           end
 
+          # How many of the knob's frames +count+ samples read.
+          def knob_frames(count) = @rate ? [(count * (voice_knob || @knob).sample_rate / @rate).round, 1].max : count
+
+          # A plan read the knob for this reader (it held) up to frame +frame+,
+          # further than the block at the Session's frame +clock+ went: from
+          # here on the reader is asked itself, every block, and keeps count
+          # (Plan::Region#watch_pace).
+          def read_ahead!(clock, frame)
+            @reads_ahead = true
+            return if @clock == clock # (it was asked in that block)
+
+            @clock = clock
+            @frame = frame
+          end
+
+          def reads_ahead? = @reads_ahead
+
+          # Itself (GraphNode::FromHeld has several).
+          def knob_readers = [self]
+
           private def sample_at_rate(count)
-            n = [(count * (voice_knob || @knob).sample_rate / @rate).round, 1].max
+            n = knob_frames(count)
             v = read_knob(next_frame_for(n), n)
             unless v.is_a?(Numo::NArray)
               @held = v.to_f
@@ -585,7 +606,7 @@ module MB
           # The knob's (see Knob#plan_param_state), or this reader's own copy of
           # it (#by_name!).
           def plan_param_state
-            return nil if @home && @knob.in_voices? && !@by_name # (the voice's copy: asked in Ruby)
+            return nil if @reads_ahead || (@home && @knob.in_voices? && !@by_name) # (the voice's copy: asked in Ruby)
             @by_name ? @by_name.state : @knob.plan_param_state
           end
 

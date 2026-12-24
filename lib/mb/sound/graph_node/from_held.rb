@@ -146,6 +146,11 @@ module MB
 
         def held_value = @held
 
+        # The readers of its knobs, and nothing for plans to read in C once one
+        # reads ahead (Knob::Reader#read_ahead!).
+        def knob_readers = @readers.compact
+        def plan_param_state = @readers.any? { |r| r&.reads_ahead? } ? nil : super
+
         # The number it is worked out to now, as a turn left its sources, or
         # nil while a signal passes through.
         def held_number = @nodes ? nil : @number.(*@inputs.map { |s| FromHeld.number(s) }).to_f

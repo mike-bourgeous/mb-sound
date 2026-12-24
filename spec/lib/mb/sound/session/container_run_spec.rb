@@ -162,6 +162,38 @@ RSpec.describe('containers that run what they hold', :aggregate_failures) do
     end
   end
 
+  # (C read the resting knob for a reader that a resampler, or a bigger buffer,
+  # had read ahead; it didn't know, and the cable came some 3 ms off)
+  {
+    '.oversample' => ->(v) { v.hz.saw.lp4(800).oversample(2) },
+    '.oversample, a number worked out from the knob' => ->(v) { v.hz.saw.crush(bits: 6).oversample(2) },
+    '.with_buffer' => ->(v) { v.hz.saw.lp4(800).with_buffer(700) },
+    'neither' => ->(v) { v.hz.saw.lp4(800) },
+  }.each do |where, voice|
+    it "plays a cable that lands seconds later alike with plans and without: #{where}" do
+      enabled = MB::Sound::Plan.enabled
+      rebuilds = MB::Sound::Plan.rebuilds
+      MB::Sound::Plan.rebuilds = :next_span
+      [->(t) { t.velocity * 2.hz.lfo }, ->(_) { 3.hz.lfo }].each do |source|
+        out = [true, false, nil].map { |plans|
+          MB::Sound::Plan.enabled = plans != false
+          s = session
+          code = ->(c) { c.synth(voices: 2, seed: 3) { |v| voice.(v) * v.amp_env(0.01, 0.1, 0.4, 0.1) } }
+          run(s) { track(:lead, seq(MB::Sound::C3, nil, MB::Sound::E3, nil).n8.loop, &code); bg :lead }
+          play(s, 60_000)
+          path = s.knobs.keys.find { |k| k.to_s.end_with?('/cutoff', '/bits') }
+          run(s) { wire path, source.(track), path.to_s.end_with?('bits') ? 2 : 1.oct } unless plans.nil?
+          play(s, 60_000)
+        }
+        expect(far(out[0], out[1])).to eq(0)
+        expect(far(out[0], out[2])).to be > 0.01
+      end
+    ensure
+      MB::Sound::Plan.enabled = enabled
+      MB::Sound::Plan.rebuilds = rebuilds
+    end
+  end
+
   # A voice's source that reads something from outside the voices (review of
   # container-run-1): the Session holds that, whichever line comes first, and it
   # keeps its place while voices sleep and its rate under `.oversample`.
