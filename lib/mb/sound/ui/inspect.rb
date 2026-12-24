@@ -941,7 +941,9 @@ module MB
         # only through hidden arithmetic that join the row ([[param,
         # reader], ...]).
         def walk(roots)
-          cls = Classify.call(roots)
+          all = Arrangement::LiteralBinding.nodes(roots)
+          insert = Arrangement::Fx.insert_nodes(roots, all: all)
+          cls = Classify.call(roots, patch: insert.empty? ? nil : Arrangement::Fx.patch_roots(all).map { |n| root_of(n) }.uniq(&:__id__))
           knobs = []
           readers = {}
           cls.plumbing.each do |_, n|
@@ -966,13 +968,14 @@ module MB
           # oscillator's pitch offset through note plumbing, an FM depth
           # inside its frequency; sound-design-2: the init voice's tune2 and
           # fm) join the first row reading them as knob params
-          kept = cls.rows.first(MAX_NODES)
+          # (an insert's rows never take the place of the patch's)
+          kept = cls.rows.first([cls.own, MAX_NODES].min)
+          cut = cls.own - kept.length
+          kept += cls.rows.drop(cls.own).first(MAX_NODES).map { |r| cut > 0 && r.twin ? r.with(twin: r.twin - cut) : r }
           # (a track's effect insert: knobs its hidden arithmetic reads
           # never join a row of the patch's, e.g. an effect document's
           # `input * drive` beside the patch's last row: they show after
           # their effect, as InspectInfo#insert_knobs; fx-knobs-2)
-          all = Arrangement::LiteralBinding.nodes(roots)
-          insert = Arrangement::Fx.insert_nodes(roots, all: all)
           own = kept.map { |r| insert.empty? || insert.key?(r.nodes.first) ? r.knobs : r.knobs.reject { |_, rd| insert.key?(rd) } }
           # (an effect's settings are its row's, and a number worked out from
           # a knob shows the knob: Settings)
@@ -1025,7 +1028,7 @@ module MB
             sig = [why, n.class, info.map { |name, v| [name, v.value, v.label] }, preview?(n) ? (n.preview_data rescue nil) : nil]
             (groups[sig] ||= []) << n
           end
-          capped = cls.rows.length > MAX_NODES || groups.length > MAX_PLUMBING
+          capped = cls.rows.length > kept.length || groups.length > MAX_PLUMBING
           groups.first(MAX_PLUMBING).each do |sig, list|
             n = list.first
             label = label_of(n)
@@ -1042,11 +1045,10 @@ module MB
               next insert[n] if insert.key?(n)
               next nil unless n.respond_to?(:outputs)
 
-              outs = (n.outputs.to_a rescue [])
-              outs.filter_map { |o| insert[o] }.min
+              Settings.outputs_of(n).filter_map { |o| insert[o] }.min
             end
-            rows = rows.map { |n, info, list, ex, *more|
-              l = info.section == :plumbing ? nil : link_of.(n)
+            rows = rows.each_with_index.map { |(n, info, list, ex, *more), i|
+              l = info.section == :plumbing || i < cls.own - cut ? nil : link_of.(n) # (never the patch's own)
               [n, l ? info.with(section: :track_fx, link: l) : info, list, ex, *more]
             }
           end

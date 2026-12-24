@@ -282,8 +282,10 @@ module MB
             # The keys of row +n+'s settings that turn.
             def keys(n) = n.entries.filter_map { |e| @key[e] }
 
-            # The rows of a section, or of a role.
-            def rows = @rows ||= @info.nodes.select { |n| n.section && n.section != :plumbing }
+            # The patch's rows of a section, or of a role: an envelope or a
+            # filter of the track's effect insert is on TRACK FX alone
+            # (page-hold-1).
+            def rows = @rows ||= @info.nodes.select { |n| n.section && n.section != :plumbing && n.section != :track_fx }
 
             # The knob of row +n+'s setting +param+ that a control on it
             # turns: the row's own entry of that name, else the knob
@@ -573,9 +575,10 @@ module MB
             # own ("osc2", "phase"); nil for a row that shares its label.
             def mark(k)
               e = @entry[k] or return nil
-              @alone ||= rows.map { |n| [n.voice, n.label] }.tally
+              whose = ->(n) { [n.voice, n.label, n.section == :track_fx] }
+              @alone ||= @info.nodes.select { |n| n.section && n.section != :plumbing }.map(&whose).tally
               n = @info.nodes[e.row] if e.row
-              n && @alone[[n.voice, n.label]] == 1 ? [n.voice, n.label, e.label.to_s.split.last].freeze : nil
+              n && @alone[whose.(n)] == 1 ? [*whose.(n), e.label.to_s.split.last].freeze : nil
             end
 
             # Puts +n+ in +kept+, at index +from+ or later.
