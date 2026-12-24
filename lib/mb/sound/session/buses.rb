@@ -1667,7 +1667,7 @@ module MB
         def bus_undo_subject(c)
           case c.kind
           when :bus then BusSubject.new(c.subject)
-          when :unbus then BusRemoval::BusPresence.new(c.subject)
+          when :unbus then BusRemoval::BusPresenceSubject.new(c.subject)
           when :send then SendSubject.new(c.subject, c.entry.data[:bus])
           when :route, :send_row then Rows::RouteSubject.new(c.subject)
           end
