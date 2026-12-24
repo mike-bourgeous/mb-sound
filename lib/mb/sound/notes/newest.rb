@@ -49,7 +49,7 @@ module MB
         # MIDI::Allocator#notes_now): a pad held as `wire :cut, :gate, 2.oct` is
         # typed has its gate open.
         def start_from(list)
-          list.each { |n| @stack.hold(n.channel, n.note, n.velocity, n.held) if n.held > 0 }
+          list.each { |n| @stack.hold(n) if n.held > 0 }
           newest = (@mono && @stack.top) || list.last
           take(newest) if newest
           state_moved!

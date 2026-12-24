@@ -28,9 +28,9 @@ module MB
           entry
         end
 
-        # Holds +count+ note-ons of a key that is down already.
-        def hold(channel, note, velocity, count)
-          @entries.push(Entry.new([channel, note], note, velocity, count, nil))
+        # Holds +now+ (a MIDI::Allocator::NoteNow), a key that is down already.
+        def hold(now)
+          @entries.push(Entry.new([now.channel, now.note], now.note, now.velocity, now.held, nil))
         end
 
         # The held entries, oldest first.
