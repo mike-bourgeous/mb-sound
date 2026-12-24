@@ -2578,7 +2578,8 @@ module MB
           want = want.with(focus: now.focus) if want.panes.include?(now.focus)
           return if now == want
           versions = [UI.tile_layouts[@layout_name] || UI.show_layouts[@layout_name], *UI.tile_layout_levels[@layout_name].values]
-          @tiler.layout = want if versions.any? { |v| v.panes.include?(now.focus) && v.with(focus: now.focus) == now }
+          # (no focus: a console-less screen's, bin/play.rb's and bin/record.rb's)
+          @tiler.layout = want if versions.any? { |v| (now.focus.nil? || v.panes.include?(now.focus)) && v.with(focus: now.focus) == now }
         end
 
         # Jump letters for the panes on screen ({name => letter}: Keys::JUMPS
@@ -2961,7 +2962,7 @@ module MB
         # The status line's right-hand text: play state and bar:beat ("▶
         # 17:3 "), or "" without a snapshot, kept while they stay.
         def status_right(snap, c)
-          return -'' unless snap
+          return -'' if snap.nil? || snap.bar.nil? # (no timeline: bin/record.rb's inputs)
           beat = snap.beat.floor
           k = @status_right_key ||= [nil, nil, nil, nil, nil]
           unless k[0] == snap.playing && k[1] == snap.bar && k[2] == beat && k[3] == @glyphs && k[4] == snap.paused

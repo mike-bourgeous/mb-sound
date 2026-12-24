@@ -92,9 +92,11 @@ RSpec.describe('bin/play.rb', :aggregate_failures) do
     expect(status).to be_success
   end
 
-  it "shows an audio file's overview and info at 80x24, and ends at the end of the playlist" do
+  it "shows an audio file's overview, meters, and playlist at 80x24, and ends at the end of the playlist" do
     status = in_pty('spec/test_data/arp_a7.flac', rows: 24, cols: 80) do |text, _w, wait|
       %w[OVERVIEW MASTER PLAYLIST arp_a7.flac].each { |s| expect(wait.(s)).to eq(true), "#{s}\n#{text.call}" }
+      # (UI.player_layout_levels' small screen: no spectrum, info, or messages)
+      expect(text.call).not_to match(/SPECTRUM|INFO|MESSAGES/)
     end
     expect(status).to be_success # (it exits by itself after the file)
   end
