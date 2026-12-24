@@ -1247,12 +1247,6 @@ module MB
           self
         end
 
-        # Stops #deliver_to for +node+.
-        def undeliver(node)
-          @lock.synchronize { @deliveries&.delete(node) }
-          self
-        end
-
         # Gives the nodes of #deliver_to value +v+, if it isn't what they
         # have.  While the knob moves, +moving+ is the block's first frame,
         # and a setting with a pace (Declared::Declaration#pace) waits for it.

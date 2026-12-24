@@ -997,6 +997,7 @@ module MB
             end
             return
           end
+          return if gone_send?(name, args, kwargs)
           b = node.block
           if b && !b.is_a?(Prism::BlockNode)
             raise error(b, "#{name} takes a literal block here")
@@ -1127,6 +1128,31 @@ module MB
           return false unless %i[turn wire assign].include?(name) && path.is_a?(Symbol) && path.to_s.include?('/')
           c = @session.container?(Session::Name[path].owner.to_sym) or return false
           @session.knob_named(path).nil? && c.entry(path)&.knob.nil?
+        end
+
+        # True for a line about a send that isn't there: a set saved by a test
+        # build before knobs-land-1 kept those of a track it left out
+        # (`untrack`, `save without:`).  It is said and left out.
+        def gone_send?(name, args, kwargs)
+          paths = case name
+                  when :mute, :unmute, :unwire, :assign, :turn, :wire then args.first(1)
+                  when :link then args + kwargs.keys
+                  else return false
+                  end
+          gone = paths.select { |p|
+            next unless (p.is_a?(Symbol) || p.is_a?(String)) && Session::Name[p.to_sym].send_to
+
+            # (or a track, or a knob, someone gave such a name)
+            first = Session::Name[p.to_sym].parts.first.to_sym
+            !@session.send_name?(first) && !@session.knob_named(first) && @session.names.kind(first).nil?
+          }
+          return false if gone.empty?
+
+          $stdout.puts("#{@label}: left out `#{name} #{gone.map(&:inspect).join(', ')}`: there is no such send")
+          return true if name == :link && gone.include?(args.first)
+          args.reject! { |p| gone.include?(p) } if name == :link
+          kwargs.reject! { |p, _| gone.include?(p) } if name == :link
+          name != :link || (args.length < 2 && kwargs.empty?)
         end
 
         # True for a line about a live cable: `wire` with a knob's path and

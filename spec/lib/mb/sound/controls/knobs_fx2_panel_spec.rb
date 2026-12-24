@@ -45,10 +45,10 @@ RSpec.describe('knobs fix round 2: panel columns follow the track', :aggregate_f
     init: [nil, nil, nil, nil, 'attack', 'decay', 'sustain', 'release'],
   }.freeze
 
-  # Sweeps slider 5 from the bottom to +value+ on the fake KRONOS input
+  # Sweeps knob 5 from the bottom to +value+ on the fake KRONOS input
   # (through the knob's position, so pickup takes it) and renders it in.
   def slide(s, value)
-    a = kronos.control(:slider5).address
+    a = kronos.control(:knob5).address
     events = (0..20).flat_map { |i| a.messages(value * i / 20.0).map { |b| ev.parse(b, time: 0.01r + i * 0.005r) } }
     s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
     render(s, 4800)

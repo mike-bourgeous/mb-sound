@@ -24,9 +24,9 @@ module MB
       # out (the master, or a bus) and sends, post-fader, pre-fader
       # (`pre_send:`: after the fades and mute, before the level), or
       # pre-mute (`pre_mute_send:`: before the mute too; see
-      # Faders#pre_fader_levels).  Send levels are
-      # unregistered GraphNode::Knobs, so they ramp on exact frames and undo
-      # like knob turns.
+      # Faders#pre_fader_levels).  Send levels are Session knobs
+      # (:"keys>verb"), so they ramp on exact frames and undo like knob
+      # turns.
       #
       # Players and buses render in dependency order (senders before their
       # buses, sources before graphs reading them with GraphNode::BusTap);
@@ -78,6 +78,11 @@ module MB
         Undo.subject SendSubject, snapshot: :send_undo_snapshot, restore: :restore_send_change
         Undo.claim :bus_undo_subject, order: 20
 
+        # Undo: what the set saves of a bus (#bus_definitions).
+        DefinitionStep = Struct.new(:session, :name) do
+          def restore_undo_state(definition) = session.send(:define_bus, name, definition)
+        end
+
         # A bus around a change, for undo: its chain's block (nil for
         # none), description, and destination.
         BusState = Struct.new(:block, :description, :to, keyword_init: true)
@@ -119,7 +124,11 @@ module MB
           end
           place_rows(plan) if created
 
-          @mutex.synchronize { @bus_defs[name] = [block, to || :master, description].freeze }
+          definition = [block, to || :master, description].freeze
+          was = @mutex.synchronize { @bus_defs[name] }
+          @mutex.synchronize { @bus_defs[name] = definition }
+          # (undone, the set saves the bus as it plays: a new one passes sound on)
+          note_undo_extra(@bus_steps[name] ||= DefinitionStep.new(self, name), was || [nil, :master, nil].freeze, definition)
 
           warm_bus_chain(name, block, chain, warm_time(point, start_time)) # (its code compiled here, not where it lands; see Warming)
 
@@ -490,6 +499,7 @@ module MB
         def init_buses
           @buses = {}
           @bus_defs = {}
+          @bus_steps = {} # (one a name: #note_undo_extra finds it by identity)
           init_rows
           init_bus_removal
           @trigger_routes = false
@@ -525,6 +535,9 @@ module MB
         def routed?
           !@buses.empty? || !@read_rows.empty? || @trigger_routes || !@leaving_buses.empty?
         end
+
+        # Saves bus +name+ as +definition+ from now on.
+        def define_bus(name, definition) = @mutex.synchronize { @bus_defs[name] = definition if @bus_defs.key?(name) }
 
         # Makes bus +name+, with no chain yet, unless it is there.  Returns
         # true if it wasn't.

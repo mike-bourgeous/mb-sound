@@ -172,7 +172,7 @@ module MB
         def old_path(path)
           olds = @lock.synchronize { @olds } or return path
           at = +''
-          path.to_s.split('/').map { |seg|
+          Name[path.to_sym].parts.map { |seg|
             word, dot, leaf = seg.partition('.')
             was = dot.empty? ? olds[at + seg] || olds["#{at}#{seg}."] : olds["#{at}#{word}."]
             at << seg << '/'

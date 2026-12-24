@@ -30,6 +30,20 @@ RSpec.describe(MB::Sound::Session::Container::PlayerWords, :aggregate_failures) 
     expect(names(s).uniq.length).to eq(names(s).length)
   end
 
+  it 'reads an old name in a scene and a section, as a take has them' do
+    s = session
+    track(s, :dnb_reese)
+    run(s) do
+      bg :x, on: :now
+      scene :late, x: { 'sample_wrapper/quality': 2.5 }
+      section :a, 1, 'x/sample_wrapper/quality': 1.5
+      go :late, on: :now
+    end
+    3.times { s.process_buffer }
+    k = s.knob_named(:'x/filter/quality')
+    expect(k.target || k.value).to eq(2.5)
+  end
+
   it 'reads an old name in a line, a section, a `with`, and a snapshot, by its ending too' do
     s = session
     track(s, :dnb_reese)
