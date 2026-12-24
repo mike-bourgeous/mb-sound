@@ -10,10 +10,10 @@ module MB
           module_function
 
           # The curve of module draft +d+ (Reader#draft), or nil.
-          def of(d, at, span, rate)
+          def of(d, at, span)
             case d[:kind]
             when :shaper then d[:node].is_a?(GraphNode::Shaper) ? transfer(d) : measured(d, at, span)
-            when :filter then response(d, at, rate)
+            when :filter then response(d, at, d[:rate])
             end
           rescue StandardError
             nil # (a filter that can't be drawn at rest: its face shows the waves)

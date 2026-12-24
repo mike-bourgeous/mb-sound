@@ -125,6 +125,102 @@ RSpec.describe('MB::Sound::Plot.wiring') do
     expect(two.parts.map(&:title)).to include('softclip', 'sum').and satisfy { |t| t.count { |x| x.start_with?('lp4') } == 2 }
   end
 
+  # (The review of this branch: each drew a wrong picture.)
+  describe 'everyday sounds' do
+    def read(node) = MB::Sound::Plot.wiring(node)
+    def into(snap, i) = snap.into(i).map { |c| [snap.parts[c.from].title, c.label] }
+
+    # The last box's wave is what the sound itself puts out from its onset.
+    def expect_heard(snap, node, part: snap.parts.last)
+      expect(part.wave).not_to be_nil
+      played = Numo::SFloat.zeros(0)
+      played = played.concatenate(node.sample(256).dup) while played.length < 8192
+      from = (0..).step(256).find { |k| played[k...k + 256].abs.max > 1e-3 }
+      expect((part.wave[0...4096] - played[from...from + 4096]).abs.max).to be < 1e-3
+    end
+
+    it 'draws compressors, limiters, gates, and ducks, as loud as they leave the sound' do
+      comp = -> { 110.hz.saw.at(2).compress(threshold: -20.db, ratio: 4) }
+      snap = read(comp.call)
+      expect(snap.parts.map(&:name)).to eq(%w[saw compress])
+      expect_heard(snap, comp.call)
+      expect(read(110.hz.saw.limit).parts.length).to eq(2)
+      expect(read(110.hz.saw.noise_gate(threshold: -30.db)).parts.length).to eq(2)
+      duck = read(110.hz.saw.duck(2.hz.square))
+      expect(into(duck, duck.index(:duck)).map(&:first)).to contain_exactly('saw 110 Hz', 'square 2 Hz')
+    end
+
+    it 'draws an oversampled part on the clock that is heard' do
+      plain = read(110.hz.sine.at(4).softclip(0.25, 1))
+      over = read(110.hz.sine.at(4).softclip(0.25, 1).oversample(4))
+      step = ->(p) { (p.wave[1..] - p.wave[0...-1]).abs.max }
+      expect(step.(over.parts[0])).to be_within(0.005).of(step.(plain.parts[0]))
+      expect(step.(over.parts[1])).to be < 0.08
+      expect(over.window(over.parts[1].wave).abs.max).to be_within(0.01).of(0.875)
+    end
+
+    it 'hears every output of a node with several, and gives a reader the one it reads' do
+      pan = read(110.hz.saw.pan(0.3)).parts.last
+      expect(pan.copies.length).to eq(1)
+      expect(pan.copies[0].abs.max).to be > pan.wave.abs.max
+      both = 110.hz.saw.pan(0.3)
+      snap = read(both.left * 0.001 + both.right.softclip(0.9, 1))
+      clip = snap.parts[snap.index(:softclip)]
+      expect(clip.input.abs.max).to be_within(0.01).of(pan.copies[0].abs.max)
+      expect(clip.curve).not_to be_nil
+    end
+
+    it 'shows the voice that plays of each of two synths' do
+      one = ->(n, w) { MB::Sound.seq(n).n1.synth(voices: 4) { |v| v.hz.public_send(w) * v.amp_env } }
+      snap = read(one.(MB::Sound::A1, :saw) + one.(MB::Sound::E3, :square))
+      expect(snap.parts.map(&:title)).to contain_exactly('saw', 'amp_env', 'times', 'square', 'amp_env', 'times', 'sum')
+      expect(snap.parts.map { |p| p.wave.abs.max }.min).to be > 0.3
+    end
+
+    it 'draws arithmetic that bends a wave, and labels what a cable adds, turns over, or silences' do
+      cube = read((110.hz.sine**3).lp4(800))
+      expect(cube.parts.map(&:title)).to eq(['sine 110 Hz', '**', 'lp4'])
+      expect(cube.parts[1].curve.kind).to eq(:transfer)
+      expect(read(1 / (110.hz.sine + 2)).parts.length).to eq(2)
+
+      { (110.hz.sine + 0.5) => '+0.5', 110.hz.sine / 4 => '-12 dB', 110.hz.sine * -0.5 => '×-0.5', (110.hz.sine + 1) * 0.5 => '-6.02 dB +0.5' }.each do |x, label|
+        snap = read(x.softclip(0.9, 1))
+        expect(into(snap, 1)).to eq([['sine 110 Hz', label]])
+      end
+      mix = read(MB::Sound::GraphNode::Mixer.new([[110.hz.sine, 0.5], [220.hz.saw, 0.1]]))
+      expect(into(mix, 2)).to contain_exactly(['sine 110 Hz', '-6.02 dB'], ['saw 220 Hz', '-20 dB'])
+    end
+
+    it 'keeps partials of different pitch and level apart' do
+      snap = read(110.hz.sine + 220.hz.sine * 0.5 + 330.hz.sine * 0.25)
+      expect(into(snap, 3)).to contain_exactly(['sine 110 Hz', nil], ['sine 220 Hz', '-6.02 dB'], ['sine 330 Hz', '-12 dB'])
+    end
+
+    it 'says which channel goes over full scale' do
+      snap = read(MB::Sound.stereo(110.hz.sine.at(0.05).softclip(0.5, 1), 220.hz.saw.at(4).lp4(900)))
+      expect(snap.parts[snap.index(:softclip)].over).to be_nil
+      expect(snap.parts[snap.index(:lp4)].over).to be_within(1).of(10.3)
+    end
+
+    it 'says when a sound had not started' do
+      expect(read((110.hz.saw * 0).lp4(300)).title).to match(/silent for its first 4\.\d+ s/)
+    end
+
+    it 'closes the files its copy opened' do
+      opened = []
+      allow(MB::Sound::FFMPEGInput).to receive(:new).and_wrap_original { |m, *a, **o| m.call(*a, **o).tap { |f| opened << f } }
+      node = MB::Sound.file_input('spec/test_data/arp_a7.flac').softclip
+      mine = opened.length
+      closed = []
+      allow_any_instance_of(MB::Sound::FFMPEGInput).to receive(:close).and_wrap_original { |m, *a| closed << m.receiver; m.call(*a) }
+      read(node)
+      expect(closed.map(&:__id__)).to match_array(opened.drop(mine).map(&:__id__))
+      expect(closed).not_to be_empty
+    ensure
+      opened.first(mine.to_i).each(&:close)
+    end
+  end
+
   it 'gives a box with its neighbors' do
     snap = MB::Sound::Plot.wiring(MB::Sound::L.inst.house_bass.(MB::Sound.seq(MB::Sound::A1).n1))
     near = snap.near(snap.index(:lp4))

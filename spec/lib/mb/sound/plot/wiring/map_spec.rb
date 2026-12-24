@@ -43,15 +43,15 @@ RSpec.describe(MB::Sound::Plot::Wiring::Map) do
   end
 
   it 'leaves out modulators, then sums and products, where the whole is too big' do
-    [[bass.parts.length, 120], [6, 90], [4, 72]].each do |count, w|
+    [[bass.parts.length, 120], [6, 80], [4, 60]].each do |count, w|
       d = described_class.draw(bass, w, 40, less: true)
       expect(d).not_to be_nil, "#{w} columns"
       expect(d.places.compact.length).to eq(count), "#{w} columns: #{d.title}"
       expect(d.width).to be <= w
     end
-    d = described_class.draw(bass, 90, 40, less: true)
+    d = described_class.draw(bass, 80, 40, less: true)
     out = text(d).join("\n")
-    expect(out).to include('6 of 8 boxes, without the modulators', '200…911').and satisfy { |t| !t.include?('env') }
+    expect(out).to include('6 of 8 boxes, without modulators', '200…911').and satisfy { |t| !t.include?('env') }
     expect(d.places[bass.index(:env)]).to be_nil
   end
 

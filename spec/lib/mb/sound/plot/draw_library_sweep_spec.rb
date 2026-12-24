@@ -40,7 +40,8 @@ RSpec.describe('Drawing library sounds freezes nothing live') do
         expect(view).to be_a(MB::Sound::Plot::Wiring::View), "#{name}: #{view.note if view.respond_to?(:note)}"
         map = MB::Sound::Plot::Wiring::Map.draw(view.snapshot, 236, 63, less: true)
         expect(map).not_to be_nil, "#{name}: its map doesn't fit 236x63"
-        expect(view.snapshot.parts.count(&:wave)).to be >= 1, "#{name}: nothing heard"
+        blank = view.snapshot.parts.reject { |p| p.wave || %w[silence phasor].include?(p.name) }.map(&:title) # (a phasor resets another tone inside its kernel)
+        expect(blank).to eq([]), "#{name}: boxes with no wave: #{blank.join(', ')}"
         node.graph.each do |n|
           next unless n.respond_to?(:param_snapshot)
           expect(Ractor.shareable?(n.param_snapshot)).to eq(true), "#{name}: the snapshot of #{n.class} reaches live objects"

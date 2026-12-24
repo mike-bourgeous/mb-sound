@@ -26,14 +26,16 @@ module MB
             given = GraphIO.document_of(node)&.input_objects || {}
             graph = Internal.with_private_rng(0) do
               Session.with_context(session: @session) do
-                GraphIO.load(text, inputs: inputs(text, given), trust: :code, base_dir: '/', session: @session)
+                GraphIO.load(text, inputs: inputs(text, given), base_dir: '/', session: @session)
               end
             end
             @outputs = Copy.outputs_of(graph)
+            @files = @outputs.flat_map(&:graph).grep(FFMPEGInput).uniq(&:__id__)
             @frequency = note_frequency
           rescue GraphIO::DumpError, GraphIO::LoadError => e
             close
-            raise CopyError, e.message.lines.first.to_s.strip[0, 160]
+            why = e.message.lines.first.to_s.strip.delete_prefix('(graph document)')
+            raise CopyError, why.match?(/block|trust|never allowed/) ? "it has a Ruby block a copy can't run: #{why[0, 120]}" : why[0, 160]
           rescue StandardError
             close
             raise
@@ -45,6 +47,8 @@ module MB
           end
 
           def close
+            @files&.each { |f| f.close if f.respond_to?(:close) }
+            @files = nil
             @session&.close
             @session = nil
           end
@@ -74,7 +78,7 @@ module MB
           # document names files inside its base_dir, here the root: the
           # graph has them open already).
           def files_from_root(text)
-            text.gsub(/"([^"\n#\\]*[.\/][^"\n#\\]*)"/) { File.file?($1) ? "\"#{File.expand_path($1).delete_prefix('/')}\"" : $& }
+            text.gsub(/(?<!named\()"([^"\n#\\]*[.\/][^"\n#\\]*)"/) { File.file?($1) ? "\"#{File.expand_path($1).delete_prefix('/')}\"" : $& }
           end
 
           # What the document +text+'s named inputs read: +given+'s clips as
@@ -85,7 +89,7 @@ module MB
             doc.inputs.to_h do |name|
               x = given[name]
               notes = doc.input_types[name] == :notes || name == :midi
-              [name, clip?(x) ? x : notes ? held_note : raise(CopyError, "it reads a live input (#{name})")]
+              [name, clip?(x) ? x : notes ? held_note : raise(CopyError, "it reads something made outside it (#{name})")]
             end
           end
 
@@ -102,7 +106,7 @@ module MB
           # Refuses a graph whose copy would open a sound card's input.
           def check_live(node)
             live = Copy.outputs_of(node).any? { |o|
-              o.graph.any? { |n| n.is_a?(GraphNode::InputChannelSplit) && !n.original_source.is_a?(FFMPEGInput) }
+              o.graph.any? { |n| n.is_a?(GraphNode::InputChannelSplit::InputChannelNode) && !n.original_source.is_a?(FFMPEGInput) }
             }
             raise CopyError, 'it reads a live input' if live
           end

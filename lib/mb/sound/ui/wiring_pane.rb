@@ -98,12 +98,14 @@ module MB
           # the map's boxes' places in +state+ for the up and down keys.
           def self.picture(snap, i, show, state, w, h)
             d = Plot::Wiring::Map.draw(snap, w, h, picked: i, less: true) if show.nil?
-            state[:places] = d&.places
+            state[:places] = [snap, d&.places].freeze
             return d if d && d.places[i] # (a picked box the map leaves out: its neighborhood)
 
             near = snap.near(i)
             d = Plot::Wiring::Map.draw(near, w, h, picked: near.parts.index { |p| p.equal?(snap.parts[i]) }) unless show == :lens
             d || Plot::Wiring::Lens.draw(snap, i, w, h)
+          rescue StandardError => e
+            Plot::Wiring::Canvas.new(w, h).tap { |g| g.text(0, 0, "can't draw it: #{e.class}: #{e.message.lines.first}", :hot, w) }.drawing
           end
 
           # Picks the inspector's row when it changes, and keeps the box
@@ -121,7 +123,9 @@ module MB
 
           def key_step(state, way)
             snap = state[:snapshot] or return 'nothing drawn yet'
-            state[:box] = Plot::Wiring::View.neighbor(snap, state[:box], way, state[:places])
+            of, places = state[:places]
+            places = nil unless of.equal?(snap) # (the map of the voice before)
+            state[:box] = Plot::Wiring::View.neighbor(snap, state[:box], way, places)
             snap.parts[state[:box]].title
           end
 

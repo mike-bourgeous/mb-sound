@@ -123,7 +123,10 @@ module MB
 
             at = groups.each_with_index.flat_map { |g, k| g.map { |i| [i, k] } }.to_h
             folded = groups.map { |g| g.length == 1 ? parts[g[0]] : fold(g) }
-            wires = cables.map { |c| c.with(from: at[c.from], to: at[c.to]) }.uniq { |c| [c.from, c.to, c.row, c.feedback] }
+            wires = cables.map { |c| c.with(from: at[c.from], to: at[c.to]) }.group_by { |c| [c.from, c.to, c.row, c.feedback] }.map { |_, l|
+              labels = l.map(&:label).uniq
+              labels.length == 1 ? l[0] : l[0].with(label: "#{labels.length} gains".freeze)
+            }
             new = with(parts: folded.freeze, cables: wires.freeze)
             order = new.topological
             [new.sorted, parts.each_index.map { |i| order.index(at[i]) }]
@@ -168,7 +171,7 @@ module MB
           def copy_keys
             ins = cables.group_by(&:to)
             outs = cables.group_by(&:from)
-            keys = parts.map { |p| [p.name, p.kind, p.rows.map(&:first)].hash }
+            keys = parts.map { |p| [p.title, p.kind, p.rows.map(&:first)].hash }
             loop do
               count = keys.uniq.length
               keys = parts.each_index.map { |i|
@@ -186,9 +189,8 @@ module MB
               texts = group.map { |i| parts[i].rows[k][1] }.uniq
               [name, texts.length == 1 ? text : "#{texts.length} values".freeze].freeze
             }
-            titles = group.map { |i| parts[i].title }.uniq
-            first.with(title: "#{titles.length == 1 ? first.title : first.name} ×#{group.length}".freeze, rows: rows.freeze,
-                       copies: group.drop(1).filter_map { |i| parts[i].wave }.freeze, over: group.filter_map { |i| parts[i].over }.max)
+            first.with(title: "#{first.title} ×#{group.length}".freeze, rows: rows.freeze,
+                       copies: (first.copies + group.drop(1).flat_map { |i| [parts[i].wave, *parts[i].copies].compact }).freeze, over: group.filter_map { |i| parts[i].over }.max)
           end
         end
 

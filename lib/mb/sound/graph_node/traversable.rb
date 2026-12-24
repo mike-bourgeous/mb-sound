@@ -389,8 +389,9 @@ module MB
 
           begin
             MB::Sound::Plot::Wiring::View.new(MB::Sound::Plot.wiring(self, **opts.slice(:title, :max_boxes)))
-          rescue MB::Sound::Plot::Wiring::CopyError => e
-            MB::Sound::Plot.graph(self, note: "(no waves: #{e.message})", **opts)
+          rescue StandardError => e # (what a copy raises as it plays is this graph's, not the drawing's)
+            why = e.is_a?(MB::Sound::Plot::Wiring::CopyError) ? e.message : "#{e.class}: #{e.message.lines.first.to_s.strip}"
+            MB::Sound::Plot.graph(self, note: "(no waves: #{why})", **opts)
           end
         end
       end

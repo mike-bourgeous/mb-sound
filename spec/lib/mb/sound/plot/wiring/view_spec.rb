@@ -15,9 +15,9 @@ RSpec.describe(MB::Sound::Plot::Wiring::View) do
 
   it 'leaves out modulators in a narrow terminal, and shows the last box and its neighbors in a narrower one' do
     expect(text(bass, width: 60)).to include('4 of 8 boxes', 'saw', 'lp4', 'sine', 'softclip').and satisfy { |t| !t.include?('env') }
-    out = text(bass, width: 50)
+    out = text(bass, width: 42)
     expect(out).to include('the last of 8 boxes', 'softclip', 'times').and satisfy { |t| !t.include?('lp4') }
-    expect(out.lines.map { |l| l.chomp.length }.max).to be <= 50
+    expect(out.lines.map { |l| l.chomp.length }.max).to be <= 42
   end
 
   it 'shows a box with what feeds it and what it feeds, and steps along the cables' do
@@ -93,6 +93,17 @@ RSpec.describe(MB::Sound::Plot::Wiring::View) do
   it 'draws without waves what it cannot copy, saying why' do
     out = 110.hz.saw.proc { |b| puts b; b }.draw(waves: true).lines(color: :none).join("\n")
     expect(out).to include('proc', '(no waves: ')
+  end
+
+  it 'draws without waves a graph that fails as its copy plays' do
+    allow_any_instance_of(MB::Sound::Plot::Wiring::Reader).to receive(:record).and_raise(NoMethodError, 'undefined method foo')
+    expect(110.hz.saw.draw(waves: true).lines(color: :none).join).to include('(no waves: NoMethodError: undefined method foo)')
+  end
+
+  it 'never runs a Ruby block of the graph' do
+    count = 0
+    110.hz.saw.proc { |b| count += 1; b }.draw(waves: true)
+    expect(count).to eq(0)
   end
 
   it 'saves as text, ANSI, and a page' do

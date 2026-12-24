@@ -11,7 +11,7 @@ module MB
           FaceBox = Data.define(:title, :ins, :outs, :kind, :fw, :fh, :ch, :mains)
 
           # The smallest and largest faces, and the most rows of curve.
-          LEAST = [14, 3].freeze
+          LEAST = [12, 3].freeze
           MOST = [44, 11].freeze
           MOST_CURVE = 7
 
@@ -141,8 +141,8 @@ module MB
             return whole if whole || !less
 
             heard = snap.heard
-            shapers = heard.reject { |i| snap.parts[i].kind == :mix }
-            [[heard, 'the modulators'], [shapers, 'the modulators, sums, and products']].each do |keep, words|
+            shapers = heard.reject { |i| snap.parts[i].kind == :mix || snap.parts[i].slow } # (a trigger that starts it is a modulator too)
+            [[heard, 'modulators'], [shapers, 'modulators and mixing']].each do |keep, words|
               next if keep.empty? || keep.length == snap.parts.length
 
               title = "#{"#{snap.title}: " if snap.title}#{keep.length} of #{snap.parts.length} boxes, without #{words}"

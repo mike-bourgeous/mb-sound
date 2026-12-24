@@ -59,8 +59,8 @@ RSpec.describe('UI wiring pane', :aggregate_failures) do
   it 'shows the picked box with its neighbors where the map does not fit' do
     draw
     state[:box] = state[:snapshot].index(:softclip)
-    expect(draw(w: 46, h: 20)).to include('softclip', 'times').and satisfy { |t| !t.include?('lp4') }
-    expect(draw(w: 34, h: 14)).to include('softclip')
+    expect(draw(w: 40, h: 20)).to include('softclip', 'times').and satisfy { |t| !t.include?('lp4') }
+    expect(draw(w: 30, h: 14)).to include('softclip')
     # (a wider pane has room for the map without its modulators)
     expect(draw(w: 60, h: 20)).to include('3 of 5 boxes', 'saw', 'lp4', 'softclip')
   end
@@ -106,6 +106,17 @@ RSpec.describe('UI wiring pane', :aggregate_failures) do
     end
     expect(text).to include('softclip')
     expect(who).not_to eq(Thread.current)
+  end
+
+  it "steps safely while another voice's map is still being drawn, and says when a drawing fails" do
+    draw
+    old = state[:places]
+    state[:snapshot] = state[:snapshot].near(0)
+    state[:box] = 0
+    expect(state[:places]).to equal(old)
+    %i[up down left right].each { |way| expect(pane.key_action(:step, state, way)).to be_a(String) }
+    allow(MB::Sound::Plot::Wiring::Map).to receive(:draw).and_raise('no room')
+    expect(draw(w: 100)).to include("can't draw it: RuntimeError: no room")
   end
 
   it 'says why there is nothing to draw' do

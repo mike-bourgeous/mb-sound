@@ -64,6 +64,13 @@ module MB
           @graph = Graph.new(boxes: @boxes, wires: @wires, title: title, note: [note, dropped].compact.join(' ').then { |t| t unless t.empty? })
         end
 
+        # The outputs of multi-output node +n+: those it lists, else those
+        # the walk met (a multitap delay's taps).
+        def outputs_of(n)
+          outs = GraphView.outputs(n)
+          outs.empty? ? (@read&.[](n)&.keys || []) : outs
+        end
+
         # The node drawn for graph value +x+ (plumbing folded away: see #key).
         def box_node(x) = key(x)[0]
 
@@ -104,6 +111,8 @@ module MB
                 nil
               end
               return [x, 0] unless owner.is_a?(GraphNode::MultiOutput)
+
+              ((@read ||= {}.compare_by_identity)[owner] ||= {}.compare_by_identity)[x] = true
 
               outs = GraphView.outputs(owner)
               idx = outs.index { |o| o.equal?(x) } || 0
