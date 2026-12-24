@@ -345,7 +345,7 @@ module MB
           nodes = list.map(&:get_sampler)
           Session::Master::Chain.new(
             block: content, source: feeds, nodes: nodes, description: Slot.describe(content, list),
-            timeline_nodes: nodes.flat_map { |n| [n, *n.graph] }.grep(Sequence::TimelineNode).uniq,
+            timeline_nodes: GraphNode.graphs(nodes).grep(Sequence::TimelineNode).uniq,
             started: false, feeding: true, gain: 1.0, gain_step: 0.0, tail_start: nil, quiet: nil, tail_done: false,
             slow_warned: false, mode: :spill
           )

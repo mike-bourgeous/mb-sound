@@ -730,7 +730,7 @@ module MB
       # The Sequence::TimelineNodes in +sound+ (a graph, an Array of them,
       # or a bundle), as #add finds them.
       def timeline_nodes_in(sound)
-        to_nodes(sound).flat_map { |n| [n, *n.graph] }.grep(Sequence::TimelineNode).uniq
+        GraphNode.graphs(to_nodes(sound)).grep(Sequence::TimelineNode).uniq
       end
 
       # The timeline nodes of the player named +name+ (playing, stopped, or
@@ -2110,7 +2110,7 @@ module MB
       # output, then its graph, outputs in order (repeats left in), as
       # #add lists them once for its preparations.
       def graph_nodes(nodes)
-        nodes.flat_map { |n| [n, *n.graph] }
+        GraphNode.graphs(nodes)
       end
 
       # True if #adopt_knobs redirected one of the graph's knobs to the
@@ -2842,7 +2842,7 @@ module MB
             p.input.synths
           else
             nodes = p.input.respond_to?(:nodes) ? p.input.nodes : []
-            nodes.flat_map { |n| n.respond_to?(:graph) ? [n, *n.graph] : [n] }.uniq.grep(Synth)
+            GraphNode.graphs(nodes).uniq.grep(Synth)
           end
         synths.each do |n|
           n.exact_lanes = true if @exact_lanes

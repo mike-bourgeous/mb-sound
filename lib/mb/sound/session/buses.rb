@@ -640,7 +640,7 @@ module MB
         # is the graph's nodes when listed already (Session#graph_nodes:
         # #add lists them before taking the render lock).
         def bind_bus_taps(nodes, owner, found: nil)
-          taps = (found || nodes.flat_map { |n| [n, *n.graph] }).grep(GraphNode::BusTap::Channel).map(&:original_source).uniq
+          taps = (found || GraphNode.graphs(nodes)).grep(GraphNode::BusTap::Channel).map(&:original_source).uniq
           return true if taps.empty?
 
           taps.each { |t| t.bind(self) }
@@ -681,7 +681,7 @@ module MB
           onlys = locked ? (@bus_only.key?(name) ? @bus_only[name].to_a : []) : @mutex.synchronize { @bus_only.key?(name) ? @bus_only[name].to_a : [] }
           return if onlys.empty?
 
-          all = (found || nodes.flat_map { |n| [n, *n.graph] }).uniq
+          all = (found || GraphNode.graphs(nodes)).uniq
           onlys.each do |only|
             node = all.find { |n| bus_named?(n, only) }
             # A drum kit whose design has the voice, built for a clip that

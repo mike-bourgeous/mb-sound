@@ -376,12 +376,10 @@ module MB
 
         # See GraphNode#sources
         def sources
-          {
-            constant: @constant,
-            **@gains.keys.map.with_index { |src, idx|
-              [:"input_#{idx + 1}", src]
-            }.to_h
-          }
+          s = { constant: @constant }
+          i = 0
+          @gains.each_key { |src| s[Traversable.port(:input, i += 1)] = src }
+          s
         end
 
         # Returns an Array of the gains in this mixer (without their summands).

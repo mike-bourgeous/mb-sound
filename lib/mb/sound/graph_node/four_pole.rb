@@ -226,7 +226,12 @@ module MB
         private_class_method :from_knob
 
         def sources
-          { input: @source, cutoff: @cutoff, resonance: @resonance, drive: @drive }.select { |_, v| v.respond_to?(:sample) }
+          s = {}
+          s[:input] = @source if @source.respond_to?(:sample)
+          s[:cutoff] = @cutoff if @cutoff.respond_to?(:sample)
+          s[:resonance] = @resonance if @resonance.respond_to?(:sample)
+          s[:drive] = @drive if @drive.respond_to?(:sample)
+          s
         end
 
         # Gives the audio input a mixer strip of its one wire (live knobs

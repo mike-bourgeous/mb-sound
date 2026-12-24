@@ -283,7 +283,7 @@ module MB
         # track's).
         def session_knobs(result)
           roots = result.is_a?(Array) ? result : result.outputs
-          nodes = roots.flat_map { |n| [n, *n.graph] }
+          nodes = GraphNode.graphs(roots)
           knobs = nodes.grep(GraphNode::Knob::Reader).map(&:knob) + nodes.grep(GraphNode::Knob)
           knobs.uniq(&:__id__).each_with_object({}) { |k, h|
             next if k.rack_knob || !k.session || k.name.to_s.include?('/')
