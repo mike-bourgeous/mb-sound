@@ -215,12 +215,22 @@ module MB
         # Records +.new+ of node classes when called from user code (outside
         # lib/mb/sound), e.g. GraphNode::Mixer.new(taps) in a script.
         module NewRecording
-          def new(*args, **kwargs, &block)
+          # (every node made goes through here, the library's own included:
+          # `...` hands the arguments on without making an Array and a Hash
+          # of them)
+          def new(...)
             if Recipe.enabled && Recipe.state.depth == 0 && !Recipe.library_caller?(caller_locations(1, 1)[0])
-              Recipe.call(self, :new, args, kwargs, block) { |b, a = args, kw = kwargs| super(*a, **kw, &b) }
+              record_new(...)
             else
-              super
+              super(...)
             end
+          end
+
+          private
+
+          def record_new(*args, **kwargs, &block)
+            make = NewRecording.instance_method(:new).bind(self).super_method
+            Recipe.call(self, :new, args, kwargs, block) { |b, a = args, kw = kwargs| make.call(*a, **kw, &b) }
           end
         end
 
