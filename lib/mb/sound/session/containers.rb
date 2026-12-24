@@ -162,7 +162,7 @@ module MB
           @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
           # (all of them set here, nil until used, so every container has one
           # shape)
-          @saved_written = @mismatches = @gone_keys = @uneven = nil
+          @saved_written = @mismatches = @gone_keys = @gone_numbers = @uneven = nil
           @twins = @lined = nil # (#twin_of)
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @kit = nil
@@ -1573,7 +1573,11 @@ module MB
           gone -= keys.map { |n, _| old[n] && Container.normal(old[n]) }
           return if gone.empty?
 
-          @lock.synchronize { (@gone_keys ||= Set.new).merge(gone) }
+          numbers = order.each_with_object({}) { |n, h|
+            next unless old[n] && gone.include?(key = Container.normal(old[n]))
+            (OldNames.settings(n) || []).each { |port| (v = n.public_send(port)).is_a?(Numeric) && h["#{key}/#{port}"] = v }
+          }
+          @lock.synchronize { (@gone_keys ||= Set.new).merge(gone); (@gone_numbers ||= {}).merge!(numbers) }
           lost = @lock.synchronize {
             @saved.to_a.select { |name| !@legacy_translated&.include?(name) && gone.any? { |g| name.start_with?("#{@name}/#{g}/") } }.each { |name| @saved.delete(name); @saved_written&.delete(name) }
           }
@@ -1586,10 +1590,17 @@ module MB
 
         # Lists a line of an old set for +path+ (at +shown+, its value as
         # typed) that names nothing in the sound now (#mismatches), saying so
-        # once at the console.
+        # once at the console; nothing for one that says what the sound plays
+        # there anyway (an 808's envelopes, whose sustain is 0: Linux's check of
+        # trunk's sets, 2026-12-24).
         def not_placed!(path, shown, was = nil, whose: "the set's ", why: "was for a number inside this sound that has no path of its own any more (knobs #{@name.inspect}, :all lists what turns)")
           d = Lost.new(path: path, was: was, now: nil, line: nil, reason: "#{whose}#{shown} #{why}: not applied")
-          @lock.synchronize { (@mismatches ||= []) << d }
+          return unless @lock.synchronize {
+            plays = @gone_numbers&.[](Container.normal(path.to_s.delete_prefix("#{@name}/")))
+            next false if plays && was.is_a?(Numeric) && same?(plays, was)
+            next false if @mismatches&.any? { |m| m.path == d.path && m.reason == d.reason } # (each build looks again)
+            (@mismatches ||= []) << d
+          }
           Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
         end
         public :not_placed!
