@@ -110,6 +110,24 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     expect(found).to include(/lead\/nothing/)
   end
 
+  it "says why a track is lost first, and not each of its numbers" do
+    MB::Sound.live = true
+    broken = ->(text) { text.sub('.softclip *', '.softclipp *') }
+    found = read_back(set, &broken)
+    expect([found.first, found.last]).to match([/softclipp/, /\Ait doesn't load: line \d+: playing .*no track :bass/])
+    found = read_back(set) { |text| broken.(text).sub(/^playing.*\n/, '') }
+    expect(found[0]).to match(/softclipp/)
+    expect(found).to include("track :bass doesn't come back")
+    expect(found.grep(%r{:"bass/})).to eq([])
+  ensure
+    MB::Sound.live = false
+  end
+
+  it "says an edit whose line names nothing the loaded sound has" do
+    found = read_back(set) { |text| text.sub('knob :"bass/softclip/threshold"', 'knob :"bass/softclip[1]/threshold"') }
+    expect(found).to include(%r{:"bass/softclip/threshold"})
+  end
+
   it 'says what a set has no words for: a player, a tuning, snapshots, a named rack' do
     s = set("#{SET}\nbg :riser, noise.at(0.01)\nsnap :one\ntuning a4: 432\n")
     found = read_back(s)
@@ -118,6 +136,22 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
 
     s = set("arack(:warm) { |sig| sig.softclip(0.4, 0.9) }\nmaster :warm\ntrack :a, 0.1.constant")
     expect(read_back(s)).to match([/\Ait doesn't load: line \d+: rack :warm isn't defined here.*`save :warm, rack\(:warm\)` saves that rack beside it/])
+  end
+
+  # (what a limiter turns down just now, and a kit's voices not built yet, are
+  # no loss: the first sweep's false alarms)
+  it 'finds nothing in a set that has played, with a limiter, a kit, and a per-note cable' do
+    s = set(<<~RUBY)
+      master :club
+      bus(:room) { |sig| sig.reverb(:room, mix: 1).limit(ceiling: -12.db) * 0.5 }
+      track :drums, grid(16, kick: 'x...x...', snare: '....x...').loop, :tr808, send: { room: 0.db }
+      track(:keys, seq(C3, E3).n8.loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(800) * v.amp_env } }
+      wire :"keys/lp4/cutoff", :velocity, 1.oct
+      bg :drums; bg :keys
+    RUBY
+    120.times { s.process_buffer }
+    expect(s.cables_to_come.map { |k, _, _| k.name }).to eq([:"keys/lp4/cutoff"])
+    expect(read_back(s)).to eq([])
   end
 
   it "says a typed turn that hasn't landed, not what the set moves itself, nor what the file says" do

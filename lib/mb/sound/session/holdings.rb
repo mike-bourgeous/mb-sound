@@ -150,7 +150,7 @@ module MB
             h['value'] = spec.choices? && v.is_a?(Numeric) ? plain(spec.choice(v)) : plain(v)
           end
           h['controller'] = plain(k.cc.to_s) if k.cc
-          h['definition'] = plain(k.cell.defined) if k.cell&.literal? && k.cell.defined.is_a?(Numeric)
+          h['definition'] = plain(k.cell.defined) if k.cell&.literal? && k.cell.defined.is_a?(Numeric) && !k.sound&.kit? # (whose voices build as they play)
           h
         end
 
@@ -173,7 +173,7 @@ module MB
           list.group_by { |k, _, _| k.name }.flat_map { |name, rows|
             rows.each_with_index.map { |(_, cb, muted), i|
               amount = cb.amount.is_a?(GraphNode::Knob) ? knob(cb.amount).slice('value', 'follows').values.first : plain(cb.amount)
-              ["#{name} #{i + 1}", { 'source' => plain(cb.source), 'amount' => amount, 'curve' => plain(cb.curve), 'muted' => muted ? true : false }]
+              ["#{name} #{i + 1}", { 'source' => plain(cb.source_ruby), 'amount' => amount, 'curve' => plain(cb.curve), 'muted' => muted ? true : false }]
             }
           }.to_h
         end
@@ -236,7 +236,8 @@ module MB
             entry = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             h = { 'instrument' => plain(entry&.name) }
             c&.entries&.each { |path, e|
-              h["path #{path}"] = e.knob.name.to_s if e.knob
+              # (a kit's voices are built as they play: #unbuilt?)
+              h["path #{path}"] = e.knob.name.to_s if e.knob && !c.kit?
               next if entry # (its own code runs)
               # (a sound that waits for its bar has the nodes of the one
               # playing beside its own)
@@ -280,19 +281,22 @@ module MB
           { 'chain' => { 'preset' => preset && plain(preset.call_ruby), 'block' => @session.master_block ? true : false, 'chain' => chain(@session.newest_chains[:master]) } }
         end
 
-        # The numbers the nodes of chain +c+ (a Master::Chain) hold, which no
-        # path has: a node's own, and those it mixes and multiplies by.  Nil for
-        # no chain, or one that waits for its bar.
+        # The numbers of chain +c+ (a Master::Chain), which no path has: the
+        # ones its nodes declare, and those the calls that made it were given.
+        # Nil for no chain, or one that waits for its bar.
+        #
+        # (The other numbers a graph lists, a limiter's gain among them, are
+        # where it is now.)
         def chain(c)
           return nil if c.nil? || c.bypass?
 
-          c.chain_graph.graph.filter_map { |n|
-            next plain(n).to_s if n.is_a?(Numeric) || n.is_a?(GraphNode::Constant)
-            next unless n.is_a?(GraphNode::Declared)
-
+          graph = c.chain_graph.graph
+          held = graph.grep(GraphNode::Declared).filter_map { |n|
             numbers = n.declared.keys.map { |k| [k, n.declared_value(k)] }.reject { |_, v| v.nil? }
             "#{n.class.name.to_s[/\w+\z/]} (#{numbers.map { |k, v| "#{k} #{declared(v)}" }.join(', ')})" unless numbers.empty?
-          }.uniq.sort.join('; ')
+          }
+          given = graph.flat_map { |n| [n, GraphNode::Recipe.bundle_of(n)] }.compact.uniq(&:__id__).filter_map { |n| GraphNode::Recipe.call_of(n) }.flat_map { |call| [*call.args, *call.kwargs.values] }.grep(Numeric)
+          (held + given.map { |v| plain(v).to_s }).uniq.sort.join('; ')
         end
 
         def declared(v)

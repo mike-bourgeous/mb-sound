@@ -1,6 +1,5 @@
 require 'json'
 require 'rbconfig'
-require 'timeout'
 
 module MB
   module Sound
@@ -69,11 +68,12 @@ module MB
             session = Session.new(output: NullOutput.new(channels: channels, sleep: false), transport: Sequence::Transport.new, tuning: Tuning.new,
                                   channels: channels, realtime: false)
             begin
-              told = loading { GraphIO.load(path, session: session) }
+              told = []
+              loading(told) { GraphIO.load(path, session: session) }
               list = Compare.new(held, Session::Holdings.of(session)).findings
-              list.reject { |f| said.include?(f.about) } + told
+              told + list.reject { |f| said.include?(f.about) } # (what the load says is why the rest is gone)
             rescue StandardError, ScriptError => e
-              [unloadable(path, e.message.strip)]
+              [*told, unloadable(path, e.message.strip)]
             ensure
               session.close
             end
@@ -111,19 +111,19 @@ module MB
             Finding.new(about: '', text: "it doesn't load: #{what}#{"; `save #{rack}, rack(#{rack})` saves that rack beside it, and it loads" if rack}")
           end
 
-          # Runs the block (a load) and returns the mistakes it told, which
-          # don't stop a live load.
-          def loading
+          # Runs the block (a load), adding the mistakes it tells to +told+: a
+          # live load goes on past them.
+          def loading(told)
             out, err = $stdout, $stderr
-            $stdout = listed = StringIO.new
-            $stderr = told = StringIO.new
+            $stdout = shown = StringIO.new
+            $stderr = warned = StringIO.new
             yield
-            # (a knob line that found no place is listed on $stdout)
-            lines = [listed.string.lines.grep(/not applied/), told.string.lines].flatten
-            lines.map { |l| l.gsub(/\e\[[\d;]*m/, '').chomp }.reject(&:empty?).map { |l| Finding.new(about: l, text: l.sub(' (live mode: ignored)', '')) }
           ensure
             $stdout = out
             $stderr = err
+            # (a line that found no place, and a patch that raised, go to $stdout)
+            lines = shown.string.lines.grep(/not applied|Error: /) + warned.string.lines
+            lines.map { |l| l.gsub(/\e\[[\d;]*m/, '').chomp }.reject(&:empty?).each { |l| told << Finding.new(about: l, text: l.sub(' (live mode: ignored)', '')) }
           end
         end
 
@@ -226,7 +226,7 @@ module MB
           def findings
             @held.flat_map { |kind, names|
               have = @back[kind] || {}
-              gone, there = names.partition { |name, _| !have.key?(name) }
+              gone, there = names.partition { |name, fields| !have.key?(name) || loose?(fields, have[name]) }
               there.flat_map { |name, fields| differing(kind, name, fields, have[name]) } + gone_knobs(kind, gone) +
                 (QUIET_EXTRAS.include?(kind) ? [] : (have.keys - names.keys).map { |n| found(kind, n, "#{label(kind, n)} comes back, though the set has none now") })
             }.compact
@@ -254,6 +254,9 @@ module MB
             at = NEUTRAL[Session::Name[name.to_sym].leaf.to_s]
             !at.nil? && fields['value'] == at && fields['controller'].nil?
           end
+
+          # True for an inner number that comes back as a knob no sound reads.
+          def loose?(was, now) = !was['definition'].nil? && now['definition'].nil?
 
           # What of +kind+ doesn't come back at all, the numbers of one track in
           # a line.
@@ -295,7 +298,8 @@ module MB
             return nil if was.nil? || now.nil?
 
             was, now = [was, now].map { |x| x.split('; ') }
-            lost, new = (was - now).first, (now - was).first
+            # (a node with its numbers says more than a number)
+            lost, new = [was - now, now - was].map { |list| list.find { |x| x.include?(' (') } || list.first }
             return nil if lost.nil? && new.nil? # (a channel's copy more or less)
 
             found(kind, name, "#{label(kind, name)}'s chain comes back with #{new || 'nothing'} for #{lost || 'nothing'}")
