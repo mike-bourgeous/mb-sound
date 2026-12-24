@@ -8,9 +8,9 @@ module MB
     # mirror: **a carried value that isn't finite is taken as 0 where the
     # kernel reads its state at the start of a buffer** (.value, .state!;
     # `mb_finite`, `mb_finite_entry`, `mb_finite_state` in
-    # mb_ext_helpers.h), smoothers start again from their input, and loops
-    # write 0 to their delay lines in place of it.  Finite values pass bit
-    # for bit.
+    # mb_ext_helpers.h), smoothers glide on from their last finite output,
+    # and loops write 0 to their delay lines in place of it.  Finite values
+    # pass bit for bit.
     #
     # Nodes whose own Ruby arithmetic raises on such a number (Float#floor)
     # read their input through .clean.

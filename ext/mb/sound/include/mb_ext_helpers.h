@@ -134,7 +134,8 @@ static inline double mb_signal_at(const struct mb_signal *sig, size_t i)
 // kernel takes a carried value that isn't finite as 0, where it reads its
 // state at the start of a buffer (mb_finite, mb_finite_entry,
 // mb_finite_state: a few comparisons a buffer, and finite states pass bit
-// for bit).  Smoothers start again from their input instead.  Loops that
+// for bit).  Smoothers glide on from their last finite output instead
+// (mb_smooth_held in mb_smooth.h).  Loops that
 // write to a delay line, whose bad value would come around again, write 0
 // for it (mb_finitef).  Ruby mirrors: MB::Sound::Finite
 // (design/notes/kernels.md, "Bad numbers").
