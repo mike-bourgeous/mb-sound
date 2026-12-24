@@ -28,6 +28,10 @@ default:
   file: 20
   example: 8
 files:
+  spec/lib/mb/sound/session/carry_kinds_spec.rb:
+    file: 90
+    example: 85
+    reason: the slow tier carries the state of every two forms of each kind of node in the graph sweep, building both graphs each time (150 s on the busy Mac container at load 13, 2026-12-24; an estimate of half that on the 7950X, not measured there); 17 s for two forms of each otherwise
   spec/lib/mb/sound/session/cable_chains_spec.rb:
     file: 60
     example: 8
