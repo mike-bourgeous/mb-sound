@@ -76,6 +76,29 @@ module MB
           # (Arrangement::LiteralBinding.call_of; sound-design-nav-1).
           attr_accessor :recipe_bundle
 
+          # For Session::Carry, when +old+ has another number of copies:
+          # { source name => the name in +old+ of what goes on as it }, each
+          # copy as the one of +old+ nearest in pitch, once.  By number, the
+          # copies of a layout spread anew: from 7 to 9 one moved by half the
+          # detune, by nearest at most a twelfth of it.  Nil to go by name.
+          def carry_names(old)
+            return nil if old.inputs.length == @inputs.length
+
+            a = old.offsets
+            b = @offsets
+            return nil unless a && b && a.length == old.inputs.length && b.length == @inputs.length
+
+            near = b.each_with_index.flat_map { |n, j| a.each_with_index.map { |o, i| [(n - o).abs, j, i] } }.sort
+            names = sources.keys.drop(@inputs.length).to_h { |k| [k, k] }
+            used = {}
+            near.each { |_, j, i|
+              next if used[i] || names.key?(:"input_#{j + 1}")
+              used[i] = true
+              names[:"input_#{j + 1}"] = :"input_#{i + 1}"
+            }
+            names
+          end
+
           # True if the mixer has two outputs.
           def stereo?
             @stereo

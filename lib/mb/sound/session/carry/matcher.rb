@@ -37,7 +37,8 @@ module MB
           end
 
           # Pairs nodes of the same class at the same place, from the pairs
-          # in +queue+ on: through the same source names, and through Tees.
+          # in +queue+ on: through the same source names (or those its
+          # #carry_names gives: a unison with more copies), and through Tees.
           def places(queue)
             counted = []
             until queue.empty?
@@ -52,9 +53,10 @@ module MB
               counted << [o, n] if anew
               next unless o.respond_to?(:sources) && n.respond_to?(:sources)
               os = o.sources
+              names = Carry.counts? && n.respond_to?(:carry_names) ? n.carry_names(o) : nil
               n.sources.each do |name, src|
                 next if anew && name != :gain
-                next if src.is_a?(Numeric) || !(old = os[name]) || old.is_a?(Numeric)
+                next if src.is_a?(Numeric) || !(old = os[names ? names[name] : name]) || old.is_a?(Numeric)
                 queue << [old, src]
               end
             end

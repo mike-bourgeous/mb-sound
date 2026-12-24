@@ -64,6 +64,36 @@ RSpec.describe('Session::Carry of voices that changed', :aggregate_failures) do
     end
   end
 
+  describe 'unison copies' do
+    def copies(n, nested: false)
+      inner = ->(p) { p.unison(n, detune: 20.cents, spread: 0.8, layout: :even, seed: 3) { |q| q.sine } }
+      ->(c) {
+        c.synth(voices: 4, seed: 1) { |v| (nested ? v.hz.unison(3, detune: 7.cents, layout: :even) { |p| inner.(p).mono } : inner.(v.hz)) * v.amp_env(0.005, 0, 1, 0.1) }
+          .at(0.25).delay(0.11, feedback: 0.6, dry: 0.6, wet: 0.7)
+      }
+    end
+
+    it "doesn't click from 7 to 9 and back, in a unison of unisons too" do
+      [[7, 9, false], [9, 7, false], [1, 5, false], [7, 9, true]].each do |from, to, nested|
+        x, carry = landing(copies(from, nested: nested), copies(to, nested: nested))
+        expect(carry).to be_voices_alone, "#{from} to #{to}: #{carry}"
+        expect(bend(x, 4700..)).to be < 0.001, "#{from} to #{to}: #{bend(x, 4700..)}"
+      end
+    end
+
+    it 'goes on in the nearest new place, each copy once' do
+      mixer = ->(n) { MB::Sound::C3.unison(n, detune: 20.cents, layout: :even).sine.mono.graph.grep(MB::Sound::GraphNode::ChannelMixer::Unison).first }
+      up = mixer.(9).carry_names(mixer.(7)).transform_keys(&:to_s).transform_values(&:to_s)
+      a = mixer.(7).offsets
+      b = mixer.(9).offsets
+      at = ->(name) { name[/\d+/].to_i - 1 }
+      expect(up.values.uniq.length).to eq(7)
+      expect(up.map { |n, o| (b[at.(n)] - a[at.(o)]).abs }.max).to be < 0.02
+      expect(mixer.(7).carry_names(mixer.(9)).values.uniq.length).to eq(7)
+      expect(mixer.(7).carry_names(mixer.(7))).to be_nil
+    end
+  end
+
   it 'goes on with the oscillator that is still there, in another place' do
     plain, = landing(patch(:sine, :nothing), nil)
     x, = landing(patch(:sine, :nothing), ->(c) { c.synth(voices: 4, seed: 1) { |v| (v.hz.sine + v.hz.saw * 0) * v.amp_env(0.005, 0, 1, 0.1) }.at(0.25) })
