@@ -325,6 +325,8 @@ module MB
             @trace = Internal.creation_trace(skip: TRACE_SKIP)
             @sources = { tee: @tee }
             @rate = nil
+            @ear = nil
+            @own_copy = nil
             @held_window = nil
             @replay_held = nil
             @replayed = false
@@ -375,6 +377,8 @@ module MB
               @given += buf.length if buf
               return buf
             end
+            return @ear.sample(count) if @ear
+            return own_copy.sample(count) if @tee.kept_for && !@tee.kept_for.equal?(self)
 
             @tee.internal_sample(self, count)
           end
@@ -395,10 +399,35 @@ module MB
             sample(n) if n > 0
           end
 
+          # The source from its beginning, for a reader the Session doesn't
+          # know (a bounce, a plot) while a container runs the source: reading
+          # that would move it.
+          private def own_copy
+            @own_copy ||= GraphIO.load(GraphIO.dump(@tee.original_source))
+          end
+
+          # This branch's place in what a container keeps of the Tee's source
+          # (Session::Container::Ear), once one runs it, or nil.
+          attr_reader :ear
+
+          # Reads +ear+ from here on, at the rate this branch had: the container
+          # runs the source, which keeps its own rate whoever reads it
+          # (containers trial).
+          def listen(ear)
+            rate = sample_rate
+            @ear = ear
+            @sources = {}.freeze # (the graph this branch is in ends here)
+            pin_rate(rate.to_f == ear.sample_rate.to_f ? nil : rate)
+            @tee.let_go(self)
+            GraphNode.structure_changed(self)
+            Plan.changed(self)
+            self
+          end
+
           # The rate this branch gives: the source's, unless an oversample
           # region pinned it (see the Tee class description).
           def sample_rate
-            @rate || @tee.sample_rate
+            @rate || (@ear || @tee).sample_rate
           end
 
           # Sets the rate of this branch's source and everything upstream
@@ -406,6 +435,8 @@ module MB
           # oversample region applies its rate (Tee.pin_rates; see the
           # Tee class description).
           def sample_rate=(new_rate)
+            return pin_rate(new_rate.to_f == @ear.sample_rate.to_f ? nil : new_rate) if @ear
+
             if (pins = Tee.rate_pins) && pins.key?(self)
               pin_rate(new_rate.to_f == @tee.sample_rate.to_f ? nil : new_rate)
             else
@@ -425,6 +456,8 @@ module MB
           # Tee class description).  Resampled branches are plan
           # boundaries.
           def resampled?
+            return true if @ear
+
             !@rate.nil? && @rate != @tee.sample_rate
           end
 
@@ -449,6 +482,7 @@ module MB
           # level with or ahead of every other branch).
           def catch_up
             raise BranchDestroyedError, "Branch #{index} has been destroyed." unless @reader
+            return 0 if @ear
 
             @tee.catch_up(self)
           end
@@ -456,6 +490,8 @@ module MB
           # The frames its Tee has read from the source that this branch
           # hasn't given yet (0 for one that has overflowed).
           def unread
+            return 0 if @ear
+
             @tee.unread(self)
           end
 
@@ -472,6 +508,7 @@ module MB
           # last (resampled, replayed, buffered, or another frame).
           def held_value
             return @replayed_held if @replayed
+            return nil if @ear
             return nil if @rate && @rate != @tee.sample_rate
 
             @tee.held_value_for(self)
@@ -479,7 +516,7 @@ module MB
 
           # For internal use by RateReader.
           def internal_raw_sample(count)
-            @tee.internal_sample(self, count)
+            @ear ? @ear.sample(count) : @tee.internal_sample(self, count)
           end
 
           private
@@ -548,6 +585,10 @@ module MB
         # The branches from the Tee (see GraphNode#tee).
         attr_reader :branches
 
+        # The one branch that reads the source while a container runs it
+        # (Session::Container::Source), or nil.
+        attr_accessor :kept_for
+
         # How many times this Tee gained or lost a branch (only grows): a
         # cache derived from #branches stays valid while the versions of
         # the Tees it read are unchanged (see BranchWatch), whatever other
@@ -572,6 +613,7 @@ module MB
           @cbuf = nil
           @cbuf_size = circular_buffer_size
 
+          @kept_for = nil # (the branch a container runs the source by)
           @branch_index = 0
           @branch_version = 0 # (see #branch_version)
           @branches = []
@@ -652,6 +694,16 @@ module MB
 
         # For internal use by Branch#destroy.
         def remove_branch(b)
+          @branches.delete(b)
+          @branch_version += 1
+          Tee.branch_changes += 1
+          Plan.changed(self)
+          Plan.changed(@source)
+        end
+
+        # For internal use by Branch#listen: +b+ reads elsewhere from now on,
+        # so nothing is kept for it here (it stays in the graph).
+        def let_go(b)
           @branches.delete(b)
           @branch_version += 1
           Tee.branch_changes += 1

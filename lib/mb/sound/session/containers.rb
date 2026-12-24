@@ -238,7 +238,9 @@ module MB
             amount.cable_amount = true
             amount.start_at(GraphNode::Knob.as_edited { a.latest_value })
           end
-          mine = if cb.member?
+          mine = if cb.is_a?(Wire)
+                   Wire.new(knob: k, name: cb.name, source: cb.source, amount: amount, curve: cb.curve)
+                 elsif cb.member?
                    GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k),
                                                       builds: @session.cable_builds(k)).attach_unbuilt!
                  else
@@ -894,6 +896,12 @@ module MB
               voiced[kn] = true
               at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
               waiting = kn.waiting_cables
+              if Run.enabled
+                v = synth.voice(idx)
+                v.session_here = @session
+                (kn.cables + waiting).each { |cb| v.placed(cb) if cb.is_a?(Wire) && cb.member? }
+                next
+              end
               # (one that lands meanwhile is attached by now)
               late = waiting.reject { |cb| cb.prepare_more(*at) }
               (kn.cables + late).uniq.each do |cb|
