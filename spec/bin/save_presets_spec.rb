@@ -150,23 +150,40 @@ RSpec.describe('bin/save_presets.rb') do
     end
   end
 
-  MB::Sound::HOUSE_ORGANS.each do |name, s|
-    it "loads the #{name} preset and plays it like house_organ.rb's" do
-      file = MB::Sound.library_preset_file(io.library_presets_dir, name)
-      doc = io.parse(file)
-      expect(doc.inputs).to eq([:midi])
-      expect(doc.kind).to eq(:synth)
-      expect(doc.description).to eq(MB::Sound.house_organ_description(name))
-      expect(doc.description).not_to match(provenance_words)
-      expect(doc.meta[:origin]).to include('house-organ-1')
-      expect(doc.header[:tags]).to eq(s[:tags])
-      expect(doc.params.keys).to eq(s[:knobs].keys)
+  # The library packs' tables (every table after the song voices)
+  MB::Sound::LIBRARY_PATCH_TABLES.drop(2).each do |table, builder, script, description, _|
+    table.each do |name, s|
+      it "loads the #{name} preset and plays it like #{File.basename(script)}'s #{name}, turned and saved again too" do
+        file = MB::Sound.library_preset_file(io.library_presets_dir, name)
+        doc = io.parse(file)
+        expect(doc.inputs).to eq([:midi])
+        expect(doc.kind).to eq(:synth)
+        expect(doc.description).to eq(MB::Sound.public_send(description, name))
+        expect(doc.description).not_to match(provenance_words)
+        expect(doc.meta[:origin]).to match(/library-pack-1|house-organ-1/)
+        expect(doc.header[:tags]).to eq(s[:tags])
+        expect(doc.params.keys).to eq(s[:knobs].keys)
 
-      midi = -> { MB::Sound::Notes.new(midi_file) }
-      direct = MB::Sound.with_seed(0) { MB::Sound.library_level(MB::Sound.house_organ(midi.(), name), name) }
-      expected = render_buffers(direct, 40)
-      expect(render_buffers(io.load(file, inputs: { midi: midi.() }), 40)).to eq(expected)
-      expect(expected.flatten.compact.map { |b| b.abs.max }.max).to be > 0
+        midi = -> { MB::Sound::Notes.new(midi_file) }
+        direct = MB::Sound.with_seed(0) { MB::Sound.library_level(MB::Sound.public_send(builder, midi.(), name), name) }
+        expected = render_buffers(direct, 40)
+        got = render_buffers(io.load(file, inputs: { midi: midi.() }), 40)
+        if s[:prepare]
+          # (a bounced source: the document keeps it as a 24-bit FLAC asset)
+          join = ->(bufs) { Numo::SFloat.cast(SpecBuffers.join(bufs.flat_map { |b| b.compact })) }
+          expect(rms_db(join.(got) - join.(expected)) - rms_db(join.(expected))).to be < -100
+        else
+          expect(got).to eq(expected)
+        end
+        expect(expected.flatten.compact.map { |b| b.abs.max }.max).to be > 0
+
+        # A knob turned, saved, and loaded back plays the same
+        knob = s[:knobs].keys.first
+        turned = -> { MB::Sound.with_seed(0) { MB::Sound.preset(name, midi: midi.(), knob => s[:knobs][knob][1].end) } }
+        again = tmp_path("#{name}_again#{io::EXTENSION}")
+        again = MB::Sound.with_seed(0) { io.save(again, turned.()) } # (a sound with an asset saves as a bundle)
+        expect(render_buffers(MB::Sound.with_seed(0) { io.load(again, inputs: { midi: midi.() }) }, 40)).to eq(render_buffers(turned.(), 40))
+      end
     end
   end
 
@@ -280,8 +297,9 @@ RSpec.describe('bin/save_presets.rb') do
   end
 
   it 'finds the presets up to date (a real run of the script)' do
-    text = `bin/save_presets.rb --check ambient_tape 2>&1`
+    # (one of each table, wobble_bass for their knobs' options)
+    text = `bin/save_presets.rb --check ambient_tape wobble_bass dawn_pad garage_bass tongue_drum chip_lead 2>&1`
     expect($?).to be_success, text
-    expect(text).to include('1 preset up to date')
+    expect(text).to include('6 presets up to date')
   end
 end

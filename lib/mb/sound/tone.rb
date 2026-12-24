@@ -2394,8 +2394,34 @@ module MB
         # (#state: a tone that hasn't played yet makes its State here, e.g.
         # a rebuilt graph taking the old one's state; Session::Carry)
         st = state
+        own = st.noise
         fresh.instance_variables.each { |iv| st.instance_variable_set(iv, fresh.instance_variable_get(iv)) }
+        # (a noise after an LFO that was in its place, or the other way: a noise
+        # without a generator can't play, and stopped the track)
+        st.noise = own if st.noise.nil? != own.nil?
       end
+
+      # For Session::Carry: how far (cycles) the code's starting phase is from
+      # that of +old+, whose running state this tone goes on from, or nil where
+      # it says nothing about where the tone is now: a tone that notes restart
+      # takes it at the next one, and a random one has its own draw.
+      #
+      # The running phase holds the one it started at, so it moves by as much:
+      # what plays goes on, and a changed `phase:` is heard at once.
+      def carry_shift(old)
+        return nil if [self, old].any? { |t| !t.free_start? }
+
+        d = (@phase - old.phase) % 1.0
+        d == 0 ? nil : d
+      end
+
+      # Moves the running phase by +cycles+ (#carry_shift).
+      def shift_phase(cycles)
+        state.phi = Tone.wrap_phase(state.phi + cycles)
+      end
+
+      # True if the tone runs on from the phase its code gave, a number.
+      def free_start? = @reset.nil? && !@random_phase && @phase.is_a?(Numeric)
 
       # See GraphNode#sources.  Returns the frequency, phase modulation, and
       # other inputs of the tone, each either a number or a signal
@@ -3308,7 +3334,7 @@ module MB
       # one sample at a time with the C kernel's operations in its order.
       def feedback_ruby(count, freq, phase_mod, fb, fb_gain)
         phases, increments = phases_ruby(freq, count)
-        y1, y2, dc = @state.feedback
+        y1, y2, dc = Finite.state!(@state.feedback)
         remove_dc = !@feedback_dc
         dc_k = 2.0 * Math::PI * FEEDBACK_DC_RATIO
         values = Numo::DFloat.zeros(count)

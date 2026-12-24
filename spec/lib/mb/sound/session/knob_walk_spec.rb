@@ -290,4 +290,126 @@ RSpec.describe('the knob walk', :aggregate_failures) do
     k.instance_variable_get(:@pending) << MB::Sound::GraphNode::Knob::Hold.new(s.frame, 0.1)
     expect { s.process_buffer }.to raise_error(/:a doesn't rest but sleeps/)
   end
+
+  # (knob-cost-1: every cell of a track being built had the render thread list
+  # and sort every knob of the set again)
+  describe 'without a list of every knob' do
+    let(:l) { MB::Sound::L.inst }
+
+    def notes = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n8.loop
+
+    # What the walk is, listed anew: the knobs awake, in order.
+    def listed(s) = s.instance_variable_get(:@knob_lock).synchronize { s.send(:walked_knobs) }.select(&:awake?)
+
+    it 'lists none while a track builds and lands' do
+      s = session(:woken)
+      i = l
+      n = notes
+      run(s) { track :a, n, i.acid; bg :a, on: :now }
+      3.times { s.process_buffer }
+      expect(s).not_to receive(:walked_knobs)
+      run(s) { track :b, n, i.init; bg :b, on: :now }
+      5.times { s.knobs_changed!; s.process_buffer }
+      # (the walk is what it would be, seen without asking for it)
+      expect(s.instance_variable_get(:@awake_knobs)).to all(be_awake)
+      expect(s.knob_named(:"b/cutoff")).not_to be_awake # (it came, was heard of, and went to sleep)
+    end
+
+    it 'counts a landing in the walk, and not a sound nobody has yet' do
+      s = session(:woken)
+      play(s)
+      s.process_buffer
+      sound = MB::Sound::Session::Container.allocate
+      table = {}
+      allow(sound).to receive_messages(table: table, name: :z)
+      n = s.walk_generation
+      g = s.knob_generation
+      s.own_knob(MB::Sound::GraphNode::Knob.new(:"z/x", 0.5, session: s, frame: s.frame), sound)
+      expect(s.walk_generation).to eq(n)
+      expect(s.knob_generation).to be > g
+      run(s) { knob :more, 0.1 }
+      expect(s.walk_generation).to be > n
+    end
+
+    # (its review: a pane that listed the knobs as the count moved kept the
+    # old sound's as the new count's until the next change)
+    it 'counts a landing only once the names mean the new sound' do
+      s = session(:woken)
+      a, b = l.acid, l.house_bass
+      n = notes
+      run(s) { track :a, n, a; bg :a, on: :now }
+      3.times { s.process_buffer }
+      seen = []
+      landings = []
+      s.define_singleton_method(:change_walk) { |*k, &blk| super(*k, &blk).tap { seen << @heard_sounds[:a] } }
+      s.define_singleton_method(:sounds_changed!) {
+        was = heard_sound(:a)
+        seen.clear
+        super().tap { landings << seen.dup unless heard_sound(:a).equal?(was) }
+      }
+      run(s) { track :a, n, b }
+      500.times { s.process_buffer } # (its bar)
+      expect(landings.length).to eq(1)
+      expect(landings[0]).to all(equal(s.heard_sound(:a)))
+      expect(landings[0]).not_to be_empty
+    end
+
+    # Random lines of an evening, a block or a few between them: after each
+    # block the knobs walked are those a list made anew has, in its order, and
+    # the sound is that of looking at every knob.
+    seeds = ENV['KNOB_WALK_SEEDS'] ? Range.new(*ENV['KNOB_WALK_SEEDS'].split('..').map(&:to_i)) : 1..4
+    seeds.each do |seed|
+      it "walks what a new list has through random lines (seed #{seed})" do
+        play_lines = ->(walk) {
+          s = session(walk)
+          rng = Random.new(seed)
+          said = []
+          insts = [l.acid, l.init, l.house_bass]
+          n = notes
+          run(s) { track :a, n, insts[0]; track :b, n, insts[1]; bg :a, on: :now; bg :b, on: :now }
+          out = []
+          30.times do
+            line = %i[inst inst turn turn wire undo undo redo knob drop mute untrack move patch].sample(random: rng)
+            t = %i[a b c].sample(random: rng)
+            x = rng.rand
+            i = insts.sample(random: rng)
+            said << [line, t, x.round(2)]
+            begin
+              run(s) {
+                case line
+                when :inst then track t, n, i; bg t, on: (x < 0.5 ? :now : :beat)
+                when :turn then turn :"#{t}/cutoff", 200 + 3000 * x, over: (x < 0.5 ? 0.1 : nil)
+                when :wire then wire :"#{t}/cutoff", (1 + x * 5).hz.lfo, 1.oct
+                when :undo then undo
+                when :redo then redo!
+                when :knob then knob :"k#{(x * 4).to_i}", x
+                when :drop then s.drop_knobs([:"#{t}/cutoff"])
+                when :mute then x < 0.5 ? mute(t) : unmute(t)
+                when :untrack then untrack t
+                when :move then s.knob_named(:"#{t}/cutoff")&.controller_move(s.frame + 50, x, takeover: :jump)
+                when :patch then track(t, n) { |v| v.tone.saw.lp4(knob(:"#{t}/cut", 500 + x, range: 100..5000)) }
+                end
+              }
+            rescue ArgumentError, KeyError, RuntimeError => e
+              raise if e.message.include?('knob walk')
+              said << e.class # (a line that is refused, the same in every walk)
+            end
+            rng.rand(1..6).times {
+              out << s.process_buffer.map(&:dup)
+              next unless walk == :woken
+              # (one whose sound ended with this block is let go of in the next)
+              here = s.instance_variable_get(:@awake_knobs).select { |k| s.send(:walked?, k) }
+              expect(here.map(&:name)).to eq(listed(s).map(&:name)), said.inspect
+            }
+          end
+          [out, said]
+        }
+        all, lines = play_lines.(:all)
+        woken, same = play_lines.(:woken)
+        expect(same).to eq(lines)
+        expect(all.flatten(1).map { |c| c.abs.max }.max).to be > 0.01
+        expect(woken == all).to be(true), lines.inspect
+      end
+    end
+  end
 end

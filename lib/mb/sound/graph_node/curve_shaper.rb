@@ -479,7 +479,7 @@ module MB
           pos = x * cells.to_f
           pos = 0.0 if pos < 0
           pos = cells.to_f if pos > cells.to_f
-          j = pos.to_i
+          j = pos.nan? ? cells : pos.to_i # (the last cell, as in C)
           j = cells - 1 if j >= cells
           t = pos - j.to_f
           h = 1.0 / cells.to_f
@@ -507,9 +507,9 @@ module MB
           when EDGES[:extend]
             return base_f(params, u) if natural != 0
             u < 0 ? f0 + s0 * u : (u > 1 ? f1 + s1 * (u - 1.0) : base_f(params, u))
-          when EDGES[:wrap] then base_f(params, u - u.floor.to_f)
+          when EDGES[:wrap] then base_f(params, u - Finite.floor(u))
           when EDGES[:mirror]
-            r = u - 2.0 * (u * 0.5).floor.to_f
+            r = u - 2.0 * Finite.floor(u * 0.5)
             base_f(params, r <= 1.0 ? r : 2.0 - r)
           else base_f(params, u)
           end
@@ -532,10 +532,10 @@ module MB
             end
             integral(params, u)
           when EDGES[:wrap]
-            n = u.floor.to_f
+            n = Finite.floor(u)
             n * i1 + integral(params, u - n)
           when EDGES[:mirror]
-            n = (u * 0.5).floor.to_f
+            n = Finite.floor(u * 0.5)
             r = u - 2.0 * n
             part = r <= 1.0 ? integral(params, r) : 2.0 * i1 - integral(params, 2.0 - r)
             2.0 * n * i1 + part
@@ -551,7 +551,7 @@ module MB
           map = params[:map].to_a
           in_lo, in_scale, out_lo, out_scale = map
           range_lo, range_hi = map[10], map[11]
-          x1, ap_x1, ap_y1, primed = state
+          x1, ap_x1, ap_y1, primed = Finite.state!(state)
           primed = primed != 0
           sf = symmetric ? ->(u) { v = edge_f(params, u.abs); u < 0 ? -v : v } : ->(u) { edge_f(params, u) }
           fx1 = primed ? sf.(x1) : 0.0

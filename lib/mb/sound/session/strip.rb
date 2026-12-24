@@ -208,8 +208,7 @@ module MB
           @cable_reads = nil
           @cable_reads_frame = nil
           @left_knobs = [] # (#note_left_knobs)
-          @knobs_were = []
-          @knobs_seen = nil
+          @left_generation = nil # (the #walk_generation they were looked for at)
           @kept_graphs = {}.compare_by_identity
           @waiting_graphs = {}.compare_by_identity
           @graph_node_sets = {}.compare_by_identity # (#graph_node_set)
@@ -427,10 +426,11 @@ module MB
         end
         public :read_now
 
-        # Calls the block with the Session's knobs, and with those that left it
-        # but are still read (#note_left_knobs).
+        # Calls the block with the Session's knobs that have live cables of
+        # their own, and with those that left it but are still read
+        # (#note_left_knobs).
         def each_cabled_knob(&block)
-          @knob_lock.synchronize { walked_knobs }.each(&block)
+          cabled_knobs.each(&block)
           @left_knobs.each(&block)
         end
 
@@ -439,13 +439,12 @@ module MB
         # on to its bar.  Without them a muted track read, beside the cable,
         # what the cable reads, twice as fast as the rest.
         def note_left_knobs
-          if @knobs_seen != @knob_generation
-            now = @knob_lock.synchronize { @knobs_seen = @knob_generation; walked_knobs }
-            here = {}.compare_by_identity
-            now.each { |k| here[k] = true }
+          if @left_generation != @walk_generation
+            @left_generation = @walk_generation
             was = @left_knobs
-            @left_knobs = (was + @knobs_were).uniq(&:__id__).reject { |k| here.key?(k) }
-            @knobs_were = now
+            # (any other is let go of below)
+            gone = left_the_walk.select(&:cables_itself?)
+            @left_knobs = @knob_lock.synchronize { (was + gone).uniq(&:__id__).reject { |k| walked?(k) } } unless was.empty? && gone.empty?
             GraphNode::Knob.cable_changes += 1 unless was.empty? && @left_knobs.empty?
           end
           return if @left_knobs.empty?
@@ -476,12 +475,13 @@ module MB
           return c[3] if @cable_reads_frame == @frame
 
           changes = GraphNode::Knob.cable_changes
-          return c[3] if c && c[0] == structure && c[1] == changes && c[2] == @knob_generation
+          return c[3] if c && c[0] == structure && c[1] == changes && c[2] == @cabled_generation
 
+          generation = @cabled_generation # (before the knobs are listed)
           set = {}.compare_by_identity
           each_cabled_knob { |k| k.cable_branches(set) }
           set = c[3] if c && c[3].length == set.length && set.each_key.all? { |b| c[3].key?(b) }
-          @cable_reads = [structure, changes, @knob_generation, set]
+          @cable_reads = [structure, changes, generation, set]
           set
         end
 

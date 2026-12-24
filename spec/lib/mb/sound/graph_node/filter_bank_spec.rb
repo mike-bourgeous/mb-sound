@@ -58,9 +58,11 @@ RSpec.describe(MB::Sound::GraphNode::FilterBank, :aggregate_failures) do
       sb = sa.dup
       MB::Sound::FastFilter.filter_bank(outs_a, x, node.config, signals, sa, 48000)
       klass.process_ruby(outs_b, x, node.config, signals, sb, 48000)
-      # (as bytes: NaN samples compare unequal)
-      outs_a.zip(outs_b).each_with_index { |(a, b), c| expect(a.to_binary).to eq(b.to_binary), "channel #{c}" }
-      expect(sa.to_binary).to eq(sb.to_binary)
+      # (as bytes: NaN samples compare unequal, and the sign and payload of
+      # one aren't defined)
+      bytes = ->(a) { a = a.dup; a[a.isnan] = Float::NAN; a.to_binary }
+      outs_a.zip(outs_b).each_with_index { |(a, b), c| expect(bytes.(a)).to eq(bytes.(b)), "channel #{c}" }
+      expect(bytes.(sa)).to eq(bytes.(sb))
       outs_a
     end
 
@@ -117,7 +119,7 @@ RSpec.describe(MB::Sound::GraphNode::FilterBank, :aggregate_failures) do
     end
 
     it 'matches the Ruby mirror for edge-case settings (NaN, infinities, negatives, zero)' do
-      odd = Numo::SFloat.cast([Float::NAN, -1, 2, 0, 0.5, 1, Float::INFINITY, -Float::INFINITY] * 30)
+      edges = [-1, 2, 0, 0.5, 1, Float::INFINITY]
       f, r, w, g, pn = sig
       bands = [
         { frequency: f, ratio: r, harmonic: 1, width: w, gain: g, pan: pn },
@@ -125,7 +127,12 @@ RSpec.describe(MB::Sound::GraphNode::FilterBank, :aggregate_failures) do
         { frequency: f, width: 1.hz.lfo, gain: 1 },
       ]
       node = klass.new(110.hz.saw, bands: bands, normalize: true)
-      compare(odd.length, noise(odd.length), node, [odd * 1000, odd, odd * 10, odd, odd, odd * 50])
+      # (a NaN or -Infinity makes the rest of the block NaN: late in it)
+      [edges * 30, edges * 30 + [Float::NAN] + edges * 5, edges * 30 + [-Float::INFINITY] + edges * 5].each do |values|
+        odd = Numo::SFloat.cast(values)
+        out = compare(odd.length, noise(odd.length), node, [odd * 1000, odd, odd * 10, odd, odd, odd * 50])
+        expect(out[0][0...100].isfinite.count_true).to be > 80 # (an infinite gain ends with its sample)
+      end
     end
 
     it 'raises for bad arguments' do

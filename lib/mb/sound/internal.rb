@@ -27,6 +27,62 @@ module MB
         end
       end
 
+      # +x+ as plain data that shares nothing mutable with it: frozen and
+      # Ractor-shareable, for snapshots that other threads read (graph
+      # drawings, node previews, the inspector's params).
+      #
+      # Ractor.make_shareable freezes everything its argument reaches,
+      # hidden references included, even when it then raises.  A String of
+      # a graph document carries its FileGuard context, which leads through
+      # the document's graph to the session's transport, so a failed
+      # drawing froze the tempo (draw-freeze-1; String#dup keeps the
+      # reference, String.new doesn't).  Never call it on a value that came
+      # from a node or a caller: copy the value with this.
+      #
+      # Copies Strings, Arrays, Hashes, Ranges, Data, and unit values (a
+      # Length without its origin, a Pitch as its frequency now); what is
+      # shareable already is returned as it is.  Raises TypeError for
+      # anything else (a node, a Proc), with nothing frozen.
+      def plain_copy(x)
+        return x if Ractor.shareable?(x)
+
+        case x
+        when String then String.new(x).freeze
+        when Array then x.map { |v| plain_copy(v) }.freeze
+        when Hash then x.to_h { |k, v| [plain_copy(k), plain_copy(v)] }.freeze
+        when Range then Range.new(plain_copy(x.begin), plain_copy(x.end), x.exclude_end?)
+        when Data then x.with(**x.to_h.transform_values { |v| plain_copy(v) })
+        else
+          fresh = plain_unit(x) or raise TypeError, "#{x.class} is not plain data: a snapshot can't hold it"
+          Ractor.make_shareable(fresh) # (made here, of numbers only)
+        end
+      end
+
+      # (.plain_copy) A new unit value equal to +x+, made from its number,
+      # or nil if it is none or wraps a node.
+      def plain_unit(x)
+        case x
+        when Sequence::Duration then Sequence::Duration.new(x.whole_notes, label: plain_copy(x.instance_variable_get(:@label)))
+        when Length::Seconds, Length::Samples then x.fixed? ? x.class.new(x.value) : nil
+        when Pitch
+          # (a Note's follows the tuning, a tempo's Hz the tempo: now's)
+          hz = begin
+            x.frequency
+          rescue ArgumentError
+            nil # (a signal)
+          end
+          hz.is_a?(Numeric) && !hz.is_a?(GraphNode) ? Pitch.new(hz, sample_rate: x.sample_rate) : nil
+        when Phase, Interval, Tempo
+          return nil if x.is_a?(Phase) && x.node?
+
+          # (its own copy keeps how it was written: 150.cents, 90.degrees)
+          copy = x.dup
+          return copy if copy.instance_variables.all? { |i| Ractor.shareable?(copy.instance_variable_get(i)) }
+
+          Param.retype(x, Param.magnitude(x))
+        end
+      end
+
       # Included in builders whose blocks run with instance_exec (the
       # builder is self), so console commands (public methods of
       # MB::Sound: tween, seq, adsr, knob, ...) still work in them, as they

@@ -11,6 +11,7 @@ require_relative 'session/changes'
 require_relative 'session/fades'
 require_relative 'session/undo' # (before the modules registering undo subjects)
 require_relative 'session/strip'
+require_relative 'session/bad_numbers'
 require_relative 'session/holds'
 require_relative 'session/faders'
 require_relative 'session/handover'
@@ -23,6 +24,7 @@ require_relative 'session/clip_swaps'
 require_relative 'session/scheduler'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
+require_relative 'session/knob_walk'
 require_relative 'session/sounds'
 require_relative 'session/containers'
 require_relative 'session/routes'
@@ -111,10 +113,12 @@ module MB
       include Undo
       include Master
       include Tails
+      include BadNumbers
       include ClipSwaps
       include Seeks
       include GraphView
       include Knobs
+      include KnobWalk
       include Sounds
       include Containers
       include SoundEdits
@@ -184,6 +188,7 @@ module MB
         :ends_tail, # (that ring-out's cap in seconds, nil for Master::MAX_TAIL_SECONDS; Tails#end_after)
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
+        :bad_warned, # (true once its bad numbers were reported; BadNumbers)
         keyword_init: true
       ) do
         # True unless this player is being replaced or stopped.
@@ -2020,20 +2025,21 @@ module MB
           carried_from = carry && @players.each_value.find { |p| p.name == name && p.current? && p.heard? && !p.asleep && p.input.equal?(carry.old_input) }
           spiller = nil
           if carried_from
+            carry = carry.landed # (which voices go on: Carry::Voices)
             # (spill-over only where something can't carry: an unfit pair or
             # a kind that starts fresh; voices that changed alone crossfade)
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
               voices = carry.matched == carry.stateful
-              Carry.apply(carry, give_back: voices)
+              broke = carry_apply(name, carry, give_back: voices)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
-              fade = voices ? nil : choke_bars
+              fade = voices && !broke ? nil : choke_bars
             else
-              Carry.apply(carry)
+              broke = carry_apply(name, carry)
               carried_from.handed = true
               # (else the declick crossfade: the nodes that start fresh)
-              fade = carry.full? ? nil : declick_bars
+              fade = carry.full? && !broke ? nil : declick_bars
             end
             @last_carry = carry
           elsif carry
@@ -2684,6 +2690,7 @@ module MB
             retire(p, at: base + offset)
             return
           end
+          data = finite_data(data, p)
 
           # A ringing tail stops on the sample where it has been quiet long
           # enough, or fades out once it has rung too long
@@ -2783,6 +2790,22 @@ module MB
         retire(p)
         raise if @raise_errors
         player_failed(p, e)
+      end
+
+      # Carries Carry::Plan +carry+ into player +name+'s rebuilt graph
+      # (Carry.apply).  A node whose state won't go over is reported (once a
+      # landing; raised with raise_errors:), and the sound goes on: true then,
+      # so the two graphs crossfade rather than cut.
+      def carry_apply(name, carry, **options)
+        errors = []
+        Carry.apply(carry, **options, failed: @raise_errors ? nil : ->(e, node, fresh) { errors << [e, node, fresh] })
+        return false if errors.empty?
+
+        e, node, fresh = errors[0]
+        more = errors.length > 1 ? " (and #{errors.length - 1} more)" : ''
+        warn "Player #{name.inspect}: #{node}#{more} #{fresh ? 'started fresh, as its state' : 'may have lost its place, as its state'} didn't carry over: " \
+             "#{e.class}: #{e.message}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
+        true
       end
 
       # Says that player +p+ stopped with error +e+, how to play it again,

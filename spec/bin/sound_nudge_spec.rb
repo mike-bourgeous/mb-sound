@@ -149,8 +149,10 @@ RSpec.describe('bin/sound.rb number nudge', :aggregate_failures) do
 
     type.("undo\r")
     expect(wait.(/=> #<undo/)).to eq(true), text.call
-    # (the undo lands on a bar too)
-    expect(settle.('[1202]', 20) { playing.call }).to eq('[1202]'), text.call
+    # (the undo lands on a bar too; where it goes to another number, once or
+    # twice in a few hundred suites, the exact values and the journal say more)
+    why = -> { "#{probe.(pl, "[#{consts.sub('.map(&:to_i)', '')}, changes.last(8).map(&:to_s)]")}\n#{text.call}" }
+    expect(settle.('[1202]', 20) { playing.call }).to eq('[1202]'), why
     out = probe.(pl, consts)
     expect(out).to eq('[1202]')
 

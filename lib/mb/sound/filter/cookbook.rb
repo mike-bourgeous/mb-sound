@@ -426,17 +426,20 @@ module MB
           cutoff = Numo::SFloat.new(samples.length).fill(cutoff) if cutoff.is_a?(Numeric)
           quality = Numo::SFloat.new(samples.length).fill(quality) if quality.is_a?(Numeric)
 
-          y1 = @y1
-          y2 = @y2
-          x1 = @x1
-          x2 = @x2
+          y1 = Finite.value(@y1)
+          y2 = Finite.value(@y2)
+          x1 = Finite.value(@x1)
+          x2 = Finite.value(@x2)
 
           out = samples.is_a?(Numo::SFloat) && samples.inplace? ? samples : Numo::SFloat.cast(samples).dup
           out.length.times do |idx|
             x0 = out[idx]
             f0 = cutoff[idx]
             f0 = DYNAMIC_MIN_CUTOFF unless f0 >= DYNAMIC_MIN_CUTOFF
-            set_parameters(@filter_type, @sample_rate, f0, db_gain: @db_gain, quality: quality[idx])
+            f0 = @f0_max if f0 > @f0_max
+            q = quality[idx]
+            q = 1e-10 unless q >= 1e-10 # (NaN too, as C's fmax)
+            set_parameters(@filter_type, @sample_rate, f0, db_gain: @db_gain, quality: q)
             y0 = Kernels.biquad(@b0, @b1, @b2, @a1, @a2, x0, x1, x2, y1, y2)
             out[idx] = y0
             y2 = y1

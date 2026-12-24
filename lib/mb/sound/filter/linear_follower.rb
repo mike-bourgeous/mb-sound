@@ -153,6 +153,7 @@ module MB
         # The Ruby mirror of #process's C kernel (also for other inputs),
         # in place where the kernel works in place.
         def process_ruby(samples)
+          @s = Finite.value(@s)
           values = samples.map { |s|
             s = s.abs if @absolute
 

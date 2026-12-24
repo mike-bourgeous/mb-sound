@@ -651,6 +651,7 @@ module MB
             false
           }
 
+          epoch = @session.epoch
           started = MB::U.clock_now
           @session.send(:warm_block_starts)
           batch = Batch.new
@@ -670,7 +671,14 @@ module MB
             note_duration(MB::U.clock_now - started)
           end
 
-          if deadline && (pos = @transport.position) >= deadline
+          if deadline && (pos = @transport.position) >= deadline && @session.epoch != epoch
+            # (a seek or a new form moved the timeline past the block while it
+            # ran: that isn't late, and "2117 ms after its time" was the jump.
+            # What a form scheduled belongs to the pass that is over.)
+            if entry.owner == :user && entry.epoch.nil? && !batch.empty?
+              MB::Sound.live_error(LateBlock.new("Scheduled block for #{entry.description}: the timeline jumped while it ran, so its commands were skipped"))
+            end
+          elsif deadline && pos >= deadline
             message = note_late(entry, time, pos, MB::U.clock_now - started)
             message += batch.empty? ? '' : '; its commands were skipped'
             MB::Sound.live_error(LateBlock.new(message))
