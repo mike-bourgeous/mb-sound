@@ -1045,7 +1045,9 @@ module MB
         params = params.merge(bound.slice(*doc.params.keys)) if bound
         # (in a track's patch, the params left become the track's knobs: Arrangement::TrackKnobs)
         params = params.merge(Arrangement::TrackKnobs.params_for(doc, params))
-        graph = GraphIO.load(path, inputs: inputs, params: params, trust: trust, seeds: seeds, racks: racks, text: text)
+        load = -> { GraphIO.load(path, inputs: inputs, params: params, trust: trust, seeds: seeds, racks: racks, text: text) }
+        # (an instrument's, not an effect's)
+        graph = doc.input_types.value?(:notes) ? Arrangement::TrackKnobs.declaring(params, &load) : load.call
 
         session = Session.existing if session.nil?
         if session

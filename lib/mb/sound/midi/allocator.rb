@@ -615,6 +615,10 @@ module MB
           @voice_states[index]
         end
 
+        # True if lane +index+'s sound has ended, by its idle check (false if
+        # it can't be told: it has none, or events it hasn't read yet).
+        def lane_idle?(index) = idle?(@voice_states[index])
+
         # The number of active lanes (sounding or released) as of the last
         # event read.
         def active_count

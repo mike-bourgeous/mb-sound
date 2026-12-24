@@ -221,10 +221,10 @@ module MB
           buf = buf.dup unless buf.inplace? && buf.contiguous?
           complex = buf.is_a?(Numo::SComplex) || buf.is_a?(Numo::DComplex)
           conv = complex ? ->(v) { Complex(v.real.to_f, v.imag.to_f) } : ->(v) { v.to_f }
-          x1 = conv.(@x1)
-          x2 = conv.(@x2)
-          y1 = conv.(@y1)
-          y2 = conv.(@y2)
+          x1 = Finite.value(conv.(@x1))
+          x2 = Finite.value(conv.(@x2))
+          y1 = Finite.value(conv.(@y1))
+          y2 = Finite.value(conv.(@y2))
           b0, b1, b2, a1, a2 = [@b0, @b1, @b2, @a1, @a2].map(&conv)
           buf.length.times do |i|
             x0 = complex ? Complex(buf[i].real.to_f, buf[i].imag.to_f) : buf[i].to_f

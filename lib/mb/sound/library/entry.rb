@@ -182,7 +182,8 @@ module MB
           # its params, as the entry given to the track alone)
           kwargs = MB::Sound::Arrangement::TrackKnobs.call_kwargs(self, kwargs)
           begin
-            Former.building(self) { builder.call(*args, **kwargs, &block) }
+            build = -> { Former.building(self) { builder.call(*args, **kwargs, &block) } }
+            kind == :instrument ? MB::Sound::Arrangement::TrackKnobs.declaring(kwargs, &build) : build.call
           rescue ArgumentError => e
             # (a transpose that moved every note off the kit's drums: say so,
             # and that .tune pitches them)

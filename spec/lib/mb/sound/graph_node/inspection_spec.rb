@@ -51,6 +51,39 @@ RSpec.describe('GraphNode inspection protocol') do
       expect(snap.preview).to include(structure: :svf, filter_type: :lowpass, cutoff: 800.0, quality: 2.0, sample_rate: 48000.0)
     end
 
+    # (draw-freeze-1: a document's Strings carry its FileGuard context, and
+    # String#dup keeps it)
+    it 'reaches nothing live through the names and units of a graph document' do
+      doc = Struct.new(:tempo).new(+'120')
+      text = ->(s) { MB::Sound::GraphIO::FileGuard.register(+s, doc) }
+      lfo = 3.hz.lfo.named(text.('wobble'))
+      k = MB::Sound::GraphNode::Knob.new(:cut, 800, range: 100.hz..8000.hz)
+      f = 110.hz.saw.filter(:lowpass, cutoff: lfo, quality: k).named(text.('lp'))
+      snap = f.param_snapshot
+      expect(snap.name).to eq('lp')
+      expect(snap.values[:cutoff].label).to eq('wobble')
+      expect(Ractor.shareable?(snap)).to eq(true)
+      unit = MB::Sound::GraphNode::Traversable.describe_param(800.constant(unit: text.(' Hz')))
+      expect(unit.unit).to eq(' Hz')
+      expect(Ractor.shareable?(unit)).to eq(true)
+      expect(doc).not_to be_frozen
+    end
+
+    it 'takes a constant whose range is written in Notes' do
+      f = 110.hz.saw.filter(:lowpass, cutoff: 800.constant(range: MB::Sound::C2..MB::Sound::C6), quality: 2)
+      snap = f.param_snapshot
+      expect(snap.values[:cutoff].range.begin.frequency).to eq(MB::Sound::C2.frequency)
+      expect(Ractor.shareable?(snap)).to eq(true)
+    end
+
+    it 'refuses preview data holding a node, and freezes nothing' do
+      node = 110.hz.saw
+      inner = 3.hz.lfo
+      node.define_singleton_method(:preview_data) { { rate: inner } }
+      expect { node.param_snapshot }.to raise_error(TypeError, /not plain data/)
+      expect(inner).not_to be_frozen
+    end
+
     it 'gives nil preview data for nodes without previews' do
       expect(110.hz.saw.param_snapshot.preview).to be_nil
     end

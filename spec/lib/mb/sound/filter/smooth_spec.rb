@@ -268,4 +268,57 @@ RSpec.describe(MB::Sound::Filter::Smooth) do
       end
     end
   end
+
+  # (nan-guard-1: the output jumped to the input at the first good buffer)
+  describe 'after a bad number in its input' do
+    kinds = { 'fixed' => [2.0, {}], 'adaptive' => [0.5..2.0, {}], 'curve' => [2.0, { curve: :smoothstep }], 'damped' => [2.0, { damped: true }] }
+
+    kinds.each do |kind, (length, options)|
+      # [from, length] of the bad stretch: mid-buffer, from a buffer's first
+      # sample, over whole buffers, all while a glide from 0.1 to 1 moves
+      [[28850, 1], [28800, 1], [28850, 800], [28800, 3000], [28799, 1]].each do |at, bad|
+        [Float::NAN, Float::INFINITY].each do |value|
+          it "goes on gliding from its last good value (#{kind}, #{bad} samples of #{value} at #{at})" do
+            runs = [:c, :ruby].map do |kernel|
+              MB::Sound.kernels = kernel
+              smoother = MB::Sound::Notes::Smoother.new(length, sample_rate: 48000, **options)
+              input = Numo::SFloat.new(80000).fill(1)
+              input[0...4800] = 0.1
+              input[at...(at + bad)] = value
+              Numo::SFloat.hstack((0...80000).step(800).map { |f| smoother.process(input[f...(f + 800)].dup).dup })
+            ensure
+              MB::Sound.kernels = :c
+            end
+            c, ruby = runs
+            expect(c.isfinite).to eq(ruby.isfinite)
+            finite = c.isfinite
+            expect(c[finite]).to eq(ruby[finite])
+
+            before = c[0...at][finite[0...at]][-1]
+            expect(before).to be_between(0.12, 0.95)
+            # (from the first buffer with nothing bad in it, and up to it)
+            first = (at + bad - 1) / 800 * 800 + 800
+            after = c[first..]
+            expect(after.isfinite.all?).to eq(true)
+            expect(after[0]).to be_within(0.01).of(before)
+            expect((after[1..] - after[0...-1]).abs.max).to be < 0.001
+            expect(after[-1]).to be > before + 0.02
+          end
+        end
+      end
+    end
+
+    it 'starts settled on its input where it never had a good value' do
+      kinds.each_value do |length, options|
+        [:c, :ruby].each do |kernel|
+          MB::Sound.kernels = kernel
+          smoother = MB::Sound::Notes::Smoother.new(length, sample_rate: 48000, **options)
+          smoother.process(Numo::SFloat.new(800).fill(Float::NAN))
+          expect(smoother.process(Numo::SFloat.new(800).fill(0.5))).to eq(Numo::SFloat.new(800).fill(0.5))
+        ensure
+          MB::Sound.kernels = :c
+        end
+      end
+    end
+  end
 end

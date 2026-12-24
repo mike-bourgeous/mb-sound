@@ -219,11 +219,28 @@ module MB
         def bundle_calls(node)
           out = []
           c = call_of(node)
-          while c && (r = c.receiver) && !r.is_a?(GraphNode) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
+          while c && (r = c.receiver) && (!r.is_a?(GraphNode) || wave_call?(c)) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
             out << rc
             c = rc
           end
           out
+        end
+
+        # The `unison` call behind +call+, one of the wave calls a unison
+        # given without a block waits for (`v.hz.unison(3, detune: 0.12).saw`,
+        # `.square.pwm(0.3).at(0.5)`): it takes the unison's own numbers.  Nil
+        # for any other call, an effect on a unison that plays as saws too.
+        def waiting_call(call)
+          return nil unless wave_call?(call)
+
+          call = own_call_of(call.receiver) while wave_call?(call)
+          call
+        end
+
+        # True if +call+ gave a waiting unison its wave, or set one it had.
+        def wave_call?(call)
+          r = call&.receiver
+          (r.is_a?(MB::Sound::Unison::Pending) || r.is_a?(MB::Sound::Unison::PendingChannels)) && r.wave_call?(call.name)
         end
 
         # The recorded calls of +node+: the call that made it, then its
@@ -232,6 +249,9 @@ module MB
           c = call_of(node) or return []
           own_call?(node) ? [c, *GraphNode::Recipe.config_of(node)] : [c]
         end
+
+        # The chained calls that give a Tone its width.
+        WIDTH_CALLS = %i[pwm skew pulse apulse].freeze
 
         # The Target for param +param+ of +node+ in graph +roots+ (see
         # Target), or raises Error saying why it can't be bound.  +all+ is
@@ -252,9 +272,18 @@ module MB
           # stayed fixed while the document's own calls bound: dnb_reese's
           # filter quality)
           # (a chained setter's argument: :release_curve is .curve(release: ...))
+          # (a tone's own :width is its .pwm's, the number :width_pwm names:
+          # shown apart, it was one number on two rows until a bind made
+          # them one, and a surface's page lost a param)
           arg = param
+          made = call # (the call that made the node)
+          call = made = waiting_call(call) || call unless slot_of(call, param)
           unless slot_of(call, param)
-            calls_of(node).drop(1).reverse_each do |cc|
+            setters = calls_of(node).drop(1)
+            if param == :width && node.is_a?(Tone) && (cc = setters.reverse_each.find { |c| WIDTH_CALLS.include?((c.written || c.name).to_sym) && slot_of(c, :width) })
+              param = :"width_#{cc.written || cc.name}"
+            end
+            setters.reverse_each do |cc|
               m = (cc.written || cc.name).to_s
               next unless param.to_s.end_with?("_#{m}")
               a = param.to_s.delete_suffix("_#{m}").to_sym
@@ -264,7 +293,7 @@ module MB
               break
             end
           end
-          target_of_call(roots, call, param, arg, all: all, node: call.equal?(call_of(node)) ? node : nil)
+          target_of_call(roots, call, param, arg, all: all, node: call.equal?(made) ? node : nil)
         end
 
         # The Target for argument +arg+ of recorded +call+ (named +param+;
@@ -535,6 +564,9 @@ module MB
           call = call_of(node) or return []
           names = positional_names(call) || []
           out = call.args.each_with_index.filter_map { |v, i| names[i] && [names[i], v] } + call.kwargs.to_a
+          # (a waiting unison's: the wave's call made its mixer)
+          w = waiting_call(call)
+          out += literals_of_call(w).reject { |n, _| out.any? { |x, _| x == n } } if w
           if (segs = segment_list(call))
             segs.each_with_index { |row, i| out << [:"t#{i + 1}_curve", row[2]] if row.is_a?(Array) && row.length > 2 }
           end
@@ -567,7 +599,7 @@ module MB
           # mixer has its spread; editability-1)
           shows = ->(n) { (n.respond_to?(:param_info) && n.param_info.key?(param)) rescue false }
           nodes(roots).each do |n|
-            if (c = calls_of(n).find { |cc| GraphNode::Recipe.key_of(cc) == key })
+            if (c = [*calls_of(n), waiting_call(call_of(n))].compact.find { |cc| GraphNode::Recipe.key_of(cc) == key })
               if node.nil? || bundled || (!shows.(node) && shows.(n))
                 node, call, bundled = n, c, false
               end
@@ -579,7 +611,12 @@ module MB
           if bundled
             return target_of_call(roots, call, param)
           end
-          return target(roots, node, param) if call.equal?(call_of(node))
+          # (`with_phase: :phase` after `unison(3, phase: 0.25)`: the number of
+          # with_phase's own has no name, and the unison's isn't meant)
+          if wave_call?(call) && !slot_of(call, param) && call.args.any? { |v| literal?(v) } && slot_of(waiting_call(call), param)
+            raise Error, "#{param} isn't an argument of #{method}(...); the unison's is unison: #{param.inspect}"
+          end
+          return target(roots, node, param) if call.equal?(call_of(node)) || call.equal?(waiting_call(call_of(node)))
           # (a chained setter's argument, named after it: .curve(release:) is
           # :release_curve; inside a graph document too, as #target finds it:
           # editability-1, tine_piano's `lfo.at(0.3)`)

@@ -869,8 +869,8 @@ static VALUE ruby_sync(int argc, VALUE *argv, VALUE self)
 	if (RARRAY_LEN(sync_state) != 5) {
 		rb_raise(rb_eArgError, "Sync state must have five elements");
 	}
-	double p = NUM2DBL(rb_ary_entry(sync_state, 0));
-	double prev_inc = NUM2DBL(rb_ary_entry(sync_state, 1));
+	double p = mb_finite_entry(sync_state, 0);
+	double prev_inc = mb_finite_entry(sync_state, 1);
 	double dir = NUM2DBL(rb_ary_entry(sync_state, 2));
 	size_t pos = NUM2SIZET(rb_ary_entry(sync_state, 3));
 	_Bool primed = NUM2INT(rb_ary_entry(sync_state, 4)) != 0;
@@ -879,6 +879,7 @@ static VALUE ruby_sync(int argc, VALUE *argv, VALUE self)
 		rb_raise(rb_eArgError, "Ring must be a contiguous DFloat of taps (complex tables: 2 * taps) elements");
 	}
 	double *acc = (double *)(nary_get_pointer_for_write(ring) + nary_get_offset(ring));
+	mb_finite_state(acc, taps * cs);
 	pos %= taps;
 
 	size_t table_len = taps * os + 1;

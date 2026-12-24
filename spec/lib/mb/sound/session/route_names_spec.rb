@@ -46,6 +46,24 @@ RSpec.describe MB::Sound::Session::Container::Routes, :aggregate_failures do
     described_class.new(order, &(keyable || ->(_) { true })).keys
   end
 
+  # (three sounds of library-pack-1: their main filter had no drive or
+  # resonance to turn, and a highpass after it no cutoff)
+  it 'names a node the code named as a call beside it apart from that call, and renames none of the others' do
+    first = nil
+    second = nil
+    main = nil
+    g = MB::Sound::GraphNode::MapNode.knob_operands do
+      main = 110.hz.saw.lp4(700, resonance: 0.1).named('filter')
+      second = main.filter(:highpass, cutoff: 110)
+      first = second.filter(:highpass, cutoff: 250).filter(:highpass, cutoff: 90)
+    end
+    all = routes(g)
+    expect(all[main]).to eq('filter')
+    expect(all.values.grep(/\Afilter(\[\d\])?\z/)).to contain_exactly('filter', 'filter[1]', 'filter[2]', 'filter[3]')
+    expect(all[second]).to eq('filter[2]')
+    expect(all[first]).to eq('filter[3]')
+  end
+
   ROUTE_NAMES.each do |what, (graph, names)|
     it "#{what}: #{names.join(', ')}" do
       g = MB::Sound::GraphNode::MapNode.knob_operands(&graph)
