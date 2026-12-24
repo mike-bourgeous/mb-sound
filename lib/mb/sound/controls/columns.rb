@@ -12,7 +12,10 @@ module MB
       # The page is the surface's while its DESIGN shows the track; else the
       # last one shown or picked in the inspector (a row, a kit's voice);
       # else ENV, or the first that has something.  A drum played on the
-      # device brings its voice's page.
+      # device brings its voice's page.  ENV on a keyboard has both
+      # envelopes, the filter's on 1-4 and the amp's on 5-8, though AMP's
+      # page has the amp's alone (SessionSide#env_bank); while a surface shows
+      # the page, the sliders are its faders.
       #
       # Finding the page walks the track's graph, so it never runs on the
       # render thread of a playing Session: a worker finds it, and what each
@@ -147,6 +150,12 @@ module MB
             voices = (pages[:source] || []).filter_map(&:voice).uniq
             @kits = @kits.merge(t => voices.empty? ? nil : (0..127).filter_map { |n| (v = side.voice_for_note(t, n)) && [n, v] }.to_h.freeze).freeze
             next [t, 'KNOBS', panel(t)] unless c
+
+            # (a keyboard's bank of envelopes is no AMP page: the sliders AMP
+            # leaves empty have the filter envelope that FILTER shows)
+            if sec == :amp && i.zero? && (bank = side.env_bank(t))
+              next [t, 'ENV', bank.map { |b| b&.knob }]
+            end
 
             [t, UI::Inspect::Slots.full_title(sec, c.title), c.bindings.map { |b| b&.knob }]
           end
