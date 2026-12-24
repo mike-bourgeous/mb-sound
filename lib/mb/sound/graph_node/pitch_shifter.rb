@@ -388,7 +388,7 @@ module MB
           end
 
           def fits?(other)
-            other.class == self.class && other.nodes.length == @nodes.length && other.settings == @settings
+            other.class == self.class && other.nodes.length == @nodes.length && other.settings == settings
           end
 
           # Swaps sound and state with link +other+.
