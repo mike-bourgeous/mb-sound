@@ -188,7 +188,7 @@ module MB
         first sounds, playing and stopping, a song as a script, clips and
         drums, instruments and the library, effects and buses, a live set,
         recording and rendering, the screens, sound design, and knobs you
-        can hold.  Every example in it runs as written.  `guide` lists the chapters (and
+        can turn.  Every example in it runs as written.  `guide` lists the chapters (and
         the folder of their Markdown files, to read in an editor), `guide
         :drums` (or `guide 4`) shows one here.
       TEXT

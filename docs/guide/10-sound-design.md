@@ -185,5 +185,5 @@ knobs, and `refine` lets the computer nudge your settings toward the
 reference while you keep playing.  `help :hand_tune` describes every
 step.
 
-Next: [knobs you can hold](11-knobs.md): faders, cables, links, and
+Next: [knobs you can turn](11-knobs.md): faders, cables, links, and
 snapshots for every number you just heard.

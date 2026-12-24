@@ -1,4 +1,4 @@
-# 11. Knobs you can hold
+# 11. Knobs you can turn
 
 Every number in a track's sound is a knob while it plays.  Turn one from
 the console, put it on a fader, let a slow wave or the mod wheel move it,
