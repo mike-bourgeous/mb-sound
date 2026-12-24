@@ -421,7 +421,9 @@ module MB
         shifted tails hold; presets :spin, :rise, :fall.  `low_cut: true`
         (80 Hz) stops a modulated reverb's lows swelling; `mod: :lush`,
         `:chorus`, and `:seasick` have it built in (`low_cut: false`
-        takes it out).  Convolution
+        takes it out).  Drums into a reverb: `input_low_cut: true` keeps
+        the bass under 150 Hz out of it (add `low_cut: true` with a shift).
+        Convolution
         with impulse responses (`sig.ir('hall.wav')`, alias of `convolve`, zero
         latency, wet -10 dB; `reverb_match('hall.wav')` fits the FDN to one).
 

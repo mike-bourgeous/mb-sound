@@ -677,7 +677,7 @@ module GraphSweep
           # (frozen half the time: the hold and limiter; another bass cut; reverb-shift-2)
           c.sig.reverb(:room, shift: 3, freeze: c.mod(0.5, 1.5), shift_low_cut: 200) +
           # (the always-on low cut under a modulated room; reverb-shift-3)
-          c.sig.reverb(room_size: 0.2, decay: 0.4, mod: :lush, low_cut: 90, freeze: c.mod(0, 1))
+          c.sig.reverb(room_size: 0.2, decay: 0.4, mod: :lush, low_cut: 90, input_low_cut: 150, freeze: c.mod(0, 1))
       }],
       ['reverb gain nodes (live mix, wet, dry, level, predelay; delays-2)', ->(c) {
         c.stereo_sig.reverb(:room, mix: c.mod(0, 1), level: c.mod(0.5, 1), predelay: c.mod(0.0005, 0.002)).mixdown + c.sig.reverb(:room, wet: c.mod(0, 1), dry: c.mod(0.2, 1))
