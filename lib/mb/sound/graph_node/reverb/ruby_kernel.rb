@@ -11,7 +11,7 @@ module MB
           # than C; the :reverb_network kernel's mirror (MB::Sound::Kernels).
           class RubyKernel
             LFO_STEP = 16
-            PARAM_COUNT = 15 # (then the shift amounts, as rev_process takes them)
+            PARAM_COUNT = 16 # (then the shift amounts, as rev_process takes them)
             MASK64 = 0xFFFF_FFFF_FFFF_FFFF
             FLUSH = 1e-30
             CRUSH_OFF_BITS = 23.0 # (fast_reverb.c's)
@@ -62,11 +62,14 @@ module MB
               @tap = floats(c, :tap, @n)
               @loop = floats(c, :loop, @n)
               @gain = floats(c, :gain, @n)
-              @gain_max = @gain.map(&:abs).max
+              @gain0 = @gain.dup
+              @decay = 1.0
               @normal = floats(c, :normal, @n)
               @order = c.fetch(:order).map { |v| Integer(v) }
               @fdn = floats(c, :fdn_capacity, @n).map { |need| line(@feedback ? need : 0) }
               @damp_a = c[:damp_coeffs] && floats(c, :damp_coeffs, @n)
+              @damp_a0 = @damp_a&.dup
+              @damp_jot = !!c.fetch(:damp_jot)
 
               @dlfo = floats(c, :diff_rate_scale, sn).zip(floats(c, :diff_phase, sn)).map { |s, p| Lfo.new(p, 0.0, 0.0, 0.0, 0.0, s) }
               @flfo = floats(c, :fdn_rate_scale, @n).zip(floats(c, :fdn_phase, @n)).map { |s, p| Lfo.new(p, 0.0, 0.0, 0.0, 0.0, s) }
@@ -121,11 +124,8 @@ module MB
               @shim_read = @shim_back = @shim_left = 0.0
               @shim_guard_c = 1.0 - Math.exp(-1.0 / (SHIM_GUARD_TIME * @rate))
               @loop_mean = 0.0
-              @gain_sq = 0.0
-              @n.times do |j|
-                @loop_mean += @loop[j] / @n
-                @gain_sq += @gain[j] * @gain[j] / @n
-              end
+              @n.times { |j| @loop_mean += @loop[j] / @n }
+              measure_gains
               @loop_mean = 1.0 if @loop_mean < 1.0
               @low_hz = Float(c.fetch(:low_hz))
               drain_hz = Float(c.fetch(:shift_drain))
@@ -241,6 +241,9 @@ module MB
                 if !@feedback
                   @n.times { |j| outs[j][i] = f32(x[j]) }
                 else
+                  decay = at(par[15], i)
+                  set_decay(decay) unless decay == @decay
+
                   size = at(par[10], i)
                   damp_hz = at(par[4], i)
                   hp_hz = at(par[5], i)
@@ -480,6 +483,34 @@ module MB
                 sum += p / len if len > 0
               end
               sum
+            end
+
+            # measure_gains in fast_reverb.c.
+            def measure_gains
+              @gain_max = @gain.map(&:abs).max
+              @gain_sq = 0.0
+              @gain.each { |g| @gain_sq += g * g / @n }
+              @shim_at = nil
+            end
+
+            # set_decay in fast_reverb.c.
+            def set_decay(power)
+              @decay = power
+              p = power.nan? ? 1.0 : (power > 0 ? power : 0.0)
+              @n.times do |j|
+                g = @gain0[j]
+                @gain[j] = p == 1.0 ? g : (g.abs ** p) * (g < 0 ? -1.0 : 1.0)
+                next unless @damp_a
+                c = @damp_a0[j]
+                if p != 1.0 && @damp_jot
+                  c = 1.0 - [(1.0 - c) * p, 0.999].min
+                elsif p != 1.0
+                  q = (c / (2.0 - c)) ** p
+                  c = [2.0 * q / (1.0 + q), 0.001].max
+                end
+                @damp_a[j] = c
+              end
+              measure_gains
             end
 
             # shimmer_drain in fast_reverb.c.

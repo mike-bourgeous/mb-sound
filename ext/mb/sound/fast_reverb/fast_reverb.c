@@ -130,6 +130,7 @@ enum rev_param {
 	P_DUCK, // wet reduction in dB while the input is above the threshold
 	P_GATE, // gate hold time in seconds after the input falls below the threshold (<= 0 off)
 	P_THRESHOLD, // input level (linear peak) for ducking and the gate
+	P_DECAY, // the lines' gains are raised to this power (1 = as built; see set_decay)
 	P_COUNT // (then the frequency shift amounts, see struct rev_net's sh_amounts)
 };
 
@@ -324,10 +325,14 @@ struct rev_net {
 	double *tap; // n (samples)
 	double *loop; // n (samples)
 	double *gain; // n
+	double *gain0; // n: the gains as built
+	double decay; // the power of gain0 that gain is
 	double *normal; // n
 	long *order; // n
 	double *in_gain; // n
 	double *damp_a; // n (per-line one-pole coefficients) or NULL
+	double *damp_a0; // n: those as built, or NULL
+	int damp_jot; // damp_a is Jot's design
 
 	int diff_mod;
 	int fdn_mod;
@@ -444,10 +449,12 @@ static void rev_free(void *p)
 	free(r->tap);
 	free(r->loop);
 	free(r->gain);
+	free(r->gain0);
 	free(r->normal);
 	free(r->order);
 	free(r->in_gain);
 	free(r->damp_a);
+	free(r->damp_a0);
 	free(r->dlfo);
 	free(r->flfo);
 	free(r->shim_phase);
@@ -804,6 +811,45 @@ static inline double hold_limit(double v, double ceiling)
 	return v < 0 ? -y : y;
 }
 
+// Notes the largest and the mean squared line gain (for the shimmer's drain and
+// guard).
+static void measure_gains(struct rev_net *r)
+{
+	r->gain_max = 0;
+	r->gain_sq = 0;
+	for (long j = 0; j < r->n; j++) {
+		r->gain_max = fmax(r->gain_max, fabs(r->gain[j]));
+		r->gain_sq += r->gain[j] * r->gain[j] / r->n;
+	}
+	r->shim_at[0] = NAN;
+}
+
+// Has every line decay +power+ times as fast as built (its RT60 over +power+):
+// g ** power in every pass, and the per-line damping that keeps the reverb
+// time at Nyquist the same fraction of the low one (Reverb#damping_coefficients).
+// Gains are at most 1 in size, so no power from 0 up makes a loop grow; at 1
+// they are the built ones exactly.
+static void set_decay(struct rev_net *r, double power)
+{
+	r->decay = power;
+	double p = isnan(power) ? 1.0 : (power > 0 ? power : 0.0);
+	for (long j = 0; j < r->n; j++) {
+		double g = r->gain0[j];
+		r->gain[j] = p == 1.0 ? g : copysign(pow(fabs(g), p), g);
+		if (r->damp_a) {
+			double c = r->damp_a0[j];
+			if (p != 1.0 && r->damp_jot) {
+				c = 1.0 - fmin((1.0 - c) * p, 0.999);
+			} else if (p != 1.0) {
+				double q = pow(c / (2.0 - c), p);
+				c = fmax(2.0 * q / (1.0 + q), 0.001);
+			}
+			r->damp_a[j] = c;
+		}
+	}
+	measure_gains(r);
+}
+
 /*
  * call-seq:
  *   MB::Sound::FastReverb::Network.new(config) -> network
@@ -870,10 +916,8 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 	r->tap = cfg_doubles(config, "tap", n);
 	r->loop = cfg_doubles(config, "loop", n);
 	r->gain = cfg_doubles(config, "gain", n);
-	r->gain_max = 0;
-	for (long j = 0; j < n; j++) {
-		r->gain_max = fmax(r->gain_max, fabs(r->gain[j]));
-	}
+	r->gain0 = cfg_doubles(config, "gain", n);
+	r->decay = 1.0;
 	r->normal = cfg_doubles(config, "normal", n);
 	r->order = cfg_indices(config, "order", n, n);
 	VALUE fdn_cap = cfg_array(config, "fdn_capacity", n);
@@ -885,6 +929,8 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 	VALUE damp = rb_hash_aref(config, ID2SYM(rb_intern("damp_coeffs")));
 	if (!NIL_P(damp)) {
 		r->damp_a = cfg_doubles(config, "damp_coeffs", n);
+		r->damp_a0 = cfg_doubles(config, "damp_coeffs", n);
+		r->damp_jot = RTEST(cfg(config, "damp_jot"));
 	}
 
 	VALUE diff_scales = cfg_array(config, "diff_rate_scale", sn);
@@ -953,11 +999,10 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 	r->shim_at[0] = NAN;
 	r->shim_guard_c = 1.0 - exp(-1.0 / (SHIM_GUARD_TIME * r->sample_rate));
 	r->loop_mean = 0;
-	r->gain_sq = 0;
 	for (long j = 0; j < n; j++) {
 		r->loop_mean += r->loop[j] / n;
-		r->gain_sq += r->gain[j] * r->gain[j] / n;
 	}
+	measure_gains(r);
 	r->loop_mean = fmax(r->loop_mean, 1.0);
 	r->low_hz = NUM2DBL(cfg(config, "low_hz"));
 	double drain_hz = NUM2DBL(cfg(config, "shift_drain"));
@@ -1421,6 +1466,11 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			for (long k = 0; k < n; k++) {
 				lfo_step(&r->flfo[k], r->fdn_shape, inc);
 			}
+		}
+
+		double decay = mb_signal_at(&par[P_DECAY], i);
+		if (decay != r->decay) {
+			set_decay(r, decay);
 		}
 
 		double size = mb_signal_at(&par[P_SIZE], i);

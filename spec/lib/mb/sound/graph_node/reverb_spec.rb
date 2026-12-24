@@ -132,6 +132,74 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       end
     end
 
+    describe 'a decay time that turns' do
+      # An impulse's tail through a reverb whose lines decay +power+.call (a
+      # number or a node) times as fast as built (nil: as built).
+      def tail(power, block: 512, total: 24000, **params)
+        input = MB::Sound::ArrayInput.new(data: [Numo::SFloat.zeros(total).tap { |x| x[0] = 1 }])
+        outs = MB::Sound::GraphNode::Reverb.reverb(nil, input: input, output_channels: 2, dry: 0, extra_time: 0, **params).to_a
+        outs[0].graph.grep(described_class)[0].network.decay_power = power.call if power
+        done = 0
+        bufs = []
+        while done < total
+          n = [block, total - done].min
+          bufs << outs.map { |o| o.sample(n).dup }
+          done += n
+        end
+        bufs.transpose.map { |c| c[0].concatenate(*c[1..]) }
+      end
+
+      it 'decays as a reverb built with that time does, its damping too' do
+        [[:exact, 0.4], [:jot, 0.4], [:exact, 1.6]].each do |design, t|
+          params = { room_size: 0.4, damping: 0.5, damping_design: design, mod: false }
+          built = tail(nil, decay: t, **params)
+          turned = tail(-> { 0.8 / t }, decay: 0.8, **params)
+          expect((turned[0] - built[0]).abs.max).to be < built[0].abs.max * 1e-5
+          expect((tail(nil, decay: 0.8, **params)[0] - built[0]).abs.max).to be > built[0].abs.max * 0.05
+        end
+      end
+
+      it 'plays the built gains exactly at the time it was built with' do
+        plain = tail(nil, room_size: 0.4, decay: 0.8)
+        expect(tail(-> { 1.0.constant }, room_size: 0.4, decay: 0.8)).to eq(plain)
+        expect(tail(-> { 3.0.constant }, room_size: 0.4, decay: 0.8)).not_to eq(plain)
+      end
+
+      it 'gives the same samples at every buffer size while it moves, in C and in Ruby' do
+        power = -> { 9.hz.lfo.at(0.2..5) }
+        params = { room_size: 0.1, decay: 0.3, channels: 4, stages: 2, shimmer: 0.3, total: 1500 }
+        ref = tail(power, block: 1500, **params)
+        [1, 367].each { |b| expect(tail(power, block: b, **params)).to eq(ref), "buffer size #{b} differs" }
+        expect(MB::Sound::Kernels.with(reverb_network: :ruby) { tail(power, block: 1500, **params) }).to eq(ref)
+      end
+
+      it 'never grows, whatever the number' do
+        [0.0, -3.0, Float::NAN, 1e-9].each do |x|
+          expect(tail(-> { x }, room_size: 0.4, decay: 60, total: 48000)[0].abs.max).to be < 1
+        end
+      end
+
+      it 'is a knob of a track at the time the call or the preset has, and turns without a rebuild' do
+        session = MB::Sound::Session.new(realtime: false)
+        MB::Sound::Session.with_context(session: session) do
+          MB::Sound.track(:a, MB::Sound.seq(MB::Sound::C4).n4.loop) { |c| c.tone.saw.reverb(:hall, mix: 1) }
+          MB::Sound.track(:b, MB::Sound.seq(MB::Sound::C4).n4.loop) { |c| c.tone.saw.reverb(room_size: 0.4, decay: 1.5) }
+          expect(session.knob_named(:"a/reverb/decay").latest_value).to be_within(0.1).of(7)
+          expect(session.knob_named(:"b/reverb/decay").latest_value).to eq(1.5)
+          MB::Sound.bg :a
+          2.times { session.process_buffer }
+          graph = session.player_graph(:a)
+          MB::Sound.turn :"a/reverb/decay", 1
+          4.times { session.process_buffer }
+          expect(session.knob_named(:"a/reverb/decay").latest_value).to eq(1)
+          expect(session.player_graph(:a)).to eq(graph)
+        end
+      ensure
+        session.close
+        MB::Sound.rewind
+      end
+    end
+
     it 'shortens the decay of high frequencies with damping' do
       irs = impulse(room_size: 0.4, decay: 0.6, damping: 0.7, mod: false, total: 36000)
       hi = MB::Sound::Filter::Cookbook.new(:highpass, 48000, 6000, quality: 0.7).process(irs[0].dup)

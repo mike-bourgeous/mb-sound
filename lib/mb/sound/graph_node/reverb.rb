@@ -642,6 +642,7 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
+          live_decay(cells, node, params[:decay]) if cells.live?
           cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
@@ -682,6 +683,20 @@ module MB
           live_shifts(cells, p)
           %i[modulation diffusion_modulation].each { |n| cells.off(n, 'its LFOs are built with the network, so another one is a new reverb') }
           p
+        end
+
+        # For internal use.  The decay time as a setting that turns: the loop
+        # gains +node+ was built with, raised to the written time over the one
+        # turned to, so it moves without a rebuild and at rest they are the
+        # built ones.  +written+ is what the call or the preset says; one tuned
+        # by its +:feedback_gain:+ starts from the time its loops have.
+        def self.live_decay(cells, node, written)
+          t0 = node.decay_time
+          return cells.off(:decay, 'without feedback there is nothing that decays') if t0.nil?
+          cells.unplaced(:decay) if written.nil?
+          t = cells.live_time(:decay, written.nil? ? t0 : written)
+          return unless t.is_a?(GraphNode)
+          node.network.decay_power = cells.derive(t) { |s| t0 / s }
         end
 
         # For internal use.  .live_settings for the frequency shifts in +p+: a
@@ -1073,6 +1088,7 @@ module MB
           @layout = plan_layout(diffusion_delays: diffusion_delays, feedback_delays: feedback_delays)
           @gains = @layout.gains
           @layout.damping = damping_coefficients(damping, design: damping_design) if damping && @feedback_enabled
+          @layout.damping_jot = damping_design == :jot
 
           # Each output's group of lines, scaled to the energy of all lines,
           # then by the channel-count trim (see Reverb.channel_trim)
@@ -1139,6 +1155,18 @@ module MB
           @sampled_set = Set.new(0...@output_channels)
           @dry_output = nil
           @pipeline_output = nil
+        end
+
+        # The reverb time (RT60 in seconds) of the loops: the +:decay:+ given,
+        # else what their gains and lengths come to together (to 3 digits); nil
+        # without feedback, or with loops that never decay.
+        def decay_time
+          return nil unless @feedback_enabled
+          return @decay if @decay
+
+          lost = @gains.sum { |g| g == 0 ? -Float::INFINITY : Math.log10(g.abs) }
+          return nil unless lost < 0 && lost.finite?
+          MB::M.sigfigs(-3.0 * feedback_delays.sum / @sample_rate / lost, 3)
         end
 
         # The reverb time (RT60 in seconds) that feedback line +idx+'s loop
