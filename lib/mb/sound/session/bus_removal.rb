@@ -19,9 +19,10 @@ module MB
         # A bus as it was: +state+ its Buses::BusState, +definition+ what the
         # set saves of it (Session#bus_definitions), +rows+ its own rows (a
         # RoutePlan, or nil), +later+ the buses defined after it, and +fed+ those
-        # defined to play into it.  A change that waits to bring one back has its
-        # Kept as its Change#target.
-        Kept = Data.define(:state, :definition, :rows, :later, :fed)
+        # defined to play into it.  A change that waits to bring one back has a
+        # Kept of its own as its Change#target, whose definition an undo of an
+        # older line changes meanwhile (ChainSounds#define_chain).
+        Kept = Struct.new(:state, :definition, :rows, :later, :fed, keyword_init: true)
 
         # Undo: where a line that waits sends its track's main out.
         PlanOut = Struct.new(:plan) do
@@ -192,6 +193,7 @@ module MB
           if kept.nil?
             return change(:unbus, name, time, undoes: original.seq) { |_| take_bus_out(name) }
           end
+          kept = kept.dup
 
           unless [nil, :bus].include?(@names.kind(name))
             warn "undo: bus #{name.inspect} can't come back while a #{@names.kind(name)} has its name"

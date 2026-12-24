@@ -416,7 +416,7 @@ module MB
 
           with_render_lock { listen_to_held(chain.nodes.uniq) } if Container::Run.enabled
           chain.timeline_nodes = chain.nodes.uniq.flat_map { |n| [n, *n.graph] }.grep(Sequence::TimelineNode).uniq
-          read_by_name(graph_nodes(chain.nodes.uniq).uniq(&:__id__))
+          read_by_name(graph_nodes(chain.nodes.uniq).uniq(&:__id__), chain.container&.name)
           bind_bus_taps(chain.nodes, :master) if label == 'master' # readers of buses and players (see Buses)
           chain.description = description || shorten(
             if block.is_a?(MasterRack::Block)

@@ -134,6 +134,26 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
       expect(s.instance_variable_get(:@walked_sounds)).not_to include(old)
     end
 
+    it "doesn't turn the tail that rings on with the new effects' knob of its name" do
+      out = [nil, 0.2].map { |decay|
+        MB::Sound.rewind
+        ses = MB::Sound::Session.new(realtime: false, raise_errors: true)
+        line(ses) do
+          bus(:verb) { |x| x.reverb(:hall, mix: 1) }
+          track(:keys, seq(MB::Sound::C3).n4.loop, pre_send: { verb: 0.db }) { |c| c.tone.saw * c.amp_env(0.01, 0.1, 0.3, 0.1) }
+          bg :keys
+          level :keys, 0
+        end
+        run(60, session: ses)
+        line(ses) { bus(:verb, on: :now) { |x| x.reverb(:hall, mix: 1) * 0 } }
+        run(1, session: ses)
+        line(ses) { turn :"verb/reverb/decay", decay } if decay
+        run(90, session: ses).tap { ses.close }
+      }
+      expect(out.map { |x| rms(x[40_000..]) }).to all(be > 1e-4)
+      expect(out[1]).to eq(out[0])
+    end
+
     it 'gives another track that reads a knob of the bus the new one of its name' do
       play
       line { track(:lfo, 3.hz.sine * knob(:"verb/lp4/cutoff")); bg :lfo }
@@ -157,6 +177,30 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
     run(130)
     expect(value(:"verb/reverb/decay")).to eq(1)
     expect(s.instance_variable_get(:@buses)[:verb].chains.last.container).to equal(s.container?(:verb))
+  end
+
+  # (the older line's undo found no bus to put its code on, and the set saved
+  # the newer one's)
+  it 'saves the effects that play after `unbus` and two undos within the bar' do
+    play
+    line { turn :"verb/lp4/cutoff", 1500 }
+    run(3)
+    text = -> { MB::Sound::GraphIO.dump(s.arrangement).sub(/^graph .*$/, '') }
+    before = text.()
+    line { bus(:verb, on: :now) { |x| x.lp4(900).delay(0.2) } }
+    run(130)
+    line { unbus :verb }
+    run(20)
+    line { undo }
+    run(2)
+    line { undo }
+    expect(text.()).to eq(before)
+    run(260)
+    expect(text.()).to eq(before)
+    expect(heard(:"verb/lp4/cutoff")).to eq(1500)
+    line { redo!; redo! }
+    run(260)
+    expect(s.bus?(:verb)).to eq(false)
   end
 
   it 'keeps the numbers when panic clears the tails' do

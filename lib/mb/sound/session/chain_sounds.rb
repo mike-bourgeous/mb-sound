@@ -174,6 +174,8 @@ module MB
         def define_chain(name, definition)
           if name == MASTER
             @master_block, @master_preset = definition
+          elsif (back = returning_buses[name]) # (it waits for its bar)
+            back.definition = definition
           else
             @mutex.synchronize { @bus_defs[name] = definition if @buses.key?(name) }
           end
