@@ -176,8 +176,9 @@ module MB
         # The sound is the track's now (Session#take_sound): it lets go of the
         # one before.
         def made!
+          was = @after
           @after = nil
-          take_in!
+          take_in!(was)
         end
 
         # True while it is built, before its line is accepted (#made!).
@@ -204,14 +205,20 @@ module MB
 
         # The Session's knobs that are cells of this sound (a set document's lines
         # for it, a bound number, one of the user's that its code reads) are its
-        # own from here: called once a build of it is accepted.
-        def take_in!
+        # own from here: called once a build of it is accepted.  One that takes the
+        # place of a knob of +was+, the sound before, follows its controller, as
+        # one made for this sound does (#knob_made).
+        def take_in!(was = nil)
           prefix = "#{@name}/"
           wanted, lines = @lock.synchronize { [@wanted || [], @lines || {}].tap { @wanted = @lines = nil } }
           lines.each { |n, k| @session.share_knob(k, self) unless @table.key?(n) }
           @session.loose_knobs.each { |k|
             next unless k.name.to_s.start_with?(prefix) && !k.of_track
-            @session.own_knob(k, self) if k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
+            next unless k.cell&.container.equal?(self) || wanted.any? { |w| w.equal?(k) }
+
+            before = was&.table&.[](k.name)
+            k.take_controller(before) if before && k.cc.nil?
+            @session.own_knob(k, self)
           }
           self
         end

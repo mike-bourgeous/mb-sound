@@ -455,7 +455,9 @@ module MB
             @knob_nodes.each_key { |n| (k = @session.knob_named(n)) && @knob_nodes[n] = [k] }
             whole = true
           ensure
-            @session.lines_done!(failed: !whole)
+            # (the lines a scheduled block queues run after it)
+            batch = whole ? Session.context&.batch : nil
+            batch ? batch << -> { @session.lines_done! } : @session.lines_done!(failed: !whole)
           end
           # (a set saved without a track says so again: SetWriter#left_out_lines)
           @comments.each { |_, text| puts "#{@label}: #{text.delete_prefix('# ')}" if text.start_with?('# LEFT OUT: track ') }
@@ -1092,7 +1094,11 @@ module MB
               unless args.length > 0 && args.all?(Symbol) && (args.length > 1) ^ !kwargs.empty? && kwargs.all? { |k, v| k.is_a?(String) && v.is_a?(Range) }
                 raise error(node, 'link in a set document takes a knob and those that follow it (link :"keys/dub/space", :"pad/dub/space"), or ranges (link :bright, "pad/cutoff" => 400.hz..8000.hz)')
               end
-              @session.link(*args, **kwargs)
+              # (in a scheduled block after the bus and master lines it queued,
+              # whose sounds have the knobs)
+              run = -> { @session.link(*args, **kwargs) }
+              batch = Session.context&.batch
+              batch ? batch << run : run.call
             when :flow
               raise error(node, 'flow takes a block (flow do ... end)') unless b && args.empty? && kwargs.empty?
               raise error(b, 'flow blocks take no parameters') if b.parameters

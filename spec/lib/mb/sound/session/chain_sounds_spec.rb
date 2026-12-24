@@ -343,6 +343,39 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
         end
       end
     end
+
+    # (its bus line runs once the block is over; the review of bus-load-1)
+    it "holds what it was saved with, loaded by a block at a bar, with no knob of the lines left over" do
+      text = document
+      typed(s, saved)
+      typed(s, 'turn :"verb/reverb/decay", 3')
+      run(8, size: 4000)
+      session = s
+      line { at_bar(session.send(:bar_of, session.transport.position).to_i + 2) { MB::Sound::GraphIO.load(text, session: session) } }
+      run(24, size: 4000)
+      expect(lines_of(s)).to eq(text.lines.grep_v(/^graph |^playing /).sort)
+      expect([s.container?(:verb).table[:"verb/reverb/decay"].latest_value, s.loose_knob(:"verb/reverb/decay")]).to eq([15, nil])
+    end
+
+    it 'keeps the controller of a number, and gives one that only a track reads its value' do
+      reads = 'track(:keys, seq(48).n4.loop, send: { verb: 0.db }) { |c| c.tone.saw * c.amp_env * knob(:"verb/size") }; bg :keys'
+      other = MB::Sound::Session.new(realtime: false, raise_errors: true)
+      typed(other, 'bpm 480; knob :"verb/size", 0.3, range: 0.0..1.0; bus(:verb) { |x| x.lp4(900) }; ' + reads)
+      run(3, session: other)
+      typed(other, 'turn :"verb/size", 0.7; turn :"verb/lp4/cutoff", 400')
+      run(3, session: other)
+      text = MB::Sound::GraphIO.dump(other.arrangement)
+      typed(s, 'bpm 480; bus(:verb) { |x| x.lp4(900) * param(:size, (0.0..1.0).at(0.5)) }; ' + reads)
+      run(3)
+      s.knob_midi = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
+      typed(s, 'knob :"verb/lp4/cutoff", cc: 22')
+      session = s
+      line { MB::Sound::GraphIO.load(text, session: session) }
+      run(8, size: 4000)
+      expect([value(:"verb/size"), s.loose_knob(:"verb/size"), value(:"verb/lp4/cutoff"), s.knob_named(:"verb/lp4/cutoff").cc]).to eq([0.7, nil, 400, 22])
+    ensure
+      other&.close
+    end
   end
 
   # (it named the level of what goes in `lp4/input/new.level`, by the input the

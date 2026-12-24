@@ -1782,7 +1782,8 @@ module MB
           return self if other.cc.nil?
           self.cc = other.cc
           self.bits = other.bits if other.bits
-          listen(other.listening) if other.listening
+          midi = other.listening
+          listen(midi.is_a?(MIDI::Stream::Reader) ? midi.stream : midi) if midi # (a reader of its own on the same stream)
           self
         end
 

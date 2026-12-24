@@ -162,6 +162,7 @@ module MB
           define_chain(name, definition)
           note_undo_extra(@definition_steps[name] ||= DefinitionStep.new(self, name), before, definition)
           take_sound(name, sound)
+          land_lines(name) if Arrangement::TrackKnobs.loading? # (a set's for a knob that only others read)
         end
 
         # What the set saves of the line of +name+: of a bus, its block, where it
