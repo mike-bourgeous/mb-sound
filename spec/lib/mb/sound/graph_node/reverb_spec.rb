@@ -650,6 +650,64 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     end
   end
 
+  describe 'shimmer_mode: :spectral (reverb-shimmer-1)' do
+    let(:room) { { mod: false, seed: 3, dry: 0, wet: 1, extra_time: 0 } }
+
+    def band_db(x, lo, hi)
+      n = x.length
+      p = Numo::Pocketfft.rfft(x * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(n).seq * 2 * Math::PI / n))).abs**2
+      10 * Math.log10(p[(lo * n / 48000.0).ceil..(hi * n / 48000.0).floor].sum / n / n + 1e-20)
+    end
+
+    def rendered(node, seconds, block = 800)
+      Numo::DFloat.cast(SpecBuffers.join(Array.new((seconds * 48000 / block).to_i) { node.sample(block).dup }))
+    end
+
+    it 'plays the octaves in tune, where the grains play the notes beside them' do
+      level = ->(hz, **o) {
+        x = rendered(337.hz.at(0.1).reverb(:shimmer, **room, **o), 4)[96_000..]
+        [band_db(x, hz * 2 - 3, hz * 2 + 3), band_db(x, hz * 2 - 25, hz * 2 - 10)]
+      }
+      note, beside = level.(337, shimmer_mode: :spectral, shimmer: 0.7)
+      expect(note).to be > beside + 25
+      note, beside = level.(337)
+      expect(note).to be < beside - 10
+    end
+
+    it 'is silent about octaves at 0 and takes a node for the amount, the same samples as its number at any buffer size' do
+      rev = ->(**o) { 220.hz.saw.at(0.1).reverb(:shimmer, **room, **o) }
+      expect(rendered(rev.(shimmer: 0, shimmer_mode: :spectral), 0.5)).to eq(rendered(rev.(shimmer: 0), 0.5))
+      ref = rendered(rev.(shimmer: 0.5, shimmer_mode: :spectral), 1.5)
+      moved = rev.(shimmer: 0.5.constant, shimmer_mode: :spectral)
+      expect(moved.sources.keys).to include(:shimmer)
+      expect((rendered(moved, 1.5) - ref).abs.max).to be < 1e-5
+      expect((rendered(rev.(shimmer: 0.5, shimmer_mode: :spectral), 1.5, 125) - ref).abs.max).to be < 1e-5
+      expect((ref - rendered(rev.(shimmer: 0), 1.5)).abs.max).to be > 1e-3
+    end
+
+    it 'keeps its sound across a rebuild, and prints and loads as written' do
+      rev = -> { stereo = 220.hz.at(0.1).stereo; stereo.reverb(:hall, shimmer: 0.5, shimmer_mode: :spectral) }
+      owner = ->(r) { r.outputs[0].sources[:reverb] }
+      play = ->(r) { r.outputs.map { |c| c.sample(800).dup } }
+      a = rev.()
+      steady = rev.()
+      60.times { play.(a); play.(steady) }
+      b = rev.()
+      # (the oscillator goes on too, as Session::Carry's snapshot does)
+      play_silent = ->(r) { 60.times { r.outputs.each { |c| c.sample(800) } } }
+      expect(owner.(b).shimmer_nodes.length).to eq(8) # (two inputs, two shifts, a shifter and a delay each)
+      fits = owner.(b).shimmer_nodes.zip(owner.(a).shimmer_nodes).all? { |x, y| x.carry_fits?(y) }
+      expect(owner.(b).carry_fits?(owner.(a))).to be(fits)
+      expect(owner.(b).carry_fits?(owner.(0.constant.stereo.reverb(:hall)))).to be(false)
+      play_silent.(b) # (its input at the old one's place)
+      owner.(b).carry_adopt(owner.(a))
+      play.(b).zip(play.(steady)).each { |x, y| expect((x - y).abs.max).to be < 1e-5 }
+      code = '220.hz.saw.reverb(:shimmer, shimmer: 0.7, shimmer_mode: :spectral)'
+      expect(MB::Sound.instance_eval(code).to_ruby.strip).to end_with(code)
+      expect { 0.constant.reverb(:shimmer, shimmer_mode: :tape) }.to raise_error(ArgumentError, /shimmer mode/)
+    end
+  end
+
   describe 'ducking and gate' do
     # A 50 ms noise burst at 0.5, then silence; wet output RMS per 10 ms.
     def burst_rms(**params)
