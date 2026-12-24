@@ -191,7 +191,7 @@ module MB
           # listed already: Session#graph_nodes).
           def signature(kind, buffer_size, nodes, found = nil)
             classes = {}
-            (found || Array(nodes).flat_map { |n| [n, *n.graph] }).each { |x| classes[x.class] = true unless x.is_a?(Numeric) }
+            (found || GraphNode.graphs(Array(nodes))).each { |x| classes[x.class] = true unless x.is_a?(Numeric) }
             [kind, buffer_size, classes.keys.map(&:name).sort].hash
           end
 
@@ -309,7 +309,14 @@ module MB
         # tempo, meter, channels, rate, and buffer size, and copies of its
         # knobs (at their values), named racks, and clocks; never warming
         # itself.
-        def warm_sandbox
+        #
+        # With +for_player+ (a player's, track's, or bus's name), only that
+        # one's knobs and those of no owner are copied at once; another's is
+        # copied when something asks for it by name (#sandbox_knob), as a cable
+        # or a duck from another track does.  A set of 24 tracks has over a
+        # thousand knobs: copying and then turning all of them (#warm_turns)
+        # was most of what a warm-up made (line-garbage-1).
+        def warm_sandbox(for_player: nil)
           t = @transport
           transport = Sequence::Transport.new(bpm: t.bpm, bar_length: t.bar_length)
           # (and its key map: a graph warmed here reads the key at its notes'
@@ -317,14 +324,10 @@ module MB
           transport.keys = t.keys
           output = NullOutput.new(channels: @channels, sample_rate: sample_rate, buffer_size: buffer_size, sleep: false)
           box = Session.new(output: output, transport: transport, channels: @channels, buffer_size: buffer_size, realtime: false, raise_errors: true, master_gain: 1)
-          box.send(:sandbox!)
+          box.send(:sandbox!, others = {})
           knobs.each do |name, k|
-            sp = k.spec
-            # (and whether it may leave its range: a cell at the code's
-            # attack of 0 on its exponential range from 0.1 ms, clamp:
-            # false; live knobs M3b, every track's inner numbers)
-            next box.knob(name, sp.choice(k.value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
-            box.knob(name, k.value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth, clamp: sp.param ? sp.param.clamp : true)
+            next others[name] = k if for_player && !name.equal?(for_player) && (owner = sound_owner(name)) && !owner.equal?(for_player)
+            box.send(:copy_knob, name, k)
           end
           # (the named racks too, the same Rack values: a graph copy's
           # document says `rack(:dub)`, which loads from the session's racks;
@@ -341,6 +344,7 @@ module MB
 
         def init_warming
           @sandbox = false
+          @uncopied = nil # (a sandbox's: { name => a knob it has no copy of yet })
           @warm_changes = :auto
           @warm_log = []
           @warm_lock = Mutex.new
@@ -349,10 +353,29 @@ module MB
         end
 
         # Marks this session as a sandbox, which never warms (see
-        # #warm_sandbox).
-        def sandbox!
+        # #warm_sandbox), +uncopied+ the knobs ({ name => knob }) it copies
+        # when they are asked for.
+        def sandbox!(uncopied = nil)
           @sandbox = true
+          @uncopied = uncopied
           @warm_changes = false
+        end
+
+        # A copy of another Session's knob +k+ here, as +name+, at its value.
+        def copy_knob(name, k)
+          sp = k.spec
+          # (and whether it may leave its range: a cell at the code's
+          # attack of 0 on its exponential range from 0.1 ms, clamp:
+          # false; live knobs M3b, every track's inner numbers)
+          return knob(name, sp.choice(k.value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
+          knob(name, k.value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth, clamp: sp.param ? sp.param.clamp : true)
+        end
+
+        # In a sandbox, the copy of the knob +name+ that #warm_sandbox left
+        # until now, or nil.
+        def sandbox_knob(name)
+          k = @uncopied&.delete(name) or return nil
+          copy_knob(name, k)
         end
 
         # Warms bus +name+'s new chain (built from +block+ as +chain+)
@@ -427,7 +450,7 @@ module MB
               end
             end
             next [:failed, 'no recipe'] unless made[0]
-            next :built if warm_shares?(made.flat_map { |g| g.nodes.flat_map { |n| [n, *n.graph] } }, live)
+            next :built if warm_shares?(made.flat_map { |g| GraphNode.graphs(g.nodes) }, live)
             box.add(warm_noise, name: :warm_other, start_time: 0r)
             box.add(made[0], name: pname, start_time: land)
             again = made[1]
@@ -499,7 +522,7 @@ module MB
           return if Warming.known!(Warming.signature(:end, buffer_size, nodes, found))
 
           stale = []
-          worker = warm_worker { warm_round(:end, at, 0, live, stale, ->(box) { play_to_end(box, name) }, &setup) }
+          worker = warm_worker { warm_round(:end, name, at, 0, live, stale, ->(box) { play_to_end(box, name) }, &setup) }
           finish = -> {
             begin
               worker.join
@@ -788,7 +811,7 @@ module MB
           stale = [] # (branches the copies made on live Tees: see #warm_round)
           worker = warm_worker {
             (kind == :carry ? CARRY_ROUNDS : WARM_ROUNDS).times do |round|
-              result, reason = warm_round(kind, at, round, live, stale, spill, &setup)
+              result, reason = warm_round(kind, name, at, round, live, stale, spill, &setup)
               break unless result == :played
             end
           }
@@ -847,7 +870,8 @@ module MB
             Thread.current.report_on_exception = false
             Thread.current.name = 'mb-sound-warm'
             Thread.current[:mb_sound_warming_for] = self
-            GCQuiet.during { Internal.strictly { Internal.with_private_rng(0) { yield } } }
+            # (a copy nobody hears says nothing of where its branches were made)
+            GCQuiet.during { Internal.strictly { Internal.with_private_rng(0) { Internal.one_trace { yield } } } }
           }
           worker.priority = WARM_PRIORITY
           MB::Sound::UI::Yielding.join(worker, render: render_thread) if defined?(MB::Sound::UI::Yielding) # (a sandbox render: hands the GVL to the render thread; ui-perf-2)
@@ -940,7 +964,7 @@ module MB
           @render_lock.synchronize { stale.each(&:destroy) } unless stale.empty?
         end
 
-        # One round of #warm in a new sandbox, its timeline placed so the
+        # One round of #warm for +name+ in a new sandbox, its timeline placed so the
         # change lands at +at+ (when there is room for the lead), with
         # +live+ the live graph's nodes (see #warm_node_set).  Branches the
         # copy made on live nodes (a node its block captured; the copy is
@@ -949,10 +973,10 @@ module MB
         # the live Tees stay in lockstep.  Returns the result and reason.
         # Raises LockOrderError if the warm-up took the session's render
         # lock (Changes::RenderLock).
-        def warm_round(kind, at, round, live, stale, spill = nil)
+        def warm_round(kind, name, at, round, live, stale, spill = nil)
           return [:played, 'its last round left out: its change had gone on'] if Thread.current[:mb_sound_warm_stop]
 
-          box = warm_sandbox
+          box = warm_sandbox(for_player: name)
           copy_clocks(box)
           # (inside a buffer, as changes landing on a bar line do, and
           # where the change is expected to land live, so clips that
@@ -1041,7 +1065,7 @@ module MB
         # identity (numbers left out).
         def warm_node_set(nodes, found = nil)
           set = {}.compare_by_identity
-          (found || Array(nodes).flat_map { |o| [o, *o.graph] }).each { |n| set[n] = true unless n.is_a?(Numeric) }
+          (found || GraphNode.graphs(Array(nodes))).each { |n| set[n] = true unless n.is_a?(Numeric) }
           set
         end
 
