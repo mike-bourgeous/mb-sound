@@ -109,6 +109,6 @@ RSpec.describe MB::Sound::Session::Lookup, :aggregate_failures do
     run(s) { turn :'x/filter/quality', 20, smooth: 0 }
     4.times { s.process_buffer }
     expect(peak.()).to be > before * 2
-    expect { expect(s.look_up(:'x/sample_wrapper/q', to: :turn).knob.name).to eq(:'x/filter/quality') }.to output(/is :"x).to_stderr
+    expect { expect(s.look_up(:'x/sample_wrapper/q', to: :turn).knob.name).to eq(:'x/filter/quality') }.to output(/ is :"x/).to_stderr
   end
 end
