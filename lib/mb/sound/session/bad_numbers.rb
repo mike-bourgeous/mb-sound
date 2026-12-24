@@ -105,28 +105,18 @@ module MB
 
           # The lowest and highest value +v+ (a number or node) can have, as
           # far as its graph says ([-Infinity, Infinity] if it doesn't).
-          def bounds(v)
+          # +seen+ keeps each node's, so one read in many places (or through
+          # itself) is worked out once.
+          def bounds(v, seen = {}.compare_by_identity)
             return [v.to_f, v.to_f] if v.is_a?(Numeric) && v.real?
             return ANY unless v.respond_to?(:sample)
 
             n = GraphNode.climb_tee_tree(v)
-            case n
-            when GraphNode::Constant then bounds(n.constant)
-            when Tone # (a feedback sine passes its range)
-              r = n.range
-              r.is_a?(Range) && r.begin.is_a?(Numeric) && r.end.is_a?(Numeric) && !n.fm_feedback? ? [r.begin.to_f, r.end.to_f].minmax : ANY
-            when GraphNode::Shaper then shaper_bounds(n)
-            when GraphNode::Mixer
-              n.summands.zip(n.gains).map { |x, g| times(bounds(x), bounds(g)) }.reduce(bounds(n.constant)) { |a, b| [a[0] + b[0], a[1] + b[1]] }
-            when GraphNode::Multiplier
-              n.multiplicand_counts.map { |x, c| c.even? ? [0.0, Float::INFINITY] : bounds(x) }.reduce(bounds(n.constant)) { |a, b| times(a, b) }
-            when GraphNode::MapNode
-              n.curve == :linear ? [bounds(n.base), times(bounds(n.sources[:source]), bounds(n.amount))].transpose.map(&:sum) : positive_or_any(n.base)
-            when GraphNode::BinaryOperation
-              e = n.sources[:operand]
-              n.operator == '**' && (bounds(n.sources[:input])[0] >= 0 || (e.is_a?(Integer) && e.even?)) ? [0.0, Float::INFINITY] : ANY
-            else ANY
-            end.then { |r| r.any?(&:nan?) ? ANY : r }
+            return seen[n] if seen[n]
+
+            seen[n] = ANY
+            r = node_bounds(n, seen)
+            seen[n] = r.any?(&:nan?) ? ANY : r
           rescue StandardError
             ANY
           end
@@ -137,24 +127,49 @@ module MB
             n.is_a?(GraphNode::BinaryOperation) && n.operator == operator
           end
 
+          # .bounds of node +n+ from its inputs'.
+          def node_bounds(n, seen)
+            case n
+            when GraphNode::Constant then bounds(n.constant)
+            when Tone # (a feedback sine passes its range)
+              r = n.range
+              r.is_a?(Range) && r.begin.is_a?(Numeric) && r.end.is_a?(Numeric) && !n.fm_feedback? ? [r.begin.to_f, r.end.to_f].minmax : ANY
+            when GraphNode::Shaper then shaper_bounds(n, seen)
+            when GraphNode::Mixer
+              n.summands.zip(n.gains).map { |x, g| times(bounds(x, seen), bounds(g, seen)) }.reduce(bounds(n.constant)) { |a, b| plus(a, b) }
+            when GraphNode::Multiplier
+              n.multiplicand_counts.map { |x, c| c.even? ? [0.0, Float::INFINITY] : bounds(x, seen) }.reduce(bounds(n.constant)) { |a, b| times(a, b) }
+            when GraphNode::MapNode
+              if n.curve == :linear
+                plus(bounds(n.base, seen), times(bounds(n.sources[:source], seen), bounds(n.amount, seen)))
+              else # (a pitch or dB curve multiplies its base by a number above 0)
+                bounds(n.base, seen)[0] > 0 ? [Float::MIN, Float::INFINITY] : ANY
+              end
+            when GraphNode::BinaryOperation
+              e = n.sources[:operand]
+              n.operator == '**' && (bounds(n.sources[:input], seen)[0] >= 0 || (e.is_a?(Integer) && e.even?)) ? [0.0, Float::INFINITY] : ANY
+            else ANY
+            end
+          end
+
+          # The sum of two .bounds.
+          def plus(a, b)
+            [a[0] + b[0], a[1] + b[1]]
+          end
+
           # The product of two .bounds (0 times anything is 0 here).
           def times(a, b)
             a.product(b).map { |x, y| x == 0 || y == 0 ? 0.0 : x * y }.minmax
           end
 
-          def shaper_bounds(n)
+          def shaper_bounds(n, seen)
             case n.mode
             when :abs then [0.0, Float::INFINITY]
             when :clip
-              lo, hi = bounds(n.sources[:input])
+              lo, hi = bounds(n.sources[:input], seen)
               [[lo, (n.p1 || lo).to_f].max, [hi, (n.p2 || hi).to_f].min]
             else ANY
             end
-          end
-
-          # A pitch or dB curve multiplies its base by a number above 0.
-          def positive_or_any(base)
-            bounds(base)[0] > 0 ? [Float::MIN, Float::INFINITY] : ANY
           end
 
           def holds_zero?(v)

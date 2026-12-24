@@ -210,5 +210,11 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
         expect(out.max).to be <= bounds[1] + 1e-6
       end
     end
+
+    it 'works a node read in many places out once' do
+      x = 100.hz.sine.aabs
+      40.times { x = x * 0.5 + x * x.aabs } # (2 ** 80 paths)
+      expect(described_class.bounds(x)[0]).to eq(0)
+    end
   end
 end
