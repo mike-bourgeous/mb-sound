@@ -62,6 +62,7 @@ RSpec.describe('weak maps in lib/') do
     'session/sounds.rb @outside_readers', # (readers in other tracks' graphs of a track's knobs, to true)
     'session/containers.rb @adopted', # (synths whose lanes a container adopted, enumerated for live member cables: live knobs M4)
     'graph_node/knob.rb @deliveries', # (nodes a switch's cell hands its choice to: live knobs M5)
+    'arrangement/fx.rb PATCH_ORDER', # (a patch's outputs to their channels, beside LINKS: page-hold-1)
     'ui/inspect.rb WALKS', # (a graph's first root to its last walk, which the gatherers showing it hold)
   ].freeze
 

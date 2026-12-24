@@ -2394,7 +2394,11 @@ module MB
         # (#state: a tone that hasn't played yet makes its State here, e.g.
         # a rebuilt graph taking the old one's state; Session::Carry)
         st = state
+        own = st.noise
         fresh.instance_variables.each { |iv| st.instance_variable_set(iv, fresh.instance_variable_get(iv)) }
+        # (a noise after an LFO that was in its place, or the other way: a noise
+        # without a generator can't play, and stopped the track)
+        st.noise = own if st.noise.nil? != own.nil?
       end
 
       # See GraphNode#sources.  Returns the frequency, phase modulation, and

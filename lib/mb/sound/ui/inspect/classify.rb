@@ -47,8 +47,9 @@ module MB
           # (nodes in no section), +total+ (nodes walked), +lanes+ (synth
           # lanes).
           # +voice_knobs+ ({ voice => { knob => value } }: a kit's knob values
-          # per drum voice, Drums::Voice#knobs).
-          Result = Data.define(:rows, :hidden, :plumbing, :unfit, :total, :lanes, :voice_knobs, :cutoff)
+          # per drum voice, Drums::Voice#knobs), +own+ (how many of the rows,
+          # from the first, are the patch's: all without an effect insert).
+          Result = Data.define(:rows, :hidden, :plumbing, :unfit, :total, :lanes, :voice_knobs, :cutoff, :own)
 
           # Classes that are never shown (their settings are other nodes'
           # params), with the reason the hidden counts list them under.
@@ -274,8 +275,29 @@ module MB
           end
 
           # Classifies graph +roots+ (Inspect.roots of a player's input).
-          def call(roots)
+          #
+          # +patch+: with a track's effect insert, the roots of the patch alone
+          # (Arrangement::Fx.patch_roots), whose rows are then those it has
+          # without one, whatever the insert does with the sound (page-hold-1:
+          # an organ's `perc`, a loose knob on SOURCE, went to FILTER 4 with
+          # an amp after it, and an insert's envelope took ENV's columns from
+          # the voice's); the rows of what comes after it follow them.
+          def call(roots, patch: nil)
+            return sort(roots) if patch.nil? || patch.empty?
+
+            a = sort(patch)
+            b = sort(roots, before: walk(patch).to_h { |n| [n.__id__, true] })
+            rows = a.rows + b.rows.map { |r| r.twin ? r.with(twin: r.twin + a.rows.length) : r }
+            a.with(rows: rows.freeze, hidden: a.hidden.merge(b.hidden) { |_, x, y| x + y }.freeze, plumbing: (a.plumbing + b.plumbing).freeze,
+                   unfit: (a.unfit + b.unfit).freeze, total: a.total + b.total)
+          end
+
+          # .call of one graph.  +before+ ({ node id => true }): the nodes of
+          # the patch an insert plays after, which are only what it reads:
+          # the Result has the others.
+          def sort(roots, before: nil)
             all = walk(roots)
+            after = before ? ->(n) { !before[n.__id__] } : ->(_) { true }
             edges = {}
             all.each { |n| edges[n.__id__] = ins(n) }
             users = Hash.new { |h, k| h[k] = [] }
@@ -330,8 +352,10 @@ module MB
             # like a noise burst's envelope); post-amp nodes follow it.
             env_fed = ->(s) { envelope?(s) || ctrl[s.__id__] && feeds_through_arith?(s, edges) { |x| envelope?(x) } }
             amp_ids = signal.values.select { |n| short_class(n) == 'GraphNode::Multiplier' && edge.(n).any? { |_, _, s| env_fed.(s) } }.map(&:__id__)
-            main_depth = amp_ids.map { |id| depth[id] }.compact.min
-            main_amps = amp_ids.select { |id| depth[id] == main_depth }
+            # (never one of an insert's: the voice's amp is the patch's)
+            of_patch = before ? amp_ids.select { |id| before[id] } : amp_ids
+            main_depth = of_patch.map { |id| depth[id] }.compact.min
+            main_amps = of_patch.select { |id| depth[id] == main_depth }
             post = {}
             stack = main_amps.dup
             until stack.empty?
@@ -368,7 +392,7 @@ module MB
             found = [] # [node, section, what]
             hide = ->(n, why) { hidden[why] += 1; plumbing << [why, n] }
             mine, cutoff = own_filters(all, signal, post, edge)
-            after = ->(n) { post[n.__id__] && !mine[n.__id__] } # (a filter after the amp is an effect, but the instrument's own)
+            post_amp = ->(n) { post[n.__id__] && !mine[n.__id__] } # (a filter after the amp is an effect, but the instrument's own)
             all.each do |n|
               sc = short_class(n)
               sig = signal.key?(n.__id__)
@@ -399,17 +423,17 @@ module MB
                   else [:mod, 'lfo']
                   end
                 elsif RESONATORS.include?(sc) then struck?(n, edges) ? [:source, 'struck body'] : [:filter, 'resonator']
-                elsif FILTERS.include?(sc) then after.(n) ? [:fx, 'post-amp'] : [:filter, nil]
+                elsif FILTERS.include?(sc) then post_amp.(n) ? [:fx, 'post-amp'] : [:filter, nil]
                 elsif sc == 'Filter::SampleWrapper'
                   d = preview(n)
                   cn = call_name(n)
-                  if d.is_a?(Hash) && d[:filter_type] then after.(n) ? [:fx, 'post-amp EQ'] : [:filter, nil]
+                  if d.is_a?(Hash) && d[:filter_type] then post_amp.(n) ? [:fx, 'post-amp EQ'] : [:filter, nil]
                   elsif cn == :delay then [:fx, 'delay']
                   elsif cn == :smooth then hide.(n, 'smoothing'); next
                   # (a filter of control signals: see ctrl above)
                   elsif ctrl[n.__id__] then hide.(n, 'smoothing'); next
                   elsif base_word(n) == 'delay' then [:fx, 'delay']
-                  else after.(n) ? [:fx, 'post-amp'] : [:filter, nil]
+                  else post_amp.(n) ? [:fx, 'post-amp'] : [:filter, nil]
                   end
                 elsif SHAPERS.include?(sc) && !sig then hide.(n, 'control shaping'); next
                 elsif SHAPERS.include?(sc) then post[n.__id__] ? [:fx, 'drive'] : [:amp, 'drive']
@@ -438,7 +462,7 @@ module MB
 
             # Copies with the same settings are one row (a synth's lanes, whose
             # knobs are the same; two effects alike in a row are two)
-            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], parts[n.__id__], n.class, Settings.whose(n), settings_sig(n)] }
+            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], parts[n.__id__], n.class, Settings.whose(n), settings_sig(n), after.(n)] }
             lanes = [all.count { |n| short_class(n) == 'MIDI::Allocator::Lane' }, 1].max
             rows = groups.map { |(sec, lab, what, dest, voice, part), list|
               nodes = list.map(&:first)
@@ -453,14 +477,20 @@ module MB
             }
             order = SECTIONS + [:other]
             rows.sort_by!.with_index { |r, i| [r.voice.to_s, order.index(r.section) || 99, r.stage, i] }
+            rows = attach_knobs(before ? all.select(&after) : all, users, rows)
+            rows = rows.select { |r| after.(r.nodes.first) } if before
             rows = mark_twins(rows)
-            rows = attach_knobs(all, users, rows)
             rows = rows.map { |r| short_class(r.nodes.first) == 'MIDI::ClipSource' ? r.with(knobs: generator_knobs(r.nodes.first)) : r }
             voice_knobs = all.each_with_object({}) { |n, h|
               next unless short_class(n) == 'Drums::Voice' && n.respond_to?(:knobs) && n.knobs.is_a?(Hash)
               h[n.name] ||= Internal.plain_copy(n.knobs.select { |_, v| v.is_a?(Numeric) || v.is_a?(Symbol) }.transform_values { |v| v.is_a?(Numeric) ? v.to_f : v })
             }.freeze
-            Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.length, lanes: lanes, voice_knobs: voice_knobs, cutoff: cutoff)
+            if before
+              plumbing = plumbing.select { |_, n| after.(n) }
+              hidden = plumbing.map(&:first).tally
+              unfit = unfit.select(&after)
+            end
+            Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.count(&after), lanes: lanes, voice_knobs: voice_knobs, cutoff: cutoff, own: rows.length)
           end
 
           # The filters after the amp that are the instrument's own all the
