@@ -414,7 +414,7 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
       typed(s) { track(:lead, seq(MB::Sound::C3).n4.loop, fx: ->(x) { x.lp4(2000) }) { |c| c.synth { |v| v.hz.saw * v.amp_env }.reverb(mix: 0.2) } }
       b = surface(s)
       seen = 4.times.map { b.tap.(:page4); [b.mapper.title[/FX.*(?= \()/], columns(b).compact.first] }
-      expect(seen).to eq([['FX 1/2', 'reverb/mix'], ['FX 2/2', 'reverb/shift'], ['FX TRACK FX', 'fx/cutoff'], ['FX 1/2', 'reverb/mix']])
+      expect(seen).to eq([['FX 1/2', 'reverb/decay'], ['FX 2/2', 'reverb/shift'], ['FX TRACK FX', 'fx/cutoff'], ['FX 1/2', 'reverb/decay']])
     end
   end
 

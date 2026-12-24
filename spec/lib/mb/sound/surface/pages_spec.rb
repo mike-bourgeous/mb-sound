@@ -86,9 +86,9 @@ RSpec.describe('the front pages', :aggregate_failures) do
       expect(problems(i, s)).to eq([])
       expect(i.slots.places(:"lead/bow").map { |sec, page, _| [sec, page] }.uniq.length).to eq(1)
       %i[bow overtone].each { |n| expect(i.slots.places(:"lead/#{n}").first).to match([:source, 0, be <= 2]), "#{n}: #{i.slots.places(:"lead/#{n}").inspect}" }
-      # (the reverb's amount in front, what is no main setting behind)
+      # (the reverb's time and amount in front, what is no main setting behind)
       fx = i.slots.section(:fx)
-      expect(fx[0].slots.compact.map(&:label)).to eq(%w[mix])
+      expect(fx[0].slots.compact.map(&:label)).to eq(%w[decay mix])
       expect(fx[1]).to have_attributes(detail: true)
       expect(fx[1].slots.compact.map(&:label)).to include('shimmer', 'freeze')
     end

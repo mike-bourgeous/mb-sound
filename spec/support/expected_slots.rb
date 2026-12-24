@@ -18,6 +18,10 @@
 # with the one before.  The init voice's SOURCE is the one row whose settings
 # changed: its `mix` became level1 (OSC1's row, `mix`'s column) and level2
 # (OSC2's row; tune2, am, and glide each one column later; K18).
+#
+# A reverb's decay turns as it plays since bus-containers-1, so it has a column
+# before the reverb's amount, in the order Inspect::Settings::MAIN has them: on
+# jungle_keys's and dnb_pad's FX, with `mix` one column later.
 module ExpectedSlots
   SYNTHS = {
     init: {
@@ -35,7 +39,7 @@ module ExpectedSlots
       ],
       amp: [['env[1]/attack', 'env[1]/decay', 'env[1]/sustain', 'env[1]/release', 'amp_env/attack', 'decay', 'amp_env/sustain', 'amp_env/release']],
       mod: [['frequency', 'amplitude_at', 'lfo_phase', nil, nil, nil, nil, nil]],
-      fx: [['cutoff', 'quality', 'threshold', 'mix', 'limit', nil, nil, nil]],
+      fx: [['cutoff', 'quality', 'threshold', 'reverb/decay', 'mix', 'limit', nil, nil]],
     },
     acid: {
       source: [['glide', 'phase', nil, nil, nil, nil, nil, nil]],
@@ -75,7 +79,7 @@ module ExpectedSlots
       source: [['mix', 'detune', 'spread', 'phase', nil, nil, nil, nil]],
       filter: [['cutoff', 'lp4/resonance', 'lp4/drive', nil, nil, nil, nil, nil]],
       amp: [[nil, nil, nil, nil, 'attack', 'env/decay', 'env/sustain', 'release']],
-      fx: [['filter_cutoff', 'quality', 'reverb_mix', nil, nil, nil, nil, nil]],
+      fx: [['filter_cutoff', 'quality', 'reverb/decay', 'reverb_mix', nil, nil, nil, nil]],
     },
     dnb_reese: {
       source: [['mix', 'detune', 'glide', 'spread', 'phase', nil, nil, nil]],
