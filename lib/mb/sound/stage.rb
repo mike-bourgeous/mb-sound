@@ -15,3 +15,5 @@ end
 
 require_relative 'stage/light'
 require_relative 'stage/picture'
+require_relative 'stage/letters'
+require_relative 'stage/wave'

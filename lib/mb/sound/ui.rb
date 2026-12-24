@@ -40,6 +40,7 @@ require_relative 'ui/sound_panes'
 require_relative 'ui/wave_view'
 require_relative 'ui/picker'
 require_relative 'ui/note_log'
+require_relative 'ui/stage_panes'
 require_relative 'ui/pane_files'
 require_relative 'ui/layout'
 require_relative 'ui/follow'
@@ -140,6 +141,7 @@ module MB
           Panes::Buses.new, Panes::Log.new, Panes::Lane.new, Panes::Clips.new, Panes::ClipDetail.new, Panes::ClipEditor.new, Panes::Racks.new, Panes::RackDetail.new, Panes::Midi.new, Panes::MidiPorts.new, Panes::MidiCCs.new, Panes::MidiNotes.new, Panes::MidiCCHistory.new, Panes::MidiEvents.new, Panes::Surface.new,
           Panes::Inspector.new, Panes::Preview.new, Panes::Code.new, Panes::Picker.new, Panes::Audition.new, Panes::SoundKeys.new, Panes::Render.new,
           Panes::Tuner.new, Panes::TuneStrip.new,
+          Panes::Typed.new, Panes::BigScope.new,
         ].to_h { |p| [p.name, p] }
       end
 
@@ -631,7 +633,7 @@ module MB
       def self.install_pry!
         ConsoleKeys.install # (Ctrl-], F2, and the IDE editing keys in the plain console and the band)
         return unless defined?(::Pry)
-        ::Pry.config.hooks.add_hook(:before_eval, :mb_sound_ui) { |_code, pry| UI.console_binding = pry.current_binding }
+        ::Pry.config.hooks.add_hook(:before_eval, :mb_sound_ui) { |code, pry| UI.console_binding = pry.current_binding; UI.typed_line = code.to_s.dup.freeze }
         PryPages.install
       end
 

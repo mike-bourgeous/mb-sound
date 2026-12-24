@@ -61,6 +61,25 @@ module MB
           self
         end
 
+        # Writes +text+ in letters +w+ x +h+ dots, its corner at dot (+x+,
+        # +y+), in +color+ (see Stage.rgb), or in a color for each character
+        # (+roles+).  A block may move a letter: it gets the letter's place in
+        # the line and returns [across, down] in dots.
+        def write(text, x, y, w, h, color: :text, roles: nil, light: 1.0)
+          cw = [w.round, 1].max
+          ch = [h.round, 1].max
+          return self if cw > width * 2 || ch > height * 4 # (one letter larger than the picture shows nothing)
+
+          rgbs = Hash.new { |all, c| all[c] = Stage.rgb(c).map { |v| v * light } }
+          text.each_char.with_index do |char, i|
+            next if char == ' '
+
+            dx, dy = yield(i) if block_given?
+            stamp(Letters.cover(char, cw, ch), x + i * w + (dx || 0), y + (dy || 0), rgbs[roles ? roles[i] : color])
+          end
+          self
+        end
+
         # Writes its cells into +grid+ (MB::Term::Cells or a native grid) from
         # cell (+x+, +y+), clipped.  Returns +grid+.
         def draw(grid, x: 0, y: 0, ground: GROUND, step: STEP)
