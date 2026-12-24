@@ -177,6 +177,14 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     expect(read_back(s)).to eq([])
   end
 
+  it 'finds nothing where a new master chain waits for its bar' do
+    s = set
+    run(s, 'master { |mix| mix.softclip(0.1, 0.8) }')
+    s.process_buffer
+    expect(s.queued.map(&:kind)).to include(:master)
+    expect(read_back(s)).to eq([])
+  end
+
   it "leaves out a track that isn't in the file, and what belongs to it" do
     MB::Sound.live = true
     s = set

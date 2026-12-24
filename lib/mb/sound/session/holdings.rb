@@ -273,22 +273,22 @@ module MB
 
         def buses
           chains = @session.newest_chains
-          @session.bus_definitions.to_h { |n, (block, to, _)| [n.to_s, { 'plays into' => plain(to), 'block' => block ? true : false, 'chain' => chain(chains[n]) }] }
+          @session.bus_definitions.to_h { |n, (block, to, _)| [n.to_s, { 'plays into' => plain(to), 'block' => block ? true : false, 'chain' => chain(chains[n], block) }] }
         end
 
         def master
           preset = @session.master_preset
-          { 'chain' => { 'preset' => preset && plain(preset.call_ruby), 'block' => @session.master_block ? true : false, 'chain' => chain(@session.newest_chains[:master]) } }
+          { 'chain' => { 'preset' => preset && plain(preset.call_ruby), 'block' => @session.master_block ? true : false, 'chain' => chain(@session.newest_chains[:master], @session.master_block) } }
         end
 
         # The numbers of chain +c+ (a Master::Chain), which no path has: the
         # ones its nodes declare, and those the calls that made it were given.
-        # Nil for no chain, or one that waits for its bar.
+        # Nil for no chain, or where +block+ waits for its bar to make it.
         #
         # (The other numbers a graph lists, a limiter's gain among them, are
         # where it is now.)
-        def chain(c)
-          return nil if c.nil? || c.bypass?
+        def chain(c, block)
+          return nil if c.nil? || c.bypass? || !(c.block.nil? || c.block.equal?(block))
 
           graph = c.chain_graph.graph
           held = graph.grep(GraphNode::Declared).filter_map { |n|
