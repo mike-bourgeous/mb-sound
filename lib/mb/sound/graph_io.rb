@@ -509,11 +509,14 @@ module MB
 
           # Files first, in a new directory that replaces the old bundle
           # (whose files may be the sources)
+          # (The sums go into the text there is: printed again, a patch that
+          # makes its sample as it builds, `sampler(clip, Sample[...])`, makes
+          # another, which would be a file of its own that nothing wrote.)
           stage = "#{dir}.saving-#{Process.pid}"
           FileUtils.rm_rf(stage)
           begin
-            assets.write(stage)
-            text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
+            sums = assets.write(stage).to_h { |e| ["asset #{e.name.inspect}", e.sha256] }
+            text = text.lines.map { |l| (sum = sums.delete(l.chomp)) ? "#{l.chomp}, sha256: #{sum.inspect}\n" : l }.join
             File.write(File.join(stage, File.basename(path)), text)
             remove_bundle(dir)
             File.rename(stage, dir)
