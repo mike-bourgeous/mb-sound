@@ -61,6 +61,13 @@ module MB
           self
         end
 
+        # Adds +other+ (a picture of this size): the brighter light wins.
+        def add(other)
+          Kernels.light_over(@light, @light, other.light, SAME)
+          self
+        end
+        SAME = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0].freeze
+
         # Writes +text+ in letters +w+ x +h+ dots, its corner at dot (+x+,
         # +y+), in +color+ (see Stage.rgb), or in a color for each character
         # (+roles+).  A block may move a letter: it gets the letter's place in

@@ -141,7 +141,7 @@ module MB
           Panes::Buses.new, Panes::Log.new, Panes::Lane.new, Panes::Clips.new, Panes::ClipDetail.new, Panes::ClipEditor.new, Panes::Racks.new, Panes::RackDetail.new, Panes::Midi.new, Panes::MidiPorts.new, Panes::MidiCCs.new, Panes::MidiNotes.new, Panes::MidiCCHistory.new, Panes::MidiEvents.new, Panes::Surface.new,
           Panes::Inspector.new, Panes::Preview.new, Panes::Code.new, Panes::Picker.new, Panes::Audition.new, Panes::SoundKeys.new, Panes::Render.new,
           Panes::Tuner.new, Panes::TuneStrip.new,
-          Panes::Typed.new, Panes::BigScope.new,
+          Panes::Stage.new, Panes::Typed.new, Panes::BigScope.new,
         ].to_h { |p| [p.name, p] }
       end
 
@@ -199,6 +199,7 @@ module MB
         sound: ['sound design: the voice in sections or as a front panel (a track\'s knobs and params to turn), the picked row\'s preview, the graph\'s code, a render of one note, the CUE line, the console below, the library picker beside the tracks; fewer panes on smaller screens (80x24: the panel, its preview, the console, NAV l the picker for a while; the keys pane from 160x50)', '80x24 and up'],
         tuner: ['hand-tuning, steps 1 and 2 (tuner, NAV h): the tuner\'s list of references, then of synths to pair, with lengths, summaries, and scores; the tracks, the CUE line, the console', '80x24 and up'],
         tuning: ['hand-tuning, step 3: ui :sound with the tune strip (the reference, what is heard, refine, the keys: b A/B, R refine, A apply, E retune, # note, w W back to the tuner\'s steps)', '80x24 and up'],
+        stage: ['large letters and a thick scope over the console, moved by knobs and cables (big :title, \'Hello\'; help :stage)', '100x40 and up'],
         wall: ['the performance panes at once (tracks, queue, knobs, cpu, the keyboard, meters, scope, spectrum, messages; the set panes are on ui :session), for big terminals', '200x60 and up'],
         show: ['song_script --ui: a big scope and spectrum, no console', '120x40 and up'],
         play: ['synth_script --ui: the keyboard, scope, spectrum, no console', '120x40 and up'],
@@ -330,6 +331,12 @@ module MB
           blank: MB::Term::Viewports.layout(:blank, focus: :repl) {
             pane :transport, height: 1
             repl
+          },
+          # Pictures over the console (stage-1; help :stage)
+          stage: MB::Term::Viewports.layout(:stage, focus: :repl) {
+            cols(height: 1) { pane :transport; pane :form }
+            pane :stage, weight: 3
+            repl weight: 1, min: 5
           },
           # The mix (ux-r4): buses with their input, output, and send
           # meters beside the master's, the console over a scope

@@ -36,7 +36,7 @@ module MB
         KINDS = {
           meters: :meter, scope: :meter, spectrum: :meter,
           transport: :live, keyboard: :live, lane: :live, knobs: :live,
-          big_scope: :meter,
+          big_scope: :meter, stage: :live, typed: :live,
         }.freeze
 
         # Rate factors per class, and how many panes other than meters may

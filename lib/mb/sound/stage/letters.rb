@@ -138,6 +138,14 @@ module MB
         c = MB::Term::ANSI.xterm(c) if c.is_a?(Integer)
         (c || [208, 208, 208]).map { |v| v / 255.0 }
       end
+
+      # +c+ if .rgb takes it, else an ArgumentError.
+      def self.check_color(c)
+        return c if c.is_a?(Array) && c.length == 3 && c.all? { |v| v.is_a?(Numeric) && v.between?(0, 255) }
+        return c if c.is_a?(Symbol) && UI::Theme::ROLES.key?(c)
+
+        raise ArgumentError, "color: is a theme's color (:key, :ok, :warn, ...) or [red, green, blue], each 0..255 (got #{c.inspect})"
+      end
     end
   end
 end

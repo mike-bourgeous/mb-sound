@@ -17,11 +17,33 @@ module MB
             pic = state[:picture]
             return [pic, false] if pic && pic.columns == c.w && pic.rows == c.h
 
-            [state[:picture] = Stage::Picture.new(c.w, c.h), true]
+            [state[:picture] = Sound::Stage::Picture.new(c.w, c.h), true]
           end
 
           # Too small for letters anybody could read.
           def tiny?(c) = c.w < 8 || c.h < 2
+        end
+
+        # What is on the stage (`big :title, 'Hello'`, `scope :wave`; help
+        # :stage): Stage::Painter's picture of the Session's Board, moving also
+        # while nothing plays.
+        class Stage < Pane
+          include PicturePane
+
+          def initialize = super(:stage, rate: 30, height: 24, width: 100, needs: [:long_scope], min_height: 2, description: 'pictures: large letters and a thick scope moved by knobs and cables (big :title, \'Hello\'; scope :wave; fx :title, ->(pic) { pic.fuzz(0.2) })')
+
+          def draw(c, s, state)
+            session = Session.existing
+            board = session && Sound::Stage::Board.of(session)
+            if tiny?(c) || board.nil? || board.elements.empty?
+              c.clear
+              return c.text_fit(0, 0, "nothing on the stage yet: big :title, 'Hello'", c.w, :dim)
+            end
+
+            painter = state[:painter]
+            painter = state[:painter] = Sound::Stage::Painter.new(board) unless painter&.board.equal?(board)
+            painter.paint(c.w, c.h, board.tick, s&.long_scope || s&.scope).draw(c.grid, x: c.x, y: c.y)
+          end
         end
 
         # The console line run last, in large letters colored as Ruby: for
@@ -55,15 +77,15 @@ module MB
             text = line.gsub("\t", '  ')
             if text.include?("\n")
               lines = text.lines.map(&:chomp)
-              w, h = Stage::Letters.fit(lines.first(ROWS).join("\n"), pic.width, pic.height, part: 0.94, tall: 0.9)
+              w, h = Sound::Stage::Letters.fit(lines.first(ROWS).join("\n"), pic.width, pic.height, part: 0.94, tall: 0.9)
               at = 0
               rows = lines.map { |l| [at, l, 0].tap { at += l.length + 1 } }.first(ROWS)
             else
-              rows, (w, h) = Stage::Letters.lay(text, pic.width, pic.height)
+              rows, (w, h) = Sound::Stage::Letters.lay(text, pic.width, pic.height)
             end
             left = pic.width * 0.03
             top = (pic.height - h * rows.length) / 2
-            roles = text.lines.flat_map { |l| Stage::Letters.ruby_roles(l) }
+            roles = text.lines.flat_map { |l| Sound::Stage::Letters.ruby_roles(l) }
             rows.each_with_index do |(start, part, indent), i|
               shown = part[0, [typed - start, 0].max]
               pic.write(shown, left + indent * w, top + i * h, w, h, roles: roles[start, part.length])
@@ -83,9 +105,9 @@ module MB
             return c.clear if tiny?(c)
 
             pic, = picture(c, state)
-            wave = (state[:wave] ||= Stage::Wave.new)
+            wave = (state[:wave] ||= Sound::Stage::Wave.new)
             pic.clear
-            pic.trace(wave.of(s&.long_scope || s&.scope), pen: BigScope.pen(pic.height), rgb: Stage.rgb(:ok))
+            pic.trace(wave.of(s&.long_scope || s&.scope), pen: BigScope.pen(pic.height), rgb: Sound::Stage.rgb(:ok))
             pic.draw(c.grid, x: c.x, y: c.y)
           end
 

@@ -55,6 +55,26 @@ RSpec.describe 'Panes of large pictures' do
     expect(inked(draw(pane, {}, nil)).length).to be_between(1, 2)
   end
 
+  it 'shows what is on the stage of the Session in use, moving while nothing plays' do
+    s = MB::Sound::Session.new(buffer_size: 800)
+    allow(s).to receive(:output).and_raise('opened the sound card')
+    pane = ui.panes.fetch(:stage)
+    state = {}
+    MB::Sound::Session.with_context(session: s) do
+      expect(draw(pane, state).join).to include("big :title, 'Hello'")
+      MB::Sound.big(:title, 'Hello')
+      still = draw(pane, state)
+      expect(inked(still).length).to be > 5
+      MB::Sound.wire(:"title/x", 1.hz.lfo, 40)
+      t = MB::U.clock_now
+      allow(MB::U).to receive(:clock_now) { t += 0.07 }
+      expect(3.times.map { draw(pane, state) }.uniq.length).to eq(3)
+    end
+  ensure
+    allow(s).to receive(:output).and_call_original
+    s.close
+  end
+
   it 'gives a pane that needs it a longer piece of the mix' do
     feed = ui::Feed.new
     feed.needs = [:long_scope]

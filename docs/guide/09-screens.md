@@ -90,6 +90,32 @@ plot 110.hz.saw.lp4(800, resonance: 0.6), samples: 1200
 
 With the tiles up, plots show in a pane beside the console.
 
+## Large letters and pictures
+
+`ui :stage` shows pictures over the console, large enough to read from
+the back of a room.  Their places are knobs, so a title moves by the same
+`wire` as a filter does:
+
+<!-- check: quiet -->
+```ruby
+big :title, 'Sample title'
+wire :"title/x", 4.bars.lfo, 20
+wire :"title/chase", 2.bars.lfo, 10
+scope :wave, y: -30
+```
+
+The title sways by a fifth of the width, its letters rising one after
+another; the scope is the sound, as one thick line.  Effects are knobs too:
+
+<!-- check: quiet -->
+```ruby
+fx :title, ->(pic) { pic.fuzz(0.1).tear }
+turn :"title/tear", 0.5, over: 1.bar
+```
+
+`ui.show :typed` shows the line you just ran in large letters while you
+play.  `help :stage` has the other effects.
+
 ## Notes to yourself
 
 `ui.note 'the hats are too bright here'` keeps a note with what was

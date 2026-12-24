@@ -104,6 +104,7 @@ require_relative 'sound/meta_methods'
 require_relative 'sound/transport_methods'
 require_relative 'sound/knob_methods'
 require_relative 'sound/clock_methods'
+require_relative 'sound/stage_methods'
 require_relative 'sound/key_methods'
 require_relative 'sound/bus_methods'
 require_relative 'sound/sidechain_methods'
@@ -163,6 +164,7 @@ module MB
     extend TransportMethods
     extend KnobMethods
     extend ClockMethods
+    extend StageMethods
     extend KeyMethods
     extend BusMethods
     extend SidechainMethods

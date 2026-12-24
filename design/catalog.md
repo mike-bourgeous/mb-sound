@@ -267,6 +267,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:analysis` Analysis: freq_estimate peaks autocorrelate crosscorrelate peak_correlation analyze_form loudness analyze distance look reverb_match bar_stats compare_bars
 - `:loudness` Loudness: loudness render bar_stats
 - `:now` Help and what is going on: help now lesson players knobs scenes tracks mutes changes markers ruby debug_dump dropouts latency
+- `:stage` Pictures: large letters, a thick scope, effects: big scope fx wire turn ui
 - `:ui` Dashboard band and tiled screen: ui off pane layout keys fg jobs
 - `:inspector` Sound design: the patch inspector: design ui knob turn learn bind compare revert update! param wire unwire mute unmute
 - `:hand_tune` Hand-tuning a fitted sound: tuner tune save_fit fit_saves restore_fit fit_patch ab retune refine audition

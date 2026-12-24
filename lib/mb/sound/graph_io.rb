@@ -253,6 +253,10 @@ module MB
       # mb-sound refuses these sets; the old names go on being read, in sets
       # and takes, and save again as the new.
       #
+      # Format 47 (stage-1, a proposal): what is on the stage, a `big` or
+      # `scope` line for each picture and an `fx` line for its effects
+      # (MB::Sound::Stage); older mb-sound refuses them.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -297,7 +301,8 @@ module MB
         39 => :saved_binds,
         41 => :send_rows, # (40 is gen-harmony-2's)
         42 => :links,
-        44 => :player_words, # (43 is filter-drive-output-1's)
+        44 => :player_words, # (43 is unused)
+        47 => :pictures, # (45 is knobs-gaps-1's, 46 filter-drive-output-1's)
       }.freeze
       FORMAT = FORMATS.keys.max
 
