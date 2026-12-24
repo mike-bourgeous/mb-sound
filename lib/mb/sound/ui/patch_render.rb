@@ -1012,6 +1012,9 @@ module MB
                        lo: nil, hi: nil, frames: 0, rate: nil, peak: nil, rms: nil, lufs: nil, spectrum: nil,
                        ms: ((now - t0) * 1000).round(1), input: job.input&.text, error: why.to_s.freeze)
           end
+
+          # (the wiring diagram's copies too: Plot::Wiring::Copy)
+          public :scope_for, :first_note, :note_number
         end
 
         # When to render (an explicit state machine; the maintainer's

@@ -14,7 +14,7 @@ module MB
       # +max_boxes+ stops the walk (the inputs left unwalked show "…");
       # +replace+ ({ node => node }) draws each value where the walk meets
       # its key (Session#graph_view joins the players' mix to where the
-      # master chain reads it).
+      # master chain reads it; an Array gives a multi-output node's outputs).
       #
       #     MB::Sound::Plot.graph(110.hz.saw.filter(:lowpass, cutoff: 800)).show
       #     110.hz.saw.lp4(1200).draw     # the same, as a node method
@@ -29,6 +29,9 @@ module MB
         MAX_BOXES = 300
 
         attr_reader :graph
+
+        # The graph node of each box (by box index; an output box has none).
+        attr_reader :nodes
 
         def initialize(node, ports: nil, port_types: nil, out: false, title: nil, max_boxes: MAX_BOXES, replace: nil)
           @max = max_boxes
@@ -60,6 +63,9 @@ module MB
           @graph = Graph.new(boxes: @boxes, wires: @wires, title: title, note: note)
         end
 
+        # The node drawn for graph value +x+ (plumbing folded away: see #key).
+        def box_node(x) = key(x)[0]
+
         private
 
         # The roots to draw: an Array's nodes, else the node; with an
@@ -79,7 +85,8 @@ module MB
           k = fold(x)
           return k unless @replace && (to = @replace[k[0]])
 
-          fold(to)
+          # (an Array replaces a multi-output node, a node per output)
+          fold(to.is_a?(Array) ? to[k[1]] || to[0] : to)
         end
 
         def fold(x)
