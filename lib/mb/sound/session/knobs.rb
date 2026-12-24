@@ -153,7 +153,7 @@ module MB
           k = nil
           @render_lock.synchronize {
             k = GraphNode::Knob.new(name, default, session: self, sample_rate: rate, frame: @frame, **spec)
-            own ? own_knob(k, own) : @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
+            own ? own_knob(k, own) : @knob_lock.synchronize { change_walk(k) { @knobs[name] = k } }
           }
           own ? own.knob_made(k) : k
         end
@@ -206,7 +206,7 @@ module MB
           @render_lock.synchronize {
             k = GraphNode::Knob.new(name, IMPLICIT_DEFAULT, session: self, sample_rate: rate, frame: @frame, range: IMPLICIT_RANGE)
             k.implicit = true
-            @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
+            @knob_lock.synchronize { change_walk(k) { @knobs[name] = k } }
           }
           warn "knob #{name.inspect} wasn't defined: made it #{IMPLICIT_DEFAULT} of #{IMPLICIT_RANGE} for now; " \
             "`knob #{name.inspect}, value, range: lo..hi` sets it (what reads it keeps reading it)#{knob_suggestion(name)}"
@@ -608,7 +608,7 @@ module MB
               next unless @names.claim(k.name, :knob)
               @render_lock.synchronize {
                 k.attach(self, frame: @frame, sample_rate: output_open? ? sample_rate : k.sample_rate)
-                @knob_lock.synchronize { @knobs[k.name] = k; @knob_generation += 1 }
+                @knob_lock.synchronize { change_walk(k) { @knobs[k.name] = k } }
               }
               joined[k.name] = k
               fresh << k
@@ -644,7 +644,7 @@ module MB
           # (with the amounts of their cables)
           gone += gone.flat_map { |k| cable_amounts(k.cables) }.filter_map { |n| knob_named(n) }
           gone.each do |k|
-            removed = @knob_lock.synchronize { (@knob_generation += 1; @knobs.delete(k.name)) if @knobs[k.name].equal?(k) }
+            removed = @knob_lock.synchronize { change_walk(k) { @knobs.delete(k.name) } if @knobs[k.name].equal?(k) }
             @names.release(k.name) if removed
           end
           groups.each { |g| @names.release(g) if @names.kind(g) == :knob_group || @names.kind(g) == :slot_group }
@@ -717,13 +717,14 @@ module MB
 
           @knob_lock.synchronize {
             table = k.sound ? k.sound.table : @knobs
-            table.delete(old)
-            table[name] = k
-            @knob_generation += 1
             @snapshots.transform_values! { |snap| snap.key?(old) ? snap.to_h { |n, v| [n == old ? name : n, v] }.freeze : snap }
             # (with its place in the Hash: a wake in between looked for it
             # under the old name and dropped it, #list_woken_knobs)
-            k.respec(name: name)
+            change_walk(k) {
+              table.delete(old)
+              table[name] = k
+              k.respec(name: name)
+            }
           }
           @names.release(old) unless k.sound
           # (its cables' amounts are named after it, those of a cable that waits
@@ -1395,9 +1396,10 @@ module MB
         def init_knobs
           @knobs = {}
           @knob_generation = 0 # (see #knob_generation)
+          init_knob_walk
           @awake_knobs = [] # (see #advance_knobs)
           @woken_knobs = Thread::Queue.new # (see #knob_woken)
-          @walked_generation = nil # (the generation @awake_knobs was made from)
+          @walked_generation = nil # (the #walk_generation @awake_knobs is of; nil: made anew)
           @snapshots = {}
           @knob_lock = Mutex.new
           @knob_frame = nil
@@ -1542,24 +1544,26 @@ module MB
         end
 
         # Brings @awake_knobs (the render thread's, in the order of the
-        # knobs Hash) up to date: made again when knobs came or went, else
-        # the knobs woken since.
+        # knobs' making) up to date: those that came or left the walk, and
+        # the knobs woken since.  A walk that goes on lets go of those that left
+        # and finds those that came with the woken (KnobWalk#joins_walk); one
+        # made anew lists every knob.
         def list_awake_knobs(all = false)
           list = @awake_knobs
-          if all || @walked_generation != @knob_generation
+          if all || @walked_generation.nil?
             # (the queue first: a knob woken from here on is found awake
             # below, waits in the queue, or both; one taken out of the
             # Session since it woke is in neither)
             let_go_woken_knobs
             @knob_lock.synchronize {
-              @walked_generation = all ? nil : @knob_generation
+              @walked_generation = all ? nil : @walk_generation
               list.clear
-              i = 0
-              walked_knobs.each { |k|
-                k.walk_order = i
-                i += 1
-                list << k if all || k.awake?
-              }
+              walked_knobs.each { |k| list << k if all || k.awake? }
+            }
+          elsif @walked_generation != @walk_generation
+            @knob_lock.synchronize {
+              @walked_generation = @walk_generation
+              list.select! { |k| walked?(k) }
             }
           end
           list_woken_knobs unless @woken_knobs.empty?
@@ -1596,7 +1600,7 @@ module MB
         # #list_awake_knobs, checked against every knob (Knobs.walk =
         # :check).
         def check_awake_knobs
-          knobs, generation = @knob_lock.synchronize { [walked_knobs, @knob_generation] }
+          knobs, generation = @knob_lock.synchronize { [walked_knobs, @walk_generation] }
           awake = knobs.select { |k|
             raise "Knob #{k.name.inspect} doesn't rest but sleeps: what changed it didn't call GraphNode::Knob#wake" if k.missed_wake?
             k.awake?

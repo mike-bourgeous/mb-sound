@@ -893,7 +893,6 @@ module MB
           @taken = nil # (the last value every node took: #put_back)
           @paced_at = nil # (the frame a moving knob's paced settings last took: #in_pace)
           @awake = true # (see #wake; its first span puts its number into its plan state)
-          @walk_order = 0
         end
 
         # True for a knob a live graph read before it was defined
@@ -1373,9 +1372,9 @@ module MB
         # block at 1,000 cells: live knobs M5, spike 1).
         def awake? = @awake
 
-        # The knob's place in its Session's walk (Session::Knobs; the render
-        # thread's).
-        attr_accessor :walk_order
+        # The knob's place in its Session's walk (Session::Knobs): the knobs
+        # move in the order they were made.
+        def walk_order = @serial
 
         # True if the knob sleeps though it doesn't rest: something changed
         # it without waking it (Session::Knobs.walk = :check).
