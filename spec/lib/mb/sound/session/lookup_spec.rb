@@ -58,7 +58,7 @@ RSpec.describe MB::Sound::Session::Lookup, :aggregate_failures do
     expect(found.near).to include(:'lead/lp4/cutoff/env/attack')
     expect { found.knob! }.to raise_error(ArgumentError, %r{no parameter :"lead/env/atack" \(did you mean})
     expect { set.look_up(:'lead/bogus', to: :turn).knob! }.to raise_error(ArgumentError, %r{No knob :"lead/bogus"})
-    expect { set.look_up(:'lead/attack') }.to raise_error(described_class::AmbiguousPath, /could be .* or /)
+    expect { set.look_up(:'lead/attack') }.to raise_error(MB::Sound::Session::Knobs::AmbiguousPath, /could be .* or /)
   end
 
   # (which of two sounds: the one playing, or the one that waits for its bar)

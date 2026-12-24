@@ -64,7 +64,7 @@ module MB
           end
         end
 
-        # What +name+ means (see the module).  Raises AmbiguousPath where it is
+        # What +name+ means (see the module).  Raises Knobs::AmbiguousPath where it is
         # the end of more than one route.
         def look_up(name, to: :part, at: nil)
           return Internal.with_local(:mb_sound_names_mean, at) { look_up(name, to: to) } if at
@@ -225,17 +225,12 @@ module MB
           k if k && (e.kind == :alias || k.cell&.kind == :panel) && k.name != name && knob_named(k.name).equal?(k)
         end
 
-        # A path that is the end of more than one of a sound's routes
-        # (:"lead/env/attack" with an envelope in the filter's cutoff and
-        # another in its input): the message lists the full routes.
-        class AmbiguousPath < ArgumentError; end
-
         # The full path a typed path +name+ ends (K40, knobs fixes 3: paths
         # route from names, `lead/filter/cutoff/env/attack`, and a path may
         # be typed as the shortest ending that is unique in its sound,
         # :"lead/env/attack" while one envelope is there), or nil when no
         # path of +name+'s sound ends so, or +name+ is a full path itself.
-        # Raises AmbiguousPath, listing the full routes, when more than one
+        # Raises Knobs::AmbiguousPath, listing the full routes, when more than one
         # does: never a silent pick.  A path ends another at a segment
         # (`env/attack` ends `filter/cutoff/env/attack`, not
         # `amp_env/attack`); a cable's path (:"lead/cutoff/env") ends a
@@ -251,7 +246,7 @@ module MB
           return nil if found.empty?
           return Name.join(owner, found.first) if found.length == 1
 
-          raise AmbiguousPath, "#{name.to_sym.inspect} could be #{found.map { |f| Name.join(owner, f).inspect }.join(' or ')}: " \
+          raise Knobs::AmbiguousPath, "#{name.to_sym.inspect} could be #{found.map { |f| Name.join(owner, f).inspect }.join(' or ')}: " \
                                'type more of its route (the full path always works)'
         end
 

@@ -514,7 +514,7 @@ module MB
             next if ends.empty?
             firsts = own_paths(ends)
             if firsts.length > 1
-              raise Lookup::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{firsts.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{firsts.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
                                           'give more of its route'
             end
             [p, ends, o[:value], o]

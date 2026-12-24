@@ -123,7 +123,7 @@ module MB
           return knob!(name).name unless Name.path?(name)
           k = knob_called(name) || begin
             param_knob(name)
-          rescue Lookup::AmbiguousPath
+          rescue Knobs::AmbiguousPath
             raise
           rescue ArgumentError
             nil

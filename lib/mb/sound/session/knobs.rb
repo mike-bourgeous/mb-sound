@@ -283,6 +283,11 @@ module MB
           pb.pass_start <= time && time < pb.boundary ? pb.boundary : nil
         end
 
+        # A path that is the end of more than one of a sound's routes
+        # (:"lead/env/attack" with an envelope in the filter's cutoff and
+        # another in its input): the message lists the full routes.
+        class AmbiguousPath < ArgumentError; end
+
         # The zooms of a knob listing (`knobs`, `knobs :lead, :all`): nil
         # the panel (every knob but a sound's inner numbers), :all every
         # knob, inner cells too (live knobs M3b: every track's inner
