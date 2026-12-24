@@ -71,7 +71,7 @@ Bus chains for stem copies are built on the render thread inside `Session.with_c
 - **What still asks which it is** (`#chain_name?`, `#sound_kind`): saving and printing (a `bus` line is written, not a `track`), `design` (no instrument, clip, or keyboard to give), a number read as the effects are built (the chain is built again, `#rebuild_chain`, and can't carry its running state), a per-note source (`wire ..., :velocity` is refused: no notes), and the surface's PREV, NEXT, AUDITION, and SAVE keys (no library entry).
 - **What a set saves of the line** (`#chain_definition`) goes back with undo; `panic` and `clear_set`'s undo build the chain again in the same sound.
 - **A bus's `:"verb/level"`** isn't there: buses have no fader.
-- **Cost:** a held number costs what it does in a track; a chain's nodes that no plan fuses read it from Ruby (Measurements).
+- **Cost:** a held number costs what it does in a track.  A multiplication that no plan takes in reads its knob from Ruby, which makes more objects: a set with a bus that is one `x * 0.5` went from 23 to 55 a block, one with four buses of four effects each from 114 to 192; twelve other single chains made the same or fewer.  In CPU, 4 buses with 8 or 24 tracks showed no steady difference in three alternating runs on a busy machine, which would hide about 15%.
 
 ### The table of rows
 
