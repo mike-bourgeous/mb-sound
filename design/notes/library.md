@@ -517,6 +517,19 @@ Keys, strings, brass, and retro synths for roles no other instrument filled ("bu
 
 The struck and plucked strings are modal banks: `MB::Sound.studio_string` makes a mode list for `resonate` (each partial's level from where the string is struck or picked up, its own decay, piano stretch, two-stage decay), the strike is the note's trigger through a lowpass that velocity opens, and a short envelope on the key's release is the damper.  That costs less than a feedback loop per string and stays in tune.  Spec: `spec/bin/synths/studio_voices_spec.rb` (brightness by velocity, both wheels, both ends of every knob).
 
+### The house organ and its amps
+
+`L.inst.house_organ` and the effects `organ_glow`, `organ_crunch`, `organ_growl`, `organ_scream`, and `organ_grit`, all from `bin/synths/house_organ.rb` (tables `HOUSE_ORGANS` and `ORGAN_AMPS`; saved by bin/save_presets.rb).  They began as a house organ to play basslines and chords on, "amp presets before the rotary", and the target for the gentle one was a real reed piano's cabinet.
+
+- **The organ** is one sine through `chebyshev`, so each harmonic is exactly as given and nothing lies between them (from about C7 up the highest ones alias: -20 dB at C7 with `bars` 2).  `bars` fades between three drawbar settings (deep, full, thin), `perc` and `perc_decay` are the level and length of the sixth harmonic at the strike (alone: a twelfth beside it was heard as an octave too high against the organ it follows), and `click` is a 2 ms step plus noise (the noise goes up with the square of the knob).
+- **The amps are a ladder**: each is rougher and brighter than the one before, on single notes and on chords.  Roughness is the share of the output that no filter of the clean organ explains (1 minus the coherence, A-weighted), brightness the A-weighted power over 2 kHz against the whole; both agreed with his ordering of an earlier round by ear.  On the bassline / chords: glow -15 / -10 dB rough and -22 / -26 dB bright, crunch -9 / -7 and -20 / -22, growl -5 / -4 and -15 / -15, scream -3 / -2 and -8 / -7.
+- **`drive` is 1 at the sound as named.**  Growl and scream have two clipping stages and it moves both; each amp divides by a power of it, so a turn changes the tone more than the level (over the whole 24 dB of the knob, a chord's loudness moves 2 to 5 LU).  Their gains expect an instrument at the library level (-12 LUFS): a much quieter source sounds cleaner, a hotter one rougher.
+- **`organ_grit`** mixes in (`amount`, 0.1) a curve that lifts what is near -60 dB to -20 dB, a burst at each zero crossing; it is fed 17.5 dB down, since at the organ's own level a crossing passes the bump in about a sample.  A plain jump at zero wasn't audible on small speakers.
+- **On the pages**: `click`, `perc_decay`, and `perc` open SOURCE, `bars` opens AMP's second page, and an amp's `drive` opens TRACK FX.  The click's level goes into the noise before its filters so that it joins the noise's row.
+- **After them, `L.fx.organ_whirl`** (`rotary(:organ_whirl)`, modulation.md): `:whirl` with deeper swings.
+- Guards: `spec/bin/synths/house_organ_spec.rb` (the ladder's order in both measures, the knobs), save_presets_spec (documents play as the script).
+- Cost: 8 held voices took about three times reed_piano's CPU and twice organ_reso's (a busy machine; not profiled).  All three drawbar shapers run at every `bars`.
+
 ### Rules learned
 
 - `from_preset` is the builder wherever a class's `preset` built from a preset (Envelope, ModalResonator, Mastering, and an Envelope subclass inheriting it), so one class method never means two things by argument shape.

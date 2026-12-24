@@ -56,8 +56,16 @@ module MB
       # L.inst.tine_piano, fx: L.fx.reverb.hall`, a chain `fx: [:juno1,
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
-      def track(name, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
+      #
+      # (A trial: with Session::Container::Run.enabled, `track` alone stands
+      # for the voice in a `wire` line's source: `wire :"lead/cutoff",
+      # track.hz.lfo, 1.oct` gives every voice an LFO of its own.)
+      def track(name = nil, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
                 clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, **others, &patch)
+        if name.nil?
+          return Session::Container::PerVoice.new if Session::Container::Run.enabled && patch.nil?
+          raise ArgumentError, 'track takes a name (track :lead, ...)'
+        end
         session = Session.current
         # (track-strip-2: `track :pad, ..., gain: -6.db` and other guesses
         # say which keyword works)
@@ -175,6 +183,11 @@ module MB
       #     fx :keys, :glue                # a rack (master.save_rack :glue)
       #     fx :keys, :off
       #
+      # A picture (`big :title, 'Hello'`, `big_scope :wave`) takes effects too, a
+      # Proc of the picture: `fx :title, ->(pic) { pic.fuzz(0.1).tear }`.
+      # Each has a knob of 0..1 named after it (:"title/fuzz"), which turns
+      # and takes cables; :off takes them all out (help :stage).
+      #
       # A block is not an effect: Ruby would drop it silently (the
       # maintainer's `fx(:sub) { it.pan(1) }` changed nothing), so a block
       # warns once per line, naming the Proc spelling, and is ignored.
@@ -189,6 +202,9 @@ module MB
           Internal.warn_once_per_site(:fx_block,
             "fx #{n} takes its effect as an argument, not a block, so the block was ignored#{' and nothing changed' if effects.equal?(Arrangement::KEEP_FX)}; " \
             "give a Proc taking the track's signal: fx #{n}, ->(s) { s.pan(1) }")
+        end
+        if (board = Stage::Board.of(Session.current)).elements.key?(name)
+          return picture_fx(board, name, effects, at || on || binding.local_variable_get(:in))
         end
         arrangement = Session.current.arrangement
         if effects.equal?(Arrangement::KEEP_FX)
@@ -207,6 +223,17 @@ module MB
         result
       rescue Arrangement::Fx::Error => e
         MB::Sound.live_error(e)
+      end
+
+      # #fx for picture +name+ (`big :title, 'Hello'`): a Proc of the picture,
+      # whose effects each get a knob (Stage::Effects).
+      private def picture_fx(board, name, effects, point)
+        return board.elements[name].fx if effects.equal?(Arrangement::KEEP_FX)
+        raise ArgumentError, "a picture's effects change at once; to move one on the bar, turn its knob: turn :\"#{name}/fuzz\", 1, on: :bar" if point
+
+        board.fx(name, effects)
+      rescue ArgumentError, NoMethodError => e
+        MB::Sound.live_error(e.is_a?(ArgumentError) ? e : ArgumentError.new(e.message))
       end
 
       # Lists the tracks: name => "q:1 bass_a (playing)", with the

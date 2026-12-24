@@ -2029,7 +2029,7 @@ module MB
         time = context&.time
 
         if context&.batch
-          context.batch << -> { run.(time) }
+          context.batch << Arrangement::TrackKnobs.in_load(-> { run.(time) })
           result
         else
           value, changes = session.command(label) { run.(time) }

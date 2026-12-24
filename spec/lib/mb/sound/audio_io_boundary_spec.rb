@@ -48,6 +48,9 @@ module AudioIOBoundary
     "the bin/midi scripts' Ctrl-C promise (midi-ctrl-c-1): a gem would leave \"Ctrl-C quits\" to its callers, mb-sound's scripts add it inside MB::Sound::CtrlC.quits" => [
       'mb/sound/midi/input.rb: CtrlC',
     ],
+    "a process that opens no devices (NoDevices, save-reads-back-1: a save's check makes the set again in one): a gem would take NoDevices along, which shuts its own two native modules, sockets, and process starts (plain Ruby)" => [
+      'mb/sound/ffmpeg_input.rb: NoDevices', 'mb/sound/midi/bridge.rb: NoDevices', 'mb/sound/midi/input.rb: NoDevices',
+    ],
     "mb-sound's Internal helpers (quiet_stderr and friends)" => [
       'mb/sound/device_output.rb: Internal', 'mb/sound/midi/input.rb: Internal',
       # (midi-port-list-1: event logs never replace a file, Internal.create_free;

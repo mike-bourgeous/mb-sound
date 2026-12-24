@@ -253,6 +253,14 @@ module MB
       # mb-sound refuses these sets; the old names go on being read, in sets
       # and takes, and save again as the new.
       #
+      # Format 45 (his GK2, 2026-12-24): a set has its snapshots, each a
+      # `snap :dark, "pad/cutoff" => 400.0.hz, ...` line (Session::Snaps).
+      # Older mb-sound refuses these sets; older sets have none.
+      #
+      # Format 47 (stage-1, a proposal): what is on the stage, a `big` or
+      # `scope` line for each picture and an `fx` line for its effects
+      # (MB::Sound::Stage); older mb-sound refuses them.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -297,7 +305,9 @@ module MB
         39 => :saved_binds,
         41 => :send_rows, # (40 is gen-harmony-2's)
         42 => :links,
-        44 => :player_words, # (43 is filter-drive-output-1's)
+        44 => :player_words, # (43 is unused)
+        45 => :snapshots,
+        47 => :pictures, # (46 is filter-drive-output-1's)
       }.freeze
       FORMAT = FORMATS.keys.max
 
@@ -509,11 +519,14 @@ module MB
 
           # Files first, in a new directory that replaces the old bundle
           # (whose files may be the sources)
+          # (The sums go into the text there is: printed again, a patch that
+          # makes its sample as it builds, `sampler(clip, Sample[...])`, makes
+          # another, which would be a file of its own that nothing wrote.)
           stage = "#{dir}.saving-#{Process.pid}"
           FileUtils.rm_rf(stage)
           begin
-            assets.write(stage)
-            text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
+            sums = assets.write(stage).to_h { |e| ["asset #{e.name.inspect}", e.sha256] }
+            text = text.lines.map { |l| (sum = sums.delete(l.chomp)) ? "#{l.chomp}, sha256: #{sum.inspect}\n" : l }.join
             File.write(File.join(stage, File.basename(path)), text)
             remove_bundle(dir)
             File.rename(stage, dir)
@@ -1009,8 +1022,10 @@ module MB
         doc = GraphIO.parse(path)
         if doc.kind == :set
           raise ArgumentError, "a set takes no inputs (got #{inputs_and_params.keys.join(', ')})" unless inputs_and_params.empty?
-          doc = GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks)
+          # (what its bindings need is said once: #open_bound_inputs)
+          doc = Internal.with_local(:mb_sound_loading_set, true) { GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks) }
           puts GraphIO.loaded_set_line(doc)
+          open_bound_inputs(doc.session)
           return doc
         end
         if doc.rack?
@@ -1126,3 +1141,4 @@ require_relative 'graph_io/file_guard'
 require_relative 'graph_io/assets'
 require_relative 'graph_io/set_writer'
 require_relative 'graph_io/rack_writer'
+require_relative 'graph_io/read_back'

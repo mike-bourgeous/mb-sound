@@ -70,9 +70,11 @@ module MB
           :tail_start, :quiet, :tail_done, :slow_warned, :loads,
           :input_from, :input_until, :ramp_from, :skip, :read_to, :cpu,
           :preset, :mastering, :capture, :rng,
+          :container, # (the sound its numbers are knobs of; see Session::ChainSounds)
           :recipe, # (a slot content's recorded `slot` call; see GraphNode::Slot)
           :instance, # (a rack instance slot's content: the Rack applied; see Session::Slots)
           :ring, # (seconds the chains this one replaces by spill-over ring at most, nil for MAX_TAIL_SECONDS; slot swaps' ring:, racks-r3-2)
+          :knob_readers, # (a reader of each knob its nodes read, or nil; see WireOrder#knob_readers_of)
           :max_tail, # (seconds this chain's spill-over tail rings at most, nil for MAX_TAIL_SECONDS; see Handover.start)
           :label, # ('master' or its bus's name; nil for a slot's)
           :bad_warned, # (true once its bad numbers were reported; BadNumbers)
@@ -112,6 +114,15 @@ module MB
         ChainGraph = Struct.new(:chain, :asleep_reads) do
           def input
             self
+          end
+
+          # The nodes at the chain's output, as a player's input gives its
+          # graph's (UI::Inspect.roots).
+          def nodes = chain.nodes || []
+
+          def knob_readers = chain.knob_readers
+          def knob_readers=(list)
+            chain.knob_readers = list
           end
 
           def graph(include_tees: true)
@@ -172,16 +183,17 @@ module MB
           preset = Mastering.from_preset(preset, **options) if preset
           preset = mastering_override_for(preset, block)
 
-          chain = build_master(block, description: description, preset: preset)
+          chain = build_master(block, description: description, preset: preset, sound: new_chain_sound(ChainSounds::MASTER))
           adopt_knobs(chain.nodes) unless chain.bypass? # (rack knobs and documents' knobs join the Session, as a player's do)
           chain.mode, chain.fade = master_mode(fade)
-          @master_block = block
-          @master_preset = preset
           warm_master_chain(block, preset, chain, warm_time(point, start_time)) # (its code compiled here, not where it lands; see Warming)
 
           time = start_time ? start_time.to_r : launch_time(point, chain.timeline_nodes)
-          change(:master, :master, time, data: { description: chain.description, fade: fade }, graph: chain.chain_graph) { |t|
-            start_master(chain, t)
+          command('master') {
+            c = change(:master, :master, time, data: { description: chain.description, fade: fade }, graph: chain.chain_graph) { |t|
+              start_master(chain, t)
+            }
+            take_chain_sound(c, chain, [block, preset].freeze)
           }
 
           start_thread if @realtime
@@ -309,7 +321,7 @@ module MB
           return if chain.nil? || chain.bypass? && @master_chains.length == 1
 
           time = nil if time && time <= @transport.position
-          master(chain.preset, on: :now, start_time: time, fade: 0, description: chain.description, &chain.block)
+          rebuild_chain(ChainSounds::MASTER, time: time || now, fade: 0)
         rescue => e
           raise if @raise_errors
           warn "Could not rebuild the master chain (#{e.class}: #{e.message}); bypassing it"
@@ -332,13 +344,13 @@ module MB
         # The master chain's state for undo (see Undo::MasterState).
         def master_undo_snapshot(_subject)
           chain = @mutex.synchronize { @master_chains&.last }
-          Undo::MasterState.new(block: chain&.block, description: chain&.description || 'bypass', preset: chain&.preset)
+          Undo::MasterState.new(block: chain&.block, description: chain&.description || 'bypass', preset: chain&.preset, sound: chain&.container, builds: build_numbers(ChainSounds::MASTER))
         end
 
         # Rebuilds the chain from before +original+ and starts it at +time+.
         def restore_master_change(_subject, original, time)
           state = original.before
-          chain = state.is_a?(Undo::MasterState) ? build_master(state.block, description: state.description, preset: state.preset) : nil
+          chain = state.is_a?(Undo::MasterState) ? with_build_numbers(state.builds) { build_master(state.block, description: state.description, preset: state.preset, sound: state.sound) } : nil
           adopt_knobs(chain.nodes) if chain && !chain.bypass? # (as #master does)
           change(:restore, :master, time, data: { description: state&.description }, undoes: original.seq, graph: chain&.chain_graph) { |t|
             if chain.nil?
@@ -346,30 +358,24 @@ module MB
               chain = build_master(st&.block, description: st&.description, preset: st&.preset)
             end
             start_master(chain, t)
-          }
+          }.tap { |c| c.container = chain&.container }
         end
 
         # Hands a chain built by #master to the mix at timeline position
         # +time+ (applied by the change queue).
         def start_master(chain, time)
           @mutex.synchronize {
-            @master_chains ||= []
-
-            # The mix before any master chain was set is a bypass chain
-            if @master_chains.none?(&:started)
-              @master_chains.unshift(build_master(nil).tap { |c| start_master_chain(c, @transport.position) })
-            end
-
-            @master_chains.reject! { |c| !c.started }
-            chain.start = time
-            @master_chains << chain
+            hand_over(@master_chains ||= [], chain, time, label: 'master')
           }
         end
 
         # Builds a Chain from a master block (a bypass chain for nil).
         # +label+ names the chain in its default description ("master: ...";
         # a bus's name for buses, see Buses).
-        def build_master(block, description: nil, label: 'master', preset: nil)
+        #
+        # +sound+ is the Container whose knobs its numbers become (nil: they
+        # stay numbers).
+        def build_master(block, description: nil, label: 'master', preset: nil, sound: nil)
           source = GraphNode::MixSource.new(channels: @channels, sample_rate: output.sample_rate)
           rng = @mastering_capture ? Internal.root_rng.dup : nil
 
@@ -387,6 +393,7 @@ module MB
             slow_warned: false,
             preset: preset,
             rng: rng,
+            container: sound,
             label: label
           )
 
@@ -397,27 +404,9 @@ module MB
 
           chans = source.outputs
           capturing = !@mastering_capture.nil?
+          in_sound = sound ? ->(&b) { building_chain_sound(sound, &b) } : ->(&b) { b.call }
           result, built = Mastering.building(trim: @mastering_trim, tilt: @mastering_tilt, capture: capturing) {
-            r = begin
-                  if block.nil?
-                    GraphNode::Channels.new(chans)
-                  elsif block.arity == 0 || block.arity == 1
-                    block.call(GraphNode::Channels.new(chans))
-                  elsif block.arity < 0 || block.arity == @channels
-                    block.call(*chans)
-                  else
-                    raise ArgumentError, "Give the master block one parameter (the whole mix) or #{@channels} (one per channel); got #{block.arity}"
-                  end
-                rescue NameError => e
-                  # (`master { reverb }`: the block has no receiver; omnibus15)
-                  raise BlockHints.with_hint(e, call: label == 'master' ? 'master' : "bus(#{label.to_sym.inspect})", param: label == 'master' ? 'mix' : 'sig')
-                end
-            if preset
-              list = master_nodes(r)
-              list *= @channels if list.length == 1
-              r = GraphNode::Channels.new(list).master(preset)
-            end
-            r
+            in_sound.call { chain_result(block, chans, label, preset) }
           }
           chain.mastering = capturing ? built.map(&:preset) : built
           chain.capture = @mastering_capture&.chain(chain, built) if chain.mastering.any?(&:targeted?)
@@ -434,8 +423,11 @@ module MB
           # offline)
           source.read_ahead = GraphNode::ReadAhead.prepare(list, source, source.sample_rate)
 
+          with_render_lock { listen_to_held(chain.nodes.uniq) } if Container::Run.enabled
           chain.timeline_nodes = chain.nodes.uniq.flat_map { |n| [n, *n.graph] }.grep(Sequence::TimelineNode).uniq
-          read_by_name(graph_nodes(chain.nodes.uniq).uniq(&:__id__))
+          found = graph_nodes(chain.nodes.uniq).uniq(&:__id__)
+          read_by_name(found, chain.container&.name)
+          knob_readers_of(chain, found) if @wire_taps
           bind_bus_taps(chain.nodes, :master) if label == 'master' # readers of buses and players (see Buses)
           chain.description = description || shorten(
             if block.is_a?(MasterRack::Block)
@@ -447,6 +439,31 @@ module MB
             end
           )
           chain
+        end
+
+        # What a chain's +block+ makes of the mix's channels +chans+ (all of them
+        # for no block), run through mastering preset +preset+ if there is one.
+        # +label+ is as for #build_master.
+        def chain_result(block, chans, label, preset)
+          r = begin
+                if block.nil?
+                  GraphNode::Channels.new(chans)
+                elsif block.arity == 0 || block.arity == 1
+                  block.call(GraphNode::Channels.new(chans))
+                elsif block.arity < 0 || block.arity == @channels
+                  block.call(*chans)
+                else
+                  raise ArgumentError, "Give the master block one parameter (the whole mix) or #{@channels} (one per channel); got #{block.arity}"
+                end
+              rescue NameError => e
+                # (`master { reverb }`: the block has no receiver; omnibus15)
+                raise BlockHints.with_hint(e, call: label == 'master' ? 'master' : "bus(#{label.to_sym.inspect})", param: label == 'master' ? 'mix' : 'sig')
+              end
+          return r unless preset
+
+          list = master_nodes(r)
+          list *= @channels if list.length == 1
+          GraphNode::Channels.new(list).master(preset)
         end
 
         # The preset a #master call uses after #mastering_override: the
@@ -540,12 +557,14 @@ module MB
             render_master_chain(c, mix, out, count, rate)
           end
 
+          gone = drop_done_chains(chains, @master_chains)
           @mutex.synchronize {
-            chains.each { |c| @master_chains.delete(c) if master_chain_done?(c) }
             if @master_chains.length == 1 && @master_chains[0].bypass? && @master_chains[0].gain_step == 0
               @master_chains.clear
+              gone = true
             end
           }
+          sounds_changed! if gone
 
           out
         end
@@ -741,7 +760,7 @@ module MB
         # Returns true if a chain can be dropped: it was replaced and has
         # faded out or gone quiet.  +list+ is the chains it belongs to (a
         # bus's, see Buses).
-        def master_chain_done?(c, list = @master_chains)
+        def master_chain_done?(c, list)
           Handover.done?(c, list)
         end
 

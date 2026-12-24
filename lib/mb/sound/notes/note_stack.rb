@@ -28,6 +28,14 @@ module MB
           entry
         end
 
+        # Holds +now+ (a MIDI::Allocator::NoteNow), a key that is down already.
+        def hold(now)
+          @entries.push(Entry.new([now.channel, now.note], now.note, now.velocity, now.held, nil))
+        end
+
+        # The held entries, oldest first.
+        def entries = @entries.dup
+
         # Removes one note-on of the note-off Event's key.  Returns true if
         # the key was held.
         def note_off(event)

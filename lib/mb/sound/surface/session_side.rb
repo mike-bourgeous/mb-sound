@@ -604,11 +604,11 @@ module MB
 
         # True while track +track+ plays (or a queued launch will play it); one
         # whose synth only waits for the keys doesn't.
-        def playing?(track) = session.arrangement.clip_playing?(track)
+        def playing?(track) = session.chain_name?(track) || session.arrangement.clip_playing?(track)
 
         # True while a player plays track +track+ now (cheap: the surface's
         # poll; Session#player_current?).
-        def playing_now?(track) = session.player_current?(track)
+        def playing_now?(track) = session.chain_name?(track) || session.player_current?(track)
 
         def muted?(track) = session.muted?(track)
         def soloed?(track) = session.soloed?(track)
@@ -672,9 +672,10 @@ module MB
         end
 
         # The Session::Container of track +track+ (every track is one: live
-        # knobs M1b), or nil for no such track: its COMPARE, REVERT, and
-        # WRITE are the console's `compare`, `revert`, and `update!` on it.
-        def container(track) = track && session.arrangement.tracks.key?(track) ? session.heard_view { session.container_track(track) } : nil
+        # knobs M1b), of a bus, or of the master, or nil for none: its COMPARE,
+        # REVERT, and WRITE are the console's `compare`, `revert`, and
+        # `update!` on it.
+        def container(track) = track && session.saved_sound?(track) ? session.heard_view { session.sound_container(track) } : nil
 
         # Saves the track's sound: a new entry (always a new name, bump:
         # :always) or over the loaded one
@@ -753,6 +754,7 @@ module MB
         # isn't playing plays as `design` plays it).
         def idle_actions(track)
           return nil if track.nil? || entry(track)
+          return [%i[prev next audition save save_over], "#{track} is effects, which the set saves with its line"] if session.chain_name?(track)
 
           playing = playing?(track)
           [%i[prev next] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]

@@ -208,9 +208,10 @@ Effect racks play as the chain (`master :glue`); `master.save_rack :glue` keeps 
 
 ### [Buses, sends, and bus sidechains](buses.md)
 
-`bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }` (`Session::Buses`, console `BusMethods`: `bus`, `buses`, `feed`, `routes`) makes a named bus, a master-like chain (`Master::Chain` machinery) with its own input, into the master or another bus (`to:`; loops refused).
-Routing belongs to player names: `track(:keys, send: { verb: -12.db })`, `track(:kick, to: :drums)`, `bg ..., send:`; sends are post-fader, `pre_send:` (before the level, after fades and mute), or `pre_mute_send:`; `feed :keys, :verb, -6.db, over: 2` (`pre: true`/`:mute`) is an undoable `:send` change.
-Readers (`GraphNode::BusTap`: `duck(:drums)`, `duck(:drums, only: :kick)`, `bus(:drums)`) work anywhere, hear tracks pre-fader (`key_level :kick, -6.db` sets how hard a track drives them); buses ring out and sleep on the 800-frame grid, so output is the same at any buffer size; `render(stems:)` stems sum to the pre-master mix.
+`bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }` (`Session::Buses`, console `BusMethods`) makes a named bus, a master-like chain (`Master::Chain`) with its own input, into the master or another bus (`to:`; loops refused).
+Its effects, and the master's, are a sound with knobs, by the tracks' code (`Session::ChainSounds`: `turn :"verb/reverb/decay", 4`, `design :verb`).
+Routing belongs to player names: `track(:keys, send: { verb: -12.db })`, `bg ..., send:` (post-fader; `pre_send:`, `pre_mute_send:`), `track(:kick, to: :drums)`; `feed :keys, :verb, -6.db, over: 2` is an undoable `:send` change.
+Readers (`GraphNode::BusTap`: `duck(:drums, only: :kick)`, `bus(:drums)`) work anywhere, pre-fader (`key_level`); buses ring out and sleep on the 800-frame grid, so output is the same at any buffer size; `render(stems:)` stems sum to the pre-master mix.
 
 ### [CUE and MAIN: auditioning before launch](cue.md)
 
@@ -250,11 +251,15 @@ A design, not yet built, for a full vimtutor-style tutorial in the live console:
 
 ### [Drawing: graphs, racks, and lanes on one path](drawing.md)
 
-Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, the console prints a grid's lines, and UI panes blit a grid into the screen's grid (`Plot::Live#draw`, `Plot::Graph#draw`), so overlays stay on top and nothing writes its own bytes.  `Plot.graph(node)` (`node.draw`, `rack(:dub).draw`, scripts' `-g/--graph`) lays a graph out by rank: boxes from inputs on the left to the output on the right, typed wires (audio solid, control dotted, notes dashed, feedback double under the boxes), port names on slots, constants inline.  It is the one graph drawing (graphviz is retired).  The layout (`Plot::Graph`, frozen, generic) is built once off the painter; the `:rack` pane (`ui :session`, under the racks) draws a rack instance's ports, knobs, slots, and inner graph from its `RackInfo`.  Lanes (`view`/`lanes`) are not built yet.
+Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, the console prints a grid's lines, and UI panes blit a grid into the screen's grid (`Plot::Live#draw`, `Plot::Graph#draw`).  `Plot.graph(node)` (`node.draw`, `rack(:dub).draw`, scripts' `-g/--graph`) lays a graph out by rank: boxes from inputs on the left to the output on the right, typed wires (audio solid, control dotted, notes dashed, feedback double under the boxes), port names on slots, constants inline.  The layout (`Plot::Graph`, frozen, generic) is built once off the painter; the `:rack` pane (`ui :session`, under the racks) draws a rack instance's ports, knobs, slots, and inner graph from its `RackInfo`.  `node.draw(waves: true)` puts a scope in every box, heard from a second copy (`Plot::Wiring`).  Lanes (`view`/`lanes`) are not built yet.
 
 ### [Terminal UI](terminal_ui.md)
 
 `ui` (`lib/mb/sound/ui.rb` + `ui/`) is the live terminal UI: a read-only dashboard band under the console (`ui :deck`, `ui :mini`), or `ui :tiles`/`:studio`, which own the alternate screen and tile panes around the real Pry on an in-process pty (the generic layers are the mb-term gem, `gems/mb-term/`, `MB::Term`).  The render thread publishes one frozen `UI::Snapshot` per buffer the painter takes; `UI::Poll` reads slow data 4/s; a painter thread draws panes (Ruby: `pane`, `layout`) into a C cell grid and writes changed cells in one synchronized frame.  Never poll `Session#players`/`#clock`/`#strip_info` from the painter (render lock), and panes never write their own bytes.  `ui.note 'text'` (or NAV #) keeps a UI note with a screen capture (`UI::NoteLog`).  `bin/play.rb` has player screens by file type (`MB::Sound::Player`); `vis`, `--plot`, and `bin/record.rb` use a `:vis` band.
+
+### [Stage: pictures in the terminal](stage.md)
+
+`big :title, 'Hello'` and `big_scope :wave` put large letters and a thick scope on a Session's stage (`MB::Sound::Stage`; `ui :stage`, `ui.show :typed`, `ui.show :big_scope`).  A picture is light on square dots, 2x4 a cell; only the last step, the `light_cells` kernel, knows about characters.  An element's place and how much of each effect it has are Session knobs under its name (`title/x`, `title/fuzz`), read once a picture with their cables, so turn, wire, undo, and saved sets work as for sound.  Effects (`fx :title, ->(pic) { pic.fuzz(0.1).tear }`) draw from a seed and the song's time.  With no render thread the painter moves the knobs (`Session#run_silent`).  `slides :talk` shows slides of console lines on the whole terminal (`Stage::Show`).
 
 ### [Sound-design screen (`ui :sound`)](sound_design_ui.md)
 

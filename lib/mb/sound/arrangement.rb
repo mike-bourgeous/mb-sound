@@ -393,7 +393,8 @@ module MB
         result.nil? ? true : result
       end
 
-      # The Session knobs #untrack takes out with track +name+: those named
+      # The Session knobs #untrack takes out with track +name+ (and
+      # Session#unbus with a bus): those named
       # under it (its cells, panel, and `knob :"name/x"` knobs), but not
       # its strip's (level, automation level, key level, pan: they stay
       # with the name, like its mute and routes).  Returns them, and those that
@@ -409,7 +410,6 @@ module MB
         read = knobs_used_outside(name)
         own.partition { |kn| !read.include?(kn) }
       end
-      private :untrack_knob_names
 
       # The undo participant of #untrack: puts track +name+ back (a Track)
       # or takes it out (nil), its name claimed or freed.
@@ -533,7 +533,7 @@ module MB
         # on another machine need, and says so; fixes-24)
         if voice.is_a?(MIDI::Destination) && voice.lookup
           return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
-          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)"
+          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)" unless NoDevices.unsaid?
         end
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
@@ -957,15 +957,23 @@ module MB
       # new one goes on with the knobs that more than the old one uses.
       def land_change(name, change, time, after: nil)
         TrackKnobs.land(@session, change.landings, time, after: after)
-        gone = change.sound ? change.was.table.except(*change.sound.table.keys) : {}
-        kept = change.sound ? outside_knobs(name, gone) : []
-        kept.each { |n| @session.share_knob(gone.delete(n), change.sound) }
+        gone, kept = change.sound ? share_outside_knobs(name, change.was, change.sound) : [{}, []]
         # (its live cables go with it, but for those the new one took:
         # Container#knob_made)
         cables = change.sound ? change.was.live_cables.reject { |k, cb| kept.include?(k.name) || change.sound.table[k.name]&.cable(cb.name) } : []
         drop_track_knobs(name, change.unread, change.fresh, gone: gone, cables: cables.map { |k, cb| Session::Name.join(k.name, cb.name) })
       end
       private :land_change
+
+      # Has +sound+, the new one of +name+, go on with the knobs of +was+, the one
+      # before, that it has none of and that more than +was+ uses.  Returns
+      # those that go ({ name => knob }), and the names of those that stay.
+      def share_outside_knobs(name, was, sound)
+        gone = was.table.except(*sound.table.keys)
+        kept = outside_knobs(name, gone)
+        kept.each { |n| @session.share_knob(gone.delete(n), sound) }
+        [gone, kept]
+      end
 
       # Those of +knobs+ ({ name => knob }, of the sound track +name+ had) that
       # more than the sound uses: other players read them, a scene names them, a
@@ -1132,6 +1140,24 @@ module MB
         $stdout.puts(MB::Sound.live? ? "\e[2m#{line}\e[0m" : line)
       end
 
+      # Runs the block, a build of the sound of +name+ (a track's patch, a bus's
+      # or the master's effects), whose numbers and params become that sound's
+      # knobs.  Returns the block's value.
+      def self.building_sound(name, session, &block)
+        TrackKnobs.building(name, session) {
+          # (the container of the Session the build runs in, as
+          # TrackKnobs.current names its knobs: a warm-up's sandbox
+          # builds into its own copy, never the track's.  Adopting into
+          # the track's put the sandbox's knobs, turned by
+          # Warming#warm_turns to a quarter or three quarters of their
+          # ranges, in the track's container beside its own, so `ruby
+          # :lead` printed each init param twice: his hardware test of
+          # live knobs M4)
+          owner = Session.context&.session || session
+          Session::Container.adopting(owner&.container_track(name)) { GraphNode::Recipe.counting(&block) }
+        }
+      end
+
       # +patch+ (a track's patch block) counting its top-level recorded
       # calls while it builds (GraphNode::Recipe.counting), so a literal in
       # the graph it built can be named by where its call was made and
@@ -1145,21 +1171,7 @@ module MB
         return patch if patch.respond_to?(:unbound_patch) || patch.respond_to?(:counted_patch)
         # (the track's container adopts the declared parameters of what
         # the patch builds: their cells, live knobs M1a; Session::Container)
-        build = ->(&blk) {
-          next GraphNode::Recipe.counting(&blk) unless track
-          TrackKnobs.building(track, session) {
-            # (the container of the Session the build runs in, as
-            # TrackKnobs.current names its knobs: a warm-up's sandbox
-            # builds into its own copy, never the track's.  Adopting into
-            # the track's put the sandbox's knobs, turned by
-            # Warming#warm_turns to a quarter or three quarters of their
-            # ranges, in the track's container beside its own, so `ruby
-            # :lead` printed each init param twice: his hardware test of
-            # live knobs M4)
-            owner = Session.context&.session || session
-            Session::Container.adopting(owner&.container_track(track)) { GraphNode::Recipe.counting(&blk) }
-          }
-        }
+        build = ->(&blk) { track ? building_sound(track, session, &blk) : GraphNode::Recipe.counting(&blk) }
         wrapped = proc { |*a, **kw, &b| build.() { kw.empty? ? patch.call(*a, &b) : patch.call(*a, **kw, &b) } }
         wrapped.define_singleton_method(:arity) { patch.arity }
         wrapped.define_singleton_method(:parameters) { |**k| patch.parameters(**k) }

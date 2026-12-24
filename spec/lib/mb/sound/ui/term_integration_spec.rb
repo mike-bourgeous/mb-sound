@@ -74,7 +74,7 @@ RSpec.describe('mb-term in mb-sound', :aggregate_failures) do
 
     it 'shows every built-in pane in the :wall layout at 200x60 (ux-1 item 13; the set\'s and sound design\'s panes have their own layouts)' do
       rects = MB::Sound::UI.tile_layouts[:wall].rects(200, 59)
-      expect(rects.keys).to include(:repl, *(MB::Sound::UI.panes.keys - MB::Sound::UI::ON_DEMAND_PANES.keys - MB::Sound::UI::SESSION_PANES - MB::Sound::UI::SOUND_PANES))
+      expect(rects.keys).to include(:repl, *(MB::Sound::UI.panes.keys - MB::Sound::UI::ON_DEMAND_PANES.keys - MB::Sound::UI::SESSION_PANES - MB::Sound::UI::SOUND_PANES - MB::Sound::UI::STAGE_PANES))
       rects.each_value { |r| expect(r.w * r.h).to be > 0 }
       expect(rects[:repl].w).to be >= 90
     end

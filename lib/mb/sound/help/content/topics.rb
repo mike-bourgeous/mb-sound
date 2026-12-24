@@ -2126,8 +2126,9 @@ module MB
         `snap :"pad/filter", :dark` remembers one section (or a track, or
         a parameter), so `recall :dark` leaves the rest as it is; `snap
         :dark` remembers every knob.  Knobs that follow a link stay with
-        it.  Snapshots last as long as the session: a saved set doesn't
-        keep them.
+        it.  A saved set keeps its snapshots, each as a line you can type
+        too: `snap :dark, "pad/cutoff" => 400.hz` remembers that value
+        and turns nothing.
 
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
@@ -2278,7 +2279,9 @@ module MB
         A send is named :"keys>verb": `turn :"keys>verb", -6.db`,
         `mute :"keys>verb"` (its level kept); `unfeed :keys, :verb` takes it
         out, `unfeed :keys` all of them, and `unbus :verb` the bus with
-        everything that feeds it, each one `undo`.  A bus can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
+        everything that feeds it, each one `undo`.  Every number in a bus's
+        effects is a knob, as in a track: `turn :"verb/reverb/decay", 4`,
+        `knobs :verb, :all` (the master's: :"master/compress/threshold").  A bus can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
         given with a playing track land with its new sound.  Buses ring out on their own,
         sleeping when quiet.  `duck(:drums, only: :kick)` and `bus(:drums)`
         read a bus or track by name on the exact sample, pre-fader (a
@@ -2299,10 +2302,15 @@ module MB
       commands :bus, :unbus, :buses, :feed, :unfeed, :routes, :sidechain, :sidechains
       dsl :duck, :compress
       note :buses
-      see :mixing, :dynamics
+      see :mixing, :dynamics, :knobs
       example 'a shared reverb send' do
         bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }
         bg :try, seq(A3, C4, E4, rest).n8.loop.tone.triangle.at(-20.db).until(1.bar), send: { try_verb: -6.db }
+      end
+      example "turn a number in a bus's effects" do
+        bus(:try_verb) { |sig| sig.reverb(:hall, mix: 1) }
+        bg :try, seq(A3, rest, rest, rest).n4.loop.tone.triangle.at(-20.db).until(2.bars), send: { try_verb: -6.db }
+        turn :'try_verb/reverb/decay', 1.5
       end
       example 'turn, mute, and take out a send by its name' do
         bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }
@@ -2768,12 +2776,13 @@ module MB
         What you play is a source too, by name: `wire :"pad/cutoff",
         :velocity, 2.oct`, `:keytrack`, `:aftertouch`, `:modwheel`,
         `:breath`, `:foot`, `:expression`, `:sustain`, `:bend`, or any
-        controller by number, `cc(74)`.  These move each voice by its own
-        note, so they reach only knobs each voice reads directly: the
-        cutoff of :dnb_pad, :dnb_sub, or :init, but not of :house_bass or
-        :acid, where it is worked out with an envelope first (the console
-        says "no voice reads" it).  An LFO, or a fader you `learn`,
-        reaches both kinds.
+        controller by number, `cc(74)`.  `:gate` is 1 while a
+        key is down.  A setting each voice has for itself moves by that
+        voice's own note.  One that all the notes share (a filter after the
+        voices) moves by the newest note's velocity, key, or key pressure,
+        and stays there as keys are let go; the highest note of a chord
+        counts.  A drum kit, a bus, and a recording have no notes a cable can
+        follow: an LFO, or a fader you `learn`, reaches those.
 
         A rhythm is a source as well: `wire :"pad/cutoff", euclid(5,
         16).loop.env(0, 0.12, 0, 0.05), 3.oct` opens the filter on each
@@ -3012,10 +3021,10 @@ module MB
         `preset :gig` loads it stopped and says what starts it: `play`
         starts the tracks that were playing (`playing` lists them;
         `playing :drums` makes the next `play` start only :drums).  Cables,
-        links, sends, and learned controllers come back too (in a new
-        console a controller turns its knob after the first `arm` or `learn`); snapshots
-        (`snap`), undo, and a track's own mute don't, nor does a change
-        still waiting for its bar.
+        links, sends, snapshots (`snap`), and learned controllers come back
+        too, and their MIDI inputs open (one that isn't plugged in yet
+        joins when it is); undo and a track's own mute don't, nor does a
+        change still waiting for its bar.
 
         mb-sound comes with presets too (`presets`
         lists them): drum & bass, jungle, ambient, and funk instruments,
@@ -3212,6 +3221,15 @@ module MB
         draws a graph by rank: boxes from the inputs on the left to the node
         on the right, typed wires (audio solid, control dotted, notes
         dashed, feedback double), constants on their inputs.
+
+        `node.draw(waves: true)` draws it as modules that are plots: what
+        each puts out over a few periods of the note, all at the same
+        instants, a filter or shaper over what went in with its curve
+        below.  `.near(:lp4)` on it shows one box with its neighbors
+        (`.right` and `.left` step along the cables), `.lens(:lp4)` one
+        box large, `.strips` every module one above the other (for a
+        narrow terminal).  It listens to a second copy, never to what plays.  A
+        wave in red goes over full scale at the output.
       TEXT
       commands :plot, :spectrum, :spectrogram, :time_freq, :hist, :density, :mag_phase, :overlay, :overlay_chart, :table, :chart, :figure, :vis
       note :plotting
@@ -3220,6 +3238,12 @@ module MB
       end
       example 'a graph drawn by rank', sound: false do
         110.hz.saw.filter(:lowpass, cutoff: 3.hz.lfo.at(300..1200)).draw
+      end
+      example 'what goes into an FM and what comes out', sound: false do
+        110.hz.fm(220.hz.sine.at(500)).draw(waves: true)
+      end
+      example 'a softclip, large: in, curve, and out', sound: false do
+        110.hz.sine.at(4).softclip(0.25, 1).draw(waves: true).lens
       end
     end
 
@@ -3296,6 +3320,70 @@ module MB
       TEXT
       commands :help, :now, :lesson, :players, :knobs, :scenes, :tracks, :mutes, :changes, :markers, :ruby, :debug_dump, :dropouts, :latency
       see :sets, :knobs, :ui, :files
+    end
+
+    Help.topic :stage, 'Pictures: large letters, a thick scope, effects', group: :look do
+      about <<~TEXT
+        `ui :stage` puts pictures over the console: a line of letters that
+        fills the width, or the sound as one thick line, for a title card, a
+        video, or a room that has to read it from the back.  `ui.show
+        :stage` puts them in the tiles you have; `ui.show :typed` is the
+        console line you ran last in large letters, `ui.show :big_scope` the
+        thick scope alone.
+
+        A picture's place, size, and light are knobs under its name
+        (`:"title/x"`, y, size, light, and chase, letters up and down one
+        after another), so everything that moves a filter moves a title:
+        turn, wire, learn, link, snap, undo, and a saved set.  Places are
+        percents of the picture.  They move while nothing plays, too.
+
+        `fx` gives a picture effects, each with a knob of its own from 0
+        (nothing) to 1: fuzz (loose dots and a glow), tear (rows slip),
+        crumble (to dust), echo (of what moves), and ring (the picture
+        through a resonant filter, sideways).  They look the same again in
+        a take: what they draw comes from their seed and the song's time.
+
+        `slides :sample` shows a few slides on the whole terminal, sound and
+        all: Space (or a clicker) goes forward, Left back, b blanks, Home
+        is the first slide, q ends it.  A deck of your own is console lines
+        in slides, each saying all it shows; `type { ... }` writes its lines
+        large as if typed, then runs them.  Forward and back work whatever a
+        slide's lines do, and their errors print when the show is over:
+
+            slides :talk do
+              slide(:title) { big :title, 'Sample title' }
+              slide :code do
+                type { bg :a, C2.saw.lp4(800).at(-18.db) }
+                big_scope :wave, y: -25
+              end
+            end
+            slides :talk
+      TEXT
+      commands :big, :big_scope, :fx, :slides, :wire, :turn, :ui
+      note :stage
+      see :knobs, :ui, :plots
+      example 'a title that sways, its letters one after another', sound: false do
+        big :title, 'Sample title'
+        wire :"title/x", 4.bars.lfo, 20
+        wire :"title/chase", 2.bars.lfo, 10
+      end
+      example 'fuzz that swells on every beat', sound: false do
+        big :title, 'Sample title'
+        fx :title, ->(pic) { pic.fuzz(0.1) }
+        wire :"title/fuzz", seq(C2).n4.loop.env(0.03, 1.1, 0, 0.3), 0.8
+      end
+      example 'rows that slip, two beats long', sound: false do
+        big :title, 'Sample title'
+        fx :title, ->(pic) { pic.tear }
+        turn :"title/tear", 0.8, over: 2.beats
+      end
+      example 'the sound under a title', sound: false do
+        big :title, 'Sample title', y: 20
+        big_scope :wave, y: -20
+      end
+      example 'the line you just ran, large', sound: false do
+        big :line, :typed
+      end
     end
 
     Help.topic :ui, 'Dashboard band and tiled screen', group: :look do
@@ -3555,7 +3643,9 @@ module MB
         playhead.  The code pane (NAV c) shows the knob lines and the
         graph's Ruby; the render pane (NAV w) plays one note through a copy
         of the voice (a settled cycle, its spectrum, half a second of
-        envelope) after the knobs stop moving.  Small screens get fewer
+        envelope) after the knobs stop moving; `ui.show :wiring` adds a
+        pane with the voice as modules that are plots (its mode: arrows
+        step from box to box, Enter opens one large).  Small screens get fewer
         panes: the voice, its preview, and the console at 80x24.
 
         `ui.waves :live` (a prototype, off by default; `ui.waves :off`

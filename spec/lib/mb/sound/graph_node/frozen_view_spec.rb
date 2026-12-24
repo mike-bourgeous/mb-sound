@@ -163,6 +163,7 @@ RSpec.describe(MB::Sound::GraphNode::FrozenView) do
       'circular_buffer.rb#peek' => 'compares its own reused view target, not an input buffer',
       'curve.rb#map!' => 'checks that the scratch buffer is not the input (aliasing), not a cache',
       'filter/delay.rb#process' => 'compares with the :end marker Symbol',
+      'graph_node/mixer.rb#put_input' => 'finds the input a cable takes over (nodes, not buffers), and moves its steady mark',
       'graph_node/recipe.rb#note' => 'recipe bookkeeping, not buffers',
       'midi/clip_source.rb#read_events' => 'compares clips and tempo Rationals, not buffers',
       'plan/installation.rb#watch' => 'compares graph nodes, not buffers',

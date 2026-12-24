@@ -111,7 +111,7 @@ module MB
       #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)
       #     unwire :"lead/cutoff/lfo"
       #
-      # A per-note source by name (:velocity, :keytrack, :aftertouch)
+      # A per-note source by name (:velocity, :keytrack, :aftertouch, :gate)
       # patches member to member (live knobs M4): each voice's own source
       # moves that voice's parameter, one map node per voice, landing in
       # the next block with a one-block fade and no re-plan there; it then
@@ -127,12 +127,15 @@ module MB
       #
       #     wire :"lead/filter/drive", :modwheel, 4
       #     wire :"lead/cutoff", cc(74), 3.oct
+      #
+      # A setting after the voices, a filter that all the notes go through,
+      # takes them too: a per-note source gives the newest note's there.
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
         # (a parameter's path is no track's name, whatever is wired there)
         path = name.is_a?(Symbol) && !stream.nil? && !Session.current.arrangement.tracks.key?(name) &&
           (name.to_s.include?('/') || ((parameter_source?(stream) || stream.respond_to?(:sample)) && Session.current.knob_named(name)))
-        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
+        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || stream.is_a?(Session::Container::PerVoice) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
           point = LaunchPoint.of(binding) or return nil
           return session_command(nil, label: "wire #{name.inspect}", knobs: true) { |s, t|
             s.wire_param(name, stream, amount, curve: curve, start_time: s.wire_time(point, t))

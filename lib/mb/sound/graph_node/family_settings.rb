@@ -30,6 +30,7 @@ module MB
         param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
         param :level, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the network'
         param :predelay, 0.0, range: 0.0001..0.5, unit: 's', clamp: false, role: :time, description: 'Time before the reverb starts'
+        param :decay, 2.0, range: 0.1..60.0, curve: :exp, unit: 's', clamp: false, role: :time, description: 'Decay time (RT60) in seconds'
         param :lowpass, nil, range: 200.0..20000.0, unit: 'Hz', role: :tone, description: 'Lowpass in the loops (each pass darker)'
         param :highpass, nil, range: 10.0..2000.0, unit: 'Hz', role: :tone, description: 'Highpass in the loops (each pass thinner)'
         param :drive, 0.0, range: 0.0..10.0, role: :tone, description: 'Saturation in the loops (0 clean)'

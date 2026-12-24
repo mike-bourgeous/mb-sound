@@ -104,8 +104,11 @@ module MB
 
           # The hubs running on this machine: Hashes from their info files
           # ("in" and "out": the device's port names on the host, "socket",
-          # "pid", "api": the host's MIDI API, "slug").
+          # "pid", "api": the host's MIDI API, "slug").  None in a process that
+          # opens no devices.
           def hubs
+            return [] if NoDevices.shut?
+
             Dir.glob(File.join(dir, '*.json')).sort.filter_map { |f|
               h = begin
                 JSON.parse(File.read(f))

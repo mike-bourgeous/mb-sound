@@ -68,7 +68,7 @@ module DocsIndex
     },
     'Console, UI, and scripts' => {
       'method_modules' => 'Method modules', 'help' => 'Console help', 'help_tutorial' => 'Help tutorial (design)', 'plotting' => 'Plotting', 'drawing' => 'Drawing: graphs, racks, lanes',
-      'terminal_ui' => 'Terminal UI', 'sound_design_ui' => 'Sound-design screen', 'control_surface' => 'Control surfaces', 'scripts' => 'Scripts',
+      'terminal_ui' => 'Terminal UI', 'stage' => 'Stage: large letters and pictures', 'sound_design_ui' => 'Sound-design screen', 'control_surface' => 'Control surfaces', 'scripts' => 'Scripts',
       'release' => 'Releases and installing',
     },
     'Audio I/O' => { 'audio_io' => 'Audio I/O', 'latency_probe' => 'Latency probe' },

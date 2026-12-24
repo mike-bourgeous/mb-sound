@@ -13,6 +13,7 @@ require_relative 'session/undo' # (before the modules registering undo subjects)
 require_relative 'session/strip'
 require_relative 'session/bad_numbers'
 require_relative 'session/holds'
+require_relative 'session/holdings'
 require_relative 'session/faders'
 require_relative 'session/handover'
 require_relative 'session/master'
@@ -27,12 +28,15 @@ require_relative 'session/knobs'
 require_relative 'session/knob_walk'
 require_relative 'session/sounds'
 require_relative 'session/containers'
+require_relative 'session/chain_sounds'
 require_relative 'session/routes'
 require_relative 'session/voice_lanes'
 require_relative 'session/shared_lane'
 require_relative 'session/old_names'
 require_relative 'session/player_words'
 require_relative 'session/copies'
+require_relative 'session/container_run'
+require_relative 'session/container_fused'
 require_relative 'session/container_printer'
 require_relative 'session/wire_text'
 require_relative 'session/cable_rows'
@@ -58,7 +62,10 @@ require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
 require_relative 'session/rows'
 require_relative 'session/links'
+require_relative 'session/snaps'
+require_relative 'session/silent_run'
 require_relative 'session/bus_removal'
+require_relative 'session/wire_order'
 require_relative 'session/buses'
 require_relative 'session/racks'
 require_relative 'session/slots'
@@ -121,6 +128,7 @@ module MB
       include KnobWalk
       include Sounds
       include Containers
+      include ChainSounds
       include SoundEdits
       include Clocks
       include Gestures
@@ -144,7 +152,10 @@ module MB
       include Warming
       include Rows
       include Links
+      include Snaps
+      include SilentRun
       include BusRemoval
+      include WireOrder
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
       include SetClear
@@ -510,6 +521,9 @@ module MB
         @plan_deferral = nil # (see #plan_deferral)
         @plan_rebuilds = nil # (see #plan_rebuilds)
         @generation = @transport.generation
+        @held = @placed = @running = @running_version = nil # (what `wire` lines hold: Container::Run)
+        init_wire_order
+        @knob_frame = nil
         @scheduler = Scheduler.new(self, realtime: realtime, raise_errors: raise_errors)
 
         init_changes
@@ -837,8 +851,11 @@ module MB
         wire_joined_voices(container, found, news)
         note_file_readers(found)
         adopt_clocks(playable.nodes) # graph documents' clocks too (see Clocks#adopt_clocks)
+        # (sounds that `wire` lines hold: the graph ends where it listens to one)
+        found = graph_nodes(nodes) if Container::Run.enabled && with_render_lock { listen_to_held(nodes) }
         input = MB::Sound::GraphNodeInput.new(nodes)
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
+        say_idle_oversampling(found, name) if Container::Run.enabled
         timeline_nodes = found.grep(Sequence::TimelineNode).uniq
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),
@@ -920,6 +937,7 @@ module MB
           # (nobody hears the name yet: in place before it starts; else with
           # the new sound, after its change)
           routing = (apply_route(routing); nil) if routing && !route_heard?(name)
+          knob_readers_of(input, found) if @wire_taps
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
 
@@ -1758,7 +1776,7 @@ module MB
         catch_up_waiting(players)
 
         # Knobs move before anything reads them (see Knobs)
-        advance_knobs(@frame, count) unless no_knobs
+        no_knobs ? (drop_wire_order if @wire_order) : advance_knobs(@frame, count)
         # Clocks: tempo points and variable-speed cells (see Clocks)
         begin_clock_span(count, per_sample)
 
@@ -2030,7 +2048,7 @@ module MB
             # a kind that starts fresh; voices that changed alone crossfade)
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
-              voices = carry.matched == carry.stateful
+              voices = carry.matched == carry.stateful && carry.changed == 0
               broke = carry_apply(name, carry, give_back: voices)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
@@ -2038,8 +2056,10 @@ module MB
             else
               broke = carry_apply(name, carry)
               carried_from.handed = true
+              alone = carry.voices_alone? && !broke # (one reader of the old Synths)
+              Carry.hand_over(carry, Fades::DECLICK_SECONDS) if alone
               # (else the declick crossfade: the nodes that start fresh)
-              fade = carry.full? && !broke ? nil : declick_bars
+              fade = (carry.full? || alone) && !broke ? nil : declick_bars
             end
             @last_carry = carry
           elsif carry
@@ -2055,7 +2075,7 @@ module MB
           @players.each_value do |p|
             next unless p.name == name && p.current?
             if p.equal?(spiller)
-              start_ringing(p, start, choke: true, spill: true)
+              start_ringing(p, start, choke: true, spill: true, holds: carry&.unfit&.filter_map { |o, _| o if o.respond_to?(:hold_tail) })
               @spills += 1
               after = p.serial if carry
             elsif p.heard?

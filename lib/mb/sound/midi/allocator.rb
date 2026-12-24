@@ -399,6 +399,26 @@ module MB
           end
         end
 
+        # One of #notes_now: a voice's latest +note+ (on +channel+, 0-based) at
+        # +velocity+, and how many of its note-ons are +held+ (0 as it rings out).
+        NoteNow = Data.define(:channel, :note, :velocity, :held)
+
+        # The latest note of every voice (of lane +idx+ alone, if given) that
+        # sounds, the one started last at the end: what a cable that lands now
+        # starts from (Notes::Newest#start_from).  Of all the voices, keys still
+        # down whose voice another note took come first.
+        def notes_now(idx = nil)
+          list = idx ? [@voice_states[idx]] : @voice_states
+          list = list.select { |v| v.note && v.on_seq && v.active? }.sort_by(&:on_seq)
+          # (one voice keeps no slots, only which note it plays)
+          held = ->(v) { mono? || idx ? (v.state == :sounding ? [v.slots.length, 1].max : 0) : @held[v.key].to_a.length }
+          now = list.map { |v| NoteNow.new(channel: v.channel, note: v.note, velocity: v.velocity.to_f, held: held.(v)) }
+          return now if mono? || idx
+
+          heard = list.to_h { |v| [v.key, true] }
+          @held.filter_map { |(channel, note), slots| NoteNow.new(channel: channel, note: note, velocity: 0.0, held: slots.length) unless slots.empty? || heard.key?([channel, note]) } + now
+        end
+
         # The input Stream.
         attr_reader :stream
 

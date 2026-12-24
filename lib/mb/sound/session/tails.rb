@@ -50,7 +50,7 @@ module MB
         # for none; see #end_after).  +keys+: the keys still down play on until
         # they are let go (Arrangement::OneSynth#leave_rest), and +cap_from+ is
         # the session frame the tail counts from then.
-        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, :keys, :cap_from, keyword_init: true)
+        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, :keys, :cap_from, :holds, keyword_init: true)
 
         # Ends the players named +name+ once every node of +nodes+ (nodes
         # with #ended?: a file's GraphNode::Ringdown, a Synth playing a MIDI
@@ -107,7 +107,10 @@ module MB
         # (applied by the change queue through #remove_now).  Returns false
         # (and does nothing) for players without clip sources.  Called with
         # @mutex held.
-        def start_ringing(p, time, choke: false, spill: false, keys: false)
+        #
+        # +holds+ are nodes of its graph that keep their tails' own settings
+        # meanwhile (Reverb#hold_tail).
+        def start_ringing(p, time, choke: false, spill: false, keys: false, holds: nil)
           sources = p.timeline_nodes.grep(MIDI::ClipSource)
           return false if sources.empty?
 
@@ -115,7 +118,8 @@ module MB
           p.fade_out = nil
           p.fading_out = false
           quiet = QuietRun.new((RING_QUIET_SECONDS * output.sample_rate).round)
-          p.ring = Ring.new(stop_frame: nil, quiet: quiet, sources: sources, capped: false, active: true, choke: choke, spill: spill, keys: keys)
+          p.ring = Ring.new(stop_frame: nil, quiet: quiet, sources: sources, capped: false, active: true, choke: choke, spill: spill, keys: keys, holds: holds)
+          holds&.each(&:hold_tail)
           true
         end
 
@@ -147,6 +151,7 @@ module MB
         def end_ring(p)
           ring = p.ring or return
           p.ring = nil
+          ring.holds&.each(&:release_tail)
           ring.sources.each(&:end_ring_out)
         end
 
@@ -165,6 +170,7 @@ module MB
           p.stop_at = nil
           p.fade_out = nil
           p.keep = false
+          ring.holds&.each(&:release_tail)
           ring.sources.each { |s| s.end_ring_out(time: start) }
           if p.fading_out || p.ramp
             p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, @landing_frame || @frame, fade_frames(declick_bars, output.sample_rate.to_f))

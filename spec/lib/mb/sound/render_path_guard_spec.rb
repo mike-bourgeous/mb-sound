@@ -115,6 +115,7 @@ RSpec.describe('render path code guards') do
   # sample before an edge that lands exactly on a sample (fuzz-fixes-1's
   # frame counts).  Multiply by an Integer or Rational rate (rate.to_r).
   RenderPathGuard::RATE_ALLOWED = [
+    ['lib/mb/sound/plot/wiring/reader.rb', '* @rate).ceil', 'how long the wiring diagram listens to its copy (Float seconds, a display bound)'],
     ['lib/mb/sound/ffmpeg_input.rb', '@info[:duration] || 0) * @sample_rate', 'a Float duration from ffprobe'],
     ['lib/mb/sound/ffmpeg_input.rb', '(start * @sample_rate).ceil', 'a Float start in seconds'],
     ['lib/mb/sound/synth.rb', '((last - t0) * rate).floor', 'rate is @sample_rate.to_r'],

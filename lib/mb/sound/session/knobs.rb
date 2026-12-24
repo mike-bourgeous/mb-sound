@@ -699,11 +699,11 @@ module MB
         end
 
         # True if player +name+ is playing, stopped for #resume, waiting to
-        # start in the change queue, or an arrangement track.
+        # start in the change queue, or an arrangement track, a bus, or :master.
         def player_around?(name)
           @mutex.synchronize { @players.values.any? { |p| p.name == name && p.current? } || @stopped.key?(name) } ||
             @changes.dup.any? { |c| c.subject == name && c.starts } ||
-            !!@arrangement&.tracks&.key?(name)
+            !!@arrangement&.tracks&.key?(name) || chain_name?(name)
         end
 
         # Renames Session knob +k+ to +name+ (a rack's knobs becoming per
@@ -1046,13 +1046,17 @@ module MB
 
         # Remembers every knob's value (or where it is heading, while it
         # ramps) as snapshot +name+, when the launch point arrives (now by
-        # default).  Returns the Change.
-        def snap(name, at: nil, on: nil, in: nil, start_time: nil, knobs: nil)
+        # default).  With +values+ ({ knob name or path => value }) it
+        # remembers those instead (Snaps).  Returns the Change.
+        def snap(name, at: nil, on: nil, in: nil, start_time: nil, knobs: nil, values: nil)
           point = LaunchPoint.of(binding) or return nil
           raise ArgumentError, "Snapshot names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
           only = knobs&.map { |n| knob!(n).name }
+          given = values&.to_h { |n, v| [n.to_sym, v] }&.freeze
 
           time = start_time ? start_time.to_r : launch_time(point, [], default: nil)
+          return change(:snap, name, time, data: { knobs: given.keys }) { |_t| put_snapshot(name, given) } if given
+
           change(:snap, name, time, data: only ? { knobs: only } : {}) { |_t|
             frame = @landing_frame || @frame
             list = self.knobs
@@ -1062,7 +1066,7 @@ module MB
             list = list.reject { |n, k| k.state_at(frame)[0] == :follow && send_named(n) } unless only
             list = list.reject { |_, k| link_of(k) } # (it goes where its leader goes)
             values = list.transform_values { |k| st = k.state_at(frame); st[0] == :follow ? k.value : st[1] }
-            @knob_lock.synchronize { @snapshots[name] = values.freeze }
+            put_snapshot(name, values.freeze)
           }
         end
 
@@ -1507,10 +1511,12 @@ module MB
           Knobs.walk == :check ? check_awake_knobs : list_awake_knobs(Knobs.walk == :all)
           list = @awake_knobs
           list.each { |k| k.catch_up_cables(frame) } # (before any reads this span)
+          order_wires if Container::Run.enabled
+          run_held(frame, count) if Container::Run.enabled
           i = 0
           while i < list.length
             k = list[i]
-            k.begin_span(frame, count)
+            k.begin_span(frame, count) unless waits?(k)
             # (a knob woken by what this one reads begins too if its turn is
             # still to come)
             list_woken_knobs unless @woken_knobs.empty?

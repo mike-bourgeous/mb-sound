@@ -32,7 +32,7 @@ module MB
         # The master effects around a change: the chain's block (nil for
         # bypass or a preset alone), mastering preset (nil for none), and
         # description.
-        MasterState = Struct.new(:block, :description, :preset, keyword_init: true)
+        MasterState = Struct.new(:block, :description, :preset, :sound, :builds, keyword_init: true)
 
         # Every mute and solo flag around a change to all of them (subject
         # :strip, e.g. `solo` with no names).
@@ -187,6 +187,18 @@ module MB
             push_step(label, group.changes, group.extras, cancelled: group.cancelled.empty? ? nil : group.cancelled)
           end
           @arrangement&.sync_arms # (arm states follow the monitors' players; see Arrangement::Arm)
+          [value, group.changes]
+        end
+
+        # Runs the block as #command does, but keeps no undo step (a deck's
+        # slides: Stage::Show).  Returns [the block's value, the changes].
+        def unkept_command
+          group = Session.context&.command
+          return [yield, group.changes] if group && group.session.equal?(self)
+
+          group = CommandGroup.new(self)
+          value = Session.with_context_fields(command: group) { yield.tap { @arrangement&.sync_copies } }
+          @arrangement&.sync_arms
           [value, group.changes]
         end
 
@@ -466,12 +478,12 @@ module MB
         end
 
         # True if +step+ changes knobs and their cables and nothing else
-        # (turns, `wire` lines, and their undos; no Set-level extras but an
+        # (turns, `wire` and `snap` lines, and their undos; no Set-level extras but an
         # amount's, no cancelled changes of other commands): #revert_step
         # lands it at once by default.
         def knob_step?(step)
           !step.changes.empty? && step.extras.all? { |participant, before, after| amount_extra?(participant, before, after) } &&
-            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
+            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) || snap_change?(c) }
         end
 
         # True for what a `wire` or `unwire` line notes of its amount's knob:

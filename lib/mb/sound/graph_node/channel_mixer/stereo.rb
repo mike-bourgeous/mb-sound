@@ -157,6 +157,16 @@ module MB
           def gains_for
             [Array.new(inputs.length, 1.0 / inputs.length)]
           end
+
+          # For Session::Carry, when this goes on for +old+, a mean of another
+          # number of channels: the taps of a multitap that went on start as
+          # loud as they were there.
+          def carry_from(old)
+            level = inputs.length.to_f / old.inputs.length
+            return if level == 1
+
+            inputs.each { |i| (t = GraphNode.climb_tee_tree(i)).is_a?(MultitapDelay) && t.carry_level = level }
+          end
         end
       end
     end
