@@ -915,8 +915,9 @@ module MB
         # True for a node that several voices of +synth+ read (kept for the
         # synth asked about last: its lanes are asked one after another).
         def voices_share?(synth, node)
-          @sharing = [synth, @session.between_voices(synth)] unless @sharing && @sharing[0].equal?(synth)
-          @sharing[1].key?(node)
+          sharing = @sharing
+          sharing = @sharing = [synth, @session.between_voices(synth)] unless sharing && sharing[0].equal?(synth)
+          sharing[1].key?(node)
         end
         private :voices_share?
 

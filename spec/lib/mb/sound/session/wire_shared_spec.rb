@@ -239,6 +239,20 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     late, = played(code, -> { wire :cut, :gate, 1.oct }, notes: held, before: 100, blocks: 200)
     early, = played(code, -> { wire :cut, :gate, 1.oct }, notes: held, blocks: 300)
     expect((late[-12800..] - early[-12800..]).abs.max).to be < 2e-3
+    # (one voice keeps its held note another way)
+    mono = ->(c) { AFTER['one voice'][0].(c, MB::Sound.knob(:cut)) }
+    { [[0r, 1r, 48, 0.9]] => 100, held => 100 }.each do |notes, before|
+      _, s = played(mono, -> { wire :cut, :gate, 1.oct }, notes: notes, before: before, blocks: 30)
+      expect(s.knob_named(:cut).cables[0].lanes[0].map.source_node.value).to be_within(0.01).of(1.0)
+      from_start, = played(mono, -> { wire :cut, :gate, 1.oct }, notes: notes, blocks: 450)
+      typed, = played(mono, -> { wire :cut, :gate, 1.oct }, notes: notes, before: before, blocks: 350)
+      expect((typed[-25600..] - from_start[-25600..]).abs.max).to be < 2e-3 # (past the notes' ends)
+    end
+    # (a key still down whose voice was taken)
+    stolen = [[0r, 1r, 48, 0.9], [1/16r, 1/8r, 55, 0.4], [1/8r, 1/16r, 60, 0.4], [3/16r, 1/16r, 64, 0.4]]
+    two = ->(c) { c.synth(voices: 2, spares: 0, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(MB::Sound.knob(:cut)) }
+    ends = [0, 100].map { |b| played(two, -> { wire :cut, :gate, 1.oct }, notes: stolen, before: b, blocks: 160 - b)[1].knob_named(:cut).cables[0].lanes[0].map.source_node.value }
+    expect(ends).to match([be_within(0.01).of(1.0), be_within(0.01).of(1.0)])
     # (in a voice too)
     voice = ->(c) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw.lp4(MB::Sound.knob(:cut)) * v.amp_env } }
     _, s = played(voice, -> { wire :cut, :gate, 1.oct }, notes: held, before: 100, blocks: 30)

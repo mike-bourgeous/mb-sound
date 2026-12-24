@@ -405,10 +405,18 @@ module MB
 
         # The latest note of every voice (of lane +idx+ alone, if given) that
         # sounds, the one started last at the end: what a cable that lands now
-        # starts from (Notes::Newest#start_from).
+        # starts from (Notes::Newest#start_from).  Of all the voices, keys still
+        # down whose voice another note took come first.
         def notes_now(idx = nil)
           list = idx ? [@voice_states[idx]] : @voice_states
-          list.select { |v| v.note && v.on_seq && v.active? }.sort_by(&:on_seq).map { |v| NoteNow.new(channel: v.channel, note: v.note, velocity: v.velocity.to_f, held: v.slots.length) }
+          list = list.select { |v| v.note && v.on_seq && v.active? }.sort_by(&:on_seq)
+          # (one voice keeps no slots, only which note it plays)
+          held = ->(v) { mono? || idx ? (v.state == :sounding ? [v.slots.length, 1].max : 0) : @held[v.key].to_a.length }
+          now = list.map { |v| NoteNow.new(channel: v.channel, note: v.note, velocity: v.velocity.to_f, held: held.(v)) }
+          return now if mono? || idx
+
+          heard = list.to_h { |v| [v.key, true] }
+          @held.filter_map { |(channel, note), slots| NoteNow.new(channel: channel, note: note, velocity: 0.0, held: slots.length) unless slots.empty? || heard.key?([channel, note]) } + now
         end
 
         # The input Stream.

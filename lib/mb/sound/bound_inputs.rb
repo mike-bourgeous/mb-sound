@@ -26,27 +26,31 @@ module MB
           @names = names.dup
           @there = there
           @open = open
+          @stopped = false
         end
 
         # Looks once: true while something is left to wait for.
         def poll
-          return false if @session.closed?
+          return false if @stopped || @session.closed?
 
           left = @names & BoundInputs.unread(@session)
           left -= left.select { |n| @there.(n) && @open.(n) }
-          @names &= left # (none once stopped)
-          !@names.empty?
+          @names = left
+          !left.empty?
         end
 
-        # With +now+ it looks at once, and then every WATCH seconds.
+        # With +now+ it looks at once, calls the block with what isn't there,
+        # and then looks every WATCH seconds.
         def start(now: false)
           @thread = Thread.new do
             Thread.current.name = 'bound inputs'
             Thread.current.report_on_exception = false
             loop do
               sleep WATCH unless now
+              left = poll
+              yield @names if now && left
               now = false
-              break unless poll
+              break unless left
             rescue StandardError
               nil # (it looks again)
             end
@@ -56,7 +60,7 @@ module MB
 
         # (not waited for: a scheduled `preset` runs on the render thread)
         def stop
-          @names = []
+          @stopped = true
           self
         end
       end
@@ -91,12 +95,18 @@ module MB
         wait_for_bound_inputs(session, missing) unless missing.empty?
         parts = []
         parts << "opened #{bound_input_names(opened)}" unless opened.empty?
-        parts << "#{bound_input_names(missing)} #{missing.length == 1 ? "isn't" : "aren't"} here yet and will be opened when #{missing.length == 1 ? 'it is' : 'they are'}" unless missing.empty?
+        parts << missing_inputs_text(missing) unless missing.empty?
         Internal.console_puts("MIDI for the set's knobs: #{parts.join('; ')}") unless parts.empty?
       end
 
       def wait_for_bound_inputs(session, names, now: false)
-        @bound_inputs_waiting = Waiting.new(session, names, there: method(:midi_source_there?), open: ->(n) { open_late_input(session, n) }).start(now: now)
+        @bound_inputs_waiting = Waiting.new(session, names, there: method(:midi_source_there?), open: ->(n) { open_late_input(session, n) }).start(now: now) { |left|
+          Internal.console_puts("MIDI for the set's knobs: #{missing_inputs_text(left)}")
+        }
+      end
+
+      def missing_inputs_text(names)
+        "#{bound_input_names(names)} #{names.length == 1 ? "isn't" : "aren't"} here yet and will be opened when #{names.length == 1 ? 'it is' : 'they are'}"
       end
 
       # True for the live console's own session, playing on a device.
@@ -137,7 +147,7 @@ module MB
         Internal.console_puts("MIDI for the set's knobs: opened #{bound_input_names([name])}")
         true
       rescue StandardError
-        false # (it looks again)
+        name.nil? # (it looks again; not for the default input, which no device's coming brings)
       end
     end
   end
