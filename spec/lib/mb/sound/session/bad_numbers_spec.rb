@@ -56,6 +56,19 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
     end
   end
 
+  # (1 Hz and quality 1e-10 for them, until nan-guard-1, was a peak of 500
+  # here and no message)
+  it 'names a track whose filter has bad settings, silent for those blocks and never louder' do
+    in_session do
+      m = 3.hz.sine**1.5
+      MB::Sound.bg(:a, 110.hz.saw.at(0.1).filter(:highpass, cutoff: m * 2000 + 100, quality: m * 3 + 1))
+      peaks = nil
+      one_warning('Player :a makes numbers.*`x \*\* 1.5`') { peaks = mix(375).map { |b| b.abs.max } }
+      expect(peaks.max).to be_between(0.05, 0.5)
+      expect(peaks.count(0)).to be_between(150, 225) # (half of them)
+    end
+  end
+
   it 'names a bus and the master' do
     in_session do
       MB::Sound.bus(:verb) { |i| i**1.5 }

@@ -1,3 +1,5 @@
+require_relative '../../../support/graph_sweep'
+
 RSpec.describe(MB::Sound::Finite) do
   nan = Float::NAN
   inf = Float::INFINITY
@@ -43,5 +45,24 @@ RSpec.describe(MB::Sound::Finite) do
     rest = Numo::SFloat.hstack(Array.new(26) { graph.sample(800).dup }.last(17))
     expect(rest.isfinite.all?).to eq(true)
     expect(rest.abs.max).to be > 0.05
+  end
+
+  # (the loop's pitch track measures the filter with the same settings)
+  it 'lets a feedback loop go on after a bad cutoff and quality in it, C and Ruby pitch tracks alike' do
+    run = ->(kernel, value) do
+      MB::Sound::Kernels.set(loop_pitch: kernel)
+      bad = ->(ok) { ok.constant + GraphSweep::BadNumber.new(value, at: 900) }
+      fc = bad.(1000)
+      q = bad.(1)
+      graph = 110.hz.saw.at(0.2).feedback(compensate: :pitch, sustain: true) { |fb, i| (i + fb * 0.8).filter(:lowpass, cutoff: fc, quality: q).delay(240.samples, smoothing: false) }
+      Array.new(8) { graph.sample(800).dup }
+    ensure
+      MB::Sound::Kernels.set(loop_pitch: :c)
+    end
+    clean = run.(:c, 0.0)
+    out = run.(:c, nan)
+    expect(out).to all(satisfy { |b| b.isfinite.all? && b.abs.max < 0.4 })
+    expect(out.last.abs.max).to be_within(0.05).of(clean.last.abs.max)
+    expect(run.(:ruby, nan)).to eq(out)
   end
 end

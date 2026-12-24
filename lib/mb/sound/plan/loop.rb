@@ -1198,10 +1198,17 @@ module MB
             @uneven_filters = uneven
           end
 
+          # +v+, or +lo+ if below it or NaN: the pitch track measures a bad
+          # number's filter at the lowest setting, so its state stays finite
+          # (Filter::SVF.coefficients passes a NaN on).
+          def at_least(v, lo)
+            v >= lo ? v : lo
+          end
+
           # An SVF's response at +w+ for a type id, cutoff, quality, and gain
           # (as #svf_point, without the cache).
           def svf_response(type_id, fc, q, gain, rate, w)
-            g, k, _, m0, m1, m2 = Filter::SVF.coefficients(type_id, fc, q, gain, rate)
+            g, k, _, m0, m1, m2 = Filter::SVF.coefficients(type_id, at_least(fc, Filter::SVF::MIN_CUTOFF), at_least(q, Filter::SVF::MIN_QUALITY), at_least(gain, Filter::SVF::MIN_GAIN), rate)
             si = Math.tan(w * 0.5) / g
             nr = m2; ni = m1 * si
             dr = 1.0 - si * si; di = k * si
@@ -1293,7 +1300,8 @@ module MB
             c = (@svf_coefs ||= {}.compare_by_identity)[op]
             unless c && c[0] == fc && c[1] == q && c[2] == gain
               f = op.filter
-              c = [fc, q, gain, *Filter::SVF.coefficients(f.instance_variable_get(:@type_id), fc, q, gain, f.sample_rate.to_f)]
+              c = [fc, q, gain, *Filter::SVF.coefficients(f.instance_variable_get(:@type_id), at_least(fc, Filter::SVF::MIN_CUTOFF), at_least(q, Filter::SVF::MIN_QUALITY),
+                at_least(gain, Filter::SVF::MIN_GAIN), f.sample_rate.to_f)]
               @svf_coefs[op] = c
             end
             g = c[3]; k = c[4]; m0 = c[6]; m1 = c[7]; m2 = c[8]

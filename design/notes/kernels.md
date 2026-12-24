@@ -74,6 +74,7 @@ A NaN or an infinity in a node's input must not stay in the node.  A kernel take
 
 - Smoothers start again settled on their input (a cutoff gliding up from 0 would be a second accident).
 - A loop writes 0 to its delay line in place of a bad number (`mb_finitef`), which would come around again: `FastLoop`'s rings and histories, `FastDelay.network`, the reverb's lines.
+- A NaN (or -Infinity) in an SVF's or filter bank's cutoff, quality, or gain comes out as NaN (`mb_svf_at_least`), so the track is silent for the block and named; clamped to the lowest settings instead (1 Hz, quality 1e-10), it turned the energy in the filter's states into a peak of 2700.  Biquads and four-poles read a NaN cutoff as 1 Hz (a biquad then peaks up to 5 times its usual level at quality 0.9, a four-pole no louder than before), and a loop's pitch track measures a bad SVF at its lowest settings, since its own state is carried.
 - The SVF, four-poles, phasers, and frequency shifters also flush such states on their 800-sample grid (filters.md, "Denormal flushing"), within a buffer.
 - Nodes whose Ruby arithmetic raises on such a number (`Float#floor`, a table index) read their input through `Finite.clean`: `SpeakerCone`, `SignalEvents::Detector`, the four-pole's tuning tables.
 - A mirror that runs a loop one sample at a time (`Plan::Loop`'s) lets go of a bad number a sample later instead of at the next buffer, so `:check` mode can report a mismatch there after one.
