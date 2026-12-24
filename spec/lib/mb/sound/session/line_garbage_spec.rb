@@ -85,6 +85,42 @@ RSpec.describe('What a typed line builds', :aggregate_failures) do
       end
     end
 
+    # (the review: what a build reads beside the changes issued since)
+    it 'builds it again where an effect of his own may read something else by then' do
+      cut = 4000
+      fx = ->(g) { g.lp4(cut) }
+      within(session) do
+        MB::Sound.track(:x, line, MB::Sound::L.inst.init, fx: fx)
+        expect(session.arrangement.instance_variable_get(:@kept_builds)).to eq({})
+        MB::Sound.untrack(:x)
+        MB::Sound.track(:x, line, MB::Sound::L.inst.init, fx: MB::Sound::L.fx.hall)
+        expect(session.arrangement.instance_variable_get(:@kept_builds).keys).to eq([:x])
+        MB::Sound.untrack(:x)
+        expect(session.arrangement.instance_variable_get(:@kept_builds)).to eq({})
+      end
+    end
+
+    it 'builds it again after a tempo that was on its way, a knob set by hand, or an edited file' do
+      taken = lambda { |before: -> {}, &between|
+        s = new_session
+        within(s) do
+          before.call
+          MB::Sound.track(:x, line, MB::Sound::L.inst.init)
+          tr = s.arrangement.tracks[:x]
+          between.call(s)
+          !!s.arrangement.send(:take_kept_build, tr, tr.clip)
+        ensure
+          s.close
+        end
+      }
+      expect(taken.call { |s| 3.times { s.process_buffer } }).to eq(true)
+      expect(taken.call(before: -> { MB::Sound.bg(:hum, 50.hz.at(0.1)); MB::Sound::Session.current.process_buffer; MB::Sound.tempo(60, on: 1) }) { |s| 500.times { s.process_buffer } }).to eq(false)
+      expect(taken.call { |s| s.knob_named(:'x/sync').set(1.0, frame: 0) }).to eq(false)
+      file = MB::Sound::L.inst.init.location
+      stat = File.stat(file)
+      expect(taken.call { |_| allow(File).to receive(:stat).with(file).and_return(double(mtime: stat.mtime + 1, size: stat.size)) }).to eq(false)
+    end
+
     it 'builds it again for another clip' do
       other = clip(MB::Sound::G2)
       sound, rng, builds = play(MB::Sound::L.inst.rain, on: other)

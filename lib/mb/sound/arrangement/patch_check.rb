@@ -303,11 +303,26 @@ module MB
           cb
         end
 
+        # True if the build of library instrument +entry+ through effect chain
+        # +fx+ can be kept for a later line: it reads only what #kept_stamp
+        # has.  A block of the user's (an effect's, an instrument file's of
+        # their own) may read anything, a variable changed between the lines.
+        def keepable?(entry, fx)
+          [entry, *fx].all? { |e| e.is_a?(Library::Entry) && e.shelf.shipped? }
+        end
+
         # What a build of track +name+ depends on beside its patch, clip, and
-        # seeds: every change issued to the Session, and what isn't one.
+        # seeds: every change issued to the Session, what those issued before
+        # change as they land (tempo, meter, key), what isn't a change, and the
+        # instrument's file.
         def kept_stamp(name)
           t = @session.tuning
-          [@session.journal.last_seq, build_values(name), keys_of(name), @session.sample_rate, @session.buffer_size, @session.ring || GraphNode::Mixer.ring_mode, t.note, t.frequency, Library.generation]
+          tr = @session.transport
+          knobs = build_knobs_of(name).to_h { |n| [n, @session.knob_named(n)&.build_value] }
+          file = InstrumentPatch.entry_of(tracks[name]&.patch)&.location
+          file = File.file?(file) ? File.stat(file).then { |st| [st.mtime, st.size] } : nil if file
+          [@session.journal.last_seq, knobs, keys_of(name), tr.bpm, tr.bar_length, tr.key, @session.sample_rate, @session.buffer_size,
+           @session.ring || GraphNode::Mixer.ring_mode, t.note, t.frequency, Library.generation, file]
         end
         private :kept_stamp
 
