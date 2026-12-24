@@ -192,6 +192,17 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(values.flat_map(&:first).minmax).to all(be_between(-1, 1))
     end
 
+    it 'swings gently with :chorus and wide with :seasick, and keeps :lofi\'s wobble (reverb-swap-1)' do
+      m = described_class::MODULATION
+      expect(m[:chorus]).to include(depth: 0.0004, rate: 1.5)
+      expect(m[:seasick]).to include(depth: 0.015, rate: 0.6)
+      lofi = ->(**o) { SpecBuffers.join(Array.new(20) { |i| (@r = 220.hz.at(0.3).reverb(:lofi, **o)) if i == 0; @r.sample(800).dup }) }
+      expect(lofi.()).to eq(lofi.(mod: { depth: 0.002, rate: 1.5, shape: :sine, spread: 0.2 }, low_cut: true))
+      # (a depth knob on :seasick reaches the preset's own depth)
+      expect(0.constant.reverb(:room, mod: { preset: :seasick, depth: 0.015.constant }).network.config[:fdn_capacity])
+        .to eq(0.constant.reverb(:room, mod: :seasick).network.config[:fdn_capacity])
+    end
+
     it 'accepts presets, depths, Hashes, and nodes' do
       expect(0.constant.reverb(:room, mod: true).parameters[:modulation][:shape]).to eq(:smooth)
       expect(0.constant.reverb(:room, mod: 2.ms).network.kernel_config[:fdn_capacity].min).to be > 96
