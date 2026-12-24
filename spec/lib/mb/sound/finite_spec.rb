@@ -74,4 +74,26 @@ RSpec.describe(MB::Sound::Finite) do
     expect(out.last.abs.max).to be_within(0.05).of(clean.last.abs.max)
     expect(run.(:ruby, nan)).to eq(out)
   end
+
+  # (a complex tone with one bad frequency, and any soft-synced tone with one
+  # bad ratio, stayed NaN for good; check mode compares C and the mirrors)
+  {
+    'fm' => [0, ->(t, m) { t.fm(m) }],
+    'pm' => [0, ->(t, m) { t.pm(m) }],
+    'sync' => [2, ->(t, m) { t.sync(ratio: m) }],
+    'softsync' => [2, ->(t, m) { t.softsync(ratio: m) }],
+  }.each do |name, (value, build)|
+    it "lets any wave go on after a bad number in its #{name}, C and Ruby alike" do
+      %i[sine saw square triangle complex_sine complex_saw complex_square complex_triangle].each do |wave|
+        [nan, inf, -inf].each do |bad|
+          MB::Sound.kernels = :check
+          graph = build.call(220.hz.send(wave), value.constant + GraphSweep::BadNumber.new(bad, at: 100))
+          blocks = Array.new(3) { graph.sample(400).dup }
+          expect(blocks[1..]).to all(satisfy { |b| b.isfinite.all? && b.abs.max > 0.1 }), "#{wave} #{bad}"
+        ensure
+          MB::Sound.kernels = :c
+        end
+      end
+    end
+  end
 end

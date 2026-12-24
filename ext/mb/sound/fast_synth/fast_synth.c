@@ -322,7 +322,7 @@ static void blit_start(enum blit_shape shape, double theta, double h, double del
 {
 	*yre = *yim = *gre = *gim = 0;
 
-	long top = (long)ceil(h);
+	long top = h > 0 ? (long)ceil(h) : 0; // (NaN: none)
 	for (long k = 1; k <= top; k++) {
 		double w = blit_weight((double)k, h);
 		if (w == 0) {
@@ -396,7 +396,10 @@ static VALUE ruby_blit(VALUE self, VALUE buffer, VALUE shape_v, VALUE frequency,
 	double gim = NUM2DBL(rb_ary_entry(blit_state, 3));
 	double prev_p = NUM2DBL(rb_ary_entry(blit_state, 4));
 	double prev_inc = NUM2DBL(rb_ary_entry(blit_state, 5));
-	_Bool primed = NUM2INT(rb_ary_entry(blit_state, 6)) != 0;
+	// (after a bad number, see mb_finite: again from the steady state, with
+	// no transient)
+	_Bool primed = NUM2INT(rb_ary_entry(blit_state, 6)) != 0 && isfinite(yre) && isfinite(yim) && isfinite(gre) && isfinite(gim) &&
+		isfinite(prev_p) && isfinite(prev_inc);
 
 	if (!RTEST(rb_obj_is_kind_of(buffer, numo_cSComplex)) || RNARRAY_NDIM(buffer) != 1 || !RTEST(nary_check_contiguous(buffer))) {
 		rb_raise(rb_eArgError, "Buffer must be a contiguous 1D SComplex NArray");
@@ -716,9 +719,8 @@ static inline void sync_sine_lookup(const struct sync_sine *sn, double g, double
 {
 	double gr = fabs(g) * SYNC_SINE_ROWS_PER_CYCLE;
 	double x = t * sn->os;
-	if (gr >= (double)(sn->rows - 1) || x < 0 || x >= (double)(sn->taps * sn->os)) {
-		*re = 0.0;
-		*im = 0.0;
+	if (!(gr < (double)(sn->rows - 1) && x >= 0 && x < (double)(sn->taps * sn->os))) {
+		*re = *im = isnan(gr + x) ? NAN : 0.0; // (a bad frequency has no row)
 		return;
 	}
 
@@ -907,8 +909,8 @@ static VALUE ruby_oscillate_sync(int argc, VALUE *argv, VALUE self)
 	if (RARRAY_LEN(sync_state) != 5) {
 		rb_raise(rb_eArgError, "Sync state must have five elements");
 	}
-	double p = NUM2DBL(rb_ary_entry(sync_state, 0));
-	double prev_inc = NUM2DBL(rb_ary_entry(sync_state, 1));
+	double p = mb_finite_entry(sync_state, 0);
+	double prev_inc = mb_finite_entry(sync_state, 1);
 	double dir = NUM2DBL(rb_ary_entry(sync_state, 2));
 	size_t pos = NUM2SIZET(rb_ary_entry(sync_state, 3));
 	_Bool primed = NUM2INT(rb_ary_entry(sync_state, 4)) != 0;
@@ -917,6 +919,7 @@ static VALUE ruby_oscillate_sync(int argc, VALUE *argv, VALUE self)
 		rb_raise(rb_eArgError, "Ring must be a contiguous DFloat of taps elements");
 	}
 	double *acc = (double *)(nary_get_pointer_for_write(ring) + nary_get_offset(ring));
+	mb_finite_state(acc, taps);
 	pos %= taps;
 
 	size_t table_len = taps * os + 1;

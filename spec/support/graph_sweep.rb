@@ -1194,14 +1194,18 @@ module GraphSweep
   }.freeze
 
   # Graphs only the bad-number run needs, for classes that the factories
-  # play from notes alone: envelopes with moving times and levels, and
-  # voices that make a bad number each.
+  # play from notes alone (envelopes with moving times and levels, and
+  # voices that make a bad number each), and for tones with a bad pitch
+  # whose kernels carry more than a phase.
   BAD_FACTORIES = [
     ['bad: envelope times and levels', ->(c) { c.s.adsr(c.mod(0.001, 0.01), c.mod(0.001, 0.02), c.mod(0.2, 0.8), c.mod(0.001, 0.01), gate: c.notes.gate) * c.sig }],
     ['bad: synth voices', ->(c) {
       c.clip.synth(voices: 2) { |v| (c.sig(220) + v.hz.saw).lp4(c.mod(300, 2000)).softclip * v.amp_env(0.001, 0.01, 0.5, 0.01) } +
         c.clip.synth(voices: 2) { |v| (v.hz.saw * v.env(c.mod(0.001, 0.01), 0.01, 0.5, 0.01) * c.sig(55)).pan(0.3) }.mixdown
     }],
+    ['bad: complex tones with a moving pitch', ->(c) { %i[complex_saw complex_square complex_triangle].map { |w| 220.hz.send(w).fm(c.mod(-20, 20)).real }.sum }],
+    ['bad: soft sync with a moving pitch and ratio', ->(c) { 200.hz.sine.fm(c.mod(-20, 20)).softsync(ratio: c.mod(1.2, 3)) + 150.hz.saw.softsync(ratio: c.mod(1.2, 3)) }],
+    ['bad: a soft-synced wavetable', ->(c) { 200.hz.wavetable(MB::Sound::Wavetable[:basic], scan: c.mod(0, 1)).softsync(ratio: c.mod(1.2, 3)) }],
   ].freeze
 
   # Every graph of the bad-number run.

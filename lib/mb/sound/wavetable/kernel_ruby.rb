@@ -716,11 +716,11 @@ module MB
           remove_dc &&= warped
           spectra = spec[15]
           et = bl ? [BandLimit.sine_flat(sine_table), sine_table.shape[0], sine_table.shape[1], os, taps, m1] : nil
-          acc = ring.to_a
+          acc = Finite.state!(ring.to_a)
 
           p, prev_inc, dir, pos, primed = sync_state
-          p = p.to_f
-          prev_inc = prev_inc.to_f
+          p = Finite.value(p.to_f)
+          prev_inc = Finite.value(prev_inc.to_f)
           dir = dir.to_f
           pos %= taps
           primed = primed != 0
@@ -1052,7 +1052,7 @@ module MB
 
         def store(out, values)
           if out.is_a?(Numo::SComplex) || out.is_a?(Numo::DComplex)
-            out[true] = values.map { |v| v.is_a?(Complex) ? v : Complex(v, 0) }
+            out[true] = values.map { |v| v.is_a?(Complex) ? v : Complex(v, v.nan? ? v : 0) }
           else
             out[true] = values.map { |v| v.is_a?(Complex) ? v.real : v }
           end
