@@ -1014,8 +1014,10 @@ module MB
         doc = GraphIO.parse(path)
         if doc.kind == :set
           raise ArgumentError, "a set takes no inputs (got #{inputs_and_params.keys.join(', ')})" unless inputs_and_params.empty?
-          doc = GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks)
+          # (what its bindings need is said once: #open_bound_inputs)
+          doc = Internal.with_local(:mb_sound_loading_set, true) { GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks) }
           puts GraphIO.loaded_set_line(doc)
+          open_bound_inputs(doc.session)
           return doc
         end
         if doc.rack?
