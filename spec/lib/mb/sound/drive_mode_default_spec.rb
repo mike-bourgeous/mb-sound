@@ -331,6 +331,27 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       end
     end
 
+    # (a stereo or unison input has a filter for each channel, all of one call)
+    it 'keeps the mode of a filter made by type on one channel, two, and a unison over three saves' do
+      filters = ['filter(:lp4, cutoff: 900, resonance: 0.6)', 'filter(:lowpass, cutoff: 900, slope: 24, quality: 4)']
+      inputs = { 'v.hz.saw' => 'filter', 'stereo(v.hz.saw, v.hz.square)' => 'lp4', 'v.hz.saw.stereo' => 'lp4', 'v.hz.saw.unison(3, detune: 0.2, spread: 0.8)' => 'lp4' }
+      saved = ->(text) {
+        s = session
+        MB::Sound::Session.with_context(session: s) { io.load(text, session: s); MB::Sound.go(:a, at: :now) }
+        sound = Array.new(8) { s.process_buffer.map { |c| Numo::SFloat.cast(c).dup } }.flatten.then { |l| Numo::SFloat.hstack(l) }
+        [sound, io.dump(s.arrangement, name: 's')]
+      }
+      inputs.to_a.product(filters).each do |(input, word), call|
+        track = "track(:lead) { |clip| clip.synth(voices: 1, seed: 5) { |v| #{input}.#{call} * v.amp_env } }"
+        text = set(37, track, knob: "knob :\"lead/#{word}/drive\", (0.0..16.0).at(6.0)")
+        outs = Array.new(4) { saved.(text).then { |sound, t| text = t; sound } }
+        expect(outs[0].abs.max).to be > 0.01
+        expect(outs.map { |o| (o - outs[0]).abs.max }).to all(be < 1e-6), "#{input}.#{call}"
+        expect(text).to match(/^knob .*drive_mode", :input/)
+        expect((saved.(text.gsub(/^knob .*drive_mode".*\n/, ''))[0] - outs[0]).abs.max).to be > 0.01 # (the mode is heard)
+      end
+    end
+
     it 'keeps the drive of a library sound on an old set\'s track before the filter' do
       knob = 'knob :"lead/filter/drive", (0.0..16.0).at(6.0)'
       seen, old, s = launched(set(37, 'track :lead, L.inst.init', knob: knob))

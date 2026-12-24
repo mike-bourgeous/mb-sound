@@ -123,6 +123,11 @@ module MB
         # .note_implied_drive_mode).
         attr_accessor :implied_drive_mode
 
+        # True where the call that made this filter (`filter(:lp4)`) can't
+        # print its implied drive mode, so a set says it in a knob line
+        # (Recipe.note_implied_drive_mode).
+        attr_accessor :unsaid_drive_mode
+
         # The MB::Sound::Filter::FourPole holding the state and options (not
         # +filter+, which is the DSL method that adds another filter).
         def kernel_filter = @filter
@@ -168,6 +173,7 @@ module MB
           @filter.resonance = @resonance if @resonance.is_a?(Numeric)
 
           @implied_drive_mode = nil
+          @unsaid_drive_mode = false
           @last = {}
           @buf = nil
           @node_type_name = filter.mode.to_s

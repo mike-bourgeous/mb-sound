@@ -1062,7 +1062,7 @@ module MB
           c = k.cell&.container
           return false unless c && k.name.end_with?('/drive_mode') && @arrangement.tracks.key?(c.name)
           c.entries.each_value.any? { |e|
-            e.knob.equal?(k) && e.nodes.any? { |n, _| n.is_a?(GraphNode::FourPole) && n.implied_drive_mode && GraphNode::Recipe.record_of(n)&.call&.name == :filter }
+            e.knob.equal?(k) && e.nodes.any? { |n, _| n.is_a?(GraphNode::FourPole) && n.unsaid_drive_mode }
           }
         end
 
