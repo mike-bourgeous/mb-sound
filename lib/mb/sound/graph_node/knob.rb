@@ -1255,21 +1255,36 @@ module MB
 
           @delivered = v
           x = delivered_value(v)
-          list = @lock.synchronize { @deliveries.keys.zip(@deliveries.values) }
+          # (node, name, node, name, ...: a moving knob comes here every block)
+          list = []
+          @lock.synchronize { @deliveries.each { |node, name| list << node << name } }
           list = in_pace(list, moving)
           refused = false
-          list.each { |node, name| refused = true if takes_list?(node, name) && !deliver_one(node, name, x) }
+          i = 0
+          while i < list.length
+            node = list[i]
+            name = list[i + 1]
+            i += 2
+            refused = true if takes_list?(node, name) && !deliver_one(node, name, x)
+          end
           return @taken = v unless refused
           put_back(@taken || @cell&.written)
         end
 
         # Those of +list+ (#deliver) that take a value on this block.
         private def in_pace(list, moving)
-          return list.tap { @paced_at = nil } if moving.nil?
-          due = list.reject { |node, name|
-            pace = node.respond_to?(:declared) ? node.declared[name]&.pace : nil
-            pace && @paced_at && moving - @paced_at < pace * @sample_rate
-          }
+          if moving.nil?
+            @paced_at = nil
+            return list
+          end
+          due = list
+          if @paced_at
+            due = []
+            list.each_slice(2) { |node, name|
+              pace = node.respond_to?(:declared) ? node.declared[name]&.pace : nil
+              due << node << name unless pace && moving - @paced_at < pace * @sample_rate
+            }
+          end
           # (one that waits has yet to take where the knob lands)
           due.length == list.length ? @paced_at = moving : @delivered = nil
           due
