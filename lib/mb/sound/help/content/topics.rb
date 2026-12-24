@@ -3196,6 +3196,15 @@ module MB
         draws a graph by rank: boxes from the inputs on the left to the node
         on the right, typed wires (audio solid, control dotted, notes
         dashed, feedback double), constants on their inputs.
+
+        `node.draw(waves: true)` draws it as modules that are plots: what
+        each puts out over a few periods of the note, all at the same
+        instants, a filter or shaper over what went in with its curve
+        below.  `.near(:lp4)` on it shows one box with its neighbors
+        (`.right` and `.left` step along the cables), `.lens(:lp4)` one
+        box large, `.strips` every module one above the other (for a
+        narrow terminal).  It listens to a second copy, never to what plays.  A
+        wave in red goes over full scale at the output.
       TEXT
       commands :plot, :spectrum, :spectrogram, :time_freq, :hist, :density, :mag_phase, :overlay, :overlay_chart, :table, :chart, :figure, :vis
       note :plotting
@@ -3204,6 +3213,12 @@ module MB
       end
       example 'a graph drawn by rank', sound: false do
         110.hz.saw.filter(:lowpass, cutoff: 3.hz.lfo.at(300..1200)).draw
+      end
+      example 'what goes into an FM and what comes out', sound: false do
+        110.hz.fm(220.hz.sine.at(500)).draw(waves: true)
+      end
+      example 'a softclip, large: in, curve, and out', sound: false do
+        110.hz.sine.at(4).softclip(0.25, 1).draw(waves: true).lens
       end
     end
 
@@ -3539,7 +3554,9 @@ module MB
         playhead.  The code pane (NAV c) shows the knob lines and the
         graph's Ruby; the render pane (NAV w) plays one note through a copy
         of the voice (a settled cycle, its spectrum, half a second of
-        envelope) after the knobs stop moving.  Small screens get fewer
+        envelope) after the knobs stop moving; `ui.show :wiring` adds a
+        pane with the voice as modules that are plots (its mode: arrows
+        step from box to box, Enter opens one large).  Small screens get fewer
         panes: the voice, its preview, and the console at 80x24.
 
         `ui.waves :live` (a prototype, off by default; `ui.waves :off`

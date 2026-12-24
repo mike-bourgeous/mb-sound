@@ -272,7 +272,7 @@ module MB
               pk = build_bound(session, track, binds)
               nodes[sel] = nodes[sel].with(params: Inspect.snapshot(n, entry[:extras][sel], entry[:shown][sel]), live: live_of(entry[:groups][sel]), binds: binds,
                                            param_knobs: pk.empty? ? nodes[sel].param_knobs : nodes[sel].param_knobs.merge(pk).freeze,
-                                           recipe_key: n.is_a?(Tone) ? (entry[:tone_keys] ||= {}).fetch(sel) { entry[:tone_keys][sel] = ToneCycle.key_of(n) } : nil)
+                                           recipe_key: (entry[:recipe_keys] ||= {}).fetch(sel) { entry[:recipe_keys][sel] = ToneCycle.key_of(n) })
               nodes[sel] = nodes[sel].with(masked: Inspect.masked_of(nodes, sel, n, clip: clip_of(session, track), knobs: session.knobs))
               nodes.freeze
             end

@@ -387,8 +387,27 @@ module MB
         #
         #     110.hz.saw.lp4(1200).draw
         #     110.hz.saw.lp4(1200).draw.save('lp4.txt')
-        def draw(**opts)
-          MB::Sound::Plot.graph(self, **opts)
+        #
+        # With +waves: true+ every box is a scope: what each module puts out
+        # over a few periods of the note, all at the same instants, shapers
+        # and filters with their curves (a Plot::Wiring::View, which can
+        # show one box with its neighbors or one box large).  The sound
+        # comes from a second copy, so this never touches what plays; a
+        # graph that can't be copied (a live input, a Ruby block) is drawn
+        # without waves, with a note saying why.
+        #
+        #     110.hz.fm(220.hz.sine.at(500)).draw(waves: true)
+        #     L.inst.house_bass.(seq(A1).n1).draw(waves: true).near(:lp4)
+        #     110.hz.sine.at(4).softclip(0.25, 1).draw(waves: true).lens
+        def draw(waves: false, **opts)
+          return MB::Sound::Plot.graph(self, **opts) unless waves
+
+          begin
+            MB::Sound::Plot::Wiring::View.new(MB::Sound::Plot.wiring(self, **opts.slice(:title, :max_boxes)))
+          rescue StandardError => e # (what a copy raises as it plays is this graph's, not the drawing's)
+            why = e.is_a?(MB::Sound::Plot::Wiring::CopyError) ? e.message : "#{e.class}: #{e.message.lines.first.to_s.strip}"
+            MB::Sound::Plot.graph(self, note: "(no waves: #{why})", **opts)
+          end
         end
       end
     end
