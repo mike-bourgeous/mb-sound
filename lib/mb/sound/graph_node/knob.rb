@@ -1536,7 +1536,7 @@ module MB
             seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last
             case seg
             when Hold then seg.value
-            when Ramp then seg.to if ramps && (ramps != :glide || seg.length <= (@spec.smooth.to_f * @sample_rate).round)
+            when Ramp then seg.to if ramps && (ramps != :glide || glide?(seg))
             end
           }
         end
@@ -1549,6 +1549,21 @@ module MB
         # #value alone would show them only once something plays.
         def latest_value = settled_value || value
 
+        # #latest_value, or where the knob's glide of a plain turn ends while it
+        # still glides there: the number it was given last.  An `over:` ramp
+        # is where it is, not where it ends.
+        def given_value
+          how, v = put_aside
+          return (how == :hold ? v : latest_value) if how
+
+          @lock.synchronize {
+            f = frame_to_come
+            seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last || @segment
+            return seg.to if seg.is_a?(Ramp) && glide?(seg)
+          }
+          latest_value
+        end
+
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
         def moves_after_next_frame?
@@ -1556,6 +1571,9 @@ module MB
 
           @lock.synchronize { f = frame_to_come; @pending.any? { |x| x.start > f } }
         end
+
+        # True for a Ramp no longer than the knob's own smoothing: a plain turn.
+        private def glide?(ramp) = ramp.length <= (@spec.smooth.to_f * @sample_rate).round
 
         # The next frame anything can read: a knob at rest doesn't count
         # frames (#resting?), so its Session's where that is later (a turn
