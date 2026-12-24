@@ -1221,7 +1221,7 @@ module MB
           return MB::Sound.live_error(e)
         end
         # (a knob's short name, :"bass/reso", is the knob's full name in the
-        # scene: Session::Knobs#full_knob_name)
+        # scene: Session::Lookup#full_knob_name)
         values = values.transform_keys { |k| (k.is_a?(Symbol) && @session.full_knob_name(k)) || k }
         # (a track's generator, L.gen.beat.techno or a clip it built, plays
         # with the track's knobs for its params, :"drums/energy", made if
@@ -2018,7 +2018,7 @@ module MB
       end
 
       # True if scene or section value +value+ for +name+ turns the
-      # primary control of +name+'s owner (Session::Knobs#control_name:
+      # primary control of +name+'s owner (Session::Lookup#control_name:
       # `pump: 0` is the trigger track :pump's on/off level) rather than
       # giving the track a clip: a number, or [number, over: ...].
       def control_value?(name, value)

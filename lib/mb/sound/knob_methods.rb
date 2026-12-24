@@ -441,7 +441,7 @@ module MB
       end
 
       # A knob name given to a command: a Symbol (a short alias of a knob's
-      # full name resolves to it; Session::Knobs#full_knob_name), or a knob.
+      # full name resolves to it; Session::Lookup#full_knob_name), or a knob.
       # { knob name => value } for `turn :track, param: value, ...` (a track
       # +name+, no +value+, Symbol +keys+ naming its knobs), or nil for
       # other turns.  Raises ArgumentError naming the track's knobs for a

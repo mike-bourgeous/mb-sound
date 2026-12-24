@@ -1257,7 +1257,7 @@ module MB
 
         # The paths of this container (relative: cells' paths, and the
         # cables' own paths, `filter/cutoff/env` of its amount) that +rest+
-        # is the ending of, at a segment (Session::Knobs#path_ending).
+        # is the ending of, at a segment (Session::Lookup#path_ending).
         def ending_paths(rest)
           found = route_paths.select { |p| p != rest && ends?(p, rest) }
           return own_paths(found) unless found.empty?
