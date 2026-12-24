@@ -87,10 +87,124 @@ RSpec.describe('set documents', :aggregate_failures) do
     text.sub(/saved: "[^"]*"/, '')
   end
 
+  # (a set with such a knob saved, and then didn't load)
+  it 'loads a knob whose range is two notes' do
+    s = session
+    doc = MB::Sound::GraphIO.load("graph 37, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    expect(doc).not_to be_nil
+    expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
+  end
+
+  # Every kind of knob a header line can print, as defined and turned to a
+  # number that isn't round: saved, loaded, and saved again.
+  describe 'a knob of any kind' do
+    n = MB::Sound
+    knobs = {
+      'notes' => [(n::C2..n::C4).at(200.hz), (n::Bb2..n::Gb4).at(200.hz), (n::Cs2..n::Fs4).at(n::A3), (n::C2..2000.hz).at(200.hz), [200.hz, { range: n::C2..n::C4 }]],
+      'Hz' => [(100.hz..8000.hz).at(1234.56789.hz), (0.1.hz..20.hz).at(Math::PI.hz)],
+      'dB' => [(-60.db..0.db).at(-12.db), (-60.db..6.db).at(-7.3.db), (-24.db..24.db).at(0.db), -12.db],
+      'tempo lengths' => [(1.n16..1.n4).at(1.n8), (1.n32..2.bars).at(3.n8), (1.n16..1.n4).at(1.n8.triplet), 1.n4],
+      'seconds' => [(1.ms..500.ms).at(20.ms)],
+      'intervals' => [(-1.oct..1.oct).at(0.5.oct), (0.oct..4.oct).at(1.7.oct), (-12.semitones..12.semitones).at(7.semitones)],
+      'plain numbers' => [0.2, 1.0 / 3, (0.0..1.0).at(0.1 + 0.2), [1e-7, { range: 0.0..1e-6 }], [123456789.123, { range: 0.0..1e9 }], [-0.5, { range: -1.0..1.0 }],
+                          [500.5, { range: 100..900 }], [100, { range: 100..900 }], [900, { range: 100..900 }]],
+      'whole steps' => [(0..1).at(0), (0..1).at(1), (1..8).at(3), [4, { range: 1..8 }]],
+      'options' => [[500, { range: 100..900, curve: :exp }], [0.3, { unit: 'x' }], [0.3, { step: 0.05 }], [0.3, { smooth: 0 }], [0.3, { smooth: 0.25 }],
+                    [0.3, { cc: 74 }], [0.3, { cc: 20, bits: 7 }], [0.3, { cc: [1, 33], takeover: :jump }], [0.3, { cc: { nrpn: 151 } }], [0.3, { cc: { rpn: 0 } }]],
+      'note arithmetic' => [(n::C2..n::C4.up(1.oct)).at(200.hz), (n::Note.new(36)..n::Note.new(60)).at(200.hz), (n::C4..n::Note.new(125)).at(300.hz), [20.hz, { range: n::Note.new('C-1')..n::C4 }],
+                            [200.hz, { range: n::Note.new('C2+20')..n::C4 }], (n::C2.transpose(0.5)..n::C4).at(n::C3), (n::C2..n::C4).at(n::C3.transpose(0.37)), [n::C3.up(1.oct), { range: n::C2..n::C6 }]],
+      'phases' => [(0.cycles..1.cycles).at(0.25.cycles), (0.radians..3.radians).at(1.radians), (-180.degrees..180.degrees).at(90.degrees)]
+    }
+
+    facts = ->(k) {
+      sp = k.spec
+      { range: [sp.range.begin, sp.range.end].map { |x| MB::Sound::Param.magnitude(x).to_f }, curve: sp.curve, unit: sp.unit, type: sp.param.type, step: sp.step, steps: k.steps?,
+        smooth: sp.smooth, takeover: sp.takeover, cc: k.cc, bits: k.bits }
+    }
+
+    define_method(:dump) { |s| within(s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'knobs') } }
+
+    same = ->(example, value, options, turned) {
+      example.instance_exec do
+        a, b = session, session
+        k = a.knob(:k, value, **(options || {}))
+        k.set(k.spec.value(turned), frame: a.frame, smooth: 0) if turned
+        a.process_buffer
+        text = dump(a)
+        line = text[/^knob :k.*/]
+        MB::Sound::GraphIO.load(text, session: b)
+        b.process_buffer
+        loaded = b.knob_named(:k)
+        expect(facts.(loaded)).to eq(facts.(k)), line
+        expect(loaded.latest_value).to be_within(1e-9 * [k.latest_value.abs, 1e-3].max).of(k.latest_value), line
+        expect(loaded.spec.value(0.3)).to be_within(1e-9 * [k.spec.value(0.3).abs, 1e-3].max).of(k.spec.value(0.3)), line
+        expect(dump(b)[/^knob :k.*/]).to eq(line)
+        [a, b].each(&:close)
+      end
+    }
+
+    knobs.each do |kind, list|
+      it "saves and loads the same: #{kind}" do
+        list.product([nil, 0.37]).each { |(value, options), turned| same.(self, value, options, turned) }
+      end
+    end
+
+    # (the knob goes up to an end its range leaves out, and saved itself out of
+    # its range there)
+    it 'saves and loads a knob on the end its range leaves out, as the range it has' do
+      [(0.degrees...360.degrees).at(0.degrees), (0.0...1.0).at(0.5), (0...8).at(3), (-60.db...0.db).at(-12.db), (-60.db...-7.3.db).at(-12.db), (n::C2...n::C4).at(n::C3), (n::C2...n::C4.up(1.oct)).at(n::C3),
+       (1.n16...1.n4).at(1.n8), (1.ms...500.ms).at(20.ms), (-1.oct...1.oct).at(0.oct)].each do |value|
+        same.(self, value, nil, 0.999)
+        a, b = session, session
+        k = a.knob(:k, value)
+        k.set(k.range.end, frame: a.frame, smooth: 0)
+        a.process_buffer
+        line = dump(a)[/^knob :k.*/]
+        MB::Sound::GraphIO.load(dump(a), session: b)
+        b.process_buffer
+        expect(b.knob_named(:k).latest_value).to eq(k.latest_value), line
+        expect(b.knob_named(:k).range).to eq(k.range), line
+        [a, b].each(&:close)
+      end
+    end
+
+    # A range of two random ends of each kind, at a random number in it.  (dB
+    # ends of 9 places at most: a number typed in dB is rounded to 9, and at an
+    # end with more of them it is outside its range; Param.retype.)
+    it 'saves and loads the same with random ends' do
+      r = Random.new(20261223)
+      note = -> { n::Note.new(r.rand(12..120) + [0, 0, r.rand.round(3)].sample(random: r)) }
+      ends = {
+        notes: note, named: -> { n.const_get("#{%w[C Cs D Eb E F Fs G Ab A Bb B].sample(random: r)}#{r.rand(0..8)}") }, up: -> { n::Note.new(r.rand(36..84)).up(r.rand(-12..12).semitones) },
+        hz: -> { (10**r.rand(-1.0..4.0)).hz }, db: -> { r.rand(-90.0..12.0).round(9).db }, lengths: -> { n::Sequence::Duration.new(Rational(r.rand(1..64), [3, 4, 16, 32, 48].sample(random: r))) },
+        seconds: -> { (10**r.rand(-3.0..1.0)).seconds }, intervals: -> { r.rand(-24.0..24.0).semitones }, numbers: -> { r.rand(-1e3..1e3) }, steps: -> { r.rand(-20..200) },
+        cycles: -> { r.rand(-2.0..2.0).cycles }, radians: -> { r.rand(-7.0..7.0).radians }, degrees: -> { r.rand(-360.0..360.0).degrees }
+      }
+      size = ->(x) { MB::Sound::Param.magnitude(x) }
+      ends.each_value do |make|
+        12.times do
+          lo, at, hi = [make.(), make.(), make.()].sort_by(&size)
+          range = Range.new(lo, hi, r.rand < 0.3)
+          same.(self, range.at(size.(at) < size.(hi) ? at : lo), nil, [nil, r.rand, 1.0].sample(random: r)) if size.(hi) > size.(lo)
+        end
+      end
+    end
+  end
+
   # knobs fixes 2: in a track's build sums are strips, and an offset added
   # after a strip's wires printed as `+ 0` (the writer read a Mixer's
   # constant), so re-saving night_bus and tunnel_vision lost `sig4 + 1` and
   # `lfo * 1.5 + 3.5`
+  # (a set with such a knob saved, and then didn't load)
+  it 'loads a knob whose range is two notes' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    doc = MB::Sound::GraphIO.load("graph 41, kind: :set\nknob :cut, (C2..C4).at(200.hz)\n", session: s)
+    expect(doc).not_to be_nil
+    expect(s.knob_named(:cut).spec.range.begin).to be_within(1e-9).of(MB::Sound::C2.frequency)
+  ensure
+    s&.close
+  end
+
   it 'saves an offset added or subtracted after a sum in a track' do
     s = session
     within(s) {

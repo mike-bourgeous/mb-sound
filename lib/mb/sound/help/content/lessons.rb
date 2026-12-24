@@ -470,8 +470,8 @@ module MB
 
       step 'Arm a track' do
         say <<~TEXT
-          An armed track plays your MIDI keyboard through its patch (a
-          monitor player named "l_keys/live") and is where recordings go.
+          An armed track's synth plays your MIDI keyboard, beside its clip
+          if it has one, and is where recordings go.
           Play a few notes once it is armed.
         TEXT
         type do

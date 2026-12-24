@@ -37,8 +37,40 @@ module MB
       class Smooth < Filter
         node_traits memory: :short
 
+        # Declared parameters (live knobs M5; read and written on the
+        # SampleWrapper around it, as Filter::SVF's are), once a block: a
+        # glide in progress goes on from where it is (Notes::Smoother#length=).
+        extend GraphNode::Declared::ClassMethods
+        param :length, -> { (0.0001.seconds..10.0.seconds).at(0.1.seconds) }, role: :time, clamp: false, deliver: true, place: 0, description: 'Time a step takes',
+          read: -> { GraphNode::DeclaredTime.read(@base_filter.length, @base_filter.sample_rate) }, write: ->(v) { @base_filter.length = GraphNode::DeclaredTime.write(v, @base_filter.length) }
+        option :curve, -> { MB::Sound::Curve.names }, role: :shape, description: "A step's shape", prepare: -> { MB::Sound::Curve.prepare_names },
+          read: -> { @base_filter.curve_name }, write: ->(c) { @base_filter.curve = c }
+        option :keep_up, [true, false], role: :shape, description: 'Lands on every step, or lags behind fast ones',
+          read: -> { @base_filter.keep_up unless @base_filter.curve || @base_filter.length.is_a?(Range) }, write: ->(v) { @base_filter.keep_up = v }
+        exempt :from, 'where the output starts: read once, before the first block'
+        exempt :reset, 'a signal of triggers, not a number'
+
         # The smoothing time as given (seconds, a Length, or a Range).
         attr_reader :length
+
+        # The curve's name, where the code gave one by name.
+        attr_reader :curve_name
+
+        # Another length, curve, or kernel, from the next block on.
+        def length=(length)
+          @smoother.length = @length = length unless length == @length
+        end
+
+        def curve=(name)
+          return if name == @curve_name
+          @curve_name = name
+          @smoother.change_kernel(curve: name)
+          @curve = @smoother.curve
+        end
+
+        def keep_up=(keep)
+          @smoother.change_kernel(damped: !keep) unless keep == keep_up
+        end
 
         # The step-response curve (an MB::Sound::Curve), or nil.
         attr_reader :curve
@@ -68,6 +100,7 @@ module MB
           @from = from&.to_f
           @smoother = MB::Sound::Notes::Smoother.new(length, sample_rate: sample_rate, curve: curve, damped: !keep_up)
           @curve = @smoother.curve
+          @curve_name = curve if curve.is_a?(Symbol)
           @smoother.plan_start(@from) if @from
         end
 

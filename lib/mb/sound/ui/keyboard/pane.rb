@@ -395,7 +395,7 @@ module MB
           # longest arm hint that fits (ARM_FORMS), else the armed tracks'
           # names.  True if it showed.
           def arm_hint(c, x, s)
-            armed = s.respond_to?(:armed) ? s.armed : nil
+            armed = played_tracks(s)
             if armed && !armed.empty?
               names = armed.length == 1 ? armed[0].to_s : armed.map(&:to_s).join(' ')
               return false if x + ARMED.length + names.length > c.w
@@ -464,9 +464,16 @@ module MB
             c.text(0, c.h - 1, "+#{notes.length - rows.length} more", :dim) if notes.length > rows.length && c.h > 2
           end
 
+          # The tracks the keys play and Enter captures into (Slow#keys_to),
+          # or nil.
+          def played_tracks(s)
+            return s.keys_to if s.respond_to?(:keys_to)
+            s.respond_to?(:armed) ? s.armed : nil
+          end
+
           # The armed tracks and what Enter does now.
           def armed(c, s)
-            armed = s&.armed || []
+            armed = played_tracks(s) || []
             if armed.empty?
               c.puts ['nothing armed: ', :dim], ['the default patch plays; ', :dim], ['arm :name', :key], [' to play a track', :dim]
               c.puts ['Enter: ', :dim], ['nothing to capture into', :dim]

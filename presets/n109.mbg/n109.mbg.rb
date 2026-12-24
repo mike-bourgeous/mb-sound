@@ -1,15 +1,15 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 46,
   name: "n109",
   kind: :set,
-  saved: "2026-12-21T23:54:23Z",
-  mb_sound: "0.12.0.usegit (7772470)",
+  saved: "2026-12-24T08:26:21Z",
+  mb_sound: "0.12.0.usegit (32e5a7d)",
   from: "bin/songs/n109.rb",
   description: "Set :n109 (\"N109\", half-time drum & bass at 174 BPM in F Phrygian, its second version): rain, vinyl, the bounced ghost voice and its answer, five clack kit tracks, the talking sub, tape pads, the smear, the grain cloud, the downpour, the stop bell, the notch Reese; hall, plate, and dub buses; scenes weather..last_word; the knob :variant (0 the first version, 1 the second) and the tracks' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.",
   meta: { origin: "From bin/songs/n109.rb (n109-1, 2026-11-22), Kez Volta's half-time B-side in the persona panel's third round." }
 knob :variant, (0.0..1.0).at(1.0)
-knob :"vinyl/density", (1.0..200.0).at(14.0), description: "Specks per second"
+knob :"vinyl/density", (1.0..200.0).at(14.0), curve: :exp, description: "Specks per second"
 knob :"sub/attack", (0.001..4.0).at(0.03), curve: :exp, description: "Amplitude attack in seconds (1.2: a swell)"
 knob :"sub/cutoff", (100.0..2000.0).at(420.0), curve: :exp, description: "Lowpass cutoff in Hz"
 knob :"sub_swell/cutoff", (100.0..2000.0).at(420.0), curve: :exp, description: "Lowpass cutoff in Hz"

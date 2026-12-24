@@ -15,7 +15,7 @@ module MB
         def cue(name, clip = nil, at: nil, fade: nil)
           tr = tracks[name] or raise ArgumentError, "No track #{name.inspect}"
           clip = find_slot(name, clip) || (return nil) if clip.is_a?(Symbol) || clip.is_a?(Integer)
-          if !tr.patch? || (clip.nil? && @session.playing_after_queue?(name))
+          if !tr.patch? || (clip.nil? && clip_playing?(name))
             return @session.pfl(name, true, time: @session.send(:launch_time, at, [], default: nil))
           end
 
@@ -83,9 +83,9 @@ module MB
         # (BuildCopies).  Returns the cue player's name.
         def start_cue_copy(tr, clip, **options)
           rev = tr.build_rev
-          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(clip) }
+          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { with_keys(tr.name, clip, cue: true) { tr.build(clip) } }
           @session.note_cue_clip(tr.name, clip)
-          @session.cue_player(tr.name, graph, description: "#{tr.name}: #{name_of(clip)}", **options).tap { |added|
+          @session.cue_player(tr.name, graph, description: "#{tr.name}: #{name_of(clip)}", container: @session.container?(tr.name), **options).tap { |added|
             note_copy_build(Session::Name.cue(tr.name), rev) if added
           }
         end
@@ -95,7 +95,7 @@ module MB
           sc.values.filter_map { |k, v|
             tr = tracks[k]
             next unless tr&.patch? && (v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit))
-            next if v.equal?(tr.clip) && @session.playing_after_queue?(tr.name)
+            next if v.equal?(tr.clip) && clip_playing?(tr.name)
             [tr, v]
           }
         end

@@ -1,6 +1,6 @@
 # Holds (ux-notes-2, the maintainer's "Arm + hold the clip"): `hold :lead`
-# silences a track's clip, cue player, and wired stream while its live
-# monitor plays on; `unhold` brings the clip back in time, as unmute does.
+# silences a track's clip, cue player, and wired stream while its keys play
+# on; `unhold` brings the clip back in time, with its next note.
 RSpec.describe(MB::Sound::Session::Holds, :aggregate_failures) do
   # 120 BPM at 48kHz: a quarter note is 24000 frames
   let(:ev) { MB::Sound::MIDI::Event }
@@ -43,7 +43,7 @@ RSpec.describe(MB::Sound::Session::Holds, :aggregate_failures) do
   def setup_lines = ['track(:lead, q: 1) { |c| c.number * c.gate }', 'riff = seq(C4, E4, G4, nil).n4.loop.named(:riff)', 'bg :lead, riff, on: :now']
 
   [[800], *SlowTier.slow_tier([[367, 368], [64]])].each do |sizes|
-    it "silences the clip while the monitor plays the keyboard, and unhold brings the clip back in time as unmute does (#{sizes.join('/')}-frame buffers)" do
+    it "silences the clip while the keys play on, and unhold brings the clip back in time (#{sizes.join('/')}-frame buffers)" do
       held = new_session
       held.midi_in.input = keyboard([50, 1.5, 1.9])
       a = perform(held, { 0 => [*setup_lines, 'arm :lead'], 30_000 => ['hold :lead'], 150_000 => ['unhold :lead'] }, 240_000, sizes)
@@ -55,30 +55,34 @@ RSpec.describe(MB::Sound::Session::Holds, :aggregate_failures) do
       expect(a[40_000...72_000].abs.max).to eq(0)
       expect(a[73_000...91_000].to_a.uniq).to eq([50.0])
       expect(a[92_000...150_000].abs.max).to eq(0)
-      # Everything else as a mute and unmute: the ramps, and the clip back
-      # in phase (G4 at 2.5 s, then the riff from its start at bar 2)
+      # Everything else as a mute and unmute, but the clip's note ends on the
+      # hold's frame, where a mute ramps, and it is back at its next note (a
+      # mute's comes back inside G4)
       diff = (a - b).abs
+      diff[30_000...31_000] = 0
       diff[72_000...92_000] = 0 # (the keyboard's note)
-      expect(diff.max).to eq(0)
+      expect(diff[0...150_000].max).to eq(0)
+      expect(diff[168_000..].max).to eq(0)
       expect(a[193_000...215_000].to_a.uniq).to eq([60.0])
       expect(held.journal.changes.map(&:kind)).to include(:hold, :unhold)
     end
   end
 
-  it 'leaves the monitor audible and the track and its cue player silent while held' do
+  it 'leaves the track audible for its keys and its cue player silent while held' do
     s = new_session
     s.midi_in.input = keyboard
     perform(s, { 0 => [*setup_lines, 'arm :lead', 'hold :lead'] }, 1600)
     expect(s.held_tracks).to eq([:lead])
-    expect(s.audible?(:lead)).to eq(false)
+    expect(s.audible?(:lead)).to eq(true)
+    expect(s.hands(:lead).clip_held).to eq(true)
     expect(s.audible?(:"lead/cue")).to eq(false)
-    expect(s.audible?(:"lead/live")).to eq(true)
     MB::Sound::Session.with_context(session: s) do
       expect(MB::Sound.hold).to eq([:lead])
       expect(MB::Sound.tracks[:lead]).to include('playing, held (unhold brings it back), armed')
     end
     perform(s, { 0 => ['unhold'] }, 800)
     expect(s.held_tracks).to eq([])
+    expect(s.hands(:lead).clip_held).to eq(false)
     expect(s.audible?(:lead)).to eq(true)
   end
 
@@ -122,5 +126,34 @@ RSpec.describe(MB::Sound::Session::Holds, :aggregate_failures) do
       expect(pry_commands).not_to include(n.to_s)
       expect(MB::Sound::GraphNode.method_defined?(n)).to eq(false), "#{n} is a GraphNode method"
     end
+  end
+
+  # (a muted player sleeps with the launched clip waiting, and a rebuild
+  # carried nothing from it: the old clip came back at the unmute)
+  it 'keeps a clip launched on a muted or held track through a rebuild there' do
+    start = ['track(:x, seq(C2).n1.loop) { |c| c.number }', 'bg :x']
+    d2, g2 = MB::Sound::D2.number, MB::Sound::G2.number
+    changes = {
+      'fx :x, ->(s) { s * 2 }, on: :now' => d2 * 2,
+      'track(:x) { |c| c.number * 3 }' => d2 * 3,
+      # (its own clip wins, as on a track that plays)
+      'fx :x, ->(s) { s * 2 }, on: :now; bg :x, seq(G2).n1.loop, on: :now' => g2 * 2,
+    }
+    [%w[mute unmute], %w[hold unhold], [nil, nil]].product(changes.to_a).each do |(off, on), (line, value)|
+      lines = { 0 => start, 9600 => ["#{off} :x"], 19_200 => ['bg :x, seq(D2).n1.loop, on: :now'], 28_800 => [line], 192_000 => ["#{on} :x"] }
+      lines = lines.except(9600, 192_000) unless off
+      out = perform(new_session, lines, 288_000)
+      expect(out[-1]).to be_within(1e-3).of(value), "#{off || 'playing'}, #{line}: #{out[-1]}, not #{value}"
+    end
+  end
+
+  it 'gives a muted track retyped with another clip what a playing one gets' do
+    line = 'track(:x, seq(G2).n1.loop) { |c| c.number * 2 }'
+    ends = [nil, 'mute'].map { |off|
+      lines = { 0 => ['track(:x, seq(C2).n1.loop) { |c| c.number }', 'bg :x'], 28_800 => [line] }
+      lines.update(9600 => ['mute :x'], 192_000 => ['unmute :x']) if off
+      perform(new_session, lines, 288_000)[-1]
+    }
+    expect(ends.uniq.length).to eq(1), ends.inspect
   end
 end

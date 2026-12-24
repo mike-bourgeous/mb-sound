@@ -29,6 +29,9 @@ module MB
         # (its count of time played: #carry_adopt)
         node_traits memory: :short, timeline: true, carry: :adopt
 
+        include Declared
+        exempt :length, 'when it ends: once it has, nothing is left to turn'
+
         # The source node.
         attr_reader :source
 
@@ -97,6 +100,17 @@ module MB
           end
 
           data
+        end
+
+        # Counts +count+ samples that nobody read (a Synth's voice that rested:
+        # Synth#wake_lanes).
+        def pass_over(count, _now = nil)
+          if musical?
+            @remaining -= count * whole_notes_per_sample unless timeline_paused? || @hold_on
+          else
+            @elapsed += count
+          end
+          self
         end
 
         # Changes the sample rate, keeping the elapsed time in seconds (a

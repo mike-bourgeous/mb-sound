@@ -35,6 +35,11 @@
 // hold counter).
 #define DYN_DET_STATE 3
 
+// Compand's state entries for +ndet+ detectors: theirs, then the delay
+// position, the makeup (dB) the last sample had (NaN before the first), and
+// the DP_TURNS it was at.
+#define DYN_STATE(ndet) ((ndet) * DYN_DET_STATE + 3)
+
 // Compand settings (see ruby_compand).
 enum dyn_param {
 	DP_MODE, // 0 peak, 1 RMS
@@ -47,6 +52,7 @@ enum dyn_param {
 	DP_AUTO_MAKEUP, // the share of the gain change at DP_AUTO_REF given back as makeup, recomputed as DT_SHIFT and DT_SCALE move (0.5 for makeup: :auto, 1 for auto_makeup:); 0: DP_MAKEUP stays
 	DP_AUTO_REF, // dB: the detector level whose gain change the automatic makeup gives back (0 for makeup: :auto)
 	DP_AUTO_TRIM, // dB added to the automatic makeup (makeup: given with auto_makeup:)
+	DP_TURNS, // counts Dynamics#turn: the block after one ramps from the makeup before it (dB, evenly), so a turn has no step
 	DP_COUNT
 };
 
@@ -99,7 +105,7 @@ static inline double mb_dyn_curve(const double *seg, long nseg, double x)
  * +in+ (one per channel), +nside+ detector signals +side+ (linked: any
  * number feeding one detector; else one per channel), DT_COUNT times +tim+
  * in samples, DP_COUNT settings +par+, +nseg+ curve segments +seg+, the
- * state +st+ (DYN_DET_STATE per detector, then the delay position), and
+ * state +st+ (DYN_STATE entries), and
  * the lookahead delay +dl+ (nch * lookahead samples, or NULL without
  * lookahead).  The caller checks the sizes.
  */
@@ -135,6 +141,8 @@ static inline void mb_dyn_compand(float *const *out, long nch, const struct mb_s
 	double last_glin = 1.0;
 	double last_shift = NAN;
 	double last_scale = NAN;
+	double *played = st + ndet * DYN_DET_STATE + 1; // (the makeup, the turns)
+	double ramp = 0;
 
 	for (long i = 0; i < n; i++) {
 		for (long t = 0; t < DT_HOLD; t++) {
@@ -169,6 +177,10 @@ static inline void mb_dyn_compand(float *const *out, long nch, const struct mb_s
 		}
 		last_shift = shift;
 		last_scale = scale;
+		if (i == 0 && played[1] != par[DP_TURNS]) {
+			played[1] = par[DP_TURNS];
+			ramp = played[0] == played[0] ? played[0] - makeup : 0;
+		}
 
 		for (long d = 0; d < ndet; d++) {
 			double *ds = st + d * DYN_DET_STATE;
@@ -225,6 +237,9 @@ static inline void mb_dyn_compand(float *const *out, long nch, const struct mb_s
 			ds[1] = gs;
 
 			double gdb = gs + makeup;
+			if (ramp != 0) {
+				gdb += ramp * ((double)(n - 1 - i) / (double)n);
+			}
 			if (gdb != last_gdb || mix != last_mix) {
 				last_gdb = gdb;
 				last_mix = mix;
@@ -249,6 +264,9 @@ static inline void mb_dyn_compand(float *const *out, long nch, const struct mb_s
 	}
 
 	st[ndet * DYN_DET_STATE] = (double)pos;
+	if (n > 0) {
+		played[0] = makeup;
+	}
 }
 
 #endif

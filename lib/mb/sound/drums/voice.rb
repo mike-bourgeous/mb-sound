@@ -352,8 +352,12 @@ module MB
               stop = hit || count
               if stop > o
                 # (knob readers keep their place in the Session's buffer:
-                # they advance without a buffer, as in skipped Synth lanes)
-                boundary.each { |n| n.is_a?(GraphNode::Knob::Reader) ? n.advance(stop - o) : n.sample(stop - o) }
+                # they advance without a buffer, as in skipped Synth lanes,
+                # and not at all where the voice sleeps to the block's end:
+                # their next read starts at the knob's next span)
+                list = boundary
+                list = (@boundary_cache[2] ||= list.reject { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.session }) if hit.nil? && !list.empty?
+                list.each { |n| n.is_a?(GraphNode::Knob::Reader) ? n.advance(stop - o) : n.sample(stop - o) }
                 unless @catch_ups.empty?
                   @slept += stop - o
                   catch_up if @slept >= MB::Sound::NodeTraits::CATCH_UP_CHUNK

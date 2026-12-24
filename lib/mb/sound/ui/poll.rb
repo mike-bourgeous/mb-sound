@@ -78,8 +78,18 @@ module MB
           @lock = Mutex.new
           @inspector = nil # (the inspector's Inspect::Gatherer, made when a pane first needs it)
           @render_walk = nil # (#render_source: the inspected graph's Synth and nodes)
+          @keys_text = nil # (#keys_text)
           @subscription = session.journal.subscribe { |e| note(e) }
           session.journal.changes.each { |e| note(e, seen: false) }
+        end
+
+        # Which keyboards `design` moved and where (Arrangement::Keys), kept
+        # while they stay.
+        def keys_text(arr)
+          lent = arr.lent_keys
+          return nil if lent.empty?
+          @keys_text = [lent, arr.keys_status.join(' ').freeze] unless @keys_text && @keys_text[0].equal?(lent)
+          @keys_text[1]
         end
 
         # Stops following the journal.
@@ -92,7 +102,12 @@ module MB
         # for Feed#knob_refs=.  +needs+ is what the visible panes need
         # (Feed#needs): :inspect gathers the inspector's InspectInfo, :render
         # the inspected track's PatchRender::Source.
-        def call(needs = nil)
+        #
+        # The knobs are those of the sounds heard (Session::Sounds), what a
+        # screen's keys turn.
+        def call(needs = nil) = @session.heard_view { gather(needs) }
+
+        def gather(needs)
           s = @session
           arr = s.arrangement
           armed = arr.armed.keys.freeze
@@ -123,6 +138,8 @@ module MB
             queued: queued,
             recording: recording,
             armed: armed,
+            keys: keys_text(arr),
+            keys_to: arr.record_names.freeze,
             form: form_info(arr.playback),
             # (the panel's: not the tracks' inner numbers, cells, which the
             # knobs pane leaves to `knobs :name, :all`; live knobs M3b)
@@ -149,6 +166,8 @@ module MB
           WaveView.watch_for(s, @inspector, info) if WaveView.live? && info
           [slow, knobs.to_a.freeze]
         end
+
+        private :gather
 
         # The clip editor's track and the clip it plays next (an
         # EditorInfo): the editor's target (Panes::ClipEditor.target), else

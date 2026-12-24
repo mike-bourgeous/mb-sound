@@ -298,4 +298,18 @@ RSpec.describe(MB::Sound::GraphNode::DelayNetwork) do
     expect(traits).to be_adopt
     expect(traits).not_to be_uncarried
   end
+
+  it 'retunes a loop filter as one made at that cutoff, at another sample rate too' do
+    make = ->(hz) {
+      f = MB::Sound::Filter::Cookbook.new(:lowpass, 48000, hz, quality: 0.7071)
+      described_class.new(inputs: [110.hz.saw.at(0.2)], taps: [[0, 0.01]], gains: [[0.5]], filters: [[f]])
+    }
+    [48000, 96000].each do |rate|
+      a = make.(5000)
+      b = make.(1200)
+      [a, b].each { |n| n.sample_rate = rate }
+      a.retune(a.filters.flatten, 1200)
+      expect(a.filters[0][0].coefficients).to eq(b.filters[0][0].coefficients), rate.to_s
+    end
+  end
 end

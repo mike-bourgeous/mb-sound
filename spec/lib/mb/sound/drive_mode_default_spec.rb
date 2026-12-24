@@ -2,7 +2,7 @@
 # maintainer, 2026-12-22, turning drive on lp4: "I think I want the positive
 # drive arrangement for both diode and lp4 (the output instead of input)");
 # what was saved while it sat before the filter keeps its sound: graph and
-# set documents before format 41, library files before format 6, and takes
+# set documents before format 46, library files before format 7, and takes
 # that don't say.
 RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) do
   let(:io) { MB::Sound::GraphIO }
@@ -134,12 +134,30 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       end
     end
 
-    it 'warns about a library sound only where the saved set would play its drive elsewhere' do
-      saved = ->(track, more = '') { io.dump(launched(set(37, track) + more).last.arrangement, name: 's') }
-      expect { saved.('track :lead, L.inst.init') }.not_to output.to_stderr
-      expect { saved.('track :lead, L.inst.square_bass') }.not_to output.to_stderr # (its code says :output)
-      expect { saved.('track :lead, L.inst.acid') }.to output(%r{lead/diode/drive.*before the filter}).to_stderr
-      expect { saved.('track :lead, L.inst.init', %(scene :b, lead: line, "lead/filter/drive": 6\n)) }.to output(%r{lead/filter/drive.*before the filter}).to_stderr
+    # (each number a branch gave: a set saved by any of them had the drive
+    # before the filter)
+    it 'plays a library sound of an older format as it did, also saved again' do
+      drive = 'knob :"lead/filter/drive", (0.0..16.0).at(6.0)'
+      {
+        ['L.inst.init', drive] => 'L.inst.init.with(filter: { drive: 0.0, drive_mode: :input })',
+        ['L.inst.init.with(filter: { drive: 4.0 })', nil] => 'L.inst.init.with(filter: { drive: 4.0, drive_mode: :input })',
+        ['L.inst.acid', nil] => 'L.inst.acid.with(diode: { drive_mode: :input })',
+        ['L.inst.square_bass', nil] => ':square_bass', # (its code says :output)
+      }.each do |(sound, knob), line|
+        track = "track :lead, #{sound}"
+        old = nil
+        [37, 38, 39, 41, 42, 44].each do |format|
+          next if format != 44 && sound != 'L.inst.init'
+          seen, out, s = launched(set(format, track, knob: knob))
+          expect(seen).to eq([line.include?(':input') ? :input : :output]), "#{sound} of format #{format}: #{seen}"
+          expect(out).to eq(old ||= out)
+          text = io.dump(s.arrangement, name: 's')
+          expect(text).to include("track :lead, lead, #{line}\n")
+          expect(launched(text)[1]).to eq(old), "#{sound} of format #{format}, saved again"
+        end
+        now = launched(set(io::FORMAT, track, knob: knob))[1]
+        expect((now - old).abs.max).to(line.include?(':input') ? be > 0.01 : eq(0))
+      end
     end
 
     it 'keeps the drive of a library sound on an old set\'s track before the filter' do
@@ -148,9 +166,6 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       expect(seen).to eq([:input])
       expect(launched(set(io::FORMAT, 'track :lead, L.inst.init', knob: knob)).first).to eq([:output])
       expect(old.abs.max).to be > 0.01
-
-      # (saving it again says what the line can't)
-      expect { io.dump(s.arrangement, name: 's') }.to output(%r{:"lead/filter/drive" saturates before the filter here}).to_stderr
 
       # (playing what a save just wrote keeps it: Library::TrackSound)
       MB::Sound::Session.with_context(session: s) { s.container?(:lead).same_sound { MB::Sound.track(:lead, MB::Sound::L.inst.init) } }
@@ -215,8 +230,8 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       MB::Sound::Session.with_context(session: session) { modes { entry.call(MB::Sound::Notes.new(clip)).sample(800) }.uniq }
     end
 
-    it 'reads format 5 files with the drive before the filter' do
-      expect(built("library 5\n#{lines}")).to eq([:input])
+    it 'reads format 5 and 6 files with the drive before the filter' do
+      [5, 6].each { |n| expect(built("library #{n}\n#{lines}")).to eq([:input]) }
       expect(built("library #{MB::Sound::Library::FORMAT}\n#{lines}")).to eq([:output])
     end
 

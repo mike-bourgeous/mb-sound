@@ -21,10 +21,11 @@ module MB
         #     bg 220.hz.saw.at(0.3).place(x: -1, y: -1)              # rear left
         #     bg 220.hz.saw.at(0.3).place(x: 2.hz.lfo, y: 0.3.hz.lfo)  # circling
         class Position < ChannelMixer
+          include Turns
           channels 1 => 2
-          param :x, default: 0, range: -1.0..1.0
-          param :y, default: 1, range: -1.0..1.0
-          option :law, default: :equal_power, values: PanLaws::LAWS
+          param :x, default: 0, range: -1.0..1.0, role: :mix, description: 'Left to right (-1..1)'
+          param :y, default: 1, range: -1.0..1.0, role: :mix, description: 'Rear to front (-1..1)'
+          option :law, default: :equal_power, values: PanLaws::LAWS, role: :mix, description: 'How loud it is on the way across'
 
           def gains_for(x:, y:)
             left, right = PanLaws.gains(option(:law), x)

@@ -398,9 +398,14 @@ module MB
       # The lowest and highest values on 0..1 (sampled at +points+ points),
       # e.g. to see how far a curve overshoots.
       def extent(points = 2001)
-        y = map(Numo::DFloat.linspace(0, 1, points))
-        [y.min, y.max]
+        (@extents ||= {})[points] ||= begin
+          y = map(Numo::DFloat.linspace(0, 1, points))
+          [y.min, y.max].freeze
+        end
       end
+
+      # The values at 0 and 1.
+      def ends = @ends ||= [call(0.0), call(1.0)].freeze
 
       # The same motion played backwards: 1 - f(1 - x).  An :in curve
       # becomes :out (Curve.db(d).reverse equals Curve.db(-d) on 0..1).
@@ -620,9 +625,44 @@ module MB
       # Returns the named curve (see the class description and NAMES),
       # with +options+ (+overshoot:+, +cycles:+) for the curves that take
       # them.  Names may end in _in, _out, _in_out, or _out_in.
+      #
+      # A name on its own is one Curve for the process, its tables built
+      # once; the last few with options are kept too (the voices of a synth
+      # turning one overshoot share its tables).
       def self.named(name, **options)
         name = name.to_sym
         options = options.compact
+        return @plain_named[name] ||= build_named(name) if options.empty?
+
+        key = [name, options].freeze
+        if (c = @option_named[key]).nil?
+          c = @option_named[key] = build_named(name, **options)
+          @option_named.shift while @option_named.length > KEPT_CURVES
+        end
+        c
+      end
+
+      # Named curves kept with options (see .named).
+      KEPT_CURVES = 16
+      @plain_named = {}
+      @option_named = {}
+
+      # Builds the tables of the named curves a switch may turn to
+      # (GraphNode::CurveShaper's integrals: 12 of 30 names have one, 1.3 MB
+      # in all), once: 1 to 3 ms each, which a turn would take from the block
+      # it lands in.
+      def self.prepare_names
+        @prepared ||= names.each { |n|
+          c = named(n)
+          c.slopes
+          c.ends
+          c.extent(GraphNode::CurveShaper::RANGE_POINTS)
+          c.integral_table unless c.form
+        }
+        nil
+      end
+
+      def self.build_named(name, **options)
         if (builder = NAMES[name])
           return builder.call(**options)
         end
@@ -633,6 +673,8 @@ module MB
 
         raise ArgumentError, "Unknown curve #{name.inspect} (known: #{NAMES.keys.join(', ')}, with _in, _out, _in_out, or _out_in)"
       end
+
+      private_class_method :build_named
 
       # Same as .named, or .from for anything else (e.g. Curve[curve_or_name]).
       def self.[](value, **options)

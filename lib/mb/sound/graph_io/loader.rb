@@ -165,6 +165,9 @@ module MB
           # (documents before format 37: names, else call ordinals; see
           # #legacy_tracks)
           @legacy_paths = false
+          # The rule a set's inner paths follow (see #legacy_tracks): nil
+          # for today's, :calls before format 37, :routes for 37
+          @old_routes = nil
           # Whether scales without a root are fixed on the key at load
           # (documents before format 12, whose rootless scales didn't follow
           # the session key; see GraphIO::FORMAT)
@@ -192,7 +195,7 @@ module MB
           # release; see #old_release_arguments)
           @old_release = false
           # Whether an lp4's or diode's drive without drive_mode: sits
-          # before the filter (documents before format 41, when :input was
+          # before the filter (documents before format 46, when :input was
           # the default; see #old_drive_arguments)
           @old_drive = false
           @path = path
@@ -208,9 +211,12 @@ module MB
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
           @arg_comments = nil
-          # (set while loading: named here so every loader has one shape)
-          @document = @comments = @started = @header = @file_context = nil
-          @inputs = @knobs = @knob_nodes = @bound = @cabled = @loaded = @calls = nil
+          @lost = @scans = nil # (#lost, #misprinted)
+          # (set as the document loads; here first, so every loader has one
+          # order of variables: Ruby warns about a class with 8 orders, and
+          # reads its variables slower)
+          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = @own_tracks = nil
+          @started = @header = @bound = @cabled = @file_context = nil
           raise ArgumentError, "trust: must be nil or :code (got #{trust.inspect})" unless trust.nil? || trust == :code
         end
 
@@ -400,7 +406,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire unwire mute assign turn captures scene mutes section flow playing meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track feed bind sidechain wire unwire mute assign turn link captures scene mutes section flow playing meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -418,9 +424,11 @@ module MB
             raise LoadError.new("#{@label}: set documents have no inputs", path: @path)
           end
           @inputs = {}
+          whole = false
           Session.with_context(session: @session, **issuing_context) do
+            @own_tracks = tracks_of(body)
             bind_params
-            legacy_tracks(body) if @legacy_paths
+            legacy_tracks(body) if @old_routes
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
@@ -444,13 +452,21 @@ module MB
             # this load drops one or moves it to an instrument's value;
             # take-friction-3, Arrangement::TrackKnobs.owning)
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
-            # (and before format 41 a library sound's lp4 keeps its drive
+            # (and before format 46 a library sound's lp4 keeps its drive
             # before the filter, on a track for every later build too:
             # Arrangement#take_drive_mode)
             run = @old_drive ? -> { Filter::FourPole.with_drive_mode(:input, &load) } : load
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
             legacy_osc_levels if @legacy_paths
+            # (the track line may have given the lines to a sound of its own)
+            @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }
+            @knob_nodes.each_key { |n| (k = @session.knob_named(n)) && @knob_nodes[n] = [k] }
+            whole = true
+          ensure
+            @session.lines_done!(failed: !whole)
           end
+          # (a set saved without a track says so again: SetWriter#left_out_lines)
+          @comments.each { |_, text| puts "#{@label}: #{text.delete_prefix('# ')}" if text.start_with?('# LEFT OUT: track ') }
           @document.knob_nodes = @knob_nodes
           @document.session = @session
           @loaded = true
@@ -479,14 +495,23 @@ module MB
           end
         end
 
-        # Marks every track's container of a set before format 37 as
-        # naming its inner cells by the rule before K40
+        # The names of the tracks set body +body+ defines.
+        def tracks_of(body)
+          body.filter_map { |s|
+            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
+            arg = s.arguments&.arguments&.first
+            arg.unescaped.to_sym if arg.is_a?(Prism::SymbolNode)
+          }
+        end
+
+        # Marks every track's container of a set before format 38 as
+        # naming its inner cells by its format's rule
         # (Session::Container#legacy!), before anything builds.
         def legacy_tracks(body)
           body.each do |s|
             next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
             arg = s.arguments&.arguments&.first
-            @session.container_track(arg.unescaped).legacy! if arg.is_a?(Prism::SymbolNode)
+            @session.container_track(arg.unescaped).legacy!(@old_routes) if arg.is_a?(Prism::SymbolNode)
           end
         end
 
@@ -524,6 +549,7 @@ module MB
             # the code's, and the line is listed; K40 E)
             written = cells.to_h { |n| [n, @document.params.dig(n.to_sym, :written)] }.compact
             c.saved!(cells, written: written)
+            (@reopened ||= []) << c
           end
         end
 
@@ -682,6 +708,8 @@ module MB
               @old_shift = !GraphIO.since?(version, :clip_shift)
               @old_tempo = !GraphIO.since?(version, :tempo_live)
               @legacy_paths = !GraphIO.since?(version, :route_paths)
+              @old_routes = @legacy_paths ? :calls : (:routes unless GraphIO.since?(version, :builder_paths))
+              @old_words = !GraphIO.since?(version, :player_words)
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
@@ -726,7 +754,7 @@ module MB
               name, value = args
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
-              raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value)
+              raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value) || (kwargs[:range].is_a?(Array) && kwargs[:range].include?(value))
               keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : []) + (@document.kind == :set ? Document::SET_KNOB_KEYS : [])
               unknown = kwargs.keys - keys
               raise error(node, "unknown knob option#{'s' if unknown.length > 1} #{unknown.join(', ')} (#{keys.join(', ')}#{'; share: and follow: are for rack documents\' knobs' if (unknown & Document::RACK_KNOB_KEYS).any?})") unless unknown.empty?
@@ -736,7 +764,7 @@ module MB
               rescue ArgumentError => e
                 raise error(node, "knob #{name}: #{e.message}")
               end
-              @document.params[name] = kwargs.merge(value: base_number(spec.param.default.nil? ? spec.default : spec.param.default), knob: true, param: spec.param)
+              @document.params[name] = kwargs.merge(value: spec.choices? || spec.param.default.nil? ? spec.default : base_number(spec.param.default), knob: true, param: spec.param)
             when :slot
               # (rack documents: the rack's slots, declared; the body's
               # slot calls hold their defaults; racks-r3-2)
@@ -883,7 +911,7 @@ module MB
               # One GraphNode::Knob per knob line, read by every use (each
               # consumer gets its own Knob::Reader)
               opts = spec.slice(*Document::KNOB_KEYS)
-              typed = decl ? decl.typed(value) : value
+              typed = decl ? (decl.choices? ? decl.range[value.round] : decl.typed(value)) : value
               @knob_nodes[name] = [set? ? session_knob(name, typed, opts) : GraphNode::Knob.new(name, typed, **opts)]
             end
           end
@@ -945,9 +973,13 @@ module MB
         # a second demo declaring :cut in Hz raised a NoMethodError).  The
         # options and value of a knob the session has land as one change
         # at the load's time (a scheduled block's exact frame; see
-        # Session::Knobs#redefine_knob).
+        # Session::Knobs#redefine_knob).  A number of a track the document
+        # defines, where that track's sound has it already, waits for the track
+        # line (Session::Sounds#line_knob).
         def session_knob(name, value, opts)
-          k = @session.redefine_knob(name, value, **opts)
+          k = if @own_tracks&.include?(@session.sound_owner(name)) && @session.knob_named(name)&.sound then @session.line_knob(name, value, **opts)
+              else @session.redefine_knob(name, value, **opts)
+              end
           raise LoadError.new("#{@label}: knob #{name} can't be made (its name is taken in the session)", path: @path) unless k
           k
         end
@@ -962,7 +994,10 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
-          args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
+          if @old_routes || @old_words
+            return if gone_line(name, args)
+            args, kwargs = legacy_paths(name, args, kwargs)
+          end
           if @legacy_paths && name == :wire && (wires = legacy_mix_wire(args))
             begin
               wires.each { |w| MB::Sound.wire(*w, **kwargs) }
@@ -971,11 +1006,15 @@ module MB
             end
             return
           end
+          return if gone_send?(name, args, kwargs)
           b = node.block
           if b && !b.is_a?(Prism::BlockNode)
             raise error(b, "#{name} takes a literal block here")
           end
-          return cable_command(node, name, args, kwargs) if cable_command?(name, args)
+          if cable_command?(name, args)
+            [args, *twin_lines(name, args)].each { |a| cable_command(node, name, a, kwargs) }
+            return
+          end
 
           if b && !%i[master bus track sidechain flow scene].include?(name)
             raise error(b, "#{name} takes no block in set documents")
@@ -1001,6 +1040,24 @@ module MB
               MB::Sound.master(*args, **kwargs, &(b && build_proc(b, scope)))
             when :track
               MB::Sound.track(*args, **kwargs, &(b && build_proc(b, scope)))
+            when :feed
+              # (format 41: a bus's send; a track's are on its line)
+              unless args.length == 3 && args[0].is_a?(Symbol) && args[1].is_a?(Symbol) && kwargs.empty?
+                raise error(node, 'feed in a set document takes a bus, the bus it feeds, and a level (feed :slap, :verb, -6.db)')
+              end
+              @session.feed(*args, smooth: 0)
+            when :mute
+              # (format 41: a send off with its level kept, by its name)
+              unless args.length == 1 && kwargs.empty? && @session.send_name?(args[0])
+                raise error(node, 'mute in a set document names a send (mute :"keys>verb")')
+              end
+              @session.send_on(args[0], false)
+            when :bind
+              # (format 39: a number of a library instrument's code read from a knob)
+              unless args.length.between?(1, 2) && args.all?(Symbol) && (args.length == 2) ^ !(kwargs.keys - %i[nth as]).empty? && kwargs.values.all? { |v| v.is_a?(Symbol) || v.is_a?(Integer) || v.is_a?(Hash) }
+                raise error(node, 'bind in a set document takes a track and a method and its number (bind :lead, saw: :phase, nth: 1, as: :"lead/warp")')
+              end
+              saved_bind(args, kwargs)
             when :sidechain
               unless args.length == 1 && args[0].is_a?(Symbol) && (kwargs.keys - %i[q fade nudge]).empty? && b
                 raise error(node, 'sidechain takes a name, q:, fade:, nudge:, and a block in set documents (sidechain(:pump) { |clip| clip.trigger })')
@@ -1034,6 +1091,12 @@ module MB
                 raise error(node, 'turn in a set document makes a knob follow a node or another knob (turn :"pad/cutoff", 2.bars.lfo.at(400..900), turn :cut, :sweep); knob lines hold values')
               end
               MB::Sound.turn(*args)
+            when :link
+              # (format 42: knobs that follow another, as it is or across a range)
+              unless args.length > 0 && args.all?(Symbol) && (args.length > 1) ^ !kwargs.empty? && kwargs.all? { |k, v| k.is_a?(String) && v.is_a?(Range) }
+                raise error(node, 'link in a set document takes a knob and those that follow it (link :"keys/dub/space", :"pad/dub/space"), or ranges (link :bright, "pad/cutoff" => 400.hz..8000.hz)')
+              end
+              @session.link(*args, **kwargs)
             when :flow
               raise error(node, 'flow takes a block (flow do ... end)') unless b && args.empty? && kwargs.empty?
               raise error(b, 'flow blocks take no parameters') if b.parameters
@@ -1043,18 +1106,70 @@ module MB
             else
               MB::Sound.public_send(name, *args, **kwargs)
             end
+            twin_lines(name, args).each { |a| MB::Sound.public_send(name, *a, **kwargs) }
           rescue GraphIO::LoadError
             raise
           rescue StandardError => e
-            raise error(node, "#{name} raised #{e.class}: #{e.message}")
+            raise error(node, "#{name} raised #{e.class}: #{e.message}") unless gone_path?(name, args[0])
+            @session.container?(Session::Name[args[0]].owner.to_sym).not_placed!(args[0], "#{name} line", why: 'names no knob of the sound')
           end
+        end
+
+        # Binds what a set's `bind` line says (ArrangementMethods#bind) to the
+        # knob its `knob` line made.  Where the library's sound has no such
+        # number now, the line is said and left out, as a knob line for a path
+        # that is gone is.
+        def saved_bind(args, kwargs)
+          track, what = args
+          what ||= kwargs.except(:nth, :as)
+          @session.arrangement.bind_literal(track, what, nth: kwargs[:nth] || 0, as: kwargs[:as], saved: true)
+        rescue Arrangement::LiteralBinding::Error => e
+          c = @session.container?(track) or raise
+          knob = kwargs[:as] || (Session::Name.param(track, what.is_a?(Hash) ? what.values.first : what))
+          c.not_placed!(knob.to_sym, 'bind line', why: e.message)
+        end
+
+        # True where a set's line +name+ failed because its path +path+ is of
+        # a sound that no longer has it (a cable onto a filter whose shared LFO
+        # has no knob now): that line is said and left out, as a `knob` line
+        # for such a path is, and the rest of the set loads.
+        def gone_path?(name, path)
+          return false unless %i[turn wire assign].include?(name) && path.is_a?(Symbol) && path.to_s.include?('/')
+          c = @session.container?(Session::Name[path].owner.to_sym) or return false
+          @session.knob_named(path).nil? && c.entry(path)&.knob.nil?
+        end
+
+        # True for a line about a send that isn't there: a set saved by a test
+        # build before knobs-land-1 kept those of a track it left out
+        # (`untrack`, `save without:`).  It is said and left out.
+        def gone_send?(name, args, kwargs)
+          paths = case name
+                  when :mute, :unmute, :unwire, :assign, :turn, :wire then args.first(1)
+                  when :link then args + kwargs.keys
+                  else return false
+                  end
+          gone = paths.select { |p|
+            next unless (p.is_a?(Symbol) || p.is_a?(String)) && Session::Name[p.to_sym].send_to
+
+            # (or a track, or a knob, someone gave such a name)
+            first = Session::Name[p.to_sym].parts.first.to_sym
+            !@session.send_name?(first) && !@session.knob_named(first) && @session.names.kind(first).nil?
+          }
+          return false if gone.empty?
+
+          $stdout.puts("#{@label}: left out `#{name} #{gone.map(&:inspect).join(', ')}`: there is no such send")
+          return true if name == :link && gone.include?(args.first)
+          args.reject! { |p| gone.include?(p) } if name == :link
+          kwargs.reject! { |p, _| gone.include?(p) } if name == :link
+          name != :link || (args.length < 2 && kwargs.empty?)
         end
 
         # True for a line about a live cable: `wire` with a knob's path and
         # a source (`wire :"lead/cutoff", 3.hz.lfo, 1.oct`), not a track and
-        # a MIDI stream; and `mute` and `unwire` always.
+        # a MIDI stream; `unwire` always; and `mute` but for a send's name
+        # (`mute :"keys>verb"`: #set_command).
         def cable_command?(name, args)
-          return true if %i[mute unwire].include?(name)
+          return !(args.length == 1 && @session.send_name?(args[0])) if %i[mute unwire].include?(name)
           return false unless name == :wire && args.length > 1 && args[0].is_a?(Symbol)
 
           args[1].is_a?(GraphNode) || args[1].is_a?(Symbol)
@@ -1062,8 +1177,8 @@ module MB
 
         # Runs a live cable's line (see #cable_command?).  One that can't be
         # made (its track plays another sound now, which has no such
-        # parameter) is said, and live the rest of the set loads
-        # (MB::Sound.live_error).  The set says a knob's cables: those the
+        # parameter) is said with its line, and the rest of the set loads,
+        # in a script too: one cable is no reason to refuse a song.  The set says a knob's cables: those the
         # session had on it go as the first is wired (a set loaded again).
         def cable_command(node, name, args, kwargs)
           unless kwargs.except(:curve).empty? && (name == :wire || (args.any? && args.all? { |a| a.is_a?(Symbol) && a.to_s.include?('/') }))
@@ -1084,16 +1199,20 @@ module MB
               when :unwire then args.each { |a| s.unwire_param(a, start_time: time) }
               end
             }
-          rescue ArgumentError => e
-            MB::Sound.live_error(error(node, "#{name} raised #{e.class}: #{e.message}"))
+          rescue StandardError => e
+            next @session.container?(Session::Name[args[0]].owner.to_sym).not_placed!(args[0], "#{name} line", why: 'names no knob of the sound') if e.is_a?(ArgumentError) && gone_path?(name, args[0])
+
+            # (the console's yellow line, or a script's plain one)
+            said = error(node, "#{name} raised #{e.class}: #{e.message}")
+            MB::Sound.live? ? MB::Sound.live_error(said) : warn("#{said.message.chomp('.')}; the rest of the set loads without it")
           end
           batch = Session.context&.batch
           batch ? batch << run : run.call
         end
 
         # The arguments of set command +name+ with the inner paths a set
-        # before format 37 (:route_paths) wrote by the rule before K40
-        # (:"a/env[1]/attack") as their routes now
+        # before format 38 wrote by its own rule (:"a/env[1]/attack" before
+        # 37, :"a/lp4[3]/cutoff" in 37) as their routes now
         # (Session::Container#translate, against the track's build): a
         # `wire`, `assign`, or `turn` line's path (a turn's source knob
         # too), and scene and section values by path.
@@ -1103,7 +1222,7 @@ module MB
           when :wire, :turn, :mute, :unmute, :unwire then [args.map(&tr), kwargs]
           when :assign
             args = args.map(&tr)
-            if args[0].is_a?(Symbol) && (lv = old_mix_levels(args[0]))
+            if @legacy_paths && args[0].is_a?(Symbol) && (lv = old_mix_levels(args[0]))
               # (one controller moved the old crossfade: it moves OSC2's
               # level now, OSC1's holding 1 - mix as loaded; review 2,
               # finding 4b)
@@ -1114,6 +1233,8 @@ module MB
           when :scene, :section
             out = {}
             kwargs.each do |k, v|
+              next if k.is_a?(Symbol) && gone_path(k, v)
+              v = v.reject { |p, x| gone_path(Session::Name.join(k, p), x) } if v.is_a?(Hash) && k.is_a?(Symbol)
               if v.is_a?(Hash) && k.is_a?(Symbol)
                 # (a track hash: its keys are paths under the track)
                 h = {}
@@ -1124,6 +1245,7 @@ module MB
                     h[Session::Name[lv[1]].leaf.to_sym] = x
                   else
                     h[full == Session::Name.join(k, p) ? p : full.to_s.delete_prefix("#{k}/").to_sym] = x
+                    twin_paths(full).each { |t| h[t.to_s.delete_prefix("#{k}/").to_sym] = x }
                   end
                 end
                 out[k] = h
@@ -1132,6 +1254,7 @@ module MB
                 out[lv[1]] = v
               else
                 out[tr.(k)] = v
+                twin_paths(tr.(k)).each { |t| out[t] = v }
               end
             end
             [args, out]
@@ -1139,12 +1262,59 @@ module MB
           end
         end
 
+        # True for a `turn`, `wire`, `assign`, or `mute` line of an old set
+        # whose path names a node that has none now (inside a builder): it is
+        # listed, and the rest of the set loads.
+        def gone_line(name, args)
+          return false unless %i[wire turn mute unmute unwire assign].include?(name)
+          args.grep(Symbol).any? { |p| gone_path(p, name == :turn ? args[1] : "#{name} line") }
+        end
+
+        # Lists path +p+ of an old set, given +value+, if it names nothing now
+        # (Session::Container#gone?).
+        def gone_path(p, value)
+          return false unless p.to_s.include?('/')
+          c = @session.container?(Session::Name[p].owner.to_sym)
+          return false unless c&.legacy? && c.gone?(p)
+          c.not_placed!(p, value.is_a?(Numeric) ? GraphNode::Knob.number(value) : (value.is_a?(String) ? value : 'line'))
+          true
+        end
+
         # Inner path +p+ (a Symbol) of a set before format 37 as its route
         # now (Session::Container#translate); anything else as it is.
         def legacy_path(p)
           return p unless p.is_a?(Symbol) && p.to_s.include?('/')
           c = @session.container?(Session::Name[p].owner.to_sym)
-          c&.legacy? ? c.translate(p) : p
+          unless c&.legacy?
+            now = c&.current(c.relative(p))
+            return now ? Session::Name.join(c.name, now).to_sym : p
+          end
+          t = c.translate(p)
+          # (a number only the track's second synth has)
+          rel = c.relative(t).to_s
+          c.path?(rel) || c.ending_paths(rel).any? ? t : (c.twins(t).first || t)
+        end
+
+        # The other numbers path +p+ (as #legacy_path gave it) moved in an old
+        # set: the second synth's in a track, which has its own now
+        # (Session::Container#twins).
+        def twin_paths(p)
+          return [] unless @old_routes && p.is_a?(Symbol) && p.to_s.include?('/')
+          c = @session.container?(Session::Name[p].owner.to_sym)
+          c&.legacy? ? c.twins(p) : []
+        end
+
+        # The arguments of an old set's line +name+ again for each of its
+        # path's #twin_paths.
+        def twin_lines(name, args)
+          return [] unless @old_routes && %i[wire turn mute unmute unwire assign].include?(name)
+          twins = twin_paths(args[0])
+          if name == :assign && !twins.empty?
+            # (one controller moves one knob)
+            say_legacy("assign #{args[0].inspect} moves the first synth's now; #{twins.map(&:inspect).join(', ')} #{twins.length == 1 ? 'is a knob' : 'are knobs'} of #{twins.length == 1 ? 'its' : 'their'} own")
+            return []
+          end
+          twins.map { |t| [t, *args[1..]] }
         end
 
         # [level1, level2] of the track whose old init voice crossfade
@@ -1249,11 +1419,35 @@ module MB
           params << [:rest, rest] if rest
           pr.define_singleton_method(:arity) { arity }
           pr.define_singleton_method(:parameters) { |**| params }
-          pr.define_singleton_method(:graph_io_source) { source }
+          old = !!@old_routes
+          pr.define_singleton_method(:graph_io_source) { old ? loader.new_scene_text(b) : source }
           pr
         end
 
         public
+
+        # The text of an old set's scene block +b+ with its commands' paths as
+        # they are named now, so it saves as it plays (#legacy_paths): a line
+        # that moved two synths' numbers once for each.
+        def new_scene_text(b)
+          text = b.slice
+          start = b.location.start_offset
+          put = ->(s, from, len, with) { s.byteslice(0, from) + with + s.byteslice(from + len..) }
+          (b.body&.body || []).grep(Prism::CallNode).reverse_each do |st|
+            next unless %i[turn mute unmute].include?(st.name)
+            node = st.arguments&.arguments&.first
+            next unless node.is_a?(Prism::SymbolNode)
+            path = node.unescaped.to_sym
+            now = legacy_path(path)
+            others = twin_paths(now)
+            next if now == path && others.empty?
+            loc = st.location
+            nl = node.location
+            lines = [now, *others].map { |p| put.(st.slice, nl.start_offset - loc.start_offset, nl.length, p.inspect) }
+            text = put.(text, loc.start_offset - start, loc.length, lines.join('; '))
+          end
+          text
+        end
 
         # Runs a scene block's statements (see #scene_proc).
         def run_scene(body, scope)
@@ -1267,9 +1461,13 @@ module MB
             check_limits(st, MB::Sound, name, args, kwargs)
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
-            args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
+            if @old_routes || @old_words
+              next if gone_line(name, args)
+              args, kwargs = legacy_paths(name, args, kwargs)
+            end
             begin
               MB::Sound.public_send(name, *args, **kwargs)
+              twin_lines(name, args).each { |a| MB::Sound.public_send(name, *a, **kwargs) }
             rescue GraphIO::LoadError
               raise
             rescue StandardError => e
@@ -1456,7 +1654,8 @@ module MB
 
         def constant(node)
           text = node.slice
-          v = @header ? Registry::VALUE_CONSTANTS[text] : Registry.constant(text)
+          # (a header line has values, notes too: `knob :cut, (C2..C4).at(200.hz)`)
+          v = !@header || MB::Sound::Note.name?(text.to_sym) ? Registry.constant(text) : Registry::VALUE_CONSTANTS[text]
           return v unless v.nil?
           hint = GraphIO.suggest(text, Registry.constants.keys)
           raise error(node, "unknown constant #{text}#{hint} (documents may name the library's node, filter, and value classes, notes like A3, and Float::INFINITY)")
@@ -1570,6 +1769,10 @@ module MB
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           kwargs = old_drive_arguments(name, kwargs) if @old_drive
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
+          # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
+          # resonance: beside it, the same setting twice, which lp4 refuses)
+          kwargs = kwargs.except(:quality) if @old_routes && kwargs.key?(:quality) && kwargs.key?(:resonance)
+          args, kwargs = misprinted(node, receiver, name, args, kwargs) if @document&.kind == :set
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1658,7 +1861,7 @@ module MB
         end
 
         # Keywords for an lp4 or diode call in a document older than format
-        # 41, when a drive saturated before the filter unless given a
+        # 46, when a drive saturated before the filter unless given a
         # `drive_mode:`: `drive_mode: :input` where it gave none and has a
         # drive (so it plays as it did, and saves again with it); without
         # one the modes sound alike.  A set's tracks keep the mode for every
@@ -1670,6 +1873,121 @@ module MB
           kwargs.merge(drive_mode: :input)
         end
         OLD_DRIVE_CALLS = %i[lp4 four_pole lowpass4 diode diode_ladder].freeze
+
+        # Arguments for call +name+ of +receiver+ where a set saved before
+        # filter-type-save-1 (2026-12-23) printed them wrong: a number of the
+        # node's at the argument where another call takes it
+        # (GraphNode::Declared's place), over or beside what the code gave.
+        # Only forms that no call takes as meant are changed.  What the text
+        # still says loads as it was, without a word; what it lost is a
+        # warning (#lost).
+        def misprinted(node, receiver, name, args, kwargs)
+          case name
+          when :filter then misprinted_filter(node, args, kwargs)
+          when :lp4, :four_pole, :lowpass4, :diode, :diode_ladder
+            # (its resonance beside the quality: that said it)
+            [args, kwargs[:quality] && kwargs[:resonance] ? kwargs.except(:quality) : kwargs]
+          when :env, :amp_env, :fm_env, :filter_env, :adsr
+            # (a drum hit's env is `env(decay, attack:)`)
+            return [args, kwargs] if receiver.is_a?(Drums::Hit)
+            # (`amp_env(0.005, 0.2, nil, 0.5, release: 0.5)`: the first is
+            # what the envelope was set to)
+            twice = ENV_ARGUMENTS.each_with_index.filter_map { |k, i| k if !args[i].nil? && !args[i].is_a?(Array) && kwargs.key?(k) }
+            args = args.each_with_index.map { |v, i| said_as(v, kwargs[ENV_ARGUMENTS[i]]) }
+            [args, twice.empty? ? kwargs : kwargs.except(*twice)]
+          when :acid_env
+            # (`acid_env(0.003, nil, 0.0, 0.02, decay: 0.3)`: it takes keywords)
+            said = ENV_ARGUMENTS.zip(args).to_h.compact
+            sustain = said.delete(:sustain)
+            lost(node, "acid_env takes no sustain, so this one plays without the one it was set to, #{RubyValue.text(sustain)}: turn its sustain knob there again") if sustain.is_a?(Numeric) && sustain != 0
+            [[], kwargs.merge(said.to_h { |k, v| [k, said_as(v, kwargs[k])] })]
+          when :then
+            # (a rack ending in a filter: `then(900.0, resonance: 0.3) { ... }`,
+            # whose block says them, but for what was set since)
+            given = args.map { |v| RubyValue.text(v) } + kwargs.map { |k, v| "#{k}: #{RubyValue.text(v)}" }
+            inside = node.block&.slice.to_s
+            unless given.empty? || (kwargs.empty? && args.all? { |v| v.is_a?(Numeric) && inside.match?(/(?<![\d.])#{Regexp.escape(RubyValue.text(v).delete_suffix('.0'))}(?!\d)/) })
+              lost(node, "a bug wrote settings of the rack's last filter here, where they can't be read: it plays as the rack has it, not #{given.join(', ')}; where that differs, turn its knobs there again")
+            end
+            [[], {}]
+          when *SCANLESS
+            # (`saw(scan: 0.4).wavetable(:basic, scan: 0.4)`: the
+            # wavetable's, given to it)
+            return [args, kwargs] unless kwargs.key?(:scan)
+            (@scans ||= {}.compare_by_identity)[node] = kwargs[:scan]
+            [args, kwargs.except(:scan)]
+          when :wavetable
+            scan = @scans && node.receiver && @scans.delete(node.receiver)
+            [args, scan ? kwargs.merge(scan: scan) : kwargs]
+          when :[]
+            misprinted_channel(node, receiver, args, kwargs)
+          else [args, kwargs]
+          end
+        end
+        ENV_ARGUMENTS = %i[attack decay sustain release].freeze
+        # (waves, which take no scan:)
+        SCANLESS = %i[tone lfo sine triangle square saw ramp pulse].freeze
+
+        # Number +v+ as the code said the setting (+was+): a tempo length's
+        # cell holds whole notes.
+        def said_as(v, was)
+          v.is_a?(Numeric) && was.is_a?(MB::Sound::Sequence::Duration) ? Session::Container.length(v) : v
+        end
+
+        # See #misprinted: the cutoff over the type, `filter(900.0, cutoff:
+        # 900)` for `filter(:lp4, cutoff: 900)`.  A slope says the type was
+        # :lowpass; any other is lost, and the filter plays a plain lowpass.
+        # (A cutoff that is a node was never printed so: `filter(800,
+        # cutoff: lfo)` is code someone wrote.)
+        def misprinted_filter(node, args, kwargs)
+          kwargs = kwargs.except(:quality) if kwargs[:quality] && kwargs[:resonance]
+          cutoff = kwargs[:cutoff]
+          number = cutoff.is_a?(Numeric) || (cutoff.is_a?(Pitch) && !cutoff.is_a?(Tone) && cutoff.constant?)
+          typeless = args.length == 1 && args[0].is_a?(Float) && (number || (!kwargs.key?(:cutoff) && (kwargs[:resonance] || kwargs[:drive])))
+          drive = kwargs[:drive]
+          # (an updated drive, printed where filter takes none)
+          kwargs = kwargs.except(:drive)
+          if typeless
+            # (the number over the type is what the cutoff was set to)
+            kwargs = kwargs.merge(cutoff: args[0]) unless cutoff == args[0]
+            args = [:lowpass]
+            unless kwargs.key?(:slope)
+              lost(node, "a bug lost this filter's type when the set was saved (it was one of #{GraphNode::FilterMethods::FOUR_POLE_TYPES.map(&:inspect).join(', ')})" \
+                         "#{" and its drive, #{RubyValue.text(drive)}" if drive}.  It plays a plain lowpass at #{RubyValue.text(kwargs[:cutoff])} now#{turned_filter_note}; " \
+                         "give the type again in its code: filter(:type, cutoff: #{RubyValue.text(kwargs[:cutoff])}, ...)")
+              return [args, kwargs]
+            end
+          end
+          lost(node, "filter takes no drive:, so this filter's plays without the drive it was set to, #{RubyValue.text(drive)}: turn its drive knob there again") if drive
+          [args, kwargs]
+        end
+
+        # What a set's knob lines hold for its filters made by type, which a
+        # filter without its type doesn't read, as a clause for #misprinted_filter.
+        def turned_filter_note
+          names = (@knobs || {}).keys.select { |k| k.to_s.match?(%r{/filter(\[\d+\])?/(cutoff|resonance|drive)\z}) }
+          names.empty? ? '' : ", without the values turned on it (of #{names.map(&:inspect).join(', ')})"
+        end
+
+        # See #misprinted: a channel of a bundle by its cutoff, `[900]` for
+        # `[1]` (`.left` and `.right` too), past any channel it has.
+        def misprinted_channel(node, receiver, args, kwargs)
+          return [args, kwargs] unless receiver.is_a?(GraphNode::Channels) && args[0].is_a?(Numeric)
+          interval = args.length == 2 && args[1].is_a?(Interval)
+          return [args, kwargs] unless interval || (args.length == 1 && (args[0].is_a?(Float) || args[0] >= receiver.channel_count))
+
+          lost(node, "a bug wrote a setting's value over which channel this was when the set was saved.  It plays the first now, that setting as its code has it; give the channel again in its code: [0], or [1] for the right")
+          [[0], {}]
+        end
+
+        # Warns that a document lost something its text can't give back
+        # (+text+), once for each call however often it builds.
+        def lost(node, text)
+          at = node.message_loc
+          return unless (@lost ||= Set.new).add?(at.start_offset)
+          call = node.slice.byteslice((at.start_offset - node.location.start_offset)..).lines.first.strip
+          warn "#{@label}:#{at.start_line}: warning: #{call.length > 70 ? "#{call[0, 67]}..." : call}: #{text}"
+        end
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
         # in a document older than format 17, when :hot's softclipper sat at

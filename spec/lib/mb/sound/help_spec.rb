@@ -700,7 +700,7 @@ RSpec.describe MB::Sound::Help do
     end
 
     it 'refuses example numbers out of range' do
-      expect { MB::Sound.help(:knobs).try(3) }.to raise_error(ArgumentError, /2 examples/)
+      expect { MB::Sound.help(:knobs).try(4) }.to raise_error(ArgumentError, /3 examples/)
       expect { MB::Sound.help(:analysis).try }.to raise_error(ArgumentError, /no examples/)
     end
   end

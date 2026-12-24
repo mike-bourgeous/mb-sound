@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 31,
+graph 46,
   name: "memory_card",
   kind: :set,
-  saved: "2026-12-20T07:25:15Z",
-  mb_sound: "0.12.0.usegit (ce76dfa)",
+  saved: "2026-12-24T08:26:18Z",
+  mb_sound: "0.12.0.usegit (32e5a7d)",
   from: "bin/songs/memory_card.rb",
   description: "Set :memory_card (\"Memory Card (Sunrise Mix)\", optimistic atmospheric jungle at 165 BPM in D minor / F major): a sliced break played from chop patterns, sub, Reese, Rhodes, string pad, flute lead, ride; scenes intro..outro; its flow (play_form doc.form).  `demo :memory_card` loads it.",
   meta: { origin: "From bin/songs/memory_card.rb, the song Nev Ashdown (Skylark Junction) wrote in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle)." }

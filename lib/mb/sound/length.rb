@@ -324,6 +324,14 @@ module MB
           @unit == :seconds ? scaled(buf, sample_rate) : buf
         end
 
+        # The length in samples at +sample_rate+ as #constant_samples gives it
+        # when the node held one number for all of the buffer #samples just
+        # read (a knob or a Constant at rest: GraphNode::Held), else nil.
+        def held_samples(sample_rate)
+          h = node? && GraphNode::Held.exact_value(@node) or return nil
+          Length.snap(@unit == :seconds ? h * sample_rate : h)
+        end
+
         # +buf+ (seconds) times +sample_rate+, as Numo's buf * sample_rate:
         # when the same frozen buffer comes back (a steady node), one frozen
         # result (so consumers can cache it by identity); otherwise a reused

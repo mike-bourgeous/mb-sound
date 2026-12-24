@@ -126,6 +126,31 @@ module MB
           @content_from = nil # (see #chase_at_position)
           @hold_state = nil # (nil, :pending, :held; see #timeline_hold)
           @preparers = nil # (see #prepare_with)
+          @port = Session::Hands.building&.port_for(clip) # (see #port)
+          @ring_from = nil # (where #ring_out landed, stream time)
+          @ring_choke = false
+          @ring_keys = false
+        end
+
+        # What the keys play here beside the clip, for a source on the clip
+        # of a track (Session::Hands::Port), else nil.
+        attr_reader :port
+
+        # See Source#read; with the keys of the track (#port).
+        def read(from, to)
+          return super if @port.nil? || @port.idle?
+          at = MB::M.max(from.to_r, position)
+          sounding = @sounding&.dup
+          events = super
+          return events unless to.to_r > at
+          @port.merge(events, sounding, at, position, ring: @ring_clip && @ring_from, last: @ring_keys, choke: @ring_choke)
+        end
+
+        # See Source#chase: none while keys are down (#port), whose notes the
+        # held values are then.
+        def chase
+          c = super
+          c && @port&.down_after?(c.time) ? nil : c
         end
 
         # Adds +preparer+ (an object with #cover(clip), e.g. a
@@ -135,6 +160,13 @@ module MB
           @preparers ||= []
           @preparers << preparer unless @preparers.any? { |p| p.equal?(preparer) }
           self
+        end
+
+        # Gets the preparers (see #prepare_with) ready for every key, on the
+        # calling thread: the keys of a track can play any (a sampled kit has
+        # tables only for what its clips play; Arrangement::OneSynth).
+        def prepare_keys
+          @preparers&.each { |p| p.cover((0..127).to_a) } if @port
         end
 
         # Gets the preparers (see #prepare_with) ready for +clip+, which a
@@ -288,10 +320,14 @@ module MB
         # there too (an all-sound-off, CC 120, after the note-offs: voices
         # fade over Envelope::CHOKE_TIME instead of releasing), for a
         # spill-over, whose effects ring on (Session::Tails, carry-1).
-        def ring_out(time, choke: false)
+        # With +keys+, the keys down here (#port) play on until they are let go.
+        def ring_out(time, choke: false, keys: false)
           @ring_clip ||= pending_clip || @clip
           @pending_swap = [Sequence::Clip.silent, time && time.to_r + @ahead].freeze
           @choke_swap = choke ? @pending_swap : nil
+          @ring_from = nil
+          @ring_choke = choke
+          @ring_keys = keys
           self
         end
 
@@ -304,6 +340,7 @@ module MB
         def end_ring_out(time: nil)
           clip = @ring_clip or return self
           @ring_clip = nil
+          @port&.uncut
           @choke_swap = nil
           if time
             swap_clip(clip, time: time)
@@ -322,6 +359,13 @@ module MB
 
         # True once a non-looping clip has played to its end.
         def ended?
+          # (a track's keys play on)
+          clip_over? && !(@port&.open? && @ring_clip.nil?)
+        end
+
+        # True once a non-looping clip has played to its end, whether or not
+        # keys still play here (#port).
+        def clip_over?
           # (quiet reads of a one-shot clip stop at its end: see #edges)
           !@clip.looping? && !@lazy_from && @clip_position > @clip.length
         end
@@ -334,7 +378,7 @@ module MB
         # estimated at the clock's current speed.
         def over_by?(time)
           return false if @ring_clip || @pending_swap || @clip.looping?
-          return true if ended?
+          return true if clip_over?
           return false if time.nil?
           t = transport
           remaining = Sequence::TempoMap.seconds_for(@clip.length - clip_position, clip_wnps.to_r)
@@ -353,7 +397,7 @@ module MB
         # The stream time at which a non-looping clip ends (estimated at the
         # current tempo), or nil for looping clips.
         def music_end
-          return nil if @clip.looping?
+          return nil if @clip.looping? || (@port&.open? && @ring_clip.nil?)
           position + Sequence::TempoMap.seconds_for(@clip.length - clip_position, clip_wnps)
         end
 
@@ -551,6 +595,7 @@ module MB
         # the rebuild (SessionFuzz's :carry relation).  The old source keeps
         # its state (its graph stops).
         def carry_adopt(old)
+          @port.adopt(old.port) if @port && old.port
           note_param_nodes(old.clip) unless old.clip.equal?(@clip)
           @clip = old.clip
           @pending_swap = old.instance_variable_get(:@pending_swap)
@@ -566,6 +611,16 @@ module MB
           # (and the key moves of those notes, for their note-offs)
           chains = old.instance_variable_get(:@key_chains)
           @key_chains = chains&.transform_values(&:dup)
+        end
+
+        # Starts with the clip source +old+, which sleeps, would play next
+        # (a rebuild of a muted player carries nothing else: Session#add_now).
+        def play_clip_of(old)
+          clip = old.pending_clip || old.clip
+          return if clip.equal?(@clip)
+          @clip = clip
+          note_param_nodes(clip)
+          reset_flams
         end
 
         # Called by Session before a carried source's first start when the
@@ -601,7 +656,7 @@ module MB
           end
           super(events)
         end
-        public :carry_fits?, :carry_adopt, :carry_seeked
+        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of
 
         def seek_to(time)
           set_clip_position(transport.whole_notes_of(time))
@@ -634,6 +689,7 @@ module MB
           # anchor of an earlier swap
           fresh = @graph_origin != origin
           @swap_anchor = nil if fresh
+          @port&.restart if fresh && c.nil? # (a stopped synth comes back without the keys it had)
           @graph_origin = origin
 
           if @clip.clocking
@@ -725,6 +781,7 @@ module MB
             if split
               out = split > from ? read_span(from, split) : []
               out = out.dup if out.frozen? # (no edges: Stream::NO_EVENTS)
+              @ring_from = split if @ring_clip
               choke = @choke_swap&.equal?(swap)
               @choke_swap = nil if choke
               @pending_swap = nil

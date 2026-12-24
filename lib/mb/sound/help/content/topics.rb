@@ -82,6 +82,11 @@ module MB
       note :audio_io
       see :record
       section do |d|
+        d.heading('Recording inputs')
+        d.para('`bin/record.rb -d NAME` (from a shell) shows every input of the sound card whose name contains NAME, ' \
+               'with its waveform and level.  Arm inputs with the arrows and Enter (p for a pair); Space records, ' \
+               'pauses, and resumes into the same file; s finishes it; k keeps the last 20 seconds of the armed ' \
+               'inputs, recorded or not; n names the next file; a splits by level, a file for each sound (`bin/split.rb` does that to a file).  A .flac holds up to 8 channels, a .wav or .w64 any number.')
         d.heading('Latency and PipeWire')
         d.para('`latency :low` keeps its 11 ms queue through occasional dropouts (xruns on the status row; ' \
                '`dropouts` explains them); three within 10 s raise it, at most to 21 ms, and it comes back ' \
@@ -182,8 +187,8 @@ module MB
         The guide is a short book for musicians who write a little code:
         first sounds, playing and stopping, a song as a script, clips and
         drums, instruments and the library, effects and buses, a live set,
-        recording and rendering, the screens, and sound design.  Every
-        example in it runs as written.  `guide` lists the chapters (and
+        recording and rendering, the screens, sound design, and knobs you
+        can turn.  Every example in it runs as written.  `guide` lists the chapters (and
         the folder of their Markdown files, to read in an editor), `guide
         :drums` (or `guide 4`) shows one here.
       TEXT
@@ -1994,8 +1999,9 @@ module MB
         is on while held, or `button: :toggle` on its `assign` line
         (`button: :unit_toggle` for a switch that sends on and off at
         alternate presses by itself, as the KRONOS's panel switches do).
-        Play controls (keys, wheels, joystick, pedals, aftertouch) are
-        never learned.  `ui.show :midi_cc_history` lists controllers as
+        Keys, pitch bend, and aftertouch are never learned, nor the
+        wheels, joystick, and pedals of a device with a profile
+        (`surface`); any other keyboard's mod wheel or pedal is.  `ui.show :midi_cc_history` lists controllers as
         they move, named.  An NRPN or RPN moved is learned as itself at full
         14-bit resolution, by its 14-bit number as a BCF2000 shows it
         (`nrpn: 151`; a knob's own `cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; its MSB and LSB, `{ nrpn:
@@ -2060,6 +2066,34 @@ module MB
         the same knobs: `bg :wah, 220.hz.saw.lp4(0.5.hz.lfo * 1500 + 250)`
         has `:"wah/lp4/cutoff"` and `:"wah/lp4/cutoff/lfo.amount"`.
 
+        Each instrument has knobs of its own.  Give a track another one
+        and it waits for its bar: a line you type then (`turn
+        :"lead/cutoff", 900`) is for the new one and is heard when it
+        lands, while your faders, controllers, and screens stay on the
+        one you hear and move over with the sound.  `undo` brings the old
+        one back as you left it, its live cables with it.
+
+        One hand can move several: `link :bright, "pad/cutoff" =>
+        400.hz..8000.hz, "pad/release" => 0.2..1.5` makes a knob of 0 to 1
+        that takes each across its own range (a macro), and `link
+        :"keys/dub/space", :"pad/dub/space"` has the second play what the
+        first one is at.  Two sections link every parameter both have
+        (`link :"pad/filter", :"keys/filter"`).  Turning one that follows
+        takes it out of the link; `undo`, or the `link` line again, puts
+        it back.
+
+        Any knob takes a cable, one of the set's too: `wire :cut,
+        0.2.hz.lfo, 1.oct` for everything that reads `:cut`, `wire :cut,
+        :velocity, 1.oct` for each voice by its own note, `wire
+        :"pad/level", 4.hz.lfo, 0.3`.  `unwire :cut` takes them off
+        (`help :wire`).
+
+        `snap :"pad/filter", :dark` remembers one section (or a track, or
+        a parameter), so `recall :dark` leaves the rest as it is; `snap
+        :dark` remembers every knob.  Knobs that follow a link stay with
+        it.  Snapshots last as long as the session: a saved set doesn't
+        keep them.
+
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
         `from:` apply to each (`turn :drums, energy: 1, fill: 1, over:
@@ -2068,13 +2102,19 @@ module MB
         energy: [0.8, over: 4] }`.  A name the track doesn't have suggests
         its knobs.
       TEXT
-      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :assign, :unassign, :smooth_gesture
+      commands :knob, :knobs, :turn, :link, :links, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :assign, :unassign, :smooth_gesture
       note :arrangement
       see :sets, :now
       example 'a filter knob' do
         knob :try_cut, (100.hz..8000.hz).at(400.hz)
         bg :try, 55.hz.saw.at(-14.db).lp4(knob(:try_cut), resonance: 0.5)
         turn :try_cut, 4000, over: 2.bars
+      end
+      example 'a macro: one knob for the cutoff and the resonance' do
+        track(:try, seq(A2, C3, E3, G3).n8.loop) { |clip| clip.tone.saw.at(-14.db).lp4(600, resonance: 0.3) }
+        bg :try
+        link :try_bright, 'try/lp4/cutoff' => 300.hz..6000.hz, 'try/lp4/resonance' => 0.6..0.1
+        turn :try_bright, 1, over: 1
       end
       example 'a gesture in keyframes' do
         knob :try_cut, (100.hz..8000.hz).at(400.hz)
@@ -2199,7 +2239,12 @@ module MB
         before the level), so `level :lead, 0` silences the dry sound while
         the reverb still gets it, though a muted track sends nothing;
         `pre_mute_send:` keeps sending while muted too.  `feed :lead, :verb,
-        -6.db, pre: true` (`pre: :mute`, `pre: false`) switches live.  They ring out on their own,
+        -6.db, pre: true` (`pre: :mute`, `pre: false`) switches live.
+        A send is named :"keys>verb": `turn :"keys>verb", -6.db`,
+        `mute :"keys>verb"` (its level kept); `unfeed :keys, :verb` takes it
+        out, `unfeed :keys` all of them, and `unbus :verb` the bus with
+        everything that feeds it, each one `undo`.  A bus can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
+        given with a playing track land with its new sound.  Buses ring out on their own,
         sleeping when quiet.  `duck(:drums, only: :kick)` and `bus(:drums)`
         read a bus or track by name on the exact sample, pre-fader (a
         track's `level` doesn't move the duck; `key_level :kick, -6.db`
@@ -2216,13 +2261,21 @@ module MB
         `voice :trigger, silent: true` plays a row only for
         `duck(:drums, only: :trigger)`.
       TEXT
-      commands :bus, :buses, :feed, :routes, :sidechain, :sidechains
+      commands :bus, :unbus, :buses, :feed, :unfeed, :routes, :sidechain, :sidechains
       dsl :duck, :compress
       note :buses
       see :mixing, :dynamics
       example 'a shared reverb send' do
         bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }
         bg :try, seq(A3, C4, E4, rest).n8.loop.tone.triangle.at(-20.db).until(1.bar), send: { try_verb: -6.db }
+      end
+      example 'turn, mute, and take out a send by its name' do
+        bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }
+        bg :try, seq(A3, C4, E4, rest).n8.loop.tone.triangle.at(-20.db).until(1.bar), send: { try_verb: -6.db }
+        turn :'try>try_verb', -12.db
+        mute :'try>try_verb'
+        unmute :'try>try_verb'
+        unwire :'try>try_verb'
       end
       example 'a pre-fader send: only the reverb, no dry sound' do
         bus(:try_wash) { |sig| sig.reverb(:hall, mix: 1) }
@@ -2281,7 +2334,9 @@ module MB
         (`turn :"dub/space", 0.6`; per player, `:"bass/dub/space"`, when the
         rack plays in several, and `:"dub/space"` turns them all); `share: true` joins the session knob
         `:space`, `follow: :space` maps it onto this knob's range, and
-        `.mod(lfo, depth: 0.2)` swings around it.  `rack(:dub).snap :wide`
+        `0.2.hz.lfo.around(knob(:cut), 1.oct)` swings around one, or
+        `wire :"dub/cut", 0.2.hz.lfo, 1.oct` while it plays (`unwire
+        :"dub/cut"`).  `rack(:dub).snap :wide`
         and `recall :"dub/wide", only: [:space]` keep variations.
         `sig.slot(:color) { |s| s.softclip }` inside a rack block is a hole
         you swap while it plays: `swap :"dub/color", arack { |s|
@@ -2445,19 +2500,22 @@ module MB
         67, expression 4), and whatever else it sends (joysticks change per
         program) play the track armed on it (`arm :lead,
         input: 'KRONOS'`), as sources (`v.mod`, `midi.cc(1)`); its knobs and
-        sliders turn that track's panel, slider N and knob N on column N
-        (the track's knobs in the order its code made them), picking a
-        value up (no motors: nothing moves until the control passes the
-        value); its sixteen switches are learned (`learn`).  `surface
+        sliders 1-8 turn the eight columns of a page of that track, the one
+        the surface's DESIGN shows for it, else the last one shown or
+        picked in the inspector, else ENV (the amp envelope's attack,
+        decay, sustain, release on 5-8), picking a value up (no motors:
+        nothing moves until the control passes the value); a drum played on
+        it brings that drum's page.  `surface 'KRONOS'` and the :surface
+        pane say what each one holds.  Its sixteen switches are learned (`learn`).  `surface
         'KRONOS', follow: :design` turns DESIGN's track instead (or a
         track's name); `roles: { ribbon: :panel }` re-roles a control.  A
         set binding (`learn`, `assign`) wins over the sound's own `cc:`,
         which wins over a device's columns: one move turns one thing.  On
-        the BCF2000 `learn :x` then a fader or encoder (columns 1-7)
+        the BCF2000 `learn :x` then a fader or encoder (in PERFORM and MIX columns 1-7)
         binds it, and that column shows and turns :x from then on.  The
         KRONOS profile is his External Setup 126, made for mb-sound (not
         yet seen in a take): knobs 1-8 send cc 22-29; sliders 1-8 cc 14,
-        15, 30, 31, 85, 86, 87, 89, the master slider cc 90 (column 9);
+        15, 30, 31, 85, 86, 87, 89, the master slider cc 90 (for `learn`);
         switches cc 102-117.  `profile: :kronos_127` is the earlier
         Setup 127, checked on the unit; `surface` lists its controls that
         turn nothing, with why.  Pedals merged in by a MIDI interface:
@@ -2465,17 +2523,32 @@ module MB
         `arm :lead, input: 'mioXL'`).
         DESIGN, the first focus: the track `design :bass` shows (or
         `surface.focus :design, track: :bass`) on the controls, one
-        inspector section a page (page keys 1-4: SOURCE FILTER AMP MOD,
-        SHIFT + 4 FX; the lit key again: the page wide, faders params 1-7
-        and encoders 8-14).  Column N: the fader coarse, the encoder fine
-        on one param; the upper key turns it back to the saved value (lit:
-        it differs).  Lower row: previous and next preset of the shelf,
-        compare (held), audition, revert all, A/B, hold 1 s to save as a
-        new preset (SHIFT: over the loaded one).  Column 8: fader the
-        listening level, encoder the phones, lower key DIM.  A move is
-        one console line (one undo step) when the control stops.  A page
-        is the inspector's settings for that section that turn, most used
-        first (phases last); the FX page goes on into TRACK FX.  Settings
+        inspector section a page key (1-4: SOURCE FILTER AMP MOD, SHIFT + 4
+        FX), eight settings a page.  Tap the lit key for the section's next
+        page; hold a page key and the two rows of keys are its pages (lit:
+        there is one, blinking: showing; under key 4 the upper row is MOD's,
+        the lower FX's): press one to jump.  Column N: the fader coarse,
+        the encoder fine on one param; the upper key turns it back to the
+        saved value (lit: it differs).  A setting has the same column on
+        every sound, the one the inspector shows beside it: AMP's first
+        page, ENV, has the amp envelope's attack, decay, sustain, release
+        on 5-8, a pitch's or a modulator's on 1-4; FILTER has cutoff and
+        resonance on 1-2 and the filter envelope's four on 5-8; an empty
+        column stays empty.  A kit has a page a drum, each on the
+        same key in every kit (kick, snare, clap, rimshot, closed hat, open
+        hat, cymbal, cowbell or ride; lower row: toms, congas, claves,
+        maracas), tune, decay, and level first; its own settings are on AMP.
+        The front pages have the panel's knobs and the main settings of
+        what is inside; every other number is on the pages after them (a
+        drum's: hold page 1 and press its key again).
+        Lower row: previous and next preset of the shelf, compare (held),
+        audition, revert all, A/B, hold 1 s to save as a new preset
+        (SHIFT: over the loaded one), DIM (SHIFT: motors on or off, in
+        every focus).  SHIFT + fader 8 moves the listening level by as much
+        as it moves, without its motor; let go of SHIFT and the fader goes
+        back to its setting.  A move is one console line (one undo step)
+        when the control stops.  The other settings of a section follow,
+        most used first (phases last); key 4 goes on into TRACK FX.  Settings
         fixed in the patch's code stay off the controls, named on the
         pane's "fixed:" line; a page with nothing that turns is skipped.
         Marks: `*` no knob yet (the first touch makes one), `~` each turn
@@ -2484,7 +2557,7 @@ module MB
         /tune|pitch/; nothing clears) narrows the pages, shared with the
         inspector's /; `surface.across :decay` puts one setting of every
         drum voice on the columns; on a kit, a note you play shows its
-        voice's pages (`surface.follow_notes = false` keeps the page).
+        voice's page (`surface.follow_notes = false` keeps the page).
         MOD (SHIFT + page 3 in DESIGN; again: the next seven, then off):
         the track's live cables on the encoders, each turning its amount
         (`wire`), the faders staying on their page; push N mutes or
@@ -2500,8 +2573,9 @@ module MB
         cue; again: launch; MIX: cue), lower keys mute (SHIFT: solo), SHIFT
         + upper the bank's scenes, SHIFT + page keys the banks.  Every
         focus: PLAY (user bottom-left) starts, pauses, unpauses (SHIFT: panic), SHIFT +
-        FOCUS keys undo and redo, upper row 8 watches (faders show what is heard;
-        moving one by hand takes it out of watch), SHIFT + upper row 8 motors on or
+        FOCUS keys undo and redo; in PERFORM and MIX fader 8 is the listening
+        level and upper row 8 watches (faders show what is heard;
+        moving one by hand takes it out of watch), SHIFT + lower row 8 motors on or
         off, SHIFT + encoder 8 the tempo (its push: `tap_tempo`).  The
         surface comes back by itself when its port does.
         `surface.map` draws the controls by group and position with what
@@ -2619,15 +2693,15 @@ module MB
       about <<~TEXT
         `wire :lead, stream` plays a MIDI stream through a track's
         instrument exactly as a keyboard would: the track is armed on it,
-        its live monitor :"lead/live" plays from the track's launch point
-        (`on: :bar`, `in:`, `at:` too), and `rec`/`capture` record it.  Any
+        the stream plays from the track's launch point (`on: :bar`, `in:`,
+        `at:` too), and `rec`/`capture` record it.  Any
         stream works: live input through transforms (`midi.arp(:up, 16)`,
         `midi.chord(:min7).strum(20.ms)`), a clip as a live stream
         (`riff.stream.echo(1.n8, 3)`, its echoes ringing past the loop
         point), a MIDI file (`midi_file('x.mid')`).  Wiring again swaps the
         stream on its exact frame (held notes end there); the track's own
         clip plays on beside it (`stop :lead` stops the clip, `unwire :lead`
-        the stream).  `wires` lists them; set documents save the ones that
+        the stream).  `wires` lists them, and the live cables; set documents save the ones that
         print as Ruby; takes replay them all.  A clip on a track's
         instrument is `swap :lead, clip`; `arm :lead, input: stream` wires
         it now.  Channels count from 1 here as everywhere:
@@ -2642,8 +2716,8 @@ module MB
         the keyboard's input itself (`midi.arp`) can't go back into it:
         `arm :lead, input: midi.arp(:up)` plays it on a track.
 
-        A parameter path and a node make a live cable instead (a sound
-        you are designing, or a named console player): `wire
+        A parameter path and a node make a live cable instead, on any
+        track or named console player: `wire
         :"lead/cutoff", 0.3.hz.lfo, 1.oct` moves the cutoff an octave each
         way around its knob, in every voice, from the next block.  By its
         ends, `wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)` turns
@@ -2652,13 +2726,33 @@ module MB
         linearly.  A second cable on the same knob is `lfo[1]`
         (:"lead/cutoff/lfo[1]"); a cable's amount is a knob too (`turn
         :"lead/cutoff/lfo.amount", 2.oct`).  `unwire :"lead/cutoff/lfo"`
-        takes it out; `compare :lead` switches live cables off for a
-        listen (help :inspector).  A saved set keeps live cables as
-        their `wire` lines, muted ones muted.
+        takes it out, `unwire :"lead/cutoff"` every cable on that knob, and
+        `mute :"lead/cutoff/lfo"` rests it; `compare :lead` switches live
+        cables off for a listen (help :inspector).
+
+        What you play is a source too, by name: `wire :"pad/cutoff",
+        :velocity, 2.oct`, `:keytrack`, `:aftertouch`, `:modwheel`,
+        `:breath`, `:foot`, `:expression`, `:sustain`, `:bend`, or any
+        controller by number, `cc(74)`.  These move each voice by its own
+        note, so they reach only knobs each voice reads directly: the
+        cutoff of :dnb_pad, :dnb_sub, or :init, but not of :house_bass or
+        :acid, where it is worked out with an envelope first (the console
+        says "no voice reads" it).  An LFO, or a fader you `learn`,
+        reaches both kinds.
+
+        A rhythm is a source as well: `wire :"pad/cutoff", euclid(5,
+        16).loop.env(0, 0.12, 0, 0.05), 3.oct` opens the filter on each
+        hit (any clip's `.env`, louder notes further), and `fx :pad, ->(s)
+        { s * euclid(3, 8).loop.env(0, 0.2, 0, 0.05) }` gates the sound.
+
+        A cable belongs to the instrument it
+        was wired on: another one leaves it behind (`undo` has it back),
+        the same one with other settings keeps it.  A saved
+        set keeps it as its `wire` line, a muted one muted.
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
-      see :midi, :record, :sets
+      see :midi, :record, :sets, :knobs
       example 'a clip echoing into a track as a live stream' do
         track(:try_lead, q: 1) { |c| c.synth(voices: 6) { |v| v.hz.triangle.at(-17.db) * v.env(0.003, 0.2, 0.3, 0.15) } }
         riff = seq(A3, C4, E4, nil).n8.loop
@@ -2829,9 +2923,11 @@ module MB
         (loops follow the timeline's phase; `align: :launch` starts from
         what you played first; `cc: true` keeps the mod wheel, other CCs,
         bend, and pressure in the clip, `cc: :split` in a clip of their own,
-        `captures[:lead_1_cc]`); an armed track's live monitor is its own
-        player, :"name/live", which `stop :name` leaves playing and
-        `disarm` (or `unarm`) stops (after a capture you stay armed over the loop:
+        `captures[:lead_1_cc]`).  An armed track's clip and keys play one
+        synth: on a one-voice sound your hands win while a key is down, and
+        the clip is back at its next note.  `stop :name` stops the clip and
+        leaves the keys; `disarm` (or `unarm`) takes them off, and what you
+        hold rings on where it began (after a capture you stay armed over the loop:
         the console says so; arming switches to the :low latency, keeping
         the set; see `help :midi`).
         A wired device (`wire midi('x')`, no track) records like the
@@ -2871,11 +2967,20 @@ module MB
         one it plays (on your shelf: the shipped one stays).
         `master.save_rack :glue` saves the master chain as a rack document
         (`master :glue` or `fx :drums, :glue` plays it again).
+        A set with a track that can't be written as code (a block reading an
+        object from outside it) saves without that track and says so, at
+        the console and at the top of the file; it never replaces a set
+        that has the track (`save! :gig, set, without: :lead` does, and
+        leaves out any track you name).
         A saved set keeps what was playing, the clips `capture` made
         (`captures`), and knobs following an LFO (as their `turn` lines);
         `preset :gig` loads it stopped and says what starts it: `play`
         starts the tracks that were playing (`playing` lists them;
-        `playing :drums` makes the next `play` start only :drums).
+        `playing :drums` makes the next `play` start only :drums).  Cables,
+        links, sends, and learned controllers come back too (in a new
+        console a controller turns its knob after the first `arm` or `learn`); snapshots
+        (`snap`), undo, and a track's own mute don't, nor does a change
+        still waiting for its bar.
 
         mb-sound comes with presets too (`presets`
         lists them): drum & bass, jungle, ambient, and funk instruments,
@@ -3437,8 +3542,9 @@ module MB
         nearest name on its way to the output and the parameters in
         between (`:"lead/filter/cutoff/env/attack"` is the envelope in the
         filter's cutoff, `:"drums/kick/mix/resonator.level"` inside a kit's
-        kick; the second lp4 at one place is `lp4[1]`, counting from 0; one
-        lp4 on a stereo signal is one path for both sides).  Type the end
+        kick; the second lp4 at one place is `lp4[1]`, counting from 0, and
+        so is a second synth's lp4, `synth(c) { ... } + synth(c) { ... }`;
+        one lp4 on a stereo signal is one path for both sides).  Type the end
         of a path while it is the only one (`:"lead/env/attack"`); two
         that end alike are named back to you.  A cable written in
         the code has its amount (`:"lead/filter/cutoff/env.amount"` is the
@@ -3453,8 +3559,8 @@ module MB
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
         goes back to the definition; `update! :lead` makes your edits the
-        definition.  Every track compares, reverts, and writes this way,
-        designed or not: a kit's, a genre patch's, or a library
+        definition.  Saving while you compare keeps your edits.  Every
+        track compares, reverts, and writes this way, designed or not: a kit's, a genre patch's, or a library
         instrument's knobs are its panel (`turn :"drums/kick/decay", 0.4`,
         then `compare :drums`), and its inner numbers are knobs too
         (`knobs :drums, :all`).  On

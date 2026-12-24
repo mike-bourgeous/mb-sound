@@ -97,14 +97,17 @@ RSpec.describe('mute and unmute on a live cable', :aggregate_failures) do
   # Hardware test 2 of live knobs M4, note 4: `unwire :"lead/filter/drive"`
   # (a parameter whose path has two slashes) said "no parameter
   # :lead/filter".
-  it 'says a deep parameter path is a parameter, with its cables, when unwire or mute is given one' do
+  # (`unwire` of one with cables takes them all since his note of 2026-12-22)
+  it 'says a deep parameter path is a parameter, with its cables, when mute is given one, and unwire takes them all' do
     s = designed
     expect { run(s) { unwire :"lead/filter/drive" } }.to raise_error(ArgumentError, /:"lead\/filter\/drive" is a parameter, not a cable; it has no cables/)
     run(s) { wire :"lead/filter/drive", :aftertouch, 4; wire :"lead/filter/drive", :aftertouch, 16 }
     msg = /:"lead\/filter\/drive" is a parameter, not a cable; its cables: :"lead\/filter\/drive\/aftertouch", :"lead\/filter\/drive\/aftertouch\[1\]" \(name one: unwire :"lead\/filter\/drive\/aftertouch"\)/
-    expect { run(s) { unwire :"lead/filter/drive" } }.to raise_error(ArgumentError, msg)
     expect { run(s) { mute :"lead/filter/drive" } }.to raise_error(ArgumentError, msg)
     expect(s.knob_named(:"lead/filter/drive").cables.length).to eq(2) # (nothing removed)
+    run(s) { unwire :"lead/filter/drive" }
+    s.process_buffer
+    expect(s.knob_named(:"lead/filter/drive").cables).to be_empty
     expect { run(s) { unwire :"lead/filter/nope/lfo" } }.to raise_error(ArgumentError, /no parameter/)
   end
 

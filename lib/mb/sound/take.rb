@@ -65,7 +65,26 @@ module MB
       # nil for a typed one: saved as a `# from: surface` comment under the
       # line (knobs-fixes-1, so a take tells typed lines apart; a replay
       # ignores it).
-      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, keyword_init: true)
+      #
+      # +hand+ is true for a line a hand ran (a fader's, a screen key's:
+      # UI.run_line), whose knobs are those of the sound heard while a typed
+      # line's are the newest one's (Session::Sounds): saved as `hand: true`.
+      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, :hand, keyword_init: true) do
+        # The landings as they are now: the Changes still waiting when
+        # their line ran by where they have landed since.
+        # (a Change is let go once it has: it holds a graph)
+        def lands
+          list = landings
+          list.each_index { |i|
+            c = list[i]
+            list[i] = Take.landing(c) if c.is_a?(Session::Changes::Change) && (c.lands || c.entry&.status != :queued)
+          }
+          list.map { |l| l.is_a?(Session::Changes::Change) ? Take.landing(l) : l }
+        end
+
+        # The list they are kept in (#lands resolves it).
+        def landings = self[:lands]
+      end
 
       # Commands that play in the foreground or show things (they would
       # block or draw during a replay), skipped by replays: lines that start
@@ -187,19 +206,31 @@ module MB
         def note_change(session, change)
           take, line = Session.context&.take_line
           return unless line && take.session_ok?(session)
+          return if change.kind == :route # (it lands with the change before it: Session::Rows#apply_route)
+
           land = change.lands&.pos
           if change.entry&.data&.[](:gesture)
             # A live gesture's turn (a held key; Session::Knobs#preview_turn)
             # played from its first step, so the replay lands it there
-            line.lands << change.time
+            line.landings << change.time
             return
           end
           # A change for a time already past lands now, but its action
           # sees its own time (a lead: track starting before the beat; a
           # held change keeps it as +given+ while it waits: Changes#change)
+          # (one held for a warm-up, or for the start it follows, lands
+          # later than it was queued: where, once it has: Line#lands)
+          return line.landings << change if land.nil? && (change.hold || change.follows)
+          line.landings << landing(change)
+        end
+
+        # Where +change+ landed, or will: a position, or [position, the time
+        # its action sees].
+        def landing(change)
+          land = change.lands&.pos
           given = change.given
-          return line.lands << [land || change.time, given] if given
-          line.lands << (land && change.time && change.time < land ? [land, change.time] : (land || change.time))
+          return [land || change.time, given] if given
+          land && change.time && change.time < land ? [land, change.time] : (land || change.time)
         end
       end
 
@@ -236,6 +267,10 @@ module MB
         @decisions_from = (@session || Session.default).decision_log_length
         @autosave = nil # (the #autosave! thread)
         @autosave_path = nil
+        # The text of what was played, kept between saves (#write_performance)
+        @written_lock = Mutex.new
+        @written_midi = nil
+        @written_steps = {}.compare_by_identity
         @carried_meta = nil # (Meta::Carrier: #note, #with_meta)
         # What the console printed (Take::Output; #add_printed, #printed)
         @printed_lock = Mutex.new
@@ -304,7 +339,7 @@ module MB
       # Starts recording a console line (Pry's :before_eval hook).  Returns
       # the Line, or nil for a blank line (Enter on nothing changes nothing,
       # so takes leave it out; ux-friction-1: his take kept three).
-      def begin_line(code, from: nil)
+      def begin_line(code, from: nil, hand: false)
         if code.to_s.strip.empty?
           Session.set_context_fields(take_line: nil)
           Output.line_began(self, nil)
@@ -312,7 +347,7 @@ module MB
         end
         line = @mutex.synchronize {
           Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
-                   held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze)
+                   held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze, hand: hand)
         }
         @mutex.synchronize { @lines << line }
         @printed_lock.synchronize do
@@ -404,9 +439,9 @@ module MB
 
       # Evaluates +code+ in +binding+ as a console line (for scripts and
       # specs that perform without Pry, and the UI's lines; +from+ what ran
-      # it, see Line).  Returns the result.
-      def line(code, binding, from: nil)
-        l = begin_line(code, from: from)
+      # it and whether a hand did, see Line).  Returns the result.
+      def line(code, binding, from: nil, hand: false)
+        l = begin_line(code, from: from, hand: hand)
         binding.eval(code)
       ensure
         finish_line(l)
@@ -569,19 +604,11 @@ module MB
         out << "  ends_epoch: #{session.epoch - @start_epoch},\n" if session.epoch > @start_epoch
         out << "  seconds: #{length_seconds.round(3)},\n"
         out << "  meta: #{meta.to_ruby},\n" unless meta.empty?
+        out << "  hands: true,\n"
+        out << "  one_synth: #{one_synth_kind.inspect},\n" if one_synth_kind
         out << "  versions: #{ruby_value(Versions.current)},\n"
         out << ") do |r|\n"
-        midi.each do |name, rows|
-          out << "  r.midi [\n"
-          rows.each { |epoch, pos, bytes| out << "    [#{epoch}, #{ruby_value(pos)}, #{bytes.inspect}],\n" }
-          out << "  ]#{name.nil? ? '' : ", input: #{name.inspect}"}\n"
-        end
-        g = gestures
-        unless g.empty?
-          out << "  r.gestures [\n"
-          g.each { |name, epoch, pos, steps| out << "    [#{name.inspect}, #{epoch}, #{ruby_value(pos)}, #{ruby_value(steps)}],\n" }
-          out << "  ]\n"
-        end
+        write_performance(out)
         rows = decisions
         unless rows.empty?
           out << "  r.decisions [\n"
@@ -616,7 +643,7 @@ module MB
             # (the line runs; its library writes don't: Replay::Saves)
             out << "  # #{writes.join(', ')} skipped in replay (a replay does not write to your library): #{l.code.lines.first.to_s.strip}\n"
           end
-          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}\n"
+          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}#{', hand: true' if l.hand}\n"
           l.code.each_line { |c| out << "    #{c.chomp}\n" }
           out << "  RUBY\n"
           out << "  # from: #{l.from}\n" if l.from
@@ -648,11 +675,11 @@ module MB
         raise ArgumentError, "take.replay takes options only with console: true (got #{opts.keys.map(&:inspect).join(', ')})" unless opts.empty?
 
         lines = @mutex.synchronize { @lines.reject(&:skipped) }
-        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, versions: Versions.current(dirty: false)) do |r|
+        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, one_synth: one_synth_kind, versions: Versions.current(dirty: false)) do |r|
           midi.each { |name, rows| r.midi(rows, input: name) }
           r.decisions(decisions)
           r.gestures(gestures)
-          lines.each { |l| r.line(l.issued.pos, l.lands.dup, l.code, epoch: l.epoch.to_i, choices: l.choices.to_a.dup, held: l.held) }
+          lines.each { |l| r.line(l.issued.pos, l.lands.dup, l.code, epoch: l.epoch.to_i, choices: l.choices.to_a.dup, held: l.held, hand: l.hand) }
         end
       end
 
@@ -724,7 +751,9 @@ module MB
           lookup&.join(Versions::STATUS_TIMEOUT + 1)
           loop do
             sleep every
-            write_autosave(path)
+            # (behind the render thread: a take of many lines is still
+            # some ms of Ruby)
+            Internal.yielding_to_render { write_autosave(path) }
           end
         end
         path
@@ -786,6 +815,46 @@ module MB
       end
 
       private
+
+      # Writes the take's MIDI and gestures (#midi, #gestures) to +out+.
+      # Both only grow, and each row's text never changes, so the text made
+      # for one save is kept for the next: an autosave writes out the rows
+      # of the last minute, not the whole evening's (dropouts-real-1: with
+      # 19 000 rows each autosave made 280 000 objects, and the render
+      # thread waited for it once a minute).
+      def write_performance(out)
+        @written_lock.synchronize do
+          s = session
+          before = @written_midi if @written_midi && @written_midi[:session].equal?(s)
+          from = before ? before[:from] : @midi_from
+          rows = s.midi_log(from)
+          added = {}
+          rows.each do |name, epoch, pos, bytes|
+            next if epoch < @start_epoch
+            (added[name] ||= +'') << "    [#{epoch - @start_epoch}, #{ruby_value(pos)}, #{bytes.inspect}],\n"
+          end
+          # (kept in one step: a save cut off anywhere, an autosave's thread
+          # killed at exit, leaves what was kept as it was)
+          text = before ? before[:text].dup : {}
+          added.each { |name, t| text[name] = text[name] ? text[name] + t : t }
+          @written_midi = { session: s, from: from + rows.length, text: text }
+          @written_midi[:text].each do |name, text|
+            out << "  r.midi [\n" << text << "  ]#{name.nil? ? '' : ", input: #{name.inspect}"}\n"
+          end
+
+          g = gestures
+          kept = {}.compare_by_identity # (steps => their text; gestures the journal forgot go)
+          unless g.empty?
+            out << "  r.gestures [\n"
+            g.each do |name, epoch, pos, steps|
+              kept[steps] = @written_steps[steps] || ruby_value(steps)
+              out << "    [#{name.inspect}, #{epoch}, #{ruby_value(pos)}, #{kept[steps]}],\n"
+            end
+            out << "  ]\n"
+          end
+          @written_steps = kept
+        end
+      end
 
       # #save and #save_debug.
       def write_take(path, note, repo:, printed:)
@@ -871,6 +940,14 @@ module MB
       rescue StandardError => e
         warn "take.save_debug: the levels left out (#{e.class}: #{e.message})"
         nil
+      end
+
+      # The header's `one_synth:` (Replay.new), or nil on a Session whose keys
+      # play a second copy.
+      def one_synth_kind
+        a = session.arrangement
+        return nil unless a.one_synth?
+        a.hands_win? ? true : :last_note
       end
 
       # The comment explaining the `# levels` rows.

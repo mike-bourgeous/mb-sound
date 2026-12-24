@@ -69,6 +69,31 @@ RSpec.describe('Session knob gestures', :aggregate_failures) do
     end
   end
 
+  it 'replays a turn typed in the block a hand begins in as itself, so undoing the hand goes back to it' do
+    b = MB::Sound::Take.console_binding
+    t = MB::Sound::Take.new(session: session)
+    line = ->(code) { MB::Sound::Session.with_context(session: session) { t.line(code, b) } }
+    line.('knob :g, 0.3')
+    line.('bg :x, knob(:g) * 1')
+    10.times { session.process_buffer }
+    line.('turn :g, 0.8')
+    [0.7, 0.6, 0.5].each { |v| session.preview_turn(:g, v); session.process_buffer }
+    line.(session.gesture_line(:g))
+    10.times { session.process_buffer }
+    line.('undo')
+    20.times { session.process_buffer }
+    expect(session.knob_named(:g).latest_value).to eq(0.8)
+
+    r = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, buffer_size: 800, realtime: false)
+    play = t.replay
+    play.schedule(r)
+    60.times { r.advance_idle = true; r.process_buffer }
+    expect(r.knob_named(:g).latest_value).to eq(0.8)
+  ensure
+    r&.close
+    MB::Sound.rewind
+  end
+
   it 'undoes a gesture in one step, back to the value from before it' do
     perform
     MB::Sound::Session.with_context(session: session) { session.undo(on: :now) }

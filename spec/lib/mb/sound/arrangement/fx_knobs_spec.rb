@@ -223,17 +223,18 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     expect(s2.knobs[:"pad/fx/mix"].value).to be_within(1e-6).of(0.8)
   end
 
-  it "rebuilds an armed track's monitor and a cued copy when a moved insert knob turns" do
+  it "rebuilds an armed track's synth and a cued copy when a moved insert knob turns" do
     s, = run(pad(lib.fx.hall), buffers: 2)
     s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
     within(s) { MB::Sound.arm(:pad) }
     within(s) { MB::Sound.cue(:pad, MB::Sound.seq(MB::Sound::E3).n4.loop) }
     s.process_buffer
-    live = s.ui_graphs[:"pad/live"]
+    expect(s.ui_graphs[:"pad/live"]).to be_nil # (the keys play the track's own)
+    live = s.ui_graphs[:pad]
     cue = s.ui_graphs[:"pad/cue"]
     within(s) { MB::Sound.turn(:"pad/fx/room_size", 0.9) }
-    s.process_buffer
-    expect(s.ui_graphs[:"pad/live"]).not_to equal(live)
+    121.times { s.process_buffer } # (the synth both play at the bar, its cue copy at once)
+    expect(s.ui_graphs[:pad]).not_to equal(live)
     expect(s.ui_graphs[:"pad/cue"]).not_to equal(cue)
     expect(s.arrangement.copy_problems).to be_empty
     within(s) { MB::Sound.undo(on: :now) }

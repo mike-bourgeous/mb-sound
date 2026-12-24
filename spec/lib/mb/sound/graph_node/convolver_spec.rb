@@ -459,4 +459,13 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
       expect(110.hz.saw.convolve(path, wet: -6.db, dry: 1).to_ruby).to eq("110.hz.saw.convolve(#{path.inspect}, wet: -6.db, dry: 1)")
     end
   end
+
+  it 'plays the same impulse at another rate inside .oversample' do
+    ir = Numo::DFloat.new(480).seq.then { |t| Numo::NMath.exp(t * -0.01) * Numo::NMath.sin(t * 0.05) }
+    render = ->(g) { MB::Sound.rewind; g.multi_sample(480, 20) }
+    plain = render.(300.hz.sine.at(0.2).convolve(ir, mix: 1))
+    over = render.(300.hz.sine.at(0.2).convolve(ir, mix: 1).oversample(2))
+    rms = ->(x) { Math.sqrt((x[4800..]**2).mean) }
+    expect(rms.(over)).to be_within(0.02 * rms.(plain)).of(rms.(plain))
+  end
 end

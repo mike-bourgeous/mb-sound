@@ -7,15 +7,19 @@ module MB
       # at a time (DESIGN in this slice): a list of pages inside a fixed
       # frame:
       #
-      # - the frame (never remapped): page keys :page1-4 choose a page
-      #   (pressed again: the same page wide, then columns again; SHIFT +
-      #   :page4 is the fifth page), column 8 is the master column (fader 8
-      #   the listening level, encoder 8 the phones level, :lower8 DIM),
-      #   :user4 is SHIFT;
-      # - a page's body: by the column rule (columns view: column N's fader
-      #   and encoder turn param N, fader coarse, encoder fine (14 bits,
-      #   eight slow turns end to end); wide view: faders params 1-7,
-      #   encoders params 8-14), or a free page's own controls;
+      # - the frame (never remapped): page keys :page1-4 are the sections; a
+      #   tap opens one (the lit one: its next page), and while one is held
+      #   the upper and lower rows are its pages (lit: exists, blinking:
+      #   showing), a press jumping there (#open_menu; SHIFT + :page4 is the
+      #   fifth section); :lower8 is DIM (SHIFT: motors), :user4 SHIFT.  In
+      #   a track focus column 8 is the master (fader 8 the listening level,
+      #   encoder 8 the phones level); in DESIGN it is a column like the
+      #   others, and SHIFT + fader 8 moves the listening level by as much
+      #   as it moves;
+      # - a page's body: by the column rule (column N's fader and encoder
+      #   turn param N, fader coarse, encoder fine: 14 bits, eight slow
+      #   turns end to end), each param on the column it has everywhere
+      #   (UI::Inspect::Slots), or a free page's own controls;
       # - the focus's keys: actions by name (ACTIONS), on press, on a hold
       #   (+holds+: once the key is held that long), with SHIFT.
       #
@@ -66,13 +70,25 @@ module MB
         UPPER_IDS = (0..8).map { |n| :"upper#{n}" }.freeze
         LOWER_IDS = (0..8).map { |n| :"lower#{n}" }.freeze
 
+        # The keys a held page key turns into its section's pages, in their
+        # order (page N on key N; a kit's voices on their seats).
+        MENU_KEYS = (UPPER_IDS.drop(1) + LOWER_IDS.drop(1)).freeze
+
+        # A held page key's menu: its +id+, +pages+ ({ key id => [page of the
+        # focus, page of its section] }), +under+ (what the rows' lights
+        # were, or were set to meanwhile), +jumped+ once a page was chosen.
+        Menu = Struct.new(:id, :pages, :under, :jumped)
+
         # Listening level drop of DIM (dB).
         DIM_DB = 20.0
 
         # Sections a DESIGN page shows after its own: the FX page goes on
-        # into the track's effect insert (TRACK FX, after the patch's own
-        # effects; surface-design-params-1).
+        # into the track's effect insert (TRACK FX, after all of the patch's
+        # own effects, so a page has the number the inspector and a keyboard
+        # give it, with an insert or without; surface-design-params-1).
         PAGE_FOLLOWS = { fx: :track_fx }.freeze
+
+        NO_PAGES = [].freeze
 
         # A watched fader counts as grabbed only after it moved this much
         # (0..1; his unit's faders step ~1/1000 and stick after a motor move,
@@ -139,7 +155,7 @@ module MB
           audition: 'auditions the track\'s library entry (a track not playing plays, as `design` plays it)', revert_all: 'turns every param back to the saved sound',
           ab: 'switches between the tuned and the saved sound (latched compare)',
           save: 'saves the tuned sound as a new preset (a bumped name)', save_over: 'saves the tuned sound over the loaded preset',
-          reset: 'turns the encoder\'s param back to the saved value (wide view: pushes)',
+          reset: 'turns the encoder\'s param back to the saved value (pushes)',
         }.freeze
 
         # What a focus key's action is called on the panel map and in names
@@ -166,7 +182,7 @@ module MB
         # cables, then DESIGN's encoders back).
         MOD_KEY = :page3
 
-        attr_reader :model, :side, :focuses, :focus, :page_index, :view, :track, :bindings, :message, :messages, :diffs, :bank, :selected
+        attr_reader :model, :side, :focuses, :focus, :page_index, :track, :bindings, :message, :messages, :diffs, :bank, :selected
 
         # True while the MOD page shows (see #mod=): DESIGN's faders, the
         # track's live cables on the encoders.
@@ -215,8 +231,10 @@ module MB
           @focus = @focuses[i]
           mod_off
           @page_index = 0
-          @view = :columns
-          @offset = 0
+          @sub = 0
+          @key = @lost = @blank = nil
+          @subs = {}
+          close_menu
           @model.motors = !@motors_off[@focus.name]
           enqueue { refresh(:focus) }
           say("focus #{@focus.name.to_s.upcase}#{" (ui :#{@focus.ui})" if @focus.ui}")
@@ -253,7 +271,8 @@ module MB
           b ||= @lock.synchronize { @bindings[:encoders].dup }
           table = @ring_table&.call || {}
           (1..8).to_h do |n|
-            next [n, %i[level frame]] if n == 8 && !p&.eight
+            # (its empty column in DESIGN keeps the style: an upload less)
+            next [n, %i[level frame]] if n == 8 && (@focus.tracks? || !b[n])
 
             eb = b[n]
             next [n, %i[generic unbound]] unless eb
@@ -304,12 +323,16 @@ module MB
         # "PLAY"), or nil: the frame's keys, then the focus's keys and holds
         # (a hold says so), then a track focus's rows.
         def role(id)
+          if (m = @menu) && MENU_KEYS.include?(id)
+            i, j = m.pages[id]
+            return i && pages_of(@focus.pages[i])[j]&.title
+          end
           frame = case id
                   when :user1 then 'FOCUS left'
                   when :user2 then 'FOCUS right'
                   when :user3 then 'PLAY'
                   when :user4 then 'SHIFT'
-                  when :upper8 then page&.eight ? nil : 'WATCH'
+                  when :upper8 then @focus.tracks? ? 'WATCH' : nil
                   when :lower8 then 'DIM'
                   end
           return frame if frame
@@ -345,7 +368,7 @@ module MB
           r ? "#{c.name} (#{r})" : c.name
         end
 
-        # What encoder 8 turns off eight pages, in words ("phones", "cue
+        # What encoder 8 turns in a track focus, in words ("phones", "cue
         # mix", "master gain").
         def master_encoder_name = master_encoder.to_s.tr('_', ' ')
 
@@ -376,8 +399,22 @@ module MB
           @focuses = focuses
           @focus = focuses.first
           @page_index = 0
-          @view = :columns
-          @offset = 0
+          @sub = 0 # (the page of the section showing)
+          # (that page by what it is, a cymbal's second whatever its number
+          # in this scene: UI::Inspect::Slots.key; nil the section's first)
+          @key = nil
+          @lost = nil # (the page it stands in for, gone from the track, until it's back)
+          @blank = nil # (the title of a page gone under a hand: nothing turns until it lets go)
+          @subs = {} # (section page index => the page he left, by what it is)
+          @pages = {}
+          @level_text = nil
+          @menu = nil
+          @menu_held = {} # (keys pressed in a menu, until released)
+          @menu_lock = Mutex.new
+          @place_lock = Mutex.new # (for @page_index, @sub, and @key, one place)
+          @shift_at = nil
+          @level_from = nil
+          @level_hand = nil
           @track = track
           @fixed_track = !track.nil?
           @fixed_seen = false # (the fixed track was seen in the set: #follow_track)
@@ -425,7 +462,6 @@ module MB
           @left_off = nil
           @refreshed_track = nil
           @texts = EMPTY_TEXTS
-          @voice = nil
           @across = nil
           @follow_notes = true
           @chart_seen = nil
@@ -451,6 +487,7 @@ module MB
         # Stops listening and the worker.
         def close
           @model.off_event(@listener)
+          @side.show_page(nil) if @side.respond_to?(:show_page)
           if @jobs
             @jobs << :stop
             @worker&.join(2)
@@ -471,13 +508,44 @@ module MB
           enqueue { refresh }
         end
 
-        # Chooses page +n+ (0-based) of the focus, in columns view.
+        # Chooses page +n+ (0-based) of the focus, its section's first.
         def page=(n)
-          @page_index = n.clamp(0, [@focus.pages.length - 1, 0].max)
-          @view = :columns
-          @offset = 0
+          place!(n.clamp(0, [@focus.pages.length - 1, 0].max), 0)
           enqueue { refresh }
         end
+
+        # The page showing: [the focus's page, the page of its section], and
+        # setting it, both numbers at once (the link's thread sets it while
+        # the worker's refresh reads it).
+        def place_now = @place_lock.synchronize { [@page_index, @sub] }
+
+        def place!(i, sub)
+          key = page_key(@focus.pages[i], sub)
+          @place_lock.synchronize do
+            @page_index = i
+            @sub = sub
+            @key = key
+            @lost = @blank = nil
+          end
+        end
+
+        # The place from +was+ to +to+, page +key+ there, standing in for
+        # +lost+; false, changing nothing, when it is another one by now.
+        def move_place(was, to, key, lost)
+          @place_lock.synchronize do
+            next false unless [@page_index, @sub] == was
+
+            @page_index, @sub = to
+            @key = key
+            @lost = lost
+            @blank = nil
+            true
+          end
+        end
+
+        # The page of its section showing (a SessionSide::Columns: ENV, a
+        # kit's SNARE), or nil on a page of a mapping's own.
+        def columns_page = page&.kind == :section && @track ? pages_of(page)[@sub] : nil
 
         # Runs timed work (from the link thread): gesture ends, polls.
         def tick(now = @clock.call)
@@ -501,6 +569,7 @@ module MB
             end
           end
           follow_faders(now)
+          level_let_go(now) if @level_hand
           tempo_commit(now)
           watch_notes(now) if @follow_notes && @track && !@focus.tracks?
           if now - @last_poll >= POLL
@@ -512,6 +581,7 @@ module MB
             end
             # (the title's "not playing" follows a launch or a stop within a
             # poll; before, only the next refresh changed it)
+            enqueue { refresh } if @blank && !hand_on?
             @idle_track = !@side.playing_now?(@track) if @track && !@focus.tracks? && @side.respond_to?(:playing_now?)
             @focus.tracks? ? poll_tracks : poll_values
             poll_master
@@ -550,6 +620,10 @@ module MB
         # rebuild there lands on the next beat).
         def designing?(name) = !@focus.tracks? && !name.nil? && @track == name.to_sym
 
+        # What keyboards' knobs and sliders hold (Controls::Layer#
+        # column_lines), for the panel map.
+        def keyboard_lines = @side.respond_to?(:keyboard_lines) ? @side.keyboard_lines(column_knobs.map { _2 }) : []
+
         # A column's label: an unbound param's ends in UNBOUND (its first
         # touch binds it), a fixed one's in FIXED.
         def shown_label(b)
@@ -566,14 +640,12 @@ module MB
         # second is the one being looked at).
         FOLLOW_SETTLE = 0.5
 
-        # The kit voice DESIGN shows (nil: every voice), set by a followed
-        # note or #voice=.
-        attr_reader :voice
+        # The kit voice whose page DESIGN shows, or nil.
+        def voice = columns_page&.voice
 
+        # Shows kit voice +v+'s page (a followed note does).
         def voice=(v)
-          @voice = v&.to_sym
-          @offset = 0
-          enqueue { refresh }
+          enqueue { show_voice(v&.to_sym) }
         end
 
         # The param shown across a kit's voices (`surface.across :decay`:
@@ -584,15 +656,16 @@ module MB
           raise ArgumentError, "across takes a setting's name as a Symbol (:decay), or nil to leave it; got #{param.inspect}" unless param.nil? || param.is_a?(Symbol)
 
           @across = param
-          @offset = 0
-          @view = :columns
+          @sub = 0
+          @key = @lost = nil
           enqueue { refresh }
         end
 
         # Gathers the pages again after the shared filter changed
         # (UI::Inspect.filter: `surface.only`, the inspector's /).
         def refilter
-          @offset = 0
+          @sub = 0
+          @key = @lost = nil
           enqueue { refresh }
           nil
         end
@@ -601,12 +674,11 @@ module MB
         # #follow_note).
         attr_accessor :follow_notes
 
-        # What DESIGN's pages are narrowed to, for titles: the followed
-        # voice, the across view, the shared filter (UI::Inspect.filter).
+        # What DESIGN's pages are narrowed to, for titles: the across view,
+        # the shared filter (UI::Inspect.filter).
         def view_note
           f = UI::Inspect::Filter.describe(UI::Inspect.filter)
           parts = []
-          parts << "voice #{@voice}" if @voice
           parts << "across #{@across.inspect}" if @across
           parts << f if f
           parts.empty? ? nil : parts.join(', ')
@@ -628,6 +700,9 @@ module MB
         # the pane and `surface.map`; surface-friction-2).
         attr_reader :left_off
 
+        # The listening level as text, as last read (a pane draws it).
+        attr_reader :level_text
+
         # Characters a refusal on the pane's message line keeps.
         NOTE_CHARS = 60
 
@@ -639,7 +714,7 @@ module MB
         REBUILD = '~'
         MARKS = [UNBOUND, FIXED, REBUILD].freeze
 
-        # "DESIGN  FILTER columns (bass)" for the pane and status.
+        # "DESIGN  AMP ENV 1/2 (bass)" for the pane and status.
         def title
           p = page
           name = p ? p.name.to_s.upcase : '(no page)'
@@ -649,11 +724,26 @@ module MB
           end
           return "#{@focus.name.to_s.upcase}  #{name}  (no track: design :name, or surface.focus :design, track: :name)" unless @track
 
-          view = p&.kind == :section && page_entries(p.section).length <= 7 ? 'fits' : @view.to_s
-          name = 'ACROSS' if @across && p&.kind == :section
+          if p&.kind == :section
+            list = pages_of(p)
+            here = list[@sub]
+            name = 'ACROSS' if @across
+            own = here&.title.to_s
+            own = here&.voice ? own.delete_suffix(" #{@sub + 1}") : own.sub(/ \d+\z/, '')
+            name = "#{name} #{own}" unless own.empty? || own == name || own == name.tr('_', ' ')
+            # (its number in its own section, as the inspector counts, of a
+            # kit's or an effect's several front pages, unless one behind
+            # them shows)
+            sec, i = page_place(p, @sub)
+            mine = @pages[sec]&.[](i).equal?(here) && here ? @pages[sec] : list
+            front = mine.count { |c| !c.detail }
+            n = front > 1 && !here&.detail ? front : mine.length
+            name = "#{name} #{UI::Inspect::Slots.number(i)}/#{n}" if n > 1
+            name = @blank if @blank
+          end
           note = view_note
           mod = @mod ? "  MOD #{@mod_cables.length} #{@mod_cables.length == 1 ? 'cable' : 'cables'}" : ''
-          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})#{mod}#{"  #{note}" if note}"
+          "#{@focus.name.to_s.upcase}  #{name} (#{@track}#{', not playing' if @idle_track})#{mod}#{"  #{note}" if note}"
         end
 
         # The mapping as Ruby (every focus).
@@ -670,7 +760,9 @@ module MB
               break if job == :stop
 
               begin
-                job.call
+                # (behind the render thread: a build knob's turn builds the
+                # track's sound here, 0.1-0.3 s of Ruby)
+                Internal.yielding_to_render { job.call }
               rescue StandardError => e
                 refuse(:job, e)
               end
@@ -775,7 +867,7 @@ module MB
         # columns, in place of the page's params.
         def overlay!(faders, encoders)
           return unless @overlay
-          (1..7).each do |n| # (column 8 stays the master's)
+          (1..(@focus.tracks? ? 7 : 8)).each do |n| # (a track focus's column 8 stays the master's)
             [[faders, :"fader#{n}"], [encoders, :"encoder#{n}"]].each do |list, id|
               k = @overlay.call(id) or next
               list[n] = SessionSide::Binding.new(knob: k, label: "#{Session::Name[k].leaf}=", param: nil)
@@ -790,32 +882,53 @@ module MB
           @fixed_seen ||= @fixed_track && @side.respond_to?(:track?) && @side.track?(@track)
           # (another track: the message about the last one goes; his drums
           # pane kept saying "No knob :"bass/phase"")
-          @message = nil unless @track == @refreshed_track
+          another = @track != @refreshed_track
+          @message = @lost = nil if another
           @refreshed_track = @track
           # (a track that isn't playing shows what it will play: the title says so)
           @idle_track = !!(@track && @side.respond_to?(:playing?) && !@side.playing?(@track))
-          p = page
+          pi, sub = was = place_now
+          lost = @lost
+          p = @focus.pages[pi]
           faders = {}
           encoders = {}
           if p && @track
             if p.kind == :section
-              @sections = @voice && @side.respond_to?(:voices) ? @side.sections(@track, voice: @voice) : @side.sections(@track)
+              @sections = @side.sections(@track)
+              @pages = @side.pages(@track)
+              want = @key
+              if lost && place_of(lost) && !hand_on?
+                want = lost # (it's back)
+                lost = nil
+              end
+              at = want && place_of(want)
+              if want && at.nil?
+                # (the page went under a hand, with its kit or its instrument:
+                # nothing else comes under it until it lets go: #tick)
+                return (go_blank(want) if place_now == was) if hand_on? && !another
+
+                lost ||= want unless another
+                at = near_place(want)
+              end
+              if at
+                pi, sub = at
+                p = @focus.pages[pi]
+              end
               if empty_page?(p) && (i = @focus.pages.index { |q| !empty_page?(q) && q.kind == :section })
                 # (a page with nothing that turns is skipped: the first
                 # page that has something; surface-friction-2)
-                @page_index = i
-                @view = :columns
-                @offset = 0
-                p = page
+                pi = i
+                sub = 0
+                p = @focus.pages[pi]
               end
-              list = page_entries(p.section)
-              cols = p.eight ? 8 : 7
-              if @view == :wide
-                (1..cols).each { |n| faders[n] = list[@offset + n - 1] }
-                (1..cols).each { |n| encoders[n] = list[@offset + cols + n - 1] }
-              else
-                (1..cols).each { |n| faders[n] = encoders[n] = list[@offset + n - 1] }
-              end
+              list = pages_of(p)
+              sub = list.index { |c| !c.empty? } || 0 if list[sub].nil? || list[sub].empty?
+              # (another page chosen while this one was worked out: its own
+              # refresh is on the way, and no motor goes to this one)
+              return unless move_place(was, [pi, sub], key = page_key(p, sub), lost)
+
+              @subs[pi] = lost || key
+              list[sub]&.bindings&.each_with_index { |b, k| faders[k + 1] = encoders[k + 1] = b }
             else
               label = ->(k) { Session::Name[k].leaf.to_s }
               p.faders.each { |n, k| faders[n] = SessionSide::Binding.new(knob: k, label: label.(k), param: nil) }
@@ -841,43 +954,99 @@ module MB
           # never half of a new one; surface-hands-on-2, where a ring kind
           # that raised after the faders moved left the rings and the diff
           # lights of the page before)
-          cols = p&.eight ? 8 : 7
-          fpos = (1..cols).map { |n| (fb = faders[n]) && place(fb) }
-          epos = (1..cols).map { |n| (eb = encoders[n]) && place(eb) }
-          unless p&.eight
-            level = @side.level_position
-            level_text = @side.level_text if @side.respond_to?(:level_text)
-            enc8 = @side.position(:phones) || 0.0
-          end
+          fpos = (1..8).map { |n| (fb = faders[n]) && place(fb) }
+          epos = (1..8).map { |n| (eb = encoders[n]) && place(eb) }
           rings = @rings_out && ring_kinds(encoders, p)
+          # (and again: reading positions and rings takes a while)
+          return unless place_now == [pi, sub]
+
           @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
-          (1..cols).each do |n|
+          (1..8).each do |n|
             # (a param without a position stays where it is, never at 0;
             # an empty column goes to 0)
             # (a control the unit already shows there stays: a regather
             # after a rebuild landed put a fader's rounded value back out,
             # engaging its motor for no move; Model#place)
             @follower&.cancel(FADER_IDS[n]) # (a page change moves faders directly)
-            @model.place(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if fpos[n - 1] || !faders[n]
-            @model.place(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
+            f = (fpos[n - 1] || !faders[n]) && has?(FADER_IDS[n]) && !(n == 8 && @level_hand) # (fader 8 on its way back from the level: #level_let_go)
+            @model.place(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if f
+            @model.place(ENCODER_IDS[n], epos[n - 1] || 0.0) if (epos[n - 1] || !encoders[n]) && has?(ENCODER_IDS[n])
           end
           # (a refusal or an error again once the frame shows something
           # else: another track, page, or view, or the track's pages
           # changed; a refresh that gathers the same again, the 2/s
           # regather, a poll, keeps them said: #refuse)
-          context_changed(:frame, [@focus.name, @track, @page_index, @view, @offset, @voice, @across, @sections])
+          context_changed(:frame, [@focus.name, @track, pi, sub, @across, @sections])
+          renew_menu
           @left_off = left_off_line(p)
-          publish_texts(faders, encoders, level_text)
-          unless p&.eight
-            @model.place(:fader8, level, jump: true)
-            @enc8 = enc8
-            @model.place(:encoder8, @enc8)
-          end
+          publish_texts(faders, encoders)
+          show_keyboards(p, list, sub)
           page_lights
           @diffs = {}
           # (before the diff's lights: a failing read must not keep the rings)
           @rings_out.call(rings, reason || :page, aligned_ring_kinds) if rings
           poll_diff
+        end
+
+        # Tells keyboards on the track what the columns hold, before a set
+        # binding covers one (SessionSide#show_page).
+        def show_keyboards(p, pages, sub)
+          return unless @side.respond_to?(:show_page)
+          return @side.show_page(nil) unless p&.kind == :section && @track && (c = pages&.[](sub))
+
+          here = page_key(p, sub)
+          @side.show_page(@track, here, here ? UI::Inspect::Slots.full_title(here[0], c.title) : c.title, c.bindings.map { |b| b&.knob })
+        end
+
+        # Nothing on the columns for now, under a hand on the faders: page
+        # +key+ is gone.  The motors stay where they are.
+        def go_blank(key)
+          @blank = UI::Inspect::Slots.key_title(key)
+          @lock.synchronize { @bindings = { faders: {}, encoders: {} } }
+          publish_texts({}, {})
+          @side.show_page(@track, key, @blank, [nil] * 8) if @side.respond_to?(:show_page)
+          note("#{@blank} is gone: another page once the faders are let go")
+        end
+
+        # True while a hand is on one of the faders (Model#held?).
+        def hand_on? = FADER_IDS.any? { |id| has?(id) && @model.held?(id) }
+
+        # What page +sub+ of focus page +p+ is (UI::Inspect::Slots.key), or
+        # nil for none, one with nothing on it, or a filtered view's.
+        def page_key(p, sub)
+          return nil if p&.kind != :section || @across || UI::Inspect.filter
+
+          sec, i = page_place(p, sub)
+          c = @pages[sec]&.[](i)
+          c && !c.empty? ? UI::Inspect::Slots.key(sec, c) : nil
+        end
+
+        # [the focus's page, the page of its section] where page +key+ is, or
+        # nil when it's gone or has nothing on it.
+        def place_of(key)
+          at = UI::Inspect::Slots.find(@pages, key) or return nil
+          @pages[at[0]][at[1]].empty? ? nil : focus_place(at)
+        end
+
+        # The same for the page to show in its place, or nil.
+        def near_place(key) = (at = UI::Inspect::Slots.near(@pages, key)) && focus_place(at)
+
+        def focus_place((sec, i))
+          c = @pages[sec][i]
+          @focus.pages.each_with_index do |q, pi|
+            next unless q.kind == :section && [q.section, PAGE_FOLLOWS[q.section]].include?(sec)
+
+            sub = pages_of(q).index { |x| x.equal?(c) } and return [pi, sub]
+          end
+          nil
+        end
+
+        # The [section, page index] showing (the FX page's list goes on into
+        # the section after it).
+        def page_place(p, sub)
+          c = pages_of(p)[sub]
+          [p.section, PAGE_FOLLOWS[p.section]].compact.each { |sec| i = @pages[sec]&.index { |x| x.equal?(c) } and return [sec, i] }
+          [p.section, sub]
         end
 
         # (on the worker, every DIFF_POLL) DESIGN follows the track the
@@ -936,7 +1105,8 @@ module MB
           end
         end
 
-        # Page keys: the current page steady (wide: slow blink), others off.
+        # Page keys: the section showing steady (the MOD page: page key 3
+        # blinking fast), others off.
         def page_lights
           (1..4).each do |i|
             id = :"page#{i}"
@@ -945,7 +1115,7 @@ module MB
             state = if @mod && id == MOD_KEY
                       :fast
                     elsif i - 1 == @page_index || (i == 4 && @page_index >= 4)
-                      @view == :wide ? :slow : :on
+                      :on
                     else
                       :off
                     end
@@ -960,7 +1130,7 @@ module MB
           @model.led(:user1, a) if @model.controls.key?(:user1)
           @model.led(:user2, b) if @model.controls.key?(:user2)
           @model.led(:user4, @motors_off[@focus.name] ? :slow : :off) if @model.controls.key?(:user4)
-          @model.led(:upper8, watching? ? :on : :off) if @model.controls.key?(:upper8)
+          led(:upper8, watching? ? :on : :off) if @focus.tracks?
         end
 
         # The bank's tracks: column N is track bank * 7 + N.
@@ -976,6 +1146,7 @@ module MB
         # A track focus: faders the bank's tracks' levels, encoders the page's.
         def refresh_tracks(reason = :encoders)
           p = page
+          @side.show_page(nil) if @side.respond_to?(:show_page)
           faders = {}
           encoders = {}
           bank_tracks.each do |n, t|
@@ -1028,7 +1199,7 @@ module MB
         public :claim, :claim=, :overlay, :overlay=
 
         def handle(e)
-          if @claim && e.type == :move && @claim.call(e)
+          if @claim && e.type == :move && @claim.call(e, masters?(e))
             enqueue { refresh(:focus) } # (the learned control shows its knob)
             return
           end
@@ -1038,26 +1209,43 @@ module MB
           when :press then press(e)
           when :release then release(e)
           when :hold then hold(e)
-          when :hello then enqueue { refresh(:focus) }
+          when :hello
+            # (the unit came back: a page key's release may have been lost)
+            close_menu
+            @menu_held.clear
+            enqueue { refresh(:focus) }
           end
+        end
+
+        # True when move +e+ is the frame's, not a column's: a track focus's
+        # column 8, the listening level (#level_move?), the tempo.
+        def masters?(e)
+          c = e.control
+          return false unless c&.index == 8
+
+          @focus.tracks? || (c.fader? ? level_move?(e) : e.shift)
         end
 
         def move(e)
           c = e.control
           n = c.index
+          # (a fader moved under SHIFT is where the hand left it: #shift_up)
+          @shift_at[c.id] = e.value if n != 8 && @shift_at&.key?(c.id)
           if n == 8 && c.encoder? && e.shift
             tempo_turn(e)
             @enc8 = e.value
             return
           end
           @enc8 = e.value if n == 8 && c.encoder?
-          if n == 8 && !page&.eight
-            master(c, e.value)
-            return
-          end
+          return master(c, e.value) if n == 8 && @focus.tracks?
+          return level_turn(e) if n == 8 && c.fader? && level_move?(e)
+
           b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] }
           return mod_patch(b) if @mod && c.fader? && !@mod_held.empty?
           return unless b
+
+          # (the page standing in for one that is gone is the one he plays now)
+          @lost = nil
           return touch_unbound(b, e.value) unless b.knob
           if c.fader? && @focus.tracks? && watching? && !@latched[@focus.name][n]
             # (a watched fader: a grab after a real move latches it out of watch)
@@ -1076,7 +1264,7 @@ module MB
           end
           # (the column's other control on the same param follows: a ring at
           # once, a motor fader once the encoder is still: #follow_faders)
-          if @view == :columns && !@focus.tracks? && !@mod # (a track focus's encoder is another param; MOD's a cable)
+          if !@focus.tracks? && !@mod # (a track focus's encoder is another param; MOD's a cable)
             if c.fader?
               @model.set(ENCODER_IDS[n], e.value)
             else
@@ -1193,13 +1381,21 @@ module MB
           return if now - @switched_at < FOLLOW_SETTLE
 
           v = @side.voice_for_note(@track, key) or return
-          return if v == @voice
+          return if v == voice || !show_voice(v)
 
-          @voice = v
           @switched_at = now
-          @offset = 0
           note("#{@track}: #{v} (the note played; surface.follow_notes = false keeps the page)")
+        end
+
+        # Puts drum voice +v+'s page on the columns.  False when the track
+        # has none.
+        def show_voice(v)
+          i = @focus.pages.index { |q| q.kind == :section && q.section == :source }
+          j = v && i && pages_of(@focus.pages[i]).index { |c| c.voice == v && !c.empty? } or return false
+
+          place!(i, j)
           refresh
+          true
         end
 
         # The position +clicks+ steps of a stepped param or a list of
@@ -1295,8 +1491,11 @@ module MB
             @side.run("bpm #{RubyValue.to_ruby(bpm)}")
             say(format('tempo %.1f BPM', bpm))
           end
-          @enc8 = CENTER
-          @model.set(:encoder8, CENTER)
+          # (DESIGN's encoder 8 back to its param, a track focus's to the
+          # center)
+          b = @focus.tracks? ? nil : encoder_binding(8)
+          @enc8 = (b && place(b)) || CENTER
+          @model.set(:encoder8, @enc8)
         end
 
         # A push of encoder 8 with SHIFT: one tap (TapTempo); four or more
@@ -1312,8 +1511,10 @@ module MB
 
         def press(e)
           id = e.id
+          return if menu_press(id)
           return if frame_press(e)
 
+          @shift_at = fader_values if id == @model.shift_id
           if (m = id.to_s.match(/\Apage(\d)\z/))
             i = m[1].to_i - 1
             if e.shift && @focus.tracks?
@@ -1327,12 +1528,14 @@ module MB
             end
             return mod_key if e.shift && id == MOD_KEY && !@focus.tracks?
 
-            i = 4 if i == 3 && e.shift
-            choose_page(i)
+            return choose_page(i) if @focus.tracks?
+            return choose_page(4) if i == 3 && e.shift
+
+            open_menu(id, i)
             return
           end
           if id == :lower8
-            dim
+            e.shift ? toggle_motors : dim
             return
           end
           return track_press(e) if @focus.tracks?
@@ -1345,9 +1548,13 @@ module MB
 
         def release(e)
           @user_held.delete(e.id)
+          return if @menu_held.delete(e.id)
+          return tap_page(e.id) if @menu&.id == e.id
+          return shift_up if e.id == @model.shift_id
+
           if @mod_held.delete(e.id)
             @mod_patched.delete_if { |(id, _), _| id == e.id }
-            @model.led(e.id, :off) if @model.controls.key?(e.id)
+            led(e.id, :off)
             return
           end
           a = @focus.keys[e.id]
@@ -1359,6 +1566,7 @@ module MB
             self.focus = :perform if @focuses.any? { |f| f.name == :perform }
             return
           end
+          return if @menu_held.key?(e.id)
           return track_hold(e) if @focus.tracks?
 
           holds = e.shift ? @focus.shift_holds : @focus.holds
@@ -1369,9 +1577,10 @@ module MB
         end
 
         # The frame's keys in every focus (layout-decided.md section 2):
-        # focus keys (SHIFT: undo, redo), PLAY (SHIFT: panic), 40 WATCH
-        # (SHIFT: motors), SHIFT + push N: watch a column again, SHIFT + push
-        # 8: tap.  True when the press was the frame's.
+        # focus keys (SHIFT: undo, redo), PLAY (SHIFT: panic), SHIFT + push
+        # 8: tap; in a track focus, upper row 8 WATCH (SHIFT: motors, as
+        # SHIFT + lower row 8 is in every focus) and SHIFT + push N: watch a
+        # column again.  True when the press was the frame's.
         def frame_press(e)
           id = e.id
           case id
@@ -1392,12 +1601,10 @@ module MB
             end
             true
           when :upper8
-            return false if page&.eight
+            return false unless @focus.tracks?
 
             if e.shift
-              @motors_off[@focus.name] = !@motors_off[@focus.name]
-              @model.motors = !@motors_off[@focus.name]
-              say("motors #{@motors_off[@focus.name] ? 'off' : 'on'} in #{@focus.name.to_s.upcase}")
+              toggle_motors
             else
               @watch[@focus.name] = !@watch[@focus.name]
               @latched[@focus.name].clear
@@ -1425,6 +1632,211 @@ module MB
             end
             false
           end
+        end
+
+        # Motors on or off for the focus showing.
+        def toggle_motors
+          @motors_off[@focus.name] = !@motors_off[@focus.name]
+          @model.motors = !@motors_off[@focus.name]
+          say("motors #{@motors_off[@focus.name] ? 'off' : 'on'} in #{@focus.name.to_s.upcase}")
+          focus_lights
+        end
+
+        # A page key held: the upper and lower rows become its section's
+        # pages (page N on key N, a kit's voices on their seats; page key 4:
+        # MOD's on the upper row, FX's on the lower), lit where something
+        # turns, blinking where it is; a press jumps there (#menu_press), and
+        # letting go without one is a tap (#tap_page).  Nothing moves until
+        # then.
+        def open_menu(id, i)
+          pages = menu_pages(i)
+          @menu_lock.synchronize do
+            # (over another page key's, held with it or its release lost:
+            # the last one pressed has the rows, whose own lights are kept)
+            under = @menu&.under || MENU_KEYS.select { |k| has?(k) }.to_h { |k| [k, @model.led_state(k)] }
+            @menu = Menu.new(id, pages, under, false)
+          end
+          menu_lights
+        end
+
+        # { row key id => [page, page of its section] } of page key +i+.
+        def menu_pages(i) = {}.tap { |pages| each_menu_page(i) { |key, pi, j| pages[key] ||= [pi, j] } }
+
+        # An open menu's pages again: another track, or the track's changed.
+        def renew_menu
+          m = @menu or return
+          pages = menu_pages(m.id.to_s.delete_prefix('page').to_i - 1)
+          @menu_lock.synchronize { m.pages = pages }
+          menu_lights
+        end
+
+        # Page key +i+'s sections: its own, and for the last key the ones
+        # after it.
+        def key_sections(i) = i == 3 ? (3...@focus.pages.length).to_a : [i]
+
+        # Calls the block with each page of page key +i+'s sections that has
+        # something on it: its key id (nil past the rows), the focus's page,
+        # and the section's.
+        def each_menu_page(i)
+          key_sections(i).each_with_index do |pi, row|
+            pages_of(@focus.pages[pi]).each_with_index do |c, j|
+              next if c.empty?
+
+              n = c.seat || j + 1
+              yield (row.zero? ? MENU_KEYS[n - 1] : (LOWER_IDS[n] if n <= 8)), pi, j
+            end
+          end
+        end
+
+        def menu_lights
+          here = place_now
+          # (all under the lock, as closing it is: a light written late
+          # stayed on, #poll_diff never writing those keys again)
+          @menu_lock.synchronize do
+            m = @menu or next
+            m.under.each_key { |k| @model.led(k, (at = m.pages[k]) ? (at == here ? :slow : :on) : :off) }
+          end
+        end
+
+        # The rows' own lights again, as they were or were set meanwhile.
+        def close_menu
+          @menu_lock.synchronize do
+            m = @menu
+            @menu = nil
+            m&.under&.each { |k, state| @model.led(k, state) }
+            m
+          end
+        end
+
+        # Key +id+'s light, kept for later while a menu has it.
+        def led(id, state)
+          return unless has?(id)
+
+          @menu_lock.synchronize do
+            u = @menu&.under
+            u&.key?(id) ? u[id] = state : @model.led(id, state)
+          end
+        end
+
+        # A row key pressed while a page key is held: its page; a drum's key
+        # again, the pages behind it one by one.  True when the press was the
+        # menu's.
+        def menu_press(id)
+          m = @menu
+          return false unless m && m.under.key?(id)
+
+          @menu_held[id] = true
+          m.jumped = true
+          at = m.pages[id]
+          unless at
+            note(menu_missing(id))
+            return true
+          end
+          place!(*(voice_after(at) || at))
+          menu_lights
+          enqueue { refresh; menu_lights }
+          true
+        end
+
+        # The place of the drum's next page (its inner numbers, then what it
+        # shares with others) if +at+, its first, is one of the drum showing
+        # now; after the last nil.
+        def voice_after(at)
+          pi, j = place_now
+          list = pages_of(@focus.pages[at[0]])
+          v = list[at[1]]&.voice
+          return nil unless v && pi == at[0] && list[j]&.voice == v
+
+          n = (j + 1...list.length).find { |x| (list[x].voice == v || list[x].drums.include?(v)) && !list[x].empty? }
+          n && [pi, n]
+        end
+
+        def menu_missing(id)
+          c = @model.controls[id]
+          seat = MENU_KEYS.index(id) + 1
+          v = pages_of(page).find { |x| x.seat == seat }&.voice
+          v ? "#{v}: nothing on it turns" : "no page on #{c.name}"
+        end
+
+        # A page key let go without a page chosen: the lit section's next
+        # page (after the last, the first), another section where it was
+        # left.
+        def tap_page(id)
+          m = close_menu
+          return if m.nil? || m.jumped
+          return refuse(:key, NO_TRACK) unless @track
+
+          i = id.to_s.delete_prefix('page').to_i - 1
+          return choose_page(i) if i >= @focus.pages.length || @focus.pages[i].kind != :section
+
+          list = []
+          each_menu_page(i) { |_, pi, j| list << [pi, j] }
+          return choose_page(i) if list.empty? # (says why)
+
+          at = list.index(place_now)
+          if at && list.length == 1
+            return refuse(:key, "#{page.name.to_s.upcase.tr('_', ' ')}: one page")
+          end
+          place!(*(at ? list[(at + 1) % list.length] : (list.find { |x| x == [i, left_at(i)] } || list.first)))
+          enqueue { refresh }
+        end
+
+        # SHIFT let go: the unit's motors were off while it was down, so a
+        # fader whose value the session changed meanwhile (not a hand) is
+        # sent it again; with the focus's motors off none is.
+        def shift_up
+          was = @shift_at
+          @shift_at = nil
+          @level_from = nil
+          return unless was && @model.motors?
+
+          fader_values.each { |id, v| @model.resend(id) if v && v != was[id] && !(id == :fader8 && @level_hand) }
+        end
+
+        def fader_values = FADER_IDS.drop(1).select { |id| has?(id) }.to_h { |id| [id, @model.value(id)] }
+
+        def has?(id) = @model.controls.key?(id)
+
+        # True for a move of DESIGN's fader 8 that is the listening level's:
+        # SHIFT is down, or it was and the same hand hasn't let go yet (no
+        # move for HANDS seconds), so what is left of the move turns no
+        # param.
+        def level_move?(e)
+          t = e.time || @clock.call
+          return true if e.shift
+          return false unless @level_hand && t - @level_hand < HANDS
+
+          true
+        end
+
+        # SHIFT + fader 8 in DESIGN: the listening level by as much as the
+        # fader moves from where SHIFT found it, or, without a motor running
+        # (the value it was given says nothing about where it stands), from
+        # its first event.  Past an end it stays there and comes back at once
+        # when the fader turns around.
+        def level_turn(e)
+          @level_hand = e.time || @clock.call
+          return unless e.shift
+
+          @level_from ||= [(@shift_at&.[](:fader8) if e.control.motor && @model.motors?) || e.value, @side.level_position]
+          at, level = @level_from
+          v = (level + e.value - at).clamp(0.0, 1.0)
+          @level_from = [e.value, v]
+          @side.level_position = v
+          @dim = nil
+          @level_moved = @clock.call
+        end
+
+        # Fader 8 back to its param once the hand that moved the level is
+        # off it and SHIFT is up.
+        def level_let_go(now)
+          return if now - @level_hand < HANDS || @model.shift?
+
+          @level_hand = nil
+          return if @focus.tracks?
+
+          b = @lock.synchronize { @bindings[:faders][8] }
+          @model.set(:fader8, (b && place(b)) || 0.0, jump: true)
         end
 
         # PLAY: start, pause, or unpause (as the transport commands mean them).
@@ -1508,8 +1920,8 @@ module MB
                   elsif @side.muted?(t) then :on
                   else :off
                   end
-            @model.led(UPPER_IDS[n], up) if @model.controls.key?(UPPER_IDS[n])
-            @model.led(LOWER_IDS[n], low) if @model.controls.key?(LOWER_IDS[n])
+            led(UPPER_IDS[n], up)
+            led(LOWER_IDS[n], low)
           end
           st = @side.transport_state
           @model.led(:user3, { playing: :on, paused: :slow }.fetch(st, :off)) if @model.controls.key?(:user3)
@@ -1540,30 +1952,51 @@ module MB
           end
         end
 
-        # The gathered params a DESIGN page of +section+ shows: the
-        # section's, then those of the section following it there
-        # (PAGE_FOLLOWS).
+        # The pages of DESIGN page +p+ (a focus's Page): its section's
+        # (SessionSide::Columns), then those of the section following it
+        # there (PAGE_FOLLOWS); under the shared filter or across a kit's
+        # voices, what they leave, eight a page.  [] for a mapping's own
+        # page.
         #
         # Only params that turn (a knob, or a bind line its first touch
         # runs): params that can't turn from the surface leave it
         # (surface-friction-2; the maintainer: "If I can't change something
         # it shouldn't be on the surface"), listed on the pane's and
         # `surface.map`'s fixed line instead (#page_fixed, #left_off).
-        def page_entries(section)
-          list = page_list(section)
-          list.any? { |b| fixed_binding?(b) } ? list.reject { |b| fixed_binding?(b) } : list
+        def pages_of(p)
+          return NO_PAGES unless p&.kind == :section
+
+          if (@across && @side.respond_to?(:across)) || UI::Inspect.filter
+            list = page_list(p.section).reject { |b| b && fixed_binding?(b) }
+            title = @across ? 'ACROSS' : p.name.to_s.upcase
+            return list.each_slice(8).with_index.map { |x, i|
+              SessionSide::Columns.new(title: i.zero? ? title : "#{title} #{i + 1}", seat: nil, voice: nil, nth: i, bindings: x + [nil] * (8 - x.length))
+            }
+          end
+          list = @pages[p.section] || NO_PAGES
+          after = PAGE_FOLLOWS[p.section]
+          after && @pages[after] ? list + @pages[after] : list
+        end
+
+        # Which page of the focus's page +i+ he left, or its first.
+        def left_at(i)
+          at = @subs[i] && (place_of(@subs[i]) || near_place(@subs[i]))
+          at && at[0] == i ? at[1] : 0
         end
 
         # The params of a DESIGN page of +section+ that can't turn (see
-        # #page_entries), in their order.
-        def page_fixed(section) = page_list(section).select { |b| fixed_binding?(b) }
+        # #pages_of), in their order.
+        def page_fixed(section) = page_list(section).select { |b| b && fixed_binding?(b) }
 
-        # (every gathered param of a page, turning or not: see #page_entries)
+        # (every gathered param of a page, turning or not)
         def page_list(section)
           if @across && @track && @side.respond_to?(:across)
             # (one param across a kit's voices: the same on every section
-            # page, a column a voice)
+            # page, a column a voice, each at its seat)
             list = @side.across(@track, @across)
+            return list unless UI::Inspect.filter
+
+            list = list.compact
           else
             list = @sections.fetch(section, [])
             after = PAGE_FOLLOWS[section]
@@ -1579,7 +2012,7 @@ module MB
         # True for a DESIGN section page with nothing on it that turns: a
         # page key skips it (#choose_page), and a refresh landing on it goes
         # to the first page that has something (#refresh).
-        def empty_page?(p) = p&.kind == :section && page_entries(p.section).empty?
+        def empty_page?(p) = p&.kind == :section && pages_of(p).all?(&:empty?)
 
         # The fixed line (see #left_off) for page +p+: its params left off
         # the controls, then the section pages skipped for having nothing
@@ -1604,35 +2037,21 @@ module MB
           parts.empty? ? nil : parts.join('; ').freeze
         end
 
+        # Shows page +i+ of the focus: a track focus's encoder page, a
+        # mapping's own page, a section where it was left.
         def choose_page(i)
           return if i >= @focus.pages.length
           return refuse(:key, NO_TRACK) unless @track || i != @page_index
 
-          if i == @page_index && page&.kind == :section
-            n = page_entries(page.section).length
-            if n <= 7
-              refuse(:key, "#{page.name.to_s.upcase} fits (#{n} params)")
-              return
-            end
-            if @view == :columns
-              @view = :wide
-            else
-              @view = :columns
-              @offset = @offset + 14 < n ? @offset + 14 : 0
-            end
-          else
-            q = @focus.pages[i]
-            if @track && empty_page?(q)
-              # (nothing on it turns: the page is skipped, the frame stays
-              # where it is; the fixed line names what it holds)
-              n = page_fixed(q.section).length
-              note("#{q.name.to_s.upcase.tr('_', ' ')}: nothing on it turns#{" (#{n} fixed)" if n > 0}")
-              return
-            end
-            @page_index = i
-            @view = :columns
-            @offset = 0
+          q = @focus.pages[i]
+          if @track && empty_page?(q)
+            # (nothing on it turns: the page is skipped, the frame stays
+            # where it is; the fixed line names what it holds)
+            n = page_fixed(q.section).length
+            note("#{q.name.to_s.upcase.tr('_', ' ')}: nothing on it turns#{" (#{n} fixed)" if n > 0}")
+            return
           end
+          place!(i, left_at(i))
           enqueue { refresh }
         end
 
@@ -1644,7 +2063,8 @@ module MB
         # knobs-fixes-1, his "it is very quiet": nothing moved fader 8 after
         # the setup, so his first touch set the level wherever it rested.
         def poll_master
-          return if page&.eight
+          @level_text = @side.level_text if @side.respond_to?(:level_text)
+          return unless @focus.tracks? # (DESIGN's fader 8 is a column's)
 
           v = @side.level_position
           return if v.nil? || ((@model.value(:fader8) || -1) - v).abs <= 0.5 / 1024
@@ -1658,22 +2078,22 @@ module MB
         def level_said(_now)
           @level_moved = nil
           text = @side.respond_to?(:level_text) ? @side.level_text : format('%.2f', @side.level_position.to_f)
-          say("listening level #{text} (fader 8)")
+          say("listening level #{text} (#{'SHIFT + ' unless @focus.tracks?}fader 8)")
         end
 
         def dim
           if @dim
             @side.level_position = @dim
             @dim = nil
-            @model.led(:lower8, :off)
+            led(:lower8, :off)
           else
             @dim = @side.level_position
             down = @dim <= 0 ? 0.0 : [@dim - DIM_DB / -SessionSide::LEVEL_FLOOR_DB, 0.0].max
             @side.level_position = down
-            @model.led(:lower8, :on)
+            led(:lower8, :on)
           end
           say("listening level #{@side.respond_to?(:level_text) ? @side.level_text : format('%.2f', @side.level_position.to_f)} (DIM #{@dim ? 'on' : 'off'})")
-          @model.set(:fader8, @side.level_position, jump: true) unless page&.eight
+          @model.set(:fader8, @side.level_position, jump: true) if @focus.tracks?
         end
 
         # A focus key's action on the DESIGN track.  What does nothing (no
@@ -1760,22 +2180,22 @@ module MB
           line = @side.run("compare #{track.inspect}").to_s
           return refuse(:key, line) if line.include?('nothing to compare')
 
-          @compare = [:container, track]
-          @model.led(:lower3, latched ? :fast : :on) if @model.controls.key?(:lower3) && !@mod # (MOD: LFO 1's key)
-          @model.led(:lower6, :fast) if latched && @model.controls.key?(:lower6)
+          @compare = [:container, track, (@side.container(track) if @side.respond_to?(:container))]
+          led(:lower3, latched ? :fast : :on) unless @mod # (MOD: LFO 1's key)
+          led(:lower6, :fast) if latched
           say(latched ? "B: #{track} as defined (A/B again: your edits)" : "#{track} as defined while held")
         end
 
         def end_compare
           return unless @compare
 
-          @side.run("compare #{@compare[1].inspect}")
+          @side.respond_to?(:end_compare) ? @side.end_compare(*@compare[1..]) : @side.run("compare #{@compare[1].inspect}")
           @compare = nil
           # (back to what they show outside a compare: lit while the track
           # differs from its saved sound; #poll_diff)
           lit = @diffs.empty? ? :off : :on
-          @model.led(:lower3, @focus.keys[:lower3] && DIFF_LIT.include?(@focus.keys[:lower3]) ? lit : :off) if @model.controls.key?(:lower3) && !@mod
-          @model.led(:lower6, @focus.keys[:lower6] && DIFF_LIT.include?(@focus.keys[:lower6]) ? lit : :off) if @model.controls.key?(:lower6)
+          led(:lower3, @focus.keys[:lower3] && DIFF_LIT.include?(@focus.keys[:lower3]) ? lit : :off) unless @mod
+          led(:lower6, @focus.keys[:lower6] && DIFF_LIT.include?(@focus.keys[:lower6]) ? lit : :off)
           say('A: the tuned sound')
         end
 
@@ -1831,7 +2251,7 @@ module MB
           now = @clock.call
           b = @lock.synchronize { @bindings }
           b[:faders].each do |n, x|
-            next if settling?(x.knob, now)
+            next if settling?(x.knob, now) || (n == 8 && @level_hand)
 
             v = @side.position(x.knob)
             next unless v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
@@ -1850,7 +2270,7 @@ module MB
             v = @side.position(x.knob)
             @model.set(ENCODER_IDS[n], v) if v && ((@model.value(ENCODER_IDS[n]) || -1) - v).abs > 0.5 / 16_384
           end
-          publish_texts(b[:faders], b[:encoders], (@side.level_text if !page&.eight && @side.respond_to?(:level_text)))
+          publish_texts(b[:faders], b[:encoders], (@side.level_text if @focus.tracks? && @side.respond_to?(:level_text)))
         end
 
         # The upper keys' lights: on for a column whose param differs from
@@ -1871,12 +2291,12 @@ module MB
           b = @lock.synchronize { @bindings[:faders] }
           return poll_mod if @mod
 
-          (1..7).each do |n|
+          (1..8).each do |n|
             id = UPPER_IDS[n]
-            next unless @model.controls.key?(id) && @focus.keys[id] == :revert
+            next unless @focus.keys[id] == :revert
 
             x = b[n]
-            @model.led(id, (x&.param && d.key?(x.param)) || (x&.knob && d.key?(x.knob)) ? :on : :off)
+            led(id, (x&.param && d.key?(x.param)) || (x&.knob && d.key?(x.knob)) ? :on : :off)
           end
           # (the keys acting on the whole saved sound light while there is
           # a difference to act on, as the REVERT keys do per column; off
@@ -1885,9 +2305,9 @@ module MB
           return if @compare
 
           @focus.keys.each do |id, action|
-            next unless DIFF_LIT.include?(action) && @model.controls.key?(id)
+            next unless DIFF_LIT.include?(action)
 
-            @model.led(id, d.empty? ? :off : :on)
+            led(id, d.empty? ? :off : :on)
           end
         end
 
@@ -1901,21 +2321,18 @@ module MB
           refresh(:encoders) if now.map(&:path) != @mod_cables.map(&:path)
           @mod_cables = now.freeze
           (1..7).each do |n|
-            id = UPPER_IDS[n]
-            next unless @model.controls.key?(id)
-
             c = @mod_cables[@mod_offset + n - 1]
-            @model.led(id, c&.on ? :on : :off)
+            led(UPPER_IDS[n], c&.on ? :on : :off)
           end
-          MOD_SOURCES.each_key { |id| @model.led(id, @mod_held.key?(id) ? :on : :off) if @model.controls.key?(id) }
+          MOD_SOURCES.each_key { |id| led(id, @mod_held.key?(id) ? :on : :off) }
           b = @lock.synchronize { @bindings }
-          publish_texts(b[:faders], b[:encoders], (@side.level_text if !page&.eight && @side.respond_to?(:level_text)))
+          publish_texts(b[:faders], b[:encoders])
           return if @compare
 
           @focus.keys.each do |id, action|
-            next unless DIFF_LIT.include?(action) && @model.controls.key?(id) && !MOD_SOURCES.key?(id)
+            next unless DIFF_LIT.include?(action) && !MOD_SOURCES.key?(id)
 
-            @model.led(id, @diffs.empty? ? :off : :on)
+            led(id, @diffs.empty? ? :off : :on)
           end
         end
 
@@ -1947,7 +2364,7 @@ module MB
           return unless @mod
 
           @mod = false
-          @mod_held.each_key { |id| @model.led(id, :off) if @model.controls.key?(id) }
+          @mod_held.each_key { |id| led(id, :off) }
           @mod_held.clear
           @mod_patched.clear
         end
@@ -1960,7 +2377,7 @@ module MB
           if MOD_SOURCES.key?(e.id)
             label = MOD_SOURCES[e.id][0]
             @mod_held[e.id] = MOD_SOURCES[e.id]
-            @model.led(e.id, :on) if @model.controls.key?(e.id)
+            led(e.id, :on)
             note("#{label} held: move a fader to patch #{label} into its param")
             return true
           end

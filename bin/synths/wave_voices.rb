@@ -164,7 +164,9 @@ module MB::Sound
       fenv = v.env(s[:filter_env], release_at: 3, curve: 0).no_velocity
       cut = cutoff * 2 ** ((v.number - 60) / (12.0 / s[:keytrack]) + fenv * s[:env_octaves])
       amp = v.env(s[:amp_env], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
-      out = (mix * 0.35).lp4(cut, resonance: reso, drive: s[:drive], tuning: :hardware) * amp
+      # (the drive's place said, though it is the default: the resonances are
+      # tuned for it, also on a set from when it sat before the filter)
+      out = (mix * 0.35).lp4(cut, resonance: reso, drive: s[:drive], drive_mode: :output, tuning: :hardware) * amp
       gain == 1 ? out : out * gain
     }
   end

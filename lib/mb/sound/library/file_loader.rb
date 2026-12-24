@@ -60,7 +60,7 @@ module MB
         # format 3 (see GraphIO::Loader#old_ends_arguments), SoundFont
         # instruments without `dc:` gain `dc: :keep` before format 4 (see
         # GraphIO::Loader#old_dc_arguments), driven lp4 and diode calls
-        # without `drive_mode:` gain `drive_mode: :input` before format 6
+        # without `drive_mode:` gain `drive_mode: :input` before format 7
         # (see GraphIO::Loader#old_drive_arguments), and a `library N` line
         # names the current format.  Text without changes to make
         # comes back as it was.
@@ -89,7 +89,7 @@ module MB
               if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
                 inserts << [n.arguments.location.end_offset, ', dc: :keep']
               end
-              if version < 6 && OLD_DRIVE_CALLS.include?(n.name) && (keyword?(kw, 'drive') || keyword?(kw, 'self_oscillate')) && !keyword?(kw, 'drive_mode')
+              if version < 7 && OLD_DRIVE_CALLS.include?(n.name) && (keyword?(kw, 'drive') || keyword?(kw, 'self_oscillate')) && !keyword?(kw, 'drive_mode')
                 inserts << [n.arguments.location.end_offset, ', drive_mode: :input']
               end
             end
@@ -169,7 +169,7 @@ module MB
               # (format 3 SoundFont instruments kept their samples' DC)
               @old_dc = version < 4
               # (format 6 moved the drive after the filter)
-              @old_drive = version < 6
+              @old_drive = version < 7
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

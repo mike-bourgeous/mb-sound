@@ -58,12 +58,18 @@ module MB
             warn "Not saved: #{name} exists (#{shown(target)}); save! #{label(name)}, ... replaces it, bump: true saves #{label(next_version(name))}"
             return nil
           end
-          path = GraphIO.save(name, graph, **opts)
+          left_out = {}
+          path = GraphIO.save(name, graph, left_out: left_out, **opts)
           # (the name it saved as, for a replay's Saves: see #replay_keep)
           Take.note_choice(:save, given, name)
           Library.reload!
           committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
           puts "Saved #{name} to #{shown(path)}#{' (replaced)' if existed}#{' (committed)' if committed}"
+          left_out.each do |n, why|
+            # (his K102: said plainly, here and at the top of the file)
+            asked = why == GraphIO::SetWriter::ASKED
+            warn "#{name} was saved WITHOUT track #{n.inspect}#{": #{why}" if asked}#{", which can't be written as code: #{why}" unless asked}"
+          end
           path
         rescue GraphIO::DumpError => e
           Take.note_choice(:save, given, false)
@@ -103,7 +109,7 @@ module MB
           meta[:tags] = check_tags(tags) if tags
           meta[:description] = about.to_s if about
           opts[:meta] = meta unless meta.empty?
-          saves.keep(as, GraphIO.dump(graph, name: File.basename(GraphIO.target_path(as)).delete_suffix(GraphIO::EXTENSION), **opts))
+          saves.keep(as, GraphIO.dump(graph, name: File.basename(GraphIO.target_path(as)).delete_suffix(GraphIO::EXTENSION), leave_out: graph.is_a?(Arrangement), **opts))
           nil
         rescue GraphIO::DumpError
           nil

@@ -281,6 +281,7 @@ module MB
           chain.block = content
           found = chain.nodes.uniq(&:__id__).flat_map { |n| [n, *n.graph] }
           adopt_knobs(chain.nodes, player: s.player, found: found)
+          read_by_name(found, Name[s.player].owner)
           adopt_slots(found, player: s.player) # (slots inside the new content)
           chain
         end
@@ -322,6 +323,7 @@ module MB
           end
           found = chain.nodes.uniq(&:__id__).flat_map { |n| [n, *n.graph] }
           adopt_knobs(chain.nodes, player: sl.player, found: found)
+          read_by_name(found, Name[sl.player].owner)
           adopt_slots(found, player: sl.player) # (the new definition's slots take the old ones' names)
           chain
         end

@@ -30,7 +30,7 @@ RSpec.describe('saving a kit\'s inner numbers again after a load', :aggregate_fa
       s = session
       line(s) { track :x, MB::Sound.grid(16, kick: 'x...', snare: '..x').loop, MB::Sound::L.kit.public_send(kit); bg :x }
       # (a number at least two names inside a drum: snare/env/decay)
-      inner = s.knobs.keys.grep(%r{\Ax/(snare|kick)/[^/]+/[^/]+\z}).first(2)
+      inner = s.knobs.keys.grep(%r{\Ax/(snare|kick)/[^/]+/[^/]+\z}).reject { |n| s.knobs[n].steps? }.first(2) # (no switches)
       expect(inner.length).to eq(2)
       part = ->(k, f) { r = s.knobs[k].range; r.begin + (r.end - r.begin) * f }
       a = part.(inner[0], 0.25)

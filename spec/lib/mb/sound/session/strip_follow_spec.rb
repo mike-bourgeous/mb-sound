@@ -90,4 +90,82 @@ RSpec.describe('Session::Strip following a structural change', :aggregate_failur
       s&.close
     end
   end
+
+  # typed-lines-1: each `fx` or `track` line's graph joins the Session's
+  # graphs where it lands, and leaves once undo forgets it (8 graphs back).
+  # Every graph undo kept was counted again at both, on the render thread:
+  # 5-20 ms of a 5.3 or 10.7 ms block after a few lines.  Counted here, not
+  # timed: a graph's nodes are counted when it joins and when it leaves.
+  it 'counts only the graphs that joined or left where a typed line lands' do
+    s = new_session
+    lfo = 3.hz.lfo
+    s.add(lfo * 0.25, name: :shared)
+    counted = []
+    fresh = 0
+    s.singleton_class.prepend(Module.new {
+      define_method(:asleep_index) { |graphs, structure|
+        was = @asleep_index
+        super(graphs, structure).tap {
+          now = @asleep_index
+          next if was.nil? || now.equal?(was)
+
+          fresh += 1 if now[3].nil?
+          a = was[2][1].keys
+          b = now[2][1].keys
+          counted << (a - b).length + (b - a).length
+          tally = Hash.new(0)
+          b.each { |g| graph_node_ids(g, structure).each_key { |id| tally[id] += 1 } }
+          raise 'the followed counts differ from fresh ones' unless now[2][0] == tally
+        }
+      }
+    })
+    # (each graph reads the shared LFO too, so graphs waiting, kept by
+    # undo, and forgotten all have a branch to keep in step)
+    12.times do |i|
+      s.command("line #{i}") { s.add((110 * (i + 1)).hz.sine * lfo * 0.1, name: :lead, start_time: s.transport.position + 1/8r) }
+      20.times { s.process_buffer(800) }
+      expect { s.send(:check_structure!) }.not_to raise_error
+    end
+    expect(s.instance_variable_get(:@kept_graphs).length).to be >= 7
+    expect(counted.sum).to be > 12 # (each joined; the oldest left)
+    expect(counted.max).to be <= 2
+    expect(fresh).to eq(0)
+  ensure
+    s&.close
+  end
+
+  # (typed-lines-1's review: 300 such lines left 149 graphs' node sets)
+  it 'forgets the nodes of lines superseded or undone before they landed' do
+    s = new_session
+    lfo = 3.hz.lfo
+    s.add(lfo * 0.25, name: :shared)
+    s.add(110.hz.sine * lfo * 0.1, name: :lead)
+    4.times { s.process_buffer(800) }
+    30.times do |i|
+      s.command("line #{i}") { s.add((110 + i).hz.sine * lfo * 0.1, name: :lead, start_time: s.transport.position + 1) }
+      2.times { s.process_buffer(800) }
+      s.undo if i.odd?
+      2.times { s.process_buffer(800) }
+    end
+    known = s.send(:span_graphs) + s.instance_variable_get(:@waiting_graphs).keys
+    sets = s.instance_variable_get(:@graph_node_sets).keys
+    expect(sets.reject { |g| known.any? { |k| k.equal?(g) } }).to be_empty
+  ensure
+    s&.close
+  end
+
+  it 'keeps its counts when listing a graph that joined raises' do
+    s = new_session
+    a, b, c = Array.new(3) { |i| MB::Sound::GraphNodeInput.new([(110 * (i + 1)).hz.sine]) }
+    structure = MB::Sound::GraphNode.structure_changes
+    s.send(:asleep_index, [a], structure)
+    before = s.instance_variable_get(:@asleep_index)
+    counts = before[2][0].dup
+    allow(s).to receive(:graph_node_ids).and_wrap_original { |m, g, st| g.equal?(c) ? raise('unlisted') : m.call(g, st) }
+    expect { s.send(:asleep_index, [a, b, c], structure) }.to raise_error('unlisted')
+    expect(s.instance_variable_get(:@asleep_index)).to equal(before)
+    expect(before[2][0]).to eq(counts)
+  ensure
+    s&.close
+  end
 end

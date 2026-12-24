@@ -256,7 +256,7 @@ module MB
           # (the controller layer: a learn takes a fader or encoder, a set
           # binding shows its knob on that column; live knobs M2)
           dev = @args && @args[:name]
-          @mapper.claim = ->(e) { Session.current.controls.surface_event(dev, e) }
+          @mapper.claim = ->(e, master = false) { Session.current.controls.surface_event(dev, e, master) }
           @mapper.overlay = ->(id) { Session.current.controls.surface_target(dev, id) }
           @mapper.across = @across if @across
           motor_rate!
@@ -751,8 +751,7 @@ module MB
             Thread.current.name = 'surface setup'
             Thread.current.report_on_exception = false
             begin
-              line = full ? link.profile.setup(link) : link.profile.reload(link)
-              link.model.resync
+              line = Internal.yielding_to_render { (full ? link.profile.setup(link) : link.profile.reload(link)).tap { link.model.resync } }
               @setup_line = line
               if setup_ok?(line)
                 @setup_failed = nil
@@ -760,7 +759,7 @@ module MB
                 # names the line it answers and when; M2 UX friction 13)
                 Internal.console_puts("surface: #{link.name} is set up, #{format('%.1f', MB::U.clock_now - began)} s after " \
                                       "`surface #{@args[:name].to_s.inspect}`: #{link.profile.status.first}; #{line}")
-                focus(:design, track: then_focus) if @link.equal?(link) && @mapper.nil?
+                Internal.yielding_to_render { focus(:design, track: then_focus) } if @link.equal?(link) && @mapper.nil?
               else
                 setup_failed(link, line)
               end

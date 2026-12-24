@@ -51,12 +51,12 @@ module MB
       # it (`clip :walk, seq(A2, C3, key: :a).n8.loop`), and a seq without
       # key: is written in the key where the shelf is read, in older files
       # too (no special case: "Use consistent behavior").
-      # Format 6 (filter-drive-output-1, 2026-12-23): lp4's and the diode's
+      # Format 7 (filter-drive-output-1, 2026-12-23; 6 is gen-harmony-2's): lp4's and the diode's
       # drive saturates after the filter by default (GraphIO::FORMATS
       # :drive_after_filter); older files' calls with a drive and without
       # drive_mode: load with `drive_mode: :input`, and statements copied
       # out of them gain it (FileLoader.upgrade).
-      FORMAT = 6
+      FORMAT = 7
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

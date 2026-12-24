@@ -64,8 +64,8 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       # (desktop-notes-5: `unarm` is disarm's alias now; the un- words left
       # out name the working form, Help::Opposites::LEFT_OUT)
       expect(MB::Sound.method(:unarm).original_name).to eq(:disarm)
-      e = (MB::Sound.module_eval('unfeed :keys') rescue $!)
-      expect(described_class.summary(e)).to eq("NoMethodError: undefined method 'unfeed' (did you mean feed :keys, :bus, 0 (a send of 0 turns it off)?)")
+      e = (MB::Sound.module_eval('unconnect :keys') rescue $!)
+      expect(described_class.summary(e)).to eq("NoMethodError: undefined method 'unconnect' (did you mean unwire :keys (connect is wire)?)")
       expect(described_class.summary((MB::Sound.module_eval('disconnect') rescue $!))).to include('did you mean unwire (connect is wire)')
       e = (MB::Sound.module_eval('launch :bell, :bell_1, :now') rescue $!)
       expect(described_class.summary(e)).to eq('ArgumentError: wrong number of arguments (given 3, expected 0..2) (did you mean launch :bell, :bell_1, on: :now ' \
@@ -83,10 +83,10 @@ RSpec.describe(MB::Sound::ErrorFormat) do
     it 'names the working form of an un- word before help has loaded' do
       lib = File.expand_path('../../../../lib', __FILE__)
       code = "require 'mb/sound'; abort 'help was loaded' if defined?(MB::Sound::Help::Doc); " \
-             "print MB::Sound::ErrorFormat.word_guess(:unfeed).call(:keys)"
+             "print MB::Sound::ErrorFormat.word_guess(:unconnect).call(:keys)"
       out, status = Open3.capture2e({ 'OUTPUT_TYPE' => 'null' }, RbConfig.ruby, '-I', lib, '-e', code)
       expect(status.success?).to eq(true), out
-      expect(out).to eq('feed :keys, :bus, 0 (a send of 0 turns it off)')
+      expect(out).to eq('unwire :keys (connect is wire)')
     end
 
     # (desktop-notes-5, his take: `loop :breakdown` during a demo's flow,

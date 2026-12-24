@@ -33,6 +33,11 @@ module MB
       #               fade-out over 8 bars falls evenly in dB at first, then
       #               to silence; Ruby only, the C kernel declines)
       #
+      # The :send curve is the taper of a send's amount on 0..16 (+24 dB; live
+      # knobs M6): the fourth root for its position, so 0 dB is the middle of the
+      # travel as on a level knob, 0.35 -12 dB, 0.25 -24 dB; its ramps are
+      # linear in gain, as sends always moved.
+      #
       # +lo+ may be above +hi+ (inverted controllers, velocity ranges that
       # fall); :exp needs both on the same side of 0.  Positions outside
       # 0..1 give values outside the span.  The class functions take the
@@ -45,6 +50,8 @@ module MB
             pos.is_a?(Numo::NArray) ? (hi / lo) ** pos * lo : lo * (hi / lo) ** pos
           elsif curve == :fader
             pos.is_a?(Numo::NArray) ? pos * pos.abs * (hi - lo) + lo : lo + (hi - lo) * pos * pos.abs
+          elsif curve == :send
+            (pos**4) * (hi - lo) + lo
           else
             pos.is_a?(Numo::NArray) ? pos * (hi - lo) + lo : lo + (hi - lo) * pos
           end
@@ -71,6 +78,8 @@ module MB
               x = (v.to_f - lo) / (hi - lo)
               x < 0 ? -Math.sqrt(-x) : Math.sqrt(x)
             end
+          elsif curve == :send
+            v.is_a?(Numo::NArray) ? ((v - lo) / (hi - lo)).clip(0, nil)**0.25 : (x = (v.to_f - lo) / (hi - lo)) <= 0 ? 0.0 : x**0.25
           else
             v.is_a?(Numo::NArray) ? (v - lo) / (hi - lo) : (v.to_f - lo) / (hi - lo)
           end
@@ -91,7 +100,7 @@ module MB
         def initialize(lo:, hi:, curve: :linear)
           lo = lo.to_f
           hi = hi.to_f
-          c = curve == :exp || curve == :fader ? curve : :linear
+          c = %i[exp fader send].include?(curve) ? curve : :linear
           raise ArgumentError, "An exponential scale can't include or cross 0 (got #{lo}..#{hi})" if c == :exp && !(lo * hi > 0)
           super(lo: lo, hi: hi, curve: c)
         end

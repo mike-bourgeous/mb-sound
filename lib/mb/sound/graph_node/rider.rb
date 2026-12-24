@@ -56,6 +56,11 @@ module MB
             @owner.sample_rate
           end
 
+          def sample_rate=(rate)
+            @owner.sample_rate = rate
+            self
+          end
+
           def sources
             { input: @input }
           end
@@ -104,6 +109,7 @@ module MB
           @target = target.to_f
           start_db = Decibels.db_of(start, 'start')
           span = Decibels.db_of(range, 'range').abs
+          @start = start_db
           @limits = [start_db - span, start_db + span].freeze
           @down = down.to_f
           @up = up.to_f
@@ -137,9 +143,42 @@ module MB
           super(@inputs.each_with_index.map { |input, idx| Output.new(rider: self, index: idx, input: input) })
         end
 
+        # Another target (LUFS) from its next step on (GraphNode#ride's live
+        # settings), as the other settings below.
+        def target=(lufs)
+          @target = lufs.to_f
+        end
+
+        # How far the gain may move from its start, either way (dB, or a
+        # gain).
+        def range=(range)
+          span = Decibels.db_of(range, 'range').abs
+          @limits = [@start - span, @start + span].freeze
+        end
+
+        # Sets the seconds it takes to turn +name+ (:down or :up), or its
+        # :gate in LU.
+        def time(name, value)
+          raise ArgumentError, "ride times must be positive (#{name}: #{value.inspect})" unless name == :gate || value.to_f > 0
+          instance_variable_set(:"@#{name}", value.to_f)
+        end
+
         def sample_rate
           @sample_rate
         end
+
+        # Changes the rate of the rider and its inputs (inside .oversample): it
+        # measures afresh from here, at the gain it has.
+        def sample_rate=(rate)
+          @inputs.each { |i| i.sample_rate = rate }
+          return self if rate.to_f == @sample_rate
+          @sample_rate = rate.to_f
+          @filters = Array.new(@inputs.length) { Loudness.k_weighting(@sample_rate) }
+          @segment = Numo::DFloat.zeros(segment_length(@segments))
+          @segment_fill = 0
+          self
+        end
+        alias at_rate sample_rate=
 
         # The current linear gain (where the ramp is now).
         def linear_gain

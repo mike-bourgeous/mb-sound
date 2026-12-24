@@ -24,6 +24,8 @@ module MB
         cue: :uncue,
         track: :untrack,
         wire: :unwire,
+        feed: :unfeed, # (takes the send out)
+        bus: :unbus,
         loop!: :unloop!, # (alias of onward)
         lock: :unlock, # (lock :off)
         pause: :unpause, # (plays on, as start does after a pause)
@@ -48,8 +50,6 @@ module MB
       LEFT_OUT = {
         bind: ['bind is one undo step, so undo takes it back',
                ->(*) { 'undo (bind is one undo step; ui.unbind is for keys in the tiles)' }],
-        feed: ['"unfeed" reads oddly; a send of 0 turns it off',
-               ->(name = :keys, *) { "feed #{name.is_a?(Symbol) ? name.inspect : ':keys'}, :bus, 0 (a send of 0 turns it off)" }],
         connect: ['connect is wire under another name, so its opposite is unwire ("unconnect" is not a word)',
                   ->(name = nil, *) { "unwire#{" #{name.inspect}" if name.is_a?(Symbol)} (connect is wire)" }],
         suspend: ['a toggle: suspend again plays on (unpause too)',

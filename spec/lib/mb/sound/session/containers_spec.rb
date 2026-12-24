@@ -255,6 +255,8 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       lines.clear
       run(s) { instance_eval(changed) }
       s.process_buffer
+      expect(s.knob_named(:"lead/fenv").value).to eq(2.5)                  # (the sound playing to the bar keeps its number)
+      130.times { s.process_buffer }
       expect(s.knob_named(:"lead/fenv").value).to eq(3.0)                  # the code changed it: the code wins
       expect(s.knob_named(:"lead/cutoff").cable(:lfo)).to be_nil           # written into the code now
       expect(lines.join("\n")).to include('cutoff/lfo (in the code now)')
@@ -288,7 +290,8 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
         picked = cells.sample(4, random: rng)
         picked.each { |k| v = k.range.begin + (k.range.end - k.range.begin) * rng.rand; run(s) { turn k.name, v, smooth: 0 } }
         2.times { s.process_buffer }
-        edits = picked.to_h { |k| [k.name, k.latest_value] }
+        # (a switch turned to the choice it has is no edit)
+        edits = picked.select(&:edited?).to_h { |k| [k.name, k.latest_value] }
         lines = []
         allow($stdout).to receive(:puts) { |l| lines << l }
         run(s) { instance_eval(base) }
@@ -296,7 +299,7 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
         edits.each do |name, v|
           k = s.knob_named(name)
           kept = (k.latest_value - v).abs <= 1e-9 * [v.abs, 1.0].max
-          listed = lines.join("\n").include?(name.to_s)
+          listed = lines.join("\n").match?(/#{Regexp.escape(name.to_s)}(?![\w\/])/)
           expect(kept ^ listed).to eq(true), "round #{round}: #{name} at #{k.latest_value}, was #{v}; said: #{lines.inspect}"
           expect(kept).to eq(k.cell.kept?), "round #{round}: #{name} (#{k.cell.kind}) #{kept ? 'kept' : 'dropped'}"
         end
@@ -423,7 +426,7 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       @sessions << s
       run(s) { track :lead, CONTAINER_RIFF, MB::Sound::L.inst.jungle_keys; design :lead }
       s.process_buffer while s.frame < 1600
-      k = s.knobs[:"lead/env/attack"]
+      k = s.knobs[:"lead/sine/phase_mod/env/attack"]
       expect(k.value).to eq(0.0) # (the code's adsr(0, ...))
       expect(k.spec.curve).to eq(:exp)
       expect(k.spec.range.begin).to be <= 0.0001

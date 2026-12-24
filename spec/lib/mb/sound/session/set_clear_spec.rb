@@ -96,7 +96,7 @@ RSpec.describe('MB::Sound::Session#clear_set', :aggregate_failures) do
 
     run(2) { MB::Sound.undo(on: :now) }
     expect(session.arrangement).to equal(arr)
-    expect(session.listed_knobs.keys).to eq(%i[echo cut])
+    expect(session.listed_knobs.keys).to eq([:echo, :cut, :"lead>wet"]) # (a send is a knob by its name)
     run(2) { MB::Sound.redo!(on: :now) }
     expect(session.listed_knobs.keys).to eq([:other])
     expect(session.master_info).not_to start_with('bypass')

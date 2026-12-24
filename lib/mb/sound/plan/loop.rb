@@ -53,6 +53,36 @@ module MB
       # the sustain shelf's gains (FeedbackLoop's `sustain:`,
       # Program#pitch_track).
       module Loop
+        # The most a loop hands to its next pass, plus or minus: past a gain of
+        # 1 it saturates here and dies away when turned back, where it grew to
+        # infinity (fast_loop.c's loop_bound).
+        # For an input louder than 1, that many times the loudest it has been
+        # (.bound_for): what a quiet input passes through unclipped, a loud one
+        # does too.
+        BOUND = 8.0
+
+        # The bound for a block whose input is +buf+ (samples, a number, or nil
+        # for none), after a block bounded by +bound+.  It never comes back
+        # down: a tail may outlast its input by any time.
+        def self.bound_for(bound, buf)
+          return bound if buf.nil?
+
+          peak = buf.is_a?(Numeric) ? buf.abs : MB::Sound::Kernels.min_max(buf, r = [0.0, 0.0]) ? r.map(&:abs).max : buf.abs.max.to_f
+          peak = peak.to_f * BOUND
+          peak > bound && peak.finite? ? peak : bound
+        end
+
+        # +v+ (a number, or a block of samples) within +bound+, NaN as 0.
+        def self.bound(v, bound = BOUND)
+          if v.is_a?(Numo::NArray)
+            return v if v.empty? || (v.min >= -bound && v.max <= bound && v.isnan.none?)
+            v = v.clip(-bound, bound)
+            v[v.isnan] = 0
+            return v
+          end
+          v.nan? ? 0.0 : v.clamp(-bound, bound)
+        end
+
         # Ops that only exist in loop programs.
         module Op
           # The loop output one sample earlier (a one-sample history; state:
@@ -130,6 +160,9 @@ module MB
             end
 
             def opcode = :svf
+
+            # The kernel's number for the filter's type.
+            def type_id = @filter.type_id
           end
 
           # A direct form biquad (Filter::Cookbook, `structure: :biquad`) on
@@ -152,6 +185,10 @@ module MB
             end
 
             def opcode = :biquad
+
+            def type_id = Filter::Cookbook::FILTER_TYPE_IDS.fetch(@cookbook.filter_type)
+
+            def live_settings = [@cookbook.sample_rate, @cookbook.db_gain || Float::NAN]
 
             # The Cookbook's state for check mode (see
             # GraphNode::FeedbackLoop#snapshot).
@@ -192,6 +229,12 @@ module MB
 
             def operands
               [@a, @hz, @mix].grep(Plan::Value)
+            end
+
+            # The direction's sign, the rate, and the network's coefficients.
+            def live_settings
+              sign, coeffs, _, rate = @shifter.loop_kernel_args
+              [sign, rate, coeffs.length / 2, *coeffs.to_a]
             end
 
             def expression
@@ -236,6 +279,16 @@ module MB
             @read = nil
             @compensated = false
             ds = @delay.delay_samples
+            # (a time in the code that became a cell: the number it holds)
+            unless ds.is_a?(Numeric)
+              s = GraphNode.climb_tee_tree(ds)
+              k = GraphNode::Declared.knob_of(s)
+              now = if s.is_a?(GraphNode::BuilderSection::Setting) then s.through? ? nil : s.held_number
+                    elsif s.is_a?(GraphNode::FromHeld) then s.held_number
+                    elsif k&.cell then k.latest_value
+                    end
+              ds = now * @delay.sample_rate if now
+            end
             @constant_samples = ds.is_a?(Numeric) ? ds.to_f : nil
           end
 
@@ -301,6 +354,14 @@ module MB
             v
           ensure
             @node_stack.pop
+          end
+
+          # +input+'s Value, read as its samples even while it rests in a knob
+          # (Plan::Op::Param#as_samples).
+          def samples(input)
+            v = self[input]
+            v.op.as_samples = true if v.is_a?(Plan::Value) && v.op.is_a?(Plan::Op::Param)
+            v
           end
 
           # Queues +ring+'s input +handle+ to be described after the loop's
@@ -471,6 +532,7 @@ module MB
             @params = params.freeze
             @rings = rings.freeze
             @histories = histories.freeze
+            @bound = BOUND # (see #bound_input)
             @output = output
             @history = history
             @title = title
@@ -546,8 +608,12 @@ module MB
             @ops.each { |op| @reg[op.dst] = @reg.length }
             scalars = []
             objects = []
+            @setting_places = [] # ([op, its settings' place in the scalars]: #refresh_settings)
+            type_places = [] # ([op, the word of its filter's type, in +body+'s entry])
             sc = ->(*v) { scalars.concat(v.map(&:to_f)); scalars.length - v.length }
+            live = ->(op) { sc.(*op.live_settings).tap { |at| @setting_places << [op, at] } }
             reg = ->(v) { @reg.fetch(v) }
+            @bound_at = sc.(@bound)
 
             ring_index = @rings.each_with_index.to_h { |g, i| [g, i] }.compare_by_identity
             hist_index = @histories.each_with_index.to_h { |h, i| [h, i] }.compare_by_identity
@@ -618,29 +684,30 @@ module MB
                 sh = op.shaper
                 objects << sh.plan_state
                 body << [OPCODES[:shape], reg.(op.dst), reg.(op.a), objects.length - 1,
-                         sc.(Plan::Op::Shape::MODES.fetch(sh.mode), sh.p1, sh.p2, sh.antialias ? 1 : 0)]
+                         live.(op)]
               when Op::Biquad
                 cb = op.cookbook
                 objects << cb
                 params = [op.cutoff, op.quality].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
+                type_places << [op, body.length, 6]
                 body << [OPCODES[:biquad], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
-                         Filter::Cookbook::FILTER_TYPE_IDS.fetch(cb.filter_type), sc.(cb.sample_rate, cb.db_gain.nil? ? Float::NAN : cb.db_gain)]
+                         op.type_id, live.(op)]
               when Plan::Op::FourPole
                 objects << op.filter
                 params = [op.cutoff, op.resonance].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.parts[0].to_f) : reg.(v) }
                 drive = op.drive.is_a?(Plan::Value) ? reg.(op.drive) : -1 # (a live drive; a Const is in the settings)
-                body << [OPCODES[:four_pole], reg.(op.dst), reg.(op.a), objects.length - 1, *params, sc.(*op.settings), drive]
+                body << [OPCODES[:four_pole], reg.(op.dst), reg.(op.a), objects.length - 1, *params, live.(op), drive]
               when Op::FreqShift
-                sign, coeffs, state, rate = op.shifter.loop_kernel_args
-                objects << state
+                objects << op.shifter.loop_kernel_args[2]
                 params = [op.hz, op.mix].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
                 body << [OPCODES[:freq_shift], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
-                         sc.(sign, rate, coeffs.length / 2, *coeffs.to_a)]
+                         live.(op)]
               when Op::Svf
                 objects << op.filter.instance_variable_get(:@state)
                 params = [op.cutoff, op.quality, op.gain].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
+                type_places << [op, body.length, 7]
                 body << [OPCODES[:svf], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
-                         op.filter.type_id, sc.(op.filter.sample_rate)]
+                         op.type_id, sc.(op.filter.sample_rate)]
               when Op::DelayRead
                 body << [OPCODES[:dread], reg.(op.dst), ring_index.fetch(op.ring)]
               when Op::LoopHistory
@@ -649,17 +716,59 @@ module MB
                 raise Unsupported.new(op.node, "no loop lowering for #{op.class}")
               end
             end
-            @rings.each_with_index { |g, i| body << [OPCODES[:dwrite], i, reg.(g.input)] }
-            @histories.each_with_index { |_, i| body << [OPCODES[:hwrite], i, reg.(@output)] }
+            @rings.each_with_index { |g, i| body << [OPCODES[:dwrite], i, reg.(g.input), @bound_at] }
+            @histories.each_with_index { |_, i| body << [OPCODES[:hwrite], i, reg.(@output), @bound_at] }
             body << [OPCODES[:end]]
 
             in_regs = @inputs.map { |op| reg.(op.dst) }
             par_regs = @params.map { |op| reg.(op.dst) }
-            words = [@reg.length, reg.(@output), @inputs.length, @params.length, @rings.length, @histories.length,
-                     *in_regs, *par_regs, *@ring_slots, *@hist_slots, *body.flatten]
+            head = [@reg.length, reg.(@output), @inputs.length, @params.length, @rings.length, @histories.length,
+                    *in_regs, *par_regs, *@ring_slots, *@hist_slots]
+            words = [*head, *body.flatten]
+            starts = [head.length]
+            body.each { |b| starts << starts.last + b.length }
+            @type_places = type_places.map { |op, entry, i| [op, starts[entry] + i] }
 
             @fused = fused
             @lowered = [Numo::Int32.cast(words), Numo::DFloat.cast(scalars.empty? ? [0.0] : scalars), objects]
+          end
+
+          # Writes the ops' settings as their nodes hold them now into the
+          # lowered scalars and filter types, as Plan::Program#refresh_settings
+          # does for a region.  A filter that now passes something else moves
+          # the loop's pitch: its analysis starts again.
+          def refresh_settings
+            return if @lowered.nil?
+
+            words, scalars, = @lowered
+            other = false
+            @setting_places.each do |op, at|
+              op.live_settings.each_with_index { |v, i|
+                next if scalars[at + i] == v.to_f
+                other ||= op.is_a?(Plan::Op::FourPole)
+                scalars[at + i] = v.to_f
+              }
+            end
+            @type_places.each do |op, at|
+              next if words[at] == op.type_id
+              words[at] = op.type_id
+              op.filter.filter_type = op.cookbook.filter_type if op.is_a?(Op::Biquad)
+              other = true
+            end
+            return unless other
+
+            @svf_coefs = @pitch_code = @pc_have = nil
+            @lat_key = @lat_hit = nil
+          end
+
+          # Takes the loop's input for the next block into its bound (see
+          # Loop.bound_for).
+          def bound_input(buf)
+            b = Loop.bound_for(@bound, buf)
+            return if b == @bound
+
+            @bound = b
+            @lowered[1][@bound_at] = b if @lowered
           end
 
           # Runs +count+ samples in C: +inputs+ (SFloat buffers, in #inputs
@@ -682,6 +791,8 @@ module MB
             out = Numo::SFloat.zeros(count)
             in_arrays = inputs.map { |b| b.to_a }
             par_arrays = params.map { |p| p.is_a?(Numo::NArray) ? p.to_a : p }
+            # (a param that holds still: filters take its double, as in C)
+            @held_params = @params.each_with_index.filter_map { |op, k| [op.dst, params[k].to_f] unless params[k].is_a?(Numo::NArray) }.to_h.compare_by_identity
 
             rings = @rings.each_with_index.map { |g, i|
               line = g.line
@@ -696,6 +807,7 @@ module MB
               }
             }
             hists = @histories.map { |h| f32(h.state[0]) }
+            limit = f32(@bound)
             ops = @ops.reject { |op| op.is_a?(Plan::Op::Input) || op.is_a?(Plan::Op::Param) }
             svf_states = {}.compare_by_identity
 
@@ -710,11 +822,11 @@ module MB
 
               @rings.each_with_index do |g, k|
                 st = rings[k]
-                st[:buffer][st[:w]] = regs[@reg[g.input]]
+                st[:buffer][st[:w]] = Loop.bound(regs[@reg[g.input]], limit)
                 st[:w] += 1
                 st[:w] = 0 if st[:w] >= st[:cap]
               end
-              @histories.each_with_index { |_, k| hists[k] = regs[@reg[@output]] }
+              @histories.each_with_index { |_, k| hists[k] = Loop.bound(regs[@reg[@output]], limit) }
 
               out[i] = regs[@reg[@output]]
             end
@@ -1416,20 +1528,20 @@ module MB
               x = Numo::SFloat[regs[@reg[op.a]]]
               MB::Sound::Kernels.shape(x, sh.mode, sh.p1, sh.p2, sh.antialias, sh.plan_state)[0]
             when Op::Biquad
-              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : @held_params[v] || regs[@reg[v]] }
               op.cookbook.dynamic_process(Numo::SFloat[regs[@reg[op.a]]], cutoff: Numo::SFloat[val.(op.cutoff)], quality: Numo::SFloat[val.(op.quality)])[0]
             when Plan::Op::FourPole
-              val = ->(v) { v.is_a?(Plan::Const) ? v.parts[0] : Numo::SFloat[regs[@reg[v]]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.parts[0] : @held_params[v] || Numo::SFloat[regs[@reg[v]]] }
               drive = op.drive.nil? ? op.filter.drive : val.(op.drive)
               op.filter.dynamic_process(Numo::SFloat[regs[@reg[op.a]]], cutoff: val.(op.cutoff), resonance: val.(op.resonance), drive: drive)[0]
             when Op::FreqShift
               # (the node's kernel on one sample, its state in place)
-              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : @held_params[v] || regs[@reg[v]] }
               sign, coeffs, state, rate = op.shifter.loop_kernel_args
               out = Numo::SFloat.zeros(1)
               MB::Sound::Kernels.freq_shift(out, Numo::SFloat[regs[@reg[op.a]]], val.(op.hz), sign, val.(op.mix), coeffs, state, rate)[0]
             when Op::Svf
-              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
+              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : @held_params[v] || regs[@reg[v]] }
               f = op.filter
               MB::Sound::Kernels.svf(Numo::SFloat[regs[@reg[op.a]]], val.(op.cutoff), val.(op.quality), val.(op.gain),
                                      f.type_id, f.instance_variable_get(:@state), f.sample_rate)[0]

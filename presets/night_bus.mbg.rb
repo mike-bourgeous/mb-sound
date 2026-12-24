@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 30,
+graph 46,
   name: "night_bus",
   kind: :set,
-  saved: "2026-12-14T20:00:43Z",
-  mb_sound: "0.12.0.usegit (f783f22)",
+  saved: "2026-12-24T08:24:24Z",
+  mb_sound: "0.12.0.usegit (32e5a7d)",
   from: "bin/songs/night_bus_flow.rb",
   description: "Set :night_bus (\"Night Bus: Last Stop\", tech house at 126 BPM in A minor): drums, sub, bass, hooks, plucks, pad, riser; scenes intro..outro; knobs :cut, :space, :echo, :air, :morph; its flow (play_form doc.form).  `demo` loads it.",
   meta: { origin: "From bin/songs/night_bus_flow.rb (arrangement phase 2)." }

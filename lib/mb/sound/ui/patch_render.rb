@@ -347,6 +347,19 @@ module MB
                       id: [:guess, row[:role], row[:note]].freeze)
           end
 
+          # +v+ as a number if it holds still (a number, a Constant, a knob), else
+          # nil.
+          def held_value(v)
+            case v
+            when Numeric then v.to_f
+            when GraphNode::Knob::Reader then v.knob.value.to_f
+            when GraphNode::Knob then v.value.to_f
+            when GraphNode::Constant then v.constant.to_f
+            end
+          rescue StandardError
+            nil
+          end
+
           # The ROLES row for +words+ (a String; nil: DEFAULT_ROLE).
           def role_of(words)
             text = words.to_s.downcase
@@ -656,6 +669,7 @@ module MB
             scope = Session.new(**opts)
             scope.drive_mode = src.drive_mode
             job.knobs.each do |name, value, sp|
+              next scope.knob(name, sp.choice(value), range: sp.param.range, takeover: sp.takeover, smooth: sp.smooth) if sp.choices?
               scope.knob(name, value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth)
             end
             scope
@@ -686,19 +700,6 @@ module MB
               v = GraphNode.climb_tee_tree(v) if v.is_a?(GraphNode)
               [v.is_a?(GraphNode::Knob::Reader) && values.key?(v.knob.name) ? values[v.knob.name].to_f : held_value(v)]
             }.flatten(1)
-          end
-
-          # +v+ as Hz if it holds still (a number, a Constant, a knob), else
-          # nil.
-          def held_value(v)
-            case v
-            when Numeric then v.to_f
-            when GraphNode::Knob::Reader then v.knob.value.to_f
-            when GraphNode::Knob then v.value.to_f
-            when GraphNode::Constant then v.constant.to_f
-            end
-          rescue StandardError
-            nil
           end
 
           # Plays the note once from the copy's state after its build, held

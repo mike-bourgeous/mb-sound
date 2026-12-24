@@ -91,6 +91,7 @@ module MB
           @non_tee = nil
           @boundaries = nil
           @consumers = nil
+          @inside_reads = nil # node => [[reader, optional], ...] of the nodes computed inside
           @input_ops = nil
           @replay_views = nil # (see #replay_unfused)
           @param_ops = nil
@@ -99,6 +100,7 @@ module MB
           @params = nil
           @param_states = nil # (see #gather_params)
           @param_todo = nil
+          @settings_seen = nil # (Plan.settings_generation the program holds)
           @ended = nil
           @read = nil
           @want = nil
@@ -177,11 +179,15 @@ module MB
         def compile(start: true)
           return @program if @program
 
+          # (taken first: a setting changed while this compiles is written
+          # again before the next block)
+          @settings_seen = Plan.settings_generation
           b = Builder.new(method(:resolve))
           @non_tee = []
           @described = {}
           @boundaries = {}
           @consumers = {}
+          @inside_reads = {}.compare_by_identity
           if @multi
             outputs = b.describe_outputs(@root)
             output = outputs[0]
@@ -462,6 +468,7 @@ module MB
             return :done
           end
           start_tones unless @started
+          refresh_settings unless @settings_seen == Plan.settings_generation
 
           # A feeder whose stream is over may start ending (returning nil)
           # in an order that depends on the graph: run this block unfused
@@ -540,6 +547,21 @@ module MB
 
           gathered
         end
+
+        # Takes the nodes' changed settings into the compiled program (see
+        # Plan.settings_changed!): the numbers its ops pass to C, and the
+        # knobs its params read (a reader bound to another).
+        def refresh_settings
+          @settings_seen = Plan.settings_generation
+          @program.refresh_settings
+          i = 0
+          while i < @param_ops.length
+            c = @param_ops[i].constant
+            @param_states[i] = c.plan_param_state if @param_states[i]
+            i += 1
+          end
+        end
+        private :refresh_settings
 
         # The result of a block #prepare finished (see there).
         attr_reader :result
@@ -702,6 +724,7 @@ module MB
               @described[node] = v
               b.tap_value(v, node) if Plan.tapped?(node)
             end
+            (@inside_reads[node] ||= []) << [consumer, optional]
             return v
           end
 
@@ -726,6 +749,32 @@ module MB
           @boundaries[key] = v.op
           @consumers[v.op] = [consumer]
           v
+        end
+
+        # The nodes of the region that end with required input +op+ below a
+        # parameter that then holds its last value (EndedInputs), so that the
+        # region plays on: `lp4(lfo.until(1).at(300..3000))`.  Left out of the
+        # plan, each is an optional input that ended.  Nil if the end reaches
+        # the region's root.
+        def held_where(op)
+          held = nil
+          queue = @consumers[op].dup
+          seen = {}.compare_by_identity
+          while (n = queue.pop)
+            next if seen[n]
+            return nil if n.equal?(@root)
+
+            seen[n] = true
+            reads = @inside_reads[n] or return nil
+            reads.each do |consumer, optional|
+              if optional && consumer.is_a?(EndedInputs)
+                (held ||= []) << n
+              else
+                queue << consumer
+              end
+            end
+          end
+          held&.uniq(&:__id__)
         end
 
         # Reads every boundary input and Constant for one block.  Returns
@@ -798,18 +847,31 @@ module MB
             if buf.nil? || buf.empty?
               inputs[i] = nil
               if op.optional
-                @ended[i] = true
+                # (one that a node has as ended is read on: it may come back)
+                @ended[i] = op.ended_for.empty?
                 @consumers[op].each do |c|
+                  next if op.ended_for.any? { |n| n.equal?(c) }
+
                   # A consumer may ask for the block to run unfused (it reads
                   # the ended input itself; see Envelope#plan_input_ended)
                   if c.respond_to?(:plan_input_ended) && c.plan_input_ended(op.source) == :replay
                     mismatch = true
                   end
                 end
+              elsif (held = held_where(op))
+                held.each { |n| @installation.exclude(n, 'an input of it ended') }
+                # (as reading its end through the Tee does, for several readers)
+                tee = handles[0].owner_tee if handles[0].is_a?(GraphNode::Tee::Branch)
+                tee.end_branches if tee && tee.branches.length > 1
+                mismatch = true
               else
                 ended = true
               end
             else
+              unless op.ended_for.empty?
+                op.ended_for.each { |n| n.plan_input_back(op.source) }
+                mismatch = true
+              end
               unless buf.class == @want[i]
                 if buf.is_a?(Numo::SFloat) || buf.is_a?(Numo::SComplex)
                   @types[op.source] = buf.is_a?(Numo::SComplex) ? :complex : :real

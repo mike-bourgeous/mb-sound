@@ -42,6 +42,12 @@ module MB
           @mutex.synchronize { @players.values.select(&:current?).to_h { |p| [p.name, p.input] } }
         end
 
+        # Track +name+'s graph of #ui_graphs, or nil.
+        def ui_graph(name)
+          @mutex.synchronize { @players.each_value { |p| return p.input if p.name == name && p.current? } }
+          nil
+        end
+
         # The players, buses, and master chains with their CPU time since
         # the last call, resetting the counts (an Array of UIPart).  Called
         # by the feed on the render thread with the render lock held.

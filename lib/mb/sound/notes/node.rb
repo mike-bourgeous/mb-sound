@@ -23,7 +23,8 @@ module MB
       # choke) then return nil once the Notes instance is idle (every
       # envelope it made has finished; see Notes#idle?) or TAIL_SECONDS
       # later, ending the graph (envelopes end too; see
-      # NoteEnvelope#sample).  Held values (note numbers, controllers) never
+      # NoteEnvelope#sample), except in a Synth's lanes (#finished?).
+      # Held values (note numbers, controllers) never
       # end, and an oscillator's ended key sync trigger only stops its
       # resets, so oscillators keep playing through an envelope's release.
       #
@@ -100,6 +101,28 @@ module MB
           @plan_jumps = nil
           @plan_lists = nil
           @plan_recorder = nil
+          @plan_held = nil
+        end
+
+        @state_moves = 0
+
+        class << self
+          # Counts the times a node's state changed other than by its events
+          # (#state_moved!), for Notes::FeedGroup's quiet blocks.
+          attr_reader :state_moves
+
+          # For internal use by #state_moved!: counts for every subclass.
+          def count_state_move = Node.instance_exec { @state_moves += 1 }
+        end
+
+        # Says that this node's state was set from outside (another graph's:
+        # Session::Carry; a node joining a voice), so what it last recorded for
+        # its plan doesn't stand.  Whatever changes what a node gives without
+        # an event calls this, on the thread that renders or between blocks.
+        # Returns self.
+        def state_moved!
+          Node.count_state_move
+          self
         end
 
         # Returns +count+ samples (a buffer reused between calls), or nil if
@@ -137,6 +160,14 @@ module MB
           out
         end
 
+        # Declares a controller node's smoothing time (GraphNode::Declared).  One
+        # that follows the session's has none of its own to turn.
+        def self.declare_smooth
+          include GraphNode::Declared
+          param :smooth, -> { (0.001.seconds..1.0.seconds).at(0.02.seconds) }, role: :time, deliver: true, description: 'Time a move of the controller is smoothed over',
+            read: -> { own_smoothing }, write: ->(v) { @smoother.length = MB::Sound::Length::Seconds.new(v.to_f) }
+        end
+
         # The smoothing time of this node's output (seconds or a Length; see
         # Notes::Smoother and Notes.control_smoothing; a Range for adaptive
         # smoothing; the current global default for nodes that follow it),
@@ -160,6 +191,17 @@ module MB
           @stream.advance(@reader.cursor, count, @sample_rate)
         end
 
+        # Moves this node +count+ samples on, past a stretch without events
+        # (a Synth's voice that rested: Synth#wake_lanes), but not past
+        # stream time +now+, where what woke the voice begins: a node inside
+        # `.oversample` had read ahead.  Returns self.
+        def pass_over(count, now)
+          ahead = ((now - @reader.cursor) * @sample_rate.to_r).floor
+          count = ahead if ahead < count
+          keep_time(count) if count > 0
+          self
+        end
+
         # Starts this node's reading at stream time +time+, as a node made
         # there: events before it, and content jumps so far, are left out.
         # For a node built ahead that hasn't been read yet, when it joins a
@@ -169,7 +211,7 @@ module MB
           @generation = @reader.generation
           @pending_chase = nil
           first_value
-          self
+          state_moved!
         end
 
         # True once the stream's source has ended and this node has read
@@ -204,10 +246,17 @@ module MB
         # pitch).  Only the first block: later jumps chase as usual.
         def skip_start_chase!
           @carried = true
-          self
+          state_moved!
         end
 
         private
+
+        # The smoothing the code gave this node, in seconds, or nil: none, the
+        # session's, or one that adapts.
+        def own_smoothing
+          return nil if @smoother.nil? || @smooth_follow || @smoother.adaptive? || @smoother.off?
+          MB::Sound::Length.seconds(@smoother.length, sample_rate: @sample_rate).to_f
+        end
 
         # Sets the value a node starts at from its stream's content (the
         # first note's number or velocity), for nodes that have one (when
@@ -277,10 +326,8 @@ module MB
         end
 
         # True if #sample should return nil (see the class description).
-        # +skipping+ is true for #advance (a Synth lane skipped while idle,
-        # whose envelopes don't render, so they can't decide an end on the
-        # grid): it ends as before, when the Notes is idle at a buffer start
-        # (the lane is silent then, so where doesn't change its output).
+        # +skipping+ is true for #advance (envelopes don't render then, so
+        # they can't decide an end on the grid).
         def finished?(skipping = false)
           return false unless ends_graph?
           if grid_end?
@@ -294,6 +341,10 @@ module MB
           end
 
           return false unless ended?
+          # A Synth's lane doesn't end, the Synth does (Synth#check_end): its
+          # voices rest, and play again after a seek or restart, however long
+          # the others ring.  (A note nobody released ends its lane.)
+          return @tail >= TAIL_SECONDS * @sample_rate && @notes.held? if @notes&.rests?
           return true if @tail >= TAIL_SECONDS * @sample_rate
           # The Notes' envelopes end it on their grid (see
           # NoteEnvelope#sample; fixes-13)

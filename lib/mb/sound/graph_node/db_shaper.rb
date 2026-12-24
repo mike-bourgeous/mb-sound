@@ -59,6 +59,7 @@ module MB
         # (its antialiasing state moves to a rebuilt shaper: #carry_adopt)
         node_traits memory: :short, carry: :adopt
 
+        include Declared # (before Presettable, whose `param` is a preset's)
         extend MB::Sound::Presettable
 
         # The ways below the first point (see the class description).
@@ -103,6 +104,19 @@ module MB
           apply: ->(name, input, **options) { input.shape_db(name, **options) },
           code: ->(e) { "sig.shape_db(#{e.name.inspect})" }
 
+        # Its settings on the node itself (live knobs M5; GraphNode::Declared;
+        # the lines below are its presets'), each from the next block on.
+        own = Declared::ClassMethods
+        own.instance_method(:param).bind_call(self, :mix, -> { (0.0..1.0).at(1.0) }, role: :mix, deliver: true, description: 'Shaped share (0 dry, 1 all shaped)',
+                                              write: ->(v) { @mix = v; refresh })
+        { interpolation: [%i[linear cubic], 'Lines between points in dB, or monotone cubics'], above: [ABOVE, 'Above the last point: its line, or unity slope'],
+          below: [->(node) { node.below_choices }, 'Below the first point: its line, unity slope, or silence'] }.each do |name, (list, about)|
+          own.instance_method(:option).bind_call(self, name, list, role: :shape, description: about, write: ->(v) { turn_shape(name, v) })
+        end
+        own.instance_method(:option).bind_call(self, :antialias, [true, false], role: :tone, place: { nil => :antialias, ashape_db: nil }, description: 'Antialiased (half a sample late), or plain',
+                                               write: ->(on) { @antialias = on; refresh })
+        exempt :positive, :negative, :table, :remake, "the curve's points: data"
+
         param :mix, 1.0, range: 0.0..1.0, description: 'Shaped share (0 dry, 1 all shaped; phase-aligned)'
         param :interpolation, :linear, range: %i[linear cubic], description: 'Lines between points in dB, or monotone cubics'
         param :below, :line, range: BELOW, description: 'Below the first point: continue its line, unity slope, or silence'
@@ -141,7 +155,7 @@ module MB
         # +negative+ for negative samples, or nil to mirror the positive
         # curve), continuing below the first points by +below+, mixed by
         # +mix+ (see the class description).
-        def initialize(source, positive:, negative: nil, below: :line, above: :line, mix: 1.0, antialias: true)
+        def initialize(source, positive:, negative: nil, below: :line, above: :line, mix: 1.0, antialias: true, interpolation: :linear, remake: nil)
           @source = source.get_sampler
           @sample_rate = @source.sample_rate
           [positive, negative].compact.each do |t|
@@ -156,10 +170,23 @@ module MB
           @below = below
           @above = above
           @mix = mix.to_f
+          @steady_in = nil
           @antialias = !!antialias
+          @interpolation = interpolation
+          @remake = remake # (interpolation -> the two halves' curves)
+          refresh
 
-          pos = DbShaper.half(positive, below, above)
-          neg = negative && DbShaper.half(negative, below, above)
+          @state = [0.0, 0.0, 0.0, 0]
+          @buf = nil
+          @steady_in = FrozenView::Key.new # (see FrozenView)
+          @steady_out = nil
+          @node_type_name = "#{'a' unless @antialias}shape_db"
+        end
+
+        # The tables the kernels read, from the settings as they are now.
+        def refresh
+          pos = DbShaper.half(@positive, @below, @above)
+          neg = @negative && DbShaper.half(@negative, @below, @above)
           @pos_table = pos[:table]
           @neg_table = neg && neg[:table]
           @pos_floor = pos[:floor]
@@ -167,12 +194,22 @@ module MB
           rows = pos[:rows] + (neg ? neg[:rows] : [])
           @rows = [@mix, pos[:rows].length.to_f / 4, neg ? neg[:rows].length.to_f / 4 : 0.0, *rows].freeze
           @coeffs = @antialias ? Numo::DFloat.cast(@rows).freeze : nil
-
-          @state = [0.0, 0.0, 0.0, 0]
-          @buf = nil
-          @steady_in = FrozenView::Key.new # (see FrozenView)
+          @steady_in&.clear
           @steady_out = nil
-          @node_type_name = "#{'a' unless @antialias}shape_db"
+        end
+        private :refresh
+
+        # What can stand below the first point: its line only where it falls
+        # toward silence, for every curve the interpolation may give.
+        def below_choices
+          curves = @remake ? %i[linear cubic].flat_map { |i| @remake.(i) }.compact : [@positive, @negative].compact
+          curves.any? { |t| DbShaper.below_problem(t) } ? BELOW - [:line] : BELOW
+        end
+
+        def turn_shape(name, v)
+          instance_variable_set(:"@#{name}", v)
+          @positive, @negative = @remake.(v) if name == :interpolation && @remake
+          refresh
         end
 
         def sources
@@ -263,12 +300,11 @@ module MB
           raise ArgumentError, "below must be one of #{BELOW.inspect} (got #{below.inspect})" unless BELOW.include?(below)
 
           width = table_width(table)
-          pos = transfer(points, more, interpolation)
-          neg = negative == :mirror ? nil : transfer(negative, {}, interpolation)
-          if width
-            pos = tabulate(pos, width)
-            neg &&= tabulate(neg, width)
-          end
+          remake = ->(interp) {
+            halves = [transfer(points, more, interp), (transfer(negative, {}, interp) unless negative == :mirror)]
+            width ? halves.map { |t| t && tabulate(t, width) } : halves
+          }
+          pos, neg = remake.(interpolation)
           if below == :line
             problem = [pos, neg].compact.lazy.map { |t| below_problem(t) }.find(&:itself)
             if problem
@@ -277,7 +313,7 @@ module MB
             end
           end
 
-          new(input, positive: pos, negative: neg, below: below, above: above, mix: mix, antialias: antialias)
+          new(input, positive: pos, negative: neg, below: below, above: above, mix: mix, antialias: antialias, interpolation: interpolation, remake: remake)
         end
 
         # A Dynamics::Transfer from compander-style +points+ and keyword
