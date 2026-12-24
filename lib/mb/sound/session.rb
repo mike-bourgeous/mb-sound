@@ -23,8 +23,8 @@ require_relative 'session/clip_swaps'
 require_relative 'session/scheduler'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
-require_relative 'session/sounds'
 require_relative 'session/knob_walk'
+require_relative 'session/sounds'
 require_relative 'session/containers'
 require_relative 'session/routes'
 require_relative 'session/voice_lanes'
@@ -116,8 +116,8 @@ module MB
       include Seeks
       include GraphView
       include Knobs
-      include Sounds
       include KnobWalk
+      include Sounds
       include Containers
       include SoundEdits
       include Clocks
