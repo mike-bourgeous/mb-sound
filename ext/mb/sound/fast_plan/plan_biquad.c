@@ -9,6 +9,7 @@
 #include <ruby.h>
 #include "numo/narray.h"
 
+#include "mb_ext_helpers.h"
 #include "mb_biquad.h"
 
 #include "plan_filters.h"
@@ -63,10 +64,10 @@ static void pb_read(struct pb_lane *f, VALUE filter)
 		.a2 = NUM2DBL(rb_ivar_get(filter, id_a2)),
 	};
 	f->bq = bq;
-	f->st[0] = NUM2DBL(rb_ivar_get(filter, id_x1));
-	f->st[1] = NUM2DBL(rb_ivar_get(filter, id_x2));
-	f->st[2] = NUM2DBL(rb_ivar_get(filter, id_y1));
-	f->st[3] = NUM2DBL(rb_ivar_get(filter, id_y2));
+	f->st[0] = mb_finite(NUM2DBL(rb_ivar_get(filter, id_x1)));
+	f->st[1] = mb_finite(NUM2DBL(rb_ivar_get(filter, id_x2)));
+	f->st[2] = mb_finite(NUM2DBL(rb_ivar_get(filter, id_y1)));
+	f->st[3] = mb_finite(NUM2DBL(rb_ivar_get(filter, id_y2)));
 }
 
 // Stores the coefficients and state, and the last quality and cutoff as

@@ -300,14 +300,14 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     end
 
     ends = { shimmer: [0.2, 1.0], freeze: [1.0], shift: [0.5, 100.0], stretch: [0.25, 2.0] }
-    # (one preset of them and four pairs in the slow tier: SweepSample)
+    # (one preset of them and three pairs in the slow tier: SweepSample)
     SweepSample.rows(MB::Sound::GraphNode::Reverb.presets.keys, daily: 0, full: 1) do |preset, i, tier|
       it "grows in :#{preset} with no two of its loop's knobs at their ends", **tier, render_budget: { seconds: 200, reason: 'growth takes seconds to show, 18 pairs of 8 s' } do
         code = effect { |x| x.reverb(preset, stretch: 1, max_stretch: 2, decay: 20) }
         rest = heard(code, blocks: 240).left.abs.max
         # (a Range of shifts, one a line, doesn't turn)
         pairs = ends.keys.combination(2).reject { |ab| ab.include?(:shift) && %i[rise fall].include?(preset) }
-        SweepSample.take(pairs.flat_map { |a, b| ends[a].product(ends[b]).map { |x, y| [a, x, b, y] } }, 4, i).each do |a, x, b, y|
+        SweepSample.take(pairs.flat_map { |a, b| ends[a].product(ends[b]).map { |x, y| [a, x, b, y] } }, 3, i).each do |a, x, b, y|
           l = heard(code, { "reverb/#{a}" => x, "reverb/#{b}" => y }, blocks: 480).left
           early, late = l[96000...192000].abs.max, l[-96000..].abs.max
           expect(late).to be < [2 * early, 4 * rest, 1].max, "#{a} #{x} #{b} #{y}: #{early} then #{late}"

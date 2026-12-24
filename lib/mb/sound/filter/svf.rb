@@ -119,14 +119,14 @@ module MB
         # Types that need a gain (Cookbook raises without one).
         GAIN_REQUIRED = [:peak, :lowshelf, :highshelf, :lowshelf1p, :highshelf1p].freeze
 
-        # The lowest cutoff in Hz (NaN and negative values too), as for
+        # The lowest cutoff in Hz (negative values too), as for
         # Cookbook#dynamic_process and FourPole.
         MIN_CUTOFF = 1.0
 
         # The highest cutoff as a fraction of the sample rate.
         MAX_CUTOFF_RATIO = 0.49
 
-        # The lowest quality and linear gain (NaN too).
+        # The lowest quality and linear gain.
         MIN_QUALITY = 1e-10
         MIN_GAIN = 1e-10
 
@@ -417,6 +417,14 @@ module MB
           s
         end
 
+        # Parameter +v+, or +lo+ if below it; NaN for a NaN or -Infinity, so
+        # a bad number comes out as one (mb_svf_at_least in mb_svf.h).
+        def self.at_least(v, lo)
+          return v if v >= lo
+
+          v.finite? ? lo : Float::NAN
+        end
+
         # The kernel's per-change coefficients for a +type_id+, cutoff +fc+
         # (Hz), quality +q+, linear gain +gain+, and +rate+, clamped as in
         # the kernel: [g, k, a1, m0, m1, m2] (k is the peak filter's
@@ -427,13 +435,10 @@ module MB
           q = q.to_f
           gain = gain.to_f
           fc_max = rate * MAX_CUTOFF_RATIO
-          if !(fc >= MIN_CUTOFF)
-            fc = MIN_CUTOFF
-          elsif fc > fc_max
-            fc = fc_max
-          end
-          q = MIN_QUALITY unless q >= MIN_QUALITY
-          gain = MIN_GAIN unless gain >= MIN_GAIN
+          fc = at_least(fc, MIN_CUTOFF)
+          fc = fc_max if fc > fc_max
+          q = at_least(q, MIN_QUALITY)
+          gain = at_least(gain, MIN_GAIN)
 
           if type_id >= MATCHED
             g, k, m0, m1, m2 = matched_design(type_id - MATCHED, 2.0 * fc * (Math::PI / rate), q, gain)
