@@ -514,6 +514,26 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     expect(rec.name_file('all')).to eq('all.w64')
   end
 
+  it 'keeps the armed meters steady when the screen looks more often than audio comes' do
+    rec = recorder(2, nil, arm: [1, 2])
+    feed = MB::Sound::UI::BufferFeed.new(channels: 2, sample_rate: 48000)
+    tone = Numo::SFloat.cast(Numo::NMath.sin(Numo::SFloat.new(8000).seq * 0.0054) * 0.5)
+    levels = [[], []]
+    (0...8000).step(800) do |at|
+      block = [tone[at...(at + 800)]] * 2
+      [rec, feed].each_with_index do |x, i|
+        x.push(block)
+        3.times { levels[i] << x.snapshot.master }
+      end
+    end
+    levels.each { |l| l.drop(9).each { |m| expect(m.peak + m.rms).to all(be > -16) } }
+    # (and falls when the sound stops, rather than holding or jumping)
+    falling = Array.new(12) { rec.push([Numo::SFloat.zeros(800)] * 2); rec.snapshot.master.peak[0] }
+    expect(falling.each_cons(2).map { |a, b| a - b }).to all(be_between(0.5, 3))
+    rec.toggle([0, 1])
+    expect(rec.snapshot.master).to be_nil
+  end
+
   it 'reads input lists' do
     expect(described_class.parse_inputs('5,6')).to eq([5, 6])
     expect(described_class.parse_inputs('1-4, 9')).to eq([1, 2, 3, 4, 9])

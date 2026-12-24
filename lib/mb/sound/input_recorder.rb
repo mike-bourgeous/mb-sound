@@ -179,6 +179,7 @@ module MB
         @lost = 0
         @names = @armed = [].freeze
         @rate = 48000.0
+        @levels = @levels_at = @power = nil
         @lo = @hi = @bin_lo = @bin_hi = @level = @hold = @ring = @meter = nil
         @column = @bin_frames = 0
         @kept = []
@@ -411,16 +412,36 @@ module MB
       def snapshot
         @lock.synchronize do
           return @last if @frames == 0
+          levels = armed_levels
           all = @ring.to_a
           @seq += 1
           @last = UI::Snapshot.fake(
             seq: @seq, time: MB::U.clock_now, frame: @frames, playing: true, bar: nil, sample_rate: @rate, buffer_size: BLOCK,
-            master: @meter&.take, scope: @armed.map { |i| all[i] }
+            master: levels, scope: @armed.map { |i| all[i] }
           )
         end
       end
 
       private
+
+      # The armed inputs' MasterLevels (under @lock).  The screen looks more
+      # often than audio arrives, which comes in bursts: the meter is taken
+      # only when it heard something (one that heard nothing reads empty, and
+      # the maintainer saw it flicker), the peaks fall as the inputs' own
+      # meters do, and the RMS is smoothed so its digits can be read.
+      def armed_levels
+        return @levels = nil if @meter.nil?
+        if @levels.nil? || @frames != @levels_at
+          @levels_at = @frames
+          @levels = @meter.take
+          power = @levels.rms.map { |db| 10.0**(db / 10.0) }
+          @power = @power ? @power.zip(power).map { |a, b| a + (b - a) * 0.15 } : power
+        end
+        @levels.with(
+          peak: @armed.map { |i| UI::RecorderPanes.dbfs(@level[i]) },
+          rms: @power.map { |v| @card_away ? -Float::INFINITY : UI::RecorderPanes.dbfs(Math.sqrt(v)) }
+        )
+      end
 
       def open_source
         return NullInput.new(channels: @count || 2, sample_rate: 48000) if Internal.detect_input(@device) == :null
@@ -875,6 +896,7 @@ module MB
         @lock.synchronize do
           @armed = inputs.uniq.sort.freeze
           @meter = @armed.empty? ? nil : UI::MasterMeter.new(@armed.length, @rate)
+          @levels = @power = nil
         end
         nil
       end

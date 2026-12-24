@@ -24,6 +24,7 @@ module MB
           @scope = ScopeRing.new(channels, scope_length)
           @lock = Mutex.new
           @frames = 0
+          @seen = 0 # (@frames at the last snapshot)
           @seq = 0
           @buffer = 0
           @last = nil
@@ -48,7 +49,10 @@ module MB
         # and scope; nil before the first buffer).
         def snapshot
           @lock.synchronize {
-            return @last if @frames == 0
+            # (nothing new: the meter would read empty, and flicker, where
+            # frames are drawn more often than buffers come)
+            return @last if @frames == @seen
+            @seen = @frames
             @seq += 1
             @last = Snapshot.fake(
               seq: @seq, time: MB::U.clock_now, frame: @frames, playing: true, sample_rate: @sample_rate, buffer_size: @buffer,
