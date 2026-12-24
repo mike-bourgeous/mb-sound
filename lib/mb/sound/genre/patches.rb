@@ -256,15 +256,7 @@ module MB
       def self.patch_defaults(name)
         @patch_defaults ||= {}
         @patch_defaults[name] ||= begin
-          file, line = Patches.method(name).source_location
-          tree = Prism.parse_file(file).value
-          node = nil
-          walk = ->(n) {
-            next if node || n.nil?
-            node = n if n.is_a?(Prism::DefNode) && n.name == name && n.location.start_line == line
-            n.compact_child_nodes.each(&walk)
-          }
-          walk.(tree)
+          node = Internal.signature_at(*Patches.method(name).source_location)
           (node&.parameters&.keywords || []).each_with_object({}) { |k, h|
             v = k.respond_to?(:value) ? k.value : nil
             h[k.name] = v.value if v.is_a?(Prism::IntegerNode) || v.is_a?(Prism::FloatNode)

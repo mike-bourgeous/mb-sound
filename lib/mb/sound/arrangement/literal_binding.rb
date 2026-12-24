@@ -134,6 +134,7 @@ module MB
         # editability-1: before, tine_piano's graph was its Pan alone, so
         # bind found none of its calls, "env isn't in the track's graph").
         def nodes(roots)
+          return GraphNode.graphs(roots).uniq(&:__id__) if roots.all? { |r| r.respond_to?(:graph) }
           roots.flat_map { |r| [r, *UI::Inspect.nodes_of(r)] }.uniq(&:__id__)
         end
 
@@ -714,17 +715,7 @@ module MB
 
         # The literal keyword defaults of the method defined at +file+:+line+.
         def parse_defaults(file, line)
-          found = nil
-          stack = [Prism.parse_file(file).value]
-          until stack.empty?
-            n = stack.pop
-            next unless n.is_a?(Prism::Node)
-            if n.is_a?(Prism::DefNode) && n.location.start_line == line
-              found = n
-              break
-            end
-            stack.concat(n.compact_child_nodes)
-          end
+          found = Internal.signature_at(file, line)
           out = {}
           found&.parameters&.keywords&.each do |k|
             next unless k.is_a?(Prism::OptionalKeywordParameterNode)
