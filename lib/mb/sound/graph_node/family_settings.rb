@@ -44,6 +44,7 @@ module MB
         param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', role: :pitch, description: 'Frequency shift in the diffusion lines (lines in +/- pairs; 0 off)'
         param :shift_low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut in the loops while they shift'
         param :low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut in the loops, shifting or not'
+        param :input_low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut on what goes into the reverb'
         param :shift_dc_block, 5.0, range: 0.0..100.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Drain for what a shift folds to 0 Hz'
       end
 

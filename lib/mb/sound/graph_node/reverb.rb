@@ -711,6 +711,7 @@ module MB
             end
           end
           %i[low_cut shift_low_cut].each { |n| cells.off(n, "#{n}: is built into the loops, so another one is a new reverb; highpass: cuts the loops' bass as it plays") }
+          cells.off(:input_low_cut, 'input_low_cut: is built with the reverb, so another one is a new reverb')
           cells.off(:shift_dc_block, 'the drain is built into the loops, so another one is a new reverb')
         end
         private_class_method :live_shifts
