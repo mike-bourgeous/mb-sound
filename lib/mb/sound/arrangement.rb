@@ -618,7 +618,7 @@ module MB
                   if again then carry_reach(name) { check_build(name, patch, again[0], fx: kept, hint: hint, carry: again[1]) }
                   elsif (playing || ahead) && source then check_build(name, patch, source, fx: kept, hint: hint)
                   elsif source.nil? && patch && !playing && !sound && check_rest(name, patch, kept) then true # (#ready takes it)
-                  elsif entry && source && !sound
+                  elsif entry && source && !sound && !TrackKnobs.loading? # (a document's knob lines come after its track's)
                     passed, for_play = check_ahead(name, patch, source, fx: kept, hint: hint)
                     passed
                   else check_patch(name, patch, source, fx: kept, hint: hint)
