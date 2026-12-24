@@ -422,7 +422,7 @@ module MB
           raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
 
           voices = per_voice && voices_reading(k)
-          word = per_voice ? per_voice_word(path, source, voices) : Container.source_word(source)
+          word = per_voice ? per_voice_word(path, k, source, voices) : Container.source_word(source)
           n = 0
           n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", (landing_by(start_time) if loaded || for_now?(start_time)), beside: !loaded)
           cname = n == 0 ? word : "#{word}[#{n}]"
@@ -516,13 +516,21 @@ module MB
         end
         private :heard_text
 
+        # Why no per-note source can move knob +k+ (typed +path+), which no
+        # voice reads.
+        def unvoiced(path, k)
+          owner = k.sound&.name
+          owner && chain_name?(owner) ? "#{owner == ChainSounds::MASTER ? 'the master' : "bus #{owner.inspect}"} plays no notes (a graph node moves its effects: wire #{path.inspect}, 0.3.hz.lfo, ...)" : "no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
+        end
+        private :unvoiced
+
         # The voices (Container::Voice) that read knob +k+.
         def voices_reading(k) = member_lanes(k).call.map { |_, _, stream, _, synth| synth.voice(stream.index) }.uniq(&:__id__).each { |v| v.session_here = self }
         private :voices_reading
 
         # The name of a cable from +source+ (a Container::PerVoice).
-        def per_voice_word(path, source, voices)
-          raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: no voice reads #{path.inspect} directly (a source in the voices patches into a track's voices)" if voices.empty?
+        def per_voice_word(path, k, source, voices)
+          raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: #{unvoiced(path, k)}" if voices.empty?
           text = source.inspect
           text.start_with?(':') ? text.delete_prefix(':') : Container.source_word(Container::PerVoice.of(source, voices[0]))
         end
@@ -559,9 +567,7 @@ module MB
           # built only as their track starts: each is wired then)
           if cable.prepare!(locked: method(:with_render_lock)) == 0 && !(loaded && k.sound.nil?)
             forget_knobs([amount_knob.name]) if amount_knob && !had
-            owner = k.sound&.name
-            why = owner && chain_name?(owner) ? "#{owner == ChainSounds::MASTER ? 'the master' : "bus #{owner.inspect}"} plays no notes (a graph node moves its effects: wire #{path.inspect}, 0.3.hz.lfo, ...)" : "no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
-            raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: #{why}"
+            raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: #{unvoiced(path, k)}"
           end
           command("wire #{path.inspect}") {
             note_made_knobs([amount_knob.name]) if amount_knob && !had

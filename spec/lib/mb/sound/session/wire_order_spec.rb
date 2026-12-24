@@ -74,6 +74,27 @@ RSpec.describe(MB::Sound::Session::WireOrder, :aggregate_failures) do
     end
   end
 
+  # (the master's effects come after every track and bus; a bus's wait for :k,
+  # which feeds nothing into it)
+  %i[verb master].each do |where|
+    it "moves the effects of #{where.inspect} by a track, as the same source written there" do
+      heard = ->(size, how) {
+        s = set_up(size: size)
+        fx = ->(x) { x.lp4(how == :written ? MB::Sound.bus(:k).mono.abs.around(400, 4.oct) : 400) }
+        run(s) {
+          where == :master ? master(&fx) : bus(:verb, &fx)
+          feed :lead, :verb, 0.5 unless where == :master
+          wire :"#{where}/lp4/cutoff", bus(:k).mono.abs, 4.oct if how == :wired
+        }
+        play(s, 1)
+      }
+      wired = heard.(128, :wired)
+      expect(wired).to eq(heard.(800, :wired))
+      expect(wired).to eq(heard.(128, :written))
+      expect((wired - heard.(128, :none)).abs.max).to be > 0.01
+    end
+  end
+
   it 'lands at a bar, and undo leaves nothing of it' do
     at_both_sizes { |z|
       s = set_up(size: z)

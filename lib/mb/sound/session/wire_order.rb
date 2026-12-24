@@ -37,11 +37,12 @@ module MB
           @knobs_read = ObjectSpace::WeakKeyMap.new # (graph => the knobs it reads: #knobs_read_by)
         end
 
-        # The knobs that +graph+ (a player's input, a bus's chain) reads: looked
-        # up once, as it is added or as the first such wire is typed, since
-        # going through a voice's graph takes milliseconds.
+        # The knobs that +graph+ (a player's input, a chain) reads, as { knob =>
+        # true } by identity: looked up once, as it is added or as the first
+        # such wire is typed, since going through a voice's graph takes
+        # milliseconds.
         def knobs_read_by(graph, found = nil)
-          @knobs_read[graph] ||= (found || graph_nodes(graph.nodes || [])).grep(GraphNode::Knob::Reader).map(&:knob).uniq(&:__id__)
+          @knobs_read[graph] ||= (found || graph_nodes(graph.nodes || [])).grep(GraphNode::Knob::Reader).to_h { |x| [x.knob, true] }.compare_by_identity
         end
 
         # Gives the taps in the graph of a source held here the Session's sound.
@@ -102,8 +103,19 @@ module MB
         end
 
         def make_wire_order(graphs)
-          readers = Hash.new { |h, k| h[k] = [] }.compare_by_identity # (knob => names of what reads it)
-          graphs.each_slice(2) { |name, g| knobs_read_by(g).each { |k| readers[k] |= [name] } }
+          # (Only a knob with a wire, or one that follows another, can wait.
+          # The rest, thousands in a big set, are passed over without making an
+          # object: this runs between two blocks, where the collector's work
+          # for what it made took up to 72 ms.)
+          can_wait = {}.compare_by_identity
+          note = ->(k, _ = nil) { can_wait[k] = true if k.moved_by_another? }
+          @awake_knobs.each(&note)
+          i = 1
+          while i < graphs.length
+            knobs_read_by(graphs[i]).each_key(&note)
+            i += 2
+          end
+          readers = ->(k) { graphs.each_slice(2).filter_map { |name, g| name if knobs_read_by(g).key?(k) }.uniq }
           edges = []
           waiting = {}.compare_by_identity # (thing => true, false while it is looked at)
           look = ->(x) {
@@ -113,17 +125,16 @@ module MB
             before.each { |b| edges << [b, x] }
             waiting[x] = before.any?
           }
-          (@awake_knobs + readers.keys).each { |k|
+          can_wait.each_key { |k|
             look.(k)
             names = nil
-            k.wires_through_voices.each { |s| (names ||= names_moved_by(k, readers[k])).each { |n| edges << [s, n] } if look.(s) }
-            (names || names_moved_by(k, readers[k])).each { |n| edges << [k, n] } if waiting[k]
+            k.wires_through_voices.each { |s| (names ||= names_moved_by(k, readers.(k))).each { |n| edges << [s, n] } if look.(s) }
+            (names || names_moved_by(k, readers.(k))).each { |n| edges << [k, n] } if waiting[k]
           }
           waiting.select! { |_, v| v }
           return nil if waiting.empty?
 
-          awake = @awake_knobs.to_h { |k| [k, true] }.compare_by_identity
-          Order.new(waiting.keys.select { |x| x.is_a?(Container::Source) || awake.key?(x) }, edges, heard_through(edges), waiting)
+          Order.new(waiting.keys.select { |x| x.is_a?(Container::Source) || @awake_knobs.any? { |k| k.equal?(x) } }, edges, heard_through(edges), waiting)
         end
 
         # What Source or Knob +x+ reads: Sources, Knobs, and tracks and buses
