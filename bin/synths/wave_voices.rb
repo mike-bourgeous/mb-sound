@@ -97,7 +97,7 @@ module MB::Sound
       amp_env: [[1.0, 0.01], [0.85, 0.2], [0.75, 0.3], [0.0, 0.45]],
       vibrato: [5.5, 0.0346],
       voices: 8,
-      level: 2.58,
+      level: 2.45,
     },
     organ_reso: {
       description: 'Resonant organ for chords and comping: drawbar harmonics plus SYNTH 3 an octave up through a ' \
@@ -107,12 +107,12 @@ module MB::Sound
         { wave: WAVE_VOICE_SYNTH3, semitones: 11.96, level: 0.3 },
       ],
       attack: nil,
-      cutoff: 900.0, reso: 0.5, keytrack: 1.0, env_octaves: 1.5, drive: 2.0,
+      cutoff: 900.0, reso: 0.43, keytrack: 1.0, env_octaves: 1.5, drive: 2.0,
       filter_env: [[1.0, 0.005], [0.3, 0.15], [0.2, 0.3], [0.0, 0.3]],
       amp_env: [[1.0, 0.004], [1.0, 0.01], [1.0, 0.01], [0.0, 0.25]],
       vibrato: nil,
       voices: 8,
-      level: 1.49,
+      level: 1.29,
     },
     square_bass: {
       description: 'Plucked square bass for bass lines: a square plus a saw an octave down, a resonant 4-pole ' \
@@ -122,12 +122,12 @@ module MB::Sound
         { wave: :saw, phase: 0.5, semitones: -11.97, level: -0.5 },
       ],
       attack: nil,
-      cutoff: 150.0, reso: 0.481, keytrack: 0.3, env_octaves: 4.0, drive: 2.5,
+      cutoff: 150.0, reso: 0.26, keytrack: 0.3, env_octaves: 4.0, drive: 1.25,
       filter_env: [[1.0, 0.002], [0.15, 0.18], [0.0, 0.2], [0.0, 0.1]],
       amp_env: [[1.0, 0.002], [0.8, 0.3], [0.7, 0.3], [0.0, 0.12]],
       vibrato: nil,
       voices: 4,
-      level: 3.08,
+      level: 2.85,
     },
   }.freeze
 
@@ -164,7 +164,7 @@ module MB::Sound
       fenv = v.env(s[:filter_env], release_at: 3, curve: 0).no_velocity
       cut = cutoff * 2 ** ((v.number - 60) / (12.0 / s[:keytrack]) + fenv * s[:env_octaves])
       amp = v.env(s[:amp_env], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
-      out = (mix * 0.35).lp4(cut, resonance: reso, drive: s[:drive], drive_mode: :input, tuning: :hardware) * amp
+      out = (mix * 0.35).lp4(cut, resonance: reso, drive: s[:drive], tuning: :hardware) * amp
       gain == 1 ? out : out * gain
     }
   end
@@ -191,7 +191,7 @@ module MB::Sound
       patch: [:digibrass, Symbol, '-p', 'Patch to play', WAVE_VOICES.keys],
       grit: [0.0, Float, '-G', 'Grit 0..1: the oscillators held at the DOC\'s 38.46 kHz, aliasing (1: the prototype\'s grit)', 0.0..1.0],
       cutoff: [nil, Float, 'Filter cutoff in Hz at C4 before the envelope (digibrass 500, organ_reso 900, square_bass 150)', 20.0..10000.0],
-      reso: [nil, Float, 'lp4 resonance 0..1 (digibrass 0.37, organ_reso 0.5, square_bass 0.48)', 0.0..1.0],
+      reso: [nil, Float, 'lp4 resonance 0..1 (digibrass 0.37, organ_reso 0.43, square_bass 0.26)', 0.0..1.0],
       voices: [nil, Integer, 'Voices (default: the patch\'s)', 1..16],
     ) { |midi, p|
       wave_voice(midi, p.patch, grit: p.grit, cutoff: p.cutoff, reso: p.reso, voices: p.voices)

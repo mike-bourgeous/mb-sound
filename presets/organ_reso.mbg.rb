@@ -12,7 +12,7 @@ graph 17,
 inputs midi: :notes
 param :grit, (0.0..1.0).at(0.0), description: "Grit 0..1: the oscillators held at the DOC's 38.46 kHz, aliasing (1: the prototype's grit)"
 param :cutoff, (20.0..10000.0).at(900.0), description: "Filter cutoff in Hz at C4 before the envelope (digibrass 500, organ_reso 900, square_bass 150)"
-param :reso, (0.0..1.0).at(0.5), description: "lp4 resonance 0..1 (digibrass 0.37, organ_reso 0.5, square_bass 0.48)"
+param :reso, (0.0..1.0).at(0.43), description: "lp4 resonance 0..1 (digibrass 0.37, organ_reso 0.43, square_bass 0.26)"
 
 synth(midi, voices: 8) { |v|
   f = v.hz
@@ -20,6 +20,6 @@ synth(midi, voices: 8) { |v|
   fenv = v.env([[1.0, 0.005], [0.3, 0.15], [0.2, 0.3], [0.0, 0.3]], release_at: 3, curve: 0).no_velocity
   cut = cutoff * 2 ** ((v.number - 60) / 12.0 + fenv * 1.5)
   amp = v.env([[1.0, 0.004], [1.0, 0.01], [1.0, 0.01], [0.0, 0.25]], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
-  out = (mix * 0.35).lp4(cut, resonance: reso, drive: 2.0, drive_mode: :input, tuning: :hardware) * amp
-  out * 1.49
+  out = (mix * 0.35).lp4(cut, resonance: reso, drive: 2.0, drive_mode: :output, tuning: :hardware) * amp
+  out * 1.29
 }.at(0.2.db)
