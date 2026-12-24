@@ -275,9 +275,21 @@ module MB
         # renames are [session knob, new name] pairs: a named rack's
         # knobs are :"dub/space" while one key uses them, and per instance
         # (:"bass/dub/space") from the second key on, which renames the
-        # first key's knobs.
-        def instance_knob_names(knobs, player)
-          instance_member_names(knobs, player)
+        # first key's knobs.  The block tells whether the Session has a knob of a
+        # name: where a set's line names one per instance (:"bass/dub/space",
+        # the rack in two tracks), the first key is that from the start.
+        def instance_knob_names(knobs, player, &known)
+          instance_member_names(knobs, player, &known)
+        end
+
+        # The [rack name, short name] whose use Session knob +k+ is, or nil.
+        def use_of(k)
+          return [k.rack_knob.rack_name, k.rack_knob.knob] if k.rack_knob&.rack_name
+
+          @mutex.synchronize {
+            @instance_knobs.each { |(rack, _), list| list.each { |short, x| return [rack, short] if rack && x.equal?(k) } }
+          }
+          nil
         end
 
         # #instance_knob_names for rack knobs and slots (GraphNode::Slot
@@ -286,7 +298,7 @@ module MB
         # :"bass/dub/color").  Keys given to an Application once are kept
         # for it (a slot's content swapped in later joins the same key).
         # Renames hold knobs and slots.
-        def instance_member_names(members, player)
+        def instance_member_names(members, player, &known)
           renames = []
           out = {}.compare_by_identity
           @mutex.synchronize {
@@ -309,7 +321,7 @@ module MB
               keys = (@knob_keys[rack] ||= [])
               next if keys.include?(key_of[m])
               keys << key_of[m]
-              if rack && keys.length >= 2 && !@per_instance[rack]
+              if rack && !@per_instance[rack] && (keys.length >= 2 || (block_given? && yield(instance_name(rack, key_of[m], keys, Racks.member_info(m)[2]))))
                 @per_instance[rack] = true
                 keys.each { |key|
                   (@instance_knobs[[rack, key]] || {}).each { |short, knob| renames << [knob, instance_name(rack, key, keys, short)] }

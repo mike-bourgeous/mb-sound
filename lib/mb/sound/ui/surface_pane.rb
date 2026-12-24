@@ -23,6 +23,10 @@ module MB
             con = SurfaceMethods.console
             link = con.link
             unless link
+              s = Session.current
+              lines = s.respond_to?(:controls) ? s.controls.column_lines : []
+              return lines.first(c.h).each_with_index { |l, y| c.text_fit(0, y, l, c.w, :name) } unless lines.empty?
+
               c.puts ['no surface (surface "BCF2000" connects one; help :surface)', :dim]
               return
             end

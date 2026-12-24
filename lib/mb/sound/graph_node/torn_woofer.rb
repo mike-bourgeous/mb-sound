@@ -106,28 +106,28 @@ module MB
 
         LEVEL_NOTE = '(a linear gain, dB, a node, or a knob: live)'
 
-        param :cone, 1.0, range: 0.0..4.0, description: "The speaker's own sound #{LEVEL_NOTE}"
-        param :flaps, 0.0, range: 0.0..4.0, description: "Torn flaps slapping at the turnarounds #{LEVEL_NOTE}"
-        param :cap, 0.0, range: 0.0..4.0, description: "A loose dust cap rattling at the turnarounds #{LEVEL_NOTE}"
-        param :wind, 0.0, range: 0.0..4.0, description: "Air through the holes at mid-travel #{LEVEL_NOTE}"
-        param :chuffs, 0.0, range: 0.0..4.0, description: "Low bursts through a tear at the fastest moments #{LEVEL_NOTE}"
-        param :port, 0.0, range: 0.0..4.0, description: "A port's tonal chuff #{LEVEL_NOTE}"
-        param :rub, 0.0, range: 0.0..4.0, description: "A voice coil scraping its gap, metallic stick-slip #{LEVEL_NOTE}"
-        param :screech, 0.0, range: 0.0..4.0, description: "Torn edges grinding, inharmonic, on every note #{LEVEL_NOTE}"
-        param :pops, 0.0, range: 0.0..4.0, description: "The surround popping at the end of every big swing #{LEVEL_NOTE}"
-        param :stop, 0.6, range: 0.0..4.0, description: "Thuds and clacks when the cone hits its stop #{LEVEL_NOTE}"
-        param :damage, 1.0, range: 0.0..4.0, description: "Scales every damage part (not the cone) #{LEVEL_NOTE}"
+        param :cone, 1.0, range: 0.0..4.0, role: :level, description: "The speaker's own sound #{LEVEL_NOTE}"
+        param :flaps, 0.0, range: 0.0..4.0, role: :level, description: "Torn flaps slapping at the turnarounds #{LEVEL_NOTE}"
+        param :cap, 0.0, range: 0.0..4.0, role: :level, description: "A loose dust cap rattling at the turnarounds #{LEVEL_NOTE}"
+        param :wind, 0.0, range: 0.0..4.0, role: :level, description: "Air through the holes at mid-travel #{LEVEL_NOTE}"
+        param :chuffs, 0.0, range: 0.0..4.0, role: :level, description: "Low bursts through a tear at the fastest moments #{LEVEL_NOTE}"
+        param :port, 0.0, range: 0.0..4.0, role: :level, description: "A port's tonal chuff #{LEVEL_NOTE}"
+        param :rub, 0.0, range: 0.0..4.0, role: :level, description: "A voice coil scraping its gap, metallic stick-slip #{LEVEL_NOTE}"
+        param :screech, 0.0, range: 0.0..4.0, role: :level, description: "Torn edges grinding, inharmonic, on every note #{LEVEL_NOTE}"
+        param :pops, 0.0, range: 0.0..4.0, role: :level, description: "The surround popping at the end of every big swing #{LEVEL_NOTE}"
+        param :stop, 0.6, range: 0.0..4.0, role: :level, description: "Thuds and clacks when the cone hits its stop #{LEVEL_NOTE}"
+        param :damage, 1.0, range: 0.0..4.0, role: :level, description: "Scales every damage part (not the cone) #{LEVEL_NOTE}"
         param :driver, :woofer_12, range: DRIVERS.keys, description: 'The driver: resonance, Q, breakup, rolloff, xmax'
         param :fs, 45.0, range: 15.0..200.0, unit: 'Hz', description: 'Cone resonance (default: the driver\'s)'
         param :q, 0.75, range: 0.3..4.0, description: 'Resonance Q (default: the driver\'s)'
-        param :drive, DEFAULT_DRIVE, range: 0.0..8.0, description: 'Amplifier push: xmax per full-scale input at low frequencies (a node moves it live)'
+        param :drive, DEFAULT_DRIVE, range: 0.0..8.0, role: :tone, description: 'Amplifier push: xmax per full-scale input at low frequencies (a node moves it live)'
         param :stiffen, 0.4, range: 0.0..2.0, description: 'Suspension stiffening toward its limits (compression of big swings)'
         param :xmax, 1.0, range: 0.3..2.0, description: 'Travel left before the stop, relative (below 1: a sagging suspension)'
         param :bl, 0.15, range: 0.0..2.0, description: 'Force factor drop with excursion (intermodulation: the bass dips the highs)'
         param :intermod, 1.0, range: 0.0..4.0, description: 'Scales the force factor drop and the Doppler shift together'
         param :flap_count, 0, range: 0..8, description: 'How many torn flaps'
         param :tear, 0.0, range: 0.0..1.0, description: 'Tear size: lower, looser, louder flaps; chuffs start sooner'
-        param :hole, 3000.0, range: 200.0..9000.0, unit: 'Hz', description: 'Hole size as the wind\'s band: high hisses, low wheezes'
+        param :hole, 3000.0, range: 200.0..9000.0, unit: 'Hz', curve: :exp, role: :tone, description: 'Hole size as the wind\'s band: high hisses, low wheezes'
         param :misalign, 0.0, range: 0.0..1.0, description: 'How far off center the coil sits: rubbing starts sooner and rubs everywhere near 1'
         param :winding, 0.04, range: 0.005..0.2, description: 'Wire pitch of the coil winding in xmax units (stick-slip spacing: smaller is higher)'
         param :rub_tone, 2300.0, range: 300.0..9000.0, unit: 'Hz', description: 'The rubbing coil\'s lowest metallic mode'
@@ -199,7 +199,8 @@ module MB
             }
             %i[fs q breakup rolloff].each { |k| s[k] = drv[k] unless options.key?(k) }
 
-            levels = level_settings(s, only)
+            cells = BuilderSection.new(self, :torn_woofer, input)
+            levels = level_settings(s, only, cells)
             seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
             dice = Generative::Dice.new(seed)
             sr = input.sample_rate
@@ -222,6 +223,8 @@ module MB
             drive = s[:drive]
             drive = GraphNode.build_setting(drive) unless drive.respond_to?(:sample)
             drive = MB::Sound.knob(drive) if drive.is_a?(Symbol)
+            drive = cells.live(:drive, drive)
+            s[:hole] = cells.live(:hole, s[:hole]) if use.(:wind)
 
             cone = SpeakerCone.new(
               input,
@@ -302,13 +305,12 @@ module MB
             end
 
             # (nothing left: silence that ends with the input)
-            return cone.cone * 0.0 if parts.empty?
-            sum(parts)
+            cells.built(parts.empty? ? cone.cone * 0.0 : sum(parts))
           end
 
           # The parts' gains: nil for a part left out, else a number or a
           # node (the part's level times +damage+ times its GAINS entry).
-          def level_settings(s, only)
+          def level_settings(s, only, cells = BuilderSection.new(self, :torn_woofer, MB::Sound.silence))
             picked = only.nil? ? PARTS : Array(only)
             bad = picked - PARTS
             unless bad.empty?
@@ -316,12 +318,28 @@ module MB
               raise ArgumentError, "torn_woofer only: names parts (#{PARTS.map(&:inspect).join(', ')}; got #{bad.map(&:inspect).join(', ')})#{guess ? "; did you mean #{guess.inspect}?" : ''}"
             end
             damage = level(s[:damage], :damage)
+            none = damage.is_a?(Numeric) && damage == 0
+            damage = none ? damage : cells.live(:damage, damage)
+            cells.off(:damage, 'damage: 0 builds none of the parts') if none
             PARTS.to_h { |k|
-              next [k, nil] unless picked.include?(k)
+              if !picked.include?(k)
+                cells.off(k, 'only: leaves it out')
+                next [k, nil]
+              end
               lv = level(s[k], k)
+              if lv.is_a?(Numeric) && lv == 0 || (none && k != :cone)
+                cells.off(k, "#{none ? 'damage' : k}: 0 leaves the part out")
+                next [k, nil]
+              end
+              lv = cells.live(k, lv)
+              # (at rest the number the written ones give)
+              if [lv, damage].any?(BuilderSection::Setting) && [lv, damage].all? { |v| v.is_a?(Numeric) || v.is_a?(BuilderSection::Setting) }
+                of = k == :cone ? [lv] : [lv, damage]
+                next [k, FromHeld.new(*of, sample_rate: of.grep(BuilderSection::Setting).first&.sample_rate || 48000) { |a, b| b.nil? ? a * GAINS[k] : a * GAINS[k] * b }]
+              end
               g = product(lv, GAINS[k])
               g = product(g, damage) unless k == :cone
-              [k, g.is_a?(Numeric) && g == 0 ? nil : g]
+              [k, g]
             }
           end
 

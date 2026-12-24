@@ -34,11 +34,14 @@ module MB
       #
       #     bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }
       #     pad.compress(sidechain: bus(:drums))
-      def bus(name = nil, to: nil, only: nil, at: nil, on: nil, in: nil, fade: nil, &block)
+      def bus(name = nil, *rest, to: nil, only: nil, at: nil, on: nil, in: nil, fade: nil, &block)
         if name.nil?
           # (`bus` alone, from the take; omnibus15)
           raise ArgumentError, 'bus needs a name: `bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }` makes one, ' \
                                '`track :keys, send: { verb: -12.db }` feeds it, `bus(:verb)` alone reads it, `buses` lists them'
+        end
+        unless rest.empty?
+          raise ArgumentError, "bus takes its effects as a block (bus(#{name.inspect}) { |sig| sig.reverb(:hall, mix: 1) }), got #{rest.map(&:inspect).join(', ')}; unbus #{name.inspect} takes the bus out"
         end
         point = LaunchPoint.of(binding) or return nil
         if block.nil? && to.nil?
@@ -86,6 +89,33 @@ module MB
       end
       alias send_level feed
       alias fx_send feed
+
+      # Takes sends out: from track, `bg` name, or bus +name+ into +buses+, or
+      # every one with none named, now with a 5 ms glide or at a launch point
+      # (+on:+, +in:+, +at:+).  One undo step.  A send turned to 0 (`feed :pad,
+      # :echo, 0`) stays, silent, for a fader; `mute :"pad>echo"` keeps its
+      # level.  Returns the buses.
+      #
+      #     unfeed :pad, :echo
+      #     unfeed :pad
+      def unfeed(name, *buses, at: nil, on: nil, in: nil)
+        point = LaunchPoint.of(binding) or return nil
+        name = player_name(name)
+        session_command(buses, label: "unfeed #{name.inspect}") { |s, time|
+          s.unfeed(name, *buses, at: point.given? ? point : nil, start_time: point.given? ? nil : time)
+        }
+      end
+
+      # Takes bus +name+ out: its sound fades over 5 ms, what feeds it goes with
+      # it (a track whose main out it was plays where the bus went), and its
+      # name is free again.  One undo step, which brings it all back.  `mute
+      # :echo` silences a bus that stays.
+      #
+      #     unbus :echo
+      #     undo               # it's back, with its sends
+      def unbus(name)
+        session_command(name, label: "unbus #{name.inspect}", kind: :unbus) { |s, time| s.unbus(name, start_time: time) }
+      end
 
       # The routing of every player name: name => { to:, send: { bus =>
       # level } }, pre-fader and pre-mute sends under +pre_send:+ and

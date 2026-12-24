@@ -1204,6 +1204,13 @@ module MB
           self
         end
 
+        # Opens a prompt line whose answer goes to pane +name+ (a
+        # PaneKeys::Ask, as a key of its own returns one): for the keys of a
+        # screen without a console (bin/record.rb's n).
+        def ask(name, question)
+          @input_lock.synchronize { pane_result(name, question) }
+        end
+
         # A note that stays on the status line instead of the hints (nil:
         # none), e.g. "song ended: q quits" for a script's screen.  (Was
         # #note until ui-scaffold-1, when `ui.note` became the UI notes.)
@@ -1610,20 +1617,21 @@ module MB
         # launch; journaled and undoable like `bg :lead, clip`).
         def swap_steps(clip)
           s = keys_session
-          armed = s&.arrangement&.armed || {}
+          armed = s&.arrangement&.record_names || []
           return flash('swap: arm a track first (arm :lead); Enter puts the clip on the console line instead', :warn) if armed.empty?
           ruby = clip.to_ruby
-          landed = armed.keys.map { |name| [name, run_for_track('swap', name) { UI.run_line("bg #{name.inspect}, #{ruby}", s) }] }
+          landed = armed.map { |name| [name, run_for_track('swap', name) { UI.run_line("bg #{name.inspect}, #{ruby}", s) }] }
           flash_changes('swap', landed, "#{ruby} ")
         end
 
-        # Enter in KEYS mode: `capture` into each armed track (one line
+        # Enter in KEYS mode: `capture` into each armed track, or the one
+        # `design` has the keys on (Arrangement::Keys#record_names; one line
         # each, so a track whose patch fails leaves the others captured).
         def capture_keys
           s = keys_session
-          armed = s&.arrangement&.armed || {}
+          armed = s&.arrangement&.record_names || []
           return flash('capture: arm a track first (arm :lead), then play and press Enter', :warn) if armed.empty?
-          landed = armed.keys.map { |name| [name, run_for_track('capture', name) { UI.run_line("capture #{name.inspect}", s) }] }
+          landed = armed.map { |name| [name, run_for_track('capture', name) { UI.run_line("capture #{name.inspect}", s) }] }
           flash_changes('capture', landed, 'what you played ')
         end
 
@@ -1944,7 +1952,8 @@ module MB
               s = @session || Session.existing
               next flash('no session to turn knobs in', :warn) unless s
               begin
-                v = s.preview_turn(x.knob, x.value)
+                # (another sound landed under the hand: the turn on the one before is over, its line written)
+                v = s.preview_turn(x.knob, x.value) { |kn| (code = s.gesture_line(kn)) && run_turn_line(name, PaneKeys::Turn[code, nil]) }
                 flash("#{x.note || "#{x.knob} #{GraphNode::Knob.number(v)}"}  (held: one line when you let go)", :key)
               rescue ArgumentError => e
                 flash("#{e.class}: #{e.message}", :bad)
@@ -2578,7 +2587,8 @@ module MB
           want = want.with(focus: now.focus) if want.panes.include?(now.focus)
           return if now == want
           versions = [UI.tile_layouts[@layout_name] || UI.show_layouts[@layout_name], *UI.tile_layout_levels[@layout_name].values]
-          @tiler.layout = want if versions.any? { |v| v.panes.include?(now.focus) && v.with(focus: now.focus) == now }
+          # (no focus: a console-less screen's, bin/play.rb's and bin/record.rb's)
+          @tiler.layout = want if versions.any? { |v| (now.focus.nil? || v.panes.include?(now.focus)) && v.with(focus: now.focus) == now }
         end
 
         # Jump letters for the panes on screen ({name => letter}: Keys::JUMPS
@@ -2958,20 +2968,22 @@ module MB
           c.text(warn_at, 0, badge_w, :warn) if warn_at
         end
 
-        # The status line's right-hand text: play state and bar:beat ("▶
-        # 17:3 "), or "" without a snapshot, kept while they stay.
+        # The status line's right-hand text: the keyboard `design` moved and
+        # where, play state, and bar:beat ("KRONOS>bass  ▶ 17:3 "), or ""
+        # without a snapshot, kept while they stay.
         def status_right(snap, c)
-          return -'' unless snap
+          return -'' if snap.nil? || snap.bar.nil? # (no timeline: bin/record.rb's inputs)
           beat = snap.beat.floor
-          k = @status_right_key ||= [nil, nil, nil, nil, nil]
-          unless k[0] == snap.playing && k[1] == snap.bar && k[2] == beat && k[3] == @glyphs && k[4] == snap.paused
+          k = @status_right_key ||= [nil, nil, nil, nil, nil, nil]
+          unless k[0] == snap.playing && k[1] == snap.bar && k[2] == beat && k[3] == @glyphs && k[4] == snap.paused && k[5].equal?(snap.keys)
             k[0] = snap.playing
             k[1] = snap.bar
             k[2] = beat
             k[3] = @glyphs
             k[4] = snap.paused
+            k[5] = snap.keys
             # (paused: the bar stands while effects ring out, a pause sign)
-            @status_right = "#{snap.paused ? c.glyph(:sep) * 2 : snap.playing ? c.glyph(:play) : c.glyph(:stop)} #{snap.stamp} ".freeze
+            @status_right = "#{snap.keys}#{'  ' if snap.keys}#{snap.paused ? c.glyph(:sep) * 2 : snap.playing ? c.glyph(:play) : c.glyph(:stop)} #{snap.stamp} ".freeze
           end
           @status_right
         end

@@ -121,6 +121,9 @@ RSpec.describe(MB::Sound::UI::Panes::Tuner, :aggregate_failures) do
     expect(@session.arrangement.tracks.keys).to include(:kick, :kick_ref)
     expect(@tiles.tiler.focus).to eq(:inspector)
     expect(wait_mode(@tiles, :pane)).to eq(true)
+    # (`hearing the patch` is the tune line's result in the REPL, printed
+    # when the line ends, after its tracks and the layout are there)
+    expect(wait_until { text.include?('hearing the patch') }).to be_truthy
     t = text
     expect(t).to include('TUNE', 'kick', 'kick_sine.wav', 'hearing the patch', 'b A/B', 'R refine', 'w synths', 'W references')
     # (the REPL shows the line it ran, shortened or whole)

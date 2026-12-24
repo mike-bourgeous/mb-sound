@@ -30,6 +30,10 @@ module MB
         midi: MIDI_REFERENCE_VELOCITY,
       }.freeze
 
+      # Parts of a kit that several of its voices share (GraphNode#kit_part):
+      # an 808's metal oscillators, for its hats and cymbal.
+      KIT_PARTS = %i[metal].freeze
+
       module_function
 
       # Returns a Notes for a drum +source+ (a Notes as is; a Clip, Seq,
@@ -56,16 +60,28 @@ module MB
       # +accent+ is a gain (`6.db`; a bare number is a linear gain, so 2 is
       # about 6 dB; see Decibels.db_of).  An accent of 0.db makes every hit
       # full level.  See .velocity_curve.
-      def accented(trigger, accent = DEFAULT_ACCENT, curve: :grid)
+      #
+      # +shared+ (an AccentCurve, a kit's) gives the power instead where it
+      # holds this accent and curve, so a turn of the kit's reaches the voice.
+      def accented(trigger, accent = DEFAULT_ACCENT, curve: :grid, shared: nil)
+        exponent = accent_exponent(accent, curve)
+        name = "accent #{MB::M.sigfigs(Decibels.db_of(accent, 'accent'), 3)} dB"
+        return (trigger.aabs ** shared).named(name) if shared&.holds?(accent, curve)
+        return trigger if exponent == 1
+
+        (trigger.aabs ** exponent).named(name)
+      end
+
+      # The power .accented raises velocities to (a Float of 0.001 or more).
+      def accent_exponent(accent, curve)
         reference = VELOCITY_REFERENCES.fetch(curve) {
           raise ArgumentError, "Unknown velocity curve #{curve.inspect} (curves: #{VELOCITY_REFERENCES.keys.map(&:inspect).join(', ')})"
         }
         accent_db = Decibels.db_of(accent, 'accent')
         exponent = accent_db / -(20 * Math.log10(reference))
         raise ArgumentError, "Accent must be 0 dB or more (got #{accent.inspect})" if exponent < 0
-        return trigger if exponent == 1
 
-        (trigger.aabs ** [exponent, 1e-3].max).named("accent #{MB::M.sigfigs(accent_db, 3)} dB")
+        [exponent, 1e-3].max.to_f
       end
 
       # The velocity curve (see .accented) for drum +sources+ (one or an
@@ -138,7 +154,7 @@ module MB
         if early && (src = notes.stream.source).is_a?(MIDI::ClipSource)
           src.play_flams_early(flam, sample_rate: notes.sample_rate)
         end
-        Flams.new(notes.trigger, notes.flam_mark, spacing: flam)
+        Flams.new(notes.trigger, notes.flam_mark, spacing: flam, notes: notes)
       end
 
       # +notes+ (a Notes) read again through MIDI::Transform::Swell: its
@@ -184,6 +200,62 @@ module MB
         groups.default_proc = nil
         groups
       end
+
+      # What a kit built for +source+ plays +names+' voices from while a track
+      # with keys is built (Session::Hands): the keys play every drum, so each
+      # voice the grid has a row for hears its own drum's keys (+notes+: voice
+      # name => note numbers) beside the row, and the others wait on silent
+      # rows.  +groups+ is .row_groups'.
+      def rows_for_keys(groups, names, notes, given_curve)
+        b = Session::Hands.building or return groups
+        level = keys_velocity(given_curve)
+        names.each do |v|
+          next if (keys = notes.(v)).empty?
+          b.for_keys << v unless groups.key?(v)
+          groups[v] ||= [Sequence::Clip.new([], length: 1, loop: true)]
+          b.row(groups[v].first, keys, level)
+        end
+        groups
+      end
+
+      # Takes the voices of +voices+ (a Hash by name) that only the keys play out
+      # of it, and returns them: those .rows_for_keys and a kit's
+      # voice_sources added for the kit built now, unless keys play its track
+      # already (then they are voices of the kit like the others).
+      def take_for_keys!(voices)
+        b = Session::Hands.building or return {}
+        names = b.for_keys
+        b.for_keys = []
+        b.aimed ? {} : names.to_h { |v| [v, voices.delete(v)] }.compact
+      end
+
+      # Has the keys play +source+ (the clip a kit is built for) at the levels
+      # of live MIDI while a track with keys is built (see .rows_for_keys).
+      def clip_for_keys(source, given_curve)
+        b = Session::Hands.building or return
+        b.row(source, nil, keys_velocity(given_curve)) if source.is_a?(Sequence::Clip) && !source.performed?
+      end
+
+      # The note numbers of the drums that clip +source+ plays, of the voices
+      # +names+ a kit has (a track's has more than its clip plays; +notes+:
+      # voice name => note numbers), or nil for a source of another kind: the
+      # clips the kit can take in a swap (Kit#plays_clip?).
+      def clip_notes(source, names, notes)
+        return nil unless source.is_a?(Sequence::Clip) && !source.performed?
+        values = source.values
+        names.map(&notes).select { |list| list.any? { |n| values.include?(n) } }.flatten
+      end
+
+      # A Proc giving the velocity at which a kit on the :grid curve plays a hit
+      # as loud as the :midi curve plays it at the velocity it is called with
+      # (see .accented: the curves differ by a power, whatever the accent); nil
+      # for a kit told its curve (+given+).
+      def keys_velocity(given)
+        given.nil? || given == :source ? KEYS_VELOCITY : nil
+      end
+
+      # (see .keys_velocity)
+      KEYS_VELOCITY = ->(v) { v**(Math.log10(VELOCITY_REFERENCES[:grid]) / Math.log10(VELOCITY_REFERENCES[:midi])) }
 
       # True if +source+ may play flam-marked notes: a clip or grid with a
       # flam mark, or a Notes or Stream reading one (see .sequenced?).

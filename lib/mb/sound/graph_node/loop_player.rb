@@ -63,6 +63,13 @@ module MB
         MODES = [:stretch, :resample].freeze
         ALIGNS = [:timeline, :launch].freeze
 
+        # (each a stretch made for it, or a place found again: a rebuild)
+        include Declared
+        option :mode, -> { MODES }, role: :pitch, tier: :swap, description: 'Follows the tempo by stretching, or by speed', read: -> { @follow_mode }
+        option :align, -> { ALIGNS }, role: :time, tier: :swap, description: 'Starts with the timeline or where it is launched'
+        exempt :stretch, 'options of a stretch made ahead of time'
+        exempt :sample, :channel, :clock, :transport, :reason, 'what is played and by which clock'
+
         # Stretches are made for tempos rounded to this many BPM, so tempo
         # ramps reuse them (every whole, half, and quarter BPM is exact;
         # in between the read runs up to 1/8 BPM fast or slow, about 2

@@ -3,8 +3,7 @@ module MB
     module UI
       # Snapshots of audio that isn't a Session's mix, for a band's meters
       # and scope (play-ui-1: the old cursor-up text meters, MB::Sound::Meter,
-      # gave way to the UI's meters everywhere): bin/record.rb's input and
-      # what a PlotOutput writes.  The audio thread #push-es each buffer
+      # gave way to the UI's meters everywhere): what a PlotOutput writes.  The audio thread #push-es each buffer
       # (MasterMeter and ScopeRing, as a Session's UI::Feed keeps them); the
       # painter takes #snapshot (a Band's +source:+).  Peaks between frames
       # are never missed.
@@ -25,6 +24,7 @@ module MB
           @scope = ScopeRing.new(channels, scope_length)
           @lock = Mutex.new
           @frames = 0
+          @seen = 0 # (@frames at the last snapshot)
           @seq = 0
           @buffer = 0
           @last = nil
@@ -49,7 +49,10 @@ module MB
         # and scope; nil before the first buffer).
         def snapshot
           @lock.synchronize {
-            return @last if @frames == 0
+            # (nothing new: the meter would read empty, and flicker, where
+            # frames are drawn more often than buffers come)
+            return @last if @frames == @seen
+            @seen = @frames
             @seq += 1
             @last = Snapshot.fake(
               seq: @seq, time: MB::U.clock_now, frame: @frames, playing: true, sample_rate: @sample_rate, buffer_size: @buffer,

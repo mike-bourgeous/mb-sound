@@ -104,7 +104,7 @@ module MB
           arr.start_tracks = names
           return arr.start_tracks
         end
-        now = arr.tracks.keys.select { |n| session.playing_after_queue?(n) }
+        now = arr.tracks.keys.select { |n| arr.clip_playing?(n) }
         now.empty? ? arr.start_tracks : now
       end
 
@@ -563,10 +563,9 @@ module MB
       end
 
       # Holds tracks: their clips (and cue players and wired streams) go
-      # silent while their live monitors (:"bass/live", an armed track's
-      # keyboard) keep playing, right away with a 5 ms declick or at a
+      # silent while an armed track's keys play on, right away or at a
       # launch point (+on:+, +in:+, +at:+).  #unhold brings them back in
-      # time with the timeline, as #unmute does.  The sound-design screen's
+      # time with the timeline, with the clip's next note.  The sound-design screen's
       # KEYS mode holds the track it inspects, so the keyboard is all that
       # plays it (Session::Holds).  Journaled, undoable.  With no names,
       # lists the held tracks.  Also available as #hold_track.
@@ -709,7 +708,7 @@ module MB
       def cable_names(names)
         session = Session.current
         names = names.flatten.map { |n| n.is_a?(String) && n.include?('/') && session.container?(Session::Name[n].owner) ? n.to_sym : n }
-        names.partition { |n| session.cable_path?(n) }
+        session.meant { names.partition { |n| session.cable_path?(n) } }
       end
 
       # `mute`/`unmute` (+kind+) on live cables +paths+ at launch point
@@ -717,7 +716,7 @@ module MB
       def cable_command(kind, paths, point, fade)
         raise ArgumentError, "#{kind} #{paths.first.inspect}: a cable fades over one block; fade: is for tracks and players" if fade
 
-        r = session_command(nil, label: "#{kind} #{paths.map(&:inspect).join(', ')}") { |s, time|
+        r = session_command(nil, label: "#{kind} #{paths.map(&:inspect).join(', ')}", knobs: true) { |s, time|
           paths.map { |p| s.cable_on(p, kind == :unmute, at: point.given? ? point : nil, start_time: point.given? ? nil : time) }
         }
         r.is_a?(Array) && r.length == 1 ? r.first : r # (nil in a batch: it runs later)

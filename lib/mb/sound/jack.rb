@@ -317,6 +317,7 @@ module MB
         # (ignoring case).  The same rule connects an output again when the
         # ports it played into went away (DeviceOutput::JackRoutes).
         def targets(device, output:, midi: false)
+          return device if device.is_a?(Array)
           return [] if device.to_s == 'none'
 
           flags = output ? FastAudio::JACK_PORT_IS_INPUT : FastAudio::JACK_PORT_IS_OUTPUT
@@ -325,6 +326,22 @@ module MB
           else
             FastAudio.jack_ports(nil, midi, flags).select { |n| n.downcase.include?(device.to_s.downcase) }
           end
+        end
+
+        # The audio inputs to choose from (full names, in the server's
+        # order): .targets' for +device+ without this process's own ports
+        # and without monitors, which PipeWire lists beside a sound card's
+        # inputs though they carry what it plays (unless +device+ asks for
+        # them by name).
+        def capture_ports(device = nil)
+          own = "#{client_name}:"
+          monitors = device.to_s.match?(/monitor/i)
+          targets(device, output: false).reject { |n| n.start_with?(own) || (!monitors && n.split(':', 2).last.match?(/\Amonitor/i)) }
+        end
+
+        # Those of +names+ (full names) that are on the server now.
+        def present(names)
+          names & FastAudio.jack_ports(nil, nil, 0)
         end
 
         # True if a port named +name+ (full name) is on the server.

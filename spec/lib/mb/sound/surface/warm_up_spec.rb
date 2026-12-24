@@ -29,4 +29,19 @@ RSpec.describe(MB::Sound::Surface::WarmUp) do
     expect(current.arrangement.tracks).to be_empty
     expect(MB::Sound::Take.current).to be(take)
   end
+
+  # (SHIFT + fader 8 is among its gestures, and the listening level is the
+  # process's: connecting a surface while a song plays must not change it)
+  it 'runs the page menu, the level, and a keyboard\'s columns without touching the listening level' do
+    allow(MB::Sound::JIT).to receive(:compiling?).and_return(true)
+    levels = []
+    allow(MB::Sound::Session).to receive(:monitor_gain=) { |v| levels << v }
+    seen = Hash.new(0)
+    allow_any_instance_of(MB::Sound::Surface::Mapper).to receive(:menu_press).and_wrap_original { |m, id| m.call(id).tap { |r| seen[:jump] += 1 if r } }
+    allow_any_instance_of(MB::Sound::Surface::Mapper).to receive(:level_turn).and_wrap_original { |m, e| seen[:level] += 1; m.call(e) }
+    allow_any_instance_of(MB::Sound::Controls::Layer).to receive(:set_columns).and_wrap_original { |m, *a| seen[:columns] += 1; m.call(*a) }
+    described_class.run(MB::Sound::BControl::Profile.new, rounds: 1)
+    expect(levels).to eq([])
+    expect(seen.values_at(:jump, :level, :columns)).to all(be > 0), seen.inspect
+  end
 end

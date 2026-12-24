@@ -34,6 +34,7 @@ require_relative 'ui/set_panes'
 require_relative 'ui/clip_editor'
 require_relative 'ui/rack_pane'
 require_relative 'ui/player_panes'
+require_relative 'ui/recorder_panes'
 require_relative 'ui/buffer_feed'
 require_relative 'ui/sound_panes'
 require_relative 'ui/wave_view'
@@ -54,9 +55,11 @@ require_relative 'ui/reline_guard'
 require_relative 'ui/above_prompt'
 require_relative 'ui/console'
 require_relative 'ui/design'
+require_relative 'ui/design_phrase'
 require_relative 'ui/tuner'
 require_relative 'ui/library_popup'
 require_relative 'ui/prompt'
+require_relative 'ui/line_widths'
 require_relative 'ui/nudge_keys'
 require_relative 'ui/repl_history'
 require_relative 'ui/messages'
@@ -165,7 +168,7 @@ module MB
           mini: Layout.new(:mini) {
             cols { pane :transport; pane :form }
           },
-          # `vis`, play's live view, --plot, bin/record.rb, and plotting
+          # `vis`, play's live view, --plot, and plotting
           # outputs (play-ui-1: the old text meters gave way to these)
           vis: Layout.new(:vis) {
             cols { pane :meters, width: 34; pane :scope, height: 12 }
@@ -182,7 +185,7 @@ module MB
         band: ['the default band: transport, form, tracks, queue, meters, scope', '7 rows'],
         deck: ['a taller band with knobs and CPU per part (bigger, boxed, with spectrum and messages from 160x50)', '13 rows'],
         mini: ['one line: transport and form', '1 row'],
-        vis: ['master meters beside a big scope: `vis`, play, --plot, bin/record.rb', '12 rows'],
+        vis: ['master meters beside a big scope: `vis`, play, --plot', '12 rows'],
         vis_spectrum: ['master meters beside a big spectrum: `vis spectrum: true`', '12 rows'],
         tiles: ['the whole screen: the console beside tracks, queue, meters, scope', '80x24 and up'],
         studio: ['tracks | the console over a scope | tabs of meters, knobs, cpu, buses', '120x40 and up'],
@@ -349,6 +352,7 @@ module MB
           **player_layout_levels,
           **tuner_layout_levels,
           **midi_chart_layout_levels,
+          **recorder_layout_levels,
           # 80x24: the editor over the console (no clip matrix)
           edit: {
             compact: MB::Term::Viewports.layout(:edit, focus: :editor) {
@@ -456,6 +460,17 @@ module MB
         }
       end
 
+      # The recorder screen (bin/record.rb) at 80x24: the inputs over the
+      # meters and the files.
+      def self.recorder_layout_levels
+        compact = MB::Term::Viewports.layout(:record) {
+          pane :take, height: 1
+          pane :inputs
+          cols(height: 5) { pane :meters, weight: 1; pane :files, weight: 1 }
+        }
+        { record: { compact: compact } }
+      end
+
       # Layout +name+ for Density +level+: its smaller version, else the
       # built-in one itself (big terminals), else nil (no versions).
       def self.tile_layout_at(name, level)
@@ -516,6 +531,15 @@ module MB
           midi_notes: MB::Term::Viewports.layout(:midi_notes, focus: :midi_notes) {
             pane :midi_notes, height: 15
             cols { pane :midi, weight: 3; pane :messages, width: 36 }
+          },
+          # bin/record.rb (MB::Sound::InputRecorder; record-inputs-1): what
+          # records, every input, and the armed ones' scope and spectrum
+          record: MB::Term::Viewports.layout(:record) {
+            pane :take, height: 1
+            cols {
+              pane :inputs, weight: 3
+              rows(width: 44) { pane :scope; pane :spectrum, height: 9; pane :meters, height: 7; pane :files, height: 6; pane :messages, height: 4 }
+            }
           },
           # A synth or effect: the keyboard, scope, spectrum, meters
           play: MB::Term::Viewports.layout(:play, focus: :keyboard) {
@@ -585,8 +609,10 @@ module MB
         take = Take.active
         b = Take.console_binding
         from ||= Session.context&.line_from
+        # (a hand ran it: the knobs it names are those of the sound heard,
+        # Session::Sounds#meant)
         Session.with_context(session: session) do
-          take&.session_ok?(session) ? take.line(code, b, from: from) : b.eval(code, '(ui)', 1)
+          Session.with_context_fields(hand: :heard) { take&.session_ok?(session) ? take.line(code, b, from: from, hand: true) : b.eval(code, '(ui)', 1) }
         end
       end
 
@@ -1038,8 +1064,10 @@ module MB
       # A short status for the console prompt: what only commands change
       # (the prompt is drawn once per line, so a playback position or load
       # would be stale at once; the band, the tiles' status line, and `now`
-      # show those): recording and armed tracks and the form's section (or
-      # the scene), e.g. "●rec:lead arm:pad drop"; nil when there is none.
+      # show those): recording and armed tracks, the keyboard `design` moved
+      # and where (Arrangement::Keys), and the form's section (or the
+      # scene), e.g. "●rec:lead arm:pad keys:KRONOS>bass drop"; nil when
+      # there is none.
       # With +color+, colors are wrapped in \1 and \2 for Reline's prompt
       # width.  Reads nothing that takes the render lock.
       def self.prompt_status(color: true)
@@ -1054,6 +1082,8 @@ module MB
         recording = s.journal.changes.select { |e| e.kind == :rec && e.status == :landed && e.data[:ends]&.pos.to_r > pos }.map(&:subject)
         out << c.('31', "#{glyphs == :ascii ? '*' : '●'}rec:#{recording.join(',')}") unless recording.empty?
         out << c.('33', "arm:#{(armed - recording).join(',')}") unless (armed - recording).empty?
+        keys = s.arrangement.keys_status
+        out << c.('35', "keys:#{keys.join(',')}") unless keys.empty?
         pb = s.arrangement.playback
         where = pb && !pb.ended? && pb.section ? pb.section : s.arrangement.current_scene
         out << c.('36', where.to_s) if where

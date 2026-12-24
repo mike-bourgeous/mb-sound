@@ -101,6 +101,8 @@ module MB
       # differs from the unfused graph.
       class CheckFailed < RuntimeError; end
 
+      @settings_generation = 0
+
       class << self
         # Whether Plan.install builds plans (MB_SOUND_PLAN=0 turns it off).
         attr_accessor :enabled
@@ -167,6 +169,19 @@ module MB
         # (MB_SOUND_PLAN_FOLD_WARN=all) also about zeros written as numbers
         # (Fold.report).
         attr_accessor :fold_warnings
+
+        # Counts the changes of settings plans hold as numbers (see
+        # .settings_changed!).
+        attr_reader :settings_generation
+
+        # A node's setting that its plan op passes to C as a number
+        # (Op::Base#live_settings), or the knob a plan param reads, changed:
+        # every region writes them again at the start of its next block,
+        # with no compile and no rebuild (live knobs M5).  Called on the
+        # thread that renders, between blocks, or before the nodes play.
+        def settings_changed!
+          @settings_generation += 1
+        end
 
         # Labels a node for listings and messages: its name or class and id.
         def node_label(node)

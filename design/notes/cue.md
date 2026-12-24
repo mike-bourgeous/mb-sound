@@ -50,12 +50,12 @@ cue_output :split                               # where CUE goes (below)
 ### Routing
 
 - A player's strip (contract K7) is fade, level (arrangement.md "Track levels"; a cue player plays at its track's level), mute/solo, then the **route**: two gains, MAIN and CUE (`Session::Cue::Levels`, exact `Fades::Ramp`s counted in session frames).  Players with neither (every player unless cued) take the plain path (`Player#cue` nil), so CUE costs nothing when unused.
-- Cue players are named `:"name/cue"` (like armed monitors' `:"name/live"`): MAIN 0, CUE 1.  So a cued replacement for a playing `:bass` runs next to it, and listings show both.  `mute :bass` mutes `:"bass/cue"` too (`mute :x` mutes the cue player of `:x`); solos don't silence cue players (a solo is about MAIN).
+- Cue players are named `:"name/cue"` (a second copy of the track, the only one): MAIN 0, CUE 1.  So a cued replacement for a playing `:bass` runs next to it, and listings show both.  `mute :bass` mutes `:"bass/cue"` too (`mute :x` mutes the cue player of `:x`); solos don't silence cue players (a solo is about MAIN).
 - MAIN 0 also zeroes everything the player sends: buses, `to:`, readers.  So renders, stems, `rec_audio`, taps, and the UI's mix ignore CUE (cue players add exactly nothing to MAIN).
 - CUE is **dry**: the cue mix is the cue players' (and PFL players') post-strip sound, before buses and the master chain, so the master chain isn't paid for twice.
 - **Phones mix** per span: `phones = (cue * (1 - cue_mix) + main * cue_mix) * phones`, where `main` is the post-master MAIN mix (with a post-chain master gain).  `cue_mix` starts at `Session.cue_mix_default`: 0 (CUE only) unless the user saved another with `cue_mix 0.3, save: true` (his words: "Default cue only, saveable as a user preference similar to monitor level"; `Cue::Prefs`, `cue.json` in `Internal.help_data_dir` next to the listening level, applied by bin/sound.rb at startup like `Help::Level.apply`, so scripts and specs start from 0).  `phones` starts at 1 (0 dB, range 0..2).  Both are Session knobs created on the first cue command (`Cue#cue_knobs`), so `turn`, `over:`, `learn`, takes, undo, and the knob panes work on them; a user knob of that name is used as it is.
 - The monitor trim (`MonitorTrim`) applies to the phones channels too.
-- `arm` monitors stay on MAIN.
+- The keys stay on MAIN: a cued copy hears none until it is launched (`Hands#build` with `cue: true`).
 
 ### Launch
 

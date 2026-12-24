@@ -204,28 +204,26 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures, ever
     expect(MB::Sound::GraphIO.dump(doc.session.arrangement, name: 'bound').lines.reject { |l| l.include?('saved:') }).to eq(text.lines.reject { |l| l.include?('saved:') })
   end
 
-  # arm-monitor-fx-1: an armed track's monitor (the keyboard through the
-  # patch) kept the patch from before the bind.  (The monitor's build
-  # doesn't read the knob yet: a LiveClip's `synth` isn't a recorded call,
-  # so the bound call's key, [:top, :synth, 0, :lp4, 0], isn't the
-  # monitor's [:top, :lp4, 0]; a question in the branch's report.)
-  it "rebuilds an armed track's monitor from the bound patch, and undo puts the old monitor back" do
+  # (one synth: the keys play the graph the clip does)
+  it "gives an armed track's keys the bound patch with the clip, and undo the old one" do
     old = nil
     s, = play(->(s) {
       s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
       MB::Sound.arm(:lead)
       s.process_buffer
-      old = s.ui_graphs[:'lead/live']
+      old = s.ui_graphs[:lead]
       MB::Sound.bind(:lead, lp4: :resonance)
-    }, buffers: 4)
-    bound = s.ui_graphs[:'lead/live']
+    }, buffers: 200)
+    bound = s.ui_graphs[:lead]
     expect(bound).not_to equal(old)
-    expect(s.arrangement.copy_problems).to be_empty
+    expect(s.players.keys).to eq([:lead])
+    expect(s.keys_on?(:lead)).to eq(true)
+    expect(s.hands(:lead).ports?).to eq(true)
     MB::Sound::Session.with_context(session: s) { MB::Sound.undo(on: :now) }
     4.times { s.process_buffer }
-    expect(s.ui_graphs[:'lead/live']).not_to equal(bound)
+    expect(s.ui_graphs[:lead]).not_to equal(bound)
     expect(s.arrangement.tracks[:lead].patch).not_to respond_to(:literal_bindings)
-    expect(s.arrangement.copy_problems).to be_empty
+    expect(s.arrangement.arm_problems).to be_empty
     MB::Sound::Session.with_context(session: s) { MB::Sound.disarm(:lead) }
   end
 
@@ -866,22 +864,22 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures, ever
       expect(s2.knobs[:"lead/fx/cutoff"].value).to be_within(1e-9).of(900)
     end
 
-    it "rebuilds an armed track's monitor and a cued track's copy reading the insert's new knob" do
+    it "rebuilds an armed track and a cued track's copy reading the insert's new knob" do
       reads = ->(s, name) { s.ui_graphs[name] && s.arrangement.send(:reads_knob?, MB::Sound::UI::Inspect.roots(s.ui_graphs[name]), :"lead/fx/resonance") }
       s, = play_fx(->(s) {
         s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
         MB::Sound.arm(:lead)
         MB::Sound.cue(:lead, MB::Sound.seq(MB::Sound::A3).n4.loop)
         s.process_buffer
-        expect(reads.(s, :"lead/live")).to eq(false)
+        expect(reads.(s, :lead)).to eq(false)
         MB::Sound.bind(:lead, lp4: :resonance)
-      }, buffers: 2)
-      expect(reads.(s, :"lead/live")).to eq(true)
+      }, buffers: 200)
+      expect(reads.(s, :lead)).to eq(true)
       expect(reads.(s, :"lead/cue")).to eq(true)
       expect(s.arrangement.copy_problems).to be_empty
       MB::Sound::Session.with_context(session: s) { MB::Sound.undo(on: :now) }
       4.times { s.process_buffer }
-      expect(reads.(s, :"lead/live")).to eq(false)
+      expect(reads.(s, :lead)).to eq(false)
       MB::Sound::Session.with_context(session: s) { MB::Sound.disarm(:lead) }
     end
 

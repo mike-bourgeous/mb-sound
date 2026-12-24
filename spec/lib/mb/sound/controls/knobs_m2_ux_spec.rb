@@ -95,6 +95,24 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     expect(s.control_lines).to include('assign :"lead/fm", cc: 20, input: "Minilab"   (waiting for Minilab)')
   end
 
+  # (his load of a set on 2026-12-23: "isn't here yet; the binding waits for
+  # it", while that keyboard played the armed pad)
+  it 'moves the knob from an input a track is armed on, no device of its own, and says nothing of waiting' do
+    s = session
+    s.knob(:bright, 0.0, smooth: 0)
+    ev = MB::Sound::MIDI::Event
+    s.midi_in('Stage').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.cc_raw(14, 0, channel: 0, time: 0.005r), ev.cc_raw(14, 127, channel: 0, time: 0.01r)))
+    said = []
+    allow(s).to receive(:controls_say) { |t| said << t }
+    run(s, "assign :bright, cc: 14, channel: 1, input: 'Stage'")
+    3.times { s.process_buffer }
+    expect(s.knob_named(:bright).value).to eq(1.0)
+    expect(said).to eq([])
+    expect(s.control_lines).to eq(['assign :bright, cc: 14, channel: 1, input: "Stage"'])
+    run(s, "assign :bright, cc: 15, input: 'Other'")
+    expect(said.join).to include('"Other" isn\'t here yet (devices: "Stage"); the binding waits for it')
+  end
+
   it 'bug 5: undo right after bindings undoes nothing and says so; the next undo reaches the turn' do
     s = session
     run(s, 'knob :res, 0.2; knob :sus, 0.2')

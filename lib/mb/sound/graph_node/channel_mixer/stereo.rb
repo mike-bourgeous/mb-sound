@@ -8,9 +8,10 @@ module MB
         #
         # Created with GraphNode#pan on a single-channel node.
         class Pan < ChannelMixer
+          include Turns
           channels 1 => 2
-          param :position, default: 0, range: -1.0..1.0
-          option :law, default: :equal_power, values: PanLaws::LAWS
+          param :position, default: 0, range: -1.0..1.0, role: :mix, place: 0, description: 'Where it sits (-1 left, 1 right)'
+          option :law, default: :equal_power, values: PanLaws::LAWS, role: :mix, description: 'How loud it is on the way across'
 
           def gains_for(position:)
             left, right = PanLaws.gains(option(:law), position)
@@ -23,8 +24,7 @@ module MB
 
           def plan_describe_moving(p, terms)
             pos = p[@param_values[:position]]
-            law = option(:law)
-            [p.pan_gain(pos, law, 0) * terms[0], p.pan_gain(pos, law, 1) * terms[0]]
+            [p.pan_gain(pos, self, 0) * terms[0], p.pan_gain(pos, self, 1) * terms[0]]
           end
 
           private
@@ -66,36 +66,25 @@ module MB
         #
         # Created with Channels#balance (and Channels#pan on stereo bundles).
         class Balance < ChannelMixer
+          include Turns
           channels 2 => 2
-          param :position, default: 0, range: -1.0..1.0
-          option :law, default: :balance, values: PanLaws::STEREO_LAWS
+          param :position, default: 0, range: -1.0..1.0, role: :mix, place: 0, description: 'Which side is favored (-1 left, 1 right)'
+          option :law, default: :balance, values: PanLaws::STEREO_LAWS, role: :mix, description: 'What the other side does'
 
           def gains_for(position:)
             PanLaws.stereo(option(:law), position)
           end
 
-          # A moving position: the trigonometric laws' gains
-          # (Plan::Op::PanGain) times each channel, or the straight-line
-          # laws' matrix built from the plan's Values by
-          # PanLaws.linear_stereo (the code the unplanned mixer runs), each
-          # output summed as #mix sums it.
+          # A moving position: the law's matrix (Plan::Op::PanGain, a cell
+          # each) times each channel, each output summed as #mix sums it.
           def plan_moving_reason = nil
 
           def plan_describe_moving(p, terms)
             pos = p[@param_values[:position]]
-            law = option(:law)
+            gain = ->(cell) { p.pan_gain(pos, self, cell, stereo: true) * terms[cell % 2] }
+            return [gain.(0), gain.(3)] unless option(:law) == :add_channels || turns?(:law)
 
-            case law
-            when :balance, :constant_power
-              pan_law = law == :balance ? :balance : :equal_power
-              [p.pan_gain(pos, pan_law, 0) * terms[0], p.pan_gain(pos, pan_law, 1) * terms[1]]
-
-            else
-              rows = PanLaws.linear_stereo(law, p.clip(pos, -1, 1)) { |x, lo, hi| p.clip(x, lo, hi) }
-              rows.map { |row|
-                row.each_with_index.reject { |g, _| g.is_a?(Numeric) && g == 0 }.map { |g, i| g * terms[i] }.reduce(:+)
-              }
-            end
+            [gain.(0) + gain.(1), gain.(2) + gain.(3)]
           end
         end
 
@@ -106,13 +95,28 @@ module MB
         #
         # Created with Channels#width.
         class Width < ChannelMixer
+          include Turns
           channels 2 => 2
-          param :amount, default: 1
+          param :amount, default: 1, role: :mix, knob: 0.0..2.0, place: 0, description: 'Stereo width (0 mono, 1 as it is)'
 
           def gains_for(amount:)
-            same = (amount + 1) * 0.5
-            other = (1 - amount) * 0.5
+            same, other = Width.gains(amount)
             [[same, other], [other, same]]
+          end
+
+          # A side's own gain and the other's at width +amount+ (a number or
+          # NArray).
+          def self.gains(amount)
+            [(amount + 1) * 0.5, (1 - amount) * 0.5]
+          end
+
+          # A moving width: its gains (Plan::Op::PanGain) times the channels.
+          def plan_moving_reason = nil
+
+          def plan_describe_moving(p, terms)
+            amount = p[@param_values[:amount]]
+            same, other = [0, 1].map { |side| p.pan_gain(amount, :width, side) }
+            [same * terms[0] + other * terms[1], other * terms[0] + same * terms[1]]
           end
         end
 

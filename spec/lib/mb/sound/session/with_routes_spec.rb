@@ -115,8 +115,8 @@ RSpec.describe('with(...) paths: routes and endings', :aggregate_failures) do
   end
 
   it 'refuses an ending of two routes, naming both' do
-    expect { play(lib.fm_ep.with(phase_mod: { 'tone.level': 0.5 })) }
-      .to raise_error(/names phase_mod: \{ tone\.level: \}, the end of .* and of .*: give more of its route/)
+    expect { play(lib.fm_ep.with(phase_mod: { 'tone.amount': 0.5 })) }
+      .to raise_error(/names phase_mod: \{ tone\.amount: \}, the end of .* and of .*: give more of its route/)
   end
 
   it 'refuses an ending the panel holds, by its panel name' do
