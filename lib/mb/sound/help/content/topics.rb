@@ -187,8 +187,8 @@ module MB
         The guide is a short book for musicians who write a little code:
         first sounds, playing and stopping, a song as a script, clips and
         drums, instruments and the library, effects and buses, a live set,
-        recording and rendering, the screens, and sound design.  Every
-        example in it runs as written.  `guide` lists the chapters (and
+        recording and rendering, the screens, sound design, and knobs you
+        can turn.  Every example in it runs as written.  `guide` lists the chapters (and
         the folder of their Markdown files, to read in an editor), `guide
         :drums` (or `guide 4`) shows one here.
       TEXT
@@ -1999,8 +1999,9 @@ module MB
         is on while held, or `button: :toggle` on its `assign` line
         (`button: :unit_toggle` for a switch that sends on and off at
         alternate presses by itself, as the KRONOS's panel switches do).
-        Play controls (keys, wheels, joystick, pedals, aftertouch) are
-        never learned.  `ui.show :midi_cc_history` lists controllers as
+        Keys, pitch bend, and aftertouch are never learned, nor the
+        wheels, joystick, and pedals of a device with a profile
+        (`surface`); any other keyboard's mod wheel or pedal is.  `ui.show :midi_cc_history` lists controllers as
         they move, named.  An NRPN or RPN moved is learned as itself at full
         14-bit resolution, by its 14-bit number as a BCF2000 shows it
         (`nrpn: 151`; a knob's own `cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; its MSB and LSB, `{ nrpn:
@@ -2084,11 +2085,14 @@ module MB
         Any knob takes a cable, one of the set's too: `wire :cut,
         0.2.hz.lfo, 1.oct` for everything that reads `:cut`, `wire :cut,
         :velocity, 1.oct` for each voice by its own note, `wire
-        :"pad/level", 4.hz.lfo, 0.3`.  `unwire :cut` takes them off.
+        :"pad/level", 4.hz.lfo, 0.3`.  `unwire :cut` takes them off
+        (`help :wire`).
 
         `snap :"pad/filter", :dark` remembers one section (or a track, or
         a parameter), so `recall :dark` leaves the rest as it is; `snap
-        :dark` remembers every knob.
+        :dark` remembers every knob.  Knobs that follow a link stay with
+        it.  Snapshots last as long as the session: a saved set doesn't
+        keep them.
 
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
@@ -2712,8 +2716,8 @@ module MB
         the keyboard's input itself (`midi.arp`) can't go back into it:
         `arm :lead, input: midi.arp(:up)` plays it on a track.
 
-        A parameter path and a node make a live cable instead (a sound
-        you are designing, or a named console player): `wire
+        A parameter path and a node make a live cable instead, on any
+        track or named console player: `wire
         :"lead/cutoff", 0.3.hz.lfo, 1.oct` moves the cutoff an octave each
         way around its knob, in every voice, from the next block.  By its
         ends, `wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)` turns
@@ -2722,15 +2726,33 @@ module MB
         linearly.  A second cable on the same knob is `lfo[1]`
         (:"lead/cutoff/lfo[1]"); a cable's amount is a knob too (`turn
         :"lead/cutoff/lfo.amount", 2.oct`).  `unwire :"lead/cutoff/lfo"`
-        takes it out; `compare :lead` switches live cables off for a
-        listen (help :inspector).  A cable belongs to the instrument it
+        takes it out, `unwire :"lead/cutoff"` every cable on that knob, and
+        `mute :"lead/cutoff/lfo"` rests it; `compare :lead` switches live
+        cables off for a listen (help :inspector).
+
+        What you play is a source too, by name: `wire :"pad/cutoff",
+        :velocity, 2.oct`, `:keytrack`, `:aftertouch`, `:modwheel`,
+        `:breath`, `:foot`, `:expression`, `:sustain`, `:bend`, or any
+        controller by number, `cc(74)`.  These move each voice by its own
+        note, so they reach only knobs each voice reads directly: the
+        cutoff of :dnb_pad, :dnb_sub, or :init, but not of :house_bass or
+        :acid, where it is worked out with an envelope first (the console
+        says "no voice reads" it).  An LFO, or a fader you `learn`,
+        reaches both kinds.
+
+        A rhythm is a source as well: `wire :"pad/cutoff", euclid(5,
+        16).loop.env(0, 0.12, 0, 0.05), 3.oct` opens the filter on each
+        hit (any clip's `.env`, louder notes further), and `fx :pad, ->(s)
+        { s * euclid(3, 8).loop.env(0, 0.2, 0, 0.05) }` gates the sound.
+
+        A cable belongs to the instrument it
         was wired on: another one leaves it behind (`undo` has it back),
         the same one with other settings keeps it.  A saved
         set keeps it as its `wire` line, a muted one muted.
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
-      see :midi, :record, :sets
+      see :midi, :record, :sets, :knobs
       example 'a clip echoing into a track as a live stream' do
         track(:try_lead, q: 1) { |c| c.synth(voices: 6) { |v| v.hz.triangle.at(-17.db) * v.env(0.003, 0.2, 0.3, 0.15) } }
         riff = seq(A3, C4, E4, nil).n8.loop
@@ -2954,7 +2976,11 @@ module MB
         (`captures`), and knobs following an LFO (as their `turn` lines);
         `preset :gig` loads it stopped and says what starts it: `play`
         starts the tracks that were playing (`playing` lists them;
-        `playing :drums` makes the next `play` start only :drums).
+        `playing :drums` makes the next `play` start only :drums).  Cables,
+        links, sends, and learned controllers come back too (in a new
+        console a controller turns its knob after the first `arm` or `learn`); snapshots
+        (`snap`), undo, and a track's own mute don't, nor does a change
+        still waiting for its bar.
 
         mb-sound comes with presets too (`presets`
         lists them): drum & bass, jungle, ambient, and funk instruments,
