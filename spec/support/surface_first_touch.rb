@@ -13,6 +13,8 @@ module SurfaceFirstTouch
   KNOWN_SHRINKS = {
     'L.inst.funk_choir fx wet' => "the bound delay's settings leave the inspector's rows after the bind (wet, dry, max_delay, ring_out): settings the node doesn't show, bound, aren't found again",
     'L.inst.membrane_thud source glide_time' => "the bound glide_time leaves the inspector's rows after the bind: a setting the node doesn't show, bound, isn't found again",
+    'L.inst.neon_poly mod depth' => "not a loss: the LFO's depth, bound, is on SOURCE, on the pulse wave's row whose width it moves",
+    'L.inst.overtone_drone source phase' => "its two oscillators, one row while alike, are two once one's phase is bound, and the pitch's amounts (drift, freq) are on neither: they still turn by name",
   }.freeze
 
   # Problems found on +entry+'s track (an empty Array when none); the

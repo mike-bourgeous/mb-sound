@@ -587,6 +587,8 @@ module MB
                 key = seen[[t.key, t.slot]] if t
                 next if key
 
+                next if name == :rate && rate_live?(session, n)
+
                 seen[[t.key, t.slot]] = true if t
                 id = (t ? [t.key, t.slot] : [n.label, name]).freeze
                 (entry[:entry_targets] ||= {})[id] = t if t
@@ -662,6 +664,14 @@ module MB
             }.map { |e| Inspect::Entries.shareable(e) }.freeze
             entry[:entries] = [patch, list]
             list
+          end
+
+          # True if row +n+ shows the rate of a voice's LFO as its tone's
+          # frequency, a knob already: the `rate` the code gave
+          # (`v.lfo(0.55)`) is the same number.
+          def rate_live?(session, n)
+            k = n.what == 'lfo' && n.knob_of(:frequency) or return false
+            !session.knob_named(k)&.cell.nil?
           end
 
           # The Entry of a setting knob +kn+ turns.

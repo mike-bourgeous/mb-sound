@@ -35,6 +35,21 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     entries.group_by { |e| [info.nodes[e.row].section, info.nodes[e.row].voice] }
   end
 
+  # (neon_poly had its LFO's 0.55 on two faders, one a knob and one to bind)
+  it "shows a voice LFO's rate once, as the knob it is" do
+    _, _, es = setup(->(c) { c.synth(voices: 1) { |v| v.hz.saw.lp4(v.lfo(0.55, depth: 0.28) * 500 + 900) * v.amp_env } }, clip: MB::Sound.seq(MB::Sound::C3).n4.loop)
+    expect(es.select { |e| e.value == 0.55 }.map { |e| [e.name.to_s.end_with?('/tone/frequency'), e.state] }).to eq([[true, :live]])
+  end
+
+  # (overtone_dance: `aclip 0..1`'s 22nd was the second `aclip 0..12`)
+  it 'numbers rows named by a range so that none reads as another range' do
+    entry = inspect::Entry.new(id: [1], name: nil, label: 'max', kind: :structural, state: :fixed, value: 1, param: nil, range_from: :guess, relevance: 3)
+    rows = Array.new(22) { [:amp, 'aclip 0..1', nil, nil, entry] } + Array.new(3) { [:amp, 'aclip 0..12', nil, nil, entry] } + Array.new(2) { [:amp, 'env', nil, nil, entry] }
+    labels = inspect::Entries.labels(rows).map(&:label)
+    expect(labels.uniq.length).to eq(labels.length)
+    expect(labels).to include('aclip 0..1 max', 'aclip 0..1 22 max', 'aclip 0..12 max', 'aclip 0..12 2 max', 'env max', 'env2 max')
+  end
+
   it "lists an instrument's knobs, literals, defaults, and counts, each with a stable id, a range, and a short unique label", every_track: false do
     s, g, es = setup(:clean_reese)
     expect(es.map(&:kind).uniq).to contain_exactly(:declared, :written, :default, :structural)

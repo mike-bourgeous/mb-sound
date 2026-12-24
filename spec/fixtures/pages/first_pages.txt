@@ -212,7 +212,7 @@ foghorn source SOURCE: filter/glide/time | bend | filter/sine[1]/phase_mod/saw.a
 foghorn filter FILTER: cutoff | resonance | bands | width | swell | filter/cutoff/env/decay | filter/cutoff/env/sustain | filter/cutoff/env/release
 foghorn amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | release
 foghorn amp AMP: softclip[3]/threshold | drive | mix[2]/crossover[1].level | mix[2]/crossover.level | filter/cutoff/mix[1]/aftertouch.level | filter/cutoff/mix[1]/mod.level | softclip[3]/limit | filter/cutoff/aclip[1]/min
-foghorn mod MOD: rate | lfo/tone/frequency | depth | delay | from | - | - | -
+foghorn mod MOD: lfo/tone/frequency | depth | delay | from | - | - | - | -
 foghorn fx FX: bands/edge[0]/frequency | - | - | - | - | - | - | -
 fretless_bass source SOURCE: glide | sub | phase | saw_phase | sine_phase | - | - | -
 fretless_bass filter FILTER: cutoff | lp4/resonance | mwah | lp4/drive | lp4/cutoff/env/attack | lp4/cutoff/env/decay | lp4/cutoff/env/sustain | release
@@ -268,7 +268,7 @@ gong source SOURCE: decay | resonate/glide_time | resonate/beat | resonate/glide
 grain_pad source SOURCE: detune | spread | position | size | density | grains/pan_spread | - | -
 grain_pad amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
 growl_bass source SOURCE: growl | width | filter/glide/time | sub | filter/sine[1]/phase_mod/sine.amount | filter/sine/phase_mod/sine/phase_mod/mix/aclip.level | filter/sine/phase_mod/sine/phase_mod/mix/env.level | filter/sine/phase_mod/sine.amount
-growl_bass filter FILTER: cutoff | resonance | vowel | filter/formant/width | filter/sine/phase_mod/sine/phase_mod/env/attack | talk | filter/sine/phase_mod/sine/phase_mod/env/sustain | filter/sine/phase_mod/sine/phase_mod/env/release
+growl_bass filter FILTER: cutoff | filter/resonance | vowel | filter/formant/width | filter/sine/phase_mod/sine/phase_mod/env/attack | talk | filter/sine/phase_mod/sine/phase_mod/env/sustain | filter/sine/phase_mod/sine/phase_mod/env/release
 growl_bass amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | amp_env/release
 growl_bass amp AMP: filter/softclip[1]/threshold | drive | filter/mix[1]/sine[1].level | filter/mix[1]/sine.level | filter/mix/softclip.level | filter/mix/formant.level | filter/softclip[1]/limit | -
 hammered_dulcimer filter FILTER: tone | filter/quality | decay | width | beat | filter/cutoff/mix/keytrack.level | filter/cutoff/mix/velocity.level | resonate[2]/decay
@@ -354,7 +354,7 @@ membrane_thud fx FX: softclip/threshold | burst | mix/resonate.level | mix/filte
 neon_poly source SOURCE: pwm/width | sine/phase | pwm/phase | saw/phase | - | - | - | -
 neon_poly filter FILTER: cutoff | resonance | fenv | lp4/drive | attack | decay | lp4/cutoff/env/sustain | release
 neon_poly amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
-neon_poly mod MOD: drift/rate | rate | depth | lfo/tone/frequency | chorus | chorus/rate | delay | from
+neon_poly mod MOD: drift/rate | depth | lfo/tone/frequency | chorus | chorus/rate | delay | from | -
 neon_poly fx FX: filter/cutoff | filter/quality | - | - | - | - | - | -
 noise_bands filter FILTER: - | - | stretch | width | rolloff | flare | - | -
 noise_bands amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
@@ -587,7 +587,7 @@ window_rain filter FILTER: lp4/cutoff | lp4/resonance | lp4/drive | filter/cutof
 window_rain mod MOD: pan/position/drift/rate | - | - | - | - | - | - | -
 window_rain fx FX: variant | reverb/mix | ping_pong/time | ping_pong/feedback | ping_pong/wet | ping_pong/dry | ping_pong/spread | -
 wobble_bass source SOURCE: drive | filter/glide/time | sub | phase | saw_phase | sine_phase | - | -
-wobble_bass filter FILTER: cutoff | resonance | lp4/drive | width | depth | filter/cutoff/mix/aftertouch.level | filter/cutoff/mix/lfo.level | filter_cutoff
+wobble_bass filter FILTER: cutoff | resonance | lp4/drive | width | depth | filter/cutoff/mix/aftertouch.level | filter/cutoff/mix/lfo.level | filter/drive
 wobble_bass amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | amp_env/release
 wobble_bass amp AMP: softclip/threshold | softclip/limit | - | - | - | - | - | -
 wobble_bass mod MOD: rate | lfo_depth | delay | from | lfo_phase | - | - | -
