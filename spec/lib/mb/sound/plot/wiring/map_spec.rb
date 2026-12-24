@@ -55,6 +55,15 @@ RSpec.describe(MB::Sound::Plot::Wiring::Map) do
     expect(d.places[bass.index(:env)]).to be_nil
   end
 
+  it 'counts a gesture that never crosses zero as a modulator, however fast' do
+    gate = (30.hz.sine * 2).clip(0, 1)
+    snap = MB::Sound::Plot.wiring(110.hz.saw.softclip(0.5, 1) * gate)
+    expect(snap.parts.map(&:one_sided?).count(true)).to eq(1)
+    least = MB::Sound::Plot::Wiring::Layout.least(snap)
+    small = described_class.draw(snap, least[0] - 1, 40, less: true)
+    expect(text(small).join("\n")).to include('without modulators and mixing', 'softclip').and satisfy { |t| !t.match?(/clip 0/) }
+  end
+
   it 'spills a wave over full scale out of its box, with its level in the title' do
     loud = MB::Sound::Plot.wiring(110.hz.sine.at(10**(8.2 / 20)))
     d = described_class.draw(loud, 60, 20)

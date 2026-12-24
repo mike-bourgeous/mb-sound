@@ -23,6 +23,10 @@ module MB
         Part = Data.define(:title, :name, :kind, :rows, :wave, :input, :pitch, :slow, :curve, :read_back, :copies, :over, :full, :key) do
           def initialize(title:, name: title, kind: :scope, rows: [], wave: nil, input: nil, pitch: nil, slow: false, curve: nil,
                          read_back: nil, copies: [], over: nil, full: 1.0, key: nil) = super
+
+          # True for a wave that never crosses zero: a gate, a gesture, a
+          # level, rather than sound.
+          def one_sided? = !wave.nil? && wave.length > 0 && (wave.min >= 0 || wave.max <= 0)
         end
 
         # A cable from part +from+ into part +to+ (indexes): +row+ is the

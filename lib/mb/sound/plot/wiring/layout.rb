@@ -141,7 +141,7 @@ module MB
             return whole if whole || !less
 
             heard = snap.heard
-            shapers = heard.reject { |i| snap.parts[i].kind == :mix || snap.parts[i].slow } # (a trigger that starts it is a modulator too)
+            shapers = heard.reject { |i| snap.parts[i].then { |p| p.kind == :mix || p.slow || p.one_sided? } } # (a trigger or a gesture's arithmetic is a modulator too)
             [[heard, 'modulators'], [shapers, 'modulators and mixing']].each do |keep, words|
               next if keep.empty? || keep.length == snap.parts.length
 
