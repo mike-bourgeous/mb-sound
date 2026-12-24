@@ -15,7 +15,8 @@ module MB
       # which in the console's process stopped the sound (measured; graph_io.md,
       # Read back).  The console's part is a few milliseconds.  The file is
       # written before, whatever comes of it, and nothing is said of a set that
-      # comes back whole.  A later save ends a check still running.  Never in a
+      # comes back whole.  A later save of the same set ends a check still
+      # running; one of another set is checked after it.  Never in a
       # render, a script, or a take's replay.  Its process opens no device
       # (NoDevices): the set's synths and surfaces are the console's.
       module ReadBack
@@ -79,7 +80,7 @@ module MB
         end
 
         @console = false
-        @running = nil
+        @running = {}
         @told = {}
         @lock = Mutex.new
 
@@ -100,7 +101,10 @@ module MB
 
             held = Internal.yielding_to_render(session) { Session::Holdings.of(session, without: without) }
             check = Check.new(name, path, held, channels: session.channels)
-            @lock.synchronize { @running.tap { @running = check } }&.close
+            @lock.synchronize {
+              @running.delete_if { |_, c| c.done? }
+              @running[path].tap { @running[path] = check }
+            }&.close
             check.start
           rescue StandardError => e
             warn "#{name} is saved, but wasn't read back to check it: #{e.message.lines.first&.chomp}"
@@ -153,12 +157,16 @@ module MB
           def news(path, findings)
             @lock.synchronize do
               before = @told[path] || []
-              @told[path] = findings.map(&:text)
-              findings.reject { |f| before.include?(f.text) }
+              @told[path] = findings.map { |f| told_as(f) }
+              findings.reject { |f| before.include?(told_as(f)) }
             end
           end
 
           private
+
+          # What makes +finding+ the same one at the next save: not the number a
+          # ramp has come to by then.
+          def told_as(finding) = finding.text.sub(/( was on its way to \S+), and comes back .*/, '\1')
 
           # Ends this process (a check's) once it holds more than +bytes+, or
           # the machine has little left; short of that the system ends it
@@ -231,8 +239,11 @@ module MB
           end
         end
 
-        # A saved set being read back in a process of its own.
+        # A saved set being read back in a process of its own, one after another.
         class Check
+          TURN = Mutex.new
+          private_constant :TURN
+
           attr_reader :name, :findings
 
           def initialize(name, path, held, channels: 2, memory: MEMORY)
@@ -240,15 +251,18 @@ module MB
             @job = { path: path, held: held, channels: channels, memory: memory }
             @findings = nil
             @closed = false
+            @saved = stamp
           end
 
           def start
-            @thread = Thread.new { run }
+            @thread = Thread.new { TURN.synchronize { run unless over? } }
             @thread.name = 'MB::Sound::GraphIO::ReadBack'
             @thread.priority = -1
             ExitClose.register(self)
             self
           end
+
+          def done? = !@thread&.alive?
 
           # Waits for its end (specs).
           def wait(seconds = TIMEOUT) = @thread&.join(seconds)
@@ -261,6 +275,16 @@ module MB
           end
 
           private
+
+          # The file as it was saved: a save since then has a check of its own.
+          def stamp
+            st = File.stat(@job[:path])
+            [st.ino, st.mtime, st.size]
+          rescue SystemCallError
+            nil
+          end
+
+          def over? = @closed || stamp != @saved
 
           def run
             lib = File.expand_path('../../..', __dir__)
@@ -283,7 +307,7 @@ module MB
             w_in.write(JSON.generate(@job))
             w_in.close
             text = r_out.wait_readable(TIMEOUT) && r_out.read
-            return if @closed
+            return if over?
 
             raise 'it took too long' unless text
             raise 'its process ended early' if text.empty?
@@ -294,7 +318,7 @@ module MB
             @findings = back['findings'].map { |about, what, line| Finding.new(about: about, text: what, line: line) }
             say
           rescue StandardError => e
-            warn "#{@name} is saved, but wasn't read back to check it: #{e.message}" unless @closed
+            warn "#{@name} is saved, but wasn't read back to check it: #{e.message}" unless over?
           ensure
             [w_in, r_out].compact.each { |io| io.close unless io.closed? }
             @child&.kill(:KILL)
@@ -302,14 +326,13 @@ module MB
           end
 
           def say
-            return if @findings.empty? || @closed
-
             news = ReadBack.news(@job[:path], @findings)
             if news.empty?
-              return warn "#{@name} is saved; #{@findings.length == 1 ? '1 thing' : "#{@findings.length} things"} still won't come back, as said at the last save"
+              warn "#{@name} is saved, but the file still won't load, as said at an earlier save" if @findings.any? { |f| f.about == LOAD }
+              return
             end
             lines = news.first(SHOWN).map { |f| "  #{f}" }
-            more = @findings.length - lines.length
+            more = news.length - lines.length
             lines << "  and #{more} more" if more > 0
             lost = @findings.filter_map { |f| f.about if f.text.include?(' is lost: ') }.uniq
             but = @findings.any? { |f| f.about == LOAD } ? "the file won't load" : "loading it won't bring everything back"

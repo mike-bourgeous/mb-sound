@@ -295,7 +295,9 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       path = saved(s)
       said = -> { described_class.check(:gig, path, s).wait }
       expect(&said).to output(/\Agig is saved, but loading it won't bring everything back:\n  snapshot :one doesn't come back\n  .*take\.save/).to_stderr
-      expect(&said).to output(/\Agig is saved; 1 thing still won't come back, as said at the last save\n\z/).to_stderr
+      expect(&said).not_to output.to_stderr
+      run(s, 'snap :two')
+      expect(&said).to output(/everything back:\n  snapshot :two doesn't come back\n  It all/).to_stderr
     end
 
     # (five minutes of samples took the check 5 GB: their playback tables)
@@ -359,6 +361,7 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       expect { described_class.check(:gig, path, s).wait }.to output(
         /\Agig is saved, but the file won't load:\n  it doesn't load at all, for want of track :a\n  track :a is lost: .*\n  `save! :gig, set, without: :a` saves the rest so that it loads\.\n/
       ).to_stderr
+      expect { described_class.check(:gig, path, s).wait }.to output("gig is saved, but the file still won't load, as said at an earlier save\n").to_stderr
       run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement, without: :a) }
       expect { described_class.check(:gig, path, s, without: [:a]).wait }.not_to output.to_stderr
     end
@@ -372,6 +375,27 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       expect { [first, second].each(&:wait) }.to output(/\Agig is saved, but(?!.*gig is saved)/m).to_stderr
       expect(first.findings).to be_nil
       expect(second.findings.map(&:text)).to eq(["snapshot :one doesn't come back"])
+    end
+
+    it 'says nothing of a file written again since, and checks two sets saved one after the other' do
+      s = session(realtime: true)
+      run(s, 'track :a, 0.1.constant; snap :one')
+      stale = described_class.check(:gig, path = saved(s), s)
+      saved(s)
+      File.utime(Time.now + 1, Time.now + 1, path) # (two saves within 1 ms have one time)
+      one = described_class.check(:one, saved(s, 'one'), s)
+      two = described_class.check(:two, saved(s, 'two'), s)
+      expect { [stale, one, two].each(&:wait) }.to output(/\Aone is saved, but.*^two is saved, but/m).to_stderr
+      expect(stale.findings).to be_nil
+      expect(File.file?(path)).to eq(true)
+    end
+
+    it "doesn't take a ramp's number for news at the next save" do
+      at = ->(v) { [described_class::Finding.new(about: ':cut', text: ":cut was on its way to 3000.0, and comes back at #{v}")] }
+      path = tmp_path('ramp.mbg.rb')
+      expect(described_class.news(path, at.(922.86)).length).to eq(1)
+      expect(described_class.news(path, at.(1022.1))).to eq([])
+      expect(described_class.news(path, [described_class::Finding.new(about: ':cut', text: ':cut was on its way to 500.0, and comes back at 900.0')]).length).to eq(1)
     end
 
     it 'checks nothing in a script, a render, or where it is off' do
