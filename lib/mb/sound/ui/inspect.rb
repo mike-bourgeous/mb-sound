@@ -1399,7 +1399,7 @@ module MB
               when Length::Samples then [v.value, 'samples']
               else [v.is_a?(Integer) ? v : v.to_f, nil]
               end
-            h[name] = GraphNode::Traversable::ParamValue.new(value: num, type: :control, unit: unit&.freeze, range: nil, label: nil, detail: LITERAL)
+            h[name] = GraphNode::Traversable::ParamValue.new(value: num, type: :control, unit: Internal.plain_copy(unit), range: nil, label: nil, detail: LITERAL)
           }
         rescue StandardError
           {}
@@ -1496,7 +1496,7 @@ module MB
         end
 
         def label_of(node)
-          return node.graph_node_name.to_s.freeze if node.respond_to?(:named?) && node.named?
+          return Internal.plain_copy(node.graph_node_name.to_s) if node.respond_to?(:named?) && node.named?
           d = node.respond_to?(:preview_data) ? (node.preview_data rescue nil) : nil
           return d[:filter_type].to_s.freeze if d.is_a?(Hash) && d[:filter_type]
           return d[:mode].to_s.freeze if d.is_a?(Hash) && d[:mode]

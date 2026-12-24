@@ -222,7 +222,7 @@ module MB
             end
             # (a node named without a name, a chorus's multitap, falls through:
             # an empty title was a row Up and Down landed on with nothing drawn)
-            return n.graph_node_name.to_s if n.respond_to?(:named?) && n.named? && !n.graph_node_name.to_s.empty?
+            return Internal.plain_copy(n.graph_node_name.to_s) if n.respond_to?(:named?) && n.named? && !n.graph_node_name.to_s.empty?
             d = preview(n)
             return d[:filter_type].to_s if d.is_a?(Hash) && d[:filter_type]
             return d[:mode].to_s if d.is_a?(Hash) && d[:mode]

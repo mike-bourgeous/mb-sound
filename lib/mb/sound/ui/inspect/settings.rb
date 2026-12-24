@@ -258,7 +258,7 @@ module MB
             # row whose node no call of that word made (a ping-pong's width).
             def label(n, shown, label)
               s = shown&.section or return label
-              Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : s.graph_node_name.to_s.dup.freeze
+              Classify.call_name(n).to_s == s.word.to_s || (n.respond_to?(:named?) && n.named?) ? label : Internal.plain_copy(s.graph_node_name.to_s)
             end
 
             # { name => knob } of the numbers the code gave node +n+ that are

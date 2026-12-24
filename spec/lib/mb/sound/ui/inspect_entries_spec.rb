@@ -150,6 +150,18 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(s.knob_named(:phase)).to be_nil # (no knob :phase was made to follow)
   end
 
+  # (draw-freeze-1: an instrument's node names come from its document, and
+  # lead to what plays)
+  it "reaches nothing live through an instrument's node names" do
+    s, g, = setup(:init, clip: MB::Sound.seq(MB::Sound::A1).n1.loop)
+    info = g.call(s, { track: :x })
+    expect(info.nodes.map(&:label)).to include('osc1', 'filter')
+    texts = info.nodes.flat_map { |n| [n.label, n.what, *n.dest, n.params.name, *n.params.values.values.flat_map { |v| [v.unit, v.label, v.detail] }] }.grep(String)
+    expect(texts.reject { |x| Ractor.shareable?(x) }).to eq([])
+    expect(Ractor.shareable?(info.slots)).to eq(true)
+    expect(s.transport).not_to be_frozen
+  end
+
   # (draw-freeze-1: a length knows what it was read from, and the frozen
   # copy of its range froze that oscillator)
   it 'freezes no oscillator a delay time was read from' do

@@ -206,7 +206,7 @@ module MB
         # One #param_info entry for value +v+ (frozen).
         def self.describe_param(v, range = nil)
           range = Internal.plain_copy(range)
-          v = what_it_reads(v)
+          v = what_it_reads(v) # (a node shared through a Tee: the node itself)
           case v
           when Numeric
             ParamValue.new(value: v, type: :control, unit: nil, range: range, label: nil, detail: nil)
