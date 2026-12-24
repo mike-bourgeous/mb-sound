@@ -120,7 +120,7 @@ module MB
         def params
           sources.each_with_object({}) do |(name, src), h|
             next unless port_role(name) == :param && !Traversable.owner_edge?(self, src)
-            src = GraphNode.climb_tee_tree(src)
+            src = Traversable.what_it_reads(src)
             h[name] = src.is_a?(Constant) ? src.constant : src
           end
         end
@@ -188,10 +188,25 @@ module MB
           end
         end
 
+        # The node a parameter reads, for showing it: past Tees, and past a
+        # builder's setting or a number worked out from a knob (live knobs
+        # M5) to the knob, number, or signal behind it.
+        def self.what_it_reads(v)
+          4.times do
+            v = GraphNode.climb_tee_tree(v)
+            v = case v
+                when BuilderSection::Setting then v.declared_value
+                when FromHeld then v.reads || (return v)
+                else return v
+                end
+          end
+          v
+        end
+
         # One #param_info entry for value +v+ (frozen).
         def self.describe_param(v, range = nil)
           range = Internal.plain_copy(range)
-          v = GraphNode.climb_tee_tree(v) # a node shared through a Tee: the node itself
+          v = what_it_reads(v) # (a node shared through a Tee: the node itself)
           case v
           when Numeric
             ParamValue.new(value: v, type: :control, unit: nil, range: range, label: nil, detail: nil)

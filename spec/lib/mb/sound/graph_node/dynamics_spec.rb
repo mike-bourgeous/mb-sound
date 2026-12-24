@@ -282,6 +282,7 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics, :aggregate_failures) do
       expect { sig.compress(threshold: 0) }.to raise_error(ArgumentError, /threshold: 0 is a linear gain of zero \(-inf dB\); for 0 dB write 0\.db/)
       expect { sig.compress(makeup: 0) }.to raise_error(ArgumentError, /makeup: 0/)
       expect { sig.limit(ceiling: 0) }.to raise_error(ArgumentError, /ceiling: 0/)
+      expect { sig.limit(release: nil) }.to raise_error(ArgumentError, /length of time/) # (as it is built, not as it plays)
       expect { sig.compand(0 => 0.5) }.to raise_error(ArgumentError, /compand point input: 0/)
 
       gate = render(sig.noise_gate(threshold: 0.9, range: 0, ratio: 1000, knee: 0, attack: 0, release: 0, hold: 0), 4)[0]

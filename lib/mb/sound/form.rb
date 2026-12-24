@@ -78,6 +78,10 @@ module MB
         knob_names = (session.control_names + Arrangement::KEY_VALUES + Arrangement::TEMPO_VALUES).uniq
         knobs = options.slice(*(unknown & knob_names))
         unknown -= knob_names
+        # (another name of a cell: no knob's own name)
+        cells = unknown.select { |k| k.is_a?(Symbol) && session.cell_at(k) }
+        knobs = knobs.merge(options.slice(*cells))
+        unknown -= cells
         raise ArgumentError, Arrangement.bpm_value_message(name, options[:bpm]) if unknown.include?(:bpm)
         unless unknown.empty?
           # (a track's knob it doesn't have: the track's own knobs suggested)

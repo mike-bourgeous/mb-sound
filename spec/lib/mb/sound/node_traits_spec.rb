@@ -170,6 +170,8 @@ RSpec.describe(MB::Sound::NodeTraits, :aggregate_failures) do
       expect(described_class.blocks_sleep?(100.hz.saw.decimate(3000, jitter: 0.3))).to eq(true)
       expect(described_class.of(MB::Sound.dust(10)).catch_up).to eq(:catch_up_draws)
       expect(described_class.catching_up([noise, 100.hz.saw])).to eq([[noise, :catch_up_noise]])
+      limited = 100.hz.saw.limit
+      expect(described_class.catching_up([limited])).to eq([[limited, :slept]])
     end
 
     it 'checks declarations' do

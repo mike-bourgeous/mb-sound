@@ -73,6 +73,28 @@ module MB
         # rebuilt voice of the same instrument: #carry_adopt)
         node_traits memory: :short, idle_check: :idle?, random: :events, carry: :adopt
 
+        # (what the kernel reads at a note or a choke; the sound's own tune,
+        # level, and ends are its Instrument's and Sample's)
+        include Declared
+        param :start, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :note, deliver: true, description: 'Where in the sound notes start (0..1)',
+          read: -> { @start }, write: ->(v) { @start = v.is_a?(Numeric) ? v.to_f : Held.source(v, @sample_rate) }
+        param :declick, -> { (0..2000).at(Sampler::DECLICK) }, role: :time, deliver: true, description: 'Samples a new note fades the last one over',
+          write: ->(v) { @declick = v.round; @config = nil }
+        param :choke_time, -> { (0.0005.seconds..1.0.seconds).at(MB::Sound::Envelope::CHOKE_TIME.seconds) }, role: :time, deliver: true, description: 'Time a choked note takes to end',
+          read: -> { @choke && @choke_time }, write: ->(v) { @choke_time = v.to_f; @config = nil }
+        option :choke_fade, [true, false], role: :shape, description: 'A choked note fades instead of ringing until it is cut',
+          read: -> { @choke && @choke_fade }, write: ->(v) { @choke_fade = v; @config = nil }
+        # (more pitch, or another way to read the sound, needs its levels
+        # built)
+        param :transpose, -> { (-48.0..48.0).at(0.0) }, role: :pitch, tier: :swap, description: 'Semitones', read: -> { nil }
+        option :interpolation, -> { MB::Sound::Wavetable::INTERPOLATIONS.keys }, role: :tone, tier: :swap, description: 'How samples are read between points'
+        param :taps, -> { (4..64).at(16) }, role: :tone, tier: :swap, description: 'Taps of the sinc read', read: -> { nil }
+        option :mips, [:default, true, false, :raw], role: :tone, tier: :swap, description: 'Whether high notes read band-limited copies'
+        exempt :trigger, :number, :freq, :gate, :shift, :choke, "a note's signals"
+        exempt :instrument, :channel, 'what is played, not a number'
+        exempt :once, :resume, :reach, 'how the library wires it, not a setting'
+        exempt :seed, 'a new seed is a new take'
+
         # The instrument played.
         attr_reader :instrument
 

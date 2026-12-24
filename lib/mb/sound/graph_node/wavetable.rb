@@ -23,6 +23,17 @@ module MB
         # (its interpolation state: #carry_adopt; the phase is its input's)
         node_traits memory: :short, carry: :adopt
 
+        include Declared
+        param :scan, -> { (0.0..1.0).at(0.0) }, role: :shape, description: 'Scan position (0 the first frame, 1 the last)',
+          write: ->(n) { @scan = Held.source(n, @sample_rate) }
+        option :scan_wrap, [false, true], role: :shape, description: 'Scan past the last frame into the first',
+          write: ->(v) { @scan_wrap = v }
+        option :wrap, -> { WRAP_MODES }, role: :shape, description: 'What a phase outside 0..1 reads',
+          read: -> { @wrap.is_a?(Symbol) ? @wrap : nil }, write: ->(m) { @wrap = m }
+        option :interpolation, -> { MB::Sound::Wavetable::INTERPOLATIONS.keys }, role: :tone, tier: :swap, description: 'How samples are read between points'
+        exempt :phase, :increment, 'what is shaped: signals'
+        exempt :table, 'data, not a number'
+
         # Valid values for the constructor's +:wrap+ parameter (see
         # MB::Sound::Wavetable::WRAP_MODES).
         WRAP_MODES = MB::Sound::Wavetable::WRAP_MODES
@@ -136,10 +147,10 @@ module MB
 
           scan = @scan
           if scan.respond_to?(:sample)
-            scan = scan.sample(count)
-            return nil if scan.nil? || scan.empty?
+            scan = Held.read(scan, count)
+            return nil if scan.nil? || (!scan.is_a?(Numeric) && scan.empty?)
 
-            scan = MB::M.zpad(scan, count) if scan.length < count
+            scan = MB::M.zpad(scan, count) if !scan.is_a?(Numeric) && scan.length < count
           end
 
           buf_class = @table.complex? ? Numo::SComplex : Numo::SFloat

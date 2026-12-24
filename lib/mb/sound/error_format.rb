@@ -172,7 +172,9 @@ module MB
         'captures (the clips capture and rec made: captures[:lead_2], to play with bg :name, captures[:lead_2]), ' \
           'tracks (each track and its clip), or ui.show :clips (the clip matrix)'
       }
-      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, clips: CLIPS }.freeze
+      # (his take of 2026-12-23: `cables`, with two links on)
+      CABLES = ->(*) { 'wires (what `wire` made: streams into tracks, cables on parameters), or links (knobs that follow one another)' }
+      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, clips: CLIPS, cables: CABLES }.freeze
 
       # The word guess for console word +name+ (WORD_GUESSES, then
       # Help::Opposites' un- words), or nil.

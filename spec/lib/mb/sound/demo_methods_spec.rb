@@ -134,9 +134,10 @@ RSpec.describe(MB::Sound::DemoMethods) do
   # realtime Session): every demo loaded and started as the console does
   # it (live mode, a realtime Session on a virtual clock, the warm-up and
   # its rehearsal), then launched scene by scene, warns of nothing.  The
-  # slow tier plays the first 8 bars and lands each scene as the console
-  # does (quantized, 1.25 bars each); the everyday run plays 2 bars and
-  # goes to each scene now for a quarter bar.
+  # slow tier plays the first 8 bars of one of them (SweepSample; rake
+  # spec:sweeps of each) and lands each scene as the console does
+  # (quantized, 1.25 bars each); the others, and the everyday run, play 2
+  # bars and go to each scene now for a quarter bar.
   describe 'every demo, started as the console starts it' do
     before { allow(MB::Sound::JIT).to receive(:compiling?).and_return(true) } # (the rehearsal runs only with YJIT)
 
@@ -185,14 +186,15 @@ RSpec.describe(MB::Sound::DemoMethods) do
       end
     end
 
+    long = SweepSample.take(MB::Sound::DemoMethods::DEMOS.keys, 1)
     MB::Sound::DemoMethods::DEMOS.each_key do |name|
-      it "starts #{name.inspect} and launches each of its scenes with no error or warning",
+      it "starts #{name.inspect} and launches each of its scenes with no error or warning", :swept,
         render_budget: { seconds: 100, reason: 'the slow tier counted 41-67 s per demo, above the timeline it plays (the warm-up sandboxes, likely; 2026-11-22)' },
         check_skip: 'a live session warns when processing passes its period ("Audio processing is busy"); check mode runs every kernel twice' do
         out = MB::Sound::NullOutput.new(channels: 2, sleep: :virtual, buffer_size: 800)
         @live = MB::Sound::Session.new(output: out, realtime: true, channels: 2, buffer_size: 800, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
         MB::Sound.live = true
-        slow = !slow_tier([true], keep: 0).empty?
+        slow = (SPEC_SLOW || SweepSample::WHOLE) && long.include?(name)
         bars = slow ? 8 : 2
         status = nil
         expect {

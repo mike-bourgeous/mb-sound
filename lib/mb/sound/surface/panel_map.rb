@@ -64,7 +64,7 @@ module MB
           cell = ((width - NAME - (side ? SIDE : 0)) / 8).clamp(MIN_CELL, CELL)
           cols = mapper.columns.to_h { |n, f, e| [n, [f, e]] }
           texts = mapper.texts
-          eight = mapper.page&.eight
+          eight = !mapper.focus.tracks? # (column 8 the page's, not the master's)
           knobs = mapper.respond_to?(:column_knobs) ? mapper.column_knobs.to_h { |n, f, e| [n, [f, e]] } : {}
           flabels = labels((1..8).map { |n| cols[n]&.first }, cell - 1, (1..8).map { |n| knobs[n]&.first })
           elabels = labels((1..8).map { |n| cols[n]&.last }, cell - 1, (1..8).map { |n| knobs[n]&.last })
@@ -117,9 +117,13 @@ module MB
           # surface-friction-3)
           keys = mapper.respond_to?(:keys_note) ? mapper.keys_note : nil
           out << [[keys, :dim]] if keys
-          shifted = mapper.focus.pages[4]
-          mod = !mapper.focus.tracks? && mapper.respond_to?(:mod?) ? "SHIFT + page key 3: MOD (live cables)#{'  ' if shifted}" : ''
-          out << [["#{mod}#{"SHIFT + page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}" if shifted}", :dim]] if shifted || !mod.empty?
+          unless mapper.focus.tracks?
+            shifted = mapper.focus.pages[4]
+            out << [['hold a page key: its pages on the two rows (tap the lit one: the next)', :dim]]
+            out << [["SHIFT + fader 8: the listening level#{" (#{mapper.level_text})" if mapper.level_text}  lower row 8: motors  page key 3: MOD (live cables)" \
+                     "#{"  page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}" if shifted}", :dim]]
+          end
+          out.concat(mapper.keyboard_lines.map { |l| [[l, :dim]] }) if mapper.respond_to?(:keyboard_lines)
           out
         end
 

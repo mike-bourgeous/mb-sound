@@ -180,7 +180,7 @@ A generator such as the chord pad starts one chord per cycle, so an `:alternate`
 ### Clip synth voices
 
 - Without `voices:`, `Clip#synth` uses `Clip#default_voices`: the clip's polyphony (`Clip#polyphony`, private: the most notes at once, baked echoes and chords counted, a loop's notes ringing past its end over the next cycle's), at least `MIN_DEFAULT_VOICES` (2, since one voice cuts a line's releases with its next note) and at most `DEFAULT_VOICES` (8, `Stream#synth`'s default); clips with variations (generators, varying humanize or bakes) get 8.  So a strummed five-note chord pad doesn't steal its own notes.
-- An armed track's live input (`LiveClip#synth`, the clip its patch gets while armed) defaults to 8, as `Stream#synth` ("8, like streams"), so a chord played on the keyboard doesn't steal its own notes.
+- On a track, the keys bring it up to 8 from the first one played (`Allocator#reserve`; arrangement.md, One synth per track), as `Stream#synth` has ("8, like streams"), so a chord played on the keyboard doesn't steal its own notes.
 
 ### Moving parameters in clip operations
 

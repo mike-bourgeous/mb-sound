@@ -146,6 +146,8 @@ steps, a source of rhythms from all over the world:
 bg :perc, tr808(grid(16, cowbell: euclid(5, 16), rim: euclid(3, 8)).loop).at(-24.db)
 ```
 
+A rhythm can open a filter or chop a pad as well (chapter 11).
+
 ## Your own drum kit
 
 `kit` builds drums from pieces: a body that falls in pitch, clicks,

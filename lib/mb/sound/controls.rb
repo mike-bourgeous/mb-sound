@@ -13,3 +13,4 @@ end
 require_relative 'controls/address'
 require_relative 'controls/profile'
 require_relative 'controls/layer'
+require_relative 'controls/columns'

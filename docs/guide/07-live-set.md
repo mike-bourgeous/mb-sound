@@ -119,8 +119,14 @@ turn :cut, 3000, over: 2.bars
 - A library instrument's settings are knobs already:
   `turn :"bass/cutoff", 400`.
 - `knobs` lists them all.  `snap :bright` saves every knob's position,
-  `recall :bright, over: 4.bars` goes back to it.
+  `recall :bright, over: 4.bars` goes back to it.  `snap :"bass/lp4",
+  :bright` saves one section alone.
+- `link :open, "bass/cutoff" => 200.hz..4000.hz` makes one knob that moves
+  others across their own ranges.
 - `learn :cut` connects the next MIDI controller you move to the knob.
+
+Chapter 11 is all about knobs: faders, slow waves and the mod wheel on
+them, one that moves many, and finding your way back.
 
 ## Muting, soloing, and levels
 

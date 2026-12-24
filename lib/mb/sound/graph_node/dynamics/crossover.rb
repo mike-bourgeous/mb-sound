@@ -43,7 +43,7 @@ module MB
           class Band
             include GraphNode
             include GraphNode::NodeOutput
-            node_traits memory: :none
+            node_traits memory: :none, slept: :slept
 
             # The band index (0 lowest).
             attr_reader :index
@@ -57,6 +57,9 @@ module MB
             def sample(count)
               @owner.sample_internal(count, @index)
             end
+
+            # (see Dynamics::Output#slept)
+            def slept(_frames) = @owner.forget_played
 
             def sample_rate
               @owner.sample_rate
@@ -100,7 +103,7 @@ module MB
           def initialize(input, frequencies, order: 4)
             raise ArgumentError, "Crossover input must be a graph node (got #{input.class})" unless input.respond_to?(:sample)
             raise ArgumentError, "Linkwitz-Riley order must be one of #{ORDERS.keys.join(', ')} (got #{order.inspect})" unless ORDERS.include?(order)
-            freqs = frequencies.map { |f| f.is_a?(MB::Sound::Pitch) ? f.oscillator_frequency.to_f : f }
+            freqs = frequencies.map { |f| Crossover.hz(f) }
             unless !freqs.empty? && freqs.all? { |f| f.is_a?(Numeric) && f > 0 }
               raise ArgumentError, "Crossover frequencies must be positive numbers or Pitches (got #{frequencies.inspect})"
             end
@@ -114,6 +117,8 @@ module MB
             @frame = nil
             @buffer_sets = nil # (Dynamics::Framed.next_buffers)
             @buffer_index = nil
+            @from = nil # (the program played last, while the next block glides from it)
+            @playing = false
             build
 
             super(Array.new(@frequencies.length + 1) { |i| Band.new(owner: self, index: i) })
@@ -123,6 +128,37 @@ module MB
           # for 0 Hz and Nyquist).
           def band_edges(index)
             [index > 0 ? @frequencies[index - 1] : nil, @frequencies[index]]
+          end
+
+          # +f+ (a number or a Pitch, a note at its frequency now) in Hz.
+          def self.hz(f)
+            return f unless f.is_a?(MB::Sound::Pitch)
+            hz = f.oscillator_frequency
+            hz.is_a?(Numeric) ? hz.to_f : f.frequency
+          end
+
+          # The edges that +frequencies+ (Hz) give in any order: the lowest
+          # is the first, each below Nyquist at +rate+.  So edges turned past
+          # each other sound the same whichever moved first, and one that
+          # passes another takes its place.
+          def self.edges(frequencies, rate) = frequencies.map { |f| f < rate / 2 ? f.to_f : rate * 0.49 }.sort
+
+          # (After a sleep there is nothing to glide from: Dynamics::Output#slept.)
+          def forget_played
+            @from = nil
+            @playing = false
+          end
+
+          # Moves the edges to +frequencies+ (as many; .edges) from the next
+          # block on, the filters keeping their states and gliding there over it.
+          def retune(frequencies)
+            raise ArgumentError, "Crossover: needs #{@frequencies.length} frequencies (got #{frequencies.length})" unless frequencies.length == @frequencies.length
+            edges = Crossover.edges(frequencies, @sample_rate)
+            return if edges == @frequencies
+            @frequencies = edges.freeze
+            before = @program
+            build(keep_state: true)
+            @from = before if @playing && @from.nil? && before.length == @program.length
           end
 
           # Changes the sample rate (recomputing the filters; states kept).
@@ -171,7 +207,9 @@ module MB
               else
                 n = data.length
                 outs = Dynamics::Framed.next_buffers(self, @frequencies.length + 1, n)
-                Kernels.crossover(outs, data, @program, @band_regs, @state, @registers)
+                Kernels.crossover(outs, data, @program, @band_regs, @state, @registers, @from)
+                @from = nil
+                @playing = true
                 @frame = outs
               end
             end
@@ -186,15 +224,25 @@ module MB
           end
 
           # The exact Ruby mirror of FastDynamics.crossover.
-          def self.process_ruby(outs, input, program, bands, state, registers)
+          def self.process_ruby(outs, input, program, bands, state, registers, from = nil)
             n = outs[0].length
             rows = program.to_a.each_slice(9).to_a
             x = Dynamics.signal_values(input, n)
             reg = Array.new(registers, 0.0)
+            if from && n > 0
+              g = from.to_a.each_slice(9).map { |row| row[5] / row[4] }
+              step = rows.each_with_index.map { |row, r| ((row[5] / row[4]) / g[r])**(1.0 / n) }
+            end
             n.times do |i|
               reg[0] = x.is_a?(Array) ? x[i] : x
               rows.each_with_index do |row, r|
                 src, d1, d2, kind, a1, a2, a3, k, sign = row
+                if g
+                  g[r] *= step[r]
+                  a1 = 1.0 / (1.0 + g[r] * (g[r] + k))
+                  a2 = g[r] * a1
+                  a3 = g[r] * a2
+                end
                 s0 = state[r * 2]
                 s1 = state[r * 2 + 1]
                 v0 = reg[src.to_i]

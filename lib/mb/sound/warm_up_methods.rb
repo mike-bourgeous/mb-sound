@@ -140,20 +140,14 @@ module MB
         warm_up_live_output
         warm_up_cables if cables && ENV['MB_SOUND_WARM_CABLES'] != '0'
         warm_up_carries if cables
+        warm_up_changes(buffer) if cables
 
         if midi
           warm_up_notes(calls: [calls, 60].min, buffer: buffer)
           # The voices' own Ruby too, which planned lanes run only when
           # their plans change (a note stream's end runs every lane unfused:
           # cold, YJIT compiled it in that buffer, 50-120 ms for fm_bass)
-          if Plan.enabled
-            begin
-              Plan.enabled = false
-              warm_up_notes(calls: [calls, 60].min, buffer: buffer)
-            ensure
-              Plan.enabled = true
-            end
-          end
+          with_plans_off { warm_up_notes(calls: [calls, 60].min, buffer: buffer) } if Plan.enabled
         end
 
         Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
@@ -286,8 +280,50 @@ module MB
       # unwired too (its writer's own nodes; finding 13).  +buffer+: the
       # console's default (the :default latency profile's).
       def warm_up_cables(buffer = 256)
-        keeping_random_state { run_cable_warm_up(buffer) }
+        keeping_random_state {
+          run_cable_warm_up(buffer)
+          run_keys_warm_up(buffer) if Arrangement::OneSynth::ONE_SYNTH
+        }
       end
+
+      # The keys moving between two playing tracks and one that rests, with
+      # notes held through the moves, so YJIT has compiled arm, disarm, and
+      # the merge of keys and clip (Session::Hands) before the first move:
+      # cold, a second `arm` made a 28 ms gap at :low.
+      def run_keys_warm_up(buffer)
+        s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: buffer), channels: 2, buffer_size: buffer,
+                        transport: Sequence::Transport.new)
+        vin = MIDI::VirtualInput.new
+        s.midi_in.input = MIDI::Stream.new(MIDI::LiveSource.new(vin))
+        quiet = ->(&b) { Take.active ? Take.discarding(&b) : b.call }
+        quiet.call do
+          Session.with_context(session: s) do
+            GraphNode::Recipe.quietly do
+              names = { warm_a: 2, warm_b: 1, warm_c: 2 }
+              names.each { |n, v| track(n) { |c| c.synth(voices: v) { |x| x.gate * x.number } } }
+              bg(:warm_a, seq(Note.new(60), Note.new(64), key: nil).n16.loop, on: :now)
+              bg(:warm_b, seq(Note.new(36), Note.new(40), key: nil).n16.loop, on: :now)
+              names = names.keys
+              KEYS_WARM_UP_MOVES.times do |i|
+                arm(names[i % 3])
+                note = 60 + i % 5
+                vin.note_on(note, 0.7)
+                2.times { s.process_buffer(buffer) }
+                disarm(names[i % 3])
+                s.process_buffer(buffer)
+                vin.note_off(note)
+                2.times { s.process_buffer(buffer) }
+              end
+            end
+          end
+        end
+        nil
+      ensure
+        s&.close
+      end
+
+      # Moves in #run_keys_warm_up: enough calls for YJIT to compile the path.
+      KEYS_WARM_UP_MOVES = 40
 
       # (see #warm_up_cables)
       def run_cable_warm_up(buffer)
@@ -354,6 +390,67 @@ module MB
         end
         nil
       end
+
+      # What an evening's first changes ran that the steps above don't
+      # (dropouts-real-1, from the maintainer's 45 dropouts of 2026-12-22):
+      # voices unfused, as they play while a new plan is made for them (the
+      # first instrument put on an armed track compiled 730 blocks of the
+      # voices' own Ruby in one buffer, 35 ms on the Mac container), new
+      # clips on a playing track (a generator over a clip: 25 ms), and
+      # cables to voices that sleep.  About 0.9 s of CPU there.  (+midi:+
+      # runs its voices unfused itself.)
+      def warm_up_changes(buffer = 256)
+        with_plans_off { warm_up_notes(calls: 60, buffer: buffer) }
+        keeping_random_state { run_change_warm_up(buffer) }
+      end
+
+      # Runs the block with plans off (before anything plays: the switch is
+      # the process's).
+      def with_plans_off
+        was = Plan.enabled
+        Plan.enabled = false
+        yield
+      ensure
+        Plan.enabled = was
+      end
+
+      # (see #warm_up_changes)
+      def run_change_warm_up(buffer)
+        s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: buffer), channels: 2, buffer_size: buffer,
+                        transport: Sequence::Transport.new)
+        quiet = ->(&b) { Take.active ? Take.discarding(&b) : b.call }
+        quiet.call do
+          Session.with_context(session: s) do
+            GraphNode::Recipe.quietly do
+              clip = seq(Note.new(48), Note.new(51), nil, Note.new(55), key: nil).n16.loop
+              track(:warm_line, clip, L.inst.acid)
+              bg(:warm_line, on: :now)
+              play = ->(n) { n.times { s.process_buffer(buffer) } }
+              play.(20)
+              CHANGE_ROUNDS.times do
+                [
+                  -> { bg(:warm_line, L.gen.dorian_melody, on: :now) },
+                  -> { wire(:"warm_line/drive", :aftertouch, 2) },
+                  -> { wire(:"warm_line/drive", :velocity, 1) },
+                  -> { bg(:warm_line, clip, on: :now) },
+                  -> { unwire(:"warm_line/drive/aftertouch") },
+                  -> { unwire(:"warm_line/drive/velocity") },
+                ].each do |step|
+                  step.call
+                  play.(4)
+                end
+              end
+            end
+          end
+        end
+        nil
+      ensure
+        s&.close
+      end
+
+      # Rounds of #warm_up_changes' changes (two of each kind a round, past
+      # MB::Sound::JIT's call threshold).
+      CHANGE_ROUNDS = 3
 
       # The MIDI path: a LiveSource on a fake input (live MIDI timing), a
       # Synth whose Notes voices use the common helpers (key-synced tones,

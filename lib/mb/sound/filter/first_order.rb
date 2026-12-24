@@ -12,9 +12,30 @@ module MB
           :highpass,
           :lowpass1p,
           :highpass1p,
-        ]
+        ].freeze
 
         attr_reader :filter_type, :sample_rate, :center_frequency
+
+        # Declared parameters (live knobs M5; read and written on the
+        # SampleWrapper around it, as Filter::SVF's are), once a block.
+        extend GraphNode::Declared::ClassMethods
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, deliver: true, place: { nil => nil }, description: 'Cutoff frequency',
+          read: -> { @base_filter.center_frequency }, write: ->(v) { @base_filter.center_frequency = v }
+        option :filter_type, -> { FILTER_TYPES }, role: :tone, place: { nil => nil }, description: 'What the filter passes (1p: one pole and no zero)',
+          read: -> { @base_filter.filter_type }, write: ->(t) { @base_filter.filter_type = t }
+        exempt :f_samp, 'wiring'
+        exempt :f_center, 'another name of the cutoff'
+        exempt :response, "Filter::SVF's: this filter has one design a type"
+
+        # Another cutoff in Hz, or type, from the next block on, keeping the
+        # state.
+        def center_frequency=(hz)
+          set_parameters(@filter_type, @sample_rate, [hz, 0.499 * @sample_rate].min) unless hz == @center_frequency
+        end
+
+        def filter_type=(type)
+          set_parameters(type, @sample_rate, @center_frequency)
+        end
 
         # Initializes a first-order filter (one pole, maybe one zero) where
         # +filter_type+ is one of the symbols in FILTER_TYPES above.

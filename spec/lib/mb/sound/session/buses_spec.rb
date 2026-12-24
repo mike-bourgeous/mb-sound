@@ -64,7 +64,7 @@ RSpec.describe(MB::Sound::Session::Buses) do
       session.bus(:a) { |sig| sig }
       session.bus(:b, to: :a) { |sig| sig }
       expect { session.bus(:a, to: :b) { |sig| sig } }.to raise_error(ArgumentError, /loop/)
-      expect(bus_struct(:a).to).to be_nil
+      expect(session.send(:bus_out, :a)).to be_nil
     end
 
     it 'refuses unknown buses with suggestions' do

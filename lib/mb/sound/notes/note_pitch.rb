@@ -171,8 +171,11 @@ module MB
         # Returns a NotePitch that glides between notes (portamento) over
         # +time+ (seconds or a length, e.g. `50.ms`; a node of seconds; or
         # :gm for CC 5 time with CC 65 on/off and CC 84), in the pitch
-        # domain.  With +legato: true+ only legato notes glide; otherwise
-        # every note after the first does.  +from:+ (a Pitch or note number)
+        # domain.  Every note after the first glides; with +legato: true+
+        # only those that overlap the last (or are slid), with
+        # +legato: :touching+ also those that start as it ends.  Each glide
+        # has its own, so one oscillator can glide where another jumps.
+        # +from:+ (a Pitch or note number)
         # is where the pitch starts, so the first note glides from it too.
         # An Interval +from:+ is relative to the first note (e.g. `-1.oct`).
         # +overshoot:+ passes the target by that fraction of the glide's
@@ -196,6 +199,7 @@ module MB
         #
         #     play v.hz.glide(80.ms).saw * v.amp_env
         #     play v.hz.glide(:gm, legato: true).saw * v.amp_env.legato
+        #     play (v.hz.glide(80.ms, legato: :touching).saw + v.hz.saw) * v.amp_env  # only one of them slides
         #     play v.hz.glide(100.ms, from: 440.hz).saw * v.amp_env
         #     play v.hz.glide(300.ms, overshoot: 0.1).saw * v.amp_env
         #     play v.hz.glide(400.ms, shape: :squiggle).saw * v.amp_env
@@ -210,7 +214,7 @@ module MB
           overshoot = per_copy(overshoot)
           shape = per_copy(shape)
           cycles = per_copy(cycles)
-          settings = [time, !!legato]
+          settings = [time, Glide.legato(legato)]
           if shape.nil? && cycles.nil?
             overshoot ||= 0
             settings << from unless from.nil? && overshoot == 0

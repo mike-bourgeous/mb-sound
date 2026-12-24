@@ -56,6 +56,11 @@ module MB
     #   whatever they drive) on by that many frames, as if it had rendered
     #   them with its inputs holding the values they last had: a sleeper
     #   calls it for the frames it slept (NodeTraits.catch_up).
+    # - +slept+: the name of a method taking a frame count that tells the node
+    #   it was not rendered for that many (nil: it needn't know).  A sleeper
+    #   calls it with the catch-ups, before it renders again: what a node
+    #   ramps from the block before (a turned makeup, ceiling, or crossover)
+    #   is a sleep old then, and the next note starts where the hand is.
     # - +wiring+: true for fan-out wiring the plan layer sees through (Tees
     #   and their branches), which Synth#lane_fusable? skips.
     # - +carry+: how Session::Carry moves the node's state into a rebuilt
@@ -81,7 +86,7 @@ module MB
       MEMORY = %i[none short long].freeze
       TIMELINE = [false, true, :events].freeze
       CARRY = %i[none snapshot own adopt fresh].freeze
-      KEYS = %i[memory timeline idle_check random wiring carry fresh].freeze
+      KEYS = %i[memory timeline idle_check random slept wiring carry fresh].freeze
 
       # The +random+ values that aren't catch-up method names.
       RANDOM = [false, :events, :blocks].freeze
@@ -93,7 +98,7 @@ module MB
 
       # The traits of one node kind (see NodeTraits).  +owner+ is the class
       # or module whose declaration gave +memory+ (nil for the defaults).
-      Traits = Data.define(:memory, :timeline, :idle_check, :random, :wiring, :carry, :fresh, :owner) do
+      Traits = Data.define(:memory, :timeline, :idle_check, :random, :slept, :wiring, :carry, :fresh, :owner) do
         # True if a sleeper holding this node can never sleep: it follows the
         # timeline, remembers sound without a way to say it is idle, or
         # draws random numbers it can't catch up.
@@ -126,7 +131,7 @@ module MB
       end
 
       # Traits of objects that aren't node kinds (MIDI streams, numbers).
-      NONE = Traits.new(memory: :none, timeline: false, idle_check: nil, random: false, wiring: false, carry: :none, fresh: nil, owner: nil)
+      NONE = Traits.new(memory: :none, timeline: false, idle_check: nil, random: false, slept: nil, wiring: false, carry: :none, fresh: nil, owner: nil)
 
       # Where the default (stateless: nil) plan_snapshot is defined (see
       # .derived_carry); filled in by plan.rb once those modules load.
@@ -166,6 +171,9 @@ module MB
           check(mod, :carry, traits, CARRY)
           if traits.key?(:idle_check) && !(traits[:idle_check].nil? || traits[:idle_check].is_a?(Symbol))
             raise ArgumentError, "#{mod}'s idle_check must be a method name (a Symbol), not #{traits[:idle_check].inspect}"
+          end
+          if traits.key?(:slept) && !(traits[:slept].nil? || traits[:slept].is_a?(Symbol))
+            raise ArgumentError, "#{mod}'s slept trait must be a method name (a Symbol), not #{traits[:slept].inspect}"
           end
           if traits.key?(:fresh) && !traits[:fresh].is_a?(String)
             raise ArgumentError, "#{mod}'s fresh trait must say why its state starts fresh across a rebuild (a String), not #{traits[:fresh].inspect}"
@@ -208,6 +216,7 @@ module MB
               timeline: found.fetch(:timeline, false),
               idle_check: found[:idle_check],
               random: found.fetch(:random, false),
+              slept: found[:slept],
               wiring: found.fetch(:wiring, false),
               carry: found.fetch(:carry) { derived_carry(klass, memory) },
               fresh: found[:fresh],
@@ -246,9 +255,10 @@ module MB
 
         # The nodes of +nodes+ that catch up their random streams, with
         # their catch-up methods: a frozen Array of [node, method name]
-        # pairs for .catch_up (see NodeTraits' +random+ trait).
+        # pairs for .catch_up (see NodeTraits' +random+ trait), and those that
+        # only hear that they slept (+slept+).
         def catching_up(nodes)
-          nodes.filter_map { |n| (m = of(n).catch_up) && [n, m].freeze }.freeze
+          nodes.flat_map { |n| t = of(n); [t.catch_up, t.slept].compact.map { |m| [n, m].freeze } }.freeze
         end
 
         # Moves the random streams of the +pairs+ from .catching_up on by

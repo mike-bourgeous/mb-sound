@@ -201,10 +201,11 @@ RSpec.describe(MB::Sound::UI::Picker, :aggregate_failures) do
     run = pane.key_action(:act, st)
     expect(run.code).to eq('track :bass, L.inst.dnb_reese')
     ui.run_line(run.code, session)
-    # (the new graph and its knob's value land together at the next bar)
-    # (and the new instrument's inner numbers, cells shared by path with
-    # the old build, landing with it: live knobs M3b)
-    expect(session.journal.changes.last(6).map(&:to_s)).to include('bg :bass lands 2:1 (queued)', 'turn :"bass/cutoff" lands 2:1 (queued)')
+    # (the new graph lands at the next bar with knobs of its own, and the
+    # screen shows the old one's until then: Session::Sounds)
+    expect(session.journal.changes.last.to_s).to eq('bg :bass lands 2:1 (queued)')
+    expect(session.knobs[:"bass/cutoff"].value).to eq(2400.0)
+    expect(session.heard_view { session.knobs[:"bass/cutoff"] }.value).to eq(110.0)
     200.times { session.process_buffer }
     expect(MB::Sound::Arrangement::InstrumentPatch.entry_of(session.arrangement.tracks[:bass].patch).name).to eq(:dnb_reese)
     expect(session.knobs[:"bass/cutoff"].value).to eq(2400.0) # (dnb_sub's untouched 110 Hz: dnb_reese's own)

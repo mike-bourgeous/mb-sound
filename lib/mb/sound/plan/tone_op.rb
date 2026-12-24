@@ -95,6 +95,29 @@ module MB
             :tone
           end
 
+          # The width as a number (a float, as Tone#compute reads it), or nil.
+          def width_value = @width.is_a?(Const) ? Kernels::Arithmetic.f32(@width.value) : nil
+
+          # run_tone's scalars, in its order (fast_plan.c).  Those a turn
+          # changes: the advances (#noise), the gain and offset (#at),
+          # whether a warp's DC goes, and its pivot; the rest are as compiled.
+          def live_settings
+            t = @tone
+            keep_dc = t.keep_dc?
+            gain, offset = t.plan_gain
+            fade = t.plan_fade
+            [
+              number(@frequency, 0), number(@phase_mod, 0), width_value || 0.5, number(@gain, 1),
+              t.advance, t.random_advance, gain, offset, fade[0], fade[1],
+              keep_dc ? 0 : 1,
+              @width.is_a?(Const) ? 1 : 0,
+              @gain.nil? ? 0 : (@gain.is_a?(Const) ? 1 : 2),
+              @fast ? 1 : 0,
+              number(@scan, 0),
+              t.plan_pivot,
+            ]
+          end
+
           # (its mirror is the Tone's Ruby kernel, whose tolerance depends on
           # the wave: complex shapes within 1e-15 across platforms;
           # plan-check-tolerance-1)
@@ -120,6 +143,9 @@ module MB
           end
 
           private
+
+          # A Const's number, or +default+ for a Value or nothing.
+          def number(v, default) = v.is_a?(Const) ? v.value : default
 
           # #input for an input that takes a number (frequency, phase
           # modulation, scan): a holding knob's or Constant's number, as in C

@@ -25,9 +25,11 @@ module MB
         apply: ->(name, source = nil, **o) { MB::Sound.struck(source, name, **o) },
         code: ->(e) { "struck(midi, #{e.name.inspect})" }
 
-      param :decay, 8.0, range: 0.05..60.0, description: 'Ring time in seconds (the resonator preset\'s decay)'
-      param :beat, 0.0, range: 0.0..10.0, description: 'Doublet beating in Hz (the resonator preset\'s beat)'
-      param :voices, 8, range: 1..32, description: 'Notes that ring at once'
+      # (a struck instrument is one `resonate` a note: the resonator's section
+      # has these as knobs, live knobs M5)
+      param :decay, 8.0, range: 0.05..60.0, role: :time, description: 'Ring time in seconds (the resonator preset\'s decay)'
+      param :beat, 0.0, range: 0.0..10.0, role: :mod, description: 'Doublet beating in Hz (the resonator preset\'s beat)'
+      param :voices, 8, range: 1..32, tier: :swap, description: 'Notes that ring at once'
 
       # Voices of a struck instrument (long rings: more than a synth's 4).
       VOICES = 8
