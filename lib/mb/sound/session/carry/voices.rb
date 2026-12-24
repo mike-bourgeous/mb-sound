@@ -17,8 +17,9 @@ module MB
         class Voices
           # What a lane of one shape gives a lane of another: +pairs+ and
           # +adopts+ (see Plan) and +synths+, as places in the lanes' lists,
-          # and the counts of Plan for the lane.
-          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left, :changed) do
+          # and the counts of Plan for the lane.  +crosses+ is true if the two
+          # can crossfade (VoiceChanges).
+          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left, :changed, :crosses) do
             # True if a lane goes on whole as the other.
             def whole? = stateful == pairs.length + adopts.length && uncarried == 0 && left == 0 && changed == 0
           end
@@ -34,6 +35,9 @@ module MB
             b = new.allocator
             a.lanes.length != b.lanes.length || a.mono? != b.mono?
           end
+
+          # True for a synth inside a voice of another.
+          attr_accessor :inside
 
           # Prepares +new+ to go on for +old+; +matcher+ pairs the rest of
           # their graphs, and what the lanes of either share.
@@ -66,6 +70,10 @@ module MB
               }
             }
             @matches = froms.each_with_index.map { |i, x| tos.each_with_index.map { |j, y| match(found[x][y], @from[i], @to[j], from_own, to_own) } }
+            # (found here, as Carry.plan does: a sampler's compares its regions)
+            @fits = @from_shapes.each_with_index.map { |x, i|
+              @to_shapes.each_with_index.map { |y, j| @matches[x][y].adopts.map { |p, q| Carry.fits_voice?(@from[i][p], @to[j][q]) } }
+            }
             [from_own, to_own].each { |ids| matcher.own.update(ids) }
           end
 
@@ -76,6 +84,8 @@ module MB
           # the Arrays and counts of +out+ (a Hash of Plan's fields).
           def land(out)
             map = lanes
+            going = {}.compare_by_identity
+            hands = false
             out[:lanes][@new] = map
             a = @old.allocator
             map.each { |i, j|
@@ -83,23 +93,33 @@ module MB
               from = @from[i]
               to = @to[j]
               m.synths.each { |x, y| out[:synths] << [from[x], to[y]] }
-              m.pairs.each { |x, y| out[:pairs] << [from[x], to[y]] }
+              m.pairs.each { |x, y| going[from[x]] = true; out[:pairs] << [from[x], to[y]] }
               unfit = 0
-              m.adopts.each { |x, y|
-                fits = Carry.fits?(from[x], to[y])
+              m.adopts.each_with_index { |(x, y), k|
+                fits = @fits[i][j][k]
                 unfit += 1 unless fits
                 out[fits ? :adopts : :unfit] << [from[x], to[y]]
               }
               next if a.lane_state(i).state == :free # (silent: nothing of it to fade)
 
               out[:stateful] += m.stateful
-              out[:matched] += m.pairs.length + m.adopts.length
               out[:uncarried] += m.uncarried + unfit
               out[:left] += m.left
-              out[:changed] += m.changed
+              found = m.pairs.length + m.adopts.length
+              if m.crosses && !@inside
+                out[:matched] += found
+                out[:changed] += m.changed
+                hands ||= !m.whole?
+              else
+                out[:matched] += m.stateful # (cut: see VoiceChanges)
+              end
             }
-            # (voices there is no room for: spilled, as stolen ones are)
-            out[:left] += a.lanes.length.times.count { |i| !map.key?(i) && sounds?(a, i) }
+            # (voices there is no room for: the new synth lets them go, as
+            # stolen ones; with other channels they spill)
+            gone = a.lanes.length.times.count { |i| !map.key?(i) && sounds?(a, i) }
+            return out[:handing] << [@old, @new] if hands # (the old ones all fade)
+            return if gone == 0
+            @old.channel_count == @new.channel_count ? out[:ending] << [@old, @new, going] : out[:left] += gone
           end
 
           # { old lane => new lane } for the lanes that go on.  Fewer voices
@@ -184,7 +204,8 @@ module MB
             Match.new(
               pairs: at.(pairs), adopts: at.(adopts), synths: at.(found.synths.select { |o, n| from_own[o.__id__] && to_own[n.__id__] }),
               stateful: own.count { |n| Carry.stateful?(n) }, uncarried: own.count { |n| Carry.uncarried?(n) },
-              left: left.length, changed: changed.length
+              left: left.length, changed: changed.length,
+              crosses: adopts.all? { |_, n| n.is_a?(MIDI::ClipSource) } && own.none? { |n| Carry.uncarried?(n) }
             )
           end
         end

@@ -94,6 +94,53 @@ RSpec.describe('Session::Carry of voices that changed', :aggregate_failures) do
     end
   end
 
+  # (the landing moves a delay's line, so nothing that holds one can fade out
+  # beside its successor: m7-handover-1's review)
+  describe 'where something can\'t crossfade' do
+    env = ->(v) { v.amp_env(0.005, 0, 1, 0.1) }
+
+    it 'leaves a synth that nobody changed alone, beside one that changed' do
+      line = ->(more) {
+        ->(c) {
+          c.synth(voices: 2, seed: 1) { |v| (v.hz.sine * env.(v)).delay(0.11, dry: 0, wet: 1) }.at(0.25) +
+            c.synth(voices: 2, seed: 2) { |v| (more ? v.hz.sine + v.hz.transpose(7).sine : v.hz.sine) * env.(v) }.at(0.1)
+        }
+      }
+      x, carry = landing(line.(false), line.(true))
+      expect(carry.handing.length).to eq(1)
+      expect(bend(x, 4700..)).to be < 0.001
+    end
+
+    it "cuts voices with a delay of their own, whose echoes go on" do
+      line = ->(more) { ->(c) { c.synth(voices: 2, seed: 1) { |v| ((more ? v.hz.sine + v.hz.transpose(7).sine : v.hz.sine) * env.(v)).delay(0.11, dry: 0, wet: 1) }.at(0.25) } }
+      plain, = landing(line.(false), nil)
+      x, carry = landing(line.(false), line.(true))
+      expect(carry).to be_full
+      # (only the echoes sound: what was added comes 0.11 s later)
+      expect((x - plain).abs.max).to be < 1e-5
+    end
+
+    it 'crossfades the whole graphs where the number of channels changes' do
+      line = ->(more) { ->(c) { c.synth(voices: 2, seed: 1) { |v| x = (more ? v.hz.sine + v.hz.transpose(7).sine : v.hz.sine) * env.(v); more ? x.pan(0.3) : x }.at(0.25) } }
+      x, carry = landing(line.(false), line.(true))
+      expect(carry).not_to be_voices_alone
+      expect(bend(x, 4700..)).to be < 0.001
+    end
+
+    it 'starts a multitap with other taps empty, the old one ringing out, where its taps have gains or filters of their own' do
+      voice = ->(c) { c.synth(voices: 2, seed: 1) { |v| v.hz.sine * env.(v) }.at(0.25) }
+      few = ->(c) { a, b = voice.(c).multitap(0.05, 0.1).to_a; a * 0.5 + b }
+      {
+        gains: [->(c) { a, b, d = voice.(c).multitap(0.05, 0.1, 0.15).to_a; a * 0.5 + b + d * 0.7 }, false],
+        filters: [->(c) { voice.(c).multitap(0.05, 0.1, 0.15).to_a.map { |t| t.lp1(2000) }.sum }, false],
+        plain: [->(c) { voice.(c).multitap(0.05, 0.1, 0.15).to_a.sum }, true]
+      }.each do |name, (line, goes_on)|
+        _, carry = landing(goes_on ? ->(c) { voice.(c).multitap(0.05, 0.1).to_a.sum } : few, line)
+        expect(carry.unfit.empty?).to eq(goes_on), name.to_s
+      end
+    end
+  end
+
   it 'goes on with the oscillator that is still there, in another place' do
     plain, = landing(patch(:sine, :nothing), nil)
     x, = landing(patch(:sine, :nothing), ->(c) { c.synth(voices: 4, seed: 1) { |v| (v.hz.sine + v.hz.saw * 0) * v.amp_env(0.005, 0, 1, 0.1) }.at(0.25) })

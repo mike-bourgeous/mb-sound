@@ -47,7 +47,7 @@ module MB
               n = GraphNode.climb_tee_tree(n)
               next if @seen[n.__id__] || @taken[o.__id__] || o.equal?(n) || o.class != n.class
               anew = o.is_a?(Synth) && Voices.for?(o, n)
-              next if anew && @nested
+              next fresh(n) if anew && @nested
               pair(o, n)
               @synths << [o, n] if o.is_a?(Synth)
               counted << [o, n] if anew
@@ -86,7 +86,7 @@ module MB
               list.zip(old_list).each do |x, o|
                 next if @seen[x.__id__] || @taken[o.__id__]
                 anew = o.is_a?(Synth) && Voices.for?(o, x)
-                next if anew && @nested
+                next fresh(x) if anew && @nested
                 pair(o, x)
                 next unless o.is_a?(Synth)
                 @synths << [o, x]
@@ -101,10 +101,11 @@ module MB
           # every note node of a voice follows its notes (a controller only
           # one of the same number).
           def notes(olds, news)
+            news.each { |x| fresh(x) if x.is_a?(Synth) && !@seen[x.__id__] } # (one that the old voice had none of)
             kind = ->(x) { [x.class, x.instance_variable_get(:@node_type_name)] }
             by_kind = olds.select { |x| Carry.notes_side?(x) }.group_by(&kind)
             news.each do |x|
-              next unless Carry.notes_side?(x) && !@seen[x.__id__] && Carry.stateful?(x)
+              next unless Carry.notes_side?(x) && !@seen[x.__id__] && !@own[x.__id__] && Carry.stateful?(x)
               partner = by_kind[kind.(x)]&.first or next
               @seen[x.__id__] = true
               @pairs << [partner, x]
@@ -122,6 +123,12 @@ module MB
             free = olds.select { |x| x.is_a?(Tone) && !@taken[x.__id__] }.group_by(&kind)
             return if free.empty?
             news.each { |x| (o = !@seen[x.__id__] && x.is_a?(Tone) && free[kind.(x)]&.shift) && pair(o, x) }
+          end
+
+          # Leaves what the voices of synth +n+ hold as it was built (else every
+          # new voice took the state of the old one's first, and played its note).
+          def fresh(n)
+            n.lane_graphs.each { |g| g.each { |x| @own[x.__id__] = true } }
           end
 
           def carries?(x) = Carry.stateful?(x) || x.is_a?(Synth)

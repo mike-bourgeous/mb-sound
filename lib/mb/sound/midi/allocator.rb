@@ -510,6 +510,7 @@ module MB
           @max_spares = spares
           @reserve = @mono ? 0 : reserve
           @reserve_from = nil # (the stream time #open_reserve was given)
+          @closed_to = nil # (#close_for)
           @priority = priority
           unless LEGATO_MODES.include?(legato)
             raise ArgumentError, "Unknown legato mode #{legato.inspect} (use #{LEGATO_MODES})"
@@ -587,6 +588,12 @@ module MB
           return if @reserve == 0
           @reserve_from = time || @read_to
           self
+        end
+
+        # Starts no notes for +seconds+ from here on: those are another's, which
+        # goes on for this one (Synth#let_go).
+        def close_for(seconds)
+          @closed_to = @read_to + seconds.to_r
         end
 
         # Adds choke groups (see the class description): +map+ answers
@@ -751,7 +758,9 @@ module MB
 
         def process(e)
           case e.type
-          when :note_on then @mono ? mono_on(e) : note_on(e)
+          when :note_on
+            return if @closed_to && e.time < @closed_to
+            @mono ? mono_on(e) : note_on(e)
           when :note_off then @mono ? mono_off(e) : note_off(e)
 
           when :poly_pressure
