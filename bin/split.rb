@@ -51,9 +51,10 @@ MB::Sound.script(
       unread += 1
       next
     end
-    # (uncompressed samples as they were: ffmpeg would choose 16 bits for .aiff)
+    # (lossless samples as they were: ffmpeg would choose 16 bits for .aiff, and
+    # AAC for .m4a)
     codec = input.info[:codec_name].to_s
-    codec = nil unless codec.start_with?('pcm_')
+    codec = nil unless codec.start_with?('pcm_') || codec == 'alac'
     rate = input.sample_rate
     splitter = MB::Sound::SoundSplitter.new(sample_rate: rate, threshold: p.threshold, gap: p.gap, before: p.before, after: p.after)
     count = 0

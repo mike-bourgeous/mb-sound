@@ -144,7 +144,7 @@ module MB
                      input: $stdin, output: $stdout, err: $stderr)
         @file = file
         @overwrite = overwrite
-        @takes = {} # (files taking what is heard now, until they are finished)
+        @takes = {}.compare_by_identity # (files taking what is heard now, until they are finished)
         @listening_to = {} # (paths of this listening's files)
         @device = ENV['INPUT_DEVICE'] || ENV['DEVICE'] || device
         @count = count
@@ -192,7 +192,7 @@ module MB
         @failed = [] # ([path, message] of files that broke off, for the end)
         @closing = [] # (threads finishing files)
         @finishing = {} # (their paths)
-        @used = {} # (every path given out: ffmpeg may not have made the file yet)
+        @used = Set.new # (every path given out: ffmpeg may not have made the file yet)
         @ports_checked_at = nil
         @behind_said = false
       end
@@ -310,7 +310,7 @@ module MB
         return say('no input is armed (Enter arms one, p a pair)', :warn) if inputs.empty?
         return say('nothing heard yet', :warn) if blocks.empty?
         path = auto_path(inputs, 'kept')
-        @used[path] = true # (before its thread starts: k again may come first)
+        claim(path) # (before its thread starts: k again may come first)
         in_background(path, wait: wait) do
           t = open_take(path, inputs)
           blocks.each { |b| put(t, inputs.map { |i| b[i] }) }
@@ -391,7 +391,7 @@ module MB
           path += @armed.length > FLAC_CHANNELS ? '.w64' : '.flac' unless EXTENSIONS.include?(File.extname(path).downcase)
           check_name(path)
           check_room(path)
-          raise ScriptRunner::InputError, "#{path} exists; choose another name" if !@split && (File.exist?(path) || @used[path])
+          raise ScriptRunner::InputError, "#{path} exists; choose another name" if !@split && (File.exist?(path) || claimed?(path))
         end
         @lock.synchronize do
           @file = path
@@ -525,7 +525,8 @@ module MB
           base, n = free_piece
           path = piece_path(base, n)
           @pieces = n + 1
-          @used[path] = @listening_to[path] = true
+          claim(path)
+          @listening_to[path] = true
           @take = open_take(path, @armed, later: true)
           @takes[@take] = true
         when :data then put(@take, value) if @take
@@ -544,11 +545,18 @@ module MB
         [path.delete_suffix(ext), ext]
       end
 
+      # Notes that +path+ is given out, however it is spelled (./x and x;
+      # X and x are one file on a Mac's disk): ffmpeg makes a file only
+      # after some seconds of audio, so File.exist? can't tell yet.
+      def claim(path) = @used << File.expand_path(path).downcase
+
+      def claimed?(path) = @used.include?(File.expand_path(path).downcase)
+
       # The base and number of the next piece: the first that is free.
       def free_piece
         base = @piece_base || split_base
         n = @pieces
-        n += 1 while @used[path = piece_path(base, n)] || File.exist?(path)
+        n += 1 while claimed?(path = piece_path(base, n)) || File.exist?(path)
         [base, n]
       end
 
@@ -737,11 +745,9 @@ module MB
       # listening, as the disk is likely to refuse the next one too.
       def split_block(data)
         if @take&.error
-          t = @take
-          @take = nil
-          @splitter = nil
-          @state = :ready
-          return in_background(t.path, wait: false) { close_take(t) }
+          t = drop_take # (nil: the splitter's end closed it)
+          in_background(t.path, wait: false) { close_take(t) } if t
+          return
         end
         @splitter.push(@armed.map { |i| data[i] }) { |event, value| piece(event, value) }
       end
@@ -785,7 +791,7 @@ module MB
         @failure = nil
         path = first_path || next_path(@armed)
         check_room(path)
-        @used[path] = true
+        claim(path)
         t = open_take(path, @armed)
         @named += 1
         @lock.synchronize { @take = t; @takes[t] = true; @state = :recording }
@@ -890,7 +896,7 @@ module MB
       # The name given, for its first file, or nil: used, or there already
       # and not to be written over.
       def first_path
-        @file if @file && @named == 0 && !@used[@file] && (@overwrite || !File.exist?(@file))
+        @file if @file && @named == 0 && !claimed?(@file) && (@overwrite || !File.exist?(@file))
       end
 
       # The next file's name: the given one numbered, else by input and time.
@@ -912,7 +918,7 @@ module MB
       def unused(base, ext, first: nil)
         n = first || 1
         path = first ? "#{base}_#{n}#{ext}" : "#{base}#{ext}"
-        path = "#{base}_#{n += 1}#{ext}" while File.exist?(path) || @used[path]
+        path = "#{base}_#{n += 1}#{ext}" while File.exist?(path) || claimed?(path)
         path
       end
 

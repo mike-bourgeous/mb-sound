@@ -434,6 +434,37 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
       expect(rec.behind).to eq(0)
     end
 
+    it 'takes a name spelled another way for the same file' do
+      rec = recorder(2, tmp_path('Same.wav'), arm: [2], split: true)
+      rec.act(:record)
+      rec.push([audio[0...48000]] * 2) # (in the middle of the first sound: its file isn't there yet)
+      expect(rec.name_file(File.join(folder, '..', File.basename(folder), 'same.wav'))).to end_with('same_02.wav')
+      rec.push([audio[48000..]] * 2)
+      rec.act(:finish)
+      closed(rec)
+      expect(rec.files.map { |f| File.basename(f.path) }).to match_array(%w[Same_01.wav same_02.wav])
+      expect(rec.files.sum { |f| MB::Sound.read(f.path)[0].length / 48000.0 }).to be_within(1e-6).of(rec.files.sum(&:seconds))
+    end
+
+    it 'forgets files that ended or broke off, and shows a name typed after a failure' do
+      rec = recorder(2, nil, arm: [2], split: true)
+      rec.act(:record)
+      play(rec)
+      closed(rec)
+      rec.push([audio[38400...48000]] * 2)
+      eventually { rec.take.out }
+      allow(rec.take.out).to receive(:write).and_raise(IOError, 'disk full')
+      rec.push([audio[43200...48000]] * 2)
+      eventually { rec.take.error }
+      rec.push([audio[43200...48000]] * 2)
+      closed(rec)
+      expect(rec.state).to eq(:ready)
+      expect(rec.failed.length).to eq(1)
+      expect(rec.behind).to eq(0)
+      expect(rec.instance_variable_get(:@takes)).to be_empty
+      expect(rec.name_file('jazz')).to eq('jazz_01.flac')
+    end
+
     it 'starts a new series under a typed name, while it listens' do
       rec = recorder(2, tmp_path('one.wav'), arm: [2], split: true)
       rec.act(:record)
