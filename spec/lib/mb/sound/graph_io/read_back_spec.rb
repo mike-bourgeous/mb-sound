@@ -205,6 +205,24 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     MB::Sound.live = false
   end
 
+  it "hides only what the file itself says, not a loss whose name is part of it" do
+    MB::Sound.live = true
+    code = 'track(:keyboard, seq(D4).loop) { |c| c.tone.sine.proc { |b| b * 0.5 } }; track :keyb, 0.1.constant; bg :keyb; knob :board, 0.5, range: 0.0..1.0; scene(:drop, keyb: :on) { nil }'
+    s = quietly { set(code) }
+    path = tmp_path('hides.mbg.rb')
+    quietly { run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement) } }
+    expect(File.read(path)).to include('# LEFT OUT: track :keyboard is not', "# WARNING(graph-io): scene :drop's block")
+    held = {
+      'setting' => { 'key' => { 'value' => 'key :e, :major' } }, 'track' => { 'keyboard' => { 'clip' => 'x' }, 'keyb' => { 'clip' => 'x' } },
+      'knob' => { 'board' => { 'value' => 0.1 } }, 'scene' => { 'drop' => { 'block' => true, 'keyb' => 'off' } },
+    }
+    found = described_class.findings(path, held).map(&:text)
+    expect(found).to include(/\Athe key comes back/, /\Atrack :keyb's clip/, /\A:board comes back at 0\.5, not at 0\.1/, /\Ascene :drop's keyb comes back/)
+    expect(found.grep(/track :keyboard|:drop's block/)).to eq([])
+  ensure
+    MB::Sound.live = false
+  end
+
   # Every library instrument and kit, and every genre's set, some of their
   # numbers turned while they play.
   # Known: a modeled kit's snare names a number otherwise as it loads

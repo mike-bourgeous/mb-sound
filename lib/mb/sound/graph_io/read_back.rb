@@ -39,6 +39,18 @@ module MB
         # What a load tells of a track whose patch raised: the track, and why.
         PATCH = /\APatchError: track (:\S+): the patch raised [\w:]+: (.*)\z/
 
+        # A name as a file and a finding write it: :bass, :"bass/cutoff".
+        NAME = /:"(?:[^"\\]|\\.)*"|:[^\s"',;:()]+/
+
+        # What a file says of itself in its first lines (what a set has no
+        # words for, tracks left out), and how a finding about that starts.
+        TOLD = {
+          /\A# LEFT OUT: (track #{NAME}) is not/o => '%s',
+          /\A# WARNING\(graph-io\): track (#{NAME})'s wire /o => 'wire %s',
+          /\A# WARNING\(graph-io\): (scene #{NAME}'s block) /o => '%s',
+          /\A# WARNING\(graph-io\): (#{NAME})(?:'s follow:| follows | is linked | is a knob )/o => '%s',
+        }.freeze
+
         # One thing that comes back otherwise: +about+ is the name it is
         # known by (a track, a knob, ...), +text+ says what, and +line+ is what
         # to type after loading, or nil.
@@ -95,7 +107,7 @@ module MB
           # Session::Holdings), loaded into a silent Session here.  What the
           # file says of itself (its warnings, tracks left out) isn't said again.
           def findings(path, held, channels: 2)
-            said = File.foreach(path).select { |l| l.start_with?('# WARNING(graph-io): ', '# LEFT OUT: ') }.join
+            said = told_in(path)
             session = Session.new(output: NullOutput.new(channels: channels, sleep: false), transport: Sequence::Transport.new, tuning: Tuning.new,
                                   channels: channels, realtime: false)
             begin
@@ -103,7 +115,7 @@ module MB
               NoDevices.unsaid { loading(told) { GraphIO.load(path, session: session) } }
               told = plainly(told)
               list = Compare.new(held, Session::Holdings.of(session)).findings
-              told + list.reject { |f| said.include?(f.about) } # (what the load says is why the rest is gone)
+              told + list.reject { |f| said.any? { |s| f.text.match?(/\A#{Regexp.escape(s)}(?![\w\/])/) } } # (what the load says is why the rest is gone)
             rescue StandardError, ScriptError => e
               told = plainly(told)
               [unloadable(path, e.message.strip, told.map(&:about)), *told]
@@ -155,6 +167,12 @@ module MB
               output.flush
               exit!(1)
             }
+          end
+
+          # What the document at +path+ says of itself, as findings about it start
+          # (see TOLD).
+          def told_in(path)
+            File.foreach(path).flat_map { |l| TOLD.filter_map { |said, starts| format(starts, $1) if l.match(said) } }
           end
 
           # What to say of the document at +path+, whose load raised +message+,
