@@ -39,11 +39,6 @@ module MB
             raise
           end
 
-          # The nodes of the copy.
-          def nodes
-            @outputs.flat_map { |o| o.graph(include_tees: false) }.uniq(&:__id__)
-          end
-
           # Runs the block as the copy's code runs: in its session.
           def run(&block)
             Session.with_context(session: @session, &block)
@@ -115,7 +110,7 @@ module MB
           # The frequency of the first note the copy plays.
           def note_frequency
             number = NOTE if @held
-            nodes.each do |n|
+            @outputs.flat_map { |o| o.graph(include_tees: false) }.each do |n|
               break if number
               next unless n.is_a?(MIDI::ClipSource)
 

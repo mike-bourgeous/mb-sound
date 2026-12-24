@@ -1013,8 +1013,9 @@ module MB
                        ms: ((now - t0) * 1000).round(1), input: job.input&.text, error: why.to_s.freeze)
           end
 
-          # (the wiring diagram's copies too: Plot::Wiring::Copy)
-          public :scope_for, :first_note, :note_number
+          # (the wiring diagram's copies too: Plot::Wiring::Copy,
+          # UI::WiringRender)
+          public :scope_for, :first_note, :note_number, :build, :restore, :set_knobs, :slack, :rest, :now
         end
 
         # When to render (an explicit state machine; the maintainer's

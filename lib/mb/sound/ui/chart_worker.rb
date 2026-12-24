@@ -44,11 +44,14 @@ module MB
         # chart is nil.  Never raises from the block on the worker (the error
         # is warned and drawn as nothing).  +source+ (a PatchRender::Source)
         # names the render thread to yield to.
-        def draw(key, w, h, look, cells, source = nil, &build)
+        # With +wait+ false the first drawing at a size is made on the
+        # worker too, nil until then (a wiring diagram's takes tens of ms).
+        # The block may give a Plot::CellDrawing instead of a chart.
+        def draw(key, w, h, look, cells, source = nil, wait: true, &build)
           d = @mutex.synchronize { @done }
           same_size = d && d[1] == w && d[2] == h && d[3].equal?(look) && d[4].equal?(cells)
           return d[5] if same_size && d[0] == key
-          if !same_size || PatchRender.inline || @closed
+          if (!same_size && wait) || PatchRender.inline || @closed
             out = ChartWorker.render(@lives, w, h, look, cells, build.call)
             @mutex.synchronize { @done = [key, w, h, look, cells, out].freeze }
             return out
@@ -60,7 +63,7 @@ module MB
               @cond.signal
             end
           end
-          d[5]
+          d[5] if same_size
         end
 
         # True while a newer chart than the one drawn waits or is built.
@@ -86,6 +89,8 @@ module MB
         # look; nil for no chart.
         def self.render(lives, w, h, look, cells, chart)
           return nil unless chart
+          return cells.new(w, h).tap { |g| chart.draw(g, x: 0, y: 0) } if chart.is_a?(Plot::CellDrawing)
+
           key = [w, h, look, cells]
           live = (lives[key] ||= Plot::Live.new(width: w, height: h, look: look, cells: cells))
           lives.shift while lives.length > 4

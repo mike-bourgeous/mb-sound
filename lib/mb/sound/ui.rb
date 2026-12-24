@@ -33,6 +33,7 @@ require_relative 'ui/midi_events_pane'
 require_relative 'ui/set_panes'
 require_relative 'ui/clip_editor'
 require_relative 'ui/rack_pane'
+require_relative 'ui/wiring_pane'
 require_relative 'ui/player_panes'
 require_relative 'ui/buffer_feed'
 require_relative 'ui/sound_panes'
@@ -135,7 +136,7 @@ module MB
           Panes::Transport.new, Panes::Form.new, Panes::Tracks.new, Panes::Queue.new,
           Panes::Knobs.new, Panes::Meters.new, Panes::CPU.new, Panes::Scope.new, Panes::Spectrum.new, Panes::Messages.new, Panes::MessageDetail.new, Panes::Page.new, Panes::PlotView.new, Panes::Keyboard.new,
           Panes::Buses.new, Panes::Log.new, Panes::Lane.new, Panes::Clips.new, Panes::ClipDetail.new, Panes::ClipEditor.new, Panes::Racks.new, Panes::RackDetail.new, Panes::Midi.new, Panes::MidiPorts.new, Panes::MidiCCs.new, Panes::MidiNotes.new, Panes::MidiCCHistory.new, Panes::MidiEvents.new, Panes::Surface.new,
-          Panes::Inspector.new, Panes::Preview.new, Panes::Code.new, Panes::Picker.new, Panes::Audition.new, Panes::SoundKeys.new, Panes::Render.new,
+          Panes::Inspector.new, Panes::Preview.new, Panes::Code.new, Panes::Picker.new, Panes::Audition.new, Panes::SoundKeys.new, Panes::Render.new, Panes::Wiring.new,
           Panes::Tuner.new, Panes::TuneStrip.new,
         ].to_h { |p| [p.name, p] }
       end

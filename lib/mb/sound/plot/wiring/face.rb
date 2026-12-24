@@ -45,7 +45,10 @@ module MB
             g.mark(1.0 - part.read_back.to_f / snap.span, x, y, w, h) if part.read_back && part.read_back < snap.span
             g.rule(x, y + h / 2, w) if h.odd?
             edges(g, x, y, w, h, scale) unless back || over
-            over ? [format('%+.1f dB', over), :hot] : ["±#{Wiring.number(scale)}", :dim]
+            return ["±#{Wiring.number(scale)}", :dim] unless over
+
+            here = peak / scale # (the level shown, or the note's peak when that is elsewhere)
+            [here > 1.001 ? format('%+.1f dB', 20 * Math.log10(here)) : format('peak %+.1f dB', over), :hot]
           end
 
           # The power of two that holds +peak+.

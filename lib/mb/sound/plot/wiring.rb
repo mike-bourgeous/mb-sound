@@ -18,10 +18,11 @@ module MB
         # +read_back+ (samples: where a delay reads), +copies+ (the waves
         # of the copies folded into it), +over+ (dB over full scale at the
         # sound's output, or nil), +full+ (the level that is full scale
-        # there).
-        Part = Data.define(:title, :name, :kind, :rows, :wave, :input, :pitch, :slow, :curve, :read_back, :copies, :over, :full) do
+        # there), +key+ (what names the module to whoever read the graph,
+        # nil unless asked for: the sound-design screen's rows).
+        Part = Data.define(:title, :name, :kind, :rows, :wave, :input, :pitch, :slow, :curve, :read_back, :copies, :over, :full, :key) do
           def initialize(title:, name: title, kind: :scope, rows: [], wave: nil, input: nil, pitch: nil, slow: false, curve: nil,
-                         read_back: nil, copies: [], over: nil, full: 1.0) = super
+                         read_back: nil, copies: [], over: nil, full: 1.0, key: nil) = super
         end
 
         # A cable from part +from+ into part +to+ (indexes): +row+ is the

@@ -11,7 +11,7 @@ module MB
       #     snap = MB::Sound::Plot.wiring(110.hz.saw.lp4(800))
       #     snap.parts.map(&:title) # => ["saw 110 Hz", "lp4"]
       def self.wiring(node, title: nil, fold: true, max_boxes: GraphView::MAX_BOXES)
-        snap = Wiring::Reader.new(node, title: title, max_boxes: max_boxes).snapshot
+        snap = Wiring::Reader.new(title: title, max_boxes: max_boxes) { Wiring::Copy.new(node) }.snapshot
         fold ? snap.fold_copies : snap
       end
 
@@ -50,12 +50,18 @@ module MB
           # Feedback loops looked into at most (each takes a copy).
           LOOPS = 4
 
-          def initialize(node, title: nil, max_boxes: GraphView::MAX_BOXES)
-            @node = node
+          # Reads the copies the block makes (each a Wiring::Copy, or
+          # anything with its #outputs, #frequency, #run, and #close).
+          # +pace+ is called between steps (nil: never), for a reader on a
+          # worker beside a live session; +key+ gives a node's Part#key.
+          def initialize(title: nil, max_boxes: GraphView::MAX_BOXES, pace: nil, key: nil, &copy)
+            @new_copy = copy
+            @pace = pace
+            @key = key
             @max = max_boxes
             lane = 0
             2.times do
-              @copy = Copy.new(node)
+              @copy = @new_copy.call
               begin
                 heard = @copy.run { listen(lane) }
                 if heard == lane
@@ -80,7 +86,7 @@ module MB
           # it, keeping what every node puts out.  Returns the voice that
           # played.
           def listen(lane)
-            synth = @copy.nodes.find { |n| n.is_a?(Synth) }
+            synth = synth_of(@copy)
             @view = walk(@copy, synth, lane)
             @nodes = @view.nodes
             @rate = @copy.outputs.first.respond_to?(:sample_rate) ? @copy.outputs.first.sample_rate.to_f : 48000.0
@@ -88,6 +94,10 @@ module MB
             synth.output_tap = tap if synth
             record
             synth ? tap.loudest || lane : lane
+          end
+
+          def synth_of(copy)
+            copy.outputs.flat_map { |o| o.graph(include_tees: false) }.find { |n| n.is_a?(Synth) }
           end
 
           def walk(copy, synth, lane)
@@ -103,10 +113,10 @@ module MB
           def look_into_loops(lane)
             @nodes.each_index.select { |i| @nodes[i].is_a?(GraphNode::FeedbackLoop) && @loops.key?(@nodes[i]) }.first(LOOPS).each do |i|
               loop_node = @nodes[i]
-              copy = Copy.new(@node)
+              copy = @new_copy.call
               begin
                 copy.run do
-                  nodes = walk(copy, copy.nodes.find { |n| n.is_a?(Synth) }, lane).nodes
+                  nodes = walk(copy, synth_of(copy), lane).nodes
                   twin = nodes[i]
                   replay(twin, heard_in(loop_node), nodes) if twin.is_a?(GraphNode::FeedbackLoop)
                 end
@@ -143,6 +153,7 @@ module MB
             end
             while pos + BLOCK <= data.length
               here.clear
+              @pace&.call
               twin.variable.data = data[pos...pos + BLOCK].dup
               break unless twin.body.sample(BLOCK)
 
@@ -185,6 +196,7 @@ module MB
             limit = ((WAIT + NOTE) * @rate).ceil
             while @done < limit && (onset.nil? || @done < onset + (NOTE * @rate).ceil)
               here.clear
+              @pace&.call
               bufs = @copy.outputs.map { |o| o.sample(BLOCK)&.dup }.compact
               break if bufs.empty?
 
@@ -251,7 +263,7 @@ module MB
             window(drafts)
             outs = output_gains
             drafts = without_pass_through(drafts, outs)
-            parts = drafts.map { |d| part(d, outs[d[:index]]) }
+            parts = drafts.map { |d| @pace&.call; part(d, outs[d[:index]]) }
             Snapshot.new(parts: parts.freeze, cables: @cables.map { |c| Internal.plain_copy(c) }.freeze, rate: @rate, at: @at, span: @span, period: @period,
                          title: title && Internal.plain_copy(title.to_s), total: @nodes.length).sorted
           end
@@ -358,13 +370,18 @@ module MB
               cutoff = wave if s.name == :cutoff
               pitch = wave if tone && s.name == :frequency && !hits.empty?
               hits.each { |h, _, fb| @cables << Cable.new(from: @pos[h], to: @pos[i], row: rows.length, type: :control, feedback: fb) }
-              rows << [s.name.to_s, range_text(wave, hits.empty?)]
+              rows << [s.name.to_s, knob_text(@nodes[w.from]) || range_text(wave, hits.empty?)]
             end
             { index: i, node: n, kind: kind_of(n), rows: rows, wave: @waves[n], input: tone ? nil : input, cutoff: cutoff, pitch: pitch }
           end
 
           def gain_text(g)
             (g - 1.0).abs < 1e-6 || g <= 0 ? nil : format('%+.3g dB', 20 * Math.log10(g))
+          end
+
+          # A setting a knob gives: the knob's name and value.
+          def knob_text(n)
+            "#{n.name.to_s.split('/').last} #{Wiring.number(n.value.to_f)}" if n.is_a?(GraphNode::Knob)
           end
 
           # A setting while the note plays: one value, a swing, or a travel;
@@ -429,7 +446,7 @@ module MB
               title: String.new(title).freeze, name: String.new(name).freeze, kind: d[:kind],
               rows: rows.map { |r| r.map { |t| String.new(t).freeze }.freeze }.freeze,
               wave: wave, input: d[:input], pitch: d[:pitch], slow: slow?(d), curve: Curves.of(d, @at, @span, @rate), read_back: back,
-              copies: [].freeze, over: over, full: out_gain && out_gain > 0 ? 1.0 / out_gain : 1.0
+              copies: [].freeze, over: over, key: @key&.call(d[:node]), full: out_gain && out_gain > 0 ? 1.0 / out_gain : 1.0
             )
           end
 
