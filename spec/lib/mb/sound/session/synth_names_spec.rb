@@ -415,6 +415,19 @@ RSpec.describe('the names of several synths in one track', :aggregate_failures) 
   # (dub_chord of library-pack-1: the lowpass after its voices had the clip of
   # the bandpass in them, since the library labels both (`aclip 40..12000`),
   # so the voices' band never went under the lowpass's 300 Hz)
+  it 'numbers two filters or clips after a synth apart, each with its knobs' do
+    s = playing { |c| voice(c, 500).lp4(600).lp4(700) }
+    expect(cells(s)).to eq('lp4/cutoff': 500.0, 'lp4[1]/cutoff': 600.0, 'lp4[2]/cutoff': 700.0)
+    run(s) { turn :'x/lp4[2]/cutoff', 2000 }
+    play(s, 2)
+    expect(code(s).scan(/lp4\((\d+)\)/).flatten).to eq(%w[500 600 2000])
+    expect(cells(reloaded(dump(s)))).to eq('lp4/cutoff': 500.0, 'lp4[1]/cutoff': 600.0, 'lp4[2]/cutoff': 2000.0)
+
+    s = playing { |c| voice(c) { |v| (v.hz.saw * 0.8).aclip(-0.5, 0.5) * v.amp_env }.aclip(-0.4, 0.4).lp4(3000).aclip(-0.3, 0.3) }
+    expect(cells(s, /aclip.*max\z/).values).to eq([0.5, 0.4, 0.3])
+    expect(cells(s, /aclip.*min\z/).values).to eq([-0.5, -0.4, -0.3])
+  end
+
   it "gives a clip after a synth its own knobs, not those of the clip inside its voices" do
     MB::Sound.rewind
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)

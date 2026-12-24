@@ -841,6 +841,10 @@ module MB
         def past_lanes(keys, taken, apart: false)
           return keys if taken.empty?
           used = taken.to_set
+          # (the names the chain's own nodes keep: of `synth { ...lp4 }.lp4(600)
+          # .lp4(700)`, the first is lp4[1] by itself, and the second counted
+          # on to that name too; the two disagreed, and neither had a knob)
+          kept = Set.new
           done = {}.compare_by_identity
           keys.map { |n, k|
             if !apart && (twin = Container.channel_twin(n, done))
@@ -849,13 +853,16 @@ module MB
             # (a name the code gave stays; a label a library's words gave, `aclip
             # 40..110`, is none: a filter's clip after the synth had the knobs
             # of the one inside its voices)
-            next [n, done[n] = k] unless used.include?(k) && Container.anchor_name(n, NO_TOPS).nil?
+            unless used.include?(k) && Container.anchor_name(n, NO_TOPS).nil?
+              kept << k unless apart
+              next [n, done[n] = k]
+            end
             place, _, leaf = k.rpartition('/')
             word = leaf.sub(/\[\d+\]\z/, '')
             i = leaf[/\[(\d+)\]\z/, 1].to_i
-            i += 1 while used.include?(Container.normal([place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')))
-            nk = [place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')
-            used << nk
+            name = -> { [place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/') }
+            i += 1 while (try = Container.normal(name.())) && (used.include?(try) || kept.include?(try))
+            used << (nk = name.())
             [n, done[n] = nk]
           }
         end
