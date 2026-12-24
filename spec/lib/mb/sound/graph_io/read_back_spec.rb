@@ -127,6 +127,16 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     MB::Sound.live = false
   end
 
+  # (the call keeps the mode it was typed with)
+  it "takes a filter's mode that `update!` wrote into the code for no loss, and finds one that is" do
+    s = set("track(:a, seq(D2, F2).n8.loop) { |m| synth(m) { |v| v.hz.saw.lp4(900, mode: :lp2) * v.amp_env(0.01, 0.1, 0.5, 0.1) } }")
+    expect(read_back(s) { |text| text.sub('mode: :lp2', 'mode: :bp2') }).to include(a_string_matching(%r{\A:"a/lp4/mode"}))
+    quietly { run(s, 'turn :"a/lp4/mode", :hp4; update! :a') }
+    expect(read_back(s)).to eq([])
+    quietly { run(s, 'turn :"a/lp4/mode", 0.0; update! :a') } # (its number)
+    expect(read_back(s)).to eq([])
+  end
+
   it 'says a line that names nothing, and loads the rest' do
     found = read_back(set) { |text| text.sub(/^wire .*$/, 'wire :"lead/nothing", 3.hz.lfo, 1.oct') }
     expect(found).to include(/lead\/nothing/)

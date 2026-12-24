@@ -150,8 +150,19 @@ module MB
             h['value'] = spec.choices? && v.is_a?(Numeric) ? plain(spec.choice(v)) : plain(v)
           end
           h['controller'] = plain(k.cc.to_s) if k.cc
-          h['definition'] = plain(k.cell.defined) if k.cell&.literal? && k.cell.defined.is_a?(Numeric) && !k.sound&.kit? # (whose voices build as they play)
+          h['definition'] = plain(code_value(k)) if k.cell&.literal? && !k.sound&.kit? # (whose voices build as they play)
           h
+        end
+
+        # What the code gives knob +k+'s cell: a number, a choice by its word
+        # (one side may have it as its number: a filter's `mode 0.0` for
+        # `mode lp4`), or nil.
+        def code_value(k)
+          d = k.cell&.defined
+          spec = @session.sound_spec(k) || k.spec
+          return d.is_a?(Numeric) ? d : nil unless spec.choices?
+
+          d.is_a?(Numeric) ? spec.choice(d) : d
         end
 
         # True if the last turn of knob +k+ was typed or made by a hand, not by
@@ -255,13 +266,17 @@ module MB
             c = @session.container?(name)
             entry = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             h = { 'instrument' => plain(entry&.name) }
+            # (the words a cell has are its knob's: `update!` writes a mode into
+            # the code, and the call keeps the one it was typed with)
+            held = Hash.new([]).compare_by_identity
+            c&.entries&.each_value { |e| e.nodes.each { |n, k| held[n] += [k] } if e.knob&.cell&.literal? && !c.kit? }
             c&.entries&.each { |path, e|
               # (a kit's voices are built as they play: #unbuilt?)
               h["path #{path}"] = e.knob.name.to_s if e.knob && !c.kit?
               next if entry # (its own code runs)
               # (a sound that waits for its bar has the nodes of the one
               # playing beside its own)
-              made = e.nodes.filter_map { |n, _| made_by(n) }.uniq.sort
+              made = e.nodes.filter_map { |n, _| made_by(n, held[n]) }.uniq.sort
               h["node #{path.to_s[%r{.*(?=/)}] || path}"] ||= made unless made.empty?
             }
             [name.to_s, h]
@@ -269,10 +284,11 @@ module MB
         end
 
         # The call that made node +n+, its name and the words given to it
-        # (numbers are its paths'), or nil for one no call made.
-        def made_by(n)
+        # (numbers are its paths', and so are the settings +held+), or nil for
+        # one no call made.
+        def made_by(n, held)
           c = GraphNode::Recipe.call_of(n) or return nil
-          words = c.args.grep(Symbol).map(&:inspect) + c.kwargs.filter_map { |k, v| "#{k}: #{v.inspect}" if v.is_a?(Symbol) || v == true || v == false }.sort
+          words = c.args.grep(Symbol).map(&:inspect) + c.kwargs.filter_map { |k, v| "#{k}: #{v.inspect}" if (v.is_a?(Symbol) || v == true || v == false) && !held.include?(k) }.sort
           "#{c.name}(#{words.join(', ')})"
         end
 
