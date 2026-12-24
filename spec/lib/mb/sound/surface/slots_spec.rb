@@ -239,22 +239,46 @@ RSpec.describe('one slot table', :aggregate_failures) do
 
   # A param on two columns (nine shipped presets share a release between
   # their envelopes): both turn it, both follow it.
-  it "puts the init voice's shared release on both envelopes' columns, and both faders follow it" do
+  it "puts the init voice's shared release under the same finger on FILTER and ENV, as the filter's and the amp's" do
     s = session
     run(s) { track(:lead, MB::Sound::L.inst.init) }
     b = surface(s)
-    b.tap.(:page3)
-    expect([columns(b)[3], columns(b)[7]]).to eq(%w[release release])
-    expect(b.mapper.columns.values_at(3, 7).map { _2 }).to eq(['filter release', 'release'])
-    run(s) { b.model.input(:fader8, :value, 0.9) }
-    150.times { b.tick.(0.02) } # (the other motor glides there: MotorFollower)
     k = s.knob_named(:"lead/release")
-    expect(k.spec.position(k.latest_value)).to be_within(0.01).of(0.9)
-    expect(b.model.value(:fader4)).to be_within(0.01).of(0.9)
+    %i[page2 page3].zip([0.9, 0.3]) do |page, to|
+      b.tap.(page)
+      expect(columns(b)[7]).to eq('release')
+      expect(b.mapper.columns[7].last).to eq('release')
+      run(s) { b.model.input(:fader8, :value, to) }
+      150.times { b.tick.(0.02) }
+      expect(k.spec.position(k.latest_value)).to be_within(0.01).of(to)
+    end
     run(s) { turn :"lead/release", 0.05 }
-    150.times { b.tick.(0.02) }
-    at = k.spec.position(0.05)
-    expect([b.model.value(:fader4), b.model.value(:fader8)]).to all(be_within(0.01).of(at))
+    %i[page2 page3].each do |page|
+      b.tap.(page)
+      150.times { b.tick.(0.02) } # (the motor glides there: MotorFollower)
+      expect(b.model.value(:fader8)).to be_within(0.01).of(k.spec.position(0.05))
+    end
+    i = info(s)
+    expect(i.nodes.select { |n| n.what.to_s.end_with?(' env') }.to_h { |n| [n.what, [n.section, n.columns[:release]]] }).to eq('filter env' => [:filter, [1, 8]], 'amp env' => [:amp, [1, 8]])
+  end
+
+  # (a patch typed again without its filter envelope, then with it: nothing
+  # else on the page moves)
+  it "keeps FILTER's envelope columns empty while the envelope is gone, and gives them back" do
+    s = session
+    patch = lambda { |env|
+      run(s) do
+        track(:lead) { |c| c.synth(voices: 1) { |v| v.hz.saw.lp4(env ? v.env(0.01, 0.2, 0.3, 0.1) * 2000 + 300 : 900, resonance: 0.4, drive: 1.5) * v.amp_env } }
+      end
+      table(s)[:filter][0]
+    }
+    first = patch.(true)
+    expect(first.first(2)).to match([/cutoff/, /resonance/])
+    expect(first.last(4).map { |n| n[%r{[^/]+\z}] }).to eq(%w[attack decay sustain release])
+    without = patch.(false)
+    expect(without.last(4)).to eq([nil] * 4)
+    expect(without[1]).to eq(first[1])
+    expect(patch.(true)).to eq(first)
   end
 
   # His words: "If e.g. envelope decay is bound to something else, the
@@ -478,10 +502,11 @@ RSpec.describe('one slot table', :aggregate_failures) do
       turns = i.nodes.flat_map(&:entries).reject { |x| x.state == :fixed || x.name.nil? }
       off = turns.map(&:name).uniq - t.index.keys
       expect(off).to eq([]), "#{e.head_path}: on no column: #{off.inspect}"
-      twice = t.index.select { |_, at| at.length > 1 && !at.all? { |sec, page, _| sec == :amp && page.zero? } }
+      twice = t.index.select { |_, at| at.length > 1 && !at.all? { |sec, page, _| %i[amp filter].include?(sec) && page.zero? } }
       expect(twice).to eq({}), e.head_path.to_s
       env = t.section(:amp).first
       attack = i.nodes.any? { |n| n.what == 'amp env' && n.entries.any? { |x| x.state != :fixed && x.label.split.last == 'attack' } }
+      expect(env.slots.compact.map(&:label).grep(/filter/)).to eq([]), e.head_path.to_s unless env.nil?
       expect(env.slots[4]&.label).to eq('attack'), "#{e.head_path}: #{env.slots.map { |x| x&.label }.inspect}" if attack
       !env.nil? && !env.slots[4].nil?
     ensure
@@ -517,7 +542,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       5.times { s.process_buffer }
       expect(pos(s, :"lead/cutoff")).to be_within(0.02).of(1.0)
 
-      b.tap.(:page3) # (ENV: slider 1 is the filter envelope's attack now)
+      b.tap.(:page3) # (ENV: slider 1 turns nothing there)
       was = pos(s, :"lead/cutoff")
       slide(s, :slider1, [0.9, 0.5, 0.0, 0.1, 0.2])
       expect(pos(s, :"lead/cutoff")).to eq(was)
@@ -595,11 +620,11 @@ RSpec.describe('one slot table', :aggregate_failures) do
       MB::Sound::Take.instance_variable_set(:@current, take)
       b = MB::Sound::Take.console_binding
       lines = ['track :lead, seq(C3).n4.loop, L.inst.acid', 'bg :lead, on: :now', "surface 'KRONOS', profile: :kronos, follow: :lead"]
-      a = MB::Sound::Controls::Profile.kronos.control(:slider1).address
-      at = ->(t, vs) { vs.each_with_index.flat_map { |v, i| a.messages(v).map { |m| ev.parse(m, time: Rational(t) + i * 0.02r) } } }
+      a, a5 = %i[slider1 slider5].map { |n| MB::Sound::Controls::Profile.kronos.control(n).address }
+      at = ->(t, vs, a) { vs.each_with_index.flat_map { |v, i| a.messages(v).map { |m| ev.parse(m, time: Rational(t) + i * 0.02r) } } }
       up = (0..20).map { |i| i / 20.0 }
-      s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*at.(0.1, [0.0]), *at.(0.5, up), *at.(1.2, up.reverse), *at.(2.0, up)))
-      names = %i[lead/cutoff lead/diode/cutoff/acid_env/attack lead/glide]
+      s.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*at.(0.1, [0.0], a5), *at.(0.5, up, a5), *at.(1.2, up.reverse, a), *at.(2.0, up, a)))
+      names = %i[lead/cutoff lead/env/attack lead/glide]
       look = -> (x) { names.map { |n| x.knob_named(n)&.value } }
       live = 160.times.map do |i|
         lines.each { |l| MB::Sound::Session.with_context(session: s) { take.line(l, b) } } if i == 0
@@ -613,7 +638,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
       names.each_index { |i| expect(live.map { |v| v[i] }.uniq.length).to be > 3, names[i].to_s }
       cols = take.lines.map(&:code).grep(/columns/)
       expect(cols.length).to eq(3)
-      expect(cols.first).to include('controls.columns("KRONOS", :lead, "AMP ENV", [:"lead/diode/cutoff/acid_env/attack"')
+      expect(cols.first).to include('controls.columns("KRONOS", :lead, "AMP ENV", [nil, nil, nil, nil, :"lead/env/attack"')
 
       again = []
       other = nil
@@ -721,21 +746,6 @@ RSpec.describe('one slot table', :aggregate_failures) do
       t.join
       expect(wait_until { s.controls.columns_of('KRONOS') || (s.process_buffer; false) }).to be_truthy
       expect(seen).to eq([[[s], 0]])
-    end
-
-    # (his question, not a setting to keep: ENV 1-4 the second envelope, or
-    # the filter envelope alone)
-    it 'can have the filter envelope alone on ENV 1-4, to try both at the unit' do
-      s = session
-      run(s) { track(:lead, MB::Sound::L.inst.jungle_keys) }
-      kronos(s)
-      slots.second = ['filter env']
-      expect(sliders(s)).to eq([nil, nil, nil, nil, 'amp_env/attack', 'decay', 'amp_env/sustain', 'amp_env/release'])
-      expect { slots.second = [:filter] }.to raise_error(ArgumentError, /roles are among/)
-      slots.second = slots::SECOND
-      expect(sliders(s).first).to eq(now(:jungle_keys, 'env[1]/attack'))
-    ensure
-      slots.second = slots::SECOND
     end
 
     it "starts on a kit's first drum, not on the kit's own settings" do

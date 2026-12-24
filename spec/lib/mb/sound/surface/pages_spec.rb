@@ -29,6 +29,8 @@ RSpec.describe('the front pages', :aggregate_failures) do
 
   def panel?(s, name) = (k = s.knob_named(name)) && MB::Sound::Session::Knobs.panel_knob?(k)
 
+  def filter_env?(i) = i.nodes.any? { |n| n.what == 'filter env' && n.columns.values.any? { |p, c| p == 1 && c > 4 } }
+
   # What the pages of +i+ (an InspectInfo) break of the rule, as text.
   def problems(i, s)
     detail = i.nodes.flat_map(&:entries).select { |e| e.relevance == inspect::Entries::DETAIL }.to_h { |e| [e.name, true] }
@@ -39,6 +41,7 @@ RSpec.describe('the front pages', :aggregate_failures) do
         inner = ->(n) { voice ? !panel?(s, n) && s.knob_named(n) : detail[n] }
         rows.each_with_index.flat_map { |names, n|
           out = []
+          names -= list[0].slots.drop(4).compact.map(&:name) if sec == :filter && n.zero? && filter_env?(i) # (columns with a meaning)
           panel = names.select { |x| panel?(s, x) }
           before = rows.first(n).flatten
           out << "#{sec} #{voice} #{n + 1}: #{panel.inspect} behind #{before.reject { |x| panel?(s, x) }.inspect}" if n.positive? && panel.any? && !before.all? { |x| panel?(s, x) }

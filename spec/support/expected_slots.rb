@@ -7,9 +7,10 @@
 # would have), nil an empty column.  A page ending in :rest lists only its
 # first columns.  Sections left out have no columns.
 #
-# The rules: the amp envelope on ENV (AMP's first page) 5-8, the second
-# envelope (filter, then pitch, then mod) on 1-4; the main filter's cutoff
-# and resonance on FILTER 1-2; everything else in the inspector's order,
+# The rules: the amp envelope on ENV (AMP's first page) 5-8, a pitch or mod
+# envelope on 1-4; the main filter's cutoff and resonance on FILTER 1-2, its
+# envelope on 5-8 (moved there from ENV 1-4 on 2026-12-23, the maintainer:
+# "filter env is on amp page; this is wrong"); everything else in the inspector's order,
 # oscillator phases last; a kit voice's tune, decay, and level first.
 #
 # Inner knobs were named again when paths began to route from names (K40,
@@ -24,8 +25,8 @@ module ExpectedSlots
         %w[wave1 level1 fm wave2 sync level2 tune2 am],
         ['glide', 'phase', 'wavetable_phase', nil, nil, nil, nil, nil],
       ],
-      filter: [['cutoff', 'resonance', 'fenv', 'filter/drive', nil, nil, nil, nil]],
-      amp: [%w[filter/cutoff/env/attack fdecay filter/cutoff/env/sustain release attack decay sustain release]],
+      filter: [%w[cutoff resonance fenv filter/drive filter/cutoff/env/attack fdecay filter/cutoff/env/sustain release]],
+      amp: [[nil, nil, nil, nil, 'attack', 'decay', 'sustain', 'release']],
     },
     jungle_keys: {
       source: [
@@ -38,14 +39,17 @@ module ExpectedSlots
     },
     acid: {
       source: [['glide', 'phase', nil, nil, nil, nil, nil, nil]],
-      filter: [['cutoff', 'diode/resonance', 'drive', 'env_mod', 'diode/cutoff/mix/accent_sweep.level', 'diode/cutoff/mix/acid_env.level', 'mix/accent.level', nil]],
-      amp: [%w[diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/sustain diode/cutoff/acid_env/release env/attack env/decay env/sustain env/release]],
+      filter: [
+        %w[cutoff diode/resonance drive env_mod diode/cutoff/acid_env/attack diode/cutoff/acid_env/decay diode/cutoff/acid_env/sustain diode/cutoff/acid_env/release],
+        ['diode/cutoff/mix/accent_sweep.level', 'diode/cutoff/mix/acid_env.level', 'mix/accent.level', nil, nil, nil, nil, nil],
+      ],
+      amp: [[nil, nil, nil, nil, 'env/attack', 'env/decay', 'env/sustain', 'env/release']],
       fx: [['filter_cutoff', 'quality', 'threshold', 'limit', nil, nil, nil, nil]],
     },
     house_bass: {
       source: [['phase', 'sine_phase', nil, nil, nil, nil, nil, nil]],
-      filter: [['cutoff', 'lp4/resonance', 'lp4/drive', 'env', nil, nil, nil, nil]],
-      amp: [['lp4/cutoff/env/attack', 'filter_decay', 'lp4/cutoff/env/sustain', 'lp4/cutoff/env/release', 'env/attack', 'env/decay', 'sustain', 'env/release']],
+      filter: [['cutoff', 'lp4/resonance', 'env', 'lp4/drive', 'lp4/cutoff/env/attack', 'filter_decay', 'lp4/cutoff/env/sustain', 'lp4/cutoff/env/release']],
+      amp: [[nil, nil, nil, nil, 'env/attack', 'env/decay', 'sustain', 'env/release']],
       fx: [['threshold', 'body', 'mix/sine.level', 'mix/lp4.level', 'limit', nil, nil, nil]],
     },
     # (two amp envelopes, the body's tail with the declared decay first; two

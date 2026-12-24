@@ -478,28 +478,29 @@ module MB
 
           # [section, { param => [page, column] }] of row +n+: the columns of
           # the params it shows, in the section whose page has them (the
-          # second envelope, row Table#second, is AMP's, beside the amp
-          # envelope; another that shares one of its knobs stays where it
+          # pitch or mod envelope on ENV, row Table#second, is AMP's, beside
+          # the amp envelope; another that shares one of its knobs stays where it
           # is), or nil without any.  +i+: the row's index.
           def row_columns(n, table, i)
+            sec = i == table.second ? :amp : n.section
+            # (all of a drum's settings are on SOURCE's pages, its filter's too)
+            on = n.voice || n.part ? :source : sec
             at = {}
             n.params.values.each_key do |p|
               e = n.entries.find { |x| x.label.to_s == p.to_s || x.label.to_s.split.last == p.to_s }
               places = table.places(e&.name || n.knob_of(p))
-              # (a knob on both envelopes: this one's column)
-              at[p] = places.find { |_, _, c| places.length > 1 && (n.what == 'amp env') == (c > 4) } || places.first
+              # (a knob on two envelopes: this one's column)
+              mine = places.select { |s, _, _| s == on }
+              at[p] = mine.length > 1 && mine.find { |_, _, c| (n.what == 'amp env') == (c > 4) } || mine.first || places.first
             end
             at.compact!
             return nil if at.empty?
 
-            sec = i == table.second ? :amp : n.section
-            # (all of a drum's settings are on SOURCE's pages, its filter's too)
-            on = n.voice || n.part ? :source : sec
             [sec, at.select { |_, (s, _, _)| s == on }.transform_values { |_, i, c| [Slots.number(i), c].freeze }.freeze]
           end
 
           # Row +n+ in section +sec+ with its +columns+ (#row_columns); one
-          # moved there says whose its settings are ("filter attack", beside
+          # moved there says whose its settings are ("pitch attack", beside
           # the amp envelope's "attack").
           def with_columns(n, sec, columns)
             return n.with(columns: columns) if sec == n.section

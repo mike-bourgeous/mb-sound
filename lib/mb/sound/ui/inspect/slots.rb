@@ -14,10 +14,12 @@ module MB
         # columns have a meaning that every sound shares:
         #
         # - ENV, AMP's first page: the amp envelope's attack, decay,
-        #   sustain, release on 5-8, the second envelope's (SECOND: filter,
-        #   then pitch, then mod) on 1-4;
+        #   sustain, release on 5-8, another envelope's (SECOND: pitch,
+        #   then mod) on 1-4;
         # - FILTER's first page: the main filter's cutoff and resonance on
-        #   1-2;
+        #   1-2, the filter envelope's attack, decay, sustain, release on
+        #   5-8, under the same fingers as the amp's (the maintainer,
+        #   2026-12-23: "filter env is on amp page; this is wrong");
         # - a kit: a page a drum voice on SOURCE, each voice on the key it
         #   has in every kit (SEATS), its tune, decay, and level on 1-3; the
         #   voices' inner numbers on pages after all of those, then a page
@@ -26,7 +28,8 @@ module MB
         #
         # The rest of a section fills its free columns in the inspector's
         # order (a relevance of 1 first, oscillator phases last), ENV's
-        # never: an empty column with a meaning stays empty.  First the
+        # never, 5-8 of FILTER's first page only in a sound without a
+        # filter envelope: an empty column with a meaning stays empty.  First the
         # panel's knobs and the main settings of what the sound is made of
         # (Settings::MAIN: a filter's resonance, a unison's detune), then,
         # from the next page on, everything else inside it (detail,
@@ -121,24 +124,13 @@ module MB
           # The envelope stages, by column.
           STAGES = %i[attack decay sustain release].freeze
 
-          # What the second envelope is, first come first (row roles of
+          # What the other envelope on ENV is, first come first (row roles of
           # Classify).
-          SECOND = ['filter env', 'pitch env', 'mod env'].freeze
+          SECOND = ['pitch env', 'mod env'].freeze
 
-          class << self
-            # The roles ENV's columns 1-4 take now: SECOND, or the filter
-            # envelope's alone (['filter env']), to try both at the unit (an
-            # open question for the maintainer; not a setting to keep).
-            attr_reader :second
-
-            def second=(roles)
-              raise ArgumentError, "roles are among #{SECOND.inspect} (got #{roles.inspect})" unless roles.is_a?(Array) && (roles - SECOND).empty?
-
-              @second = roles.dup.freeze
-              Session.current&.knobs_changed! # (the tables again)
-            end
-          end
-          @second = SECOND
+          # In a page's first columns (Builder#fill): one that the rest of its
+          # section fills.
+          FREE = Object.new.freeze
 
           # The setting names of a filter's second column.
           RESONANCE = %w[resonance reso quality q].freeze
@@ -260,9 +252,9 @@ module MB
               @memory = memory
               out = {}
               env = @voices ? nil : env_page
-              filter = @voices ? nil : filter_columns || [nil, nil]
+              filter = @voices ? nil : filter_columns
               out[:source] = @voices ? voice_pages : fill(:source, 'SOURCE', rest(:source) { |list| loose(list) })
-              out[:filter] = fill(:filter, 'FILTER', rest(:filter), first: filter)
+              out[:filter] = fill(:filter, 'FILTER', filter&.include?(FREE) ? panel_ahead(rest(:filter)) : rest(:filter), first: filter)
               amp = rest(:amp)
               # (a kit's own settings, its tune: SOURCE's keys are its voices')
               amp = rest(:source) { |list| loose(list) } + amp if @voices
@@ -316,12 +308,14 @@ module MB
             def env_page
               amp = pick_row(rows.select { |n| n.what == 'amp env' }, STAGES, @memory[:amp_env])
               second = nil
-              Slots.second.each { |w| second ||= pick_row(rows.select { |n| n.what == w }, STAGES, @memory[:second_env]) }
+              # (not in the place a filter envelope left: the pitch sweep of a
+              # boom is SOURCE's, where it was)
+              SECOND.each { |w| second ||= pick_row(rows.select { |n| n.what == w }, STAGES, @memory[:second_env]) } unless filter_env
               @second = second && @info.nodes.index { |n| n.equal?(second) }
               return nil if amp.nil? && second.nil?
 
-              a = STAGES.map { |p| amp && knob_for(amp, p) }
-              b = STAGES.map { |p| second && knob_for(second, p) }
+              a = stages(amp)
+              b = stages(second)
               @memory[:amp_env] = a
               @memory[:second_env] = b
               word = second && second.what.delete_suffix(' env')
@@ -329,9 +323,39 @@ module MB
               Page.new(title: 'ENV', seat: nil, voice: nil, nth: 0, slots: columns)
             end
 
-            # FILTER's columns 1-2, or nil without a filter that has a
-            # cutoff.
+            # The filter envelope's row, or nil.
+            def filter_env = @filter_env ||= pick_row(rows.select { |n| n.what == 'filter env' }, STAGES, @memory[:filter_env])
+
+            # +list+ with the panel's knobs first, for a page with two columns
+            # to fill: the envelope's amount before a drive or a second filter.
+            def panel_ahead(list)
+              list.partition { |k| (v = @session.knob_named(@entry[k]&.name || k)) && Session::Knobs.panel_knob?(v) }.flatten(1)
+            end
+
+            # The knobs of envelope +n+'s stages (nil for none).
+            def stages(n) = STAGES.map { |p| n && knob_for(n, p) }
+
+            # FILTER's first page: the main filter's cutoff and resonance
+            # (nils without a filter that has a cutoff), then, with a filter
+            # envelope, two FREE columns and its stages.  One that the same
+            # filter had before leaves its columns empty.
             def filter_columns
+              was = @memory[:cutoff]
+              main = main_filter || [nil, nil]
+              if (env = filter_env)
+                @memory[:filter_env] = k = stages(env)
+                [*main, FREE, FREE, *k.each_with_index.map { |x, i| x && slot(x, STAGES[i].name) }]
+              elsif @memory[:filter_env] && was && was == @memory[:cutoff]
+                [*main, FREE, FREE, nil, nil, nil, nil]
+              else
+                @memory.delete(:filter_env)
+                main
+              end
+            end
+
+            # The cutoff and resonance of the main filter, or nil without one
+            # that has a cutoff.
+            def main_filter
               list = rows.select { |n| n.section == :filter && !n.what.to_s.end_with?(' env') }
               n = pick_row(list, %i[cutoff], @memory[:cutoff]) or return nil
               cut = knob_for(n, :cutoff)
@@ -470,7 +494,7 @@ module MB
             end
 
             # Pages of the settings +names+ (keys) after columns +first+ (page 1's, nil an empty
-            # one), titled +title+: each name where +where+ remembers it,
+            # one, FREE one of theirs), titled +title+: each name where +where+ remembers it,
             # new ones after the rest.  +seat+ and +voice+ a drum voice's,
             # +part+ a shared part's.
             def fill(where, title, names, first: nil, seat: nil, voice: nil, part: nil)
@@ -480,11 +504,11 @@ module MB
               kept = nil if kept && (kept & names).empty?
               here = names.to_h { |k| [k, true] }
               kept = rename(kept || [], names, here)
-              kept = @memory[where] = keep(kept, names - kept, here, first ? first.length : 0, detail: names.select { |k| detail?(k) }, first: !first.nil? && first.any?)
+              kept = @memory[where] = keep(kept, names - kept, here, first ? first.count { |x| !FREE.equal?(x) } : 0, detail: names.select { |k| detail?(k) }, first: !first.nil? && first.any? { |x| x && !FREE.equal?(x) })
               behind = names.select { |k| detail?(k) }.to_h { |k| [@entry[k]&.name || k, true] }
               cells = kept.map { |k| slot(k, setting_of(k)) if here[k] }
               cells.pop while !cells.empty? && cells.last.nil?
-              cells = first + cells if first
+              cells = first.map { |x| FREE.equal?(x) ? cells.shift : x } + cells if first
               return [] if cells.none?
 
               cells.each_slice(COLUMNS).with_index.map { |s, i|

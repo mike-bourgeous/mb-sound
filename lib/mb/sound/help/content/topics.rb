@@ -2527,9 +2527,9 @@ module MB
         saved value (lit: it differs).  A setting has the same column on
         every sound, the one the inspector shows beside it: AMP's first
         page, ENV, has the amp envelope's attack, decay, sustain, release
-        on 5-8 and a second envelope's (the filter's, else the pitch's,
-        else a modulator's) on 1-4; FILTER has cutoff and resonance on 1-2;
-        an empty column stays empty.  A kit has a page a drum, each on the
+        on 5-8, a pitch's or a modulator's on 1-4; FILTER has cutoff and
+        resonance on 1-2 and the filter envelope's four on 5-8; an empty
+        column stays empty.  A kit has a page a drum, each on the
         same key in every kit (kick, snare, clap, rimshot, closed hat, open
         hat, cymbal, cowbell or ride; lower row: toms, congas, claves,
         maracas), tune, decay, and level first; its own settings are on AMP.
