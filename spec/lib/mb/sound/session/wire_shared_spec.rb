@@ -21,7 +21,7 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   WHEEL = { cc1: { points: [[1/16r, 0.0], [1/4r, 0.9], [3/4r, 0.2]] } }.freeze
   # A line of single notes, and two held notes of a chord then a third.
   LINE = [[0r, 3/16r, 36, 0.9], [1/4r, 3/16r, 48, 0.3], [1/2r, 1/4r, 43, 0.7]].freeze
-  CHORD = [[0r, 1r, 48, 0.9], [0r, 1r, 55, 0.4], [1/2r, 1/8r, 60, 0.2]].freeze
+  WIRED_CHORD = [[0r, 1r, 48, 0.9], [0r, 1r, 55, 0.4], [1/2r, 1/8r, 60, 0.2]].freeze
 
   def clip(notes = LINE) = MB::Sound.events(*notes, length: 1r, controls: WHEEL).loop
 
@@ -50,10 +50,10 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     # (each kind by the velocity, one by the wheel and by the key too)
     { velocity: ->(v) { v.velocity }, **(what == 'a product' ? { modwheel: ->(v) { v.cc(1) }, key: ->(v) { v.keytrack } } : {}) }.each do |word, source|
       it "moves a knob in #{what} by #{word.inspect} in each voice, as written in the code" do
-        code, = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, source.(v).around(MB::Sound.knob(:cut), 1.5.oct)) } }, notes: CHORD)
-        plain, = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, MB::Sound.knob(:cut)) } }, notes: CHORD)
+        code, = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, source.(v).around(MB::Sound.knob(:cut), 1.5.oct)) } }, notes: WIRED_CHORD)
+        plain, = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, MB::Sound.knob(:cut)) } }, notes: WIRED_CHORD)
         wired, s = played(->(c) { c.synth(voices: 3, seed: 3) { |v| voice.(v, MB::Sound.knob(:cut)) } },
-                          -> { wire :cut, word, 1.5.oct }, notes: CHORD)
+                          -> { wire :cut, word, 1.5.oct }, notes: WIRED_CHORD)
         expect((wired - code).abs.max).to be < 2e-4
         expect((wired - plain).abs.max).to be > 0.01
         expect(s.knob_named(:cut).cables.map(&:name)).to eq([word])
@@ -62,14 +62,14 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   end
 
   # One filter after the voices, and a sound without a synth.
-  AFTER = {
+  AFTER_VOICES = {
     'one voice' => [->(c, k) { c.synth(voices: 1, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k) }, LINE],
-    'several voices' => [->(c, k) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k) }, CHORD],
-    'several voices, in arithmetic' => [->(c, k) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k * 2 + 50) }, CHORD],
+    'several voices' => [->(c, k) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k) }, WIRED_CHORD],
+    'several voices, in arithmetic' => [->(c, k) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw * v.amp_env }.lp4(k * 2 + 50) }, WIRED_CHORD],
     'no synth' => [->(c, k) { n = c.notes; (n.hz.saw * n.amp_env).lp4(k) }, LINE],
   }.freeze
 
-  AFTER.each do |what, (sound, notes)|
+  AFTER_VOICES.each do |what, (sound, notes)|
     it "moves a filter after #{what} by the wheel, as written in the code, and by the notes" do
       code, = played(->(c) { sound.(c, c.notes.cc(1).around(MB::Sound.knob(:cut), 1.5.oct)) }, notes: notes)
       plain, = played(->(c) { sound.(c, MB::Sound.knob(:cut)) }, notes: notes)
@@ -92,9 +92,9 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   end
 
   it 'lands while it plays with no jump, comes out again, and undo and redo! have it back' do
-    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
-    plain, = played(code, notes: CHORD, before: 40, blocks: 400)
-    wired, s = played(code, -> { wire :cut, :gate, 1.oct }, notes: CHORD, before: 40, blocks: 100)
+    code = ->(c) { AFTER_VOICES['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    plain, = played(code, notes: WIRED_CHORD, before: 40, blocks: 400)
+    wired, s = played(code, -> { wire :cut, :gate, 1.oct }, notes: WIRED_CHORD, before: 40, blocks: 100)
     expect((wired - plain[0...wired.length]).abs[0...16].max).to be < 0.01
     # (the gate is open: brighter, and no step as it opens)
     expect(wired[0...2560].diff.abs.max).to be < wired[2560..].diff.abs.max * 1.2
@@ -111,8 +111,8 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   end
 
   it 'runs in the plan of the filter once it has landed' do
-    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
-    _, s = played(code, -> { wire :cut, :velocity, 1.oct }, notes: CHORD, before: 40, blocks: 100)
+    code = ->(c) { AFTER_VOICES['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    _, s = played(code, -> { wire :cut, :velocity, 1.oct }, notes: WIRED_CHORD, before: 40, blocks: 100)
     l = s.knob_named(:cut).cables[0].lanes[0]
     expect(l.old.follow).to be_nil
     region = MB::Sound::Plan.holding_region(l.map)
@@ -122,12 +122,12 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
 
   # (what a landing may not do on the render thread, counted as in
   # member_cables_spec: 88 ms at digibrass's 10 voices when it did)
-  { 'in arithmetic in the voices' => -> { MB::Sound::L.inst.house_bass }, 'after the voices' => ->{ ->(c) { AFTER['several voices'][0].(c, MB::Sound.param(:cutoff, 500.0, range: 20.0..20000.0)) } } }.each do |what, sound|
+  { 'in arithmetic in the voices' => -> { MB::Sound::L.inst.house_bass }, 'after the voices' => ->{ ->(c) { AFTER_VOICES['several voices'][0].(c, MB::Sound.param(:cutoff, 500.0, range: 20.0..20000.0)) } } }.each do |what, sound|
     it "lands and leaves #{what} with the plans running, rebuilt elsewhere, and no walk of a graph" do
       rebuilds = MB::Sound::Plan.rebuilds
       MB::Sound::Plan.rebuilds = :next_span
       s = session
-      c = clip(CHORD)
+      c = clip(WIRED_CHORD)
       code = sound.call
       run(s) { code.is_a?(Proc) ? track(:x, c, &code) : track(:x, c, code); bg :x }
       60.times { s.process_buffer }
@@ -148,10 +148,10 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   end
 
   it 'goes with the track as its code is run again, one lane for each filter that plays' do
-    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
-    _, s = played(code, -> { wire :cut, :velocity, 1.oct }, notes: CHORD, blocks: 30)
+    code = ->(c) { AFTER_VOICES['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    _, s = played(code, -> { wire :cut, :velocity, 1.oct }, notes: WIRED_CHORD, blocks: 30)
     3.times do |i|
-      c = clip(CHORD)
+      c = clip(WIRED_CHORD)
       run(s) { track(:x, c) { |n| code.(n) * (0.5 + i * 0.1) } }
       800.times { s.process_buffer }
     end
@@ -163,9 +163,9 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   end
 
   it 'takes two cables and an LFO on one knob, each of them out again in any order' do
-    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
-    plain, = played(code, notes: CHORD, before: 20, blocks: 500)
-    _, s = played(code, -> { wire :cut, :velocity, 1.oct; wire :cut, :modwheel, 0.5.oct; wire :cut, 0.5.hz.lfo, 0.3.oct }, notes: CHORD, before: 20, blocks: 100)
+    code = ->(c) { AFTER_VOICES['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    plain, = played(code, notes: WIRED_CHORD, before: 20, blocks: 500)
+    _, s = played(code, -> { wire :cut, :velocity, 1.oct; wire :cut, :modwheel, 0.5.oct; wire :cut, 0.5.hz.lfo, 0.3.oct }, notes: WIRED_CHORD, before: 20, blocks: 100)
     expect(s.knob_named(:cut).cables.map(&:name)).to eq(%i[velocity modwheel lfo])
     run(s) { unwire :'cut/velocity' }
     50.times { s.process_buffer }
@@ -194,14 +194,14 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
 
   it 'saves as its line, and a set of it loads and plays as it did' do
     code = ->(c) { c.synth(voices: 2, seed: 4) { |v| v.hz.saw.lp4(MB::Sound.knob(:cut) * (v.filter_env(0.01, 0.2, 0.3, 0.1) + 1)) * v.amp_env }.lp4(MB::Sound.knob(:cut)) }
-    _, s = played(code, -> { wire :cut, :gate, 1.oct; wire :cut, :velocity, 0.5.oct }, notes: CHORD, blocks: 4)
+    _, s = played(code, -> { wire :cut, :gate, 1.oct; wire :cut, :velocity, 0.5.oct }, notes: WIRED_CHORD, blocks: 4)
     text = run(s) { MB::Sound::GraphIO.dump(s.arrangement) }
     expect(text).to match(/^wire :cut, :gate, 1\.0\.oct$/).and match(/^wire :cut, :velocity, 0\.5\.oct$/)
     t = session
     run(t) { MB::Sound::GraphIO.load(text, session: t); play }
     got = Numo::SFloat.hstack(Array.new(200) { t.process_buffer[0].dup })
-    want, = played(code, -> { wire :cut, :gate, 1.oct; wire :cut, :velocity, 0.5.oct }, notes: CHORD, blocks: 200)
-    plain, = played(code, notes: CHORD, blocks: 200)
+    want, = played(code, -> { wire :cut, :gate, 1.oct; wire :cut, :velocity, 0.5.oct }, notes: WIRED_CHORD, blocks: 200)
+    plain, = played(code, notes: WIRED_CHORD, blocks: 200)
     expect((got - want).abs.max).to be < 2e-4
     expect((got - plain).abs.max).to be > 0.01
   end
@@ -211,16 +211,16 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   it 'moves arithmetic that all the voices read by the newest note, in time through rests' do
     code = ->(c) { m = MB::Sound.knob(:cut) * 2; c.synth(voices: 3, seed: 3) { |v| v.hz.saw.lp4(m) * v.amp_env } }
     inside = ->(c) { c.synth(voices: 3, seed: 3) { |v| v.hz.saw.lp4(MB::Sound.knob(:cut) * 2) * v.amp_env } }
-    out, s = played(code, -> { wire :cut, :velocity, 1.5.oct }, notes: CHORD)
+    out, s = played(code, -> { wire :cut, :velocity, 1.5.oct }, notes: WIRED_CHORD)
     lanes = s.knob_named(:cut).cables[0].lanes
     expect(lanes.map { |l| l.synth.class }).to eq([MB::Sound::GraphNode::Knob::SharedPlace])
     # (the last note, at 0.2, is the newest from 1 s on)
     expect(lanes[0].map.source_node.cursor).to eq(200 * 256 / 48000r)
     expect(lanes[0].map.source_node.value).to be_within(0.01).of(0.2)
     # (the wheel is one for the keyboard: the same wherever the `* 2` is)
-    wheel = [code, inside].map { |c| played(c, -> { wire :cut, :modwheel, 1.5.oct }, notes: CHORD)[0] }
+    wheel = [code, inside].map { |c| played(c, -> { wire :cut, :modwheel, 1.5.oct }, notes: WIRED_CHORD)[0] }
     expect((wheel[0] - wheel[1]).abs.max).to be < 2e-4
-    small, = played(code, -> { wire :cut, :velocity, 1.5.oct }, notes: CHORD, size: 100, blocks: 512)
+    small, = played(code, -> { wire :cut, :velocity, 1.5.oct }, notes: WIRED_CHORD, size: 100, blocks: 512)
     expect((small - out).abs.max).to be < 2e-4
 
     # (every voice asleep for most of a bar)
@@ -229,7 +229,7 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
   end
 
   it 'starts from the notes held as it is typed: their gate, the newest one\'s velocity and key' do
-    code = ->(c) { AFTER['several voices'][0].(c, MB::Sound.knob(:cut)) }
+    code = ->(c) { AFTER_VOICES['several voices'][0].(c, MB::Sound.knob(:cut)) }
     held = [[0r, 1r, 48, 0.9], [1/8r, 7/8r, 55, 0.4]]
     { gate: 1.0, velocity: 0.4, key: -5 / 12.0 }.each do |word, value|
       _, s = played(code, -> { wire :cut, word, 1.oct }, notes: held, before: 100, blocks: 30)
@@ -240,7 +240,7 @@ RSpec.describe('wiring what the notes play into any setting', :aggregate_failure
     early, = played(code, -> { wire :cut, :gate, 1.oct }, notes: held, blocks: 300)
     expect((late[-12800..] - early[-12800..]).abs.max).to be < 2e-3
     # (one voice keeps its held note another way)
-    mono = ->(c) { AFTER['one voice'][0].(c, MB::Sound.knob(:cut)) }
+    mono = ->(c) { AFTER_VOICES['one voice'][0].(c, MB::Sound.knob(:cut)) }
     { [[0r, 1r, 48, 0.9]] => 100, held => 100 }.each do |notes, before|
       _, s = played(mono, -> { wire :cut, :gate, 1.oct }, notes: notes, before: before, blocks: 30)
       expect(s.knob_named(:cut).cables[0].lanes[0].map.source_node.value).to be_within(0.01).of(1.0)
