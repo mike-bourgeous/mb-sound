@@ -189,6 +189,9 @@ module MB
             if decl.key?(:default) && !decl.key?(:range) && MB::Sound::Param.type_of(decl[:default]) == :number && typed?
               decl = decl.merge(default: param.typed(decl[:default])) # (a plain number for a typed knob: in its base unit)
             end
+            # (a line pasted again, `knob :x, (lo..hi).at(value)`: its own
+            # range, unit, and curve, not the old ones beside them)
+            fields = fields.except(:range, :unit, :curve) if decl[:default].is_a?(MB::Sound::Param::Ranged)
             Spec.new(name: name, takeover: takeover, smooth: smooth, bits: keep.key?(:bits) ? keep[:bits] : bits, step: keep.key?(:step) ? keep[:step] : step,
                      **fields.merge(decl))
           end
