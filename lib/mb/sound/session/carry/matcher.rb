@@ -53,6 +53,7 @@ module MB
               counted << [o, n] if anew
               next unless o.respond_to?(:sources) && n.respond_to?(:sources)
               os = o.sources
+              n.carry_from(o) if Carry.counts? && n.respond_to?(:carry_from)
               names = Carry.counts? && n.respond_to?(:carry_names) ? n.carry_names(o) : nil
               n.sources.each do |name, src|
                 next if anew && name != :gain
