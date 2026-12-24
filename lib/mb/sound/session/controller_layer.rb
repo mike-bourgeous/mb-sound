@@ -31,8 +31,8 @@ module MB
         def assign(name, address = nil, input: nil, channel: nil, button: nil, bits: nil, **addr)
           a = address ? Controls::Address.from(address, channel: channel) : Controls::Address.from(channel: channel, **addr)
           b = @controls.assign(control_target(name), a, device: input, button: button, bits: bits)
-          if b.device && !@controls.devices.key?(b.device)
-            known = @controls.devices.keys.map { |k| k ? k.inspect : '(default input)' }
+          unless @controls.here?(b.device)
+            known = (@controls.devices.keys | midi_inputs.filter_map { |n, m| n if m.input && !m.wire_input? }).map { |k| k ? k.inspect : '(default input)' }
             controls_say("assign #{b.target.inspect}: #{b.device.inspect} isn't here yet#{" (devices: #{known.join(', ')})" unless known.empty?}; " \
                          "the binding waits for it (surface #{b.device.inspect}, profile: ... connects it)")
           end

@@ -139,6 +139,10 @@ module MB
         # The devices ({ name => Device }).
         def devices = @devices
 
+        # True if what is on input +name+ reaches its bindings: a device, or an
+        # input the Session reads (`arm :pad, input: 'KRONOS'`) without one.
+        def here?(name) = name.nil? || @devices.key?(name) || !@session.midi_inputs[name]&.input.nil?
+
         # Forgets device +name+ (its set bindings stay, for when it comes
         # back).
         def forget_device(name)
@@ -493,7 +497,7 @@ module MB
         # unassigned controls, with why), then every set binding.
         def lines
           out = @devices.values.flat_map { |d| device_lines(d) }
-          out.concat(@set.map { |b| b.device.nil? || @devices.key?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
+          out.concat(@set.map { |b| here?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
           out << "learning #{learning.inspect}: move a panel control" if learning
           out
         end
