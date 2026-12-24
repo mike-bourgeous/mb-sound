@@ -192,6 +192,21 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(peak_hz(hit(:snare, wires: 0, shell: 0, tick: 0), 150, 450, 100..220)).to be_within(3).of(described_class::POWER_HZ)
   end
 
+  # The maintainer on the steel snare: "This attack is way too high".  Its
+  # lows were: the peak 27 dB over the body, and 100-400 Hz 19 over it in
+  # the first 10 ms, where the recorded steel snare has 25 and 12 and the
+  # deep snare 24 and 13.
+  it 'strikes the steel snare as far over its body as recorded snares, and keeps its crack' do
+    over = ->(xs, to, range = nil) { xs.sum { |x| level(x, 0, to, range) - level(x, 30, 150) } / xs.length }
+    [{ velocity: 1.0 }, { velocity: 0.4 }, { tune: 309.0 }].each do |how|
+      xs = (1..6).map { |seed| hit(:steel_snare, seconds: 0.2, seed: seed, **how) }
+      expect(xs.sum { |x| 20 * Math.log10(x.abs.max) - level(x, 30, 150) } / xs.length).to be_between(21.5, 25.5), how.inspect
+      expect(over.(xs, 10)).to be_between(13.5, 17.5), how.inspect # (was 19 to 21)
+      expect(over.(xs, 20, 100..400)).to be_between(1, 6), how.inspect # (was 6.4 to 9)
+      expect(over.(xs, 10, 2000..10_000)).to be_between(-8.5, -3), how.inspect # (its windows fade the first ms)
+    end
+  end
+
   it 'follows the kit tune, the note\'s velocity, and its settings as numbers or nodes, at any buffer size' do
     a, b = [0, 12].map { |t|
       clip = MB::Sound.events([0r, 1 / 16r, 38, 1.0], length: 4r, performed: true)
