@@ -34,9 +34,10 @@ module MB
 
         # Warns that +owner+ makes bad numbers, once until its graph changes:
         # a track started again says nothing new, and one defined again and
-        # still wrong does.
+        # still wrong does.  A rehearsal (Warming), which nobody hears and
+        # which turns every knob to numbers of its own, says nothing.
         def note_bad_numbers(owner)
-          return if owner.bad_warned
+          return if owner.bad_warned || sandbox?
 
           owner.bad_warned = true
           return if bad_numbers_said?(owner)

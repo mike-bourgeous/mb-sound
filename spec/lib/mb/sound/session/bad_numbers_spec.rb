@@ -46,6 +46,16 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
     end
   end
 
+  it 'says nothing of a rehearsal, whose knobs are at numbers of its own' do
+    box = session.warm_sandbox
+    expect {
+      box.add((-0.5.constant)**0.5, name: :rehearsed)
+      expect(Numo::SFloat.cast(box.process_buffer).abs.max).to eq(0)
+    }.not_to output.to_stderr
+  ensure
+    box&.close
+  end
+
   it "keeps a clip's limits at 0 or above on their knobs where the code has them there" do
     limits = ->(lo, hi) { 1.constant.aclip(lo, hi).then { |n| [n.declared[:min], n.declared[:max]].compact.map { |d| r = d.param_for(n).magnitude_range; [r.begin, r.end] } } }
     expect(limits.(250, 5000)).to eq([[0, 5000]] * 2)
