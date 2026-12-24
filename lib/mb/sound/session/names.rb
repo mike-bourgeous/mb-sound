@@ -316,6 +316,19 @@ module MB
           plain? && @symbol.is_a?(Symbol) && @symbol.name.include?('>')
         end
 
+        # Whose this is: the track, player, bus, or rack that a set needs for a
+        # line about it to mean something.  The #owner, but of a send and what
+        # is on it (:"keys>verb", :"keys>verb/lfo") the sender, :keys.
+        def whose
+          first = @symbol.is_a?(Symbol) ? @parts.first : nil
+          first&.include?('>') ? first[/\A[^>]*/].to_sym : @owner
+        end
+
+        # The bus the send this is, or is on, goes to (:verb), or nil.
+        def send_to
+          @symbol.is_a?(Symbol) ? @parts.first[/>(.*)\z/, 1]&.to_sym : nil
+        end
+
         # True for a player's level knob name (:"bass/level").
         def level?
           @parts.length == 2 && @parts.last == LEVEL

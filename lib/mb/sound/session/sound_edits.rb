@@ -128,6 +128,7 @@ module MB
           s = Container.normal(name).to_s
           owner, rest = s.split('/', 2)
           c = sound_container(owner.to_sym) or raise ArgumentError, "#{owner.to_sym.inspect} is no track, bus, or named player (compare, revert, and update! take one: compare :lead)#{GraphIO.suggest(owner.to_sym, (arrangement.tracks.keys + containers.keys).uniq)}"
+          rest = c.current(rest) || rest if rest
           entries = c.entries
           list = if rest.nil?
                    entries.values

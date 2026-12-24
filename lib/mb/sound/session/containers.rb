@@ -28,12 +28,10 @@ module MB
       # parameter's sharing rule (shared here; spread and per-member later)
       # says how a member reads its cell.
       class Container
-        # How a path was named (Knob::Cell#kind): the instrument's panel,
-        # a node named in the code, a node by its DSL word.
-        KINDS = [:panel, :named, :role].freeze
-
         # One parameter path: its +knob+ (the cell, or the knob a panel
-        # param or `knob(:x)` passed in), its +kind+ (KINDS, or :signal for
+        # param or `knob(:x)` passed in), its +kind+ (how the path
+        # was named, Knob::Cell#kind: :panel, the instrument's; :named, a node
+        # named in the code; :role, a node by its DSL word; or :signal for
         # a parameter a signal drives, :per_channel for one the code gave
         # each channel its own number: nothing to turn there yet), the
         # +nodes+ reading it ([node, param name] pairs, every member's),
@@ -584,7 +582,7 @@ module MB
             @held_lines = {}
           }
           routed = missed.filter_map { |p, o|
-            ends = late.keys.select { |c| ends?(c, p) }
+            ends = late.keys.select { |c| ends?(c, p) || ends?(old_path(c), p) }
             next if ends.empty?
             firsts = own_paths(ends)
             if firsts.length > 1
@@ -782,6 +780,10 @@ module MB
           routes = routes_of(chain)
           keys = past_lanes(keys_for(chain, routes), hidden ? [] : lanes.alone)
           lanes.name(routes.places.keys.grep(MB::Sound::Synth) | mine, keys, hidden: hidden)
+          words = PlayerWords.new([*lanes.keys.values, keys], [*lanes.places, routes.places])
+          lanes.rename(words)
+          keys = keys.map { |n, k| [n, words.name(k)] }
+          renamed!(words)
           # (every synth's old names before any takes a line by its new one)
           lanes.keys.each { |s, list| legacy_paths!(list, lanes.orders(s)[0], whole: lanes.whole(s)) if lanes.first?(s) }
           legacy_paths!(keys, chain, after: true)
@@ -1600,10 +1602,14 @@ module MB
             terms = []
             affine_walk(sum, 1.0, [], terms, done)
             seen = Hash.new(0)
+            wires = PlayerWords::Wires.new.expect(terms.map(&:first)) if words.equal?(Container)
             terms.each do |src, n, name, _|
-              w = words.source_word(src)
-              i = seen[w]
-              seen[w] += 1
+              if wires then w, i = wires.name(src)[0], 0
+              else
+                w = words.source_word(src)
+                i = seen[w]
+                seen[w] += 1
+              end
               # (a level two sums share, one folded into the other, is one
               # cell: the first one's)
               twin = n.respond_to?(:twin_of) && n.twin_of(name)
@@ -2020,13 +2026,19 @@ module MB
         # would guess (ux-test of live knobs M3, bug 1: a resonance written
         # `lfo.at(0.1..0.6)` got a knob of 0.35..20000 Hz).
         def adopt_chain(m, path, kind, done, replan, split, param = nil)
-          names = Hash.new(0)
+          names = PlayerWords::Wires.new
+          sources = []
+          at = m
+          while at
+            sources << at.source
+            at = affine_root(at.base, path) ? nil : map_node_of(at.base)
+          end
+          names.expect(sources)
           while m
             done[m] = true
-            src = Container.source_word(m.source)
-            n = names[src]
-            names[src] += 1
-            cable = n == 0 ? "#{path}/#{src}" : "#{path}/#{src}[#{n}]"
+            src, was = names.name(m.source)
+            cable = "#{path}/#{src}"
+            wire_renamed!(path, src, was)
             m.container_path ||= Name.join(@name, cable)
             adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan, split, param: Container.amount_param(param, m))
             if (a = affine_root(m.base, path))
@@ -2128,7 +2140,7 @@ module MB
             end
           end
 
-          names ||= Hash.new(0)
+          names = (names || PlayerWords::Wires.new).expect(terms.map(&:first))
           # (wires that come around a feedback loop: their levels together are
           # its gain, so they share what is left up to 1)
           gains = {}
@@ -2136,10 +2148,9 @@ module MB
             terms.each { |src, n, nm, f| gains[[n, nm]] = (slot_number(n, nm) * f).abs if @loops.any? { |l| l.on_loop?(src) } }
           end
           terms.each do |src, n, nm, f|
-            word = Container.source_word(src)
-            i = names[word]
-            names[word] += 1
-            cable = "#{path}/#{i == 0 ? word : "#{word}[#{i}]"}"
+            word, was = names.name(src)
+            wire_renamed!(path, word, was)
+            cable = "#{path}/#{word}"
             ap = "#{cable}.#{leaf}"
             n.container_path ||= Name.join(@name, cable)
             v = slot_value(n, nm)
@@ -2378,7 +2389,9 @@ module MB
 
         # The word naming a cable by its source: the source's DSL call
         # (env, keytrack, lfo), else its class's word.
-        def self.source_word(src, depth = 0)
+        #
+        # +old+: as format 38 named it, words of classes and all (PlayerWords).
+        def self.source_word(src, depth = 0, old: false)
           n = GraphNode.climb_tee_tree(src)
           # (a knob through arithmetic, `300 + bright * 2000`: a macro's
           # cable, named by the knob's leaf; live knobs M3)
@@ -2389,6 +2402,7 @@ module MB
           return 'mix_source' if n.is_a?(GraphNode::MixSource::Channel) # (what a bus or the master is given)
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
+          w = PlayerWords.call_word(n) if !old && PlayerWords::OLD.include?(w)
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?
           operator = w&.match?(/\A(\*|\+|-|\/|\*\*)\z/)
           # (a name the code gave, `E3.saw.named(:sw2)`, a recorded call)
@@ -2409,9 +2423,9 @@ module MB
             first = (n.respond_to?(:sources) ? n.sources.values : []).find { |x|
               x.respond_to?(:sample) && !GraphNode.climb_tee_tree(x).is_a?(GraphNode::Constant)
             }
-            return source_word(first, depth + 1) if first && !first.equal?(src) && depth < 8
+            return source_word(first, depth + 1, old: old) if first && !first.equal?(src) && depth < 8
           end
-          w || word_of(n)
+          w || (old ? word_of(n) : PlayerWords.of(n, word_of(n)))
         end
 
         # Records +path+'s entry (one node reading it: every member's are
@@ -2484,7 +2498,7 @@ module MB
         def cell(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
-          k = usable(kname, @session.knob_named(kname)) || twin_line(path, kname)
+          k = usable(kname, @session.knob_named(kname)) || twin_line(path, kname) || old_word_line(path, kname)
           if k
             c = k.cell
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
@@ -2637,12 +2651,14 @@ module MB
         # it, once the build is over and every route is known (#end_build).
         def take_override(path, put_back: nil, late: nil)
           key = Container.normal(path).to_s
+          was = old_path(key)
           @lock.synchronize {
-            unless (o = @overrides[key] || ((t = twin_of(key)) && @overrides[t]))
-              (@late[key] ||= []) << late if late && ending_of?(key)
+            unless (o = @overrides[key] || ((t = twin_of(key)) && @overrides[t]) || (was != key && @overrides[was]))
+              (@late[key] ||= []) << late if late && (ending_of?(key) || (was != key && ending_of?(was)))
               return nil
             end
             o[:used] = put_back.nil?
+            @overrides[was][:used] = o[:used] if was != key && @overrides.key?(was) # (given by both names)
             put_back.nil? ? o[:value] : nil
           }
         end
@@ -2711,17 +2727,11 @@ module MB
 
       # A Session's containers by name (see Container).
       #
-      # Which sounds are containers in M1a (chosen overnight, 2026-12-19;
-      # every track joins in M1b): a track the sound-design screen opened
-      # (`design :lead`: the voice under your hands), and a named player
-      # played at the console (live) whose graph loads no graph document
-      # (`bg :wah, midi.hz.ramp.lp4(800)`; not a Synth's voices, built
-      # before the player was named: design a track for those).  Song
-      # scripts' players stay as they were (the golden set's songs moved
-      # when they were containers).  Library instruments elsewhere keep their
-      # numbers as numbers, so they play bit for bit as before: a cell is a
-      # knob, and plans read knobs as float32 registers until the double
-      # scalar C path (Linux's pass) reads a holding cell exactly.
+      # Every track is one, and so is a named player played at the console
+      # (live) whose graph loads no graph document (`bg :wah,
+      # midi.hz.ramp.lp4(800)`; not a Synth's voices, built before the player
+      # was named).  Song scripts' players stay as they were (the golden set's
+      # songs moved when they were containers).
       module Containers
         class << self
           # True (the default since live knobs M3b, his K2/K4) when every

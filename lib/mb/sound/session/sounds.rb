@@ -212,7 +212,9 @@ module MB
         def heard_knob(name, frame)
           owner = sound_owner(name)
           l = owner && @sounds_left[owner]
-          (l && frame < l[1] && l[0].table[name]) || (owner && heard_sound(owner)&.table&.[](name)) || @knob_lock.synchronize { @knobs[name] }
+          (l && frame < l[1] && l[0].table[name]) || (owner && (c = heard_sound(owner))&.table&.[](name)) || @knob_lock.synchronize { @knobs[name] } ||
+            # (a take's line of a keyboard's columns)
+            (l && frame < l[1] && by_old_word(l[0], name)) || (c && by_old_word(c, name)) || nil
         end
 
         # The knob that +k+'s name means for what isn't part of its sound (see
@@ -256,9 +258,20 @@ module MB
           owner = sound_owner(name)
           c = owner && sound_meant(owner) # (before the lock: it may take the render lock)
           k = @knob_lock.synchronize { c&.table&.[](name) || @knobs[name] }
+          k ||= by_old_word(c, name) if c
           return k if k || !Thread.current[:mb_sound_names_mean].is_a?(OldLine)
           @containers[owner]&.table&.[](name)
         end
+
+        # The knob of container +c+ that a set or take before format 44 called
+        # +name+ (Container::PlayerWords), or nil.
+        def by_old_word(c, name)
+          return nil unless name.name.match?(Container::PlayerWords::ANY)
+          now = c.current(name.name.delete_prefix("#{c.name}/")) or return nil
+          now = Name.join(c.name, now)
+          @knob_lock.synchronize { c.table[now] || @knobs[now] } || c.entry(now)&.knob
+        end
+        private :by_old_word
 
         # Every knob by name, those of the sounds names mean here among them, in
         # the order they were made.

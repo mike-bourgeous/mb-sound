@@ -30,6 +30,17 @@ module MB
             @synths.each { |s| gather([s]) unless within.key?(s) }
             @routes = {}.compare_by_identity
             @keys = {}.compare_by_identity
+            @places = []
+          end
+
+          # { node => key } of every node that takes a word, keyed or not, of
+          # each synth named (#name).
+          attr_reader :places
+
+          # Gives every key the name +words+ (a PlayerWords) has for it.
+          def rename(words)
+            lists = {}.compare_by_identity
+            @keys.transform_values! { |l| lists[l] ||= l.map { |n, k| [n, words.name(k)] } }
           end
 
           # Every node of every voice, by identity ({ node => true }).
@@ -65,6 +76,7 @@ module MB
               list = @container.keys_for(first(s), r)
               @group[s].each { |x| @keys[x] = list }
               given.merge!(r.places)
+              @places << r.places
               used ||= Routes.beginnings(chain.map(&:last))
               used.merge(Routes.beginnings(r.places.values))
             end

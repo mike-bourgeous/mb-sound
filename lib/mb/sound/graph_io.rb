@@ -247,6 +247,12 @@ module MB
       # with its panel; before, it saved as its code, its panel's knobs
       # moving nothing.  Older mb-sound refuses `bind`; nothing older changes.
       #
+      # Format 44 (his K104, 2026-12-23): numbers inside a sound have a
+      # player's words, `lead/filter/cutoff` where 38 to 42 had
+      # `lead/sample_wrapper/cutoff` (Session::Container::PlayerWords).  Older
+      # mb-sound refuses these sets; the old names go on being read, in sets
+      # and takes, and save again as the new.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -291,6 +297,7 @@ module MB
         39 => :saved_binds,
         41 => :send_rows, # (40 is gen-harmony-2's)
         42 => :links,
+        44 => :player_words, # (43 is filter-drive-output-1's)
       }.freeze
       FORMAT = FORMATS.keys.max
 

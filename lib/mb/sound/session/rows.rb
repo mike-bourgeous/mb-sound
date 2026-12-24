@@ -486,8 +486,9 @@ module MB
         def row_knob(name, range, value = 0.0)
           rate = output_open? ? sample_rate : 48000
           @render_lock.synchronize {
-            k = GraphNode::Knob.new(name, 0.0, session: self, sample_rate: rate, frame: @frame, range: range)
-            k.set(value, frame: @frame, smooth: 0)
+            # (at +value+ from the start: a change landing on this frame took the
+            # place of one set here, so what glided from 1 stepped from 0)
+            k = GraphNode::Knob.new(name, value, session: self, sample_rate: rate, frame: @frame, range: range)
             @send_knobs << k
             k
           }
@@ -503,7 +504,7 @@ module MB
               # (the one it had, if it was a send before: the undo steps of its
               # turns are that knob's)
               had = @dropped_sends[full]
-              had&.set(0.0, frame: @landing_frame || @frame, smooth: 0)
+              had&.restart(0.0)
               k = had || GraphNode::Knob.new(full, 0.0, session: self, sample_rate: output_open? ? sample_rate : 48000, frame: @frame, range: SEND_RANGE, curve: :send)
               @knob_lock.synchronize { @knobs[full] = k; @knob_generation += 1 }
             end

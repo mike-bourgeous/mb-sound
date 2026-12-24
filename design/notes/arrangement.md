@@ -509,7 +509,7 @@ A Symbol where a knob is meant resolves through its owner's kind in the shared n
 
 | the name is | it stands for |
 |---|---|
-| a knob (`:cut`, a rack macro `:"dub/space"`, a send level's hidden knob) | that knob |
+| a knob (`:cut`, a rack macro `:"dub/space"`, a send, `:"keys>verb"`) | that knob |
 | a rack knob group (`:"dub/space"` once two instances play) | every instance's knob (`turn` turns them all; `Racks#group_members`) |
 | an owner with a primary control (`#primary_control`): a track (trigger tracks included) | that control: its level `:"bass/level"` (made at unity on first use) |
 | anything else | itself (errors list the knobs and suggest) |

@@ -166,7 +166,7 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              wired((own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
+              wired((own ? @clip_lines[own] : []) + tracks(only: name) + row_lines(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
             elsif name == Session::ChainSounds::MASTER || @session.bus_definitions.key?(name)
               lines = name == Session::ChainSounds::MASTER ? master : buses(only: name)
               wired(lines + edit_turns(name), follow_lines(only: name), only: name) unless lines.empty?
@@ -288,11 +288,19 @@ module MB
         end
 
         # True if +name+ (a track, or a path under it: :"lead/cutoff") is, or
-        # belongs to, a track the text is without.
+        # belongs to, a track the text is without.  So is a send
+        # (:"keys>verb") whose track or bus the text doesn't have, whatever
+        # holds it still: an `untrack`ed track's routes, a `bg` player's.
         def left_out?(name)
-          return false if @left_out.empty? || !name.is_a?(Symbol)
-          @left_out.key?(name) || @left_out.key?(Session::Name[name].parts.first.to_sym)
+          return false unless name.is_a?(Symbol)
+          nm = Session::Name[name]
+          return true if nm.send_to && !(sends_from?(nm.whose) && @session.bus_definitions.key?(nm.send_to))
+          return false if @left_out.empty?
+          @left_out.key?(name) || @left_out.key?(nm.whose)
         end
+
+        # True if the text has the track or bus +name+.
+        def sends_from?(name) = (@arrangement.tracks.key?(name) && !@left_out.key?(name)) || @session.bus_definitions.key?(name)
 
         # The tracks the text has.
         def kept_tracks = @left_out.empty? ? @arrangement.tracks : @arrangement.tracks.except(*@left_out.keys)
@@ -521,31 +529,38 @@ module MB
           opts[:to] = r[:to] if r[:to]
           Session::Buses::SEND_KEYWORDS.each do |kw|
             sends = (r[kw] || {}).to_h { |bus, v|
-              unless v.is_a?(Numeric) || v.is_a?(Symbol)
-                @problems << "track #{name.inspect}: its send to #{bus.inspect} follows a node that isn't a session knob (set documents save gains and knob names)"
-              end
-              [bus, v]
+              [bus, send_level(name, bus, v)]
             }
             opts[kw] = sends unless sends.empty?
           end
           opts
         end
 
+        # Level +v+ of the send from +name+ to +bus+ as a line has it: a gain or a
+        # knob's name.  One that follows a node (`turn :"keys>verb", lfo`) has
+        # the level it was at, and #follow_lines says what it follows.
+        def send_level(name, bus, v)
+          return v if v.is_a?(Numeric) || v.is_a?(Symbol)
+
+          k = @session.knob_named(Session::Name.send_knob(name, bus))
+          (k ? k.value : 0).to_f.clamp(Session::Rows::SEND_RANGE.begin, Session::Rows::SEND_RANGE.end)
+        end
+
         # The sends that no track line says (format 41): those of buses
         # (`feed :slap, :verb, -6.db`), and the muted ones (`mute :"keys>verb"`).
         # The knobs of the rest print only where they have a range or a
         # controller of their own.
-        def row_lines
+        def row_lines(only: nil)
           @knobs.each_value do |k|
             @strip_knobs << k.name if @session.send_named(k.name) && k.cc.nil? && k.spec.range == Session::Rows::SEND_RANGE && !k.spec.param.description
           end
-          feeds = @session.bus_sends(saved: true).flat_map { |name, sends|
+          feeds = @session.bus_sends(saved: true).select { |n, _| only.nil? || n == only }.flat_map { |name, sends|
             sends.map { |bus, v|
-              @problems << "bus #{name.inspect}: its send to #{bus.inspect} follows a node that isn't a session knob" unless v.is_a?(Numeric) || v.is_a?(Symbol)
-              "feed #{name.inspect}, #{bus.inspect}, #{lit(v)}"
+              "feed #{name.inspect}, #{bus.inspect}, #{lit(send_level(name, bus, v))}"
             }
           }
-          feeds + @session.coming_mutes.reject { |from, _| left_out?(from) }.map { |from, bus| "mute #{Session::Name.send_knob(from, bus).inspect}" }
+          feeds + @session.coming_mutes.map { |from, bus| Session::Name.send_knob(from, bus) }
+                .reject { |n| left_out?(n) || (only && Session::Name[n].whose != only) }.map { |n| "mute #{n.inspect}" }
         end
 
         # Track +name+'s level and pan as its line's options (format 21,
@@ -788,7 +803,7 @@ module MB
         def wired(before, after, above: 0, only: nil, clocks: [])
           return before + after if cables.empty?
 
-          mine = ->(row) { only.nil? || row.to == only || Session::Name[row.to].owner == only }
+          mine = ->(row) { only.nil? || row.to == only || Session::Name[row.to].whose == only }
           taken = [*@used, *@knobs.keys]
           wires.settle(before + after, taken: taken, rows: wires.rows.select(&mine))
           header = @knobs.each_value.reject { |k| k.cable_amount && default_amount?(k) }.map { |k| k.name.inspect }
@@ -853,7 +868,7 @@ module MB
         def follow_lines(only: nil)
           links = saved_links(only)
           lines = @knobs.each_value.flat_map { |k|
-            next [] if only && Session::Name[k.name].owner != only
+            next [] if only && Session::Name[k.name].whose != only
             node, map = k.follow_source
             next [] unless node
 
@@ -896,7 +911,7 @@ module MB
         # too, which have no knob line at their definitions.
         def saved_links(only)
           @session.knobs.filter_map { |n, k|
-            next if left_out?(n) || (only && Session::Name[n].owner != only)
+            next if left_out?(n) || (only && Session::Name[n].whose != only)
             lead, = @session.link_of(k) || next
             next k if !left_out?(lead.name) && leads_by_name?(lead)
 
@@ -920,7 +935,7 @@ module MB
         def control_lines(only: nil)
           return [] unless @session.respond_to?(:controls)
           @session.controls.bindings.filter_map { |b|
-            next if (only && Session::Name[b.target].owner != only) || left_out?(b.target.to_sym)
+            next if (only && Session::Name[b.target].whose != only) || left_out?(b.target.to_sym)
             b.to_ruby
           }
         end

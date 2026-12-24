@@ -76,7 +76,8 @@ Every connection is a `Session::Rows::Row` (live knobs M6; `session/rows.rb`): `
 `unfeed :pad, :echo` (or `unfeed :pad`, every one) and `unbus :echo` (the maintainer, 2026-12-23: "need a way to remove a bus"; "unfeed would match the un* pattern"), each one undo step.  `Session::BusRemoval`.
 
 - **`unbus` takes everything of the bus with it:** the sends into it, its own rows, its mute and solo, its knobs, what waits for its bar (a new chain, a send), and its line in the saved set.  A track whose main out it was plays where the bus went, so nothing falls silent.  A sidechain or graph that reads it hears silence, and the line says which.
-- **The sound fades over 5 ms** (`DECLICK_SECONDS`), as `untrack`'s: an echo with much feedback would ring on for a minute from a bus that is gone.  Meanwhile the Bus is in `@leaving_buses`, rendered before the others with rows of its own, and in no table that anything else reads.
+- **Refused while a scene gives the bus or a send into it a value,** as `untrack` is, since the scene's launch would find nothing; a controller on such a send goes with it (undo brings it back).
+- **The sound fades over 5 ms** (`DECLICK_SECONDS`) once what feeds it has glided away, as `untrack`'s: an echo with much feedback would ring on for a minute from a bus that is gone.  Meanwhile the Bus is in `@leaving_buses`, rendered before the others with rows of its own, and in no table that anything else reads.
 - **It lands at once,** as `feed` does.  Undo builds the chain anew (its tails are gone) in its old place among the buses, at the next bar; until then `#returning_buses` lets a save and a `feed` see it.
 
 ### Routing belongs to names

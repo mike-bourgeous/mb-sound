@@ -182,7 +182,7 @@ module MB
           base = entry.copy(given: {})
           params = base.params
           settings = {}
-          own = entry.kind == :kit ? KitEntry.unheld(entry) : {}
+          own = entry.kind == :kit ? named_now(c, KitEntry.unheld(entry)) : {}
           # (a track's knob by its param: :"lead/resonance" is reso)
           by_knob = params.keys.to_h { |n| [MB::Sound::Session::Name.param(name, n), n] }
           c.entries.each_value do |e|
@@ -225,6 +225,22 @@ module MB
           end
           head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path
           nest.empty? ? head : "#{head}.with(#{MB::Sound::RubyValue.kwargs(nest) { |x| MB::Sound::RubyValue.text(x) || x.inspect }})"
+        end
+
+        # Nested settings +nest+ with each path as container +c+ names it now
+        # (one given by a name of before format 44:
+        # Session::Container::PlayerWords).
+        def named_now(c, nest)
+          return nest unless MB::Sound::Session::Container::PlayerWords::OLD.any? { |w| nest.to_s.include?(w) }
+
+          paths = {}
+          walk = ->(h, at) { h.each { |k, v| v.is_a?(Hash) && !v.empty? ? walk.(v, [*at, k]) : paths[[*at, k]] = v } }
+          walk.(nest, [])
+          paths.each_with_object({}) do |(keys, v), out|
+            now = c.current(keys.join('/'))
+            *nodes, leaf = now ? now.split('/').map(&:to_sym) : keys
+            nodes.reduce(out) { |h, k| h[k] ||= {} }[leaf] = v
+          end
         end
 
         # A defined value as printed, exactly (a saved `with` reloads bit

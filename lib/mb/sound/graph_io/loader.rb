@@ -705,6 +705,7 @@ module MB
               @old_tempo = !GraphIO.since?(version, :tempo_live)
               @legacy_paths = !GraphIO.since?(version, :route_paths)
               @old_routes = @legacy_paths ? :calls : (:routes unless GraphIO.since?(version, :builder_paths))
+              @old_words = !GraphIO.since?(version, :player_words)
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
@@ -988,7 +989,7 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
-          if @old_routes
+          if @old_routes || @old_words
             return if gone_line(name, args)
             args, kwargs = legacy_paths(name, args, kwargs)
           end
@@ -1000,6 +1001,7 @@ module MB
             end
             return
           end
+          return if gone_send?(name, args, kwargs)
           b = node.block
           if b && !b.is_a?(Prism::BlockNode)
             raise error(b, "#{name} takes a literal block here")
@@ -1132,6 +1134,24 @@ module MB
           @session.knob_named(path).nil? && c.entry(path)&.knob.nil?
         end
 
+        # True for a line about a send that isn't there: a set saved by a test
+        # build before knobs-land-1 kept those of a track it left out
+        # (`untrack`, `save without:`).  It is said and left out.
+        def gone_send?(name, args, kwargs)
+          paths = case name
+                  when :mute, :unmute, :unwire, :assign, :turn, :wire then args.first(1)
+                  when :link then args + kwargs.keys
+                  else return false
+                  end
+          gone = paths.select { |p| (p.is_a?(Symbol) || p.is_a?(String)) && Session::Name[p.to_sym].send_to && !@session.send_name?(Session::Name[p.to_sym].parts.first.to_sym) }
+          return false if gone.empty?
+
+          $stdout.puts("#{@label}: left out `#{name} #{gone.map(&:inspect).join(', ')}`: there is no such send")
+          args.reject! { |p| gone.include?(p) } if name == :link
+          kwargs.reject! { |p, _| gone.include?(p) } if name == :link
+          name != :link || (args.length < 2 && kwargs.empty?)
+        end
+
         # True for a line about a live cable: `wire` with a knob's path and
         # a source (`wire :"lead/cutoff", 3.hz.lfo, 1.oct`), not a track and
         # a MIDI stream; `unwire` always; and `mute` but for a send's name
@@ -1253,7 +1273,10 @@ module MB
         def legacy_path(p)
           return p unless p.is_a?(Symbol) && p.to_s.include?('/')
           c = @session.container?(Session::Name[p].owner.to_sym)
-          return p unless c&.legacy?
+          unless c&.legacy?
+            now = c&.current(c.relative(p))
+            return now ? Session::Name.join(c.name, now).to_sym : p
+          end
           t = c.translate(p)
           # (a number only the track's second synth has)
           rel = c.relative(t).to_s
@@ -1426,7 +1449,7 @@ module MB
             check_limits(st, MB::Sound, name, args, kwargs)
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
-            if @old_routes
+            if @old_routes || @old_words
               next if gone_line(name, args)
               args, kwargs = legacy_paths(name, args, kwargs)
             end

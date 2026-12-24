@@ -133,7 +133,7 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
 
     it 'names what its insert block built, and nothing the library wired' do
       s, = played(&track(effect { |x| x.lp4(500).delay(0.05, feedback: 0.37) { |d| d.lp4(900) } }))
-      expect(cells(s).keys.grep(/cutoff|level/)).to contain_exactly(:'delay/lp4/cutoff', :'delay/lp4/input/sample_wrapper.level', :'lp4/cutoff', :'lp4/input/synth.level')
+      expect(cells(s).keys.grep(/cutoff|level/)).to contain_exactly(:'delay/lp4/cutoff', :'delay/lp4/input/delay.level', :'lp4/cutoff', :'lp4/input/synth.level')
     end
 
     it 'says why a setting it left out does not turn' do

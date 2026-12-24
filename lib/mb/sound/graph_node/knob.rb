@@ -1247,12 +1247,6 @@ module MB
           self
         end
 
-        # Stops #deliver_to for +node+.
-        def undeliver(node)
-          @lock.synchronize { @deliveries&.delete(node) }
-          self
-        end
-
         # Gives the nodes of #deliver_to value +v+, if it isn't what they
         # have.  While the knob moves, +moving+ is the block's first frame,
         # and a setting with a pace (Declared::Declaration#pace) waits for it.
@@ -1582,6 +1576,18 @@ module MB
             next if @segment.value.eql?(value.to_f) || !@segment.is_a?(Hold) || !@pending.empty?
             @value = value.to_f
             @segment = Hold.new(@segment.start, @value)
+            wake
+          }
+          self
+        end
+
+        # Holds +value+, forgetting what it held and what waits: a knob taken up
+        # again that nothing reads (a send that comes back).
+        def restart(value)
+          @lock.synchronize {
+            @pending.clear
+            @value = @spec.clamp(value).to_f
+            @segment = Hold.new(@next_frame, @value)
             wake
           }
           self

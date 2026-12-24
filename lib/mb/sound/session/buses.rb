@@ -24,9 +24,9 @@ module MB
       # out (the master, or a bus) and sends, post-fader, pre-fader
       # (`pre_send:`: after the fades and mute, before the level), or
       # pre-mute (`pre_mute_send:`: before the mute too; see
-      # Faders#pre_fader_levels).  Send levels are
-      # unregistered GraphNode::Knobs, so they ramp on exact frames and undo
-      # like knob turns.
+      # Faders#pre_fader_levels).  Send levels are Session knobs
+      # (:"keys>verb"), so they ramp on exact frames and undo like knob
+      # turns.
       #
       # Players and buses render in dependency order (senders before their
       # buses, sources before graphs reading them with GraphNode::BusTap);
@@ -128,6 +128,11 @@ module MB
           c = nil
           command("bus #{name.inspect}") {
             c = change(:bus, name, time, data: { description: chain.description, fade: fade, to: to || :master }, graph: chain.chain_graph) { |t|
+              # (an `unbus` in the same block took the one there was)
+              if bus_entry(name)
+                @names.claim(name, :bus) if @names.kind(name).nil?
+                define_chain(name, [block, to || :master, description].freeze)
+              end
               start_bus_chain(name, chain, block, t)
               land_rows(plan, t) # (its new destination with its new chain)
             }
@@ -489,6 +494,7 @@ module MB
         def init_buses
           @buses = {}
           @bus_defs = {}
+          @definition_steps = {} # (one a name: #note_undo_extra finds it by identity; ChainSounds)
           init_rows
           init_bus_removal
           @trigger_routes = false
@@ -1584,10 +1590,13 @@ module MB
 
         # Hands a chain built by #bus to bus +name+ (applied by the change
         # queue), like Master#start_master.
-        def start_bus_chain(name, chain, block, time)
+        #
+        # +fresh+: the bus has no input before it, so nothing passes through it
+        # until this chain plays.
+        def start_bus_chain(name, chain, block, time, fresh: false)
           @mutex.synchronize {
             b = @buses[name] or raise "No bus #{name.inspect}"
-            if b.chains.none?(&:started)
+            if !fresh && b.chains.none?(&:started)
               b.chains.unshift(build_master(nil, label: name.to_s).tap { |c| start_master_chain(c, @transport.position) })
             end
             b.chains.reject! { |c| !c.started }
@@ -1665,7 +1674,7 @@ module MB
         def bus_undo_subject(c)
           case c.kind
           when :bus then BusSubject.new(c.subject)
-          when :unbus then BusRemoval::BusPresence.new(c.subject)
+          when :unbus then BusRemoval::BusPresenceSubject.new(c.subject)
           when :send then SendSubject.new(c.subject, c.entry.data[:bus])
           when :route, :send_row then Rows::RouteSubject.new(c.subject)
           end
@@ -1684,6 +1693,8 @@ module MB
           chain = with_build_numbers(state&.builds) { build_master(state&.block, description: state&.description, label: subject.name.to_s, sound: state&.sound) }
           prepare_bus_chain(subject.name, chain)
           change(:bus, subject.name, time, data: { description: state&.description, to: state&.to || :master }, undoes: original.seq, graph: chain.chain_graph) { |t|
+            next unless @mutex.synchronize { @buses.key?(subject.name) } # (an undone `unbus` that couldn't bring it back)
+
             start_bus_chain(subject.name, chain, state&.block, t)
             land_rows(RoutePlan.new(name: subject.name, to: state&.to), t)
           }.tap { |c| c.container = chain.container }

@@ -142,7 +142,7 @@ module MB
           end
           before = chain_definition(name)
           define_chain(name, definition)
-          note_undo_extra(DefinitionStep.new(self, name), before, definition)
+          note_undo_extra(@definition_steps[name] ||= DefinitionStep.new(self, name), before, definition)
           take_sound(name, sound)
         end
 
