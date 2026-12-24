@@ -41,6 +41,8 @@ RSpec.describe('bin/synths/acid.rb') do
     # its ring at the clipper on the first accent already)
     expect(bright.(a, 6000)).to be > bright.(a, 0) * 1.25
     expect(bright.(a, 18000)).to be > bright.(a, 0) * 1.4
+    library = render(MB::Sound::Genre::Patches.acid(accented), 48000)
+    expect(bright.(library, 18000)).to be > bright.(library, 0) * 1.4
     expect(bright.(flat, 18000)).to be_within(5).percent_of(bright.(flat, 6000))
   end
 

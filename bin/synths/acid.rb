@@ -93,8 +93,9 @@ module MB::Sound
     old = Library::Former.old?
     unless old
       open = n.gate.smooth(2.ms) - 1
-      # An accent rings less (8 dB at the default +accent+) until the sweep
-      # has built up, so the ring grows along a run of accents
+      # An accent rings less (up to 8 dB at the default +accent+) while the
+      # sweep is low, so the ring grows along a run of accents, and falls
+      # through a long or slid one
       open -= acc * (1 - sw) * (accent * 0.1625) if sweep
       res = open.around(res, 60.db)
     end

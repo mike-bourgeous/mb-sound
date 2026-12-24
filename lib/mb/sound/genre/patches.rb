@@ -163,9 +163,10 @@ module MB
             # 2 ms (slides hold it), or the envelope's jump sweeps the
             # filter's ring: a chirp at each end of the note (2026-12-24).
             # 60 dB down is shut; around keeps the resonance one knob.  An
-            # accent rings 8 dB less until the sweep has built up, so the
+            # accent rings up to 8 dB less while the sweep is low, so the
             # ring grows along a run of accents (the maintainer's pick,
-            # 2026-12-24).
+            # 2026-12-24).  The sweep falls through a long or slid accent,
+            # and the ring with it.
             ring = old ? reso : (v.gate.smooth(2.ms) - 1 - acc * (1 - sweep) * 0.13).around(reso, 60.db)
             (pitch.saw.diode(cut, resonance: ring, drive: drive, **(old ? { drive_mode: :input } : {})) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
