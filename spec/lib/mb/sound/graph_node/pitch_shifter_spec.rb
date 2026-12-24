@@ -209,6 +209,12 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       end
     end
 
+    it 'makes no jumps for a vibrato, which never runs out of input' do
+      node = play(sine(220, 96_000) * 0.5).pitch_shift(5.hz.lfo.at(-0.3..0.3))
+      collect(node, 96_000)
+      expect(node.link[:jumps]).to be <= 1
+    end
+
     # (the review's: the tap was moved to make room for the wider sinc)
     it 'has no click where a small shift leaps to a big one, wherever it leaps' do
       x = sine(200, 24_000) * 0.5
@@ -363,6 +369,19 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
           expect(heard.length).to eq(2), "#{gap} ms by #{st}: #{heard}"
           expect((heard[0] - 112).abs).to be <= 1, "#{gap} ms by #{st}: #{heard}"
           expect((heard[1] - 112 - gap).abs).to be <= 1, "#{gap} ms by #{st}: #{heard}"
+        end
+      end
+    end
+
+    it 'hears a soft stroke and a loud one as two, 8 ms apart and up' do
+      [8, 10, 12].each do |gap|
+        x = strokes([100, 100 + gap], 14_400, levels: [0.12, 0.8])
+        [-5, 7, 12].each do |st|
+          node = play(x).pitch_shift(st)
+          y = Numo::DFloat.cast(collect(node, 14_400))
+          loud = (0...y.length).find { |i| y[i].abs > 0.25 } / 48.0
+          expect(node.link[:attacks]).to eq(2)
+          expect((loud - 112 - gap).abs).to be < 1, "#{gap} ms by #{st}: at #{loud}"
         end
       end
     end
