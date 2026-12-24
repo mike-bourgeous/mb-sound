@@ -168,6 +168,9 @@ module MB
         # (the init voice's `filter/cutoff` is `pad/cutoff`).
         def section_knobs(path)
           full = Container.normal(path).to_s
+          owner, rest = full.split('/', 2)
+          here = rest && container?(owner.to_sym)&.current(rest) # (a section by its name before format 44)
+          full = "#{owner}/#{here}" if here
           prefix = "#{full}/"
           found = knobs.filter_map { |n, k| [n.name.delete_prefix(prefix), k] if n.name.start_with?(prefix) }.to_h
           owner, rest = full.split('/', 2)

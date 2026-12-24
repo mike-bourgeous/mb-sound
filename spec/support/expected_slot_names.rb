@@ -43,7 +43,7 @@ module ExpectedSlots
       'filter_cutoff' => 'filter/cutoff', 'quality' => 'filter/quality', 'reverb_mix' => 'reverb/mix',
     },
     dnb_reese: {
-      'threshold' => 'shaper/threshold', 'limit' => 'shaper/limit', 'quality' => 'sample_wrapper[1]/quality',
+      'threshold' => 'softclip/threshold', 'limit' => 'softclip/limit', 'quality' => 'filter[1]/quality',
     },
   }.freeze
 end

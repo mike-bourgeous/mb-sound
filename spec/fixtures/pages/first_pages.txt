@@ -18,12 +18,12 @@ ambient_harp source SOURCE: wear | noise[4]/gain | noise[5]/gain/aease.amount | 
 ambient_harp filter FILTER: filter[2]/cutoff | filter[2]/quality | mix/aease[1].level | mix/aease.level | filter[1]/quality | - | - | -
 ambient_harp amp ENV: - | - | - | - | - | - | - | -
 ambient_harp amp AMP: amp_env/segment[0]/level | amp_env/segment[1]/level | amp_env/segment[2]/time | amp_env/segment[2]/level | amp_env/segment[1]/time/mix/aease[1].level | amp_env/segment[1]/time/mix/aease.level | aclip/min | aclip/max
-ambient_harp mod MOD: sample_wrapper[1]/delay/drift/rate | sample_wrapper[1]/delay/lfo/frequency | from | phase | - | - | - | -
+ambient_harp mod MOD: delay[2]/delay/drift/rate | delay[2]/delay/lfo/frequency | from | phase | - | - | - | -
 ambient_harp fx FX: time | wet | delay_wet | decay | reverb/dry | reverb/wet | space | mix[7]/noise[1].level
 ambient_koto source SOURCE: wear | noise[3]/gain | noise[2]/gain/aease.amount | noise[2]/gain | pm/phase_mod/sine[1]/amplitude | pm/phase_mod/env/attack | pm/phase_mod/env/decay | pm/phase_mod/env/sustain
 ambient_koto amp ENV: pm/phase_mod/env[1]/attack | pm/phase_mod/env[1]/decay | pm/phase_mod/env[1]/sustain | pm/phase_mod/env[1]/release | env/attack | decay | env/sustain | env/release
-ambient_koto mod MOD: sample_wrapper[1]/delay/drift/rate | sample_wrapper[1]/delay/lfo/frequency | from | phase | - | - | - | -
-ambient_koto fx FX: reverb_decay | reverb/dry | reverb/wet | space | mix[3]/noise[1].level | mix[3]/noise.level | sample_wrapper[1]/wet | sample_wrapper[1]/dry
+ambient_koto mod MOD: delay/delay/drift/rate | delay/delay/lfo/frequency | from | phase | - | - | - | -
+ambient_koto fx FX: reverb_decay | reverb/dry | reverb/wet | space | mix[3]/noise[1].level | mix[3]/noise.level | delay/wet | delay/dry
 ambient_rainstick source SOURCE: dust/rate | ping/decay | ping/phase | - | - | - | - | -
 ambient_rainstick amp ENV: attack | decay | pan/position/adsr/sustain | release | tip | env/decay | env/sustain | env/release
 ambient_rainstick fx FX: pan/position | - | - | - | - | - | - | -
@@ -68,7 +68,7 @@ clean_808 amp ENV: - | settle_time | - | - | - | - | - | -
 clean_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 clean_reese source SOURCE: mix | detune | glide | spread | phase | - | - | -
 clean_reese amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
-clean_reese fx FX: cutoff | sample_wrapper[1]/quality | sweep | sample_wrapper/cutoff | sample_wrapper/quality | width/amount | - | -
+clean_reese fx FX: cutoff | filter[1]/quality | sweep | filter/cutoff | filter/quality | width/amount | - | -
 digibrass source SOURCE: tone/frequency/env.amount | wavetable[1]/scan | wavetable/scan | env[2]/attack | env[2]/decay | env[2]/sustain | env[2]/release | env/attack
 digibrass filter FILTER: cutoff | resonance | filter/cutoff | filter/quality | lp4/drive | lp4/cutoff/mix/env.level | lp4/cutoff/mix/number.level | lp4/cutoff/env/segment[0]/time
 digibrass amp ENV: env[1]/attack | env[1]/decay | env[1]/sustain | env[1]/release | - | - | - | -
@@ -82,7 +82,7 @@ dirty_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 dnb_boom source SOURCE: drop | phase | - | - | - | - | - | -
 dnb_boom amp ENV: env/attack | env/decay | env/sustain | env/release | env[1]/attack | decay | env[1]/sustain | env[1]/release
 dnb_boom fx FX: softclip/threshold | reverb/mix | softclip/limit | reverb/highpass | - | - | - | -
-dnb_drums source KICK: - | - | - | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release | kick/env/retrigger
+dnb_drums source KICK: - | - | - | kick/abs/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
 dnb_drums source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 dnb_drums source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
 dnb_drums fx FX: compress/threshold | compress/attack | compress/release | compress/mix | compress/ratio | compress/makeup | - | -
@@ -103,9 +103,9 @@ dnb_pluck fx FX: echo | delay/delay | delay/feedback | delay/dry | reverb/mix | 
 dnb_reese source SOURCE: mix | detune | glide | spread | phase | - | - | -
 dnb_reese filter FILTER: cutoff | resonance | lp4/drive | - | - | - | - | -
 dnb_reese amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
-dnb_reese amp AMP: shaper/threshold | drive | shaper/limit | - | - | - | - | -
+dnb_reese amp AMP: softclip/threshold | drive | softclip/limit | - | - | - | - | -
 dnb_reese mod MOD: lfo_bars | lfo_depth | delay | from | - | - | - | -
-dnb_reese fx FX: low_cut | sample_wrapper[1]/quality | - | - | - | - | - | -
+dnb_reese fx FX: low_cut | filter[1]/quality | - | - | - | - | - | -
 dnb_sub source SOURCE: glide/time | sine[2]/phase | - | - | - | - | - | -
 dnb_sub filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 dnb_sub amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | release
@@ -191,7 +191,7 @@ jungle_pad filter FILTER: cutoff | filter/quality | - | - | - | - | - | -
 jungle_pad amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
 jungle_pad mod MOD: chorus/rate | chorus/dry | chorus/wet | - | - | - | - | -
 jungle_pad fx FX: filter[1]/cutoff | filter[1]/quality | reverb/mix | - | - | - | - | -
-jungle_perc source KICK: - | - | - | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release | kick/env/retrigger
+jungle_perc source KICK: - | - | - | kick/abs/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
 jungle_perc source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 jungle_perc source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
 jungle_perc fx FX: filter/cutoff | filter/quality | - | - | - | - | - | -
@@ -277,9 +277,9 @@ square_pluck amp ENV: - | - | - | - | attack | decay | sustain | release
 stab source SOURCE: mix | detune | glide/time | spread | phase | - | - | -
 stab filter FILTER: cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 stab amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
-stab amp AMP: shaper/threshold | shaper/limit | - | - | - | - | - | -
+stab amp AMP: softclip/threshold | softclip/limit | - | - | - | - | - | -
 stab mod MOD: depth | delay | from | - | - | - | - | -
-stab fx FX: sample_wrapper[1]/cutoff | sample_wrapper[1]/quality | - | - | - | - | - | -
+stab fx FX: filter[1]/cutoff | filter[1]/quality | - | - | - | - | - | -
 sub_drop source SOURCE: below | vel_depth | drop | sub | noise_decay | punch_time | decay | curve
 sub_drop filter FILTER: noise_tone | - | rumble_tone | rumble_fall | - | rumble_decay | - | -
 sub_drop amp ENV: - | - | - | - | - | rumble_decay | - | -
@@ -360,6 +360,6 @@ vinyl_specks filter FILTER: filter[1]/cutoff | filter[1]/quality | filter/cutoff
 wind filter FILTER: - | - | filter[1]/quality | - | - | - | - | -
 wind mod MOD: filter[1]/cutoff/drift/rate | drift[1]/rate | - | - | - | - | - | -
 window_rain source SOURCE: density | ping/decay | ping/phase | - | - | - | - | -
-window_rain filter FILTER: lp4/cutoff | lp4/resonance | lp4/drive | sample_wrapper/cutoff | sample_wrapper/quality | sample_wrapper[2]/cutoff | sample_wrapper[2]/quality | -
+window_rain filter FILTER: lp4/cutoff | lp4/resonance | lp4/drive | filter/cutoff | filter/quality | filter[2]/cutoff | filter[2]/quality | -
 window_rain mod MOD: pan/position/drift/rate | - | - | - | - | - | - | -
 window_rain fx FX: variant | reverb/mix | ping_pong/time | ping_pong/feedback | ping_pong/wet | ping_pong/dry | ping_pong/spread | -
