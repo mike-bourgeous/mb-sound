@@ -310,6 +310,185 @@ RSpec.describe('one slot table', :aggregate_failures) do
 
   # Column 8 is a column like the others in DESIGN: `learn` and `assign`
   # take it (and leave the listening level alone).
+  # What a sound's own knobs do to the front pages (written by hand).
+  describe "a sound's own knobs" do
+    # Each column of page +nth+ of +section+: [name, label].
+    def front(inst, section, nth = 0)
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.public_send(inst)); bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      2.times { s.process_buffer }
+      info(s).slots.pages[section][nth].slots.map { |x| x && [bare([x.name]).first, x.label] }
+    end
+
+    # (after the amp: string_clav's lowpass follows its damper; notch_reese's
+    # and talking_sub's were on FX with no FILTER page at all)
+    %i[string_clav notch_reese talking_sub clean_reese].each do |inst|
+      it "has #{inst}'s own cutoff on FILTER 1's first column, though its filter comes after the amp" do
+        expect(front(inst, :filter).first).to eq(%w[cutoff cutoff])
+      end
+    end
+
+    it "has roller's cutoff there before its tone, which sets another filter's" do
+      columns = front(:roller, :filter)
+      expect(columns.first).to eq(%w[cutoff cutoff])
+      expect(columns.compact.map(&:first)).to include('tone')
+    end
+
+    it "calls the first column by the knob on it where that is no cutoff: brass_section's blare, felt_piano's felt" do
+      expect(front(:brass_section, :filter).first).to eq(%w[blare blare])
+      expect(front(:felt_piano, :filter).first).to eq(%w[felt felt])
+    end
+
+    # (a bind names its knob :"lead/cutoff", as an instrument's param is)
+    it 'moves no filter to another fader when a bind or a typed knob is called cutoff' do
+      s = session
+      saw = proc { |v| v.hz.unison(3, spread: 1).saw.lp4(2000) * v.amp_env }
+      run(s) { track(:lead) { |c| c.synth(voices: 2, &saw).hp1(100) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      3.times { s.process_buffer }
+      before = table(s)
+      expect(before[:filter][0].first(2)).to eq(%w[lp4/cutoff lp4/resonance])
+      expect(before[:fx][0][0]).to end_with('/cutoff')
+
+      run(s) { bind(:lead, hp1: :cutoff) }
+      130.times { s.process_buffer }
+      expect(table(s)[:filter]).to eq(before[:filter])
+      expect(table(s)[:fx][0][0]).to eq('cutoff')
+
+      run(s) { track(:lead) { |c| c.synth(voices: 2, &saw).hp1(knob(:"lead/cutoff", 120, range: 20..5000)) } }
+      130.times { s.process_buffer }
+      expect(table(s)[:filter]).to eq(before[:filter])
+    end
+
+    it "leaves a filter after the amp that another track's cutoff turns on FX" do
+      s = session
+      run(s) { track(:lead) { |c| (c.synth(voices: 2) { |v| v.hz.saw * v.amp_env }).lp4(knob(:"bass/cutoff", 800, range: 100..5000)) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      3.times { s.process_buffer }
+      expect(table(s)).not_to include(:filter)
+      expect(table(s)[:fx][0][0]).to eq('bass/cutoff')
+    end
+
+    # The section of each lowpass of a document whose `cutoff` is +use+d so.
+    def lowpass_sections(use)
+      s = session
+      doc = "graph 37, kind: :synth, name: \"d\"\ninputs midi: :notes\nparam :cutoff, (100.0..5000.0).at(800.0)\n#{use}\n"
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, 'd.mbg.rb')
+        File.write(path, doc)
+        run(s) { track(:lead) { |c| MB::Sound.preset(path, midi: c) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
+        3.times { s.process_buffer }
+        info(s).nodes.filter_map { |n| [n.label, n.section] if n.label.match?(/lp4|lowpass/) }
+      end
+    end
+
+    it "finds the filter an instrument's cutoff sets through smoothing, and one before the amp before an echo's" do
+      expect(lowpass_sections('synth(Notes.new(midi), voices: 2) { |v| v.hz.saw * v.amp_env }.lp4(cutoff.smooth(0.1))')).to eq([['lp4', :filter]])
+      echo = lowpass_sections('synth(Notes.new(midi), voices: 2) { |v| v.hz.saw.lp4(v.env(0.01, 0.1, 0.5, 0.1) * cutoff + 100) * v.amp_env }.delay(0.2, feedback: 0.4) { |x| x.lp1(cutoff) }')
+      expect(echo).to contain_exactly(['lp4', :filter], [a_string_including('lowpass'), :fx])
+    end
+
+    it "has an instrument's cutoff there however the track uses it, in a block or with more after it" do
+      [->(c) { MB::Sound.preset('string_clav', midi: c) }, ->(c) { MB::Sound.preset('string_clav', midi: c).at(-3.db) }, ->(c) { MB::Sound::L.inst.string_clav.call(c) },
+       ->(c) { k = MB::Sound.knob(:'lead/both', 800, range: 100..5000); MB::Sound.preset('string_clav', midi: c, drive: 2, wah: k, cutoff: k) }].each do |patch|
+        s = session
+        run(s) { track(:lead, &patch); bg(:lead, seq(MB::Sound::C3).n4.loop) }
+        2.times { s.process_buffer }
+        expect(table(s)[:filter][0][0]).to eq('cutoff').or eq('both')
+      end
+    end
+
+    # (the mark stayed on the knob after the instrument was built, so whatever
+    # read it next was taken for the instrument's own)
+    it "moves no filter that reads an instrument's cutoff from outside it, live or loaded, nor an effect document's" do
+      voice = proc { |v| v.hz.saw.lp4(2000) * v.amp_env }
+      s = session
+      run(s) do
+        clip = seq(MB::Sound::C3).n4.loop
+        k = knob(:"bass/cutoff", 120, range: 20..5000)
+        track(:bass, MB::Sound::L.inst.clean_reese)
+        bg(:bass, clip)
+        track(:lead, clip) { |c| c.synth(voices: 2, &voice).hp1(k) }
+        track(:pad, clip) { |c| c.synth(voices: 2, &voice).hp1(knob(:"bass/cutoff")) }
+        bg(:lead)
+        bg(:pad)
+      end
+      3.times { s.process_buffer }
+      firsts = ->(x) { %i[lead pad].map { |t| info(x, t).slots.pages[:filter][0].slots[0].name.to_s } }
+      expect(firsts.(s)).to eq(%w[lead/lp4/cutoff pad/lp4/cutoff])
+
+      Dir.mktmpdir do |dir|
+        set = File.join(dir, 's.mbg.rb')
+        run(s) { MB::Sound::GraphIO.save(set, s.arrangement) }
+        o = session
+        MB::Sound::GraphIO.load(set, session: o, trust: :code)
+        run(o) { %i[lead pad].each { |t| bg(t) unless o.ui_graph(t) } }
+        130.times { o.process_buffer }
+        expect(firsts.(o)).to eq(%w[lead/lp4/cutoff pad/lp4/cutoff])
+
+        fx = File.join(dir, 'low.mbg.rb')
+        File.write(fx, "graph 37, kind: :effect, name: \"low\"\ninputs input: :audio\nparam :cutoff, (100.0..5000.0).at(800.0)\ninput.lp4(cutoff)\n")
+        x = session
+        run(x) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| MB::Sound.preset(fx, input: c.synth(voices: 2, &voice)) }; bg(:lead) }
+        3.times { x.process_buffer }
+        expect(info(x).slots.pages[:filter][0].slots[0].name).to eq(:"lead/lp4/cutoff")
+      end
+    end
+
+    it 'marks a knob for the thread that builds the instrument, for every param it is, and only while it builds' do
+      k = MB::Sound::GraphNode::Knob.new(:x, 0.5)
+      declaring = MB::Sound::Arrangement::TrackKnobs.method(:declaring)
+      declaring.call({ wah: k, cutoff: k, level: 1 }) do
+        expect(k.get_sampler.declares).to eq(%i[wah cutoff])
+        expect(Thread.new { k.get_sampler.declares }.value).to be_nil
+        expect(Thread.new { declaring.call({ tone: k }) { k.get_sampler.declares } }.value).to eq([:tone])
+        expect { declaring.call({ tone: k }) { raise 'no' } }.to raise_error('no')
+        expect(k.get_sampler.declares).to eq(%i[wah cutoff])
+      end
+      expect(k.get_sampler.declares).to be_nil
+    end
+
+    # (the waiting sound has no cutoff, so the playing one's knob has left the
+    # Session already)
+    it 'has it there in a view opened while another sound waits, and after that one is undone' do
+      s = session
+      run(s) { track(:lead, MB::Sound::L.inst.clean_reese); bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      3.times { s.process_buffer }
+      run(s) { track(:lead, MB::Sound::L.inst.marimba) }
+      view = MB::Sound::UI::Inspect::Gatherer.new
+      expect(table(s, view: view)[:filter][0][0]).to eq('cutoff')
+      run(s) { undo }
+      130.times { s.process_buffer }
+      expect(table(s, view: view)[:filter][0][0]).to eq('cutoff')
+    end
+
+    it "says release, not decay twice, where the decay's knob is in both" do
+      s = session
+      run(s) do
+        kn = ->(n, v, r) { knob(:"lead/#{n}", v, range: r) }
+        track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.env(0.01, kn[:decay, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3], 0.3, kn[:decay, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3]) } }
+        bg(:lead, seq(MB::Sound::C3).n4.loop)
+      end
+      3.times { s.process_buffer }
+      expect(info(s).slots.pages[:amp][0].slots.values_at(5, 7).map { |x| [bare([x.name])[0], x.label] }).to eq([%w[decay decay], %w[decay release]])
+    end
+
+    it 'keeps a stage on its column, called by its knob, when the code multiplies that by another' do
+      s = session
+      run(s) do
+        kn = ->(n, v, r) { knob(:"lead/#{n}", v, range: r) }
+        track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.env(0.01, kn[:length, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3], 0.3, kn[:tail, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3]) } }
+        bg(:lead, seq(MB::Sound::C3).n4.loop)
+      end
+      3.times { s.process_buffer }
+      expect(info(s).slots.pages[:amp][0].slots.values_at(5, 7).map(&:label)).to eq(%w[length tail])
+    end
+
+    it "calls an envelope's column so too: ghost_voice's variant, in its attack and its release" do
+      columns = front(:ghost_voice, :amp)
+      expect(columns.values_at(4, 7)).to eq([%w[variant variant]] * 2)
+      expect(columns[5].last).to eq('decay')
+    end
+  end
+
   it 'learns and shows a knob on fader 8 in DESIGN, not under SHIFT and not where column 8 is the master' do
     s = session
     run(s) { track(:lead, MB::Sound::L.inst.init); knob(:x, 0.5, smooth: 0) }

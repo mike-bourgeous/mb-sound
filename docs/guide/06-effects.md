@@ -70,6 +70,20 @@ chain of them, `blend` mixes it in:
 bg :pluck, pluck.blend(0.3) { |s| s.tape_echo(:dub).reverb(:hall, mix: 1) }
 ```
 
+## Fewer bits: tones or hiss
+
+`crush` plays a sound with fewer bits, at a lower sample rate.  As a note
+fades, the rounding turns into buzzy tones that follow it.  `dither` adds
+a little noise first: at 1 the buzz is all hiss, and at 0.5 some of it stays:
+
+<!-- check: bars=2 -->
+```ruby
+bg :pluck, pluck.crush(bits: 6, dither: 0.5)
+```
+
+The hiss stops when the sound does.  `dither` can move too: give it a
+knob, or a slow wave like `4.bars.lfo.at(0..1)`.
+
 ## Drive and a moving filter
 
 A filter after drive, opened and closed by a slow wave (an LFO) locked to

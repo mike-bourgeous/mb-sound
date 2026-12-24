@@ -381,6 +381,7 @@ module MB
 
           n = count
           alive = false
+          bad = nil
           @inputs.each_with_index do |inp, i|
             if @ended[i]
               @ins[i] = nil
@@ -391,17 +392,26 @@ module MB
               @ended[i] = true
               @end_position = [@end_position || 0, @position].max
               @ins[i] = nil
-            elsif buf.length < count
+              next
+            end
+
+            buf = float_input(buf)
+            unless Finite.all?(buf)
+              # (the engine would play it back for the impulse's length)
+              (bad ||= []).concat((~buf.isfinite).where.to_a)
+              buf = Finite.clean(buf)
+            end
+            if buf.length < count
               @ended[i] = true
               @end_position = [@end_position || 0, @position + buf.length].max
               pad = @pads[i]
               pad = @pads[i] = Numo::SFloat.zeros(count) unless pad && pad.length == count
               BufferHelper.zero(pad)
-              pad[0...buf.length] = float_input(buf)
+              pad[0...buf.length] = buf
               @ins[i] = pad
             else
               alive = true
-              @ins[i] = float_input(buf)
+              @ins[i] = buf
             end
           end
 
@@ -417,6 +427,9 @@ module MB
 
           outs = output_set(count)
           @runner.run(outs, @ins, n)
+          # A bad number comes out where it came in, so its track is silent
+          # for this buffer and named (Session::BadNumbers)
+          bad&.each { |j| outs.each { |o| o[j] = Float::NAN } }
           @position += n
           return outs if n == count
 

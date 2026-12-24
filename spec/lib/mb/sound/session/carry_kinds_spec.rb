@@ -164,6 +164,37 @@ RSpec.describe('Session::Carry between every two kinds of state', :aggregate_fai
       expect((played.('1.bar.lfo.with_phase(0)', '1.bar.lfo.with_phase(0.25)') - played.('1.bar.lfo.with_phase(0.25)', nil)).abs.max).to be < 1e-5
     end
 
+    it 'asks the same where the number of voices changes too, of each voice' do
+      session do |s, _|
+        line = ->(n, voice) { MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, q: :now) { |c| c.synth(voices: n) { |v, i| voice.(v, i) * v.gate } } } }
+        line.(2, ->(v, _) { v.hz.sine.smooth(0.0005) })
+        chord = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3]).n1.loop
+        MB::Sound::Session.with_context(session: s) { MB::Sound.bg(:x, chord, on: :now) }
+        40.times { s.process_buffer }
+        line.(4, ->(v, _) { v.hz.sine.filter(:highpass, cutoff: 300) })
+        expect(Array.new(20) { s.process_buffer[0].abs.max }.last).to be > 0.02
+        expect([s.last_carry.full?, s.last_carry.lanes.length]).to eq([false, 1])
+      end
+    end
+
+    it 'finds a changed phase in the voices that have it, not only in the first' do
+      session do |s, _|
+        line = ->(n, later) {
+          MB::Sound::Session.with_context(session: s) {
+            MB::Sound.track(:x, q: :now) { |c| c.synth(voices: n) { |v, i| 2.hz.sine.with_phase(i == 0 ? 0.25 : later) * v.gate } }
+          }
+        }
+        line.(4, 0.25)
+        MB::Sound::Session.with_context(session: s) { MB::Sound.bg(:x, MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3]).n1.loop, on: :now) }
+        40.times { s.process_buffer }
+        line.(5, 0.5)
+        expect(s.last_carry.stateful - s.last_carry.matched).to eq(2) # (of three that sound)
+        10.times { s.process_buffer }
+        line.(6, 0.5)
+        expect(s.last_carry).to be_full, s.last_carry.to_s
+      end
+    end
+
     it 'starts a node fresh whose state raises on the way, and says so' do
       session(raise_errors: false) do |s, type|
         type.('v.hz.sine.lp4(900)')

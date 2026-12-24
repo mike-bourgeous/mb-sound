@@ -232,6 +232,12 @@ module MB
           result
         end
 
+        def all_finite(buf)
+          return nil unless narray?(buf) && contiguous1?(buf)
+
+          buf.size == 0 || buf.isfinite.all?
+        end
+
         # (min_max keeps a stored Float with the same bits, as the kernel does.)
         def same_bits?(old, v)
           old.is_a?(Float) && [old].pack('d') == [v].pack('d')

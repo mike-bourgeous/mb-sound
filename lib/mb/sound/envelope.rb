@@ -1349,6 +1349,14 @@ module MB
         release_scale = st[STATE_RELEASE_SCALE]
         y_prev = st[STATE_PREV_LEVEL]
         plan_shape = st[STATE_PLAN_SHAPE].to_i
+        # (a bad level, scaled or held, would stay for good where notes
+        # connect: on from 0, with a new plan; see Finite)
+        unless [y, y_prev, peak, y0, scale, w, g].all?(&:finite?)
+          y = Finite.value(y)
+          y_prev = Finite.value(y_prev)
+          peak = Finite.value(peak)
+          planned = false
+        end
         u = st[STATE_PHASE]
         rate = st[STATE_RATE]
         s_anchor = st[STATE_S_ANCHOR]

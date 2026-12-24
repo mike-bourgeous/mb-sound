@@ -434,6 +434,9 @@ static inline __attribute__((always_inline)) double wt_interpolate(const float *
 			if (t == 0) {
 				return wt_tap(d, cs, ra, rb, fs, base);
 			}
+			if (!isfinite(q)) {
+				return NAN; // (its taps would run to the largest long)
+			}
 			long kmin = (long)ceil(q - k->half);
 			long kmax = (long)floor(q + k->half);
 			double sum = 0;
@@ -498,6 +501,9 @@ static inline __attribute__((always_inline)) double wt_stretched_read(const floa
 	long lo = -WT_GUARD;
 	long hi = count + WT_GUARD - 1;
 	double reach = k->half * s;
+	if (!isfinite(q) || !isfinite(reach)) {
+		return NAN; // (its taps would run to the largest long)
+	}
 	long kmin = (long)ceil(q - reach);
 	long kmax = (long)floor(q + reach);
 	double inv = 1.0 / s;

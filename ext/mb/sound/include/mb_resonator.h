@@ -49,8 +49,8 @@ static inline void mb_res_ping(float *y, const struct mb_signal *xs, const struc
 		double *z, double rate, double cp, double sp, size_t n)
 {
 	MB_RESONATOR_NO_CONTRACT
-	double zr = z[0];
-	double zi = z[1];
+	double zr = mb_finite(z[0]);
+	double zi = mb_finite(z[1]);
 
 	// Coefficients are recomputed only when the frequency or decay changes
 	// (NAN never compares equal, so the first sample computes them).
@@ -98,7 +98,24 @@ static inline void mb_res_modes(float *y, const struct mb_signal *xs, const stru
 	MB_RESONATOR_NO_CONTRACT
 	double coef[2 * MB_RES_MODES_MAX];
 	double radius[MB_RES_MODES_MAX];
+	mb_finite_state(z, 2 * m);
 	double last_f = NAN, last_d = NAN;
+
+	// At rest and not struck, the bank gives silence and stays at rest: skip
+	// the work (the same samples), so banks that wait cost nothing.
+	_Bool rest = 1;
+	for (size_t k = 0; rest && k < 2 * m; k++) {
+		rest = z[k] == 0.0;
+	}
+	for (size_t i = 0; rest && i < n; i++) {
+		rest = mb_signal_at(xs, i) == 0.0;
+	}
+	if (rest) {
+		for (size_t i = 0; i < n; i++) {
+			y[i] = 0.0f;
+		}
+		return;
+	}
 
 	for (size_t i = 0; i < n; i++) {
 		double x = mb_signal_at(xs, i);

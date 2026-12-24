@@ -36,9 +36,9 @@
 // mb_svf_matched; only for the types mb_svf_type_valid accepts with it)
 #define SVF_MATCHED 16
 
-// Lowest cutoff in Hz (NaN and negative values too), like FP_MIN_CUTOFF
+// Lowest cutoff in Hz (negative values too), like FP_MIN_CUTOFF
 #define SVF_MIN_CUTOFF 1.0
-// Lowest quality and linear gain (NaN too)
+// Lowest quality and linear gain
 #define SVF_MIN_QUALITY 1e-10
 #define SVF_MIN_GAIN 1e-10
 
@@ -207,6 +207,16 @@ static inline void mb_svf_matched(int type, double w0, double q, double G, doubl
 	m[2] = W / P - m[0];
 }
 
+// Parameter +v+, or +lo+ if below it; NaN for a NaN or -infinity.  A bad
+// number comes out of the filter as one, so its track is silent for that
+// block and named (Session::BadNumbers): as 1 Hz at quality 1e-10 (until
+// 2026-12-24) a NaN in both turned the energy in the states into a peak of
+// 2700 (nan-guard-1).
+static inline double mb_svf_at_least(double v, double lo)
+{
+	return v >= lo ? v : (isfinite(v) ? lo : NAN);
+}
+
 // The design of filter +type+ for cutoff +fc+ (Hz), quality +q+, and
 // linear gain +G+, clamped as in FastFilter.svf (+pi_over_rate+ is pi /
 // sample rate, +fc_max+ the highest cutoff): the prewarped integrator gain
@@ -215,17 +225,12 @@ static inline void mb_svf_matched(int type, double w0, double q, double G, doubl
 // filter's response, FastLoop.pitch_track).
 static inline void mb_svf_design(int type, double fc, double q, double G, double pi_over_rate, double fc_max, double *gp, double *kp, double *m)
 {
-	if (!(fc >= SVF_MIN_CUTOFF)) {
-		fc = SVF_MIN_CUTOFF;
-	} else if (fc > fc_max) {
+	fc = mb_svf_at_least(fc, SVF_MIN_CUTOFF);
+	if (fc > fc_max) {
 		fc = fc_max;
 	}
-	if (!(q >= SVF_MIN_QUALITY)) {
-		q = SVF_MIN_QUALITY;
-	}
-	if (!(G >= SVF_MIN_GAIN)) {
-		G = SVF_MIN_GAIN;
-	}
+	q = mb_svf_at_least(q, SVF_MIN_QUALITY);
+	G = mb_svf_at_least(G, SVF_MIN_GAIN);
 
 	if (type & SVF_MATCHED) {
 		mb_svf_matched(type & ~SVF_MATCHED, 2.0 * fc * pi_over_rate, q, G, gp, kp, m);

@@ -35,6 +35,29 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     entries.group_by { |e| [info.nodes[e.row].section, info.nodes[e.row].voice] }
   end
 
+  # (neon_poly had its LFO's 0.55 on two faders, one a knob and one to bind)
+  it "shows a voice LFO's rate once, as the knob it is" do
+    _, _, es = setup(->(c) { c.synth(voices: 1) { |v| v.hz.saw.lp4(v.lfo(0.55, depth: 0.28) * 500 + 900) * v.amp_env } }, clip: MB::Sound.seq(MB::Sound::C3).n4.loop)
+    expect(es.select { |e| e.value == 0.55 }.map { |e| [e.name.to_s.end_with?('/tone/frequency'), e.state] }).to eq([[true, :live]])
+  end
+
+  # (five sounds of the library round a control: dither came before
+  # overtone_dance's own steps)
+  it 'puts a dither the code gives with the main settings, and one it leaves out behind them' do
+    _, _, es = setup(->(c) { c.synth(voices: 1) { |v| v.hz.saw.crush(bits: 5, dither: 0.4) * v.amp_env }.quantize(0.1) }, clip: MB::Sound.seq(MB::Sound::C3).n4.loop)
+    by = es.select { |e| e.label.end_with?('dither') }.to_h { |e| [e.state, e.relevance] }
+    expect(by).to eq(live: 2, rebuild: inspect::Entries::DETAIL)
+  end
+
+  # (overtone_dance: `aclip 0..1`'s 22nd was the second `aclip 0..12`)
+  it 'numbers rows named by a range so that none reads as another range' do
+    entry = inspect::Entry.new(id: [1], name: nil, label: 'max', kind: :structural, state: :fixed, value: 1, param: nil, range_from: :guess, relevance: 3)
+    rows = Array.new(22) { [:amp, 'aclip 0..1', nil, nil, entry] } + Array.new(3) { [:amp, 'aclip 0..12', nil, nil, entry] } + Array.new(2) { [:amp, 'env', nil, nil, entry] }
+    labels = inspect::Entries.labels(rows).map(&:label)
+    expect(labels.uniq.length).to eq(labels.length)
+    expect(labels).to include('aclip 0..1 max', 'aclip 0..1 22 max', 'aclip 0..12 max', 'aclip 0..12 2 max', 'env max', 'env2 max')
+  end
+
   it "lists an instrument's knobs, literals, defaults, and counts, each with a stable id, a range, and a short unique label", every_track: false do
     s, g, es = setup(:clean_reese)
     expect(es.map(&:kind).uniq).to contain_exactly(:declared, :written, :default, :structural)
@@ -44,7 +67,7 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     sections(g, s, es).each_value { |l| expect(l.map(&:label).uniq.length).to eq(l.length), l.map(&:label).inspect }
 
     by = es.to_h { |e| [e.label, e] }
-    expect(by['cutoff'] || by['lowpass cutoff']).to have_attributes(kind: :declared, state: :live, name: :"x/cutoff")
+    expect(es.find { |e| e.name == :"x/cutoff" }).to have_attributes(kind: :declared, state: :live, label: 'cutoff')
     expect(by['attack']).to have_attributes(kind: :written, state: :bind, name: :"x/attack", relevance: 1, range_from: :names)
     expect(by['attack'].line).to eq('bind :x, env: :attack')
     expect(by['count']).to have_attributes(kind: :structural, state: :fixed)
@@ -235,10 +258,7 @@ RSpec.describe('Inspector entries sweep (live-params-1)', :aggregate_failures) d
   # Instruments whose idle graph doesn't build (nothing to list), with why.
   NO_ENTRIES = { funk_perc: 'its patch does not build from a test note (an idle track shows an error)' }.freeze
   # Entry labels whose range is a guess, with why.
-  GUESSED = {
-    'constant' => "Notes#lfo's offset: an internal of the voice lfo (inspect_editability_spec's KNOWN)",
-    'lfo constant' => 'the same, labeled with its row', 'lfo2 constant' => 'the same, a second lfo row',
-  }.freeze
+  GUESSED = {}.freeze
 
   after { MB::Sound.rewind }
 

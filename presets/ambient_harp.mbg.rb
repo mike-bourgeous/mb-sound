@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 44,
   name: "ambient_harp",
   kind: :synth,
-  saved: "2026-12-02T07:17:31Z",
-  mb_sound: "0.12.0.usegit (0254da3)",
+  saved: "2026-12-24T10:45:00Z",
+  mb_sound: "0.12.0.usegit (6ff50a5)",
   from: "bin/synths/ambient.rb",
   description: "Ambient harp: soft plucked strings in a room, on worn tape.",
   meta: { origin: "From bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, for the soundscape \"Tin Roof, Slow River\" (bin/songs/tin_roof.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-zen)." },
@@ -22,10 +22,10 @@ voice = synth(midi, voices: 3, seed: drawn_seed(900450186894289455)) { |v|
   sig4 = fx2 + (1 - fx2) * sig3
   osc = noise
   osc2 = noise
-  sig5 = osc2.filter(:lowpass, cutoff: 1500 * 7.0.constant ** fx, quality: 0.6) * v.env(0, 0.008, 0, 0.008, gm: false, sensitivity: 0.3..1.0) * (((1200.0 / sig) ** 0.531508495181978).aclip(1, 100) * 2.8.db) * ((1 - fx2) * fx ** 0.5)
+  sig5 = osc2.filter(:lowpass, cutoff: 1500 * 7.0.constant ** fx, quality: 0.6) * v.env(0, 0.008, 0, 0.008, gm: false, sensitivity: 0.3..1.0) * (((1200.0 / sig) ** 0.531508495181978).aclip(1, 100) * 2.8.db) * ((1 - fx2) * fx.aabs ** 0.5)
   sig6 = 10.constant ** (-1.2 / sig)
   sig7 = sig * (6.0 - 4.0 * v.cc(1, range: 0.0..1.0, name: "Damping", description: "Darkens the string (loop lowpass)"))
-  (osc.filter(:lowpass, cutoff: sig * 6.0.constant ** fx, quality: 0.6) * v.env(0, 0, 1, 0, gate: false, gm: false, hold: sig2 * 1.0, sensitivity: 0.3..1.0) * (fx2 + (1 - fx2) * sig3 ** 0.5)).feedback { |fb, input|
+  (osc.filter(:lowpass, cutoff: sig * 6.0.constant ** fx, quality: 0.6) * v.env(0, 0, 1, 0, gate: false, gm: false, hold: sig2 * 1.0, sensitivity: 0.3..1.0) * (fx2 + (1 - fx2) * sig3.aabs ** 0.5)).feedback { |fb, input|
     line = fb + input
     d = line.delay(sig2, smooth: false, max_delay: 0.08)
     s = ((d + d.delay(1.samples)) * (sig6 * 0.5)).filter(:lowpass, cutoff: sig7, quality: 0.7071067811865476)

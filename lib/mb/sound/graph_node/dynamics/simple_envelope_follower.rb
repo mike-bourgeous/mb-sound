@@ -59,6 +59,7 @@ module MB
           # Processes the given array of samples, updating the state of the
           # envelope along the way.  Supports in-place processing of NArray.
           def process(samples)
+            @v = Finite.value(@v)
             samples.map { |v|
               v = v.abs
               @v = v > @v ? v : @v * @decay_per_sample

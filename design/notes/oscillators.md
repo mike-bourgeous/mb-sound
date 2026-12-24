@@ -9,7 +9,7 @@
 - Shapes: `ramp`/`saw`, `square`, `triangle` (PolyBLEP/PolyBLAMP); `pwm(w, pivot:)` (alias `skew`) warps any shape around a per-shape pivot; `sync(ratio:)` / `sync(master)` / `softsync` (minBLEP, ~2.78 samples delay, `enabled:` read at build); `fm_feedback(amount, gain:)` (aliases `fmfb`, `fm_fb`; sines only); `tone.gain(g)` multiplies inside the Tone.
 - Phase jumps are band-limited steps (`clean` makes them hard-sync events, ~2x CPU); `tone.reset(trig, to:)` jumps at nonzero trigger samples; `.free` never resets; `.rnd` random phases.
 - `softclip`, `clip`, `abs`, `quantize` use ADAA (antiderivative antialiasing) plus a half-sample allpass; `asoftclip` etc. are exact.  `ease` (CurveShaper) and `shape_db` (DbShaper, a dB-domain transfer curve per sample; dynamics.md) share FastClip.shape_curve's ADAA.
-- `sig.decimate(rate, jitter:, interpolation: :hold | :linear)` (`crush_rate`, `srr`): sample-rate reduction on purpose, the rate a number or a per-sample node (`v.freq * n`); `sig.crush(bits: 8, rate: 8000, mix: 1)` (`bitcrush`; `GraphNode::Crusher`) is the bitcrusher, a decimator then a quantizer in one plain node.
+- `sig.decimate(rate, jitter:, interpolation: :hold | :linear)` (`crush_rate`, `srr`): sample-rate reduction on purpose, the rate a number or a per-sample node (`v.freq * n`); `sig.crush(bits: 8, rate: 8000, mix: 1)` (`bitcrush`; `GraphNode::Crusher`) is the bitcrusher, a decimator then a quantizer in one plain node.  `dither: 0..1` on it and on `quantize`/`aquantize`: noise before rounding; 1 is all hiss, 0.5 keeps some aliasing.
 - Wavetables: `440.hz.wavetable(t, scan:)`, `wavetable_of(:sine, [1, 0.5], ->(p) { ... }, t)` (`Wavetable.of`; prints and saves as the call; `help :wavetables`).
 - Unison: `pitch.unison(n, detune:, spread:, mix:) { |p, i| p.saw }`, also `pitch.unison(n).saw` (a pending unison whose oscillator methods chain) and `pitch.saw.unison(n)` (`Tone#unison`), bit for bit the same; `pitch.swarm(...)` per-copy glides.  Still aliasing: FM/PM sidebands (use `oversample`), `gauss`, naive shapes.
 
@@ -126,6 +126,18 @@ Plain sines (naive real `sine` without noise) are a float polynomial at the defa
 
 Bit depth alone is `aquantize`.
 
+### Dither: `dither:` on the quantizers
+
+`crush`, `quantize`, and `aquantize` take `dither:` (`GraphNode::Dither`, held by the node, not a node itself; C in `mb_dither.h`): random noise added before the rounding, so the error turns from tones that follow the sound into hiss.  He asked for it as an amount, so that "there's still some aliasing" in between.
+
+- **The noise** is triangular (two uniform numbers from one splitmix64 draw) and peaks at `dither` steps either way.  1 is a full step because that is the least triangular noise that makes the error's mean zero for every input, so no tone is left, and in `crush` and `aquantize` its power constant (1/4 of a step squared, 4.8 dB over the undithered 1/12); more only adds hiss.  (`quantize`'s averaging takes up to 2 dB off the hiss where the sound moves fast.)  Below 1 the error's strongest tone falls by (sin(πa)/(πa))²: -8 dB at 0.5, -21 at 0.75.
+- **0 is the undithered node**, bit for bit: a number 0 builds it (no seed drawn, still planned), and a node or knob at 0 runs the same float operations.  So a live amount passes through 0 without a jump.  On a track an amount the code gives is a live knob beside the bits, mix, and step (`turn :"x/crush/dither", 0.2`); a quantizer without one has no such knob, so it stays planned and draws no seed, and `bind :x, crush: :dither` gives it one.
+- **`quantize` stays antialiased**: a plain quantizer above 0 would jump by half a sample of delay when a knob leaves 0.  The ADAA averages the staircase between two inputs, and both ends get the same random number (`mb_clip_run_dithered`); a number for each end would mix to less dither in between and leave some tone at 1.
+- **`crush` draws one number for each held sample**, with the amount read there, so its hiss has the hold's rate and the steps stay steps.
+- **The hiss stops with the sound**: 20 ms below -90 dB (or 1/64 of a step, if lower) and it fades over 50 ms.  So a crushed hit ends, and buses and voices can sleep.
+- **Randomness**: `seed:`, or a drawn sub-seed; salted, so a crusher's jitter (same `seed:`) and a noise source with that seed stay independent of it.  The counter moves on by one every sample, used or not: the same at any buffer size, and a voice that slept catches up (`#catch_up_draws`; a dithered crusher's hold clock too; an undithered one, or one whose amount is 0, leaves it where it fell asleep).  A call on a bundle has one seed, so it saves (`Dither.channel_options`; not with `jitter:`, whose hold clocks draw one each), and each channel counts from its own place (`Dither#channel=`), so the hiss is wide.
+- A dithered quantizer is a plan boundary, and `quantize` with dither has no loop op (feedback loops and delay inserts raise, as `crush` and `aquantize` do there).  `crush` takes the real part of complex input; `quantize` and `aquantize` with dither raise.  Graph sweep factory `dither`; spec `dither_spec.rb`.
+
 ### Ports
 
 `GraphNode::Ports`: side outputs that aren't audio channels, made on first use: `tone.wraps` (sync pulses valued 1 - d, d the sub-sample position of the wrap; a wrap within 1e-9 of a sample gives 1 on it, so 2000 Hz pulses every 24 samples; `BandLimit.sync_pulses`) and `.increment`, `TempoNode#jumps`/`#jump_phase` (tempo_sync.md); `node.ports`, `port_info`, `inputs`.  A node with ports computes frames; every reader (main output and ports) must read each buffer, as a Session does.
@@ -240,6 +252,9 @@ Aliasing figures are `bin/aliasing.rb` NHR below 20 kHz (non-harmonic power rela
 
 - Pivots for wavetables and complex shapes: part of a vector phaseshaping project ("Agreed", not now), which would extend `mb_wavetable.h`'s warp, the plan's wavetable path, and `Wavetable::KernelRuby`.
 - LFO default start phases: whether some shapes should start elsewhere against the bar by default ("Document with_phase/drumramp for now, add lfo default phase exploration for a later round"): a later round with a Bench A/B.
+- Dithered quantizers in plans (an op on `mb_dither.h`, as `Op::Decimate` is on `mb_decimate.h`): worth it if a dithered crush inside a many-voice synth shows up in profiles.
+- `quantize(dither:)` inside feedback loops (a loop op beside `shape`): comes back when someone wants a dithered lo-fi delay.
+- Noise-shaped dither (hiss pushed up to where ears are less sensitive): not asked for; it would be another option beside the amount.
 - `decimate(mix:)` and `crush(mix:)`: consolidate with a universal wet/dry mix for nodes and subgraphs when that exists.
 - Synced tables while gliding: block-interpolating H every 16 samples would be ~2.5x faster at an error near -100 dB; not built (his call); comes back if gliding synced tables show up in profiles.
 - ADAA shapers: averaging the slope over two intervals won back about 2 dB at 6 kHz in a prototype but needs one more state value; worth it if the clip's high band is heard.

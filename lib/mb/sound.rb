@@ -48,6 +48,7 @@ require_relative 'sound/stale_extension'
 MB::Sound::StaleExtension.guard(*MB::Sound::StaleExtension.modules)
 # The kernel registry and its one switch (MB::Sound.kernels)
 require_relative 'sound/kernels'
+require_relative 'sound/finite'
 
 require_relative 'sound/one_line_print'
 require_relative 'sound/ruby_value'
