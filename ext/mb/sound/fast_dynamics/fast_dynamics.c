@@ -438,6 +438,7 @@ static VALUE ruby_transient(VALUE self, VALUE outs, VALUE ins, VALUE params, VAL
 	double db_scale = par[TSH_DB_SCALE];
 	long ndet = link ? 1 : nch;
 	double *st = dyn_dfloat_ptr(state, ndet * TSH_STATE, "State");
+	mb_finite_state(st, (size_t)(ndet * TSH_STATE));
 
 	VALUE *in_v = ALLOCA_N(VALUE, nch);
 	struct mb_signal *in = ALLOCA_N(struct mb_signal, nch);
@@ -559,6 +560,7 @@ static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, 
 	const double *prog = dyn_dfloat_read(program, 0, "Program");
 	long nrow = (long)RNARRAY_SIZE(program) / XO_ROW;
 	double *st = dyn_dfloat_ptr(state, nrow * 2, "State");
+	mb_finite_state(st, 2 * (size_t)nrow);
 
 	long band_reg[256];
 	if (nb > 256) {

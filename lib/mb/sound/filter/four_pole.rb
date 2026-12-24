@@ -1155,7 +1155,7 @@ module MB
 
           if r.is_a?(Numo::NArray)
             r = r.real if r.is_a?(Numo::SComplex) || r.is_a?(Numo::DComplex)
-            p = Numo::DFloat.cast(r).clip(0.0, 1.0) * steps
+            p = Finite.clean(Numo::DFloat.cast(r).clip(0.0, 1.0) * steps) # (a NaN is no table index)
             i = p.floor.clip(0, steps - 1)
             f = p - i
             i = Numo::Int64.cast(i)
@@ -1241,7 +1241,7 @@ module MB
 
           if q.is_a?(Numo::NArray)
             q = Numo::DFloat.cast(q.is_a?(Numo::SComplex) || q.is_a?(Numo::DComplex) ? q.real : q)
-            p = ((Numo::NMath.log(q.clip(1e-30, nil)) - lo) * (1.0 / step)).clip(0.0, last)
+            p = Finite.clean(((Numo::NMath.log(q.clip(1e-30, nil)) - lo) * (1.0 / step)).clip(0.0, last)) # (a NaN is no table index)
             i = p.floor.clip(0, last - 1)
             f = p - i
             table = Numo::DFloat.cast(rs)

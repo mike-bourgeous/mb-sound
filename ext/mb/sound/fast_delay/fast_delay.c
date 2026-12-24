@@ -18,6 +18,7 @@
 
 #include "numo/narray.h"
 
+#include "mb_ext_helpers.h"
 #include "mb_delay_interp.h"
 #include "mb_biquad.h"
 
@@ -466,6 +467,7 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 		nsec[t] = nc / 5;
 		fco[t] = (const double *)(nary_get_pointer_for_read(co) + nary_get_offset(co));
 		fst[t] = (double *)(nary_get_pointer_for_write(st) + nary_get_offset(st));
+		mb_finite_state(fst[t], 4 * (size_t)nsec[t]);
 	}
 
 	// Gains: an index into gctl per (line, tap), -1 for none
@@ -520,7 +522,7 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 					acc = acc + creal(control_value(&gctl[g], i)) * v[t];
 				}
 			}
-			buf[j][w[j]] = acc;
+			buf[j][w[j]] = mb_finitef((float)acc); // (a bad number would come around again)
 		}
 
 		for (long t = 0; t < taps; t++) {

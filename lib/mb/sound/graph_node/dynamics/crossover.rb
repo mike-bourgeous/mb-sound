@@ -190,6 +190,7 @@ module MB
             n = outs[0].length
             rows = program.to_a.each_slice(9).to_a
             x = Dynamics.signal_values(input, n)
+            Finite.state!(state)
             reg = Array.new(registers, 0.0)
             n.times do |i|
               reg[0] = x.is_a?(Array) ? x[i] : x

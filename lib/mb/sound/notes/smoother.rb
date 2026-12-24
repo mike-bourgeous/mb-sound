@@ -355,6 +355,11 @@ module MB
         # ramp, longest ramp] (samples as Floats).
         def self.adaptive_ruby(x, out, from, to, state)
           y, last, start, since, t, pos, lo, hi = state.to_a
+          if from < to && !(y.finite? && last.finite? && start.finite?)
+            # A bad number came through (see Finite): settled on the input
+            y = last = start = x[from]
+            pos = t
+          end
 
           (from...to).each do |i|
             v = x[i]
@@ -386,6 +391,11 @@ module MB
         # input, output, pole, unused, settled].
         def self.damped_ruby(x, out, from, to, state)
           y1, last, y2, p, _, settled = state.to_a
+          if from < to && !(y1.finite? && last.finite? && y2.finite?)
+            # A bad number came through (see Finite): settled on the input
+            y1 = last = y2 = x[from]
+            settled = 1.0
+          end
 
           (from...to).each do |i|
             v = x[i]
@@ -494,6 +504,14 @@ module MB
           ref, last, s1, s2, p1, p2, since = state.to_a
           p1 = p1.to_i
           p2 = p2.to_i
+          if from < to && !(ref.finite? && last.finite? && s1.finite? && s2.finite?)
+            # A bad number came through (see Finite): settled on the input
+            ref = last = x[from]
+            ring1.fill(0)
+            ring2.fill(0)
+            s1 = s2 = 0.0
+            since = settle
+          end
 
           (from...to).each do |i|
             v = x[i]

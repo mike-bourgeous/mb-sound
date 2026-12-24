@@ -76,7 +76,7 @@ module MB
         when :abs
           x.abs
         when :quantize
-          cp[:p1] * (x / cp[:p1] + 0.5).floor.to_f
+          cp[:p1] * Finite.floor(x / cp[:p1] + 0.5)
         end
       end
 
@@ -125,7 +125,7 @@ module MB
         when :abs
           x < 0 ? -x * x : 0.0
         when :quantize
-          d = x - cp[:p1] * (x / cp[:p1] + 0.5).floor.to_f
+          d = x - cp[:p1] * Finite.floor(x / cp[:p1] + 0.5)
           -0.5 * d * d
         end
       end
@@ -134,7 +134,7 @@ module MB
       # through the shaper, updating +state+ like the C version.
       def self.shape_ruby(data, mode, p1, p2, antialias, state)
         cp = params(mode, p1, p2)
-        x1, ap_x1, ap_y1, primed = state
+        x1, ap_x1, ap_y1, primed = Finite.state!(state)
         primed = primed != 0
         fx1 = antialias && primed ? f(cp, x1) : 0.0
         lo = cp[:lo]

@@ -129,12 +129,40 @@ static inline double mb_signal_at(const struct mb_signal *sig, size_t i)
 	return sig->ptr ? sig->ptr[i * sig->step] : sig->scalar;
 }
 
+// One bad number (a NaN or an infinity) must not stay in what a kernel
+// carries from buffer to buffer, or everything after it is bad too.  So a
+// kernel takes a carried value that isn't finite as 0, where it reads its
+// state at the start of a buffer (mb_finite, mb_finite_entry,
+// mb_finite_state: a few comparisons a buffer, and finite states pass bit
+// for bit).  Smoothers start again from their input instead.  Loops that
+// write to a delay line, whose bad value would come around again, write 0
+// for it (mb_finitef).  Ruby mirrors: MB::Sound::Finite
+// (design/notes/kernels.md, "Bad numbers").
+static inline double mb_finite(double v)
+{
+	return isfinite(v) ? v : 0.0;
+}
+
+// +v+, or 0 if it isn't finite (see mb_finite).
+static inline float mb_finitef(float v)
+{
+	return isfinite(v) ? v : 0.0f;
+}
+
 // Element +idx+ of a Ruby Array of numbers as a double, 0 if not finite
-// (filter states read back from Ruby).
+// (states read back from Ruby; see mb_finite).
 static inline double mb_finite_entry(VALUE ary, long idx)
 {
-	double v = NUM2DBL(rb_ary_entry(ary, idx));
-	return isfinite(v) ? v : 0.0;
+	return mb_finite(NUM2DBL(rb_ary_entry(ary, idx)));
+}
+
+// Zeroes the values of a state +st+ of +n+ doubles that aren't finite (see
+// mb_finite).
+static inline void mb_finite_state(double *st, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		st[i] = mb_finite(st[i]);
+	}
 }
 
 // tan(w) for 0 <= w < pi/2: a [5/4] Pade approximation of tan(w / 2) (good

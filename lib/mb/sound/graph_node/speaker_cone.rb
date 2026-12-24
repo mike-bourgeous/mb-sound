@@ -482,7 +482,7 @@ module MB
           dm = 1.0 - de
           dt = 1.0 / @sample_rate
           drive = @drive_input ? nil : @drive
-          drivebuf = @drivebuf
+          drivebuf = @drivebuf && Finite.clean(@drivebuf)
           stiff = @stiffen
           bl = @bl
           limit = @limit
@@ -491,7 +491,7 @@ module MB
           x = @x
           v = @v
           away = @away
-          inbuf = @inbuf
+          inbuf = Finite.clean(@inbuf) # (the model's floor and ceil take no NaN; see Finite)
           xs = @xs
           vs = @vs
           lat = @latency

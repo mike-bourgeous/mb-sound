@@ -431,7 +431,7 @@ module MB
 
       # Like mb_wrap() in the C extensions (Ruby's %, written out to match C).
       def self.wrap(x)
-        x - x.floor
+        x - Finite.floor(x)
       end
 
       # If moving from phase +e+ by +d+ cycles crosses phase +b+, returns the
@@ -968,7 +968,7 @@ module MB
       # See sync_table in fast_synth.c.
       def self.sync_table(table, os, taps, t)
         x = t * os
-        return 0.0 if x < 0 || x >= (taps * os).to_f
+        return 0.0 if !(x >= 0) || x >= (taps * os).to_f
 
         idx = x.to_i
         frac = x - idx

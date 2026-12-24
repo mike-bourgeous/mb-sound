@@ -262,10 +262,10 @@ static void biquad_read(struct biquad_state *b, VALUE filter, int type, double r
 	b->bq.b2 = NUM2DBL(rb_ivar_get(filter, id_lp_b2));
 	b->bq.a1 = NUM2DBL(rb_ivar_get(filter, id_lp_a1));
 	b->bq.a2 = NUM2DBL(rb_ivar_get(filter, id_lp_a2));
-	b->x1 = NUM2DBL(rb_ivar_get(filter, id_lp_x1));
-	b->x2 = NUM2DBL(rb_ivar_get(filter, id_lp_x2));
-	b->y1 = NUM2DBL(rb_ivar_get(filter, id_lp_y1));
-	b->y2 = NUM2DBL(rb_ivar_get(filter, id_lp_y2));
+	b->x1 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_x1)));
+	b->x2 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_x2)));
+	b->y1 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_y1)));
+	b->y2 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_y2)));
 	b->last_fc = NAN;
 	b->last_q = NAN;
 }
@@ -804,9 +804,9 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 				s->state = rb_ary_entry(objects, o[3]);
 				Check_Type(s->state, T_ARRAY);
 				if (RARRAY_LEN(s->state) != 4) rb_raise(rb_eArgError, "Shaper state must have four elements");
-				s->x1 = NUM2DBL(rb_ary_entry(s->state, 0));
-				s->ap_x1 = NUM2DBL(rb_ary_entry(s->state, 1));
-				s->ap_y1 = NUM2DBL(rb_ary_entry(s->state, 2));
+				s->x1 = mb_finite_entry(s->state, 0);
+				s->ap_x1 = mb_finite_entry(s->state, 1);
+				s->ap_y1 = mb_finite_entry(s->state, 2);
 				s->primed = NUM2INT(rb_ary_entry(s->state, 3)) != 0;
 				break;
 			}
@@ -1140,14 +1140,14 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 		}
 		OPCASE(OP_DWRITE) {
 			struct ring_state *g = &rings[p->st];
-			g->buf[g->w] = R[p->a];
+			g->buf[g->w] = mb_finitef(R[p->a]); // (a bad number would come around again)
 			if (++g->w >= g->cap) {
 				g->w = 0;
 			}
 			NEXT;
 		}
 		OPCASE(OP_HREAD) { R[p->dst] = hists[p->st].v; NEXT; }
-		OPCASE(OP_HWRITE) { hists[p->st].v = R[p->a]; NEXT; }
+		OPCASE(OP_HWRITE) { hists[p->st].v = mb_finitef(R[p->a]); NEXT; }
 		OPCASE(OP_END) { goto sample_done; }
 
 #if !MB_LOOP_GOTO

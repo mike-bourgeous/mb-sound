@@ -305,7 +305,7 @@ module MB
 
           f = 0.0 if f.nan?
           phase = phase + f * step
-          phase = phase - phase.floor
+          phase = phase - Finite.floor(phase)
           phase = 0.0 unless phase >= 0.0 && phase < 1.0
           st[4 * sections] = phase
 

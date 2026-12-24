@@ -172,6 +172,7 @@ module MB
               outs = outputs.map { |o| Array.new(count, 0.0) }
               x = Array.new(@n, 0.0)
               u = Array.new(@n, 0.0)
+              finite_state
 
               count.times do |i|
                 pos = @position
@@ -433,7 +434,7 @@ module MB
                   @n.times do |j|
                     l = @fdn[j]
                     w = x[@order[j]]
-                    l.buf[pos & l.mask] = w.abs < FLUSH ? 0.0 : f32(w)
+                    l.buf[pos & l.mask] = w.abs < FLUSH ? 0.0 : Finite.value(f32(w))
                   end
 
                   @n.times do |j|
@@ -464,6 +465,23 @@ module MB
             end
 
             private
+
+            # rev_finite in fast_reverb.c.
+            def finite_state
+              [@lp, @hp, @drain, @shim_drain, @shim_phase, *@guard, *@top_st, *@low_st, *@sh_state, *@dsh_state].each { |st| Finite.state!(st) }
+              @env = Finite.value(@env)
+              @hold = Finite.value(@hold)
+              @dyn_gain = 1.0 unless @dyn_gain.finite?
+              @shim_read = Finite.value(@shim_read)
+              @shim_back = Finite.value(@shim_back)
+              @shim_left = Finite.value(@shim_left)
+              @hold_level = Finite.value(@hold_level)
+              @hold_ref = Finite.value(@hold_ref)
+              [*@dlfo, *@flfo].each do |l|
+                l.value = Finite.value(l.value)
+                l.slope = Finite.value(l.slope)
+              end
+            end
 
             # lines_power in fast_reverb.c.
             def lines_power(pos)
@@ -719,7 +737,7 @@ module MB
             end
 
             def lfo_step(l, shape, inc)
-              l.phase += inc * l.scale * LFO_STEP
+              l.phase = Finite.value(l.phase + inc * l.scale * LFO_STEP)
               if !(l.phase < 1.0) || l.phase < 0
                 if shape >= 2
                   while l.phase >= 1.0
@@ -768,7 +786,7 @@ module MB
                 u > 1.0 ? 1.0 : (u < -1.0 ? -1.0 : u)
               when 2
                 t = (u + 1.0) * 0.25
-                t -= t.floor
+                t -= Finite.floor(t)
                 1.0 - 4.0 * (t - 0.5).abs
               else
                 return 1.0 if u >= 3.0

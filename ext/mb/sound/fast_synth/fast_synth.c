@@ -541,7 +541,7 @@ static VALUE ruby_blit(VALUE self, VALUE buffer, VALUE shape_v, VALUE frequency,
 static inline double sync_table(const double *table, size_t os, size_t taps, double t)
 {
 	double x = t * os;
-	if (x < 0 || x >= (double)(taps * os)) {
+	if (!(x >= 0) || x >= (double)(taps * os)) { // (also NaN: no index)
 		return 0;
 	}
 
@@ -1156,9 +1156,9 @@ static VALUE ruby_feedback_sine(VALUE self, VALUE buffer, VALUE frequency, VALUE
 	if (RARRAY_LEN(fb_state) != 3) {
 		rb_raise(rb_eArgError, "Feedback state must have three elements");
 	}
-	double y1 = NUM2DBL(rb_ary_entry(fb_state, 0));
-	double y2 = NUM2DBL(rb_ary_entry(fb_state, 1));
-	double dc = NUM2DBL(rb_ary_entry(fb_state, 2));
+	double y1 = mb_finite_entry(fb_state, 0);
+	double y2 = mb_finite_entry(fb_state, 1);
+	double dc = mb_finite_entry(fb_state, 2);
 	_Bool dc_off = RTEST(remove_dc);
 	const double dc_k = 2.0 * M_PI * FB_DC_RATIO;
 

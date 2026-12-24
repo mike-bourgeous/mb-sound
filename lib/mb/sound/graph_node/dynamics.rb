@@ -698,6 +698,7 @@ module MB
           s_in = sides.map { |v| signal_values(v, n) }
           t_in = times.map { |v| signal_values(v, n) }
 
+          Finite.state!(state)
           pos = state[ndet * 3].to_i
           pos = 0 if la > 0 && (pos < 0 || pos >= la)
 

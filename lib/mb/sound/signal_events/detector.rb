@@ -278,7 +278,7 @@ module MB
           return self if @finished || length <= 0
 
           # (Numo arrays are read in place: no Array per buffer)
-          values = buf
+          values = buf.is_a?(Numo::NArray) ? Finite.clean(buf) : buf # (an event at a NaN has no time or height)
           prev = @prev
           n = @position
           levels = @levels

@@ -843,6 +843,8 @@ module MB
           end
 
           q = u * spec[4][k]
+          return Float::NAN unless q.finite?
+
           i = q.floor
           return 0.0 if i < -(guard - SINC_HALF) || i > spec[3][k] + guard - SINC_HALF - 1
           return stretched(spec[2][k], spec[3][k], q, m * spec[4][k], spec.sinc, guard) if interp == STRETCHED_SINC
@@ -861,6 +863,8 @@ module MB
           lo = -guard
           hi = count + guard - 1
           reach = half * s
+          return Float::NAN unless q.finite? && reach.finite?
+
           inv = 1.0 / s
           sum = 0.0
           wsum = 0.0
@@ -886,6 +890,8 @@ module MB
         # Interpolates rows +fa+ and +fb+ (blended by +fs+; +fb+ nil for one
         # row) of +data+ at +q+ samples past the guard.
         def interpolate(data, fa, fb, fs, q, interp, guard)
+          return Float::NAN unless q.finite?
+
           i = q.floor
           t = q - i
           base = guard + i
@@ -1036,12 +1042,12 @@ module MB
         end
 
         def wrap(x)
-          x - x.floor
+          x - Finite.floor(x)
         end
 
         # x wrapped to 0...y (like Ruby's %, as mb_wrap in C).
         def fwrap(x, y)
-          x - y * (x / y).floor
+          x - y * Finite.floor(x / y)
         end
 
         def store(out, values)

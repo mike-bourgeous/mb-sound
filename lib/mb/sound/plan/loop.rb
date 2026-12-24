@@ -710,11 +710,11 @@ module MB
 
               @rings.each_with_index do |g, k|
                 st = rings[k]
-                st[:buffer][st[:w]] = regs[@reg[g.input]]
+                st[:buffer][st[:w]] = Finite.value(regs[@reg[g.input]]) # (a bad number would come around again)
                 st[:w] += 1
                 st[:w] = 0 if st[:w] >= st[:cap]
               end
-              @histories.each_with_index { |_, k| hists[k] = regs[@reg[@output]] }
+              @histories.each_with_index { |_, k| hists[k] = Finite.value(regs[@reg[@output]]) }
 
               out[i] = regs[@reg[@output]]
             end

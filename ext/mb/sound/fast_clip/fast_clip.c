@@ -85,9 +85,9 @@ static VALUE ruby_shape(VALUE self, VALUE buffer, VALUE mode, VALUE p1v, VALUE p
 	if (RARRAY_LEN(state) != 4) {
 		rb_raise(rb_eArgError, "Shaper state must have four elements");
 	}
-	double x1 = NUM2DBL(rb_ary_entry(state, 0));
-	double ap_x1 = NUM2DBL(rb_ary_entry(state, 1));
-	double ap_y1 = NUM2DBL(rb_ary_entry(state, 2));
+	double x1 = mb_finite_entry(state, 0);
+	double ap_x1 = mb_finite_entry(state, 1);
+	double ap_y1 = mb_finite_entry(state, 2);
 	_Bool primed = NUM2INT(rb_ary_entry(state, 3)) != 0;
 	_Bool aa = RTEST(antialias);
 
@@ -503,9 +503,9 @@ static VALUE ruby_shape_curve(VALUE self, VALUE buffer, VALUE form, VALUE coeffs
 	if (RARRAY_LEN(state) != 4) {
 		rb_raise(rb_eArgError, "Shaper state must have four elements");
 	}
-	double x1 = NUM2DBL(rb_ary_entry(state, 0));
-	double ap_x1 = NUM2DBL(rb_ary_entry(state, 1));
-	double ap_y1 = NUM2DBL(rb_ary_entry(state, 2));
+	double x1 = mb_finite_entry(state, 0);
+	double ap_x1 = mb_finite_entry(state, 1);
+	double ap_y1 = mb_finite_entry(state, 2);
 	_Bool primed = NUM2INT(rb_ary_entry(state, 3)) != 0;
 	_Bool sym = RTEST(symmetric);
 

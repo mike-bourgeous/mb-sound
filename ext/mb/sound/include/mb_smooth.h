@@ -15,6 +15,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "mb_ext_helpers.h"
+
 #if defined(__clang__)
 #define MB_SMOOTH_NO_CONTRACT _Pragma("clang fp contract(off)")
 #else
@@ -38,6 +40,15 @@ static inline int mb_smooth_run(const float *xp, float *op, long from, long to, 
 	double d2 = (double)n2;
 	if (p1 >= n1 || p2 >= n2) {
 		return -1;
+	}
+	if (from < to && !(isfinite(ref) && isfinite(last) && isfinite(s1) && isfinite(s2))) {
+		// A bad number came through (see mb_finite): settled on the input
+		ref = last = xp[from];
+		memset(r1, 0, n1 * sizeof(double));
+		memset(r2, 0, n2 * sizeof(double));
+		s1 = 0.0;
+		s2 = 0.0;
+		since = settle;
 	}
 
 	for (long i = from; i < to; i++) {
@@ -110,6 +121,11 @@ static inline void mb_adaptive_run(const float *xp, float *op, long from, long t
 	double pos = st[5];
 	double lo = st[6];
 	double hi = st[7];
+	if (from < to && !(isfinite(y) && isfinite(last) && isfinite(start))) {
+		// A bad number came through (see mb_finite): settled on the input
+		y = last = start = xp[from];
+		pos = t;
+	}
 
 	for (long i = from; i < to; i++) {
 		double v = xp[i];
@@ -233,7 +249,7 @@ static inline int mb_curve_smooth_run(const float *xp, float *op, long from, lon
 // be the same.
 static inline void mb_slew_run(const void *x, void *out, size_t n, int is_double, double *s, double rise, double fall, int absolute)
 {
-	double y = *s;
+	double y = mb_finite(*s);
 	for (size_t i = 0; i < n; i++) {
 		double v = is_double ? ((const double *)x)[i] : (double)((const float *)x)[i];
 		if (absolute) v = fabs(v);
@@ -271,6 +287,11 @@ static inline void mb_damped_run(const float *xp, float *op, long from, long to,
 	double y2 = st[2];
 	double p = st[3];
 	double settled = st[5];
+	if (from < to && !(isfinite(y1) && isfinite(last) && isfinite(y2))) {
+		// A bad number came through (see mb_finite): settled on the input
+		y1 = last = y2 = xp[from];
+		settled = 1.0;
+	}
 
 	for (long i = from; i < to; i++) {
 		double v = xp[i];

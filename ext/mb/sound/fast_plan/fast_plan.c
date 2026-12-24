@@ -650,9 +650,9 @@ static void run_shape(const int32_t *op, const struct regs *R, const double *sc,
 
 	Check_Type(state, T_ARRAY);
 	if (RARRAY_LEN(state) != 4) rb_raise(rb_eArgError, "Shaper state must have four elements");
-	double x1 = NUM2DBL(rb_ary_entry(state, 0));
-	double ap_x1 = NUM2DBL(rb_ary_entry(state, 1));
-	double ap_y1 = NUM2DBL(rb_ary_entry(state, 2));
+	double x1 = mb_finite_entry(state, 0);
+	double ap_x1 = mb_finite_entry(state, 1);
+	double ap_y1 = mb_finite_entry(state, 2);
 	_Bool primed = NUM2INT(rb_ary_entry(state, 3)) != 0;
 
 	mb_clip_run(&cp, R->p[op[2]], R->p[op[1]], n, aa, &x1, &ap_x1, &ap_y1, &primed);

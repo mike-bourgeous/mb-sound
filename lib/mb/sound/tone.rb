@@ -3086,7 +3086,7 @@ module MB
       # one sample at a time with the C kernel's operations in its order.
       def feedback_ruby(count, freq, phase_mod, fb, fb_gain)
         phases, increments = phases_ruby(freq, count)
-        y1, y2, dc = @state.feedback
+        y1, y2, dc = Finite.state!(@state.feedback)
         remove_dc = !@feedback_dc
         dc_k = 2.0 * Math::PI * FEEDBACK_DC_RATIO
         values = Numo::DFloat.zeros(count)
