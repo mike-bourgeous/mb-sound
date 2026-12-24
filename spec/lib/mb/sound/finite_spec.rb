@@ -40,7 +40,7 @@ RSpec.describe(MB::Sound::Finite) do
     }
     graph = source.chebyshev(h1: 1, h2: 0.06, h3: 0.28, h6: 0.23, h9: 0.02).delay(0.01, feedback: 0.5).reverb(:hall).outputs[0]
     expect((100.hz.sine**3.2).sample(800).isfinite.all?).to eq(false)
-    rest = Array.new(26) { graph.sample(800).dup }.last(17).reduce(:concatenate)
+    rest = Numo::SFloat.hstack(Array.new(26) { graph.sample(800).dup }.last(17))
     expect(rest.isfinite.all?).to eq(true)
     expect(rest.abs.max).to be > 0.05
   end
