@@ -64,9 +64,22 @@ module MB
         case x
         when Sequence::Duration then Sequence::Duration.new(x.whole_notes, label: plain_copy(x.instance_variable_get(:@label)))
         when Length::Seconds, Length::Samples then x.fixed? ? x.class.new(x.value) : nil
-        when Pitch then x.constant? ? Param.retype(x, x.frequency) : nil
-        when Phase then x.node? ? nil : Param.retype(x, Param.magnitude(x))
-        when Interval, Tempo then Param.retype(x, Param.magnitude(x))
+        when Pitch
+          # (a Note's follows the tuning, a tempo's Hz the tempo: now's)
+          hz = begin
+            x.frequency
+          rescue ArgumentError
+            nil # (a signal)
+          end
+          hz.is_a?(Numeric) && !hz.is_a?(GraphNode) ? Pitch.new(hz, sample_rate: x.sample_rate) : nil
+        when Phase, Interval, Tempo
+          return nil if x.is_a?(Phase) && x.node?
+
+          # (its own copy keeps how it was written: 150.cents, 90.degrees)
+          copy = x.dup
+          return copy if copy.instance_variables.all? { |i| Ractor.shareable?(copy.instance_variable_get(i)) }
+
+          Param.retype(x, Param.magnitude(x))
         end
       end
 

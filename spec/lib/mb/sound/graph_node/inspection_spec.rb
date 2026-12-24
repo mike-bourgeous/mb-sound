@@ -69,6 +69,13 @@ RSpec.describe('GraphNode inspection protocol') do
       expect(doc).not_to be_frozen
     end
 
+    it 'takes a constant whose range is written in Notes' do
+      f = 110.hz.saw.filter(:lowpass, cutoff: 800.constant(range: MB::Sound::C2..MB::Sound::C6), quality: 2)
+      snap = f.param_snapshot
+      expect(snap.values[:cutoff].range.begin.frequency).to eq(MB::Sound::C2.frequency)
+      expect(Ractor.shareable?(snap)).to eq(true)
+    end
+
     it 'refuses preview data holding a node, and freezes nothing' do
       node = 110.hz.saw
       inner = 3.hz.lfo
