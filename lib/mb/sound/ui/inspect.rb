@@ -993,7 +993,9 @@ module MB
             extras = own[i]
             mine = unseen[i].reject { |kn| claimed[kn] }
             unless mine.empty?
-              extras = own[i] + mine.filter_map { |kn| readers[kn] && [Session::Name[kn].leaf, readers[kn]] }
+              # (by the reader the row reads, not the graph's first of that
+              # knob: bamboo_flute's blend has seven, one in its cutoff)
+              extras = own[i] + mine.filter_map { |kn| readers[kn] && [Session::Name[kn].leaf, reader_in(n, kn) || readers[kn]] }
               mine.each { |kn| claimed[kn] = true }
             end
             snap = Inspect.snapshot(n, extras, shown_of[i])
@@ -1420,12 +1422,23 @@ module MB
           out
         end
 
+        # The reader of knob +name+ among those knobs_read finds for +node+,
+        # or nil.
+        def reader_in(node, name, depth: 3)
+          node.params.each_value do |src|
+            next if src.is_a?(Numeric)
+            knobs_in(src, depth - 1) { |kn, rd| return rd if kn == name && rd.is_a?(GraphNode::Knob::Reader) }
+          end
+          nil
+        end
+
         # The knob names +src+ is or reads through +depth+ nodes (only
         # through Multipliers, Mixers, BinaryOperations, and ProcNodes with
         # +arithmetic+: a
         # glide reading a knob for its time doesn't make the frequency it
         # moves that knob's).  With +nearest+, only the knobs of the
-        # nearest depth that has any.
+        # nearest depth that has any.  A block gets each name and the node
+        # that reads it, the first of each.
         #
         # With +shapers+, arithmetic reads through clips and other Shapers
         # too (a cutoff `(2 ** (env * fenv) * cutoff).clip(20, 18000)`:
@@ -1440,7 +1453,10 @@ module MB
               s = Settings.unwrap(s)
               k = ValueSource.knob_of(s)
               if k
-                out << k.name if k.name && !out.include?(k.name)
+                if k.name && !out.include?(k.name)
+                  out << k.name
+                  yield k.name, s if block_given?
+                end
                 next
               end
               next if arithmetic && !(s.is_a?(GraphNode::Multiplier) || s.is_a?(GraphNode::Mixer) || s.is_a?(GraphNode::BinaryOperation) || s.is_a?(GraphNode::ProcNode) || s.is_a?(GraphNode::MapNode) ||
