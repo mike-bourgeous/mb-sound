@@ -14,6 +14,9 @@ module MB
           # The lowest partial shown (dB under the highest).
           FLOOR = -60.0
 
+          # Columns kept for the scale at the end of the heading.
+          SCALE = 14
+
           # Samples a spectrum reads.
           SPECTRUM = 16_384
 
@@ -122,7 +125,7 @@ module MB
           # Any module: its wave in the window, its settings, and the whole
           # note below.
           def large(g, snap, part)
-            heading(g, 0, 0, part.title, part.slow ? 'the whole note' : "#{Wiring.number(snap.span * 1000.0 / snap.rate)} ms", g.width)
+            heading(g, 0, 0, part.title, part.slow ? 'the whole note' : "#{Wiring.number(snap.span * 1000.0 / snap.rate)} ms", g.width - SCALE)
             rows = part.rows.first([g.height / 4, 1].max)
             h = g.height - 1 - rows.length
             rows.each_with_index { |(name, text), k| g.text(0, g.height - rows.length + k, name, :text, g.width); g.text(name.length + 2, g.height - rows.length + k, text, :value, g.width - name.length - 2) }

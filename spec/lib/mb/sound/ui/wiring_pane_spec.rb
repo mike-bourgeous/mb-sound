@@ -119,6 +119,25 @@ RSpec.describe('UI wiring pane', :aggregate_failures) do
     expect(draw(w: 100)).to include("can't draw it: RuntimeError: no room")
   end
 
+  it 'ends every name it cuts in an ellipsis' do
+    draw
+    snapshot = state[:snapshot]
+    long = 'LONGNAME_' * 8
+    parts = snapshot.parts.map { |p| p.with(title: "#{long}#{p.title}", name: "#{long}#{p.name}", rows: [["#{long}set", "#{long}value"]]) }
+    named = snapshot.with(parts: parts)
+    parts.each_index do |i|
+      %i[near lens].each do |show|
+        rows = ui::Panes::Wiring.picture(named, i, show, {}, 60, 20).lines(color: :none)
+        cut = rows.select { |r| r.include?('LONGNAM') }
+        expect(cut).not_to be_empty
+        cut.each { |r| expect(r).to include('…'), "#{show} #{i}: #{r.inspect}" }
+      end
+    end
+    strips = MB::Sound::Plot::Wiring::Strips.draw(named, 60).lines(color: :none).select { |r| r.include?('LONGNAM') }
+    expect(strips.length).to eq(parts.length)
+    strips.each { |r| expect(r).to include('…'), r.inspect }
+  end
+
   it 'says why there is nothing to draw' do
     none = ui_fake_snapshot.with(slow: ui_fake_slow.with(render_source: nil))
     expect(draw(with: none)).to include('nothing to draw')

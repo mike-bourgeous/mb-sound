@@ -34,6 +34,9 @@ module PlotBoundary
     "copies of what a graph drawing is given (Internal.plain_copy, draw-freeze-1: nothing live may be reached by its make_shareable): a plot gem would take its String, Array, Hash, Range, and Data cases along" => [
       'mb/sound/plot/graph.rb: Internal', 'mb/sound/plot/wiring/canvas.rb: Internal',
     ],
+    "one-line prints of a value (OneLinePrint): a plot gem would take the module along" => [
+      'mb/sound/plot/wiring.rb: MB::Sound::OneLinePrint',
+    ],
     "the lens's partials (Presets.spectrum_db, a windowed FFT in dB): a plot gem would take that method along" => [
       'mb/sound/plot/wiring/lens.rb: Presets',
     ],

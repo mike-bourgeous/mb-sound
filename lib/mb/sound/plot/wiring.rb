@@ -46,6 +46,8 @@ module MB
         # +title+, +total+ (nodes the graph has).  Everything in it is
         # frozen and holds no graph node, so any thread may keep it.
         Snapshot = Data.define(:parts, :cables, :rate, :at, :span, :period, :title, :total) do
+          include MB::Sound::OneLinePrint # (pp prints the inspect below: Pry results in one line)
+
           # The samples of +wave+ the scopes show, or nil.
           def window(wave)
             wave && wave.length >= at + span ? wave[at...at + span].dup : nil

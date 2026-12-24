@@ -45,13 +45,13 @@ RSpec.describe('UI text fitting', :aggregate_failures) do
       next if pane.plot? || %i[messages message keyboard page].include?(pane.name) # (page: its text is a help page, not snapshot names; density_spec)
       rows = draw(pane, snap, 30, 6)
       cut = rows.select { |r| r.include?('LONGNAM') }
-      expect(cut).not_to be_empty, "#{pane.name} shows no long name: #{rows.inspect}" unless %i[transport meters picker sound_keys tuner tune_strip midi_ports midi_ccs midi_notes midi_cc_history midi_events surface].include?(pane.name) # (the picker and keys panes: fixed text; the tuner's: its own state; MIDI ports: the devices present, none without a JACK server; the MIDI charts: numbers from the Session's MIDI::Chart; the MIDI monitor: the Session's MIDI log, its own spec cuts its rows; the surface: the connected surface's state, none here)
+      expect(cut).not_to be_empty, "#{pane.name} shows no long name: #{rows.inspect}" unless %i[transport meters picker sound_keys tuner tune_strip midi_ports midi_ccs midi_notes midi_cc_history midi_events surface wiring].include?(pane.name) # (the picker and keys panes: fixed text; the tuner's: its own state; MIDI ports: the devices present, none without a JACK server; the MIDI charts: numbers from the Session's MIDI::Chart; the MIDI monitor: the Session's MIDI log, its own spec cuts its rows; the surface: the connected surface's state, none here; wiring: a fake voice's modules, its own spec cuts its names)
       # (the code pane wraps: a word broken across lines ends in Canvas::BREAK, a mark too)
       mark = pane.name == :code ? /…|\\\z/ : /…/
       cut.each { |r| expect(r).to match(mark), "#{pane.name}: #{r.inspect}" }
       # Whatever reaches the right edge was cut with an ellipsis, or is a number or meter that fits
-      # (the clip editor's rows below its header are a drawing: grid and bar glyphs reach the edge)
-      edge = pane.name == :editor ? rows.first(1) : rows
+      # (the clip editor's and the wiring pane's rows below their header are a drawing: grid and bar glyphs, waves reach the edge)
+      edge = %i[editor wiring].include?(pane.name) ? rows.first(1) : rows
       edge.each { |r| expect(r[-1]).to match(pane.name == :code ? /[\s…\\]/ : /[\s…\d%█▏▎▍▌▋▊▉·│]/), "#{pane.name}: #{r.inspect}" }
     end
   end

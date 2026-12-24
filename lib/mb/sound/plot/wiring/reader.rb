@@ -460,7 +460,7 @@ module MB
               end
               hits = sources_of(w.from)
               wave = carried(w)
-              if !tone && (s.type == :audio || mix)
+              if (s.type == :audio || mix) && !n.is_a?(Tone)
                 input ||= wave
                 own = input_gain(i, w)
                 hits.each do |h, gain, offset, fb|
@@ -490,7 +490,7 @@ module MB
 
           # A setting a knob gives: the knob's name and value.
           def knob_text(n)
-            "#{n.name.to_s.split('/').last} #{Wiring.number(n.value.to_f)}" if n.is_a?(GraphNode::Knob)
+            "#{Session::Name[n.name].leaf} #{Wiring.number(n.value.to_f)}" if n.is_a?(GraphNode::Knob)
           end
 
           # A setting while the note plays: one value, a swing, or a travel;

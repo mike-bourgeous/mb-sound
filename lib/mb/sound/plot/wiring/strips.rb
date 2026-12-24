@@ -61,7 +61,7 @@ module MB
             w = g.width - x
             words, ink = Face.draw(g, part, snap, x, y + 1, w, h, curve_h: curve_h)
             gains = snap.into(i).filter_map { |c| "in #{c.label}" if c.label }
-            g.text(x, y, part.title, :title, w)
+            g.text(x, y, part.title, :title, w - words.to_s.length - 1)
             g.text(x + part.title.length + 2, y, [*part.rows.map { |r| r.join(' ') }, *gains].join('  '), :value, w - part.title.length - 3 - words.to_s.length)
             g.text(g.width - words.length, y, words, ink) if words
           end
