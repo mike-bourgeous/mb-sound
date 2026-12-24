@@ -16,7 +16,8 @@ module MB
       # Read back).  The console's part is a few milliseconds.  The file is
       # written before, whatever comes of it, and nothing is said of a set that
       # comes back whole.  A later save ends a check still running.  Never in a
-      # render, a script, or a take's replay.
+      # render, a script, or a take's replay.  Its process opens no device
+      # (NoDevices): the set's synths and surfaces are the console's.
       module ReadBack
         # Seconds a check may take before it is given up.
         TIMEOUT = 120
@@ -75,7 +76,7 @@ module MB
                                   channels: channels, realtime: false)
             begin
               told = []
-              loading(told) { GraphIO.load(path, session: session) }
+              NoDevices.unsaid { loading(told) { GraphIO.load(path, session: session) } }
               told = plainly(told)
               list = Compare.new(held, Session::Holdings.of(session)).findings
               told + list.reject { |f| said.include?(f.about) } # (what the load says is why the rest is gone)
@@ -91,7 +92,7 @@ module MB
           # as JSON from +input+ and writes { "findings": [[about, text, line],
           # ...] }, or { "error": message }, to +output+.
           def serve(input = $stdin, output = $stdout)
-            Process.setpriority(Process::PRIO_PROCESS, 0, 19) rescue nil
+            NoDevices.shut!
             MB::Sound.live = true
             job = JSON.parse(input.read)
             list = findings(job['path'], job['held'], channels: job['channels'])

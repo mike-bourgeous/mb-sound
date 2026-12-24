@@ -31,7 +31,7 @@ module MB
         cmd.push('-f', format.to_s) if format
         cmd << filename.to_s
         # (through the process starter: no fork of the console while audio plays)
-        raw_info, _, status = Starter.capture(*cmd, err: nil)
+        raw_info, _, status = NoDevices.reading(filename.to_s, format) { Starter.capture(*cmd, err: nil) }
         raise "ffprobe failed for #{filename.inspect}: #{status}\n\t#{raw_info}" unless status.success? || (status.unknown? && !raw_info.empty?)
 
         convert_values(JSON.parse(raw_info, symbolize_names: true)).tap { |h|
@@ -169,16 +169,12 @@ module MB
         format_opt = format ? "-f #{format.shellescape}" : ''
         log_opt = "-loglevel #{loglevel&.to_s&.shellescape || 8}"
 
-        super(
-          [
-            "sh", "-c",
-            "ffmpeg -nostdin #{log_opt} #{format_opt} -i #{fnesc} #{resample_opt} " +
-            "#{channels_opt} -map 0:#{@stream_id} -f f32le -"
-          ],
-          channels,
-          buffer_size,
-          sample_rate: @sample_rate
-        )
+        command = [
+          "sh", "-c",
+          "ffmpeg -nostdin #{log_opt} #{format_opt} -i #{fnesc} #{resample_opt} " +
+          "#{channels_opt} -map 0:#{@stream_id} -f f32le -"
+        ]
+        NoDevices.reading(filename, format) { super(command, channels, buffer_size, sample_rate: @sample_rate) }
       end
 
       # Closes the input stream and raises an error if ffmpeg returned an

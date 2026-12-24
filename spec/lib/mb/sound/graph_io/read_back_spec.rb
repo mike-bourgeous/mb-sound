@@ -250,6 +250,34 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
       expect(&said).to output(/\Agig is saved; 1 thing still won't come back, as said at the last save\n\z/).to_stderr
     end
 
+    it "opens none of the set's devices, and says nothing of a synth that's off" do
+      s = session(realtime: true)
+      quietly do
+        run(s, <<~RUBY)
+          knob :cut, 900.0, range: 100.0..8000.0, cc: 74
+          track :kronos, midi_out('KRONOS', program: 12, clock: true, cc: { cut: 74 }), seq(C3).n1.loop
+          track(:lead, seq(C4).loop) { |m| m.tone.saw.lp4(knob(:cut)) * m.amp_env }
+          assign :"lead/level", cc: 23, input: 'KRONOS'
+          bg :kronos; bg :lead
+        RUBY
+      end
+      path = quietly { saved(s) }
+      expect(File.read(path)).to include('midi_out("KRONOS", program: 12, cc: { cut: 74 }, clock: true)', 'input: "KRONOS"')
+      Dir.mktmpdir('mbrb') do |dir|
+        # (the synth, on a MIDI bridge the check's process finds)
+        hub = UNIXServer.new(File.join(dir, 's.sock'))
+        File.write(File.join(dir, 's.json'), JSON.generate('in' => 'KRONOS', 'out' => 'KRONOS', 'socket' => hub.path, 'pid' => Process.pid, 'slug' => 's'))
+        ENV['MB_SOUND_BRIDGE_DIR'] = dir
+        check = nil
+        expect { (check = described_class.check(:gig, path, s)).wait }.not_to output.to_stderr
+        expect(check.findings).to eq([])
+        expect(hub.accept_nonblock(exception: false)).to eq(:wait_readable)
+      ensure
+        ENV.delete('MB_SOUND_BRIDGE_DIR')
+        hub&.close
+      end
+    end
+
     it 'says that the file won\'t load, and how to save the rest' do
       s = session(realtime: true)
       run(s, "track(:a, seq(C4).loop) { |c| c.tone.saw.softclip }\ntrack :b, 0.1.constant\nbg :a")

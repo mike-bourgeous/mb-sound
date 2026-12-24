@@ -419,7 +419,7 @@ module MB
                     when Ports::NotFound then :not_found
                     else :error
                     end
-          MB::Sound.live_error(e)
+          MB::Sound.live_error(e) unless NoDevices.unsaid? && MB::Sound.live?
         end
 
         def scale_ahead(o, ahead)
