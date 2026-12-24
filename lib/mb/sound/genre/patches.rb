@@ -12,7 +12,7 @@ module MB
         # bin/save_presets.rb --levels measures).  Genre roles playing a
         # patch were lowered by the same amount, so templates sound as
         # before.
-        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -5.7, roller: -0.3, stab: -4.4 }.freeze
+        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -5.3, roller: -0.3, stab: -4.4 }.freeze
 
         # ...and the level acid had with its drive before the filter
         # (Library::Former).
