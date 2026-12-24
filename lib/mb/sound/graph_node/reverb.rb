@@ -64,12 +64,16 @@ module MB
         # per-line rate spread (rates 1 - spread to 1 + spread times
         # +:rate:+).  From common practice (design/notes/reverbs.md): ValhallaRoom
         # ~0.5 Hz to smooth, >1 Hz to chorus; Dattorro's plate tank
-        # ~0.17-0.27 ms at ~1 Hz; Lexicon "wander" is random.
+        # ~0.17-0.27 ms at ~1 Hz; Lexicon "wander" is random.  How far a
+        # held note's pitch swings goes with depth times rate: about 12 cents
+        # with :chorus, 70 with :seasick (the maintainer swapped the two
+        # swings by ear, 2026-12-23; until then :chorus was 2 ms at 1.5 Hz
+        # and :seasick 6 ms at 0.3 Hz, about 65 and 12 cents).
         MODULATION = {
           subtle: { depth: 0.00025, rate: 0.5, shape: :smooth, spread: 0.3 },
           lush: { depth: 0.0008, rate: 0.8, shape: :smooth, spread: 0.3 },
-          chorus: { depth: 0.002, rate: 1.5, shape: :sine, spread: 0.2 },
-          seasick: { depth: 0.006, rate: 0.3, shape: :smooth, spread: 0.5 },
+          chorus: { depth: 0.0004, rate: 1.5, shape: :sine, spread: 0.2 },
+          seasick: { depth: 0.015, rate: 0.6, shape: :smooth, spread: 0.5 },
         }.freeze
 
         # The MODULATION presets deep enough to sweep the room's low modes
@@ -105,9 +109,14 @@ module MB
         # 2026-12-19).
         LOW_CUT = 80.0
 
+        # The input's bass cut of +input_low_cut: true+ (the maintainer's pick
+        # for drums, 2026-12-23), and its Q.
+        INPUT_LOW_CUT = 150.0
+        INPUT_LOW_CUT_QUALITY = 0.7
+
         # The largest modulation depth (seconds) the lines are sized for
-        # when a depth is a node (pass +max_depth:+ in the modulation Hash
-        # for more).
+        # when a depth is a node (or the modulation preset's own depth if
+        # deeper; pass +max_depth:+ in the modulation Hash for more).
         DEFAULT_MAX_DEPTH = 0.01
 
         # Defaults of the room-size layout (see #reverb's factory form).
@@ -224,7 +233,7 @@ module MB
           extra_time channels stages diffusion_range feedback_range feedback_gain feedback_enabled
           predelay wet dry mix level seed loop_extra tuned_loop_extra decay room_size damping damping_design lowpass highpass drive drive_mode
           crush shimmer shimmer_pitch shimmer_window freeze stretch max_stretch modulation diffusion_modulation duck gate threshold
-          diffusion_delays feedback_delays shift diffusion_shift shift_dc_block shift_low_cut low_cut
+          diffusion_delays feedback_delays shift diffusion_shift shift_dc_block shift_low_cut low_cut input_low_cut
         ].freeze
 
         # The reverb's presets (Presettable: `sig.reverb(:hall)`,
@@ -358,7 +367,9 @@ module MB
           lowpass: 3000,
           highpass: 200,
           crush: 8,
-          modulation: :chorus,
+          # (:chorus as it was when this preset was made, 65 cents of swing:
+          # the wobble is the point here)
+          modulation: { preset: :chorus, depth: 0.002 },
           seed: 5
 
         preset :gated, about: '1980s gated reverb: a big room cut off 0.25 s after the hit', tags: %i[eighties short],
@@ -866,12 +877,19 @@ module MB
         #             808 kick, a pad's root), and they swell; the cut stops
         #             them ringing.  Steeper than +:highpass:+ (6
         #             dB/octave), so the low mids keep their decay.
+        # +:input_low_cut:+ - Hz, true (INPUT_LOW_CUT, 150 Hz), or false
+        #             (default): what goes into the reverb is cut below it
+        #             (12 dB/octave), the dry sound untouched.  For drums: a
+        #             kick's first trip through the lines comes out before
+        #             any cut inside the loop.  With a +:shift:+ use it with
+        #             +:low_cut:+, since the loop turns the little that gets
+        #             in into rumble under 45 Hz.  It thins pads and drones.
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
                        shift: nil, diffusion_shift: nil, shift_dc_block: true,
-                       shift_low_cut: false, low_cut: nil)
+                       shift_low_cut: false, low_cut: nil, input_low_cut: false)
           @random = Random.new(seed)
           @seed = seed
 
@@ -879,6 +897,7 @@ module MB
           # has one instance variable layout; see GraphNode::IvarPreset)
           @padded_inputs = nil
           @predelays = nil
+          @input_cuts = nil
           @line_samplers = nil
           @network = nil
           @feedback_mod = nil
@@ -1000,6 +1019,16 @@ module MB
           }
           @predelays = predelayed.reject.with_index { |u, idx| u.equal?(inputs[idx]) }.freeze # (see #carry_adopt)
 
+          input_low_cut = cut_hz(input_low_cut, 'input_low_cut', INPUT_LOW_CUT)
+          @input_cuts = []
+          if input_low_cut > 0
+            predelayed = predelayed.map.with_index { |u, idx|
+              u.filter(:highpass, cutoff: input_low_cut, quality: INPUT_LOW_CUT_QUALITY).named("Input low cut #{idx}")
+            }
+            @input_cuts = predelayed
+          end
+          @input_cuts.freeze # (see #carry_adopt)
+
           # Assign inputs to pipeline channels, at 1/sqrt(lines per input)
           # so the inputs' energy is kept
           groups = partition_outputs(predelayed, @channels)
@@ -1095,7 +1124,7 @@ module MB
           a = old.network
           b = @network
           ip = old.instance_variable_get(:@padded_inputs)
-          a.config == b.config && ip&.length == @padded_inputs&.length &&
+          a.config == b.config && old.input_cuts.length == @input_cuts.length && ip&.length == @padded_inputs&.length &&
             old.predelays.length == @predelays.length && old.predelays.zip(@predelays).all? { |x, y| y.carry_fits?(x) }
         end
 
@@ -1112,13 +1141,19 @@ module MB
             NodeTraits.swap_contents(@padded_inputs[0].ended, op[0].ended)
           end
           @predelays.zip(old.predelays).each { |a, b| a.carry_adopt(b) }
+          # (the filters hold only their state: the cutoff is each wrapper's input)
+          @input_cuts.zip(old.input_cuts).each { |a, b| NodeTraits.swap_ivars(a, b, CUT_ADOPT_IVARS) }
         end
 
         # The reverb's own running state #carry_adopt swaps.
         ADOPT_IVARS = %i[@input_position].freeze
 
-        # The predelay nodes (an Array, empty without a predelay).
-        attr_reader :predelays
+        # What #carry_adopt swaps of each input's bass cut.
+        CUT_ADOPT_IVARS = %i[@base_filter].freeze
+
+        # The predelay nodes (an Array, empty without a predelay), and the
+        # inputs' bass cuts (empty without +:input_low_cut:+).
+        attr_reader :predelays, :input_cuts
 
         # Returns the input sources and the network's live parameter nodes.
         def sources
@@ -1494,6 +1529,7 @@ module MB
             presets.fetch(setting) { raise ArgumentError, "Unknown modulation preset #{setting.inspect} (#{presets.keys.join(', ')})" }
           when Hash
             base = presets.fetch(setting[:preset] || :subtle)
+            preset_depth = base[:depth]
             unknown = setting.keys - [:depth, :rate, :shape, :spread, :max_depth, :preset]
             raise ArgumentError, "Unknown modulation settings: #{unknown.join(', ')}" unless unknown.empty?
             base.merge(setting.reject { |k, _| k == :preset })
@@ -1511,7 +1547,7 @@ module MB
           shape = settings[:shape]
           raise ArgumentError, "Unknown modulation shape #{shape.inspect} (#{Network::SHAPES.keys.join(', ')})" unless Network::SHAPES.key?(shape)
 
-          max_depth = settings[:max_depth] || (depth.is_a?(GraphNode) ? DEFAULT_MAX_DEPTH : depth)
+          max_depth = settings[:max_depth] || (depth.is_a?(GraphNode) ? [DEFAULT_MAX_DEPTH, preset_depth || 0].max : depth)
           max_depth = MB::Sound::Length.seconds(max_depth, sample_rate: @sample_rate).to_f
 
           # Per-line rates spread evenly (shuffled) over 1 +/- spread, start

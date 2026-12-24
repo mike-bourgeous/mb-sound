@@ -192,6 +192,17 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(values.flat_map(&:first).minmax).to all(be_between(-1, 1))
     end
 
+    it 'swings gently with :chorus and wide with :seasick, and keeps :lofi\'s wobble (reverb-verdicts-1)' do
+      m = described_class::MODULATION
+      expect(m[:chorus]).to include(depth: 0.0004, rate: 1.5)
+      expect(m[:seasick]).to include(depth: 0.015, rate: 0.6)
+      lofi = ->(**o) { SpecBuffers.join(Array.new(20) { |i| (@r = 220.hz.at(0.3).reverb(:lofi, **o)) if i == 0; @r.sample(800).dup }) }
+      expect(lofi.()).to eq(lofi.(mod: { depth: 0.002, rate: 1.5, shape: :sine, spread: 0.2 }, low_cut: true))
+      # (a depth knob on :seasick reaches the preset's own depth)
+      expect(0.constant.reverb(:room, mod: { preset: :seasick, depth: 0.015.constant }).network.config[:fdn_capacity])
+        .to eq(0.constant.reverb(:room, mod: :seasick).network.config[:fdn_capacity])
+    end
+
     it 'accepts presets, depths, Hashes, and nodes' do
       expect(0.constant.reverb(:room, mod: true).parameters[:modulation][:shape]).to eq(:smooth)
       expect(0.constant.reverb(:room, mod: 2.ms).network.kernel_config[:fdn_capacity].min).to be > 96
@@ -497,7 +508,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       [
         '220.hz.saw.reverb(:hall, shift: 15..25)', '220.hz.saw.reverb(:hall, shift: -25..-15, diffusion_shift: -2..2)', '220.hz.saw.reverb(:hall, shift: 2.5.hz..5.hz)',
         '220.hz.saw.reverb(:hall, shift: [2, -2])', '220.hz.saw.reverb(:hall, shift: [20], diffusion_shift: [3, 0, -1.5])',
-        '220.hz.saw.reverb(:hall, shift: [0.2.hz.lfo.at(-3..3), -2])', '220.hz.saw.reverb(:hall, low_cut: true)',
+        '220.hz.saw.reverb(:hall, shift: [0.2.hz.lfo.at(-3..3), -2])', '220.hz.saw.reverb(:hall, low_cut: true)', '220.hz.saw.reverb(:hall, input_low_cut: true)',
       ].each do |code|
         node = MB::Sound.instance_eval(code)
         expect(node.to_ruby.strip).to end_with(code)
@@ -580,6 +591,52 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(cfg.(low_cut: 110.hz)).to eq([low.(110), true])
       expect { cfg.(low_cut: 80, shift_low_cut: 100) }.to raise_error(ArgumentError, /not both/)
       expect { cfg.(low_cut: -1) }.to raise_error(ArgumentError, /low_cut/)
+    end
+
+    it 'keeps the bass out of the reverb with input_low_cut:, the dry sound untouched (reverb-verdicts-1)' do
+      drums = -> { MB::Sound.with_seed(1) { MB::Sound.noise(seed: 3).at(0.1) + 55.hz.at(0.3) }.until(0.3) }
+      room = { room_size: 0.1, decay: 0.5, mod: :seasick, seed: 2, extra_time: 0.5 }
+      all = ->(node, block) { SpecBuffers.join(Array.new(40_000 / block) { node.sample(block)&.dup }.compact) }
+      # (the form he picked, before the option)
+      by_hand = drums.().filter(:highpass, cutoff: 150, quality: 0.7).reverb(**room, dry: 0, wet: 1)
+      cut = drums.().reverb(**room, input_low_cut: true, dry: 0, wet: 1)
+      ref = all.(by_hand, 800)
+      wet = all.(cut, 800)
+      expect(wet.length).to eq(ref.length)
+      # (up to the input's end, where the hand-made filter stops instead of
+      # ringing into the silence)
+      expect((wet - ref)[0...14_400].abs.max).to be < 1e-6
+      expect(ref[0...14_400].abs.max).to be > 0.01
+      expect(all.(drums.().reverb(**room, input_low_cut: 150.hz, dry: 0, wet: 1), 125)).to eq(wet)
+      expect(all.(drums.().reverb(**room, input_low_cut: true, dry: 1, wet: 0), 800)).to eq(all.(drums.().reverb(**room, dry: 1, wet: 0), 800))
+      expect(all.(drums.().reverb(**room, input_low_cut: false), 800)).to eq(all.(drums.().reverb(**room), 800))
+      expect { drums.().reverb(:hall, input_low_cut: -1) }.to raise_error(ArgumentError, /input_low_cut/)
+    end
+
+    it 'keeps a kick\'s bass and the loop\'s rumble down with both cuts at every form of shift (reverb-verdicts-1)' do
+      low = ->(lo, hi, **o) {
+        kicks = 55.hz.at(0.5).adsr(0.001, 0.2, 0, 0.05, hold: 0.25).and_then(MB::Sound.silence(0.25))
+        rev = kicks.reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, dry: 0, wet: 1, extra_time: 3, **o)
+        band_db(Numo::DFloat.cast(SpecBuffers.join(Array.new(150) { rev.sample(800).dup })), lo, hi)
+      }
+      [2, -4..4, [1, -3, 2, -4, 3, -1, 4, -2], [2, -2], 15..25, -25..-15].each do |shift|
+        bare = low.(20, 120, shift: shift)
+        expect(low.(20, 120, shift: shift, low_cut: true, input_low_cut: true)).to be < bare - 12, shift.inspect
+      end
+    end
+
+    it 'keeps its state across a rebuild with input_low_cut: at another cutoff, and starts fresh when the cut comes or goes' do
+      rev = ->(v) { 100.hz.at(0.5).reverb(:hall, input_low_cut: v) }
+      a = rev.(150)
+      a.sample(800)
+      b = rev.(200)
+      expect(b.carry_fits?(a)).to be(true)
+      state = a.input_cuts[0].base_filter
+      b.carry_adopt(a)
+      expect(b.input_cuts[0].base_filter).to equal(state)
+      expect(b.sample(800).abs.max).to be > 0
+      expect(rev.(false).carry_fits?(a)).to be(false)
+      expect(a.carry_fits?(rev.(false))).to be(false)
     end
 
     it 'lists shift nodes as sources' do
