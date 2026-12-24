@@ -59,9 +59,18 @@ module MB
         # Marks +out+ (a node or a channel bundle's nodes) as coming out of
         # place +place+ of a track's build (LINKS).  Returns +out+.
         def mark_link(out, place)
-          (out.is_a?(GraphNode::Channels) ? out.to_a : [out]).each { |n| LINKS[n] = place if n.is_a?(GraphNode) }
+          nodes = (out.is_a?(GraphNode::Channels) ? out.to_a : [out]).grep(GraphNode)
+          nodes.each { |n| LINKS[n] = place }
+          # (a reverb's two outputs stand for the reverb, where a walk of the
+          # graph starts: without its mark a reverb as the insert was taken for
+          # the patch's own; page-hold-1)
+          nodes.map { |n| UI::Inspect.root_of(n) }.each { |n| LINKS[n] = place unless LINKS.key?(n) }
           out
         end
+
+        # The nodes among +all+ that are the output of a track's patch, before
+        # its effect insert (marked by #apply_marked); empty without one.
+        def patch_roots(all) = all.select { |n| LINKS[n] == 0 }
 
         # { node => effect number (1 for the insert's first effect) } for
         # the nodes of graph +roots+ (Arrays of nodes, as UI::Inspect.roots

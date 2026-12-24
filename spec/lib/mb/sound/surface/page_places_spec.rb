@@ -416,6 +416,67 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
       seen = 4.times.map { b.tap.(:page4); [b.mapper.title[/FX.*(?= \()/], columns(b).compact.first] }
       expect(seen).to eq([['FX 1/2', 'reverb/mix'], ['FX 2/2', 'reverb/shift'], ['FX TRACK FX', 'fx/cutoff'], ['FX 1/2', 'reverb/mix']])
     end
+
+    # (an amp; one with envelopes of its own, on a filter and on the level; a
+    # reverb, two outputs of one node)
+    INSERTS = {
+      amp: ->(x) { ((x.hp1(70) * 2.1).softclip(0.15, 0.8).chebyshev(h1: 1, h2: 0.12).filter(:lowpass, cutoff: 4500, quality: 0.7) / 2) },
+      envelopes: ->(x) { x.lp4(MB::Sound.env(0.01, 0.2, 0.3, 0.1) * 900 + 200, resonance: 0.4) * MB::Sound.env(0.01, 0.1, 0.5, 0.2) },
+      reverb: ->(x) { x.reverb(mix: 0.2) },
+    }.freeze
+
+    # What each of INSERTS moves of the sound +make+ (called in a session)
+    # plays, as a session has it that the insert comes to and as one that
+    # starts with it.
+    def moved_by_inserts(name, &make)
+      s = session
+      run(s, &make)
+      step(s, 2)
+      was = places(s)
+      INSERTS.flat_map do |word, effect|
+        run(s) { fx :lead, effect, on: :now }
+        step(s, 4)
+        other = session
+        run(other, &make)
+        run(other) { fx :lead, effect, on: :now }
+        step(other, 4)
+        { added: places(s), there: places(other) }.flat_map do |how, now|
+          none = now.values.flatten(1).any? { |sec, *| sec == :track_fx } ? [] : ["#{name}: #{word} (#{how}) is on no TRACK FX page"]
+          none + was.filter_map { |k, at| "#{name}: #{word} (#{how}) moved #{k} from #{at.inspect} to #{now[k].inspect}" if now[k] != at }
+        end
+      end
+    end
+
+    # (his house organ: `perc`, on SOURCE as a knob on no row, went to FILTER 4
+    # once an amp was on the track: page-hold-1)
+    it 'moves no knob of a sound whose last level is a knob before its filters, or of one with a reverb' do
+      broken = moved_by_inserts('organ') do
+        track(:lead, seq(MB::Sound::C3).n4.loop) { |c|
+          c.synth(voices: 2) { |v|
+            click = knob(:"lead/click", (0.0..1.7).at(0.8))
+            ping = v.hz.sine.chebyshev(h6: 0.7) * v.env(0, 0.1, 0, 0.01) * knob(:"lead/perc", (0.0..2.0).at(1.0))
+            (v.hz.sine + ping) * v.amp_env(0.001, 0.01, 1, 0.012) + (noise * click).hp1(1000).lp4(3000) * v.env(0, 0.012, 0, 0.005)
+          }
+        }
+      end
+      broken += moved_by_inserts('hall') { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(800) * v.amp_env }.reverb(mix: 0.3) } }
+      expect(broken).to eq([])
+    end
+
+    # (a sample of it: SweepSample; the whole library, 66 of 100 sounds of
+    # which moved before page-hold-1, in rake spec:sweeps)
+    it 'moves no knob of the sounds in the library', :slow, :swept, render_budget: { seconds: 60, reason: 'builds each of its instruments seven times' } do
+      beat = MB::Sound.seq(*(35..81).to_a).n16.loop
+      clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n4.loop
+      list = MB::Sound::Library.index.entries(kind: :instrument).reject { |e| "#{e.head_path} #{e.location}".match?(/sq80/i) }
+      list += %i[tr808 tr909].map { |k| MB::Sound::L.kit.public_send(k) }
+      broken = SweepSample.take(list, 8).flat_map do |e|
+        moved_by_inserts(e.name) { track(:lead, e); bg :lead, clip }
+      rescue MB::Sound::Arrangement::PatchCheck::PatchError, MB::Sound::GraphIO::LoadError # (a kit takes drum notes)
+        moved_by_inserts(e.name) { track(:lead, e); bg :lead, beat }
+      end
+      expect(broken).to eq([])
+    end
   end
 
   # (the surface plugged in, or the inspector opened, in the bar before a
