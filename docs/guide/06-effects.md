@@ -120,7 +120,7 @@ the tempo, is the classic acid move:
 
 <!-- check: bars=2 -->
 ```ruby
-stop :pluck, fade: 0
+stop :pad, fade: 0
 acid = seq(A1, A1, A2, A1, C2, A1, G1, A1).n16.loop
 wobble = 2.bars.lfo.at(300..2500)
 bg :acid, (acid.tone.saw * acid.amp_env).softclip.lp4(wobble, resonance: 0.7).at(-16.db)

@@ -110,8 +110,8 @@ module MB
             [t, 1.0 - t, delay]
           end
 
-          def add(channel, n, wave)
-            at = ((Numo::Int64.new(@reach).seq + n + @spread + 1) & @sums_mask) + channel * @sums_size
+          def add(index, n, wave)
+            at = ((Numo::Int64.new(@reach).seq + n + @spread + 1) & @sums_mask) + index * @sums_size
             @sums[at] = @sums[at] + wave * @play
           end
 
