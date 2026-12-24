@@ -834,6 +834,41 @@ module MB
         nil
       end
 
+      # An ArgumentError for console +command+ (bg) given clip +sound+ for
+      # +name+ when nothing has that name, else nil (the maintainer's `bg
+      # :light, L.gen.dorian_melody` for :lights played beside his set; his
+      # pick, 2026-12-24: unknown names are questioned).  One that brings an
+      # instrument (a generator, clip.played_by(kit)) can be a new name, so a
+      # generator is refused only where the name is spelled like another, and
+      # not for a number (:bass2 beside :bass).
+      def unknown_name_error(command, name, sound)
+        return nil unless name.is_a?(Symbol) && Session::Name[name].plain?
+
+        generator = sound.is_a?(Library::Entry) ? sound.kind == :generator : !!(sound.is_a?(Sequence::Clip) && Library::Generators.instrument(sound))
+        clip = sound.is_a?(Sequence::Clip) || sound.is_a?(Sequence::Kit) || (sound.is_a?(Library::Entry) && sound.kind == :clip)
+        return nil unless generator || clip
+        return nil if !generator && sound.respond_to?(:instrument) && sound.instrument
+
+        session = Session.current
+        arr = session.arrangement
+        return nil unless arr.refuses_unknown?
+        bus = session.bus?(name)
+        return nil if arr.tracks.key?(name) || (!bus && (session.playing_after_queue?(name) || session.stopped.key?(name)))
+
+        n = name.inspect
+        return ArgumentError.new("#{command} #{n}: #{n} is a bus, which plays no clips (nothing was changed)") if bus
+
+        known = (arr.tracks.keys + session.players.keys).grep(Symbol).uniq
+        near = Arrangement.near_names(name, known)
+        near = near.reject { |x| x.name.sub(/_?\d+\z/, '') == name.name.sub(/_?\d+\z/, '') } if generator
+        return nil if generator && near.empty?
+
+        gone = Session.left_behind.include?(name) ? ' now: it went with the old session when latency or use_output changed the output' : ''
+        mean = near.empty? ? (known.empty? ? '' : " (tracks: #{known.map(&:inspect).join(', ')})") : " (did you mean #{near.map(&:inspect).join(' or ')}?)"
+        make = generator ? "track #{n}, the generator" : "track #{n}, L.inst.x, clip"
+        ArgumentError.new("#{command} #{n}: there is no track #{n}#{gone}#{mean}; nothing was changed.  A new one: #{make}, then bg #{n}; to only hear it: play it without a name")
+      end
+
       # An ArgumentError for console +command+ (swap) given a sound where
       # the player's name goes (+name+: an instrument, a graph, a clip),
       # naming the track that plays it when exactly one does, else nil for

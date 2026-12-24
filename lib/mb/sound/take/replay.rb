@@ -128,12 +128,15 @@ module MB
         # one synth (Arrangement::OneSynth; :last_note with #hands_win= off);
         # one saved before replays with the second copy they had, its changes
         # landing where that logged them.
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, hands: false, one_synth: false, versions: nil)
+        # +:named+ is true for a take made since a clip on an unknown name was
+        # refused (Arrangement#refuses_unknown?); in one saved before, it plays.
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, hands: false, one_synth: false, named: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
           @hands = hands
           @one_synth = one_synth
+          @named = named
           # Takes saved before midi-one-based-1 typed MIDI channels and
           # programs counted from 0 (`cc(1, channel: 0)`); their lines run
           # inside MIDI::Channel.zero_based (graphs built later from their
@@ -250,6 +253,7 @@ module MB
 
           # MIDI plays from the take, never from live input
           session.arrangement.one_synth = !!@one_synth
+          session.arrangement.refuses_unknown = !!@named
           session.arrangement.hands_win = @one_synth != :last_note
           session.replay_midi!(@base_epoch)
           session.controls.code_order = @lines.none? { |l| l.code.include?('.controls.columns(') }
@@ -354,6 +358,7 @@ module MB
           live = MB::Sound.live?
           MB::Sound.live = true
           keys = session.arrangement.keys_design
+          named = session.arrangement.refuses_unknown?
           exact = session.exact_lanes
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
@@ -373,6 +378,7 @@ module MB
           session&.end_replay_midi!
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
+          session.arrangement.refuses_unknown = named unless named.nil?
           session.exact_lanes = exact if session && !exact.nil?
           MB::Sound.live = live unless live.nil?
         end

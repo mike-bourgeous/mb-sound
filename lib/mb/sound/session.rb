@@ -984,7 +984,8 @@ module MB
       # is silent (+fade+ is then ignored; graphs without clips fade out
       # over Tails::RING_DRONE_FADE bars).
       # (+keys+ with +ring+: keys down on a track's synth play on until let go.)
-      def remove(*names, fade: nil, time: nil, ring: false, keys: false)
+      # +keep: false+ keeps nothing for #resume.
+      def remove(*names, fade: nil, time: nil, ring: false, keys: false, keep: true)
         fade = ring ? nil : (fade.nil? ? @fade_out : bars_or_nil(fade))
         time = time&.to_r
         # (a stop for a time the timeline has reached, e.g. a scheduled
@@ -1014,7 +1015,7 @@ module MB
 
             if playing || (time && !waiting.empty?)
               data = ring ? { ring: true } : { fade: fade }
-              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring, keys: keys) }
+              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring, keys: keys, keep: keep) }
             end
 
             playing || !waiting.empty?
@@ -2144,7 +2145,7 @@ module MB
 
       # Stops (or starts fading out) the players named +name+ at +time+, or
       # now if +time+ is nil or has passed (applied by the change queue).
-      def remove_now(name, fade:, time:, ring: false, keys: false)
+      def remove_now(name, fade:, time:, ring: false, keys: false, keep: true)
         time = nil if time && time <= @transport.position
 
         @mutex.synchronize {
@@ -2154,7 +2155,7 @@ module MB
             # the swap frame whatever comes: the rebuilt one stands in for it)
             next if p.handed
 
-            p.keep = true if p.current? && p.name.is_a?(Symbol)
+            p.keep = keep if p.current? && p.name.is_a?(Symbol)
 
             # Another stop takes over from ringing out (the clips stay
             # silent until the player is retired)

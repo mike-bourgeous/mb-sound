@@ -166,6 +166,11 @@ module MB
       # knobs (:"drums/energy"; a new player auditions the entry, as #play
       # does).
       #
+      # A clip on a name nothing has is refused, with the near names (`bg
+      # :light, riff` for :lights): `track :light, L.inst.x, riff` makes a new
+      # one, and `play riff` only plays it.  A generator brings its instrument,
+      # so only a name spelled like another is refused.
+      #
       # +clock:+ plays the clip (or Sample loop, or the clips and loops in a
       # graph) on a clock (see MB::Sound::Clock): `bg :bass, bassline,
       # clock: :reese`, `bg :bowl, strike, clock: 19.7.seconds`.
@@ -198,6 +203,9 @@ module MB
         if name.is_a?(Symbol) && (sound.is_a?(Sequence::Clip) || sound.is_a?(Sequence::Kit)) && (why = Session.current.arrangement.failed_track(name))
           return MB::Sound.live_error(ArgumentError.new("bg #{name.inspect}: #{why}, so there is no track #{name.inspect} to play; fix its track line first (nothing was changed)"))
         end
+        if (e = Internal.unknown_name_error('bg', name, sound))
+          return MB::Sound.live_error(e)
+        end
         (note = Sequence::Clip.finite_note(sound)) && warn(note) # (a repeated loop stops; take-friction-2)
         # (a sampler instrument given to a track: `track` changes the
         # track's instrument; ux-friction-4)
@@ -228,12 +236,6 @@ module MB
           $stdout.puts "\e[2mbg#{" #{name.inspect}" if name}: #{sound.description}, as a player#{" (no track #{name.inspect}#{gone_text})" if name}; #{sound.note}\e[0m" if notice
         elsif gone
           $stdout.puts "\e[2mbg #{name.inspect}: a player, not a track #{name.inspect}#{gone_text}\e[0m"
-        elsif notice && name.is_a?(Symbol) && sound.is_a?(Sequence::Clip) && !sound.instrument && !Library::Generators.instrument(sound) &&
-              !Session.current.arrangement.tracks[name]
-          # (hardware test 2 of live knobs M4: `bg :wah2, captures[:larp_1]`
-          # with no track :wah2 played the clip on the default voice, beside
-          # :larp playing it on the same voice; he heard no new sound)
-          $stdout.puts "\e[2mbg #{name.inspect}: no track #{name.inspect}: the clip plays on the default voice (a soft saw); track #{name.inspect}, L.inst.x gives it its own\e[0m"
         end
         sound = Sequence::Clocked.apply(sound, clock) if clock
         raise ArgumentError, ':all is reserved for stop(:all)' if name == :all

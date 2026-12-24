@@ -1758,7 +1758,12 @@ module MB
         `untrack :clap` removes a track from the set (it stops on the next
         beat, no long fade; its knobs and their bindings go with it, its
         level stays; undo brings it all back; d twice in the tracks
-        pane).  `clear_set` stops
+        pane).  `untrack`, `unplay`, and `unbus` each take out whatever
+        has the name: a track, a player, or a bus.
+        `track(:bass)` alone is the track, so `track(:bass).clip` is its
+        clip, and `tweak(:bass) { it.legato(1) }` changes that clip with
+        any clip method.  A clip played on a name nothing has is refused,
+        with the near names (`bg :light, riff` for `:lights`).  `clear_set` stops
         everything and takes out the whole set (tracks, scenes, flow,
         knobs, buses, master chain; tempo and key stay), one undo step;
         a `demo` does it first.
@@ -1788,7 +1793,7 @@ module MB
         ramps to the end of the form section playing where the scene
         lands (`help :flow`).
       TEXT
-      commands :track, :tracks, :untrack, :clear_set, :fx, :scene, :scenes, :go, :launch, :tweak, :quant, :undo, :redo!, :changes, :swap
+      commands :track, :tracks, :untrack, :unplay, :clear_set, :fx, :scene, :scenes, :go, :launch, :tweak, :quant, :undo, :redo!, :changes, :swap
       note :arrangement
       see :flow, :knobs, :now, :library
       example 'two scenes' do

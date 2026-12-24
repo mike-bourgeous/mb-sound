@@ -50,11 +50,10 @@ RSpec.describe MB::Sound::Library::Generators, 'generators keep playing', :aggre
     expect { MB::Sound.bg(:drums, MB::Sound::L.gen.beat.house.call.loop) }.to output(/bg :drums: a player, not a track :drums: it went with the old session/).to_stdout
 
     # (hardware test 2 of live knobs M4: `bg :wah2, captures[:larp_1]` with
-    # no track played on the default voice, and nothing said so)
-    expect { MB::Sound.bg(:wah2, MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).loop) }.to output(
-      "\e[2mbg :wah2: no track :wah2: the clip plays on the default voice (a soft saw); track :wah2, L.inst.x gives it its own\e[0m\n"
-    ).to_stdout
-    expect { MB::Sound.bg(:wah3, MB::Sound::L.gen.beat.house.call) }.not_to output(/default voice/).to_stdout # (a generator's clip: on its own instrument)
+    # no track played on the default voice: refused; names_spec)
+    expect { MB::Sound.bg(:wah2, MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).loop) }.to output(/there is no track :wah2.*nothing was changed/).to_stderr
+    MB::Sound.bg(:wah3, MB::Sound::L.gen.beat.house.call) # (a generator's clip: on its own instrument)
+    expect(MB::Sound::Session.default.players.keys).to include(:wah3)
     expect { MB::Sound.stop(:all, fade: 0) }.to output(//).to_stdout
   ensure
     MB::Sound.live = false

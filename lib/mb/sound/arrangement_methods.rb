@@ -56,6 +56,9 @@ module MB
       # L.inst.tine_piano, fx: L.fx.reverb.hall`, a chain `fx: [:juno1,
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
+      #
+      # A track's name alone gives the track itself, which the console prints
+      # as its line: `track(:bass).clip` is the clip it plays.
       def track(name, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
                 clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, **others, &patch)
         session = Session.current
@@ -66,10 +69,10 @@ module MB
         bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, clock].all? { |v| v.equal?(keep) } && [to, send, pre_send, pre_mute_send, level, pan].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
         if bare && name.is_a?(Symbol) && session.arrangement.tracks.key?(name)
           # (ux-friction-5: the maintainer's bare `track :piano` on a track
-          # wanted to see it; it prints as `ruby :piano` does, defining
-          # nothing)
-          text = RecipeMethods::Named.text(name, session)
-          return puts(text) if text
+          # wanted to see it; and "How do I get the clip from the track to
+          # mutate it?": the track itself, which prints as `ruby :piano`
+          # does)
+          return session.arrangement.tracks[name]
         end
         result = session.arrangement.track(name, *values, q: q, fade: fade, lead: lead, nudge: nudge, lead_max: lead_max, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, clock: clock, trigger: trigger, fx: fx, level: level, pan: pan, &patch)
         if result.is_a?(Symbol) && (patch || !values.empty?) && !Session.context&.time && MB::Sound.live? &&
@@ -121,15 +124,25 @@ module MB
       # 5 ms declick, never a long fade) if it plays, its name is free again, and undo puts it back as it was (one undo
       # step).  Its knobs go with it (their values, cells, and learned or
       # assigned controllers: undo brings them back too), so a new track of
-      # that name starts from its own; its level, pan, and routes stay.  A
-      # track a scene gives a
-      # value, or an armed one, is refused with why.  d in the tracks pane
-      # (twice) does it too.
+      # that name starts from its own; its level, pan, and routes stay.  An
+      # armed track is disarmed with it; one a scene gives a value is
+      # refused with why.  A bus or a player of that name goes too: untrack,
+      # #unplay, and #unbus each take out whatever has the name.  d in the
+      # tracks pane (twice) does it too.
       #
       #     untrack :clap_ref
       #     undo               # it's back
       def untrack(name)
-        Session.current.arrangement.untrack(name)
+        Session.current.arrangement.untrack(player_name(name), start_time: Session.context&.time)
+      end
+
+      # Takes out what #play or #bg started: a track, a player, or a bus,
+      # whatever has the name, as #untrack does.  `stop :pad` only stops it.
+      #
+      #     unplay :pad
+      #     undo               # it's back
+      def unplay(name)
+        Session.current.arrangement.untrack(player_name(name), word: 'unplay', start_time: Session.context&.time)
       end
 
       # Clears the set (fixes-15): stops everything now and takes out the
@@ -341,9 +354,15 @@ module MB
       #     tweak :bass, move: 1/16r, notes: 3
       #     tweak :bass, add: [1/4r, 1/16r, E2]
       #     tweak :drums, :delete, notes: 2, row: :sd
-      def tweak(name, op = nil, at: nil, on: nil, in: nil, fade: nil, **opts)
+      #
+      # A block gets the clip and gives the new one, so any clip method
+      # works; `track(:bass).clip` reads the clip.
+      #
+      #     tweak(:bass) { it.legato(1) }
+      #     tweak(:bass) { |riff| riff.transpose(5).swing(0.6) }
+      def tweak(name, op = nil, at: nil, on: nil, in: nil, fade: nil, **opts, &block)
         point = LaunchPoint.of(binding) or return nil
-        Session.current.arrangement.tweak(name, op, at: point, fade: fade, **opts)
+        Session.current.arrangement.tweak(name, op, at: point, fade: fade, **opts, &block)
       end
 
       # Makes a number in track +name+'s patch turnable (live literals): a

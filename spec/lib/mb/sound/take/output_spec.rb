@@ -283,7 +283,7 @@ RSpec.describe(MB::Sound::Take::Output) do
       lines.fetch(i, []).each { |c| MB::Sound::Session.with_context(session: session) { t.line(c, binding_) } }
       session.process_buffer
     end
-    text = t.to_ruby(note: 'golden').gsub(MB::Sound::Internal.checkout_dir.to_s, '<checkout>').sub(/^  rng: .*\n/, '').sub(/^  versions: .*\n/, '').sub("  hands: true,\n  one_synth: true,\n", '')
+    text = t.to_ruby(note: 'golden').gsub(MB::Sound::Internal.checkout_dir.to_s, '<checkout>').sub(/^  rng: .*\n/, '').sub(/^  versions: .*\n/, '').sub("  hands: true,\n  named: true,\n  one_synth: true,\n", '')
     # (versions: differs per checkout; take/versions_spec.rb checks it.  hands:
     # is from 2026-12-22, session/sounds_spec.rb)
     # (made by master-ai's take.rb at eafe92cd4, before take output)

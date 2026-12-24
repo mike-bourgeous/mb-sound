@@ -93,6 +93,9 @@ module MB
           c
         end
 
+        # True if an undo that waits for its bar brings bus +name+ back.
+        def bus_returning?(name) = returning_buses.key?(name)
+
         private
 
         # False, saying why, where a scene gives one of +names+ a value: its
