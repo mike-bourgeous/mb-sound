@@ -93,6 +93,25 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
     end
   end
 
+  it 'says it once for a track, however often it starts, until the track changes' do
+    in_session do
+      play = proc { MB::Sound.bg(:org); mix(400); MB::Sound.stop(:org); mix(400) }
+      define = -> { MB::Sound.track(:org, MB::Sound.seq(MB::Sound::A1).n8.loop) { |c| (c.hz.sine**1.5).at(0.2) } }
+      define.call
+      one_warning('Track :org makes numbers') { 4.times(&play) }
+      define.call
+      one_warning('Track :org makes numbers') { 2.times(&play) }
+    end
+  end
+
+  it 'says it once for a player started again with the same graph, and again for another' do
+    in_session do
+      one_warning('Player :org .*`x \*\* 1.5`') { 3.times { MB::Sound.bg(:org, (100.hz.sine**1.5).at(0.2)); mix(400) } }
+      one_warning('Player :org .*`x \*\* 0.5`') { 2.times { MB::Sound.bg(:org, (100.hz.sine**0.5).at(0.2)); mix(400) } }
+      one_warning('Player :b .*`x \*\* 0.5`') { MB::Sound.bg(:b, (100.hz.sine**0.5).at(0.2)); mix(400) }
+    end
+  end
+
   # (it held the value from the start of the piece, up to a buffer earlier)
   it 'holds the last good value of what a knob follows, the same at any buffer size' do
     runs = [1, 128, 367, 800].map do |size|

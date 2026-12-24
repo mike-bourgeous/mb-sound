@@ -32,17 +32,37 @@ module MB
 
         private
 
-        # Warns that +owner+ makes bad numbers, once per started graph (a
-        # track built again and still wrong says so again).
+        # Warns that +owner+ makes bad numbers, once until its graph changes:
+        # a track started again says nothing new, and one defined again and
+        # still wrong does.
         def note_bad_numbers(owner)
           return if owner.bad_warned
 
           owner.bad_warned = true
+          return if bad_numbers_said?(owner)
+
           who = bad_numbers_owner(owner)
           rest = who == MASTER ? '' : ', and everything else plays on'
           warn "#{who} makes numbers that aren't finite (NaN or infinity): those blocks are silent#{rest}.  #{BadNumbers.hint(bad_numbers_nodes(owner))}"
         rescue StandardError => e
           warn "A graph makes numbers that aren't finite (NaN or infinity): those blocks are silent (#{e.class}: #{e.message})"
+        end
+
+        # True if an earlier player of +owner+'s name said so for the same
+        # graph: the track's build (Arrangement::Track#build_rev), or for a
+        # player of no track (`bg :x, graph`) the same kinds of nodes and
+        # the same hint.  A bus's or the master's chain is built once for
+        # each change.
+        def bad_numbers_said?(owner)
+          return false if owner.is_a?(Master::Chain)
+
+          key = @arrangement&.tracks&.[](owner.name)&.build_rev
+          key ||= bad_numbers_nodes(owner).then { |nodes| [BadNumbers.hint(nodes), nodes.map(&:class).tally] }
+          said = (@bad_numbers_said ||= {})
+          return true if said[owner.name] == key
+
+          said[owner.name] = key
+          false
         end
 
         # The nodes of +owner+'s graph, from the lists the Session keeps
