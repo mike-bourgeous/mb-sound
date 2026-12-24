@@ -32,26 +32,31 @@ module MB
         def poll
           return false if @session.closed?
 
-          @names &= BoundInputs.unread(@session)
-          @names -= @names.select { |n| @there.(n) && @open.(n) }
+          left = @names & BoundInputs.unread(@session)
+          left -= left.select { |n| @there.(n) && @open.(n) }
+          @names &= left # (none once stopped)
           !@names.empty?
         end
 
-        def start
+        # With +now+ it looks at once, and then every WATCH seconds.
+        def start(now: false)
           @thread = Thread.new do
             Thread.current.name = 'bound inputs'
             Thread.current.report_on_exception = false
             loop do
-              sleep WATCH
+              sleep WATCH unless now
+              now = false
               break unless poll
+            rescue StandardError
+              nil # (it looks again)
             end
           end
           self
         end
 
+        # (not waited for: a scheduled `preset` runs on the render thread)
         def stop
-          @thread&.kill
-          @thread&.join(1)
+          @names = []
           self
         end
       end
@@ -74,15 +79,24 @@ module MB
         return unless bound_inputs_here?(session)
 
         names = BoundInputs.unread(session)
-        there, missing = names.partition { |n| n.nil? || midi_source_there?(n) }
-        opened = there.select { |n| open_bound_input(session, n) }
         # (no other set's are waited for)
         @bound_inputs_waiting&.stop
-        @bound_inputs_waiting = missing.empty? ? nil : Waiting.new(session, missing, there: method(:midi_source_there?), open: ->(n) { open_late_input(session, n) }).start
+        @bound_inputs_waiting = nil
+        # (`at_bar(9) { preset :gig }`: audio waits for this thread, so another
+        # one opens them)
+        return names.empty? ? nil : wait_for_bound_inputs(session, names, now: true) if session.render_lock_owned?
+
+        there, missing = names.partition { |n| midi_source_there?(n) }
+        opened = there.select { |n| open_bound_input(session, n) }
+        wait_for_bound_inputs(session, missing) unless missing.empty?
         parts = []
         parts << "opened #{bound_input_names(opened)}" unless opened.empty?
         parts << "#{bound_input_names(missing)} #{missing.length == 1 ? "isn't" : "aren't"} here yet and will be opened when #{missing.length == 1 ? 'it is' : 'they are'}" unless missing.empty?
         Internal.console_puts("MIDI for the set's knobs: #{parts.join('; ')}") unless parts.empty?
+      end
+
+      def wait_for_bound_inputs(session, names, now: false)
+        @bound_inputs_waiting = Waiting.new(session, names, there: method(:midi_source_there?), open: ->(n) { open_late_input(session, n) }).start(now: now)
       end
 
       # True for the live console's own session, playing on a device.
@@ -93,9 +107,10 @@ module MB
 
       def bound_input_names(names) = names.map { |n| n ? n.inspect : 'the default input' }.join(', ')
 
-      # True if a MIDI source that input name +name+ matches is there.
+      # True if a MIDI source that input name +name+ matches is there (nil, the
+      # default input, is a port of ours that others connect to).
       def midi_source_there?(name)
-        !MIDI::Input.find_port(name, kind: :input)[1].nil?
+        name.nil? || !MIDI::Input.find_port(name, kind: :input)[1].nil?
       rescue StandardError
         false # (no MIDI here now)
       end
@@ -107,18 +122,19 @@ module MB
         if session.idle?
           attach_live_midi(session, name)
         else
-          Session.with_context(session: session) { attach_live_midi(session, name, quiet: true) }
+          Session.with_context(session: session) { attach_live_midi(session, name, latency: false) }
         end
         true
       rescue StandardError => e
-        warn "The set's knobs on #{bound_input_names([name])}: no live MIDI input (#{e.class}: #{e.message})"
+        # (without any MIDI here there is no default input either: no news)
+        warn "The set's knobs on #{name.inspect}: no live MIDI input (#{e.class}: #{e.message})" if name
         false
       end
 
       # One that came later, opened from its own thread: said, whatever plays.
       def open_late_input(session, name)
-        Session.with_context(session: session) { attach_live_midi(session, name, quiet: true) }
-        Internal.console_puts("MIDI for the set's knobs: opened #{name.inspect}, which is here now")
+        Session.with_context(session: session) { attach_live_midi(session, name, latency: false) }
+        Internal.console_puts("MIDI for the set's knobs: opened #{bound_input_names([name])}")
         true
       rescue StandardError
         false # (it looks again)

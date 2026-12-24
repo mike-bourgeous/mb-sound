@@ -12,7 +12,7 @@ RSpec.describe(MB::Sound::BoundInputs, :aggregate_failures) do
     allow(MB::Sound).to receive(:live?).and_return(true)
     allow(MB::Sound::Internal).to receive(:detect_output).and_return(:device)
     @said = []
-    allow(MB::Sound::Internal).to receive(:console_puts) { |t| @said << t }
+    allow(MB::Sound::Internal).to receive(:console_puts) { |t| @said << t if t.start_with?('MIDI for') }
     allow(MB::Sound).to receive(:midi_source_there?) { |n| @ports.include?(n) }
     allow(MB::Sound).to receive(:attach_live_midi) { |s, name = nil, **|
       @opened << name
@@ -71,7 +71,7 @@ RSpec.describe(MB::Sound::BoundInputs, :aggregate_failures) do
     @ports = ['KRONOS']
     expect(waiting.poll).to be(false)
     expect(@opened).to eq(['KRONOS'])
-    expect(@said.last).to include('opened "KRONOS", which is here now')
+    expect(@said.last).to eq('MIDI for the set\'s knobs: opened "KRONOS"')
     4.times { s.process_buffer }
     expect(s.knob_named(:cut).value).to eq(1.0)
   end
@@ -114,5 +114,40 @@ RSpec.describe(MB::Sound::BoundInputs, :aggregate_failures) do
     load
     expect(@opened).to eq([])
     expect(waiting).to be_nil
+  end
+
+  it 'opens them on another thread for a preset in a scheduled block, with audio waiting for this one' do
+    s = session
+    by = Thread::Queue.new
+    allow(MB::Sound).to receive(:attach_live_midi) { |_s, name = nil, **| s.midi_in(name).input = MB::Sound::MIDI::Stream.new(MIDIListSource.new([])); by << [name, s.render_lock_owned?] }
+    file = @file
+    run(s) { bg :x, 100.hz.sine.at(0.1), on: :now; at_bar(1, beat: 2) { preset file } }
+    expect { 400.times { s.process_buffer } }.to output(/Loaded set/).to_stdout
+    expect(by.pop(timeout: 5)).to eq(['KRONOS', false])
+  end
+
+  it 'opens a port once, however many ask for it at a time' do
+    allow(MB::Sound).to receive(:attach_live_midi).and_call_original
+    allow(MB::Sound).to receive(:midi_choice_note)
+    made = 0
+    fake = Class.new(MIDIListSource) do
+      attr_accessor :output
+
+      def closed? = false
+      def input = nil
+      def close = nil
+    end
+    allow(MB::Sound::MIDI::LiveSource).to receive(:new) {
+      made += 1
+      sleep 0.05
+      fake.new([])
+    }
+    was = MB::Sound.instance_variable_get(:@live_midi_streams)
+    MB::Sound.instance_variable_set(:@live_midi_streams, nil)
+    s = session
+    Array.new(3) { Thread.new { MB::Sound.send(:attach_live_midi, s, 'KRONOS', latency: false) } }.each(&:join)
+    expect(made).to eq(1)
+  ensure
+    MB::Sound.instance_variable_set(:@live_midi_streams, was)
   end
 end
