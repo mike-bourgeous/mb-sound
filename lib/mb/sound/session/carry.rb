@@ -286,6 +286,8 @@ module MB
           end
           count = 0
           plan.pairs.each do |o, n|
+            next count += 1 if o.equal?(n) # (an LFO both graphs read: it plays on, and nothing is given back)
+
             went = attempt(n, failed, fresh: plan.fresh[n]) do
               snap = o.plan_snapshot or next
               restore_carried(n, snap, chase: true, rate: o.sample_rate)
