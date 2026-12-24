@@ -30,7 +30,7 @@ module MB
           s = ->(x) { x.seconds }
           by_name = {
             # levels and amounts (0..1 unless noted)
-            amplitude: [0.0..2.0], amount: [0.0..1.0], wet: [0.0..1.0], dry: [0.0..1.0], jitter: [0.0..1.0],
+            amplitude: [0.0..2.0], amount: [0.0..1.0], wet: [0.0..1.0], dry: [0.0..1.0], jitter: [0.0..1.0], dither: [0.0..1.0],
             scan: [0.0..1.0], keytrack: [0.0..1.0], attack_level: [0.0..1.0], impulse_width: [0.0..2.0],
             downward: [0.0..1.0], upward: [0.0..1.0],
             # phases in cycles
