@@ -102,7 +102,7 @@ module MB
           # Refuses a graph whose copy would open a sound card's input.
           def check_live(node)
             live = Copy.outputs_of(node).any? { |o|
-              o.graph(include_tees: false).any? { |n| n.is_a?(GraphNode::InputChannelSplit) && !n.original_source.is_a?(FFMPEGInput) }
+              o.graph.any? { |n| n.is_a?(GraphNode::InputChannelSplit) && !n.original_source.is_a?(FFMPEGInput) }
             }
             raise CopyError, 'it reads a live input' if live
           end
@@ -110,7 +110,7 @@ module MB
           # The frequency of the first note the copy plays.
           def note_frequency
             number = NOTE if @held
-            @outputs.flat_map { |o| o.graph(include_tees: false) }.each do |n|
+            @outputs.flat_map { |o| o.graph }.each do |n|
               break if number
               next unless n.is_a?(MIDI::ClipSource)
 

@@ -13,10 +13,11 @@ RSpec.describe(MB::Sound::Plot::Wiring::View) do
     expect(out).to include('softclip')
   end
 
-  it 'shows the last box and its neighbors where the map is too wide' do
-    out = text(bass, width: 60)
+  it 'leaves out modulators in a narrow terminal, and shows the last box and its neighbors in a narrower one' do
+    expect(text(bass, width: 60)).to include('4 of 8 boxes', 'saw', 'lp4', 'sine', 'softclip').and satisfy { |t| !t.include?('env') }
+    out = text(bass, width: 50)
     expect(out).to include('the last of 8 boxes', 'softclip', 'times').and satisfy { |t| !t.include?('lp4') }
-    expect(out.lines.map { |l| l.chomp.length }.max).to be <= 60
+    expect(out.lines.map { |l| l.chomp.length }.max).to be <= 50
   end
 
   it 'shows a box with what feeds it and what it feeds, and steps along the cables' do

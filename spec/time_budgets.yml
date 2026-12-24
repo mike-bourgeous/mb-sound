@@ -52,8 +52,9 @@ files:
     example: 12
     reason: each example plays a Session in a child process through PipeWire's libjack (Ruby with mb-sound loads in about 1 s here, 2.3 s in the Mac container) while the spec restarts a private PipeWire daemon and makes sound card sinks again late, under other names, or not at all; the waits are for the reconnect itself (the daemon's restart, the route grace shortened to 0.3 s, a give-up shortened to 1.5 s); 7 examples took 15.5 s, the longest 4.0 s, alone on an idle 7950X container (reconnect-3, 2026-12-06)
   spec/lib/mb/sound/plot/draw_library_sweep_spec.rb:
-    file: 40
-    reason: the slow tier builds, draws, and snapshots every shipped instrument and kit (about 110, 0.3 s each, mostly building them); 31.7 s for the file, examples up to 6.4 s, with SLOW=1 at load about 6 on the Mac container, about 16 s by the speed ratio on the 7950X (draw-freeze-1, 2026-12-23); 1 s without it
+    file: 150
+    example: 25
+    reason: the slow tier builds, draws, and snapshots every shipped instrument and kit (about 117), and draws each one's wiring map, which loads a second copy and plays 0.6 s of it with every node listened to (0.1 to 2.5 s each, mostly making the copy's voices); 112 s for the file, examples up to 19.8 s, with SLOW=1 at load 10 on the Mac container (wiring-diagram-1, 2026-12-24; 31.7 s before the maps); 4 s without it
   spec/lib/mb/sound/surface/first_touch_sweep_slow_spec.rb:
     file: 40
     example: 12

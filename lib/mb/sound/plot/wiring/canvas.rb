@@ -100,7 +100,8 @@ module MB
 
         # A finished picture, frozen: prints, saves, and draws a window of
         # itself into a screen's grid, as Plot::Graph does (CellDrawing).
-        # +places+ are the boxes' rectangles ([x, y, w, h] by part index).
+        # +places+ are the boxes' rectangles ([x, y, w, h] by part index, nil
+        # for a part it leaves out).
         class Drawing
           include CellDrawing
 
@@ -110,7 +111,7 @@ module MB
             @width = canvas.width
             @height = canvas.height
             @title = title && Internal.plain_copy(title.to_s)
-            @places = places.map { |r| r.dup.freeze }.freeze
+            @places = places.map { |r| r&.dup&.freeze }.freeze
             @rows = canvas.chars.each_slice(@width).map { |r| r.join.freeze }.freeze
             @ascii_rows = @rows.map { |r| r.tr(Graph::ASCII_FROM, Graph::ASCII_TO).tr('⠁-⣿', '*').tr('▁-█', '#').tr('±×·┈♪█', '+x.-n#').freeze }.freeze
             @runs = CellDrawing.runs(canvas.inks, @width)

@@ -10,8 +10,9 @@ module MB
         #     d.near(:lp4).right    # the box it feeds (left: what feeds it)
         #     d.lens(:lp4)          # that box, large
         #
-        # A map too wide for the terminal shows the last box with its
-        # neighbors instead, and says so.
+        # A map too big for the terminal leaves out its modulators, then its
+        # sums and products; one still too wide shows the last box with its
+        # neighbors.  Each says so above the drawing.
         class View
           # The Snapshot shown.
           attr_reader :snapshot
@@ -50,10 +51,10 @@ module MB
             when :right then snapshot.out_of(i).min_by { |c| c.feedback ? 1 : 0 }&.to || i
             when :left then snapshot.into(i).min_by { |c| [c.feedback ? 1 : 0, c.row ? 1 : 0] }&.from || i
             else
-              return i unless places
+              x, y, w, = places&.[](i)
+              return i unless x
 
-              x, y, w, = places[i]
-              places.each_with_index.select { |(x2, y2, w2, _), k| k != i && x2 < x + w && x < x2 + w2 && (way == :up ? y2 < y : y2 > y) }
+              places.each_with_index.select { |(x2, y2, w2, _), k| x2 && k != i && x2 < x + w && x < x2 + w2 && (way == :up ? y2 < y : y2 > y) }
                     .min_by { |(_, y2, _, _), k| [(y2 - y).abs, k] }&.last || i
             end
           end
@@ -65,7 +66,7 @@ module MB
             case @show
             when :lens then Lens.draw(@snapshot, @picked, [width, 100].min, [height, 32].min)
             when :near then map(@snapshot.near(@picked), width, height, kept: [@picked]) || Lens.draw(@snapshot, @picked, width, [height, 24].min)
-            else map(@snapshot, width, height) || too_wide(width, height)
+            else Map.draw(@snapshot, width, height, less: true) || Map.draw(@snapshot, width, nil, less: true) || too_wide(width, height)
             end
           end
 

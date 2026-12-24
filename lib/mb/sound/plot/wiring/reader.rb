@@ -97,7 +97,7 @@ module MB
           end
 
           def synth_of(copy)
-            copy.outputs.flat_map { |o| o.graph(include_tees: false) }.find { |n| n.is_a?(Synth) }
+            copy.outputs.flat_map { |o| o.graph }.find { |n| n.is_a?(Synth) }
           end
 
           def walk(copy, synth, lane)
@@ -252,6 +252,7 @@ module MB
             @boxes = @view.graph.boxes
             @ins = Array.new(@nodes.length) { [] }
             @view.graph.wires.each { |w| @ins[w.to] << w }
+            @outs = @view.graph.wires.group_by(&:from)
             @real = {}
             @nodes.each_index { |i| real?(i) }
             ids = @nodes.each_index.select { |i| @real[i] }
@@ -303,9 +304,24 @@ module MB
               case n
               when GraphNode::Constant, GraphNode::Knob, GraphNode::FeedbackLoop, GraphNode::FeedbackLoop::Variable, GraphNode::Channels then false
               when GraphNode::Multiplier, GraphNode::Mixer, GraphNode::BinaryOperation
-                @ins[i].reject(&:feedback).select { |w| moves?(w.from) }.uniq(&:from).length >= 2
+                !joins_a_sum?(i) && @ins[i].reject(&:feedback).select { |w| moves?(w.from) }.uniq(&:from).length >= 2
               else !plumbing?(n)
               end
+          end
+
+          # True for a sum that only another sum reads (through gains): one
+          # sum of everything.
+          def joins_a_sum?(i)
+            return false unless @nodes[i].is_a?(GraphNode::Mixer)
+
+            loop do
+              return false unless @outs[i]&.length == 1 && !@outs[i][0].feedback
+
+              i = @outs[i][0].to
+              n = @nodes[i]
+              return true if n.is_a?(GraphNode::Mixer)
+              return false unless n.is_a?(GraphNode::Multiplier) && n.constant.is_a?(Numeric) && @ins[i].length == 1
+            end
           end
 
           def plumbing?(n)
@@ -515,12 +531,14 @@ module MB
           end
 
           # Slow: an envelope, or what hardly moves inside the window but
-          # does over the note.
+          # does over the note; in a sound without a pitch, what never
+          # crosses zero (a trigger, a shaped envelope).
           def slow?(d)
             return true if d[:kind] == :env
 
             wave = d[:wave]
-            return false if wave.nil? || @period.nil? || wave.length < @at + @span
+            return false if wave.nil? || wave.length < @at + @span
+            return wave.min >= 0 || wave.max <= 0 unless @period
 
             w = wave[@at...@at + @span]
             all = wave.max - wave.min

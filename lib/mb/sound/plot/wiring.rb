@@ -77,19 +77,56 @@ module MB
             pick(keep, cables.select { |c| c.from == i || c.to == i })
           end
 
+          # The parts (indexes) the sound itself goes through: from the
+          # output back through main inputs, slow signals (an envelope
+          # times the sound) left out.
+          def heard
+            ins = cables.reject(&:row).group_by(&:to)
+            seen = {}
+            stack = parts.each_index.select { |i| out_of(i).all?(&:feedback) }
+            until stack.empty?
+              i = stack.pop
+              next if seen[i]
+
+              seen[i] = true
+              main = (ins[i] || []).map(&:from)
+              fast = main.reject { |k| parts[k].slow || parts[k].kind == :env }
+              stack.concat(fast.empty? ? main : fast)
+            end
+            seen.keys.sort
+          end
+
+          # Only parts +keep+ (indexes).  The others are left out; one
+          # between two kept parts hands its cables on.
+          def only(keep)
+            wires = cables
+            (parts.each_index.to_a - keep).each do |i|
+              ins, rest = wires.partition { |c| c.to == i }
+              outs, wires = rest.partition { |c| c.from == i }
+              ins = ins.reject(&:row)
+              wires += ins.reject { |a| a.from == i }.flat_map { |a| outs.reject { |b| b.to == i }.map { |b| b.with(from: a.from, label: nil, feedback: a.feedback || b.feedback) } }
+            end
+            pick(keep, wires.uniq { |c| [c.from, c.to, c.row, c.feedback] })
+          end
+
           # Copies (a unison's saws, a filter a channel) as one part each:
           # parts of the same kind and name, wired the same way to parts
           # that are copies too.  By shape alone, so it needs no groups in
           # the graph; the copies' waves are kept (Part#copies).
-          def fold_copies
+          def fold_copies = folding[0]
+
+          # #fold_copies' Snapshot, and the index in it of each part.
+          def folding
             keys = copy_keys
             groups = parts.each_index.group_by { |i| keys[i] }.values.sort_by(&:first)
-            return self if groups.length == parts.length
+            return [self, parts.each_index.to_a] if groups.length == parts.length
 
             at = groups.each_with_index.flat_map { |g, k| g.map { |i| [i, k] } }.to_h
             folded = groups.map { |g| g.length == 1 ? parts[g[0]] : fold(g) }
             wires = cables.map { |c| c.with(from: at[c.from], to: at[c.to]) }.uniq { |c| [c.from, c.to, c.row, c.feedback] }
-            with(parts: folded.freeze, cables: wires.freeze).sorted
+            new = with(parts: folded.freeze, cables: wires.freeze)
+            order = new.topological
+            [new.sorted, parts.each_index.map { |i| order.index(at[i]) }]
           end
 
           # The same diagram with every part after what feeds it.
@@ -97,6 +134,21 @@ module MB
             order = topological
             back = order.each_with_index.to_h
             with(parts: order.map { |i| parts[i] }.freeze, cables: cables.map { |c| c.with(from: back[c.from], to: back[c.to]) }.freeze)
+          end
+
+          # Deepest first: a side chain ends just before what reads it.
+          def topological
+            waiting = Array.new(parts.length, 0)
+            cables.each { |c| waiting[c.to] += 1 unless c.feedback }
+            outs = cables.reject(&:feedback).group_by(&:from)
+            ready = parts.each_index.select { |i| waiting[i] == 0 }
+            order = []
+            until ready.empty?
+              i = ready.pop
+              order << i
+              outs[i]&.each { |c| ready << c.to if (waiting[c.to] -= 1) == 0 }
+            end
+            order | parts.each_index.to_a
           end
 
           def inspect = "#<MB::Sound::Plot::Wiring::Snapshot #{parts.length} modules, #{cables.length} cables#{" #{title.inspect}" if title}>"
@@ -137,21 +189,6 @@ module MB
             titles = group.map { |i| parts[i].title }.uniq
             first.with(title: "#{titles.length == 1 ? first.title : first.name} ×#{group.length}".freeze, rows: rows.freeze,
                        copies: group.drop(1).filter_map { |i| parts[i].wave }.freeze, over: group.filter_map { |i| parts[i].over }.max)
-          end
-
-          # Deepest first: a side chain ends just before what reads it.
-          def topological
-            waiting = Array.new(parts.length, 0)
-            cables.each { |c| waiting[c.to] += 1 unless c.feedback }
-            outs = cables.reject(&:feedback).group_by(&:from)
-            ready = parts.each_index.select { |i| waiting[i] == 0 }
-            order = []
-            until ready.empty?
-              i = ready.pop
-              order << i
-              outs[i]&.each { |c| ready << c.to if (waiting[c.to] -= 1) == 0 }
-            end
-            order | parts.each_index.to_a
           end
         end
 

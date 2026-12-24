@@ -97,9 +97,9 @@ module MB
           # +show+ nil for the map where it fits, else :near or :lens.  Keeps
           # the map's boxes' places in +state+ for the up and down keys.
           def self.picture(snap, i, show, state, w, h)
-            d = Plot::Wiring::Map.draw(snap, w, h, picked: i) if show.nil?
+            d = Plot::Wiring::Map.draw(snap, w, h, picked: i, less: true) if show.nil?
             state[:places] = d&.places
-            return d if d
+            return d if d && d.places[i] # (a picked box the map leaves out: its neighborhood)
 
             near = snap.near(i)
             d = Plot::Wiring::Map.draw(near, w, h, picked: near.parts.index { |p| p.equal?(snap.parts[i]) }) unless show == :lens

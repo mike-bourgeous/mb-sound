@@ -59,8 +59,10 @@ RSpec.describe('UI wiring pane', :aggregate_failures) do
   it 'shows the picked box with its neighbors where the map does not fit' do
     draw
     state[:box] = state[:snapshot].index(:softclip)
-    expect(draw(w: 60, h: 20)).to include('softclip', 'times').and satisfy { |t| !t.include?('lp4') }
+    expect(draw(w: 46, h: 20)).to include('softclip', 'times').and satisfy { |t| !t.include?('lp4') }
     expect(draw(w: 34, h: 14)).to include('softclip')
+    # (a wider pane has room for the map without its modulators)
+    expect(draw(w: 60, h: 20)).to include('3 of 5 boxes', 'saw', 'lp4', 'softclip')
   end
 
   it "follows the inspector's row, until an arrow moves on" do

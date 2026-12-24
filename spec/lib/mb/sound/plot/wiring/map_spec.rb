@@ -42,6 +42,19 @@ RSpec.describe(MB::Sound::Plot::Wiring::Map) do
     expect(described_class.draw(bass, 120, nil).height).to be > 10
   end
 
+  it 'leaves out modulators, then sums and products, where the whole is too big' do
+    [[bass.parts.length, 120], [6, 90], [4, 72]].each do |count, w|
+      d = described_class.draw(bass, w, 40, less: true)
+      expect(d).not_to be_nil, "#{w} columns"
+      expect(d.places.compact.length).to eq(count), "#{w} columns: #{d.title}"
+      expect(d.width).to be <= w
+    end
+    d = described_class.draw(bass, 90, 40, less: true)
+    out = text(d).join("\n")
+    expect(out).to include('6 of 8 boxes, without the modulators', '200…911').and satisfy { |t| !t.include?('env') }
+    expect(d.places[bass.index(:env)]).to be_nil
+  end
+
   it 'spills a wave over full scale out of its box, with its level in the title' do
     loud = MB::Sound::Plot.wiring(110.hz.sine.at(10**(8.2 / 20)))
     d = described_class.draw(loud, 60, 20)

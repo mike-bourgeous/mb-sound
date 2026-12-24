@@ -132,16 +132,45 @@ module MB
 
           # The Drawing of +snap+ in at most +w+ x +h+ cells (+h+ nil: as
           # tall as it takes), or nil when it doesn't fit.  +picked+ is the
-          # index of a box whose frame is lit.
-          def draw(snap, w, h, picked: nil)
-            layout = Layout.fit(snap, w, h && h - (snap.title ? 1 : 0)) or return nil
-            top = snap.title ? 1 : 0
-            g = Canvas.new([layout.width, snap.title.to_s.length].max.clamp(1, w), layout.height + top)
-            g.text(0, 0, snap.title, :title, w) if snap.title
+          # index of a box whose frame is lit.  With +less+ a diagram too
+          # big for the cells is drawn without its modulators (a setting
+          # still says how far it moves), then without its sums and
+          # products too, saying so above it.
+          def draw(snap, w, h, picked: nil, less: false)
+            whole = parts_drawn(snap, parts_at(snap, snap.parts.each_index), w, h, picked)
+            return whole if whole || !less
+
+            heard = snap.heard
+            shapers = heard.reject { |i| snap.parts[i].kind == :mix }
+            [[heard, 'the modulators'], [shapers, 'the modulators, sums, and products']].each do |keep, words|
+              next if keep.empty? || keep.length == snap.parts.length
+
+              title = "#{"#{snap.title}: " if snap.title}#{keep.length} of #{snap.parts.length} boxes, without #{words}"
+              shown, at = snap.only(keep).with(title: title).folding # (what differed only in what moves it is alike now)
+              d = parts_drawn(shown, parts_at(snap, keep, at), w, h, picked)
+              return d if d
+            end
+            nil
+          end
+
+          # Where each part of +snap+ is among those shown: +keep+'s k-th is
+          # the +at+[k]-th (nil: the k-th), the others are nowhere.
+          def parts_at(snap, keep, at = nil)
+            keep.each_with_index.with_object(Array.new(snap.parts.length)) { |(i, k), list| list[i] = at ? at[k] : k }
+          end
+
+          # +shown+ as a Drawing whose places are those of the parts +where+
+          # says (#parts_at).
+          def parts_drawn(shown, where, w, h, picked)
+            top = shown.title ? 1 : 0
+            layout = Layout.fit(shown, w, h && h - top) or return nil
+            g = Canvas.new([layout.width, shown.title.to_s.length].max.clamp(1, w), layout.height + top)
+            g.text(0, 0, shown.title, :title, w) if shown.title
             g.lay(layout.rows, layout.runs, 0, top)
-            snap.parts.each_with_index { |p, i| face(g, snap, layout, i, p, top) }
-            light(g, layout.placements[picked], top) if picked
-            g.drawing(title: snap.title, places: layout.placements.map { |p| [p.x, p.y + top, p.w, p.h] })
+            shown.parts.each_with_index { |p, i| face(g, shown, layout, i, p, top) }
+            places = where.map { |i| i && layout.placements[i].then { |p| [p.x, p.y + top, p.w, p.h] } }
+            light(g, *places[picked]) if picked && places[picked]
+            g.drawing(title: shown.title, places: places)
           end
 
           def face(g, snap, layout, i, part, top)
@@ -158,11 +187,12 @@ module MB
             end
           end
 
-          def light(g, at, top)
-            y = at.y + top
-            (0...at.h).each do |r|
-              cols = r == 0 || r == at.h - 1 ? (0...at.w) : [0, at.w - 1]
-              cols.each { |c| ch = g.char(at.x + c, y + r); g.set(at.x + c, y + r, ch, :picked) if ch&.match?(/[┌┐└┘─│]/) }
+          def light(g, x, y, w, h)
+            h.times do |r|
+              (r == 0 || r == h - 1 ? w.times : [0, w - 1]).each do |c|
+                ch = g.char(x + c, y + r)
+                g.set(x + c, y + r, ch, :picked) if ch&.match?(/[┌┐└┘─│]/)
+              end
             end
           end
         end
