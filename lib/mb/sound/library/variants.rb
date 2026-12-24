@@ -177,12 +177,16 @@ module MB
         # differ from the entry's (see the module): `L.inst.init.with(cutoff:
         # 900.0, filter: { drive: 1.99526 })`.  Nil when the definition is
         # the entry's own (the set prints the entry as before).
+        #
+        # What the track holds is printed, and of what its line gave only the
+        # rest (.unheld): a name of an old set stands for the number it is now,
+        # and one that names nothing any more isn't written again.
         def text(entry, session, name)
           c = session.container?(name) or return nil
           base = entry.copy(given: {})
           params = base.params
           settings = {}
-          own = entry.kind == :kit ? named_now(c, KitEntry.unheld(entry)) : {}
+          held = Set.new
           # (a track's knob by its param: :"lead/resonance" is reso)
           by_knob = params.keys.to_h { |n| [MB::Sound::Session::Name.param(name, n), n] }
           c.entries.each_value do |e|
@@ -195,10 +199,12 @@ module MB
             when :panel
               pname = by_knob[k.name] or next
               leaf = pname.to_s
+              held << leaf
               d = params[pname].default
               next if d.nil?
               settings[leaf] = cell.defined unless same?(cell.defined, MB::Sound::Param.magnitude(d).to_f)
             when :named, :role
+              held << leaf
               b = cell.base.nil? ? cell.written : cell.base
               # (an edit there too: the cell the with makes takes the set's
               # knob line, its live value; an unnamed node's by its path,
@@ -215,31 +221,35 @@ module MB
                                end
             end
           end
-          return nil if settings.empty? && own.empty?
+          own = unheld(entry, c, held)
+          return nil if settings.empty? && own.empty? && entry.given.empty?
 
-          nest = own.dup
+          nest = own
           settings.sort_by { |p, _| p.count('/') }.each do |path, v|
             *nodes, leaf = MB::Sound::Session::Name[path.to_sym].parts
-            h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym].dup : {} } # (the entry's own are frozen)
+            h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym] : {} }
             h[leaf.to_sym] = number_text(v)
           end
           head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path
-          nest.empty? ? head : "#{head}.with(#{MB::Sound::RubyValue.kwargs(nest) { |x| MB::Sound::RubyValue.text(x) || x.inspect }})"
+          return (MB::Sound::Arrangement::InstrumentPatch.symbol_for(base) if head == entry.head_path) || head if nest.empty?
+          "#{head}.with(#{MB::Sound::RubyValue.kwargs(nest) { |x| MB::Sound::RubyValue.text(x) || x.inspect }})"
         end
 
-        # Nested settings +nest+ with each path as container +c+ names it now
-        # (one given by a name of before format 44:
-        # Session::Container::PlayerWords).
-        def named_now(c, nest)
-          return nest unless MB::Sound::Session::Container::PlayerWords::OLD.any? { |w| nest.to_s.include?(w) }
-
+        # What +entry+ was given that no cell of its track's container +c+
+        # holds (+held+: their paths), nested, by the names it has now: a
+        # setting that is no knob, and what is for a drum not built yet.
+        def unheld(entry, c, held)
+          given = entry.kind == :kit ? KitEntry.unheld(entry) : entry.given
           paths = {}
           walk = ->(h, at) { h.each { |k, v| v.is_a?(Hash) && !v.empty? ? walk.(v, [*at, k]) : paths[[*at, k]] = v } }
-          walk.(nest, [])
+          walk.(given, [])
           paths.each_with_object({}) do |(keys, v), out|
-            now = c.current(keys.join('/'))
-            *nodes, leaf = now ? now.split('/').map(&:to_sym) : keys
-            nodes.reduce(out) { |h, k| h[k] ||= {} }[leaf] = v
+            path = keys.join('/')
+            places = c.with_places(path) || [c.current(path) || path]
+            places.reject { |x| held.include?(x) }.first(1).each do |x|
+              *nodes, leaf = x == path ? keys : MB::Sound::Session::Name[x.to_sym].parts.map(&:to_sym)
+              nodes.reduce(out) { |h, k| h[k] ||= {} }[leaf] = v
+            end
           end
         end
 
