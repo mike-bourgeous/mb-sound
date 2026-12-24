@@ -94,7 +94,7 @@ module MB::Sound
       pitch = v.hz.glide(glide, legato: true)
       saws = pitch.unison(6, detune: detune, spread: spread) { |p, _i| p.saw }
       lfo = 2 ** v.lfo(lfo_bars.bars, shape: :sine, depth: lfo_depth)
-      amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+      amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
       reese = (saws.filter(:lowpass, cutoff: cutoff * lfo, resonance: resonance, slope: slope) * drive).softclip(0.35, 0.95) * amp
       if low_cut.nil? || (low_cut.is_a?(Numeric) && low_cut <= 0)
         reese
@@ -122,13 +122,13 @@ module MB::Sound
     unless h2 > 0 || h3 > 0
       return synth(midi, voices: 1) { |v|
         pitch = v.hz.glide(glide, legato: true)
-        (pitch.sine * v.env(0.003, 0.3, 0.9, release, gm: false).legato).filter(:lowpass, cutoff: cutoff, quality: 0.7)
+        (pitch.sine * v.env(0.003, 0.3, 0.9, release, gm: false).legato(:touching)).filter(:lowpass, cutoff: cutoff, quality: 0.7)
       }
     end
 
     synth(midi, voices: 1) { |v|
       pitch = v.hz.glide(glide, legato: true)
-      env = v.env(0.003, 0.3, 0.9, release, gm: false).legato
+      env = v.env(0.003, 0.3, 0.9, release, gm: false).legato(:touching)
       upper = sub_harmonics(pitch, h2, h3)
       ((pitch.sine * env).filter(:lowpass, cutoff: cutoff, quality: 0.7) + upper * env) * sub_harmonics_gain(h2, h3)
     }
@@ -208,7 +208,7 @@ module MB::Sound
         talk += MB::Sound.noise.filter(:highpass, cutoff: 3000, quality: 0.7) * buzz * (noise * 0.3)
       end
       crushed = (talk * 3).softclip(0.3, 0.95).decimate(v.freq * 24, mix: grit)
-      crushed * env.legato
+      crushed * env.legato(:touching)
     }.squeeze(:default, depth: squeeze, split: [250, 2500]).filter(:highpass, cutoff: highpass, quality: 0.7)
   end
 

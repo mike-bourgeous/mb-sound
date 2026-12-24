@@ -575,7 +575,7 @@ module MB
                 next
               end
 
-              t = item.velocity if item.type == :note_on
+              t = strike(item)
               trig.impulse(off, t.to_f) if t && t > trig.impulse_at(off)
               chk.impulse(off, 1.0) if (item.type == :choke || item.all_sound_off?) && 1.0 > chk.impulse_at(off)
 

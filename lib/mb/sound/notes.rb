@@ -354,7 +354,8 @@ module MB
       # (0..1; a Notes::Trigger).  Inputs that take triggers (Tone#reset,
       # Envelope +:trigger+, #smooth +reset:+) react to its rising edges.
       #
-      # +legato: true+ leaves out legato note-ons (a Notes::LegatoTrigger):
+      # +legato: true+ leaves out legato note-ons (a Notes::LegatoTrigger;
+      # :touching also those that touch the last note, see MIDI::Touching):
       # notes that start while another is held, or that a mono Synth lane
       # gets marked legato, so slides and overlapping notes glide on
       # without a new strike (the notes `v.hz.glide(t, legato: true)`
@@ -362,7 +363,8 @@ module MB
       #
       #     v.trigger(legato: true).ping(v.hz.glide(0.08, legato: true).freq, decay: 2)
       def trigger(legato: false)
-        return memo(:legato_trigger) { LegatoTrigger.new(note_stream, notes: self, sample_rate: @sample_rate) } if legato
+        legato = MIDI::Touching.legato(legato)
+        return memo([:legato_trigger, legato]) { LegatoTrigger.new(note_stream, legato: legato, notes: self, sample_rate: @sample_rate) } if legato
 
         memo(:trigger) { Trigger.new(note_stream, notes: self, sample_rate: @sample_rate) }
       end
@@ -1393,6 +1395,11 @@ module MB
         # shared nodes: a sleeping Synth sub-lane then only reads their
         # branches instead of advancing inputs of its own)
         inputs = !gate ? { trigger: trigger, velocity: velocity, choke: choke } : mask ? { gate: self.gate, trigger: trigger, velocity: velocity, choke: choke } : envelope_inputs
+        # (the envelope's own trigger, which leaves out notes that overlap
+        # the last while the envelope is legato; a shared or given one goes by
+        # the gate)
+        strikes = inputs.delete(:strikes)
+        strikes = nil if options.key?(:trigger) || options.key?(:gate)
         inputs = inputs.merge(lift: lift).compact
         if mask
           inputs[:gate] = inputs[:gate] * mask if inputs[:gate]
@@ -1400,19 +1407,23 @@ module MB
         end
         register(NoteEnvelope.from_preset(
           preset, attack, decay, sustain, release,
-          notes: self, gm: gm, sample_rate: @sample_rate, **inputs, **options
+          notes: self, gm: gm, strikes: strikes, sample_rate: @sample_rate, **inputs, **options
         ))
       end
 
       # The gate, trigger, velocity, and choke inputs for a new envelope:
       # with the Notes fast paths (Kernels.notes_fast?), one EnvelopeInputs node of its own (one
       # reader instead of four shared nodes and their Tees), else #gate,
-      # #trigger, #velocity, and #choke (the same samples).
+      # #velocity, #choke, and a trigger of its own (the same samples).  Its
+      # +:strikes+ is the node that makes the trigger (see NoteEnvelope).
       def envelope_inputs
-        return { gate: gate, trigger: trigger, velocity: velocity, choke: choke } unless Kernels.notes_fast?
+        unless Kernels.notes_fast?
+          own = memo([:strikes, @envelopes.length]) { LegatoTrigger.new(note_stream, legato: false, notes: self, sample_rate: @sample_rate) }
+          return { gate: gate, trigger: own, velocity: velocity, choke: choke, strikes: own }
+        end
 
         node = memo([:envelope_inputs, @envelopes.length]) { EnvelopeInputs.new(note_stream, notes: self, sample_rate: @sample_rate) }
-        { gate: node, trigger: node.trigger, velocity: node.velocity, choke: node.choke }
+        { gate: node, trigger: node.trigger, velocity: node.velocity, choke: node.choke, strikes: node }
       end
 
       # The cache key for a node made with smoothing option +smooth+: +key+

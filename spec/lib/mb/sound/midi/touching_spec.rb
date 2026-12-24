@@ -1,0 +1,138 @@
+# Which notes play on from the last one, one rule for strikes and slides (the
+# maintainer, 2026-12-24: "Touching notes each get their attack; only
+# overlapping notes or ties (~) slide without one, as on a 303").
+RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
+  let(:ev) { MB::Sound::MIDI::Event }
+
+  def notes_for(*events)
+    MB::Sound::Notes.new(MIDIListSource.new(events, ev.cc(99, 0, time: 1000r)))
+  end
+
+  # 60 for a tenth of a second, then 72.
+  let(:lines) {
+    on = ev.note_on(60, 1.0)
+    off = ->(t) { ev.note_off(60, time: t) }
+    nxt = ev.note_on(72, 1.0, time: 1/10r)
+    {
+      touch: [on, off.(1/10r), nxt],
+      touch_on_first: [on, nxt, off.(1/10r)],
+      overlap: [on, nxt, off.(11/100r)],
+      gap: [on, off.(9/100r), nxt],
+      marked: [on, off.(1/10r), nxt.with(legato: true)],
+    }
+  }
+
+  # Whether 72 (at 4800) strikes a decay to 0, made as the block has it.
+  def strikes?(notes, size: 480, &block)
+    e = block.call(notes)
+    x = SpecBuffers.join((6000 / size.to_f).ceil.times.map { e.sample(size).dup })
+    expect(x[4000]).to be < 0.05
+    x[4900] > 0.3
+  end
+
+  describe '.ends_first' do
+    def order(events, held = {})
+      described_class.ends_first(events, ->(k) { held[k] || 0 }, &:time).map { |e| [e.type == :note_on ? :on : :off, e.note] }
+    end
+
+    it "puts a held note's end before a note that starts at the same time" do
+      expect(order([ev.note_on(72), ev.note_off(60)], { [0, 60] => 1 })).to eq([[:off, 60], [:on, 72]])
+      expect(order([ev.note_on(60), ev.note_on(72, time: 1r), ev.note_off(60, time: 1r)])).to eq([[:on, 60], [:off, 60], [:on, 72]])
+      # (a chord into a chord)
+      expect(order([ev.note_on(1), ev.note_on(2), ev.note_off(3), ev.note_off(4)], { [0, 3] => 1, [0, 4] => 1 })).to eq([[:off, 3], [:off, 4], [:on, 1], [:on, 2]])
+    end
+
+    it 'tells the same key struck again from a note that starts and ends at one time' do
+      again = [ev.note_on(60), ev.note_off(60)]
+      expect(order(again, { [0, 60] => 1 })).to eq([[:off, 60], [:on, 60]])
+      expect(order(again)).to eq([[:on, 60], [:off, 60]])
+      expect(order(again * 2)).to eq([[:on, 60], [:off, 60]] * 2)
+    end
+
+    it 'gives the events themselves where nothing moves' do
+      l = [ev.note_on(60), ev.note_off(60, time: 1r), ev.note_on(72, time: 1r), ev.note_off(72, time: 2r)]
+      expect(described_class.ends_first(l, ->(_) { 0 }, &:time)).to equal(l)
+    end
+  end
+
+  # What strikes with `legato` false, true, and :touching
+  STRIKES = {
+    touch: [true, true, false], touch_on_first: [true, true, false], overlap: [true, false, false],
+    gap: [true, true, true], marked: [true, false, false],
+  }.freeze
+
+  [true, false].each do |fast|
+    it "strikes notes that touch, not those that overlap or are marked, #{fast ? 'planned inputs' : 'separate inputs'}" do
+      MB::Sound::Kernels.set(notes_fast: fast ? :c : :ruby)
+      STRIKES.each do |name, wanted|
+        [false, true, :touching].zip(wanted) do |mode, strike|
+          [480, 800, 97].each do |size|
+            got = strikes?(notes_for(*lines[name]), size: size) { |v| v.env(0, 0.02, 0, 0.001, gm: false).legato(mode) }
+            expect(got).to eq(strike), "#{name}, legato #{mode}, buffers of #{size}: #{got}"
+          end
+        end
+      end
+    ensure
+      MB::Sound::Kernels.set(notes_fast: :c)
+    end
+  end
+
+  it 'is the same rule for triggers and glides' do
+    STRIKES.each do |name, wanted|
+      [false, true, :touching].zip(wanted) do |mode, strike|
+        t = SpecBuffers.join((v = notes_for(*lines[name])).trigger(legato: mode).then { |n| 12.times.map { n.sample(480).dup } })
+        expect(t[4800] > 0).to eq(strike), "trigger #{name} #{mode}"
+        next unless mode
+
+        v = notes_for(*lines[name])
+        g = v.hz.glide(0.05, legato: mode).freq
+        x = SpecBuffers.join(12.times.map { g.sample(480).dup })
+        slid = x[4900] < 500
+        expect(slid).to eq(!strike), "glide #{name} #{mode}"
+      end
+    end
+  end
+
+  it 'holds for a one-voice synth, whose own ties count, and for lanes of a chord' do
+    STRIKES.each_key do |name|
+      next if name == :marked
+      strike = STRIKES[name][1]
+      env = ->(v) { v.env(0, 0.02, 0, 0.001, gm: false).legato }
+      lane = ->(**o) { MB::Sound.synth(notes_for(*lines[name]), **o) { |v| env.(v) } }
+      hit = ->(node) { SpecBuffers.join(13.times.map { node.sample(480).dup })[4900] > 0.4 }
+      expect(hit.(lane.(voices: 1))).to eq(strike), name.to_s
+      expect(hit.(lane.(voices: 1, legato: :touching))).to eq(name == :gap), "#{name}, tied"
+      expect(hit.(lane.(voices: 4))).to eq(true), "#{name}, chord"
+    end
+  end
+
+  it 'reads clips: written end to end, slid, tied, overlapping, and short' do
+    m = MB::Sound
+    d = m::D2
+    # (which of the four eighths have an attack)
+    {
+      m.seq(d, d, m::F2, m::A1).n8 => [true, true, true, true],
+      m.seq(d, ~d, m::F2, m::A1).n8 => [true, true, false, true],
+      m.seq(d, m::T, m::F2, m::A1).n8 => [true, false, true, true],
+      m.seq(d, d, m::F2, m::A1).n8.legato(0.5) => [true, true, true, true],
+      m.seq(d, d, m::F2, m::A1).n8.legato(1.2) => [true, false, false, false],
+    }.each do |clip, wanted|
+      e = m.synth(clip, voices: 1) { |v| v.env(0, 0.02, 0, 0.001, gm: false).legato }
+      x = SpecBuffers.join(60.times.map { e.sample(800).dup })
+      expect(Array.new(4) { |i| x[i * 12_000 + 100] > 0.4 }).to eq(wanted), clip.to_ruby
+    end
+  end
+
+  it 'refuses another word by name' do
+    v = notes_for(ev.note_on(60))
+    expect { v.env.legato(:touch) }.to raise_error(ArgumentError, /Envelope legato.*:touching/)
+    expect { v.trigger(legato: :touch) }.to raise_error(ArgumentError, /:touching/)
+    expect(v.env.legato(:overlap).legato_mode).to eq(true)
+  end
+
+  it "leaves an envelope with a gate and trigger of its own to its gate" do
+    e = MB::Sound::Envelope.new(attack: 0, decay: 0.01, sustain: 0, release: 0, legato: true, gate: 1.constant, trigger: 100.hz.square)
+    expect(e.legato?).to eq(true)
+    expect(e.sample(4000).dup[3000]).to eq(0)
+  end
+end

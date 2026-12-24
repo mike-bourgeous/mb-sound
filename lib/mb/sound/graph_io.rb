@@ -253,6 +253,14 @@ module MB
       # mb-sound refuses these sets; the old names go on being read, in sets
       # and takes, and save again as the new.
       #
+      # Format 48 (his answer, 2026-12-24: "Touching notes each get their
+      # attack; only overlapping notes or ties (~) slide without one"): an
+      # envelope's `.legato` strikes on a note that only touches the last,
+      # and `.legato(:touching)` holds through it, as `.legato` did before.
+      # Older documents' `.legato` and `acid_env` load as that
+      # (Loader#old_legato), so they play as saved and save again in the new
+      # form; a library instrument's name plays the library's sound.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -298,6 +306,7 @@ module MB
         41 => :send_rows, # (40 is gen-harmony-2's)
         42 => :links,
         44 => :player_words, # (43 is filter-drive-output-1's)
+        48 => :touching_strikes, # (45 to 47 are other branches')
       }.freeze
       FORMAT = FORMATS.keys.max
 

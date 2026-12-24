@@ -147,7 +147,7 @@ module MB::Sound
 
     # With a drop the release lasts the dive and fades gently, so the
     # slow end of it is heard
-    amp = drop > 0 ? v.env(0.004, 0.3, 0.75, drop_time, curve: [12, 60, 6]).legato : v.env(0.004, 0.3, 0.75, 0.12).legato
+    amp = drop > 0 ? v.env(0.004, 0.3, 0.75, drop_time, curve: [12, 60, 6]).legato(:touching) : v.env(0.004, 0.3, 0.75, 0.12).legato(:touching)
     (crushed * amp * gain).filter(:highpass, cutoff: 90, quality: 0.7).softclip(0.7, 0.98)
   end
 

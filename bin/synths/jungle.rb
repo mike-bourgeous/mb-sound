@@ -183,7 +183,7 @@ module MB::Sound
   def self.jungle_sub_voice(midi, level: 0.3, glide: 0.05, release: 0.12)
     sub = synth(midi, voices: 1) { |v|
       p = v.hz.glide(glide, legato: true)
-      (p.sine.free + p.transpose(12).sine.free * 0.15) * v.env(0.006, 0.2, 0.85, release, gm: false).legato
+      (p.sine.free + p.transpose(12).sine.free * 0.15) * v.env(0.006, 0.2, 0.85, release, gm: false).legato(:touching)
     }
     level ? sub * level : sub
   end
@@ -196,7 +196,7 @@ module MB::Sound
       saws = p.unison(2, detune: detune, phase: 0.0) { |c, _i| c.saw.free }
       breath = 1.bar.hz.transpose(-12).lfo.at(low..high)
       body = saws.lp4(breath, resonance: 0.2)
-      (body * 0.9 + p.sine.free * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato
+      (body * 0.9 + p.sine.free * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato(:touching)
     }.softclip(0.5, 0.95)
     level ? reese * level : reese
   end

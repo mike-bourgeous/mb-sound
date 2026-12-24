@@ -417,7 +417,7 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       press('x', 0.3)
       press('x', 0.8) # an autorepeat
       kb.tick(5)
-      expect(out.log).to eq([[:on, 48, 96, 0, 0.0], [:on, 50, 96, 0, 0.3], [:off, 48, 0, 0.3]])
+      expect(out.log).to eq([[:on, 48, 96, 0, 0.0], [:on, 50, 96, 0, 0.3], [:off, 48, 0, 0.301]])
       expect(out.sounding).to eq([50])
       kb.all_off(6.0)
       expect(out.sounding).to be_empty

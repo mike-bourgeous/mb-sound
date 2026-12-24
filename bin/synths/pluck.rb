@@ -323,7 +323,7 @@ module MB::Sound
       attack = mix.is_a?(Numeric) ? 1 + mix : mix + 1
     end
     env = pluck_output_env(v, release: release, attack: attack, attack_shape: attack_shape, delay: mix, period: period)
-    env = env.legato if hammer || glide > 0
+    env = env.legato(hammer ? :touching : true) if hammer || glide > 0
 
     # Makeup gain to the level of the other synth scripts (a plucked string
     # spends most of its time decaying)

@@ -107,7 +107,8 @@ module MB
       # notes") and it starts at the very time the last note ended (one note
       # handing over to the next, as clips' and files' notes written end to
       # end do): it is legato too.  The default, +legato: :overlap+, makes
-      # only overlapping notes legato.  Pass +mono: false+ for one
+      # only overlapping notes legato (MIDI::Touching, which tells the two
+      # apart by their times, whichever event comes first).  Pass +mono: false+ for one
       # polyphonic voice (stealing with a spare).
       #
       # Event routing:
@@ -660,6 +661,7 @@ module MB
           events = @input.events(@read_to, to)
           @read_to = to
           events = merge_injected(events, to) if @injected
+          events = Touching.ends_first(events, method(:mono_held), &:time) if @mono && events.length > 1
 
           gen = @stream.generation
           if @resumes && gen != @resume_generation
@@ -1167,6 +1169,11 @@ module MB
           voice.on_seq = next_seq
           event = entry.time == time ? entry : entry.at(time)
           send_to(voice, legato ? event.with(legato: true) : event)
+        end
+
+        # How many note-ons of +key+ ([channel, note]) the mono lane holds.
+        def mono_held(key)
+          @stack.count { |x| x.channel == key[0] && x.note == key[1] }
         end
 
         # The held note that sounds in mono mode, by #priority (the newest

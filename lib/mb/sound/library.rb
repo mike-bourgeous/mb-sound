@@ -51,7 +51,12 @@ module MB
       # it (`clip :walk, seq(A2, C3, key: :a).n8.loop`), and a seq without
       # key: is written in the key where the shelf is read, in older files
       # too (no special case: "Use consistent behavior").
-      FORMAT = 5
+      # Format 8 (GraphIO::FORMATS :touching_strikes; 6 and 7 are other
+      # branches'): an envelope's `.legato` strikes on a note that only
+      # touches the last; older files' `.legato` and `acid_env` load as
+      # `.legato(:touching)`, and statements copied out of them gain it
+      # (FileLoader.upgrade).
+      FORMAT = 8
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

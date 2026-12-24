@@ -272,8 +272,8 @@ module MB::Sound
       build: ->(v, k) {
         f = v.hz.glide(k[:glide], legato: true)
         osc = f.saw + f.transpose(0.09).saw + f.transpose(-12).square * 0.6
-        cut = k[:cutoff] * 2 ** ((v.number - 60) / 24.0 + k[:fenv] * v.env(0.003, k[:fdecay], 0.15, 0.2, gm: false).legato)
-        (osc * 0.35).lp4(cut.aclip(20, 18000), resonance: k[:reso]) * v.env(0.003, 0.4, 0.8, 0.15, gm: false).legato
+        cut = k[:cutoff] * 2 ** ((v.number - 60) / 24.0 + k[:fenv] * v.env(0.003, k[:fdecay], 0.15, 0.2, gm: false).legato(:touching))
+        (osc * 0.35).lp4(cut.aclip(20, 18000), resonance: k[:reso]) * v.env(0.003, 0.4, 0.8, 0.15, gm: false).legato(:touching)
       },
     },
 

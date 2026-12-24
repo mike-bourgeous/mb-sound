@@ -59,8 +59,9 @@ module MB
         # sampler instruments without `ends:` gain `ends: :sample` before
         # format 3 (see GraphIO::Loader#old_ends_arguments), SoundFont
         # instruments without `dc:` gain `dc: :keep` before format 4 (see
-        # GraphIO::Loader#old_dc_arguments), and a `library N` line names
-        # the current format.  Text without changes to make
+        # GraphIO::Loader#old_dc_arguments), legato envelopes hold through
+        # touching notes before format 8 (GraphIO::Loader#old_legato), and a
+        # `library N` line names the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
           return text if version >= Library::FORMAT
@@ -86,6 +87,9 @@ module MB
               end
               if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
                 inserts << (n.closing_loc ? [n.closing_loc.start_offset, ', dc: :keep'] : [n.arguments.location.end_offset, ', dc: :keep'])
+              end
+              if version < 8 && (at = old_legato_call(n, args, kw))
+                inserts << at
               end
             end
             stack.concat(n.compact_child_nodes)
@@ -120,7 +124,22 @@ module MB
         def self.old_dc_call?(n, args, kw)
           n.receiver.nil? && %i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?)
         end
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?
+
+        # Where Prism call +n+ makes an envelope legato by the rule before
+        # format 8 (GraphIO::Loader#old_legato), [the offset, the text to
+        # insert there] that keeps it, else nil.  (A clip's `legato` takes a
+        # number.)
+        def self.old_legato_call(n, args, kw)
+          return nil if n.receiver.nil?
+          if n.name == :legato && args.empty?
+            n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)']
+          elsif n.name == :legato && args.length == 1 && args[0].is_a?(Prism::TrueNode)
+            [n.location.end_offset, '.legato(:touching)']
+          elsif n.name == :acid_env || (GraphIO::Loader::ENV_CALLS.include?(n.name) && kw&.elements&.any? { |e| e.respond_to?(:key) && e.key.slice == 'legato:' && e.value.is_a?(Prism::TrueNode) })
+            [n.location.end_offset, '.legato(:touching)']
+          end
+        end
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_call
 
         # The entries of the library file at +path+ on +shelf+ (an Array);
         # its `pin` lines (Library::Pins) are added to +pins+ if given.
@@ -158,6 +177,8 @@ module MB
               @old_ends = version < 3
               # (format 3 SoundFont instruments kept their samples' DC)
               @old_dc = version < 4
+              # (format 7 legato envelopes held through touching notes)
+              @old_legato = version < 8
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

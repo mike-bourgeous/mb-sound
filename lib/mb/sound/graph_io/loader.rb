@@ -712,6 +712,7 @@ module MB
               @old_ends = !GraphIO.since?(version, :voice_ends)
               @old_dc = !GraphIO.since?(version, :sf2_dc)
               @old_release = !GraphIO.since?(version, :sample_release)
+              @old_legato = !GraphIO.since?(version, :touching_strikes)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -748,6 +749,11 @@ module MB
               name, value = args
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
+              if @old_legato && kwargs[:range] == [false, true] && old_legato_path?(name)
+                value = :touching if value == true
+                kwargs = kwargs.merge(range: MIDI::Touching::MODES)
+                kwargs[:written] = :touching if kwargs[:written] == true
+              end
               raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value) || (kwargs[:range].is_a?(Array) && kwargs[:range].include?(value))
               keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : []) + (@document.kind == :set ? Document::SET_KNOB_KEYS : [])
               unknown = kwargs.keys - keys
@@ -1467,6 +1473,7 @@ module MB
             args, kwargs = call_args(st, scope)
             name = @old_tempo && st.name == :bpm ? :tempo : st.name # (format 9: a scene's tempo is a change)
             check_limits(st, MB::Sound, name, args, kwargs)
+            args = [args[0], :touching] if @old_legato && name == :turn && args[1] == true && old_legato_path?(args[0])
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
             if @old_routes || @old_words
@@ -1777,6 +1784,7 @@ module MB
           kwargs = old_ends_arguments(receiver, name, args, kwargs) if @old_ends
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
+          args, kwargs = old_legato_arguments(receiver, name, args, kwargs) if @old_legato
           kwargs = old_mix_arguments(receiver, name, kwargs) if @legacy_paths
           # (before format 38 `lp4(800, quality: 4)` was saved with its cell's
           # resonance: beside it, the same setting twice, which lp4 refuses)
@@ -1806,6 +1814,7 @@ module MB
           rescue StandardError => e
             raise error(node, "#{name} raised #{e.class}: #{e.message}")
           end
+          result = result.legato(:touching) if @old_legato && name == :acid_env && result.is_a?(MB::Sound::Envelope)
           check_result(node, result) if receiver.is_a?(Numeric) || result.is_a?(Integer)
           # (before format 12 a scale without a root was the session key's
           # root when loaded, a fixed scale; gen-ux-1)
@@ -1868,6 +1877,36 @@ module MB
           return kwargs unless name == :instrument && receiver.is_a?(Sample) && !kwargs.key?(:one_shot) && !kwargs.key?(:release)
           kwargs.merge(one_shot: true)
         end
+
+        # Arguments for a call making an envelope legato in a document older
+        # than format 48, when that held through touching notes as through
+        # overlapping ones: `:touching`, which does now (so it plays as it
+        # did, and saves again with it).  (#acid_env, legato without a word
+        # for it, gets it after the call.)
+        def old_legato_arguments(receiver, name, args, kwargs)
+          if name == :legato && receiver.is_a?(MB::Sound::Envelope)
+            args = [:touching] if args.empty? || args == [true]
+          elsif kwargs[:legato] == true && ENV_CALLS.include?(name)
+            kwargs = kwargs.merge(legato: :touching)
+          elsif name == :with && receiver.is_a?(MB::Sound::Library::Entry)
+            kwargs = old_legato_with(kwargs)
+          end
+          [args, kwargs]
+        end
+
+        # A library sound's `with` settings, each envelope's `legato: true` as
+        # #old_legato_arguments has it.
+        def old_legato_with(settings, at = nil)
+          settings.to_h { |k, v|
+            path = at ? "#{at}/#{k}" : k.to_s
+            [k, v.is_a?(Hash) ? old_legato_with(v, path) : v == true && old_legato_path?(path) ? :touching : v]
+          }
+        end
+
+        # Whether knob path +path+ is an envelope's legato: not a glide's,
+        # whose true was always the overlapping notes, nor a synth's.
+        def old_legato_path?(path) = path.to_s.match?(%r{/legato\z}) && !path.to_s.match?(%r{(\A|/)(glide|synth)(\[\d+\])?/legato\z})
+        ENV_CALLS = %i[env amp_env fm_env filter_env adsr].freeze
 
         # Arguments for call +name+ of +receiver+ where a set saved before
         # filter-type-save-1 (2026-12-23) printed them wrong: a number of the

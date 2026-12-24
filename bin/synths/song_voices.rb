@@ -97,7 +97,7 @@ module MB::Sound
     # wheel from any MIDI source it is given)
     notes = Notes.new(midi)
     syn = synth(notes, voices: 1, seed: seed, legato: legato) { |v|
-      (v.hz.glide(glide, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+      (v.hz.glide(glide, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
     }
     wheel = notes.cc(1, default: 64, name: 'Reese cutoff')
     cut = cutoff * 2 ** (sweep * wheel)

@@ -325,7 +325,10 @@ module MB
       about <<~TEXT
         Envelopes land exactly on their targets at whole samples; curves
         are signed dB (+60 falls like a 60 dB exponential).  Without a gate
-        they are one-shots.  `tween(values, step)` moves through keyframes
+        they are one-shots.  On notes, each one strikes; with `.legato`,
+        notes that overlap the last or are slid (`~`) go on without an
+        attack, as on a 303, and with `.legato(:touching)` so do notes
+        written end to end.  `tween(values, step)` moves through keyframes
         once, with `step` between each two (not the whole length), and
         holds the last: `tween([300.hz, 3000.hz], 2.bars)` rises over two
         bars and stays open; `tween([100.hz, 5000.hz, 100.hz], 2.bars)`
@@ -350,6 +353,9 @@ module MB
       note :envelopes, :curves
       example 'a plucked note' do
         bg :try, 220.hz.saw.at(-12.db).lp4(300 + env([[3000, 0.002], [0, 0.4, 40]])) * env([[1, 0.002], [0, 0.8, 60]])
+      end
+      example 'a line where only the slid note has no attack' do
+        bg :try, seq(D2, D2, ~F2, A1).n8.loop.synth(voices: 1) { |v| v.hz.glide(60.ms, legato: true).saw.at(-10.db).lp4(900) * v.env(0.002, 0.3, 0, 0.02).legato }.until(2.bars)
       end
       example 'a filter that opens over a bar and stays open (a one-shot tween)' do
         bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
