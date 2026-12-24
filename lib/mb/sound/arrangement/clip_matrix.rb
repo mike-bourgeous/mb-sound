@@ -133,7 +133,7 @@ module MB
             $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal to edit"
           end
           label = "tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}"
-          unless @session.playing_after_queue?(name)
+          unless clip_playing?(name)
             # A stopped track (clip-editor-2; the maintainer's pick,
             # 2026-12-12: "Set + arm"): the version becomes the clip it
             # plays when launched (bg :bass, a scene's :on), without

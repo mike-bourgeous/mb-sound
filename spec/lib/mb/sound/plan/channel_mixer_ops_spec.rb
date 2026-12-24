@@ -209,10 +209,9 @@ RSpec.describe(MB::Sound::GraphNode::ChannelMixer, 'plan ops') do
       end
     end
 
-    # The straight-line stereo laws: PanLaws.linear_stereo builds the
-    # same steps from plan Values (clips, products, sums), no PanGain
+    # (Op::PanGain a cell of the law's matrix)
     {
-      constant_power: 2, balance_0db: 0, balance_3db: 0, balance_6db: 0, add_channels: 0,
+      constant_power: 2, balance_0db: 2, balance_3db: 2, balance_6db: 2, add_channels: 4,
     }.each do |law, pan_gains|
       it "matches a moving #{law} balance, positions beyond -1..1 included, also in check mode" do
         r = plan_compare(check: :raise) { |_c|
@@ -222,7 +221,6 @@ RSpec.describe(MB::Sound::GraphNode::ChannelMixer, 'plan ops') do
         }
         ops = mixer_region(r).program.ops
         expect(ops.count { |op| op.is_a?(MB::Sound::Plan::Op::PanGain) }).to eq(pan_gains)
-        expect(ops.count { |op| op.is_a?(MB::Sound::Plan::Op::Clip) }).to eq(3) if pan_gains == 0
       end
     end
 
@@ -297,6 +295,37 @@ RSpec.describe(MB::Sound::GraphNode::ChannelMixer, 'plan ops') do
       expect(a.length).to be > 5000
       expect(a).to eq(b)
       expect(a).to eq(c)
+    end
+  end
+
+  # (GraphNode::Held: the double, not its float32 sample; planned in C, in
+  # the Ruby mirror, and unplanned: plan_compare holds the three together)
+  describe 'a setting at rest in a knob or Constant' do
+    laws = MB::Sound::GraphNode::ChannelMixer::PanLaws
+    pair = -> { MB::Sound.stereo(110.hz.saw.at(0.4), 331.hz.triangle.at(0.3)) }
+    mixes = {
+      **laws::LAWS.to_h { |law| ["pan #{law}", ->(x) { 110.hz.saw.at(0.4).pan(x, law: law) }] },
+      **laws::STEREO_LAWS.to_h { |law| ["balance #{law}", ->(x) { pair.().balance(x, law: law) }] },
+      'width' => ->(x) { pair.().width(x) },
+      'a matrix entry' => ->(x) { pair.().matrix([[0.3, x], [x, 1]]) },
+      'place' => ->(x) { 110.hz.saw.at(0.4).place(x: x, y: 0.3) },
+    }.freeze
+    knob = ->(x) { MB::Sound::GraphNode::Knob.new(:mixer_rest, (-2.0..2.0).at(x)) }
+
+    mixes.each do |what, mix|
+      it "plays bit for bit as the number: #{what}" do
+        # (one that moves too: the same steps in C, Ruby, and Numo)
+        [0.3, -0.7123, 1.0, 0.0].product([:to_f.to_proc, :constant.to_proc, knob]).group_by(&:first).each do |x, forms|
+          number, *held = forms.map { |_, form|
+            plan_compare(tolerance: nil) { |_c| l, r = mix.(form.(x)).to_a; l + r * 0.5 }.outputs
+          }
+          held.each { |o| o.each { |how, blocks| expect(blocks.compact).to eq(number[how].compact), "#{x}, #{how}" } }
+        end
+      end
+
+      it "moves alike planned and unplanned: #{what}" do
+        plan_compare { |_c| l, r = mix.(3.hz.lfo.at(-1.2..1.2)).to_a; l + r * 0.5 }
+      end
     end
   end
 end

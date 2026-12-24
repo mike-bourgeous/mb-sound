@@ -2,8 +2,8 @@ module MB
   module Sound
     module GraphNode
       # Stereo delay effects that take the whole input at once (not run per
-      # channel; see ChannelDispatch::EXCLUDED): #ping_pong, #dual_delay,
-      # and #haas.
+      # channel; see ChannelDispatch::EXCLUDED): #delay (one section of
+      # settings for every channel), #ping_pong, #dual_delay, and #haas.
       # Included in GraphNode and Channels.
       module StereoDelayMethods
         # Where #ping_pong sends its input (see #ping_pong).
@@ -15,6 +15,110 @@ module MB
         # The quality of the loop cuts (#dual_delay, #ping_pong): 2-pole
         # Butterworth highpass and lowpass.
         CUT_QUALITY = Math.sqrt(0.5)
+
+        # A delay line (Filter::Delay) of +time+ with feedback, smoothing, and
+        # inserts.  +time+ is a number of seconds, any length (`5.samples`,
+        # `250.ms`, `0.01.seconds`), a musical length that follows the tempo
+        # (`3.n16`, `1.n8.dotted`), or a graph node giving the time every sample
+        # (seconds, or samples with `node.samples`; musical-time nodes like
+        # `2.bars.lfo.square.at(3.n16..5.n16)` follow the tempo).  The time
+        # keeps its unit when the sample rate changes: inside #oversample,
+        # `5.samples` stays 5 samples at the oversampled rate and `0.01` stays
+        # 10 ms.  Buffers for musical lengths are sized for tempos down to
+        # Sequence::TempoNode::SLOWEST_BPM; +:max_delay+ (any length) sizes the
+        # initial buffer otherwise (buffers grow as needed).
+        #
+        # +:smooth+ glides delay time changes (including tempo changes) like
+        # a tape delay: true (the default), a rate in seconds per second, or
+        # a Filter (see the +:smoothing+ parameter of
+        # MB::Sound::Filter::Delay#initialize); pass `smooth: false` to jump
+        # instead.  (+:smoothing+ is accepted too.)
+        #
+        # +:seconds+ (the old spelling of +time+) is deprecated: it warns
+        # once per call site (graph documents still load it silently).
+        #
+        # The +:feedback+ gain and the +:wet+ and +:dry+ levels may be numbers
+        # or graph nodes (e.g. an LFO or a MIDI CC), read every sample.
+        # +:mix+ (0..1, a number or node) crossfades dry and wet at equal
+        # power: dry * sqrt(1 - mix), wet * sqrt(mix), times +:dry+ (then
+        # 1 by default) and +:wet+ (delays-2, the maintainer's "Equal power",
+        # 2026-10-30; ping_pong and tape_echo mix the same way).
+        #
+        # +:interpolation+ chooses how fractional and moving delays are read:
+        # :sinc (the default; band-limited, so sweeping delays don't dull
+        # high frequencies or alias), :cubic, or :linear (cheapest, and the
+        # lo-fi sound of older delays).  See MB::Sound::DelayLine.
+        #
+        # When the input ends, the delay rings out: its last echo plays, and
+        # with feedback the repeats go on until they fall below -90 dB (see
+        # MB::Sound::QuietRun#advance); then the delay ends.  Pass `ring_out: false`
+        # to end with the input instead (e.g. inside a structure with its own
+        # tail handling, like Reverb's extra_time).
+        #
+        # Examples (bin/sound.rb):
+        #     sig.delay(0.25, feedback: -6.db, dry: 1)           # seconds
+        #     sig.delay(250.ms, feedback: -6.db, dry: 1)         # the same
+        #     sig.delay(1.n8.dotted, feedback: -6.db, dry: 1)    # follows the tempo
+        #     sig.delay(96.samples)                              # samples at the running rate
+        #     sig.delay(lfo.at(10..20).samples)                  # a node in samples
+        #     sig.delay(0.3, feedback: 0.2.hz.lfo.at(0.2..0.8), dry: 1)  # swelling repeats
+        #
+        # This can be used for spectral distortion:
+        #
+        #     graph = (60.hz * 0.5.hz.saw.at(1..0).with_phase(-0.5))
+        #       .proc { |v| MB::Sound.real_fft(v) }
+        #       .delay(3208.4.samples, feedback: 0.9, dry: 1, wet: 1)
+        #       .proc { |v| MB::Sound.real_ifft(MB::M.shl(v, 0)) }
+        #
+        # With a block, the feedback runs through the block's nodes (an
+        # insert, e.g. a tape echo's tone filter and saturation) in a
+        # FeedbackLoop: the block gets the delayed signal and returns what the
+        # loop outputs and feeds back (times +:feedback+), one sample at a
+        # time, so inserts work at any delay length and block size.  The
+        # delay absorbs the insert's latency (an antialiased shaper's half
+        # sample, a lowpass's group delay), so repeats stay exactly +time+
+        # apart.  The output is +:wet+ times the loop plus +:dry+ times the
+        # input.  See GraphNode#feedback for what the block may contain.
+        #
+        #     sig.delay(0.3, feedback: 0.7, dry: 1) { |fb| fb.filter(:lowpass, cutoff: 3000).softclip(0.5, 1) }   # tape echo
+        #     sig.delay(lfo.at(1..5).ms, feedback: -0.8, dry: 1) { |fb| fb.softclip }                               # flanger
+        #
+        # Insert pipelines: when the block calls the builders on its argument
+        # (see InsertPipeline), `d.fb { |fb| ... }` processes only the
+        # recirculated signal (in the loop: the first echo is clean, every
+        # later repeat is processed once more), and `d.wet { |wet| ... }`
+        # processes every echo on its way out without feeding it back
+        # (outside the loop).  Either may be left out.
+        #
+        #     sig.delay(0.3, feedback: 0.7, dry: 1) { |d|
+        #       d.fb { |fb| fb.filter(3000.hz.lowpass).softclip }    # repeats get darker and dirtier
+        #       d.wet { |wet| wet.filter(5000.hz.lowpass) }          # every echo, once
+        #     }
+        #
+        # With d.fb the echoes come from a second delay line outside the
+        # loop (the loop's own delay reads early by the insert's latency),
+        # so pipeline delays cost about one more delay.
+        def delay(time = nil, seconds: nil, smooth: nil, smoothing: nil, max_delay: 1.0, feedback: false, dry: nil, wet: 1, mix: nil, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, ring_out: true, &insert)
+          time = DelayMethods.seconds_keyword(time, seconds)
+          DelayMethods.check_plain_time(time)
+          options = {
+            smooth: DelayMethods.smooth_keyword(smooth, smoothing, true), max_delay: max_delay, feedback: feedback,
+            dry: dry, wet: wet, mix: mix, interpolation: interpolation, ring_out: ring_out
+          }
+          # (a plain delay is one node a channel, which declares its own
+          # settings: Filter::Delay)
+          count = ChannelDispatch.channel_count(self, [time], options, :delay)
+          one = count == 1 && !is_a?(Channels) && channel_count == 1
+          cells = nil
+          if insert || !mix.nil? || ChannelDispatch.per_channel?(feedback) || DelayMethods.feedback?(feedback)
+            cells = DelaySettings::Section.new(DelaySettings, :delay, self)
+            time, options = DelaySettings.live(cells, time, options, insert: !insert.nil?) if cells.live?
+          end
+
+          make = ->(channel, t, o) { DelayMethods.build(channel, t, cells: cells, settings: cells.nil?, **o, &insert) }
+          out = one ? make.(self, time, options) : ChannelDispatch.each_channel(self, :delay, [time], options, count) { |channel, (t), o| make.(channel, t, o) }
+          cells ? cells.built(out) : out
+        end
 
         # A ping-pong delay: echoes alternate left and right
         # (GraphNode::DelayNetwork).  Two lines feed each other: echoes
@@ -60,6 +164,12 @@ module MB
 
           l, r = StereoDelayMethods.sides(self, 'ping_pong')
           smoothing = DelayMethods.smooth_keyword(smooth, nil, true)
+          room = DelayMethods.room([time], 0.5)
+          cells = EffectSection.new(PingPongSettings, :ping_pong, self)
+          time = cells.live_time(:time, time)
+          feedback = cells.live(:feedback, feedback)
+          dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
+          spread = cells.live(:spread, spread)
           cuts = StereoDelayMethods.cut_filters(low_cut, high_cut, l.sample_rate, 'ping_pong')
 
           if input == :stereo && !l.equal?(r)
@@ -76,13 +186,14 @@ module MB
             taps: [[0, time], [1, time]],
             gains: [[nil, feedback], [feedback, nil]],
             filters: cuts && [cuts, cuts.map(&:dup)],
-            smoothing: smoothing, interpolation: interpolation, initial_buffer: 0.5
+            smoothing: smoothing, interpolation: interpolation, initial_buffer: room
           )
+          StereoDelayMethods.hand_network(cells, net, low_cut, high_cut, interpolation)
 
           echoes = Channels.new(net.taps)
           echoes = echoes.width(spread) unless spread.is_a?(Numeric) && spread == 1
 
-          StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: dry, wet: wet, mix: mix)
+          cells.built(StereoDelayMethods.wet_dry([l, r], echoes.outputs, dry: dry, wet: wet, mix: mix, cells: cells))
         end
         alias pingpong ping_pong
 
@@ -142,8 +253,13 @@ module MB
           DelayMethods.check_plain_time(left)
           DelayMethods.check_plain_time(right)
 
-          fbs = StereoDelayMethods.per_side(feedback, :feedback)
-          levels = StereoDelayMethods.per_side(level, :level)
+          room = DelayMethods.room([left, right], 0.5)
+          cells = EffectSection.new(DualDelaySettings, :dual_delay, self)
+          left = cells.live_time(:left, left)
+          right = cells.live_time(:right, right)
+          fbs = StereoDelayMethods.per_side(cells.live_side(:feedback, feedback), :feedback)
+          levels = StereoDelayMethods.per_side(cells.live_side(:level, level), :level)
+          dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
           lows = StereoDelayMethods.per_side(low_cut, :low_cut)
           highs = StereoDelayMethods.per_side(high_cut, :high_cut)
 
@@ -157,11 +273,12 @@ module MB
             taps: [[0, left], [1, right]],
             gains: [[fbs[0], nil], [nil, fbs[1]]],
             filters: filters,
-            smoothing: smoothing, interpolation: interpolation, initial_buffer: 0.5
+            smoothing: smoothing, interpolation: interpolation, initial_buffer: room
           )
+          StereoDelayMethods.hand_network(cells, net, low_cut, high_cut, interpolation)
 
-          wet_sides = StereoDelayMethods.pan_echoes(net.taps, levels, pan, pan_law)
-          StereoDelayMethods.wet_dry([l, r], wet_sides, dry: dry, wet: wet, mix: mix, law: mix_law)
+          wet_sides = StereoDelayMethods.pan_echoes(net.taps, levels, pan, pan_law, cells: cells)
+          cells.built(StereoDelayMethods.wet_dry([l, r], wet_sides, dry: dry, wet: wet, mix: mix, law: mix_law, cells: cells))
         end
         alias stereo_delay dual_delay
 
@@ -182,19 +299,20 @@ module MB
           raise ArgumentError, "haas side: is :left or :right (got #{side.inspect})" unless HAAS_SIDES.include?(side)
           DelayMethods.check_plain_time(time)
 
+          cells = EffectSection.new(HaasSettings, :haas, self)
+          delay = cells.live_time(:time, time)
+          level = level.is_a?(Numeric) && level == 1 ? cells.live(:level, 1.0) : cells.live(:level, level)
+          cells.off(:side, 'the other side would start a delay line of its own')
+
           l, r = StereoDelayMethods.sides(self, 'haas')
           # (the undelayed side reads through its own branch, since a mono
           # input feeds both sides)
-          if side == :right
-            r = r.delay(time)
-            r = r * level unless level.is_a?(Numeric) && level == 1
-            l = l.get_sampler
-          else
-            l = l.delay(time)
-            l = l * level unless level.is_a?(Numeric) && level == 1
-            r = r.get_sampler
-          end
-          Channels.new([l, r])
+          late = ->(x) {
+            x = DelayMethods.build(x, delay)
+            level.is_a?(Numeric) && level == 1 ? x : x * level
+          }
+          l, r = side == :right ? [l.get_sampler, late.(r)] : [late.(l), r.get_sampler]
+          cells.built(Channels.new([l, r]))
         end
 
         # A tape echo (GraphNode::TapeEcho): repeats run through a tape sim each
@@ -247,8 +365,8 @@ module MB
         # with +dry+/+wet+ levels and an optional +mix+ crossfade (see
         # #ping_pong and DelayMethods.mix_levels).  The sums ring on after
         # the dry signal ends.
-        def self.wet_dry(dry_sides, wet_sides, dry:, wet:, mix:, law: :power)
-          dg, wg = DelayMethods.mix_levels(dry, wet, mix, law: law)
+        def self.wet_dry(dry_sides, wet_sides, dry:, wet:, mix:, law: :power, cells: nil)
+          dg, wg = DelayMethods.mix_levels(dry, wet, mix, law: law, cells: cells)
 
           outs = dry_sides.zip(wet_sides).map { |d, w|
             dd = Chorus.scale(d, dg)
@@ -262,6 +380,32 @@ module MB
             end
           }
           Channels.new(outs)
+        end
+
+        # [dry, wet, mix] with the ones that set the balance live in +cells+:
+        # mix where it is given, else the two levels.
+        def self.live_levels(cells, dry, wet, mix)
+          if mix.nil?
+            cells.off(:mix, 'without mix: the levels are dry: and wet:')
+            return [cells.live(:dry, dry), cells.live(:wet, wet), nil]
+          end
+          %i[dry wet].each { |n| cells.off(n, 'mix: sets the balance: turn that') }
+          mix = mix.to_f.clamp(0.0, 1.0) if mix.is_a?(Numeric) && mix.real? && cells.live?
+          [dry, wet, cells.live(:mix, mix)]
+        end
+
+        # Hands delay network +net+'s loop cuts (given as +low_cut+ and
+        # +high_cut+) and its interpolation to +cells+.
+        def self.hand_network(cells, net, low_cut, high_cut, interpolation)
+          return unless cells.live?
+          { low_cut: [low_cut, :highpass], high_cut: [high_cut, :lowpass] }.each do |name, (hz, type)|
+            next cells.off(name, "without #{name}: there is no filter in the loop: write one to turn it") if hz.nil?
+            next cells.off(name, 'each side has its own in the code') if hz.is_a?(Array)
+            hz = hz.frequency if hz.respond_to?(:frequency)
+            list = net.filters.flatten.select { |f| f.filter_type == type }
+            cells.hand(name, hz) { |v| net.retune(list, v) }
+          end
+          cells.hand(:interpolation, interpolation) { |m| net.interpolation = m }
         end
 
         # [left, right] of a #dual_delay option: one value for both sides
@@ -297,10 +441,10 @@ module MB
         # echo on both channels of a stereo law's matrix).  Number positions
         # make one ChannelMixer::Matrix reading both taps (none for hard
         # left and right at level 1), node positions a Balance per echo.
-        def self.pan_echoes(taps, levels, pan, law)
+        def self.pan_echoes(taps, levels, pan, law, cells: nil)
           if pan.all? { |p| p.is_a?(Numeric) }
             echoes = taps
-            if levels.all? { |v| v.is_a?(Numeric) }
+            if levels.all? { |v| v.is_a?(Numeric) || v.is_a?(BuilderSection::Setting) }
               gains = levels
             else
               echoes = taps.each_with_index.map { |tap, t| Chorus.scale(tap, levels[t]) || tap * 0 }
@@ -308,7 +452,11 @@ module MB
             end
             cols = pan.each_with_index.map { |p, t|
               m = ChannelMixer::PanLaws.stereo(law, p.to_f)
-              [(m[0][0] + m[0][1]) * gains[t], (m[1][0] + m[1][1]) * gains[t]]
+              [m[0][0] + m[0][1], m[1][0] + m[1][1]].map { |g|
+                next g * gains[t] if gains[t].is_a?(Numeric)
+                # (a live level: each number of the matrix worked out from it)
+                g == 0 ? 0 : cells.derive(gains[t]) { |v| v * g }
+              }
             }
             matrix = [[cols[0][0], cols[1][0]], [cols[0][1], cols[1][1]]]
             return echoes if matrix == [[1, 0], [0, 1]]

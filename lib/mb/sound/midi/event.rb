@@ -95,7 +95,7 @@ module MB
       #     Event.parse("\x90\x3c\x40")          # note_on C4 (60), velocity 64/127
       #     Event.note_on(60, 0.5, channel: 9)   # normalized velocity
       #     Event.bend(-1.0).bend_semitones      # => -2.0
-      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint, :reverse, :param)
+      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint, :reverse, :param, :live)
         # The pitch bend range in semitones when nothing else sets it.
         DEFAULT_BEND_RANGE = 2
 
@@ -124,15 +124,17 @@ module MB
         # (0xf1 to 0xf6; sysex and realtime messages are handled separately).
         SYSTEM_DATA_BYTES = { 0xf1 => 1, 0xf2 => 2, 0xf3 => 1, 0xf6 => 0 }.freeze
 
+        # (+live+: true for what a track's keys play beside its clip,
+        # Session::Hands::Port)
         def initialize(type:, time: 0r, channel: nil, note: nil, value: nil, velocity: nil, raw: nil, bytes: nil, bend_range: nil, legato: false, pitch: nil, flam: nil, length_hint: nil,
-                       reverse: nil, param: nil)
+                       reverse: nil, param: nil, live: nil)
           bytes = bytes.pack('C*') if bytes.is_a?(Array)
           bytes = bytes.b.freeze if bytes && !(bytes.frozen? && bytes.encoding == Encoding::BINARY)
           super(
             type: type, channel: channel, note: note, value: value, velocity: velocity, raw: raw, bytes: bytes,
             time: time.to_r, bend_range: bend_range, legato: !!legato, pitch: pitch&.to_f,
             flam: flam == true ? true : flam&.to_f, length_hint: length_hint, reverse: reverse ? true : nil,
-            param: param
+            param: param, live: live
           )
         end
 

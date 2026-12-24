@@ -10,7 +10,8 @@ module MB
       #
       # The set is the state a set document declares: the Arrangement
       # (tracks, scenes, sections, the flow, the clip matrix, the demo
-      # document), the namespace (Names), knobs and knob snapshots, racks,
+      # document), the namespace (Names), knobs (those the tracks' sounds own
+      # with their Containers) and knob snapshots, racks,
       # markers, metadata, clocks, mutes, solos, and mute groups, buses,
       # routes, sends, and sidechain triggers, and the master chain.  The
       # tempo, meter, key, tuning, master gain, monitor trim, and takes stay.
@@ -23,9 +24,9 @@ module MB
         # Everything #clear_set takes out, by reference (see the module
         # comment): what SetSwap puts back.
         SetState = Data.define(
-          :arrangement, :names, :knobs, :snapshots, :racks, :markers, :metadata, :clocks,
+          :arrangement, :names, :knobs, :containers, :container_tracks, :snapshots, :racks, :markers, :metadata, :clocks,
           :muted, :soloed, :mute_groups,
-          :buses, :bus_defs, :routes, :trigger_routes, :trigger_shapes, :send_knobs,
+          :buses, :bus_defs, :routes, :trigger_routes, :trigger_shapes, :send_knobs, :dropped_sends,
           :master_block, :master_preset
         )
 
@@ -65,6 +66,7 @@ module MB
           result = true
           error = nil
           Session.with_context(session: self) do
+            arr.drop_keys # (a keyboard `design` moved: Arrangement::Keys)
             command(label) do
               reset_scheduler
               waiting = queued
@@ -182,11 +184,12 @@ module MB
         def set_state
           @render_lock.synchronize {
             SetState.new(
-              arrangement: arrangement, names: @names, knobs: @knobs, snapshots: @snapshots, racks: @racks,
+              arrangement: arrangement, names: @names, knobs: @knobs, containers: @containers, container_tracks: @container_tracks,
+              snapshots: @snapshots, racks: @racks,
               markers: @markers, metadata: @metadata, clocks: @clocks,
               muted: @muted, soloed: @soloed, mute_groups: @mute_groups,
               buses: @buses, bus_defs: @bus_defs, routes: @routes, trigger_routes: @trigger_routes,
-              trigger_shapes: @trigger_shapes, send_knobs: @send_knobs,
+              trigger_shapes: @trigger_shapes, send_knobs: @send_knobs, dropped_sends: @dropped_sends,
               master_block: @master_block, master_preset: @master_preset
             )
           }
@@ -216,10 +219,10 @@ module MB
         # A set with nothing in it (new objects every time).
         def empty_set_state
           SetState.new(
-            arrangement: Arrangement.new(self), names: Names.new, knobs: {}, snapshots: {}, racks: Racks.new(self),
+            arrangement: Arrangement.new(self), names: Names.new(self), knobs: {}, containers: {}, container_tracks: ::Set.new, snapshots: {}, racks: Racks.new(self),
             markers: nil, metadata: Meta::Store.new, clocks: {},
             muted: ::Set.new, soloed: ::Set.new, mute_groups: {},
-            buses: {}, bus_defs: {}, routes: {}, trigger_routes: false, trigger_shapes: {}, send_knobs: [],
+            buses: {}, bus_defs: {}, routes: {}, trigger_routes: false, trigger_shapes: {}, send_knobs: [], dropped_sends: {},
             master_block: nil, master_preset: nil
           )
         end
@@ -237,6 +240,8 @@ module MB
               @arrangement = state.arrangement
               @names = state.names
               @knobs = state.knobs
+              @containers = state.containers
+              @container_tracks = state.container_tracks
               @snapshots = state.snapshots
               @racks = state.racks
               @markers = state.markers
@@ -251,9 +256,11 @@ module MB
               @trigger_routes = state.trigger_routes
               @trigger_shapes = state.trigger_shapes
               @send_knobs = state.send_knobs
+              @dropped_sends = state.dropped_sends
               @bus_order = nil
             }
           }
+          sounds_changed!
           knobs_changed! # (the panel columns look again; Controls::Layer)
           return if @master_block.equal?(state.master_block) && @master_preset.equal?(state.master_preset)
 

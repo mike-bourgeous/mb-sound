@@ -98,8 +98,13 @@ module MB
             begin
               tracks.each do |name|
                 tr = @tracks[name] or next
+                cells = @session.container?(name)
+                sound = cells&.sound_state
                 c = rebuild_track(tr, point, fade, carry: true)
-                first ||= c&.time || resolve(tr.q || @quant, tr, point)
+                time = c&.time || resolve(tr.q || @quant, tr, point)
+                first ||= time
+                cells&.rebuilt!&.land(@session, time, after: c)
+                sound_change(name, sound)
                 entries << c
               end
               # (the tracks' copies too, armed monitors and cue copies, while the

@@ -34,7 +34,7 @@ RSpec.describe(MB::Sound::Session::Undo, 'subjects', :aggregate_failures) do
 
   it 'maps the subject Symbols, and anything else to a player name' do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), transport: MB::Sound::Sequence::Transport.new, realtime: false)
-    change = ->(kind, subject, data = {}) { Struct.new(:kind, :subject, :entry).new(kind, subject, Struct.new(:data).new(data)) }
+    change = ->(kind, subject, data = {}) { Struct.new(:kind, :subject, :entry, :knob).new(kind, subject, Struct.new(:data).new(data), nil) }
     sub = ->(c) { s.send(:snapshot_subject, c) }
     expect(sub.(change.(:master, :master))).to eq(MB::Sound::Session::Master::MasterSubject.new)
     expect(sub.(change.(:mute, :strip))).to eq(MB::Sound::Session::Strip::StripSubject.new)
@@ -42,8 +42,8 @@ RSpec.describe(MB::Sound::Session::Undo, 'subjects', :aggregate_failures) do
     expect(sub.(change.(:restore, :timeline))).to eq(MB::Sound::Session::Seeks::TimelineSubject.new)
     expect(sub.(change.(:tempo, :tempo))).to eq(MB::Sound::Session::TempoChanges::TempoSubject.new)
     expect(sub.(change.(:key, :key))).to eq(MB::Sound::Session::KeyChanges::KeySubject.new)
-    expect(sub.(change.(:turn, :cut))).to eq(MB::Sound::Session::Knobs::KnobSubject.new(:cut))
-    expect(sub.(change.(:restore, :cut, { knob: true }))).to eq(MB::Sound::Session::Knobs::KnobSubject.new(:cut))
+    expect(sub.(change.(:turn, :cut))).to eq(MB::Sound::Session::Knobs::KnobSubject.new(:cut, nil))
+    expect(sub.(change.(:restore, :cut, { knob: true }))).to eq(MB::Sound::Session::Knobs::KnobSubject.new(:cut, nil))
     expect(sub.(change.(:bus, :verb))).to eq(MB::Sound::Session::Buses::BusSubject.new(:verb))
     expect(sub.(change.(:send, :keys, { bus: :verb }))).to eq(MB::Sound::Session::Buses::SendSubject.new(:keys, :verb))
     expect(sub.(change.(:cue, :acid))).to eq(MB::Sound::Session::Cue::CueSubject.new(:acid))

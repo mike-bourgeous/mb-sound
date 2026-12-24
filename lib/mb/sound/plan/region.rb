@@ -100,6 +100,7 @@ module MB
           @params = nil
           @param_states = nil # (see #gather_params)
           @param_todo = nil
+          @settings_seen = nil # (Plan.settings_generation the program holds)
           @ended = nil
           @read = nil
           @want = nil
@@ -178,6 +179,9 @@ module MB
         def compile(start: true)
           return @program if @program
 
+          # (taken first: a setting changed while this compiles is written
+          # again before the next block)
+          @settings_seen = Plan.settings_generation
           b = Builder.new(method(:resolve))
           @non_tee = []
           @described = {}
@@ -464,6 +468,7 @@ module MB
             return :done
           end
           start_tones unless @started
+          refresh_settings unless @settings_seen == Plan.settings_generation
 
           # A feeder whose stream is over may start ending (returning nil)
           # in an order that depends on the graph: run this block unfused
@@ -542,6 +547,21 @@ module MB
 
           gathered
         end
+
+        # Takes the nodes' changed settings into the compiled program (see
+        # Plan.settings_changed!): the numbers its ops pass to C, and the
+        # knobs its params read (a reader bound to another).
+        def refresh_settings
+          @settings_seen = Plan.settings_generation
+          @program.refresh_settings
+          i = 0
+          while i < @param_ops.length
+            c = @param_ops[i].constant
+            @param_states[i] = c.plan_param_state if @param_states[i]
+            i += 1
+          end
+        end
+        private :refresh_settings
 
         # The result of a block #prepare finished (see there).
         attr_reader :result

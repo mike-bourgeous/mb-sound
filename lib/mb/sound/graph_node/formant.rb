@@ -103,6 +103,19 @@ module MB
         # The narrowest width (bandwidth scale), as in the kernel.
         MIN_WIDTH = 0.01
 
+        # Declared parameters (live knobs M5; GraphNode::Declared): its bands
+        # are its vowels', so it has none of a bank's per band.  Another voice
+        # or no normalization is another table, read from the next block on.
+        param :morph, -> { (0.0..1.0).at(0.0) }, role: :shape, description: 'Which vowel, across the list',
+          read: -> { @morph if @vowels.length > 1 }, write: ->(n) { read_morph(:morph, n) }
+        param :shift, -> { (-24.0..24.0).at(0.0) }, role: :pitch, description: 'Every formant moved, in semitones', read: -> { @shift }, write: ->(n) { read_morph(:shift, n) }
+        param :width, -> { (0.1..4.0).at(1.0) }, role: :tone, curve: :exp, description: 'Bandwidths scaled (below 1 is more resonant)',
+          read: -> { @width }, write: ->(n) { read_morph(:width, n) }
+        option :voice, -> { VOICES.keys }, role: :tone, description: 'Whose vowels',
+          read: -> { @voice if @vowels.any?(Symbol) }, write: ->(v) { @voice = v; refresh_tables }
+        option :normalize, [true, false], role: :level, description: 'Every vowel as loud as another', read: -> { @formant_normalize }, write: ->(on) { @formant_normalize = on; refresh_tables }
+        exempt :vowels, 'the list of vowels: data'
+
         # The vowels as given (Symbols or custom formant Arrays).
         attr_reader :vowels
 
@@ -130,20 +143,14 @@ module MB
           @vowels = vowels.freeze
           @voice = voice
           @formant_normalize = !!normalize
+          @table_rate = rate
           shift = shift.to_semitones if shift.is_a?(MB::Sound::Interval)
           morph = param(morph, 'morph')
           shift = param(shift, 'shift')
           width = param(width, 'width')
           raise ArgumentError, "Formant width must be positive (got #{width})" if width.is_a?(Float) && !(width > 0)
 
-          raw = vowels.map { |v| vowel_formants(v) }
-          @table = raw.map { |f| @formant_normalize ? normalized(f, rate) : f }.freeze
-
-          # The bank's morph tables: natural logs of each vowel's section
-          # frequencies, qualities, and linear gains
-          logs = @table.flat_map { |f| f.map { |hz, _, _| Math.log(hz) } } +
-                 @table.flat_map { |f| f.map { |hz, _, bw| Math.log(hz.to_f / bw) } } +
-                 @table.flat_map { |f| f.map { |_, db, _| db * DB_LOG } }
+          logs = tables
           bands = Array.new(SECTIONS) { { type: :bandpass, frequency: 1000.0 } } # (frequencies and widths from the tables)
 
           super(input, bands: bands, normalize: @formant_normalize ? :width_law : false, sample_rate: rate,
@@ -186,6 +193,40 @@ module MB
         end
 
         private
+
+        # Reads +node+ for the morph, shift, or width from the next block on.
+        def read_morph(name, node)
+          branch = node.get_sampler
+          instance_variable_set(:"@#{name}", branch)
+          @signals = []
+          @signal_index = {}.compare_by_identity
+          [@morph, @shift, @width].each { |v| keep_signal(v) if v.respond_to?(:sample) }
+          @signal_data = Array.new(@signals.length)
+          cfg = @config.to_a
+          cfg[6] = @signals.length
+          cfg[8, 6] = [@morph, @shift, @width].flat_map { |v| v.is_a?(Float) ? [-1.0, v] : [@signal_index.fetch(v).to_f, 0.0] }
+          @config = Numo::DFloat.cast(cfg).freeze
+          Plan.changed(self)
+        end
+
+        # The voice's vowels as the kernel reads them (natural logs of their
+        # frequencies, qualities, and gains), noted in #table.
+        def tables
+          raw = @vowels.map { |v| vowel_formants(v) }
+          @table = raw.map { |f| @formant_normalize ? normalized(f, @table_rate) : f }.freeze
+          @table.flat_map { |f| f.map { |hz, _, _| Math.log(hz) } } +
+            @table.flat_map { |f| f.map { |hz, _, bw| Math.log(hz.to_f / bw) } } +
+            @table.flat_map { |f| f.map { |_, db, _| db * DB_LOG } }
+        end
+
+        def refresh_tables
+          logs = tables
+          cfg = @config.to_a
+          cfg[4] = NORMALIZE_MODES.fetch(@formant_normalize ? :width_law : false)
+          cfg[-logs.length, logs.length] = logs
+          @normalize = @formant_normalize ? :width_law : false
+          @config = Numo::DFloat.cast(cfg).freeze
+        end
 
         # A setting as a Float, or the node itself (the bank takes its
         # sampler branch).

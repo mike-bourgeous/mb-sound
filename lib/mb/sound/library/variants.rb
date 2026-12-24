@@ -61,6 +61,7 @@ module MB
         # the code wrote one: house_bass's `env: { decay: 3.n16 }`).
         def value(entry, name, v, inner: false)
           return v if v.is_a?(Numeric) && v.real?
+          return v if v.is_a?(Symbol) || v == true || v == false # (an option's choice)
           return v if v.is_a?(MB::Sound::Interval) || v.is_a?(MB::Sound::Pitch)
           return v if inner && v.is_a?(MB::Sound::Sequence::Duration)
           raise ArgumentError, "#{entry.head_path}.with(#{name}: ...) takes a number or a unit value (900.hz, -6.db, 0.5.oct; got #{v.inspect})"
@@ -164,6 +165,7 @@ module MB
         # is: the container knows if the parameter takes one).
         def number(v, param)
           case v
+          when Symbol, true, false then v # (an option's choice: Container#adopt_option)
           when MB::Sound::Sequence::Duration then v
           when MB::Sound::Interval then param&.unit == 'oct' ? v.semitones / 12.0 : v.semitones.to_f
           else MB::Sound::Param.magnitude(v).to_f
@@ -180,7 +182,7 @@ module MB
           base = entry.copy(given: {})
           params = base.params
           settings = {}
-          own = entry.kind == :kit ? KitEntry.unheld(entry) : {}
+          own = entry.kind == :kit ? named_now(c, KitEntry.unheld(entry)) : {}
           # (a track's knob by its param: :"lead/resonance" is reso)
           by_knob = params.keys.to_h { |n| [MB::Sound::Session::Name.param(name, n), n] }
           c.entries.each_value do |e|
@@ -206,7 +208,11 @@ module MB
               next if same?(cell.defined, b) && !Variants.edited?(k, session)
               # (a tempo length's cell holds whole notes; a plain number
               # there doesn't load)
-              settings[leaf] = k.spec.param&.type == :duration ? MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize) : cell.defined
+              spec = session.sound_spec(k)
+              settings[leaf] = if spec.choices? then spec.choice(cell.defined)
+                               elsif spec.param&.type == :duration then MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize)
+                               else cell.defined
+                               end
             end
           end
           return nil if settings.empty? && own.empty?
@@ -219,6 +225,22 @@ module MB
           end
           head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path
           nest.empty? ? head : "#{head}.with(#{MB::Sound::RubyValue.kwargs(nest) { |x| MB::Sound::RubyValue.text(x) || x.inspect }})"
+        end
+
+        # Nested settings +nest+ with each path as container +c+ names it now
+        # (one given by a name of before format 44:
+        # Session::Container::PlayerWords).
+        def named_now(c, nest)
+          return nest unless MB::Sound::Session::Container::PlayerWords::OLD.any? { |w| nest.to_s.include?(w) }
+
+          paths = {}
+          walk = ->(h, at) { h.each { |k, v| v.is_a?(Hash) && !v.empty? ? walk.(v, [*at, k]) : paths[[*at, k]] = v } }
+          walk.(nest, [])
+          paths.each_with_object({}) do |(keys, v), out|
+            now = c.current(keys.join('/'))
+            *nodes, leaf = now ? now.split('/').map(&:to_sym) : keys
+            nodes.reduce(out) { |h, k| h[k] ||= {} }[leaf] = v
+          end
         end
 
         # A defined value as printed, exactly (a saved `with` reloads bit

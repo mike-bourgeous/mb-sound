@@ -1433,8 +1433,14 @@ module MB
         def synth(voices: nil, **options, &block)
           raise ArgumentError, 'Pass a block that builds a graph for one voice' unless block
 
-          voices ||= default_voices
-          s = MB::Sound::Synth.new(self, voices: voices, **{ tail: 0 }.merge(options), &block)
+          # (a track's keys get the voices live input has always had, there
+          # from its first key on: Session::Hands)
+          reserve = {}
+          if voices.nil?
+            voices = default_voices
+            reserve = { reserve: DEFAULT_VOICES - voices } if voices < DEFAULT_VOICES && Session::Hands.building
+          end
+          s = MB::Sound::Synth.new(self, voices: voices, **{ tail: 0 }.merge(options), **reserve, &block)
           s.outputs.length > 1 ? GraphNode::Channels.new(s.outputs) : s
         end
 
@@ -1484,6 +1490,10 @@ module MB
           list << list.last.source while list.last.source
           list
         end
+
+        # The transform that made this clip from its #source ([name, args,
+        # kwargs, block]; see DERIVATIONS), or nil.
+        attr_reader :derivation
 
         # Applies the transform that made this clip from its #source to
         # +clip+ instead, e.g. returning clip.transpose(12) for a clip made

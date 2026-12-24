@@ -114,6 +114,9 @@ module MB
           # (a held track's wire input drops its stream's events: Session::Holds)
           @wire_track = Session::Name.wired(name)
           @wire_held = false
+          # What stands off its rest now (#standing_at): pedals, wheels, and
+          # aftertouch, by Hands.item, and the same before the last span
+          @standing = @stood = {}.freeze
         end
 
         # The MIDI::ParamDecoder adding :param Events (RPN, NRPN, 14-bit
@@ -225,6 +228,9 @@ module MB
             label = @labels.delete(stream)
             # Its held notes end with it (the source can't send their offs)
             if label && @held.any? { |_, h| h.source == label } && @labels.none? { |_, l| l == label }
+              unless @replay # (a replay has them in its log)
+                (@pending_offs ||= []).concat(@held.each_value.filter_map { |h| MIDI::Event.parse([0x80 | (h.channel & 15), h.note, 0], time: 0r) if h.source == label })
+              end
               @held.delete_if { |_, h| h.source == label }
               @held_list = @held.values.freeze
             end
@@ -391,6 +397,8 @@ module MB
               end
             events = decode_params(events, frame, count, from, per_sample, epoch, rate, cuts.nil?)
             @span = Span.new(id: @span_id += 1, frame: frame, count: count, events: events.freeze)
+            @stood = @standing
+            @standing = stand(@standing, events) unless events.empty?
 
             unless events.empty?
               @history.concat(events)
@@ -419,6 +427,23 @@ module MB
           }
         end
 
+        # True while Tap item +item+ (Tap.item: a note, a pedal) is held down
+        # on this input, as of the last span read.
+        def holding?(item)
+          ch = (item >> 7) & 15
+          return @held.key?([ch, item & 127]) if item < Tap::PEDAL_ITEMS
+          (cc_at(item & 127, @session.transport.position, channel: ch) || 0) >= 64
+        end
+
+        # The pedals down, bent wheels, and pressed aftertouch as session
+        # frame +frame+ (in the span read last) begins: { Hands.item =>
+        # MIDI::Event }.
+        def standing_at(frame)
+          s = @span
+          return @standing if s.nil? || s.events.empty? || frame >= s.frame + s.count
+          stand(@stood, s.events) { |st| st.frame < frame }
+        end
+
         # Reads the input directly for graphs reading it outside a running
         # Session (see #detached?): the events of the next +duration+
         # seconds, timed from +from+.
@@ -438,6 +463,20 @@ module MB
         end
 
         private
+
+        # +standing+ (see #standing_at) after +events+ (Stamped; those the
+        # block takes).
+        def stand(standing, events)
+          out = nil
+          events.each { |st|
+            next if block_given? && !yield(st)
+            k = Hands.item(st.event)
+            next unless k.is_a?(Integer) && k >= Tap::PEDAL_ITEMS
+            out ||= standing.dup
+            Hands.ends?(st.event) ? out.delete(k) : out[k] = st.event
+          }
+          out ? out.freeze : standing
+        end
 
         # One span's (or piece's) events: the input's or the take's, any
         # events owed by a wire that ended, and (wire inputs) read with the
@@ -775,11 +814,37 @@ module MB
         # partway through it starts there, and events before that are left
         # out; a graph may read the span in pieces, e.g. a Synth split at
         # its grid points).  Events of spans the graph
-        # didn't read (asleep, not started yet) are dropped.  Outside a
+        # didn't read (asleep, not started yet) are dropped, but what they
+        # ended ends when it reads again (#end_missed).  Outside a
         # running realtime Session it reads the input itself (see
         # MidiInput#detached?).
         class Tap
           include MIDI::Source
+
+          # The controllers held down like keys: sustain, sostenuto, soft, and
+          # hold 2.
+          PEDALS = [64, 66, 67, 69].freeze
+
+          # Where the pedals' items start (.item), after every channel's notes.
+          PEDAL_ITEMS = 16 << 7
+
+          # What event +e+ holds down or lets go (an Integer: a note's or a
+          # pedal's channel and number), :notes_off for all of a channel's, or
+          # nil.
+          def self.item(e)
+            case e.type
+            when :note_on, :note_off then ((e.channel.to_i & 15) << 7) | (e.note.to_i & 127)
+            when :cc
+              return :notes_off if e.note == 123 || e.note == 120
+              PEDALS.include?(e.note) ? PEDAL_ITEMS + (((e.channel.to_i & 15) << 7) | e.note) : nil
+            end
+          end
+
+          # True if +e+ lets its item go.
+          def self.ends?(e) = e.type == :note_off || (e.type == :cc ? e.raw.to_i < 64 : e.velocity.to_f <= 0)
+
+          # The event that lets +item+ go.
+          def self.ending(item) = MIDI::Event.parse([(item < PEDAL_ITEMS ? 0x80 : 0xB0) | ((item >> 7) & 15), item & 127, 0], time: 0r)
 
           attr_reader :hub
 
@@ -787,6 +852,7 @@ module MB
             @hub = hub
             @last_id = hub.span_id
             @pending = []
+            @down = {} # (the items given to the graph and not let go: .item)
             @node_type_name = 'MIDI Input'
           end
 
@@ -832,6 +898,7 @@ module MB
 
             span = @hub.span
             if span && span.id != @last_id
+              missed = span.id > @last_id + 1
               @last_id = span.id
               rate = @hub.sample_rate
               pf = @hub.player_frame
@@ -839,10 +906,35 @@ module MB
               @pending = span.events.filter_map { |s|
                 s.event.at(from + Rational(s.frame - base, rate)) if s.frame >= base
               }
+              end_missed(from) if missed && !@down.empty?
+              note_down unless @pending.empty?
             end
 
             n = @pending.index { |e| e.time >= to } || @pending.length
             @pending.shift(n)
+          end
+
+          # What was let go in spans the graph didn't read ends at +from+,
+          # where it reads again.  An undo brings back an armed track's
+          # earlier voice, stopped with a key down: let go meanwhile, it rang
+          # for good.
+          def end_missed(from)
+            gone = @down.keys.reject { |k|
+              first = @pending.find { |e| Tap.item(e) == k }
+              first ? Tap.ends?(first) : @hub.holding?(k)
+            }
+            gone.each { |k| @down.delete(k) }
+            @pending.unshift(*gone.map { |k| Tap.ending(k).at(from) })
+          end
+
+          def note_down
+            @pending.each { |e|
+              k = Tap.item(e) or next
+              if k == :notes_off then @down.delete_if { |i, _| i < PEDAL_ITEMS && (i >> 7) == (e.channel.to_i & 15) }
+              elsif Tap.ends?(e) then @down.delete(k)
+              else @down[k] = true
+              end
+            }
           end
         end
       end

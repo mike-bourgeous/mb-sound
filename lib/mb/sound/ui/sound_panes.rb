@@ -402,7 +402,7 @@ module MB
                 while pi < ps.length
                   break if y >= c.h - foot
                   name, v = ps[pi]
-                  y = draw_param(c, y, info, n, name, v, knobs, state, sel: on && state[:mode] && pi == psel, indent: 2)
+                  y = draw_param(c, y, info, n, name, v, knobs, state, sel: on && state[:mode] && pi == psel)
                   pi += 1
                 end
               end
@@ -440,7 +440,7 @@ module MB
             # (every row open when all fit; else the picked row open, and
             # sections collapsed to one line each, farthest from the
             # picked one first, until the rest fit)
-            srows = secs.to_h { |sec| [sec, rows.select { |i| info.nodes[i].section == sec }] }
+            srows = secs.to_h { |sec| [sec, info.section_rows(sec, rows)] }
             all_open = secs.sum { |sec| 1 + srows[sec].sum { |i| 1 + params.(i) } }
             open = all_open <= room ? :all : :picked
             need = ->(sec) { 1 + srows[sec].length + (srows[sec].include?(sel) ? params.(sel) : 0) }
@@ -640,9 +640,22 @@ module MB
              Panes.fmt(value)).freeze
           end
 
-          # One param row: name, a meter for a knob, the value, what else
-          # moves it (a knob's name dim).  Returns the next row.
-          def draw_param(c, y, info, n, name, v, knobs, state, sel:, indent: 2)
+          # The column of row +n+'s param +name+ on its section's pages ("5",
+          # "2.5" on the second), as the faders and sliders have it; '' for
+          # one that is on none.
+          def column_tag(n, name)
+            at = n.columns[name] or return ''
+            COLUMN_TAGS[at] ||= (at[0] == 1 ? at[1].to_s : at.join('.')).freeze
+          end
+
+          COLUMN_TAGS = {}
+
+          # One param row: its column (#column_tag), name, a meter for a
+          # knob, the value, what else moves it (a knob's name dim).
+          # Returns the next row.
+          def draw_param(c, y, info, n, name, v, knobs, state, sel:, indent: 4)
+            tag = column_tag(n, name)
+            c.text(indent - 1 - tag.length, y, tag, :dim) unless tag.empty?
             x = c.run_pad(indent, y, name.is_a?(Symbol) ? name.name : name.to_s, 10, sel ? :key : :name, reverse: sel)
             kn = n.knob_of(name)
             k = kn && knobs[kn]
@@ -764,6 +777,12 @@ module MB
             # and bound it rebuilds the track on every press; the review's
             # #22, where it was the first SOURCE stop)
             vals = vals.partition { |name, v| !(name == :phase && v.value.is_a?(Numeric)) }.flatten(1) if vals.any? { |name, _| name == :phase }
+            # (as on a control surface: the slider's order is the inspector's;
+            # live knobs M5)
+            unless n.columns.empty?
+              last = Inspect::Slots::NO_COLUMN
+              vals = vals.each_with_index.sort_by { |(name, _), i| [n.columns[name] || last, i] }.map(&:first)
+            end
             SHOWN[n] = vals.freeze
           end
 
@@ -837,8 +856,10 @@ module MB
             }
             dup = base.tally.select { |_, n| n > 1 }.keys
             entries.each_with_index.map { |e, i|
-              next base[i] unless e[0] == :param && dup.include?(base[i])
-              "#{row_title(info.nodes[e[3]]).split(' ').first}.#{base[i]}"
+              next base[i] unless e[0] == :param
+              tag = column_tag(info.nodes[e[3]], e[1])
+              name = dup.include?(base[i]) ? "#{row_title(info.nodes[e[3]]).split(' ').first}.#{base[i]}" : base[i]
+              tag.empty? ? name : "#{tag} #{name}"
             }
           end
 
@@ -856,7 +877,7 @@ module MB
           # One panel cell on +c+ (a one-row canvas): name, a meter (a knob)
           # or dots (a literal), the value.
           def draw_cell(c, info, e, name, knobs, state, sel)
-            x = c.run_pad(0, 0, name, 8, sel ? :key : :name, reverse: sel)
+            x = c.run_pad(0, 0, name, 10, sel ? :key : :name, reverse: sel)
             kn = e[0] == :knob ? e[1] : info.nodes[e[3]].knob_of(e[1])
             vtext = cell_value_text(info, e, knobs, state)
             mw = (c.w - x - vtext.length - 2).clamp(2, 10)
@@ -1132,7 +1153,7 @@ module MB
           # its next row.
           def key_section(state, sec)
             info = state[:snap]&.inspector or return 'nothing to inspect'
-            rows = info.shown.select { |i| info.nodes[i].section == sec }
+            rows = info.section_rows(sec)
             return "no #{Inspect::SECTION_TITLES[sec]} rows in #{info.track}" if rows.empty?
             at = rows.index(info.node)
             state[:plumbing] = nil
@@ -1265,7 +1286,7 @@ module MB
           # and #pick_list steps, from one place.
           def section_rows(info)
             rows = info.shown
-            Inspect::SECTIONS.flat_map { |sec| rows.select { |i| info.nodes[i].section == sec } }
+            Inspect::SECTIONS.flat_map { |sec| info.section_rows(sec, rows) }
           end
 
           # A #pick_list entry's identity: [kind, name, row].
@@ -2034,13 +2055,15 @@ module MB
           def draw_body(c, s, _state)
             return c.text(0, 0, 'CUE  no session', :dim) unless s
             cued = s.players.filter_map { |p| Session::Name.cued(p.name)&.to_s }
-            k = s.knobs.to_h { |kv| [kv.name, kv] }
+            # (no Hash of them all: a track has hundreds, its inner numbers)
+            ph = s.knobs.find { |kv| kv.name == :phones }
+            mx = s.knobs.find { |kv| kv.name == :cue_mix }
             x = c.line(0, ['CUE ', :title], [cued.empty? ? c.glyph(:off) : c.glyph(:on), cued.empty? ? :dim : :ok], ' ')
             x = c.text(x, 0, cued.empty? ? 'nothing cued' : cued.join(' '), cued.empty? ? :dim : :name)
-            if (ph = k[:phones])
+            if ph
               x = c.line(0, ['  phones ', :dim], [Panes.fmt(ph.value), :text], x: x)
             end
-            if (mx = k[:cue_mix])
+            if mx
               x = c.line(0, ['  cue_mix ', :dim], [Panes.fmt(mx.value), :text], x: x)
             end
             aud = s.players.find { |p| %i[audition audition/cue].include?(p.name) }

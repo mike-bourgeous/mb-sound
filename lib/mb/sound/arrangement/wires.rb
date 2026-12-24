@@ -112,8 +112,8 @@ module MB
       # track source saved for later"): `wire :lead, midi.arp(:up)` arms
       # :lead on its own MIDI input (Session::Name.wire, :"lead/wire")
       # that the stream plays into from the track's launch point, so the
-      # track's patch plays the stream exactly as it plays live input (its
-      # monitor, :"lead/live"), and `rec`/`capture` record it.  The
+      # track's patch plays the stream exactly as it plays live input, and
+      # `rec`/`capture` record it.  The
       # track's clip plays on beside it (`stop :lead` stops the clip;
       # `unwire :lead` the stream).  Each command is one undo step;
       # takes replay the stream's events from their MIDI log.
@@ -209,7 +209,7 @@ module MB
         def unwire_hint(missing, wired)
           first = missing.first
           armed = missing.select { |n| arms.key?(n) }
-          return "; #{armed.map(&:inspect).join(', ')} #{armed.length == 1 ? 'is' : 'are'} armed from the keyboard: disarm #{armed.map(&:inspect).join(', ')} stops the live monitor" unless armed.empty?
+          return "; #{armed.map(&:inspect).join(', ')} #{armed.length == 1 ? 'is' : 'are'} armed from the keyboard: disarm #{armed.map(&:inspect).join(', ')} takes the keys off" unless armed.empty?
           return Form.suggest(first, tracks.keys) unless tracks.key?(first) || first.to_s.empty?
           Form.suggest(first, wired.keys)
         end

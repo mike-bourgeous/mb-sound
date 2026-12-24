@@ -171,7 +171,7 @@ module MB
               gain = GraphNode.build_setting(gain)
               raise ArgumentError, 'The biquad structure takes a numeric gain: (use the default SVF for gain nodes)' if gain && !gain.is_a?(Numeric)
               f = MB::Sound::Filter::Cookbook.new(filter_or_type, sample_rate, 1, quality: 1, db_gain: gain && Decibels.db_of(gain, 'gain'))
-              MB::Sound::Filter::SampleWrapper.new(f, self, inputs: { cutoff: cutoff, quality: quality })
+              MB::Sound::Filter::SampleWrapper.new(f, self, inputs: { cutoff: cutoff, quality: quality }, resonance: resonance)
             else
               raise ArgumentError, "Invalid filter type #{filter_or_type.inspect}" unless MB::Sound::Filter::SVF::FILTER_TYPE_IDS.include?(f)
               gain_node = gain.respond_to?(:sample) ? gain : nil
@@ -182,7 +182,7 @@ module MB
               )
               inputs = { cutoff: cutoff, quality: quality }
               inputs[:gain] = gain_node if gain_node
-              MB::Sound::Filter::SampleWrapper.new(f, self, inputs: inputs)
+              MB::Sound::Filter::SampleWrapper.new(f, self, inputs: inputs, resonance: resonance)
             end
 
           when f.is_a?(MB::Sound::Filter::Cookbook) || f.is_a?(MB::Sound::Filter::SVF)

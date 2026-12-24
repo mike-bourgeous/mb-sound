@@ -45,6 +45,7 @@ module MB
           @sample_rate = sample_rate.to_f
           @rate_r = sample_rate.to_r
           @live = stream.realtime_input?
+          @at_once = @live
           @held = Array.new(128, false)
           @held_count = 0
           @next_frame = 0 # the session frame of this node's next sample
@@ -107,6 +108,7 @@ module MB
             emit(e, session, frame + off)
             i += 1
           end
+          @at_once = @live
 
           @next_frame = frame + count
           @read_end = @next_frame
@@ -267,8 +269,16 @@ module MB
 
         # Knobs bound to controllers (Destination#ccs): each sends its
         # position along its range (0..127) when it changes, on the frame it
-        # changes.  Knobs not defined yet are looked for every 32 buffers.
+        # changes.  Knobs not defined yet are looked for every 32 buffers, and
+        # all again when knobs come or go or another sound is heard, whose knob
+        # of the name it is from there (Session::Sounds).
         def follow_ccs(session, frame, count)
+          n = session.knob_generation
+          unless n == @cc_generation
+            @cc_generation = n
+            @cc_binds.each { |b| b[2] = nil }
+            @cc_look = 0
+          end
           look = (@cc_look -= 1) <= 0
           @cc_look = 32 if look
           i = 0
@@ -278,7 +288,7 @@ module MB
             k = b[2]
             if k.nil?
               next unless look
-              k = b[2] = session.knobs[b[0]] or next
+              k = b[2] = session.heard_view { session.knob_named(b[0]) } or next
             end
             v = k.read(frame, count)
             at = 0
@@ -310,6 +320,7 @@ module MB
         end
 
         def emit(e, session, frame)
+          @at_once = @live || e.live # (a track's keys, beside its clip: Session::Hands)
           case e.type
           when :note_on
             k = e.note
@@ -357,7 +368,7 @@ module MB
         def transmit(session, frame, kind, data1, data2)
           return if session&.sandbox?
 
-          if @live
+          if @at_once
             @destination.send_now(kind, data1, data2)
           else
             @destination.send_at(session, frame, kind, data1, data2)

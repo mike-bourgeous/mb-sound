@@ -53,9 +53,24 @@ module MB
       # entries carry these params with the preset's values as defaults.
       # (Declarations are made when first read: while mb-sound loads, unit
       # values like 2400.hz may not exist yet.)
-      def param(name, default = nil, **options)
+      #
+      # +tier:+, +role:+, +off:+, and +place:+ say how the setting moves
+      # while the builder's nodes play, as GraphNode::Declared's do (see
+      # GraphNode::BuilderSection).  +either_sign: true+ is for a change in
+      # dB whose sign says nothing, since the setting only goes one way: 12
+      # dB of ducking is `12.db` or `-12.db`, in the code and in a turn.
+      def param(name, default = nil, tier: nil, role: nil, off: nil, place: nil, either_sign: nil, **options)
         (@preset_param_lines ||= {})[name.to_sym] = [default, options]
+        (@param_settings ||= {})[name.to_sym] = { tier: tier, role: role, off: off, place: place, either_sign: either_sign }.compact.freeze
         @preset_params = nil
+      end
+
+      # Setting +name+'s { tier:, role:, off:, place:, either_sign: } as its param line
+      # gave them (inherited).
+      def param_settings(name)
+        own = instance_variable_defined?(:@param_settings) && @param_settings[name.to_sym]
+        return own if own
+        respond_to?(:superclass) && superclass.respond_to?(:param_settings) ? superclass.param_settings(name) : {}
       end
 
       # The declared Params by name (a parent's first).

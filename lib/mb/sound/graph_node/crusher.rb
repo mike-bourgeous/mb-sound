@@ -31,6 +31,23 @@ module MB
         # (the hold clock's state, as the Decimator's: #plan_snapshot)
         node_traits memory: :short, random: false
 
+        # The bit depth, declared as the Decimator declares the rest (live
+        # knobs M5; its rate and what goes with it only where it holds).  A
+        # knob's step and mix are worked out once while it rests (FromHeld),
+        # so a crusher in a track is planned as one with numbers is.
+        param :bits, -> { (1.0..24.0).at(8.0) }, role: :tone, description: 'Bit depth (8: steps of 1/128 of full scale)',
+          write: ->(n) { read_bits(n) }
+        param :mix, -> { (0.0..1.0).at(1.0) }, role: :mix, description: 'Crushed share (1: all crushed)', write: ->(n) { read_mix(n) }
+
+        def holds? = @hold
+
+        def sample_rate=(rate)
+          super
+          [@step_node, @wet_node, @dry_node].each { |n| n.sample_rate = @sample_rate if n }
+          self
+        end
+        alias at_rate sample_rate=
+
         # The settings that move (numbers or nodes), as Param records: the
         # inspector's knob ranges (#param_range) and help.  (Hz as plain
         # numbers typed :frequency: Pitch loads after the graph nodes.)
@@ -48,12 +65,19 @@ module MB
         # reduction).
         attr_reader :bits
 
+        # The step of a depth of +bits+ (a number, or a block of them).
+        def self.step(bits)
+          return 0.5 ** ([bits, MIN_BITS].max - 1) if bits.is_a?(Numeric)
+          Numo::SFloat::Math.exp2(-(Numo::SFloat.cast(bits).clip(MIN_BITS, Float::INFINITY) - 1.0))
+        end
+
         # Creates a crusher on +input+ (see the class description).
         def initialize(input, bits: 8, rate: 8000, jitter: 0, seed: nil, mix: 1, interpolation: :hold, sample_rate: nil)
           @bits = nil
           @step = nil
           @inc = nil
           @hold = !rate.nil?
+          @step_node = @wet_node = @dry_node = nil # (#read_bits, #read_mix)
           super(input, rate: rate.nil? ? 48000 : rate, jitter: rate.nil? ? 0 : jitter, seed: seed, mix: mix, interpolation: interpolation, sample_rate: sample_rate)
           @rate = nil unless @hold
 
@@ -86,14 +110,24 @@ module MB
           end
 
           b = @bits
-          if b.respond_to?(:sample)
+          if @step_node
+            b = @step_node.sample(x.length)
+            return nil if b.nil? || b.empty?
+            x = x[0...b.length] if b.length < x.length
+          elsif b.respond_to?(:sample)
             b = b.sample(x.length)
             return nil if b.nil? || b.empty?
             x = x[0...b.length] if b.length < x.length
           end
 
           m = @mix
-          if m.respond_to?(:sample)
+          if @wet_node
+            m = @wet_node.sample(x.length)
+            dry = @dry_node.sample(x.length)
+            return nil if m.nil? || m.empty? || dry.nil? || dry.empty?
+            n = [m.length, dry.length].min
+            x = x[0...n] if n < x.length
+          elsif m.respond_to?(:sample)
             m = m.sample(x.length)
             return nil if m.nil? || m.empty?
             x = x[0...m.length] if m.length < x.length
@@ -101,6 +135,7 @@ module MB
 
           n = x.length
           r = r[0...n] if r.is_a?(Numo::NArray) && r.length > n
+          r = held_or(r, @rate, n)
           b = b[0...n] if b.is_a?(Numo::NArray) && b.length > n
           m = m[0...n] if m.is_a?(Numo::NArray) && m.length > n
 
@@ -113,7 +148,11 @@ module MB
               @buf
             end
 
-          if b.is_a?(Numo::NArray)
+          if @step_node
+            out.inplace / b
+            out.inplace.round
+            out.inplace * b
+          elsif b.is_a?(Numo::NArray)
             quantize_by(out, b)
           elsif @step
             out.inplace / @step
@@ -121,7 +160,11 @@ module MB
             out.inplace * @step
           end
 
-          m == 1.0 ? out : Decimator.mix(out, x, m)
+          return m == 1.0 ? out : Decimator.mix(out, x, m) unless @wet_node
+
+          out.inplace * m
+          out.inplace + (x.is_a?(Numo::SComplex) || x.is_a?(Numo::DComplex) ? x.real : x) * dry[0...n]
+          out
         end
 
         def sources
@@ -167,8 +210,8 @@ module MB
         # computes, and the blend as Decimator.mix computes it.  A moving
         # bit depth stays unfused.
         def plan_unsupported_reason
-          return 'a moving bit depth' if @bits.respond_to?(:sample)
-          return 'a moving mix' if @mix.respond_to?(:sample)
+          return 'a moving bit depth' if @bits.respond_to?(:sample) && @step_node.nil?
+          return 'a moving mix' if @mix.respond_to?(:sample) && @wet_node.nil?
 
           nil
         end
@@ -176,13 +219,33 @@ module MB
         def plan_describe(p)
           x = p[@input]
           out = @hold ? p.decimate(self, x, @rate, nil) : x
-          out = p.unary(:round, p.div(out, @step)) * @step if @step
+          if @step_node
+            step = p[@step_node]
+            out = p.unary(:round, p.div(out, step)) * step
+          elsif @step
+            out = p.unary(:round, p.div(out, @step)) * @step
+          end
+          return out * p[@wet_node] + x * p[@dry_node] if @wet_node
           return out if @mix == 1.0
 
           out * @mix + x * (1.0 - @mix)
         end
 
         private
+
+        # Reads +node+ as the bit depth: a knob's reader through the step
+        # worked out from it, another node per sample.
+        def read_bits(node)
+          @bits = setting_node(node)
+          @step = nil
+          @step_node = @bits.is_a?(Knob::Reader) ? FromHeld.new(@bits, sample_rate: @sample_rate) { |b| Crusher.step(b) } : nil
+        end
+
+        # The same for the mix: the crushed share and the rest.
+        def read_mix(node)
+          @mix = setting_node(node)
+          @wet_node, @dry_node = @mix.is_a?(Knob::Reader) ? [FromHeld.new(@mix, sample_rate: @sample_rate, &:itself), FromHeld.new(@mix.knob.get_sampler, sample_rate: @sample_rate) { |m| 1.0 - m }] : nil
+        end
 
         # Rounds +out+ in place to steps of 0.5 ** (bits - 1), +bits+ an
         # array of bit depths (one per sample; below MIN_BITS reads as

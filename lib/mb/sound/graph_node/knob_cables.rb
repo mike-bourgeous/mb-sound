@@ -26,6 +26,8 @@ module MB
         class Cable
           # +origin+ is the source as the `wire` line gave it (+source+ is a
           # branch of it, resampled to the knob's rate where that differs).
+          # Another cable like it reads a branch of its own from there, in step
+          # with this one's (Container#copy_cable).
           attr_reader :name, :source, :origin, :amount, :curve
           # +wired+ is its number in the order its knob's cables were wired,
           # +knob+ the knob it is on.
@@ -269,6 +271,9 @@ module MB
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
           unless cable.member?
+            # (also a knob of this very sound: the same source moves the cable of
+            # the sound after it, Session::Container#copy_cable)
+            @session&.read_by_name([cable.source, *cable.source.graph].uniq(&:__id__))
             cable.knob = self
             cable.catch_up
           end
@@ -277,7 +282,7 @@ module MB
           # being built on another thread finds it waiting or listed)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
-            cable.wired ||= (@cables_wired = (@cables_wired || 0) + 1)
+            cable.wired ||= (@cables_wired += 1)
             @cables = (@cables || []) + [cable]
             cables_changed
           }
@@ -363,6 +368,7 @@ module MB
           b = @cables&.reject(&:member?)
           @broadcast = b.nil? || b.empty? ? nil : b
           @span_frame = nil
+          wake
           Knob.cable_changes += 1
         end
 

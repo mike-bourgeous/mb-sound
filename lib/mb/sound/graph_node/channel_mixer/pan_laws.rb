@@ -110,18 +110,15 @@ module MB
 
           # The matrix of a straight-line stereo law (LINEAR_STEREO_LAWS)
           # for a position +p+ already clamped to -1..1, with the block
-          # clipping a value to lo..hi (`{ |x, lo, hi| ... }`).  Written once
-          # for numbers, NArrays, and plan Values (Plan::Value: only *, +,
-          # and the block's clip), so a planned ChannelMixer::Balance
-          # computes the same float32 steps as an unplanned one: u (how far
+          # clipping a value to lo..hi (`{ |x, lo, hi| ... }`): u (how far
           # right, 0..1) and v (how far left), then products and sums of
-          # them with the law's constants.
+          # them with the law's constants.  Numbers and NArrays alike;
+          # run_pan_gain (fast_plan.c) takes the same steps.
           def self.linear_stereo(law, p)
             u = yield(p, 0, 1)
             v = yield(p * -1, 0, 1)
 
-            # (1 - u written as -u + 1: plan Values have no subtraction; in
-            # float the two are the same)
+            # (1 - u written as -u + 1; in float the two are the same)
             keep_left = u * -1 + 1
             keep_right = v * -1 + 1
 
