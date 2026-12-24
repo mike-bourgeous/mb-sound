@@ -1761,10 +1761,12 @@ module MB
         # of a stream: the knob then reads each span's events on the frames
         # where the Session put them (the Session reads its inputs before
         # advancing knobs), so takes replay controller moves exactly.
-        def listen(stream)
+        #
+        # +at+: the stream's second to read from (see MIDI::Stream#reader).
+        def listen(stream, at: nil)
           @lock.synchronize {
             @midi.close if @midi.respond_to?(:close)
-            @midi = stream.is_a?(Session::MidiInput) ? stream : (stream && MIDI::Stream.for(stream).reader)
+            @midi = stream.is_a?(Session::MidiInput) ? stream : (stream && MIDI::Stream.for(stream).reader(at: at))
             @picked_up = false
             @cc_position = nil
             wake
@@ -1835,7 +1837,9 @@ module MB
           self.cc = other.cc
           self.bits = other.bits if other.bits
           midi = other.listening
-          listen(midi.is_a?(MIDI::Stream::Reader) ? midi.stream : midi) if midi # (a reader of its own on the same stream)
+          # (a reader of its own on the same stream, from where that one is: the
+          # stream's slowest may be a knob undo keeps, with moves long over)
+          listen(midi.is_a?(MIDI::Stream::Reader) ? midi.stream : midi, at: (midi.cursor if midi.is_a?(MIDI::Stream::Reader))) if midi
           self
         end
 

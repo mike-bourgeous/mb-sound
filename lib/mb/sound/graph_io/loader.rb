@@ -423,6 +423,8 @@ module MB
           whole = false
           Session.with_context(session: @session, **issuing_context) do
             @own_sounds = sounds_of(body)
+            # (lines of a set whose block raised, or came too late, wait for nothing)
+            @session.lines_done!(failed: true) if Session.context&.batch.nil?
             bind_params
             legacy_tracks(body)
             reopen_designed(body)

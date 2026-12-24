@@ -357,6 +357,21 @@ RSpec.describe(MB::Sound::Session::ChainSounds, :aggregate_failures) do
       expect([s.container?(:verb).table[:"verb/reverb/decay"].latest_value, s.loose_knob(:"verb/reverb/decay")]).to eq([15, nil])
     end
 
+    it "leaves nothing for the next set where the block that loads one raises" do
+      text = document
+      typed(s, saved)
+      run(8, size: 4000)
+      session = s
+      line { at_bar(session.send(:bar_of, session.transport.position).to_i + 2) { MB::Sound::GraphIO.load(text, session: session); raise 'after it' } }
+      expect { run(24, size: 4000) }.to raise_error(/after it/)
+      typed(s, 'bus(:verb) { |x| x.reverb(:hall, mix: 1, decay: 2) }')
+      run(8, size: 4000)
+      plain = MB::Sound::GraphIO.dump(s.arrangement)
+      line { MB::Sound::GraphIO.load(plain, session: session) }
+      run(8, size: 4000)
+      expect([value(:"verb/reverb/decay"), s.loose_knob(:"verb/reverb/decay")]).to eq([2, nil])
+    end
+
     it 'keeps the controller of a number, and gives one that only a track reads its value' do
       reads = 'track(:keys, seq(48).n4.loop, send: { verb: 0.db }) { |c| c.tone.saw * c.amp_env * knob(:"verb/size") }; bg :keys'
       other = MB::Sound::Session.new(realtime: false, raise_errors: true)
