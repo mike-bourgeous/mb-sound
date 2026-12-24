@@ -24,6 +24,11 @@ module MB
         # +defined+ is true once it is part of the sound's definition
         # (`update!`; a cable written in code is a map node instead).
         class Cable
+          # A place where a cable of any kind moves its knob: in voice +lane+ of
+          # +synth+ (nil: for every reader alike), by node +source+ as it is
+          # there.
+          Place = Data.define(:synth, :lane, :source)
+
           # +origin+ is the source as the `wire` line gave it (+source+ is a
           # branch of it, resampled to the knob's rate where that differs).
           # Another cable like it reads a branch of its own from there, in step
@@ -45,7 +50,18 @@ module MB
             @level = 1.0 # (the fade: 1 on, 0 off)
             @target = 1.0
             @buf = nil
+            @heard = nil
           end
+
+          # The last value of its source in the block before (without the amount),
+          # or nil if it moved nothing yet.
+          attr_reader :heard
+
+          # Where it moves the knob (Place): here, for every reader.
+          def places = [Place.new(synth: nil, lane: nil, source: @source)]
+
+          # True while it fades on or off.
+          def fading? = @level != @target
 
           # True while it moves the knob (or fades out).
           def on? = @on
@@ -55,9 +71,17 @@ module MB
             catch_up if v && !active?
             Knob.cable_changes += 1
             @on = !!v
-            @target = @on ? 1.0 : 0.0
-            @level = 0.0 if !@on && @buf.nil? # (not heard yet, as a set's muted cable: nothing to fade out)
+            fade_to(@on)
           end
+
+          # The rule of every broadcast cable's fades, wherever it is placed: to
+          # 1 or 0 over the next span, but nothing to fade out in one that
+          # wasn't heard yet (a set's muted cable).
+          def fade_to(on)
+            @target = on ? 1.0 : 0.0
+            @level = 0.0 if !on && @buf.nil?
+          end
+          private :fade_to
 
           # True while `mute` holds it off (see Session#cable_on).
           def muted? = @muted
@@ -88,7 +112,10 @@ module MB
             t = (@buf = (@buf&.length == n ? @buf : Numo::SFloat.zeros(n)))
             # (a source that ended moves the knob no further: its part is 0)
             t.fill(0)
-            t[0...[s.length, n].min] = s[0...[s.length, n].min] unless s.nil? || s.empty?
+            unless s.nil? || s.empty?
+              t[0...[s.length, n].min] = s[0...[s.length, n].min]
+              @heard = s[-1]
+            end
             t.inplace!
             t = (t * amt).not_inplace!
             # (the fade on and off: a linear ramp over the span)

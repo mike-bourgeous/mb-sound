@@ -244,6 +244,13 @@ module MB
           # True while its lanes are built and wait to land.
           def prepared? = !@prepared.nil?
 
+          # Where it moves the knob: each voice it is wired in, by the source
+          # there (Cable::Place).
+          def places = lanes.map { |l| Cable::Place.new(synth: l.synth, lane: l.stream.index, source: l.map.source_node) }
+
+          # True while it fades on or off in a voice that plays.
+          def fading? = lanes.any? { |l| l.amount.fading? }
+
           # The lanes wired (see Lane).
           def lanes = @lanes || []
 

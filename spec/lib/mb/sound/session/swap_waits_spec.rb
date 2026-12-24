@@ -94,19 +94,19 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       s = playing('init')
       run(s, 'wire :"x/cutoff", :velocity, 1.oct')
       cable = knob(s, 'cutoff').cables.first
-      voices = cable.lanes.length
+      voices = cable.places.length
       expect(voices).to be > 0
       3.times do
         expect { run(s, REFUSED_LINE) }.to raise_error(/nothing: \{ here: \}/)
-        expect(cable.lanes.length).to eq(voices)
+        expect(cable.places.length).to eq(voices)
       end
       # (the graph a line replaces stays wired while undo holds it; the
       # line's check, which nothing plays, doesn't)
       run(s, 'init')
-      expect(cable.lanes.length).to eq(voices * 2)
+      expect(cable.places.length).to eq(voices * 2)
       run(s, 'undo')
       heard = s.instance_variable_get(:@players).values.last.input.nodes.flat_map { |n| [n, *n.graph] }.grep(MB::Sound::Synth)
-      expect(cable.lanes.map(&:synth)).to include(*heard)
+      expect(cable.places.map(&:synth)).to include(*heard)
     end
   end
 
@@ -507,7 +507,7 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       run(s, 'ladder_lead', 'undo', blocks: 2)
       36.times { s.process_buffer }
       expect(knob(s, 'cutoff').cables).to eq([cable])
-      expect(cable.lanes).not_to be_empty
+      expect(cable.places).not_to be_empty
     end
 
     it "stay through the same instrument's line again, with other settings too" do
@@ -523,10 +523,10 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
         s = playing('init')
         run(s, 'wire :"x/cutoff", :velocity, 1.oct')
         cable = knob(s, 'cutoff').cables.first
-        old = cable.lanes.map(&:synth).uniq(&:__id__)
+        old = cable.places.map(&:synth).uniq(&:__id__)
         run(s, *(['ladder_lead'] * times), blocks: 2)
         36.times { s.process_buffer }
-        expect(cable.lanes.map(&:synth).uniq(&:__id__) - old).to eq([])
+        expect(cable.places.map(&:synth).uniq(&:__id__) - old).to eq([])
       end
     end
 

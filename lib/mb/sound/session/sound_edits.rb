@@ -396,6 +396,9 @@ module MB
           if Container::Run.enabled
             per_voice = source.is_a?(Symbol) && GraphNode::Knob::MemberCable.source(source) ? Container::PerVoice.named(source) : (source if source.is_a?(Container::PerVoice))
           end
+          if amount.nil? && source.is_a?(Symbol) && GraphNode::Knob::MemberCable.source(source)
+            raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: give an amount (wire #{path.inspect}, #{source.inspect}, 1.oct)"
+          end
           return wire_member(path, source, amount, curve: curve, start_time: start_time, keep: keep, loaded: loaded) if source.is_a?(Symbol) && per_voice.nil?
           source = per_voice || source
 
@@ -422,7 +425,7 @@ module MB
           raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
 
           voices = per_voice && voices_reading(k)
-          word = per_voice ? per_voice_word(path, k, source, voices) : Container.source_word(source)
+          word = per_voice ? per_voice_word(path, k, source, voices, loaded) : Container.source_word(source)
           n = 0
           n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]", (landing_by(start_time) if loaded || for_now?(start_time)), beside: !loaded)
           cname = n == 0 ? word : "#{word}[#{n}]"
@@ -445,7 +448,7 @@ module MB
             note_made_knobs([amount_knob.name]) if amount_knob && !had
             land_cable(k, cable, start_time, { cable: cname, amount: amt, curve: curve }, kept: amount_knob, param: param)
           }
-          say_silent_taps(k, cable) unless Container::Run.enabled # (which gives it what it reads: WireOrder)
+          say_silent_taps(k, cable)
           Name.join(k.name, cname)
         end
 
@@ -454,15 +457,22 @@ module MB
         # the Session's sound, since a knob is worked out before any track
         # plays, so it reads silence.  Then what works: the source in the code
         # of the track.  A tap that a track's own code reads too has the sound
-        # while that plays (a buffer late), and nothing is said.
+        # while that plays (a buffer late), and nothing is said.  (Containers
+        # give it what it reads, WireOrder: only a name nobody has is silent.)
         def say_silent_taps(k, cable)
           # (a take that replays the line said so when it was typed; and
           # nothing is written while audio waits)
           return if Session.context&.replaying? || (realtime? && render_lock_owned?)
 
-          nodes = graph_nodes([cable.origin])
+          nodes = graph_nodes(cable.origin.is_a?(Container::PerVoice) ? cable.outside : [cable.origin])
           taps = taps_among(nodes)
           return if taps.empty?
+
+          if Container::Run.enabled
+            names = nobodys(taps.map(&:source_name).uniq)
+            warn "wire #{k.name.inspect} can't hear #{names.map(&:inspect).join(', ')} yet.  #{nobodys_text(names)}" unless names.empty?
+            return
+          end
 
           taps -= heard_taps
           # (a track that has yet to play took a branch as its line was typed)
@@ -504,8 +514,8 @@ module MB
         # (#say_silent_taps).  An example, not his line: which number of the
         # code a knob stands for can't be known here.
         def heard_text(k, names)
-          missing = names.reject { |n| bus?(n) || arrangement.tracks.key?(n) || @mutex.synchronize { @players.each_value.any? { |p| p.name == n } } }
-          return "(No track or bus is called #{missing.map(&:inspect).join(', ')}.)" unless missing.empty?
+          missing = nobodys(names)
+          return nobodys_text(missing) unless missing.empty?
 
           owner = (o = k.name.to_s.split('/', 2)).length == 2 ? o[0].to_sym : nil
           if owner && @mutex.synchronize { bus_ranks_for(bus_edges + names.map { |n| [n, owner] }) }.nil?
@@ -516,6 +526,15 @@ module MB
         end
         private :heard_text
 
+        # Those of +names+ that no track, bus, or player has.
+        def nobodys(names)
+          names.reject { |n| bus?(n) || arrangement.tracks.key?(n) || @mutex.synchronize { @players.each_value.any? { |p| p.name == n } } }
+        end
+        private :nobodys
+
+        def nobodys_text(names) = "(No track or bus is called #{names.map(&:inspect).join(', ')}.)"
+        private :nobodys_text
+
         # Why no per-note source can move knob +k+ (typed +path+), which no
         # voice reads.
         def unvoiced(path, k)
@@ -524,15 +543,22 @@ module MB
         end
         private :unvoiced
 
+        # True for a set's line (+loaded+) on a knob of the set's or a rack's: its
+        # voices may be built only as their track starts, and each has the
+        # cable then.
+        def voices_to_come?(k, loaded) = loaded && k.sound.nil?
+        private :voices_to_come?
+
         # The voices (Container::Voice) that read knob +k+.
         def voices_reading(k) = member_lanes(k).call.map { |_, _, stream, _, synth| synth.voice(stream.index) }.uniq(&:__id__).each { |v| v.session_here = self }
-        private :voices_reading
 
         # The name of a cable from +source+ (a Container::PerVoice).
-        def per_voice_word(path, k, source, voices)
-          raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: #{unvoiced(path, k)}" if voices.empty?
+        def per_voice_word(path, k, source, voices, loaded)
+          raise ArgumentError, "wire #{path.inspect}, #{source.inspect}: #{unvoiced(path, k)}" if voices.empty? && !voices_to_come?(k, loaded)
           text = source.inspect
-          text.start_with?(':') ? text.delete_prefix(':') : Container.source_word(Container::PerVoice.of(source, voices[0]))
+          return text.delete_prefix(':') if text.start_with?(':')
+          # (without a voice to build one in: by the last thing asked of it)
+          voices.empty? ? text[/([a-z_]\w*)[^.]*\z/, 1] || 'voice' : Container.source_word(Container::PerVoice.of(source, voices[0]))
         end
         private :per_voice_word
 
@@ -550,7 +576,6 @@ module MB
             raise ArgumentError, "wire #{path.inspect}: no source is called #{word.inspect} (#{GraphNode::Knob::MemberCable::SOURCES.keys.map(&:inspect).join(', ')}, " \
                                  "or a controller by number, cc(74)); a graph node moves every voice alike (wire #{path.inspect}, 0.3.hz.lfo, 1.oct)"
           end
-          raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: give an amount (wire #{path.inspect}, #{word.inspect}, 1.oct)" if amount.nil?
 
           k = param_knob(path)
           curve = GraphNode::MapNode.curve_of(amount, curve)
@@ -563,9 +588,7 @@ module MB
           had = knob_named(Name.join(k.name, "#{cname}.amount"))
           amount_knob, param = cable_amount_knob(k, cname, amt, curve, keep: keep)
           cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k), builds: cable_builds(k))
-          # (a set's line for a knob of the set's or a rack's, whose voices may be
-          # built only as their track starts: each is wired then)
-          if cable.prepare!(locked: method(:with_render_lock)) == 0 && !(loaded && k.sound.nil?)
+          if cable.prepare!(locked: method(:with_render_lock)) == 0 && !voices_to_come?(k, loaded)
             forget_knobs([amount_knob.name]) if amount_knob && !had
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: #{unvoiced(path, k)}"
           end

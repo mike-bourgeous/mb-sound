@@ -77,6 +77,9 @@ module MB
             @placed&.[](wire) || Placed.new(wire, self).tap { |x| @placed = held_with(@placed, wire, x) }
           end
 
+          # Its cable here, or nil where it has none.
+          def place_of(wire) = @placed&.[](wire)
+
           # The sources to run: those of the wires on the knobs read here, and
           # before each what it listens to here.
           def running
@@ -350,9 +353,29 @@ module MB
             @curve = curve
             @defined = false
             @wired = nil
+            @attached = false
             @on = true
             @muted = false
           end
+
+          # Where it moves the knob (GraphNode::Knob::Cable::Place): in each voice
+          # that has a source for it, or in the Session, for every reader.
+          def places = placed.map { |x, v| GraphNode::Knob::Cable::Place.new(synth: v&.synth, lane: v&.index, source: x.held.node) }
+
+          # True while it fades on or off somewhere.
+          def fading? = placed.any? { |x, _| x.fading? }
+
+          # The last value of its source (Cable#heard), of one for all readers.
+          def heard = placed.dig(0, 0)&.heard
+
+          # [Placed, the Voice it is in or nil] of all there are now.
+          def placed
+            s = @knob.session or return []
+            return [[s.place_of(self), nil]].select(&:first) unless member?
+
+            s.voices_reading(@knob).filter_map { |v| (x = v.place_of(self)) && [x, v] }
+          end
+          private :placed
 
           # True if every voice holds a source of its own.
           def member? = @source.is_a?(PerVoice)
@@ -380,20 +403,31 @@ module MB
           # Its places in +holders+ (the Session, or the voices there are
           # now), made off the render thread; a voice built later makes its
           # own.
-          def prepare!(holders)
+          # (As MemberCable's: it waits for its bar until it is attached.)
+          def prepare!(holders = nil, **)
+            holders ||= member? ? @knob.session.voices_reading(@knob) : [@knob.session]
             holders.each { |h| h.placed(self) }
             @knob.cable_waiting(self) if member?
             self
           end
 
           def attach!(...)
+            @attached = true
+            cancel!
+          end
+
+          # (the change it waited for won't come, or has)
+          def cancel!
             @knob.cable_done(self)
             self
           end
 
-          def cancel! = attach!
-          def attached? = true
-          def detach! = self
+          def attached? = @attached
+
+          def detach!
+            @attached = false
+            self
+          end
           def catch_up = self
 
           # What the text of it says (Session::WireText::Row).
@@ -420,15 +454,24 @@ module MB
           end
 
           def on? = @wire.on?
-          def active? = @wire.on? || @level > 0
+
+          # (asked every block: one muted before it was heard has nothing to
+          # fade out, and fades in once it is on)
+          def active?
+            return true if @wire.on?
+            fade_to(false)
+            @level > 0
+          end
+
+          def fading? = !settled?
 
           def apply(out, base, frame, count)
-            @target = @wire.on? ? 1.0 : 0.0
+            fade_to(@wire.on?)
             super
           end
 
           # True unless it fades on or off.
-          def settled? = @level == (@wire.on? ? 1.0 : 0.0)
+          def settled? = @level == (@wire.on? ? 1.0 : 0.0) || (@buf.nil? && !@wire.on?)
 
           # Plan layer: Value +base+ moved by it, in #apply's float steps.
           def plan_steps(p, base)

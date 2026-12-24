@@ -33,8 +33,8 @@ RSpec.describe('live cables where another sound waits for its bar', :aggregate_f
   def wired(s, path)
     player = s.instance_variable_get(:@players).each_value.find { |p| p.name == :x && p.current? }
     synths = s.send(:graph_nodes, player.input.nodes).grep(MB::Sound::Synth).uniq(&:__id__)
-    lanes = s.knob_named(path).cables.flat_map(&:lanes)
-    [synths.sum { |y| y.lanes.length }, lanes.count { |l| synths.any? { |y| y.equal?(l.synth) } }]
+    places = s.knob_named(path).cables.flat_map(&:places)
+    [synths.sum { |y| y.lanes.length }, places.count { |l| synths.any? { |y| y.equal?(l.synth) } }]
   end
 
   {
@@ -91,7 +91,7 @@ RSpec.describe('live cables where another sound waits for its bar', :aggregate_f
     expect(s.knobs.values.flat_map(&:cables)).to eq([])
     now = s.send(:graph_nodes, s.instance_variable_get(:@players).each_value.find { |p| p.name == :x && p.current? }.input.nodes)
     expect(now.grep(MB::Sound::GraphNode::MapNode).select(&:live_cable)).to eq([])
-    expect(cable&.lanes.to_a.select { |l| now.any? { |n| n.equal?(l.synth) } }).to eq([])
+    expect(cable&.places.to_a.select { |l| now.any? { |n| n.equal?(l.synth) } }).to eq([])
   end
 
   # (it landed on the next sound: listed, no voice, and no amount to turn; on
@@ -140,7 +140,7 @@ RSpec.describe('live cables where another sound waits for its bar', :aggregate_f
   end
 
   # (it walked the graphs again on the render thread, 3-5 ms at 8 voices)
-  it 'looks for voices again, issued again, only if a build came meanwhile' do
+  it 'looks for voices again, issued again, only if a build came meanwhile', map_nodes: 'a voice asks for its cables itself' do
     s = playing(:acid)
     looks = 0
     wire = lambda {

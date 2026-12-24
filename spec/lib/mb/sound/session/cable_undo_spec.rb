@@ -53,8 +53,12 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
   # The cables on the cutoff, in order, and what waits.
   def listed
     k = @s.knob_named(:"lead/lp4/cutoff")
-    k.cables.map { |c| c.muted? ? :"#{c.name} muted" : c.name } + k.waiting_cables.map { |c| :"#{c.name} waits" }
+    coming = @s.cables_to_come.filter_map { |x, c, _| c if x.equal?(k) && !k.cables.include?(c) }
+    k.cables.map { |c| c.muted? ? :"#{c.name} muted" : c.name } + coming.map { |c| :"#{c.name} waits" }
   end
+
+  # The voices that read the cable's amount with map nodes.
+  def readers(ses) = (ses.knob_named(:"lead/lp4/cutoff/velocity.amount")&.instance_variable_get(:@state_mirrors) || []).length
 
   it 'undoes an unwire and a wire of one name in one line' do
     s = started
@@ -88,7 +92,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     blocks(2)
     expect(redo!).to eq([:velocity])
     expect(s.queued).to be_empty
-    expect(s.knob_named(:"#{path}/velocity.amount").instance_variable_get(:@state_mirrors).length).to eq(s.knob_named(path).cables[0].lanes.length)
+    expect(readers(s)).to eq(s.knob_named(path).cables[0].places.length) unless containers?
   end
 
   it 'undoes the second of two that waited, and leaves the first' do
@@ -299,16 +303,14 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     blocks(2)
-    lanes = s.knob_named(path).cables[0].lanes.length
+    places = s.knob_named(path).cables[0].places.length
     run { mute :"lead/lp4/cutoff/velocity" }
     s.unwire_param(:"#{path}/velocity")
-    amount = s.knob_named(:"#{path}/velocity.amount")
-    readers = -> { (amount.instance_variable_get(:@state_mirrors) || []).length }
     3.times do
       2.times { run { undo on: :bar } }
-      expect(readers.()).to be <= lanes
+      expect(readers(s)).to be <= places
       run { redo! 2 }
-      expect([listed, readers.()]).to eq([[], 0])
+      expect([listed, readers(s)]).to eq([[], 0])
     end
   end
 
@@ -337,9 +339,11 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
 
       original.call(node)
     end
-    expect { blocks(400) }.to output(/refused/).to_stderr
-    expect(listed).to eq([:velocity])
-    expect([undo, undo]).to eq([[:velocity], []])
+    unless containers? # (where no voice refuses a source it runs itself)
+      expect { blocks(400) }.to output(/refused/).to_stderr
+      expect(listed).to eq([:velocity])
+      expect([undo, undo]).to eq([[:velocity], []])
+    end
 
     # (unwired by another line before its bar, and one of its name wired)
     started
@@ -409,7 +413,7 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     expect(undo).to eq([])
   end
 
-  it 'keeps nothing of a cable that a voice refuses as it comes back' do
+  it 'keeps nothing of a cable that a voice refuses as it comes back', map_nodes: 'no voice refuses a source it runs itself' do
     s = started
     s.wire_param(path, :velocity, 1.oct)
     undo

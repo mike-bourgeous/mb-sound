@@ -197,7 +197,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
 
   # (each voice built later still got its lanes, and each lane's amount cost
   # time in every block, for as long as undo or redo! remembered it)
-  it 'forgets a cable that waits for its bar once it is canceled, fails, or lands' do
+  it 'forgets a cable that waits for its bar once it is canceled, fails, or lands', map_nodes: 'the lanes built for it' do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
     @sessions << s
     path = :"lead/amp_env/decay"
@@ -319,14 +319,14 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       end
       run(s, &code)
       expect(built).to be >= lane
-      lanes = s.knob_named(path).cables.sum { |c| c.lanes.length }
+      lanes = s.knob_named(path).cables.sum { |c| c.places.length }
       held = s.send(:held_synths)
       expect(lanes).to eq(container.synths.sum { |y| held.key?(y) ? y.lanes.length : 0 }), "#{again ? 'issued again' : 'wired once'}, landed after lane #{lane}: #{lanes} lanes"
     end
   end
 
   # (its amount counted twice in that voice)
-  it 'is wired once in a voice whose build ends as it lands' do
+  it 'is wired once in a voice whose build ends as it lands', map_nodes: 'the lanes built for it' do
     path = :"lead/lp4/cutoff"
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
     @sessions << s
@@ -358,7 +358,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
   end
 
   # (left listed by the refusal, it went into the voices with the re-run)
-  it 'keeps nothing of a cable that a voice refuses' do
+  it 'keeps nothing of a cable that a voice refuses', map_nodes: 'no voice refuses a source it runs itself' do
     render = ->(refused) {
       MB::Sound.rewind
       MB::Sound.seed(1)
