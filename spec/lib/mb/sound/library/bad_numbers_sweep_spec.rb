@@ -10,7 +10,7 @@ require_relative '../../../../support/library_ends'
 # alone.  Every suite runs the sounds that were wrong; the slow tier a sample
 # of all of them, and rake spec:sweeps every knob of every one (SweepSample).
 RSpec.describe('library sounds make no bad numbers, wherever their knobs are', :aggregate_failures) do
-  bad_quick = %i[dub_chord overtone_drone rain_chord nylon_pluck].freeze
+  bad_quick = %i[dub_chord overtone_drone overtone_dance rain_chord nylon_pluck].freeze
   # (a master that needs a track to match)
   left_out = %w[L.master.match].freeze
   entries = MB::Sound::Library.index.entries

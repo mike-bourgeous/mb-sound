@@ -341,7 +341,7 @@ module MB::Sound
           here += sings * k[:dancers] ** 0.4 if i.zero? # (choir evens the dancers' number out)
           pick = drift(k[:pace] / k[:dancers], range: 0..1, smooth: :step, jitter: 0.6)
           # (the more restless, the more a pick leans to the far end of what it may reach)
-          which = ambient_choose((pick ** (1 - stray * 0.5)) * reach, DRONE_TENSION)
+          which = ambient_choose((pick.aabs ** (1 - stray * 0.5)) * reach, DRONE_TENSION)
           which = (asked - which) * sings + which if i.zero?
           which = which.smooth(0.09, keep_up: false)
           old.filter(:bandpass, cutoff: (f * which).aclip(30, 12000), quality: 45) * which ** 0.6 * here

@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 44,
   name: "overtone_dance",
   kind: :synth,
-  saved: "2026-12-24T04:32:36Z",
-  mb_sound: "0.12.0.usegit (0eeef05)",
+  saved: "2026-12-24T11:03:22Z",
+  mb_sound: "0.12.0.usegit (9013b63)",
   from: "bin/synths/ambient_voices.rb",
   description: "A drone whose overtones dance: up to five of them whistle over the same two old oscillators, each stepping in its own time, resting on octaves, fifths, and thirds, then straying to sevenths, ninths, and notes between the keys and coming home.  The tension knob is how far they stray at the top of each arc, and the mod wheel and aftertouch push them there; velocity is how loud they sing.  Or play them: hold a low key and the ones above it sing its overtones.",
   tags: [:pad, :drone, :harmonics, :evolving, :generative],
@@ -50,24 +50,24 @@ synth(notes, voices: 6, protect: :lowest) { |v|
   fx12 = (tension * v.lfo(arc ** (-1), shape: :triangle, skew: 0.67, phase: 0.665, unipolar: true) + (v.mod + v.aftertouch).aclip(0, 1) * 0.8).aclip(0, 1)
   sig12 = fx12 * 0.6923076923076923 + 0.3076923076923077
   sig13 = drift(pace / dancers, range: 0..1, smooth: :step, jitter: 0.6)
-  fx13 = (sig13 ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
+  fx13 = (sig13.aabs ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
   sig14 = (fx13 - 0).aclip(0, 1) * 2 + (fx13 - 1).aclip(0, 1) * 2 + (fx13 - 2).aclip(0, 1) * -3 + (fx13 - 3).aclip(0, 1) * 5 + (fx13 - 4).aclip(0, 1) * 2 + (fx13 - 5).aclip(0, 1) * -3 + (fx13 - 6).aclip(0, 1) * -2 + (fx13 - 7).aclip(0, 1) * 8 + (fx13 - 8).aclip(0, 1) * -1 + (fx13 - 9).aclip(0, 1) * -3 + (fx13 - 10).aclip(0, 1) * 2 + (fx13 - 11).aclip(0, 1) * 4 + 4
   fx14 = ((2 ** (fx4 * 0.16992500144231215 + fx5 * 0.15200309344505003 + fx6 * 0.13750352374993513 + fx7 * 0.12553088208385876 + fx8 * 0.1154772174199361 + fx9 * 0.10691520391651199 + fx10 * 0.09953567355091453 + fx11 * 0.0931094043914813 + 0.0 + sig7 + (fx4 * 3 + fx5 * -1 + fx6 * 1 + fx7 * -2 + fx8 * 2 + fx9 * -1 + fx10 * 1 + fx11 * -3 + 0 - sig7).aclip(0, 5)) - sig14) * fx2 + sig14).smooth(0.09, keep_up: false)
   sig15 = sig11.filter(:bandpass, cutoff: (sig6 * fx14).aclip(30, 12000), quality: 45) * fx14 ** 0.6 * ((dancers - 0).aclip(0, 1) * (1 - fx.smooth(0.05)) + fx2 * dancers ** 0.4)
   sig16 = drift(pace / dancers, range: 0..1, smooth: :step, jitter: 0.6)
-  fx15 = (sig16 ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
+  fx15 = (sig16.aabs ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
   fx16 = ((fx15 - 0).aclip(0, 1) * 2 + (fx15 - 1).aclip(0, 1) * 2 + (fx15 - 2).aclip(0, 1) * -3 + (fx15 - 3).aclip(0, 1) * 5 + (fx15 - 4).aclip(0, 1) * 2 + (fx15 - 5).aclip(0, 1) * -3 + (fx15 - 6).aclip(0, 1) * -2 + (fx15 - 7).aclip(0, 1) * 8 + (fx15 - 8).aclip(0, 1) * -1 + (fx15 - 9).aclip(0, 1) * -3 + (fx15 - 10).aclip(0, 1) * 2 + (fx15 - 11).aclip(0, 1) * 4 + 4).smooth(0.09, keep_up: false)
   sig17 = sig11.filter(:bandpass, cutoff: (sig6 * fx16).aclip(30, 12000), quality: 45) * fx16 ** 0.6 * ((dancers - 1).aclip(0, 1) * (1 - fx.smooth(0.05)))
   sig18 = drift(pace / dancers, range: 0..1, smooth: :step, jitter: 0.6)
-  fx17 = (sig18 ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
+  fx17 = (sig18.aabs ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
   fx18 = ((fx17 - 0).aclip(0, 1) * 2 + (fx17 - 1).aclip(0, 1) * 2 + (fx17 - 2).aclip(0, 1) * -3 + (fx17 - 3).aclip(0, 1) * 5 + (fx17 - 4).aclip(0, 1) * 2 + (fx17 - 5).aclip(0, 1) * -3 + (fx17 - 6).aclip(0, 1) * -2 + (fx17 - 7).aclip(0, 1) * 8 + (fx17 - 8).aclip(0, 1) * -1 + (fx17 - 9).aclip(0, 1) * -3 + (fx17 - 10).aclip(0, 1) * 2 + (fx17 - 11).aclip(0, 1) * 4 + 4).smooth(0.09, keep_up: false)
   sig19 = sig11.filter(:bandpass, cutoff: (sig6 * fx18).aclip(30, 12000), quality: 45) * fx18 ** 0.6 * ((dancers - 2).aclip(0, 1) * (1 - fx.smooth(0.05)))
   sig20 = drift(pace / dancers, range: 0..1, smooth: :step, jitter: 0.6)
-  fx19 = (sig20 ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
+  fx19 = (sig20.aabs ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
   fx20 = ((fx19 - 0).aclip(0, 1) * 2 + (fx19 - 1).aclip(0, 1) * 2 + (fx19 - 2).aclip(0, 1) * -3 + (fx19 - 3).aclip(0, 1) * 5 + (fx19 - 4).aclip(0, 1) * 2 + (fx19 - 5).aclip(0, 1) * -3 + (fx19 - 6).aclip(0, 1) * -2 + (fx19 - 7).aclip(0, 1) * 8 + (fx19 - 8).aclip(0, 1) * -1 + (fx19 - 9).aclip(0, 1) * -3 + (fx19 - 10).aclip(0, 1) * 2 + (fx19 - 11).aclip(0, 1) * 4 + 4).smooth(0.09, keep_up: false)
   sig21 = sig11.filter(:bandpass, cutoff: (sig6 * fx20).aclip(30, 12000), quality: 45) * fx20 ** 0.6 * ((dancers - 3).aclip(0, 1) * (1 - fx.smooth(0.05)))
   sig22 = drift(pace / dancers, range: 0..1, smooth: :step, jitter: 0.6)
-  fx21 = (sig22 ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
+  fx21 = (sig22.aabs ** (1 - fx12 * 0.5) * sig12 * 13 - 0.5).aclip(0, 12).aquantize(1)
   fx22 = ((fx21 - 0).aclip(0, 1) * 2 + (fx21 - 1).aclip(0, 1) * 2 + (fx21 - 2).aclip(0, 1) * -3 + (fx21 - 3).aclip(0, 1) * 5 + (fx21 - 4).aclip(0, 1) * 2 + (fx21 - 5).aclip(0, 1) * -3 + (fx21 - 6).aclip(0, 1) * -2 + (fx21 - 7).aclip(0, 1) * 8 + (fx21 - 8).aclip(0, 1) * -1 + (fx21 - 9).aclip(0, 1) * -3 + (fx21 - 10).aclip(0, 1) * 2 + (fx21 - 11).aclip(0, 1) * 4 + 4).smooth(0.09, keep_up: false)
   sig23 = sig11.filter(:bandpass, cutoff: (sig6 * fx22).aclip(30, 12000), quality: 45) * fx22 ** 0.6 * ((dancers - 4).aclip(0, 1) * (1 - fx.smooth(0.05)))
   sig24 = v.velocity
