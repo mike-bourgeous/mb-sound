@@ -688,7 +688,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       "an echo's insert" => ['delay/lp4/resonance', 1.0, ->(v) { v.hz.saw.delay(0.05, feedback: 0.7) { |f| f.lp4(1500, resonance: 0.3) } }],
     }.each do |what, (path, to, voice)|
       s = playing(nil, blocks: 6, patch: ->(c) { MB::Sound.synth(c, voices: 1) { |v| voice.(v) * v.amp_env(0.01, 0.2, 0.8, 0.2) } })
-      from = s.knob_named(:"x/#{path}").latest_value
+      from = s.param_knob(:"x/#{path}").latest_value
       run(s) { turn :"x/#{path}", to }
       play(s, 260)
       expect(samples.isfinite.all?).to be(true), what
