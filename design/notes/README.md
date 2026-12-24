@@ -110,7 +110,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ### [Pitch shifting](pitch_shift.md)
 
-`sig.pitch_shift(semitones, mix:, window: 0.05, mode: :splice)` (`GraphNode::PitchShifter`, kernel `FastDelay.pitch_shift` in `include/mb_pitch_shift.h`, exact Ruby mirror `PitchShifter::RubyKernel`) moves any sound's pitch and keeps its length: one delay tap read at the shift's speed that jumps, up to a window, where the waveform matches.  Attacks play once, 12 ms (`#latency`) late, at any shift; at rest at 0 the output is the input that much later, bit for bit; a bundle's channels jump together (`PitchShifter::Link`).  Buffer-size invariant.  A plan boundary; not a loop op yet.
+`sig.pitch_shift(semitones, mix:, window:, mode: :splice)` (`GraphNode::PitchShifter`) moves any sound's pitch and keeps its length.  `:splice` (`FastDelay.pitch_shift`, exact mirror `RubyKernel`) is one delay tap read at the shift's speed that jumps where the waveform matches; attacks play once, 12 ms (`#latency`) late.  `:spectral` and `:voice` (`SpectralLink`, `FastDelay.spectral_shift`, mirror `SpectralKernel`) move each partial of a spectrum, for chords and pads, 51 ms late; `:voice` keeps the vowel.  At rest at 0 the output is the input, only later; channels move together; buffer-size invariant.  Plan boundaries; not loop ops yet.
 
 ### [Reverbs](reverbs.md)
 

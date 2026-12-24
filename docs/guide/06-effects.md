@@ -99,6 +99,20 @@ stop :drums, fade: 0
 bg :pluck, pluck.pitch_shift(5.hz.lfo.at(-0.3..0.3))
 ```
 
+Chords are harder: many notes sound at once, and the usual way of shifting
+makes them stutter like short echoes.  `mode: :spectral` moves every partial
+on its own.  It is 51 ms late, which a pad hides:
+
+<!-- check: bars=2 -->
+```ruby
+stop :pluck, fade: 0
+pad = (A2.saw + E3.saw + C4.saw).at(-26.db).lp4(1500)
+bg :pad, pad.pitch_shift(12, mode: :spectral, mix: 0.4)
+```
+
+For a voice, `mode: :voice` does the same and leaves the vowel where it was,
+so the singer reaches another note instead of turning into a smaller singer.
+
 ## Drive and a moving filter
 
 A filter after drive, opened and closed by a slow wave (an LFO) locked to

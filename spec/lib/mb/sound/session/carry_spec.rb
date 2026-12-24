@@ -246,7 +246,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   end
 
   it "carries a pitch shifter's taps bit for bit, mono and linked stereo" do
-    [->(c) { CARRY_LEAD.(c).pitch_shift(7) }, ->(c) { CARRY_LEAD.(c).stereo.pitch_shift(-5, mix: 0.7) }].each do |patch|
+    [->(c) { CARRY_LEAD.(c).pitch_shift(7) }, ->(c) { CARRY_LEAD.(c).stereo.pitch_shift(-5, mix: 0.7) }, ->(c) { CARRY_LEAD.(c).stereo.pitch_shift(4, mode: :spectral) }].each do |patch|
       plain, = play(patch: patch, frames: 100_000)
       carried, plan = play(->(s) { CARRY_REBUILD.(s) }, patch: patch, frames: 100_000)
       expect(plan).to be_full

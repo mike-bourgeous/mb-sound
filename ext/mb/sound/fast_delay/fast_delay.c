@@ -22,6 +22,7 @@
 #include "mb_delay_interp.h"
 #include "mb_biquad.h"
 #include "mb_pitch_shift.h"
+#include "mb_spectral_shift.h"
 
 // Casts *narray to a contiguous 1D SFloat NArray.
 static void ensure_sfloat(VALUE *narray)
@@ -558,11 +559,15 @@ static VALUE ruby_delay_network(VALUE self, VALUE buffers, VALUE offsets, VALUE 
 
 // The data of +v+, which must be a contiguous 1D NArray of class +cls+ with
 // at least +least+ values.
-static void *pitch_shift_array(VALUE v, VALUE cls, size_t least, const char *name)
+static void pitch_shift_array_check(VALUE v, VALUE cls, size_t least, const char *name)
 {
 	if (CLASS_OF(v) != cls || RNARRAY_NDIM(v) != 1 || !RTEST(nary_check_contiguous(v)) || RNARRAY_SHAPE(v)[0] < least) {
 		rb_raise(rb_eArgError, "The pitch shifter's %s must be a contiguous 1D %s of at least %zu values", name, rb_class2name(cls), least);
 	}
+}
+static void *pitch_shift_array(VALUE v, VALUE cls, size_t least, const char *name)
+{
+	pitch_shift_array_check(v, cls, least, name);
 	return nary_get_pointer_for_write(v) + nary_get_offset(v);
 }
 
@@ -574,6 +579,74 @@ static long pitch_shift_mask(VALUE ring, long channels, const char *name)
 		rb_raise(rb_eArgError, "The pitch shifter's %s needs a power of two samples per channel", name);
 	}
 	return each - 1;
+}
+
+// The block's outputs and inputs, one SFloat per channel (a nil input is
+// silence, a NULL in +ip+); returns the block's length.  Casts go in +values+,
+// for the caller to keep from the GC.
+static size_t pitch_shift_blocks(VALUE outs, VALUE ins, long channels, float **op, const float **ip, VALUE *values)
+{
+	size_t count = 0;
+	for (long c = 0; c < channels; c++) {
+		VALUE o = rb_ary_entry(outs, c);
+		if (c == 0 && rb_obj_is_kind_of(o, numo_cNArray)) {
+			count = RNARRAY_SIZE(o);
+		}
+		op[c] = pitch_shift_array(o, numo_cSFloat, count, "output");
+		values[c] = rb_ary_entry(ins, c);
+		ip[c] = NULL;
+		if (RTEST(values[c])) {
+			// (an SFloat is read where it is, without a cast's new object)
+			if (CLASS_OF(values[c]) != numo_cSFloat || RNARRAY_NDIM(values[c]) != 1 || !RTEST(nary_check_contiguous(values[c]))) {
+				ensure_sfloat(&values[c]);
+			}
+			if ((size_t)RNARRAY_SHAPE(values[c])[0] < count) {
+				rb_raise(rb_eArgError, "Pitch shifter inputs must be at least as long as the block");
+			}
+			ip[c] = (const float *)(nary_get_pointer_for_read(values[c]) + nary_get_offset(values[c]));
+		}
+	}
+	return count;
+}
+
+// How many channels +outs+ and +ins+ have.
+static long pitch_shift_channels(VALUE outs, VALUE ins)
+{
+	Check_Type(outs, T_ARRAY);
+	Check_Type(ins, T_ARRAY);
+	long channels = RARRAY_LEN(outs);
+	if (channels < 1 || channels > MB_PS_MAX_CHANNELS || RARRAY_LEN(ins) != channels) {
+		rb_raise(rb_eArgError, "A pitch shifter needs 1..%d channels, each with an input and an output", MB_PS_MAX_CHANNELS);
+	}
+	return channels;
+}
+
+// Checks what the attack detector and the reader need of the state, settings,
+// and kernel of +s+, and that the ring holds +reach+ samples.
+static void pitch_shift_check(const struct mb_ps *s, double reach)
+{
+	if (!(s->k.half >= 1 && s->k.max_rate >= 1 && 2 * s->k.half * s->k.max_rate + 2 <= MB_PS_TAPS_MAX) || s->k.table_length < 2) {
+		rb_raise(rb_eArgError, "The pitch shifter's sinc kernel is too wide");
+	}
+	for (int i = 0; i < PS_SETTINGS; i++) {
+		if (!isfinite(s->set[i]) || s->set[i] < 0 || s->set[i] > 1e7) {
+			rb_raise(rb_eArgError, "The pitch shifter's setting %d is out of range", i);
+		}
+	}
+	const double *set = s->set;
+	double pulses = (set[PS_DULL] > set[PS_PULSES] ? set[PS_DULL] : set[PS_PULSES]) + set[PS_ALIKE] + 2 * set[PS_WOBBLE] + set[PS_WATCH] + 8;
+	if (!(reach <= (double)s->mask) || !(pulses <= (double)s->mask) || set[PS_GRID] < 1 ||
+			set[PS_ALIKE] < 8 || set[PS_ALIKE] > 2 * MB_PS_ALIKE_MAX || set[PS_WOBBLE] > MB_PS_WOBBLE_MAX) {
+		rb_raise(rb_eArgError, "The pitch shifter's settings don't fit its rings");
+	}
+	for (int i = 0; i < PS_STATES; i++) {
+		if (!isfinite(s->st[i])) {
+			rb_raise(rb_eArgError, "The pitch shifter's state is out of range");
+		}
+	}
+	if (!(s->st[PS_N] >= 0 && s->st[PS_N] < 9e15) || !(s->st[PS_WAITING] >= 0 && s->st[PS_WAITING] <= 3)) {
+		rb_raise(rb_eArgError, "The pitch shifter's state is out of range");
+	}
 }
 
 /*
@@ -588,13 +661,7 @@ static long pitch_shift_mask(VALUE ring, long channels, const char *name)
  */
 static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, VALUE mix, VALUE ring, VALUE copy, VALUE state, VALUE settings, VALUE fir, VALUE kernel)
 {
-	Check_Type(outs, T_ARRAY);
-	Check_Type(ins, T_ARRAY);
-	long channels = RARRAY_LEN(outs);
-	if (channels < 1 || channels > MB_PS_MAX_CHANNELS || RARRAY_LEN(ins) != channels) {
-		rb_raise(rb_eArgError, "A pitch shifter needs 1..%d channels, each with an input and an output", MB_PS_MAX_CHANNELS);
-	}
-
+	long channels = pitch_shift_channels(outs, ins);
 	struct mb_ps s;
 	s.channels = channels;
 	s.x = pitch_shift_array(ring, numo_cSFloat, 2, "ring");
@@ -610,61 +677,24 @@ static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, V
 	s.last_amount = 0;
 	s.ratio = 1;
 
-	if (!(s.k.half >= 1 && s.k.max_rate >= 1 && 2 * s.k.half * s.k.max_rate + 2 <= MB_PS_TAPS_MAX) || s.k.table_length < 2) {
-		rb_raise(rb_eArgError, "The pitch shifter's sinc kernel is too wide");
-	}
-	for (int i = 0; i < PS_SETTINGS; i++) {
-		if (!isfinite(s.set[i]) || s.set[i] < 0 || s.set[i] > 1e7) {
-			rb_raise(rb_eArgError, "The pitch shifter's setting %d is out of range", i);
-		}
-	}
 	double most = s.set[PS_MAX_DELAY];
-	double reach = most + s.set[PS_FINE] + s.k.half * s.k.max_rate + 2;
-	double pulses = (s.set[PS_DULL] > s.set[PS_PULSES] ? s.set[PS_DULL] : s.set[PS_PULSES]) + s.set[PS_ALIKE] + 2 * s.set[PS_WOBBLE] + s.set[PS_WATCH] + 8;
-	if (reach < pulses) {
-		reach = pulses;
-	}
-	if (s.decimate < 1 || 2 * s.decimate + 1 > MB_PS_FINE_MAX || !(reach <= (double)s.mask) || most < 1 ||
+	pitch_shift_check(&s, most + s.set[PS_FINE] + s.k.half * s.k.max_rate + 2);
+	if (s.decimate < 1 || 2 * s.decimate + 1 > MB_PS_FINE_MAX || most < 1 ||
 			s.set[PS_LATE] > most || s.set[PS_WINDOW] < 1 || s.set[PS_WINDOW] > most || s.set[PS_NEAR] > most ||
-			s.set[PS_MIN_LAG] < 1 || s.set[PS_MIN_LAG] > s.set[PS_WINDOW] || s.set[PS_MIN_FADE] < 1 || s.set[PS_GRID] < 1 ||
-			s.set[PS_FINE] < 4 || s.set[PS_ALIKE] < 8 || s.set[PS_ALIKE] > 2 * MB_PS_ALIKE_MAX || s.set[PS_WOBBLE] > MB_PS_WOBBLE_MAX || s.set[PS_REST_TIME] < 1 || s.set[PS_TEMPLATE] < 1 || s.set[PS_TEMPLATE] > 1024 ||
+			s.set[PS_MIN_LAG] < 1 || s.set[PS_MIN_LAG] > s.set[PS_WINDOW] || s.set[PS_MIN_FADE] < 1 ||
+			s.set[PS_FINE] < 4 || s.set[PS_REST_TIME] < 1 || s.set[PS_TEMPLATE] < 1 || s.set[PS_TEMPLATE] > 1024 ||
 			s.set[PS_LOOK] < 1 || s.set[PS_EARLY] > s.set[PS_WINDOW] || !(most / s.decimate + s.set[PS_LONG] + 2 <= (double)s.dmask) ||
 			!(most / s.decimate + s.set[PS_TEMPLATE] + 2 <= (double)s.dmask) || s.fir_length > s.mask) {
 		rb_raise(rb_eArgError, "The pitch shifter's settings don't fit its rings");
 	}
-	for (int i = 0; i < PS_STATES; i++) {
-		if (!isfinite(s.st[i])) {
-			rb_raise(rb_eArgError, "The pitch shifter's state is out of range");
-		}
-	}
-	if (!(s.st[PS_N] >= 0 && s.st[PS_N] < 9e15) || !(s.st[PS_DELAY] >= 0 && s.st[PS_DELAY] <= most) ||
-			!(s.st[PS_OLD] >= 0 && s.st[PS_OLD] <= most) || !(s.st[PS_WAITING] >= 0 && s.st[PS_WAITING] <= 3)) {
+	if (!(s.st[PS_DELAY] >= 0 && s.st[PS_DELAY] <= most) || !(s.st[PS_OLD] >= 0 && s.st[PS_OLD] <= most)) {
 		rb_raise(rb_eArgError, "The pitch shifter's state is out of range");
 	}
 
 	float *op[MB_PS_MAX_CHANNELS];
 	const float *ip[MB_PS_MAX_CHANNELS];
 	VALUE in_values[MB_PS_MAX_CHANNELS];
-	size_t count = 0;
-	for (long c = 0; c < channels; c++) {
-		VALUE o = rb_ary_entry(outs, c);
-		if (c == 0 && rb_obj_is_kind_of(o, numo_cNArray)) {
-			count = RNARRAY_SIZE(o);
-		}
-		op[c] = pitch_shift_array(o, numo_cSFloat, count, "output");
-		in_values[c] = rb_ary_entry(ins, c);
-		ip[c] = NULL;
-		if (RTEST(in_values[c])) {
-			// (an SFloat is read where it is, without a cast's new object)
-			if (CLASS_OF(in_values[c]) != numo_cSFloat || RNARRAY_NDIM(in_values[c]) != 1 || !RTEST(nary_check_contiguous(in_values[c]))) {
-				ensure_sfloat(&in_values[c]);
-			}
-			if ((size_t)RNARRAY_SHAPE(in_values[c])[0] < count) {
-				rb_raise(rb_eArgError, "Pitch shifter inputs must be at least as long as the block");
-			}
-			ip[c] = (const float *)(nary_get_pointer_for_read(in_values[c]) + nary_get_offset(in_values[c]));
-		}
-	}
+	size_t count = pitch_shift_blocks(outs, ins, channels, op, ip, in_values);
 	struct control_input actl, mctl;
 	read_control_input(&amount, count, "Shift", &actl);
 	read_control_input(&mix, count, "Mix", &mctl);
@@ -695,6 +725,115 @@ static VALUE ruby_pitch_shift(VALUE self, VALUE outs, VALUE ins, VALUE amount, V
 	return SIZET2NUM(valid);
 }
 
+/*
+ * Shifts the pitch of +ins+ into +outs+ as ruby_pitch_shift does, through
+ * spectra (mb_spectral_shift.h), for a GraphNode::PitchShifter's :spectral and
+ * :voice modes: +sums+ are the output rings, +state+ and +settings+ the attack
+ * detector's, +spectral_state+ and +spectral_settings+ this kernel's own,
+ * +turn+ the phases and spectra kept between frames, +tables+ the windows and
+ * the transform's cosines and sines, +work+ a struct with this kernel's room.
+ * MB::Sound::FastDelay.spectral_shift; the Ruby version is
+ * GraphNode::PitchShifter::SpectralKernel.
+ */
+static VALUE ruby_spectral_shift(int argc, VALUE *argv, VALUE self)
+{
+	rb_check_arity(argc, 14, 14);
+	VALUE outs = argv[0], ins = argv[1], amount = argv[2], mix = argv[3], kernel = argv[13];
+	long channels = pitch_shift_channels(outs, ins);
+
+	struct mb_ss s;
+	s.ps.channels = channels;
+	s.ps.x = pitch_shift_array(argv[4], numo_cSFloat, 2, "ring");
+	s.ps.mask = pitch_shift_mask(argv[4], channels, "ring");
+	s.sums = pitch_shift_array(argv[5], numo_cDFloat, 2, "output ring");
+	s.smask = pitch_shift_mask(argv[5], channels, "output ring");
+	s.ps.st = pitch_shift_array(argv[6], numo_cDFloat, PS_STATES, "state");
+	s.ps.set = pitch_shift_array(argv[7], numo_cDFloat, PS_SETTINGS, "settings");
+	s.st = pitch_shift_array(argv[8], numo_cDFloat, SS_STATES, "spectral state");
+	s.set = pitch_shift_array(argv[9], numo_cDFloat, SS_SETTINGS, "spectral settings");
+	s.ps.d = NULL;
+	s.ps.fir = NULL;
+	s.ps.fir_length = s.ps.dmask = 0;
+	s.ps.decimate = 1;
+	s.ps.last_amount = 0;
+	s.ps.ratio = 1;
+	read_sinc_kernel(kernel, &s.ps.k);
+	for (int i = 0; i < SS_SETTINGS; i++) {
+		if (!(s.set[i] >= 0 && s.set[i] <= 1e6)) {
+			rb_raise(rb_eArgError, "The pitch shifter's spectral setting %d is out of range", i);
+		}
+	}
+	for (int i = 0; i < SS_STATES; i++) {
+		if (!isfinite(s.st[i])) {
+			rb_raise(rb_eArgError, "The pitch shifter's spectral state is out of range");
+		}
+	}
+	if (!(s.st[SS_FRAME] >= 0 && s.st[SS_FRAME] < 9e15)) {
+		rb_raise(rb_eArgError, "The pitch shifter's spectral state is out of range");
+	}
+	s.size = (long)s.set[SS_SIZE];
+	s.reach = (long)s.set[SS_REACH];
+	s.hop = (long)s.set[SS_HOP];
+	s.bins = s.size / 2 + 1;
+	s.spread = (long)s.set[SS_SPREAD];
+	s.late = s.reach + s.spread;
+	if (s.size < 16 || (s.size & (s.size - 1)) != 0 || s.reach < 4 || s.reach > s.size || s.hop < 1 || s.reach % s.hop != 0 || s.reach >= s.smask ||
+			s.spread < 3 || s.spread % 3 != 0 || s.spread >= s.hop) {
+		rb_raise(rb_eArgError, "The pitch shifter's frames don't fit its rings");
+	}
+	s.overlap = s.reach / s.hop;
+	// (how far back the input itself is read: before an attack going up, after
+	// one going down, and the frames)
+	double back = (double)s.late + 3.0 * s.set[SS_PRE] + s.set[SS_POST] + s.ps.k.half * s.ps.k.max_rate + 2;
+	pitch_shift_check(&s.ps, back > (double)(s.size + s.spread) ? back : (double)(s.size + s.spread));
+	s.turn = pitch_shift_array(argv[10], numo_cDFloat, mb_ss_turn_size(s.size, channels), "phases");
+	pitch_shift_array_check(argv[11], numo_cDFloat, 3 * s.size + s.reach, "tables");
+	s.weight = (const double *)(nary_get_pointer_for_read(argv[11]) + nary_get_offset(argv[11]));
+	s.play = s.weight + s.size;
+	s.cos_table = s.play + s.reach;
+	s.sin_table = s.cos_table + s.size;
+	// (in a struct: the room is C's own, nothing for check mode to compare)
+	Check_Type(argv[12], T_STRUCT);
+	s.work = pitch_shift_array(rb_struct_aref(argv[12], INT2FIX(0)), numo_cDFloat, mb_ss_work_size(s.size, channels), "scratch room");
+	const double *at = mb_ss_rooms(&s).at;
+	if (!(at[SS_START] >= 0 && at[SS_START] <= (double)s.bins) || !(at[SS_PEAK] >= 0 && at[SS_PEAK] <= (double)s.bins)) {
+		rb_raise(rb_eArgError, "The pitch shifter's scratch room is out of range");
+	}
+
+	float *op[MB_PS_MAX_CHANNELS];
+	const float *ip[MB_PS_MAX_CHANNELS];
+	VALUE in_values[MB_PS_MAX_CHANNELS];
+	size_t count = pitch_shift_blocks(outs, ins, channels, op, ip, in_values);
+	struct control_input actl, mctl;
+	read_control_input(&amount, count, "Shift", &actl);
+	read_control_input(&mix, count, "Mix", &mctl);
+
+	double in[MB_PS_MAX_CHANNELS];
+	double out[MB_PS_MAX_CHANNELS];
+	size_t valid = count;
+	for (size_t i = 0; i < count; i++) {
+		for (long c = 0; c < channels; c++) {
+			in[c] = ip[c] ? ip[c][i] : 0.0;
+		}
+		_Bool more = mb_ss_step(&s, in, (float)creal(control_value(&actl, i)), creal(control_value(&mctl, i)), out);
+		for (long c = 0; c < channels; c++) {
+			op[c][i] = (float)out[c];
+		}
+		if (!more) {
+			valid = i;
+			break;
+		}
+	}
+
+	RB_GC_GUARD(amount);
+	RB_GC_GUARD(mix);
+	RB_GC_GUARD(kernel);
+	for (long c = 0; c < channels; c++) {
+		RB_GC_GUARD(in_values[c]);
+	}
+	return SIZET2NUM(valid);
+}
+
 void Init_fast_delay(void)
 {
 	VALUE mb = rb_define_module("MB");
@@ -704,4 +843,5 @@ void Init_fast_delay(void)
 	rb_define_module_function(fast_delay, "read", ruby_delay_read, 7);
 	rb_define_module_function(fast_delay, "network", ruby_delay_network, 12);
 	rb_define_module_function(fast_delay, "pitch_shift", ruby_pitch_shift, 10);
+	rb_define_module_function(fast_delay, "spectral_shift", ruby_spectral_shift, -1);
 }

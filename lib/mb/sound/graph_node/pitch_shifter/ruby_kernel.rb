@@ -97,7 +97,9 @@ module MB
             @single[0]
           end
 
-          def step(data, i, r, mix, results)
+          # Takes sample +i+ of every channel in, and listens for an attack.
+          # Returns its sample number.
+          def hear(data, i, copy: true)
             n = @s_n.to_i
             ended = @s_end >= 0
             e = 0.0
@@ -112,7 +114,9 @@ module MB
               eh += h * h
               loud ||= v.abs >= @quiet
             end
-            if n % @decimate == 0
+            if !copy
+              # (nothing to search)
+            elsif n % @decimate == 0
               @channels.times do |c|
                 x = @x[c]
                 sum = 0.0
@@ -130,7 +134,6 @@ module MB
             end
             @s_loud = n.to_f if loud
             @s_n = (n + 1).to_f
-            @s_rest = r == 1 ? @s_rest + 1.0 : 0.0
 
             wide = rising(@s_wide, e)
             high = rising(@s_high, eh)
@@ -171,6 +174,13 @@ module MB
               @s_high_held = @s_high[3] > held ? @s_high[3] : held
               @s_high_held = 0.0 if @s_high_held < 1e-30
             end
+            n
+          end
+
+          def step(data, i, r, mix, results)
+            ended = @s_end >= 0
+            n = hear(data, i)
+            @s_rest = r == 1 ? @s_rest + 1.0 : 0.0
             waiting = @s_waiting.to_i
             if waiting > 0 && n >= @s_attack[waiting - 1] + @late
               waiting -= 1

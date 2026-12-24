@@ -80,6 +80,7 @@ module MemcheckSelection
     'spec/lib/mb/sound/graph_node/phaser_spec.rb',   # FastFilter.phaser through Phaser
     'spec/lib/mb/sound/graph_node/frequency_shifter_spec.rb', # FastFilter.freq_shift through FrequencyShifter, against its mirror
     'spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb', # FastDelay.pitch_shift through PitchShifter, against its mirror
+    'spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb', # FastDelay.spectral_shift, against its mirror
     'spec/lib/mb/sound/graph_node/resonator_spec.rb', # FastResonator.ping
     'spec/lib/mb/sound/graph_node/decimator_spec.rb', # FastLofi.decimate through Decimator
     'spec/lib/mb/sound/graph_node/modal_resonator_spec.rb', # FastResonator.modes through ModalResonator

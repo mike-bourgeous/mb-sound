@@ -610,7 +610,7 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       expect { s.pitch_shift('up') }.to raise_error(ArgumentError, /semitones/)
       expect { s.pitch_shift(7, mix: 2) }.to raise_error(ArgumentError, /mix:/)
       expect { s.pitch_shift(7, window: 2) }.to raise_error(ArgumentError, /0.01 to 0.1 seconds/)
-      expect { s.pitch_shift(7, mode: :voice) }.to raise_error(ArgumentError, /mode: is :splice/)
+      expect { s.pitch_shift(7, mode: :smooth) }.to raise_error(ArgumentError, /mode: is :splice/)
     end
 
     it 'prints itself as Ruby that rebuilds it' do

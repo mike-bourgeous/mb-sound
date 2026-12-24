@@ -803,10 +803,22 @@ static inline void mb_ps_push(double *list, int count, double v)
 	list[0] = v;
 }
 
-// One sample of every channel: +in+ (one value per channel; ignored once the
-// input ended), the shift in semitones, and the mix; +out+ gets one value per
-// channel.  Returns false once everything that came in has played.
-static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount, double mix, double *out)
+// The ratio of a shift by +amount+ semitones (-24 to 24).
+static inline double mb_ps_ratio(struct mb_ps *s, double amount)
+{
+	if (amount != s->last_amount) {
+		s->last_amount = amount;
+		double a = isnan(amount) ? 0.0 : (amount > 24.0 ? 24.0 : (amount < -24.0 ? -24.0 : amount));
+		s->ratio = a == 0 ? 1.0 : pow(2.0, a / 12.0);
+	}
+	return s->ratio;
+}
+
+// Takes one sample of every channel, +in+, into the rings (without a decimated
+// copy if +copy+ is false, for a kernel that doesn't search), and listens for
+// an attack: a new one goes in front of PS_ATTACK, and PS_WAITING and
+// PS_ATTACKS grow.  Returns its sample number.
+static inline long mb_ps_hear(struct mb_ps *s, const double *in, _Bool copy)
 {
 	MB_PS_NO_CONTRACT
 	double *st = s->st;
@@ -827,7 +839,9 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 		eh += h * h;
 		loud = loud || fabs(v) >= set[PS_QUIET];
 	}
-	if (n % s->decimate == 0) {
+	if (!copy) {
+		// (nothing to search)
+	} else if (n % s->decimate == 0) {
 		for (long c = 0; c < s->channels; c++) {
 			const float *x = s->x + c * (s->mask + 1);
 			double sum = 0;
@@ -845,14 +859,6 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 		st[PS_LOUD] = (double)n;
 	}
 	st[PS_N] = (double)(n + 1);
-
-	if (amount != s->last_amount) {
-		s->last_amount = amount;
-		double a = isnan(amount) ? 0.0 : (amount > 24.0 ? 24.0 : (amount < -24.0 ? -24.0 : amount));
-		s->ratio = a == 0 ? 1.0 : pow(2.0, a / 12.0);
-	}
-	double r = s->ratio;
-	st[PS_REST] = r == 1 ? st[PS_REST] + 1.0 : 0.0;
 
 	// An attack
 	int wide = mb_ps_rising(st + PS_WIDE, e, set[PS_LEVEL_COEFF]);
@@ -903,6 +909,22 @@ static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount,
 			st[PS_HIGH_HELD] = 0;
 		}
 	}
+	return n;
+}
+
+// One sample of every channel: +in+ (one value per channel; ignored once the
+// input ended), the shift in semitones, and the mix; +out+ gets one value per
+// channel.  Returns false once everything that came in has played.
+static inline _Bool mb_ps_step(struct mb_ps *s, const double *in, double amount, double mix, double *out)
+{
+	MB_PS_NO_CONTRACT
+	double *st = s->st;
+	const double *set = s->set;
+	_Bool ended = st[PS_END] >= 0;
+	double r = mb_ps_ratio(s, amount);
+	long n = mb_ps_hear(s, in, 1);
+	st[PS_REST] = r == 1 ? st[PS_REST] + 1.0 : 0.0;
+
 	long waiting = (long)st[PS_WAITING];
 	if (waiting > 0 && (double)n >= st[PS_ATTACK + waiting - 1] + set[PS_LATE]) {
 		waiting--; // (it plays now)

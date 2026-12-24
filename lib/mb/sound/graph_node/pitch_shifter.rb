@@ -3,7 +3,8 @@ module MB
     module GraphNode
       # A pitch shifter: every frequency times the same ratio, the length
       # unchanged, so chords stay in tune (#freq_shift adds Hz instead, and
-      # they don't).  Made by GraphNode#pitch_shift.
+      # they don't).  Made by GraphNode#pitch_shift.  This is mode :splice; for
+      # :spectral and :voice see SpectralLink.
       #
       # One delay tap reads the input at the speed of the shift.  Reading
       # faster (up) it runs out of input, reading slower (down) it falls
@@ -58,6 +59,17 @@ module MB
         WINDOW = 0.05
         WINDOWS = (0.01..0.1)
 
+        # The ways of shifting (+mode:+; see SpectralLink for the last two).
+        MODES = %i[splice spectral voice].freeze
+
+        # How long :spectral and :voice look at once, in seconds, unless given
+        # (rounded to a power of two samples: 4096 at 48 kHz), and the range.
+        SPECTRAL_WINDOW = 0.085
+        SPECTRAL_WINDOWS = (0.04..0.2)
+
+        # How far apart the envelope of a voice is taken, in Hz either way.
+        VOICE_REACH = 250.0
+
         # How late an attack plays, in seconds.
         LATE = 0.012
 
@@ -80,6 +92,12 @@ module MB
           hit_fade rest_time rest_max home_fade max_delay quiet early look long
         ].each_with_index.to_h.freeze
 
+        # The same for the spectral modes' own (enum mb_ss_state and
+        # mb_ss_settings in mb_spectral_shift.h).  The last state is a list.
+        SPECTRAL_HITS = 8
+        SPECTRAL_STATE = %i[still last known far heard begun kind frame ratio before hit hits].each_with_index.to_h.freeze
+        SPECTRAL_SETTINGS = %i[size reach spread hop keep pre post].each_with_index.to_h.freeze
+
         include Declared
         param :semitones, -> { (-LIMIT..LIMIT).at(0.0) }, role: :pitch, place: 0, unit: 'st',
           description: 'Shift in semitones: up if positive, down if negative'
@@ -91,8 +109,11 @@ module MB
         # The kernel run shared by a bundle's nodes (Link).
         attr_reader :link
 
-        # The jumps' reach in seconds.
+        # The jumps' reach, or the spectral modes' window, in seconds.
         attr_reader :window
+
+        # How it shifts: one of MODES.
+        attr_reader :mode
 
         # The shift and the mix: numbers, or the nodes read every sample.
         # Given a value, they say where it goes instead (Declared.reader_given).
@@ -100,9 +121,9 @@ module MB
         def mix(*given) = given.empty? ? @mix : Declared.reader_given(self, :mix, given)
 
         # Shifters for +inputs+ (one node per channel), jumping together.
-        def self.linked(inputs, semitones, window: WINDOW, mix: 1.0)
-          nodes = inputs.each_with_index.map { |input, i| new(input, semitones, window: window, mix: mix, index: i) }
-          link = Link.new(nodes)
+        def self.linked(inputs, semitones, window: nil, mix: 1.0, mode: :splice)
+          nodes = inputs.each_with_index.map { |input, i| new(input, semitones, window: window, mix: mix, mode: mode, index: i) }
+          link = Link.for(nodes)
           nodes.each { |n| n.join(link) }
         end
 
@@ -114,28 +135,33 @@ module MB
 
         # A shifter moving +input+ by +semitones+ (a number, an Interval, or a
         # node of semitones).  See .linked for more than one channel.
-        def initialize(input, semitones, window: WINDOW, mix: 1.0, index: nil)
+        def initialize(input, semitones, window: nil, mix: 1.0, mode: :splice, index: nil)
+          raise ArgumentError, "pitch_shift mode: is #{MODES.map(&:inspect).join(', ')} (got #{mode.inspect})" unless MODES.include?(mode)
           raise ArgumentError, "pitch_shift needs a graph node to shift (got #{input.inspect})" unless input.respond_to?(:sample)
 
           @input = input.get_sampler
           @sample_rate = self.class.check_rate(@input.sample_rate).to_f
           @index = index || 0
-          @window = self.class.window_seconds(window)
+          @mode = mode
+          @window = self.class.window_seconds(window, mode)
           @semitones = setting(semitones, nil, "semitones from #{-LIMIT.to_i} to #{LIMIT.to_i} (7), an interval (7.st, -1.oct), or a node of semitones", -LIMIT..LIMIT)
           @mix = setting(mix, 'mix: ', '0 (the input) to 1 (the shifted sound), or a node', 0.0..1.0)
           @last = { semitones: 0.0, mix: 1.0 }
           @link = nil
           @node_type_name = 'PitchShifter'
-          join(Link.new([self])) if index.nil?
+          join(Link.for([self])) if index.nil?
         end
 
-        # +value+ (seconds or a length) as a window in seconds.
-        def self.window_seconds(value)
+        # +value+ (seconds, a length, or nil for the usual) as +mode+'s window
+        # in seconds.
+        def self.window_seconds(value, mode = :splice)
+          usual, range = mode == :splice ? [WINDOW, WINDOWS] : [SPECTRAL_WINDOW, SPECTRAL_WINDOWS]
+          return usual if value.nil?
           value = GraphNode.build_setting(value) # (a param or knob: its number, read once)
           s = Length.seconds(value) if value.is_a?(Numeric) || value.is_a?(Length)
-          return s.to_f if s.is_a?(Numeric) && s.real? && WINDOWS.cover?(s)
+          return s.to_f if s.is_a?(Numeric) && s.real? && range.cover?(s)
 
-          raise ArgumentError, "pitch_shift window: is #{WINDOWS.begin} to #{WINDOWS.end} seconds (window: 0.05, 50.ms; got #{value.inspect})"
+          raise ArgumentError, "pitch_shift window: is #{range.begin} to #{range.end} seconds#{" in mode #{mode.inspect}" unless mode == :splice} (window: #{usual}, #{(usual * 1000).round}.ms; got #{value.inspect})"
         end
 
         # Called by .linked: the link running this node's channel.
@@ -216,7 +242,7 @@ module MB
         def to_s
           st = @semitones.is_a?(Float) ? "#{'+' if @semitones > 0}#{MB::M.sigfigs(@semitones, 4)} st" : 'moving'
           mix = @mix.is_a?(Float) ? (@mix == 1 ? '' : ", mix #{MB::M.sigfigs(@mix, 3)}") : ', mix moving'
-          "PitchShifter #{st}#{mix}, #{MB::M.sigfigs(@window * 1000, 3)} ms window"
+          "PitchShifter #{"#{@mode} " unless @mode == :splice}#{st}#{mix}, #{MB::M.sigfigs(@window * 1000, 3)} ms window"
         end
 
         # Do not use directly: the +count+ samples of this channel's input,
@@ -271,6 +297,9 @@ module MB
           # The nodes, one per channel.
           attr_reader :nodes
 
+          # The link for +nodes+, by their mode.
+          def self.for(nodes) = (nodes[0].mode == :splice ? Link : SpectralLink).new(nodes)
+
           def initialize(nodes)
             @nodes = nodes
             @taken = Array.new(nodes.length, true)
@@ -286,7 +315,7 @@ module MB
           # Works out the settings for the nodes' rate and window.
           def configure
             rate = @nodes[0].sample_rate.to_f
-            window = @nodes[0].window * rate
+            window = splice_window * rate
             late = (LATE * rate).round
             decimate = [(rate / 12000.0).round, 1].max
             fine = (0.008 * rate / 4).ceil * 4
@@ -298,7 +327,7 @@ module MB
             wobble = (0.0035 * rate).round
             watch = (0.0015 * rate).round
             guard = (DelayLine::SINC_HALF * DelayLine::SINC_MAX_RATE).ceil + 2
-            xfade = [0.008, 0.2 * @nodes[0].window].min * rate
+            xfade = [0.008, 0.2 * splice_window].min * rate
             long = (0.036 * rate / decimate / 4).ceil * 4 # (a period of 28 Hz)
             template = (0.012 * rate / decimate).round.clamp(4, 1024)
             # (past the longest delay a jump starts from: what a crossfade
@@ -359,12 +388,12 @@ module MB
           end
 
           def fits?(other)
-            other.nodes.length == @nodes.length && other.settings == @settings
+            other.class == self.class && other.nodes.length == @nodes.length && other.settings == @settings
           end
 
           # Swaps sound and state with link +other+.
           def adopt(other)
-            NodeTraits.swap_ivars(self, other, ADOPT_IVARS)
+            NodeTraits.swap_ivars(self, other, self.class::ADOPT_IVARS)
           end
 
           ADOPT_IVARS = %i[@ring @copy @state @done].freeze
@@ -398,9 +427,16 @@ module MB
             end
 
             @outs = next_buffers(n)
-            @valid = Kernels.pitch_shift(@outs, @ins, amount, mix, @ring, @copy, @state, @settings, @fir, DelayLine::SINC_KERNEL)
+            @valid = shift(amount, mix)
             @done = @valid < n
           end
+
+          def shift(amount, mix)
+            Kernels.pitch_shift(@outs, @ins, amount, mix, @ring, @copy, @state, @settings, @fir, DelayLine::SINC_KERNEL)
+          end
+
+          # The jumps' reach in seconds.
+          def splice_window = @nodes[0].window
 
           # Reads every channel's input into @ins (nil: silence) and returns
           # the block's length.  Once every channel ended, silence goes in
@@ -448,9 +484,89 @@ module MB
             @buffers[@flip] = Array.new(@nodes.length) { Numo::SFloat.zeros(n) }
           end
         end
+
+        # Runs the spectral kernel: modes :spectral and :voice.  It looks at the
+        # last window of input eight times a window, moves each partial (with what
+        # lies around it) to its new pitch, and plays the newer half of what
+        # comes out, so the sound is a little over half a window late (51 ms).  :voice also puts
+        # the spectrum's envelope back where it was, so a vowel stays the vowel.
+        # Attacks on their own (:spectral) are the input itself, resampled.  The
+        # attack detector is the splicer's.
+        class SpectralLink < Link
+          def configure
+            super
+            rate = @nodes[0].sample_rate.to_f
+            size = 1 << [Math.log2(@nodes[0].window * rate).round, 5].max
+            reach = size / 2
+            voice = @nodes[0].mode == :voice
+            pre = voice ? 0.0 : [0.015 * rate, reach - 0.003 * rate].min.clamp(0.0, nil)
+            spread = 3 * (reach / 16)
+            values = { size: size, reach: reach, spread: spread, hop: reach / 4, keep: voice ? [(VOICE_REACH * size / rate).round, 1].max : 0, pre: pre, post: 0.025 * rate }
+            @spectral_settings = Numo::DFloat[*SPECTRAL_SETTINGS.each_key.map { |k| values.fetch(k).to_f }]
+            @latency = reach + spread
+            room = [@latency + 3 * pre + values[:post] + DelayLine::MARGIN, size + spread].max.ceil
+            @ring_size = [@ring_size, 1 << room.bit_length].max
+            @reach_back = room
+            @sums_size = 1 << (reach + 1).bit_length
+            @tables = self.class.tables(size, reach, values[:hop])
+          end
+
+          # The analysis window, which rises over most of +size+ samples and
+          # falls over the last quarter; the synthesis window over the last
+          # +reach+, so that the two together are a Hann window +hop+ samples
+          # apart from the next; and the transform's cosines and sines.
+          # (The same for every shifter with such frames, so made once.)
+          def self.tables(size, reach, hop)
+            (@tables ||= {})[[size, reach, hop]] ||= make_tables(size, reach, hop)
+          end
+
+          def self.make_tables(size, reach, hop)
+            rise = size - reach / 2
+            hann = ->(at) { 0.5 - 0.5 * Math.cos(Math::PI * at) }
+            weigh = Array.new(size) { |i| hann.(i < rise ? (i + 0.5) / rise : 1.0 + (i + 0.5 - rise) / (reach / 2))**0.7 }
+            play = Array.new(reach) { |i| hann.(2.0 * (i + 0.5) / reach) / weigh[size - reach + i] * 2.0 * hop / reach }
+            turn = Array.new(size) { |k| 2.0 * Math::PI * k / size }
+            Numo::DFloat[*weigh, *play, *turn.map { |a| Math.cos(a) }, *turn.map { |a| Math.sin(a) }].freeze
+          end
+
+          def reset
+            super
+            channels = @nodes.length
+            bins = @spectral_settings[0].to_i / 2 + 1
+            @copy = nil # (it doesn't search)
+            @sums = Numo::DFloat.zeros(channels * @sums_size)
+            @turn = Numo::DFloat.zeros(bins * (1 + 2 * channels))
+            @work = Room.new(Numo::DFloat.zeros(bins * (4 * channels + 5) + 6 * (bins - 1) + 4))
+            @spectral_state = Numo::DFloat.zeros(SPECTRAL_STATE.length - 1 + SPECTRAL_HITS)
+            @spectral_state[SPECTRAL_STATE[:hits]..] = -1.0
+            { still: 1e6, last: 1.0, begun: -1.0 }.each { |name, v| @spectral_state[SPECTRAL_STATE[name]] = v }
+          end
+
+          # A frame the C kernel is working on.
+          Room = Struct.new(:values)
+
+          def quiet?
+            self[:n] - self[:loud] > @reach_back + @latency + DelayLine::MARGIN
+          end
+
+          ADOPT_IVARS = %i[@ring @state @done @sums @turn @work @spectral_state].freeze
+
+          protected
+
+          def settings = [@settings, @spectral_settings]
+
+          private
+
+          def shift(amount, mix)
+            Kernels.spectral_shift(@outs, @ins, amount, mix, @ring, @sums, @state, @settings, @spectral_state, @spectral_settings, @turn, @tables, @work, DelayLine::SINC_KERNEL)
+          end
+
+          def splice_window = WINDOW
+        end
       end
     end
   end
 end
 
 require_relative 'pitch_shifter/ruby_kernel'
+require_relative 'pitch_shifter/spectral_kernel'

@@ -1,15 +1,16 @@
 # Pitch shifting
 
 <!-- summary -->
-`sig.pitch_shift(semitones, mix:, window: 0.05, mode: :splice)` (`GraphNode::PitchShifter`, kernel `FastDelay.pitch_shift` in `include/mb_pitch_shift.h`, exact Ruby mirror `PitchShifter::RubyKernel`) moves any sound's pitch and keeps its length: one delay tap read at the shift's speed that jumps, up to a window, where the waveform matches.  Attacks play once, 12 ms (`#latency`) late, at any shift; at rest at 0 the output is the input that much later, bit for bit; a bundle's channels jump together (`PitchShifter::Link`).  Buffer-size invariant.  A plan boundary; not a loop op yet.
+`sig.pitch_shift(semitones, mix:, window:, mode: :splice)` (`GraphNode::PitchShifter`) moves any sound's pitch and keeps its length.  `:splice` (`FastDelay.pitch_shift`, exact mirror `RubyKernel`) is one delay tap read at the shift's speed that jumps where the waveform matches; attacks play once, 12 ms (`#latency`) late.  `:spectral` and `:voice` (`SpectralLink`, `FastDelay.spectral_shift`, mirror `SpectralKernel`) move each partial of a spectrum, for chords and pads, 51 ms late; `:voice` keeps the vowel.  At rest at 0 the output is the input, only later; channels move together; buffer-size invariant.  Plan boundaries; not loop ops yet.
 <!-- /summary -->
 
 ## Quick reference
 
 - `lead + lead.pitch_shift(7)` (the lead on time), `pitch_shift(7, mix: 0.5)` (both 12 ms late, hits together), `beat.pitch_shift(-5)`, `pad.pitch_shift(channels(-0.1, 0.1))`, `sig.pitch_shift(5.hz.lfo.at(-0.3..0.3))`.
 - Knobs in a track: `turn :"lead/pitch_shift/semitones", 7`, `turn :"lead/pitch_shift/mix", 0.5` (one for both sides of a stereo track).
-- `window: 0.05` (0.01..0.1 s, or a length): longer for low chords, shorter to trail the input less.
-- Specs: `spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb`; `node.link[:jumps]`, `node.link[:attacks]` say what it did.
+- `window:` in `:splice` 0.05 (0.01..0.1 s, or a length): longer for low chords, shorter to trail the input less.  In the other modes 0.085 (0.04..0.2), rounded to a power of two samples: longer for low notes close together, shorter for less latency (0.6 of it).
+- `pad.pitch_shift(12, mode: :spectral)`, `lead.pitch_shift(-5, mode: :voice)`.
+- Specs: `spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb`, `pitch_shifter_spectral_spec.rb`; `node.link[:jumps]`, `node.link[:attacks]` say what it did.
 
 ## Intent
 
@@ -41,6 +42,15 @@ It doesn't wait for its limit.  From 0.4 of a window before it, the tap looks fo
 
 **Reading** is the delay lines' windowed sinc (`DelayLine::SINC_KERNEL`), its cutoff falling as the speed rises, so shifting up doesn't alias (to 24 semitones, the limit); with too little input ahead for the wider sinc (a leap from a small shift to a big one) it uses a narrower one, since moving the tap would click.  The loop is this kernel's own: `mb_delay_interp.h`'s divides once per tap to wrap its ring.
 
+**`:spectral`.**  A phase vocoder that shifts instead of stretching (Laroche & Dolson 1999).  Each frame's spectrum is cut into regions at the lowest bin between peaks; a region moves as a whole to its peak's new frequency, turned by a phase that runs on from the frame before, so a partial keeps its shape and its beating.  Peaks and phases come from all channels together (the phase step from their summed cross-spectrum), so a stereo image holds still.  No zero padding: with it, side lobes count as peaks and the result is worse at twice the cost.
+
+- *Latency.*  Only the newest 2048 of a frame's 4096 samples play.  The analysis window rises over 3072 samples and falls over 1024, and the synthesis window makes the product a Hann window over those 2048, a quarter of it (512) from the next.  A symmetric 4096 was no cleaner at any of this and twice as late, and its smear before a hit twice as long.  1536 (32 ms) loses half a dB on chords and 9 dB on a 111 Hz saw an octave up; 1024 loses 2 dB on chords.
+- *Work* is done in four parts 128 samples apart, or eight voices starting a chord together would put all of it in one small buffer (60% of a 128-frame buffer, against 20% now).  That is 384 more samples of latency.
+- *Attacks.*  Regions turned by different phases smear a hit over the frame, and starting the phases again there hardly helps.  So from 15 ms before an attack that raises the level to 25 ms after it, the input itself plays, read at the shift's speed so the attack is on time.  All regions' phases start again from that moment, so afterwards the two agree and the crossfade back is linear.  A hat over a pad (an attack that doesn't raise the level) is left to smear about 10 ms.
+- *At 0* the phases fall back to the input's own (0.88 of the way left each frame, about half a second), then the output is the input.
+
+**`:voice`** is `:spectral` with the envelope put back: the highest bin within 250 Hz either way, in dB, smoothed over as much; each bin moves by the difference between its new and old place, at most 24 dB, and the frame keeps its level.  No resampled attacks, since they would carry a moved vowel.  It replaced a prototype of pitch-synchronous grains, whose pitch tracker chirped at note changes.
+
 **Channels.**  `PitchShifter` is one node per channel (so each is a declared node with its input, and a track's two sides share one knob as a stereo filter's do); a `Link` they share runs the kernel for all when the first is read.  The attack detector and the match sum over the channels.  Per-channel amounts make separate shifters.
 
 **Rebuilds and sleep.**  The link's rings and state move to a rebuilt shifter with the same channels, window, and rate (`carry: :adopt`).  A voice holding one may sleep once the taps can reach only silence (-90 dB).  When the input ends, the tap plays out what it holds at the same speed, the last 12 ms in one piece.
@@ -50,6 +60,9 @@ It doesn't wait for its limit.  From 0.4 of a window before it, the tap looks fo
 - 101 library instruments on one phrase (A3 to G4, 4 s, mono) against the input read at the shift's speed, 21 ms spectra at the best delay; a blip is a frame over a quarter off, weighted by level.  Before and after early jumps, blips at +12 / +7 / +1 / -5 / -12: 1045 / 282 / 80 / 117 / 204 and 807 / 174 / 63 / 77 / 184.  At +24 there is hardly any input in hand: 3487 and 3375.  CPU for one mono shifter at +7, Ruby included, on the same sounds: 1.4-1.6% and 2.0% of real time.
 48 kHz, `pitch_shifter_spec.rb` or the study's signals (branch research-pitch-shift, `research/pitch-shift/measure.rb`); junk is the energy off the wanted partials.
 
+- `:spectral` at +7, everything off the wanted partials: sine 440 Hz -49 dB, saw 111 Hz -45, three saws a chord -19 (`:splice` -12), five -15 (`:splice` -6).  Bursts of noise and a 909: under -28 dB of the hit in the 10 ms before it, under -44 in the last 5.
+- `:voice` against the same notes played by the instrument (three library leads, +7 and -5), median: third-octave levels off by 3.6 dB (the grains 3.4, `:spectral` 6.7); roughness, how much less periodic it is, -32 dB (the grains -26, `:spectral` -35).
+- CPU, 128-frame buffers, shifting a pad by 7, percent of real time (i9-9880H, `--yjit`), mean and worst 1%: `:splice` mono 2.0 / 4.1, stereo 3.3 / 6.1; `:spectral` mono 1.6 / 3.2, stereo 2.2 / 4.8, eight mono voices 11.9 / 20; `:voice` mono 2.4 / 5.0, eight 14.8 / 31.
 - Sines from 62 Hz to 2.2 kHz at +12, +7, +4, -5, -12: median -87 to -99 dB, worst -73; at 3-8 kHz -73 or better (-36 with the study's cubic reads).
 - Three saws a chord: -9 to -17 dB; a low fifth -23 to -31 with the 50 ms window, -3 or worse with 25 ms.
 - Hits over a tone, 16 at each shift: 11.75-12.0 ms late, none doubled.  After a 5 ms burst in silence, a scrap of its tail comes back at -17 dB or less an octave up, -8 dB two octaves up.
@@ -61,7 +74,8 @@ It doesn't wait for its limit.  From 0.4 of a window before it, the tap looks fo
 
 ## Open and deferred
 
-- **Two more modes**, in the order he picked: `:voice` (pitch-synchronous grains: the vowel stays, for one note at a time) and `:spectral` (a phase vocoder, for dense pads, 85 ms late).  `mode:` is there for them.
+- **Several shifts from one spectrum** (`:spectral`): the shimmer outside its loop wants +12 and +24 at once.  Only `mb_ss_move` and the inverse would run twice.
+- **Spectral shifts of low bass:** two notes under about 30 Hz apart share a peak and come out at the wrong pitches (55.7 + 83.5 Hz) with the usual window; `window: 0.17` holds them to -13 dB, `:splice` to -28.
 - **Inside feedback loops** (`fb.delay(0.375).pitch_shift(12)`): the kernel already steps a sample at a time; what is missing is the loop op (`Plan::Loop::Op`, `OP_*` in fast_loop, as `freq_shift`).  Its crossfade can add up to 3 dB for a moment, so a loop near 1 needs a check first.
 - **The reverb's shimmer** keeps its own two-grain shifter.
 - **A later attack** (more than 12 ms) would give shifts up more input to work with before the first jump back: an octave up, a 50 Hz tone under a hat still gets one badly matched jump, and a fast roll of long hats gets scraps between them.
