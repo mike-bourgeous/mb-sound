@@ -87,11 +87,11 @@ module MB
           apply: ->(name, input, **options) { input.room_smash(name, **options) },
           code: ->(e) { "sig.room_smash(#{e.name.inspect})" }
 
-        param :room, 1.0, range: 0.0..2.0, description: 'Room reverb level against the dry sound (linear gain, or dB like -6.db)'
-        param :smash, 0.8, range: 0.0..1.0, description: 'How hard: moves the threshold (-10 dB at 0, -60 dB at 1) and the makeup together'
-        param :punch, 0.005, range: 0.0..0.5, unit: 's', description: 'Compressor attack: longer lets more of each hit through (and clip)'
-        param :drive, 6.db, range: -12.db..24.db, description: 'Gain into the clipper (dB like 6.db, or a linear gain)'
-        param :blend, 1.0, range: 0.0..1.0, description: 'Smashed against dry, a linear crossfade (0.5 parallel, 1 smashed alone)'
+        param :room, 1.0, range: 0.0..2.0, role: :level, description: 'Room reverb level against the dry sound (linear gain, or dB like -6.db)'
+        param :smash, 0.8, range: 0.0..1.0, role: :tone, description: 'How hard: moves the threshold (-10 dB at 0, -60 dB at 1) and the makeup together'
+        param :punch, 0.005, range: 0.0..0.5, unit: 's', role: :time, description: 'Compressor attack: longer lets more of each hit through (and clip)'
+        param :drive, 6.db, range: -12.db..24.db, role: :level, description: 'Gain into the clipper (dB like 6.db, or a linear gain)'
+        param :blend, 1.0, range: 0.0..1.0, role: :mix, description: 'Smashed against dry, a linear crossfade (0.5 parallel, 1 smashed alone)'
         param :clip, :firm, range: CLIPS.keys, description: 'Clipper curve: :firm, :soft (attacks to full scale), or :hard, :crush (attacks lower)'
 
         preset :room_smash, room: 1.0, smash: 0.8, punch: 0.005, drive: 6.db, blend: 1.0, clip: :firm,
@@ -134,6 +134,14 @@ module MB
           blend = s[:blend]
           blend = BlendMethods.amount(GraphNode.build_setting(blend))
 
+          cells = EffectSection.new(self, :room_smash, input)
+          cells.off(:clip, 'another curve is another clipper')
+          room.is_a?(Numeric) && room == 0 ? cells.off(:room, 'room: 0 builds no room') : room = cells.live(:room, room)
+          punch = cells.live_time(:punch, punch)
+          drive = cells.live(:drive, drive)
+          whole = blend.is_a?(Numeric) && blend == 1
+          blend = cells.live(:blend, blend)
+
           channels = input.is_a?(Channels) ? input.channel_count : (input.respond_to?(:channel_count) ? input.channel_count : 1)
           roomed = room_of(input, room, channels)
           curve = CLIPS[s[:clip]]
@@ -141,11 +149,15 @@ module MB
             guess = DidYouMean::SpellChecker.new(dictionary: CLIPS.keys).correct(s[:clip].to_s).first if s[:clip].is_a?(Symbol)
             raise ArgumentError, "room_smash clip: is #{CLIPS.keys.map(&:inspect).join(', ')} (got #{s[:clip].inspect})#{guess ? "; did you mean #{guess.inspect}?" : ''}"
           end
-          smashed = clip(compressor(roomed, smash, punch), drive, curve)
-          return smashed if blend.is_a?(Numeric) && blend == 1
+          node = compressor(roomed, smash, punch)
+          cells.hand(:smash, smash) { |v| node.turn(transfer: curve_of(v.to_f), max_gain: 0.0, auto_makeup: DynamicsMethods::AUTO_MAKEUP_REFERENCE) }
+          smashed = clip(node.channel_count == 1 ? node.outputs[0] : node, drive, curve)
+          return cells.built(smashed) if blend.is_a?(Numeric) && blend == 1
 
-          dry_gain, wet_gain = BlendMethods.gains(blend, :linear)
-          input * dry_gain + smashed * wet_gain
+          dry_gain = cells.derive(blend) { |b| BlendMethods.gains(b, :linear)[0] }
+          # (the smashed sound alone rings to its end, where a dry one at 0
+          # would end it)
+          cells.built(whole ? DelayMethods.ring_mix(smashed * blend, input * dry_gain) : input * dry_gain + smashed * blend)
         end
 
         # +value+ as a gain: nodes pass, Decibels and numbers through
@@ -168,16 +180,19 @@ module MB
         # curve live), and the reference-level auto makeup follows it.
         def self.compressor(sig, smash, punch)
           live = smash.respond_to?(:sample)
-          t = live ? 0.0 : threshold_db(smash.to_f)
           shift = live ? smash * -THRESHOLD_RANGE + THRESHOLD_TOP : 0
-          desc = "room smash #{live ? 'live' : "#{MB::M.sigfigs(t, 3)} dB"} #{RATIO}:1"
-          transfer = Dynamics::Transfer.corners(t, [[t, 1.0, 1.0 / RATIO]], knee: KNEE, description: desc)
-          node = Dynamics.new(
+          Dynamics.new(
             sig,
-            transfer: transfer, down: punch, up: RELEASE, hold: 0, hold_up: true,
+            transfer: curve_of(live ? nil : smash.to_f), down: punch, up: RELEASE, hold: 0, hold_up: true,
             makeup: 0.0, max_gain: 0.0, shift: shift, auto_makeup: DynamicsMethods::AUTO_MAKEUP_REFERENCE,
           )
-          node.channel_count == 1 ? node.outputs[0] : node
+        end
+
+        # The compressor's curve at +smash+ (nil: a node moves its threshold).
+        def self.curve_of(smash)
+          t = smash ? threshold_db(smash) : 0.0
+          desc = "room smash #{smash ? "#{MB::M.sigfigs(t, 3)} dB" : 'live'} #{RATIO}:1"
+          Dynamics::Transfer.corners(t, [[t, 1.0, 1.0 / RATIO]], knee: KNEE, description: desc)
         end
 
         # +sig+ times +drive+ into the clipper +curve+ (a CLIPS value).

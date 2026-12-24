@@ -94,21 +94,104 @@ module MB
       include GraphNode
       include GraphNode::SampleRateHelper
 
-      # Declared parameters (live knobs M1a; GraphNode::Declared): a
-      # #wavetable tone's scan (0..1 across its frames; nil for other
-      # waves: no cell).  In a container it is a cell the tone reads as a
-      # scan node, turned without a re-plan.
+      # The place (GraphNode::Declared::Declaration#place) of a setting no
+      # call of the tone takes as it is: it prints as a `turn` line.
+      NO_PLACE = { nil => nil }.freeze
+
+      # Declared parameters (live knobs M1a and M5; GraphNode::Declared):
+      # what the code gave this tone, each nil (no cell) where it gave
+      # nothing, since most of them pick the kernel.  A tone that plays a
+      # note has no frequency of its own to turn (its pitch is a signal); an
+      # LFO or a fixed tone has its rate.
       include GraphNode::Declared
+      param :frequency, ->(t) { t.lfo? ? (0.01.hz..100.0.hz).at(1.0.hz) : (20.0.hz..20000.0.hz).at(440.0.hz) }, role: :pitch, place: NO_PLACE,
+        description: 'Rate of an LFO, or pitch of a fixed tone', read: -> { fixed_frequency }, write: ->(n) { read_setting { set_frequency(setting_source(n)) } }
+      param :transpose, -> { (-48.0..48.0).at(0.0) }, role: :pitch, place: NO_PLACE, description: "Semitones from the note, where the code gave any",
+        read: -> { pitch_node&.transposition }, write: ->(n) { pitch_node.transpose_by(n) }
+      param :width, -> { (0.0..1.0).at(0.5) }, role: :shape, place: [:pwm, 0], description: 'Pulse width, or how far the wave leans (0.5 straight)',
+        write: ->(n) { read_setting { @width = setting_source(n) } }
+      param :phase_mod, -> { (-2.0..2.0).at(0.0) }, role: :mod, off: 0.0, place: NO_PLACE, description: 'Phase modulation, in cycles',
+        write: ->(n) { read_setting { @phase_mod = setting_source(n) } }
+      param :feedback, -> { (0.0..FEEDBACK_MAX).at(0.0) }, role: :tone, place: [:fm_feedback, 0], description: "The sine's feedback on itself, in cycles (noise from about 0.6)",
+        write: ->(n) { read_setting { @feedback = setting_source(n) } }
+      param :feedback_gain, -> { (0.0..2.0).at(1.0) }, role: :tone, place: [:fm_feedback, :gain], description: 'Level inside the feedback loop: the timbre follows it',
+        read: -> { fm_feedback_gain }, write: ->(n) { read_setting { @feedback_gain = setting_source(n) } }
+      param :gain, -> { (0.0..2.0).at(1.0) }, role: :level, place: [:gain, 0], description: 'Output gain',
+        read: -> { @out_gain.is_a?(Complex) ? nil : @out_gain }, write: ->(n) { read_setting { @out_gain = setting_source(n) } }
       param :scan, -> { (0.0..1.0).at(0.0) }, role: :shape, place: { wavetable: :scan, nil => nil }, description: 'Wavetable scan position (0 the first frame, 1 the last)',
-        read: -> { wavetable? ? (@scan || 0.0) : nil },
-        write: ->(n) {
-          if @started
-            @scan = fixup_source(n)
-            @kernel = nil
-          else
-            configure { @scan = fixup_source(n) }
-          end
-        }
+        read: -> { wavetable? ? (@scan || 0.0) : nil }, write: ->(n) { read_setting { @scan = setting_source(n) } }
+      # (a number in the arithmetic #sync and #fm made of the pitch: its map
+      # node's amount; each #fm or #log_fm call has an index)
+      param :sync_ratio, -> { (0.5..16.0).at(1.0) }, role: :tone, place: [:sync, :ratio], description: "Pitch of the synced wave over its master's",
+        read: -> { @sync_ratio.is_a?(GraphNode::MapNode) ? @sync_ratio.amount : nil }, write: ->(n) { turn_amount(@sync_ratio, n) }
+      param :index, ->(t, i) { t.fm_index_range(i) }, per: :fm, count: -> { @fm_indexes&.length || 0 }, role: :mod, off: 0.0, place: ->(i) { [:fm, i] },
+        description: 'How far the modulator moves the pitch', read: ->(i) { @fm_indexes[i][0].amount }, write: ->(n, i) { turn_amount(@fm_indexes[i][0], n) }
+
+      # (numbers the kernels read once a block)
+      param :amplitude, -> { (0.0..2.0).at(1.0) }, role: :level, place: [:at, 0], deliver: true, description: 'Level (#at)',
+        read: -> { own_amplitude }, write: ->(v) { take_setting { set_amplitude(v) } }
+      param :noise, -> { (1e-7..1.0).at(1e-5) }, role: :tone, place: [:noise, 0], deliver: true, curve: :exp, description: 'Noise blended into the phase (1 all noise)',
+        read: -> { @noise if @noise > 0 && @noise < 1 }, write: ->(v) { take_setting { @noise = v.to_f } }
+      param :pivot, -> { (0.0..1.0).at(0.0) }, role: :shape, place: [:pwm, :pivot], deliver: true, description: 'Phase the width leans around, in cycles',
+        read: -> { warped? && !table_kernel? ? warp_pivot : nil }, write: ->(v) { take_setting { @pivot = v.is_a?(Numeric) ? v.to_f : setting_source(v) } }
+      # (where each note starts it: #reset's fixed phase, or the starting one)
+      param :phase, -> { (0.0..1.0).at(0.0) }, role: :shape, tier: :note, place: NO_PLACE, deliver: true, description: 'Phase each note starts at, in cycles',
+        read: -> { start_phase }, write: ->(v) { take_setting { set_start_phase(v) } }
+
+      option :keep_dc, [false, true], role: :shape, place: [:pwm, :dc], description: "Leave in the warp's DC offset",
+        read: -> { warped? ? @keep_dc : nil }, write: ->(v) { take_setting { @keep_dc = v } }
+      option :feedback_dc, [false, true], role: :tone, place: [:fm_feedback, :dc], description: "Leave in the feedback's DC offset",
+        read: -> { @feedback ? @feedback_dc : nil }, write: ->(v) { take_setting { @feedback_dc = v } }
+      option :keep_feedback, [false, true], role: :tone, tier: :note, place: NO_PLACE, description: "Keep the feedback's history across notes",
+        read: -> { @feedback && @reset ? !!@keep_feedback : nil }, write: ->(v) { take_setting { @keep_feedback = v } }
+      option :soft_sync, [false, true], role: :tone, place: NO_PLACE, description: 'Sync turns the wave around instead of restarting it',
+        read: -> { @sync_source ? @soft_sync : nil }, write: ->(v) { take_setting { @soft_sync = v } }
+      option :scan_wrap, [false, true], role: :shape, place: { wavetable: :scan_wrap, nil => nil }, description: 'Scan past the last frame into the first',
+        read: -> { wavetable? ? @scan_wrap : nil }, write: ->(v) { take_setting { @scan_wrap = v; @plan_wavetables = nil } }
+
+      # (another kernel, or tables to build: a rebuild)
+      option :wave_type, -> { WAVE_TYPES }, role: :shape, tier: :swap, place: NO_PLACE, description: 'Waveform'
+      option :sync, [false, true], role: :tone, tier: :swap, place: NO_PLACE, read: -> { !@sync_source.nil? }, description: 'Hard or soft sync'
+      option :clean, [false, true], role: :tone, tier: :swap, place: NO_PLACE, description: 'Resets and warps through the synced kernels'
+      option :free, [false, true], role: :tone, tier: :swap, place: NO_PLACE, description: 'Never restarted by a note'
+      option :random_phase, [false, true], role: :shape, tier: :swap, place: NO_PLACE, description: 'A random phase at each start'
+      option :interpolation, -> { MB::Sound::Wavetable::INTERPOLATIONS.keys }, role: :tone, tier: :swap, place: NO_PLACE, description: "How a wavetable's samples are read",
+        read: -> { wavetable? ? @interpolation : nil }
+
+      exempt :reset, "a note's trigger: a signal"
+      exempt :seed, :noise_seed, 'a new seed is a new take'
+      exempt :table, 'data, not a number'
+      exempt :lock, "the timeline's jumps: wiring"
+      exempt :start_cycles, 'where #phase and #random_phase put the start: worked out'
+
+      # The first #fm or #log_fm call's index has a name of its own.
+      def declared_aliases = @fm_indexes ? { fm_index: :'fm[0]/index' } : {}
+
+      # Call +c+ of this tone with its settings where the call takes them
+      # (Session::ContainerPrinter#setting_call): +values+ is { setting =>
+      # number or choice }; a setting still at the code's number stays as it
+      # was written.  Nil for a call that takes none.
+      def print_setting_call(c, values)
+        at = setting_places(c) or return nil
+        moved = at.select { |n, _| values.key?(n) && !written_setting?(n, values[n]) }
+        c = c.dup
+        c.args = c.args.dup
+        c.kwargs = c.kwargs.dup
+        moved.each do |n, place|
+          into = place.is_a?(Integer) ? c.args : c.kwargs
+          v = values[n]
+          into[place] = case into[place]
+                        when Decibels then v > 0 ? Decibels.new(20 * Math.log10(v)) : v
+                        when Integer then v == v.round ? v.round : v
+                        else v
+                        end
+        end
+        c
+      end
+
+      # The range of #fm call +i+'s index: Hz, or #log_fm's semitones.
+      def fm_index_range(i) = @fm_indexes[i][1] == :log ? (-48.0..48.0).at(1.0) : (0.0..10000.0).at(100.0)
+
       include GraphNode::Ports
       # (random phases at resets are drawn at events; noise per sample:
       # #node_traits)
@@ -573,21 +656,6 @@ module MB
         r.class.zeros(length).tap { |z| z[0...r.length] = r }
       end
 
-      # Tones made so far (see #serial).
-      @serial = 0
-
-      class << self
-        # The #serial of the last tone made.
-        attr_reader :serial
-
-        # For internal use: the next tone's #serial.
-        def next_serial = @serial += 1
-      end
-
-      # This tone's place in the order tones were made: a Synth tells one its
-      # voices share (made before them) from one a voice made.
-      attr_reader :serial
-
       # Initializes an oscillator node with a simple generated waveform,
       # which plays forever (see Session and PlaybackMethods for ending
       # playback, or use a finite source such as an envelope or a file).
@@ -604,7 +672,6 @@ module MB
       # +sample_rate+ - The sample rate to use to calculate the frequency.
       def initialize(wave_type: :sine, frequency: 440, amplitude: 1.0, phase: 0, sample_rate: 48000)
         check_wave_type(wave_type)
-        @serial = Tone.next_serial
         @wave_type = wave_type
         @band_limit = true
         @lfo = false
@@ -633,6 +700,8 @@ module MB
         @scan = nil
         @interpolation = nil
         @scan_wrap = false
+        @sync_ratio = nil # (#sync's ratio: times the pitch, a map node)
+        @fm_indexes = nil # (#fm's: [map node, :hz or :log])
         @feedback = nil
         @feedback_gain = nil
         @feedback_dc = false
@@ -1044,6 +1113,10 @@ module MB
       # added key went last while off, so sync and the wave swapped faders).
       def param_info
         info = super
+        # (#sources has the code's starting phase; the cell has the one now)
+        if (k = @declared_cells&.[](:phase))
+          info = info.merge(phase: GraphNode::Traversable.describe_param(k)).freeze
+        end
         return info unless @sync_switch
         info.except(:sync).merge(sync: GraphNode::Traversable.describe_param(@sync_switch)).freeze
       end
@@ -1225,6 +1298,7 @@ module MB
       #
       #     play 220.hz.saw.at(adsr(0.01, 0.3, 0.5, 0.4, hold: 1))
       def at(amplitude)
+        return self if @range_cable && !take_range_back(amplitude)
         if amplitude.is_a?(Range) && (mapped = GraphNode::MapNode.at_range(self, amplitude))
           return mapped
         end
@@ -1305,6 +1379,34 @@ module MB
       # The map node #range_cable! handed this tone's range to, or nil.
       attr_reader :range_cable
 
+      # A reader made once the range moved out (#range_cable!), another
+      # track's, reads the map node that has it: it heard the bare tone at
+      # full scale, -1..1 (a filter's cutoff there is silence).  (An LFO that
+      # several voices or effects of one track read keeps its range: the
+      # Session::Container adopts the finished graph.)
+      def get_sampler
+        @range_cable ? @range_cable.get_sampler : super
+      end
+
+      # Has the tone its own range again, for a new range or gain given after
+      # it moved out (#range_cable!; an LFO of an earlier build, or of a track
+      # that hasn't started), so readers from now on get what was given last,
+      # as in a script.  +amplitude+ is #at's: false, with nothing done, for
+      # the range the tone gave away.
+      def take_range_back(amplitude = nil)
+        written = GraphNode::Recipe.config_of(self).reverse.find { |c| c.name == :at }&.args&.first
+        return false if amplitude == written
+        return true if @started
+
+        @range_cable = nil
+        configure do
+          @range = written.begin.to_f..written.end.to_f
+          @amplitude = (@range.end - @range.begin) / 2
+        end
+        true
+      end
+      private :take_range_back
+
       # Multiplies the tone's output by +gain+ (a number or a graph node,
       # e.g. an envelope; nil removes it) inside the oscillator, after #at
       # (its scale and offset) and any band-limited jump steps: the same
@@ -1326,6 +1428,7 @@ module MB
         unless gain.nil? || gain.is_a?(Numeric) || gain.respond_to?(:sample)
           raise ArgumentError, "Gain must be nil, a Numeric, or a graph node (got #{gain.inspect})"
         end
+        take_range_back if @range_cable && !gain.nil?
 
         configure do
           @out_gain = gain.is_a?(Numeric) || gain.nil? ? gain : fixup_source(gain)
@@ -1455,6 +1558,10 @@ module MB
           if index.respond_to?(:sample)
             tone = tone * index
             index = nil
+          elsif index && (scaled = GraphNode::MapNode.operator(tone, :*, index))
+            # (a number that turns, where numbers are knobs: the same samples)
+            tone = note_index(scaled, :hz)
+            index = nil
           end
 
           @frequency = MB::Sound::GraphNode::Mixer.new([@frequency, [tone, index || 1]], sample_rate: @sample_rate)
@@ -1486,7 +1593,7 @@ module MB
 
           # The index scales the semitones (it once multiplied the frequency
           # ratio: log_fm(lfo, 12) played about 12 times the pitch; fixes-21)
-          tone = tone * index if index
+          tone = note_index(tone * index, :log) if index
           tone = 2 ** (tone / 12)
           @frequency = @frequency * tone
         end
@@ -2086,6 +2193,10 @@ module MB
         freq = held_input(freq, @frequency, count)
         phase = held_input(phase, @phase_mod, count)
         scan = held_input(scan, @scan, count)
+        if @feedback
+          fb = held_input(fb, @feedback, count)
+          fb_gain = held_input(fb_gain, @feedback_gain, count)
+        end
 
         if @ports
           state = @state
@@ -2237,6 +2348,14 @@ module MB
         warped? ? Kernels::Arithmetic.f32(warp_pivot) : 0.0 # (as #compute reads it)
       end
 
+      # For plans (Plan::Op::Tone in C): [gain, offset] of #at, and the band
+      # [low, high] (Hz) over which band-limiting fades in.
+      def plan_gain = gain_and_offset
+      def plan_fade = @fade_band || ALWAYS
+
+      # True if a warp's DC offset stays in the output (#pwm's +dc:+).
+      def keep_dc? = @keep_dc
+
       # For plans (Plan::Op::Tone in C): the phase jump of a reset on the
       # sample where the frequency is +freq+, the phase modulation
       # +phase_mod+, the width +width+ (nil without #pwm), the reset target
@@ -2275,8 +2394,34 @@ module MB
         # (#state: a tone that hasn't played yet makes its State here, e.g.
         # a rebuilt graph taking the old one's state; Session::Carry)
         st = state
+        own = st.noise
         fresh.instance_variables.each { |iv| st.instance_variable_set(iv, fresh.instance_variable_get(iv)) }
+        # (a noise after an LFO that was in its place, or the other way: a noise
+        # without a generator can't play, and stopped the track)
+        st.noise = own if st.noise.nil? != own.nil?
       end
+
+      # For Session::Carry: how far (cycles) the code's starting phase is from
+      # that of +old+, whose running state this tone goes on from, or nil where
+      # it says nothing about where the tone is now: a tone that notes restart
+      # takes it at the next one, and a random one has its own draw.
+      #
+      # The running phase holds the one it started at, so it moves by as much:
+      # what plays goes on, and a changed `phase:` is heard at once.
+      def carry_shift(old)
+        return nil if [self, old].any? { |t| !t.free_start? }
+
+        d = (@phase - old.phase) % 1.0
+        d == 0 ? nil : d
+      end
+
+      # Moves the running phase by +cycles+ (#carry_shift).
+      def shift_phase(cycles)
+        state.phi = Tone.wrap_phase(state.phi + cycles)
+      end
+
+      # True if the tone runs on from the phase its code gave, a number.
+      def free_start? = @reset.nil? && !@random_phase && @phase.is_a?(Numeric)
 
       # See GraphNode#sources.  Returns the frequency, phase modulation, and
       # other inputs of the tone, each either a number or a signal
@@ -2416,6 +2561,8 @@ module MB
         @kernel = nil
         @advance = nil
         @started = nil
+        @sync_ratio = nil # (the first copy's turn them)
+        @fm_indexes = nil
         @start_cycles = nil
         @osc_buf = nil
         @sync_bufs = nil
@@ -2457,6 +2604,107 @@ module MB
       end
 
       private
+
+      # The frequency the code fixed (a number, or the knob it reads), or
+      # nil: a note's pitch, a modulated or tempo frequency, one at or below
+      # 0, and noise, whose rate can't be heard.
+      def fixed_frequency
+        return nil if noise_only?
+        return (@frequency if @frequency > 0) if @frequency.is_a?(Numeric)
+        @frequency if GraphNode::Declared.knob_of(@frequency)
+      end
+
+      # The node of the note's pitch this tone plays (Notes::Frequency), or
+      # nil.  Tones of equal pitch settings share one, and its transposition.
+      def pitch_node
+        f = @frequency.respond_to?(:sample) ? GraphNode.climb_tee_tree(@frequency) : nil
+        f if f.is_a?(MB::Sound::Notes::Frequency)
+      end
+
+      # Runs the block, which has a declared parameter read a node: at any
+      # time, unlike #configure (a cable can come while the tone plays).
+      def read_setting
+        return configure { yield } unless @started
+
+        yield
+        @kernel = nil
+        self
+      end
+
+      # +node+ as a declared parameter's source: a knob's reader as it is
+      # (read through a Tee it would be samples, not its number).
+      def setting_source(node)
+        node.is_a?(GraphNode::Knob::Reader) ? GraphNode::Held.source(node, @sample_rate) : fixup_source(node)
+      end
+
+      # Runs the block, which takes a setting's new value (a number or a
+      # choice, at the start of a block), and forgets what was worked out
+      # from it.
+      def take_setting
+        yield
+        @kernel = nil
+        @advance = nil
+        self
+      end
+
+      # The amplitude the code gave #at, or nil: none, a range (an LFO's
+      # ends), or a phasor.
+      def own_amplitude
+        @amplitude if @amplitude_set && !phasor? && !@musical_time && @range_cable.nil? && @range.is_a?(Range) && @range.begin == -@range.end
+      end
+
+      def set_amplitude(value)
+        @amplitude = value.to_f
+        @range = -@amplitude..@amplitude
+      end
+
+      # The phase in cycles a reset goes to, or nil where it is random, a
+      # signal, or the tone never restarts.
+      def start_phase
+        return nil if @reset.nil? || @random_phase || @reset_to.respond_to?(:sample)
+        @reset_to || @phase
+      end
+
+      def set_start_phase(value)
+        return @reset_to = value.to_f if @reset_to
+        @start_cycles = value % 1.0 # (@phase stays the code's: #sources lists it)
+      end
+
+      # Has map node +map+, which multiplies by a number the code gave
+      # #sync or #fm, read +node+ for it.
+      def turn_amount(map, node)
+        map.instance_exec(node, &map.declared[:amount].writer)
+        Plan.changed(map)
+      end
+
+      # { setting => argument index or keyword } of call +c+, or nil.
+      def setting_places(c)
+        case c.name
+        when :pwm, :skew, :pulse, :apulse then { width: 0, keep_dc: :dc, pivot: :pivot }
+        when :at then { amplitude: 0 }
+        when :gain, :amp then { gain: 0 }
+        when :noise then { noise: 0 }
+        when :fm_feedback, :fmfb, :fm_fb then { feedback: 0, feedback_gain: :gain, feedback_dc: :dc }
+        when :sync, :softsync then c.kwargs.key?(:ratio) ? { sync_ratio: :ratio } : nil
+        when :fm, :log_fm
+          calls = GraphNode::Recipe.config_of(self).select { |x| %i[fm log_fm].include?(x.name) && x.args[1].is_a?(Numeric) }
+          (i = calls.index { |x| x.equal?(c) }) && { "fm[#{i}]/index": 1 }
+        end
+      end
+
+      # True if setting +name+ is at what the code wrote.
+      def written_setting?(name, value)
+        w = cell_of(name)&.cell&.written
+        w = declared[name].param_for(self).range[w.round] if w && declared[name].option?
+        w == value
+      end
+
+      # Notes the map node that scales modulator +tone+ by an #fm index, and
+      # returns +tone+.
+      def note_index(tone, kind)
+        (@fm_indexes ||= []) << [tone, kind].freeze if tone.is_a?(GraphNode::MapNode) && tone.arithmetic?
+        tone
+      end
 
       # Runs the block (which changes configuration) and returns self,
       # forgetting cached settings (and a state made early for
@@ -3086,7 +3334,7 @@ module MB
       # one sample at a time with the C kernel's operations in its order.
       def feedback_ruby(count, freq, phase_mod, fb, fb_gain)
         phases, increments = phases_ruby(freq, count)
-        y1, y2, dc = @state.feedback
+        y1, y2, dc = Finite.state!(@state.feedback)
         remove_dc = !@feedback_dc
         dc_k = 2.0 * Math::PI * FEEDBACK_DC_RATIO
         values = Numo::DFloat.zeros(count)
@@ -3468,7 +3716,9 @@ module MB
             # A hidden master at this tone's pitch; this tone plays ratio times higher
             hidden = Tone.new(wave_type: :phasor, frequency: @frequency, sample_rate: @sample_rate)
             ratio = fixup_source(ratio)
-            set_frequency(@frequency.is_a?(Numeric) && ratio.is_a?(Numeric) ? @frequency * ratio : fixup_source(ratio.is_a?(Numeric) ? @frequency * ratio : ratio * @frequency))
+            product = ratio.is_a?(Numeric) ? @frequency * ratio : ratio * @frequency
+            @sync_ratio = product if ratio.is_a?(Numeric) && product.is_a?(GraphNode::MapNode)
+            set_frequency(product.is_a?(Numeric) ? product : fixup_source(product))
             pulses = hidden.wraps
           else
             pulses = case master

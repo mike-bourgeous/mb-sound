@@ -99,9 +99,9 @@ enum {
 	OP_SHAPE,     // dst, a, obj, sc       dst = shaper(a) (mb_clip_shape.h; sc: mode, p1, p2, antialias)
 	OP_SVF,       // dst, a, obj, fc, q, g, type, sc     dst = SVF(a) (mb_svf.h; fc, q, g: a register, or -1 - scalar index; sc: sample rate)
 	OP_DREAD,     // dst, ring             dst = the ring's line at this sample's delay (before this sample's write)
-	OP_DWRITE,    // ring, a               the ring's line at this sample = a; the ring advances
+	OP_DWRITE,    // ring, a, sc           the ring's line at this sample = a (within +-sc: loop_bound); the ring advances
 	OP_HREAD,     // dst, hist             dst = the history's value (the previous sample's)
-	OP_HWRITE,    // hist, a               the history's value = a
+	OP_HWRITE,    // hist, a, sc           the history's value = a (within +-sc: loop_bound)
 	OP_MULADD,    // dst, a, b, c          dst = a + b * c (two roundings, as OP_MUL then OP_ADD)
 	OP_MULSADD,   // dst, a, b, sc         dst = a + (float)c * b (as OP_MULS then OP_ADD)
 	OP_BIQUAD,    // dst, a, obj, fc, q, type, sc   dst = Filter::Cookbook (direct form biquad) on a, coefficients per sample as its dynamic kernel (mb_biquad.h; obj: the Cookbook; fc, q: a register or -1 - scalar index; sc: sample rate, dB gain or NaN)
@@ -118,7 +118,7 @@ enum {
 static const int op_words[OP_COUNT] = {
 	[OP_END] = 0, [OP_FILL] = 2, [OP_MUL] = 3, [OP_MULS] = 3, [OP_ADD] = 3, [OP_ADDS] = 3,
 	[OP_DIV] = 3, [OP_DIVS] = 3, [OP_POW] = 3, [OP_MAX] = 3, [OP_COPY] = 2, [OP_SHAPE] = 4,
-	[OP_SVF] = 8, [OP_DREAD] = 2, [OP_DWRITE] = 2, [OP_HREAD] = 2, [OP_HWRITE] = 2,
+	[OP_SVF] = 8, [OP_DREAD] = 2, [OP_DWRITE] = 3, [OP_HREAD] = 2, [OP_HWRITE] = 3,
 	[OP_MULADD] = 4, [OP_MULSADD] = 4, [OP_BIQUAD] = 7, [OP_FOUR_POLE] = 7,
 	[OP_FREQ_SHIFT] = 6,
 };
@@ -262,10 +262,10 @@ static void biquad_read(struct biquad_state *b, VALUE filter, int type, double r
 	b->bq.b2 = NUM2DBL(rb_ivar_get(filter, id_lp_b2));
 	b->bq.a1 = NUM2DBL(rb_ivar_get(filter, id_lp_a1));
 	b->bq.a2 = NUM2DBL(rb_ivar_get(filter, id_lp_a2));
-	b->x1 = NUM2DBL(rb_ivar_get(filter, id_lp_x1));
-	b->x2 = NUM2DBL(rb_ivar_get(filter, id_lp_x2));
-	b->y1 = NUM2DBL(rb_ivar_get(filter, id_lp_y1));
-	b->y2 = NUM2DBL(rb_ivar_get(filter, id_lp_y2));
+	b->x1 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_x1)));
+	b->x2 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_x2)));
+	b->y1 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_y1)));
+	b->y2 = mb_finite(NUM2DBL(rb_ivar_get(filter, id_lp_y2)));
 	b->last_fc = NAN;
 	b->last_q = NAN;
 }
@@ -353,6 +353,21 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	mb_dl_cache_init(&f->dcc, &f->args);
 	f->last_fc = NAN;
 	f->last_res = NAN;
+}
+
+// What a loop hands to its next pass, within +-bound (NaN and infinity as
+// 0: an infinity taken as the bound came around as a full-scale echo): a loop
+// whose gain passes 1 (a level, a resonance, a cable turned up) saturates
+// there and dies away when turned back, where it grew to infinity and took
+// every other track with it.  The bound is Plan::Loop::BOUND, or that many
+// times the loudest the loop's input has been, so a loud input is not clipped
+// (Plan::Loop.bound_for).
+static inline float loop_bound(float v, float bound)
+{
+	if (!isfinite(v)) return 0.0f;
+	if (v > bound) return bound;
+	if (v < -bound) return -bound;
+	return v;
 }
 
 // A live drive sample +d+ for the four-pole or diode ladder (as the run
@@ -674,6 +689,11 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 	int *par_reg = ALLOCA_N(int, nparams + 1);
 	const float **par_ptr = ALLOCA_N(const float *, nparams + 1);
 	float *par_val = ALLOCA_N(float, nparams + 1);
+	// (a param that holds still this block, by register: filters take its
+	// double, as a number written in its place; arithmetic its float, as well)
+	_Bool *is_held = ALLOCA_N(_Bool, nregs);
+	double *held = ALLOCA_N(double, nregs);
+	memset(is_held, 0, sizeof(_Bool) * nregs);
 	for (int k = 0; k < nparams; k++) {
 		par_reg[k] = w[pc++];
 		if (par_reg[k] < 0 || par_reg[k] >= nregs) rb_raise(rb_eArgError, "Bad loop param register");
@@ -683,7 +703,9 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 			par_val[k] = 0;
 		} else {
 			par_ptr[k] = NULL;
-			par_val[k] = (float)NUM2DBL(v);
+			held[par_reg[k]] = NUM2DBL(v);
+			is_held[par_reg[k]] = 1;
+			par_val[k] = (float)held[par_reg[k]];
 		}
 	}
 
@@ -804,9 +826,9 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 				s->state = rb_ary_entry(objects, o[3]);
 				Check_Type(s->state, T_ARRAY);
 				if (RARRAY_LEN(s->state) != 4) rb_raise(rb_eArgError, "Shaper state must have four elements");
-				s->x1 = NUM2DBL(rb_ary_entry(s->state, 0));
-				s->ap_x1 = NUM2DBL(rb_ary_entry(s->state, 1));
-				s->ap_y1 = NUM2DBL(rb_ary_entry(s->state, 2));
+				s->x1 = mb_finite_entry(s->state, 0);
+				s->ap_x1 = mb_finite_entry(s->state, 1);
+				s->ap_y1 = mb_finite_entry(s->state, 2);
 				s->primed = NUM2INT(rb_ary_entry(s->state, 3)) != 0;
 				break;
 			}
@@ -817,7 +839,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					int r = o[4 + m];
 					if (r >= 0) {
 						REG(r);
-						p->kreg[m] = r;
+						p->kreg[m] = is_held[r] ? -1 : r;
+						p->kd[m] = is_held[r] ? held[r] : 0;
 					} else {
 						SCALAR(-1 - r);
 						p->kreg[m] = -1;
@@ -848,7 +871,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					int r = o[4 + m];
 					if (r >= 0) {
 						REG(r);
-						p->kreg[m] = r;
+						p->kreg[m] = is_held[r] ? -1 : r;
+						p->kd[m] = is_held[r] ? held[r] : 0;
 					} else {
 						SCALAR(-1 - r);
 						p->kreg[m] = -1;
@@ -869,13 +893,14 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					if (o[6] < 0 || o[6] + 15 > nscalars) rb_raise(rb_eArgError, "Bad loop four-pole scalars at word %zu", q);
 					if (o[7] >= 0) {
 						REG(o[7]);
-						p->kreg[2] = o[7];
+						p->kreg[2] = is_held[o[7]] ? -1 : o[7];
 					}
 					p->st = (int)ifourpole;
 					four_pole_read(&fourpoles[ifourpole++], obj, sc + o[6]);
 					if (o[7] >= 0) {
 						// (a live drive starts linear, set by the first sample)
-						four_pole_drive(&fourpoles[p->st], 0.0);
+						// (or at its number, when it holds still)
+						four_pole_drive(&fourpoles[p->st], is_held[o[7]] ? held[o[7]] : 0.0);
 					}
 				}
 				break;
@@ -887,7 +912,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					int r = o[4 + m];
 					if (r >= 0) {
 						REG(r);
-						p->kreg[m] = r;
+						p->kreg[m] = is_held[r] ? -1 : r;
+						p->kd[m] = is_held[r] ? held[r] : 0;
 					} else {
 						SCALAR(-1 - r);
 						p->kreg[m] = -1;
@@ -923,7 +949,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 				if (ring_written[o[1]]) rb_raise(rb_eArgError, "Loop ring %d is written twice", o[1]);
 				ring_written[o[1]] = 1;
 				REG(o[2]);
-				p->st = o[1]; p->a = o[2];
+				SCALAR(o[3]);
+				p->st = o[1]; p->a = o[2]; p->k = (float)sc[o[3]];
 				break;
 			case OP_HREAD:
 				REG(o[1]);
@@ -933,7 +960,8 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 			case OP_HWRITE:
 				if (o[1] < 0 || o[1] >= nhist) rb_raise(rb_eArgError, "Bad loop history at word %zu", q);
 				REG(o[2]);
-				p->st = o[1]; p->a = o[2];
+				SCALAR(o[3]);
+				p->st = o[1]; p->a = o[2]; p->k = (float)sc[o[3]];
 				break;
 		}
 
@@ -1140,14 +1168,14 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 		}
 		OPCASE(OP_DWRITE) {
 			struct ring_state *g = &rings[p->st];
-			g->buf[g->w] = R[p->a];
+			g->buf[g->w] = loop_bound(R[p->a], p->k);
 			if (++g->w >= g->cap) {
 				g->w = 0;
 			}
 			NEXT;
 		}
 		OPCASE(OP_HREAD) { R[p->dst] = hists[p->st].v; NEXT; }
-		OPCASE(OP_HWRITE) { hists[p->st].v = R[p->a]; NEXT; }
+		OPCASE(OP_HWRITE) { hists[p->st].v = loop_bound(R[p->a], p->k); NEXT; }
 		OPCASE(OP_END) { goto sample_done; }
 
 #if !MB_LOOP_GOTO

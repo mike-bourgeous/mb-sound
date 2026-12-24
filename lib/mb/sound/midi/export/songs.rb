@@ -80,7 +80,7 @@ module MB
           end
           dir = Dir.mktmpdir('mb-sound-midi-export')
           begin
-            [GraphIO.save(File.join(dir, "set#{GraphIO::EXTENSION}"), arrangement), dir]
+            [GraphIO.save(File.join(dir, "set#{GraphIO::EXTENSION}"), arrangement, leave_out: false), dir] # (every track, or no file)
           rescue StandardError
             FileUtils.rm_rf(dir)
             raise

@@ -48,6 +48,7 @@ require_relative 'sound/stale_extension'
 MB::Sound::StaleExtension.guard(*MB::Sound::StaleExtension.modules)
 # The kernel registry and its one switch (MB::Sound.kernels)
 require_relative 'sound/kernels'
+require_relative 'sound/finite'
 
 require_relative 'sound/one_line_print'
 require_relative 'sound/ruby_value'
@@ -295,6 +296,8 @@ require_relative 'sound/arrangement/track_knobs'
 require_relative 'sound/arrangement/fx'
 require_relative 'sound/arrangement/build_knobs'
 require_relative 'sound/arrangement/build_copies'
+require_relative 'sound/arrangement/keys'
+require_relative 'sound/arrangement/one_synth'
 require_relative 'sound/form'
 require_relative 'sound/midi/export' # (MIDI files of clips, songs, and takes; after Take, Form, Drums)
 
@@ -351,6 +354,8 @@ require_relative 'sound/library/generators/shipped'
 require_relative 'sound/ui'
 require_relative 'sound/player'
 require_relative 'sound/midi_viewer'
+require_relative 'sound/sound_splitter'
+require_relative 'sound/input_recorder'
 require_relative 'sound/terminal_info'
 require_relative 'sound/debug_methods'
 require_relative 'sound/table'

@@ -152,8 +152,12 @@ RSpec.describe('script runner scripts', :smoke) do
   # Synth script => extra arguments; each plays a short MIDI file
   synths = {
     'bin/synths/acid.rb' => [],
+    'bin/synths/ambient_voices.rb' => ['-p', 'tongue_drum', '--wood', '0.8'],
     'bin/synths/ambient.rb' => ['-p', 'koto', '-w', '0.5'], # (bowls and the gong ring past the 10 s check)
     'bin/synths/dnb.rb' => ['-p', 'neuro', '-G', '0.5'],
+    'bin/synths/club_voices.rb' => ['-p', 'garage_bass', '--warp', '1'],
+    'bin/synths/drop_voices.rb' => ['-p', 'growl_bass', '--growl', '6'],
+    'bin/synths/studio_voices.rb' => ['-p', 'chip_lead', '--duty', '0.5'],
     'bin/synths/drums_808.rb' => ['-c', '6'],
     'bin/synths/drums_909.rb' => ['-k', '0.8', '-d', '2'], # (a long kick: the kit ends when its voices go quiet)
     'bin/synths/electric_pianos.rb' => ['-p', 'reed', '-b', '1.5'],
@@ -176,6 +180,7 @@ RSpec.describe('script runner scripts', :smoke) do
     'bin/synths/library_voices.rb' => ['-p', 'sync_lead', '--sweep', '5'],
     'bin/synths/pluck.rb' => ['--stretch', '1', '--damping', '4'],
     'bin/synths/sinewave.rb' => [],
+    'bin/synths/jungle_voices.rb' => ['-p', 'dawn_pad', '--cutoff', '900'],
     'bin/synths/song_voices.rb' => ['-p', 'clean_reese', '--cutoff', '200'],
     'bin/synths/sq80_voice.rb' => ['-p', 'flutter_pad', '--cutoff', '700'],
     'bin/synths/stereo_graph_synth_example.rb' => [],

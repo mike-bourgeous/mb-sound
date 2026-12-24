@@ -64,7 +64,7 @@ RSpec.describe(MB::Sound::Session::Buses) do
       session.bus(:a) { |sig| sig }
       session.bus(:b, to: :a) { |sig| sig }
       expect { session.bus(:a, to: :b) { |sig| sig } }.to raise_error(ArgumentError, /loop/)
-      expect(bus_struct(:a).to).to be_nil
+      expect(session.send(:bus_out, :a)).to be_nil
     end
 
     it 'refuses unknown buses with suggestions' do
@@ -693,6 +693,26 @@ RSpec.describe(MB::Sound::Session::Buses) do
       # source renders on while muted (readers stay bound), at any size
       c = play.([800], 1/8r, 0, 1/2r + 1/9600r)
       expect(play.([367, 368], 1/8r, 0, 1/2r + 1/9600r)).to eq(c)
+    end
+
+    # (only an unmute woke it: a pad stopped ducking by a muted bus once that
+    # had rested for a second)
+    it 'hears a muted bus again after it rested, and one that slept before the reader came' do
+      [false, true].each do |late|
+        s = new_session
+        reader = -> { s.add(MB::Sound::Session.with_context(session: s) { MB::Sound.bus(:grp).mono } * 1, name: :reader, on: :now) }
+        s.bus(:grp) { |sig| sig * 0.5 }
+        s.add(1.constant.until(0.1), name: :x, to: :grp)
+        s.mute(:grp)
+        reader.() unless late
+        run(96_000, s: s)
+        expect(bus_struct(:grp, s: s).asleep).to eq(true)
+        reader.() if late
+        run(800, s: s)
+        s.add(1.constant.until(0.1), name: :x, to: :grp, on: :now)
+        expect(run(1600, s: s)[-800..].to_a.uniq).to eq([0.5]), "reader #{late ? 'last' : 'first'}"
+        s.close
+      end
     end
 
     it 'keeps ducking while the pad is soloed (a source a reader reads renders while muted)' do

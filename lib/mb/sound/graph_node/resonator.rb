@@ -38,6 +38,18 @@ module MB
         include SampleRateHelper
         node_traits memory: :short
 
+        # Declared parameters (live knobs M5; GraphNode::Declared).  A
+        # ModalResonator has the first two.
+        include Declared
+        param :freq, -> { (20.0.hz..20000.0.hz).at(440.0.hz) }, role: :pitch, place: 0, description: 'Frequency it rings at',
+          write: ->(n) { @freq = setting_node(n) }
+        param :decay, -> { (0.001.seconds..60.0.seconds).at(0.5.seconds) }, role: :time, clamp: false, description: 'Time to -60 dB',
+          read: -> { DeclaredTime.read(@decay, @sample_rate) || (@decay_source.node if @decay_source.node?) },
+          write: ->(n) { @decay_source = Length::Source.new(@decay = setting_node(n)) }
+        param :phase, -> { (0.0..1.0).at(0.0) }, role: :shape, deliver: true, description: 'Phase it starts a strike at, in cycles (0.25: at its peak)',
+          read: -> { @phase unless is_a?(ModalResonator) }, write: ->(v) { turn_phase(v) }
+        exempt :sample_rate, 'wiring'
+
         # ln(1000), as in the C kernel: the state falls 60 dB in +decay+.
         LN_1000 = 6.907755278982137
 
@@ -72,10 +84,8 @@ module MB
           @decay_source = Length::Source.new(decay)
           raise ArgumentError, "Resonator phase must be a number of cycles or a Phase (got #{phase.inspect})" unless phase.is_a?(Numeric) || (phase.is_a?(Phase) && !phase.node?)
 
-          @phase = Phase.cycles(phase).to_f
-          radians = Phase.to_radians(phase).to_f # exact for a radians Phase
-          @cos_phase = Math.cos(radians)
-          @sin_phase = Math.sin(radians)
+          @phase = nil
+          turn_phase(phase)
           @sample_rate = (sample_rate || input.sample_rate).to_f
           @state = Numo::DFloat.zeros(2)
           @input_ended = false
@@ -163,6 +173,26 @@ module MB
 
           run_kernel(@buf[0...hi], slice(x, hi), slice(f, hi), slice(d, hi))
         end
+
+        # Another phase (cycles, or a Phase), from the next block on.
+        def turn_phase(phase)
+          cycles = Phase.cycles(phase).to_f
+          return if cycles == @phase
+          @phase = cycles
+          radians = Phase.to_radians(phase).to_f # exact for a radians Phase
+          @cos_phase = Math.cos(radians)
+          @sin_phase = Math.sin(radians)
+        end
+        private :turn_phase
+
+        # Node +n+ for a setting: a cell's reader as it is (a plan reads it as
+        # its number).
+        def setting_node(n)
+          n = n.get_sampler unless n.is_a?(Knob::Reader)
+          n.sample_rate = @sample_rate if n.sample_rate != @sample_rate
+          n
+        end
+        private :setting_node
 
         # A frequency or decay node's buffer (the block reads it) fitted to
         # +count+: padded with its last value when short, and its last value
@@ -307,8 +337,8 @@ module MB
           d_in = signal_values(decay, n)
           fs = rate.to_f
 
-          zr = state[0]
-          zi = state[1]
+          zr = Finite.value(state[0])
+          zi = Finite.value(state[1])
           last_f = last_d = nil
           c = s = 0.0
 

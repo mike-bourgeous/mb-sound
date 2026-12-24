@@ -15,6 +15,15 @@ module MB
         # (its history of hits moves to a rebuilt kit's: #carry_adopt)
         node_traits memory: :short, idle_check: :idle?, carry: :adopt
 
+        # (a tap's delay is how much history is kept: a rebuild)
+        include GraphNode::Declared
+        param :gain, -> { (0.0..2.0).at(1.0) }, per: :repeat_tap, count: -> { @taps.length }, role: :level, deliver: true, place: ->(i) { [1, i, 1] }, description: 'Level',
+          read: ->(i) { @gains[i] }, write: ->(v, i) { @gains[i] = v.to_f }
+        param :delay, -> { (0.0.seconds..1.0.seconds).at(0.0.seconds) }, per: :repeat_tap, count: -> { @taps.length }, role: :time, tier: :swap, description: 'Time after the hit',
+          read: ->(_) { nil }
+        exempt :trigger, "a hit's signal"
+        exempt :taps, 'the list the taps are declared from'
+
         # The repeats as [seconds, gain] pairs.
         attr_reader :taps
 
@@ -233,13 +242,20 @@ module MB
         # (the strokes still to play: #carry_adopt)
         node_traits memory: :short, idle_check: :idle?, carry: :adopt
 
+        include GraphNode::Declared
+        param :spacing, -> { (0.002.seconds..0.2.seconds).at(0.025.seconds) }, role: :time, tier: :note, deliver: true,
+          description: 'Time from the grace hit to the hit', read: -> { ahead? ? nil : @spacing }, write: ->(v) { @spacing = v.to_f }
+        exempt :trigger, :mark, "a hit's signals"
+
         # The grace stroke's share of the hit's velocity.
         GRACE = 0.6
 
         # The spacing (seconds) for marks without their own.
         attr_reader :spacing
 
-        def initialize(trigger, mark, spacing:, sample_rate: 48000)
+        # +notes+ (a Notes, or nil) is where the hits come from (#ahead?).
+        def initialize(trigger, mark, spacing:, notes: nil, sample_rate: 48000)
+          @notes = notes
           @trigger = trigger.get_sampler
           @mark = mark.get_sampler
           @spacing = MB::Sound::Length.seconds(spacing).to_f
@@ -248,6 +264,15 @@ module MB
           @node_type_name = 'Flams'
           @pending = [] # [samples from now, velocity]
           @bufs = nil
+        end
+
+        # True if the hits come from a clip that plays its flams early by
+        # their spacing (MIDI::ClipSource#play_flams_early): turned here
+        # alone, the main hit would leave its step.
+        def ahead?
+          src = @notes&.stream&.source
+          src = src.parent while src.is_a?(MIDI::Transform)
+          src.respond_to?(:flam_lead) && !src.flam_lead.nil?
         end
 
         def sample(count)

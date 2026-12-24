@@ -125,15 +125,24 @@ module MB
       include GraphNode::SampleRateHelper
       node_traits memory: :short, idle_check: :sleep_ready?
 
-      # Declared parameters (live knobs M1a; GraphNode::Declared): the
-      # attack, decay, and release times and the sustain level of an ADSR
-      # envelope, as given (a NoteEnvelope's times before GM2 scaling).  In
-      # a container each is a cell the envelope reads (times as nodes of
-      # seconds, through the GM2 scaling a NoteEnvelope applies).  A
-      # multi-segment envelope declares none of them here (nil: no cell);
-      # its segments become a family later (plan.md M5).
+      # Declared parameters (live knobs M1a and M5; GraphNode::Declared): in
+      # a container each is a cell the envelope reads.  An ADSR envelope's
+      # attack, decay, and release times and sustain level, as given (a
+      # NoteEnvelope's times before GM2 scaling: cells are nodes of
+      # seconds, read through the scaling a NoteEnvelope applies); a segment
+      # list's times and levels as a family, :"segment[2]/time",
+      # :"segment[2]/level"; and every envelope's curves (dB) and shapes,
+      # :"segment[0]/curve", :"segment[0]/shape".
+      #
+      # Either form answers to the other's names (#declared_aliases):
+      # `attack` is `segment[0]/time`, `sustain` the level of the segment
+      # before the release, `release` the time of the first release
+      # segment, and `decay` `segment[1]/time` when that comes before the
+      # release (an attack-release list has no decay; the maintainer's K62).
       include GraphNode::Declared
-
+      # The place of a setting whose call says it in words of its own
+      # (`sensitivity: 0..1`, `.legato`): it prints as a `turn` line.
+      NO_PLACE = { nil => nil }.freeze
       # Where each call takes a setting: the env words at index +i+, acid_env
       # by keyword +name+ (it has no sustain).
       def self.env_place(i, name = nil)
@@ -142,13 +151,134 @@ module MB
       private_class_method :env_place
 
       param :attack, -> { (0.0001.seconds..10.0.seconds).at(0.01.seconds) }, role: :time, clamp: false, place: env_place(0, :attack),
-        description: 'Attack time', read: -> { declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
+        description: 'Attack time', read: -> { multi? ? nil : declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
       param :decay, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: env_place(1, :decay),
-        description: 'Decay time', read: -> { declared_time(1) }, write: ->(n) { set_time(@names[1], n) }
+        description: 'Decay time', read: -> { multi? ? nil : declared_time(1) }, write: ->(n) { set_time(@names[1], n) }
       param :sustain, -> { (0.0..1.0).at(0.7) }, role: :level, place: env_place(2), description: 'Sustain level (of the peak)',
         read: -> { multi? ? nil : @levels[@names[@release_node - 1]] }, write: ->(n) { set_level(@names[@release_node - 1], n) }
       param :release, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: env_place(3, :release),
-        description: 'Release time', read: -> { declared_time(@release_node) }, write: ->(n) { set_time(@names[@release_node], n) }
+        description: 'Release time', read: -> { multi? ? nil : declared_time(@release_node) }, write: ->(n) { set_time(@names[@release_node], n) }
+
+      param :time, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, per: :segment, count: -> { multi? ? @names.length : 0 },
+        role: :time, clamp: false, place: ->(i) { [0, i, 1] }, description: 'Time to reach its level',
+        read: ->(i) { declared_time(i) }, write: ->(n, i) { set_time(@names[i], n) }
+      param :level, -> { (0.0..1.0).at(0.7) }, per: :segment, count: -> { multi? ? @names.length : 0 },
+        role: :level, place: ->(i) { [0, i, 0] }, description: 'The level it goes to (of the peak)',
+        read: ->(i) { @levels[@names[i]] }, write: ->(n, i) { set_level(@names[i], n) }
+      param :curve, -> { (-60.0..120.0).at(0.0) }, per: :segment, count: -> { @names.length },
+        role: :shape, place: ->(i) { [0, i, 2] }, description: 'Its bend in dB (positive fast first, 0 straight)',
+        read: ->(i) { @curves[@names[i]] }, write: ->(n, i) { curve(@names[i] => n) }
+      option :shape, %i[exp s], per: :segment, count: -> { @names.length },
+        role: :shape, place: ->(i) { [0, i, 3] }, description: 'Its shape: a curve, or an S with no corners',
+        read: ->(i) { @shapes[@names[i]] }, write: ->(shape, i) { switch_shape(i, shape) }
+
+      # How notes play it: read as one starts (a note that sounds goes on as
+      # it is).  A segment's place in the list, and which one ends the note
+      # or loops, are its structure.
+      param :velocity_low, ->(e) { e.velocity_bounds.at(e.velocity_peak_of(:low)) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the softest note',
+        read: -> { @velocity.nil? ? nil : velocity_peak_of(:low) }, write: ->(v) { take_setting { @velocity_low = v.to_f } }
+      param :velocity_high, ->(e) { e.velocity_bounds.at(e.velocity_peak_of(:high)) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the hardest note',
+        read: -> { @velocity.nil? ? nil : velocity_peak_of(:high) }, write: ->(v) { take_setting { @velocity_high = v.to_f } }
+      option :velocity_scale, %i[linear db], role: :level, tier: :note, place: NO_PLACE, description: 'How velocity runs between them',
+        read: -> { @velocity.nil? ? nil : @velocity_scale }, write: ->(s) { take_setting { @velocity_scale = s } }
+      param :octaves, -> { (0.0..8.0).at(2.0) }, role: :mod, deliver: true, description: 'How far it opens a filter, in octaves',
+        read: -> { @octaves.is_a?(Numeric) || @octaves.respond_to?(:sample) ? @octaves : nil }, write: ->(v) { take_setting { @octaves = v.is_a?(Numeric) ? v.to_f : v.get_sampler } }
+      param :hold, -> { (0.001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, description: 'Time from the strike to the release, without a gate',
+        read: -> { fixed_hold }, write: ->(n) { self.hold = n }
+      option :retrigger, -> { RETRIGGER_MODES }, role: :shape, tier: :note, place: NO_PLACE, description: 'What a strike does to a note that still rings',
+        read: -> { @trigger.nil? ? nil : @retrigger }, write: ->(m) { take_setting { @retrigger = m } }
+      option :legato, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'A note played over the last one goes on with it',
+        read: -> { @trigger.nil? || @gate.nil? ? nil : @legato }, write: ->(v) { take_setting { @legato = v } }
+      option :hold_last, [false, true], role: :shape, tier: :note, place: NO_PLACE, description: 'It stays at its last level', write: ->(v) { take_setting { @hold_last = v } }
+      option :loop, [false, true], role: :shape, tier: :swap, place: NO_PLACE, description: 'Its first segments repeat while the note is held', read: -> { !@loop_node.nil? }
+      option :release_at, -> { (1...MAX_SEGMENTS).to_a }, role: :shape, tier: :swap, place: NO_PLACE, description: 'The segment that ends the note', read: -> { @release_node }
+      exempt :gate, :trigger, :velocity, :choke, :lift, "a note's signals"
+      exempt :sensitivity, :velocity_range, 'velocity_low..velocity_high, by the name the call gives them'
+
+      # The peaks of the softest and hardest notes (gains).
+      attr_reader :velocity_low, :velocity_high
+
+      # How far a hand moves them: to 12 dB (four times), in dB where velocity
+      # does, and as far as the code wrote (a range that stopped at 2 refused
+      # `.sensitivity(0.3..2.7)`).
+      def velocity_bounds
+        ends = %i[low high].filter_map { |e| velocity_peak_of(e)&.to_f }
+        return [0.0, *ends].min..[4.0, *ends].max unless @velocity_scale == :db
+
+        ends = ends.map { |v| 20 * Math.log10(v) }
+        # (rounded outward: a number in dB reads back rounded)
+        [-60.0, *ends].min.floor(6).db..[12.0, *ends].max.ceil(6).db
+      end
+
+      # The peak of the softest (:low) or hardest (:high) note as it plays: in
+      # dB, a peak of 0 or less is the floor (#velocity_ends), so
+      # `.sensitivity(0..1)` has a knob, at -60 dB.
+      def velocity_peak_of(which)
+        v = which == :low ? @velocity_low : @velocity_high
+        v.is_a?(Numeric) && @velocity_scale == :db ? MB::M.max(v, VELOCITY_FLOOR) : v
+      end
+
+      # { other name => name } of this envelope's parameters (see the
+      # declarations above).
+      def declared_aliases
+        r = @release_node
+        if multi?
+          { attack: :'segment[0]/time', sustain: :"segment[#{r - 1}]/level", release: :"segment[#{r}]/time" }
+            .merge(r >= 2 ? { decay: :'segment[1]/time' } : {})
+        else
+          { 'segment[0]/time': :attack, 'segment[1]/time': :decay, 'segment[1]/level': :sustain, 'segment[2]/time': :release }
+        end
+      end
+
+      # The declared parameter that input +port+ (#sources) feeds: a
+      # segment list's by its segment, any curve by its own.
+      def port_parameter(port)
+        return port if %i[attack decay sustain release].include?(port) && !multi?
+        return port if port == :hold || port == :octaves
+        @names.each_with_index do |n, i|
+          return :"segment[#{i}]/curve" if port == :"#{n}_curve"
+          return :"segment[#{i}]/time" if port == n
+          return :"segment[#{i}]/level" if port == level_key(n)
+        end
+        nil
+      end
+
+      # Parameters as panels list them: the curves only where the code or a
+      # hand moves them (a signal bends one, or its cell was turned), since
+      # every envelope has as many as it has segments (#declared has all).
+      def param_info
+        super.reject { |name, _| name.end_with?('_curve') && (k = cell_of(port_parameter(name) || name)) && k.cell&.literal? && !k.edited? }.freeze
+      end
+
+      # Call +c+ (`v.env(...)`, `.curve(...)`, `.shape(...)`) with the curves
+      # and shapes of an ADSR envelope that turned (+values+: { parameter
+      # name => dB, or a shape }) in its arguments, for printing
+      # (Session::Container#to_ruby); nil if the call doesn't take them.  (A
+      # segment list holds its own.)
+      def print_setting_call(c, values)
+        return nil if multi?
+
+        curves = values.select { |n, _| n.end_with?('/curve') }
+        shapes = values.select { |n, _| n.end_with?('/shape') }
+        all = ->(own, h, suffix) { @names.each_with_index.map { |s, i| h.fetch(:"segment[#{i}]/#{suffix}") { own[s] } } }
+        # (a curve a signal bends has no number to write)
+        return nil unless all.(@curves, curves, :curve).all?(Numeric)
+
+        c = c.dup
+        config = GraphNode::Recipe.config_of(self).map(&:name)
+        case c.name
+        when :curve then curves.empty? ? (return nil) : (c.args = [all.(@curves, curves, :curve)])
+        when :shape then shapes.empty? ? (return nil) : (c.args = [all.(@shapes, shapes, :shape)])
+        else
+          c.kwargs = c.kwargs.dup
+          # (a preset's name may set the shapes too: written out beside its curves)
+          c.kwargs[:curve] = all.(@curves, curves, :curve) unless curves.empty? || config.include?(:curve)
+          if (shapes.any? || (c.kwargs[:curve].is_a?(Array) && all.(@shapes, shapes, :shape).include?(:s))) && !config.include?(:shape)
+            c.kwargs[:shape] = all.(@shapes, shapes, :shape)
+          end
+        end
+        c
+      end
 
       # Seconds a choke takes to release to 0 (linearly).
       CHOKE_TIME = 0.003
@@ -554,8 +684,8 @@ module MB
       # +:hold_last+ - If true, the envelope holds its last level after the
       #                last segment (or a choke) lands, instead of returning
       #                to 0 (see the class description and #hold_last).
-      # +:octaves+ - If not nil or 0, the output is 2 ** (level * octaves), a
-      #              cutoff multiplier (a number of octaves, anything with
+      # +:octaves+ - If not nil, the output is 2 ** (level * octaves), a
+      #              cutoff multiplier (1 all through at 0 octaves; a number of octaves, anything with
       #              #to_octaves such as an Interval, or a graph node read
       #              every sample, e.g. the mod wheel).
       #
@@ -895,14 +1025,14 @@ module MB
       # silence: the velocity mapped through #sensitivity.  See
       # #retrigger_peak for a note that starts while sounding.
       def velocity_peak(velocity)
-        self.class.velocity_peak(velocity.to_f, @velocity_low, @velocity_high, @velocity_scale == :db)
+        self.class.velocity_peak(velocity.to_f, *velocity_ends, @velocity_scale == :db)
       end
 
       # The peak level a note with +velocity+ would attack to if it started
       # now (from the current #level), following the #retrigger mode.
       def retrigger_peak(velocity)
         peak = velocity_peak(velocity)
-        @retrigger == :add ? self.class.add_peak(level, peak, @velocity_low, @velocity_high) : peak
+        @retrigger == :add ? self.class.add_peak(level, peak, *velocity_ends) : peak
       end
 
       # Sets the velocity +range+ of peak levels (a Range, or 0 or nil for
@@ -923,7 +1053,7 @@ module MB
           raise ArgumentError, "Sensitivity must be a Range of levels, 0, or nil (got #{range.inspect})"
         end
 
-        if scale == :db && !(low > 0 && high > 0)
+        if scale == :db && (low < 0 || high < 0)
           raise ArgumentError, "dB velocity scaling needs positive gains (e.g. -18.db..0.db; got #{range.inspect})"
         end
 
@@ -968,7 +1098,6 @@ module MB
       # Sets the octaves of a cutoff multiplier envelope (see #initialize).
       def octaves=(depth)
         depth = depth.to_octaves if depth.respond_to?(:to_octaves)
-        depth = nil if depth == 0
         @octaves = depth.respond_to?(:sample) ? depth.get_sampler : depth&.to_f
         changed!
       end
@@ -1033,10 +1162,19 @@ module MB
       # The shortest the segment named +name+ can be, in samples, or nil if
       # unknown (see #busy_through?): its fixed length.
       def min_segment_samples(name)
-        time = @times[name]
-        return nil if time.nil? || time.node?
+        time = @times[name] or return nil
+        return time.constant_samples(@sample_rate) unless time.node?
 
-        time.constant_samples(@sample_rate)
+        held = resting_time(name)
+        held && held * @sample_rate
+      end
+
+      # The seconds segment +name+'s time cell holds while it rests (its
+      # number can't move within the block), or nil: any other node.
+      def resting_time(name)
+        return nil if @declared_cells.nil?
+        c = cell_of(port_parameter(name))
+        c && !c.awake? && c.spec.param.type != :duration && c.latest_value.is_a?(Numeric) ? c.latest_value : nil
       end
 
       # True when a one-shot has finished (see the class description).
@@ -1131,8 +1269,7 @@ module MB
         [
           flags,
           @release_node,
-          @velocity_low,
-          @velocity_high,
+          *velocity_ends,
           @velocity_scale == :db ? 1 : 0,
           CHOKE_TIME * @sample_rate,
           CURVE_SCALE,
@@ -1212,6 +1349,14 @@ module MB
         release_scale = st[STATE_RELEASE_SCALE]
         y_prev = st[STATE_PREV_LEVEL]
         plan_shape = st[STATE_PLAN_SHAPE].to_i
+        # (a bad level, scaled or held, would stay for good where notes
+        # connect: on from 0, with a new plan; see Finite)
+        unless [y, y_prev, peak, y0, scale, w, g].all?(&:finite?)
+          y = Finite.value(y)
+          y_prev = Finite.value(y_prev)
+          peak = Finite.value(peak)
+          planned = false
+        end
         u = st[STATE_PHASE]
         rate = st[STATE_RATE]
         s_anchor = st[STATE_S_ANCHOR]
@@ -1611,6 +1756,14 @@ module MB
         Plan.changed(self) # plans read constants when they compile
       end
 
+      # Segment +index+'s shape becomes +shape+ while it plays: a segment
+      # in progress goes on from its level (the kernel re-plans it; see
+      # #shape), with no compile.
+      def switch_shape(index, shape)
+        @shapes = @shapes.merge(@names[index] => shape)
+        @args = nil
+      end
+
       # Kernel arguments with constants filled in (nil for nodes): [times,
       # curves, levels, inputs, config, hold, shapes].
       def kernel_args
@@ -1826,18 +1979,45 @@ module MB
         Length.seconds(source.length, sample_rate: @sample_rate).to_f
       end
 
+      # Takes a setting between notes' ends: no plan compiles
+      # (Plan::Op::Envelope#live_settings), and a note that sounds keeps its
+      # state.
+      def take_setting
+        yield
+        @args = nil
+      end
+
+      # The least peak dB scaling runs from (-60 dB), where the setting is 0
+      # or less: there is no curve in dB from silence.
+      VELOCITY_FLOOR = 1e-3
+
+      # The peaks of the softest and the hardest note as velocity runs
+      # between them.  (Here, not where they are set: any scale plays with
+      # any peaks, whichever was turned first.)
+      def velocity_ends
+        return [@velocity_low, @velocity_high] unless @velocity_scale == :db
+        [MB::M.max(@velocity_low, VELOCITY_FLOOR), MB::M.max(@velocity_high, VELOCITY_FLOOR)]
+      end
+
+      # The hold given in seconds where nothing gates the envelope, its node,
+      # or nil.
+      def fixed_hold
+        return nil unless @gate.nil? && @hold
+        return @hold.node if @hold.node? && @hold.tempo_node.nil?
+        t = @hold.length
+        Length.seconds(t, sample_rate: @sample_rate).to_f if t.is_a?(Numeric) || ((t.is_a?(Length::Seconds) || t.is_a?(Length::Samples)) && t.fixed?)
+      end
+
       # Segment +index+'s time as given for the declared parameters (a
       # NoteEnvelope's before GM2 scaling; see #preview_time_source): a
       # number of seconds, a tempo length (a Sequence::Duration: in a
       # container its cell holds the length and the envelope reads it in
       # seconds at the current tempo, GraphNode::Declared#attach_cell), or
-      # a node, else nil (a multi-segment envelope, or a gateless one-shot).
+      # a node, else nil (a gateless one-shot).
       def declared_time(index)
-        return nil if multi?
-        # (a one-shot without a gate releases at a hold computed from its
-        # fixed times: a cell there would hold it only MIN_HOLD; one-shots
-        # wait for M5, with kits and their hold made a parameter too)
-        return nil if @gate.nil?
+        # (without a gate or a hold of its own, it releases at one worked out
+        # from its fixed times: a cell there would hold it only MIN_HOLD)
+        return nil if @gate.nil? && @hold.nil?
         name = @names[index]
         t = respond_to?(:base_times, true) && @base_times&.key?(name) ? @base_times[name] : @times[name].length
         return t.to_f if t.is_a?(Numeric)

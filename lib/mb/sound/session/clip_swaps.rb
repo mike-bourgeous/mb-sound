@@ -71,10 +71,11 @@ module MB
           prepare_clips(planned, stopped ? nil : time)
           plan = SwapPlan.of(nodes, planned)
 
-          if !stopped && clips_over_by?(name, time)
+          if !stopped && !keys_on?(name) && clips_over_by?(name, time)
             # (the voices reading an ended one-shot clip have ended, so the
             # swap would land unheard and the player end with its tail;
-            # Arrangement tracks build their patch again instead: omnibus15)
+            # Arrangement tracks build their patch again instead: omnibus15;
+            # one its keys play goes on, and hears the new clip)
             raise ClipsOver, "#{name.inspect}'s clip has ended (only its tail is ringing), so a swap would never be heard: start it again with `bg #{name.inspect}, ...`"
           end
           change(:swap, name, time, data: { clip: clip_label(clips) }) { |t|

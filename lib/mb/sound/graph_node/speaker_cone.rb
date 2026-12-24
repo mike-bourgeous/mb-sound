@@ -247,6 +247,7 @@ module MB
           @inbuf = nil
           @drivebuf = nil
           @last_drive = nil
+          @drive_held = nil
           @xs = nil
           @vs = nil
           @outsets = nil
@@ -437,6 +438,7 @@ module MB
             # (a drive that ends holds its last value)
             BufferHelper.fill(@drivebuf, got > 0 ? @drivebuf[got - 1] : @last_drive || 0.0, got, count) if got < count
             @last_drive = @drivebuf[count - 1]
+            @drive_held = got >= count ? Held.exact_value(@drive_input) : nil # (a knob at rest: its number)
           end
 
           model(count)
@@ -481,8 +483,8 @@ module MB
           de = DAMPING_ELECTRICAL
           dm = 1.0 - de
           dt = 1.0 / @sample_rate
-          drive = @drive_input ? nil : @drive
-          drivebuf = @drivebuf
+          drive = @drive_input ? @drive_held : @drive
+          drivebuf = @drivebuf && Finite.clean(@drivebuf)
           stiff = @stiffen
           bl = @bl
           limit = @limit
@@ -491,7 +493,7 @@ module MB
           x = @x
           v = @v
           away = @away
-          inbuf = @inbuf
+          inbuf = Finite.clean(@inbuf) # (the model's floor and ceil take no NaN; see Finite)
           xs = @xs
           vs = @vs
           lat = @latency

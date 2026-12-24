@@ -20,8 +20,9 @@ require_relative 'run_dirs'
 module ParallelSpecs
   ROOT = File.expand_path('..', __dir__)
   OUT_DIR = File.join(ROOT, 'tmp', 'parallel')
-  # (the slow tier, SLOW=1, keeps its own times: its files take longer)
-  TIMES_PATH = File.join(ROOT, 'tmp', ENV['SLOW'] == '1' ? 'spec_file_times_full.json' : 'spec_file_times.json')
+  # (the slow tier, SLOW=1, keeps its own times: its files take longer; so do
+  # the big sweeps run whole, SWEEP=all)
+  TIMES_PATH = File.join(ROOT, 'tmp', ENV['SWEEP'] == 'all' ? 'spec_file_times_sweeps.json' : ENV['SLOW'] == '1' ? 'spec_file_times_full.json' : 'spec_file_times.json')
   # Time budgets per file and per example (see #check_budgets)
   BUDGETS_PATH = File.join(ROOT, 'spec', 'time_budgets.yml')
   # Each host's speed at each parallelism (see #host_speed), kept in the
@@ -111,6 +112,9 @@ module ParallelSpecs
   def run_default(patterns: nil, extra_args: [])
     count, why = default_count
     puts "spec:parallel: #{count} processes (#{why})"
+    # (one seed for every process: spec/support/sweep_sample.rb)
+    ENV['SWEEP_SEED'] = (Random.new_seed % 100_000).to_s if ENV['SWEEP_SEED'].to_s.empty?
+    puts "spec:parallel: sweeps #{ENV['SWEEP'] == 'all' ? 'whole' : 'sampled'} with SWEEP_SEED=#{ENV['SWEEP_SEED']}"
     run(count: count, patterns: patterns, extra_args: extra_args)
   end
 

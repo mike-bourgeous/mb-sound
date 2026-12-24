@@ -50,6 +50,37 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
 
   def rms_db(x) = 20 * Math.log10(Math.sqrt((x**2).mean) + 1e-30)
 
+  # (an insert put one node more before them, a delay's LFO and a noise traded
+  # places, and the noise had no generator: the track stopped, on ambient_harp
+  # and ambient_koto with a reverb)
+  it 'gives a noise that takes the place of an LFO a generator of its own' do
+    noise = MB::Sound.noise(seed: 5)
+    lfo = 3.hz.lfo.sine
+    lfo = lfo.sources.values.find { |x| x.is_a?(MB::Sound::Tone) } || lfo
+    lfo.sample(100)
+    noise.plan_restore(lfo.plan_snapshot)
+    expect(noise.sample(800).abs.max).to be > 0.1
+    lfo.plan_restore(noise.plan_snapshot)
+    expect(lfo.state.noise).to be_nil
+
+    %i[ambient_harp ambient_koto].each do |name|
+      out, = play(->(_) { MB::Sound.fx(:lead, ->(x) { x.reverb(mix: 0.2) }) }, patch: name)
+      expect(rms_db(out[CARRY_SWAP + 8000..])).to be > -60, name.to_s
+    end
+  end
+
+  # (it runs on the render thread, under the render lock, in the block where
+  # an `fx` or a `bind` lands: typed-lines-1; 82 objects a node before)
+  it 'allocates little for each node it carries' do
+    count = nil
+    allow(described_class).to receive(:apply).and_wrap_original { |m, plan, **k|
+      a = GC.stat(:total_allocated_objects)
+      m.call(plan, **k).tap { count = (GC.stat(:total_allocated_objects) - a) / plan.pairs.length }
+    }
+    play(->(_) { MB::Sound.fx(:lead, :hall) }, patch: :jungle_keys, frames: 100_000)
+    expect(count).to be_between(1, 65)
+  end
+
   it 'carries a bound literal\'s rebuild mid-note: the same samples as no rebuild, bit for bit', every_track: false do
     plain, = play
     bound, plan = play(->(_) { MB::Sound.bind(:lead, lp4: :resonance) })

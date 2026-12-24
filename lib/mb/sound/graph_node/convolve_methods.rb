@@ -143,18 +143,21 @@ module MB
 
           wet = level(wet.nil? ? (mix.nil? ? DEFAULT_WET : 1) : wet, 'wet')
           dry = level(dry.nil? ? (mix.nil? ? 0 : 1) : dry, 'dry')
-          dg, wg = DelayMethods.mix_levels(dry, wet, mix)
+          cells = EffectSection.new(ConvolveSettings, :convolve, node)
+          cells.off(:gain, 'it is part of the impulse: wet: is its level')
+          dry, wet, mix = StereoDelayMethods.live_levels(cells, dry, wet, mix)
+          dg, wg = DelayMethods.mix_levels(dry, wet, mix, cells: cells)
 
           wet_sides = conv.outputs
           if wet_sides.length == 1
             dd = Chorus.scale(inputs[0], dg)
             ww = Chorus.scale(wet_sides[0], wg)
-            return ww ? (ww.equal?(conv) ? conv : ww) : conv * 0 if dd.nil?
-            return dd if ww.nil?
-            DelayMethods.ring_sum(ww, dd)
+            return cells.built(ww ? (ww.equal?(conv) ? conv : ww) : conv * 0) if dd.nil?
+            return cells.built(dd) if ww.nil?
+            cells.built(DelayMethods.ring_sum(ww, dd))
           else
             dry_sides = inputs.length == 1 ? [inputs[0], inputs[0]] : inputs
-            StereoDelayMethods.wet_dry(dry_sides, wet_sides, dry: dg, wet: wg, mix: nil)
+            cells.built(StereoDelayMethods.wet_dry(dry_sides, wet_sides, dry: dg, wet: wg, mix: nil))
           end
         end
 

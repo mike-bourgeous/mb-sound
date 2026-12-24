@@ -84,19 +84,21 @@ module MB
 
         # +input+ is the signal, +modulator+ a node in -1..1 (see the class
         # description for +depth+, +law+, and +floor+).
-        def initialize(input, modulator, depth: 12.db, law: :db, floor: DEFAULT_FLOOR.db)
+        #
+        # +written+ is the depth in dB that a depth node holds as the code
+        # wrote it (a builder's live setting, whose gain is a rounding step
+        # off it): played exactly while the node holds that number.
+        def initialize(input, modulator, depth: 12.db, law: :db, floor: DEFAULT_FLOOR.db, written: nil)
           raise ArgumentError, 'Tremolo input must respond to #sample' unless input.respond_to?(:sample)
           raise ArgumentError, "Tremolo modulator must be a graph node (got #{modulator.inspect})" unless modulator.respond_to?(:sample)
           law = Tremolo.check_law(law)
 
           @input = input.get_sampler
           @modulator = modulator.get_sampler
-          @law = law
-          @blend = law.is_a?(Float) ? law : nil
-          @curve = law.is_a?(MB::Sound::Curve) ? law : nil
+          self.law = law
           @scratch = nil
-          @floor_db = -Decibels.reduction_db(floor, 'floor')
-          raise ArgumentError, "tremolo floor: must be below 0 dB and finite (got #{floor.inspect})" unless @floor_db < 0 && @floor_db.finite?
+          self.floor = floor
+          @written = written && [10.0 ** (-written / 20.0), written]
 
           if depth.respond_to?(:sample)
             @depth = depth.get_sampler
@@ -109,6 +111,20 @@ module MB
           @copier = FrozenCopy.new
           @gain = nil
           @node_type_name = 'Tremolo'
+        end
+
+        # Another law from the next block on (#tremolo's live setting).
+        def law=(law)
+          @law = law
+          @blend = law.is_a?(Float) ? law : nil
+          @curve = law.is_a?(MB::Sound::Curve) ? law : nil
+        end
+
+        # Another floor of the :db law (dB, or a gain).
+        def floor=(floor)
+          db = -Decibels.reduction_db(floor, 'floor')
+          raise ArgumentError, "tremolo floor: must be below 0 dB and finite (got #{floor.inspect})" unless db < 0 && db.finite?
+          @floor_db = db
         end
 
         # The input, the modulator, and the depth (if a node).
@@ -141,6 +157,11 @@ module MB
           if @depth
             d = @depth.sample(x.length)
             return nil if d.nil? || d.empty?
+
+            # (a depth that rests plays as the number it holds: Held)
+            h = d.length >= x.length ? Held.exact_value(@depth) : nil
+            @depth_db = h && (@written && h == @written[0] ? @written[1] : (h <= 0 ? Float::INFINITY : MB::M.max(-20.0 * Math.log10(h), 0.0)))
+            d = nil if h
           end
 
           n = MB::M.min(x.length, m.length)

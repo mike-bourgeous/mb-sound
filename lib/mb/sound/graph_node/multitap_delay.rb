@@ -90,6 +90,9 @@ module MB
           def sample(count)
             delays = @time.samples(count, sample_rate)
             return nil if delays.nil?
+            # (a knob at rest as the number it holds: GraphNode::Held)
+            held = @time.held_samples(sample_rate) if delays.is_a?(Numo::NArray) && delays.length >= count
+            delays = held if held
 
             if @smoother
               delays = delays.real if delays.is_a?(Numo::SComplex) || delays.is_a?(Numo::DComplex)
@@ -189,6 +192,12 @@ module MB
           @tail_left = nil
         end
 
+        # Reads fractional delays another way from the next block on.
+        def interpolation=(mode)
+          raise ArgumentError, "Unknown interpolation #{mode.inspect}" unless MB::Sound::DelayLine::INTERPOLATION.include?(mode)
+          @interpolation = mode
+        end
+
         # Sets the name of the overarching multi-tap delay node (kind of a
         # placeholder node in the graph to show the common parentage of the
         # individual delay tap nodes).
@@ -260,7 +269,7 @@ module MB
           # Later taps may have longer delays (growing keeps the block)
           longest = delays.is_a?(Numeric) ? delays : delays_max(delays)
           @longest = longest if longest.finite? && longest > @longest
-          @line.prepare(@audio_buf.length, longest.ceil, @audio_buf.class)
+          @line.prepare(@audio_buf.length, longest, @audio_buf.class)
           @line.write(@audio_buf) unless @sampled.any?
 
           @sampled << tap.index

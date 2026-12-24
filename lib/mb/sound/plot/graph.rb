@@ -125,16 +125,15 @@ module MB
         # +boxes+ (Boxes), +wires+ (Wires), an optional +title+ (a line
         # above the drawing) and +note+ (a line below it).
         def initialize(boxes:, wires:, title: nil, note: nil)
-          # (copies: freezing for Ractor sharing never freezes the caller's)
-          @boxes = boxes.to_a.dup
-          @wires = wires.to_a.dup
-          @title = title&.to_s
-          @note = note&.to_s
+          # (copies: freezing for Ractor sharing never freezes the caller's,
+          # nor what a title's String refers to; Internal.plain_copy)
+          @boxes = Internal.plain_copy(boxes.to_a)
+          @wires = Internal.plain_copy(wires.to_a)
+          @title = title && Internal.plain_copy(title.to_s)
+          @note = note && Internal.plain_copy(note.to_s)
           check_wires
           layout
           picture
-          @boxes = @boxes.freeze
-          @wires = @wires.freeze
           Ractor.make_shareable(self)
         end
 

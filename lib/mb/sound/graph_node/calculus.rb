@@ -66,6 +66,13 @@ module MB
         # The difference kinds.
         MODES = %i[backward central].freeze
 
+        # Declared options (live knobs M5; GraphNode::Declared): they set
+        # numbers the kernel reads each block.
+        include Declared
+        option :mode, -> { MODES }, role: :tone, description: 'Half a sample late, or one with nothing at the top',
+          read: -> { @difference }, write: ->(m) { @difference = m; update_settings }
+        option :per, -> { UNITS }, role: :level, description: 'Units per second, or per sample', read: -> { @unit }, write: ->(u) { @unit = u; update_settings }
+
         # The difference (:backward or :central).
         attr_reader :difference
 
@@ -197,6 +204,19 @@ module MB
         include GraphNode
         include SampleRateHelper
         include CalculusUnits
+
+        # Declared parameters (live knobs M5; GraphNode::Declared): they set
+        # numbers the kernel reads each block.  The leak and the ends of the
+        # range turn where the code gave them.
+        include Declared
+        param :leak, -> { (0.001.seconds..60.0.seconds).at(1.0.seconds) }, role: :time, clamp: false, deliver: true, description: 'Time it takes to fall back',
+          read: -> { DeclaredTime.read(@leak, @sample_rate) }, write: ->(v) { @leak = DeclaredTime.write(v, @leak); update_settings }
+        param :low, ->(node) { node.range_span }, role: :level, deliver: true, place: [:range, 0], description: 'The lowest it goes',
+          read: -> { @range&.begin&.to_f }, write: ->(v) { turn_range(v, @range.end) }
+        param :high, ->(node) { node.range_span }, role: :level, deliver: true, place: [:range, 1], description: 'The highest it goes',
+          read: -> { @range&.end&.to_f }, write: ->(v) { turn_range(@range.begin, v) }
+        option :per, -> { UNITS }, role: :level, place: [:per], description: 'Units per second, or per sample', read: -> { @unit }, write: ->(u) { @unit = u; update_settings }
+        exempt :reset, 'a signal of triggers, not a number'
         # (the sum moves to a rebuilt node through the plan snapshot: a drift
         # continues across a swap)
         node_traits memory: :short, carry: :snapshot
@@ -270,6 +290,33 @@ module MB
           "#{super} -- integral per #{@unit}#{extra.empty? ? '' : " (#{extra.join(', ')})"}"
         end
 
+        # The range of the ends' knobs: past the larger one, either way.
+        def range_span
+          m = [@range&.begin, @range&.end].compact.map { |v| v.to_f.abs }.max
+          m = 1.0 if m.nil? || m == 0
+          (-2 * m..2 * m).at(0.0)
+        end
+
+        # The range as it plays: a high below the low is the low.
+        def turn_range(low, high)
+          @range = low..high
+          update_settings
+        end
+
+        # Call +c+ with the range and unit as they play, for printing
+        # (Session::Container).
+        def print_setting_call(c, values)
+          return nil if c.block || !%i[integral integrate accumulate].include?(c.name)
+          r = c.kwargs[:range]
+          kwargs = c.kwargs.dup
+          if r.is_a?(Range)
+            fit_pair(values, :low, :high, r.begin&.to_f, r.end&.to_f) { |lo, hi| lo.nil? || hi.nil? || lo <= hi }
+            kwargs[:range] = (turned_value(values, :low) || r.begin)..(turned_value(values, :high) || r.end)
+          end
+          kwargs[:per] = values[:per] if values[:per] && values[:per] != (c.kwargs[:per] || :second)
+          c.dup.tap { |d| d.kwargs = kwargs }
+        end
+
         # Plan layer (see MB::Sound::Plan and Plan::Op::Integral): the sum
         # in C on this node's state and settings.
         include Plan::Describable
@@ -301,6 +348,7 @@ module MB
           clamp = clamp != 0
           leaking = leak != 1.0
           y, prev = state.to_a
+          y = Finite.value(y)
           rs = reset&.to_a
           xs = x.to_a
           ys = Array.new(n)
@@ -340,7 +388,7 @@ module MB
           @settings[1] = @leak ? Math.exp(-1.0 / Length.samples(@leak, sample_rate: @sample_rate).to_f) : 1.0
           @settings[2] = @range ? 1.0 : 0.0
           @settings[3] = @range&.begin ? @range.begin.to_f : -Float::INFINITY
-          @settings[4] = @range&.end ? @range.end.to_f : Float::INFINITY
+          @settings[4] = @range&.end ? [@range.end.to_f, @settings[3]].max : Float::INFINITY
         end
       end
 

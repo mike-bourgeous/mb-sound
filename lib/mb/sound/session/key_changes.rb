@@ -77,7 +77,7 @@ module MB
             k = @transport.key_at(t)
             k = k.with_root(root) unless root.nil?
             k = k.with_mode(mode) unless mode.nil?
-            @transport.key_change(k, at: t, known_at: @landing&.known_at)
+            @transport.key_change(k, at: t, known_at: @landing_change&.known_at)
           }
         end
 
@@ -99,7 +99,7 @@ module MB
         def key_snapshot(_subject)
           # (at the landing position: another key change may have landed
           # earlier in the same buffer)
-          KeyState.new(key: @transport.key(@landing&.lands&.pos))
+          KeyState.new(key: @transport.key(@landing_change&.lands&.pos))
         end
 
         def restore_key_change(_subject, original, time)
@@ -108,7 +108,7 @@ module MB
 
         def restore_key(state, time)
           raise 'Nothing to restore for the key' unless state.is_a?(KeyState)
-          @transport.key_change(state.key, at: time, known_at: @landing&.known_at)
+          @transport.key_change(state.key, at: time, known_at: @landing_change&.known_at)
         end
 
         # Keeps the key changes of +list+ that a replayed take line cancels,

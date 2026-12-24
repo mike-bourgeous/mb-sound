@@ -17,6 +17,15 @@ module MB
         include MB::Sound::GraphNode::SampleRateHelper
         node_traits memory: :short
 
+        # A wrapper's declared parameters are its filter's (live knobs M5;
+        # GraphNode::Declared): the filter class says what they are
+        # (`extend GraphNode::Declared::ClassMethods`, then +param+ and
+        # +option+), since one wrapper class plays them all.  Their +read:+
+        # and +write:+ Procs run on the wrapper, which holds the inputs
+        # (#written_input, #read_input) and the filter (#base_filter).  A
+        # filter that declares nothing has no knobs.
+        include GraphNode::Declared
+
         class WrapperArgumentError < ArgumentError
           def initialize(msg = nil, field: nil, source: nil)
             msg ||= 'Pass a Numeric, a Numo::NArray, or a non-Array object that responds to :sample, such as Tone or IOInput'
@@ -36,8 +45,10 @@ module MB
         # processing.
         #
         # The +:inputs+ Hash gives extra nodes to sample from for extra
-        # parameters to a filter's #dynamic_process method.
-        def initialize(filter, source, in_place: false, inputs: {})
+        # parameters to a filter's #dynamic_process method.  +:resonance+ is
+        # what the code gave where the quality input was worked out from a
+        # resonance (GraphNode#filter's `resonance:`).
+        def initialize(filter, source, in_place: false, inputs: {}, resonance: nil)
           @node_type_name = "SampleWrapper/#{filter.class.name.rpartition('::').last}: #{filter}"
           @base_filter = filter
           @source = source.get_sampler
@@ -52,6 +63,9 @@ module MB
             end
           end
 
+          @written_resonance = resonance
+          # (what the code gave as numbers: #written_input)
+          @numbers = inputs.select { |_, v| v.is_a?(Numeric) }
           @inputs = inputs.map { |k, v|
             [k, SampleWrapper.sample_or_narray(v, filter: @base_filter, field: k, sample_rate: @sample_rate)]
           }.to_h
@@ -75,6 +89,58 @@ module MB
             end
           end
         end
+
+        # The filter's declared parameters (see the class's `include`).
+        def declared
+          c = @base_filter.class
+          c.respond_to?(:declared) ? c.declared : NOTHING_DECLARED
+        end
+        NOTHING_DECLARED = {}.freeze
+
+        # Input +name+ as the code gave it: its number, or its node; nil for
+        # one it didn't give.
+        def written_input(name)
+          @numbers.fetch(name) { @inputs[name] }
+        end
+
+        # Reads +node+ for input +name+ from the next block on (a cell's
+        # reader as it is: through a Tee a plan would read its samples, not
+        # its number).
+        def read_input(name, node)
+          node = node.get_sampler unless node.is_a?(GraphNode::Knob::Reader)
+          node.sample_rate = @sample_rate if node.sample_rate != @sample_rate
+          @numbers.delete(name)
+          @inputs[name] = node
+          @sampled_inputs = nil
+        end
+
+        # The resonance the code gave in place of a quality (a number or a
+        # node), or nil.
+        attr_reader :written_resonance
+
+        # Reads +node+ as the resonance from the next block on: the quality
+        # is worked out from it, exactly while it rests (QualityResonance).
+        def read_resonance(node)
+          @written_resonance = node
+          read_input(:quality, GraphNode::FourPole.resonance_quality(node))
+        end
+
+        # The recorded call +c+ with a turned filter type and response where
+        # the call takes them (Session::Container's printer): the type first,
+        # given or not (`filter(cutoff: 800)`), the response by keyword; nil
+        # where the call has no place for one that turned (`lp1(800)` to a
+        # highpass; `filter(1200.hz)`, a filter made elsewhere): `turn` lines
+        # say them.
+        def print_setting_call(c, values)
+          type, response = values.values_at(:filter_type, :response)
+          type_of = ONE_POLE_WORDS[c.name]
+          return nil if type_of ? type && type != type_of : c.name != :filter || !(c.args.empty? || c.args[0].is_a?(Symbol))
+          c.dup.tap { |d|
+            d.args = [type, *c.args.drop(1)] if type && !type_of
+            d.kwargs = c.kwargs.merge(response: response) if response && (c.kwargs[:response] || :bilinear) != response
+          }
+        end
+        ONE_POLE_WORDS = { lp1: :lowpass1p, lowpass1: :lowpass1p, hp1: :highpass1p, highpass1: :highpass1p }.freeze
 
         # Processes +count+ samples from the source through the filter and
         # returns the result.
@@ -138,6 +204,7 @@ module MB
               raise Plan::Unsupported.new(self, 'a delay inside a feedback loop takes no wet: or dry: of its own (build them into the loop)')
             end
 
+            d.in_loop!
             ring = Plan::Loop::Ring.new(self)
             v = p.delay_read(ring)
             p.defer(ring, @source)
@@ -145,8 +212,8 @@ module MB
 
           when MB::Sound::Filter::SVF
             f = @base_filter
-            gain = @inputs[:gain] || (f.gain || 1.0)
-            p.svf(f, p[@source], cutoff: p[@inputs.fetch(:cutoff)], quality: p[@inputs.fetch(:quality)], gain: p[gain])
+            gain = p[@inputs[:gain] || f.gain || 1.0] # (a number written here is one in C)
+            p.svf(f, p[@source], cutoff: p.samples(@inputs.fetch(:cutoff)), quality: p.samples(@inputs.fetch(:quality)), gain: gain)
 
           when MB::Sound::Filter::Cookbook
             # A direct form biquad (`structure: :biquad`), per sample as its
@@ -154,7 +221,7 @@ module MB
             if (why = plan_unsupported_reason)
               raise Plan::Unsupported.new(self, why)
             end
-            p.biquad(@base_filter, p[@source], cutoff: p[@inputs.fetch(:cutoff)], quality: p[@inputs.fetch(:quality)])
+            p.biquad(@base_filter, p[@source], cutoff: p.samples(@inputs.fetch(:cutoff)), quality: p.samples(@inputs.fetch(:quality)))
 
           else
             raise Plan::Unsupported.new(self, "#{@base_filter.class.name.sub('MB::Sound::', '')} has no loop ops (delays and SVF and biquad filters run inside feedback loops)")
@@ -247,10 +314,15 @@ module MB
           NodeTraits.variant(self.class, memory: f.memory == :long ? :long : :short, idle_check: f.idle_check && :filter_idle?, carry: carry)
         end
 
-        # Session::Carry's adoption (see #node_traits): true if wrapper
-        # +old+'s filter fits this one's (Filter::Delay#carry_fits?).
+        # For Session::Carry (see #node_traits): true if wrapper +old+'s filter
+        # keeps its state as this one's does, or fits it (Filter::Delay#carry_fits?).
         def carry_fits?(old)
-          old.class == self.class && old.base_filter.class == @base_filter.class && @base_filter.carry_fits?(old.base_filter)
+          return false unless old.class == self.class
+
+          kind = SampleWrapper.state_kind(@base_filter)
+          return kind == SampleWrapper.state_kind(old.base_filter) if kind
+
+          old.base_filter.class == @base_filter.class && @base_filter.respond_to?(:carry_fits?) && @base_filter.carry_fits?(old.base_filter)
         end
 
         # Takes over wrapper +old+'s filter state and ring-out (the old one
@@ -269,11 +341,19 @@ module MB
         end
 
         # True if .filter_state keeps filter +f+'s state.
-        def self.filter_state?(f)
+        def self.filter_state?(f) = !state_kind(f).nil?
+
+        # The form .filter_state keeps filter +f+'s state in (a chain's: every
+        # filter's), or nil if it doesn't.  Filters of one kind can take each
+        # other's.
+        def self.state_kind(f)
           case f
-          when MB::Sound::Filter::Cookbook, MB::Sound::Filter::SVF, MB::Sound::Filter::Smooth then true
-          when MB::Sound::Filter::FilterChain then f.filters.all? { |x| filter_state?(x) }
-          else false
+          when MB::Sound::Filter::Cookbook then :cookbook
+          when MB::Sound::Filter::SVF then :svf
+          when MB::Sound::Filter::Smooth then [:smooth, f.smoother.adaptive?, f.smoother.curve?]
+          when MB::Sound::Filter::FilterChain
+            kinds = f.filters.map { |x| state_kind(x) }
+            kinds.include?(nil) ? nil : kinds
           end
         end
 

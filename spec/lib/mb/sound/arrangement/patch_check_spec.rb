@@ -245,16 +245,16 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
   end
 
   describe 'arm' do
-    it "prints a monitor that can't play live MIDI at the prompt in live mode, with the patch's line" do
+    it "prints that the keys can't play a track at the prompt in live mode, with the patch's line" do
       s = new_session
       s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
       in_session(s) do
-        MB::Sound.track(:odd) { |c| c.ghost_chords(1, 4).synth { |v| v.hz.sine * v.amp_env } }
+        MB::Sound.track(:odd) { |c| c.equal?(MB::Sound::Arrangement::PatchCheck.probe) ? c.number : c.synth { |v| v.nosuch_patch_method } } # (passes the definition's check)
       end
       live do
         expect {
           in_session(s) { MB::Sound.arm(:odd) }
-        }.to output(/\e\[31mTrack :odd can't monitor live MIDI \(NoMethodError: .*at spec\/lib\/mb\/sound\/arrangement\/patch_check_spec\.rb:\d+\); recording still works/).to_stdout
+        }.to output(/\e\[31mTrack :odd can't play the keys \(NoMethodError: .*at spec\/lib\/mb\/sound\/arrangement\/patch_check_spec\.rb:\d+\); recording still works/).to_stdout
       end
       expect(s.arrangement.arms[:odd].state).to eq(:silent)
     end

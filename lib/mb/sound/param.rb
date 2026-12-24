@@ -62,12 +62,13 @@ module MB
       # :lin/:exponential/:log, ControlSpec's :exponential, and :db for
       # dB-linear, which is :exp over gains).  :fader is the level knobs'
       # gain taper (0 dB mid-travel on 0..4, silence at the bottom; see
-      # Param::Scale).
+      # Param::Scale), :send that of a send's amount.
       CURVES = {
         linear: :linear, lin: :linear,
         exp: :exp, exponential: :exp, log: :exp, db: :exp,
         switch: :switch, enum: :switch,
         fader: :fader,
+        send: :send,
       }.freeze
 
       # Types from values beyond ArgTypes': true/false, Strings, and
@@ -478,6 +479,9 @@ module MB
         vtype = Param.type_of(default) || (range.is_a?(Range) && Param.type_of(range.begin || range.end)) || (range.is_a?(Array) && Param.type_of(range.first)) || nil
         vtype = :number if vtype.nil? && type.nil? && range.is_a?(Range)
         vtype ||= type if default.nil? && type && !UNIT_TYPES.include?(type) # (a nil default of a declared type)
+        # (a list of choices may mix words with false or nil: any of them is
+        # a default, whatever the first one's type)
+        vtype = type if type && range.is_a?(Array) && range.include?(default)
         if type && vtype && vtype != type && !(vtype == :number && UNIT_TYPES.include?(type))
           raise Error.new("#{name}: type: #{type.inspect} doesn't match the default #{ArgTypes.describe_value(default)}")
         end
@@ -549,7 +553,7 @@ module MB
         super(
           name: name, default: default, range: range.frozen? ? range : range.dup.freeze, type: unit_type || :any, curve: c,
           unit: unit && String.new(unit).freeze, description: description && String.new(description).freeze, cc: cc, implied: implied,
-          types: Ractor.make_shareable(types.transform_values { |m| m.is_a?(String) ? String.new(m) : m }), keyword: keyword || name, primary: primary,
+          types: Internal.plain_copy(types), keyword: keyword || name, primary: primary,
           clamp: clamp
         )
       end

@@ -39,7 +39,7 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     link = Struct.new(:profile, :model, :received, :feedback) { def ended? = false }.new(profile, model, 12, Struct.new(:sent).new(34))
     allow(MB::Sound::SurfaceMethods).to receive(:console).and_return(Struct.new(:link, :mapper).new(link, mapper))
     MB::Sound::Session.with_context(session: s) do
-      [2, 3].each { |n| now[0] += 1; model.tick(now[0]); mapper.tick(now[0]); model.input(:"fader#{n}", :value, 0.4) } # (the kick's level and tune turned)
+      [1, 3].each { |n| now[0] += 1; model.tick(now[0]); mapper.tick(now[0]); model.input(:"fader#{n}", :value, 0.4) } # (the kick's tune and level turned)
       now[0] += 3
       model.tick(now[0])
       mapper.tick(now[0])
@@ -47,18 +47,13 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
 
     wide = draw(118, 24)
     expect(wide[0]).to start_with('B-Control BCF2000  motors on  in 12 out 34')
-    expect(wide[1]).to eq('DESIGN  SOURCE columns (kick, not playing)')
+    expect(wide[1]).to match(%r{\ADESIGN  SOURCE KICK 1/(\d+) \(kick, not playing\)\z}) # (its inner numbers on the pages behind: live knobs M5)
+    pages = wide[1][%r{1/(\d+)}, 1].to_i
+    expect(pages).to be > 2
     enc = wide.index { |l| l.start_with?('encoders') }
-    # (the kit's own tune and its kick's, kit-tune-1: different labels on
-    # one page, the kick's from its knob's name, :"kick/kick/tune")
-    # (surface-entries-1: the entries' labels, unique within a section and
-    # a drum voice, give the kit's and the kick's both "tune"; the page's
-    # fallback makes them different; ~: turning the kit's tune rebuilds it)
-    # (live-params-2: the library's labels are unique on a kit page now:
-    # the kit's own tune reads "kit tune", the kick's "tune"; the picture's
-    # column has no room for the ~ after "kit tune", so the label gives way
-    # to it: surface-friction-2, where cut labels lost their marks)
-    expect(wide[enc]).to match(/\Aencoders  kit tun~ +level +tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
+    # (the kick's page, tune, decay, and level first as on every drum's;
+    # the kit's own tune is on AMP: live knobs M5)
+    expect(wide[enc]).to match(/\Aencoders  tune +decay +level +punch +drop +drive +attack +tick +│ +\[3 AMP\] +\[4 MOD\]\z/)
     expect(wide[enc..enc + 6].join("\n")).not_to include('kick_', 'kick/') # (the knob names' shared parts dropped)
     values = wide[enc + 1]
     expect(values).to include('469ms').or include('0.469') # (decay: its value under its name)
@@ -70,15 +65,14 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # (the same rows as surface.map)
     expect(MB::Sound::Surface::PanelMap.text(mapper, width: 118).lines.map(&:rstrip)).to eq(wide[1, MB::Sound::Surface::PanelMap.rows(mapper, width: 118).length])
 
-    # (FILTER and AMP: settings fixed in the kit's code, off the controls
-    # and skipped, named on one line; surface-friction-2)
-    MB::Sound::Session.with_context(session: s) { mapper.page = 1 }
-    filt = draw(118, 24)
-    # (the kick's filter turns since every track's inner numbers are cells:
-    # live knobs M3b; before, FILTER was skipped as all fixed)
-    expect(filt[1]).to eq('DESIGN  FILTER fits (kick, not playing)')
-    expect(filt.find { |l| l.start_with?('encoders') }).to start_with('encoders  env sus  env2 sus')
-    expect(filt).to include('fixed: env decay, env2 dec, hp cut, hp q, lp cut, lp q, low cut, low q, env att, env rel, env2 att, env2 rel')
+    # (what turns in the kick's filters and envelopes is on its own pages
+    # behind the first; the numbers of its filters were fixed on FILTER
+    # before they were knobs: live knobs M5)
+    expect(wide).to include('fixed: name')
+    MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page1, a) } }
+    more = draw(118, 24)
+    expect(more[1]).to eq("DESIGN  SOURCE KICK 2/#{pages} (kick, not playing)")
+    expect(more.find { |l| l.start_with?('encoders') }).to match(/env att +env dec +env sus +env rel/)
   ensure
     s&.close
     MB::Sound.rewind

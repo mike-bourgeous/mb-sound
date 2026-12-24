@@ -23,6 +23,8 @@ RSpec.describe('weak maps in lib/') do
     'graph_io/comments.rb NOTES' => 'comment strings',
     'graph_io/comments.rb ARGS' => 'Hashes of argument names to comment strings',
     'internal.rb @pitched_on_kit' => 'per Session, track names to true',
+    'session/hands.rb RESTS' => "a kit's silent one: rows of its own, of its row names",
+    'session/hands.rb RESTING' => 'true',
     'notes.rb SHARED' => 'per control stream, keys to WeakRefs of the shared nodes',
     'sequence/grid.rb ROW_NAMES' => 'row names (Symbols)',
     'reference.rb @pairs' => 'per Session, track names to Reference::Pairs: symbols, numbers, and a Sample, none of which hold a Session',
@@ -57,7 +59,11 @@ RSpec.describe('weak maps in lib/') do
     'ui/chrome.rb BADGES', 'ui/chrome.rb TITLES', 'ui/keys.rb HINTS', 'ui/signals.rb OURS', 'ui/picker.rb WORDS',
     'ui/picker.rb DETAILS', 'generative/key_follow.rb CACHE', 'arrangement/literal_binding.rb KEYS_BY_NODES',
     'plan/installation.rb Plan.watch[obj]', 'reconnector.rb @devices', 'arrangement/fx.rb LINKS', 'session/containers.rb refs',
+    'session/sounds.rb @outside_readers', # (readers in other tracks' graphs of a track's knobs, to true)
     'session/containers.rb @adopted', # (synths whose lanes a container adopted, enumerated for live member cables: live knobs M4)
+    'graph_node/knob.rb @deliveries', # (nodes a switch's cell hands its choice to: live knobs M5)
+    'arrangement/fx.rb PATCH_ORDER', # (a patch's outputs to their channels, beside LINKS: page-hold-1)
+    'ui/inspect.rb WALKS', # (a graph's first root to its last walk, which the gatherers showing it hold)
   ].freeze
 
   # The weak maps lib/ makes: { 'WeakKeyMap' => ["path NAME", ...], 'WeakMap' => [...] }, named by

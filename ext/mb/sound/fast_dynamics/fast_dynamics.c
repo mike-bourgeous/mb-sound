@@ -92,7 +92,8 @@ static long dyn_check_outputs(VALUE outs)
  * then the live controls (the curve's shift in dB, the scale of its gain
  * change, and the parallel mix; numbers 0, 1, and the mix leave the curve
  * as it is; see mb_dynamics.h's dyn_time).  +state+ is a
- * DFloat of DYN_DET_STATE entries per detector plus the delay position;
+ * DFloat of DYN_DET_STATE entries per detector, the delay position, the
+ * last makeup, and the DP_TURNS it was at (DYN_STATE);
  * +delay+ a DFloat of channels * lookahead samples (or nil without
  * lookahead).
  */
@@ -127,7 +128,7 @@ static VALUE ruby_compand(VALUE self, VALUE outs, VALUE ins, VALUE sides, VALUE 
 	const double *seg = dyn_dfloat_read(curve, 5, "Curve");
 	long nseg = (long)RNARRAY_SIZE(curve) / 5;
 
-	double *st = dyn_dfloat_ptr(state, ndet * DYN_DET_STATE + 1, "State");
+	double *st = dyn_dfloat_ptr(state, DYN_STATE(ndet), "State");
 	double *dl = NULL;
 	if (la > 0) {
 		dl = dyn_dfloat_ptr(delay, nch * la, "Delay");
@@ -185,6 +186,7 @@ enum lim_param {
 	LP_LOOKAHEAD, // whole samples
 	LP_TRUE_PEAK, // 1: Annex 2 inter-sample peaks too
 	LP_LINK,
+	LP_TURNS, // counts Limiter#turn: the block after one ramps from the ceiling before it
 	LP_COUNT
 };
 
@@ -202,7 +204,8 @@ enum lim_param {
  * a DFloat of LP_COUNT settings.  With W = lookahead + 1 and D detectors
  * (1 linked, else one per channel), +state+ is a DFloat of D smoothed
  * gains, then one previous true-peak value per channel, then the sample
- * counter; +rings+ a DFloat of D * W required gains, D * W smoothed gains,
+ * counter, the ceiling the last sample had (NaN before the first), and the
+ * LP_TURNS it was at; +rings+ a DFloat of D * W required gains, D * W smoothed gains,
  * channels * lookahead delayed samples, and channels * 12 input history
  * samples (true peak).  +phases+ is the [4, 12] DFloat interpolator (BS.1770
  * Annex 2; Loudness::TruePeak::MATRICES[:annex2]).
@@ -240,7 +243,7 @@ static VALUE ruby_limit(VALUE self, VALUE outs, VALUE ins, VALUE params, VALUE s
 	long w = la + 1;
 	long ndet = link ? 1 : nch;
 
-	double *st = dyn_dfloat_ptr(state, ndet + nch + 1, "State");
+	double *st = dyn_dfloat_ptr(state, ndet + nch + 3, "State");
 	double *ring = dyn_dfloat_ptr(rings, 2 * ndet * w + nch * la + nch * LIM_TAPS, "Rings");
 	const double *h = dyn_dfloat_read(phases, LIM_PHASES * LIM_TAPS, "Phases");
 	if (RNARRAY_SIZE(phases) != LIM_PHASES * LIM_TAPS) {
@@ -253,6 +256,12 @@ static VALUE ruby_limit(VALUE self, VALUE outs, VALUE ins, VALUE params, VALUE s
 	double *hist = dl + nch * la;
 	double *prev_tp = st + ndet;
 	double counter = st[ndet + nch];
+	double *played = st + ndet + nch + 1; // (the ceiling, the turns)
+	double ramp = 0;
+	if (n > 0 && played[1] != par[LP_TURNS]) {
+		played[1] = par[LP_TURNS];
+		ramp = played[0] == played[0] ? played[0] - ceiling : 0;
+	}
 
 	VALUE *in_v = ALLOCA_N(VALUE, nch);
 	struct mb_signal *in = ALLOCA_N(struct mb_signal, nch);
@@ -267,6 +276,9 @@ static VALUE ruby_limit(VALUE self, VALUE outs, VALUE ins, VALUE params, VALUE s
 	}
 
 	for (long i = 0; i < n; i++) {
+		if (ramp != 0) {
+			ceiling = par[LP_CEILING] + ramp * ((double)(n - 1 - i) / (double)n);
+		}
 		long wpos = (long)fmod(counter, (double)w);
 		long dpos = la > 0 ? (long)fmod(counter, (double)la) : 0;
 
@@ -362,6 +374,9 @@ static VALUE ruby_limit(VALUE self, VALUE outs, VALUE ins, VALUE params, VALUE s
 	}
 
 	st[ndet + nch] = counter;
+	if (n > 0) {
+		played[0] = par[LP_CEILING];
+	}
 
 	for (long c = 0; c < nch; c++) {
 		RB_GC_GUARD(in_v[c]);
@@ -438,6 +453,7 @@ static VALUE ruby_transient(VALUE self, VALUE outs, VALUE ins, VALUE params, VAL
 	double db_scale = par[TSH_DB_SCALE];
 	long ndet = link ? 1 : nch;
 	double *st = dyn_dfloat_ptr(state, ndet * TSH_STATE, "State");
+	mb_finite_state(st, (size_t)(ndet * TSH_STATE));
 
 	VALUE *in_v = ALLOCA_N(VALUE, nch);
 	struct mb_signal *in = ALLOCA_N(struct mb_signal, nch);
@@ -534,7 +550,7 @@ enum xo_kind {
 
 /*
  * call-seq:
- *   MB::Sound::FastDynamics.crossover(outs, input, program, bands, state, registers) -> outs
+ *   MB::Sound::FastDynamics.crossover(outs, input, program, bands, state, registers, from) -> outs
  *
  * Runs a band-splitting program of TPT state-variable filters (Simper's
  * linear trapezoidal SVF) one sample at a time.  +program+ is a DFloat of
@@ -542,9 +558,11 @@ enum xo_kind {
  * enum xo_kind, and the SVF's coefficients); register 0 holds the input.
  * +bands+ is an Array of register numbers, one per output in +outs+.
  * +state+ is a DFloat of two integrator states per row.  +registers+ is the
- * register count.
+ * register count.  +from+ is nil, or the program before a turn (the same
+ * rows at other frequencies): each filter's frequency then glides from there
+ * to +program+'s over the block, evenly in octaves, so a turn has no step.
  */
-static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, VALUE bands, VALUE state, VALUE registers)
+static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, VALUE bands, VALUE state, VALUE registers, VALUE from)
 {
 	long n = dyn_check_outputs(outs);
 	long nb = RARRAY_LEN(outs);
@@ -559,6 +577,21 @@ static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, 
 	const double *prog = dyn_dfloat_read(program, 0, "Program");
 	long nrow = (long)RNARRAY_SIZE(program) / XO_ROW;
 	double *st = dyn_dfloat_ptr(state, nrow * 2, "State");
+	mb_finite_state(st, 2 * (size_t)nrow);
+
+	// Turned: each row's g (tan(pi f / rate) = a2 / a1) and its ratio from
+	// one sample to the next, up to +program+'s at the last
+	double *g = NULL, *step = NULL;
+	if (!NIL_P(from) && n > 0) {
+		const double *old = dyn_dfloat_read(from, nrow * XO_ROW, "The program before");
+		g = ALLOCA_N(double, nrow);
+		step = ALLOCA_N(double, nrow);
+		for (long r = 0; r < nrow; r++) {
+			const double *a = old + r * XO_ROW, *b = prog + r * XO_ROW;
+			g[r] = a[5] / a[4];
+			step[r] = pow((b[5] / b[4]) / g[r], 1.0 / (double)n);
+		}
+	}
 
 	long band_reg[256];
 	if (nb > 256) {
@@ -598,6 +631,12 @@ static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, 
 			const double *row = prog + r * XO_ROW;
 			double *s = st + r * 2;
 			double a1 = row[4], a2 = row[5], a3 = row[6], k = row[7], sign = row[8];
+			if (g) {
+				g[r] *= step[r];
+				a1 = 1.0 / (1.0 + g[r] * (g[r] + k));
+				a2 = g[r] * a1;
+				a3 = g[r] * a2;
+			}
 			double v0 = reg[(long)row[0]];
 			double v3 = v0 - s[1];
 			double v1 = a1 * s[0] + a2 * v3;
@@ -641,6 +680,7 @@ static VALUE ruby_crossover(VALUE self, VALUE outs, VALUE input, VALUE program, 
 	RB_GC_GUARD(program);
 	RB_GC_GUARD(bands);
 	RB_GC_GUARD(state);
+	RB_GC_GUARD(from);
 
 	return outs;
 }
@@ -653,6 +693,6 @@ void Init_fast_dynamics(void)
 
 	rb_define_module_function(fast_dynamics, "compand", ruby_compand, 8);
 	rb_define_module_function(fast_dynamics, "limit", ruby_limit, 6);
-	rb_define_module_function(fast_dynamics, "crossover", ruby_crossover, 6);
+	rb_define_module_function(fast_dynamics, "crossover", ruby_crossover, 7);
 	rb_define_module_function(fast_dynamics, "transient", ruby_transient, 5);
 }

@@ -119,14 +119,14 @@ module MB
         # Types that need a gain (Cookbook raises without one).
         GAIN_REQUIRED = [:peak, :lowshelf, :highshelf, :lowshelf1p, :highshelf1p].freeze
 
-        # The lowest cutoff in Hz (NaN and negative values too), as for
+        # The lowest cutoff in Hz (negative values too), as for
         # Cookbook#dynamic_process and FourPole.
         MIN_CUTOFF = 1.0
 
         # The highest cutoff as a fraction of the sample rate.
         MAX_CUTOFF_RATIO = 0.49
 
-        # The lowest quality and linear gain (NaN too).
+        # The lowest quality and linear gain.
         MIN_QUALITY = 1e-10
         MIN_GAIN = 1e-10
 
@@ -160,7 +160,60 @@ module MB
           gain: { si: false, unit: 'x', range: 0..100 },
         }.freeze
 
+        # Declared parameters (live knobs M5; GraphNode::Declared): their
+        # +read:+ and +write:+ run on the SampleWrapper around the filter
+        # (SampleWrapper#declared), which holds its inputs.  A gain is a
+        # setting where the code gave one, as is a resonance (which stands
+        # for the quality: #filter's `resonance:`).
+        extend GraphNode::Declared::ClassMethods
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, description: 'Cutoff or center frequency',
+          place: { nil => :cutoff, lp1: 0, lowpass1: 0, hp1: 0, highpass1: 0 },
+          read: -> { written_input(:cutoff) }, write: ->(n) { read_input(:cutoff, n) }
+        param :quality, -> { (0.1..50.0).at(0.5 ** 0.5) }, role: :tone, curve: :exp, description: 'Quality (higher is narrower, or more resonant)',
+          read: -> { written_input(:quality) unless written_resonance || FIRST_ORDER_TYPES.include?(@base_filter.filter_type) }, write: ->(n) { read_input(:quality, n) }
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: "Resonance, on lp4's scale",
+          read: -> { written_resonance }, write: ->(n) { read_resonance(n) }
+        param :gain, -> { (-60.db..24.db).at(0.db) }, role: :level, clamp: false, description: 'Gain of the band, peak, or shelf',
+          read: -> { written_input(:gain) || @base_filter.gain }, write: ->(n) { read_input(:gain, n) }
+        option :filter_type, ->(node) { node.base_filter.type_choices(resonance: node.written_resonance) }, role: :tone, place: [0], # (SampleWrapper#print_setting_call)
+          description: 'What the filter passes', read: -> { @base_filter.filter_type }, write: ->(t) { @base_filter.filter_type = t }
+        option :response, -> { RESPONSES }, role: :tone, place: [:response], description: 'Bilinear, or matched to the analog response up to the top',
+          read: -> { @base_filter.response_design if @base_filter.response_turns? }, write: ->(r) { @base_filter.response_design = r }
+        exempt :sample_rate, :in_place, 'wiring'
+        exempt :f_center, :db_gain, 'other names of the cutoff and the gain'
+        exempt :bandwidth_oct, :shelf_slope, 'made into the quality'
+        exempt :slope, :structure, '`filter` builds another filter for it: lp4, or a biquad (Filter::Cookbook)'
+
         attr_reader :filter_type, :sample_rate, :cutoff, :quality, :gain
+
+        # The types this filter can turn to while it plays, keeping its
+        # state: those its settings, as given, make sense for (a peak or a
+        # shelf needs a gain, a one-pole takes no quality, a resonance is a
+        # lowpass's, a matched design has no shelves), so the call that says
+        # the type still loads.
+        def type_choices(resonance: nil)
+          return [@filter_type] if resonance
+          @type_choices ||= FILTER_TYPES.select { |t|
+            FIRST_ORDER_TYPES.include?(t) == FIRST_ORDER_TYPES.include?(@filter_type) &&
+              (!@gain.nil? || !GAIN_REQUIRED.include?(t)) &&
+              (@response_design != :matched || MATCHED_TYPES.include?(t))
+          }.freeze
+        end
+
+        # True if the response can turn: every type it may turn to has both.
+        def response_turns? = (type_choices - MATCHED_TYPES).empty?
+
+        # Another type from the next block on, keeping the state.
+        def filter_type=(type)
+          raise ArgumentError, "Invalid filter type #{type.inspect}" unless FILTER_TYPE_IDS.include?(type)
+          design(type, @response_design)
+        end
+
+        # Another design (RESPONSES) from the next block on, keeping the
+        # state.
+        def response_design=(response)
+          design(@filter_type, response)
+        end
 
         # The filter type's number in the kernels (FILTER_TYPE_IDS, plus
         # MATCHED for the matched response).
@@ -212,9 +265,8 @@ module MB
           end
           raise ArgumentError, 'Missing quality/bandwidth_oct/shelf_slope' if quality.nil?
 
-          @filter_type = filter_type
-          @response_design = response
-          @type_id = FILTER_TYPE_IDS.fetch(filter_type) + (response == :matched ? MATCHED : 0)
+          @type_choices = nil
+          design(filter_type, response)
           @sample_rate = sample_rate.to_f
           @cutoff = f_center.to_f
           @quality = quality.to_f
@@ -365,6 +417,14 @@ module MB
           s
         end
 
+        # Parameter +v+, or +lo+ if below it; NaN for a NaN or -Infinity, so
+        # a bad number comes out as one (mb_svf_at_least in mb_svf.h).
+        def self.at_least(v, lo)
+          return v if v >= lo
+
+          v.finite? ? lo : Float::NAN
+        end
+
         # The kernel's per-change coefficients for a +type_id+, cutoff +fc+
         # (Hz), quality +q+, linear gain +gain+, and +rate+, clamped as in
         # the kernel: [g, k, a1, m0, m1, m2] (k is the peak filter's
@@ -375,13 +435,10 @@ module MB
           q = q.to_f
           gain = gain.to_f
           fc_max = rate * MAX_CUTOFF_RATIO
-          if !(fc >= MIN_CUTOFF)
-            fc = MIN_CUTOFF
-          elsif fc > fc_max
-            fc = fc_max
-          end
-          q = MIN_QUALITY unless q >= MIN_QUALITY
-          gain = MIN_GAIN unless gain >= MIN_GAIN
+          fc = at_least(fc, MIN_CUTOFF)
+          fc = fc_max if fc > fc_max
+          q = at_least(q, MIN_QUALITY)
+          gain = at_least(gain, MIN_GAIN)
 
           if type_id >= MATCHED
             g, k, m0, m1, m2 = matched_design(type_id - MATCHED, 2.0 * fc * (Math::PI / rate), q, gain)
@@ -631,6 +688,12 @@ module MB
         private_class_method :signal_input
 
         private
+
+        def design(type, response)
+          @response_design = self.class.check_response(response, type)
+          @filter_type = type
+          @type_id = FILTER_TYPE_IDS.fetch(type) + (response == :matched ? MATCHED : 0)
+        end
 
         # Keeps the last cutoff, quality, and gain (for #reset, #response,
         # #to_s).

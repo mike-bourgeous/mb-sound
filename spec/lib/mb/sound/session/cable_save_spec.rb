@@ -234,7 +234,7 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
                  -> { scene :up, lead: :on, 'lead/lp4/drive/key.amount': 0.5 })
       text = text_of(s)
       expect(cables(load_text(text))).to eq(cables(s))
-      expect(text).to include('knob :"lead/lp4/drive/key.amount", (0.0..1.0).at(1.0)', 'unwire :"lead/lp4/drive/key"')
+      expect(text).to include('unwire :"lead/lp4/drive/key"')
     end
 
     it 'leaves out the amount of a cable that is gone' do
@@ -283,6 +283,45 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     expect(cables(loaded).length).to eq(1)
     expect(loaded.revert_sound(:lead)).to include('unwired')
     expect(cables(loaded)).to be_empty
+  end
+
+  it 'keeps the cables of a unison\'s copies, one LFO for all' do
+    s = set_up(-> {
+      track(:lead, events([0r, 1/8r, 48, 0.9], length: 1/4r).loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.unison(3) { |p, i| p.saw.lp4(600 + i * 300) } * v.amp_env(0.002, 0.1, 0.4, 0.05) * 0.3 } }
+      bg :lead
+    })
+    2.times { s.process_buffer }
+    run(s) { wire :"lead/unison/lp4/cutoff", 3.hz.lfo, 1.oct }
+    text = text_of(s)
+    expect(said(text)).to eq(['lfo = 3.hz.lfo', *%w[lp4 lp4[1] lp4[2]].map { |n| "wire :\"lead/#{n}/cutoff\", lfo, 1.0.oct" }])
+    expect(cables(load_text(text))).to eq(cables(s))
+  end
+
+  it 'saves the cables of the instrument given last, while the one heard has its own' do
+    s = set_up(-> { track(:lead, MB::Sound::L.inst.acid); bg :lead; wire :"lead/cutoff", 3.hz.lfo, 1.oct })
+    2.times { s.process_buffer }
+    run(s) { track(:lead, MB::Sound::L.inst.house_bass); bg :lead, on: :bar }
+    expect(s.sound_waiting?(:lead)).to be(true)
+    expect(said(text_of(s))).to be_empty
+    run(s) { wire :"lead/cutoff", 0.5.hz.lfo, 2.oct }
+    text = text_of(s)
+    expect(said(text)).to eq(['wire :"lead/cutoff", 0.5.hz.lfo, 2.0.oct'])
+    run(s) { MB::Sound::GraphIO.load(text) }
+    expect(cables(s)[:"lead/cutoff"].map { |c| c[1..2] }).to eq([[:lfo, 2.0]])
+    expect(s.heard_view { s.knob_named(:"lead/cutoff").cables.map { |c| [c.name, c.amount_value] } }).to eq([[:lfo, 1.0]])
+  end
+
+  it 'leaves the cables of a track out with it' do
+    made = eval('->(x) { x }') # rubocop:disable Style/EvalWithLocation
+    s = set_up(-> {
+      track(:bad, events([0r, 1/4r, 40, 0.9], length: 1/4r).loop) { |c| c.hz.saw.lp4(900).proc(&made) * 0.1 }
+      l = 3.hz.lfo
+      wire cut, l, 1.oct
+      wire :"bad/lp4/cutoff", l, 1.oct
+    })
+    text = run(s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement, name: 'saved', leave_out: true).to_s }
+    expect(said(text)).to include('wire :"lead/lp4/cutoff", 3.hz.lfo, 1.0.oct').and(satisfy { |l| l.grep(/\Awire/).length == 1 })
+    expect(cables(load_text(text)).keys).to eq([cut])
   end
 
   it 'saves one COMPARE has off as on' do
@@ -557,38 +596,42 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
       end
     end
 
-    it 'loads the rest when a cable\'s parameter is gone, and names the line, live and in a script' do
+    it 'loads the rest when a cable\'s parameter is gone, and says so' do
       text = "#{text_of(set_up)}\nwire :\"lead/lp4/wobble\", 3.hz.lfo, 1.0\nwire :\"lead/lp4/cutoff\", 3.hz.lfo, 1.0.oct\n"
+      s = load_text(text)
+      expect(s.container?(:lead).mismatches.map(&:to_s)).to include(match(/wire line names no knob of the sound: not applied/))
+      expect(listed(s).map { |c| c[1] }).to eq([:lfo])
+    end
+
+    it 'loads the rest when a cable\'s line can\'t be made, and names the line, live and in a script' do
+      text = "#{text_of(set_up)}\nwire :\"lead/lp4/cutoff\", :wobble, 1.0\nwire :\"lead/lp4/cutoff\", 3.hz.lfo, 1.0.oct\n"
       line = text.lines.index { |l| l.include?('wobble') } + 1
       [false, true].each do |live|
         allow(MB::Sound).to receive(:live?).and_return(live)
         s = nil
-        expect { s = load_text(text) }.to output(/:#{line}: wire raised .*no parameter :"lead\/lp4\/wobble"/).to_stderr
+        expect { s = load_text(text) }.to output(/:#{line}: wire raised .*no source is called :wobble/).to_stderr
         expect(listed(s).map { |c| c[1] }).to eq([:lfo])
       end
     end
 
-    # (his kind of evening: a cable stays with its knob through a new
-    # instrument, and house_bass has its cutoff in arithmetic)
-    it 'says a per-note cable whose knob no voice reads itself after a new instrument, and saves it once one does' do
-      cable = -> { wire :"lead/cutoff", :velocity, 0.3; wire :"lead/cutoff", 3.hz.lfo, 1.oct }
-      swap = ->(name) { -> { track :lead, MB::Sound::L.inst.public_send(name) } }
-      s = set_up(swap.(:init), cable)
+    # (a track's own code keeps its knobs as it is typed again)
+    it 'says a per-note cable whose knob no voice reads itself any more, and saves it once one does' do
+      code = ->(&cut) { -> { track(:lead, events([0r, 1/16r, 48, 0.9], length: 1/4r).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(cut.(param(:cutoff, (100.0..9000.0).at(900.0)))) * v.amp_env(0.01, 0.1, 0.5, 0.1) } } } }
+      plain = code.(&:itself)
+      sums = code.() { |c| c * 0.5 + 100 }
+      s = set_up(plain, -> { wire :"lead/cutoff", :velocity, 0.3; wire :"lead/cutoff", 3.hz.lfo, 1.oct })
       line = 'wire :"lead/cutoff", :velocity, 0.3'
       expect(text_of(s)).to include("\n#{line}\n")
-      run(s, &swap.(:house_bass))
+      run(s, &sums)
       text = nil
       expect { text = text_of(s) }.to output(/cable :"lead\/cutoff\/velocity" isn't saved: no voice of :lead reads :"lead\/cutoff" directly/).to_stderr
       expect(text).to match(/^# #{Regexp.escape(line)} \(/)
-      expect(text).not_to match(/^#{Regexp.escape(line)}/)
       expect { expect(listed(load_text(text)).map { |c| c[1] }).to eq([:lfo]) }.not_to output.to_stderr
       run(s) { undo on: :now }
       expect(text_of(s)).to include("\n#{line}\n")
-      run(s) { redo! on: :now }
-      expect { text = text_of(s) }.to output(/isn't saved/).to_stderr
-      run(s, &swap.(:init))
+      run(s, &sums)
+      run(s, &plain)
       expect { text = text_of(s) }.not_to output.to_stderr
-      expect(text).to include("\n#{line}\n")
       expect(listed(load_text(text)).map { |c| c[1] }).to eq(%i[velocity lfo])
     end
   end

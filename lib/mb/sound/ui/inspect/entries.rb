@@ -27,7 +27,9 @@ module MB
         #   nil for a choice whose other choices are unknown.
         # - +range_from+: :declared, :names, :time, :setting, :envelope, or
         #   :guess (Param.value_range).
-        # - +relevance+: 1 primary, 2 secondary, 3 rare (Entries.relevance).
+        # - +relevance+: 1 primary, 2 secondary, 3 rare (Entries.relevance),
+        #   4 detail (an inner number that is no main setting, on the pages
+        #   after the others: Entries::DETAIL, Settings).
         # - +touched+: turned this session (Inspect.touched).
         # - +reason+: why :fixed (or :rebuild), or nil.
         # - +line+: the console line a first write runs before its turn (the
@@ -66,7 +68,7 @@ module MB
 
             number = TurnGesture.number(value)
             turn = "turn #{entry.name.inspect}, #{number}"
-            line = session.knob_named(entry.name) || entry.line.nil? ? turn : "#{entry.line}, on: :now; #{turn}"
+            line = session.heard_view { session.knob_named(entry.name) } || entry.line.nil? ? turn : "#{entry.line}, on: :now; #{turn}"
             UI.run_line(line, session)
           end
         end
@@ -84,6 +86,10 @@ module MB
           # controls already (a reverb's wet sat 8th on its FX page).
           MAIN_AMOUNTS = %w[mix wet dry level feedback depth amount].freeze
 
+          # The relevance of detail: an inner number behind the panel's knobs
+          # and the main settings, from the next page on.
+          DETAIL = 4
+
           # A drum voice's settings shown first (relevance 1).
           KIT_FIRST = %w[tune decay level].freeze
 
@@ -93,11 +99,15 @@ module MB
           # call +call+ (or nil): 1 a knob, a primary control by name (the
           # names table, a time, or an effect's main amount, MAIN_AMOUNTS),
           # or a positional argument of the method;
-          # 3 structural or rare (phases, seeds, curves); else 2.
+          # 3 structural or rare (phases, seeds), 4 a point's curve; else 2.
           def relevance(name, kind, call, voice = nil)
             return 1 if kind == :declared && voice.nil?
             # (a kit voice's tune, decay, and level first: a kit has many)
             return KIT_FIRST.include?(name.to_s.delete_prefix("#{voice}_")) ? 1 : 2 if voice
+            return DETAIL if kind != :structural && name.to_s.end_with?('_curve') # (an envelope written in points has one a point)
+            # (a quantizer the code gave no dither: most round a control, a
+            # pitch to its steps, where noise is no main setting)
+            return DETAIL if kind == :default && name.to_s == 'dither'
             return 3 if kind == :structural || name.to_s.match?(RARE)
             return 1 if Param.name_entry(name) || Param.time_entry(name) || MAIN_AMOUNTS.include?(name.to_s)
             return 1 if call && Arrangement::LiteralBinding.positional_names(call)&.include?(name)
@@ -107,7 +117,7 @@ module MB
 
           # Entries ([[section, row label, voice, link, Entry], ...]) with
           # their labels made short and unique within each section (and drum
-          # voice): a kit
+          # voice; detail gives way to a front setting): a kit
           # voice's prefix dropped (`kick_level` is `level` on the kick's
           # row), then a label that repeats gets its row's label first
           # (`highpass quality`), a track insert's its effect's number
@@ -125,11 +135,17 @@ module MB
             rows.each_index.group_by { |i| [rows[i][0], rows[i][2]] }.each_value do |idx|
               dup = idx.group_by { |i| out[i] }.select { |_, v| v.length > 1 }
               dup.each_value do |list|
+                # (a front setting keeps its short label beside detail of the
+                # same one: a snare's decay, its resonator's decay behind it)
+                front = list.reject { |i| rows[i][4].relevance == DETAIL }
+                list -= front if front.length == 1
                 list.each { |i| out[i] = rows[i][3] ? "#{rows[i][3]} #{base[i]}" : "#{rows[i][1]} #{base[i]}" }
               end
               again = idx.group_by { |i| out[i] }.select { |_, v| v.length > 1 }
               again.each_value do |list|
-                list.each_with_index { |i, k| out[i] = k == 0 ? out[i] : "#{rows[i][1]}#{k + 1} #{base[i]}" }
+                front = list.reject { |i| rows[i][4].relevance == DETAIL }
+                list = front + (list - front)
+                list.each_with_index { |i, k| out[i] = k == 0 ? out[i] : "#{numbered(rows[i][1], k + 1)} #{base[i]}" }
               end
             end
             # (a kit page shows the whole kit's settings beside one voice's:
@@ -144,6 +160,10 @@ module MB
             end
             rows.each_with_index.map { |r, i| r[4].with(label: out[i].dup.freeze, voice: r[2]) }
           end
+
+          # Row label +row+ as the +n+th of its name: `env2`; one that ends in a
+          # range by a space, `aclip 0..1 2` (`aclip 0..12` is another row's).
+          def numbered(row, n) = row.to_s.match?(/\.\.\S*\d\z/) ? "#{row} #{n}" : "#{row}#{n}"
 
           # True for the short list of a focused zoom level: an instrument's
           # declared knobs (its preset params), a drum voice's tune, decay,
@@ -177,8 +197,7 @@ module MB
           def plain_param(p)
             r = p.magnitude_range
             d = p.default.nil? ? nil : Param.magnitude(p.default).to_f
-            q = p.with(range: r || p.range, default: d)
-            Ractor.shareable?(q) ? q : Ractor.make_shareable(q)
+            Internal.plain_copy(p.with(range: r || p.range, default: d))
           rescue StandardError
             nil
           end
@@ -197,11 +216,12 @@ module MB
           # A frozen Param for +name+ at +ranged+ (a Param::Ranged), or nil
           # when it doesn't make one.
           def param_for(name, ranged)
-            # (fresh values: a literal Length or Pitch from the code, or a
+            # (a copy: a literal Length or Pitch from the code, or a
             # names-table range end, stays the graph's and unfrozen)
-            fresh = ->(x) { x.is_a?(Length) ? x.dup : (x.is_a?(Numeric) && !x.is_a?(GraphNode) ? x : Param.retype(x, Param.magnitude(x))) }
-            r = ranged.range
-            Ractor.make_shareable(Param.new(name: name.to_sym, default: (fresh.(r.begin)..fresh.(r.end)).at(fresh.(ranged.default))))
+            r = Internal.plain_copy(ranged)
+            return nil unless r.range.is_a?(Range) # (a tempo length's list of choices)
+
+            Internal.plain_copy(Param.new(name: name.to_sym, default: r))
           rescue StandardError
             nil
           end

@@ -65,6 +65,22 @@ module MB
           apply: ->(name, input, *args, **options) { input.resonate(name, *args, **options) },
           code: ->(e) { "trig.resonate(#{e.name.inspect})" }
 
+        # The settings of `resonate` (live knobs M5; BuilderSection).  The
+        # frequency has no place in the call as it prints (it may come first
+        # or second): a turned one is a `turn` line.  The defaults are the
+        # resonator's own.  (Apart from the family above, whose param lines
+        # would be parameters of its library effects.)
+        module Call
+          extend MB::Sound::Presettable
+          param :freq, nil, range: 20.0..20000.0, unit: 'Hz', curve: :exp, role: :pitch, place: { nil => nil }, description: 'The pitch of mode ratio 1'
+          param :decay, nil, range: 0.01..60.0, unit: 's', curve: :exp, role: :time, description: 'Time to -60 dB of the longest-ringing modes'
+          param :beat, nil, range: 0.0..20.0, unit: 'Hz', role: :mod, description: 'Beating between the halves of each doublet'
+          param :spread, nil, range: 0.0..1.0, role: :mix, description: 'Modes alternating between the sides (1: hard left and right)'
+          param :glide, nil, range: -24.0..24.0, unit: 'semitones', role: :pitch, description: 'How much higher a strike starts'
+          param :glide_time, nil, range: 0.01..20.0, unit: 's', curve: :exp, role: :time, description: 'Time the pitch takes to settle (to -60 dB)'
+          param :normalize, true, role: :level, description: 'The modes summing to 1 at most'
+        end
+
         preset :bowl, tags: %i[metal ringing],
           modes: [[1.0, 1.0, 1.0, 1.0], [2.77, 0.45, 0.46, 2**1.3], [5.15, 0.22, 0.25, 3**1.3], [8.1, 0.1, 0.15, 4**1.3]],
           decay: 24, beat: 0.7, pitch: 220,
@@ -214,8 +230,10 @@ module MB
         # Creates a modal bank pinged by +input+ at +freq+ (Hz: a number,
         # node, or Pitch) with kernel rows +modes+ (see .expand) and +decay+
         # (seconds to -60 dB for a decay share of 1: a number, Length,
-        # Duration, or node).  +gain+ scales every amplitude.
-        def initialize(input, freq:, modes:, decay:, gain: 1.0, sample_rate: nil)
+        # Duration, or node).  +gain+ scales every amplitude.  +beat+ is a
+        # beating rate that turns (a BuilderSection::Setting; .build), its
+        # share of each row's offset in +beat_shares+.
+        def initialize(input, freq:, modes:, decay:, gain: 1.0, sample_rate: nil, beat: nil, beat_shares: nil)
           super(input, freq: freq, decay: decay, phase: 0, sample_rate: sample_rate)
           @mode_rows = modes.map { |r| r.map(&:to_f) }.freeze
           @gain = gain.to_f
@@ -223,6 +241,136 @@ module MB
           @amps = @mode_rows.map { |r| (r[2] * @gain).abs }
           @state = Numo::DFloat.zeros(2 * @mode_rows.length)
           @node_type_name = 'Modal Resonator'
+          @beat = beat
+          @beat_shares = beat_shares
+          @beat_hz = beat&.held_number
+          beat&.derives(self)
+          source_changed if beat&.following || beat&.through?
+        end
+
+        # The beating rate's setting reads something else now: a knob hands
+        # its number over at the start of a block (GraphNode::Knob#deliver_to);
+        # a signal is read here, once a block (and keeps the bank unplanned).
+        def source_changed
+          @beat.following&.deliver_to(self, :beat)
+          Plan.changed(self, structure: true)
+        end
+
+        # (see #source_changed)
+        def deliver_setting(name, value)
+          return super unless name == :beat
+          turn_beat(value)
+          self
+        end
+
+        # Another beating rate in Hz, from the next block on.
+        def turn_beat(hz)
+          return if hz == @beat_hz
+          @beat_hz = hz
+          @beat_shares.each_with_index { |share, i| @table[FIELDS * i + 1] = hz * share }
+        end
+
+        def sample(count)
+          turn_beat(@beat.sample(count)[0]) if @beat&.through?
+          super
+        end
+
+        # (a beating rate that turns too: a track drops the knobs nothing reads)
+        def sources
+          @beat ? super.merge(beat: @beat) : super
+        end
+
+        def plan_unsupported_reason
+          return 'a moving beating rate' if @beat&.through?
+          super
+        end
+
+        # What GraphNode#resonate returns for +input+ (see there), its numbers
+        # settings that turn (BuilderSection).
+        def self.build(input, preset, freq, decay: nil, beat: nil, spread: nil, normalize: true, glide: nil, glide_time: nil)
+          preset, freq = freq, preset unless preset.is_a?(Symbol) || preset.is_a?(Array)
+          preset ||= :bowl
+
+          if preset.is_a?(Symbol)
+            p = from_preset(preset)
+            modes = p.modes
+            decay ||= p.decay
+            beat ||= p.beat
+            freq ||= p.pitch
+            glide ||= p.glide
+            glide_time ||= p.glide_time
+          else
+            modes = preset
+            decay ||= 2
+            beat ||= 0
+            glide ||= 0
+            glide_time ||= 1.0
+          end
+          raise ArgumentError, 'resonate needs a frequency for a list of modes (e.g. resonate([[1, 1], [2.7, 0.5]], 220))' if freq.nil?
+
+          cells = BuilderSection.new(Call, :resonate, input)
+          rate = input.sample_rate
+          interval = glide.is_a?(MB::Sound::Interval)
+          glide = glide.semitones if interval
+          # (a knob or param given for one: its number now says what is built)
+          rates = [beat, glide].map { |v| GraphNode.build_setting(v) }
+          normalize = GraphNode.build_setting(normalize)
+          normalize = normalize != 0 if normalize.is_a?(Numeric)
+          rise = rates[1]
+          raise ArgumentError, "Resonate glide must be semitones (a number or Interval; got #{glide.inspect})" unless rise.is_a?(Numeric) && rise.real?
+          glide = rise unless cells.live?
+          pulse = rates[0].respond_to?(:sample) && cells.live? ? 1.0 : rates[0]
+          beat = pulse unless cells.live?
+          if glide_time.is_a?(Numeric) && !(glide_time.real? && glide_time > 0)
+            raise ArgumentError, "Resonate glide_time must be above 0 (seconds, a Length, or a Duration; got #{glide_time.inspect})"
+          end
+
+          groups = expand_groups(modes, pulse)
+          gain = normalize ? 1.0 / expand(modes, pulse, bloom: false).sum { |r| r[2].abs } : 1.0
+          shares = expand_groups(modes, 1.0) if cells.live? && pulse != 0
+          beat = shares ? cells.live(:beat, beat) : cells.off(:beat, 'beat: 0 builds no doublets')
+
+          # (a tempo length stays as written: it follows the tempo)
+          time = ->(name, t) { cells.live(name, t.is_a?(Sequence::Duration) ? t : DeclaredTime.read(t, rate) || t) }
+          decay = time.(:decay, decay)
+          freq = freq.oscillator_frequency if freq.is_a?(MB::Sound::Pitch)
+          still = freq.is_a?(Numeric)
+          freq = cells.live(:freq, freq)
+
+          # The pitch, starting high after each strike and settling as the
+          # strikes' sum (a leaky integrator: a 0 Hz ping at phase 1/4)
+          # decays
+          if rise != 0
+            interval ? cells.off(:glide, 'the code gives an interval, not a number of semitones') : glide = cells.live(:glide, glide)
+            level = input.aabs.ping(0, decay: time.(:glide_time, glide_time), phase: 0.25).aclip(0, 1)
+            span = ->(st) { 2.0**(st / 12.0) - 1 }
+            # (a knob or node given for the frequency multiplies, a number
+            # adds: a float32 step apart, each as it was before the settings)
+            freq = if !still then freq * (level * cells.derive(glide, &span) + 1)
+                   elsif cells.live? then level * FromHeld.new(freq, glide, sample_rate: rate) { |f, st| f * span.(st) } + freq
+                   else level * (freq * span.(glide)) + freq
+                   end
+          else
+            %i[glide glide_time].each { |n| cells.off(n, 'glide: 0 leaves the glide out') }
+          end
+
+          bank = ->(rows) {
+            of = shares && rows.map { |r| shares.flatten(1)[groups.flatten(1).index { |x| x.equal?(r) }]&.at(1) || 0.0 }
+            new(input, freq: freq, modes: rows, decay: decay, gain: gain, sample_rate: rate, beat: shares && beat, beat_shares: of)
+          }
+          if spread.nil?
+            cells.off(:spread, 'no spread: builds one bank, mono')
+            return cells.built(bank.(groups.flatten(1)))
+          end
+
+          # Stereo: alternate modes (doublet partners and bloom twins stay
+          # with their modes) between two banks on the same strike
+          sides = [[], []]
+          groups.each_with_index { |g, i| sides[i % 2].concat(g) }
+          sides[1] = [[1.0, 0.0, 0.0, 1.0]] if sides[1].empty?
+          left, right = sides.map(&bank)
+          blend = cells.derive(cells.live(:spread, spread)) { |s| s.is_a?(Numeric) ? 1.0 - s.to_f : 1 - s }
+          cells.built(MB::Sound.stereo(left + right * blend, right + left * blend))
         end
 
         # The ringing's largest possible output (each mode's amplitude times
@@ -256,7 +404,7 @@ module MB
           raise ArgumentError, "Modes must have #{FIELDS} values per mode" if m == 0 || table.length % FIELDS != 0
           raise ArgumentError, "State must be a contiguous Numo::DFloat of 2 values per mode" unless state.length == 2 * m
 
-          z = state.to_a
+          z = Finite.state!(state.to_a)
           coef = Array.new(2 * m, 0.0)
           radius = Array.new(m, 0.0)
           last_f = last_d = nil

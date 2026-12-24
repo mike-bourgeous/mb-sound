@@ -77,6 +77,22 @@ RSpec.describe(MB::Sound::Session::OutputSwap, :aggregate_failures) do
       MB::Sound.use_output(nil)
     end
 
+    # (his exit after three `latency` lines: "Background session stopped with
+    # an error: IOError: This output is closed"; the newest output, registered
+    # after the Session, closed first, under its render thread)
+    it 'close the session before its newest output at exit, with no error' do
+      MB::Sound.latency(:default)
+      session = MB::Sound::Session.default
+      MB::Sound.bg(:hum, 220.hz.sine.at(0.01), on: :now)
+      %i[low video low].each { |profile| MB::Sound.latency(profile) }
+      out = session.output
+      mine = MB::Sound::ExitClose.objects & [session, out]
+      expect { mine.each { |o| o.close; sleep 0.05 } }.not_to output(/stopped/).to_stderr
+      expect(mine).to eq([session, out])
+      expect(out).to be_closed
+      expect(MB::Sound::ExitClose.objects & mine).to eq([])
+    end
+
     it 'switch profiles while a set plays, keeping its tracks, scenes, knobs, and players, with none stuck' do
       MB::Sound.latency(:default)
       session = MB::Sound::Session.default
@@ -143,7 +159,8 @@ RSpec.describe(MB::Sound::Session::OutputSwap, :aggregate_failures) do
     lines = [
       [0r, [0r], "bg :hum, 330.hz.triangle.at(-20.db)\n"],
       [1/4r, [], "latency :low\n"],
-      [1/2r, [1/2r], "bg :hum, 440.hz.triangle.at(-20.db)\n"],
+      # (the player, then its pitch's cell turning to the new code's number)
+      [1/2r, [1/2r, 1/2r], "bg :hum, 440.hz.triangle.at(-20.db)\n"],
     ]
     render = ->(list) {
       replay = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1, master_gain: 0.5, fade_in: 0, fade_out: 0, rng: nil, ends: 1r) do |r|

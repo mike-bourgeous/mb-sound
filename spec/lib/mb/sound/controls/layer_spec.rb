@@ -1,3 +1,5 @@
+require_relative '../../../../support/allocation_budget'
+
 RSpec.describe(MB::Sound::Controls::Layer) do
   let(:ev) { MB::Sound::MIDI::Event }
   let(:controls) { MB::Sound::Controls }
@@ -112,9 +114,13 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       }
       render(s, 4800)
       expect(s.knob_named(:"lead/lp4/cutoff")&.cell).not_to be_nil # (an inner number, a cell)
-      expect(s.controls.slot_of('KRONOS', :slider1)).to eq(:"lead/a")
-      expect(s.controls.slot_of('KRONOS', :knob2)).to eq(:"lead/b")
-      expect(s.controls.slot_of('KRONOS', :slider3)).to be_nil
+      # (`a`, which nothing in the graph reads, after the one it does)
+      expect(s.controls.slot_of('KRONOS', :slider1)).to eq(:"lead/b")
+      expect(s.controls.slot_of('KRONOS', :knob2)).to eq(:"lead/a")
+      # (the oscillator's phase, a main setting, after the panel's; what is
+      # no main one, the filter's passband compensation, on no page here)
+      expect(s.controls.slot_of('KRONOS', :slider3)).to eq(:"lead/saw/phase")
+      expect((4..8).map { |i| s.controls.slot_of('KRONOS', i == 5 ? :knob5 : :"slider#{i}") }).to eq([nil] * 5)
     end
   end
 
@@ -332,6 +338,110 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       b = t.controls.binding(:"pad/cutoff")
       expect([b.control.id, b.takeover]).to eq([:knob3, :pickup])
       expect(t.controls.binding(:"pad/attack").to_ruby).to eq('assign :"pad/attack", cc: 7, channel: 2')
+    end
+  end
+
+  # (knob-cost-1: 2,000 moves a second took a third longer since live knobs M5,
+  # and 21 objects each)
+  describe 'what a move costs' do
+    it 'makes nothing once a move like it has landed, by its column, a line, and its own cc' do
+      reason = AllocationBudget.unmeasurable and skip(reason)
+      s = new_session
+      k = kronos
+      8.times { |i| s.knob(:"lead/p#{i}", 0.5, smooth: 0) }
+      s.knob(:"o/x", 0.5, smooth: 0)
+      s.knob(:"o/y", 0.5, smooth: 0, cc: 119)
+      s.controls.device('KRONOS', profile: k, follow: :lead)
+      s.assign(:"o/x", k.control(:knob5).address, input: 'KRONOS')
+      render(s, 1600)
+      sends = {
+        k.control(:slider1).address => :"lead/p0",
+        k.control(:knob5).address => :"o/x",
+        controls::Address.new(kind: :cc, number: 119, channel: 1) => :"o/y",
+      }
+      s.controls.instance_variable_set(:@dispatching, true) # (as in a span)
+      sends.each do |a, target|
+        e = sent(a, 0.5, 0).first
+        name = 'KRONOS' unless target == :"o/y" # (its cc comes on the default input)
+        d = s.controls.devices[name]
+        one = ->(_ = nil) { s.controls.send(:event, d, name, e, s.frame, nil) }
+        waiting = s.knob_named(target).instance_variable_get(:@pending)
+        expect(&one).to change(waiting, :length).by(1), a.label
+        render(s, 800)
+        10.times(&one) # (a busy block's)
+        render(s, 800)
+        expect(AllocationBudget.objects_per_call(calls: 9, warm: 1, &one)).to be <= AllocationBudget::PER_CALL_MARGIN, a.label
+        render(s, 800)
+      end
+    end
+
+    it 'gives one Address for each address, on its own channel' do
+      a = controls::Address.new(kind: :cc, number: 7, channel: 2)
+      seen = [a, a.with(channel: 3), a.with(number: 8), controls::Address.new(kind: :note, number: 7, channel: 2),
+              controls::Address.new(kind: :bend, channel: 1), controls::Address.new(kind: :pressure, channel: 1)]
+             .map { |x| [x, controls::Address.of(sent(x, 0.5, 0).first)] }
+      seen.each { |x, got| expect(got).to eq(x) }
+      expect(controls::Address.of(sent(a, 0.9, 1).first)).to equal(seen[0][1])
+      expect(a.key).to eq([:cc, 7])
+      expect(a.with(number: 8).key).to eq([:cc, 8])
+      # (a take from when channels counted from 0 counts so, before and after)
+      e = sent(a, 0.5, 0).first
+      old = MB::Sound::MIDI::Channel.zero_based { controls::Address.of(e) }
+      expect(old).to eq(MB::Sound::MIDI::Channel.zero_based { controls::Address.new(kind: :cc, number: 7, channel: 2) })
+      expect(controls::Address.of(e)).to eq(a)
+    end
+
+    it 'looks for the knobs with a cc of their own once a landing, not once a cell' do
+      s = new_session
+      s.knob(:cut, 0.5, cc: 20)
+      s.knob(:"t/x", 0.5, cc: 21)
+      names = -> { s.controls.send(:sound_list).map(&:name) }
+      expect(names.()).to eq(%i[cut t/x])
+      expect(s).not_to receive(:controller_knobs)
+      s.knobs_changed!
+      names.()
+      RSpec::Mocks.space.proxy_for(s).reset
+      s.knob(:res, 0.5, cc: 22)
+      expect(names.()).to eq(%i[cut t/x res])
+      s.drop_knobs([:cut])
+      expect(names.()).to eq(%i[t/x res])
+      s.knob_named(:res).cc = nil
+      expect(names.()).to eq(%i[t/x])
+    end
+
+    it 'has the knobs with a cc that a list of all has, a sound\'s before the Session\'s own' do
+      s = new_session
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.acid)
+        MB::Sound.bg(:lead, on: :now)
+        render(s, 1600)
+        s.knob_named(:"lead/cutoff").cc = 30
+        s.knob(:loose, 0.1, cc: 31)
+        all = -> { s.heard_view { s.knobs }.values.select(&:cc).map(&:name) }
+        expect(s.controller_knobs.map(&:name)).to eq(all.()).and(contain_exactly(:"lead/cutoff", :loose))
+        MB::Sound.track(:lead, MB::Sound::L.inst.house_bass) # (waits for its bar)
+        expect(s.controller_knobs.map(&:name)).to eq(all.())
+        render(s, 48000 * 3)
+        expect(s.controller_knobs.map(&:name)).to eq(all.())
+      }
+    end
+
+    it 'moves the same of two knobs on one cc where a sound hides a knob of the Session\'s own' do
+      s = new_session
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:a, MB::Sound.seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.house_bass)
+        s.knob(:"a/env_mod", 0.2)
+        s.knob(:z, 0.5, cc: 30)
+        MB::Sound.track(:a, MB::Sound::L.inst.acid)
+        MB::Sound.bg(:a, on: :now)
+        render(s, 1600)
+        k = s.knob_named(:"a/env_mod")
+        expect(k.sound).not_to be_nil
+        expect(k.serial).to be > s.knob_named(:z).serial
+        k.cc = 30
+        expect(s.controller_knobs.map(&:name)).to eq(%i[a/env_mod z])
+        expect(s.controller_knobs).to eq(s.heard_view { s.knobs }.values.select(&:cc))
+      }
     end
   end
 end

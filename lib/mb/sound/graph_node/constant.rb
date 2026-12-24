@@ -157,6 +157,10 @@ module MB
           @follow&.knob
         end
 
+        # What has the state plans read while it follows a knob
+        # (Knob::Reader#state_source), or nil.
+        def follow_state = @follow&.state_source
+
         # Allows queuing changes at specific time offsets within a buffer,
         # regardless of sample rate.  See #indexed_change.
         def timed_change(value, timestamp)

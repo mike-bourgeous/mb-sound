@@ -13,7 +13,9 @@ module MB
       # a plain controller 0..31 to 7 bits (else it follows its 14-bit
       # pair while the input's decoder holds it as one, as a knob's cc:
       # does).
-      Binding = Struct.new(:layer, :device, :address, :target, :takeover, :button, :control, :bits, keyword_init: true) do
+      # +serial+: which knob a column has had, so a control picks the next
+      # one up anew (ColumnFinder::Columns).
+      Binding = Struct.new(:layer, :device, :address, :target, :takeover, :button, :control, :bits, :serial, keyword_init: true) do
         include OneLinePrint
 
         # The Ruby line that makes it (`assign :"pad/cutoff", cc: 74,
@@ -33,6 +35,14 @@ module MB
 
         # The console shows the line that makes it.
         def inspect = "#<#{to_ruby}>"
+
+        # The control it is, for the knobs it moves (Knob#controller_move's
+        # source:), one object while it stays so: a move makes none.
+        def source
+          s = @source
+          return s if s && s[0].equal?(device) && s[1].equal?(address.key) && s[2] == serial
+          @source = (serial ? [device, address.key, serial] : [device, address.key]).freeze
+        end
       end
 
       # The one controller layer (live knobs M2, plan.md section 1b): every
@@ -43,7 +53,8 @@ module MB
       # changes land, before knobs advance; takes replay it as they replay
       # the inputs).  A device (#device) is a Session MIDI input with a
       # Profile (its controls' roles and addresses) and a focus: a
-      # keyboard's panel follows the track its notes play (:notes), DESIGN
+      # keyboard's panel follows the track its notes play (:notes; while
+      # `design` has its keys, the track designed), DESIGN
       # (:design), or a named track.  Play controls go on to the track as
       # they always did (taps; sources stay sources); panel controls are
       # bound.  Controls without a motor pick a value up (the knob moves
@@ -62,10 +73,6 @@ module MB
         # feedback goes; nil for none), and +surface+ (true when its
         # events come through a control surface's mapper).
         Device = Struct.new(:name, :profile, :follow, :output, :surface, keyword_init: true)
-
-        # Columns' targets are worked out again after this long (seconds of
-        # the session's frames) or when the session's knobs change.
-        SLOTS_EVERY = 0.25
 
         # Seconds (of the session's frames) a learn waits for a panel
         # control; then it stops with a line (knobs-fixes-1: a learn the
@@ -86,11 +93,20 @@ module MB
           @learning = nil
           @learns = 0
           @state = {}
+          @moving = {} # ({ device name => [its Columns, { control => Binding }] }: #column_binding)
+          @moving_sound = {}.compare_by_identity # ({ knob => Binding }: #sound_binding)
+          @fresh = {} # ({ device name => the track its columns were found fresh for }, while a span's events are dispatched: #stale?)
+          @dispatching = false
           @toggles = {}.compare_by_identity # (knob => [last press, its frame]: #switch_position)
           @moved_by = {}
-          @slots = {}
+          @column_serial = 0 # (never one twice: a device that comes back picks up anew)
+          @columns = {}.freeze # ({ device name => ColumnFinder::Columns })
+          @replaced = {} # ({ device name => [[landing frame, the Columns before it], ...] } in the span: #landed_columns)
+          @finder = ColumnFinder.new(self)
+          @event_frame = nil # (the frame of the event resolving now)
+          @moved_frame = {} # (the frame each device's panel last moved)
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
-          @sound_cache = nil # ([knob generation, controller generation, list]: #sound_list)
+          @sound_cache = nil # ([walk generation, controller generation, list]: #sound_list)
           @span_armed = nil # (the armed tracks, once a span: #focus_track)
           @said = Set.new # (what #once said)
         end
@@ -102,7 +118,7 @@ module MB
         # for the set ({ ribbon: :panel }).  Returns the Device.
         def device(name, profile: nil, follow: nil, output: nil, roles: nil, surface: nil)
           name = device_name(name)
-          @lock.synchronize do
+          dev = @lock.synchronize do
             d = @devices[name]&.dup || Device.new(name: name, profile: nil, follow: :notes, output: nil, surface: false)
             d.profile = profile.is_a?(Profile) ? profile : Profile.named(profile) if profile
             d.profile = d.profile.with_roles(roles) if roles && d.profile
@@ -111,7 +127,10 @@ module MB
             d.surface = surface unless surface.nil?
             d.freeze
             @devices = @devices.merge(name => d).freeze
-            @slots.clear
+            # (its columns are found again, so the take running now has a
+            # line that says them: they outlive a take and `clear_set`)
+            @columns = @columns.reject { |k, _| k == name }.freeze
+            @finder.forget(name)
             @said = Set.new
             # (set bindings made before the device came, a set document's:
             # their controls, takeover, and switches from its profile now)
@@ -123,18 +142,98 @@ module MB
             reindex
             d
           end
+          # (its page at once, not at the first touch: that touch works, and
+          # a take has the line that says the columns)
+          @finder.look(dev) if panel_devices.include?(dev) && device_track(dev)
+          dev
         end
 
         # The devices ({ name => Device }).
         def devices = @devices
 
+        # True if what is on input +name+ reaches its bindings: a device, or an
+        # input the Session reads (`arm :pad, input: 'KRONOS'`) without one.
+        def here?(name) = name.nil? || @devices.key?(name) || !@session.midi_inputs[name]&.input.nil?
+
         # Forgets device +name+ (its set bindings stay, for when it comes
         # back).
         def forget_device(name)
           name = device_name(name)
-          @lock.synchronize { @devices = @devices.reject { |k, _| k == name }.freeze }
-          @slots.clear
+          @lock.synchronize do
+            @devices = @devices.reject { |k, _| k == name }.freeze
+            @columns = @columns.reject { |k, _| k == name }.freeze
+            @finder.forget(name)
+          end
         end
+
+        # The devices whose panel shows a page (keyboards; a surface has a
+        # mapper of its own).
+        def panel_devices = @devices.values.select { |d| !d.surface && d.profile&.controls&.any?(&:slot) }
+
+        # The track device +d+'s panel follows, or nil.
+        def device_track(d) = focus_track(d, fresh: true)
+
+        # True while a take from before live knobs M5 replays: no line of it
+        # says what a keyboard's knobs and sliders held, which was the
+        # track's declared knobs in the order its code made them
+        # (Take::Replay#schedule sets it; ColumnFinder#code_order).
+        attr_writer :code_order
+
+        # A surface's DESIGN page changed (ColumnFinder#show).
+        def show_page(...) = @finder.show(...)
+
+        # Another row was picked in the inspector: the panels that follow it
+        # look again before a hand moves one.
+        def look_again
+          panel_devices.each { |d| @finder.look(d) if @finder.stale?(d, device_track(d)) }
+        end
+
+        # True while a hand is on device +name+'s panel at frame +f+: it moved
+        # one of its controls less than ColumnFinder::HELD seconds ago.
+        def hand_on?(name, f = @session.run_frame)
+          at = @moved_frame[name]
+          !at.nil? && f - at < ColumnFinder::HELD * @session.output.sample_rate
+        end
+
+        # True if one of device +name+'s controls moved after frame +f+.
+        def moved_since?(name, f) = (at = @moved_frame[name]) ? at > f : false
+
+        # What device +name+'s knobs and sliders turn (ColumnFinder::Columns),
+        # as last landed, or nil.
+        def columns_of(name) = @columns[name]
+
+        # What each keyboard's knobs and sliders hold, as last landed (the
+        # surface pane, on the painter's thread: a page gone stale is looked
+        # for on the way); one with the columns +names+, a surface's drawn
+        # above, only says so.
+        def column_lines(names = nil)
+          look_again
+          panel_devices.filter_map do |d|
+            cols = @columns[d.name] or next
+            cols.names == names ? "#{d.name}: knobs and sliders 1-8 as the columns above" : "#{d.name} knobs and sliders: #{cols}"
+          end
+        end
+
+        # Gives device +name+ the columns +names+ of +track+'s page +title+,
+        # through the change queue, so a take replays it on the same frame.
+        def columns(name, track, title, names)
+          @session.change(:columns, name.to_s.to_sym, @session.now, data: { track: track, page: title }) { |_t| set_columns(name, track, title, names, @session.landing_frame) }
+          nil
+        end
+
+        # (#columns, landing at session frame +frame+)
+        def set_columns(name, track, title, names, frame = nil)
+          @lock.synchronize do
+            was = @columns[name]
+            (@replaced[name] ||= []) << [frame, was] if frame
+            serials = names.each_with_index.map { |n, i| was && was.names[i] == n ? was.serials[i] : (@column_serial += 1) }
+            cols = ColumnFinder::Columns.new(track: track, title: title.dup.freeze, names: names.dup.freeze, serials: serials.freeze)
+            @columns = @columns.merge(name => cols).freeze
+          end
+        end
+
+        # Says that device +d+'s page couldn't be found (+e+), once.
+        def trouble(d, e) = once([d.name, :columns, e.message], "#{d.name}: its knobs and sliders keep their last page (#{e.class}: #{e.message.lines.first&.strip})")
 
         # The name device or input +name+ goes by here: a device's or a
         # Session MIDI input's that is the same but for case (MIDI ports
@@ -278,7 +377,7 @@ module MB
         def targets_on(input, control)
           name = input.respond_to?(:name) ? input.name&.to_s : input
           addr = Address.new(kind: :cc, number: control)
-          set = (@set_index[[name, addr.key]] || []).map(&:target)
+          set = (@set_index.dig(name, addr.key) || []).map(&:target)
           return set unless set.empty?
           sound_list.select { |k| sound_match_cc?(k, control) }.map(&:name)
         end
@@ -289,6 +388,8 @@ module MB
         def dispatch(inputs, frame, count)
           @span_sound = nil
           @span_armed = nil
+          @fresh.clear
+          @dispatching = true
           inputs.each do |m|
             span = m.span or next
             next if span.events.empty? || m.wire_input? # (streams wired into a track play it, as before)
@@ -300,6 +401,9 @@ module MB
               event(dev, m.name&.to_s, st.event, st.frame, decoder)
             end
           end
+          @lock.synchronize { @replaced.each_value { |l| l.reject! { |at, _| at < frame + count } } } unless @replaced.empty?
+        ensure
+          @dispatching = false
         end
 
         # One event +e+ from device +dev+ (input +name+) at session frame
@@ -309,6 +413,7 @@ module MB
           return unless t == :cc || t == :param || t == :bend || t == :channel_pressure || t == :note_on || t == :note_off
           ctrl = dev&.profile&.control_for(e, decoder)
           role = ctrl ? ctrl.role : default_role(e, decoder, dev)
+          note_page(dev, e, f) if t == :note_on && dev && !dev.surface
           unless role == :panel
             # (a play control moved while a learn waits: said once a learn,
             # with the re-role that makes it learnable; keys are just
@@ -335,6 +440,8 @@ module MB
             say(learned_line(l[0], name, ctrl, learned, was))
           end
 
+          @moved_frame[name] = f
+          @event_frame = f
           b = resolve(dev, name, e, addr, ctrl, decoder) or return
           apply(b, dev, e, addr, f)
         end
@@ -347,7 +454,7 @@ module MB
           return set if set
 
           if (k = sound_for(e, addr, decoder, dev))
-            return Binding.new(layer: :sound, device: name, address: addr, target: k.name, takeover: ctrl&.motor ? :jump : nil, control: ctrl)
+            return sound_binding(k, name, addr, ctrl)
           end
 
           return nil unless ctrl&.slot && dev
@@ -358,8 +465,42 @@ module MB
                                  "or surface #{name.inspect}, follow: :design")
             return nil
           end
-          t = slot_target(dev, ctrl) or return nil
-          Binding.new(layer: :profile, device: name, address: ctrl.address, target: t, takeover: ctrl.motor ? :jump : :pickup, button: ctrl.button, control: ctrl)
+          cols = columns_now(dev, @event_frame) or return nil
+          column_binding(name, cols, ctrl)
+        end
+
+        # The binding of control +ctrl+ of device +name+ with its columns
+        # +cols+ (nil: an empty column), kept while the columns are those.
+        def column_binding(name, cols, ctrl)
+          t = cols.names[ctrl.slot] or return nil
+          kept = @moving[name]
+          kept = @moving[name] = [cols, {}.compare_by_identity] unless kept && kept[0].equal?(cols)
+          kept[1][ctrl] ||= Binding.new(layer: :profile, device: name, address: ctrl.address, target: t, takeover: ctrl.motor ? :jump : :pickup, button: ctrl.button, control: ctrl,
+                                        serial: cols.serials[ctrl.slot])
+        end
+
+        # The binding of knob +k+'s own controller, moved by control +ctrl+ (or
+        # nil) of device +name+ on +addr+, kept while that is so.
+        def sound_binding(k, name, addr, ctrl)
+          b = @moving_sound[k]
+          return b if b && b.target == k.name && b.device == name && b.address == addr && b.control.equal?(ctrl)
+          @moving_sound[k] = Binding.new(layer: :sound, device: name, address: addr, target: k.name, takeover: ctrl&.motor ? :jump : nil, control: ctrl)
+        end
+
+        # A drum played on device +dev+ (note event +e+ at frame +f+) brings
+        # its voice's page to the panel, unless a hand was just on it or a
+        # surface's DESIGN shows the track (it follows the drum itself).
+        def note_page(dev, e, f)
+          return if @session.midi_replaying?
+
+          cols = @columns[dev.name]
+          # (the first note since the device came, or since its track changed:
+          # the page is there by the time a hand reaches a slider)
+          return @finder.look(dev, e.note) if @finder.stale?(dev, focus_track(dev))
+          return unless cols && @finder.kit?(dev, cols.track, e.note)
+          return if hand_on?(dev.name, f)
+
+          @finder.look(dev, e.note)
         end
 
         # Sends each device with an output the values other hands gave
@@ -372,7 +513,7 @@ module MB
           @set.each do |b|
             d = @devices[b.device] or next
             out = d.output or next
-            k = @session.knob_named(b.target) or next
+            k = @session.heard_view { @session.knob_named(b.target) } or next
             pos = k.spec.position(k.latest_value).to_f.clamp(0.0, 1.0)
             st = state(b.device, b.address)
             hs = b.address.half_step
@@ -388,7 +529,7 @@ module MB
         # unassigned controls, with why), then every set binding.
         def lines
           out = @devices.values.flat_map { |d| device_lines(d) }
-          out.concat(@set.map { |b| b.device.nil? || @devices.key?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
+          out.concat(@set.map { |b| here?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
           out << "learning #{learning.inspect}: move a panel control" if learning
           out
         end
@@ -403,7 +544,16 @@ module MB
           now = (d.follow == :notes || d.follow == :design) && !d.surface ? focus_track(d, fresh: true) : nil
           follows = d.follow == :notes && !d.surface && now.nil? ? ':notes (no track armed on it)' : "#{d.follow.inspect}#{" (#{now.inspect})" if now}"
           ["#{d.name || '(default input)'}: #{Layer.kind_of(d)}, #{n}; panel follows #{follows}",
+           *(panel_devices.include?(d) && device_track(d) ? ["  knobs and sliders 1-8: #{page_text(d)}"] : []),
            *d.profile&.notes.to_a.map { |l| "  #{l}" }] # (its unassigned controls, and why)
+        end
+
+        # What device +d+'s knobs and sliders turn now, for people.
+        def page_text(d)
+          t, title, names = @finder.now(d)
+          t ? ColumnFinder::Columns.new(track: t, title: title, names: names, serials: nil).to_s : 'nothing'
+        rescue StandardError => e
+          "(#{e.class}: #{e.message.lines.first&.strip})"
         end
 
         # What device +d+ is, for the status (knobs-fixes-1, his "Why does
@@ -419,13 +569,15 @@ module MB
         # mapper (Surface::Mapper#claim): true if a learn took it (a fader
         # or encoder moved while a learn waits: a set binding on its
         # address), else false.  The surface's frame keys stay its own.
-        def surface_event(name, e)
+        # +frame+: the event is one of the frame's own (a track focus's
+        # column 8, SHIFT + fader 8).
+        def surface_event(name, e, frame = false)
           l = @learning or return false
           d = @devices[name.to_s] or return false
           return false unless e.type == :move || e.type == :press
-          unless (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
-            once([:learn_surface, name.to_s, e.control&.id, l[4]], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders 1-7 " \
-                                                                       "(fader 8 is the master; its keys are the frame's)") if e.control
+          unless (e.control&.fader? || e.control&.encoder?) && !frame
+            once([:learn_surface, name.to_s, e.control&.id, l[4]], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders " \
+                                                                       "(1-7 in PERFORM and MIX, where column 8 is the master; its keys are the frame's)") if e.control
             return false
           end
           return false unless e.type == :move
@@ -443,7 +595,7 @@ module MB
           return nil if @set.empty?
           d = @devices[name.to_s] or return nil
           c = d.profile&.control?(id) or return nil
-          (@set_index[[d.name, c.address.key]] || []).first&.target
+          @set_index.dig(d.name, c.address.key)&.first&.target
         end
 
         private
@@ -459,7 +611,7 @@ module MB
           say(text)
         end
 
-        def state(device, address) = (@state[[device, address.key]] ||= {})
+        def state(device, address) = ((@state[device] ||= {})[address.key] ||= {})
 
         # The knobs other than +target+ whose set bindings hold +address+
         # on device +device+ (a learn taking that control over).
@@ -524,7 +676,7 @@ module MB
 
         def reindex
           idx = {}
-          @set.each { |b| (idx[[b.device, b.address.key]] ||= []) << b }
+          @set.each { |b| ((idx[b.device] ||= {})[b.address.key] ||= []) << b }
           @set_index = idx.freeze
         end
 
@@ -569,32 +721,37 @@ module MB
 
         # The set binding on device +name+ for +e+, or nil.
         def set_for(name, e, addr, decoder)
-          return nil if @set_index.empty?
-          list = @set_index[[name, addr.key]]
+          here = @set_index[name] or return nil
+          list = here[addr.key]
           if e.type == :param && addr.kind == :cc14
             # (a set binding on a plain controller follows its pair while
             # the decoder holds it as one, as knobs' cc: do)
-            pl = @set_index[[name, [:cc, addr.number]]]&.reject { |b| b.bits == 7 }
+            pl = here[[:cc, addr.number]]&.reject { |b| b.bits == 7 }
             list = list ? list + pl : pl if pl && !pl.empty?
           elsif list && e.type == :cc && e.note < 32 && decoder&.decodes_pair?(e.channel.to_i, e.note)
             list = list.select { |b| b.bits == 7 } # (the pair's :param event moves the others)
           end
           return nil if list.nil? || list.empty?
-          list.find { |b| b.address.channel.nil? || b.address.channel == addr.channel }
+          i = 0
+          while (b = list[i])
+            return b if b.address.channel.nil? || b.address.channel == addr.channel
+            i += 1
+          end
+          nil
         end
 
         # Knobs with their own controller (`cc:`), the sound's bindings:
-        # kept until the Session's knobs or any knob's controller change
-        # (GraphNode::Knob.controller_generation), so a busy span costs no
-        # copy of every knob.
+        # kept until the knobs that sound or any knob's controller change
+        # (Session::KnobWalk#walk_generation,
+        # GraphNode::Knob.controller_generation), so a busy span costs no
+        # copy of every knob, nor does one beside a track being built.
         def sound_list
-          n = @session.knob_generation
+          n = @session.walk_generation
           g = GraphNode::Knob.controller_generation
           c = @sound_cache
           return c[2] if c && c[0] == n && c[1] == g
-          list = []
-          @session.knobs.each_value { |k| list << k if k.cc && !k.listening }
-          list.freeze
+          list = @session.controller_knobs.reject(&:listening).freeze
+          @moving_sound = {}.compare_by_identity # (it keeps no knob that is gone)
           @sound_cache = [n, g, list]
           list
         end
@@ -602,8 +759,12 @@ module MB
         # The sound binding's knob for +e+, or nil: one knob, the device's
         # focused track's first if several hold the address.
         def sound_for(e, addr, decoder, dev)
+          list = (@span_sound ||= sound_list)
+          return nil if list.empty?
           found = nil
-          (@span_sound ||= sound_list).each do |k|
+          i = 0
+          while (k = list[i]) # (a return out of a block makes an object)
+            i += 1
             next unless k.controller_match?(e, decoder)
             return k if dev.nil? || Session::Name[k.name].owner == focus_track(dev)
             found ||= k
@@ -620,6 +781,8 @@ module MB
         def focus_track(d, fresh: false)
           case d.follow
           when :notes
+            # (keys lent to a track take their panel along: Arrangement::Keys)
+            @session.arrangement.landed_keys.each { |input, track| return track if input && d.name && input.to_s.casecmp?(d.name) }
             # (once a span on the render thread: Arrangement#armed takes its lock)
             armed = fresh ? @session.arrangement.armed : (@span_armed ||= @session.arrangement.armed)
             armed.each { |track, input| return track if input && d.name && input.to_s.casecmp?(d.name) }
@@ -632,56 +795,68 @@ module MB
           nil
         end
 
-        # The knob control +c+ of device +d+ turns: its column on the
-        # panel of the track +d+ follows (the track's knobs in the order
-        # its patch made them, strip knobs left out: the surface's macro
-        # rule), or nil.
+        # The knob control +c+ of device +d+ turns: its column (slider N and
+        # knob N column N) of the page the device shows (ColumnFinder), or
+        # nil.  +fresh+ finds the page now, on this thread; else the columns
+        # as they last landed, none while the device's track is another (a
+        # worker finds that track's).
         def slot_target(d, c, fresh: false)
           return nil unless c.slot
-          t = focus_track(d, fresh: fresh) or return nil
-          n = @session.knob_generation
-          cached = @slots[t]
-          list = if cached && cached[0] == n
-                   cached[1]
-                 else
-                   l = panel_knobs(t)
-                   @slots[t] = [n, l]
-                   l
-                 end
-          list[c.slot]
+          return @finder.now(d)&.last&.[](c.slot) if fresh
+
+          columns_now(d)&.names&.[](c.slot)
         end
 
-        # Track +t+'s panel knobs in the order its patch made them: not its
-        # inner numbers (cells of its nodes, :"t/lp4/cutoff"; live knobs
-        # M3b), so slider N turns the same panel knob however many cells
-        # the build made.
-        def panel_knobs(t)
-          list = []
-          @session.knobs.each do |k, knob|
-            nm = Session::Name[k]
-            next unless nm.owner == t && !nm.plain? && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf)
-            next unless Session::Knobs.panel_knob?(knob)
-            list << k
-          end
-          list.freeze
+        # Device +d+'s Columns at session frame +f+ (nil: as last landed), or
+        # nil.  Where a worker finds them they are what landed, whatever
+        # track the device follows by now: a device that moves on lands an
+        # empty page first (ColumnFinder#leave_page), a line of the take, so
+        # a replay's sliders turn the same knobs whatever its screen shows,
+        # and at any buffer size.
+        def columns_now(d, f = nil)
+          replaying = @session.midi_replaying?
+          t = focus_track(d) unless replaying && !@code_order
+          return t && @finder.code_order(t) if replaying && @code_order
+          @finder.look(d) if !replaying && stale?(d, t)
+          cols = landed_columns(d.name, f)
+          return cols if replaying || @finder.live?
+          cols if cols && cols.track == t
+        end
+
+        # ColumnFinder#stale?, asked once a span while the columns are fresh:
+        # what they were found from changes between spans.
+        def stale?(d, t)
+          return @finder.stale?(d, t) unless @dispatching
+          return false if t && @fresh[d.name] == t
+          return true if @finder.stale?(d, t)
+          @fresh[d.name] = t
+          false
+        end
+
+        # Device +name+'s Columns at session frame +f+: before a page that
+        # landed later in the span, the one it replaced.
+        def landed_columns(name, f)
+          list = @replaced[name]
+          later = f && list && list.find { |at, _| at > f }
+          later ? later[1] : @columns[name]
         end
 
         # Moves binding +b+'s knob for event +e+ (value on +addr+) at
         # frame +f+.
         def apply(b, dev, e, addr, f)
-          k = @session.knob_named(b.target) or return
+          k = @session.heard_knob(b.target, f) or return
           st = state(b.device, b.address)
           if b.button
             on = addr.value_of(e) >= 0.5
             pos = switch_position(b, k, on, f) or return
             st[:in] = pos
-            k.controller_move(f, pos, takeover: :jump, source: [b.device, b.address.key])
+            k.controller_move(f, pos, takeover: :jump, source: b.source)
             return
           end
 
           if e.type == :param && e.param.step
             st[:in] = nil
-            k.controller_move(f, nil, delta: e.param.step * (k.spec.step || GraphNode::Knob::PARAM_STEP), takeover: b.takeover, source: [b.device, b.address.key])
+            k.controller_move(f, nil, delta: e.param.step * (k.spec.step || GraphNode::Knob::PARAM_STEP), takeover: b.takeover, source: b.source)
             return
           end
 
@@ -694,7 +869,7 @@ module MB
             return
           end
           st[:in] = v
-          k.controller_move(f, v, takeover: b.takeover, source: [b.device, b.address.key])
+          k.controller_move(f, v, takeover: b.takeover, source: b.source)
         end
 
         # A switch binding's knob position for a press (+on+ true) or a

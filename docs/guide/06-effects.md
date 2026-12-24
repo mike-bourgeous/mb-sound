@@ -70,6 +70,20 @@ chain of them, `blend` mixes it in:
 bg :pluck, pluck.blend(0.3) { |s| s.tape_echo(:dub).reverb(:hall, mix: 1) }
 ```
 
+## Fewer bits: tones or hiss
+
+`crush` plays a sound with fewer bits, at a lower sample rate.  As a note
+fades, the rounding turns into buzzy tones that follow it.  `dither` adds
+a little noise first: at 1 the buzz is all hiss, and at 0.5 some of it stays:
+
+<!-- check: bars=2 -->
+```ruby
+bg :pluck, pluck.crush(bits: 6, dither: 0.5)
+```
+
+The hiss stops when the sound does.  `dither` can move too: give it a
+knob, or a slow wave like `4.bars.lfo.at(0..1)`.
+
 ## Drive and a moving filter
 
 A filter after drive, opened and closed by a slow wave (an LFO) locked to
@@ -114,7 +128,9 @@ bg :pluck, pluck, send: { verb: -6.db }
 
 The bus plays only the reverb (`mix: 1`); the part plays dry and its send
 sets how much reaches the reverb.  `feed :pluck, :verb, -12.db` changes a
-send later, and `buses` lists them.
+send later, `unfeed :pluck, :verb` takes it out, and `buses` lists them.
+`unbus :verb` takes the bus out with everything that feeds it; `undo`
+brings it back.
 
 ## Ducking
 

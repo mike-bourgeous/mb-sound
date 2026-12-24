@@ -35,6 +35,21 @@ module MB
         # left out, they would load other library entries).
         KEYS = { design: %i[page2 page1 upper2], perform: %i[page2 page1 lower1 lower1 upper2], mix: %i[page2 page1 lower1 lower1] }.freeze
 
+        # Keys held with another in DESIGN: a page key's menu and a jump in
+        # it, and the listening level (SHIFT + fader 8).
+        CHORDS = [%i[page1 upper1], %i[page3 upper1], %i[page4 lower1], %i[shift fader8]].freeze
+
+        # The sandbox's side.  The listening level is the process's, not a
+        # session's (Session.monitor_gain): its moves stay here, so a surface
+        # connected while a song plays never changes what is heard.
+        class Side < SessionSide
+          def level_position=(pos)
+            @warm_level = pos
+          end
+
+          def level_position = @warm_level || super
+        end
+
         class << self
           # True once this process has warmed up.
           def warmed? = !!@warmed
@@ -58,7 +73,9 @@ module MB
                 4.times { session.process_buffer }
                 now = [0.0]
                 model = Model.new(profile.controls, shift: profile.shift, quiet: profile.quiet, guard: 0.0, clock: -> { now[0] })
-                mapper = Mapper.new(model, SessionSide.new(session), track: :a, worker: false, clock: -> { now[0] }, out: ->(_) {})
+                # (a keyboard on the same track: its columns follow the pages)
+                session.controls.device('warm-up keyboard', profile: :kronos, follow: :a)
+                mapper = Mapper.new(model, Side.new(session), track: :a, worker: false, clock: -> { now[0] }, out: ->(_) {})
                 rounds.times { |r| round(session, model, mapper, now, r) }
               end
             end
@@ -100,7 +117,27 @@ module MB
                 model.input(id, :release, time: now[0])
                 step(session, model, mapper, now, 0.3)
               end
+              next unless f == :design
+
+              CHORDS.each { |held, id| chord(session, model, mapper, now, held == :shift ? model.shift_id : held, id, r) }
+              session.controls.column_lines
             end
+          end
+
+          # Control +id+ pressed (a fader: moved) while key +held+ is down.
+          def chord(session, model, mapper, now, held, id, r)
+            return unless model.controls.key?(held) && (c = model.controls[id])
+
+            model.input(held, :press, time: now[0])
+            step(session, model, mapper, now, 0.05)
+            if c.button?
+              model.input(id, :press, time: now[0])
+              model.input(id, :release, time: now[0])
+            else
+              4.times { |i| model.input(id, :value, 0.3 + 0.02 * i + 0.01 * r, time: now[0]); step(session, model, mapper, now, 0.02) }
+            end
+            model.input(held, :release, time: now[0])
+            step(session, model, mapper, now, 2.5) # (the fader goes back to its setting)
           end
 
           def step(session, model, mapper, now, dt)

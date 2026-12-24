@@ -41,6 +41,9 @@ module MB
         # (#insert_nodes; surface-design-params-1).
         LINKS = ObjectSpace::WeakMap.new
 
+        # { an output of a track's patch => its channel }.
+        PATCH_ORDER = ObjectSpace::WeakMap.new
+
         module_function
 
         # +graph+ (a patch's output) through +chain+ as #apply does, with
@@ -58,19 +61,35 @@ module MB
 
         # Marks +out+ (a node or a channel bundle's nodes) as coming out of
         # place +place+ of a track's build (LINKS).  Returns +out+.
+        #
+        # The first mark stays: an effect that hands on its input, or one side
+        # of it, made none of it.
         def mark_link(out, place)
-          (out.is_a?(GraphNode::Channels) ? out.to_a : [out]).each { |n| LINKS[n] = place if n.is_a?(GraphNode) }
+          nodes = (out.is_a?(GraphNode::Channels) ? out.to_a : [out]).grep(GraphNode)
+          # (a reverb's two outputs stand for the reverb, where a walk of the
+          # graph starts: without its mark a reverb as the insert was taken for
+          # the patch's own; page-hold-1)
+          [*nodes, *nodes.map { |n| UI::Inspect.root_of(n) }].uniq(&:__id__).each_with_index do |n, i|
+            next if place != 0 && LINKS.key?(n)
+
+            LINKS[n] = place
+            PATCH_ORDER[n] = i if place == 0
+          end
           out
         end
+
+        # The nodes among +all+ that are the output of a track's patch, before
+        # its effect insert (marked by #apply_marked), in its channels' order,
+        # whichever the insert reads first; empty without one.
+        def patch_roots(all) = all.select { |n| LINKS[n] == 0 }.sort_by { |n| PATCH_ORDER[n] || 0 }
 
         # { node => effect number (1 for the insert's first effect) } for
         # the nodes of graph +roots+ (Arrays of nodes, as UI::Inspect.roots
         # gives) that a track's effect insert made: reached from the roots
         # but not from the patch's own output (marked by #apply_marked).
         # Empty (by node identity) for a graph without a marked patch
-        # output: no insert.
-        def insert_nodes(roots)
-          all = LiteralBinding.nodes(roots)
+        # output: no insert.  +all+ is their nodes, if the caller has them.
+        def insert_nodes(roots, all: LiteralBinding.nodes(roots))
           outs = all.select { |n| LINKS.key?(n) }.group_by { |n| LINKS[n] }
           found = {}.compare_by_identity
           return found unless outs.key?(0)
@@ -339,13 +358,14 @@ module MB
         # values; one that stays keeps them, turned or not: TrackKnobs.
         # On a playing track, reused knobs take their new values at its
         # launch point, as a new instrument's do)
-        playing = tr.clip && @session.playing_after_queue?(name)
+        playing = (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
         landings = {}
+        specs = @session.start_ahead(@session.knobs.keys) if playing
         resets = TrackKnobs.insert_resets(name, tr.fx, chain)
         defer = ->(&b) { TrackKnobs.insert_resetting(resets) { playing ? TrackKnobs.deferring(landings) { b.call } : b.call } }
         # (built on the track's patch first, so an insert that fails on
         # what it plays changes nothing: PatchCheck#check_fx)
-        defer.() { check_fx(tr, chain, what: "fx #{name.inspect}") } or return nil
+        defer.() { check_fx(tr, chain, what: "fx #{name.inspect}", rebuild: playing) } or return nil
         chain = nil if chain.empty?
 
         entry = nil
@@ -355,11 +375,15 @@ module MB
           if playing
             entry = defer.() { rebuild_track(tr, point, nil, carry: true, spill: true) }
             time = entry&.time || resolve(tr.q || @quant, tr, point)
-            TrackKnobs.land(@session, landings, time)
+            TrackKnobs.land(@session, landings, time, after: entry)
+            @session.land_specs(time, after: entry)
           end
           @session.note_undo_extra(self, before, undo_state)
         }
         playing ? entry && @session.journal[entry.seq] : name
+      ensure
+        drop_checked_build
+        @session.stop_ahead(specs) if specs
       end
     end
   end

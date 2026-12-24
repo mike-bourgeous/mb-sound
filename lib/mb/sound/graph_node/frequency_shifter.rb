@@ -62,6 +62,14 @@ module MB
           mix: MB::Sound::Param.declare(:mix, 1.0, range: 0.0..1.0, description: 'Linear dry/shifted crossfade (1: shifted only)'),
         }.freeze
 
+        include Declared
+        param :hz, -> { PARAMS[:hz] }, role: :pitch, place: { nil => 0, :[] => nil }, description: 'Shift in Hz'
+        param :mix, -> { PARAMS[:mix] }, role: :mix, place: { nil => :mix, :[] => nil }, description: 'Linear dry/shifted crossfade'
+        option :direction, -> { DIRECTIONS }, role: :pitch, place: { nil => :output, :[] => nil }, description: 'Which way hz shifts',
+          write: ->(d) { @direction = d; @sign = d == :down ? -1.0 : 1.0 }
+        exempt :back, "only a freq_shift with a block shifts back"
+        exempt :output, 'the direction by its name in the call'
+
         # The input node (a sampler branch).
         attr_reader :input
 
@@ -105,8 +113,9 @@ module MB
           return nil if x.nil? || x.empty?
           n = x.length
 
-          f = @hz.is_a?(Float) ? @hz : @hz.sample(n)
-          m = @mix.is_a?(Float) ? @mix : @mix.sample(n)
+          # (a knob or Constant at rest as the number it holds: Held)
+          f = Held.read(@hz, n)
+          m = Held.read(@mix, n)
           # (no Arrays, no return from a block: every buffer; dropouts-2)
           return nil if ended_input?(f) || ended_input?(m)
           n = shortest_length(n, f)
@@ -305,7 +314,7 @@ module MB
 
           f = 0.0 if f.nan?
           phase = phase + f * step
-          phase = phase - phase.floor
+          phase = phase - Finite.floor(phase)
           phase = 0.0 unless phase >= 0.0 && phase < 1.0
           st[4 * sections] = phase
 

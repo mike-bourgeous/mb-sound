@@ -219,11 +219,28 @@ module MB
         def bundle_calls(node)
           out = []
           c = call_of(node)
-          while c && (r = c.receiver) && !r.is_a?(GraphNode) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
+          while c && (r = c.receiver) && (!r.is_a?(GraphNode) || wave_call?(c)) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
             out << rc
             c = rc
           end
           out
+        end
+
+        # The `unison` call behind +call+, one of the wave calls a unison
+        # given without a block waits for (`v.hz.unison(3, detune: 0.12).saw`,
+        # `.square.pwm(0.3).at(0.5)`): it takes the unison's own numbers.  Nil
+        # for any other call, an effect on a unison that plays as saws too.
+        def waiting_call(call)
+          return nil unless wave_call?(call)
+
+          call = own_call_of(call.receiver) while wave_call?(call)
+          call
+        end
+
+        # True if +call+ gave a waiting unison its wave, or set one it had.
+        def wave_call?(call)
+          r = call&.receiver
+          (r.is_a?(MB::Sound::Unison::Pending) || r.is_a?(MB::Sound::Unison::PendingChannels)) && r.wave_call?(call.name)
         end
 
         # The recorded calls of +node+: the call that made it, then its
@@ -232,6 +249,9 @@ module MB
           c = call_of(node) or return []
           own_call?(node) ? [c, *GraphNode::Recipe.config_of(node)] : [c]
         end
+
+        # The chained calls that give a Tone its width.
+        WIDTH_CALLS = %i[pwm skew pulse apulse].freeze
 
         # The Target for param +param+ of +node+ in graph +roots+ (see
         # Target), or raises Error saying why it can't be bound.  +all+ is
@@ -252,9 +272,18 @@ module MB
           # stayed fixed while the document's own calls bound: dnb_reese's
           # filter quality)
           # (a chained setter's argument: :release_curve is .curve(release: ...))
+          # (a tone's own :width is its .pwm's, the number :width_pwm names:
+          # shown apart, it was one number on two rows until a bind made
+          # them one, and a surface's page lost a param)
           arg = param
+          made = call # (the call that made the node)
+          call = made = waiting_call(call) || call unless slot_of(call, param)
           unless slot_of(call, param)
-            calls_of(node).drop(1).reverse_each do |cc|
+            setters = calls_of(node).drop(1)
+            if param == :width && node.is_a?(Tone) && (cc = setters.reverse_each.find { |c| WIDTH_CALLS.include?((c.written || c.name).to_sym) && slot_of(c, :width) })
+              param = :"width_#{cc.written || cc.name}"
+            end
+            setters.reverse_each do |cc|
               m = (cc.written || cc.name).to_s
               next unless param.to_s.end_with?("_#{m}")
               a = param.to_s.delete_suffix("_#{m}").to_sym
@@ -264,7 +293,7 @@ module MB
               break
             end
           end
-          target_of_call(roots, call, param, arg, all: all, node: call.equal?(call_of(node)) ? node : nil)
+          target_of_call(roots, call, param, arg, all: all, node: call.equal?(made) ? node : nil)
         end
 
         # The Target for argument +arg+ of recorded +call+ (named +param+;
@@ -297,7 +326,16 @@ module MB
             raise Error, "#{param} of #{method} is a count (#{value}; read once while the patch builds): shown read-only, no knob"
           end
           nth = keys_of(roots, method, all: all).index(key) or raise Error, "#{method} isn't in the track's graph"
-          Target.new(kind: :call, call_name: method, nth: nth, key: key, slot: slot, param: param, value: value, document: nil, arg: arg, mode: mode)
+          Target.new(kind: :call, call_name: method, nth: nth, key: key, slot: slot, param: param, value: value, document: nil, arg: arg, mode: mode, range: range_in_call(call, arg))
+        end
+
+        # The range another argument of +call+ gives argument +arg+, or nil:
+        # a drift starts inside its own range (`drift(range: -0.0007..0.0007,
+        # from: 0)`), so a knob of -1..1 on it kept the track from building.
+        def range_in_call(call, arg)
+          return nil unless call.name == :drift && arg == :from
+          r = call.kwargs.fetch(:range, -1.0..1.0)
+          r if r.is_a?(Range) && [r.begin, r.end].all?(Numeric) && r.begin < r.end
         end
 
         # The Target for a drum kit voice's setting (editability-1, Note 15:
@@ -526,6 +564,9 @@ module MB
           call = call_of(node) or return []
           names = positional_names(call) || []
           out = call.args.each_with_index.filter_map { |v, i| names[i] && [names[i], v] } + call.kwargs.to_a
+          # (a waiting unison's: the wave's call made its mixer)
+          w = waiting_call(call)
+          out += literals_of_call(w).reject { |n, _| out.any? { |x, _| x == n } } if w
           if (segs = segment_list(call))
             segs.each_with_index { |row, i| out << [:"t#{i + 1}_curve", row[2]] if row.is_a?(Array) && row.length > 2 }
           end
@@ -558,7 +599,7 @@ module MB
           # mixer has its spread; editability-1)
           shows = ->(n) { (n.respond_to?(:param_info) && n.param_info.key?(param)) rescue false }
           nodes(roots).each do |n|
-            if (c = calls_of(n).find { |cc| GraphNode::Recipe.key_of(cc) == key })
+            if (c = [*calls_of(n), waiting_call(call_of(n))].compact.find { |cc| GraphNode::Recipe.key_of(cc) == key })
               if node.nil? || bundled || (!shows.(node) && shows.(n))
                 node, call, bundled = n, c, false
               end
@@ -570,7 +611,12 @@ module MB
           if bundled
             return target_of_call(roots, call, param)
           end
-          return target(roots, node, param) if call.equal?(call_of(node))
+          # (`with_phase: :phase` after `unison(3, phase: 0.25)`: the number of
+          # with_phase's own has no name, and the unison's isn't meant)
+          if wave_call?(call) && !slot_of(call, param) && call.args.any? { |v| literal?(v) } && slot_of(waiting_call(call), param)
+            raise Error, "#{param} isn't an argument of #{method}(...); the unison's is unison: #{param.inspect}"
+          end
+          return target(roots, node, param) if call.equal?(call_of(node)) || call.equal?(waiting_call(call_of(node)))
           # (a chained setter's argument, named after it: .curve(release:) is
           # :release_curve; inside a graph document too, as #target finds it:
           # editability-1, tine_piano's `lfo.at(0.3)`)
@@ -773,7 +819,7 @@ module MB
         def knob_ranged(t, range = nil)
           v = t.value
           return Param.musical_knob_range(v) if range.nil? && v.is_a?(Sequence::Duration)
-          Param.for_value(t.param, v, range || kit_range(t), method: t.call_name)
+          Param.for_value(t.param, v, range || kit_range(t) || t.range, method: t.call_name)
         end
 
         # True if +knobs+ ({ name => knob }, or nil) has knob +name+ at
@@ -976,13 +1022,6 @@ module MB
         end
       end
 
-      # Binds a literal of track +name+'s patch to a new knob (see
-      # LiteralBinding; ArrangementMethods#bind is the console command),
-      # at +point+ (a LaunchPoint; the track's launch quantization by
-      # default).  +what+ is a document param's name (Symbol) or { method
-      # => param }; +nth+ which of the patch's calls of that method; +as+
-      # the knob's name; +range+ its range.  Returns the journal entry of
-      # the swap.
       # Why bind isn't needed for +what+ ({ method => param }) on track
       # +name+ when it is a designed track (a container) whose node made by
       # that method declares the param: the `turn` line that works now.
@@ -999,24 +1038,36 @@ module MB
         "#{k.name.inspect} is live already (a designed sound's parameters turn without a bind): turn #{k.name.inspect}, #{GraphNode::Knob.number(k.latest_value)}"
       end
 
-      def bind_literal(name, what, nth: 0, as: nil, range: nil, point: LaunchPoint::NONE, fade: nil)
-        tr = tracks[name] or return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect}#{track_hint}"))
+      # Binds a literal of track +name+'s patch to a new knob (see
+      # LiteralBinding; ArrangementMethods#bind is the console command),
+      # at +point+ (a LaunchPoint; the track's launch quantization by
+      # default).  +what+ is a document param's name (Symbol) or { method
+      # => param }; +nth+ which of the patch's calls of that method; +as+
+      # the knob's name; +range+ its range.  Returns the journal entry of
+      # the swap.
+      #
+      # +saved+ is a set document's line (GraphIO::Loader): the track is as
+      # its own line just made it, whatever plays, and the knob is as saved,
+      # at any value; what can't be bound raises.
+      def bind_literal(name, what, nth: 0, as: nil, range: nil, point: LaunchPoint::NONE, fade: nil, saved: false)
+        refuse = ->(e) { saved ? raise(e) : MB::Sound.live_error(e) }
+        tr = tracks[name] or return refuse.(ArgumentError.new("No track #{name.inspect}#{track_hint}"))
         # (a designed track's declared parameters are live already: the
         # turn that works now, not a rebuild; live knobs M1a)
         if (live = live_param_line(name, what, nth))
-          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{live}"))
+          return refuse.(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{live}"))
         end
         unless tr.patch?
-          return MB::Sound.live_error(LiteralBinding::Error.new("#{name} plays a graph, not a patch: nothing to rebuild (track #{name.inspect} { |clip| ... } makes one)"))
+          return refuse.(LiteralBinding::Error.new("#{name} plays a graph, not a patch: nothing to rebuild (track #{name.inspect} { |clip| ... } makes one)"))
         end
         # (a track that isn't playing binds in the graph it will play, as
         # the inspector and a control surface show it: Arrangement#idle_graph;
         # its next launch plays the bound patch, nothing starts now)
         playing = @session.playing_after_queue?(name)
-        input = (playing && @session.ui_graphs[name]) || (!playing && idle_graph(name))
+        input = saved ? idle_graph(name) : (playing && @session.ui_graphs[name]) || (!playing && idle_graph(name))
         unless input
           why = playing ? "#{name} is about to start: bind it once it plays" : "#{name}'s patch doesn't build from its clip or a test note"
-          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}: #{why}"))
+          return refuse.(LiteralBinding::Error.new("bind #{name.inspect}: #{why}"))
         end
         roots = UI::Inspect.roots(input)
         doc = LiteralBinding.document(roots)
@@ -1031,7 +1082,7 @@ module MB
             (@session.knobs[what.values.first] || (LiteralBinding.find(roots, what.keys.first.to_sym, what.values.first, nth) rescue nil).nil?)
           follow = what.values.first
           unless @session.knobs[follow]
-            return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.keys.first}: #{follow.inspect}: no knob #{follow.inspect}#{GraphIO.suggest(follow, @session.knobs.keys)} (knob #{follow.inspect}, ... makes one)"))
+            return refuse.(LiteralBinding::Error.new("bind #{name.inspect}, #{what.keys.first}: #{follow.inspect}: no knob #{follow.inspect}#{GraphIO.suggest(follow, @session.knobs.keys)} (knob #{follow.inspect}, ... makes one)"))
           end
           what = what.keys.first.to_sym
         elsif what.is_a?(Symbol) && doc && doc.params.key?(what) && reads_knob?(roots, Session::Name.param(name, what))
@@ -1045,7 +1096,7 @@ module MB
           fits = ps.select { |n| (r = doc.params[n][:range]).is_a?(Range) && Param.magnitude(r.begin).to_f <= value && value <= Param.magnitude(r.end).to_f }
           ps = fits unless fits.empty?
           line = ps.length == 1 ? "bind #{name.inspect}, #{ps.first}: #{what.inspect}" : "bind #{name.inspect}, <param>: #{what.inspect} (params: #{ps.join(', ')})"
-          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{what.inspect} is a knob, not a param of #{doc.name} (did you mean #{line}?)"))
+          return refuse.(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{what.inspect} is a knob, not a param of #{doc.name} (did you mean #{line}?)"))
         end
         t =
           begin
@@ -1057,21 +1108,23 @@ module MB
               LiteralBinding.find_document(roots, what.to_sym)
             end
           rescue LiteralBinding::Error => e
-            return MB::Sound.live_error(e)
+            return refuse.(e)
           end
 
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
+        as ||= Session::Name.param(name, t.param) if saved
         kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: LiteralBinding.other_knobs(@session, tr)).first)).to_sym
-        default = LiteralBinding.knob_ranged(t, range)
         k = @session.knobs[kname]
-        if k && !follow && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
-          return MB::Sound.live_error(LiteralBinding::Error.new("knob #{kname.inspect} is at #{k.value}, not #{name}'s #{t.param} (#{Param.literal(default.default)}): give as: another name"))
+        range ||= k.spec.param.range if saved && k && !follow # (its line's: a range the bind gave, or one widened since)
+        default = LiteralBinding.knob_ranged(t, range)
+        if k && !follow && !saved && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
+          return refuse.(LiteralBinding::Error.new("knob #{kname.inspect} is at #{k.value}, not #{name}'s #{t.param} (#{Param.literal(default.default)}): give as: another name"))
         end
 
         # A test build with a stand-in knob first: the patch must build and
         # read the knob, else nothing changes
         t = bind_probe(name, tr, t, kname, default)
-        return MB::Sound.live_error(t) if t.is_a?(Exception)
+        return refuse.(t) if t.is_a?(Exception)
         # (a call inside a graph document: `preset` adopted the stand-in
         # knob into the session while the test built, so it is the knob;
         # ux-notes-1, the init voice's filter env)
@@ -1090,7 +1143,7 @@ module MB
           entry = rebuild_track(tr, point, fade, carry: true) if playing
           @session.note_undo_extra(self, before, undo_state)
         }
-        @session.container_track(name)&.panel_scan
+        @session.container_track(name)&.then { |c| c.panel_scan; c.take_in! }
         return entry && @session.journal[entry.seq] if playing
 
         "bind #{name.inspect}: #{t.param} is knob #{kname.inspect} (#{name} isn't playing: its next launch plays it)"

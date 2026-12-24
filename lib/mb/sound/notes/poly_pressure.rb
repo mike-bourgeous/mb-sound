@@ -16,6 +16,8 @@ module MB
       # jump starts its value at once (no glide from the previous note's
       # pressure).
       class PolyPressure < NoteNode
+        declare_smooth
+
         def initialize(stream, notes: nil, sample_rate: 48000, smooth: nil)
           super(stream, notes: notes, sample_rate: sample_rate)
           smooth_with(smooth, :control)

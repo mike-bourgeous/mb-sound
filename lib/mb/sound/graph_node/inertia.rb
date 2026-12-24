@@ -38,6 +38,14 @@ module MB
         # move to a rebuilt node: #carry_adopt)
         node_traits memory: :short, carry: :adopt
 
+        # Declared parameters (live knobs M5; GraphNode::Declared).
+        include Declared
+        param :rate, -> { (0.0001..1.0).at(0.02) }, role: :tone, curve: :exp, clamp: false, place: 0, description: 'Most its speed may change in a substep',
+          write: ->(n) { @rate = n.is_a?(Knob::Reader) ? n : n.get_sampler; check_rate(@rate) }
+        option :mode, %i[musical hardware], role: :tone, tier: :swap, description: 'Each channel by itself, or the two in turn', read: -> { @first ? :hardware : :musical }
+        exempt :substeps, 'how many steps a sample runs: another count is another rate'
+        exempt :first, :lag, 'the wiring of mode: :hardware'
+
         # The rate (a Numeric or a node).
         attr_reader :rate
 
@@ -155,7 +163,7 @@ module MB
           fs = first&.to_a
           rs = rate.is_a?(Numo::NArray) ? Numo::SFloat.cast(rate).to_a : nil
           r0 = rs ? nil : rate.to_f
-          y, v, prev = state.to_a
+          y, v, prev = Finite.state!(state.to_a)
           last = (substeps - 1).to_f
           ys = Array.new(n)
           n.times do |i|

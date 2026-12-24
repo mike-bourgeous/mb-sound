@@ -11,6 +11,7 @@ require_relative 'session/changes'
 require_relative 'session/fades'
 require_relative 'session/undo' # (before the modules registering undo subjects)
 require_relative 'session/strip'
+require_relative 'session/bad_numbers'
 require_relative 'session/holds'
 require_relative 'session/faders'
 require_relative 'session/handover'
@@ -23,7 +24,15 @@ require_relative 'session/clip_swaps'
 require_relative 'session/scheduler'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
+require_relative 'session/knob_walk'
+require_relative 'session/sounds'
 require_relative 'session/containers'
+require_relative 'session/routes'
+require_relative 'session/voice_lanes'
+require_relative 'session/shared_lane'
+require_relative 'session/old_names'
+require_relative 'session/player_words'
+require_relative 'session/copies'
 require_relative 'session/container_printer'
 require_relative 'session/wire_text'
 require_relative 'session/cable_rows'
@@ -34,6 +43,7 @@ require_relative 'session/decisions'
 require_relative 'session/key_changes'
 require_relative 'session/tempo_changes'
 require_relative 'session/midi_in'
+require_relative 'session/track_keys'
 require_relative 'session/controller_layer'
 require_relative 'session/per_session'
 require_relative 'session/device_wires'
@@ -46,6 +56,9 @@ require_relative 'session/reconnect'
 require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
+require_relative 'session/rows'
+require_relative 'session/links'
+require_relative 'session/bus_removal'
 require_relative 'session/buses'
 require_relative 'session/racks'
 require_relative 'session/slots'
@@ -100,10 +113,13 @@ module MB
       include Undo
       include Master
       include Tails
+      include BadNumbers
       include ClipSwaps
       include Seeks
       include GraphView
       include Knobs
+      include KnobWalk
+      include Sounds
       include Containers
       include SoundEdits
       include Clocks
@@ -112,6 +128,7 @@ module MB
       include KeyChanges
       include TempoChanges
       include MidiIn
+      include TrackKeys
       include ControllerLayer
       include MidiOuts
       include AudioRecording
@@ -125,6 +142,9 @@ module MB
       include UIFeed
       include AudioStatsHooks
       include Warming
+      include Rows
+      include Links
+      include BusRemoval
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
       include SetClear
@@ -163,10 +183,12 @@ module MB
         :carried, # ([start, launch] of the player a carrying rebuild replaced, and the transport's seek generation where it landed; see #render_player)
         :handed, # (true for a player whose state a carrying rebuild took: it stops on the swap frame; see #remove_now)
         :clip, # (the clip a track's patch was built for, or nil; see #built_clip)
+        :container, # (the sound a track's graph was built with, whose knobs it reads; nil for others; see Sounds)
         :ends_after, # (nodes whose ending starts its quiet ring-out; Tails#end_after)
         :ends_tail, # (that ring-out's cap in seconds, nil for Master::MAX_TAIL_SECONDS; Tails#end_after)
         :pause_level, :pause_ramp, # (the strip's pause level and its Fades::Ramp while the transport pauses; nil for 1; TransportPause)
         :pause_whole, # (true while it holds as a whole: not rendered once faded; TransportPause)
+        :bad_warned, # (true once its bad numbers were reported; BadNumbers)
         keyword_init: true
       ) do
         # True unless this player is being replaced or stopped.
@@ -416,6 +438,10 @@ module MB
           "or .matrix(rows) (#{@channels} row#{'s' unless @channels == 1} of #{count} gains)"
       end
 
+      # True if errors in what plays are raised (specs, offline renders)
+      # rather than reported (+raise_errors:+).
+      def raise_errors? = @raise_errors
+
       # Creates a session.  If +:output+ is nil, a new (unshared) output from
       # MB::Sound.output is opened when the first graph is added.
       #
@@ -493,12 +519,14 @@ module MB
         init_undo
         init_knobs
         init_containers
+        init_sounds
         init_clocks
         @smoothed_gestures = Gestures::Smoothed.new
         @replayed_gestures = nil
         init_decisions
         init_key_changes
         init_midi_in
+        init_track_keys
         init_controller_layer
         init_audio_recording
         init_monitor(monitor.nil? ? realtime : monitor)
@@ -507,7 +535,7 @@ module MB
         init_cue(cue_output)
         init_warming
         init_slots
-        @names = Names.new
+        @names = Names.new(self)
         @metadata = Meta::Store.new
         @racks = Racks.new(self)
         @arrangement = nil
@@ -598,10 +626,29 @@ module MB
       # progress.
       CARRIED_CUT_FIELDS = (CARRIED_PLAYER_FIELDS + %i[gain ramp]).freeze
 
-      # The clip the current graph named +name+ was built for (Session#add's
-      # +:clip+, a track's patch's; nil if none was given): a carrying
-      # rebuild builds for it again (Arrangement#start_track).
+      # The change of the running command that starts +name+ (its last), or
+      # nil.
+      def last_start(name)
+        Session.context&.command&.changes&.reverse_each&.find { |c| c.subject == name && c.kind == :bg }
+      end
+
+      # When the graph heard as +name+ stops by a queued stop (whole notes),
+      # or nil: until then it is what a hand turns, though nothing plays the
+      # name after it.
+      def stopping_at(name)
+        @render_lock.synchronize { @changes.find { |x| x.kind == :stop && x.subject == name }&.time }
+      end
+
+      # The clip the graph a rebuild of +name+ carries from was built for
+      # (Session#add's +:clip+, a track's patch's; nil if none was given): a
+      # carrying rebuild builds for it again (Arrangement#start_track).  That
+      # is the last one queued to start (after a kit, an instrument's line
+      # twice in a bar built the instrument for the kit's beat, and raised),
+      # else the one playing.
       def built_clip(name)
+        waiting = @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && c.kind == :bg && c.graph } }
+        return waiting.clip if waiting
+
         @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.clip }
       end
 
@@ -621,7 +668,7 @@ module MB
         @render_lock.synchronize {
           playing = @mutex.synchronize { @players.each_value.any? { |p| p.name == name && p.current? } }
           @changes.each do |c|
-            next unless c.subject == name
+            next if c.subject != name || c.keeps
             # (a carrying rebuild starts nothing: it only replaces a playing
             # graph, or is dropped)
             playing = true if START_KINDS.include?(c.kind) && c.kind != :restore && !c.split
@@ -657,7 +704,7 @@ module MB
             @players.each_value { |p| after[p.name][0] = p.input if p.current? && wanted.key?(p.name) }
           }
           @changes.each do |c|
-            next unless wanted.key?(c.subject)
+            next if !wanted.key?(c.subject) || c.keeps
             entry = after[c.subject]
             if c.kind == :stop
               entry[0] = nil
@@ -744,11 +791,14 @@ module MB
       # its main out feeds, and its sends (bus name => level; +:pre_send+
       # and +:pre_mute_send+ pre-fader and pre-mute).
       #
+      # +:container+ is the sound the graph was built with (a track's; its
+      # Session::Container): whose knobs it reads (see Sounds).
+      #
       # +:warm+ is a Proc that builds a copy of the graph (a track's patch
       # again), for warming its code before it lands (see Warming; without
       # it, a copy is loaded from the graph's recipe).
       def add(sound, at: nil, on: nil, in: nil, name: nil, fade: nil, description: nil, start_time: nil, to: :keep, send: nil, pre_send: nil, pre_mute_send: nil, warm: nil, carry: false, clip: nil, spill: false,
-              full_now: nil)
+              full_now: nil, container: nil, keep: false)
         raise IOError, 'Session is closed' if @closed
         point = LaunchPoint.of(binding) or return nil
         raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.nil? || name.is_a?(Symbol) || name.is_a?(Integer)
@@ -779,9 +829,12 @@ module MB
         # leave sources alone), only when a knob joins one the session has
         # (#adopt_knobs: then walked again).
         found = graph_nodes(nodes)
-        joined = adopt_knobs(nodes, player: name, found: found) # graph documents' knobs and rack knobs join the Session (see Knobs#adopt_knobs)
+        news = {}.compare_by_identity
+        joined = adopt_knobs(nodes, player: name, found: found) { |k| news[k] = true } # graph documents' knobs and rack knobs join the Session (see Knobs#adopt_knobs)
         adopt_slots(found, player: name) # rack slots' names (see Slots#adopt_slots)
         found = graph_nodes(nodes) if knobs_redirected?(joined, found)
+        read_by_name(found, container ? container.name : name) # (knobs of other tracks' sounds)
+        wire_joined_voices(container, found, news)
         note_file_readers(found)
         adopt_clocks(playable.nodes) # graph documents' clocks too (see Clocks#adopt_clocks)
         input = MB::Sound::GraphNodeInput.new(nodes)
@@ -799,6 +852,8 @@ module MB
         # Its code compiled here rather than where it lands, or in the
         # background, the change held until it is done (see Warming)
         hold = warm_graph(name, nodes, warm, warm_time(point, start_time), background: warm_hold_for_add, found: found, carry: carry && !name.nil?) || group_hold_for_add
+
+        return keep_new(name, input, description, timeline_nodes, nodes, found, clip, container) if keep
 
         default = @players.empty? && !queued_start? ? :now : :bar # (launch_time's :auto, kept for a held change's re-time)
         time = start_time ? start_time.to_r : launch_time(point, timeline_nodes, default: default)
@@ -826,7 +881,7 @@ module MB
           follows = @render_lock.synchronize {
             pending = nil
             loop do
-              pending = @changes.reverse_each.find { |c| c.subject == name && START_KINDS.include?(c.kind) }
+              pending = @changes.reverse_each.find { |c| c.subject == name && START_KINDS.include?(c.kind) && !c.keeps }
               break unless pending&.kind == :bg && pending.split && pending.time >= time
 
               cancel_changes(pending)
@@ -835,7 +890,7 @@ module MB
             pending&.kind == :bg && pending.graph ? pending : nil
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes) if follows || old
+          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
@@ -856,15 +911,26 @@ module MB
 
           # Routing, readers of buses and players, and spies for readers of
           # named nodes in this graph (see Buses)
-          route(name, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send) unless to == :keep && send.nil? && pre_send.nil? && pre_mute_send.nil?
+          routing = begin
+            plan_route(name, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send) unless to == :keep && send.nil? && pre_send.nil? && pre_mute_send.nil?
+          rescue Buses::RouteLoop => e
+            MB::Sound.live_error(ArgumentError.new(e.message))
+            nil
+          end
+          # (nobody hears the name yet: in place before it starts; else with
+          # the new sound, after its change)
+          routing = (apply_route(routing); nil) if routing && !route_heard?(name)
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
 
           c = change(:bg, name, time, data: { description: description, fade: fade }, starts: timeline_nodes, graph: input, split: !carried.nil?, spill: spill, hold: hold,
                      follows: follows) { |t|
             add_now(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: t, fade: fade, explicit_fade: explicit_fade,
-                    carry: carried, clip: clip, spill: spill)
+                    carry: carried, clip: clip, spill: spill, container: container)
           }
+          c.clip = clip
+          c.container = container
+          container&.had_start = true
           if carried # (see Undo#revert_step)
             c.carries = carried.old_input
             # (queued: what plays now, or the graph the start it follows plays)
@@ -872,6 +938,7 @@ module MB
           end
           hold&.hold(c, -> { start_time ? @transport.position : launch_time(point, timeline_nodes, default: default) })
           end_cue_at_start(name, time) unless carried # (see Cue; a rebuild of the name isn't a launch: its cue plays on)
+          apply_route(routing, time: c.time, after: c) if routing
         }
 
         if @realtime
@@ -879,6 +946,25 @@ module MB
           start_thread
         end
         name
+      end
+
+      # Keeps a graph #add prepared as a stopped player named +name+, which
+      # #resume starts (Arrangement::OneSynth#ready: a synth that waits for
+      # the keys).  Nothing the player hears or undoes; dropped where
+      # something plays or is kept under the name.
+      private def keep_new(name, input, description, timeline_nodes, nodes, found, clip, container)
+        @render_lock.synchronize {
+          bind_bus_taps(nodes, name, found: found) or return nil
+          attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
+          @mutex.synchronize {
+            old = @stopped[name]
+            next nil if (old && !waits_for_keys?(old)) || @players.each_value.any? { |p| p.name == name }
+            @stopped.delete(name) # (the last is the newest: #forget_rests)
+            @stopped[name] = Player.new(serial: 0, name: name, input: input, description: description, start: 0r, launch: 0r, timeline_nodes: timeline_nodes,
+                                        started: false, keep: true, clip: clip, container: container)
+            name
+          }
+        }
       end
 
       # Removes the players with the given names (all players if no names are
@@ -897,7 +983,8 @@ module MB
       # sending notes at the stop time and the graph keeps playing until it
       # is silent (+fade+ is then ignored; graphs without clips fade out
       # over Tails::RING_DRONE_FADE bars).
-      def remove(*names, fade: nil, time: nil, ring: false)
+      # (+keys+ with +ring+: keys down on a track's synth play on until let go.)
+      def remove(*names, fade: nil, time: nil, ring: false, keys: false)
         fade = ring ? nil : (fade.nil? ? @fade_out : bars_or_nil(fade))
         time = time&.to_r
         # (a stop for a time the timeline has reached, e.g. a scheduled
@@ -927,7 +1014,7 @@ module MB
 
             if playing || (time && !waiting.empty?)
               data = ring ? { ring: true } : { fade: fade }
-              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring) }
+              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring, keys: keys) }
             end
 
             playing || !waiting.empty?
@@ -972,7 +1059,7 @@ module MB
 
         @render_lock.synchronize {
           p = @mutex.synchronize {
-            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) }.last
+            name ||= @stopped.keys.reject { |n| disarmed_monitor?(n) || hidden_rest?(n, @stopped[n]) }.last
             p = @stopped[name] || ringing_player(name) || fading_player(name)
             next nil if p.nil? || @players.each_value.any? { |o| o.name == name && o.current? }
             p
@@ -980,7 +1067,7 @@ module MB
           if p.nil? && name && (failed = @mutex.synchronize { @failed_players[name] }) && !playing_after_queue?(name)
             next MB::Sound.live_error(ArgumentError.new("#{name.inspect} stopped with an error (#{failed}), so there is nothing to resume#{failed_hint(name).sub(/; it can't resume\)\z/, ')')}"))
           end
-          next nil if p.nil? || @changes.any? { |c| c.subject == name && START_KINDS.include?(c.kind) }
+          next nil if p.nil? || @changes.any? { |c| c.subject == name && START_KINDS.include?(c.kind) && !c.keeps }
 
           time = start_time ? start_time.to_r : launch_time(point, p.timeline_nodes)
           change(:resume, name, time, data: { fade: fade }, starts: p.timeline_nodes) { |t| resume_now(name, start: t, fade: fade) }
@@ -1011,7 +1098,7 @@ module MB
       # Returns a Hash from name to description of stopped graphs that can be
       # resumed (see #resume), most recently stopped last.
       def stopped
-        @mutex.synchronize { @stopped.transform_values(&:description) }
+        @mutex.synchronize { @stopped.reject { |n, p| hidden_rest?(n, p) }.transform_values(&:description) }
       end
 
       # Discards the named stopped graphs (all of them if no names are
@@ -1646,14 +1733,19 @@ module MB
         # closing in this span needs its events) and graphs read it
         pump_midi(@frame, count, from, per_sample)
 
+        end_phrase_at_note if @phrase_watch
+
         # Changes landing in this span, after scheduled blocks (which may
         # queue some for it)
         commit_due(from, to, per_sample)
+        # (what the keys play on each track, wherever they were aimed)
+        follow_keys(@frame, count)
 
         # Controllers move their bound knobs on their frames (one binding
         # an event: ControllerLayer), after changes (a learn landing here
         # takes this span's controls)
-        dispatch_controls(@frame, count) unless @knobs.empty?
+        no_knobs = no_knobs?
+        dispatch_controls(@frame, count) unless no_knobs
 
         # (a reused copy, taken under the lock: every span; dropouts-2)
         players = (@span_player_list ||= [])
@@ -1666,7 +1758,7 @@ module MB
         catch_up_waiting(players)
 
         # Knobs move before anything reads them (see Knobs)
-        advance_knobs(@frame, count) unless @knobs.empty?
+        advance_knobs(@frame, count) unless no_knobs
         # Clocks: tempo points and variable-speed cells (see Clocks)
         begin_clock_span(count, per_sample)
 
@@ -1745,7 +1837,7 @@ module MB
         # (knobs hold for plans' C reads only while this span renders: a
         # copy read between spans, the render pane's, reads them in Ruby;
         # Knob#plan_param_state)
-        end_knob_spans unless @knobs.empty?
+        end_knob_spans
         Thread.current[:mb_sound_span] = old_span
         Thread.current[:mb_sound_plan_deferral] = old_deferral
       end
@@ -1890,7 +1982,7 @@ module MB
 
       # Starts a graph built by #add at timeline position +start+, handing
       # over from the graph it replaces (applied by the change queue).
-      def add_now(name:, input:, description:, timeline_nodes:, start:, fade:, explicit_fade:, carry: nil, clip: nil, spill: false)
+      def add_now(name:, input:, description:, timeline_nodes:, start:, fade:, explicit_fade:, carry: nil, clip: nil, spill: false, container: nil)
         @mutex.synchronize {
           # (a carrying rebuild's player that hasn't played yet stands in for
           # the one it replaced, which stopped on its frame: it is replaced
@@ -1933,20 +2025,21 @@ module MB
           carried_from = carry && @players.each_value.find { |p| p.name == name && p.current? && p.heard? && !p.asleep && p.input.equal?(carry.old_input) }
           spiller = nil
           if carried_from
+            carry = carry.landed # (which voices go on: Carry::Voices)
             # (spill-over only where something can't carry: an unfit pair or
             # a kind that starts fresh; voices that changed alone crossfade)
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
               voices = carry.matched == carry.stateful
-              Carry.apply(carry, give_back: voices)
+              broke = carry_apply(name, carry, give_back: voices)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
-              fade = voices ? nil : choke_bars
+              fade = voices && !broke ? nil : choke_bars
             else
-              Carry.apply(carry)
+              broke = carry_apply(name, carry)
               carried_from.handed = true
               # (else the declick crossfade: the nodes that start fresh)
-              fade = carry.full? ? nil : declick_bars
+              fade = carry.full? && !broke ? nil : declick_bars
             end
             @last_carry = carry
           elsif carry
@@ -1975,7 +2068,7 @@ module MB
           end
 
           np = start_player(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: start, fade: fade, after: after,
-                            carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip)
+                            carried: carried_from && [carried_from.start, carried_from.launch, @transport.generation].freeze, clip: clip, container: container)
           if carried_from && (q = @players[@next_serial]) && q.name == name
             # (a carried player goes on as the old one: from its start and
             # launch, so a seek back before the swap doesn't leave it
@@ -2051,7 +2144,7 @@ module MB
 
       # Stops (or starts fading out) the players named +name+ at +time+, or
       # now if +time+ is nil or has passed (applied by the change queue).
-      def remove_now(name, fade:, time:, ring: false)
+      def remove_now(name, fade:, time:, ring: false, keys: false)
         time = nil if time && time <= @transport.position
 
         @mutex.synchronize {
@@ -2070,7 +2163,7 @@ module MB
             if ring && p.ring
               # Already ringing out
             elsif ring && p.current? && (p.heard? || (time && p.start < time))
-              unless start_ringing(p, time || @transport.position)
+              unless start_ringing(p, time || @transport.position, keys: keys)
                 stop = time || @transport.position
                 p.stop_at = MB::M.min(p.stop_at || stop, stop)
                 p.fade_out = RING_DRONE_FADE
@@ -2125,7 +2218,8 @@ module MB
             description: p.description,
             timeline_nodes: p.timeline_nodes,
             start: start,
-            fade: fade
+            fade: fade,
+            container: p.container
           )
         }
       end
@@ -2170,7 +2264,7 @@ module MB
 
       # Creates and registers a Player.  Called with @mutex held.  Returns
       # the name.
-      def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil)
+      def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil, container: nil)
         start_player_spies(name, input) # (readers' spies; see Buses)
         @failed_players.delete(name)
         @next_serial += 1
@@ -2195,7 +2289,8 @@ module MB
           ring: nil,
           cue: initial_cue_levels(name), # (see Cue)
           carried: carried,
-          clip: clip
+          clip: clip,
+          container: container
         )
         @midi_export&.player_started(@players[@next_serial])
 
@@ -2258,6 +2353,7 @@ module MB
           keep_stopped(p) if keep
           @order.delete(p.name) unless @players.each_value.any? { |o| o.name == p.name }
         }
+        sounds_changed! if p.container
       end
 
       # Converts something playable into an Array of GraphNodes, one per
@@ -2456,7 +2552,7 @@ module MB
         # from the frame it is switched on (for one launched from CUE, the
         # frame its MAIN share ramps in: Cue#cue_main_from)
         pm = nil
-        if @routed_span && (pm_route = route_of(p.name)) && pm_route.pre
+        if @routed_span && (pm_route = route_of(p.name)) && pm_route.taps?
           pm = pre_mute_from(pm_route, offset, frames)
           pm = cue_main_from(p, base, pm, offset + frames) if pm && p.cue
           if pm && (read_from.nil? || pm < read_from)
@@ -2594,6 +2690,7 @@ module MB
             retire(p, at: base + offset)
             return
           end
+          data = finite_data(data, p)
 
           # A ringing tail stops on the sample where it has been quiet long
           # enough, or fades out once it has rung too long
@@ -2632,7 +2729,7 @@ module MB
           # The strip's pre-fader and pre-mute tap points, for a route with
           # such sends (Faders#pre_fader_levels; +ramp+ is the post-fader one)
           pre = pre_mute = nil
-          if routed && route_of(p.name)&.pre
+          if routed && route_of(p.name)&.taps?
             pre = pre_fader_levels(fade, strip, main)
             pre_mute = pre_fader_levels(fade, nil, main)
           end
@@ -2693,6 +2790,22 @@ module MB
         retire(p)
         raise if @raise_errors
         player_failed(p, e)
+      end
+
+      # Carries Carry::Plan +carry+ into player +name+'s rebuilt graph
+      # (Carry.apply).  A node whose state won't go over is reported (once a
+      # landing; raised with raise_errors:), and the sound goes on: true then,
+      # so the two graphs crossfade rather than cut.
+      def carry_apply(name, carry, **options)
+        errors = []
+        Carry.apply(carry, **options, failed: @raise_errors ? nil : ->(e, node, fresh) { errors << [e, node, fresh] })
+        return false if errors.empty?
+
+        e, node, fresh = errors[0]
+        more = errors.length > 1 ? " (and #{errors.length - 1} more)" : ''
+        warn "Player #{name.inspect}: #{node}#{more} #{fresh ? 'started fresh, as its state' : 'may have lost its place, as its state'} didn't carry over: " \
+             "#{e.class}: #{e.message}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
+        true
       end
 
       # Says that player +p+ stopped with error +e+, how to play it again,
@@ -2887,8 +3000,12 @@ module MB
 
         # Stop the thread and close the output cleanly at exit (held
         # weakly: an at_exit block would keep this Session and every graph
-        # it played alive until exit)
+        # it played alive until exit), this one first: an output that replaced
+        # the first (`latency :low`) closed while the thread still wrote, which
+        # printed "Background session stopped with an error: IOError: This
+        # output is closed" at the maintainer's exit (2026-12-23)
         ExitClose.register(self)
+        ExitClose.close_after(@output, self)
       end
 
       # The bar number (counting from 1) of a timeline position.

@@ -12,8 +12,15 @@ module MB
       #   an older held note when the newest is released, always glide.
       # - With +legato: false+ (default, "always" portamento), every note
       #   after the first glides from the previous pitch, even after a gap.
-      #   With +legato: true+ only legato notes glide (a note-on marked
-      #   MIDI::Event#legato? counts, as an allocator's mono lane sends).
+      #   With +legato: true+ (or +:overlap+) only legato notes glide: one
+      #   that overlaps the last, or is marked MIDI::Event#legato?, as an
+      #   allocator's mono lane sends it.
+      #   With +legato: :touching+ so does a note that starts on the sample
+      #   the last one ended, whichever event comes first, as notes written
+      #   end to end do (the maintainer, 2026-12-24: "I'd make it an option
+      #   per patch, or maybe even per oscillator").  Its envelopes start
+      #   again as before.  On a polyphonic Synth's lane touching notes don't
+      #   count: the last note there was another voice of the chord.
       # - A :glide event (MIDI::Event.glide, sent by an allocator to idle
       #   lanes for polyphonic glide) or CC 84 (portamento control) makes
       #   the next note-on glide from its note, legato or not.  It never
@@ -74,8 +81,21 @@ module MB
         # The glide time as given (seconds, a node, or :gm).
         attr_reader :time
 
-        # True if only legato notes glide (see the class description).
+        # Which notes glide: false every one, :touching those that overlap or
+        # touch the last, true those that overlap it (see the class
+        # description).
         attr_reader :legato
+
+        # +value+ of +legato:+ as #legato has it (:overlap is true).  Raises
+        # ArgumentError for another.
+        def self.legato(value)
+          case value
+          when nil, false then false
+          when true, :overlap then true
+          when :touching then :touching
+          else raise ArgumentError, "Glide legato: is false (every note glides), :touching, or true (only overlapping notes); got #{value.inspect}"
+          end
+        end
 
         # The start pitch as given (see the class description), or nil.
         attr_reader :from
@@ -112,6 +132,14 @@ module MB
             @time_held = nil
             @time_node = n.get_sampler
           }
+        param :overshoot, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'How far past the note a glide goes before it settles',
+          read: -> { @curve.nil? ? @overshoot : nil }, write: ->(v) { @overshoot = v.to_f; @overshoot_k = Glide.overshoot_k(@overshoot) }
+        option :legato, [false, true, :touching], role: :time, tier: :note, description: 'Which notes glide: false every one, :touching those that touch or overlap the last, true only those that overlap it', write: ->(v) { @legato = v }
+        # (a curve's tables are built for its size and wiggles)
+        option :shape, -> { MB::Sound::Curve::NAMES.keys }, role: :shape, tier: :swap, description: 'The curve a glide follows', read: -> { nil }
+        exempt :cycles, "goes with the shape's tables: a swap once shape is"
+        exempt :from, 'where the first note comes from: used up by it'
+        exempt :resume, :marks, 'how the library wires it, not a setting'
 
         def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, resume: false, notes: nil, sample_rate: 48000, marks: false)
           super(stream, notes: notes, sample_rate: sample_rate, marks: marks)
@@ -144,7 +172,8 @@ module MB
           end
 
           @time = time
-          @legato = !!legato
+          @legato = Glide.legato(legato)
+          @ended_at = nil # (when the last note ended with none held)
           @gm = time == :gm
           @lengths = time == :length
           @hint_seconds = nil
@@ -315,7 +344,7 @@ module MB
 
         def note_on(event)
           target = marked_number(event)
-          legato = @stack.length > 1 || event.legato?
+          legato = @stack.length > 1 || event.legato? || (@legato == :touching && touches?(event) && !chord_lane?)
           from = @from_note
           @from_note = nil
           if @from_offset
@@ -336,6 +365,17 @@ module MB
           next_curve
           glide_to(target, start, glide)
         end
+
+        def note_off(event)
+          @ended_at = @stack.held? ? nil : event.time
+        end
+
+        # True if note-on +event+ is on the sample where the last note ended.
+        # (An end after it on the same sample is an overlap already.)
+        def touches?(event) = !@ended_at.nil? && ((event.time - @ended_at) * @sample_rate).abs < 1
+
+        # True on a lane of a polyphonic Synth.
+        def chord_lane? = @stream.respond_to?(:allocator) && !@stream.allocator.mono?
 
         def uncovered(entry)
           glide_to(marked_number(entry), current, enabled?)

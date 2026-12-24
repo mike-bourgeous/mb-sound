@@ -132,9 +132,30 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
     end
   end
 
+  # (heard by accident until m7-voices-1, where the bind and the turn landed
+  # on one frame and struck the notes again)
+  it "marks the start phase of a unison's oscillators, which start at random ones" do
+    built = ->(phase, start) {
+      MB::Sound.seed(3)
+      u = MB::Sound::C2.unison(3, phase: start, seed: 1) { |p| p.ramp.with_phase(phase) }.mono
+      SpecBuffers.join(Array.new(3) { u.sample(800).dup })
+    }
+    expect(built.(0.3, :random)).to eq(built.(0, :random))
+    expect(built.(0.3, 0)).not_to eq(built.(0, 0))
+
+    s = fresh(':dnb_reese')
+    g = ui::Inspect::Gatherer.new
+    rows = g.call(s, { track: :bass }).shown.map { |i| g.call(s, { track: :bass, node: i }).nodes[i] }
+    saw = rows.find { |n| n.binds[:phase] && n.label.to_s.include?('saw') }
+    expect(saw.masked[:phase]).to eq('each note starts at a random phase, whatever this says')
+  ensure
+    s&.close
+  end
+
   it 'unmarks the glide when the clip slides, and the filter env release when the amp env releases slowly' do
     clip = MB::Sound.seq(MB::Sound::E1, MB::Sound::G1).n8.loop
     expect(ui::Inspect.legato_notes?(clip.legato(0.5))).to eq(false)
+    expect([ui::Inspect.legato_notes?(clip), ui::Inspect.legato_notes?(clip, touch: false)]).to eq([true, false])
     expect(ui::Inspect.legato_notes?(clip.legato(1.2))).to eq(true)
     expect(ui::Inspect.legato_notes?(Object.new)).to eq(true) # (can't tell: not marked)
     s = fresh('L.inst.acid')

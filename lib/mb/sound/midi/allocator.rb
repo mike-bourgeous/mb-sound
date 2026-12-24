@@ -411,6 +411,10 @@ module MB
         # The number of spare lanes in use (see #spares=).
         attr_reader :spares
 
+        # Lanes that take no notes until #open_reserve (a track's synth has
+        # them for its keys: Session::Hands).
+        attr_reader :reserve
+
         # The largest #spares allowed (the spares given to the constructor).
         attr_reader :max_spares
 
@@ -426,12 +430,25 @@ module MB
         # The mono mode note priority.
         attr_reader :priority
 
+        # Changes a rule between notes, for the next one: held and sounding
+        # notes stay where they are.
+        attr_writer :priority, :legato, :same_key
+
+        def glide_mode=(mode)
+          mode = nil if mode == :off || mode == false
+          raise ArgumentError, "Unknown glide mode #{mode.inspect} (use #{GLIDE_MODES} or :off)" unless GLIDE_MODES.include?(mode)
+          @glide_mode = mode
+        end
+
         # The polyphonic glide mode (:last, :voice, or nil).
         attr_reader :glide_mode
 
         # The mono mode legato mode (:overlap or :touching; see the class
         # description).
         attr_reader :legato
+
+        # How a note on a key that is down plays (SAME_KEY_MODES).
+        attr_reader :same_key
 
         # The same-note retrigger mode (:reuse, :louder, or :new_voice).
         attr_reader :retrigger
@@ -456,7 +473,7 @@ module MB
         # counts as free.
         def initialize(
           stream, voices: 8, spares: 2, steal: DEFAULT_STEAL, protect: nil, mono: nil, priority: :last,
-          glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, choke_time: Envelope::CHOKE_TIME
+          glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, choke_time: Envelope::CHOKE_TIME, reserve: 0
         )
           unless voices.is_a?(Integer) && voices >= 1
             raise ArgumentError, "Voices must be a positive Integer (got #{voices.inspect})"
@@ -477,11 +494,7 @@ module MB
             raise ArgumentError, "Unknown note priority #{priority.inspect} (use #{PRIORITIES})"
           end
 
-          glide_mode = nil if glide_mode == :off || glide_mode == false
-          unless GLIDE_MODES.include?(glide_mode)
-            raise ArgumentError, "Unknown glide mode #{glide_mode.inspect} (use #{GLIDE_MODES} or :off)"
-          end
-          @glide_mode = glide_mode
+          self.glide_mode = glide_mode
 
           unless RETRIGGER_MODES.include?(retrigger)
             raise ArgumentError, "Unknown retrigger mode #{retrigger.inspect} (use #{RETRIGGER_MODES})"
@@ -495,6 +508,8 @@ module MB
           @voices = voices
           @spares = spares
           @max_spares = spares
+          @reserve = @mono ? 0 : reserve
+          @reserve_from = nil # (the stream time #open_reserve was given)
           @priority = priority
           unless LEGATO_MODES.include?(legato)
             raise ArgumentError, "Unknown legato mode #{legato.inspect} (use #{LEGATO_MODES})"
@@ -517,7 +532,7 @@ module MB
           @position = @input.cursor
           @read_to = @position
 
-          lane_count = voices + spares
+          lane_count = voices + spares + @reserve
           @voice_states = Array.new(lane_count) { |idx| LaneState.new(idx) }
           @lanes = Array.new(lane_count) { |idx| Lane.new(self, idx) }
           @lane_sources = @lanes.map(&:source)
@@ -566,6 +581,14 @@ module MB
           @spares = count
         end
 
+        # Brings the #reserve lanes in as more #voices, for the notes from
+        # stream time +time+ on (nil: from the next one).
+        def open_reserve(time = nil)
+          return if @reserve == 0
+          @reserve_from = time || @read_to
+          self
+        end
+
         # Adds choke groups (see the class description): +map+ answers
         # #groups(note, velocity) (the groups a note-on starts) and
         # #choked_by(note, velocity) (the groups that cut a note), both
@@ -591,6 +614,10 @@ module MB
         def lane_state(index)
           @voice_states[index]
         end
+
+        # True if lane +index+'s sound has ended, by its idle check (false if
+        # it can't be told: it has none, or events it hasn't read yet).
+        def lane_idle?(index) = idle?(@voice_states[index])
 
         # The number of active lanes (sounding or released) as of the last
         # event read.
@@ -759,6 +786,11 @@ module MB
         end
 
         def note_on(e)
+          if @reserve_from && e.time >= @reserve_from
+            @reserve_from = nil
+            @voices += @reserve
+            @reserve = 0
+          end
           key = [e.channel, e.note]
           refresh(e.time)
           choke_groups(e) if @chokes

@@ -126,7 +126,7 @@ enum rev_param {
 	P_SHIMMER_RATIO, // shimmer pitch ratio (2 = an octave up)
 	P_FREEZE, // freeze (0..1)
 	P_SIZE, // delay scale for the FDN lines (1 = as built)
-	P_CRUSH, // bit depth in the loop (<= 0 off)
+	P_CRUSH, // bit depth in the loop (<= 0 off; below 1, see CRUSH_OFF_BITS)
 	P_DUCK, // wet reduction in dB while the input is above the threshold
 	P_GATE, // gate hold time in seconds after the input falls below the threshold (<= 0 off)
 	P_THRESHOLD, // input level (linear peak) for ducking and the gate
@@ -162,6 +162,11 @@ struct rev_lfo {
 	double next;
 	double scale; // rate multiplier
 };
+
+// Between off (0) and one bit the crush goes down from 1 + this many bits
+// (below hearing) to 1, so it leaves 0 from clean: under one bit every pass
+// would round to silence (RubyKernel::CRUSH_OFF_BITS).
+#define CRUSH_OFF_BITS 23.0
 
 // The shimmer's drain: below about 1 / shimmer_window the shifted grains are
 // the loop's own sound again, in step with it and with each other, so there
@@ -669,7 +674,7 @@ static inline double half_sine(double p)
 static inline void lfo_step(struct rev_lfo *l, int shape, double inc)
 {
 	double target;
-	l->phase += inc * l->scale * LFO_STEP;
+	l->phase = mb_finite(l->phase + inc * l->scale * LFO_STEP); // (an infinite rate would step the random shapes forever)
 	if (!(l->phase < 1.0) || l->phase < 0) {
 		if (shape >= SHAPE_RANDOM) {
 			while (l->phase >= 1.0) {
@@ -1122,6 +1127,42 @@ static double lines_power(const struct rev_net *r, uint64_t pos)
 	return sum;
 }
 
+// One bad number in the input or a parameter doesn't stay in the loop's
+// filters, guards, and LFOs (see mb_finite; the lines are written without
+// it).
+static void rev_finite(struct rev_net *r)
+{
+	size_t n = (size_t)r->n;
+	size_t sn = (size_t)r->stages * n;
+	size_t sts = 4 * (size_t)r->sh_sections + 2;
+	mb_finite_state(r->lp, n);
+	mb_finite_state(r->hp, n);
+	mb_finite_state(r->drain, n);
+	mb_finite_state(r->shim_drain, n);
+	mb_finite_state(r->shim_phase, n);
+	mb_finite_state(r->guard, 2 * n);
+	mb_finite_state(r->top_st, 4 * n);
+	mb_finite_state(r->low_st, 4 * n);
+	mb_finite_state(r->sh_state, n * sts);
+	mb_finite_state(r->dsh_state, sn * sts);
+	r->env = mb_finite(r->env);
+	r->hold = mb_finite(r->hold);
+	r->dyn_gain = isfinite(r->dyn_gain) ? r->dyn_gain : 1.0;
+	r->shim_read = mb_finite(r->shim_read);
+	r->shim_back = mb_finite(r->shim_back);
+	r->shim_left = mb_finite(r->shim_left);
+	r->hold_level = mb_finite(r->hold_level);
+	r->hold_ref = mb_finite(r->hold_ref);
+	for (size_t k = 0; k < sn; k++) {
+		r->dlfo[k].value = mb_finite(r->dlfo[k].value);
+		r->dlfo[k].slope = mb_finite(r->dlfo[k].slope);
+	}
+	for (size_t k = 0; k < n; k++) {
+		r->flfo[k].value = mb_finite(r->flfo[k].value);
+		r->flfo[k].slope = mb_finite(r->flfo[k].slope);
+	}
+}
+
 /*
  * call-seq:
  *   network.process(inputs, outputs, params, count) -> outputs
@@ -1185,6 +1226,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 		}
 	}
 
+	rev_finite(r);
 	double fs = r->sample_rate;
 	double *x = r->x;
 	double *u = r->u;
@@ -1438,7 +1480,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 		}
 		if (bits != r->crush_bits) {
 			r->crush_bits = bits;
-			r->crush_q = bits > 0 ? pow(2.0, bits) : 0.0;
+			r->crush_q = bits > 0 ? pow(2.0, bits < 1 ? 1 + CRUSH_OFF_BITS * (1 - bits) : bits) : 0.0;
 		}
 		double shim_inc = 0, shim_dry = 1, shim_wet = 0;
 		if (shimmer > 0) {
@@ -1638,7 +1680,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			struct rev_line *l = &r->fdn[j];
 			double w = x[r->order[j]];
 			// (subnormal tails are slow everywhere they're read)
-			l->buf[pos & l->mask] = fabs(w) < REV_FLUSH ? 0.0f : (float)w;
+			l->buf[pos & l->mask] = fabs(w) < REV_FLUSH ? 0.0f : mb_finitef((float)w);
 		}
 
 		// Output taps

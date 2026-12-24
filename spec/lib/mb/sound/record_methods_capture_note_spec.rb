@@ -22,7 +22,7 @@ RSpec.describe(MB::Sound::RecordMethods, :aggregate_failures) do
     console('arm :lead')
     60.times { session.process_buffer(800) }
     expect { console('capture :lead') }.to output(
-      /capture :lead: the loop plays on :lead from its launch point, and it stays armed, so the keys play over it \(disarm :lead stops the live monitor; stop :lead stops the loop\)/
+      /capture :lead: the loop plays on :lead from its launch point, and it stays armed, so the keys play over it \(disarm :lead takes the keys off; stop :lead stops the loop\)/
     ).to_stdout
     console('disarm :lead')
     expect { console('capture :lead') }.not_to output(/stays armed/).to_stdout

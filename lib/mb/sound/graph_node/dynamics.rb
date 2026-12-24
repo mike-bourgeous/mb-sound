@@ -41,7 +41,7 @@ module MB
         class Output
           include GraphNode
           include GraphNode::NodeOutput
-          node_traits memory: :short
+          node_traits memory: :short, slept: :slept
 
           # The index of this output.
           attr_reader :index
@@ -55,6 +55,12 @@ module MB
 
           def sample(count)
             @owner.sample_internal(count, @index)
+          end
+
+          # (NodeTraits' +slept+: a turn made meanwhile is there from the next
+          # sample, with no ramp from what played before)
+          def slept(_frames)
+            @owner.forget_played if @owner.respond_to?(:forget_played)
           end
 
           def sample_rate
@@ -125,6 +131,12 @@ module MB
 
           def plan_restore(snapshot)
             @owner.plan_restore(snapshot) if @owner.respond_to?(:plan_restore)
+          end
+
+          # For Session::Carry, as the owner's.
+          def carry_fits?(old)
+            return false unless old.class == self.class
+            @owner.respond_to?(:carry_fits?) ? @owner.carry_fits?(old.instance_variable_get(:@owner)) : @owner.class == old.instance_variable_get(:@owner).class
           end
 
           # Short sidechain and time inputs are padded by the node (see
@@ -345,6 +357,7 @@ module MB
           @ended = false
           @flushing = false
           @flushed = 0
+          @turns = 0
           @plan_curve = nil # (set later; see GraphNode::IvarPreset)
           @params = nil
           @times_list = nil # (reused by #process)
@@ -377,13 +390,19 @@ module MB
         def sample_rate=(rate)
           @inputs.each { |i| i.sample_rate = rate }
           @sidechain_inputs&.each { |i| i.sample_rate = rate }
+          # (the times' and controls' nodes too: a knob or an LFO there
+          # counts the frames it gives)
+          time_sources.each_value { |s| s.sample_rate = rate if s.respond_to?(:sample_rate=) && s.sample_rate != rate }
           @sample_rate = rate.to_f
         end
         alias at_rate sample_rate=
 
         # Clears the detector, gain, and lookahead delay.
         def reset_state
-          @state = Numo::DFloat.zeros(@detectors * 3 + 1)
+          # (each detector's three, the delay position, the makeup played last
+          # and the turns it was at)
+          @state = Numo::DFloat.zeros(@detectors * 3 + 3)
+          @state[@detectors * 3 + 1] = Float::NAN
           @delay = @lookahead > 0 ? Numo::DFloat.zeros(@inputs.length * @lookahead) : nil
           self
         end
@@ -542,6 +561,12 @@ module MB
           [@state.to_a, @delay&.to_a, @flushing, @flushed, @ended]
         end
 
+        # For Session::Carry: true if compander +old+ has as many detectors, and
+        # looks as far ahead over as many channels.
+        def carry_fits?(old)
+          old.class == self.class && %i[@state @delay].all? { |iv| old.instance_variable_get(iv)&.shape == instance_variable_get(iv)&.shape }
+        end
+
         def plan_restore(snapshot)
           state, delay, @flushing, @flushed, @ended = snapshot
           @state[true] = state
@@ -586,12 +611,36 @@ module MB
         end
         private :init_makeup
 
+        # Another curve, makeup, gain limits, or detector from the next block
+        # on (the compander builders' live settings: DynamicsSettings), its
+        # gain going on from where it is.  In plans too, which read the node's
+        # curve and parameters every block.
+        def turn(transfer:, makeup: 0, auto_makeup: nil, min_gain: -Float::INFINITY, max_gain: Float::INFINITY, detector: @detector, description: nil, **)
+          lo = DynamicsMethods.db_param(min_gain).to_f
+          hi = DynamicsMethods.db_param(max_gain).to_f
+          raise ArgumentError, 'min_gain must not be above max_gain' if lo > hi
+          @transfer = transfer
+          @min_gain = lo
+          @max_gain = hi
+          @detector = detector
+          @description = description || transfer.to_s
+          init_makeup(makeup, auto_makeup)
+          @plan_curve = transfer.table
+          @turns += 1 # (the next block ramps to the new makeup)
+          @params = kernel_params
+        end
+
+        # See Output#slept.
+        def forget_played
+          @state[@detectors * 3 + 1] = Float::NAN
+        end
+
         # Settings as the kernel reads them.
         def kernel_params
           Numo::DFloat[
             @detector == :rms ? 1 : 0, @min_gain, @max_gain, @makeup,
             @hold_up ? 1 : 0, @link ? 1 : 0, @lookahead, @auto_makeup ? @auto_share : 0,
-            @auto_reference, @auto_trim
+            @auto_reference, @auto_trim, @turns
           ]
         end
 
@@ -698,6 +747,7 @@ module MB
           s_in = sides.map { |v| signal_values(v, n) }
           t_in = times.map { |v| signal_values(v, n) }
 
+          Finite.state!(state)
           pos = state[ndet * 3].to_i
           pos = 0 if la > 0 && (pos < 0 || pos >= la)
 
@@ -708,6 +758,8 @@ module MB
           last_glin = 1.0
           last_shift = nil
           last_scale = nil
+          played = ndet * 3 + 1 # (the makeup, then the turns)
+          ramp = 0.0
           gain = Array.new(ndet, 1.0)
           at = ->(sig, i) { sig.is_a?(Array) ? sig[i] : sig }
 
@@ -733,6 +785,10 @@ module MB
             end
             last_shift = shift
             last_scale = scale
+            if i == 0 && state[played + 1] != params[10]
+              state[played + 1] = params[10]
+              ramp = state[played].nan? ? 0.0 : state[played] - makeup
+            end
 
             ndet.times do |d|
               base = d * 3
@@ -771,6 +827,7 @@ module MB
               state[base + 1] = gs
 
               gdb = gs + makeup
+              gdb += ramp * ((n - 1 - i).to_f / n) if ramp != 0
               if gdb != last_gdb || mix != last_mix
                 last_gdb = gdb
                 last_mix = mix
@@ -793,6 +850,7 @@ module MB
           end
 
           state[ndet * 3] = pos.to_f
+          state[played] = makeup if n > 0
           outs
         end
 

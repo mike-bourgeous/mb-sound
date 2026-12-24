@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 30,
+graph 44,
   name: "night_bus",
   kind: :set,
-  saved: "2026-12-14T20:00:43Z",
-  mb_sound: "0.12.0.usegit (f783f22)",
+  saved: "2026-12-24T10:45:03Z",
+  mb_sound: "0.12.0.usegit (6ff50a5)",
   from: "bin/songs/night_bus_flow.rb",
   description: "Set :night_bus (\"Night Bus: Last Stop\", tech house at 126 BPM in A minor): drums, sub, bass, hooks, plucks, pad, riser; scenes intro..outro; knobs :cut, :space, :echo, :air, :morph; its flow (play_form doc.form).  `demo` loads it.",
   meta: { origin: "From bin/songs/night_bus_flow.rb (arrangement phase 2)." }
@@ -130,10 +130,10 @@ track(:answer, level: 0.26) { |clip|
     sig4 = fx2 + (1 - fx2) * sig3
     osc = noise
     osc2 = noise
-    sig5 = osc2.filter(:lowpass, cutoff: 1500 * 7.0.constant ** fx, quality: 0.6) * v.env(0, 0.008, 0, 0.008, gm: false, sensitivity: 0.3..1.0) * (((1200.0 / sig) ** 0.531508495181978).aclip(1, 100) * 2.8.db) * ((1 - fx2) * fx ** 0.5)
+    sig5 = osc2.filter(:lowpass, cutoff: 1500 * 7.0.constant ** fx, quality: 0.6) * v.env(0, 0.008, 0, 0.008, gm: false, sensitivity: 0.3..1.0) * (((1200.0 / sig) ** 0.531508495181978).aclip(1, 100) * 2.8.db) * ((1 - fx2) * fx.aabs ** 0.5)
     sig6 = 10.constant ** (-3.333333333333333 / sig)
     sig7 = sig * (6.0 - 4.0 * v.cc(1, range: 0.0..1.0, name: "Damping", description: "Darkens the string (loop lowpass)"))
-    (osc.filter(:lowpass, cutoff: sig * 10.0.constant ** fx, quality: 0.6) * v.env(0, 0, 1, 0, gate: false, gm: false, hold: sig2 * 1.0, sensitivity: 0.3..1.0) * (fx2 + (1 - fx2) * sig3 ** 0.5)).feedback { |fb, input|
+    (osc.filter(:lowpass, cutoff: sig * 10.0.constant ** fx, quality: 0.6) * v.env(0, 0, 1, 0, gate: false, gm: false, hold: sig2 * 1.0, sensitivity: 0.3..1.0) * (fx2 + (1 - fx2) * sig3.aabs ** 0.5)).feedback { |fb, input|
       line = fb + input
       d = line.delay(sig2, smooth: false, max_delay: 0.08)
       s = ((d + d.delay(1.samples)) * (sig6 * 0.5)).filter(:lowpass, cutoff: sig7, quality: 0.7071067811865476)
@@ -151,10 +151,10 @@ track(:arp, level: 0.136) { |clip|
     sig4 = fx2 + (1 - fx2) * sig3
     osc = noise
     osc2 = noise
-    sig5 = osc2.filter(:lowpass, cutoff: 1500 * 7.0.constant ** fx, quality: 0.6) * v.env(0, 0.008, 0, 0.008, gm: false, sensitivity: 0.3..1.0) * (((1200.0 / sig) ** 0.531508495181978).aclip(1, 100) * 2.8.db) * ((1 - fx2) * fx ** 0.5)
+    sig5 = osc2.filter(:lowpass, cutoff: 1500 * 7.0.constant ** fx, quality: 0.6) * v.env(0, 0.008, 0, 0.008, gm: false, sensitivity: 0.3..1.0) * (((1200.0 / sig) ** 0.531508495181978).aclip(1, 100) * 2.8.db) * ((1 - fx2) * fx.aabs ** 0.5)
     sig6 = 10.constant ** (-3.333333333333333 / sig)
     sig7 = sig * (6.0 - 4.0 * v.cc(1, range: 0.0..1.0, name: "Damping", description: "Darkens the string (loop lowpass)"))
-    (osc.filter(:lowpass, cutoff: sig * 13.0.constant ** fx, quality: 0.6) * v.env(0, 0, 1, 0, gate: false, gm: false, hold: sig2 * 1.0, sensitivity: 0.3..1.0) * (fx2 + (1 - fx2) * sig3 ** 0.5)).feedback { |fb, input|
+    (osc.filter(:lowpass, cutoff: sig * 13.0.constant ** fx, quality: 0.6) * v.env(0, 0, 1, 0, gate: false, gm: false, hold: sig2 * 1.0, sensitivity: 0.3..1.0) * (fx2 + (1 - fx2) * sig3.aabs ** 0.5)).feedback { |fb, input|
       line = fb + input
       d = line.delay(sig2, smooth: false, max_delay: 0.08)
       s = ((d + d.delay(1.samples)) * (sig6 * 0.5)).filter(:lowpass, cutoff: sig7, quality: 0.7071067811865476)

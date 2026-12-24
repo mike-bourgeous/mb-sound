@@ -65,7 +65,7 @@ module MB
           c = MB::Sound::Curve.from(curve, **{ overshoot: overshoot, cycles: cycles }.compact)
           CurveShaper.new(
             self, curve: c, input: io.fetch(:in, range || (0.0..1.0)), output: io.fetch(:out, range || (0.0..1.0)),
-            edges: edges, symmetric: symmetric, antialias: antialias
+            edges: edges, symmetric: symmetric, antialias: antialias, written: [curve, { overshoot: overshoot, cycles: cycles }.compact]
           )
         end
         alias shape_curve ease
@@ -157,19 +157,31 @@ module MB
         # number while the graph builds, antialiased like the number it
         # holds (live-params-2: a knob in a number's place plays the same;
         # on a track, turning it rebuilds the track).
-        def quantize(increment)
+        #
+        # +dither+ is noise before the rounding (GraphNode::Dither):
+        # triangular, its peak +dither+ steps either way.  0 (the default)
+        # leaves an error that follows the sound as aliased tones; 1, a full
+        # step, is the least that turns all of it into hiss; 0.5 leaves some
+        # of the aliasing.  A number or a node, so it can be a knob; it
+        # repeats from +seed+ and stops with the sound.  (Not inside a
+        # feedback loop or a delay's insert.)
+        #
+        #     play 110.hz.sine.at(-30.db).quantize(8.bits, dither: 1)
+        #     play 110.hz.sine.at(-30.db).quantize(8.bits, dither: 0.1.hz.lfo.at(0..1))
+        def quantize(increment, dither: 0, seed: nil)
           setting = increment.is_a?(Constant) || increment.is_a?(Knob) || increment.is_a?(Knob::Reader)
           increment = GraphNode.build_value(increment) if setting
           if increment.is_a?(Numeric) && increment != 0 && increment.to_f.finite?
-            Shaper.new(self, mode: :quantize, p1: increment.abs)
+            Shaper.new(self, mode: :quantize, p1: increment.abs, dither: dither, seed: seed)
           else
-            aquantize(increment)
+            aquantize(increment, dither: dither, seed: seed)
           end
         end
 
         # The plain (aliased) version of #quantize, the classic bitcrusher.
-        def aquantize(increment)
-          MB::Sound::GraphNode::Quantize.new(upstream: self, increment: increment)
+        # +dither+ and +seed+ are #quantize's.
+        def aquantize(increment, dither: 0, seed: nil)
+          MB::Sound::GraphNode::Quantize.new(upstream: self, increment: increment, dither: dither, seed: seed)
         end
 
         # Samples and holds this node at each rising edge of +trigger+
@@ -218,12 +230,20 @@ module MB
         # +interpolation+ are #decimate's.  Plain like #decimate and
         # #aquantize: it aliases on purpose.  Alias #bitcrush.
         #
+        # +dither+ is noise before the rounding (GraphNode::Dither):
+        # triangular, its peak +dither+ steps either way.  0 (the default)
+        # leaves an error that follows the sound; 1, a full step, is the
+        # least that turns all of it into even hiss; 0.5 leaves some of the
+        # aliasing.  A number or a node; it repeats from +seed+ and stops
+        # with the sound.
+        #
         #     play 110.hz.saw.at(-12.db).crush
         #     play drums.crush(bits: 4, rate: 6000, mix: 0.5)
         #     play 220.hz.square.at(-12.db).crush(bits: 0.5.hz.lfo.at(3..10), rate: 11025)
         #     fx :drums, L.fx.room_smash.crush(bits: 6)
-        def crush(bits: 8, rate: 8000, jitter: 0, seed: nil, mix: 1, interpolation: :hold)
-          Crusher.new(self, bits: bits, rate: rate, jitter: jitter, seed: seed, mix: mix, interpolation: interpolation, sample_rate: sample_rate)
+        #     play drums.crush(bits: 8, dither: 0.5)
+        def crush(bits: 8, rate: 8000, jitter: 0, seed: nil, mix: 1, interpolation: :hold, dither: 0)
+          Crusher.new(self, bits: bits, rate: rate, jitter: jitter, seed: seed, mix: mix, interpolation: interpolation, dither: dither, sample_rate: sample_rate)
         end
         alias bitcrush crush
       end

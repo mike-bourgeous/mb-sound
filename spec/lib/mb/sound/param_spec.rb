@@ -56,7 +56,7 @@ RSpec.describe(MB::Sound::Param) do
       expect(described_class.declare(:x, 1.0, range: 0.1..10.0, curve: :db).curve).to eq(:exp)
       expect(described_class.declare(:x, 1.0, range: 0.1..10.0, curve: :lin).curve).to eq(:linear)
       expect(described_class.declare(:on, true, curve: :enum).curve).to eq(:switch)
-      expect(described_class::CURVES.values.uniq).to eq(%i[linear exp switch fader])
+      expect(described_class::CURVES.values.uniq).to eq(%i[linear exp switch fader send])
     end
 
     it 'takes ranges and curves from the names table when the default has its type' do
@@ -194,6 +194,13 @@ RSpec.describe(MB::Sound::Param) do
       expect(described_class.declare(:cutoff, 2400.hz).help_line).to match(/\Acutoff +2400.hz +20.hz..20000.hz exp +Filter cutoff\z/)
       expect(described_class.declare(:voices, 4).help_line).to include('1..32 stepped')
     end
+  end
+
+  it 'takes any of a mixed list of choices as its default, declared or made again' do
+    p = described_class.declare(:normalize, :power, range: [:power, :amplitude, false])
+    expect(p.with(default: false).default).to eq(false)
+    expect(p.with(default: false).with(default: :amplitude).default).to eq(:amplitude)
+    expect { p.with(default: 3) }.to raise_error(described_class::Error)
   end
 
   describe 'ArgTypes' do
