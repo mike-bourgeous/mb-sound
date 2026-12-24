@@ -45,5 +45,7 @@ MB::Sound.script(
     raise MB::Sound::ScriptRunner::InputError, "#{file} exists; choose another name" unless $stdin.tty?
     MB::U.prevent_overwrite(file, prompt: true)
   end
-  MB::Sound::InputRecorder.new(file, device: p.device, arm: arm, count: p.inputs, paused: p.paused, ui: p.ui ? :auto : false).run
+  recorder = MB::Sound::InputRecorder.new(file, device: p.device, arm: arm, count: p.inputs, paused: p.paused, ui: p.ui ? :auto : false)
+  recorder.run
+  exit 1 if recorder.failed.any?
 }

@@ -54,6 +54,16 @@ module MB
       # Seconds between looks at whether the chosen ports are still there.
       PORT_CHECK = 1.0
 
+      # Seconds after connecting a port again in which its connection going
+      # away is taken as someone's wish.
+      HANDS_OFF = 10.0
+
+      # Seconds a quit waits before another q or Ctrl-C leaves files behind,
+      # and how long one without a screen waits for a disk that takes
+      # nothing.
+      QUIT_WAIT = 2.0
+      STUCK = 5.0
+
       # Seconds of audio waiting for the disk before the screen says so.
       BEHIND = 3.0
 
@@ -103,9 +113,9 @@ module MB
       # The waveforms' magnification in dB, and the current Take (or nil).
       attr_reader :zoom_db, :take
 
-      # What went wrong with the last file, until the next one starts, and
-      # a sentence on the inputs that are away (each nil if nothing is).
-      attr_reader :failure, :away
+      # What went wrong with the last file, until the next one starts (or
+      # nil), and the files that broke off: [path, message].
+      attr_reader :failure, :failed
 
       # Inputs per column on the screen, for Left and Right (set by the
       # inputs pane as it draws).
@@ -153,12 +163,16 @@ module MB
         @column = @bin_frames = 0
         @kept = []
         @kept_frames = 0
-        @failure = @away = nil
+        @failure = nil
+        @card_away = false
+        @off = [].freeze # (inputs whose ports are gone or disconnected, from 0)
+        @retaken = {} # (port => when it was connected again, or :left)
+        @quit_at = nil
+        @written = 0 # (blocks the disk has taken)
         @failed = [] # ([path, message] of files that broke off, for the end)
         @closing = [] # (threads finishing files)
         @finishing = {} # (their paths)
         @used = {} # (every path given out: ffmpeg may not have made the file yet)
-        @ports_away = [].freeze
         @ports_checked_at = nil
         @behind_said = false
       end
@@ -180,11 +194,12 @@ module MB
         end
         @files
       ensure
-        finish
+        finish(wait: false)
+        CtrlC.quits { settle } unless @quit == :now # (Ctrl-C again leaves without them)
         @source&.close
         @files.each { |f| @output.puts describe(f) }
         @failed.each { |path, message| @err.puts "#{path} BROKE OFF: #{message}" }
-        @finishing.each_key { |path| @err.puts "#{path} was not finished: the disk is not answering" }
+        @lock.synchronize { @finishing.keys }.each { |path| @err.puts "#{path} was not finished: the disk is not answering" }
       end
 
       # Opens the inputs and arms the ones asked for.  Returns self.
@@ -213,7 +228,7 @@ module MB
       # Does +action+ (one of ACTIONS), as the screen's keys do.
       def act(action)
         case action
-        when :quit then @quit = @quit ? :now : true # (again: without waiting for the disk)
+        when :quit then quit
         when :help then @tiles&.key_help
         when :up then move(-1)
         when :down then move(1)
@@ -276,6 +291,15 @@ module MB
           close_take(t)
         end
       end
+
+      # What is away, for the screen, or nil.
+      def away
+        return 'sound card away, waiting' if @card_away
+        "#{list(@off)} away" if @off.any?
+      end
+
+      # True if input +i+ isn't arriving.
+      def off?(i) = @card_away || @off.include?(i)
 
       # The files being finished (names without their folders).
       def finishing = @lock.synchronize { @finishing.keys.map { |p| File.basename(p) } }
@@ -359,6 +383,26 @@ module MB
         DeviceInput.new(channels: @count || 2, device: @device, latency: LATENCY)
       end
 
+      # The first q stops recording; one more, once the screen has shown for
+      # QUIT_WAIT what it waits for, leaves without it (a double tap doesn't).
+      def quit
+        now = MB::U.clock_now
+        @quit_at ||= now
+        @quit = @quit && now - @quit_at >= QUIT_WAIT ? :now : true
+      end
+
+      # Waits for the files being finished, as long as the disk takes
+      # something every STUCK seconds.
+      def settle
+        written = @written
+        since = MB::U.clock_now
+        while @closing.any?(&:alive?)
+          sleep 0.01
+          written, since = @written, MB::U.clock_now if @written != written
+          break if MB::U.clock_now - since > STUCK
+        end
+      end
+
       # Runs the block, which writes the file at +path+: here and now, or
       # on a thread of its own, which it returns.
       def in_background(path, wait:)
@@ -409,7 +453,6 @@ module MB
         @tiles.start
         warn 'Two inputs are open.  If the sound card has more, start again with --inputs and their number: these two are a mix of them.' if @unsure
         read_block until @quit
-        # (q again, or Ctrl-C, leaves files a stuck disk won't take)
         finish(wait: false)
         sleep 0.02 until @closing.none?(&:alive?) || @quit == :now
       ensure
@@ -424,7 +467,7 @@ module MB
         data = @source.read(BLOCK)
         # (it went away while waiting: that was silence made up by #read)
         return away_for_a_block if @source.respond_to?(:stopped?) && @source.stopped?
-        came_back if @away && @ports_away.empty?
+        came_back if @card_away
         push(data.map { |c| Numo::SFloat.cast(c) })
         sleep(BLOCK / @rate) if @source.is_a?(NullInput) # (nothing else paces it)
         late = behind
@@ -442,52 +485,77 @@ module MB
       def away_for_a_block
         # (reading a stopped input starts Reconnector, and returns at once)
         @source.read(BLOCK)
-        went_away('the sound card is away: nothing is written until it is back')
+        card_went_away unless @card_away
         sleep(BLOCK / @rate)
       end
 
-      # Notes what is away (+what+, for the screen), and where in the file.
-      def went_away(what)
-        return if @away == what
+      def card_went_away
         @lock.synchronize do
-          at = @take.frames / @rate if @take && @state == :recording
-          @take.breaks << at if at && @take.breaks.last != at
-          @away = what
+          @card_away = true
+          note_break
           @level.fill(0.0)
         end
-        say(what, :bad)
+        say('the sound card is away: nothing is written until it is back', :bad)
       end
 
       def came_back
         @lock.synchronize do
-          @away = nil
+          @card_away = false
           @resumed = true if @state == :recording && !@pausing # (fades in)
         end
-        say('the input is back', :ok)
+        say('the sound card is back', :ok)
       end
 
-      # Connects the chosen ports again when they return: a card unplugged
-      # and plugged in while the server stays up (Reconnector watches only
-      # outputs' ports).  Connections someone changes by hand stay as they
-      # are.
+      # Notes in the open file that its inputs went away here.
+      def note_break
+        return unless @take && @state == :recording
+        at = @take.frames / @rate
+        @take.breaks << at unless @take.breaks.last == at
+      end
+
+      # Connects the chosen ports again when they went away and returned: a
+      # card unplugged and plugged in, or a session manager started again,
+      # while the server stays up (Reconnector watches only outputs' ports).
+      # Whoever disconnects one by hand does it twice: the second time
+      # stands.
       def check_ports
         return if @ports.nil?
         now = MB::U.clock_now
         return if @ports_checked_at && now - @ports_checked_at < PORT_CHECK
         @ports_checked_at = now
 
-        gone = @ports - Jack.present(@ports)
+        there = Jack.present(@ports)
         mine = @source.jack_ports
-        (@ports_away - gone).each do |p|
-          Jack.connect([mine[@ports.index(p)]], [p], output: false)
+        off = @ports.each_index.reject { |i| port_connected?(@ports[i], mine[i], there, now) }
+        return if off == @off
+        gone = off - @off
+        @lock.synchronize do
+          @off = off.freeze
+          note_break if @take && (gone & @take.inputs).any?
         end
-        return if gone == @ports_away
-        @ports_away = gone.freeze
-        return if gone.empty?
-        @away = nil if @away # (another set of inputs)
-        went_away("#{list(gone.map { |p| @ports.index(p) })} #{gone.length == 1 ? 'is' : 'are'} away: silence until connected again")
+        gone.any? ? say("#{list(gone)} away: silence until connected again", :bad) : say('connected again', :ok)
       rescue FastAudio::Error
         nil # (the server went away just now: the next block sees it)
+      end
+
+      # True if +port+ feeds our port +own+, connecting it if it may.
+      def port_connected?(port, own, there, now)
+        unless there.include?(port)
+          @retaken.delete(port)
+          return false
+        end
+        if Jack.connections(own).include?(port)
+          @retaken.delete(port) if @retaken[port] == :left
+          return true
+        end
+        last = @retaken[port]
+        @retaken[port] = :left if last.is_a?(Numeric) && now - last < HANDS_OFF
+        return false if @retaken[port] == :left
+        return false if Jack.connect([own], [port], output: false).empty? # (tried again at the next look)
+        @retaken[port] = now
+        # (it may have been silent since the last look: the file says so)
+        @lock.synchronize { note_break if @take&.inputs&.include?(@ports.index(port)) } unless @off.include?(@ports.index(port))
+        true
       end
 
       def measure(data, n)
@@ -576,6 +644,7 @@ module MB
             next if t.error
             begin
               out.write(d)
+              @written += 1
             rescue StandardError => e
               t.error = e # (#write_take drops the file at the next block)
             end

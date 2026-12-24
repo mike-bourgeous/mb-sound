@@ -195,7 +195,7 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     t = MB::U.clock_now
     3.times { rec.send(:read_block) }
     expect(MB::U.clock_now - t).to be > 0.045 # (as long as the audio would be: no racing ahead)
-    expect(rec.away).to include('sound card is away')
+    expect(rec.away).to include('sound card away')
     away = false
     2.times { rec.send(:read_block) }
     expect(rec.away).to be_nil
@@ -207,23 +207,91 @@ RSpec.describe(MB::Sound::InputRecorder, :aggregate_failures) do
     expect(difference(data[1600...1840], ((Numo::SFloat.new(240).seq + 5 * 800) / 1_000_000.0 + 0.05) * fade)).to be < 1e-6
   end
 
-  it 'connects its ports again when a card comes back, and says which are away' do
-    rec = recorder(2, nil, arm: [1])
-    source = rec.instance_variable_get(:@source)
-    source.define_singleton_method(:jack_ports) { ['record:in_1', 'record:in_2'] }
-    rec.instance_variable_set(:@ports, ['Card:1', 'Card:2'])
-    stub_const("#{described_class}::PORT_CHECK", 0)
-    there = ['Card:1', 'Card:2']
-    allow(MB::Sound::Jack).to receive(:present) { |names| names & there }
-    allow(MB::Sound::Jack).to receive(:connect)
-    rec.send(:read_block)
-    there = ['Card:1']
-    rec.send(:read_block)
-    expect(rec.away).to include('input 2 is away')
-    there = ['Card:1', 'Card:2']
-    rec.send(:read_block)
-    expect(MB::Sound::Jack).to have_received(:connect).once.with(['record:in_2'], ['Card:2'], output: false)
-    expect(rec.away).to be_nil
+  describe 'with JACK ports that come and go' do
+    let(:there) { ['A:1', 'A:2', 'B:1', 'B:2'] }
+    let(:links) { there.each_with_index.to_h { |p, i| ["record:in_#{i + 1}", p] } }
+    let(:refuse) { [] }
+
+    def ported(file = nil, **opts)
+      rec = recorder(4, file, **opts)
+      rec.instance_variable_get(:@source).define_singleton_method(:jack_ports) { Array.new(4) { |i| "record:in_#{i + 1}" } }
+      rec.instance_variable_set(:@ports, there.dup)
+      links
+      rec
+    end
+
+    def look(rec) = rec.send(:read_block)
+
+    before do
+      stub_const("#{described_class}::PORT_CHECK", 0)
+      allow(MB::Sound::Jack).to receive(:present) { |names| names & there }
+      allow(MB::Sound::Jack).to receive(:connections) { |own| [links[own]].compact }
+      allow(MB::Sound::Jack).to receive(:connect) { |(own), (port), **|
+        next [] if refuse.include?(port)
+        links[own] = port
+        [port]
+      }
+    end
+
+    it "leaves one card's recording alone while another is away" do
+      path = tmp_path('one_card.wav')
+      rec = ported(path, arm: [1, 2])
+      rec.record
+      2.times { look(rec) }
+      gone = there.pop(2)
+      %w[record:in_3 record:in_4].each { |l| links.delete(l) }
+      2.times { look(rec) }
+      expect(rec.away).to eq('inputs 3, 4 away')
+      expect(rec.state).to eq(:recording)
+      expect([rec.off?(0), rec.off?(2)]).to eq([false, true])
+      there.concat(gone)
+      2.times { look(rec) }
+      expect(rec.away).to be_nil
+      written = rec.finish
+      expect(written.breaks).to be_empty
+      expect(difference(MB::Sound.read(path)[0], Numo::SFloat.new(4800).seq / 1_000_000.0 + 0.05)).to be < 1e-6
+    end
+
+    it 'connects a card again that was gone only between two looks, and notes it in the file' do
+      rec = ported(tmp_path('flicker.wav'), arm: [1])
+      rec.record
+      2.times { look(rec) }
+      links.clear
+      look(rec)
+      expect(links['record:in_1']).to eq('A:1')
+      expect(rec.finish.breaks).to eq([1600 / 48000.0])
+    end
+
+    it 'tries a refused connection again, and says the input is away until it works' do
+      rec = ported
+      links.delete('record:in_2')
+      refuse << 'A:2'
+      2.times { look(rec) }
+      expect(rec.away).to eq('input 2 away')
+      refuse.clear
+      look(rec)
+      expect(rec.away).to be_nil
+    end
+
+    it 'lets a connection taken away twice by hand stay away, and says so' do
+      rec = ported
+      links.delete('record:in_2')
+      look(rec)
+      expect(links['record:in_2']).to eq('A:2')
+      links.delete('record:in_2')
+      3.times { look(rec) }
+      expect(links['record:in_2']).to be_nil
+      expect(rec.away).to eq('input 2 away')
+    end
+  end
+
+  it "doesn't take a double tap of q for leaving files behind" do
+    rec = recorder(1)
+    2.times { rec.act(:quit) }
+    expect(rec.instance_variable_get(:@quit)).to eq(true)
+    stub_const("#{described_class}::QUIT_WAIT", 0)
+    rec.act(:quit)
+    expect(rec.instance_variable_get(:@quit)).to eq(:now)
   end
 
   it 'takes back a resume no block has heard, without a click' do

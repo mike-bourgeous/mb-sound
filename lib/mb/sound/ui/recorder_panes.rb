@@ -26,19 +26,20 @@ module MB
 
           def draw_body(c, _s, _state)
             t = @r.take
-            return c.line(0, ['AWAY   ', :bad], [@r.away, :bad]) if @r.away
+            # (beside the state, not in its place)
+            away = (a = @r.away) ? ["#{a}  ", :bad] : ''
             if t.nil?
-              return c.line(0, ['FAILED ', :bad], [@r.failure, :bad], ['  Space starts another file', :dim]) if @r.failure
+              return c.line(0, ['FAILED ', :bad], away, [@r.failure, :bad], ['  Space starts another file', :dim]) if @r.failure
               busy = @r.finishing
-              return c.line(0, ['WRITING ', :warn], ['finishing ', :text], [busy.join(', '), :name], ['  (q again leaves without it)', :dim]) if busy.any?
-              return c.line(0, ['READY  ', :dim], ['no input armed: ', :warn], ['Enter arms one, p a pair', :text]) if @r.armed.empty?
-              return c.line(0, ['READY  ', :ok], ['Space records ', :text], [numbers(@r.armed), :key], [' to ', :text], [@r.next_name, :name])
+              return c.line(0, ['WRITING ', :warn], away, ['finishing ', :text], [busy.join(', '), :name], ['  (q again leaves without it)', :dim]) if busy.any?
+              return c.line(0, ['READY  ', :dim], away, ['no input armed: ', :warn], ['Enter arms one, p a pair', :text]) if @r.armed.empty?
+              return c.line(0, ['READY  ', :ok], away, ['Space records ', :text], [numbers(@r.armed), :key], [' to ', :text], [@r.next_name, :name])
             end
             paused = @r.state == :paused
             sec = @r.seconds
             late = @r.behind
             time = format('%d:%04.1f  ', sec.to_i / 60, sec % 60)
-            c.line(0, paused ? ['PAUSED ', :warn] : ['REC    ', :rec], [time, :key], [numbers(t.inputs), :text], ['  ', :dim],
+            c.line(0, paused ? ['PAUSED ', :warn] : ['REC    ', :rec], [time, :key], away, [numbers(t.inputs), :text], ['  ', :dim],
                    [File.basename(t.path), :name], late > 1 ? ["  the disk is #{late.round} s behind", :bad] : [paused ? '  Space resumes, s finishes' : '  Space pauses, s finishes', :dim])
           end
 
@@ -122,7 +123,7 @@ module MB
             level = RecorderPanes.dbfs(level)
             hold = RecorderPanes.dbfs(hold)
             c.meter(Panes.db_frac(level), width: meter_w, x: mx, y: mid, zones: Panes::DB_ZONES, hold: Panes.db_frac(hold))
-            c.text(x + w - 5, mid, Panes.db5(hold), hold > -1.0 ? :bad : :text)
+            @r.off?(i) ? c.text(x + w - 5, mid, ' away', :bad) : c.text(x + w - 5, mid, Panes.db5(hold), hold > -1.0 ? :bad : :text)
           end
 
           def wave(c, i, x, y, w, rows, role)
