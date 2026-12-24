@@ -1357,7 +1357,7 @@ module MB
           kit = @kit || (track&.patch && Arrangement::InstrumentPatch.entry_of(track.patch)&.kind == :kit)
           heads = kit ? paths.map { |q| Name.split(q).first }.uniq : []
           names.each do |n|
-            k = @session.knob_named(n.to_sym) or next
+            k = @session.knob_called(n.to_sym) or next
             @session.own_knob(k, self) unless k.sound || k.of_track # (a line of this sound's, whatever comes to read it)
             next if k.cell || read.include?(k.name) || Arrangement::TrackKnobs.written_value(k)
             next if kit && !heads.include?(Name.split(Name.below(n, @name)).first)

@@ -358,7 +358,7 @@ module MB
             k, value, spec = @doc_lines.delete(n)
             drop_loose_knob(n, k) or next
             redefine_knob(n, value, **spec)
-            k.redirect(knob_named(n)) if knob_named(n)
+            now = knob_called(n) and k.redirect(now)
           end
         end
 
@@ -465,7 +465,7 @@ module MB
         def outside_readers_go_on(frame)
           list = @knob_lock.synchronize { @outside_readers.keys }
           list.each do |r|
-            k = heard_view { knob_named(r.knob.name) }
+            k = heard_view { knob_called(r.knob.name) } # (an old set's line may have its old name)
             r.go_on_to(k, frame) if k && !k.equal?(r.knob)
           end
         end

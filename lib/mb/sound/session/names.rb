@@ -172,7 +172,12 @@ module MB
 
           # True if +name+ is below +path+ (:"lead/lp4/cutoff" below :lead and
           # below :"lead/lp4").
-          def under?(name, path) = name.to_s.start_with?("#{path}/")
+          def under?(name, path)
+            # (asked of every knob: no String is made for two Symbols)
+            s = name.is_a?(Symbol) ? name.name : name.to_s
+            p = path.is_a?(Symbol) ? path.name : path.to_s
+            s.start_with?(p) && s.getbyte(p.bytesize) == 47
+          end
 
           # True if +path+ ends with +rest+, at a segment, and is longer.
           def ends?(path, rest) = path.to_s.end_with?("/#{rest}")

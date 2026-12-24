@@ -20,7 +20,7 @@ module MB
       # == The two ways to look
       #
       # +to: :turn+ (#knob!) and the default, a part (#param_knob), try the same
-      # things in another order, and differ in four cases that this keeps as they
+      # things in another order, and differ in five cases that this keeps as they
       # were:
       #
       # - a number the panel holds (:"pad/boom/punch_time" of the panel's
@@ -30,7 +30,8 @@ module MB
       # - an envelope's other name (:"lead/env/segment[0]/time", its attack): a
       #   turn looks for a longer route that ends so first, so it may be another
       #   envelope's;
-      # - a track's own name: a turn is its level, made if it has none yet.
+      # - a track's own name: a turn is its level, made if it has none yet;
+      # - the master's trim: a turn makes it, a part finds it once it is there.
       module Lookup
         # What a name means (#look_up).
         class Found
@@ -74,8 +75,8 @@ module MB
 
         # The knob called +name+ here (Sounds), by the name it has or the one
         # sets and takes before format 44 gave it (Container::PlayerWords), or
-        # nil.  Names of today are never mistaken for old ones: no old word is
-        # one of today's.
+        # nil.  The name as it is comes first, so a part someone named
+        # with an old word (`.named(:shaper)`) is that part.
         def knob_called(name)
           k = knob_named(name) and return k
           c = (owner = sound_owner(name)) && sound_meant(owner)
@@ -154,7 +155,7 @@ module MB
         # K40, finding 3: they saved the ending as typed).
         def full_knob_name(name)
           full = Name.full_name(name)
-          unless full && knob_named(full)
+          unless full && knob_called(full)
             e = name.is_a?(Symbol) && knob_called(name).nil? ? path_ending(name) : nil
             return e && knob_named(e) ? e : nil
           end
@@ -199,7 +200,7 @@ module MB
           params = track_knob_params(track).map(&:to_s)
           # (the strip's words too, and the mixer words people reach for:
           # `pad: { gain: 0.5 }` meant level:; track-strip-2)
-          hint = FADER_WORDS[param.to_sym] || DidYouMean::SpellChecker.new(dictionary: (params + STRIP_PARAMS).uniq).correct(param.to_s).first
+          hint = Knobs::FADER_WORDS[param.to_sym] || DidYouMean::SpellChecker.new(dictionary: (params + Knobs::STRIP_PARAMS).uniq).correct(param.to_s).first
           "#{what}: #{track.inspect} has no knob #{param}#{hint ? " (did you mean #{hint}:?)" : ''}" \
             "#{params.empty? ? ' (it has no knobs yet: a generator or preset makes them when the track plays it)' : " (its knobs: #{params.join(', ')})"}"
         end
