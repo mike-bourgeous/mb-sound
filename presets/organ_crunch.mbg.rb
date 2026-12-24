@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 44,
   name: "organ_crunch",
   kind: :effect,
-  saved: "2026-12-24T06:37:37Z",
-  mb_sound: "0.12.0.usegit (0cb6a66)",
+  saved: "2026-12-24T09:16:02Z",
+  mb_sound: "0.12.0.usegit (aadcab1)",
   from: "bin/synths/house_organ.rb",
   description: "An amp just breaking up, for organs and electric pianos: chords crunch, single notes are rounder",
   tags: [:amp, :crunch, :organ],

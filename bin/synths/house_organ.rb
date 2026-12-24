@@ -64,7 +64,7 @@ module MB::Sound
       jazz = o.chebyshev(h1: 0, h2: 0.5, h3: 0.4, h4: 0.18, h6: 0.35, h8: 0.01, h12: 0.12) * (bars - 1).aclip(0, 1)
       ping = o.chebyshev(h6: 0.7) * v.env(0, perc_decay, 0, 0.01) * perc
       # (the click is a step 2 ms long, with more and more noise as it goes up)
-      snap = v.env(0, 0.002, 0, 0.002) * 0.5 + noise.hp1(1000).lp4(3000) * v.env(0, 0.012, 0, 0.005) * click
+      snap = v.env(0, 0.002, 0, 0.002) * 0.5 + (noise * click).hp1(1000).lp4(3000) * v.env(0, 0.012, 0, 0.005)
       ((deep + full + jazz + ping) * v.amp_env(0.001, 0.01, 1, 0.012) + snap * click) * -7.db
     }
   end
@@ -128,7 +128,7 @@ module MB::Sound
   # The grit effect: +:amount+ is its knob, +:about+ and +:tags+ as the amps'.
   ORGAN_GRIT = {
     about: 'Grit for organs: a burst at every zero crossing, quiet under the clean sound; heard most on low notes',
-    tags: %i[grit distorted organ],
+    tags: %i[edge distorted organ],
     amount: [0.1, 0.0..0.4, 'How much of the grit is mixed in'],
   }.freeze
 

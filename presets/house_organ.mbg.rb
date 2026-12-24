@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 37,
+graph 44,
   name: "house_organ",
   kind: :synth,
-  saved: "2026-12-24T07:51:14Z",
-  mb_sound: "0.12.0.usegit (1d09867)",
+  saved: "2026-12-24T09:19:25Z",
+  mb_sound: "0.12.0.usegit (aadcab1)",
   from: "bin/synths/house_organ.rb",
   description: "A drawbar house organ for basslines and chords: a hollow deep tone, a full one, or a thin bright one on one knob, a short percussive overtone as each key goes down, and a key click",
   tags: [:organ, :house, :keys, :drawbar],
@@ -22,6 +22,6 @@ synth(midi, voices: 8) { |v|
   full = o.chebyshev(h1: 0.7, h2: 0.5, h3: 0.35, h6: 0.08, h9: 0.01) * (1 - (bars - 1).aabs).aclip(0, 1)
   jazz = o.chebyshev(h1: 0, h2: 0.5, h3: 0.4, h4: 0.18, h6: 0.35, h8: 0.01, h12: 0.12) * (bars - 1).aclip(0, 1)
   ping = o.chebyshev(h6: 0.7) * v.env(0, perc_decay, 0, 0.01) * perc
-  snap = v.env(0, 0.002, 0, 0.002) * 0.5 + noise.hp1(1000).lp4(3000) * v.env(0, 0.012, 0, 0.005) * click
+  snap = v.env(0, 0.002, 0, 0.002) * 0.5 + (noise * click).hp1(1000).lp4(3000) * v.env(0, 0.012, 0, 0.005)
   ((deep + full + jazz + ping) * v.amp_env(0.001, 0.01, 1, 0.012) + snap * click) * -7.db
 }.at(-2.5.db)

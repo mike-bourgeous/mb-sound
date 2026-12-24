@@ -163,6 +163,10 @@ house_bass source SOURCE: saw/phase | sine/phase | - | - | - | - | - | -
 house_bass filter FILTER: cutoff | lp4/resonance | env | lp4/drive | lp4/cutoff/env/attack | filter_decay | lp4/cutoff/env/sustain | lp4/cutoff/env/release
 house_bass amp ENV: - | - | - | - | env/attack | env/decay | sustain | env/release
 house_bass fx FX: softclip/threshold | body | mix/sine.level | mix/lp4.level | softclip/limit | - | - | -
+house_organ source SOURCE: click | perc_decay | perc | env/attack | env/sustain | env/release | env[2]/attack | env[2]/decay
+house_organ filter FILTER: hp1/cutoff | - | chebyshev[3]/drive | lp4/cutoff | lp4/resonance | lp4/drive | chebyshev[3]/h1 | chebyshev[3]/h2
+house_organ amp ENV: - | - | - | - | amp_env/attack | amp_env/decay | amp_env/sustain | amp_env/release
+house_organ amp AMP: bars | env[1]/attack | env[1]/decay | env[1]/sustain | env[1]/release | aclip[2]/min | aclip[2]/max | -
 impact source SOURCE: below | vel_depth | drop | sub | sweep | sweep_curve | noise_decay | punch_time
 impact filter FILTER: noise_tone | - | rumble_tone | rumble_fall | - | rumble_decay | - | -
 impact amp ENV: - | - | - | - | - | rumble_decay | - | -
