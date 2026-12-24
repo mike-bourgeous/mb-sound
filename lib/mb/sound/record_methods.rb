@@ -135,7 +135,7 @@ module MB
         # (a parameter's path is no track's name, whatever is wired there)
         path = name.is_a?(Symbol) && !stream.nil? && !Session.current.arrangement.tracks.key?(name) &&
           (name.to_s.include?('/') || ((parameter_source?(stream) || stream.respond_to?(:sample)) && Session.current.knob_named(name)))
-        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
+        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || stream.is_a?(Session::Container::PerVoice) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
           point = LaunchPoint.of(binding) or return nil
           return session_command(nil, label: "wire #{name.inspect}", knobs: true) { |s, t|
             s.wire_param(name, stream, amount, curve: curve, start_time: s.wire_time(point, t))

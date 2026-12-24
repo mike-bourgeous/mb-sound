@@ -48,7 +48,10 @@ module MB
               anew = o.is_a?(Synth) && Voices.for?(o, n)
               next fresh(n) if anew && @nested
               pair(o, n)
-              @synths << [o, n] if o.is_a?(Synth)
+              if o.is_a?(Synth)
+                @synths << [o, n]
+                queue.concat(Container::Voice.held_pairs(o, n)) unless anew # (what its voices hold is carried with them; else Voices#land)
+              end
               counted << [o, n] if anew
               next unless o.respond_to?(:sources) && n.respond_to?(:sources)
               os = o.sources

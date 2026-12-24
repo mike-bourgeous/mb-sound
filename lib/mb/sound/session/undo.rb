@@ -32,7 +32,7 @@ module MB
         # The master effects around a change: the chain's block (nil for
         # bypass or a preset alone), mastering preset (nil for none), and
         # description.
-        MasterState = Struct.new(:block, :description, :preset, keyword_init: true)
+        MasterState = Struct.new(:block, :description, :preset, :sound, :builds, keyword_init: true)
 
         # Every mute and solo flag around a change to all of them (subject
         # :strip, e.g. `solo` with no names).

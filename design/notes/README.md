@@ -204,9 +204,10 @@ Effect racks play as the chain (`master :glue`); `master.save_rack :glue` keeps 
 
 ### [Buses, sends, and bus sidechains](buses.md)
 
-`bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }` (`Session::Buses`, console `BusMethods`: `bus`, `buses`, `feed`, `routes`) makes a named bus, a master-like chain (`Master::Chain` machinery) with its own input, into the master or another bus (`to:`; loops refused).
-Routing belongs to player names: `track(:keys, send: { verb: -12.db })`, `track(:kick, to: :drums)`, `bg ..., send:`; sends are post-fader, `pre_send:` (before the level, after fades and mute), or `pre_mute_send:`; `feed :keys, :verb, -6.db, over: 2` (`pre: true`/`:mute`) is an undoable `:send` change.
-Readers (`GraphNode::BusTap`: `duck(:drums)`, `duck(:drums, only: :kick)`, `bus(:drums)`) work anywhere, hear tracks pre-fader (`key_level :kick, -6.db` sets how hard a track drives them); buses ring out and sleep on the 800-frame grid, so output is the same at any buffer size; `render(stems:)` stems sum to the pre-master mix.
+`bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }` (`Session::Buses`, console `BusMethods`) makes a named bus, a master-like chain (`Master::Chain`) with its own input, into the master or another bus (`to:`; loops refused).
+Its effects, and the master's, are a sound with knobs, by the tracks' code (`Session::ChainSounds`: `turn :"verb/reverb/decay", 4`, `design :verb`).
+Routing belongs to player names: `track(:keys, send: { verb: -12.db })`, `bg ..., send:` (post-fader; `pre_send:`, `pre_mute_send:`), `track(:kick, to: :drums)`; `feed :keys, :verb, -6.db, over: 2` is an undoable `:send` change.
+Readers (`GraphNode::BusTap`: `duck(:drums, only: :kick)`, `bus(:drums)`) work anywhere, pre-fader (`key_level`); buses ring out and sleep on the 800-frame grid, so output is the same at any buffer size; `render(stems:)` stems sum to the pre-master mix.
 
 ### [CUE and MAIN: auditioning before launch](cue.md)
 

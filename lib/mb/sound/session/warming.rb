@@ -88,6 +88,12 @@ module MB
         # the render thread while the change waits).
         CARRY_ROUNDS = 1
 
+        # Rounds of a bus's or the master's: what runs once as a chain and its
+        # knobs land was called four times in two rounds, one short of JIT's
+        # call threshold, and compiled where the live chain landed (a hall bus:
+        # 352 blocks there after two rounds, 259 after three).
+        CHAIN_ROUNDS = 3
+
         # Bars a graph's warm-up plays after it lands, at least (see
         # #warm_round).
         GRAPH_BARS = 1/2r
@@ -787,7 +793,7 @@ module MB
           live = warm_node_set(nodes, found)
           stale = [] # (branches the copies made on live Tees: see #warm_round)
           worker = warm_worker {
-            (kind == :carry ? CARRY_ROUNDS : WARM_ROUNDS).times do |round|
+            { carry: CARRY_ROUNDS, bus: CHAIN_ROUNDS, master: CHAIN_ROUNDS }.fetch(kind, WARM_ROUNDS).times do |round|
               result, reason = warm_round(kind, at, round, live, stale, spill, &setup)
               break unless result == :played
             end

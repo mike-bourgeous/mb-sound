@@ -628,6 +628,7 @@ require_relative 'graph_node/graph_node_array_mixin'
 
 require_relative 'graph_node/constant'
 require_relative 'graph_node/held'
+require_relative 'graph_node/knob_kept'
 require_relative 'graph_node/knob'
 require_relative 'graph_node/builder_section'
 require_relative 'graph_node/effect_section'

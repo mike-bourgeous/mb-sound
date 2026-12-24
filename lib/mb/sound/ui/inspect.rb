@@ -880,11 +880,13 @@ module MB
 
         # The tracks the inspector can show in +session+: the playing ones
         # first (+graphs+, Session#ui_graphs), then the set's others, never
-        # a monitored input's.
+        # a monitored input's; then the buses and the master, whose effects it
+        # shows as it does a track's sound.
         def track_names(session, graphs = session.respond_to?(:ui_graphs) ? session.ui_graphs : {})
           arr = session.respond_to?(:arrangement) ? session.arrangement : nil
           idle_names = arr ? arr.tracks.keys - graphs.keys : []
-          (graphs.keys + idle_names).reject { |n| Session::Name.monitored(n) }.freeze
+          chains, playing = graphs.keys.partition { |n| graphs[n].is_a?(Session::Master::ChainGraph) }
+          ((playing + idle_names).reject { |n| Session::Name.monitored(n) } + chains).freeze
         end
 
         # The track the inspector shows of +tracks+ when +want+ (the

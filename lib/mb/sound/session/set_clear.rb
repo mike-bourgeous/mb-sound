@@ -264,8 +264,12 @@ module MB
           knobs_changed! # (the panel columns look again; Controls::Layer)
           return if @master_block.equal?(state.master_block) && @master_preset.equal?(state.master_preset)
 
+          @master_block = state.master_block
+          @master_preset = state.master_preset
           Session.with_context_fields(command: Undo::CommandGroup.new(self)) {
-            master(state.master_preset, on: :now, fade: 0, &state.master_block)
+            chain = build_master(@master_block, preset: @master_preset, sound: container?(ChainSounds::MASTER))
+            adopt_knobs(chain.nodes) unless chain.bypass?
+            start_chain(ChainSounds::MASTER, chain, now, fade: 0)
           }
         end
       end

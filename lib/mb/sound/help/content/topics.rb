@@ -2254,7 +2254,9 @@ module MB
         A send is named :"keys>verb": `turn :"keys>verb", -6.db`,
         `mute :"keys>verb"` (its level kept); `unfeed :keys, :verb` takes it
         out, `unfeed :keys` all of them, and `unbus :verb` the bus with
-        everything that feeds it, each one `undo`.  A bus can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
+        everything that feeds it, each one `undo`.  Every number in a bus's
+        effects is a knob, as in a track: `turn :"verb/reverb/decay", 4`,
+        `knobs :verb, :all` (the master's: :"master/compress/threshold").  A bus can feed another too: `feed :echo, :verb, -12.db`.  `to:` and `send:`
         given with a playing track land with its new sound.  Buses ring out on their own,
         sleeping when quiet.  `duck(:drums, only: :kick)` and `bus(:drums)`
         read a bus or track by name on the exact sample, pre-fader (a
@@ -2275,10 +2277,15 @@ module MB
       commands :bus, :unbus, :buses, :feed, :unfeed, :routes, :sidechain, :sidechains
       dsl :duck, :compress
       note :buses
-      see :mixing, :dynamics
+      see :mixing, :dynamics, :knobs
       example 'a shared reverb send' do
         bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }
         bg :try, seq(A3, C4, E4, rest).n8.loop.tone.triangle.at(-20.db).until(1.bar), send: { try_verb: -6.db }
+      end
+      example "turn a number in a bus's effects" do
+        bus(:try_verb) { |sig| sig.reverb(:hall, mix: 1) }
+        bg :try, seq(A3, rest, rest, rest).n4.loop.tone.triangle.at(-20.db).until(2.bars), send: { try_verb: -6.db }
+        turn :'try_verb/reverb/decay', 1.5
       end
       example 'turn, mute, and take out a send by its name' do
         bus(:try_verb) { |sig| sig.reverb(:room, mix: 1) }

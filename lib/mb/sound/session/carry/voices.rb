@@ -86,6 +86,10 @@ module MB
             map = lanes
             out[:lanes][@new] = map
             a = @old.allocator
+            # (what the voices hold goes with them: the sources of `wire` lines)
+            held = Matcher.new(nested: true)
+            held.places(Container::Voice.held_pairs(@old, @new, map))
+            held.pairs.each { |o, n| out[Carry.adopt?(n) ? (Carry.fits?(o, n) ? :adopts : :unfit) : :pairs] << [o, n] }
             map.each { |i, j|
               m = @matches[@from_shapes[i]][@to_shapes[j]]
               from = @from[i]

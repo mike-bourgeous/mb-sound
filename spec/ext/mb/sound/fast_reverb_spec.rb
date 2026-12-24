@@ -1,7 +1,7 @@
 RSpec.describe(MB::Sound::FastReverb::Network) do
   # A small random network config (lines, stages) with every feature
   # optionally switched on.
-  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false, drain: 5.0, fade: 24, hold: 48, top: true, low: nil, low_always: false, hold_boost: 1.12, hold_limit: 1.0, hold_rate: 0.001, hold_wait: 480)
+  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, jot: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false, drain: 5.0, fade: 24, hold: 48, top: true, low: nil, low_always: false, hold_boost: 1.12, hold_limit: 1.0, hold_rate: 0.001, hold_wait: 480)
     rng = Random.new(seed)
     sn = lines * stages
     taps = Array.new(lines) { rng.rand(20..60) }
@@ -32,6 +32,7 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       order: (0...lines).to_a.shuffle(random: rng),
       fdn_capacity: Array.new(lines, 200),
       damp_coeffs: damp ? Array.new(lines) { rng.rand(0.3..0.9) } : nil,
+      damp_jot: jot,
       diff_rate_scale: Array.new(sn) { rng.rand(0.7..1.3) },
       diff_phase: Array.new(sn) { rng.rand },
       fdn_rate_scale: Array.new(lines) { rng.rand(0.7..1.3) },
@@ -63,7 +64,7 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
   def params(**over)
     p = {
       diffusion_depth: 0, diffusion_rate: 0, depth: 0, rate: 0, lowpass: 0, highpass: 0,
-      drive: 0, shimmer: 0, shimmer_ratio: 2.0, freeze: 0, stretch: 1.0, crush: 0, duck: 0, gate: 0, threshold: 0.1, shift: 0, diffusion_shift: 0,
+      drive: 0, shimmer: 0, shimmer_ratio: 2.0, freeze: 0, stretch: 1.0, crush: 0, duck: 0, gate: 0, threshold: 0.1, shift: 0, diffusion_shift: 0, decay_power: 1.0,
     }.merge(over)
     # (then the shift amounts, one of each unless by_line says otherwise)
     MB::Sound::GraphNode::Reverb::Network::PARAMS.map { |name, _| p.fetch(name) } + [p[:shift], p[:diffusion_shift]]
@@ -153,6 +154,86 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     }
     compare(config(fdn_mod: true, damp: true), par)
     compare(config(fdn_mod: true), par)
+  end
+
+  # The decay's power by sample: from slow through as built to fast, always
+  # moving; +from+ and +to+ are the logs of its ends.  +freeze_at+: frozen from
+  # that sample on (frozen from the first, nothing comes in).
+  def moving_decay(from: -3, to: 5, period: 211, **over)
+    clock = 0
+    freeze_at = over.delete(:freeze_at)
+    ->(count) {
+      over[:freeze] = Numo::SFloat.cast(Array.new(count) { |i| clock + i < freeze_at ? 0.0 : 1.0 }) if freeze_at
+      power = Numo::SFloat.cast(Array.new(count) { |i| 2.0 ** (from + (to - from) * (0.5 - 0.5 * Math.cos((clock + i) * 2 * Math::PI / period))) })
+      clock += count
+      params(decay_power: power, **over)
+    }
+  end
+
+  # #compare with parameters that keep a clock: a new one for each kernel.
+  def compare_moving(cfg, blocks: [37, 64, 1, 200, 16, 333], &par)
+    c, r = [described_class, MB::Sound::GraphNode::Reverb::Network::RubyKernel].map { |k|
+      Numo::NArray.srand(5)
+      run(k, cfg, blocks, par.call, cfg[:lines]).map(&:to_a)
+    }
+    expect(c).to eq(r)
+    expect(c.flatten).to all(be_finite)
+    expect(c.flatten.map(&:abs).max).to be > 0
+    c
+  end
+
+  it 'matches the Ruby mirror with a decay time that moves every sample' do
+    plain = compare(config, params, blocks: [37, 64, 1, 200, 16, 333]).map(&:to_a)
+    expect(compare_moving(config) { moving_decay }).not_to eq(plain)
+    compare_moving(config(lines: 8, fdn_mod: true, diff_mod: true)) { moving_decay(depth: 3, rate: 90, diffusion_depth: 2, diffusion_rate: 60) }
+    compare_moving(config(lines: 1, stages: 1)) { moving_decay }
+    compare_moving(config(feedback: false)) { moving_decay }
+    compare_moving(config(damp: true)) { moving_decay }
+    compare_moving(config(damp: true, jot: true)) { moving_decay }
+    compare_moving(config(damp: true, jot: true)) { moving_decay(lowpass: 2500, highpass: 120, stretch: 1.3) }
+  end
+
+  it 'matches the Ruby mirror with a moving decay time under shimmer, freeze, shifts, and dynamics' do
+    compare_moving(config) { moving_decay(shimmer: 0.6) }
+    compare_moving(config(damp: true).merge(gain: Array.new(4, 0.995)), blocks: [1500] * 4) { moving_decay(shimmer: 0.5, shimmer_ratio: 1.0) }
+    compare_moving(config) { moving_decay(freeze: 0.5) }
+    compare_moving(config(damp: true, jot: true)) { moving_decay(freeze_at: 90) }
+    compare_moving(config(low: 150, hold_rate: 0.05)) { moving_decay(shift: 300.5, diffusion_shift: -40) }
+    compare_moving(config(low: 150, low_always: true, hold_rate: 0.05), blocks: [700, 333]) { moving_decay(shift: 700, freeze_at: 300) }
+    compare_moving(config(fdn_mod: true, damp: true, dynamics: true)) {
+      moving_decay(depth: 2, rate: 50, lowpass: 3000, highpass: 120, drive: 3, shimmer: 0.6, crush: 6, freeze: 0.3, shift: 500, duck: 12, threshold: 0.5)
+    }
+  end
+
+  it 'matches the Ruby mirror at the ends of the decay time, and past them' do
+    # (0.1 s of a reverb built for 60 s, 60 s of one built for 0.1 s; then no
+    # decay at all, and what no knob gives)
+    [600.0, 1 / 600.0, 0.0, -1.0, Float::INFINITY, Float::NAN].each do |power|
+      [config, config(damp: true), config(damp: true, jot: true)].each do |cfg|
+        out = compare(cfg, params(decay_power: power))
+        expect(out.flat_map(&:to_a)).to all(be_finite)
+      end
+    end
+    # (not a number, or below 0: as built, and no decay)
+    built = compare(config(damp: true), params)
+    expect(compare(config(damp: true), params(decay_power: Float::NAN)).map(&:to_a)).to eq(built.map(&:to_a))
+    expect(compare(config, params(decay_power: -1.0)).map(&:to_a)).to eq(compare(config, params(decay_power: 0.0)).map(&:to_a))
+  end
+
+  it 'plays the gains as built again once the decay time is back' do
+    cfg = config(damp: true, jot: true)
+    net = described_class.new(cfg)
+    fresh = described_class.new(cfg)
+    zeros = [0] * 4
+    outs = -> { Array.new(4) { Numo::SFloat.zeros(4000) } }
+    net.process(zeros, outs.(), params(decay_power: 0.37), 4000)
+    fresh.process(zeros, outs.(), params, 4000)
+    a, b = outs.(), outs.()
+    imp = Numo::SFloat.zeros(4000).tap { |x| x[0] = 1 }
+    net.process([imp] * 4, a, params, 4000)
+    fresh.process([imp] * 4, b, params, 4000)
+    expect(a.map(&:to_a)).to eq(b.map(&:to_a))
+    expect(a[0].abs.max).to be > 0
   end
 
   it 'matches the Ruby mirror with ducking and a gate' do
@@ -348,6 +429,17 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     end
   end
 
+  it 'gives the same samples at every block size while the decay time moves' do
+    [{ fdn_mod: true }, { damp: true }, { damp: true, jot: true, low: 150 }].each do |opts|
+      cfg = config(lines: 8, **opts)
+      over = { shimmer: 0.3, depth: 2, rate: 50, shift: opts[:low] ? 300 : 0 }
+      whole = run_split(cfg, moving_decay(**over), [2000], 8)
+      [[1] * 300 + [1700], [7] * 285 + [5], [16] * 125, [333, 667, 1000]].each do |blocks|
+        expect(run_split(cfg, moving_decay(**over), blocks, 8)).to eq(whole)
+      end
+    end
+  end
+
   def run_split(cfg, par, blocks, lines)
     total = blocks.sum
     rng = Random.new(9)
@@ -459,7 +551,7 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       expect { k.new(config.merge(shift_from: [0, 0, 0, 1])) }.to raise_error(ArgumentError, /shift_from/)
       expect { k.new(config.merge(diff_shift_from: Array.new(8, -1))) }.to raise_error(ArgumentError, /diff_shift_from/)
       net = k.new(by_line(config, 2, 1))
-      expect { net.process([0] * 4, Array.new(4) { Numo::SFloat.zeros(10) }, params, 10) }.to raise_error(ArgumentError, /18 parameters/)
+      expect { net.process([0] * 4, Array.new(4) { Numo::SFloat.zeros(10) }, params, 10) }.to raise_error(ArgumentError, /19 parameters/)
     end
     expect { described_class.new(config.merge(lines: 3)) }.to raise_error(ArgumentError, /power of two/)
     expect { described_class.new(config.merge(diff_order: [9] * 8)) }.to raise_error(ArgumentError, /out of range/)

@@ -665,6 +665,13 @@ module MB
           Thread.current[:mb_sound_owned_knobs]&.include?(name) || false
         end
 
+        # +run+ (a command that a scheduled block queues to run after it), as part
+        # of the load that queues it, if one does: a set loaded at a bar.
+        def in_load(run)
+          names = Thread.current[:mb_sound_owned_knobs] or return run
+          -> { Internal.with_local(:mb_sound_owned_knobs, names) { run.call } }
+        end
+
         # True while a set document loads (.owning).
         def loading? = !Thread.current[:mb_sound_owned_knobs].nil?
 

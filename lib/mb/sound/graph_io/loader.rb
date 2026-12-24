@@ -211,7 +211,7 @@ module MB
           # (set as the document loads; here first, so every loader has one
           # order of variables: Ruby warns about a class with 8 orders, and
           # reads its variables slower)
-          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = @own_tracks = nil
+          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = @own_sounds = nil
           @started = @header = @bound = @cabled = @file_context = nil
           raise ArgumentError, "trust: must be nil or :code (got #{trust.inspect})" unless trust.nil? || trust == :code
         end
@@ -422,7 +422,7 @@ module MB
           @inputs = {}
           whole = false
           Session.with_context(session: @session, **issuing_context) do
-            @own_tracks = tracks_of(body)
+            @own_sounds = sounds_of(body)
             bind_params
             legacy_tracks(body)
             reopen_designed(body)
@@ -455,7 +455,9 @@ module MB
             @knob_nodes.each_key { |n| (k = @session.knob_named(n)) && @knob_nodes[n] = [k] }
             whole = true
           ensure
-            @session.lines_done!(failed: !whole)
+            # (the lines a scheduled block queues run after it)
+            batch = whole ? Session.context&.batch : nil
+            batch ? batch << -> { @session.lines_done! } : @session.lines_done!(failed: !whole)
           end
           # (a set saved without a track says so again: SetWriter#left_out_lines)
           @comments.each { |_, text| puts "#{@label}: #{text.delete_prefix('# ')}" if text.start_with?('# LEFT OUT: track ') }
@@ -487,13 +489,20 @@ module MB
           end
         end
 
-        # The names of the tracks set body +body+ defines.
-        def tracks_of(body)
-          body.filter_map { |s|
-            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
-            arg = s.arguments&.arguments&.first
-            arg.unescaped.to_sym if arg.is_a?(Prism::SymbolNode)
-          }
+        # The names of the sounds set body +body+ defines: its tracks, buses, and
+        # master.
+        def sounds_of(body)
+          body.filter_map { |s| sound_of(s) }
+        end
+
+        # The name of the sound that statement +s+ of a set defines (a track's,
+        # a bus's, or the master's), or nil.
+        def sound_of(s)
+          return nil unless s.is_a?(Prism::CallNode) && s.receiver.nil?
+          return Session::ChainSounds::MASTER if s.name == :master
+          return nil unless %i[track bus].include?(s.name)
+          arg = s.arguments&.arguments&.first
+          arg.unescaped.to_sym if arg.is_a?(Prism::SymbolNode)
         end
 
         # Marks every track's container of a set before format 38 as
@@ -530,15 +539,13 @@ module MB
 
           definitions = GraphIO.since?(@document.format || GraphIO::FORMAT, :saved_definitions)
           body.each do |s|
-            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
-            next unless definitions || s.block.is_a?(Prism::BlockNode)
-            arg = s.arguments&.arguments&.first
-            next unless arg.is_a?(Prism::SymbolNode)
+            name = sound_of(s) or next
+            next unless definitions || (s.name == :track && s.block.is_a?(Prism::BlockNode))
 
-            prefix = "#{arg.unescaped}/"
+            prefix = "#{name}/"
             cells = names.select { |n| n.start_with?(prefix) && n.delete_prefix(prefix).include?('/') }
             next if cells.empty?
-            c = definitions ? @session.container_track(arg.unescaped) : @session.container_track!(arg.unescaped)
+            c = definitions ? @session.container_track(name) : @session.container_track!(name)
             # (each line's `written:`, the code's number it was saved
             # against: a cell whose code writes another number now keeps
             # the code's, and the line is listed; K40 E)
@@ -967,11 +974,11 @@ module MB
         # a second demo declaring :cut in Hz raised a NoMethodError).  The
         # options and value of a knob the session has land as one change
         # at the load's time (a scheduled block's exact frame; see
-        # Session::Knobs#redefine_knob).  A number of a track the document
-        # defines, where that track's sound has it already, waits for the track
-        # line (Session::Sounds#line_knob).
+        # Session::Knobs#redefine_knob).  A number of a track, a bus, or the
+        # master the document defines, where its sound has it already, waits for
+        # its line (Session::Sounds#line_knob).
         def session_knob(name, value, opts)
-          k = if @own_tracks&.include?(@session.sound_owner(name)) && @session.knob_named(name)&.sound then @session.line_knob(name, value, **opts)
+          k = if @own_sounds&.include?(@session.sound_owner(name)) && @session.knob_named(name)&.sound then @session.line_knob(name, value, **opts)
               else @session.redefine_knob(name, value, **opts)
               end
           raise LoadError.new("#{@label}: knob #{name} can't be made (its name is taken in the session)", path: @path) unless k
@@ -1090,16 +1097,18 @@ module MB
               unless args.length > 0 && args.all?(Symbol) && (args.length > 1) ^ !kwargs.empty? && kwargs.all? { |k, v| k.is_a?(String) && v.is_a?(Range) }
                 raise error(node, 'link in a set document takes a knob and those that follow it (link :"keys/dub/space", :"pad/dub/space"), or ranges (link :bright, "pad/cutoff" => 400.hz..8000.hz)')
               end
-              @session.link(*args, **kwargs)
+              in_order { @session.link(*args, **kwargs) }
             when :snap
               # (format 45: a snapshot, each knob it has with its value)
               unless args.length == 1 && args[0].is_a?(Symbol) && kwargs.keys.all?(String)
                 raise error(node, 'snap in a set document takes a name and knobs with their values (snap :dark, "pad/cutoff" => 400.hz)')
               end
-              gone = @session.load_snap(args[0], kwargs)
-              unless gone.empty?
-                $stdout.puts("#{@label}: snap #{args[0].inspect} names #{Session::SetClear.count_part(gone.length, 'knob', gone)} the set doesn't have: `recall` leaves #{gone.length == 1 ? 'it' : 'them'} out")
-              end
+              in_order {
+                gone = @session.load_snap(args[0], kwargs)
+                unless gone.empty?
+                  $stdout.puts("#{@label}: snap #{args[0].inspect} names #{Session::SetClear.count_part(gone.length, 'knob', gone)} the set doesn't have: `recall` leaves #{gone.length == 1 ? 'it' : 'them'} out")
+                end
+              }
             when :flow
               raise error(node, 'flow takes a block (flow do ... end)') unless b && args.empty? && kwargs.empty?
               raise error(b, 'flow blocks take no parameters') if b.parameters
@@ -1209,6 +1218,13 @@ module MB
             said = error(node, "#{name} raised #{e.class}: #{e.message}")
             MB::Sound.live? ? MB::Sound.live_error(said) : warn("#{said.message.chomp('.')}; the rest of the set loads without it")
           end
+          batch = Session.context&.batch
+          batch ? batch << run : run.call
+        end
+
+        # Runs the block, a line about knobs of the set's: now, or in a scheduled
+        # block after the bus and master lines it queued, whose sounds have them.
+        def in_order(&run)
           batch = Session.context&.batch
           batch ? batch << run : run.call
         end
@@ -1689,6 +1705,12 @@ module MB
           @inputs&.key?(name) || @knobs&.key?(name)
         end
 
+        # What may be called on `track` in a wire line: what a voice's Notes
+        # and the nodes made from it take.
+        def voice_names
+          @voice_names ||= MB::Sound.seq(60).notes.then { |v| [v, v.hz, v.hz.lfo, v.velocity].map { |n| Registry.names_for(n).to_set }.reduce(:|) }
+        end
+
         # A call: a value method, a DSL call through the registry, or a
         # name bound to an input or param.
         def eval_call(node, scope)
@@ -1707,6 +1729,8 @@ module MB
             return named_proc(node, scope) if name == :named_proc
             return bus_reader(node, scope) if name == :bus
             return drawn_seed(node, scope) if name == :drawn_seed
+            # (`track.hz.lfo` in a wire line: the voice; containers trial)
+            return Session::Container::PerVoice.new if name == :track && node.variable_call? && Session::Container::Run.enabled
             # knob(:"bass/resonance") reads a knob the header defined whose name
             # isn't a Ruby identifier (as a bare name reads the others)
             if name == :knob && !@header && !MB::Sound::Rack.application && node.block.nil? && (a = node.arguments&.arguments)&.length == 1 && a[0].is_a?(Prism::SymbolNode) && @knobs&.key?(a[0].unescaped.to_sym)
@@ -1749,7 +1773,7 @@ module MB
             if @old_names && receiver.is_a?(Library::Heads::Query) && (moved = Library::Heads.renamed_word(receiver, name))
               receiver, name = moved
             end
-            unless Registry.allowed?(receiver, name)
+            unless Session::Container::PerVoice === receiver ? voice_names.include?(name) : Registry.allowed?(receiver, name)
               names = Registry.names_for(receiver)
               hint = GraphIO.suggest(name, names.to_a)
               hint = "#{Library::Heads.renamed_hint(receiver.kind, name)}#{hint}" if receiver.is_a?(Library::Heads::Query)

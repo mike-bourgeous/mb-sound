@@ -167,8 +167,9 @@ module MB
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
               wired((own ? @clip_lines[own] : []) + tracks(only: name) + row_lines(only: name) + wire_lines(only: name) + edit_turns(name), follow_lines(only: name), only: name)
-            elsif @session.bus_definitions.key?(name)
-              buses(only: name)
+            elsif name == Session::ChainSounds::MASTER || @session.bus_definitions.key?(name)
+              lines = name == Session::ChainSounds::MASTER ? master : buses(only: name)
+              wired(lines + edit_turns(name), follow_lines(only: name), only: name) unless lines.empty?
             elsif @knobs.key?(name)
               wired(knob_lines(@lit, @knobs[name]), follow_lines(only: name), only: name)
             elsif @session.mute_groups.key?(name)
@@ -331,7 +332,7 @@ module MB
           c = knob.cell
           # (an inner number that lands with a sound, or its undo, too)
           queued = c && @session.landing_turn(knob)&.first
-          if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          if c&.kind == :panel && library_sound?(c.container.name)
             queued = @session.queued_turn_value(knob)
           end
           # (a turn waiting to rebuild the tracks that read the knob as they
@@ -341,6 +342,10 @@ module MB
           super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob), spec: @session.sound_spec(knob))
         end
 
+        # True if sound +name+ is a library instrument a track plays, printed as
+        # its name with what differs, not as code.
+        def library_sound?(name) = !!((tr = @arrangement.tracks[name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch))
+
         # The number the printed code writes at inner cell +knob+'s path,
         # which its knob line carries as `written:` (K40 E, knobs fixes 3:
         # a load that finds the code writing another number there lists
@@ -349,9 +354,8 @@ module MB
         # track's `with`) prints it, else what the code wrote.
         def saved_against(knob)
           c = knob.cell or return nil
-          return nil unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
-          tr = @arrangement.tracks[c.container.name]
-          library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          return nil unless c.literal? && c.container && @session.saved_sound?(c.container.name)
+          library = library_sound?(c.container.name)
           v = (printed_first(knob) unless library) || (library || @placed.include?(knob) ? c.defined : c.written)
           spec = @session.sound_spec(knob)
           return spec.choice(v) if spec.choices? && v.is_a?(Numeric)
@@ -365,9 +369,7 @@ module MB
         # sound, whose own code runs.
         def printed_first(knob)
           c = knob.cell
-          return nil unless c&.container
-          tr = @arrangement.tracks[c.container.name]
-          return nil if tr.nil? || (tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch))
+          return nil unless c&.container && @session.saved_sound?(c.container.name) && !library_sound?(c.container.name)
           first = c.container.first_copy(knob)&.cell or return nil
           a = @placed.include?(c.container.first_copy(knob)) ? first.defined : first.written
           a if a.is_a?(Numeric) && c.defined.is_a?(Numeric) && (a - c.defined).abs > 1e-9 * [a.abs, 1].max
@@ -379,9 +381,8 @@ module MB
         # them as knob lines; ux-test of live knobs M1b, bug 3).  Empty for
         # other tracks (their code or knob lines hold their values).
         def edit_turns(name)
-          tr = @arrangement.tracks[name] or return []
           c = @session.container?(name) or return []
-          unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          unless library_sound?(name)
             # (a track of code: its cells away from the definitions its code
             # printed, which a set carries as knob lines; live knobs M3b)
             return c.knobs.select { |k| k.cell&.container.equal?(c) && k.cell.literal? && !k.follow_source && !at_definition?(k) }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
@@ -399,9 +400,7 @@ module MB
         def variant_cell?(k)
           c = k.cell or return false
           return false if c.kind == :panel
-          track = c.container.name
-          tr = @arrangement.tracks[track] or return false
-          return false unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          return false unless library_sound?(c.container.name)
           # (an unnamed node's too, by its path: live knobs M3b, his K16,
           # "I do want the current values preserved either in the code or
           # as knobs"; before, its edits and update! went unsaved with a
@@ -492,7 +491,7 @@ module MB
           source = GraphNode::MixSource.new(channels: @session.channels, sample_rate: 48000)
           chans = source.outputs
           args = block.arity == 0 || block.arity == 1 ? [GraphNode::Channels.new(chans)] : chans
-          block_statement(:master, preset ? [preset.name] : [], preset ? preset.options : {}, block, args, 'master')
+          chain_statement(Session::ChainSounds::MASTER, preset ? [preset.name] : [], preset ? preset.options : {}, block, args, 'master')
         end
 
         # The buses (Session::Buses), each bus after the bus its output
@@ -519,7 +518,7 @@ module MB
             source = GraphNode::MixSource.new(channels: @session.channels, sample_rate: 48000)
             chans = source.outputs
             args = block.arity == 0 || block.arity == 1 ? [GraphNode::Channels.new(chans)] : chans
-            block_statement(:bus, [name], kwargs, block, args, "bus #{name.inspect}")
+            chain_statement(name, [name], kwargs, block, args, "bus #{name.inspect}", call: :bus)
           }
         end
 
@@ -764,7 +763,7 @@ module MB
           @cables ||= @session.cables_to_come.each_with_index.sort_by { |(k, _, _), i|
             [order.index(Session::Name[k.name].owner) || -1, k.name.to_s, i]
           }.map(&:first).reject { |k, _, _| left_out?(k.name) }.select { |k, cb, _|
-            next true if (c = k.cell&.container).nil? || @arrangement.tracks.key?(c.name)
+            next true if (c = k.cell&.container).nil? || @session.saved_sound?(c.name)
 
             @warnings << "cable #{Session::Name.join(k.name, cb.name).inspect} is on #{c.name.inspect}, a player and not a track; set documents don't save it"
             false
@@ -1018,13 +1017,14 @@ module MB
         # prints the call with the block's own parameter names.  Seeds come
         # from the save's running random state (see #to_s).  Returns
         # the lines, or none with a problem if the block raised.
-        def block_statement(name, args, kwargs, block, block_args, what, values: nil, copies: nil)
+        def block_statement(name, args, kwargs, block, block_args, what, values: nil, copies: nil, within: nil)
           call = GraphNode::Recipe::Call.new(MB::Sound, name, args, kwargs, block, :build, nil, nil, 0, nil, nil)
           # (a track's patch wrapper: its user block, built in its context)
           inner = block.respond_to?(:patch_block) ? block.patch_block : block
           call.block = inner
           wrapped = GraphNode::Recipe.wrap_block(inner, call)
-          block.respond_to?(:patch_context) ? block.patch_context { wrapped.call(*block_args) } : wrapped.call(*block_args)
+          within ||= block.respond_to?(:patch_context) ? block.method(:patch_context) : ->(&b) { b.call }
+          within.call { wrapped.call(*block_args) }
 
           # The writer prints objects through their calls: a holder whose
           # recipe is this call prints as the statement
@@ -1037,6 +1037,13 @@ module MB
         rescue StandardError => e
           @problems << "#{what} couldn't be built to save it (#{e.class}: #{e.message})"
           []
+        end
+
+        # #block_statement for the effects of a bus or the master (+sound+ its
+        # name), built in its sound as a track's patch is in its own.
+        def chain_statement(sound, args, kwargs, block, block_args, what, call: sound)
+          block_statement(call, args, kwargs, block, block_args, what, values: definitions(sound), copies: held_copies(sound),
+                          within: ->(&b) { Arrangement.building_sound(sound, @session, &b) })
         end
 
         # `head graph, opts` with the graph's variables first.
@@ -1081,7 +1088,7 @@ module MB
         # its knob line (its live value).
         def at_definition?(k)
           c = k.cell or return false
-          return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
+          return false unless c.literal? && c.container && @session.saved_sound?(c.container.name)
           return false if k.cc || !k.cables.empty? || printed_first(k)
           # (a follow saved as its turn line: the cell loads at its
           # definition, the turn makes the follow; #follow_lines)
