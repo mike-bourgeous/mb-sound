@@ -130,9 +130,17 @@ module MB
       # parameters complete but its body empty, or nil: only the lines of its
       # signature are parsed (a whole library file is 20,000 objects).
       def signature_at(file, line)
-        text = +''
-        File.foreach(file).lazy.drop(line - 1).first(SIGNATURE_LINES).each do |l|
-          text << l
+        source = File.read(file)
+        from = 0
+        (line - 1).times { from = (source.byteindex("\n", from) || (return nil)) + 1 }
+        to = from
+        SIGNATURE_LINES.times do
+          return nil if to >= source.bytesize
+
+          to = (source.byteindex("\n", to) || source.bytesize - 1) + 1
+          text = source.byteslice(from, to - from)
+          next if text.count('(') > text.count(')') # (its parameters go on)
+
           ["#{text}\nend", text].each do |code|
             parsed = Prism.parse(code)
             next unless parsed.success?
