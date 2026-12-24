@@ -153,7 +153,7 @@ module MB
         cells = GraphNode::BuilderSection.new(self, :bass808, t)
         s = live_settings(cells, s)
         t = keytracked(t, notes, s[:keytrack], cells) if amount?(s[:keytrack])
-        freq = notes.hz.glide(s[:glide], legato: true).freq
+        freq = notes.hz.glide(s[:glide], legato: :overlap).freq
         freq = settled(freq, t, s[:settle], s[:settle_time], s[:settle_curve], cells) if amount?(s[:settle])
         held = s[:release] + notes.gate * cells.derive(s[:decay], s[:release]) { |d, r| d - r }
 

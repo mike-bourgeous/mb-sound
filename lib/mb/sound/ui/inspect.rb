@@ -1263,8 +1263,8 @@ module MB
         #
         # - an envelope's release, other than the amp envelope's, while the
         #   voice's amp envelope releases in MASKING_RELEASE or less;
-        # - a legato glide's time when +clip+ has no slides or overlapping
-        #   notes (acid's glide on his `legato(0.5)` eighths: -220 dB).
+        # - a legato glide's time when +clip+ has no slides, overlapping,
+        #   or touching notes (acid's glide on his `legato(0.5)` eighths: -220 dB).
         def masked_of(nodes, sel, obj, clip: nil, knobs: {})
           n = nodes[sel]
           out = {}
@@ -1281,8 +1281,8 @@ module MB
               out[:release] = "heard only within the amp env's #{Panes.fmt(a * 1000)} ms release (it ends the note first)".freeze
             end
           end
-          if obj.is_a?(Notes::Glide) && obj.legato && n.params.values.key?(:time) && clip && !legato_notes?(clip)
-            out[:time] = 'glides only between overlapping or slid notes; the clip has none (legato: true)'.freeze
+          if obj.is_a?(Notes::Glide) && obj.legato && n.params.values.key?(:time) && clip && !legato_notes?(clip, touch: obj.legato == true)
+            out[:time] = "glides only into notes that touch or overlap the last; the clip has none (#{glide_always(n)}: every note)".freeze
           end
           # (an accent's cable, `accent * (a - d) + d` in acid_env: live
           # knobs M3 made its amount a cell)
@@ -1295,6 +1295,9 @@ module MB
           end
           out.freeze
         end
+
+        # The line that makes glide row +n+ glide into every note.
+        def glide_always(n) = n.knob_of(:time) ? "turn :\"#{n.knob_of(:time)}/legato\", false" : 'legato: false'
 
         # True if +clip+ has a note at or above the accent velocity
         # (Notes::ACCENT_THRESHOLD) or marked accented; true when that
@@ -1311,9 +1314,9 @@ module MB
         end
 
         # True if +clip+ (a Sequence::Clip or anything with #events and
-        # #length) has slid notes or notes overlapping the next (a looping
-        # clip's last into its first); true when that can't be told.
-        def legato_notes?(clip)
+        # #length) has slid notes or notes that overlap or, with +touch+, touch
+        # the next (a looping clip's last into its first); true when that can't be told.
+        def legato_notes?(clip, touch: true)
           events = clip.respond_to?(:events) ? clip.events : nil
           return true unless events.is_a?(Array)
           notes = events.select { |e| e.respond_to?(:start) && e.respond_to?(:length) && e.length }.sort_by(&:start)
@@ -1322,7 +1325,8 @@ module MB
           len = clip.respond_to?(:length) ? clip.length : nil
           notes.each_with_index.any? { |e, i|
             nxt = notes[i + 1]
-            nxt ? e.start + e.length > nxt.start : (len && e.start + e.length > len + notes.first.start)
+            at = nxt ? nxt.start : len && len + notes.first.start
+            at && (e.start + e.length > at || (touch && e.start + e.length == at))
           }
         rescue StandardError
           true

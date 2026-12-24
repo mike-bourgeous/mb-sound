@@ -12,8 +12,15 @@ module MB
       #   an older held note when the newest is released, always glide.
       # - With +legato: false+ (default, "always" portamento), every note
       #   after the first glides from the previous pitch, even after a gap.
-      #   With +legato: true+ only legato notes glide (a note-on marked
-      #   MIDI::Event#legato? counts, as an allocator's mono lane sends).
+      #   With +legato: true+ only legato notes glide: one that overlaps the
+      #   last (or is marked MIDI::Event#legato?, as an allocator's mono lane
+      #   sends it), or touches it, starting at the very time it ended, as
+      #   notes written end to end do (the maintainer, 2026-12-23: "glide
+      #   should engage at legato 1.0 I think").  Their envelopes start again
+      #   as before.  On a polyphonic Synth's lane touching notes don't count:
+      #   the last note there was another voice of the chord.  With
+      #   +legato: :overlap+ touching notes never count, for a sound that
+      #   strikes them anew (the melodic 808; Notes#trigger's +legato:+).
       # - A :glide event (MIDI::Event.glide, sent by an allocator to idle
       #   lanes for polyphonic glide) or CC 84 (portamento control) makes
       #   the next note-on glide from its note, legato or not.  It never
@@ -74,7 +81,8 @@ module MB
         # The glide time as given (seconds, a node, or :gm).
         attr_reader :time
 
-        # True if only legato notes glide (see the class description).
+        # True (or :overlap) if only legato notes glide (see the class
+        # description).
         attr_reader :legato
 
         # The start pitch as given (see the class description), or nil.
@@ -114,7 +122,7 @@ module MB
           }
         param :overshoot, -> { (0.0..1.0).at(0.0) }, role: :shape, off: 0.0, deliver: true, description: 'How far past the note a glide goes before it settles',
           read: -> { @curve.nil? ? @overshoot : nil }, write: ->(v) { @overshoot = v.to_f; @overshoot_k = Glide.overshoot_k(@overshoot) }
-        option :legato, [false, true], role: :time, tier: :note, description: 'Only notes played over the last one glide', write: ->(v) { @legato = v }
+        option :legato, [false, true, :overlap], role: :time, tier: :note, description: 'Which notes glide: false every one, true those that overlap or touch the last, :overlap no touching ones', write: ->(v) { @legato = v }
         # (a curve's tables are built for its size and wiggles)
         option :shape, -> { MB::Sound::Curve::NAMES.keys }, role: :shape, tier: :swap, description: 'The curve a glide follows', read: -> { nil }
         exempt :cycles, "goes with the shape's tables: a swap once shape is"
@@ -152,7 +160,8 @@ module MB
           end
 
           @time = time
-          @legato = !!legato
+          @legato = legato == :overlap ? legato : !!legato
+          @ended_at = nil # (when the last note ended with none held)
           @gm = time == :gm
           @lengths = time == :length
           @hint_seconds = nil
@@ -323,7 +332,7 @@ module MB
 
         def note_on(event)
           target = marked_number(event)
-          legato = @stack.length > 1 || event.legato?
+          legato = @stack.length > 1 || event.legato? || (@legato == true && @ended_at == event.time && @ended_at && !chord_lane?)
           from = @from_note
           @from_note = nil
           if @from_offset
@@ -344,6 +353,13 @@ module MB
           next_curve
           glide_to(target, start, glide)
         end
+
+        def note_off(event)
+          @ended_at = @stack.held? ? nil : event.time
+        end
+
+        # True on a lane of a polyphonic Synth.
+        def chord_lane? = @stream.respond_to?(:allocator) && !@stream.allocator.mono?
 
         def uncovered(entry)
           glide_to(marked_number(entry), current, enabled?)

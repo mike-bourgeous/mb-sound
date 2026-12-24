@@ -171,7 +171,8 @@ module MB
         # Returns a NotePitch that glides between notes (portamento) over
         # +time+ (seconds or a length, e.g. `50.ms`; a node of seconds; or
         # :gm for CC 5 time with CC 65 on/off and CC 84), in the pitch
-        # domain.  With +legato: true+ only legato notes glide; otherwise
+        # domain.  With +legato: true+ only notes that overlap or touch the
+        # last glide (+:overlap+: not those that only touch); otherwise
         # every note after the first does.  +from:+ (a Pitch or note number)
         # is where the pitch starts, so the first note glides from it too.
         # An Interval +from:+ is relative to the first note (e.g. `-1.oct`).
@@ -210,7 +211,7 @@ module MB
           overshoot = per_copy(overshoot)
           shape = per_copy(shape)
           cycles = per_copy(cycles)
-          settings = [time, !!legato]
+          settings = [time, legato == :overlap ? legato : !!legato]
           if shape.nil? && cycles.nil?
             overshoot ||= 0
             settings << from unless from.nil? && overshoot == 0

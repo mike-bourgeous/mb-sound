@@ -677,6 +677,36 @@ RSpec.describe(MB::Sound::Notes) do
       expect(n[9600 + 1199]).to be_within(1e-3).of(66)
     end
 
+    # (the maintainer, 2026-12-23, on an acid line of full-length eighths:
+    # "glide should engage at legato 1.0 I think")
+    it 'glides into a note that touches the last with legato: true, not with :overlap or after the smallest gap' do
+      touch = [ev.note_on(60), ev.note_off(60, time: 2/10r), ev.note_on(72, time: 2/10r)]
+      gap = [ev.note_on(60), ev.note_off(60, time: 2/10r - 1/100000r), ev.note_on(72, time: 2/10r)]
+      n = glide_numbers(*touch, legato: true)
+      expect(n[9600]).to be_within(0.01).of(60)
+      expect(n[9600 + 1199]).to be_within(1e-3).of(66)
+      expect(n[9600 + 2400]).to eq(72)
+      expect(glide_numbers(*touch, legato: :overlap)[9600]).to eq(72)
+      expect(glide_numbers(*gap, legato: true)[9600]).to eq(72)
+    end
+
+    it 'glides touching notes of a clip in a mono synth, never between the chords of a polyphonic one' do
+      glides = lambda do |clip, voices, legato: true|
+        MB::Sound.rewind
+        # (:voice: by default a polyphonic synth sends its lanes :glide events)
+        g = MB::Sound.synth(clip, voices: voices, spares: 0, glide_mode: :voice) { |v| v.hz.glide(0.05, legato: legato).sine * v.env(0.001, 0.01, 0.5, 0.01) }
+        seen = g.graph.grep(MB::Sound::Notes::Glide).uniq.map { |n| [n, []] }
+        60.times { g.sample(480); seen.each { |n, l| l << n.value } }
+        seen.map { |_, l| l.uniq.length }
+      end
+      line = MB::Sound.seq(MB::Sound::C3, MB::Sound::C4).n16.loop
+      expect(glides.(line, 1)).to all(be > 6)
+      expect(glides.(line.legato(0.9), 1)).to eq([2])
+      expect(glides.(line.legato(0.9), 1, legato: false)).to all(be > 6)
+      chords = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3], [MB::Sound::F3, MB::Sound::A3, MB::Sound::C4]).n16.loop
+      expect(glides.(chords, 3)).to all(be <= 3)
+    end
+
     it 'glides the next note from a :glide event or CC 84, never moving a sounding note' do
       n = glide_numbers(ev.note_on(60), ev.note_off(60, time: 1/10r), ev.glide(48, time: 1/10r), ev.note_on(72, time: 2/10r), legato: true)
       expect(n[4800...9600].to_a.uniq).to eq([60])
