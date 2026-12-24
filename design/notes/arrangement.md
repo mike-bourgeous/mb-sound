@@ -61,7 +61,7 @@ Muted players sleep; mutes are soft (a declick) right away, or synced fades at l
 
 A graph can make NaN or infinity (a power of a negative number, a log of 0, a division by 0).  `Session::BadNumbers#finite_data` checks what each player's graph and each bus and master chain gives (`FastArithmetic.all_finite`, one integer pass a channel) before its strip, sends, readers, and the mix.  A block with a bad number is silence on every channel; everything else plays on, and the graph is heard again from its first finite block (kernels.md, "Bad numbers").  The first time in a started graph, a warning names the track, bus, or master, and gives code to write instead, from the likeliest node to make a bad number: a `**`, a logarithm, or a division whose input can be negative or 0 as far as the graph says (`BadNumbers.bounds`: an `aabs`, `aclip`, or `at(0..1)` before it clears it).  It is worded as a guess ("Perhaps its ..."): nothing records what each node made.  Every line it gives to write plays for any input (spec: `.hint` renders them).
 
-A knob following a signal holds its last value where that isn't finite, and says so (`Knob#follow_values`): levels, sends, and pans multiply after the check.
+A knob following a signal holds its last finite value where that isn't finite, and says so (`Knob#follow_values`): levels, sends, and pans multiply after the check.
 
 Not chosen: zeroing only the bad samples (more of a half-broken track is heard, as clicks), dropping the track until it is changed (a single bad sample would end it), one check of the whole mix (a bad track would silence the others, and its sends would still reach the buses).
 

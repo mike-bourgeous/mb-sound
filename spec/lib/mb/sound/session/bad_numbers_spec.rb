@@ -93,6 +93,26 @@ RSpec.describe(MB::Sound::Session::BadNumbers) do
     end
   end
 
+  # (it held the value from the start of the piece, up to a buffer earlier)
+  it 'holds the last good value of what a knob follows, the same at any buffer size' do
+    runs = [1, 128, 367, 800].map do |size|
+      knob = MB::Sound::GraphNode::Knob.new(:k, 0.5, range: 0..1)
+      knob.follow(3.hz.sine**1.5, frame: 0)
+      allow(knob).to receive(:warn)
+      out = Numo::SFloat.zeros(24000)
+      (0...24000).step(size) do |f|
+        n = [size, 24000 - f].min
+        out[f...(f + n)] = knob.sample(n)
+      end
+      out
+    end
+    expect(runs).to all(eq(runs[0]))
+    # (3 Hz: negative from 1/6 s, where it was just above 0, to 1/3 s)
+    expect(runs[0][8010...15990].to_a.minmax).to all(be_between(0, 1e-3))
+    expect(runs[0][4000]).to be > 0.99
+    expect(runs[0][20000]).to be > 0.99
+  end
+
   it "keeps a bad node inside a track out of another track's duck" do
     in_session do
       MB::Sound.bg(:k, (100.hz.sine**3.2).named(:kick) * 0.5)

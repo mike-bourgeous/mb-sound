@@ -32,6 +32,15 @@ RSpec.describe(MB::Sound::Finite) do
     expect(bad[1]).to be_nan
   end
 
+  it 'holds the last finite value of a buffer, or the one given before any' do
+    good = Numo::SFloat[1, 2].freeze
+    expect(described_class.hold(good, 5)).to equal(good)
+
+    bad = Numo::SFloat[nan, 1, nan, inf, 2, -inf].freeze
+    expect(described_class.hold(bad, 5)).to eq(Numo::SFloat[5, 1, 1, 1, 2, 2])
+    expect(described_class.hold(bad, nan)[0]).to eq(0)
+  end
+
   # The maintainer's line (nan-guard-1): a negative number has no 3.2 power
   it 'lets chebyshev, reverb, and a feedback delay go on after a power of a negative number' do
     MB::Sound.seed(1)

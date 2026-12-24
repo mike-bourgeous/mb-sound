@@ -1648,8 +1648,8 @@ module MB
           sc
         end
 
-        # #followed_values with the knob's last value where the followed
-        # node's isn't finite (levels, sends, and pans read knobs after the
+        # #followed_values with the last finite value before each one that
+        # isn't (the knob's own if the piece starts with one; levels, sends, and pans read knobs after the
         # strip's check, Session::BadNumbers), warning once per follow.
         def follow_values(seg, n)
           values = followed_values(seg, n)
@@ -1660,9 +1660,7 @@ module MB
             nodes = seg.source.respond_to?(:graph) ? seg.source.graph : [seg.source]
             warn "Knob #{name.inspect} follows numbers that aren't finite (NaN or infinity), and holds its last value there.  #{Session::BadNumbers.hint(nodes)}"
           end
-          values = values.dup
-          values[~values.isfinite] = Finite.value(@value.to_f)
-          values
+          Finite.hold(values, @value.to_f)
         end
 
         # +n+ frames of the followed node (holding its last value once it

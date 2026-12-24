@@ -60,6 +60,20 @@ module MB
         buf[~buf.isfinite] = 0
         buf
       end
+
+      # +buf+ itself if its values are finite, else a copy that holds the
+      # last finite value before each one that isn't (+first+ before any).
+      def hold(buf, first = 0.0)
+        return buf if all?(buf)
+
+        buf = buf.dup
+        last = value(first)
+        buf.length.times do |i|
+          v = buf[i]
+          v.finite? ? last = v : buf[i] = last
+        end
+        buf
+      end
     end
   end
 end
