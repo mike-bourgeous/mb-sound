@@ -147,6 +147,25 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     expect(read_back(s)).to match([/\Ait doesn't load: line \d+: rack :warm isn't defined here.*`save :warm, rack\(:warm\)` saves that rack beside it/])
   end
 
+  it "says how to save a rack a track's effects name, after which the set comes back" do
+    MB::Sound.live = true
+    ENV['MB_SOUND_PRESETS'] = File.dirname(tmp_path('presets/x')).tap { |d| FileUtils.mkdir_p(d) }
+    s = quietly { set("arack(:warm) { |sig| sig.softclip(0.4, 0.9) }\ntrack :a, 0.1.constant\ntrack :b, L.inst.supersaw, seq(C3).loop, fx: :warm\nbg :b") }
+    path = File.join(ENV['MB_SOUND_PRESETS'], 'gig.mbg.rb')
+    quietly { run_in(s) { MB::Sound::GraphIO.save(path, s.arrangement) } }
+    held = MB::Sound::Session::Holdings.of(s)
+    expect(described_class.findings(path, held).map(&:text)).to match([
+      "it doesn't load at all, for want of track :b",
+      'track :b plays through :warm, a rack only this console has: `save :warm, rack(:warm)` saves that rack beside it, and it loads',
+    ])
+    quietly { run(s, 'save :warm, rack(:warm)') }
+    expect(described_class.findings(path, held)).to eq([])
+  ensure
+    MB::Sound.live = false
+    ENV.delete('MB_SOUND_PRESETS')
+    MB::Sound::Library.reload!
+  end
+
   # (what a limiter turns down just now, and a kit's voices not built yet, are
   # no loss: the first sweep's false alarms)
   it 'finds nothing in a set that has played, with a limiter, a kit, and a per-note cable' do

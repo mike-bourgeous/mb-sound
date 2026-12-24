@@ -39,6 +39,10 @@ module MB
         # What a load tells of a track whose patch raised: the track, and why.
         PATCH = /\APatchError: track (:\S+): the patch raised [\w:]+: (.*)\z/
 
+        # What it tells of a track with an effect that isn't there: the track and
+        # the effect, a rack only the console has.
+        EFFECT = /\A\S*Fx::Error: fx (:.+?): no effect (:\S+?)(?:[;,.]? |\z)/
+
         # A name as a file and a finding write it: :bass, :"bass/cutoff".
         NAME = /:"(?:[^"\\]|\\.)*"|:[^\s"',;:()]+/
 
@@ -185,8 +189,10 @@ module MB
             end
 
             rack = what[/\brack (:\S+) isn't defined here/, 1]
-            Finding.new(about: LOAD, text: "it doesn't load: #{what}#{"; `save #{rack}, rack(#{rack})` saves that rack beside it, and it loads" if rack}")
+            Finding.new(about: LOAD, text: "it doesn't load: #{what}#{"; #{beside(rack)}" if rack}")
           end
+
+          def beside(rack) = "`save #{rack}, rack(#{rack})` saves that rack beside it, and it loads"
 
           # What a load told (+told+), for one who saved and didn't load: a track
           # whose sound can't be made again by its name and why, and not the
@@ -194,6 +200,11 @@ module MB
           def plainly(told)
             lost = []
             list = told.map { |f|
+              if (track, rack = f.text.match(EFFECT)&.captures)
+                lost << track
+                next Finding.new(about: track, text: "track #{track} plays through #{rack}, a rack only this console has: #{beside(rack)}")
+              end
+
               track, why = f.text.match(PATCH)&.captures
               next f if track.nil?
 
