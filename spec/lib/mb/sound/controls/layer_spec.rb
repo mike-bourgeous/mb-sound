@@ -359,6 +359,7 @@ RSpec.describe(MB::Sound::Controls::Layer) do
         k.control(:knob5).address => :"o/x",
         controls::Address.new(kind: :cc, number: 119, channel: 1) => :"o/y",
       }
+      s.controls.instance_variable_set(:@dispatching, true) # (as in a span)
       sends.each do |a, target|
         e = sent(a, 0.5, 0).first
         name = 'KRONOS' unless target == :"o/y" # (its cc comes on the default input)

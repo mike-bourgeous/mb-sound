@@ -48,6 +48,7 @@ module MB
           # left => true })
           @walk_joined = {}.compare_by_identity
           @walk_gone = {}.compare_by_identity
+          @walked_list = nil # (see #walked_knobs)
           @cabled_generation = 0
           @cabled_knobs = nil # ([@cabled_generation, Knob.cable_changes, the knobs]: #cabled_knobs)
         end
@@ -96,8 +97,12 @@ module MB
         def walked?(k) = @knobs[k.name].equal?(k) || @walked_sounds.any? { |c| c.table[k.name].equal?(k) }
 
         # Every knob in the walk, in the order they were made: for a walk made
-        # anew (Knobs#list_awake_knobs), and to check it.  (@knob_lock held)
-        def walked_knobs = by_name(@knobs.values + @walked_sounds.flat_map { |c| c.table.values }, names: false)
+        # anew (Knobs#list_awake_knobs), and to check it (each block, in specs:
+        # kept while the walk is the same).  (@knob_lock held)
+        def walked_knobs
+          return @walked_list[1] if @walked_list && @walked_list[0] == @walk_generation
+          (@walked_list = [@walk_generation, by_name(@knobs.values + @walked_sounds.flat_map { |c| c.table.values }, names: false).freeze])[1]
+        end
 
         # Those in the walk with live cables of their own, in no order: looked
         # for again once a knob's cables changed, or one that has some came or

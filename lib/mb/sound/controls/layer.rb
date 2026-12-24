@@ -95,7 +95,8 @@ module MB
           @state = {}
           @moving = {} # ({ device name => [its Columns, { control => Binding }] }: #column_binding)
           @moving_sound = {}.compare_by_identity # ({ knob => Binding }: #sound_binding)
-          @fresh = {} # ({ device name => the track its columns were found fresh for }, in a span: #stale?)
+          @fresh = {} # ({ device name => the track its columns were found fresh for }, while a span's events are dispatched: #stale?)
+          @dispatching = false
           @toggles = {}.compare_by_identity # (knob => [last press, its frame]: #switch_position)
           @moved_by = {}
           @column_serial = 0 # (never one twice: a device that comes back picks up anew)
@@ -388,6 +389,7 @@ module MB
           @span_sound = nil
           @span_armed = nil
           @fresh.clear
+          @dispatching = true
           inputs.each do |m|
             span = m.span or next
             next if span.events.empty? || m.wire_input? # (streams wired into a track play it, as before)
@@ -400,6 +402,8 @@ module MB
             end
           end
           @lock.synchronize { @replaced.each_value { |l| l.reject! { |at, _| at < frame + count } } } unless @replaced.empty?
+        ensure
+          @dispatching = false
         end
 
         # One event +e+ from device +dev+ (input +name+) at session frame
@@ -822,6 +826,7 @@ module MB
         # ColumnFinder#stale?, asked once a span while the columns are fresh:
         # what they were found from changes between spans.
         def stale?(d, t)
+          return @finder.stale?(d, t) unless @dispatching
           return false if t && @fresh[d.name] == t
           return true if @finder.stale?(d, t)
           @fresh[d.name] = t
