@@ -269,4 +269,67 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     type(s, 'undo', 1)
     expect(rms(0.4)).to be < 0.01
   end
+
+  # (the rest found by undo_fuzz_spec.rb)
+  it "takes back a send and a mute while nothing plays, when no bar comes" do
+    s = session
+    type(s, 'bus(:verb) { |b| b * 0.5 }; bus(:dub) { |b| b * 0.5 }', 0)
+    type(s, format(plain, ', send: { verb: -9.db }'), 0)
+    type(s, 'bg :x')
+    type(s, 'stop :x, fade: 0')
+    was = [s.routes[:x], s.bus_sends, s.muted?(:x)]
+    ['feed :x, :verb, -3.db', 'feed :dub, :verb, -10.db', 'mute :x'].each do |line|
+      type(s, line, 1)
+      expect([s.routes[:x], s.bus_sends, s.muted?(:x)]).not_to eq(was), line
+      type(s, 'undo', 1)
+      expect([s.routes[:x], s.bus_sends, s.muted?(:x)]).to eq(was), line
+    end
+    # (what starts a sound still waits for its bar)
+    type(s, 'undo')
+    expect(s.arrangement.clip_playing?(:x)).to be(true)
+  end
+
+  it "starts nothing where a track's sound can't play the clip, or a scene's can't" do
+    s = session
+    type(s, 'track :x, 220.hz.saw.at(0.1)', 0)
+    expect { type(s, 'bg :x, seq(A2).n1.loop', 0) }.to raise_error(ArgumentError, /doesn't play any clips/)
+    type(s, format(plain.sub(':x', ':y'), ''), 0)
+    type(s, 'scene :a, y: :on, x: seq(A2).n1.loop', 0)
+    expect { type(s, 'go :a', 0) }.to raise_error(ArgumentError, /doesn't play any clips/)
+    type(s, '', 1.2)
+    expect(x.abs.max).to eq(0)
+    expect(s.undo_steps).to eq([])
+  end
+
+  it 'plays a graph typed over an instrument, whose clip it has no use for' do
+    s = session
+    type(s, 'track :x, seq(A2).n1.loop, L.inst.house_bass', 0)
+    type(s, 'track :x, 220.hz.saw.at(0.1)', 0)
+    type(s, 'bg :x')
+    expect(rms).to be > 0.03
+    expect(s.undo_steps.length).to eq(2)
+  end
+
+  it 'undoes two scenes launched before one bar, one by one' do
+    s = session
+    type(s, format(plain, '') + '; scene :a, x: :on; scene :b, x: :off; bg :x', 1.4)
+    type(s, 'go :b', 0)
+    type(s, 'go :a', 2)
+    [false, true].each { |plays|
+      type(s, 'undo', 2)
+      expect(s.arrangement.clip_playing?(:x)).to be(plays)
+    }
+    expect(rms).to be > 0.03
+  end
+
+  it "keeps a link's knob on the sound that undo brings back to a track still without a clip" do
+    s = session
+    type(s, 'track :x, 220.hz.saw.at(0.1); track :y, seq(A2).n1.loop, L.inst.house_bass; bg :x', 1.2)
+    type(s, 'track :x, L.inst.acid', 1)
+    type(s, 'link :"x/cutoff", :"y/cutoff"', 0.1)
+    type(s, 'track :x, seq(A2).n1.loop, L.inst.house_bass')
+    type(s, 'undo')
+    type(s, 'turn :"x/cutoff", 700', 0.2)
+    expect(s.knobs[:"y/cutoff"].value).to eq(700)
+  end
 end

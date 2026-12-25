@@ -463,6 +463,9 @@ module MB
           list = @knob_lock.synchronize { @outside_readers.keys }
           list.each do |r|
             k = heard_view { knob_called(r.knob.name) } # (an old set's line may have its old name)
+            # (one whose sound has left, to the newest's where the one heard has none
+            # of the name: an instrument that waits for its first clip)
+            k ||= @containers_lock.synchronize { @containers[sound_owner(r.knob.name)] }&.table&.[](r.knob.name) if left_knob?(r.knob)
             r.go_on_to(k, frame) if k && !k.equal?(r.knob)
           end
         end

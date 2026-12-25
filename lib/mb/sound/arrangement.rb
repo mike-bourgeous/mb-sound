@@ -1524,6 +1524,14 @@ module MB
           ))
         end
 
+        # (all of it or nothing: one track that can't play its clip stopped the
+        # scene halfway, with no step to undo)
+        sc.values.each do |k, v|
+          next if knob_values.key?(k) || TRACK_STATES.include?(v) || v == :keep || v.nil?
+          tr = tracks[k]
+          check_clip(tr, v) unless tr.clip.equal?(v)
+        end
+
         _, changes = @session.command("go #{name.inspect}") {
           before = undo_state
           time = resolve(sc.q || @quant, nil, point)
@@ -1585,6 +1593,10 @@ module MB
         tr = tracks[name]
         !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.last_queued(name)&.starts && @session.clips_over_by?(name, @session.now)
       end
+
+      # True if track +tr+'s graph (one without a patch) plays clips of its own.
+      def plays_clips?(tr) = @session.timeline_nodes_in(tr.graph).any?(MIDI::ClipSource)
+      private :plays_clips?
 
       # Records a console swap (PlaybackMethods#swap) of +clips+ into
       # track +name+'s player as the track's clip, the record `bg :name,
@@ -2678,9 +2690,11 @@ module MB
           @mutex.synchronize { tr.clip = clip } unless carry || rest
           @mutex.synchronize { rest ? @resting[tr.name] = clip : @resting.delete(tr.name) } unless carry
         elsif @session.resumable?(tr.name)
+          clip = nil unless plays_clips?(tr)
           @session.resume(tr.name, start_time: time, fade: fade || 0)
           @session.swap(tr.name, clip, start_time: time) if clip && !clip.equal?(tr.clip)
         else
+          clip = nil unless plays_clips?(tr) # (the one of an instrument there before)
           @session.add(tr.graph, name: tr.name, start_time: time, fade: fade || 0, container: @session.container?(tr.name))
           @session.swap(tr.name, clip, start_time: time) if clip
         end
@@ -2857,6 +2871,9 @@ module MB
       def check_clip(tr, value)
         ok = value.is_a?(Sequence::Clip) || value.is_a?(Sequence::Kit) || value.is_a?(Hash)
         raise ArgumentError, "Track #{tr.name.inspect}: give a Clip, a Kit, :on, :off, or :keep (got #{value.class})" unless ok
+        # (a stopped one started, and then the clip was refused)
+        return if tr.patch? || plays_clips?(tr)
+        raise ArgumentError, "Track #{tr.name.inspect} doesn't play any clips: its sound is a graph (`track #{tr.name.inspect}, clip, instrument` gives it one)"
       end
     end
   end

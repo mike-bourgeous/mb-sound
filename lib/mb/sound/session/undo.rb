@@ -436,8 +436,10 @@ module MB
           # (so does one whose changes are all of a sound's numbers and cables
           # while nothing plays, a stopped track's block typed again, or
           # `revert`: no bar is coming, and the set saved meanwhile held the
-          # undone sound's numbers)
-          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }) ? :now : :bar
+          # undone sound's numbers; and one of sends, routes, buses, and mutes:
+          # only what starts or stops a sound waits for a bar then, which its
+          # start brings)
+          default = knob_step?(step) || (idle? && step.changes.none? { |c| snapshot_subject(c).is_a?(PlayerSubject) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           # (what a track's line did at once, its level: and pan:, comes back at
           # once where nothing else of it was heard: the rest still waits for
@@ -704,9 +706,10 @@ module MB
         end
 
         # The start of a graph that waited as change +original+ landed
-        # (Change#waiting), as issued last, or nil if it was canceled.
+        # (Change#waiting), as issued last, or nil if it was canceled.  One of a
+        # later line (`go :b`, and `go :a` before its bar) has been undone by now.
         def started_since(original)
-          original.waiting&.map { |c| current_issue(c) }&.reject { |c| c.entry&.status == :cancelled }&.max_by(&:seq)
+          original.waiting&.select { |c| c.seq < original.seq }&.map { |c| current_issue(c) }&.reject { |c| c.entry&.status == :cancelled }&.max_by(&:seq)
         end
 
         # Puts a player name back to +state+ at +time+ (applied by the change
