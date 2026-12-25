@@ -48,6 +48,7 @@ module MB
             @muted = false
             @on = true
             @gate = Gate.new
+            @leaves = false # (TakenOut)
             @buf = nil
             @heard = nil
           end
@@ -69,7 +70,7 @@ module MB
           def on=(v)
             catch_up if v && !active?
             Knob.cable_changes += 1
-            @on = !!v
+            @on = !!v && !@leaves
           end
 
           # True once it is on or off and its gate has yet to be told.
@@ -82,9 +83,6 @@ module MB
 
           # Ends a fade at once: nothing heard it.
           def settle! = turn_gate(false)
-
-          # Taken out: it fades, and leaves once it is #gone? (Leaving).
-          def leave! = self.on = false
 
           # True once nothing of it is heard.
           def gone?(_frames) = !turning? && @gate.shut?
@@ -194,6 +192,12 @@ module MB
           def attached? = true
           def cancel! = self
 
+          # Off its knob: silent, whether or not its fade was over.
+          def detach!
+            settle!
+            self
+          end
+
           # What the text of it says (Session::WireText::Row).
           def source_ruby = @origin
 
@@ -211,6 +215,23 @@ module MB
             "#{@name} #{amount_text}#{@muted ? ' (muted)' : (@on ? '' : ' (off)')}"
           end
         end
+
+        # What every kind of cable does as it is taken out.
+        module TakenOut
+          # It fades, and leaves once it is #gone? (Leaving).  Nothing switches it
+          # on meanwhile (the end of a COMPARE that had it off), but an undo.
+          def leave!
+            @leaves = true
+            self.on = false
+          end
+
+          # An undo has it back (Knob#restore_cable).
+          def stay!
+            @leaves = false
+            self
+          end
+        end
+        Cable.include(TakenOut)
 
         # What a cable of either kind says of itself as text.
         module Printed
@@ -299,7 +320,7 @@ module MB
             cables_changed
             gone
           }
-          gone.each { |c| c.detach! if c.member? }
+          gone.each(&:detach!)
         end
 
         # Member cables built for this knob that wait to land (for a later
@@ -436,12 +457,12 @@ module MB
           c, muted = state
           remove_cable(cname) if now && !now.equal?(c) && cable(cname).equal?(now)
           c.catch_up unless c.member? || cable(cname).equal?(c) || leaving?(c)
+          raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless cable(cname).nil? || cable(cname).equal?(c)
           # (outside the lock: it asks the Session who hears the knob)
+          c.stay!
           c.muted = muted
           c.on = false if compared
           later = @lock.synchronize {
-            other = cable(cname)
-            raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
             @leaving = nil if (@leaving = @leaving&.reject { |x| x.equal?(c) })&.empty?
             @cables = [*@cables, c].uniq(&:__id__).sort_by(&:wired)
             cables_changed

@@ -134,6 +134,60 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
       expect([k.moving_cables, k.resting?]).to eq([[], true])
     end
 
+    it 'leaves for good where COMPARE ends as it is taken out' do
+      { reader: [PAD, -> { 1.constant * 1 }], note: [LEAD, -> { :velocity }] }.each_value do |sound, source|
+        [0, 64].each do |between|
+          s = session(64)
+          run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &sound); bg :x }
+          dry = play(s, 9600)[-1]
+          path = run(s) { wire(:"x/around/base", source.call, 0.3) }
+          play(s, 4800)
+          expect { run(s) { compare :x } }.to output(/.*/m).to_stdout if between == 0
+          play(s, 4800) if between == 0
+          run(s) { unwire path }
+          play(s, between) if between > 0
+          expect { run(s) { compare :x } }.to output(/.*/m).to_stdout
+          play(s, 9600)
+          expect { run(s) { compare :x } }.to output(/.*/m).to_stdout
+          expect(play(s, 9600)[-1]).to eq(dry)
+          expect(s.knobs[:"x/around/base"].moving_cables).to eq([])
+        end
+      end
+    end
+
+    it 'glides as an undo brings one back that was taken out while its track was stopped, and in blocks longer than its limit' do
+      s = session(8192)
+      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &LEAD); bg :x }
+      play(s, 8192)
+      path = nil
+      moves = [-> { path = wire(:"x/around/base", :velocity, 0.3) }, -> { mute path }, -> { unmute path }]
+      out = moves.map { |line|
+        run(s, &line)
+        play(s, 8192)
+      }
+      out.each { |b| expect((b[1..] - b[0..-2]).abs.max).to be < 0.002 }
+
+      s = session(128)
+      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &LEAD); bg :x }
+      play(s, 9600)
+      path = run(s) { wire(:"x/around/base", :velocity, 0.3) }
+      play(s, 4800)
+      k = s.knobs[:"x/around/base"]
+      run(s) { stop :x }
+      play(s, 48_000)
+      state = k.cable_state(path.to_s.split('/').last)
+      k.remove_cable(state[0].name)
+      play(s, 48_000)
+      run(s) { resume :x }
+      400.times { break if play(s, 128)[-1] < 1e-4 } # (the rest of a note, then the next)
+      1000.times { break if play(s, 128)[-1] > 0.1 }
+      was = play(s, 9600)
+      k.restore_cable(state[0].name, state)
+      back = play(s, 4800)
+      expect((back - Numo::SFloat[was[-1]].concatenate(back[0..-2])).abs.max).to be < 0.002
+      expect(back[-1]).to be > was[-1] * 1.1
+    end
+
     it 'has no step where lines come faster than it fades, and leaves nothing behind' do
       s = session(64)
       run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &PAD); bg :x }

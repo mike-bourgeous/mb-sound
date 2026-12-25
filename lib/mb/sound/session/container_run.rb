@@ -340,6 +340,7 @@ module MB
         # holds the source.
         class Wire
           include GraphNode::Knob::Printed
+          include GraphNode::Knob::TakenOut
 
           attr_reader :name, :source, :amount, :curve
           attr_accessor :defined, :wired, :knob
@@ -354,6 +355,8 @@ module MB
             @defined = false
             @wired = nil
             @attached = false
+            @landings = 0
+            @leaves = false # (TakenOut)
             @on = true
             @muted = false
           end
@@ -387,7 +390,7 @@ module MB
           alias active? on?
 
           def on=(v)
-            @on = !!v
+            @on = !!v && !@leaves
             Run.wires_changed!
           end
 
@@ -412,6 +415,7 @@ module MB
           end
 
           def attach!(...)
+            @landings += 1 unless @attached
             @attached = true
             cancel!
           end
@@ -424,16 +428,15 @@ module MB
 
           def attached? = @attached
 
+          # How often it landed in the voices.
+          attr_reader :landings
+
           def detach!
             @attached = false
-            placed.each { |x, _| x.settle! } unless member? # (a voice's: as it wakes)
+            placed.each { |x, _| x.settle! } unless member? # (a voice's: as it lands again, Placed#turn_gate)
             self
           end
           def catch_up = self
-
-          # Taken out: it fades where it moves the knob, and leaves once it is
-          # #gone? (GraphNode::Knob::Leaving).
-          def leave! = self.on = false
 
           # True once nothing of it is heard.
           def gone?(frames)
@@ -463,11 +466,24 @@ module MB
           def initialize(wire, holder)
             @wire = wire # (these three first in every one: one shape)
             @holder = holder
+            @landings = nil # (the wire's as this one last looked)
             @held = holder.held_source(wire.source)
             super(name: wire.name, source: @held, amount: wire.amount.is_a?(GraphNode::Knob) ? holder.knob_here(wire.amount) : wire.amount, curve: wire.curve)
           end
 
           def on? = @wire.on?
+
+          # (a voice that didn't play as the wire was taken out has its gate as it
+          # was: it begins shut as the wire lands again)
+          def turning? = @landings != @wire.landings || super
+
+          def turn_gate(heard = heard_here?)
+            if @landings != @wire.landings
+              @landings = @wire.landings
+              @gate.turn(false, glide: false)
+            end
+            super
+          end
 
           # True unless it fades on or off.
           def settled? = !fading?
@@ -522,7 +538,7 @@ module MB
             @slept = 0
             @played = !synth.idle_lane?(index) # (#played?)
             @resting = !@played
-            @gates_version = @ran_at = nil
+            @gates_version = @ran_until = nil
             @offset = 0
             @readers = []
             @knobs = {}.compare_by_identity
@@ -566,8 +582,8 @@ module MB
             @offset = offset
             now = @session_here&.frame_here
             # (a gap: its track was stopped)
-            @played = !@resting && !(now && @ran_at && now - @ran_at > GraphNode::Knob::Leaving::LONGEST * @session_here.sample_rate)
-            @ran_at = now
+            @played = !@resting && !(now && @ran_until && now - @ran_until > GraphNode::Knob::Leaving::LONGEST * @session_here.sample_rate)
+            @ran_until = now && now + (offset + count) * @session_here.sample_rate / sample_rate
             @resting = false
             catch_up if @slept > 0
             turn_gates if @gates_version != Run.wire_changes

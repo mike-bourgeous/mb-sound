@@ -263,6 +263,7 @@ module MB
           end
 
           include Printed
+          include TakenOut
 
           attr_reader :name, :word, :amount, :curve, :knob
           attr_accessor :defined, :wired
@@ -289,6 +290,7 @@ module MB
             @lock = Mutex.new # (@prepared: a build may add to it)
             @on = true
             @muted = false
+            @leaves = false # (TakenOut)
             @defined = false
             @prev_frame = nil
           end
@@ -323,7 +325,7 @@ module MB
           # Switches it off (fading to the knob's value, its
           # amount kept) or on.
           def on=(v)
-            @on = !!v
+            @on = !!v && !@leaves
             still = @lanes && unheard?
             @lanes&.each do |l|
               l.amount.on = @on
@@ -346,10 +348,6 @@ module MB
           # Where it moves the knob: each voice it is wired in, by the source
           # there (Cable::Place).
           def places = lanes.map { |l| Cable::Place.new(synth: l.synth, lane: l.stream.index, source: l.map.source_node) }
-
-          # Taken out: it fades in each voice, and leaves the voices once it is
-          # #gone? there (Leaving).
-          def leave! = self.on = false
 
           # True once nothing of it is heard in any voice.
           def gone?(frames) = frames >= Leaving::LONGEST * @knob.sample_rate || lanes.all? { |l| l.amount.shut? || asleep?(l) }
