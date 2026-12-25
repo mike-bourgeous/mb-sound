@@ -210,6 +210,26 @@ RSpec.describe('What a typed line builds', :aggregate_failures) do
     s&.close
   end
 
+  # The three biggest kinds of build (build-cost-1, 2026-12-25; a tenth over
+  # what they made then): many plain nodes, many sums, many resonators.
+  # Before it they made 1,443,000, 817,000, and 261,000 objects.  A cause that
+  # comes back shows here: a walk for each voice, a list for each number.
+  it 'makes no more objects for a big sound than it did' do
+    limits = { overtone_dance: 980_000, felt_piano: 610_000, steel_pan: 220_000 }
+    made = %i[acid overtone_dance felt_piano steel_pan].to_h { |name| # (the first fills the library's tables)
+      s = new_session
+      within(s) { MB::Sound.track(:x, clip(MB::Sound::C3), MB::Sound::L.inst.init); MB::Sound.bg(:x) }
+      4.times { s.process_buffer }
+      was = GC.stat(:total_allocated_objects)
+      within(s) { MB::Sound.track(:x, MB::Sound::L.inst.public_send(name)) }
+      now = GC.stat(:total_allocated_objects)
+      s.close
+      [name, now - was]
+    }
+    puts made if ENV['LINE_COUNTS']
+    limits.each { |name, limit| expect(made[name]).to be < limit, "#{name} made #{made[name]} objects, over #{limit}" }
+  end
+
   it 'builds an instrument once for an effect, also after its clip was swapped' do
     s = new_session
     within(s) do
