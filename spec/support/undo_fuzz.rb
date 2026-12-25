@@ -115,6 +115,8 @@ module UndoFuzz
     Known.new('a turn on a track whose new line waits', :code, ->(f) {
       f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.start_with?('track') && b.match?(/\A(turn|link) /) } && f.detail.match?(/knob :"[xy]|link/)
     }),
+    # (known-bugs.md, "mute on a send while a line that drops it waits")
+    Known.new('a send muted while its line waits', :code, ->(f) { f.detail.match?(/mute :"[xy]>/) && f.lines.any? { |l| l.end_with?(QUICK) } }),
     # (known-bugs.md, "a line that gives a track lead: while its `bg` waits")
     Known.new('a lead: given while a start waits', nil, ->(f) {
       f.lines.each_cons(2).any? { |a, b| a.end_with?(QUICK) && a.match?(/\A(bg|go) /) && b.match?(/\Atrack.*, lead: 1/) }
