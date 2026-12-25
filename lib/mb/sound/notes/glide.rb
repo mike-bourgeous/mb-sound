@@ -140,6 +140,7 @@ module MB
         exempt :cycles, "goes with the shape's tables: a swap once shape is"
         exempt :from, 'where the first note comes from: used up by it'
         exempt :resume, :marks, 'how the library wires it, not a setting'
+        settings :@time, :@seconds, :@gm, :@lengths, :@overshoot, :@overshoot_k, :@resume, :@from, :@from_number
 
         def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, resume: false, notes: nil, sample_rate: 48000, marks: false)
           super(stream, notes: notes, sample_rate: sample_rate, marks: marks)

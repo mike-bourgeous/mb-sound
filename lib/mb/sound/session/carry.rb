@@ -100,7 +100,8 @@ module MB
 
         # Notes node instance variables kept from the new node on a carry:
         # its own stream's position and generation, frame counts, and grid
-        # bookkeeping (the rest is the old node's held notes and values).
+        # bookkeeping (the rest is the old node's held notes and values; its
+        # settings, which are the new line's, are Notes::Node.settings).
         NOTES_KEEP = %i[@generation @frames_read @tail @grid_end @grid_generation @smooth_generation].freeze
 
         class << self
@@ -414,7 +415,7 @@ module MB
             cursor = reader.cursor
             keep = NOTES_KEEP.to_h { |iv| [iv, n.instance_variable_get(iv)] }
             own = n.sample_rate
-            n.plan_restore(snap)
+            n.carry_restore(snap)
             keep.each { |iv, v| n.instance_variable_set(iv, v) }
             reader.cursor = cursor
             n.state_moved!
@@ -429,6 +430,8 @@ module MB
               n.instance_variable_set(:@pending_chase, nil)
               n.skip_start_chase!
             end
+          elsif n.respond_to?(:carry_restore)
+            n.carry_restore(snap)
           else
             n.plan_restore(snap)
           end

@@ -30,6 +30,8 @@ module MB
 
         attr_reader :word
 
+        settings :@word, :@mono
+
         def initialize(stream, word:, mono: false, notes: nil, sample_rate: 48000)
           raise ArgumentError, "Unknown word #{word.inspect} (#{WORDS.keys.join(', ')})" unless WORDS.key?(word)
           super(stream, notes: notes, sample_rate: sample_rate)

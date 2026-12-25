@@ -75,6 +75,8 @@ module MB
                   end
         end
 
+        settings :@range
+
         # The MIDI::ControlSpec describing this node's pitch bend (see
         # MIDI::ControlSpec.bend).
         attr_reader :spec
@@ -130,6 +132,7 @@ module MB
           @spec = spec
           smooth_with(smooth, spec.curve == :switch ? nil : :control)
           @value = spec.default_value
+          @moved = nil # ([controller number, raw value] it was last moved to)
           @plan_relevance_key = nil
           @node_type_name = "Notes CC #{spec.number} #{spec.name}"
         end
@@ -151,7 +154,15 @@ module MB
           raw = event.raw || (event.value * 127).round
           fine = event.value * 127
           raw = fine if fine >= 0 && fine <= 127 && (fine - raw).abs > 1e-6 # (values outside 0..1 keep their clamped raw)
+          @moved = [@spec.number, raw]
           @value = @spec.value(raw)
+        end
+
+        # (where the controller stands, on this node's own range; of another
+        # controller, nothing)
+        def settings_kept(_was)
+          @moved = nil unless @moved&.first == @spec.number
+          @value = @moved ? @spec.value(@moved[1]) : @spec.default_value
         end
 
         def reset?
@@ -159,6 +170,7 @@ module MB
         end
 
         def reset_value
+          @moved = nil
           @value = @spec.default_value
         end
       end
@@ -196,6 +208,8 @@ module MB
 
         # The output Range (its begin at position 0).
         attr_reader :range
+
+        settings :@range, :@scale, :@param, :@default_position
 
         # The curve name (MB::Sound::Param::CURVES).
         attr_reader :curve
@@ -247,6 +261,13 @@ module MB
         end
 
         private
+
+        # (one that learns keeps what the old one learned)
+        def settings_kept(was)
+          @param ||= was[:@param]
+          @position = @default_position unless @param == was[:@param]
+          @value = position_value(@position)
+        end
 
         # Values run over +range+ from the next block on.
         def move_range(range)
