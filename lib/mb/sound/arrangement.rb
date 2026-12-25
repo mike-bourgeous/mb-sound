@@ -2532,6 +2532,9 @@ module MB
         # gives other notes is built for those, and so is what takes its place
         # before it lands (a bind in the same bar).
         waits = @session.waiting_line(tr.name) if carry && !rest
+        # (with a clip queued for later, the track's clip is that one, and the
+        # waiting line's is what its build was built for)
+        clip = @session.built_clip(tr.name) || clip if waits == :clip && line != :clip && time && @session.swap_waits?(tr.name, time)
         line = :clip if waits == :clip
         line ||= waits
         clip = tr.clocked_clip(clip) if carry && line == :clip
