@@ -166,7 +166,7 @@ module MB
           @read_names = Set.new # (knobs of the track's that its code reads itself: #list_unplaced!)
           # (all of them set here, nil until used, so every container has one
           # shape)
-          @saved_written = @mismatches = @gone_keys = @gone_numbers = @uneven = nil
+          @saved_written = @mismatches = @gone_keys = @gone_numbers = @uneven_said = nil
           @twins = @lined = nil # (#twin_of)
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @old_withs = false # (#old_withs!)
@@ -854,8 +854,34 @@ module MB
             }
             synth.built_branches(made)
           end
+          say_uneven(lanes.keys.each_key.flat_map { |synth| uneven_words(synth) })
           lanes.synths.each(&:prepare_lanes)
         end
+
+        # The voices of +synth+ no knob turns (Synth::Voice#uneven), in words:
+        # none, or one.  Counted from 1 and without the spare ones, whose
+        # numbers nobody typed, unless there are no others.
+        def uneven_words(synth)
+          list = synth.voice_list.select(&:uneven).map { |v| v.index + 1 }
+          return [] if list.empty?
+
+          mine = list.select { |n| n <= synth.voices }
+          return ['spare voices'] if mine.empty?
+
+          mine.length == 1 ? ["voice #{mine[0]}"] : ["voices #{mine[0..-2].join(', ')} and #{mine[-1]}"]
+        end
+        private :uneven_words
+
+        # Says once at the console that no knob turns the voices +words+ name:
+        # not again for each build of the same sound.
+        def say_uneven(words)
+          text = words.empty? ? nil : words.join('; ')
+          return if @lock.synchronize { (was = @uneven_said) == (@uneven_said = text) } || text.nil?
+
+          one = words.length == 1 && words[0].start_with?('voice ')
+          Container.say(Rerun.new(name: @name, kept: [], dropped: ["builds #{text} another way than voice 1: #{one ? 'it keeps' : 'they keep'} the numbers in the code, whatever a knob says (build every voice alike, and knobs turn them all)"]))
+        end
+        private :say_uneven
 
         # Adopts lane +idx+ of +synth+ (its nodes +order+): +lane0+ ([class,
         # key] of each declared node) is the first lane's, and every lane's
@@ -875,8 +901,8 @@ module MB
             # (a voice of another shape keeps its numbers: its knobs
             # can't be shared with voice 0's, and since every track's
             # inner numbers are cells (live knobs M3b) a refusal would
-            # refuse the track; the other voices turn)
-            @lock.synchronize { (@uneven ||= Set.new) << idx }
+            # refuse the track; the other voices turn: #say_uneven)
+            synth.voice_list[idx].uneven = true
             return
           end
           keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }

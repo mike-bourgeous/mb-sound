@@ -30,6 +30,11 @@ module MB
         # Its Session::Container::Voice, if it holds anything (Synth#voice).
         attr_accessor :container
 
+        # True if its block built it another way than the first voice, so its
+        # numbers are the code's and no knob turns them
+        # (Session::Container#adopt_lane).
+        attr_accessor :uneven
+
         # Its level and whether it is quiet, as last measured
         # (Synth#measure_lane), where its stream was then (exact lanes), and
         # each channel's range over the grid cell so far (+cell_fresh+: none).
@@ -80,6 +85,7 @@ module MB
           @notes = @roots = @outputs = nil
           @graph = @parts = @plan = nil
           @container = nil
+          @uneven = false
           @peak = 0.0
           @quiet = true
           @quiet_pos = nil

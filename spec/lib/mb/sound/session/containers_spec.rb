@@ -104,12 +104,18 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
 
     # (build order is identity: every track's inner numbers are cells
     # since M3b, so a voice of another shape keeps its numbers rather than
-    # refusing the track; voice 0's turn)
+    # refusing the track, and says so once; voice 0's turn)
     it 'leaves a lane of another shape its numbers, and plays the track' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
-      run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } }; bg :odd, CONTAINER_RIFF }
-      2.times { s.process_buffer }
+      once = satisfy('say once that voice 2 keeps its numbers') { |t| t.scan(/^:odd builds voice 2 another way than voice 1: it keeps the numbers/).length == 1 }
+      # (a knob that turned one voice of two said nothing)
+      expect {
+        run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } }; bg :odd, CONTAINER_RIFF }
+        2.times { s.process_buffer }
+        run(s) { turn :"odd/lp4/cutoff", 1200 }
+        2.times { s.process_buffer }
+      }.to output(once).to_stdout
       k = s.knob_named(:"odd/lp4/cutoff")
       expect(k&.cell).not_to be_nil
       lp4s = s.container?(:odd).entry(:"lp4/cutoff").nodes.map(&:first)
