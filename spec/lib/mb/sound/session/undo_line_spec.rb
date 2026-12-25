@@ -263,6 +263,24 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     end
   end
 
+  it 'steps back through solos and mutes, of one track and of all, with a line between' do
+    s = session
+    flags = -> { [s.level(:x), s.strip_info.values_at(:muted, :soloed).map(&:sort)] }
+    type(s, sounds['a block'].(''), 'track :y, 330.hz.saw.at(0.1)', 'bg :x', 'bg :y', bars: 0.3)
+    seen = [flags.()]
+    lines = ['solo :x', 'unsolo', 'mute :y', 'solo :y', sounds['a block'].(', level: -20.db'), 'unmute', 'unsolo :y']
+    lines.each { |l| type(s, l, bars: l.include?('level:') ? 1.1 : 0.3); seen << flags.() }
+    expect(seen.uniq.length).to be > 4
+    lines.length.downto(1) { |n| type(s, 'undo', bars: 1.1); expect(flags.()).to eq(seen[n - 1]), "undo of #{lines[n - 1]}" }
+    (1..lines.length).each { |n| type(s, 'redo!', bars: 1.1); expect(flags.()).to eq(seen[n]), "redo of #{lines[n - 1]}" }
+    # (several steps at once, and inside a bar)
+    type(s, 'undo 4')
+    expect(flags.()).to eq(seen[-5])
+    type(s, 'redo! 4', bars: 0.02)
+    type(s, 'undo 7')
+    expect(flags.()).to eq(seen[0])
+  end
+
   it "keeps a line typed in a fill's bar when the form skips on" do
     s = session
     type(s, sounds['a plain sound'].(''), 'track(:d) { |c| c.synth { |v| v.hz.saw * v.amp_env } * 0.1 }',
