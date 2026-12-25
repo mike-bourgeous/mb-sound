@@ -87,6 +87,39 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       expect(perform(s, { 0 => ['bg :x, on: :now'] }, 1).abs.max).to be > 0.01
     end
 
+    # (a synth silenced by a swap was built for its clip, and the same
+    # instrument carries on from that build)
+    it 'is built once after a stop too, typed again and again' do
+      builds = 0
+      allow(MB::Sound).to receive(:preset).and_wrap_original { |m, *a, **k, &blk| builds += 1; m.call(*a, **k, &blk) }
+      s = new_session
+      s.midi_in.input = keyboard
+      perform(s, { 0 => ['track :x, seq(C2, E2).n8.loop, L.inst.fm_ep', 'bg :x, on: :now', 'arm :x'] }, 0.5)
+      expect { perform(s, { 0 => ['stop :x, on: :now'] }, 0.5) }.to output(/its clip stops/).to_stderr
+      expect(s.arrangement.resting?(:x)).to eq(true)
+      2.times do
+        builds = 0
+        perform(s, { 0 => ['track :x, L.inst.fm_ep'] }, 2.5)
+        expect(builds).to eq(1)
+      end
+    end
+
+    # (a silent clip never fails: accepted, such a line was silent at its `bg`)
+    it 'refuses a clip its drums have nothing for, and the old beat plays on' do
+      s = new_session
+      s.midi_in.input = keyboard
+      perform(s, { 0 => ["track :x, grid(16, kick: 'x...').loop, L.kit.tr909", 'arm :x'] }, 0.5)
+      root = MB::Sound::Internal.root_rng.dup
+      expect { perform(s, { 0 => ["track :x, grid(16, kick: 'x...', cowbell: 'x.x.').loop, L.kit.tr909"] }, 0.1) }.to raise_error(/cowbell/)
+      expect(MB::Sound::Internal.root_rng).to eq(root)
+      expect(perform(s, { 0 => ['bg :x, on: :now'] }, 0.5).abs.max).to be > 0.1
+
+      s = typed('track :x, :init').last
+      ['L.kit.tr909', 'L.inst.funk_kit'].each do |kit|
+        expect { perform(s, { 0 => ["track :x, seq(C9).loop, #{kit}"] }, 0.1) }.to raise_error(/seq\(C9\)|C9/)
+      end
+    end
+
     it 'takes a kit where a melody rested, and leaves a refused line without a trace' do
       s = typed("track :x, grid(16, kick: 'x...').loop, L.kit.tr909").last
       expect(s.arrangement.tracks[:x].clip).to be_a(MB::Sound::Sequence::Kit)

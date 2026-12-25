@@ -618,7 +618,7 @@ module MB
         rest = silent_source(name, source, entry) if playing && source && resting?(name)
         # (the same line again carries the running state, and so does any
         # patch block: PatchCheck#carry_check)
-        again = patch && had&.patch? && had.clip && source && !sound && @session.playing_after_queue?(name) ? carry_check(name, rest || source, line: !!(clip || rest)) : nil
+        again = patch && had&.patch? && had.clip && source && !sound && @session.playing_after_queue?(name) ? (rest ? silent_carry(name, rest) : carry_check(name, source, line: !clip.nil?)) : nil
         # (the effect insert stays through a new instrument or patch unless
         # fx: is given; checked with it: PatchCheck)
         kept = fx.equal?(KEEP_FX) ? (patch && !voice.is_a?(MIDI::Destination) ? had&.fx : nil) : fx
@@ -636,8 +636,10 @@ module MB
             build_reads, ok = reading_build_knobs(name) {
               defer.call {
                 check = -> {
-                  if again then carry_reach(name) { check_build(name, patch, again[0], fx: kept, hint: hint, carry: again[1]) }
-                  elsif (playing || ahead) && source then check_build(name, patch, rest || source, fx: kept, hint: hint)
+                  if again && rest then carry_reach(name) { check_silent(name, patch, again[0], source, fx: kept, hint: hint, carry: again[1]) }
+                  elsif again then carry_reach(name) { check_build(name, patch, again[0], fx: kept, hint: hint, carry: again[1]) }
+                  elsif rest then check_silent(name, patch, rest, source, fx: kept, hint: hint)
+                  elsif (playing || ahead) && source then check_build(name, patch, source, fx: kept, hint: hint)
                   elsif source.nil? && patch && !playing && !sound && check_rest(name, patch, kept) then true # (#ready takes it)
                   elsif entry && source && !sound && keepable?(entry, kept) && !TrackKnobs.loading? # (a document's knob lines come after its track's)
                     passed, for_play = check_ahead(name, patch, source, fx: kept, hint: hint)
