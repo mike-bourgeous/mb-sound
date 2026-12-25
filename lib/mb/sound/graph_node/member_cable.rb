@@ -324,9 +324,10 @@ module MB
           # amount kept) or on.
           def on=(v)
             @on = !!v
+            still = @lanes && unheard?
             @lanes&.each do |l|
               l.amount.on = @on
-              l.amount.settle! if asleep?(l)
+              l.amount.settle! if still || asleep?(l)
             end
           end
 
@@ -351,7 +352,7 @@ module MB
           def leave! = self.on = false
 
           # True once nothing of it is heard in any voice.
-          def gone?(_frames) = lanes.all? { |l| l.amount.shut? || asleep?(l) }
+          def gone?(frames) = frames >= Leaving::LONGEST * @knob.sample_rate || lanes.all? { |l| l.amount.shut? || asleep?(l) }
 
           # True while it fades on or off in a voice that plays.
           def fading? = lanes.any? { |l| l.amount.fading? }
@@ -444,6 +445,7 @@ module MB
             }
             list = @again && list && new_builds? ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
             @knob.cable_done(self)
+            list.each { |l| l.amount.settle! } if unheard?
             list.each do |l|
               commit_lane(l, inside: inside)
             rescue StandardError
@@ -668,6 +670,9 @@ module MB
           # (true while nothing reads lane +l+'s node: its voice, or the
           # layer of it that the node is in, sleeps)
           def asleep?(l) = !!l.synth&.asleep?(l.index, l.root[0])
+
+          # (its sound is stopped, or has yet to start: nothing fades)
+          def unheard? = !@knob.session.nil? && !@knob.session.knob_heard?(@knob)
 
           # Has lane +l+'s Synth keep the branches of controllers that its
           # node read (+kept+) and those it reads instead in step until a

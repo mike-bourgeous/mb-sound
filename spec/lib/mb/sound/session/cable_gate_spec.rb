@@ -92,6 +92,48 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
       end
     end
 
+    it 'has done all it does by the time a stopped track resumes' do
+      { land: [nil, 0.8], mute: [:mute, 0.5], unwire: [:unwire, 0.5] }.each do |what, (word, level)|
+        [[PAD, -> { 1.constant * 1 }], [LEAD, -> { :velocity }]].each do |sound, source|
+          base, out = [false, true].map { |wired|
+            s = session(128)
+            run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &sound); bg :x }
+            play(s, 9600)
+            path = nil
+            wire = -> { run(s) { path = wire(:"x/around/base", source.call, 0.3) } if wired }
+            wire.() if word
+            play(s, 4800)
+            run(s) { stop :x }
+            play(s, 48_000)
+            word ? (run(s) { send(word, path) } if wired) : wire.()
+            play(s, 48_000)
+            run(s) { resume :x }
+            all = play(s, 24_000)
+            all[all.gt(1e-4).where[0]..][0...2400]
+          }
+          ratio = out / base
+          expect(ratio.max - ratio.min).to be < 1e-4, "#{what}, #{source.call.inspect}"
+          expect(ratio[0]).to(level == 0.5 ? be_within(1e-4).of(1) : be > 1.1)
+        end
+      end
+    end
+
+    it 'leaves nothing at work in the voices an older line built' do
+      s = session(128)
+      line = ->(note) { run(s) { track(:x, seq(note).n1.loop, &LEAD) } }
+      line.(MB::Sound::C3)
+      run(s) { bg :x }
+      play(s, 9600)
+      path = run(s) { wire(:"x/around/base", :velocity, 0.3) }
+      play(s, 4800)
+      expect { line.(MB::Sound::E3) }.to output(/kept your edit/).to_stdout
+      play(s, 200_000)
+      run(s) { unwire path }
+      play(s, 48_000)
+      k = s.knobs[:"x/around/base"]
+      expect([k.moving_cables, k.resting?]).to eq([[], true])
+    end
+
     it 'has no step where lines come faster than it fades, and leaves nothing behind' do
       s = session(64)
       run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &PAD); bg :x }

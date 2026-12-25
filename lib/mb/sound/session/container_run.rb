@@ -435,14 +435,10 @@ module MB
           # #gone? (GraphNode::Knob::Leaving).
           def leave! = self.on = false
 
-          # Of one in the voices: once its fade is long over in all that play,
-          # those under a `.with_buffer` too, which read far ahead (asking each
-          # voice takes milliseconds).
-          LONGEST_FADE = 0.1
-
           # True once nothing of it is heard.
           def gone?(frames)
-            return frames >= LONGEST_FADE * @knob.sample_rate if member?
+            # (asking each voice takes milliseconds)
+            return frames >= GraphNode::Knob::Leaving::LONGEST * @knob.sample_rate if member?
             x = @knob.session.place_of(self)
             x.nil? || x.gone?(frames)
           end
@@ -526,7 +522,7 @@ module MB
             @slept = 0
             @played = !synth.idle_lane?(index) # (#played?)
             @resting = !@played
-            @gates_version = nil
+            @gates_version = @ran_at = nil
             @offset = 0
             @readers = []
             @knobs = {}.compare_by_identity
@@ -568,7 +564,10 @@ module MB
           # +offset+ is where in the synth's block the piece begins.
           def run(count, offset = 0)
             @offset = offset
-            @played = !@resting
+            now = @session_here&.frame_here
+            # (a gap: its track was stopped)
+            @played = !@resting && !(now && @ran_at && now - @ran_at > GraphNode::Knob::Leaving::LONGEST * @session_here.sample_rate)
+            @ran_at = now
             @resting = false
             catch_up if @slept > 0
             turn_gates if @gates_version != Run.wire_changes

@@ -257,6 +257,12 @@ module MB
         # Waits until a cable that was taken out is silent, and lets go of it.
         # The knob polls it each span (Knob#follows_begin).
         class Leaving
+          # Seconds after which no cable in voices is heard any more: its fade is
+          # long over in those that play, under a `.with_buffer` too, which reads
+          # far ahead, and the others (a stopped track's, an older build's) read
+          # nothing that could end it.
+          LONGEST = 0.1
+
           def initialize(cable, knob)
             @cable = cable
             @knob = knob
@@ -430,12 +436,13 @@ module MB
           c, muted = state
           remove_cable(cname) if now && !now.equal?(c) && cable(cname).equal?(now)
           c.catch_up unless c.member? || cable(cname).equal?(c) || leaving?(c)
+          # (outside the lock: it asks the Session who hears the knob)
+          c.muted = muted
+          c.on = false if compared
           later = @lock.synchronize {
             other = cable(cname)
             raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
             @leaving = nil if (@leaving = @leaving&.reject { |x| x.equal?(c) })&.empty?
-            c.muted = muted
-            c.on = false if compared
             @cables = [*@cables, c].uniq(&:__id__).sort_by(&:wired)
             cables_changed
             @cables.drop(@cables.index { |x| x.equal?(c) } + 1)
