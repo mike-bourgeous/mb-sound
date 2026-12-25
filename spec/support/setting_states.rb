@@ -133,10 +133,10 @@ module SettingStates
   # Settings where a notes' cable has the plan start over, and says so: what it
   # put in is read from outside the region it went into (an open bug, older than
   # the cables' fades; the sound is right).
-  NOTE_CABLE_WARNS = %w[bass808/release tremolo/mix].freeze
+  NOTE_CABLE_WARNS = %w[bass808/decay bass808/release tremolo/mix].freeze
 
   # True if a notes' cable on the setting at +path+ of example +e+ says so
-  # (NOTE_CABLE_WARNS; a tremolo's only in a voice).
+  # (a tremolo only in a voice, not after them).
   def self.note_cable_warns?(e, path) = NOTE_CABLE_WARNS.include?(path) && !e.after
 
   # The path of the setting at +path+ before a cable of the notes' (:velocity)
