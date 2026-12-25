@@ -10,7 +10,7 @@ RSpec.describe('at with a range in octaves', :aggregate_failures) do
   }
 
   def lfo = 4.hz.lfo
-  def render(node) = Array.new(4) { node.sample(4000).dup }.reduce(:concatenate)
+  def render(node) = SpecBuffers.join(Array.new(4) { node.sample(4000).dup })
 
   it 'gives octaves, the samples of the same plain numbers, and prints as written' do
     node = lfo.at(1.oct..6.oct)
