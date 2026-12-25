@@ -17,6 +17,46 @@ module MB
         Undo.subject SnapSubject, snapshot: :snap_undo_snapshot, restore: :restore_snap_change
         Undo.claim :snap_undo_subject, order: 38 # (before the cables' and knobs' claims)
 
+        # What moved a knob of a snapshot: +source+, the node (or knob) it
+        # followed, through +map+ (an xfade's), called +label+.
+        Move = Data.define(:source, :map, :label) do
+          # The one of knob state +follow+ (GraphNode::Knob::Follow).
+          def self.of(follow) = new(source: node_of(follow), map: follow.map, label: follow.label)
+
+          def self.node_of(follow)
+            n = GraphNode.climb_tee_tree(follow.source)
+            n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
+          end
+
+          # True if a knob in +state+ (Knob#state_at) moves by it.
+          def moves?(state) = state[0] == :follow && self.class.node_of(state[1]).equal?(source) && state[1].map.equal?(map)
+        end
+
+        # A snapshot: { knob name => number }, and in #moves what moved those
+        # that followed something ({ knob name => Move }), whose number is
+        # where they were.
+        class Snapshot < Hash
+          attr_reader :moves
+
+          # Of the knobs in +list+ ({ name => knob }) on frame +frame+.
+          def self.of(list, frame)
+            states = list.transform_values { |k| k.state_at(frame) }
+            values = list.to_h { |n, k| [n, states[n][0] == :follow ? k.value : states[n][1]] }
+            self[values].with(states.filter_map { |n, st| [n, Move.of(st[1])] if st[0] == :follow }.to_h)
+          end
+
+          # +snap+ (one of these, or a plain Hash) with knob +old+ named +name+.
+          def self.renamed(snap, old, name)
+            named = ->(h) { h.to_h { |n, v| [n == old ? name : n, v] } }
+            self[named.(snap)].with(snap.is_a?(Snapshot) ? named.(snap.moves) : {})
+          end
+
+          def with(moves)
+            @moves = moves.freeze
+            freeze
+          end
+        end
+
         # The width a saved `snap` line is broken at.
         LINE = 120
 
@@ -39,12 +79,16 @@ module MB
 
         # The set's `snap` lines.  The block says which knob names the set
         # has; +left+ is called with a snapshot's name and those it is without.
-        def snap_lines(left = nil)
+        # (a line has numbers; +moving+ is called with a snapshot's name and the
+        # Moves of the knobs in it that it leaves out)
+        def snap_lines(left = nil, moving = nil)
           snapshots.filter_map { |name, values|
             mine, others = values.partition { |n, _| yield n }
             left&.call(name, others.map(&:first)) unless others.empty?
             next if mine.empty? && !values.empty?
 
+            moves = values.is_a?(Snapshot) ? values.moves.slice(*mine.map(&:first)) : {}
+            moving&.call(name, moves) unless moves.empty?
             snap_line(name, mine)
           }
         end

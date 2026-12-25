@@ -308,7 +308,8 @@ module MB
           return ['no snapshots (snap :name remembers the knobs)'] if empty?
           width = keys.map { |k| k.inspect.length }.max
           map { |name, values|
-            shown = values.first(5).map { |k, v| "#{Session::Name[k].leaf} #{GraphNode::Knob.number(v)}" }
+            moves = values.respond_to?(:moves) ? values.moves : {}
+            shown = values.first(5).map { |k, v| "#{Session::Name[k].leaf} #{moves[k]&.label || GraphNode::Knob.number(v)}" }
             "#{name.inspect.ljust(width)}  #{values.length} knob#{'s' unless values.length == 1}: #{shown.join(', ')}#{values.length > 5 ? ', ...' : ''}"
           }
         end

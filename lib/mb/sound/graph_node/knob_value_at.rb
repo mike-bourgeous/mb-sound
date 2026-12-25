@@ -56,7 +56,7 @@ module MB
 
             frame ||= frame_of_position(pos)
             snap = @lock.synchronize {
-              if pos && frame && (seg = @segment).is_a?(Follow) && seg.pure && frame >= seg.start && @pending.none? { |p| p.start <= frame }
+              if pos && frame && (seg = @segment).is_a?(Follow) && seg.pure && frame >= seg.start + (seg.glide || 0) && @pending.none? { |p| p.start <= frame }
                 # (a timeline-pure follow: its value at the position, unless
                 # a turn queued in the Session lands before it)
                 return pure_value(seg, pos) if frame < @next_frame || queued_segments(pos, frame).empty?

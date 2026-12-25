@@ -924,7 +924,10 @@ module MB
             whose = gone.map { |n| @session.whose(n) }.uniq
             @warnings << "snap #{name.inspect} is saved without the knobs of #{whose.map(&:inspect).join(', ')}, which #{whose.length == 1 ? "isn't" : "aren't"} in the set"
           }
-          @session.snap_lines(left) { |n| snap_saved?(n) }
+          moving = ->(name, moves) {
+            moves.each { |n, m| @warnings << "snap #{name.inspect}: #{n.inspect} moves by #{m.label}, which a saved snapshot can't hold yet; it saves the number it was at" }
+          }
+          @session.snap_lines(left, moving) { |n| snap_saved?(n) }
         end
 
         # True if the text has what knob +name+ of a snapshot belongs to: a

@@ -10,11 +10,15 @@ module MB
         # has a gate of its own (Cable, AmountReader, Session::Container::
         # Placed), since voices sleep, and read ahead, apart.  It counts the
         # samples read through it, so any block size plays alike.
+        #
+        # A turn to a node opens one too (Knob#follow), over a length of its own.
         class Gate
           # How much passes now, 0.0 to 1.0.
           attr_reader :level
 
-          def initialize(open: false)
+          # +frames+ is how long it glides, if not the 5 ms of every fade.
+          def initialize(open: false, frames: nil)
+            @frames = frames
             @open = open
             @level = @from = open ? 1.0 : 0.0
             @at = nil # (the samples of the glide read so far, nil at rest)
@@ -49,7 +53,7 @@ module MB
           def glide(count, rate)
             return nil if @at.nil?
 
-            length = [(Session::Fades::DECLICK_SECONDS * rate).round, 1].max
+            length = @frames || [(Session::Fades::DECLICK_SECONDS * rate).round, 1].max
             to = @open ? 1.0 : 0.0
             out = Numo::SFloat.cast((Numo::DFloat.new(count).seq(@at + 1) / length).clip(0.0, 1.0) * (to - @from) + @from)
             out[(length - @at - 1)..] = to if @at + count >= length
