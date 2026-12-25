@@ -207,7 +207,7 @@ RSpec.describe(MB::Sound::Session::Buses) do
       expect { session.route(:x, send: { half: 1 }, pre_send: { half: 0.5 }) }.to raise_error(ArgumentError, /:half in both send: and pre_send:/)
       expect { session.route(:x, pre_send: { half: 1 }, pre_mute_send: { half: 0.5 }) }.to raise_error(ArgumentError, /both pre_send: and pre_mute_send:/)
       expect { session.route(:x, pre_send: [:half]) }.to raise_error(ArgumentError, /pre_send: takes a Hash/)
-      expect { session.route(:x, pre_send: { half: -0.5 }) }.to raise_error(ArgumentError, /-6\.db/)
+      expect { session.route(:x, pre_send: { half: -0.5 }) }.to raise_error(ArgumentError, /pre_send: -0\.5 is a linear gain.*write -0\.5\.db/)
       expect(session.routes).not_to have_key(:x)
     end
 

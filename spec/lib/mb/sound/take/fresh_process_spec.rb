@@ -138,7 +138,12 @@ RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
 
   it 'plays a genre template as it was played, up to the Ctrl-C that stopped it, and what comes after', :slow do
     expect_script_warnings(/panic: stopped/)
-    live, again, text, said = both([{ code: 'play :ambient', stop: 5 }, 'bg :a, 110.hz.saw.rnd.at(-12.db), fade: 0', 'undo on: :now',
+    # (the first line has the output's queue full before the template's buses
+    # are there.  A bus runs on while nothing plays, and a take doesn't say
+    # how long that was, so :ambient's hiss began a few blocks further on in
+    # its dice than in the replay wherever the render thread was quicker than
+    # the setup: known, not play's)
+    live, again, text, said = both(['play 0.constant.until(0.05), quiet: true', { code: 'play :ambient', stop: 5 }, 'bg :a, 110.hz.saw.rnd.at(-12.db), fade: 0', 'undo on: :now',
                                     { code: "play :ambient\nbg :b, 110.hz.saw.at(-12.db), fade: 0", stop: 3 }])
     expect(text).to match(/panic\n  RUBY\n  # from: Ctrl-C/)
     expect(said).not_to include("wasn't in the take")
