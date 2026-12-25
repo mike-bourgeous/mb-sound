@@ -44,7 +44,7 @@ module MB
 
         # The peak that warns: full scale, and 0.01 dB for a limiter whose
         # ceiling is 0 dB and rounds.
-        OVER_FULL_SCALE = 10.0**(0.01 / 20)
+        OVER_FULL_SCALE = 10**(0.01 / 20)
 
         # How long a changed trim glides to its new gain (seconds).
         RAMP_SECONDS = 0.02

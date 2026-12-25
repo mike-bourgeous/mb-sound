@@ -477,6 +477,7 @@ module MB
         @span_mix_bufs = nil # (see #span_mix)
         @reuse_mix = false # (see #process_buffer)
         @tail_range = nil # (see Tails#abs_peak)
+        @tempo_reader = @tempo_cell_key = nil # (see TempoChanges)
         @taps_copy = nil # (see #call_taps)
         @master_copy = nil # (see Master#process_master)
         @bus_chain_copies = {}.compare_by_identity # (see Buses#run_bus_chains)
