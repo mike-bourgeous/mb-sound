@@ -56,6 +56,80 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
   # (each voice whose gate is open adds 1)
   voices = ->(n) { ["track(:x) { |c| c.synth(voices: #{n}) { |v| v.gate } }", 'bg :x, seq(C4, E4).n1.loop, on: :now'] }
 
+  # (second-line-1: his `track :lead, seq(R).loop, :init` over an armed track.
+  # The check built it for the line's clip, the rebuild for the silent one, and
+  # all that garbage brought a major collection beside the sound.  One build
+  # draws one build's seeds: library_load_spec has it for a track that plays.)
+  describe "a library instrument typed where only the keys play" do
+    def typed(line, note: 60)
+      builds = []
+      allow(MB::Sound).to receive(:preset).and_wrap_original { |m, *a, **k, &blk| builds << a; m.call(*a, **k, &blk) }
+      s = new_session
+      s.midi_in.input = keyboard([note, 2.6, 3.2])
+      perform(s, { 0 => ['track :x, seq(R).loop, L.inst.fm_ep', 'arm :x'] }, 0.5)
+      expect(s.arrangement.resting?(:x)).to eq(true)
+      builds.clear
+      out = perform(s, { 0 => [line] }, 4)
+      [builds.length, out, s]
+    end
+
+    it 'is built once, with a clip on the line or without, and again, and the keys play it' do
+      ['track :x, seq(R).loop, :init', 'track :x, seq(C2, E2).n8.loop, :init', 'track :x, :init', 'track :x, L.inst.fm_ep'].each do |line|
+        builds, out, = typed(line)
+        expect(builds).to eq(1), "#{line}: #{builds} builds"
+        expect(out[0...100_000].abs.max).to eq(0), line # (the keys alone)
+        expect(out[100_000..].abs.max).to be > 0.01, line
+      end
+    end
+
+    it 'plays the clip it was given once that starts' do
+      _, _, s = typed('track :x, seq(C2, E2).n8.loop, :init')
+      expect(perform(s, { 0 => ['bg :x, on: :now'] }, 1).abs.max).to be > 0.01
+    end
+
+    # (a synth silenced by a swap was built for its clip, and the same
+    # instrument carries on from that build)
+    it 'is built once after a stop too, typed again and again' do
+      builds = 0
+      allow(MB::Sound).to receive(:preset).and_wrap_original { |m, *a, **k, &blk| builds += 1; m.call(*a, **k, &blk) }
+      s = new_session
+      s.midi_in.input = keyboard
+      perform(s, { 0 => ['track :x, seq(C2, E2).n8.loop, L.inst.fm_ep', 'bg :x, on: :now', 'arm :x'] }, 0.5)
+      expect { perform(s, { 0 => ['stop :x, on: :now'] }, 0.5) }.to output(/its clip stops/).to_stderr
+      expect(s.arrangement.resting?(:x)).to eq(true)
+      2.times do
+        builds = 0
+        perform(s, { 0 => ['track :x, L.inst.fm_ep'] }, 2.5)
+        expect(builds).to eq(1)
+      end
+    end
+
+    # (a silent clip never fails: accepted, such a line was silent at its `bg`)
+    it 'refuses a clip its drums have nothing for, and the old beat plays on' do
+      s = new_session
+      s.midi_in.input = keyboard
+      perform(s, { 0 => ["track :x, grid(16, kick: 'x...').loop, L.kit.tr909", 'arm :x'] }, 0.5)
+      root = MB::Sound::Internal.root_rng.dup
+      expect { perform(s, { 0 => ["track :x, grid(16, kick: 'x...', cowbell: 'x.x.').loop, L.kit.tr909"] }, 0.1) }.to raise_error(/cowbell/)
+      expect(MB::Sound::Internal.root_rng).to eq(root)
+      expect(perform(s, { 0 => ['bg :x, on: :now'] }, 0.5).abs.max).to be > 0.1
+
+      s = typed('track :x, :init').last
+      ['L.kit.tr909', 'L.inst.funk_kit'].each do |kit|
+        expect { perform(s, { 0 => ["track :x, seq(C9).loop, #{kit}"] }, 0.1) }.to raise_error(/seq\(C9\)|C9/)
+      end
+    end
+
+    it 'takes a kit where a melody rested, and leaves a refused line without a trace' do
+      s = typed("track :x, grid(16, kick: 'x...').loop, L.kit.tr909").last
+      expect(s.arrangement.tracks[:x].clip).to be_a(MB::Sound::Sequence::Kit)
+      _, _, s = typed('track(:x) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.gate } }')
+      was = MB::Sound::Internal.root_rng.dup
+      expect { perform(s, { 0 => ['track(:x) { |c| c.nothing_there }'] }, 0.1) }.to raise_error(/nothing_there/)
+      expect(MB::Sound::Internal.root_rng).to eq(was)
+    end
+  end
+
   describe 'the clip and the keys' do
     it 'play the clip bit for bit as an unarmed track until a key is pressed' do
       MB::Sound.seed(3)
