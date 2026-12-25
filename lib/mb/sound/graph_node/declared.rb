@@ -609,6 +609,11 @@ module MB
           self
         end
 
+        # Called before a turn that will hand +value+ to the setting +name+ is
+        # put in line, on the thread that turns it: a node that has to build
+        # something for it does so here (Synth::Growth).
+        def prepare_setting(name, value) = nil
+
         # The path a container gave this node (:"lead/filter"), or nil.
         attr_accessor :container_path
 

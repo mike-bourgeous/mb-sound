@@ -425,6 +425,8 @@ module MB
                 elsif sc == 'Drums::ChokeGate' then [:amp, 'choke']
                 elsif lfo?(n) && sc == 'GraphNode::Multiplier' then [:mod, 'lfo']
                 elsif sc == 'Tone' && !sig && lfo_internal?(n, users) then hide.(n, 'lfo internals'); next
+                # (how many voices play, where that turns: voices-in-place-1)
+                elsif sc == 'Synth' && n.attached_cell(:voices) then [:amp, 'voices']
                 elsif plumbing?(n) then hide.(n, PLUMBING[sc]); next
                 elsif controller?(n) then hide.(n, 'controllers'); next
                 elsif envelope?(n) then [:env, nil]

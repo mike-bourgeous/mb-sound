@@ -18,6 +18,11 @@ module MB
         # Its MIDI::Allocator::Lane, and its place among the voices.
         attr_reader :lane, :index
 
+        # Moves it to place +i+ (others joined or left: Growth).
+        def index=(i)
+          @index = @lane.index = i
+        end
+
         # Its Notes, and the nodes the voice block gave as its outputs: as
         # given (+roots+, until the Synth is prepared), and as the Synth
         # reads them.
@@ -34,6 +39,10 @@ module MB
         # typed numbers stay the code's: only knobs the code names turn them
         # (Session::Container#adopt_lane).
         attr_accessor :uneven
+
+        # Whether its block made values from how many voices there are, and how
+        # many it was built as one of (Growth).
+        attr_accessor :spread, :built_for
 
         # Its level and whether it is quiet, as last measured
         # (Synth#measure_lane), where its stream was then (exact lanes), and
@@ -85,7 +94,8 @@ module MB
           @notes = @roots = @outputs = nil
           @graph = @parts = @plan = nil
           @container = nil
-          @uneven = false
+          @uneven = @spread = false
+          @built_for = nil
           @peak = 0.0
           @quiet = true
           @quiet_pos = nil

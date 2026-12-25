@@ -510,7 +510,9 @@ module MB
         class Voice
           include Run
 
-          attr_reader :synth, :index, :frame_here
+          attr_reader :synth, :frame_here
+
+          def index = @voice.index
 
           # [the node old synth +o+'s voice held, the one +n+'s holds] for each
           # source both have (Carry.plan); +map+ ({ old voice => new voice })
@@ -530,13 +532,14 @@ module MB
           # { what a wire was given => the node this voice has for it }
           def held_nodes = (@held || {}).transform_values(&:node)
 
-          def initialize(synth, index)
+          # +voice+ is the Synth::Voice.
+          def initialize(synth, voice)
             @synth = synth
-            @index = index
+            @voice = voice
             @frame_here = 0
             @next_here = 0
             @slept = 0
-            @played = !synth.idle_lane?(index) # (#played?)
+            @played = !synth.idle_lane?(voice.lane) # (#played?)
             @resting = !@played
             @gates_version = @ran_until = nil
             @offset = 0
@@ -644,14 +647,14 @@ module MB
 
           # The Notes a source here is made from: of its own on the voice's
           # stream (see Knob::MemberCable#notes_for).
-          def notes = MB::Sound::Notes.new(@synth.lanes[@index], sustain: false, sample_rate: sample_rate).own_controls
+          def notes = MB::Sound::Notes.new(@voice.lane, sustain: false, sample_rate: sample_rate).own_controls
 
           # Notes +nodes+ of a source that begins start where the voice is now.
           def join_notes(nodes)
             now = @synth.stream_time + @offset / sample_rate.to_r
             nodes.each { |n| n.join(now) if n.cursor != now } # (made with the voice: there already)
             own = nodes.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return
-            voices = @synth.lane_graphs[@index].find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
+            voices = @synth.graph_of(@voice.lane).find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
             own.start_from(voices) if voices
           end
 
@@ -664,7 +667,7 @@ module MB
           def turn_gates
             @gates_version = Run.wire_changes
             @readers.each { |r|
-              places_on(r.knob).each { |x| x.turn_gate(@played && !@synth.asleep?(@index, r)) if x.turning? }
+              places_on(r.knob).each { |x| x.turn_gate(@played && !@synth.asleep?(@voice.lane, r)) if x.turning? }
             }
           end
 

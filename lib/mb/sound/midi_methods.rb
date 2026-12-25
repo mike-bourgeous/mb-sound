@@ -274,6 +274,7 @@ module MB
 
         index, count = lane
         if items.length == 1 && items[0].is_a?(Range)
+          MB::Sound::Synth.count_read!
           GraphNode::ChannelSpread.new(items[0]).value(index, count)
         else
           items[index % items.length]

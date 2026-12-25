@@ -665,6 +665,7 @@ module MB
         # builder's call takes it once (`turn :"pad/reverb/output_channels", 4`).
         def exempt_reason(path)
           at, leaf = Name.cut(Container.normal(path))
+          return voices_reason(at) if leaf.to_s == 'voices' && (at.empty? || Name.word(at) == 'synth')
           return nil if at.empty?
           e = entries.find { |p, _| Name.cut(p).first == at }&.last or return nil
           node = e.nodes.first&.first
@@ -677,6 +678,19 @@ module MB
           return nil unless m.parameters.any? { |t, n| t == :key && n == leaf.to_sym }
           "#{node.word} reads #{leaf}: once, as the sound is built; change it in the code"
         end
+
+        # Why the number of voices of the synth at path +at+ (empty: the
+        # sound's) can't be turned, in words that say what to do, or nil.
+        def voices_reason(at)
+          return "a kit's drums are fixed, each its own voice" if @kit
+
+          s = synths.reverse_each.find { |x| at.to_s.empty? || x.container_path.to_s == Name.join(@name, at).to_s }
+          return at.to_s.empty? && !entries.empty? ? 'this sound has no synth in it, whose voices could be more' : nil if s.nil?
+
+          why = s&.fixed_voices_reason or return nil
+          "#{why}; type the line again with the voices: you want"
+        end
+        private :voices_reason
 
         # The other names of this container's paths ({ alias => path }):
         # an ADSR's :"amp_env/segment[0]/time" for :"amp_env/attack", a
@@ -847,17 +861,40 @@ module MB
         def adopt_lanes(lanes)
           lanes.keys.each do |synth, keys|
             @adopted[synth] = true
+            synth.home = self
             lane0 = @lane_keys[synth] = keys.map { |n, k| [n.class, k] }
             # (what the first voice found holds for the others: SharedLane)
             shared = SharedLane.new unless overriding?
             made = GraphNode::Tee.collect_branches {
-              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, idx, lane0, shared, routes: idx == 0 ? lanes.first_routes(synth) : nil) }
+              lanes.orders(synth).each_with_index { |order, idx| adopt_lane(synth, order, synth.voice_list[idx], lane0, shared, routes: idx == 0 ? lanes.first_routes(synth) : nil) }
             }
             synth.built_branches(made)
           end
           say_uneven(lanes.keys.keys)
           lanes.synths.each(&:prepare_lanes)
         end
+
+        # Runs the block, which builds more voices for a synth of this sound
+        # (Synth::Growth), as its build ran: its numbers' names, its Session.
+        def building_voices(&block)
+          Session.with_context(session: @session) {
+            Arrangement::TrackKnobs.building(@name, @session) {
+              Internal.with_local(:mb_sound_container, self) { GraphNode::Recipe.counting(&block) }
+            }
+          }
+        end
+
+        # Adopts +voices+ (Synth::Voices) of playing Synth +synth+, not among its
+        # own yet, as #adopt_lanes did those.  What they share with the ones that
+        # play is adopted already, and left alone.
+        def adopt_voices(synth, voices)
+          lane0 = @lane_keys[synth] or return
+          theirs = synth.voice_list.map(&:node_ids)
+          voices.each { |v| adopt_lane(synth, Container.walk(v.roots), v, lane0) { |n| theirs.any? { |ids| ids.key?(n.__id__) } } }
+        end
+
+        # The live cables on the knobs of this sound, landed or waiting.
+        def cables_on(_synth) = entries.each_value.flat_map { |e| (k = e.knob) ? [*k.cables, *k.waiting_cables] : [] }.map(&:__id__)
 
         # Which voices of the Synths +synths+ were built another way than the
         # first (Synth::Voice#uneven), in words, or nil: by number (from 1)
@@ -886,14 +923,15 @@ module MB
         end
         private :say_uneven
 
-        # Adopts lane +idx+ of +synth+ (its nodes +order+): +lane0+ ([class,
+        # Adopts +voice+ of +synth+ (its nodes +order+): +lane0+ ([class,
         # key] of each declared node) is the first lane's, and every lane's
         # nodes read the same cells, matched by build order (the same
         # recorded calls in the same order).
         # +shared+ is the SharedLane of this synth's voices (nil: each looks
         # everything up).
-        # +routes+ are the first lane's.
-        def adopt_lane(synth, order, idx, lane0, shared = nil, routes: nil)
+        # +routes+ are the first lane's.  The block says which nodes were
+        # adopted already, if any may have been.
+        def adopt_lane(synth, order, voice, lane0, shared = nil, routes: nil, &mine)
           keys = shared&.nodes(order) { |n| keyable?(n) }
           alike = !keys.nil?
           if keys.nil?
@@ -905,28 +943,32 @@ module MB
             # can't be shared with voice 0's, and since every track's
             # inner numbers are cells (live knobs M3b) a refusal would
             # refuse the track; the other voices turn: #say_uneven)
-            synth.voice_list[idx].uneven = true
+            voice.uneven = true
             return
           end
           keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
+          if mine
+            keys = keys.reject { |n, _| mine.(n) }
+            order = order.reject(&mine)
+          end
           # (the voices after the first have its copies)
           note_copies(keys, order, routes) if @inner && !alike
           adopt_keyed(keys, replan: false, order: order, shared: shared)
           # (adopting gave a filter's plain input a strip with a level)
           strips = order.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
-          wire_member_cables(synth, idx, order | strips)
+          wire_member_cables(synth, voice.lane, order | strips)
         end
 
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
-        # the knobs lane +idx+ of +synth+ reads reach it as it builds
+        # the knobs +lane+ of +synth+ reads reach it as it builds
         # (a re-run, the same instrument with other settings), before its
         # plans install.
         # +only+ ({ knob => true }) leaves out parameters that read another.
-        def wire_member_cables(synth, idx, order, only: nil)
+        def wire_member_cables(synth, lane, order, only: nil)
           each_place(order) do |node, at, v|
             next if voices_share?(synth, node)
 
-            wire_place(node, at, v, only) { [synth.lanes[idx], synth.sample_rate, synth] }
+            wire_place(node, at, v, only) { [lane, synth.sample_rate, synth] }
           end
         end
 
@@ -993,7 +1035,7 @@ module MB
           at = [node, at, *lane]
           waiting = kn.waiting_cables
           if Run.enabled
-            v = lane[2].voice(lane[0].index)
+            v = lane[2].voice(lane[0])
             v.session_here = @session
             (kn.cables + waiting).each { |cb| v.placed(cb) if cb.is_a?(Wire) && cb.member? }
             return

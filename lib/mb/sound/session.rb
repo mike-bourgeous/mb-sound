@@ -949,6 +949,7 @@ module MB
         Plan.install(nodes) # fused plans (see MB::Sound::Plan), after the input's branches
         say_idle_oversampling(found, name) if Container::Run.enabled
         timeline_nodes = found.grep(Sequence::TimelineNode).uniq
+        found.each { |n| n.timeline_list = timeline_nodes if n.is_a?(Synth) } # (voices may join: Synth::Growth)
         # The graph's Synths (see #align_grids), first-buffer setups (e.g.
         # drum voices' skipping), and node set (see Strip#graph_node_set),
         # from one walk here, on the thread that builds it, rather than by

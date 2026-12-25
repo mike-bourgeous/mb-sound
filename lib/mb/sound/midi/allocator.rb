@@ -186,8 +186,12 @@ module MB
           # The Allocator that feeds this lane.
           attr_reader :allocator
 
-          # The lane's index in Allocator#lanes.
+          # The lane's index in Allocator#lanes (Allocator#arrange moves it).
           attr_reader :index
+
+          def index=(i)
+            @index = source.index = i
+          end
 
           # A Proc (or anything with #call) that returns true once the
           # lane's sound has ended (all of its envelopes are idle), so a
@@ -293,7 +297,7 @@ module MB
         # to the root source), but it doesn't read the input itself: the
         # allocator reads it once for every lane.
         class LaneSource < Transform
-          attr_reader :index
+          attr_accessor :index
 
           def initialize(allocator, index)
             # Not calling super, which would open a reader of the input
@@ -369,14 +373,13 @@ module MB
         # One lane as the allocator has it: the Lane, the LaneSource its
         # events go to, and its allocation state (internal; see Lane#state).
         class LaneState
-          attr_reader :lane, :source, :index
+          attr_reader :lane, :source
           attr_accessor :state, :channel, :note, :velocity, :slots,
             :on_seq, :off_seq, :free_seq, :choke_end, :last_time
 
           def initialize(lane)
             @lane = lane
             @source = lane.source
-            @index = lane.index
             @state = :free
             @channel = @note = @velocity = nil
             @slots = []
@@ -384,6 +387,8 @@ module MB
             @free_seq = -1
             @last_time = nil
           end
+
+          def index = @lane.index
 
           def key
             [@channel, @note]
@@ -613,6 +618,32 @@ module MB
           return if @reserve == 0
           @reserve_from = time || @read_to
           self
+        end
+
+        # Makes +lanes+ the lanes, in their order: those there are, or some of
+        # them, and +fresh+ ones, which join free and get events from #read_to
+        # on (glides from the note the free lanes glide from).  Between blocks
+        # (Synth::Growth).
+        def arrange(lanes, fresh = [])
+          states = @voice_states.to_h { |s| [s.lane, s] }.compare_by_identity
+          last = @voice_states.select(&:on_seq).max_by(&:on_seq) if fresh.any? && @glide_mode == :last
+          fresh.each do |lane|
+            s = states[lane] = LaneState.new(lane)
+            s.free_seq = next_seq
+            s.source.push(Event.glide(last.note, channel: last.channel, time: @read_to)) if last
+          end
+          @lanes = lanes
+          @voice_states = lanes.map { |lane| states.fetch(lane) }
+        end
+
+        # Has at most +count+ lanes active from here on, on the first +count+
+        # and the spares.  The block orders active ones ([LaneState, ...]), those
+        # to stop first at the front; what is over the count stops as a stolen
+        # note does.
+        def limit(count)
+          @voices = count
+          active = @voice_states.select(&:active?)
+          yield(active).first(MB::M.max(active.length - count, 0)).each { |v| choke(v, @read_to) }
         end
 
         # Adds choke groups (see the class description): +map+ answers

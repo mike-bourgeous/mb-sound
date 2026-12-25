@@ -1,0 +1,401 @@
+module MB
+  module Sound
+    class Synth
+      # The number of voices turned while the synth plays (`turn
+      # :"lead/synth/voices", 12` under a held chord): voices join and leave,
+      # and the ones that sound go on sample for sample.
+      #
+      # **Joining.**  New voices are built aside (#build_batch: the voice
+      # block again, in the track's own context, its numbers on the track's
+      # cells, its plan compiled), touching nothing that plays: what they read
+      # of the playing graph, they read by branches that its Tees don't know
+      # yet (Tee.parked).  Between two blocks they are taken in (#join_batch),
+      # idle, so nothing fades.  Voice i has the seed it has in a synth built
+      # with that many.
+      #
+      # **Leaving.**  A lower count stops notes at once (.stop_order), and
+      # takes no more notes on the voices past it (Allocator#voices=).  Those go
+      # once they are quiet and the count has rested (#let_voices_go).
+      #
+      # **When.**  A `turn` typed at the console builds first and lands with
+      # the voices there (Knob#prepare_delivery), on the very frame it says.  A
+      # count that comes as the synth plays (a fader, an LFO, `undo`, a scene)
+      # finds them unbuilt: fewer voices are at once, more come LATENCY after the
+      # turn (a fixed time, so that a take replays the same), built once the
+      # count has rested REST or has moved for LONGEST.  A Session that doesn't
+      # render in real time builds them there and then.
+      module Growth
+        # The most voices.
+        MOST = 32
+
+        # Seconds a turned count rests before its voices are built, at most
+        # LONGEST after it asked for more than there are (an LFO never rests).
+        REST = 0.08
+        LONGEST = 0.5
+
+        # Seconds from there to the voices' first note.
+        LATENCY = 0.17
+
+        # A synth that hasn't rendered for this long (seconds of the clock) builds
+        # nothing ahead: an older build that `undo` keeps.
+        PREPARED_WITHIN = 5
+
+        # Seconds the count rests before voices past it go.
+        LEAVE = 2
+
+        # How many go in one block: letting go of 24 took 5 to 10 ms of it.
+        LEAVE_AT_ONCE = 4
+
+        # Which of the active voices +states+ (MIDI::Allocator::LaneStates) stop
+        # first where there are more than the count: the oldest, those let go
+        # of before those held (CI4 a; `->(_) { [] }` lets all ring, and only
+        # new notes find fewer: CI4 b).
+        def self.stop_order(states) = states.sort_by { |s| [s.state == :sounding ? 1 : 0, s.on_seq || -1] }
+
+        # Whether voices whose block spread values over the count
+        # (`per_voice(0.1..0.9)`) are built again for a new one: true, and the
+        # new ones take the new notes while the old ones ring out (CI5 a); false
+        # keeps the old ones, with new ones beside them.
+        SPREAD_ANEW = true
+
+        # Voices built aside for +target+ of them: the new ones (+fresh+, { place
+        # => Voice }), their Tee branches (a Tee::Parking), the Notes nodes and
+        # timeline nodes in them, and what #current? compares.
+        Batch = Data.define(:target, :fresh, :parking, :notes, :timeline, :made, :peers, :cables, :serial)
+
+        # The count asked for (a knob's, before its voices are there), or
+        # #voices.
+        def wanted_voices = @wanted || voices
+
+        # Why the number of voices can't be turned, or nil.
+        def fixed_voices_reason
+          return 'it plays one note at a time (voices: 1 in its line)' if mono?
+          return 'it is in the voices of another synth' if @outer_branches
+          return 'another synth is in its voices' if @voice_list[0].graph&.any?(Synth)
+          nil
+        end
+
+        # For panels: the count, by its knob, where it turns.
+        def param_info
+          k = attached_cell(:voices) or return super
+          super.merge(voices: GraphNode::Traversable.describe_param(k, k.spec.param&.range)).freeze
+        end
+
+        # Asks for +count+ voices (GraphNode::Declared: the setting's writer).
+        # On the render thread it is noted, and #follow_count does it; a synth
+        # that hasn't played has them when this returns.
+        def ask_voices(count)
+          count = count.round.clamp(1, MOST)
+          return if count == wanted_voices
+
+          @wanted = count
+          @wanted_moved = true
+          return if rendered? || !@prepared || rendering_here? # (not prepared yet: #prepare_lanes does it)
+
+          grow_now(count)
+        end
+
+        # Builds what a turn to +count+ voices will need, before the turn (see
+        # Knob#prepare_delivery).  On the thread that turns it.
+        def prepare_setting(name, count)
+          return unless name == :voices && rendered_lately?(PREPARED_WITHIN)
+
+          count = count.round.clamp(1, MOST)
+          batch = build_batch(count) if missing(count).any?
+          raise batch if batch.is_a?(StandardError)
+          @land_at = nil
+          @batch = batch if batch
+        end
+
+        private
+
+        def rendering_here? = !!@home&.session&.landing_here?
+
+        # The places among +count+ voices (and the spares) that need a new voice.
+        def missing(count)
+          target = count + @allocator.max_spares
+          anew = SPREAD_ANEW && @voice_list.any?(&:spread)
+          (0...target).reject { |i| (v = @voice_list[i]) && (!anew || v.built_for == target) }
+        end
+
+        # Builds the voices for +count+ and takes them in: only for a synth
+        # that isn't rendering now, or a Session that waits for it.
+        def grow_now(count)
+          if missing(count).any?
+            batch = build_batch(count)
+            raise batch if batch.is_a?(StandardError)
+            join_batch(batch)
+          end
+          limit_voices(count)
+        end
+
+        # A Batch for +count+ voices, or the error their block raised.
+        def build_batch(count)
+          target = count + @allocator.max_spares
+          places = missing(count)
+          fresh = made = notes = timeline = peers = nil
+          parking = GraphNode::Tee.parked {
+            GraphNode::Tee.collect_branches {
+              made = GraphNode::Tee.collecting
+              building {
+                fresh = places.to_h { |i| [i, Voice.new(MIDI::Allocator::Lane.new(@allocator, i))] }
+                @coming = list = fresh.values
+                list.each { |voice| build_voice(voice, @adds, target, &@voice_block) }
+                if (odd = list.find { |v| v.outputs.length > @channels })
+                  raise ArgumentError, "voice #{odd.index + 1} has #{odd.outputs.length} channels, the others #{@channels}"
+                end
+                @home&.adopt_voices(self, list)
+                @built_branches = [*@built_branches, made].freeze
+                peers = prepare_voices(list)
+                nodes = list.flat_map(&:graph).uniq(&:__id__).reject { |n| @voice_list.any? { |v| v.node_ids.key?(n.__id__) } }
+                notes = nodes.grep(Notes::Node)
+                timeline = nodes.grep(Sequence::TimelineNode)
+              }
+            }
+          }
+          Batch.new(target: target, fresh: fresh, parking: parking, notes: notes, timeline: timeline, made: made, peers: peers, cables: cables_now, serial: @joins)
+        rescue StandardError => e
+          drop_made(made)
+          @coming = nil
+          e
+        end
+
+        # Runs the block as the track builds its sound (its knobs' names, its
+        # Session).
+        def building(&block) = @home ? @home.building_voices(&block) : yield
+
+        # The live cables that a voice built now has: a Batch that has others is
+        # built again (as one is that another has joined since: +serial+).
+        def cables_now = @home&.cables_on(self)
+
+        # Idle skipping and plans for the new voices +list+, as #prepare_lanes
+        # and #setup_idle_skipping do for all of them.  Off the render thread.
+        def prepare_voices(list)
+          list.each do |voice|
+            voice.roots = nil
+            prepare_skipping(voice.outputs, voice.notes) if @skip_idle
+          end
+          list.each { |voice| read_graph(voice) }
+          # (branches read by another of the new ones: until they are all in)
+          peers = list.dup
+          unread = ->(b) { unread_branch?(b) && peers.none? { |v| v.node_ids.key?(b.__id__) } }
+          list.each do |voice|
+            attach_parts(voice, unread)
+            voice.plan = install_plan(voice, unread)
+          end
+          all = @voice_list + list
+          shared = shared_ids(all)
+          base = all.map { |voice| voice.node_ids && sleeps?(voice, shared) }
+          base = Synth.prefer_lane_groups(base, all.map(&:graph), all.map(&:parts))
+          list.each_with_index do |voice, i|
+            voice.skippable_base = base[@voice_list.length + i]
+            start_run(voice)
+            note_idle_nodes(voice, shared)
+          end
+          list.each { |voice| voice.through = {} }
+          list.each { |voice| keep_boundary(voice, find_boundary(voice, all)) }
+          peers
+        end
+
+        # At the start of a block: does what a turned count asks (see the module).
+        def follow_count
+          count = @wanted
+          if @wanted_moved
+            @wanted_moved = false
+            @moved_at = @time_frames
+            limit_voices(count) if count < voices # (at once, whatever is still to come)
+          end
+          return let_voices_go if count.nil?
+
+          if (batch = @batch)
+            return if @land_at && @time_frames < @land_at
+
+            @batch = @land_at = @asked_at = @peak = nil
+            take_built(batch)
+          end
+          return if @land_at # (its thread is still at it)
+
+          return counted(count) if missing(count).empty?
+
+          limit_voices(MB::M.min(count, @voice_list.length - @allocator.max_spares)) # (those there are)
+          ask_builder(count)
+        end
+
+        # The count is there: nothing more to build.
+        def counted(count)
+          limit_voices(count)
+          @wanted = @asked_at = @peak = nil
+        end
+
+        # Has voices built for +count+ once it has rested, or for the most asked
+        # for since, if it goes on moving.
+        def ask_builder(count)
+          @asked_at ||= @time_frames
+          @peak = MB::M.max(@peak || count, count)
+          rested = @time_frames - @moved_at >= REST * @sample_rate
+          return unless rested || (@time_frames - @asked_at >= LONGEST * @sample_rate && @peak + @allocator.max_spares > @voice_list.length)
+
+          @land_at = @time_frames + (LATENCY * @sample_rate).round
+          build_aside(rested ? count : @peak)
+        end
+
+        # Builds the voices for +count+: on a thread of their own while a
+        # Session renders in real time, else here (they wait for @land_at all the
+        # same, so a take plays the same notes on the same voices).
+        def build_aside(count)
+          return @batch = build_batch(count) unless Plan.deferral&.mode == :thread
+
+          session = @home&.session
+          thread = Thread.new {
+            Internal.yielding_to_render(session) { GCQuiet.during { @batch = build_batch(count) } }
+          }
+          thread.name = 'MB::Sound::Synth voices'
+          thread.priority = Plan::Worker::THREAD_PRIORITY
+        end
+
+        # Takes in what #build_aside built.
+        def take_built(batch)
+          return refused(batch) if batch.is_a?(StandardError)
+          return join_batch(batch) if batch.cables == cables_now && batch.serial == @joins
+
+          drop_batch(batch) # (a cable landed or left meanwhile: once more, with it)
+        end
+
+        # The voices couldn't be built: the old count plays on.
+        def refused(error)
+          @wanted = nil
+          MB::Sound.live_error(ArgumentError.new("#{@home ? "#{@home.name.inspect}: " : ''}no new voices, #{voices} play on: #{error.message}"))
+        end
+
+        # Takes the voices of +batch+ in.  Between blocks, or before the first.
+        # The voices are in the order of their places, and those past the count
+        # after them (another voice in the place of one whose values were
+        # spread over another count).
+        def join_batch(batch)
+          now = stream_time
+          kept = @voice_list.reject { |v| batch.fresh.key?(v.index) || v.index >= batch.target }
+          past = @voice_list - kept
+          gone = past.select { |v| over?(v) }.first(LEAVE_AT_ONCE)
+          past -= gone
+          kept = kept.to_h { |v| [v.index, v] }
+          list = Array.new(batch.target) { |i| batch.fresh[i] || kept[i] }
+          batch.notes.each { |n| n.begin_at(now) }
+          batch.parking.take_in
+          fresh = batch.fresh.values
+          fresh.each { |v| v.run.reset(@skip_position) }
+          @allocator.arrange((list + past).map(&:lane), fresh.map(&:lane))
+          single = @voice_list.length == 1 ? @voice_list[0] : nil
+          have(list + past)
+          let_go(gone) unless gone.empty?
+          batch.peers.clear
+          @coming = nil
+          # (what a lone voice read by itself, a controller or an LFO, it shares now)
+          single && resettle(single)
+          start_timeline(batch.timeline)
+          @joins += 1
+          # (others play in the place of these, which only ring out)
+          @left_at = @time_frames - LEAVE * @sample_rate if @voice_list.length > batch.target
+        end
+
+        # The voices are +list+ from here on.
+        def have(list)
+          list.each_with_index { |v, i| v.index = i }
+          @voice_list = list.freeze
+          @lane_data = @joined_data = nil
+          @lanes_holding = nil
+          if @planned
+            all = plans.freeze
+            all.each { |p| p&.batch = self }
+            @shared_inputs = all.any? ? Plan::SharedInputs.new(all) : nil
+            if @lane_groups
+              @lane_groups.groups.each(&:dissolve)
+              @lane_groups = Plan::LaneGroups.new(all)
+            end
+            update_skippable
+          end
+          GraphNode.structure_changed(self, only: true)
+        end
+
+        # The only voice there was isn't any more: finds again what it reads by
+        # itself.
+        def resettle(voice)
+          shared = shared_ids(@voice_list)
+          note_idle_nodes(voice, shared, slept: voice.slept)
+          voice.through = {}
+          keep_boundary(voice, find_boundary(voice, @voice_list))
+        end
+
+        # Has the timeline nodes +nodes+ of new voices go on with those that
+        # play: from here, launched where they were, and with every seek and
+        # tempo change (the Session has them all in one list, #timeline_list).
+        def start_timeline(nodes)
+          return if nodes.empty? || @timeline_list.nil?
+
+          like = @timeline_list.find(&:timeline_launch)
+          @timeline_list.concat(nodes)
+          span = Thread.current[:mb_sound_span]
+          return unless like && span&.pos
+
+          nodes.each { |n| n.start_at(span.pos, origin: like.timeline_origin, launch: like.timeline_launch, transport: like.transport) }
+        end
+
+        # At most +count+ voices play from now on.
+        def limit_voices(count)
+          return if count == voices
+
+          @allocator.limit(count) { |states| Growth.stop_order(states) }
+          @left_at = @time_frames
+        end
+
+        # Voices past the count go, once they are quiet and the count rests.
+        def let_voices_go
+          keep = voices + @allocator.max_spares
+          return if @voice_list.length <= keep || @left_at.nil? || @time_frames < @left_at + LEAVE * @sample_rate
+
+          gone = @voice_list.drop(keep).select { |v| over?(v) }
+          # (the rest at the next block, or once they may be over)
+          return @left_at = @time_frames - (LEAVE - 0.5) * @sample_rate if gone.empty?
+
+          stay = @voice_list - (gone = gone.first(LEAVE_AT_ONCE))
+          catch_up_sleepers
+          @allocator.arrange(stay.map(&:lane))
+          have(stay)
+          let_go(gone)
+          @joins += 1
+        end
+
+        # True if nothing of +voice+, which gets no more notes, sounds.
+        def over?(voice)
+          state = @allocator.lane_state(voice.index)
+          state.state != :sounding && voice.quiet && voice.notes.voice_idle? && (voice.skipping || voice.done || !voice.skippable) &&
+            voice.lane.first_pending_time(stream_time, @allocator.read_to).nil? && (voice.skipping || NodeTraits.all_idle?(NodeTraits.idle_checked(voice.graph)))
+        end
+
+        # The plans, branches, and followers of voices +gone+.
+        def let_go(gone)
+          Plan.changes_as(:branch) {
+            gone.each do |voice|
+              voice.plan&.uninstall
+              rest_graph(voice).each { |n| n.destroy if n.is_a?(GraphNode::Tee::Branch) && n.reader && read_elsewhere?(voice, n) }
+            end
+          }
+          return unless @timeline_list
+
+          nodes = gone.flat_map { |v| v.graph.grep(Sequence::TimelineNode) }
+          @timeline_list.reject! { |n| nodes.any? { |x| x.equal?(n) } && @voice_list.none? { |v| v.node_ids.key?(n.__id__) } } unless nodes.empty?
+        end
+
+        # Lets go of a Batch that never joined.
+        def drop_batch(batch)
+          @coming = nil
+          batch.parking.branches.each(&:destroy)
+          drop_made(batch.made)
+        end
+
+        def drop_made(made)
+          @built_branches = @built_branches.reject { |m| m.equal?(made) }.freeze
+        end
+      end
+    end
+  end
+end
