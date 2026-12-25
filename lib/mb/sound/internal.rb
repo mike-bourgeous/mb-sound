@@ -498,12 +498,12 @@ module MB
       # A symlink keeps pointing where it did.  Returns +path+.
       def replace_file(path, text, mode: nil)
         real = File.symlink?(path) ? (File.realpath(path) rescue File.expand_path(File.readlink(path), File.dirname(path))) : path
-        part = "#{real}.part-#{Process.pid}-#{Thread.current.native_thread_id}"
+        part = "#{real}.part-#{Process.pid}-#{Thread.current.object_id}"
         mode ||= File.stat(real).mode & 0o7777 if File.file?(real)
         File.open(part, 'w') do |f|
           f.write(text)
-          f.chmod(mode) if mode
-          f.fsync
+          f.chmod(mode) if mode && f.stat.mode & 0o7777 != mode
+          f.fsync rescue nil # (a mount without it: the rename still holds)
         end
         File.rename(part, real)
         path
