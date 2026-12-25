@@ -185,7 +185,7 @@ module MB
               next if node.is_a?(MapNode) && node.live_cable
 
               if node.is_a?(Declared)
-                node.declared.each { |pname, d| yield node, pname, node.declared_value(pname) unless d.option? || !d.writer }
+                node.declared.each { |pname, d| yield node, pname, node.value_of_declared(d) unless d.option? || !d.writer }
               end
               next unless node.is_a?(WiredInputs)
 
@@ -211,7 +211,7 @@ module MB
               node.declared.each do |pname, d|
                 next if d.option? || !d.writer
 
-                v = GraphNode.climb_tee_tree(node.declared_value(pname))
+                v = GraphNode.climb_tee_tree(node.value_of_declared(d))
                 next unless v.is_a?(Reader) || v.is_a?(Knob)
 
                 ports ||= node.sources

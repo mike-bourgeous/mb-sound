@@ -153,7 +153,7 @@ module MB
           @lane_keys = ObjectSpace::WeakKeyMap.new
           @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
-          @last_seen = []
+          @last_seen = Set.new
           @voiced = nil # (the knobs the voices of the build read, or what is after them: #voiced?)
           @shared_builds = nil
           @sharing = nil # (#voices_share?)
@@ -392,7 +392,7 @@ module MB
         # they are part of the sound that a check which plays has built
         # (PatchCheck#check_build).
         def insert_built!(graph)
-          @lock.synchronize { @seen = (@last_seen || []).dup }
+          @lock.synchronize { @seen = (@last_seen || Set.new).dup }
           panel_scan
           @lock.synchronize {
             @last_seen = @seen if @seen
@@ -497,7 +497,7 @@ module MB
           prior = sound_state
           @lock.synchronize {
             @prior = prior
-            @seen = []
+            @seen = Set.new
             @new_copies = {}
             @voiced = nil
             @overrides = {}
@@ -1602,6 +1602,7 @@ module MB
               path = "#{key}/#{d.name}"
               if shared
                 value = node.value_of_declared(d)
+                next shared.forget(path) if value.nil? # (not set: nothing to adopt)
                 next if shared_cell?(shared, node, d, path, value, split)
               end
               d.option? ? adopt_option(node, d, path, kind, split) : adopt_param(node, d, path, kind, done, replan, split)
@@ -1612,7 +1613,7 @@ module MB
               @lock.synchronize { node.offs.each { |n, why| @offs[Container.normal("#{key}/#{n}").to_sym] = why } }
               next
             end
-            adopt_strip(node, key, kind, done, replan, split)
+            adopt_strip(node, key, kind, done, replan, split, shared: shared)
           end
           keys.each do |node, key|
             # (a sum feeding no declared parameter or input, a voice's mix
@@ -1620,7 +1621,7 @@ module MB
             # :"lead/mix/saw.level"; his answer, every wire into a sum has
             # a level, live knobs M3b)
             next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
-            adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true)
+            adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true, shared: shared)
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
@@ -1654,7 +1655,7 @@ module MB
         # leaves the entry its number.
         def share_cell(shared, node, d, path, value)
           shared.forget(path)
-          return if d.per_node? || !(d.option? ? !value.nil? : value.is_a?(Numeric))
+          return unless d.option? ? !value.nil? : value.is_a?(Numeric)
           k = node.attached_cell(d.name) or return
           entry = @lock.synchronize { @entries[Container.normal(path).to_sym] }
           return unless entry&.knob.equal?(k)
@@ -1963,7 +1964,9 @@ module MB
         # value (#slot_node), so the arithmetic plays its float steps.  With
         # +input:+, the strip's levels feed an audio input: each wire is a
         # level (`lp4/input/saw.level`) and no knob is made.
-        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false, leaf: input ? 'level' : 'amount')
+        #
+        # +shared+ (a SharedLane) has what an earlier voice's levels there got.
+        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false, leaf: input ? 'level' : 'amount', shared: nil)
           consts = []
           terms = []
           affine_walk(root, 1.0, consts, terms, done, within: within(path))
@@ -2025,6 +2028,8 @@ module MB
 
             amt = v * f
             around = gains[[n, nm]]
+            slot = n.declared[nm] if shared && !around
+            next if slot && shared_slot?(shared, [n, nm, f], slot, ap, amt)
             ap_param = input || around ? Container.level_param(amt, most: around ? around + [1.0 - gains.values.sum, 0.0].max / gains.length : 2.0) : Container.span_param(param, amt)
             o = take_override(ap, late: ->(x) { cell(ap, ap_param, with_number(ap, x), kind, base: amt) })
             ak = cell(ap, ap_param, o.nil? ? amt : with_number(ap, o), kind, base: o.nil? ? nil : amt)
@@ -2032,7 +2037,18 @@ module MB
             loop_gain!(ak, ap_param) if around
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
+            shared.add(slot, ap, [ak, amt, @lock.synchronize { @entries[Container.normal(ap).to_sym] }]) if slot
           end
+        end
+
+        # #shared_cell? for slot +s+ ([node, param, factor], declared +d+) of
+        # written arithmetic, whose cell at +path+ stands for +amount+.
+        def shared_slot?(shared, s, d, path, amount)
+          k, was, entry = shared.cell(d, path)
+          return false if k.nil? || !amount.eql?(was)
+          attach_slot(s, k, amount)
+          @lock.synchronize { entry.note_node(s[0], s[1]) }
+          true
         end
 
         # Keeps level +k+ on a feedback loop within +param+'s range: past 1
@@ -2205,7 +2221,7 @@ module MB
         # parameter (a Strip) gives each wire a level cell,
         # <key>/<input>/<wire>.level (:"lead/lp4/input/saw.level"), at 1
         # where the code wrote none (printing nothing while at 1).
-        def adopt_strip(node, key, kind, done, replan, split)
+        def adopt_strip(node, key, kind, done, replan, split, shared: nil)
           # (a lone wire into lp4's input: a strip of one, so it has a level
           # too; his answer, live knobs M3b)
           node.input_strip! if @inner && node.respond_to?(:input_strip!) && !affine_root(node.sources[:input], "#{key}/input")
@@ -2217,7 +2233,7 @@ module MB
             next if done.key?(a)
             # (into a parameter, declared or not, an amount, so its name
             # stays when the class declares it)
-            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true, leaf: Routes.audio?(input) ? 'level' : 'amount')
+            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true, leaf: Routes.audio?(input) ? 'level' : 'amount', shared: shared)
           end
         end
 
@@ -2294,7 +2310,7 @@ module MB
             e.knob = knob
             e.kind = kind
             e.note_node(node, at)
-            @seen << path if @seen && !@seen.include?(path)
+            @seen&.add(path)
           }
           panel_cell(knob) if panel && knob
           time_curve(knob) if panel && knob && d&.role == :time
@@ -2501,6 +2517,8 @@ module MB
         # +late+ (called with the value) places one given as an ending of
         # it, once the build is over and every route is known (#end_build).
         def take_override(path, put_back: nil, late: nil)
+          return nil if @lock.synchronize { @overrides.empty? }
+
           key = Container.normal(path).to_s
           was = old_path(key)
           @lock.synchronize {
