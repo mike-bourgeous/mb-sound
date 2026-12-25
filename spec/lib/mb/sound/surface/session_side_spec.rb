@@ -486,8 +486,6 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(mapper.message).to be_nil
       expect(said).to eq([])
       MB::Sound::Session.with_context(session: s) { model.input(:fader4, :value, 0.8) }
-      # (the first touch writes through the inspector's one write path:
-      # the entry's bind, then a turn to where the fader went)
       expect(said.first).to eq('surface: binding spread: bind :pad, unison: :spread')
       expect(said.last).to start_with('surface: spread is knob :"pad/spread" (')
       expect(mapper.columns[3][1]).to eq('spread')
@@ -496,9 +494,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(model.value(:fader4)).to be_within(1e-3).of(0.8)
       expect(s.knob_named(:"pad/spread").latest_value).to be_within(1e-6).of(spread.default.value(0.8).to_f)
       expect(s.touched_knobs).to include(:"pad/spread") # (the entries' touched flag)
-      # (two turns: the write path's first line, bind and turn to where the
-      # fader went, then the gesture's line for the moves after it)
-      expect(s.journal.entries.map(&:to_s).grep(/turn :"pad\/spread" landed/).length).to eq(2)
+      # (one turn, the gesture's line: the bind lands by itself, and a sound
+      # that is built again for each turn is built once)
+      expect(s.journal.entries.map(&:to_s).grep(/turn :"pad\/spread" landed/).length).to eq(1)
 
       MB::Sound::Session.with_context(session: s) { MB::Sound.bg(:pad, MB::Sound.seq(MB::Sound::F1.n4).loop) }
       run(s, 4) # (it plays: the bound patch, reading the knob)

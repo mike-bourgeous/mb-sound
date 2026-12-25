@@ -1303,8 +1303,7 @@ module MB
         # (on the worker) The bind, then the latest move.
         def finish_bind(b)
           t0 = @clock.call
-          first = @lock.synchronize { @binding[b.bind_knob] }
-          knob, out = @side.bind(b, first)
+          knob, out = @side.bind(b)
           v = @lock.synchronize { @binding.delete(b.bind_knob) }
           unless knob
             say_error(b.bind_knob || b.label, "#{b.label}: #{out}")

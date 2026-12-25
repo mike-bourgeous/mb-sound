@@ -330,17 +330,6 @@ module MB
           nil
         end
 
-        # The value a control at +pos+ (0..1) gives +binding+'s param (its
-        # Param's curve, steps, or choices), as a number in its base unit
-        # (a choice as itself), or nil.
-        def binding_value(binding, pos)
-          pr = binding.default or return nil
-          v = pr.value(pos.to_f.clamp(0.0, 1.0))
-          v.is_a?(Numeric) || v.is_a?(Sequence::Duration) || v.is_a?(Symbol) || v == true || v == false ? v : Param.magnitude(v)
-        rescue StandardError
-          nil
-        end
-
         # +binding+'s value as text in its unit ("63.9 Hz", "469ms"): its
         # knob's latest value, else the gathered number; nil when it has no
         # number to show.
@@ -371,20 +360,12 @@ module MB
         # rebuilds at its launch point, one that isn't takes it at its next
         # launch).  Returns [knob name or nil, the line's result as text].
         #
-        # The write goes through the inspector's one write path
-        # (UI::Inspect.write: the entry's bind, then a turn to the value at
-        # +pos+, where the control went; surface-entries-1).
-        def bind(binding, pos = nil)
+        # The bind alone, landing at once: the gesture that began with it ends
+        # in its one turn (#commit), as any gesture does.
+        def bind(binding)
           raise ArgumentError, "#{binding.label} is #{binding.fixed}" unless binding.bind
 
-          v = pos && binding_value(binding, pos)
-          out = Session.with_context(session: session) do
-            if binding.entry && !v.nil?
-              UI::Inspect.write(session, binding.entry, v)
-            else
-              UI.run_line(binding.bind, session, from: FROM)
-            end
-          end
+          out = Session.with_context(session: session) { UI.run_line("#{binding.bind}, on: :now", session, from: FROM) }
           kn = binding.bind_knob
           return [kn, out.to_s] if knob_heard(kn)
 

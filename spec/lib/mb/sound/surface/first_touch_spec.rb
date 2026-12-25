@@ -172,6 +172,35 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
     expect(r.places.select { |k, _| k.end_with?('dither') }.values).to contain_exactly(first, second)
   end
 
+  # (bound, its graph not landed yet, it was offered as the other's knob: the
+  # rest of the move turned that)
+  it 'is its own while its bind waits to land, the pages gathered meanwhile' do
+    r = rig
+    r.type 'track :t, seq(C3).n1.loop, L.inst.chip_lead; bg :t'
+    first, second = r.places.values_at(:'t/dither', :'t/aquantize_dither')
+    touch_on(r, first[1], first[2], 0.7)
+    r.run(0.1) until r.here { r.session.transport.beat } == 1 # (early in a bar: the bind waits)
+    r.type 'bind :t, aquantize: :dither, nth: 1, as: :"t/other"'
+    r.here { r.mapper.send(:refresh) }
+    expect(r.columns.values_at(first[2] - 1, second[2] - 1)).to match([/dither/, :'t/other'])
+    expect(r.columns[first[2] - 1]).not_to eq(:'t/other')
+  end
+
+  # (a felt piano is 8000 nodes, 2 s a build: a first touch built it five
+  # times, two of them only to see whether it would)
+  it 'builds the sound once for the bind and once for the turn' do
+    r = rig
+    r.type 'track :t, seq(C3).n1.loop, L.inst.chip_lead; bg :t', 1
+    _, title, n = r.places[:'t/dither']
+    _, i, j = r.pages.find { |t, *| t == title }
+    r.page!(i, j)
+    built = 0
+    allow(MB::Sound::Arrangement).to receive(:building_sound).and_wrap_original { |m, *a, **k, &b| built += 1; m.call(*a, **k, &b) }
+    r.fader(n, 0.7, wait: 5)
+    expect(r.value(:'t/dither')).to be_within(0.01).of(0.7)
+    expect(built).to eq(2)
+  end
+
   # (a unison of a stereo sound takes no spread, four channels: "binding" at
   # every move, and a knob that nothing read)
   it 'leaves the controls when it turns out that it can\'t be a knob, saying why once' do
@@ -198,7 +227,7 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
     at = r.places[:'t/dither']
     r.type 'bg :t, on: :bar', 0.02
     b = r.here { r.side.sections(:t) }.values.flatten.find { |x| x.bind_knob == :'t/dither' }
-    expect { r.here { r.side.bind(b, 0.5) } }.to raise_error(/about to start/)
+    expect { r.here { r.side.bind(b) } }.to raise_error(/about to start/)
     r.bar
     expect(r.places[:'t/dither']).to eq(at)
   end
