@@ -209,9 +209,15 @@ module MB
         # being track +track+'s effect insert in +session+ (see #call_link;
         # TrackKnobs.insert_names): Track#build, a patch check's build, a
         # bind's test build.  Without a track or session, plain.
+        #
+        # Knobs the chain's blocks read once while they build (`mix:
+        # knob(:cross)`) are noted for the chain (TrackKnobs.note_build_read),
+        # so turning one rebuilds the track.
         def for_track(track, session, chain, &block)
           return yield if track.nil? || session.nil? || chain.nil? || chain.empty?
-          Internal.with_local(:mb_sound_fx_track, [track, session, TrackKnobs.insert_names(track, chain)], &block)
+          Internal.with_local(:mb_sound_insert_build, [track, session, chain]) {
+            Internal.with_local(:mb_sound_fx_track, [track, session, TrackKnobs.insert_names(track, chain)], &block)
+          }
         end
 
         # The chain index of the effect block a recorded call key

@@ -154,6 +154,40 @@ RSpec.describe(MB::Sound::GraphIO::NumberOnly) do
     expect(worst.map { |w| w.sub(/: [^:]*\z/, '') }).to match_array(NumberOnlySweep::KNOWN.keys), worst.join("\n")
   end
 
+  # Settings where a knob in an effect block does nothing, with why.
+  UNHEARD = { ['constant', :smoothing] => 'true or false: any number is true' }.freeze
+
+  # (fx-knob-1: a knob given to a setting read once was dead in a track's fx)
+  it 'hears a knob at every setting in a track\'s effect block: read as it plays, or a turn rebuilds the track' do
+    built = []
+    dead = Hash.new { |h, k| h[k] = [] }
+    sweep.documents.each do |name, doc, inputs|
+      text, found = sweep.paramify(doc, number_only: true)
+      next if found.empty?
+      s = MB::Sound::Session.new(realtime: false)
+      MB::Sound::Session.with_context(session: s) do
+        knobs = found.each_with_index.map { |(n, _), i|
+          v = n.slice.to_f
+          MB::Sound.knob(:"sweep#{i}", (v == 0 ? 0.0..1.0 : Range.new(*[v * 0.5, v * 1.5].minmax)).at(v))
+        }
+        graph = nil
+        block = ->(_sig) { graph = sweep.io.load(text, inputs: inputs, params: knobs.each_with_index.to_h { |k, i| [:"sweep_p#{i}", k] }) }
+        MB::Sound.track(:o, MB::Sound.seq(MB::Sound::A2).n1.loop, fx: block) { |c| c.hz.sine }
+        rebuilt = s.arrangement.build_knobs_of(:o)
+        read = MB::Sound::Arrangement::LiteralBinding.nodes(graph.is_a?(MB::Sound::GraphNode::Channels) ? graph.to_a : [graph])
+                                                     .filter_map { |n| MB::Sound::ValueSource.knob_of(n)&.name }
+        found.each_with_index do |(n, setting), i|
+          built << setting if rebuilt.include?(:"sweep#{i}")
+          dead[setting] << "#{name}: #{n.slice}" unless rebuilt.include?(:"sweep#{i}") || read.include?(:"sweep#{i}")
+        end
+      end
+    ensure
+      s&.close
+    end
+    expect(built.uniq.length).to be > 40
+    expect(dead.keys).to match_array(UNHEARD.keys), dead.map { |k, v| "#{k.inspect}: #{v.first(2).join('; ')}" }.join("\n")
+  end
+
   it 'names each setting the way FitPatch reports it' do
     expect(MB::Sound::FitPatch.setting_name(['tween', 0])).to eq('tween(0)')
     expect(MB::Sound::FitPatch.setting_name(['lowpass', :quality])).to eq('lowpass(quality:)')

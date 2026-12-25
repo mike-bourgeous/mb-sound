@@ -637,18 +637,19 @@ module MB
             # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
             opts[:trigger] = true if tr.trigger
             sym = sym.is_a?(Symbol) ? sym.inspect : sym
-            ["track #{[name.inspect, *clip_text, sym, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}", *bind_lines(name, tr.patch)]
+            ["track #{[name.inspect, *clip_text, sym, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}", *bind_lines(name, tr.patch), *fx_bind_lines(name, tr)]
           elsif tr.patch && !tr.patch.respond_to?(:literal_bindings) && (voice = Arrangement::InstrumentPatch.voice_of(tr.patch))
             # A sampler instrument playing the track's clips (`track
             # :drums, sf2(...)`; InstrumentPatch.voice?): printed as given,
             # a font as the preset it plays (`sf2(path, preset: [0, 0])`)
             opts[:trigger] = true if tr.trigger
             voice = voice.instrument if voice.is_a?(Sampler::SF2::Font)
-            graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
+            code = graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
+            [*code, *(code.empty? ? [] : fx_bind_lines(name, tr))]
           elsif tr.patch
             opts[:trigger] = true if tr.trigger
             code = block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name), copies: held_copies(name))
-            [*code, *(code.empty? ? [] : build_bind_lines(name, tr.patch))]
+            [*code, *(code.empty? ? [] : build_bind_lines(name, tr.patch) + fx_bind_lines(name, tr))]
           else
             opts[:trigger] = true if tr.trigger
             graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name), copies: held_copies(name))
@@ -674,6 +675,25 @@ module MB
           return [] unless patch.respond_to?(:literal_bindings)
 
           bind_lines(name, patch, patch.literal_bindings.select { |t, _| t.kind == :call && t.build? })
+        end
+
+        # .build_bind_lines for the blocks of track +tr+'s effect insert (`bind
+        # :o, shape_db: :mix, as: :"o/fx/mix"`).  +nth+ counts the patch's own
+        # calls of that name first, and the patch, or the block's place, may be
+        # another by now than where the number was bound.
+        def fx_bind_lines(name, tr)
+          bound = (tr.fx || []).each_with_index.flat_map { |f, i|
+            next [] unless f.respond_to?(:literal_bindings)
+            f.literal_bindings.filter_map { |t, knob| [t, knob, [:top, Arrangement::Fx::LINK_CALL, i, *Arrangement::LiteralBinding.relative_key(t.key)]] if t.kind == :call && t.build? }
+          }
+          return [] if bound.empty?
+
+          graph = @arrangement.idle_graph(name)
+          roots = graph && UI::Inspect.roots(graph)
+          bound.map { |t, knob, key|
+            nth = (roots && Arrangement::LiteralBinding.keys_of(roots, t.call_name).index(key)) || t.nth
+            Arrangement::LiteralBinding.line(name, t.with(nth: nth), as: knob)
+          }
         end
 
         # Track +tr+'s effect insert as its line's fx: value and the

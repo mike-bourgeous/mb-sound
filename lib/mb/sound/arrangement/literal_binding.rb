@@ -1120,6 +1120,11 @@ module MB
         # knob into the session while the test built, so it is the knob;
         # ux-notes-1, the init voice's filter env)
         (@session.knob(kname, default) or return nil) unless k || @session.knobs[kname]
+        # (an effect's number stays on the track through a new instrument, as
+        # its effects do: TrackKnobs.knob_for)
+        if LiteralBinding.link_of(t) && (made = @session.knobs[kname]) && made.sound.nil? && Session::Name[kname].owner == name
+          made.of_track = true
+        end
         # (the literal is what the code wrote: the bound knob is the track's
         # panel, compared, reverted, and written like its other knobs; live
         # knobs M1b)

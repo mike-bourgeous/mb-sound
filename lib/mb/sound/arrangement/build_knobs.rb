@@ -14,15 +14,30 @@ module MB
       # two values).  Scenes, snapshots, and MIDI controllers that set a
       # build knob change its value without a rebuild (the next build reads
       # it).
+      #
+      # A track's effect insert reads them too (`fx :o, ->(s) {
+      # s.shape_db(points, mix: knob(:cross)) }`; fx-knob-1): those reads
+      # belong to the chain (#note_insert_knob), so they go with the
+      # effects, and come back with an undo of `fx`.
       module BuildKnobs
         # Notes that track +track+'s patch read knob +name+ while building.
         def note_build_knob(track, name)
-          if (r = Thread.current[:mb_sound_build_reads]) && r[0] == track
-            r[1] << name unless r[1].include?(name)
-          end
+          note_read(track, name)
           @build_knob_lock.synchronize {
             list = (@build_knobs[name] ||= [])
             list << track unless list.include?(track)
+          }
+        end
+
+        # Notes that effect chain +chain+ of track +track+ read knob +name+
+        # while building.  The reads are the chain's own, by its identity (a
+        # track's chain is never changed in place), so other effects, or none,
+        # don't rebuild for a knob that only these read.
+        def note_insert_knob(track, chain, name)
+          note_read(track, name)
+          @build_knob_lock.synchronize {
+            list = (@insert_reads[chain.__id__] ||= [])
+            list << name unless list.include?(name)
           }
         end
 
@@ -55,25 +70,25 @@ module MB
         # The tracks whose patches read knob +name+ while building, playing
         # now (or queued to), and the buses (or :master) whose effects do.
         def build_knob_tracks(name)
-          list = @build_knob_lock.synchronize { @build_knobs[name]&.dup } || []
+          list = @build_knob_lock.synchronize { @build_knobs[name].to_a | insert_readers(name) }
           list.select { |t| (@tracks[t]&.patch? && @session.playing_after_queue?(t)) || @session.chain_name?(t) }
         end
 
         # The names of every build knob (frozen; the terminal UI's poll:
         # takes no render lock).
         def build_knob_names
-          @build_knob_lock.synchronize { @build_knobs.keys }.freeze
+          @build_knob_lock.synchronize { @build_knobs.keys | @tracks.values.flat_map { |t| insert_reads(t) } }.freeze
         end
 
         # True if knob +name+ is a build knob of a track (see BuildKnobs).
         def build_knob?(name)
-          @build_knob_lock.synchronize { @build_knobs.key?(name) }
+          @build_knob_lock.synchronize { @build_knobs.key?(name) || !insert_readers(name).empty? }
         end
 
         # The build knobs track +track+'s patch read (names; the inspector
         # turns them a step a key: UI::Inspect).  Takes no render lock.
         def build_knobs_of(track)
-          @build_knob_lock.synchronize { @build_knobs.select { |_, list| list.include?(track) }.keys }
+          @build_knob_lock.synchronize { @build_knobs.select { |_, list| list.include?(track) }.keys | insert_reads(@tracks[track]) }
         end
 
         # Turns build knob +k+ to +value+ and rebuilds +tracks+ at +point+
@@ -119,6 +134,26 @@ module MB
             @session.note_undo_extra(self, before, undo_state)
           }
           entries.compact.map { |e| @session.journal[e.seq] }
+        end
+
+        private
+
+        # Adds knob +name+ to the reads #reading_build_knobs collects for
+        # +track+ on this thread.
+        def note_read(track, name)
+          r = Thread.current[:mb_sound_build_reads]
+          r[1] << name if r && r[0] == track && !r[1].include?(name)
+        end
+
+        # The knobs the effects of Track +tr+ (or nil) read while building.
+        # (@build_knob_lock held)
+        def insert_reads(tr) = (tr&.fx && @insert_reads[tr.fx.__id__]) || []
+
+        # The names of the tracks whose effects read knob +name+ while
+        # building.  (@build_knob_lock held)
+        def insert_readers(name)
+          return [] if @insert_reads.empty?
+          @tracks.values.select { |t| insert_reads(t).include?(name) }.map(&:name)
         end
       end
 

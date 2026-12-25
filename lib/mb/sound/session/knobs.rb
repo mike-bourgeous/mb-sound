@@ -667,7 +667,7 @@ module MB
             check_turn_value(k, value)
             warn_clamp(k, value)
             # (to the value it has: a plain turn, nothing to rebuild)
-            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == (landing_turn(k)&.first || k.value)
+            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == built_value(k)
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
@@ -715,6 +715,15 @@ module MB
           c.sound = SoundEdits::Landing.new(knob: k, value: value.is_a?(Numeric) ? value.to_f : nil, spec: nil) if start
           c
         end
+
+        # The number that build knob +k+'s tracks are built with, or will be when
+        # their new sound lands.  Nil while a turn of it waits: whatever comes
+        # next rebuilds (`turn :cross, 0`, then back to 1 before the bar, stayed
+        # at 0).
+        def built_value(k)
+          (l = landing_turn(k)) ? l.first : (k.value if waiting_turn(k).nil?)
+        end
+        private :built_value
 
         # A send turned at +time+ after a line that waits: the line leaves it so.
         def hold_send(k, time) = (row = send_named(k.name)) && keep_send(row.from, row.to, time)
@@ -774,7 +783,7 @@ module MB
               check_turn_value(k, v)
               warn_clamp(k, v)
               v = k.spec.clamp(v)
-              next if v == (landing_turn(k)&.first || k.value)
+              next if v == built_value(k)
               build[k] = v
               tracks |= rebuilds
             end
