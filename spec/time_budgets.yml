@@ -140,6 +140,10 @@ files:
   spec/lib/mb/sound/ui/inspect_presets_spec.rb:
     file: 50
     reason: builds and inspects every shipped preset; 16.0-17.5 s in the 2026-12-17 to 20 suites on the idle 7950X, 21.8 s with live knobs' inner numbers as cells (train 127, 2026-12-21; +0.14 s a build, see carry_sweep_spec); 24.9 s at PARALLEL=8 in a quick run with 10 more presets (library-pack-1, 2026-12-22); all five packs, 51 presets more (library-pack-1, 2026-12-22)
+  spec/lib/mb/sound/take/fresh_process_spec.rb:
+    file: 45
+    example: 16
+    reason: takes replayed in a new process; each example starts two (one that plays, one that replays), since a replay beside its recording can't show what the take forgot
   spec/lib/mb/sound/take/console_replay_spec.rb:
     file: 26
     example: 11
