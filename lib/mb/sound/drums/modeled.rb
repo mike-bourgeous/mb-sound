@@ -187,6 +187,10 @@ module MB
         # maintainer's pick on the Bench, 2026-12-24).
         HAT_LEVEL = 0.79
 
+        # The GM notes the closed hat plays that are no hat (tambourine,
+        # cabasa, maracas or shaker): they stay at 0.5.
+        HAT_SHAKERS = [54, 69, 70].freeze
+
         # The steel snare's compressor in the kit, his pick on the same set
         # (2:1, over none and 4:1), and the makeup that gives a hard hit's
         # body its level back: the attack stands less far over it.
@@ -209,6 +213,7 @@ module MB
             voice(:crash, **Modeled.params(:crash), gm: TR909::GM_MAP[:crash], as: %i[cr cy cymbal], level: 0.9) { |h| Modeled.crash(h, Modeled.settings(h, :crash)) }
             tr909 :rimshot, :clap, :low_tom, :mid_tom, :high_tom, :ride, ride: { level: 0.25 }
             choke :open_hat, :half_open_hat, by: %i[closed_hat pedal_hat]
+            @machine.level_notes(:closed_hat, HAT_SHAKERS, 0.5 / HAT_LEVEL)
           end
         end
 

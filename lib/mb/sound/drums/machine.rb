@@ -30,7 +30,7 @@ module MB
       # +velocity_curve:+, and +flam:+ in its knob Hash (see #kit).
       class Machine
         # One voice of a design.
-        VoiceSpec = Struct.new(:name, :defaults, :block, :gm, :aliases, :silent, :params, keyword_init: true)
+        VoiceSpec = Struct.new(:name, :defaults, :block, :gm, :aliases, :silent, :params, :note_level, keyword_init: true)
 
         # The decay (seconds) of a silent voice without a block: a key
         # pulse at the hit's velocity, falling linearly to 0, long enough
@@ -76,7 +76,7 @@ module MB
         end
 
         # Adds a voice (see Builder#voice).
-        def add_voice(name, defaults, block, gm: nil, aliases: [], silent: false, params: nil)
+        def add_voice(name, defaults, block, gm: nil, aliases: [], silent: false, params: nil, note_level: nil)
           name = name.to_sym
           raise ArgumentError, "The #{@name} already has a #{name.inspect} voice" if @voices.key?(name)
           bad = defaults.keys & Hit::METHODS
@@ -98,8 +98,16 @@ module MB
           }
           defaults = { level: 1.0 }.merge(defaults)
           @voices[name] = VoiceSpec.new(name: name, defaults: defaults.freeze, block: block, gm: gm.freeze, aliases: Array(aliases).map(&:to_sym).freeze, silent: !!silent,
-                                        params: params.freeze)
+                                        params: params.freeze, note_level: note_level)
           Array(aliases).each { |a| @aliases[a.to_sym] = name }
+          self
+        end
+
+        # Has the voice +name+ play its GM +notes+ at +gain+ times the level
+        # of its others (the modeled closed hat's shaker and tambourine).
+        # For mb-sound's own designs: `kit { ... }` has no word for it.
+        def level_notes(name, notes, gain)
+          @voices.fetch(key!(name)).note_level = [notes.dup.freeze, gain.to_f].freeze
           self
         end
 
@@ -140,7 +148,7 @@ module MB
             changed = knobs.fetch(k, {})
             Drums.knobs(k, spec.defaults, changed)
             add_voice(k, spec.defaults.merge(changed), spec.block, gm: spec.gm, aliases: spec.aliases.reject { |a| @aliases.key?(a) || @voices.key?(a) }, silent: spec.silent,
-                      params: spec.params)
+                      params: spec.params, note_level: spec.note_level)
           end
           keys.each do |k|
             (other.chokes[k] || []).each { |by| add_choke([k], by: by) if keys.include?(by) }
@@ -335,6 +343,10 @@ module MB
 
           choke_tap = chokers.empty? ? nil : Voice::Tap.new('choke')
 
+          # (notes with a level of their own: see #level_notes)
+          soft, soft_gain = spec.note_level
+          soft_tap = soft && played.any?(&:first) ? Voice::Tap.new('soft notes') : nil
+
           # Branches made while building (unread ones don't keep a sleeping
           # voice reading; see Voice#boundary)
           graph = nil
@@ -349,13 +361,23 @@ module MB
             end
             level = k[:level]
             graph = graph * level unless level.is_a?(Numeric) && level == 1
+            graph = graph * NoteLevel.new(tap, soft_tap, soft_gain) if soft_tap
             graph = graph * ChokeGate.new(tap, choke_tap) if choke_tap
             graph = graph.named("#{@name} #{spec.name}")
           }
 
           # (a voice that played no sample hears reversed hits as a swell)
-          inputs = [[Drums.mix(triggers.(played, flams, swell: reversed && !hit.sampled?)), tap]]
+          swell = reversed && !hit.sampled?
+          inputs = [[Drums.mix(triggers.(played, flams, swell: swell)), tap]]
           inputs << [Drums.mix(triggers.(chokers.map { |c| o = own_notes(c); [Drums.notes_for(o), o] }, false)), choke_tap] if choke_tap
+          if soft_tap
+            # (the same hits read again, those notes alone)
+            inputs << [Drums.mix(played.filter_map { |n, s|
+              next unless n
+              n = Drums.swelled(n) if swell
+              Drums.hits(MB::Sound::Notes.new(n.stream.keys(*soft), sustain: false), flams ? flam : nil, early: s.is_a?(Sequence::Clip))
+            }), soft_tap]
+          end
           inputs << [marks.pitch_mark, pitch_tap, :held] if hit.pitch_used?
           inputs << [marks.reverse_mark, reverse_tap, :held] if hit.reverse_used?
 

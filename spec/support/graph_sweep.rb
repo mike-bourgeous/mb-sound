@@ -1249,6 +1249,7 @@ module GraphSweep
     'MB::Sound::Drums::Voice' => 'a drum synth played by notes',
     'MB::Sound::Drums::Flams' => 'reads a note stream',
     'MB::Sound::Drums::ChokeGate' => 'reads a note stream',
+    'MB::Sound::Drums::NoteLevel' => 'reads a note stream',
     'MB::Sound::Drums::Repeats' => 'reads a note stream',
     'MB::Sound::GraphNode::SubLane' => "a sampler layer's sleeper, which passes its layer's samples on",
     'MB::Sound::GraphNode::ZoneValue' => "a value per note of a sampler's zone",
