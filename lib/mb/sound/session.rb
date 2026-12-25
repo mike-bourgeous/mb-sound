@@ -511,6 +511,7 @@ module MB
         @stopped = {}
         @let_go = {} # (name => the LetGo that took it out; see #let_go)
         @questions_names = nil # (#questions_names?)
+        @one_synth = @hands_win = nil # (Arrangement::OneSynth)
         @failed_players = {} # (name => the error a player of that name stopped with; see #player_failed)
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
@@ -692,6 +693,10 @@ module MB
       # that they play.
       def questions_names? = @questions_names != false && !Session.context&.old_names
       attr_writer :questions_names
+
+      # The rules Arrangement::OneSynth plays by (nil: its defaults), here since
+      # `clear_set` puts a new Arrangement in and a take goes on.
+      attr_accessor :one_synth, :hands_win
 
       # True while a player named +name+ plays, a stop queued for it or not.
       def playing_now?(name) = @mutex.synchronize { @players.each_value.any? { |p| p.name == name && p.current? } }

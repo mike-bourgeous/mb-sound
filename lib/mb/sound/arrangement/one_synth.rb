@@ -37,16 +37,20 @@ module MB
 
         # Whether a track's clip and keys share its synth (see OneSynth).
         # Set it before the set's first track.
-        attr_writer :one_synth
+        def one_synth=(v)
+          @session.one_synth = v
+        end
 
-        def one_synth? = @one_synth.nil? ? ONE_SYNTH : @one_synth
+        def one_synth? = @session.one_synth.nil? ? ONE_SYNTH : @session.one_synth
 
         # Whether a key on a one-voice sound keeps its clip out until it is up
         # (true), or the last note wins, clip's or key's (false; from the
         # track's next build).
-        attr_writer :hands_win
+        def hands_win=(v)
+          @session.hands_win = v
+        end
 
-        def hands_win? = @hands_win != false
+        def hands_win? = @session.hands_win != false
 
         # The settings a replay changes for its take ([#one_synth?,
         # #hands_win?]), and puts back here: tracks a take from before one
@@ -54,11 +58,11 @@ module MB
         def keys_design = [one_synth?, hands_win?]
 
         def keys_design=((one, hands))
-          @hands_win = hands
+          self.hands_win = hands
           return if one == one_synth?
           left = arms.reject { |_, a| a.wired? }
           disarm(*arms.keys) unless arms.empty?
-          @one_synth = one
+          self.one_synth = one
           left.each { |n, a| arm(n, monitor: a.monitor, input: a.input) }
         end
 
@@ -162,8 +166,6 @@ module MB
 
         def init_one_synth
           @build_ahead = false
-          @one_synth = nil
-          @hands_win = nil
           @resting = {} # ({ track name => the silent clip or kit its synth plays })
         end
 

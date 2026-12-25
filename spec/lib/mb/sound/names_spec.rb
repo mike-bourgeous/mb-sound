@@ -219,6 +219,20 @@ RSpec.describe('names of tracks, players, and buses', :aggregate_failures) do
     end
   end
 
+  # (the same for the keys' rule: Arrangement::OneSynth)
+  it 'keeps the rules of a take through clear_set and its undo' do
+    old = session.arrangement
+    old.one_synth = false
+    old.hands_win = false
+    session.questions_names = false
+    rules = -> { [*session.arrangement.keys_design, session.questions_names?] }
+    run(60) { clear_set }
+    expect(session.arrangement).not_to equal(old)
+    expect(rules.()).to eq([false, false, false])
+    run(60) { undo(on: :now) }
+    expect(rules.()).to eq([false, false, false])
+  end
+
   describe 'a track by its name' do
     it 'is the track, printed as its line, with its clip' do
       run { track(:keys, MB::Sound::L.inst.fm_ep, seq(MB::Sound::C4).loop) }
