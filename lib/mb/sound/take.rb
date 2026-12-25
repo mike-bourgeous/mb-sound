@@ -825,10 +825,7 @@ module MB
       end
 
       private def write_autosave(path)
-        tmp = "#{path}.part"
-        File.write(tmp, to_ruby)
-        File.chmod(0o755, tmp)
-        File.rename(tmp, path)
+        write_take_file(path, to_ruby)
       rescue StandardError => e
         warn "Take autosave to #{path} failed: #{e.class}: #{e.message}" if MB::Sound.live?
       end
@@ -969,8 +966,7 @@ module MB
       end
 
       def write_take_file(path, text)
-        File.write(path, text)
-        File.chmod(0o755, path)
+        Internal.replace_file(path, text, mode: 0o755)
       end
 
       # +text+ (a take's script) with its versions header line replaced by

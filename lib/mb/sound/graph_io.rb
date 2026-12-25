@@ -525,7 +525,7 @@ module MB
 
           if assets.empty? && bundle != true
             FileUtils.mkdir_p(File.dirname(path))
-            File.write(path, text)
+            Internal.replace_file(path, text)
             remove_bundle(dir)
             return path
           end
@@ -544,8 +544,7 @@ module MB
             sums = assets.write(stage).to_h { |e| ["asset #{e.name.inspect}", e.sha256] }
             text = text.lines.map { |l| (sum = sums.delete(l.chomp)) ? "#{l.chomp}, sha256: #{sum.inspect}\n" : l }.join
             File.write(File.join(stage, File.basename(path)), text)
-            remove_bundle(dir)
-            File.rename(stage, dir)
+            swap_bundle(stage, dir)
           ensure
             FileUtils.rm_rf(stage)
           end
@@ -905,13 +904,35 @@ module MB
         # Removes bundle directory +dir+ if it is one (a document and
         # assets/ only); raises for other directories.
         def remove_bundle(dir)
-          return unless File.directory?(dir)
+          FileUtils.rm_rf(dir) if check_bundle(dir)
+        end
+
+        # True if +dir+ is a bundle directory, false if there is nothing
+        # there; raises for other directories.
+        def check_bundle(dir)
+          return false unless File.directory?(dir)
           extra = Dir.children(dir) - [Assets::DIR] - Dir.children(dir).grep(/#{Regexp.escape(EXTENSION)}\z/)
           raise DumpError.new("#{dir} holds other files (#{extra.first(3).join(', ')}); not replacing it") unless extra.empty?
-          FileUtils.rm_rf(dir)
+          true
         end
 
         public
+
+        # Puts the new bundle +stage+ in +dir+'s place (see #remove_bundle):
+        # the old one is only renamed until the new one stands there.
+        def swap_bundle(stage, dir)
+          return File.rename(stage, dir) unless check_bundle(dir)
+          old = "#{dir}.replaced-#{Process.pid}"
+          FileUtils.rm_rf(old)
+          File.rename(dir, old)
+          begin
+            File.rename(stage, dir)
+          rescue SystemCallError
+            File.rename(old, dir)
+            raise
+          end
+          FileUtils.rm_rf(old)
+        end
 
         # The file GraphIO.save writes for +target+ (a preset name, in
         # .save_dir, or a path).

@@ -492,6 +492,25 @@ module MB
         File.join(base, 'mb-sound', *parts.map(&:to_s))
       end
 
+      # Writes +text+ to +path+ so that whatever goes wrong meanwhile (a full
+      # disk, the power) leaves the file that was there: into a new file
+      # beside it, on the disk before it takes the old one's place and mode.
+      # A symlink keeps pointing where it did.  Returns +path+.
+      def replace_file(path, text, mode: nil)
+        real = File.symlink?(path) ? (File.realpath(path) rescue File.expand_path(File.readlink(path), File.dirname(path))) : path
+        part = "#{real}.part-#{Process.pid}-#{Thread.current.native_thread_id}"
+        mode ||= File.stat(real).mode & 0o7777 if File.file?(real)
+        File.open(part, 'w') do |f|
+          f.write(text)
+          f.chmod(mode) if mode
+          f.fsync
+        end
+        File.rename(part, real)
+        path
+      ensure
+        File.delete(part) if part && File.exist?(part)
+      end
+
       # mb-sound's own directory when it runs from a git checkout (a
       # worktree too) with its Gemfile, or nil for an installed gem
       # (design/notes/release.md).
