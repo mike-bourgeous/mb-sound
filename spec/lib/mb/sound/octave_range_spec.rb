@@ -27,6 +27,15 @@ RSpec.describe('at with a range in octaves', :aggregate_failures) do
     expect { lfo.at(1.oct..6.st) }.to raise_error(ArgumentError, /not Intervals/)
   end
 
+  # (the review: a cutoff took it as 0..2 Hz, silence)
+  it 'is refused by anything but a knob' do
+    [-> { 220.hz.saw.lp4(lfo.at(0.oct..2.oct)) }, -> { 220.hz.saw.unison(3, detune: lfo.at(0.oct..2.oct)) },
+     -> { 220.hz.saw.pitch_shift(lfo.at(0.oct..2.oct)) }, -> { 220.hz.transpose(lfo.at(0.oct..2.oct)) },
+     -> { lfo.at(0.oct..2.oct) * 1.0 }, -> { 220.hz.saw.lp4(MB::Sound.adsr(0.1, 0.1, 0.5, 0.1).at(0.oct..2.oct)) }].each_with_index do |build, i|
+      expect(&build).to raise_error(ArgumentError, /signal in octaves .* knob in octaves/), "build #{i}"
+    end
+  end
+
   it "turns a knob in octaves, one in semitones by 12 times that, and no other" do
     MB::Sound::Session.with_context(session: session) do
       depth = session.knob(:depth, 2.0, range: 0..6, unit: 'oct')

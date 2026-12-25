@@ -1512,8 +1512,8 @@ module MB
         # refused as an interval is (nil live).
         def octave_value(k, value)
           unit = Param.implied_unit(k.spec, k.name)
-          return value if %w[oct octaves].include?(unit)
-          return value * 12 if %w[st semitones].include?(unit)
+          return value.octaves_read! if %w[oct octaves].include?(unit)
+          return value.octaves_read! * 12 if %w[st semitones].include?(unit)
           MB::Sound.live_error(Param::Error.new(
             "turn #{k.name.inspect}: the signal is in octaves (.at(0.oct..6.oct)) and knob #{k.name.inspect} holds #{unit || 'plain numbers'}; " \
             "give .at numbers the knob takes, or .around(#{k.typed_text}, 1.oct) to move a frequency by octaves; nothing was changed"

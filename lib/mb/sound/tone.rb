@@ -725,6 +725,7 @@ module MB
         # layout; see GraphNode::IvarPreset)
         @musical_time = nil
         @octave_range = nil
+        @octaves_read = nil
         @range = nil
         @range_cable = nil
         @amplitude = nil
@@ -1455,11 +1456,8 @@ module MB
       end
 
       # True if #at was given a Range in octaves (`0.oct..6.oct`), so this
-      # tone outputs octaves: `turn` reads it so on a knob in semitones and
-      # refuses it on one that is neither.
-      def octave_range?
-        !!@octave_range
-      end
+      # tone outputs octaves, for `turn` alone (see GraphNode::OctaveRange).
+      include GraphNode::OctaveRange
 
       # Sets the default linear +amplitude+ of the tone, which may be a Numeric
       # or a Range, if #at has not yet been called (and the tone hasn't

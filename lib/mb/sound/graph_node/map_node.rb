@@ -91,6 +91,7 @@ module MB
           @complex = false
           @composed_into = nil
           @octave_range = nil
+          @octaves_read = nil
           @folded_into = nil
           @folded_names = nil
           @slot_cells = nil # (Session::Container#attach_slot)
@@ -170,8 +171,8 @@ module MB
           self
         end
 
-        # True if this node's range was written in octaves.
-        def octave_range? = !!@octave_range
+        # (octave_range?, octaves_read!, and the check in #get_sampler)
+        include OctaveRange
 
         # True while a track's sound builds (a container is current: its
         # inner numbers are cells once it is designed, and a `with` reaches
