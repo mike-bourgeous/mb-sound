@@ -28,7 +28,7 @@ module MB
     # sample at any buffer size, after its fades and before its mute, like
     # any sidechain source, times its level (the track's fader, the knob
     # :"pump/level" like every track's; Session::Faders), which the track's
-    # name stands for where a knob is meant (Session::Knobs#control_name):
+    # name stands for where a knob is meant (Session::Lookup#control_name):
     # `level :pump, 0` (or `turn :pump, 0`) stops the pump, journaled and
     # undoable, and scenes and sections take `pump: 0` (a number: the
     # level; a clip: the line) and `pump: 1`.

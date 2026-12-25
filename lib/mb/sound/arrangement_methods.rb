@@ -734,7 +734,7 @@ module MB
       # String path of a container's too) goes to its cable.
       def cable_names(names)
         session = Session.current
-        names = names.flatten.map { |n| n.is_a?(String) && n.include?('/') && session.container?(Session::Name[n].owner) ? n.to_sym : n }
+        names = names.flatten.map { |n| n.is_a?(String) && Session::Name.path?(n) && session.container?(Session::Name[n].owner) ? n.to_sym : n }
         session.meant { names.partition { |n| session.cable_path?(n) } }
       end
 

@@ -277,7 +277,7 @@ module MB
               # (a sound that waits for its bar has the nodes of the one
               # playing beside its own)
               made = e.nodes.filter_map { |n, _| made_by(n, held[n]) }.uniq.sort
-              h["node #{path.to_s[%r{.*(?=/)}] || path}"] ||= made unless made.empty?
+              h["node #{Name.path?(path) ? Name.cut(path).first : path}"] ||= made unless made.empty?
             }
             [name.to_s, h]
           }.to_h

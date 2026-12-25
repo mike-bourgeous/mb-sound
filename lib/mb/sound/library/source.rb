@@ -225,7 +225,7 @@ module MB
           tune = nil
           entry.params.each do |k, p|
             v = MB::Sound::Param.magnitude(p.default)
-            voice, setting = k.to_s.split('/', 2)
+            voice, setting = Session::Name.split(k)
             setting ? (voices[voice] ||= {})[setting] = v : tune = v
           end
           args = ["tune: #{value(tune)}", *voices.map { |n, h| "#{n}: { #{h.map { |k, v| "#{k}: #{value(v)}" }.join(', ')} }" }]

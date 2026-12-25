@@ -76,18 +76,18 @@ module MB
         return info if name.nil?
 
         path = Session::Container.normal(name)
-        mine = info.select { |k, _| k.to_s.start_with?("#{path}/") }
+        mine = info.select { |k, _| Session::Name.under?(k, path) }
         # (a section of a sound you are designing: every path under it,
         # the panel's knobs it reads included: lead/filter/cutoff)
-        owner, rest = path.split('/', 2)
+        owner, rest = Session::Name.split(path)
         if rest && (c = Session.current.container?(owner.to_sym))
           all = session.knob_info(:all)
-          under = c.entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rest}/") }
-          mine = under.to_h { |e| [Session::Name.join(owner, e.path), all[e.knob.name]] }.compact.merge(all.select { |k, _| k.to_s.start_with?("#{path}/") })
+          under = c.entries.values.select { |e| e.knob && Session::Name.under?(e.path, rest) }
+          mine = under.to_h { |e| [Session::Name.join(owner, e.path), all[e.knob.name]] }.compact.merge(all.select { |k, _| Session::Name.under?(k, path) })
         end
         return mine unless mine.empty?
         # (only inner numbers: the panel is empty, so say how to see them)
-        unless zoom == :all || (inner = session.knob_info(:all).count { |k, _| k.to_s.start_with?("#{path}/") }) == 0
+        unless zoom == :all || (inner = session.knob_info(:all).count { |k, _| Session::Name.under?(k, path) }) == 0
           raise ArgumentError, "knobs #{name.to_sym.inspect}: no panel knobs (its code declares no param); " \
                                "its #{inner} inner #{inner == 1 ? 'number' : 'numbers'}: knobs #{name.to_sym.inspect}, :all"
         end
@@ -438,13 +438,13 @@ module MB
         }
         where = ['a controller on the default input'] if where.empty?
         text = +"learn #{name.inspect}: move a panel control (#{where.join('; ')})"
-        text << "; #{given.inspect} is the track's level, #{name.inspect}" if given.is_a?(Symbol) && given != name && name.to_s == "#{given}/level"
+        text << "; #{given.inspect} is the track's level, #{name.inspect}" if given.is_a?(Symbol) && given != name && name.to_s == Session::Name.level(given).to_s
         text << "; stopped learning #{was.inspect}" if was && was != name
         text
       end
 
       # A knob name given to a command: a Symbol (a short alias of a knob's
-      # full name resolves to it; Session::Knobs#full_knob_name), or a knob.
+      # full name resolves to it; Session::Lookup#full_knob_name), or a knob.
       # { knob name => value } for `turn :track, param: value, ...` (a track
       # +name+, no +value+, Symbol +keys+ naming its knobs), or nil for
       # other turns.  Raises ArgumentError naming the track's knobs for a
@@ -452,8 +452,7 @@ module MB
       def track_turn(name, value, keys)
         return nil unless name.is_a?(Symbol) && value.nil? && !keys.empty? && keys.keys.all?(Symbol)
         session = Session.current
-        prefix = "#{name}/"
-        own = session.knobs.keys.select { |k| k.to_s.start_with?(prefix) }
+        own = session.knobs.keys.select { |k| Session::Name.under?(k, name) }
         return nil if own.empty? # (Session#turn says which keywords it takes)
         keys.to_h { |p, v|
           kname = session.track_knob_name(name, p)
@@ -471,7 +470,7 @@ module MB
         s = Session.current
         # (a container's parameter path: :"wah/lp4[0]/resonance", or one
         # naming the panel's knob, :"lead/filter/cutoff"; live knobs M1a)
-        if name.is_a?(Symbol) && name.to_s.include?('/') && !s.knob_named(name)
+        if name.is_a?(Symbol) && Session::Name.path?(name) && !s.knob_called(name)
           k = (s.param_knob(name) rescue nil)
           return k.name if k
         end

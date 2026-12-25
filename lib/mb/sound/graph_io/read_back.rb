@@ -406,19 +406,19 @@ module MB
           # What of +kind+ doesn't come back at all, the numbers of one track in
           # a line.
           def gone_knobs(kind, gone)
-            gone.group_by { |name, _| kind == 'knob' && name[%r{\A[^/]+(?=/)}] }.flat_map { |owner, list|
+            gone.group_by { |name, _| kind == 'knob' && Session::Name.path?(name) && Session::Name.split(name).first }.flat_map { |owner, list|
               next list.flat_map { |name, fields| missing(kind, name, fields) } if !owner || list.length < 3
               next [] if gone_with_track?(kind, list.first[0])
 
-              names = list.map { |name, _| name.delete_prefix("#{owner}/") }
+              names = list.map { |name, _| Session::Name.below(name, owner) }
               found('track', owner, "#{list.length} numbers of #{owner.to_sym.inspect} don't come back: #{names.first(4).join(', ')}#{', ...' if names.length > 4}")
             }
           end
 
           # (said of the track)
           def gone_with_track?(kind, name)
-            owner = name.to_s[/\A[^\/>]+(?=[\/>])/]
-            %w[knob cable send].include?(kind) && owner && @held['track'].key?(owner) && !@back['track'].key?(owner)
+            owner = Session::Name[name.to_sym].whose.to_s
+            %w[knob cable send].include?(kind) && @held['track'].key?(owner) && !@back['track'].key?(owner)
           end
 
           def differing(kind, name, was, now)

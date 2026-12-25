@@ -220,8 +220,7 @@ module MB
           tr = session.arrangement.tracks[track]
           e = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
           out[:instrument] = { name: e.name, family: e.family, path: e.location.is_a?(String) ? e.location : nil } if e
-          prefix = "#{track}/"
-          out[:knobs] = session.heard_view { session.knobs }.select { |n, _| n.to_s.start_with?(prefix) }.to_h { |n, k| [n, plain(k.value)] }
+          out[:knobs] = session.heard_view { session.knobs }.select { |n, _| Session::Name.under?(n, track) }.to_h { |n, k| [n, plain(k.value)] }
           vals = session.heard_view { Reference.knob_values(session, track) }
           out[:params] = vals.transform_values { |v| plain(v) } unless vals.empty?
           n, vel, hold = Reference.note_of(session, track)

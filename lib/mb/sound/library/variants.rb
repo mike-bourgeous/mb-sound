@@ -82,7 +82,7 @@ module MB
         # True if +k+ is a path into a node that shares its name with a
         # param of the +panel+ (see .by_level).
         def inside_panel?(k, panel)
-          !panel.key?(k) && k.to_s.include?('/') && panel.key?(MB::Sound::Session::Name[k].parts.first.to_sym)
+          !panel.key?(k) && MB::Sound::Session::Name.path?(k) && panel.key?(MB::Sound::Session::Name[k].parts.first.to_sym)
         end
 
         # The values of +h+ (the settings of node +prefix+) by their paths.
@@ -249,7 +249,7 @@ module MB
             cell = k.cell or next
             next unless cell.container.equal?(c)
 
-            leaf = k.name.to_s.delete_prefix("#{name}/")
+            leaf = MB::Sound::Session::Name.below(k.name, name)
             case cell.kind
             when :panel
               pname = by_knob[k.name] or next
@@ -288,7 +288,7 @@ module MB
           return nil if settings.empty? && own.empty? && entry.given.empty?
 
           nest = own
-          settings.sort_by { |p, _| p.count('/') }.each do |path, v|
+          settings.sort_by { |p, _| MB::Sound::Session::Name.depth(p) }.each do |path, v|
             place(nest, path, number_text(v))
           end
           head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path

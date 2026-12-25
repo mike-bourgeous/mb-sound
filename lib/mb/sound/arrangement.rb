@@ -403,9 +403,8 @@ module MB
       # with the name, like its mute and routes).  Returns them, and those that
       # stay: knobs other players read, and knobs the scenes name.
       def untrack_knob_names(name)
-        prefix = "#{name}/"
         own = @session.knobs.keys.select { |kn|
-          next false unless kn.is_a?(Symbol) && kn.name.start_with?(prefix)
+          next false unless kn.is_a?(Symbol) && Session::Name.under?(kn, name)
           nm = Session::Name[kn]
           !(nm.owner == name && (nm.level? || nm.auto? || nm.key? || nm.pan?))
         }
@@ -651,7 +650,7 @@ module MB
         # (and the knobs the new patch made: undo takes them out with it)
         # (its own names only: a knob another thread made meanwhile, a learn
         # or the next scene's, isn't the swap's)
-        fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && kn.name.start_with?("#{name}/") } : []
+        fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && Session::Name.under?(kn.name, name) } : []
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
@@ -1000,7 +999,7 @@ module MB
       # The names of the knobs that players other than track +name+ and its
       # copies read, and those the scenes name.
       def knobs_used_outside(name)
-        @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?("#{name}/") }.values.flatten + scene_knob_names
+        @session.knob_readers.reject { |p, _| p == name || Session::Name.under?(p, name) }.values.flatten + scene_knob_names
       end
       private :knobs_used_outside
 
@@ -1042,8 +1041,7 @@ module MB
       # effect's, a clip's, the user's.
       def unread_track_knobs(name, graph, clip, build_reads = nil, loose: false)
         return [] unless graph
-        prefix = "#{name}/"
-        own = @session.knobs.filter_map { |kn, k| kn if kn.is_a?(Symbol) && kn.name.start_with?(prefix) && !@session.track_strip_knob?(kn) && !(loose && k.sound) }
+        own = @session.knobs.filter_map { |kn, k| kn if kn.is_a?(Symbol) && Session::Name.under?(kn, name) && !@session.track_strip_knob?(kn) && !(loose && k.sound) }
         return [] if own.empty?
 
         read = knob_names_in([graph]) + (build_reads || build_knobs_of(name))
@@ -1061,7 +1059,7 @@ module MB
         # knobs M1a)
         # (the track's level and pan stay whatever sound it has)
         stays = ->(kn) { @session.track_strip_knob?(kn) || kept.(kn) }
-        strip = @session.knobs.keys.select { |kn| kn.is_a?(Symbol) && kn.name.start_with?(prefix) && @session.track_strip_knob?(kn) }
+        strip = @session.knobs.keys.select { |kn| kn.is_a?(Symbol) && Session::Name.under?(kn, name) && @session.track_strip_knob?(kn) }
         amounts = (strip + own.select(&kept)).flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
         amounts += @session.cable_amounts(@session.waiting_wires(name).filter_map { |k, cb, _| cb if stays.(k.name) })
         own.reject { |kn| kept.(kn) || amounts.include?(kn) }
@@ -1245,7 +1243,7 @@ module MB
           return MB::Sound.live_error(e)
         end
         # (a knob's short name, :"bass/reso", is the knob's full name in the
-        # scene: Session::Knobs#full_knob_name)
+        # scene: Session::Lookup#full_knob_name)
         values = values.transform_keys { |k| (k.is_a?(Symbol) && @session.full_knob_name(k)) || k }
         # (a track's generator, L.gen.beat.techno or a clip it built, plays
         # with the track's knobs for its params, :"drums/energy", made if
@@ -1316,8 +1314,7 @@ module MB
       # +drive_was+ (#take_drive_mode).  A new sound (+aside+) leaves with its
       # own knobs: nobody else has seen it.
       def forget_failed_build(name, knobs_before, had, drive_was = nil, aside: nil)
-        prefix = "#{name}/"
-        fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
+        fresh = @session.knobs.keys.select { |n| Session::Name.under?(n, name) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
         return if aside
         # (a build refused once it was over, its insert's or its width's
@@ -2061,7 +2058,7 @@ module MB
       end
 
       # True if scene or section value +value+ for +name+ turns the
-      # primary control of +name+'s owner (Session::Knobs#control_name:
+      # primary control of +name+'s owner (Session::Lookup#control_name:
       # `pump: 0` is the trigger track :pump's on/off level) rather than
       # giving the track a clip: a number, or [number, over: ...].
       def control_value?(name, value)

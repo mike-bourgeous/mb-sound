@@ -124,7 +124,7 @@ module MB
 
           spec = spec.merge(curve: :send) if !spec.key?(:curve) && !spec.empty? && send_named(name)
 
-          existing = own || line ? @knob_lock.synchronize { (own ? own.table : @knobs)[name] } : knob_named(name)
+          existing = own || line ? @knob_lock.synchronize { (own ? own.table : @knobs)[name] } : knob_called(name)
           if existing
             options = spec.dup
             options[:default] = default unless default.nil?
@@ -169,7 +169,7 @@ module MB
         # are checked here, before the change lands.  Returns the knob
         # (nil if the name is taken, as #knob).
         def redefine_knob(name, default, **spec)
-          k = knob_named(name)
+          k = knob_called(name)
           return knob(name, default, **spec) unless k
 
           value = k.spec.respec(default: default, **spec).default
@@ -211,29 +211,6 @@ module MB
           warn "knob #{name.inspect} wasn't defined: made it #{IMPLICIT_DEFAULT} of #{IMPLICIT_RANGE} for now; " \
             "`knob #{name.inspect}, value, range: lo..hi` sets it (what reads it keeps reading it)#{knob_suggestion(name)}"
           k
-        end
-
-        # The name of the control +name+ stands for (ux-fix-1, the one
-        # resolution rule; design/notes/arrangement.md "Names that stand for
-        # controls"): a name resolves through its owner's kind in the
-        # shared namespace (Session::Names): a knob's name is the knob; a
-        # rack knob group's name stands for every instance's knob (#turn
-        # turns them all; Session::Racks#group_members); any other owner
-        # with a primary control (#primary_control: a trigger track's on/off
-        # level, :"pump/level") stands for that control.  Every command
-        # taking knob names (turn, snap knobs:, recall only:/except:, xfade,
-        # learn, bind_cc, scene and section values) resolves through here
-        # or #knob!.  Other values pass through.
-        #
-        # Knobs are named in full (knobs-1, D5: :"bass/resonance"); a short
-        # name the Param names table aliases (:"bass/reso", :"bass/freq",
-        # :"bass/q") stands for the full one when that knob exists, with a
-        # one-line note the first time (#full_knob_name).
-        def control_name(name)
-          name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String: "lead/cutoff")
-          return name unless name.is_a?(Symbol)
-          return name if knob_named(name)
-          full_knob_name(name) || primary_control(name) || name
         end
 
         # The Session's knob names less its tracks' strip knobs (see
@@ -282,27 +259,6 @@ module MB
           Name.param(track, param)
         end
 
-        # The knob param names of track +track+ (short: [:energy, :fill,
-        # :level]) as track hashes and `turn :drums, energy:` write them
-        # (see #track_knob_name), for listings and suggestions.
-        def track_knob_params(track)
-          prefix = "#{track}/"
-          own = knobs.keys.select { |k| k.is_a?(Symbol) && k.name.start_with?(prefix) && Name[k].parts.length == 2 }
-          own.map { |k| Name[k].leaf }
-        end
-
-        # Why knob +param+ of track +track+ isn't there, with a
-        # did-you-mean from the track's own knobs (short names), for
-        # +what+ (the command or scene that named it).
-        def track_knob_message(what, track, param)
-          params = track_knob_params(track).map(&:to_s)
-          # (the strip's words too, and the mixer words people reach for:
-          # `pad: { gain: 0.5 }` meant level:; track-strip-2)
-          hint = FADER_WORDS[param.to_sym] || DidYouMean::SpellChecker.new(dictionary: (params + STRIP_PARAMS).uniq).correct(param.to_s).first
-          "#{what}: #{track.inspect} has no knob #{param}#{hint ? " (did you mean #{hint}:?)" : ''}" \
-            "#{params.empty? ? ' (it has no knobs yet: a generator or preset makes them when the track plays it)' : " (its knobs: #{params.join(', ')})"}"
-        end
-
         # The length (a Duration) of `over: :section` for a change landing
         # at timeline position +time+ (form-knobs-1): from there to the end
         # of the form section pass playing at +time+ (a pass that is
@@ -327,150 +283,10 @@ module MB
           pb.pass_start <= time && time < pb.boundary ? pb.boundary : nil
         end
 
-        # The knob name of the primary control of +name+'s owner (see
-        # #control_name), or nil: a track's level (Faders: :"bass/level",
-        # whether or not it was made yet), so `turn :bass, 0.5` and scene
-        # values `bass: -6.db` set it, and a trigger track's `pump: 0`
-        # turns its pump off.  Buses have none (their chain is the level).
-        def primary_control(name)
-          return nil unless name.is_a?(Symbol) && @names.kind(name) == :track
-          level_name(name)
-        end
-
-        # Names that stand for controls (#control_name): the knobs and the
-        # owners with a primary control (scenes and sections take both).
-        def control_names
-          names = knobs.keys
-          owners = @names.to_h.keys.select { |n| primary_control(n) }
-          (names + owners + owners.map { |n| level_name(n) }).uniq
-        end
-
-        # The knob named +name+ (or the control it stands for: see
-        # #control_name), raising with suggestions if there is none.
-        def knob!(name)
-          name = name.to_sym if name.is_a?(String) && name.include?('/')
-          known = ValueSource.knob_of(name)
-          return known if known
-          name = control_name(name)
-          k = knob_named(name)
-          # (a track's level and key level knobs are made at unity when
-          # first used; Faders)
-          k ||= strip_knob!(name) if track_strip_knob?(name)
-          k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
-          # (a path's other name, an envelope's :"segment[0]/time")
-          k ||= cell_at(name) unless panel_holding(name)
-          k ||= (full = path_ending(name)) && knob_named(full)
-          if k.nil? && (held = panel_holding(name))
-            raise ArgumentError, "#{name.inspect} is held by the panel's #{held.name.inspect}: turn that"
-          end
-          return k if k
-          owner, rest = name.to_s.split('/', 2)
-          why = rest && !owner.empty? && container?(owner.to_sym)&.exempt_reason(rest)
-          raise ArgumentError, "#{name.inspect} has no knob: #{why}" if why
-          raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
-        end
-
-        # The knob at +name+, a path in a sound that isn't its knob's name
-        # (Container#cell_at), or nil.
-        def cell_at(name)
-          owner, rest = name.to_s.split('/', 2)
-          rest && !owner.empty? && container?(owner.to_sym)&.cell_at(rest) || nil
-        end
-
-        # The panel's knob that holds path +name+ of a sound
-        # (:"pad/env/release", where the code gave the envelope the
-        # instrument's release), or nil.
-        def panel_holding(name)
-          return nil unless name.is_a?(Symbol)
-          owner, rest = name.to_s.split('/', 2)
-          return nil if rest.nil? || owner.empty?
-          e = container?(owner.to_sym)&.entry(rest)
-          k = e&.knob
-          k if k && (e.kind == :alias || k.cell&.kind == :panel) && k.name != name && knob_named(k.name).equal?(k)
-        end
-
         # A path that is the end of more than one of a sound's routes
         # (:"lead/env/attack" with an envelope in the filter's cutoff and
         # another in its input): the message lists the full routes.
         class AmbiguousPath < ArgumentError; end
-
-        # The full path a typed path +name+ ends (K40, knobs fixes 3: paths
-        # route from names, `lead/filter/cutoff/env/attack`, and a path may
-        # be typed as the shortest ending that is unique in its sound,
-        # :"lead/env/attack" while one envelope is there), or nil when no
-        # path of +name+'s sound ends so, or +name+ is a full path itself.
-        # Raises AmbiguousPath, listing the full routes, when more than one
-        # does: never a silent pick.  A path ends another at a segment
-        # (`env/attack` ends `filter/cutoff/env/attack`, not
-        # `amp_env/attack`); a cable's path (:"lead/cutoff/env") ends a
-        # cable's.
-        def path_ending(name)
-          return nil unless name.is_a?(Symbol) || name.is_a?(String)
-          owner, rest = name.to_s.split('/', 2)
-          return nil if rest.nil? || rest.empty? || owner.empty?
-          c = container?(owner.to_sym) or return nil
-          rest = Container.normal(rest)
-          return nil if c.path?(rest) # (a route itself, never another's ending)
-          found = c.ending_paths(rest)
-          return nil if found.empty?
-          return Name.join(owner, found.first) if found.length == 1
-
-          raise AmbiguousPath, "#{name.to_sym.inspect} could be #{found.map { |f| Name.join(owner, f).inspect }.join(' or ')}: " \
-                               'type more of its route (the full path always works)'
-        end
-
-        # Parameter names a performer types for resonance (`lead/filter/q`),
-        # suggested by #path_suggestions.
-        PATH_SYNONYMS = { 'q' => 'resonance', 'quality' => 'resonance', 'res' => 'resonance', 'reso' => 'resonance', 'emphasis' => 'resonance' }.freeze
-
-        # Up to +max+ of +candidates+ (knob names or paths) near path
-        # +name+ (:"lead/filter/cuttoff"), closest last segment first and
-        # the shortest path among equals (:"lead/cutoff" before
-        # :"lead/filter/cutoff"), case ignored; PATH_SYNONYMS count as
-        # their word.  Empty when no last segment is close.
-        #
-        # A cable's own path (:"wah/lp4/cutoff/env") suggests its amount
-        # first, and a cable's word alone or shortened at the parameter it
-        # moves (`.../amount`, `.../env.amt`, `.../lfo.amnt`) the amounts and
-        # levels there (ux-test of live knobs M3, friction 1).
-        def path_suggestions(name, candidates, max: 3)
-          full = name.to_s
-          parent = full.rpartition('/').first
-          leaf = Name[name.to_sym].leaf.to_s.downcase
-          leaf = PATH_SYNONYMS.fetch(leaf, leaf)
-          limit = [1, leaf.length / 3].max
-          scored = candidates.map(&:to_s).uniq.filter_map { |c|
-            next if c == full
-            cleaf = Name[c.to_sym].leaf.to_s.downcase
-            d = if c.start_with?("#{full}.") then 0
-                elsif cleaf.include?('.') && c.rpartition('/').first == parent && Knobs.cable_leaf_near?(leaf, cleaf) then 1
-                else DidYouMean::Levenshtein.distance(leaf, cleaf)
-                end
-            [d, c.length, c] if d <= limit
-          }
-          scored.sort.first(max).map { |_, _, c| c.to_sym }
-        end
-
-        # True if +leaf+ (typed) names cable leaf +cleaf+ (`env.amount`,
-        # `saw.level`): its word alone or shortened (`amount`, `amt`), or
-        # its source with the word shortened (`env.amt`).
-        def self.cable_leaf_near?(leaf, cleaf)
-          src, word = cleaf.split('.', 2)
-          return true if leaf == word || abbreviation?(leaf, word)
-
-          lsrc, lword = leaf.split('.', 2)
-          return false unless lword && DidYouMean::Levenshtein.distance(lsrc, src) <= [1, src.length / 3].max
-          lword == word || abbreviation?(lword, word)
-        end
-
-        # True if +short+ is +word+ shortened (`amt` for `amount`, `lvl` for
-        # `level`): its first letter, then the rest in order.
-        def self.abbreviation?(short, word)
-          return false if short.length < 2 || short.length >= word.length || short[0] != word[0]
-          i = 0
-          short.each_char { |ch| i = word.index(ch, i) or return false; i += 1 }
-          true
-        end
 
         # The zooms of a knob listing (`knobs`, `knobs :lead, :all`): nil
         # the panel (every knob but a sound's inner numbers), :all every
@@ -729,10 +545,10 @@ module MB
           @names.release(old) unless k.sound
           # (its cables' amounts are named after it, those of a cable that waits
           # for its bar too; one renamed takes its own cables' along)
-          knobs.each_value.select { |a| a.name.to_s.start_with?("#{old}/") && a.name.to_s.end_with?('.amount') }.each { |a|
-            next unless a.name.to_s.start_with?("#{old}/")
+          knobs.each_value.select { |a| Name.under?(a.name, old) && Name.amount?(a.name) }.each { |a|
+            next unless Name.under?(a.name, old)
 
-            to = Name.join(name, a.name.to_s.delete_prefix("#{old}/"))
+            to = Name.join(name, Name.below(a.name, old))
             rename_knob(a, to, quiet: true) unless knob_named(to)
           }
           puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live? && !quiet
@@ -745,7 +561,7 @@ module MB
         # value).
         def follow_rack_knob(k)
           src_name = k.rack_knob.follow
-          src = knob_named(src_name)
+          src = knob_called(src_name)
           unless src
             MB::Sound.live_error(ArgumentError.new(
               "Knob #{k.name.inspect} follows knob #{src_name.inspect}, which the session doesn't have#{knob_suggestion(src_name)}; define it first (knob #{src_name.inspect}, 0.5)"
@@ -1070,14 +886,6 @@ module MB
           }
         end
 
-        # The names of the knobs at +path+: a track's, a section's, or the one
-        # parameter it names (`snap :"pad/filter", :dark`).
-        def path_knobs(path)
-          raise ArgumentError, "a path is a Symbol like :\"pad/filter\" (got #{path.inspect})" unless path.is_a?(Symbol) || path.is_a?(String)
-          list = section_knobs(path)
-          list.empty? ? [section_or_param!(path.to_sym).name] : list.values.map(&:name).uniq
-        end
-
         # The snapshots (a Hash from name to a Hash of knob values).
         def snapshots
           @knob_lock.synchronize { @snapshots.dup }
@@ -1304,31 +1112,6 @@ module MB
           }
         end
 
-        # The full name of the existing knob that short name +name+ stands for
-        # (Session::Name.full_name: :"bass/resonance" for :"bass/reso"), or
-        # nil.  Notes the first use of each short name (knobs are named in
-        # full; console commands resolve the name before journaling it, so
-        # listings, documents, and takes show the full name).
-        #
-        # A path typed as the shortest unique ending of a sound's route
-        # (:"lead/env/attack") is its full path here too, said nowhere
-        # (#path_ending; raises AmbiguousPath for an ending of two), so
-        # scenes and sections keep and save the full route (review 2 of
-        # K40, finding 3: they saved the ending as typed).
-        def full_knob_name(name)
-          full = Name.full_name(name)
-          unless full && knob_named(full)
-            e = name.is_a?(Symbol) && knob_named(name).nil? ? path_ending(name) : nil
-            return e && knob_named(e) ? e : nil
-          end
-          @alias_noted ||= {}
-          unless @alias_noted[name]
-            @alias_noted[name] = true
-            warn "knob #{name.inspect} is #{full.inspect} (knobs take their params' full names)"
-          end
-          full
-        end
-
         # Seconds a change may take to land before what shows it says so (the
         # maintainer, 2026-12-13: "I'd only need to see a message if that
         # wait is longer than ~150ms", then "Actually maybe even longer,
@@ -1422,69 +1205,6 @@ module MB
             return if @knob_readers[name] == names
             @knob_readers = @knob_readers.merge(name => names.freeze).freeze
           }
-        end
-
-        def knob_suggestion(name, define: false)
-          names = knobs.keys
-          how = define ? "; `knob #{name.inspect}, value, range: lo..hi` makes one" : ''
-          return " (no knobs yet#{how})" if names.empty?
-          # (a path, :"pad/sw2/frequency": the sound's own knobs, not the
-          # session's, closest last segment first; ux-test of live knobs M1a)
-          return path_suggestion(name, names) if name.to_s.include?('/') && !Name[name.to_sym].then { |x| x.level? || x.auto? || x.key? || x.pan? }
-          # (a track param's short name, `turn :cutoff, 900`: name its
-          # track's knob; the console's spelling is `turn :bass, cutoff: 900`)
-          owned = names.select { |n| x = Session::Name[n] rescue nil; x && x.leaf.to_s == name.to_s && x.owner != x.leaf }
-          unless owned.empty?
-            first = Session::Name[owned.first]
-            return " (#{owned.map(&:inspect).join(', ')} #{owned.length == 1 ? 'is' : 'are'} named so: " \
-                   "`turn #{first.owner.inspect}, #{first.leaf}: value` turns #{owned.length == 1 ? 'it' : 'the first'}#{how})"
-          end
-          " (knobs: #{names.map(&:inspect).join(', ')}#{how})#{Form.suggest(name, names)}"
-        end
-
-        # #knob_suggestion for a path: the knobs of its owner (its first
-        # segment) when there are a few, the nearest by #path_suggestions,
-        # and `knobs :owner` when there are many.
-        def path_suggestion(name, names)
-          owner = Name[name.to_sym].owner
-          own = names.select { |n| n.to_s.start_with?("#{owner}/") }
-          c = container?(owner.to_sym)
-          paths = (own + (c ? c.paths.map { |p| Name.join(owner, p) } : [])).uniq
-          near = path_suggestions(name, paths)
-          listed = if own.empty?
-                     " (#{owner.to_sym.inspect} has no knobs)"
-                   elsif own.length <= 8
-                     " (#{owner.to_sym.inspect}'s knobs: #{own.map(&:inspect).join(', ')})"
-                   else
-                     # (its inner numbers listed at the :all zoom: live knobs M3b)
-                     inner = own.any? { |n| (k = knob_named(n)) && !Knobs.panel_knob?(k) }
-                     " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect}#{inner ? ', :all' : ''} lists them)"
-                   end
-          "#{listed}#{path_hint(name)}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
-        end
-
-        # More for #path_suggestion when the path names a track's insides
-        # (ux-test of live knobs M1b, friction 4 and 7): a kit voice by
-        # another of its names (`drums/hat/decay` is the closed hat), or,
-        # with Containers.every_track off, an inner parameter of a track
-        # not designed yet.
-        def path_hint(name)
-          parts = Name[name.to_sym].parts.map(&:to_s)
-          owner = parts.first.to_sym
-          tr = @arrangement&.tracks&.[](owner) or return ''
-          entry = Arrangement::InstrumentPatch.entry_of(tr.patch)
-          if entry&.kind == :kit && parts.length >= 3
-            machine = (MB::Sound::Drums.design(entry) rescue nil)
-            voice = machine&.voice_name(parts[1].to_sym)
-            if voice && voice.to_s != parts[1]
-              path = Name.join(owner, [voice, *parts[2..]].join('/'))
-              return "; #{parts[1]} is #{voice} in a with, and its knobs are named so: #{path.inspect}" if knob_named(path)
-            end
-          end
-          # (inner parameters that aren't cells yet: Containers.every_track
-          # switched off, the track not designed)
-          return '' if parts.length < 3 || Containers.every_track || container?(owner)&.inner
-          "; design #{owner.inspect} opens its inner parameters (every number its code wrote) as knobs"
         end
 
         # Queues a change to knob +k+ at +time+ (now if nil), calling the

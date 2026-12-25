@@ -219,7 +219,7 @@ module MB
           c.knobs.flat_map { |k|
             cell = k.cell
             next [] unless cell&.container.equal?(c)
-            rel = k.name.to_s.delete_prefix("#{track}/")
+            rel = MB::Sound::Session::Name.below(k.name, track)
             v = GraphNode::Knob.as_edited { k.latest_value }
             inner = cell.kind != :panel && v.is_a?(Numeric) && (v - cell.written.to_f).abs > 1e-9 * [v.abs, 1.0].max
             [*(inner ? [rel] : []), *k.cables.map { |cb| "#{rel}/#{cb.name}" }]

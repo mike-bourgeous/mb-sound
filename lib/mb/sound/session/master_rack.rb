@@ -286,7 +286,7 @@ module MB
           nodes = roots.flat_map { |n| [n, *n.graph] }
           knobs = nodes.grep(GraphNode::Knob::Reader).map(&:knob) + nodes.grep(GraphNode::Knob)
           knobs.uniq(&:__id__).each_with_object({}) { |k, h|
-            next if k.rack_knob || !k.session || k.name.to_s.include?('/')
+            next if k.rack_knob || !k.session || Name.path?(k.name)
             h[k.name] = k
           }
         end

@@ -30,9 +30,9 @@ module MB
             # (a unison in the chain after one in the voices has its name: the
             # second counts on, `unison[1]`; the same one built again doesn't)
             found.group_by { |k, _| Name[k].parts.first }.each do |head, groups|
-              word = head.to_s.sub(/\[\d+\]\z/, '')
-              i = head.to_s[/\[(\d+)\]\z/, 1].to_i
-              named = ->(n) { groups.to_h { |k, list| [Name.join(n == 0 ? word : "#{word}[#{n}]", *Name[k].parts.drop(1)), list] } }
+              word = Name.word(head)
+              i = Name.number(head)
+              named = ->(n) { groups.to_h { |k, list| [Name.join(Name.numbered(word, n), *Name[k].parts.drop(1)), list] } }
               i += 1 while named.(i).any? { |k, list| into.key?(k) && into[k] != list }
               into.merge!(named.(i))
             end
@@ -48,7 +48,7 @@ module MB
           groups = @lock.synchronize { (@copies || {}).values.select { |l| l.length == values.length } }
           groups.any? { |list|
             entries.each_key.any? { |p|
-              rest = p.to_s.start_with?("#{list[0]}/") ? p.to_s[list[0].length..] : next
+              rest = Name.under?(p, list[0]) ? p.to_s[list[0].length..] : next
               cells = list.map { |k| entry("#{k}#{rest}")&.knob&.cell }
               next if cells.any?(&:nil?)
               same.(cells.map(&:written)) || same.(cells.map(&:defined)) || same.(list.map { |k| entry("#{k}#{rest}").knob.latest_value })
@@ -61,7 +61,7 @@ module MB
           return nil unless k.cell&.container.equal?(self)
           rel = relative(k.name).to_s
           @lock.synchronize { (@copies || {}).values }.each do |list|
-            at = list.drop(1).find { |key| rel.start_with?("#{key}/") } or next
+            at = list.drop(1).find { |key| Name.under?(rel, key) } or next
             return entry("#{list.first}#{rel[at.length..]}")&.knob
           end
           nil
@@ -118,12 +118,7 @@ module MB
         def copies(path)
           rel = relative(path).to_s
           map = @lock.synchronize { @copies } or return nil
-          head = rel
-          until map.key?(head.to_sym)
-            at = head.rindex('/') or return nil
-            head = head[0...at]
-          end
-          rest = rel[head.length..]
+          head, rest = Name.beginning(rel) { |h| map.key?(h.to_sym) } || (return nil)
           return nil if rest.empty?
           knobs = map[head.to_sym].filter_map { |k| entry("#{k}#{rest}")&.knob }.uniq
           knobs.empty? ? nil : knobs
@@ -135,12 +130,6 @@ module MB
       end
 
       module Knobs
-        # The knobs of the copies +name+ stands for (Container#copies), or nil.
-        def unison_copies(name)
-          nm = Name[name.to_sym]
-          return nil if nm.parts.length < 3
-          container?(nm.owner)&.copies(name)
-        end
 
         # Turns +knobs+, a unison's copies, together: the first to +value+,
         # the others keeping their distance from it (see session/copies.rb).
@@ -180,7 +169,7 @@ module MB
         # The cables :"lead/unison/lp4/cutoff/lfo" stands for: each copy's of
         # that name, or nil.
         def copies_cables(path)
-          base, _, leaf = path.to_s.rpartition('/')
+          base, leaf = Name.cut(path)
           knobs = unison_copies(base) or return nil
           # (the ones wired together: one source, under whatever name a copy
           # that had a cable of its own gave it)

@@ -120,15 +120,15 @@ module MB
         # The knob name +name+ binds: a knob's, a parameter path's cell,
         # or a path as given while nothing holds it yet (said once).
         def control_target(name)
-          k = knob_named(name) || (name.to_s.include?('/') && begin
+          return knob!(name).name unless Name.path?(name)
+          k = knob_called(name) || begin
             param_knob(name)
           rescue Knobs::AmbiguousPath
             raise
           rescue ArgumentError
             nil
-          end)
+          end
           return k.name if k
-          return knob!(name).name unless name.to_s.include?('/')
           controls_say("#{name.inspect}: no such parameter yet; its controller moves it once it exists")
           name.to_sym
         end

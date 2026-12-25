@@ -166,42 +166,6 @@ module MB
           }
         end
 
-        # { path below +path+ => knob } of a track, section, or rack use: each
-        # parameter there, with the knob that turns it, which may be the panel's
-        # (the init voice's `filter/cutoff` is `pad/cutoff`).
-        def section_knobs(path)
-          full = Container.normal(path).to_s
-          owner, rest = full.split('/', 2)
-          here = rest && container?(owner.to_sym)&.current(rest) # (a section by its name before format 44)
-          full = "#{owner}/#{here}" if here
-          prefix = "#{full}/"
-          found = knobs.filter_map { |n, k| [n.name.delete_prefix(prefix), k] if n.name.start_with?(prefix) }.to_h
-          owner, rest = full.split('/', 2)
-          return found if rest.nil?
-
-          (sound_container(owner.to_sym)&.paths || []).each do |p|
-            next unless p.name.start_with?("#{rest}/")
-            k = begin
-              param_knob(Name.join(owner, p))
-            rescue ArgumentError
-              nil # (written with a source: it has no number of its own)
-            end
-            found[p.name.delete_prefix("#{rest}/")] ||= k if k
-          end
-          found
-        end
-
-        # The knob +path+ names, or an error that says which sections its
-        # track has.
-        def section_or_param!(path)
-          param_knob(path)
-        rescue ArgumentError => e
-          owner = path.to_s.split('/', 2).first
-          c = sound_container(owner.to_sym) or raise e
-          has = c.paths.filter_map { |p| p.name[%r{\A[^/]+(?=/)}] }.uniq
-          raise ArgumentError, "#{e.message}#{"; #{owner.inspect} has the sections #{has.map { |x| Name.join(owner, x).inspect }.join(', ')}" unless has.empty?}"
-        end
-
         # [[leader, follower, [low, high]], ...] of `link name, path => range`.
         def range_links(name, ranges, time)
           rows = ranges.map { |path, r|
@@ -229,7 +193,7 @@ module MB
 
         # A new knob +name+ (0..1) at the place where +k+ is in +ends+.
         def macro_knob(name, k, ends, time)
-          if !name.is_a?(Symbol) || name.name.match?(%r{[/>]}) || names.kind(name)
+          if !name.is_a?(Symbol) || Name.path?(name) || Name.arrow?(name) || names.kind(name)
             kind = name.is_a?(Symbol) && names.kind(name)
             raise ArgumentError, "link #{name.inspect}: #{kind ? "#{name.inspect} is a #{kind}" : 'there is no such knob'}; a new knob takes a plain name of its own (link :bright, ...)"
           end

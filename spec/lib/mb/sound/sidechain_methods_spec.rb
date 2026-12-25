@@ -212,7 +212,7 @@ RSpec.describe(MB::Sound::SidechainMethods) do
     end
 
     # ux-fix-1 (maintainer: "Context"): the track's name stands for its
-    # level wherever a knob is meant (Session::Knobs#control_name)
+    # level wherever a knob is meant (Session::Lookup#control_name)
     it 'turn on and off by the track\'s own name in turn, scenes, sections, snapshots, and learn' do
       run(3 * 96000) { |ss|
         MB::Sound.sidechain(:pump, line, on: :now)

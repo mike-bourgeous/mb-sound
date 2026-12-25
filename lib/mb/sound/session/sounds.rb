@@ -262,20 +262,9 @@ module MB
           owner = sound_owner(name)
           c = owner && sound_meant(owner) # (before the lock: it may take the render lock)
           k = @knob_lock.synchronize { c&.table&.[](name) || @knobs[name] }
-          k ||= by_old_word(c, name) if c
           return k if k || !Thread.current[:mb_sound_names_mean].is_a?(OldLine)
           @containers[owner]&.table&.[](name)
         end
-
-        # The knob of container +c+ that a set or take before format 44 called
-        # +name+ (Container::PlayerWords), or nil.
-        def by_old_word(c, name)
-          return nil unless name.name.match?(Container::PlayerWords::ANY)
-          now = c.current(name.name.delete_prefix("#{c.name}/")) or return nil
-          now = Name.join(c.name, now)
-          @knob_lock.synchronize { c.table[now] || @knobs[now] } || c.entry(now)&.knob
-        end
-        private :by_old_word
 
         # Every knob by name, those of the sounds names mean here among them, in
         # the order they were made.
@@ -364,7 +353,7 @@ module MB
             k, value, spec = @doc_lines.delete(n)
             drop_loose_knob(n, k) or next
             redefine_knob(n, value, **spec)
-            k.redirect(knob_named(n)) if knob_named(n)
+            now = knob_called(n) and k.redirect(now)
           end
         end
 
@@ -472,7 +461,7 @@ module MB
         def outside_readers_go_on(frame)
           list = @knob_lock.synchronize { @outside_readers.keys }
           list.each do |r|
-            k = heard_view { knob_named(r.knob.name) }
+            k = heard_view { knob_called(r.knob.name) } # (an old set's line may have its old name)
             r.go_on_to(k, frame) if k && !k.equal?(r.knob)
           end
         end

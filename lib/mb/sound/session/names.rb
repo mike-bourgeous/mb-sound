@@ -138,6 +138,105 @@ module MB
             @cache[name] = new(name)
           end
 
+          # --- names as text ---------------------------------------------
+          #
+          # What takes a name apart that isn't about one Name's parts: a path
+          # given (a String or Symbol, maybe relative to its track), the names
+          # below another, the words of one segment.  Nothing else in lib/ cuts
+          # a name.
+
+          # True for a name with an owner (:"lead/cutoff"), a path.
+          def path?(name) = name.to_s.include?('/')
+
+          # +name+ as a Symbol where it is a path typed as a String
+          # ("lead/cutoff"); anything else as it is.
+          def typed(name) = name.is_a?(String) && path?(name) ? name.to_sym : name
+
+          # [owner, the rest] of path +name+, Strings (["lead", "lp4/cutoff"]
+          # for :"lead/lp4/cutoff"); the rest is nil without a slash.
+          def split(name)
+            owner, rest = name.to_s.split('/', 2)
+            [owner, rest]
+          end
+
+          # [everything before the leaf, the leaf] of +name+, Strings
+          # (["lead/lp4", "cutoff"]); the first is "" without a slash.
+          def cut(name) = name.to_s.rpartition('/').values_at(0, 2)
+
+          # The segments of path +name+, Strings, as many as there are slashes
+          # and one.
+          def segments(name) = name.to_s.split('/')
+
+          # How many slashes +name+ has.
+          def depth(name) = name.to_s.count('/')
+
+          # True if +name+ is below +path+ (:"lead/lp4/cutoff" below :lead and
+          # below :"lead/lp4").
+          def under?(name, path)
+            # (asked of every knob: no String is made for two Symbols)
+            s = name.is_a?(Symbol) ? name.name : name.to_s
+            p = path.is_a?(Symbol) ? path.name : path.to_s
+            s.start_with?(p) && s.getbyte(p.bytesize) == 47
+          end
+
+          # True if +path+ ends with +rest+, at a segment, and is longer.
+          def ends?(path, rest) = path.to_s.end_with?("/#{rest}")
+
+          # +name+ from below +path+ on, a String ("lp4/cutoff" for
+          # :"lead/lp4/cutoff" below :lead); all of it where it isn't below.
+          def below(name, path) = name.to_s.delete_prefix("#{path}/")
+
+          # Path +name+ with its beginning +from+ now +to+, a String; as it is
+          # where it is neither +from+ nor below it.
+          def moved(name, from, to)
+            s = name.to_s
+            s == from.to_s || under?(s, from) ? "#{to}#{s[from.length..]}" : s
+          end
+
+          # The first of the beginnings of path +name+ (itself, then without its
+          # leaf, ...) the block accepts and what follows it ("" or "/cutoff"),
+          # or nil.
+          def beginning(name)
+            head = name.to_s
+            rest = ''
+            until yield(head)
+              at = head.rindex('/') or return nil
+              rest = "#{head[at..]}#{rest}"
+              head = head[0...at]
+            end
+            [head, rest]
+          end
+
+          # Segment +word+ as the +i+th of its word: "lp4", "lp4[1]", ...
+          def numbered(word, i) = i.zero? ? word.to_s : "#{word}[#{i}]"
+
+          # The word of segment +seg+ without its number ("lp4" for "lp4[1]").
+          def word(seg) = seg.to_s.sub(/(?<=.)\[\d+\]\z/, '')
+
+          # True for a segment with a number ("lp4[1]").
+          def numbered?(seg) = seg.to_s.match?(/[\w)]\[\d+\]\z/)
+
+          # The number of segment +seg+ (1 for "lp4[1]", 0 for "lp4").
+          def number(seg) = seg.to_s[/\[(\d+)\]\z/, 1].to_i
+
+          # [source, setting] of leaf +leaf+ of a cable ("env.amount": "env" and
+          # "amount"); the setting is nil for any other.
+          def cable_leaf(leaf)
+            source, setting = leaf.to_s.split('.', 2)
+            [source, setting]
+          end
+
+          # True for the amount of a cable (:"lead/cutoff/lfo.amount").
+          def amount?(name) = name.to_s.end_with?('.amount')
+
+          # True for a name that may be a send's (:"keys>verb"): only a Session
+          # knows it from a track someone called so (Session::Lookup#whose).
+          def arrow?(name) = name.is_a?(Symbol) && name.name.include?('>')
+
+          # The path of the cable that +name+ is the amount or level of
+          # ("cutoff/lfo" for "cutoff/lfo.amount"), or nil.
+          def cable_of(name) = (s = name.to_s).match?(/\.(amount|level)\z/) ? s.sub(/\.(amount|level)\z/, '') : nil
+
           # Joins +parts+ into a name: join(:bass, :cutoff) is
           # :"bass/cutoff" (an Integer player name joins as its digits).
           def join(*parts)
@@ -320,7 +419,7 @@ module MB
         # line about it to mean something.  The #owner, but of a send and what
         # is on it (:"keys>verb", :"keys>verb/lfo") the sender, :keys.  Only a
         # Session knows a send from a track someone called :"a>b"
-        # (Session::Rows#whose).
+        # (Session::Lookup#whose).
         def whose
           first = @symbol.is_a?(Symbol) ? @parts.first : nil
           first&.include?('>') ? first[/\A[^>]*/].to_sym : @owner

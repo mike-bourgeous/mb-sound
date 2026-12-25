@@ -513,7 +513,7 @@ module MB
           @set.each do |b|
             d = @devices[b.device] or next
             out = d.output or next
-            k = @session.heard_view { @session.knob_named(b.target) } or next
+            k = @session.heard_view { @session.knob_called(b.target) } or next
             pos = k.spec.position(k.latest_value).to_f.clamp(0.0, 1.0)
             st = state(b.device, b.address)
             hs = b.address.half_step

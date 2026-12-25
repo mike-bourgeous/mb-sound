@@ -277,7 +277,7 @@ module MB
         # level): they stay as knobs of the set, at their values.
         def lost_knob_lines(text)
           code = text.reject { |l| l.start_with?('#') }.join("\n")
-          @session.knobs.select { |n, _| left_out?(n) && (n.to_s.include?('/') || @session.on_send?(n)) && names?(code, n) }.flat_map { |n, k|
+          @session.knobs.select { |n, _| left_out?(n) && (Session::Name.path?(n) || @session.on_send?(n)) && names?(code, n) }.flat_map { |n, k|
             whose = @session.whose(n)
             whose = @left_out.key?(whose) ? "track #{whose.inspect}, which is left out" : "#{whose.inspect}, which isn't in the set"
             @warnings << "#{n.inspect} is a knob of #{whose}: what reads it keeps it, at the value it had"
@@ -1099,7 +1099,7 @@ module MB
         # the default the code makes when it loads again.
         def unsaid_mode?(k)
           c = k.cell&.container
-          return false unless c && k.name.end_with?('/drive_mode') && @arrangement.tracks.key?(c.name)
+          return false unless c && Session::Name.ends?(k.name, 'drive_mode') && @arrangement.tracks.key?(c.name)
           c.entries.each_value.any? { |e|
             e.knob.equal?(k) && e.nodes.any? { |n, _| n.is_a?(GraphNode::FourPole) && n.unsaid_drive_mode }
           }

@@ -131,11 +131,11 @@ module MB
       # A setting after the voices, a filter that all the notes go through,
       # takes them too: a per-note source gives the newest note's there.
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
-        name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
+        name = Session::Name.typed(name) # (a path typed as a String)
         # (a parameter's path is no track's name, whatever is wired there)
         path = name.is_a?(Symbol) && !stream.nil? && !Session.current.arrangement.tracks.key?(name) &&
-          (name.to_s.include?('/') || ((parameter_source?(stream) || stream.respond_to?(:sample)) && Session.current.knob_named(name)))
-        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || stream.is_a?(Session::Container::PerVoice) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
+          (Session::Name.path?(name) || ((parameter_source?(stream) || stream.respond_to?(:sample)) && Session.current.knob_called(name)))
+        if path || name.is_a?(Symbol) && (stream.respond_to?(:sample) || stream.is_a?(Session::Container::PerVoice) || (stream.is_a?(Symbol) && Session::Name.path?(name))) && (Session::Name.path?(name) || !amount.nil?)
           point = LaunchPoint.of(binding) or return nil
           return session_command(nil, label: "wire #{name.inspect}", knobs: true) { |s, t|
             s.wire_param(name, stream, amount, curve: curve, start_time: s.wire_time(point, t))
@@ -166,8 +166,8 @@ module MB
       def unwire(*names, at: nil, on: nil, in: nil)
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
-        names = names.map { |n| n.is_a?(String) && n.include?('/') && (Session.current.container?(Session::Name[n].owner) || Session.current.knob_named(n.to_sym) || Session.current.racks.group_members(n.to_sym)) ? n.to_sym : n }
-        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) || (n.is_a?(Symbol) && !Session.current.arrangement.tracks.key?(n) && (n.to_s.include?('/') ? Session.current.knob_named(n) || Session.current.racks.group_members(n) : Session.current.cables_of(n))) } }
+        names = names.map { |n| n.is_a?(String) && Session::Name.path?(n) && (Session.current.container?(Session::Name[n].owner) || Session.current.knob_called(n.to_sym) || Session.current.racks.group_members(n.to_sym)) ? n.to_sym : n }
+        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) || (n.is_a?(Symbol) && !Session.current.arrangement.tracks.key?(n) && (Session::Name.path?(n) ? Session.current.knob_called(n) || Session.current.racks.group_members(n) : Session.current.cables_of(n))) } }
         unless cables.empty?
           point = LaunchPoint.of(binding) or return nil
           r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}", knobs: true) { |s, t|

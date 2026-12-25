@@ -97,7 +97,7 @@ module MB
           def self.beginnings(names)
             names.each_with_object(Set.new) { |n, set|
               set << n
-              set << n while (n = n[/\A(.*)\/[^\/]*\z/, 1]) && !set.include?(n)
+              set << n until (n = Name.cut(n).first).empty? || set.include?(n)
             }
           end
 
@@ -179,8 +179,8 @@ module MB
           def key_of(n, sc, pre, counts)
             copy = Container.channel_twin(n, @places)
             own = anchor(n, sc)
-            key = if (known = @given&.[](n)) then known.split('/')
-                  elsif copy then @places[copy].split('/')
+            key = if (known = @given&.[](n)) then Name.segments(known)
+                  elsif copy then Name.segments(@places[copy])
                   elsif own then sc + [own] # (a name is an anchor: never under a route)
                   else sc + pre + [counted(Container.route_word(n), sc + pre, counts)]
                   end
@@ -198,11 +198,11 @@ module MB
               i = spare
               i += 1 while taken?(at, i)
             end
-            i == 0 ? word : "#{word}[#{i}]"
+            Name.numbered(word, i)
           end
 
           # True if another synth holds the +i+th name +at+.
-          def taken?(at, i) = !@used.nil? && @used.include?(i == 0 ? at : "#{at}[#{i}]")
+          def taken?(at, i) = !@used.nil? && @used.include?(Name.numbered(at, i))
 
           # The name node +n+ anchors a route with at +sc+
           # (Container.anchor_name), counted on where another synth of the
@@ -215,7 +215,7 @@ module MB
             @anchors[at] ||= begin
               i = 0
               i += 1 while taken?(at, i)
-              i == 0 ? own : "#{own}[#{i}]"
+              Name.numbered(own, i)
             end
           end
 

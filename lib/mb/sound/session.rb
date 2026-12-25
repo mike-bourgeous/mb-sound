@@ -27,6 +27,7 @@ require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/knob_walk'
 require_relative 'session/sounds'
+require_relative 'session/lookup'
 require_relative 'session/containers'
 require_relative 'session/chain_sounds'
 require_relative 'session/routes'
@@ -34,6 +35,7 @@ require_relative 'session/voice_lanes'
 require_relative 'session/shared_lane'
 require_relative 'session/old_names'
 require_relative 'session/player_words'
+require_relative 'session/old_paths'
 require_relative 'session/copies'
 require_relative 'session/container_run'
 require_relative 'session/container_fused'
@@ -127,6 +129,7 @@ module MB
       include Knobs
       include KnobWalk
       include Sounds
+      include Lookup
       include Containers
       include ChainSounds
       include SoundEdits

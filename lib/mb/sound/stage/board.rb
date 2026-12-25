@@ -34,7 +34,7 @@ module MB
         # set has no line for them.
         def put(name, kind, text: nil, color: nil, fx: nil, knobs: {}, declared: nil)
           raise ArgumentError, "a picture's name is a Symbol (got #{name.inspect})" unless name.is_a?(Symbol)
-          raise ArgumentError, "a picture's name is a plain one, without / or > (got #{name.inspect})" if name.name.match?(%r{[/>]})
+          raise ArgumentError, "a picture's name is a plain one, without / or > (got #{name.inspect})" if Session::Name.path?(name) || Session::Name.arrow?(name)
 
           old = @elements[name]
           was = old
@@ -159,7 +159,7 @@ module MB
         # The knobs +words+ of +e+, with their cables' amounts.
         def drop_knobs(words, e)
           paths = words.map { |w| e.knob(w).to_s }
-          @session.drop_knobs(@session.knobs.keys.select { |n| paths.any? { |p| n.to_s == p || n.to_s.start_with?("#{p}/") } })
+          @session.drop_knobs(@session.knobs.keys.select { |n| paths.any? { |p| n.to_s == p || Session::Name.under?(n, p) } })
         end
       end
     end

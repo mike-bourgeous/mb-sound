@@ -72,9 +72,9 @@ module MB
             taken = Set.new
             # (from the top, and at each place the names that stay first)
             # (and the new ones in the order of their old numbers)
-            sorted = nodes.map { |k, n| [k, word_for(k, n)] }.each_with_index.sort_by { |(k, w), i| [k.count('/'), w ? 1 : 0, w ? k[/\[(\d+)\]\z/, 1].to_i : 0, i] }.map(&:first)
+            sorted = nodes.map { |k, n| [k, word_for(k, n)] }.each_with_index.sort_by { |(k, w), i| [Name.depth(k), w ? 1 : 0, w ? Name.number(k) : 0, i] }.map(&:first)
             sorted.each do |k, w|
-              head, _, leaf = k.rpartition('/')
+              head, leaf = Name.cut(k)
               at = head.empty? ? '' : "#{name(head)}/"
               leaf = PlayerWords.free(w) { |x| taken.include?(at + x) }.tap { |x| @olds[at + x] = leaf } if w
               taken << (@new[k] = at + leaf)
@@ -87,8 +87,8 @@ module MB
           # The first of `word`, `word[1]`, ... that the block doesn't refuse.
           def self.free(word)
             i = 0
-            i += 1 while yield(i.zero? ? word : "#{word}[#{i}]")
-            i.zero? ? word : "#{word}[#{i}]"
+            i += 1 while yield(Name.numbered(word, i))
+            Name.numbered(word, i)
           end
 
           # Key +key+ as it is called now.
@@ -96,7 +96,7 @@ module MB
             return key if @olds.empty? && @new.empty?
             return @new[key] if @new.key?(key)
 
-            head, _, leaf = key.rpartition('/')
+            head, leaf = Name.cut(key)
             head.empty? ? key : "#{name(head)}/#{leaf}"
           end
 
@@ -105,7 +105,7 @@ module MB
           # The word node +n+ takes in place of the one its key +key+ ends in,
           # or nil where that stays.
           def word_for(key, n)
-            word = key[%r{[^/]+\z}].sub(/(?<=.)\[\d+\]\z/, '')
+            word = Name.word(Name.cut(key).last)
             return nil if !OLD.include?(word) || Container.anchor_name(n, EMPTY_TOPS) == word # (a name the code gave)
 
             w = PlayerWords.of(n, word)
@@ -128,7 +128,7 @@ module MB
                 old = Container.source_word(s, old: true)
                 i = counts[old]
                 counts[old] += 1
-                @taken << numbered(old, i) if Container.source_word(s) == old
+                @taken << Name.numbered(old, i) if Container.source_word(s) == old
               end
               self
             end
@@ -138,7 +138,7 @@ module MB
               old = Container.source_word(source, old: true)
               i = @counts[old]
               @counts[old] += 1
-              was = numbered(old, i)
+              was = Name.numbered(old, i)
               word = Container.source_word(source)
               return [was, was] if word == old
 
@@ -146,82 +146,7 @@ module MB
               @taken << now
               [now, was]
             end
-
-            private
-
-            def numbered(word, i) = i.zero? ? word : "#{word}[#{i}]"
           end
-        end
-
-        # Has this container know the names of +words+ (a PlayerWords).
-        def renamed!(words)
-          return if words.olds.empty?
-
-          @lock.synchronize { @olds = (@olds || {}).merge(words.olds) }
-        end
-
-        # Notes that the wire named +now+ into +path+ was +was+.
-        def wire_renamed!(path, now, was)
-          return if now == was
-
-          @lock.synchronize { @olds = (@olds || {}).merge("#{Container.normal(path)}/#{now}." => was) }
-        end
-
-        # +path+ (relative, as it is named now) as sets before format 44 named
-        # it; itself where that is the same.
-        def old_path(path)
-          olds = @lock.synchronize { @olds } or return path
-          at = +''
-          Name[path.to_sym].parts.map { |seg|
-            word, dot, leaf = seg.partition('.')
-            was = dot.empty? ? olds[at + seg] || olds["#{at}#{seg}."] : olds["#{at}#{word}."]
-            at << seg << '/'
-            was ? "#{was}#{dot}#{leaf}" : seg
-          }.join('/')
-        end
-
-        # Relative path +rest+ of a set before format 44, a node, a number, or
-        # a cable's, or the ending of one, as it is named now; nil where it has
-        # none of the old words or names nothing here.
-        def current(rest)
-          rest = Container.normal(rest)
-          return nil unless @lock.synchronize { @olds } && rest.match?(PlayerWords::ANY)
-
-          want = rest.split('/')
-          list = route_paths.map { |p| [p.split('/'), old_path(p).split('/')] }
-          want.length.downto(1) do |n|
-            now, = list.find { |_, was| was.first(n) == want.first(n) }
-            return (now.first(n) + want.drop(n)).join('/') if now && was_word?(want.first(n))
-          end
-          ends = list.select { |_, was| was.length > want.length && was.last(want.length) == want }.map(&:first).uniq
-          ends.length == 1 ? ends[0].join('/') : nil
-        end
-
-        private
-
-        # True if the last of the old words in +segs+ or one before it is there
-        # (a beginning without one says nothing: `filter` of
-        # `filter/sample_wrapper/cutoff`).
-        def was_word?(segs) = segs.join('/').match?(PlayerWords::ANY)
-
-        # The knob of an old set's line for the number now at +path+, renamed
-        # +kname+; or nil.
-        #
-        # Renaming a knob renames the amounts of the cables on it, so those of
-        # a parameter renamed before are looked for with its new beginning too.
-        def old_word_line(path, kname)
-          was = old_path(path)
-          return nil if was == path
-
-          now = path.split('/')
-          old = was.split('/')
-          from = @lock.synchronize {
-            name = (0...now.length).lazy.map { |i| Name.join(@name, (now.first(i) + old.drop(i)).join('/')).to_s }.find { |n| @saved.include?(n) } or return nil
-            @saved = @saved.to_set { |n| n == name || n.start_with?("#{name}/") ? "#{kname}#{n[name.length..]}" : n }
-            @saved_written&.transform_keys! { |n| n == name || n.start_with?("#{name}/") ? "#{kname}#{n[name.length..]}" : n }
-            name
-          }
-          @session.knob_named(from.to_sym)&.tap { |k| @session.rename_knob(k, kname.to_sym, quiet: true) }
         end
       end
     end
