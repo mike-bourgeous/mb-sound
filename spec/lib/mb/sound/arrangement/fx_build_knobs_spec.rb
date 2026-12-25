@@ -1,8 +1,8 @@
 # Knobs that a track's effect block reads once, while it builds (fx-knob-1:
 # `fx :o, ->(s) { s.shape_db({...}, mix: knob(:cross)) }`, where every `turn
 # :cross` landed and changed nothing): a turn rebuilds the track at its launch
-# point, as a knob its patch reads that way does (BuildKnobs).  The bus's and
-# the master's effects do too.
+# point, as a knob its patch reads that way does (BuildKnobs).  A bus's and the
+# master's effects did already.
 RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
   after do
     @session&.close
@@ -120,6 +120,15 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
     expect(level).to be_within(0.2).of(0)
   end
 
+  it 'goes back to where it is by a second turn before the bar' do
+    start { fx :o, LOUDER }
+    level
+    run { turn :cross, 0.0 }
+    run { turn :cross, 1.0 }
+    expect(level).to be_within(0.2).of(6)
+    expect(@session.knobs[:cross].value).to eq(1)
+  end
+
   it 'turns once for a fader, as it rests' do
     start { fx :o, LOUDER }
     level
@@ -140,12 +149,17 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
   it "lets the old effect ring out: an echo in the chain goes on through the turn" do
     start { fx :o, ->(s) { LOUDER.(s).delay(1.5, feedback: 0.6, smooth: false) } }
     level
+    old = level
+    before = builds
     at = @session.now.ceil
     @session.process_buffer while @session.now < at + 1 / 8r
     run { turn :cross, 0.0, on: :now }
+    expect(builds).to eq(before + 1)
     # (the bar's own note comes 1.5 s late: until then only echoes from before the turn)
     out = Array.new(60) { @session.process_buffer[0].dup }
     expect(out.map { |b| b.abs.max }.max).to be > 0.02
+    # (then with the new mix)
+    expect(old - level).to be > 2
   end
 
   it 'replays from a take sample for sample' do
@@ -160,14 +174,61 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
     b = MB::Sound::Take.console_binding
     MB::Sound.seed(5)
     t = MB::Sound::Take.new(session: @session)
-    live = SpecBuffers.join(Array.new(360) { |i|
+    live = SpecBuffers.join(Array.new(460) { |i|
       lines.fetch(i, []).each { |code| MB::Sound::Session.with_context(session: @session) { t.line(code, b) } }
       @session.process_buffer[0].dup
     })
-    expect(live.abs.max).to be > 0.05
+    # (the turns are heard: 6 dB's share, down, up, down again)
+    a, b, c, d = [[60, 110], [130, 190], [210, 250], [380, 440]].map { |i, j| live[i * 800...j * 800].abs.max }
+    expect([a / b, c / b, c / d].min).to be > 1.2
     MB::Sound.seed(5)
     data = []
     t.replay.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [800], tail: 0) { |mix| data << mix[0].dup }
     expect((SpecBuffers.join(data)[0...live.length] - live).abs.max).to eq(0)
+  end
+
+  # (`track :t, L.inst.reed_piano` after a bind or a fader on an effect's
+  # number: "No knob :"t/fx/time"", the track unchanged)
+  { 'a number read as it plays' => ['lp4: :cutoff', 'cutoff', 80, ->(s) { s.lp4(5000) }],
+    'a number read while it builds' => ['shape_db: :mix', 'mix', 0.0, ->(s) { s.shape_db({ -80.db => -74.db, -20.db => -14.db }, mix: 1.0) }] }.each do |what, (which, param, to, effect)|
+    it "keeps #{what} turnable through a new instrument, and through a save and load" do
+      name = :"o/fx/#{param}"
+      start { fx :o, effect }
+      level
+      method, arg = which.split(': :').map(&:to_sym)
+      run { bind :o, method => arg }
+      level
+      reed = MB::Sound::L.inst.reed_piano
+      expect { run { track :o, reed } }.not_to raise_error
+      heard = level
+      run { turn name, to }
+      expect((level - heard).abs).to be > 3
+      run { undo }
+      run { undo }
+      expect(@session.arrangement.tracks[:o].patch).not_to be_nil
+      level
+      run { redo! }
+      expect((level - heard).abs).to be < 1.5 # (its long notes add up over the bars)
+      # (its place among the patch's calls of that name is another now)
+      run { track(:o) { |c| (c.synth(voices: 1) { |v| v.hz.sine * v.env(0.01, 0.1, 1, 0.05) } * 0.1).softclip(0.8, 1).shape_db({ -80.db => -80.db, 0.db => 0.db }, mix: 1.0) } }
+      heard = level
+
+      text = run { MB::Sound::GraphIO.dump(MB::Sound.set, name: 'x') }
+      @session.close
+      @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, buffer_size: 800, realtime: false, raise_errors: true, master_gain: 1)
+      MB::Sound.rewind
+      run do
+        MB::Sound::GraphIO.load(text, session: MB::Sound::Session.current)
+        bg :o, MB::Sound::Session.current.arrangement.tracks[:o].clip
+      end
+      expect(level).to be_within(0.1).of(heard)
+      expect { run { track :o, reed } }.not_to raise_error
+      heard = level
+      run { turn name, to }
+      expect((level - heard).abs).to be > 3
+      again = run { MB::Sound::GraphIO.dump(MB::Sound.set, name: 'x') }
+      expect(again.scan(/^bind .*/)).to eq(what.include?('builds') ? ['bind :o, shape_db: :mix, as: :"o/fx/mix"'] : [])
+      expect(text.scan(/^bind .*/)).to eq(what.include?('builds') ? ['bind :o, shape_db: :mix, nth: 1, as: :"o/fx/mix"'] : [])
+    end
   end
 end
