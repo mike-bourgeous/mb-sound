@@ -1327,15 +1327,18 @@ module MB
           list = []
           @lock.synchronize { @deliveries.each { |node, name| list << node << name } }
           list = in_pace(list, moving)
-          refused = false
+          refused = busy = false
           i = 0
           while i < list.length
             node = list[i]
             name = list[i + 1]
             i += 2
-            refused = true if takes_list?(node, name) && !deliver_one(node, name, x)
+            next unless takes_list?(node, name)
+            took = deliver_one(node, name, x, wait: false)
+            took.nil? ? busy = true : refused ||= !took
           end
-          return @taken = v unless refused
+          @delivered = nil if busy # (a build is setting that node: again next block)
+          return (@taken = v unless busy) unless refused
           put_back(@taken || @cell&.written)
         end
 
@@ -1380,10 +1383,10 @@ module MB
         # (this runs in the Session's knob walk, before any player: an error
         # here would stop everything that plays.  The node keeps the setting
         # it has, the others get theirs, and each error is said once.)
-        # Returns whether it took it.
-        private def deliver_one(node, name, x)
-          node.deliver_setting(name, x)
-          true
+        # Returns whether it took it, or with +wait+ false nil while another
+        # thread is setting it.
+        private def deliver_one(node, name, x, wait: true)
+          node.deliver_setting(name, x, wait: wait) ? true : nil
         rescue StandardError => e
           raise if @session.respond_to?(:raise_errors?) && @session.raise_errors?
           return false if (@deliver_failed ||= []).include?(e.message)

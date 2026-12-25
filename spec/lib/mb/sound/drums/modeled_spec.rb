@@ -224,6 +224,30 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(pairs.sum { |bare, x| level(x, 30, 150) - level(bare, 30, 150) } / 4).to be_within(0.6).of(0)
   end
 
+  # (he chose the hats alone; the closed hat plays these notes too)
+  it 'leaves the shaker, maracas, cabasa, and tambourine at their old level, the hats up' do
+    play = ->(kit, clip, buffer = 800) { collect(kit.(clip, seed: 1), seconds: 1, buffer: buffer) }
+    old = MB::Sound::Drums.machine(:old) { borrow :modeled, closed_hat: { level: 0.5 } }
+    old.voices[:closed_hat].note_level = nil
+    { shaker: 'x.x.X.x.5.x.xxxx', maracas: 'xxxx....', cabasa: 'X...x...', tambourine: 'x..fx...' }.each do |row, hits|
+      clip = MB::Sound.grid(16, row => hits)
+      now = play.(design, clip)
+      expect(level(now - play.(old, clip), 0, 1000)).to be < -140, row.inspect
+      expect(play.(design, clip, 367)).to eq(now), row.inspect
+    end
+
+    # (the review: a hat with a quiet shaker on its sample dropped 4 dB)
+    pair = MB::Sound.events([0r, 1 / 16r, 42, 1.0], [0r, 1 / 16r, 70, 0.3], [1 / 2r, 1 / 16r, 42, 1.0], length: 1r)
+    hats = MB::Sound.events([0r, 1 / 16r, 42, 1.0], [1 / 2r, 1 / 16r, 42, 1.0], length: 1r)
+    expect(level(play.(design, pair) - play.(design, hats), 0, 1000)).to be < -140
+
+    # Each hit of one clip at its own note's level
+    clip = MB::Sound.events([0r, 1 / 16r, 42, 1.0], [1 / 4r, 1 / 16r, 54, 1.0], [1 / 2r, 1 / 16r, 42, 1.0], [3 / 4r, 1 / 16r, 70, 1.0], length: 1r)
+    x, was = [design, old].map { |k| collect(k.(clip, seed: 1), seconds: 2) }
+    ups = [0, 500, 1000, 1500].map { |ms| level(x, ms, ms + 40) - level(was, ms, ms + 40) }
+    expect(ups).to match([be_within(0.05).of(3.97), be_within(0.05).of(0), be_within(0.05).of(3.97), be_within(0.05).of(0)])
+  end
+
   it 'strikes the steel snare as far over its body as recorded snares, and keeps its crack' do
     over = ->(xs, to, range = nil) { xs.sum { |x| level(x, 0, to, range) - level(x, 30, 150) } / xs.length }
     [{ velocity: 1.0 }, { velocity: 0.4 }, { tune: 309.0 }].each do |how|

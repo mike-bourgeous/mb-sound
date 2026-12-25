@@ -129,7 +129,7 @@ module MB
             'GraphNode::ChannelMixer::Pan' => 'pan', 'GraphNode::Drift' => 'drift', 'GraphNode::SampleHold' => 'sample_hold',
             'GraphNode::Dust' => 'dust', 'GraphNode::MultitapDelay' => 'multitap', 'GraphNode::FeedbackLoop' => 'feedback',
             'GraphNode::Sounding' => 'sounding', 'GraphNode::Quantize' => 'quantize', 'GraphNode::Dynamics::Limiter' => 'limit',
-            'GraphNode::Dynamics::Crossover::Band' => 'bands', 'Drums::Repeats' => 'bursts', 'Drums::ChokeGate' => 'choke',
+            'GraphNode::Dynamics::Crossover::Band' => 'bands', 'Drums::Repeats' => 'bursts', 'Drums::ChokeGate' => 'choke', 'Drums::NoteLevel' => 'note level',
           }.freeze
 
           module_function
@@ -423,6 +423,7 @@ module MB
                 elsif sc == 'Drums::Kit' && !(n.param_info rescue {}).empty? then [:source, 'kit']
                 elsif sc == 'Drums::Repeats' then [:amp, 'bursts']
                 elsif sc == 'Drums::ChokeGate' then [:amp, 'choke']
+                elsif sc == 'Drums::NoteLevel' then [:amp, 'note level']
                 elsif lfo?(n) && sc == 'GraphNode::Multiplier' then [:mod, 'lfo']
                 elsif sc == 'Tone' && !sig && lfo_internal?(n, users) then hide.(n, 'lfo internals'); next
                 elsif plumbing?(n) then hide.(n, PLUMBING[sc]); next

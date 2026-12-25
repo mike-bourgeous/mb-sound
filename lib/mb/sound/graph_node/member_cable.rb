@@ -780,7 +780,7 @@ module MB
 
               # (a filter bank's router has its bank's settings)
               node = at[0].respond_to?(:declared_node) ? at[0].declared_node : at[0]
-              node.instance_exec(value, &node.declared.fetch(at[1]).writer)
+              node.write_setting(node.declared.fetch(at[1]), value)
             }
           end
 

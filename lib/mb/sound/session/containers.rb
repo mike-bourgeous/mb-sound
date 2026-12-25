@@ -1927,7 +1927,7 @@ module MB
 
           m = t.range_cable!(v) or return nil
           # (through its Tee: voices still to be built may read it too, Tone#get_sampler)
-          GraphNode::Recipe.quietly { node.instance_exec(m.get_sampler, &d.writer) }
+          node.write_setting(d, m.get_sampler)
           Plan.changed(node, structure: true) if defined?(Plan) && Plan.respond_to?(:changed)
           m
         end
