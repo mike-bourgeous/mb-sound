@@ -689,9 +689,15 @@ module MB
             # (the line runs; its library writes don't: Replay::Saves)
             out << "  # #{writes.join(', ')} skipped in replay (a replay does not write to your library): #{l.code.lines.first.to_s.strip}\n"
           end
-          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}#{', hand: true' if l.hand}\n"
-          l.code.each_line { |c| out << "    #{c.chomp}\n" }
-          out << "  RUBY\n"
+          # (the heredoc ends at a word no line of the code is, and the code's
+          # first line starts at the margin, so <<~ takes off only what is
+          # added here)
+          code = l.code.lstrip
+          word = +'RUBY'
+          word << '_' while code.each_line.any? { |c| c.strip == word }
+          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'#{word}'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}#{', hand: true' if l.hand}\n"
+          code.each_line { |c| out << "    #{c.chomp}\n" }
+          out << "  #{word}\n"
           out << "  # from: #{l.from}\n" if l.from
           took_line(out, l) if printed
           printed_lines(out, by_line[l.id]) if printed

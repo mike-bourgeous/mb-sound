@@ -3003,7 +3003,7 @@ module MB
           RenderPriority.apply(output, frames: buffer_size)
 
           render_loop # (until closed, or until the output goes away: Reconnect)
-        rescue => e
+        rescue StandardError, ScriptError => e # (whoever waits for the sound reads why: PlaybackEnd)
           @render_error = e
           warn "Background session stopped with an error: #{e.class}: #{e.message}"
         ensure

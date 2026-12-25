@@ -691,7 +691,7 @@ module MB
             end
           end
 
-        rescue => e
+        rescue StandardError, ScriptError => e
           raise if @raise_errors
           warn "Scheduled block for #{entry.description} raised #{e.class}: #{e.message}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
         ensure

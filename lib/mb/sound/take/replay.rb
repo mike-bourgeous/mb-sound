@@ -455,7 +455,7 @@ module MB
               end
             end
           end
-        rescue => e
+        rescue StandardError, ScriptError => e # (a mistyped `load`: the console went on too)
           warn "Take line #{index + 1} raised #{e.class}: #{e.message}"
         ensure
           saves.line = nil if saves
