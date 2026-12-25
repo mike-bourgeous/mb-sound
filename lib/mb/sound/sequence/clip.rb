@@ -841,7 +841,8 @@ module MB
         # Returns note-on and note-off edges between +from+ (inclusive) and +to+
         # (exclusive) whole notes from the start of playback, as an Array of
         # [time, :on/:off, event, cycle] sorted by time.  Note-offs sort before
-        # note-ons at the same time so repeated notes retrigger.
+        # note-ons at the same time so repeated notes retrigger, but for a note
+        # of no length, which ends after it starts.
         #
         # Events of a loop's variations may start before their cycle (see
         # Variation, e.g. a downbeat humanized early): they play at the end
@@ -929,8 +930,16 @@ module MB
 
           return NO_EDGES unless out
           return out if out.length == 1
-          out.sort_by.with_index { |(time, type, _e, _c), i| [time, type == :off ? 0 : 1, i] }
+          out.sort_by.with_index { |(time, type, e, c), i| [time, type == :on ? 1 : (struck_at?(out, time, e, c) ? 2 : 0), i] }
         end
+
+        # True if event +e+ of loop cycle +c+ also starts at +time+ in +edges+: a
+        # note of no length, whose end comes after its start (or it would sound
+        # until the loop comes round, or for good).
+        def struck_at?(edges, time, e, c)
+          edges.any? { |t, type, x, cycle| type == :on && t == time && x.equal?(e) && cycle == c }
+        end
+        private :struck_at?
 
         # What #edges returns when nothing lands in a span (frozen).
         NO_EDGES = [].freeze
