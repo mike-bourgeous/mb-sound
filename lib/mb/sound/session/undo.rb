@@ -734,6 +734,7 @@ module MB
                 old = state.player
                 unless revive_ringing(name, time, input: old.input) || revive_fading(name, nil, input: old.input)
                   start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: current ? declick : nil, container: old.container)
+                  old.timeline_nodes.each { |n| n.join_in if n.is_a?(MIDI::ClipSource) }
                 end
               end
             elsif current && waits_for_keys?(current) && start_ringing(current, time, keys: true)
