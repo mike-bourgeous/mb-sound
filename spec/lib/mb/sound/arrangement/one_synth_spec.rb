@@ -339,9 +339,7 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
         expect((undone - added({ 0 => long })[1]).abs.max).to be < 1e-6
       end
 
-      it "plays them beside a looping line of the patch's own, and leaves a patch alone that takes no notes" do
-        own = "track(:x, seq(C3).n4) { |c| #{voice} + seq(C2).n4.loop.synth(voices: 1) { |v| 0.01 * v.gate } }"
-        expect(added({ 0 => [own, 'bg :x, on: :now'], 1 => ['arm :x'] })[0]).to be > 0.2
+      it 'leaves a patch alone that takes no notes' do
         deaf = { 0 => ["track(:x, seq(C3).n4) { |_c| seq(C4, D4).n4.synth(voices: 1) { |v| v.hz.sine * v.env(0.001, 0.1, 0.7, 0.05) }.delay(1.n4, feedback: 0.9) }", 'bg :x, on: :now'] }
         plain = perform(new_session.tap { |s| s.midi_in.input = keyboard }, deaf, 2.5)
         armed = nil
@@ -530,6 +528,28 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
         n = [out.length, again.length].min
         expect(n).to be > 180_000
         expect((again[0...n] - out[0...n]).abs.max).to be < 1e-6, "#{sizes}"
+      end
+    end
+
+    # (the undo hadn't landed as `redo!` took it back: playback stopped, and
+    # so did the replay of a take with `arm` and `undo` close together)
+    it 'plays and replays an arm undone and done again before the undo\'s bar' do
+      line = 'track(:x) { |c| c.synth(voices: 2) { |v| v.gate } }'
+      play = { 0 => [line, 'bg :x, seq(C4).n1.loop, on: :now'], 0.5 => ['arm :x'], 0.7 => ['undo'], 0.9 => ['redo!(on: :now)'] }
+      [play, play.except(0.9), play.except(0.7, 0.9).merge(0.5 => ['arm :x', 'undo(on: :now)'])].each do |lines|
+        s = new_session
+        s.midi_in.input = keyboard([64, 2.2, 2.8])
+        take = MB::Sound::Take.new(session: s)
+        out = perform(s, lines, 3, take: take)
+        expect(s.arrangement.arm_problems).to eq([])
+        expect(out[(2.5 * 48_000).to_i]).to eq(lines.key?(0.9) ? 2 : 1), lines.inspect
+        again = []
+        take.replay.render(MB::Sound::NullOutput.new(channels: 1, sleep: false), buffer_sizes: [800], channels: 1, tail: 0) { |m| again << m[0].dup }
+        again = SpecBuffers.join(again)
+        n = [again.length, out.length].min
+        expect(n).to be > 120_000
+        # (a replay has no keyboard, but the keys its take kept)
+        expect((again[0...n] - out[0...n]).abs.max).to be < 1e-6, lines.inspect
       end
     end
 

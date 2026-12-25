@@ -137,9 +137,11 @@ module MB
         # Aims what was aimed before +original+ at +time+.
         def restore_keys_change(subject, original, time)
           h = @hands[subject.name]
-          hubs = original.before
+          # (+original+ may not have landed: `undo`, then `redo!` before its bar,
+          # or a replay's lines, which run ahead)
+          hubs = original.before || @render_lock.synchronize { @changes.reverse_each.find { |x| x.subject == subject.name && x.aims && x.seq < original.seq }&.aims } || h.inputs
           change(:restore, subject.name, time, data: { keys: true }, undoes: original.seq) { |_t|
-            h.aim(hubs, @landing_frame || @frame)
+            h.aim(original.before || hubs, @landing_frame || @frame)
             hold_aimed(subject.name)
           }.tap { |c| c.keeps = true; c.aims = hubs }
         end
