@@ -645,7 +645,9 @@ module SessionFuzz
         "tempo #{s.pick(['1.bars.lfo.at(100..140)', '2.beats.lfo.at(150..170)'])}"
       end
     },
-    ->(s) { "bg :#{s.bg_name}, #{s.pick(MELODIC)}#{s.on}" },
+    # (on the voice a clip without an instrument plays on, as a graph: a bare clip
+    # needs a track of the name)
+    ->(s) { "bg :#{s.bg_name}, MB::Sound::Playable.graph(#{s.pick(MELODIC)})#{s.on}" },
     ->(s) {
       # (ui-scaffold-1: an instrument track's param knob turned, which a
       # later instrument change resets since carry-1)
@@ -748,7 +750,7 @@ module SessionFuzz
       # size (before, two buffers late with its first buffer played three
       # times, so :buffer_size failed), the same through a bus tap
       chain = s.pick(['resample(96000).lp4(9000).resample(48000)', 'resample(96000).filter(:lowpass, cutoff: 12000.0, quality: 0.7).resample(48000)', 'resample(44100).resample(48000)'])
-      line = "bus(:ovs) { |sig| sig.#{chain} * 0.5 }; bg :#{s.bg_name}, #{s.pick(MELODIC)}, to: :ovs#{s.on}"
+      line = "bus(:ovs) { |sig| sig.#{chain} * 0.5 }; bg :#{s.bg_name}, MB::Sound::Playable.graph(#{s.pick(MELODIC)}), to: :ovs#{s.on}"
       s.rng.rand < 0.3 ? "#{line}; bg :#{s.bg_name}, bus(:ovs).resample(96000).resample(48000) * 0.3#{s.on}" : line
     },
     ->(s) {

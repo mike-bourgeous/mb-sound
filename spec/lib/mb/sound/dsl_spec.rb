@@ -100,7 +100,7 @@ RSpec.describe('mb/sound/dsl') do
       MB::Sound.singleton_class.prepend(Module.new { def wait(...) = puts('waited') })
 
       bpm 140
-      bg :hat, grid(16, 'x.x.x.x.').loop
+      bg :hat, tr909(grid(16, hat: 'x.x.x.x.').loop)
       bg :bass, seq(A1, C2).n8.loop.synth(voices: 1) { |v| v.hz.saw * v.amp_env }
       bg :lead, seq(A3, C4).n8.loop.synth(voices: 1) { |v| v.hz.saw * v.amp_env }.until(2.bars)
       bg :once, seq(A3, C4).n8.synth(voices: 1) { |v| v.hz.saw * v.amp_env }

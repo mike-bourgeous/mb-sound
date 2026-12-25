@@ -60,7 +60,7 @@ RSpec.describe(MB::Sound::Session::Changes) do
     # then a seek to bar 2 and another scene landing now; the earlier
     # scene's swap then failed on a stopped player)
     it 'lands a queued change whose time has come between buffers before a change made now' do
-      MB::Sound::Session.with_context(session: session) { MB::Sound.bg(:y, MB::Sound.seq(MB::Sound::C4).n4.loop) }
+      MB::Sound::Session.with_context(session: session) { MB::Sound.bg(:y, MB::Sound.seq(MB::Sound::C4).n4.loop.synth(voices: 1) { |v| v.hz.sine * v.gate }) }
       run(800)
       MB::Sound::Session.with_context(session: session) { MB::Sound.swap(:y, MB::Sound.seq(MB::Sound::E4).n4.loop) }
       run(96000 - 800) # (ends on the bar line: the swap is due, not yet landed)
@@ -72,7 +72,7 @@ RSpec.describe(MB::Sound::Session::Changes) do
     end
 
     it 'lands a queued change due after a seek that lands now before the next change made now' do
-      MB::Sound::Session.with_context(session: session) { MB::Sound.bg(:y, MB::Sound.seq(MB::Sound::C4).n4.loop) }
+      MB::Sound::Session.with_context(session: session) { MB::Sound.bg(:y, MB::Sound.seq(MB::Sound::C4).n4.loop.synth(voices: 1) { |v| v.hz.sine * v.gate }) }
       run(800)
       MB::Sound::Session.with_context(session: session) { MB::Sound.swap(:y, MB::Sound.seq(MB::Sound::E4).n4.loop) }
       session.seek(2)
