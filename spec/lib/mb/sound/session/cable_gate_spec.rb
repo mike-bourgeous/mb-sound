@@ -1,3 +1,5 @@
+require_relative '../../../../support/setting_states'
+
 # Every live cable fades over 5 ms as it lands, is muted or unmuted, or is taken
 # out (GraphNode::Knob::Gate), whichever way it works (spec/support/cable_ways.rb).
 RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
@@ -115,6 +117,30 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
           expect(ratio.max - ratio.min).to be < 1e-4, "#{what}, #{source.call.inspect}"
           expect(ratio[0]).to(level == 0.5 ? be_within(1e-4).of(1) : be > 1.1)
         end
+      end
+    end
+
+    # (the settings' sweep holds the same for every setting: spec/support/setting_states_examples.rb)
+    it 'leaves the path as it was once a cable is off: no node, no cable, and the same samples' do
+      { reader: [GATED_PAD, -> { 1.constant * 1 }], note: [GATED_LEAD, -> { :velocity }] }.each do |kind, (sound, source)|
+        paths = []
+        out = [true, false].map { |wired|
+          s = session(128)
+          run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &sound); bg :x }
+          play(s, 9600)
+          paths << SettingStates.path_at_rest(s, 'around/base')
+          path = nil
+          [-> { path = wire(:"x/around/base", source.call, 0.3) }, -> { mute path }, -> { unmute path }, -> { unwire path }].each { |line|
+            run(s, &line) if wired
+            play(s, 4800)
+          }
+          # (0.1 s in the voices: Knob::Leaving)
+          play(s, 9600)
+          paths << SettingStates.path_at_rest(s, 'around/base')
+          play(s, 48_000)
+        }
+        expect(paths.uniq.length).to eq(1), "#{kind}: #{paths.uniq}"
+        expect(out[0]).to eq(out[1]), kind.to_s
       end
     end
 

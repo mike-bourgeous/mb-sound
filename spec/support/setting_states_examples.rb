@@ -32,7 +32,17 @@ RSpec.shared_examples 'every setting in every state' do |family, part|
             to = k.spec.choices? ? (from == 0 ? 1.0 : 0.0) : k.spec.value(0.6)
             to = k.spec.value(0.3) if to == from
             steps = SettingStates.history(code, path, from, to, choices: k.spec.choices?)
-            runs = [true, false].map { |planned| SettingStates.play(code, steps.values, planned: planned) }
+            # (at rest nothing in its path changes: before the first turn, once a
+            # cable is off again, and in what the line typed again built)
+            seen = []
+            looks = steps.map { |step, (blocks, act)|
+              look = { turned: :before, rebuilt: :unwired, woken: :again }[step]
+              [blocks, look ? ->(s) { seen << [look, SettingStates.path_at_rest(s, path)]; act.call(s) } : act]
+            }
+            runs = [true, false].map { |planned| SettingStates.play(code, looks, planned: planned) }
+            seen.each_slice(3).zip(%w[planned unplanned]) do |(before, *after), how|
+              after.each { |look, now| expect(now).to eq(before[1]), "#{path}, #{how}, #{look}: at rest its path is #{now}, not #{before[1]}" }
+            end
             runs.each_with_index do |(parts, _, alive), i|
               how = "#{path} #{i == 0 ? 'planned' : 'unplanned'}"
               expect(alive).to be(true), "#{how}: the player stopped"

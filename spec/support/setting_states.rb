@@ -103,6 +103,17 @@ module SettingStates
   # One note and its rest in blocks (a quarter note at 120).
   LOOP = 30
 
+  # What the setting at +path+ is made of in session +s+ now: its number, whether
+  # its knob rests (plans read the number in C, and the Session passes it by),
+  # the cables that move it, one that fades out too, and the nodes of the track
+  # that plays.  At rest it is what it was before anything touched it.
+  def self.path_at_rest(s, path)
+    k = s.knob_named(:"x/#{path}")
+    input = s.send(:playing_graphs).each_slice(2).find { |name, _| name == :x }[1]
+    graph = s.send(:graph_nodes, input.nodes) # (the voices' too)
+    { number: k.value, rests: k.resting?, state: k.plan_param_state.to_a, cables: k.moving_cables.map(&:name), nodes: graph.map { |n| n.class.name }.tally }
+  end
+
   # The steps for the cell at +path+, turned to +to+ and back to +from+
   # (Hash of step => [blocks, action]); +code+ runs again in the middle.
   def self.history(code, path, from, to, choices:)
@@ -116,7 +127,9 @@ module SettingStates
       list[:cable] = [LOOP, ->(_) { MB::Sound.wire(name, 3.hz.lfo.at(0.4..1), ((to - from) / 2.0).then { |a| a == 0 ? 0.1 : a }) }]
       list[:unwired] = [LOOP, ->(_) { MB::Sound.unwire(:"#{name}/lfo") }]
     end
-    list[:rebuilt] = [LOOP, ->(s) { s.turn(name, from, smooth: 0); MB::Sound.track(:x, RIFF.call, &code) }]
+    # (three notes: a voice that slept in the last one goes on with what it had,
+    # a ring from before the turn too, a tenth of it a note)
+    list[:rebuilt] = [3 * LOOP, ->(s) { s.turn(name, from, smooth: 0); MB::Sound.track(:x, RIFF.call, &code) }]
     # (20 blocks in, the note is over and its voice asleep)
     list[:asleep] = [LOOP - 10, nil]
     list[:woken] = [10 + LOOP, ->(s) { s.turn(name, to) }]
