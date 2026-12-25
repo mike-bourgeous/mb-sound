@@ -68,6 +68,50 @@ module MB
       def self.compiling?
         defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled? ? true : false
       end
+
+      # Has every frame on the stack read, as naming a build block's locals
+      # does (Recipe.take_frame), so that YJIT knows of it before it has
+      # compiled the methods they run: called inside a method that is on
+      # nearly every stack, once, while mb-sound loads (first-line-1).
+      #
+      # The only public way to a block's frame (rb_debug_inspector_open,
+      # FastRecipe.frame_binding) makes a Binding of every frame on the
+      # stack.  The first time that happens to a method, YJIT drops every
+      # block it compiled for it (rb_yjit_invalidate_ep_is_bp), in one C
+      # call that never gives up the GVL.  A method called from everywhere
+      # is compiled apart for its callers: after MB::Sound.warm_up,
+      # Array#each was 1200 blocks and Recipe.call 200, of the 1600 to 1900
+      # that the first line of a console building a sound from code
+      # (`track :lead, L.inst.acid`) dropped.  That kept the render thread
+      # waiting 26-35 ms (the Linux desktop; 100 ms of CPU on the Mac
+      # container), and what plays then compiled its own each again.  Read
+      # here there is nothing to drop yet, and YJIT compiles the method for
+      # it from the start, as it did after that first line anyway.  What
+      # such a line still drops is its own path, about 190 blocks
+      # (spec/lib/mb/sound/jit_spec.rb has the limit).
+      def self.read_frames
+        FastRecipe.frame_binding(NO_FRAME) if compiling?
+        nil
+      end
+
+      # (no frame runs it, so all of them are looked at)
+      NO_FRAME = RubyVM::InstructionSequence.of(proc {})
+      private_constant :NO_FRAME
+
+      # .read_frames inside those of Ruby's own iterators that are written in
+      # Ruby (`<internal:array>` and so on) and have much code after a
+      # warm-up; #tap, #then, #loop, and #downto have none to drop.  Called
+      # by mb/sound.rb as soon as FastRecipe is there.
+      def self.mark_iterators
+        read = proc { read_frames }
+        [nil].each(&read)
+        [nil].map(&read)
+        [nil].collect(&read)
+        [nil].select(&read)
+        [nil].filter(&read)
+        1.times(&read)
+        nil
+      end
     end
   end
 end
