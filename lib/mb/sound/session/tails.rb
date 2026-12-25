@@ -158,7 +158,8 @@ module MB
         # Revives a ringing player named +name+ whose graph is +input+ (any
         # graph if nil) at timeline position +start+: its clips come back
         # at +start+, it stops ringing, and a cap fade in progress ramps
-        # back up.  Returns the player, or nil if none is ringing.  Called
+        # back up.  With +input+ (an undo) one-shots that were over stay over.
+        # Returns the player, or nil if none is ringing.  Called
         # with @mutex held.
         def revive_ringing(name, start, input: nil)
           # (a spill-over comes back only as the graph an undo restores)
@@ -171,7 +172,7 @@ module MB
           p.fade_out = nil
           p.keep = false
           ring.holds&.each(&:release_tail)
-          ring.sources.each { |s| s.end_ring_out(time: start) }
+          ring.sources.each { |s| s.end_ring_out(time: start, replay: input.nil?) }
           if p.fading_out || p.ramp
             p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, @landing_frame || @frame, fade_frames(declick_bars, output.sample_rate.to_f))
             p.fading_out = false

@@ -278,6 +278,86 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
       end
     end
 
+    # (KN4: the clip's end had ended the drum, the voice, or the synth before the
+    # effect, and `arm` left the keys on it.  A note at 0, over at 0.5 s; `arm` at
+    # 1 s, a key at 1.5 s.)
+    describe 'with a synth of their own once a one-shot is over and only rings' do
+      voice = 'c.synth(voices: 2) { |v| v.hz.sine * v.env(0.001, 0.1, 0.7, 0.05) }'
+      echo = "track(:x, seq(C3).n4) { |c| #{voice}.delay(1.n4, feedback: 0.95) }"
+      sounds = {
+        'a delay after the synth' => echo,
+        'an effect in its fx' => "track(:x, seq(C3).n4, fx: ->(s) { s.delay(1.n4, feedback: 0.95) }) { |c| #{voice} }",
+        'a reverb in each voice' => 'track(:x, seq(C3).n4) { |c| c.synth(voices: 2) { |v| (v.hz.sine * v.env(0.001, 0.1, 0.7, 0.05)).reverb(:hall) } }',
+        'a voice that goes on by and_then' => 'track(:x, seq(C3).n4) { |c| c.synth(voices: 2) { |v| (v.hz.sine * v.env(0.001, 0.1, 0.7, 0.05)).and_then(0.constant.until(3)) } }',
+        'no voices of its own' => 'track(:x, seq(C3).n4) { |c| (c.hz.saw * c.env(0.001, 0.1, 0.7, 0.05)).delay(1.n4, feedback: 0.95) }',
+        'a long release' => 'track(:x, seq(C3).n4) { |c| c.synth(voices: 2) { |v| v.hz.sine * v.env(0.001, 0.1, 0.7, 6) } }',
+        'a drum kit' => "track :x, grid(kick: 'x...', crash: 'x...'), L.kit.tr909",
+      }
+
+      # What a key adds from its start on, and what plays without one.
+      def added(lines, at: 1.5, seconds: 2.5, note: 60)
+        with, without = [[[note, at, at + 0.4]], []].map { |keys|
+          MB::Sound.seed(4)
+          s = new_session
+          s.midi_in.input = keyboard(*keys)
+          out = perform(s, lines, seconds)
+          MB::Sound::Session.with_context(session: s) { MB::Sound::UI::Design.close } if MB::Sound::UI::Design.designing?(:x)
+          expect(s.arrangement.arm_problems + s.arrangement.copy_problems).to eq([])
+          out
+        }
+        from = (at * 48_000).to_i
+        expect((with - without)[0...from - 800].abs.max).to eq(0)
+        [(with - without)[from..].abs.max, without]
+      end
+
+      sounds.each do |what, line|
+        it "plays them on #{what}, and leaves what rings as it was" do
+          note = what == 'a drum kit' ? 36 : 60
+          play = [line, 'bg :x, on: :now']
+          key, armed = added({ 0 => play, 1 => ['arm :x'] }, note: note)
+          expect(key).to be > 0.2
+          _, unarmed = added({ 0 => play }, note: note)
+          expect((armed - unarmed).abs.max).to be < 1e-6
+        end
+      end
+
+      it 'plays them as design brings them, and after an undo, a disarm, and an arm for recording alone' do
+        play = [echo, 'bg :x, on: :now']
+        [{ 0.5 => ['track(:y) { |c| c.synth(voices: 2) { |v| 0.1 * v.gate } }', 'arm :y'], 1 => ['design :x'] },
+         { 0.7 => ['arm :x'], 0.8 => ['undo(on: :now)'], 1.2 => ['arm :x'] },
+         { 0.7 => ['arm :x'], 0.9 => ['disarm :x'], 1.2 => ['arm :x'] },
+         { 0.7 => ['arm :x, monitor: false'], 1.2 => ['arm :x'] }].each do |lines|
+          expect(added({ 0 => play, **lines })[0]).to be > 0.2, lines.inspect
+        end
+        # (an undone arm leaves the echo, and no keys)
+        key, out = added({ 0 => play, 0.7 => ['arm :x'], 1 => ['undo(on: :now)'] })
+        expect(key).to eq(0)
+        expect(out[-24_000..].abs.max).to be > 0.1
+        # (nor the one-shot from its start again)
+        long = [sounds.fetch('a long release'), 'bg :x, on: :now']
+        undone = added({ 0 => long, 0.7 => ['arm :x'], 1 => ['undo(on: :now)'] })[1]
+        expect((undone - added({ 0 => long })[1]).abs.max).to be < 1e-6
+      end
+
+      it 'plays the clip again over it, and replays from a take sample for sample' do
+        lines = { 0 => [echo, 'bg :x, on: :now'], 1 => ['arm :x'], 2 => ['bg :x, on: :now'] }
+        s = new_session
+        s.midi_in.input = keyboard([60, 1.5, 1.9], [64, 2.6, 2.9])
+        MB::Sound.seed(5)
+        take = MB::Sound::Take.new(session: s)
+        out = perform(s, lines, 4, take: take)
+        alone = added(lines.reject { |t, _| t == 2 }, at: 3.9, seconds: 4)[1]
+        expect((out - alone)[96_000...110_000].abs.max).to be > 0.2
+        again = []
+        MB::Sound.seed(5)
+        take.replay.render(MB::Sound::NullOutput.new(channels: 1, sleep: false), buffer_sizes: [367, 368], channels: 1, tail: 0) { |m| again << m[0].dup }
+        again = SpecBuffers.join(again)
+        n = [out.length, again.length].min
+        expect(n).to be > 180_000
+        expect((again[0...n] - out[0...n]).abs.max).to be < 1e-6
+      end
+    end
+
     let(:sound) { 'track(:x) { |c| c.synth(voices: 4) { |v| v.number * v.gate } }' }
     let(:loop) { 'bg :x, seq(C2).n1.loop, on: :now' }
     let(:once) { 'bg :x, seq(C2, D2).n2, on: :now' }

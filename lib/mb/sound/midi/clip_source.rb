@@ -336,13 +336,17 @@ module MB
 
         # Gives back the clip silenced by #ring_out: swapped in at +time+
         # (whole notes) if given (a ringing player coming back), else right
-        # away for the next #start_at (a player that went to sleep).
-        def end_ring_out(time: nil)
+        # away for the next #start_at (a player that went to sleep).  Without
+        # +replay+ (an undo) a one-shot that was over by then stays so, in place
+        # of playing from its start.
+        def end_ring_out(time: nil, replay: true)
           clip = @ring_clip or return self
           @ring_clip = nil
           @port&.uncut
           @choke_swap = nil
-          if time
+          if time && !replay && @clip.equal?(clip) && clip_over?
+            @pending_swap = nil # (it was over when the ring-out began)
+          elsif time
             swap_clip(clip, time: time)
           else
             @pending_swap = nil
@@ -786,6 +790,12 @@ module MB
               out = out.dup if out.frozen? # (no edges: Stream::NO_EVENTS)
               @ring_from = split if @ring_clip
               choke = @choke_swap&.equal?(swap)
+              if @ring_clip && !choke && !@ring_keys && clip_over?
+                # (a one-shot that is over has nothing to silence: no jump, which
+                # would wake every voice that rests since its end)
+                @pending_swap = nil
+                return out.empty? ? read_span(split, to) : out.concat(read_span(split, to))
+              end
               @choke_swap = nil if choke
               @pending_swap = nil
               apply_swap(clip, swap_time, split)

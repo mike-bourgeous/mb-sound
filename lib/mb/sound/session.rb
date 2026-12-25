@@ -2038,7 +2038,9 @@ module MB
           # Carried state (see Carry): the old graph has played up to this
           # frame (the change split the buffer here); when every stateful
           # node matched and moved, the new graph continues its samples (a
-          # cut).  Else, with spill-over (+spill+: a rebuild or a new
+          # cut).  With +spill+ :release its notes end as at a stop (keys that
+          # come over a one-shot that rings: Arrangement::OneSynth#rings_on?).
+          # Else, with spill-over (+spill+: a rebuild or a new
           # instrument; carry-1, the maintainer's "Adopt + spill"), the old
           # graph rings out under the new one with its notes choked on the
           # frame (Tails; when every voice carried, its voice state goes
@@ -2086,7 +2088,7 @@ module MB
           @players.each_value do |p|
             next unless p.name == name && p.current?
             if p.equal?(spiller)
-              start_ringing(p, start, choke: true, spill: true, holds: carry&.unfit&.filter_map { |o, _| o if o.respond_to?(:hold_tail) })
+              start_ringing(p, start, choke: spill != :release, spill: true, holds: carry&.unfit&.filter_map { |o, _| o if o.respond_to?(:hold_tail) })
               @spills += 1
               after = p.serial if carry
             elsif p.heard?

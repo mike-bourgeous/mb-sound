@@ -16,6 +16,10 @@ module MB
       # - A track with keys and no clip playing rests: its synth plays a
       #   silent clip (Session::Hands.rest_for).  `stop :x` on such a track
       #   stops the clip and the synth rests; `bg :x` swaps the clip back in.
+      # - A one-shot that is over and still rings (its release, a delay, a
+      #   reverb's tail) has no synth left to play: parts of its graph have
+      #   ended, each kind in its own way.  Keys that come then get a synth of
+      #   their own, and it rings out under them (#rings_on?).
       # - A synth the keys have left goes quiet and stops, and stays with the
       #   session like any stopped player, so the next `arm` only resumes it.
       #   One for a track that has no clip is made with the track (#ready).
@@ -70,6 +74,16 @@ module MB
           return false unless one_synth? && @session.playing_after_queue?(name)
           return true if @mutex.synchronize { @resting.key?(name) }
           @session.keys_on?(name) && @session.clips_over_by?(name, nil)
+        end
+
+        # True if track +name+ plays a one-shot that is over by +time+ (nil:
+        # now) and only rings, with no keys on it: `arm` was silent there
+        # wherever the clip's end had ended a drum, a voice, or the synth
+        # before an effect (KN4, arm-ringing-1).
+        def rings_on?(name, time = nil)
+          return false unless one_synth? && @session.playing_after_queue?(name) && !@session.keys_on?(name)
+          return false if @mutex.synchronize { @resting.key?(name) }
+          @session.clips_over_by?(name, time)
         end
 
         # True if track +name+ plays its clip (or graph), not only its keys.
@@ -160,9 +174,10 @@ module MB
           want = monitor && tr.patch?
           # (`design` has the keyboard: it gets here at `design off`)
           away = !wire && lent_keys.key?(input) && lent_keys[input] != tr.name
-          starts = want && !away && !@session.playing_after_queue?(tr.name)
+          rings = want && !away && rings_on?(tr.name, arm_time)
+          starts = rings || (want && !away && !@session.playing_after_queue?(tr.name))
           anew = starts && !@session.ringing?(tr.name)
-          problem = starts ? start_rest(tr) : nil
+          problem = starts ? start_rest(tr, rings ? arm_time : nil) : nil
           if problem.nil? && want && !away && !@session.hands?(tr.name)&.ports?
             problem = "its patch plays nothing of its clip's own notes"
             notice_patch_problem("Track #{tr.name.inspect} can't play the keys (#{problem}); recording still works")
@@ -213,17 +228,19 @@ module MB
         # Starts track +tr+'s synth, not playing, on a silent clip now (or at
         # +time+): the
         # one kept since it last played where that is the track's still, else
-        # a new one.  Returns why it can't, or nil.
+        # a new one.  A one-shot that is over rings out under it (#rings_on?).
+        # Returns why it can't, or nil.
         def start_rest(tr, time = nil)
           name = tr.name
           time ||= @session.now
           rest = Session::Hands.rest_for(tr.clip)
-          if kept_synth?(tr)
+          rings = @session.playing_after_queue?(name)
+          if !rings && kept_synth?(tr)
             @session.resume(name, start_time: time, fade: 0)
             @session.swap(name, { tr.clip => rest }, start_time: time) if tr.clip && !@session.rests?(name)
           else
             graph, = rest_build(tr)
-            @session.add(graph, name: name, start_time: time, fade: 0, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(name)&.take_in!)
+            @session.add(graph, name: name, start_time: time, fade: 0, spill: rings && :release, description: rest_text(tr), warm: rest_warm(tr), clip: rest, container: @session.container?(name)&.take_in!)
             note_copy_build(name, tr.build_rev)
           end
           @mutex.synchronize { @resting[name] = rest }
