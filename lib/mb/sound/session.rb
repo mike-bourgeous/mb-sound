@@ -2088,7 +2088,7 @@ module MB
           @players.each_value do |p|
             next unless p.name == name && p.current?
             if p.equal?(spiller)
-              start_ringing(p, start, choke: spill != :release, spill: true, holds: carry&.unfit&.filter_map { |o, _| o if o.respond_to?(:hold_tail) })
+              start_ringing(p, start, choke: spill != :release, stay: spill == :release, spill: true, holds: carry&.unfit&.filter_map { |o, _| o if o.respond_to?(:hold_tail) })
               @spills += 1
               after = p.serial if carry
             elsif p.heard?

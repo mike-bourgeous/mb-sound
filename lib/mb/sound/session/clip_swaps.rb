@@ -156,7 +156,9 @@ module MB
         # one-shot that has ended or will have ended by timeline position
         # +time+ (whole notes; see MIDI::ClipSource#over_by?), with no swap
         # queued for it: a swap there would never be heard.
-        def clips_over_by?(name, time)
+        # With +keyed+ only those that the track's keys would play with count
+        # (Hands::Port), not the patch's own lines; false without any.
+        def clips_over_by?(name, time, keyed: false)
           @render_lock.synchronize {
             @mutex.synchronize {
               next false if @changes.any? { |c| c.subject == name && c.kind == :swap }
@@ -168,6 +170,7 @@ module MB
               next false if start&.kind == :restore # (an undo's player: its clip positions are its own)
 
               nodes = (player ? player.timeline_nodes : start&.starts || []).grep(MIDI::ClipSource)
+              nodes = nodes.select(&:port) if keyed
               !nodes.empty? && nodes.all? { |n| player ? n.over_by?(time) : n.over_from_by?(start.time, time) }
             }
           }

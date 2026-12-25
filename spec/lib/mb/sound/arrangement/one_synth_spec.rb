@@ -339,6 +339,28 @@ RSpec.describe(MB::Sound::Arrangement::OneSynth, :aggregate_failures) do
         expect((undone - added({ 0 => long })[1]).abs.max).to be < 1e-6
       end
 
+      it "plays them beside a looping line of the patch's own, and leaves a patch alone that takes no notes" do
+        own = "track(:x, seq(C3).n4) { |c| #{voice} + seq(C2).n4.loop.synth(voices: 1) { |v| 0.01 * v.gate } }"
+        expect(added({ 0 => [own, 'bg :x, on: :now'], 1 => ['arm :x'] })[0]).to be > 0.2
+        deaf = { 0 => ["track(:x, seq(C3).n4) { |_c| seq(C4, D4).n4.synth(voices: 1) { |v| v.hz.sine * v.env(0.001, 0.1, 0.7, 0.05) }.delay(1.n4, feedback: 0.9) }", 'bg :x, on: :now'] }
+        plain = perform(new_session.tap { |s| s.midi_in.input = keyboard }, deaf, 2.5)
+        armed = nil
+        expect { armed = perform(new_session.tap { |s| s.midi_in.input = keyboard }, { **deaf, 1.2 => ['arm :x'] }, 2.5) }.to output(/can't play the keys/).to_stderr
+        expect(armed).to eq(plain)
+      end
+
+      # (no keys: a stop's ring-out silences a one-shot that is over too, or its
+      # voices end, and what brings it back is silent)
+      it 'brings back a one-shot stopped while only its end rang, by resume, bg, or a scene' do
+        kit = sounds.fetch('a drum kit')
+        [{ 0.7 => ['stop :x, ring: true'], 1 => ['resume :x, on: :now'] },
+         { 0.7 => ['stop :x, ring: true'], 1 => ['bg :x, on: :now'] },
+         { 0 => [kit, 'scene :a, x: :on', 'scene :b, x: :off', 'go :a, on: :now'], 0.7 => ['go :b, on: :now'], 1 => ['go :a, on: :now'] }].each do |lines|
+          out = perform(new_session, { 0 => [kit, 'bg :x, on: :now'], **lines }, 2.5)
+          expect(out[48_000..].abs.max).to be > 0.9 * out[0...33_600].abs.max, lines.inspect
+        end
+      end
+
       it 'plays the clip again over it, and replays from a take sample for sample' do
         lines = { 0 => [echo, 'bg :x, on: :now'], 1 => ['arm :x'], 2 => ['bg :x, on: :now'] }
         s = new_session

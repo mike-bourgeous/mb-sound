@@ -83,7 +83,7 @@ module MB
         def rings_on?(name, time = nil)
           return false unless one_synth? && @session.playing_after_queue?(name) && !@session.keys_on?(name)
           return false if @mutex.synchronize { @resting.key?(name) }
-          @session.clips_over_by?(name, time)
+          @session.clips_over_by?(name, time, keyed: true)
         end
 
         # True if track +name+ plays its clip (or graph), not only its keys.
