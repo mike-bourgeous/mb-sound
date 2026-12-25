@@ -1006,6 +1006,7 @@ module MB
           time = MB::M.max(time, follows.time) if follows
         end
 
+        look_at_drones(name) if spill && name
         @render_lock.synchronize {
           name = @mutex.synchronize {
             name ||= (1..).find { |i| !names_in_use.include?(i) }
@@ -1033,7 +1034,6 @@ module MB
           bind_bus_taps(nodes, name, found: found) or return nil
           attach_bus_spies(name, nodes, found: found) if @bus_only.key?(name)
 
-          look_at_drones(name) if spill
           c = change(:bg, name, time, data: { description: description, fade: fade }, starts: timeline_nodes, graph: input, split: !carried.nil?, spill: spill, hold: hold,
                      follows: follows) { |t|
             add_now(name: name, input: input, description: description, timeline_nodes: timeline_nodes, start: t, fade: fade, explicit_fade: explicit_fade,

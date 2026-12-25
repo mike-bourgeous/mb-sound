@@ -45,7 +45,7 @@ module MB
         @handled_spies = {}
         @synths = nil
         @drones = nil
-        @slotted = nil
+        @slotted = false
         @node_set = nil
         @knob_readers = nil
       end
@@ -91,8 +91,9 @@ module MB
 
       # Asks #drones? again if the graph has a slot, whose content may have
       # been swapped since (Session#look_at_drones; not for the render thread).
+      # Whether it has one is known since #prime: no walk of the graph here.
       def look_at_drones
-        @drones = nil if (@slotted ||= graph.any?(GraphNode::Slot::Output) ? 1 : 0) == 1
+        @drones = nil if @slotted
         drones?
       end
 
@@ -103,6 +104,7 @@ module MB
         set = GraphNode::NodeSet.of(self, refs: true)
         nodes = set.nodes
         @synths ||= nodes.grep(MB::Sound::Synth).freeze
+        @slotted = nodes.any?(GraphNode::Slot::Output)
         drones?
         nodes.each { |n| n.prime_render if !n.equal?(self) && n.respond_to?(:prime_render) }
         @node_set = [structure, set].freeze
