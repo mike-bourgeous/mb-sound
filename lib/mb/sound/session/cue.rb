@@ -482,12 +482,13 @@ module MB
         # its own limiter, added or blended in.
         def cue_channels(span, main, count)
           want = span.want
-          phones = phones_limited(phones_mix(span, main, count))
+          # (copies: the limiter writes the buffer's next span in the same ones)
+          phones = phones_limited(phones_mix(span, main, count)).map(&:dup)
           out =
             case span.mode
             when :split then want == 2 ? [mono(main), mono(phones)] : nil
-            when :phones then want == phones.length ? phones.map(&:dup) : nil
-            when :ports then main + phones.first(want - main.length).map(&:dup)
+            when :phones then want == phones.length ? phones : nil
+            when :ports then pad(main + phones, want, count)
             end
           plain = pad(main, want, count) if out.nil? || span.split > 0
           return plain if out.nil?

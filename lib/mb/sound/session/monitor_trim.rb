@@ -74,15 +74,16 @@ module MB
           end
 
           # Warns, at most once every MONITOR_WARN_SECONDS, that live output
-          # peaked at +peak+ (linear, over 1).
-          def warn_over(peak)
+          # peaked at +peak+ (linear, over 1).  +limiter+: whether `master
+          # nil` would bring a safety limiter back.
+          def warn_over(peak, limiter: true)
             now = MB::U.clock_now
             return if @monitor_warned_at && now - @monitor_warned_at < MONITOR_WARN_SECONDS
 
             @monitor_warned_at = now
             warn format(
               "\e[33mLive output %.1f dB over full scale: it clips at the sound card.  master_gain turns the mix down, " \
-              "monitor_gain only what you hear; `master nil` brings back the safety limiter\e[0m", 20 * Math.log10(peak)
+              "monitor_gain only what you hear%s\e[0m", 20 * Math.log10(peak), limiter ? '; `master nil` brings back the safety limiter' : ''
             )
           end
         end
@@ -113,7 +114,7 @@ module MB
             out.each { |c| p = abs_peak(c); peak = p if p > peak }
             if peak > OVER_FULL_SCALE && peak.finite?
               @monitor_clips += 1
-              Session.warn_over(peak)
+              Session.warn_over(peak, limiter: @safety_limiter)
             end
           end
           out

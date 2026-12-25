@@ -971,5 +971,17 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
         expect(b).to eq(a), what
       end
     end
+
+    it "reads a knob it follows from the follow's own frame, where that lies in the gap" do
+      s = new_session
+      x = s.knob(:x, 0.25, range: 0.0..1.0)
+      y = s.knob(:y, 0.0, range: 0.0..1.0)
+      y.ramp_to(1.0, frames: 48_000, frame: 0)
+      x.follow(y.get_sampler, frame: 500)
+      s.with_knob_frame(2000) {
+        a = x.read(2000, 800)
+        expect(a[0]).to be_within(1e-4).of(2001 / 48_000.0)
+      }
+    end
   end
 end

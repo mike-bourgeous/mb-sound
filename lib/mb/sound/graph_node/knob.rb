@@ -1937,7 +1937,9 @@ module MB
           while @next_frame < frame
             if @segment.is_a?(Hold) && @midi.nil?
               nxt = @pending.first
-              held = nxt ? MB::M.min(nxt.start, frame) : frame
+              # (to the frame before it: what a follow reads, it reads from
+              # its own first frame when that is inside the piece; #render)
+              held = nxt && nxt.start < frame ? nxt.start - 1 : frame
               next @next_frame = held if held > @next_frame
             end
             render(@next_frame, MB::M.min(frame - @next_frame, 48000))

@@ -166,6 +166,15 @@ RSpec.describe(MB::Sound::Session::MonitorTrim) do
       expect { 5.times { s.process_buffer(800) } }.to output(/Live output 3\.0 dB over/).to_stderr
     end
 
+    it 'names `master nil` only where that brings a limiter back' do
+      s, = loud(2)
+      expect { s.process_buffer(800) }.not_to output(/master nil/).to_stderr
+      MB::Sound::Session.instance_variable_set(:@monitor_warned_at, nil)
+      s, = loud(2)
+      s.safety_limiter = true
+      expect { s.process_buffer(800) }.to output(/over full scale.*`master nil` brings back/).to_stderr
+    end
+
     it 'is quiet at full scale, under the safety limiter, and in Sessions that render' do
       s, = loud(1)
       expect { 3.times { s.process_buffer(800) } }.not_to output.to_stderr

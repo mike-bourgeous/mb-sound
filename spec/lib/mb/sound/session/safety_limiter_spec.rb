@@ -175,6 +175,34 @@ RSpec.describe(MB::Sound::Session::SafetyLimiter, :aggregate_failures) do
       results.drop(1).each { |w| expect(w).to eq(results[0].map { |c| c[0...w[0].length] }) }
     end
 
+    # (the limiter writes each span into the same buffers: a buffer of
+    # several spans once played its last one over the others)
+    it 'is the same at any buffer size where a buffer holds several spans (a tempo ramp), on every mode' do
+      [[2, 2, :split], [2, 2, :phones], [2, 4, :ports], [1, 2, :split]].each do |channels, n, mode|
+        a, b = [3200, 50].map { |size|
+          out = wide(n)
+          s = session(safety_limiter: true, cue_output: mode, output: out, channels: channels)
+          s.add(220.hz.sine.at(0.4), name: :a, start_time: 0)
+          s.cue_player(:b, 330.hz.saw.at(3), start_time: 0)
+          s.change_tempo_map(150, over: 1)
+          (9600 / size).times { s.process_buffer(size) }
+          out.written.transpose.map { |c| SpecBuffers.join(c) }
+        }
+        expect(a).to eq(b), "#{channels} channels on #{mode}"
+        expect(a.last.abs.max).to be_within(1e-3).of(ceiling)
+      end
+    end
+
+    it 'fills an output with more channels than MAIN and the phones with silence' do
+      out = wide(6)
+      s = session(safety_limiter: true, output: out)
+      s.add(0.5.constant, name: :a)
+      s.process_buffer
+      s.cue_player(:b, 0.25.constant)
+      s.process_buffer
+      expect(out.written.map { |w| w.map { |c| c[-1] } }).to eq([[0.5, 0.5, 0, 0, 0, 0], [0.5, 0.5, 0.25, 0.25, 0, 0]])
+    end
+
     it 'leaves the mix that recordings and taps read alone' do
       s = session(safety_limiter: true, cue_output: :split)
       s.add(2.constant, name: :a)
