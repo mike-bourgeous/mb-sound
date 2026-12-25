@@ -1327,7 +1327,7 @@ module MB
             scope = Scope.new(outer)
             names.each_with_index { |n, i| scope.vars[n] = args[i] }
             scope.vars[rest] = args[count..] || [] if rest
-            loader.run_scene(body, scope)
+            Session.with_context_fields(old_names: true) { loader.run_scene(body, scope) }
           end
           arity = rest ? -(count + 1) : count
           params = names.map { |n| [:opt, n] }

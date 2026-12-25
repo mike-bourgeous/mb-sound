@@ -2,8 +2,7 @@
 # "How do I remove a track from the tracks list?", 2026-11-08: "Yes" to
 # `untrack :clap`, undoable): it stops (on the next beat, with a declick:
 # surface-friction-2), its name is free, undo puts it
-# back playing, redo takes it out again; scenes and arms that name it
-# refuse.
+# back playing, redo takes it out again; a scene that names it refuses.
 RSpec.describe('MB::Sound::Arrangement#untrack', :aggregate_failures) do
   let(:session) { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), realtime: false, channels: 1) }
 
@@ -81,10 +80,10 @@ RSpec.describe('MB::Sound::Arrangement#untrack', :aggregate_failures) do
     end
   end
 
-  it 'refuses a track a scene gives a value, an armed one, and a name that is no track' do
+  it 'refuses a track a scene gives a value, and a name nothing has' do
     run { MB::Sound.scene(:drop, clap: MB::Sound.seq(MB::Sound::C3).n4.loop) }
     expect { run { MB::Sound.untrack(:clap) } }.to raise_error(ArgumentError, /untrack :clap: scene :drop gives it a value; take it out of that scene first/)
     expect(session.arrangement.tracks).to have_key(:clap)
-    expect { run { MB::Sound.untrack(:nope) } }.to raise_error(ArgumentError, /untrack: no track :nope/)
+    expect { run { MB::Sound.untrack(:nope) } }.to raise_error(ArgumentError, /untrack: nothing is named :nope \(tracks: :clap, :keep\)/)
   end
 end

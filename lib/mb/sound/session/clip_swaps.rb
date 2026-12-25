@@ -234,7 +234,7 @@ module MB
               names = (@players.values.map(&:name) + @stopped.keys).grep(Symbol).uniq # (not the set's lock: render lock and @mutex held)
               list = names.empty? ? 'nothing is playing' : "playing or stopped: #{names.map(&:inspect).join(', ')}"
               raise ArgumentError, "No background player #{name.inspect} is playing or stopped (#{list})#{GraphIO.suggest(name, names) if name.is_a?(Symbol)}; " \
-                "bg #{name.inspect}, clip starts one"
+                "track #{name.inspect}, L.inst.x, clip makes a track, then bg #{name.inspect}"
             end
           else
             nodes = player.timeline_nodes.grep(MIDI::ClipSource)

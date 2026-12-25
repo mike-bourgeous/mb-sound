@@ -509,6 +509,9 @@ module MB
 
         @players = {}
         @stopped = {}
+        @let_go = {} # (name => the LetGo that took it out; see #let_go)
+        @questions_names = nil # (#questions_names?)
+        @one_synth = @hands_win = nil # (Arrangement::OneSynth)
         @failed_players = {} # (name => the error a player of that name stopped with; see #player_failed)
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
@@ -682,6 +685,74 @@ module MB
       # before it lands has that line's clips too.
       def waiting_line(name)
         @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && c.kind == :bg && c.graph } }&.line
+      end
+
+      # Whether a clip played on a name nothing has is refused, naming the near
+      # ones, and `untrack` and its kin take out whatever has the name (true);
+      # false in a take from before (Take::Replay without `named: true`), and in
+      # the scene blocks of a loaded set, whose `bg` lines were written knowing
+      # that they play.
+      def questions_names? = @questions_names != false && !Session.context&.old_names
+      attr_writer :questions_names
+
+      # The rules Arrangement::OneSynth plays by (nil: its defaults), here since
+      # `clear_set` puts a new Arrangement in and a take goes on.
+      attr_accessor :one_synth, :hands_win
+
+      # True while a player named +name+ plays, a stop queued for it or not.
+      def playing_now?(name) = @mutex.synchronize { @players.each_value.any? { |p| p.name == name && p.current? } }
+
+      # True if a player has +name+: playing, about to, fading or ringing out, or
+      # stopped.
+      def player_named?(name)
+        playing_after_queue?(name) || @mutex.synchronize { @players.each_value.any? { |p| p.name == name } } || stopped.key?(name)
+      end
+
+      # Cancels what waits to start as +name+, in the running command (undo
+      # issues it again).
+      def cancel_starts(name)
+        @render_lock.synchronize {
+          waiting = @changes.select { |c| c.subject == name && START_KINDS.include?(c.kind) }
+          cancel_changes(*waiting)
+          waiting.each { |c| note_command_cancel(c) }
+        }
+      end
+
+      # Leaves nothing of +name+ for #resume, in the running command: what is
+      # stopped goes, and what plays or fades isn't kept once it ends, until
+      # something starts under the name.
+      def let_go(name)
+        gone = LetGo.new(self, name)
+        gone.restore_undo_state(true)
+        note_undo_extra(gone, false, true)
+      end
+
+      # The undo participant of #let_go.  +player+ is what `resume` could have
+      # brought back, for undo.
+      class LetGo
+        attr_accessor :player
+
+        def initialize(session, name)
+          @session = session
+          @name = name
+          @player = nil
+        end
+
+        def restore_undo_state(gone) = @session.send(:set_let_go, @name, self, gone)
+      end
+
+      # (LetGo's step)
+      private def set_let_go(name, step, gone)
+        @mutex.synchronize {
+          if gone
+            step.player = @stopped.delete(name)
+            @let_go[name] = step
+          else
+            @let_go.delete(name)
+            @stopped[name] = step.player if step.player && !@stopped.key?(name) && @players.each_value.none? { |p| p.name == name }
+            step.player = nil
+          end
+        }
       end
 
       # True if a player named +name+ will be playing once the changes
@@ -2327,6 +2398,7 @@ module MB
       def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil, container: nil)
         start_player_spies(name, input) # (readers' spies; see Buses)
         @failed_players.delete(name)
+        @let_go.delete(name)
         @next_serial += 1
         @players[@next_serial] = Player.new(
           serial: @next_serial,
@@ -2379,6 +2451,10 @@ module MB
       def keep_stopped(p)
         end_ring(p)
         return unless p.keep
+        if @let_go.key?(p.name)
+          @let_go[p.name]&.player = p
+          return
+        end
         # A player started under the name since supersedes it, as #add_now
         # drops a kept one when it starts one (fix-bufsize-1107: a stop
         # landing inside a span retired its player after the span's start

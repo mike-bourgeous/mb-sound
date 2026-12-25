@@ -103,12 +103,23 @@ module MB
         #     tweak :bass, duplicate: 1/4r, notes: 0..3
         #     tweak :bass, shift: 1/16r, from: 1/2r    # a step inserted at 1/2 (negative: removed)
         #     tweak :drums, add: [3/8r, 1/16r, 38], row: :sd
-        def tweak(name, op = nil, at: nil, on: nil, in: nil, fade: nil, **opts)
+        #
+        # A block gets the clip and gives the new one: any clip method
+        # (`tweak(:bass) { it.legato(1) }`).
+        def tweak(name, op = nil, at: nil, on: nil, in: nil, fade: nil, **opts, &block)
           point = LaunchPoint.of(binding) or return nil
           tr = tracks[name]
           return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect}#{track_hint}")) if tr.nil?
           clip = tr.clip
           return MB::Sound.live_error(ArgumentError.new("Track #{name.inspect} has no clip to tweak")) unless tr.patch? && slot_clip?(clip)
+
+          if block
+            return MB::Sound.live_error(ArgumentError.new("tweak #{name.inspect}: give it a transform or a block, not both")) if op || !opts.empty?
+            text = GraphNode::Recipe.block_source(block, :tweak)&.to_s&.gsub(/\s+/, ' ') || '{ ... }'
+            new_clip = block_tweaked(name, clip, text, block) or return nil
+            slot_of(name, new_clip)
+            return play_tweak(tr, new_clip, "tweak(#{name.inspect}) #{text} -> #{new_clip.name.inspect}", point, fade)
+          end
 
           where = opts.slice(*Sequence::NoteEdit::KEYWORDS)
           ops = (op ? [[op, nil]] : []) + opts.except(*Sequence::NoteEdit::KEYWORDS).to_a
@@ -132,7 +143,14 @@ module MB
           if baked && MB::Sound.live?
             $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal to edit"
           end
-          label = "tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}"
+          play_tweak(tr, new_clip, "tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}", point, fade)
+        end
+
+        # Has track +tr+ play +new_clip+, made by #tweak, as one step called
+        # +label+.  Returns the journal entry, or the clip where the track
+        # isn't playing.
+        def play_tweak(tr, new_clip, label, point, fade)
+          name = tr.name
           unless clip_playing?(name)
             # A stopped track (clip-editor-2; the maintainer's pick,
             # 2026-12-12: "Set + arm"): the version becomes the clip it
@@ -151,6 +169,7 @@ module MB
           }
           entry
         end
+        private :play_tweak
 
         # What made +clip+ (a #tweak version): the clip its tweaks started
         # from (its name, or nil) and the transforms in order, as #tweak
@@ -262,6 +281,19 @@ module MB
           versioned(track, clip, result, Sequence::NoteEdit.text(kind, value, **where))
         rescue ArgumentError => e
           MB::Sound.live_error(ArgumentError.new("tweak #{track.inspect}: #{e.message}"))
+        end
+
+        # What +block+ (written +text+) makes of +clip+, named like a #tweak
+        # version, or nil after a live_error.
+        def block_tweaked(track, clip, text, block)
+          result = block.call(clip)
+          return versioned(track, clip, result, text) if slot_clip?(result) && !result.equal?(clip)
+
+          what = result.equal?(clip) ? 'the same clip, so nothing changes' : "#{result.class.name.to_s.sub('MB::Sound::', '')}, not a clip"
+          MB::Sound.live_error(ArgumentError.new("tweak(#{track.inspect}): the block gave #{what}; it gets the clip and gives the new one, e.g. tweak(#{track.inspect}) { it.legato(1) }"))
+        rescue NoMethodError => e
+          raise unless e.receiver.equal?(clip)
+          MB::Sound.live_error(ArgumentError.new("tweak(#{track.inspect}): a clip has no #{e.name}#{Form.suggest(e.name, clip.public_methods - Object.instance_methods, symbols: false)}"))
         end
 
         # +result+ (made from +clip+ by +op_text+) named with the next

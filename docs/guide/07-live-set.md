@@ -36,6 +36,18 @@ bg :drums, beat
 
 `tracks` lists them, `untrack :lead` removes one.
 
+`track(:drums).clip` is the clip a track plays, and `tweak` changes it with
+any clip method:
+
+<!-- check: bars=2 -->
+```ruby
+tweak(:drums) { it.swing(0.6) }
+undo
+```
+
+A clip on a name you haven't made plays nothing: `bg :drum, beat` asks
+whether you mean `:drums`.
+
 ## Scenes
 
 A scene is a moment of the song: which clip each track plays.  Tracks a
