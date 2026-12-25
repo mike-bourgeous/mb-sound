@@ -98,9 +98,10 @@ module MB
       NO_FRAME = RubyVM::InstructionSequence.of(proc {})
       private_constant :NO_FRAME
 
-      # .read_frames inside each of Ruby's own iterators that are written in
-      # Ruby (`<internal:array>` and so on).  Called by mb/sound.rb as soon
-      # as FastRecipe is there.
+      # .read_frames inside those of Ruby's own iterators that are written in
+      # Ruby (`<internal:array>` and so on) and have much code after a
+      # warm-up; #tap, #then, #loop, and #downto have none to drop.  Called
+      # by mb/sound.rb as soon as FastRecipe is there.
       def self.mark_iterators
         read = proc { read_frames }
         [nil].each(&read)
@@ -109,10 +110,6 @@ module MB
         [nil].select(&read)
         [nil].filter(&read)
         1.times(&read)
-        1.downto(1, &read)
-        nil.tap(&read)
-        nil.then(&read)
-        loop { read.call; break }
         nil
       end
     end

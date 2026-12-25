@@ -19,11 +19,11 @@ RSpec.describe(MB::Sound::JIT, :aggregate_failures) do
   # machine or its load; one takes about 0.05 ms on the Mac container and
   # 0.02 on the Linux desktop (28 ms for 1600).
   #
-  # The limit: 300 blocks are about 6 ms on the desktop, half of what
-  # `latency :low` has queued (10.7 ms).  With the marks this line drops 51,
-  # its own path's, without them 887; in a console, which warms up more, 190
-  # and 1900.
-  it 'drops little compiled code at the first line that builds a sound from code' do
+  # The limit: 150 blocks are 7.5 ms on the slower of the two, less than
+  # `latency :low` has queued (10.7 ms).  This line drops 51, its own path's;
+  # 264 without Recipe.mark_recorders, 887 without JIT.mark_iterators too.  (A
+  # console warms up more: 190 there, and 1900 without either.)
+  it 'drops little compiled code at the first line that builds a sound from code, and none of an iterator' do
     out = with_yjit(<<~'RUBY')
       require 'mb/sound/dsl'
       warm_up
@@ -38,24 +38,10 @@ RSpec.describe(MB::Sound::JIT, :aggregate_failures) do
         puts "dropped #{dropped.call - a} of #{RubyVM::YJIT.runtime_stats[:compiled_block_count]}"
       end
       s.close
-    RUBY
-    dropped, compiled = out[/dropped \d+ of \d+/].to_s.scan(/\d+/).map(&:to_i)
-    expect(compiled).to be > 5000, out # (there was code to drop)
-    expect(dropped).to be_between(1, 300), out
-  end
 
-  # (a Ruby that writes another iterator in Ruby: add it to .mark_iterators)
-  it "marks each of Ruby's iterators written in Ruby, and the recorders, before their code is compiled" do
-    out = with_yjit(<<~'RUBY')
-      require 'mb/sound/dsl'
-      warm_up
-      fresh = Class.new {
-        def synth = yield
-        def plain = yield
-      }
-      MB::Sound::GraphNode::Recipe.record(fresh, [:synth, :plain])
+      # (what every such line passes through: a Ruby that writes another
+      # iterator in Ruby shows here, for .mark_iterators)
       read = proc { MB::Sound::JIT.read_frames; true }
-      dropped = -> { RubyVM::YJIT.runtime_stats[:invalidate_ep_escape] }
       read.call # (this script's own frames)
       found = { Array => [1], Integer => 1, Kernel => Object.new }.flat_map { |mod, on|
         mod.instance_methods(false).filter_map { |n|
@@ -66,13 +52,14 @@ RSpec.describe(MB::Sound::JIT, :aggregate_failures) do
           [n, dropped.call - a] if ran
         }
       }
-      found << [:downto, dropped.call.then { |a| 1.downto(1, &read); dropped.call - a }]
-      found << [:loop, dropped.call.then { |a| loop { read.call; break }; dropped.call - a }]
-      found << [:recorder, dropped.call.then { |a| fresh.new.synth(&read); fresh.new.plain(&read); dropped.call - a }]
       puts "found #{found.map { |n, d| "#{n}=#{d}" }.join(' ')}"
     RUBY
+    dropped, compiled = out[/dropped \d+ of \d+/].to_s.scan(/\d+/).map(&:to_i)
+    expect(compiled).to be > 5000, out # (there was code to drop)
+    expect(dropped).to be_between(1, 150), out
+
     found = out[/^found (.*)/, 1].to_s.split.to_h { |x| x.split('=') }.transform_values(&:to_i)
-    expect(found.keys).to include('each', 'map', 'collect', 'select', 'filter', 'times', 'tap', 'then', 'downto', 'loop', 'recorder'), out
+    expect(found.keys).to include('each', 'map', 'collect', 'select', 'filter', 'times'), out
     # (a few blocks: this script's own frames)
     expect(found.select { |_, n| n > 10 }).to eq({}), out
   end
