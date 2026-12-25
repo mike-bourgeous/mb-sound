@@ -249,7 +249,6 @@ module MB
           @redo_stack = []
           @undo_lock = Mutex.new
           @undo_inputs = [].freeze
-          @hands_kept = {}.compare_by_identity # (Knobs#restore_strip: knob => [undo's seq, what it held then, what it was to go back to])
           @undo_waiting = [].freeze
         end
 
@@ -289,7 +288,7 @@ module MB
             [@undo_stack, @redo_stack].each do |stack|
               stack.shift while stack.length > UNDO_LIMIT
             end
-            while retired_inputs(@undo_stack + @redo_stack, live).length > RETIRED_GRAPH_LIMIT || replaced_graphs.length > RETIRED_GRAPH_LIMIT
+            while retired_inputs(@undo_stack + @redo_stack, live).length > RETIRED_GRAPH_LIMIT
               stack = @undo_stack.empty? ? @redo_stack : @undo_stack
               break if stack.empty?
               stack.shift
@@ -297,13 +296,6 @@ module MB
             @undo_inputs = held_inputs(@undo_stack + @redo_stack).freeze
             @undo_waiting = cancelled_graphs(@undo_stack + @redo_stack).freeze
           }
-        end
-
-        # Graphs only the steps' Set states hold: those of plain sounds whose
-        # track got another line.  Called with @undo_lock held.
-        def replaced_graphs
-          return [] if @arrangement.nil?
-          @arrangement.replaced_graphs((@undo_stack + @redo_stack).flat_map { |s| s.extras.flat_map { |p, *states| p.equal?(@arrangement) ? states : [] } })
         end
 
         # Inputs of graphs that play on (not being replaced or stopped) or
