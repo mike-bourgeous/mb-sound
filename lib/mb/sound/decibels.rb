@@ -148,6 +148,15 @@ module MB
           v.is_a?(Array) ? 10.0 ** (v[0] / 20.0) : v
         end
 
+        # +value+ as typed where a gain may also be a knob's name or a node:
+        # a bare negative number by .gain_of's rule, all else as it is (for
+        # the word's own checks).
+        def typed_gain(value, name)
+          return value unless value.is_a?(Numeric) && !value.is_a?(Decibels) && value.real? && value.finite? && value < 0
+
+          gain_of(value, name)
+        end
+
         # A dB-valued argument in dB (see above).
         def db_of(value, name, zero: false, above_one: false)
           return checked(value, name).db_value if value.is_a?(Decibels)

@@ -119,7 +119,7 @@ RSpec.describe(MB::Sound::Session::MonitorTrim) do
     expect(MB::Sound.monitor.to_db).to be_within(1e-9).of(-6)
     expect { MB::Sound.monitor_gain(40.db) }.to output(/0 dB at most/).to_stderr
     expect(MB::Sound.monitor_gain.to_db).to eq(0)
-    expect { MB::Sound.monitor_gain(-1) }.to raise_error(ArgumentError, /0 dB or less/)
+    expect { MB::Sound.monitor_gain(-1) }.to raise_error(ArgumentError, /monitor_gain: -1 .*write -1\.db/)
     expect(MB::Sound::Take::FOREGROUND).to include('monitor_gain', 'monitor')
   end
 
