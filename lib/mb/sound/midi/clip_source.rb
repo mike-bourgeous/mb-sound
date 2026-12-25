@@ -133,6 +133,7 @@ module MB
           @keeps_clip = nil # (see #keep_clip)
           @line_root = nil
           @stands_for = nil
+          @lands_at = nil # (see #lands)
           @choke_swap = nil # (see #ring_out)
           @carried_sounding = nil
           @content_from = nil # (see #chase_at_position)
@@ -600,19 +601,18 @@ module MB
         # or a build knob's carrying rebuild, carry-1): its clip (a swap may
         # have changed it since the track's clip was set), the swap waiting
         # to land, a ring-out, and the anchor of its last swap (its own clip if
-        # the line gave it: #keep_clip; +at+ is the exact time this lands,
-        # whole notes); the Session
+        # the line gave it: #keep_clip); the Session
         # starts the rebuilt graph's timeline nodes from the old graph's
         # start and launch (Session#render_player), so the clip keeps its
         # timing there and at later seeks.  Before, a rebuild started a
         # one-shot clip again from its start and a launch-aligned loop from
         # the rebuild (SessionFuzz's :carry relation).  The old source keeps
         # its state (its graph stops).
-        def carry_adopt(old, at: nil)
+        def carry_adopt(old)
           @port.adopt(old.port) if @port && old.port
           @swap_anchor = old.instance_variable_get(:@swap_anchor)
           @graph_origin = old.instance_variable_get(:@graph_origin)
-          return carry_place(old, at) if @keeps_clip && old.ring_clip.nil?
+          return carry_place(old) if @keeps_clip && old.ring_clip.nil?
 
           # (a silenced one gives the line's clip back when it plays again)
           @ring_clip = old.ring_clip && @keeps_clip ? @clip : old.ring_clip
@@ -642,6 +642,12 @@ module MB
             note_param_nodes(clip)
           end
           self
+        end
+
+        # Says at what exact timeline position (whole notes; nil: not known) the
+        # rebuild lands, before #carry_adopt.
+        def lands(time)
+          @lands_at = time&.to_r
         end
 
         # The clips this source has gone on for with the line's own, newest first:
@@ -678,8 +684,8 @@ module MB
         # #carry_adopt for a source that keeps its clip: that clip goes on from
         # the place the old one had, where both count it alike (loops on the
         # timeline; loops from their launch; clips that play once), else it
-        # starts at +at+, where this lands.
-        def carry_place(old, at)
+        # starts where this lands (#lands).
+        def carry_place(old)
           was = old.clip
           @stands_for = [was, *old.stands_for].first(STANDS_FOR).freeze
           carry_notes(old)
@@ -688,7 +694,7 @@ module MB
           @carried_moved = @keeps_clip == :other
           @carried_early = false # (a note played early is one in progress: #hand_notes_over)
           @carried_sounding = nil if @keeps_clip == :placed
-          here = [at && at.to_r + @ahead].freeze
+          here = [@lands_at && @lands_at + @ahead].freeze
           if @clip.launch_aligned?
             @carried_origin = here unless was.launch_aligned? && was.clocking.nil? == @clip.clocking.nil?
           elsif @clip.looping?
@@ -756,7 +762,7 @@ module MB
           end
           super(events)
         end
-        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :stands_for, :line_root
+        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :lands, :stands_for, :line_root
 
         def seek_to(time)
           set_clip_position(transport.whole_notes_of(time))

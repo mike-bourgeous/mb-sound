@@ -442,7 +442,7 @@ module MB
           # (clip sources first: they take the old ones' notes in progress
           # before anything reads the old streams ahead)
           sources, adopts = plan.adopts.partition { |_, n| n.is_a?(MIDI::ClipSource) }
-          sources.each { |o, n| attempt(n, failed) { n.carry_adopt(o, at: at) } }
+          sources.each { |o, n| attempt(n, failed) { n.lands(at); n.carry_adopt(o) } }
           adopted = sources.to_h { |o, _| [o.__id__, true] }
           shifts = {}
           plan.synths.each do |o, n|
