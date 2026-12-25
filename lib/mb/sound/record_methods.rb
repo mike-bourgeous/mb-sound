@@ -167,7 +167,7 @@ module MB
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
         names = names.map { |n| n.is_a?(String) && Session::Name.path?(n) && (Session.current.container?(Session::Name[n].owner) || Session.current.knob_called(n.to_sym) || Session.current.racks.group_members(n.to_sym)) ? n.to_sym : n }
-        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) || (n.is_a?(Symbol) && !Session.current.arrangement.tracks.key?(n) && (Session::Name.path?(n) ? Session.current.knob_called(n) || Session.current.racks.group_members(n) : Session.current.cables_of(n))) } }
+        cables, names = Session.current.meant { names.partition { |n| Session.current.cable_path?(n) || (n.is_a?(Symbol) && !Session.current.arrangement.tracks.key?(n) && (Session::Name.path?(n) ? Session.current.knob_called(Session.current.control_name(n)) || Session.current.racks.group_members(n) : Session.current.cables_of(n))) } }
         unless cables.empty?
           point = LaunchPoint.of(binding) or return nil
           r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}", knobs: true) { |s, t|

@@ -992,8 +992,9 @@ module MB
         # The notes in progress at clip position +pos+ (whole notes): those that
         # started before it and end after it, as [event, the position it ends
         # at, the one it started at], as #edges plays them (+fills+ as there; a steered clip decides here
-        # what a read from +pos+ would decide first).
-        def sounding_at(pos, fills: nil)
+        # what a read from +pos+ would decide first).  +early+ leaves out those that
+        # a read from +pos+ with its own +early+ plays there (#edges).
+        def sounding_at(pos, fills: nil, early: false)
           return [] if pos <= 0 || (@length <= 0 && @events.empty?)
 
           here = @loop ? cycle_of(pos) : 0
@@ -1011,6 +1012,7 @@ module MB
                 on = table.ons[i]
                 on = 0r if cycle == 0 && on < table.offset
                 next unless on < pos && table.offs[i] > pos
+                next if early && cycle > 0 && on < table.offset && table.offset >= pos
                 e = table.events[i]
                 next unless plays?(e, cycle, table.base + i)
                 next if e.fill_mark && !e.plays_in_fill?(fills ? fills.call(on) : FillMap::NONE)

@@ -431,6 +431,18 @@ module MB
           Name.join(k.name, cname)
         end
 
+        # Why a turn of +name+ can't follow +node+: it reads tracks or buses that
+        # nothing else playing hears, and gets silence (a level's turn was 0, and
+        # the track gone, unsaid).  Nil where it can.
+        def turn_deaf(name, node)
+          return nil unless node.respond_to?(:sample) && !node.is_a?(GraphNode::Knob)
+          taps = taps_among(graph_nodes([node]))
+          return nil if taps.empty? || (taps -= heard_taps).empty?
+
+          names = taps.map(&:source_name).uniq
+          "turn #{name.inspect} can't follow #{names.map(&:inspect).join(', ')}: what a turn reads from a track or bus is silence, so the knob stays as it was.  #{heard_text(knob_named(name), names)}"
+        end
+
         # Says that a wire can't hear the tracks and buses its source reads
         # (`bus(:k).mono.abs`, `3.hz.lfo.duck(:k)`): nothing gives such a tap
         # the Session's sound, since a knob is worked out before any track

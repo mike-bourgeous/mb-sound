@@ -69,6 +69,20 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     end
   end
 
+  it 'has a note held over the bar sound at once after undo and redo, and end with its clip' do
+    pad = "track(:x, events([0r, 5.5r, 45, 0.8], length: 8r, loop: true)) { |c| c.synth(voices: 3) { |v| v.hz.saw.lp4(%d) * v.amp_env(0.05, 0.1, 0.8, 0.1) } * 0.2 }"
+    { 'at the next bar' => 1.0 }.each do |how, gap|
+      _, plain = run([format(pad, 600), 0], ['bg :x', 5])
+      want = rms(plain, 3.0..3.4)
+      s, x = run([format(pad, 600), 0], ['bg :x', 1.25], [format(pad, 900), gap], ['undo', 1], ['redo!', 1], ['undo', 7 - gap - 3.25])
+      expect(rms(x, 5.0..5.4)).to be_within(0.02 * want).of(want), "#{how}: #{rms(x, 5.0..5.4)} for #{want}"
+      expect(rms(x, 5.8..6.9)).to be < 1e-4 * want, "#{how}: it ends"
+      expect(s.timeline_nodes_of(:x).grep(MB::Sound::MIDI::ClipSource).length).to eq(1)
+    end
+    _, x = run([format(pad, 600), 0], ['bg :x', 1.25], ['stop :x, fade: 0', 1], ['undo', 2])
+    expect(rms(x, 3.0..4.0)).to be > 0.03
+  end
+
   # { a patch that sounds without its notes => its block }
   drones = {
     'an oscillator' => 'c.tone.saw.lp4(600).at(-12.db)',

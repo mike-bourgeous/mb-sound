@@ -137,6 +137,7 @@ module MB
           @past = nil # (see #past)
           @played_from = nil # (where on the timeline what plays began: a start, a seek, a swap)
           @choke_swap = nil # (see #ring_out)
+          @join_in = false # (see #join_in)
           @carried_sounding = nil
           @content_from = nil # (see #chase_at_position)
           @hold_state = nil # (nil, :pending, :held; see #timeline_hold)
@@ -351,6 +352,14 @@ module MB
           self
         end
 
+        # Has the notes in progress where this source starts next (or takes its
+        # clip back) sound from there, partway through: a graph an undo brings
+        # back in the middle of a held note.
+        def join_in
+          @join_in = true
+          self
+        end
+
         # The clip silenced by #ring_out, or nil if not ringing out.
         attr_reader :ring_clip
 
@@ -367,6 +376,7 @@ module MB
           if time && !replay && @clip.equal?(clip) && clip_over?
             @pending_swap = nil # (it was over when the ring-out began)
           elsif time
+            join_in unless replay
             swap_clip(clip, time: time)
           else
             @pending_swap = nil
@@ -916,8 +926,31 @@ module MB
         end
 
         def read_events(from, to)
-          return read_on(from, to) unless @carried_moved
-          hand_notes_over(from) + read_on(from, to)
+          return hand_notes_over(from) + read_on(from, to) if @carried_moved
+          return read_on(from, to) unless @join_in && @pending_swap.nil?
+          @join_in = false
+          notes_here(from) + read_on(from, to)
+        end
+
+        # A note-on for each note of the clip in progress here, at stream time
+        # +time+ (see #join_in).
+        def notes_here(time)
+          pos = clip_position
+          key_pos = key_position_now
+          # (the read that follows a jump plays those a groove moved before it)
+          sounding_here(time, pos, early: true).map { |e, off| note_on_here(e, off, pos, time, key_pos) }
+        end
+
+        # The clip's notes in progress at clip position +pos+
+        # (Clip#sounding_at), read at stream time +time+.
+        def sounding_here(time, pos, early: false)
+          fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
+          @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills, early: early) } : @clip.sounding_at(pos, fills: fills, early: early)
+        end
+
+        def note_on_here(e, off, pos, time, key_pos)
+          note = key_pos ? key_note_on(e.value, key_pos) : e.value
+          Event.note_on(note, e.velocity, channel: @channel, time: time, pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(off - pos))
         end
 
         # The events that take the notes in progress from those of the clip
@@ -929,15 +962,12 @@ module MB
           @carried_moved = false
           left = @carried_sounding.dup
           pos = clip_position
-          fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
-          keyed = @follow_key && clip_written_key
-          key_pos = key_position_now if keyed
+          key_pos = key_position_now
           chains = @key_chains
           @key_chains = nil
-          here = @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills) } : @clip.sounding_at(pos, fills: fills)
-          starts = here.filter_map { |e, off|
+          starts = sounding_here(time, pos).filter_map { |e, off|
             was = chains&.[](e.value)
-            now = keyed ? key_note(e.value, key_pos) : e.value
+            now = key_pos ? key_note(e.value, key_pos) : e.value
             note = [(was.first if was && !was.empty?), now, e.value].compact.find { |n| left[[@channel, n]] }
             if note
               was.shift if was && was.first == note
@@ -946,8 +976,7 @@ module MB
               ((@key_chains ||= {})[e.value] ||= []) << note if note != e.value
               next
             end
-            note = keyed ? key_note_on(e.value, key_pos) : now
-            Event.note_on(note, e.velocity, channel: @channel, time: time, pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(off - pos))
+            note_on_here(e, off, pos, time, key_pos)
           }
           left.flat_map { |(channel, note), count| Array.new(count) { Event.note_off(note, channel: channel, time: time) } } + starts
         end
@@ -1003,6 +1032,10 @@ module MB
               @chase = chase_at(split)
               out << Jump.new(split)
               out << Event.cc(ALL_SOUND_OFF, 0, channel: @channel, time: split) if choke
+              if @join_in && @ring_clip.nil?
+                @join_in = false
+                out.concat(notes_here(split))
+              end
               @early = true
               reset_flams(split)
               return out.concat(read_span(split, to))

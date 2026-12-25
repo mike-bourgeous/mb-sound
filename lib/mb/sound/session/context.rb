@@ -114,6 +114,9 @@ module MB
         def shift
           @lands.shift
         end
+
+        # The one #shift takes next, left there.
+        def first = @lands.first
       end
 
       # A scheduled block's commands, collected while it runs and run after

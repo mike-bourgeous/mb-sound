@@ -71,7 +71,7 @@ module MB
         # Puts back +only+ of what +was+ (a copy of this track from before)
         # had (undo and redo; see Arrangement#restore_undo_state): no new
         # build revision, as the old one comes back too.
-        def put_back(was, only = UNDONE)
+        def put_back(was, only)
           only.each { |m| self[m] = was[m] }
         end
 
@@ -96,13 +96,11 @@ module MB
       end
 
       # What undo puts back of a track: all its line says, and what was made of
-      # it.  Not +trigger+, whose routing no step holds.
-      Track::UNDONE = (Track.members - %i[name trigger]).freeze
+      # it.
+      Track::UNDONE = (Track.members - %i[name]).freeze
 
-      # Of those, what a scene's launch can change (a form taking back a fill
-      # scene it launched: Form::Playback#undo_commit), not what a line typed
-      # in the fill's bar said since.
-      Track::LAUNCHED = %i[clip patch fx build_rev].freeze
+      # Of those, what a scene's launch can change (#take_back_launch).
+      Track::LAUNCHED = %i[clip patch fx].freeze
 
       # A new build revision for every Track and every change of a track's
       # +patch+ or +fx+ (see Track's +build_rev+): the one place they
@@ -439,13 +437,24 @@ module MB
             # (his answer before live knobs M4: untrack clears the track's
             # knobs, so a new track of the name starts from its own values;
             # its sound keeps its own, which its graph reads until it stops)
-            @session.drop_knobs(knobs.reject { |n| @session.sound_knob?(n) })
+            # (the fader and pan stay, without what moved them: a cable on one
+            # played on for the next track of the name, its amount gone)
+            strip_cables(name).each { |path| @session.unwire_param(path) }
+            @session.drop_knobs(knobs.reject { |n| @session.sound_knob?(n) || !@session.knobs.key?(n) })
             @session.drop_bindings(knobs)
             @session.drop_container(name, keep: kept) if name.is_a?(Symbol)
           end
         end
         result.nil? ? true : result
       end
+
+      # The paths of the live cables on the strip of +name+ (its level, automation
+      # level, key level, and pan).
+      def strip_cables(name)
+        nm = Session::Name
+        [nm.level(name), nm.auto(name), nm.key(name), nm.pan(name)].flat_map { |n| (@session.knobs[n]&.cables || []).map { |cb| nm.join(n, cb.name).to_sym } }
+      end
+      private :strip_cables
 
       # True, saying why, for what `untrack` refused before it took out
       # whatever has the name: a player (+tr+ nil) and an armed track.
@@ -742,6 +751,7 @@ module MB
             return nil
           end
           if trigger || @session.trigger_track?(name)
+            routed = @session.trigger_state(name)
             @session.route(name, trigger: !!trigger)
           end
           # (checked here, in place with the command below: at its launch point)
@@ -781,6 +791,7 @@ module MB
         heard = @session.playing_after_queue?(name)
         rebuilt = patch && old&.patch? && (tr.clip || resting?(name)) && heard
         line = lambda {
+          @session.note_trigger(name, routed) if routed && old
           if graph
             names = @session.knobs.keys
             graph_container(name, graph)
@@ -1557,10 +1568,22 @@ module MB
         @session.command("bg #{name.inspect}") {
           before = undo_state
           time = start_time ? start_time.to_r : resolve(tr.q || @quant, tr, point)
-          result = set_track(tr, value, time, fade: fade)
+          result = if rings_out?(name) && (value == :on || value == true || tr.clocked_clip(value).equal?(tr.clocked_clip(tr.clip)))
+                     # (its one-shot again, over what still rings of it)
+                     start_track(tr, tr.clocked_clip(tr.clip), time, fade.nil? ? tr.fade : fade, spill: :release)
+                   else
+                     set_track(tr, value, time, fade: fade)
+                   end
           @session.note_undo_extra(self, before, undo_state)
         }
         result && @session.journal[result.seq]
+      end
+
+      # True if track +name+ is over but for its echo or release: it plays a
+      # one-shot that has ended, and no keys.
+      def rings_out?(name)
+        tr = tracks[name]
+        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.last_queued(name)&.starts && @session.clips_over_by?(name, @session.now)
       end
 
       # Records a console swap (PlaybackMethods#swap) of +clips+ into
@@ -1731,27 +1754,43 @@ module MB
         }
       end
 
-      # Puts the Set state back (called by Session undo and redo), +only+ those
-      # of each track's values (Track::UNDONE).  Its patch and effect insert
+      # Puts the Set state back (called by Session undo and redo), each track's
+      # values (Track::UNDONE).  Its patch and effect insert
       # come back with their build revision (Track#put_back), so an armed
       # track's monitor that undo puts back is known to match
       # (BuildCopies#sync_copies).
-      def restore_undo_state(state, only: Track::UNDONE)
+      def restore_undo_state(state)
         moved = @mutex.synchronize {
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
           @resting = state[:resting].dup if state[:resting]
           state[:tracks].filter_map { |n, was|
             tr = @tracks[n] or next
-            # (a launch makes no plain sound of a patch, nor the other way: a line did)
-            next if !only.equal?(Track::UNDONE) && tr.patch? != was.patch?
             had = [tr.graph, tr.ahead]
-            tr.put_back(was, only.equal?(Track::UNDONE) || was.patch? ? only : [:clip])
+            tr.put_back(was, Track::UNDONE)
             tr if tr.graph && !(tr.graph.equal?(had[0]) && tr.ahead == had[1])
           }
         }
         # (one graph typed again with another lead: its clips have the last one's)
         moved.each { |tr| @session.timeline_nodes_in(tr.graph).grep(MIDI::ClipSource).each { |s| s.ahead = tr.ahead } }
+      end
+
+      # Takes back a scene's launch that never landed (a fill's, when the form
+      # skips on: Form::Playback#undo_commit): what the launch changed goes back
+      # to +before+, where nothing was typed over it since +after+ (each an
+      # #undo_state).
+      def take_back_launch(before, after)
+        @mutex.synchronize {
+          @current_scene = before[:scene] if @current_scene == after[:scene]
+          @arms = before[:arms].dup if @arms == after[:arms]
+          @resting = before[:resting].dup if @resting == after[:resting]
+          before[:tracks].each do |n, was|
+            tr = @tracks[n] or next
+            done = after[:tracks][n] or next
+            back = Track::LAUNCHED.reject { |m| was[m].equal?(done[m]) || !tr[m].equal?(done[m]) }
+            tr.put_back(was, back == [:clip] ? back : [*back, :build_rev]) unless back.empty?
+          end
+        }
       end
 
       # True if a track's line made the difference between +before+ and
@@ -2604,7 +2643,7 @@ module MB
         end
         musical = time
         time = early(tr, time)
-        if tr.patch? && clip && clip.equal?(tr.clip) && @session.ringing?(tr.name) && !@session.playing_after_queue?(tr.name)
+        if tr.patch? && clip && clip.equal?(tr.clip) && @session.ringing?(tr.name) && !@session.playing_after_queue?(tr.name) && kept_build?(tr)
           # (not an older graph's tail under the one that plays: an `fx` then
           # changed nothing)
           # Still ringing out with this clip: bring the same graph back

@@ -377,6 +377,28 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     2.times { |c| expect(@out.captured[c][0...live[c].length]).to eq(live[c]) }
   end
 
+  # (at the console a warm-up holds the first start past the paste's moment)
+  it 'replays lines pasted at once with their undo, the first start held by its warm-up' do
+    s = session(size: 800)
+    s.advance_idle = true
+    hold = MB::Sound::Session::Warming::WarmHold.new
+    allow(s).to receive(:warm_graph).and_return(hold, nil)
+    take = MB::Sound::Take.new(session: s)
+    code = [sounds['a block'].(''), 'bg :x', sounds['a block'].(', level: -9.db').sub('E3', 'D3'), 'undo'].join("\n")
+    expect { MB::Sound::Session.with_context(session: s) { take.line(code, MB::Sound::Take.console_binding) } }.to output(/.*/).to_stdout
+    play(s, 0.2)
+    s.send(:release_warm_hold, hold)
+    play(s, 2)
+    live = @out.captured[0].dup
+    expect(live.abs.max).to be > 0.05
+    r = session(size: 800)
+    expect {
+      take.replay.schedule(r)
+      (r.advance_idle = true) && r.process_buffer while r.frame < s.frame
+    }.to output(/.*/).to_stdout
+    expect(@out.captured[0][0...live.length]).to eq(live)
+  end
+
   # Lines typed at any pace, then some of them undone: what is left is what the
   # lines before them make alone.
   ops = [

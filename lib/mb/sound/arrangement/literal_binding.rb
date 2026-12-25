@@ -610,6 +610,9 @@ module MB
               node, call, bundled = n, c, true
             end
           end
+          if %i[wet dry].include?(param) && looped_delay?(roots, node)
+            raise Error, "a delay inside a feedback loop is its echo alone, so its #{param} is no setting there: turn what feeds the loop"
+          end
           if bundled
             return target_of_call(roots, call, param, node: node)
           end
@@ -623,6 +626,18 @@ module MB
           # :release_curve; inside a graph document too, as #target finds it:
           # editability-1, tine_piano's `lfo.at(0.3)`)
           target_of_call(roots, call, :"#{param}_#{call.written || call.name}", param)
+        end
+
+        # True if +node+ is a delay in the body of a feedback loop among +roots+'
+        # graphs (Filter::Delay#in_loop! says so only once the loop has played;
+        # one with a wet of its own stops the player).
+        def looped_delay?(roots, node)
+          return false unless node.is_a?(Filter::SampleWrapper) && node.base_filter.is_a?(Filter::Delay)
+          nodes(roots).grep(GraphNode::FeedbackLoop).any? { |l|
+            fed = l.sources[:input]
+            within = ->(from) { from.respond_to?(:sample) && nodes([from]).any? { |n| n.equal?(node) } }
+            within.(l.sources[:body]) && !within.(fed)
+          }
         end
 
         # A document param of the graph: +param+ of +node+ is a Constant
