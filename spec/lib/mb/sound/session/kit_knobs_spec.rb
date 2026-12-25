@@ -100,11 +100,33 @@ RSpec.describe('live knobs M5: a kit\'s knobs', :aggregate_failures) do
     expect(hats).not_to be_empty
   end
 
-  it 'keeps the knobs of a drum that plays on after its line lost it' do
+  # (the new line's clip plays from the bar, without the cymbal: it isn't struck
+  # again, but the one struck before rings to its end, sample for sample as when
+  # only the clip changes; its knobs stay with it)
+  it 'lets a drum that its line lost ring out, and keeps its knobs' do
     s = kit(kick: 'x...x...', cymbal: 'x..x')
     line(s) { track :x, MB::Sound.grid(16, kick: 'x...x...').loop, MB::Sound::L.kit.tr808 }
-    expect(s.built_clip(:x).rows.keys).to include(:cymbal)
+    expect(s.built_clip(:x).rows.keys).to eq([:kick])
     expect { line(s) { turn :'x/cymbal/env[1]/decay', 0.1; turn :'x/metal/tone[1]/frequency', 500 } }.not_to raise_error
     expect([value(s, 'cymbal/env[1]/decay'), value(s, 'metal/tone[1]/frequency')]).to eq([0.1, 500.0])
+
+    with = -> { MB::Sound.grid(16, kick: '........x.......', cymbal: '............x...').loop }
+    without = -> { MB::Sound.grid(16, kick: '........x.......').loop }
+    again, swapped = [
+      -> { MB::Sound.track(:x, without.(), MB::Sound::L.kit.tr808) }, -> { MB::Sound.bg(:x, without.()) },
+    ].map { |change|
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800, raise_errors: true)
+      line(s, 0) { track :x, with.(), MB::Sound::L.kit.tr808; bg :x }
+      s.process_buffer while s.frame < 86_400
+      line(s, 0, &change)
+      s.process_buffer while s.frame < 384_000
+      Numo::DFloat.cast(out.captured[0]).tap { s.close }
+    }
+    ring = 96_000...110_400
+    expect(again[ring].abs.max).to be > 1e-3 # (the cymbal, alone)
+    expect(again).to eq(swapped)
   end
 end

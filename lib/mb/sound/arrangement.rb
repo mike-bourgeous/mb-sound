@@ -1071,8 +1071,7 @@ module MB
 
       # Those of +unread+ (see #unread_track_knobs) that belong to drums which
       # play on: a kit's line typed again with a grid that drops a drum
-      # (+graph+, its build) leaves the old clip playing until another starts,
-      # and its cymbal had no knobs.
+      # (+graph+, its build) lets the one struck before the landing ring out.
       def still_drummed(name, unread, graph)
         kits = ->(g) { LiteralBinding.nodes(Array(g)).grep(Drums::Kit).to_h { |k| [k.machine, k.voices.keys] } }
         new = kits.(graph)
