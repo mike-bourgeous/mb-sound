@@ -2543,8 +2543,8 @@ module MB
           raise ArgumentError, "Track #{tr.name.inspect} has a patch; give it a clip to play" if clip.nil?
           sound = @session.container?(tr.name)&.sound_state if numbers
           build = -> { landing_builds(tr.name, time) { build_patch(tr, clip, carry) } }
-          graph = carry ? carry_reach(tr.name, &build) : build.call
-          check&.call(graph)
+          reaching = -> { carry ? carry_reach(tr.name, &build) : build.call }
+          graph = check ? check.call(reaching) : reaching.call
           container = @session.container?(tr.name)&.take_in!
           @mutex.synchronize { (@built ||= {})[tr.name] = graph }
           timeline = @session.timeline_nodes_in(graph)
@@ -2629,8 +2629,8 @@ module MB
       # +spill+ lets what can't carry ring out under the new graph.  Returns
       # the Change (see #start_track, also for +line+).  +to_come+ is the track's
       # clip again if a clip change waits to land after this.
-      # +check+ is called with the graph built, before anything plays it, and
-      # raises if it won't do (a bind's: LiteralBinding).
+      # +check+ is called with the build (a Proc) and returns its graph, before
+      # anything plays it, or raises if it won't do (a bind's: LiteralBinding).
       def rebuild_track(tr, point, fade, carry:, spill: true, line: nil, to_come: nil, check: nil)
         point ||= LaunchPoint::NONE
         if !point.given? && designing?(tr.name)

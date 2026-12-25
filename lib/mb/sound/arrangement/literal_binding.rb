@@ -1141,8 +1141,9 @@ module MB
         # A test build with a stand-in knob first: the patch must build and
         # read the knob, else nothing changes.  Where the bind's own rebuild
         # comes next it is the test (#rebuild_bound): it builds the same graph,
-        # and a voice of 8000 nodes takes 2 s.
-        tests_itself = playing && t.kind == :call && !saved && !follow && t.param != :spread
+        # and a voice of 8000 nodes takes 2 s.  (A knob that is there already
+        # may be read elsewhere, which only a stand-in tells apart.)
+        tests_itself = playing && k.nil? && t.kind == :call && !saved && !follow && t.param != :spread
         t = bind_probe(name, tr, t, kname, default) unless tests_itself
         t = too_wide(name, tr, t, kname, default) || t if t.is_a?(LiteralBinding::Target) && t.param == :spread && t.build? && !saved && !follow
         return never.(t) if t.is_a?(Exception)
@@ -1178,8 +1179,8 @@ module MB
             forget_build_knob(name, kname) if made_here
             retry if e.is_a?(NotRead) && !tries.empty?
             # (refused, or built and not playable: the track is as it was,
-            # with no knob that nothing reads)
-            @session.drop_knobs([kname]) if made_here
+            # with no knob that nothing reads and no undo step)
+            @session.forget_knobs([kname]) if made_here
             raise unless e.is_a?(NotRead)
             refused = e.error
           end
@@ -1238,22 +1239,21 @@ module MB
       def rebuild_bound(tr, t, kname, point, fade, test:)
         return rebuild_track(tr, point, fade, carry: true) unless test
 
-        built = false
-        check = lambda do |graph|
-          built = true
-          next if t.build? ? build_knobs_of(tr.name).include?(kname) : reads_knob?(UI::Inspect.roots(graph), kname)
+        check = lambda do |build|
+          graph = begin
+            build.call
+          rescue ScriptError, StandardError
+            begin
+              raise LiteralBinding::Error, LiteralBinding.fixed_message(tr.name, t)
+            rescue LiteralBinding::Error => e # (with the patch's own error as its #cause)
+              raise NotRead.new(e)
+            end
+          end
+          next graph if t.build? ? build_knobs_of(tr.name).include?(kname) : reads_knob?(UI::Inspect.roots(graph), kname)
 
           raise NotRead.new(LiteralBinding::Error.new(LiteralBinding.fixed_message(tr.name, t)))
         end
         rebuild_track(tr, point, fade, carry: true, check: check)
-      rescue ScriptError, StandardError => e
-        raise if built
-
-        begin
-          raise LiteralBinding::Error, LiteralBinding.fixed_message(tr.name, t)
-        rescue LiteralBinding::Error => refusal # (with the patch's own error as its #cause)
-          raise NotRead.new(refusal)
-        end
       end
 
       # Puts track +tr+ back as it was before a bind that failed: +was+ its
