@@ -967,7 +967,7 @@ module MB
       # from where the envelope is instead of striking.  A note that only
       # touches the last strikes (the maintainer, 2026-12-24: "Touching
       # notes each get their attack; only overlapping notes or ties (~)
-      # slide without one"), unless +mode+ is :touching: then notes written
+      # slide without one"), unless +legato+ is :touching: then notes written
       # end to end go on too.  false strikes on every note again.  The same
       # words as `v.hz.glide(t, legato:)` (MIDI::Touching).  Returns self.
       #
@@ -978,8 +978,8 @@ module MB
       # Example:
       #     v.amp_env(0.003, 0.4, 0, 0.05).legato              # slides hold, all other notes strike
       #     v.amp_env(0.003, 0.4, 0.8, 0.05).legato(:touching) # one long note, end to end
-      def legato(mode = true)
-        self.legato = mode
+      def legato(legato = true)
+        self.legato = legato
         changed!
         self
       end
@@ -1772,6 +1772,7 @@ module MB
       # Sets #legato's mode (without its #changed!).
       def legato=(mode)
         @legato = MIDI::Touching.legato(mode, 'Envelope legato: is false (every note strikes), true (notes that overlap the last go on from it), or :touching (those that touch it too)')
+        @legato = :touching if @legato == true && MIDI::Touching.old?
       end
 
       # Whether triggers while the gate is held keep the stage (the kernel's

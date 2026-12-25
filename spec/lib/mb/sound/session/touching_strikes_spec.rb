@@ -10,9 +10,9 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
     MB::Sound.rewind
   end
 
-  def session
+  def session(**opts)
     MB::Sound.rewind
-    MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, channels: 2, raise_errors: true).tap { |s| sessions << s }
+    MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800, channels: 2, raise_errors: true, **opts).tap { |s| sessions << s }
   end
 
   def run(s, code) = MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(code) }
@@ -25,28 +25,28 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
 
   def mode(s, name) = s.knob_named(name).then { |k| k.spec.choice(k.target || k.value) }
 
-  LINE = 'seq(D2, D2, F2, A1).n8.loop'
+  def line = 'seq(D2, D2, F2, A1).n8.loop'
 
   it 'keeps his acid line going, and a slid one falling as one note' do
     s = session
-    run(s, "track :acid, #{LINE}, L.inst.acid; bg :acid")
+    run(s, "track :acid, #{line}, L.inst.acid; bg :acid")
     l = levels(s, 36)
     expect(l.min).to be > l.max - 3 # (it was -94 dB after nine seconds)
 
     s = session
-    run(s, "track :acid, #{LINE.sub('.loop', '.legato(1.1).loop')}, L.inst.acid; bg :acid")
+    run(s, "track :acid, #{line.sub('.loop', '.legato(1.1).loop')}, L.inst.acid; bg :acid")
     l = levels(s, 16)
     expect(l.last).to be < l.first - 40
   end
 
   it "keeps a sound with sustain as it was, and turns to the other rule while it plays" do
     s = session
-    run(s, "track :x, #{LINE}, L.inst.dnb_reese; bg :x")
+    run(s, "track :x, #{line}, L.inst.dnb_reese; bg :x")
     levels(s, 2)
     expect(mode(s, :'x/env/legato')).to eq(:touching)
 
     s = session
-    run(s, "track(:x, #{LINE}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0, 0.01).legato(:touching) } }; bg :x")
+    run(s, "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0, 0.01).legato(:touching) } }; bg :x")
     levels(s, 4)
     expect(levels(s, 2).max).to be < -100
     run(s, 'turn :"x/env/legato", true')
@@ -70,18 +70,18 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
   # (the strike rule is a setting of the line, never carried from the old one:
   # `fm_env` for `env.legato` went silent for good)
   it 'goes by the new line when a playing one is typed again' do
-    over = LINE.sub('.loop', '.legato(1.1).loop')
+    over = line.sub('.loop', '.legato(1.1).loop')
     env = 'env(0.001, 0.05, 0, 0.01)'
-    line = ->(voice) { "track(:x, #{over}) { |c| c.synth(voices: 1) { |v| v.hz.saw#{voice} } }" }
+    code = ->(voice) { "track(:x, #{over}) { |c| c.synth(voices: 1) { |v| v.hz.saw#{voice} } }" }
     {
       [" * v.#{env}.legato", " * v.fm_#{env}"] => true, [" * v.#{env}", " * v.fm_#{env}.legato"] => false,
       [" * v.#{env}.legato(:touching)", " * v.fm_#{env}.legato"] => false,
       [" * v.#{env}.legato", ".lp4(v.#{env} * 2000 + 200) * v.#{env}.legato"] => false,
     }.each do |(old, new), strikes|
       s = session
-      run(s, "#{line.(old)}; bg :x")
+      run(s, "#{code.(old)}; bg :x")
       levels(s, 5)
-      run(s, line.(new))
+      run(s, code.(new))
       levels(s, 5)
       l = levels(s, 4)
       strikes ? (expect(l.min).to be > -40, "#{old} to #{new}: #{l}") : (expect(l.max).to be < -100, "#{old} to #{new}: #{l}")
@@ -95,7 +95,7 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
     let(:patch) { "synth(midi, voices: 1) { |v| v.hz.saw.lp4(2 ** v.acid_env(decay: 0.3) * 300) * v.env(0.001, 0.05, 0.0, 0.01).legato }\n" }
 
     def graph(version)
-      io.load("graph #{version}, name: \"s\"\ninputs :midi\n#{patch}", inputs: { midi: MB::Sound.module_eval(LINE).notes })
+      io.load("graph #{version}, name: \"s\"\ninputs :midi\n#{patch}", inputs: { midi: MB::Sound.module_eval(line).notes })
     end
 
     it 'holds through touching notes, and saves again saying so' do
@@ -108,9 +108,38 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
       expect(now.to_ruby).not_to include('touching')
     end
 
+    # Levels in dB of each quarter second, recorded from retyped-line-1
+    # ce31a60d4 (format 48): notes that touch were one, and acid was 1.1 dB
+    # louder.
+    it "keeps acid's touching notes and level in an older set, also saved again and updated" do
+      was = [-14.45, -15.58, -13.01, -14.99, -19.35, -21.8, -21.93, -24.49]
+      set = ->(format) { "graph #{format}, name: \"s\", kind: :set\nbpm 120\nline = seq(C2, C2, !E2, G2, key: :c).n8.loop\ntrack :lead, L.inst.acid\nscene :a, lead: line\n" }
+      heard = ->(text) {
+        s = session(master_gain: 1)
+        MB::Sound::Session.with_context(session: s) { io.load(text, session: s); MB::Sound.go(:a, at: :now) }
+        [levels(s, 8), s]
+      }
+      far = ->(l) { l.zip(was).map { |a, b| (a - b).abs }.max }
+      [46, 48].each do |format|
+        l, s = heard.(set.(format))
+        expect(far.(l)).to be < 0.05, "format #{format}: #{l}"
+        again = io.dump(s.arrangement, name: 's')
+        expect(again).to match(/^track :lead, lead, L\.inst\.acid\.with\(.*env: { legato: :touching }/)
+        expect(far.(heard.(again).first)).to be < 0.05, again
+      end
+      expect(far.(heard.(set.(io::FORMAT)).first)).to be > 5
+
+      # (written into the `with` alone it would change the level too)
+      _, s = heard.(set.(io::FORMAT))
+      run(s, 'turn :"lead/env/legato", :touching')
+      levels(s, 1)
+      expect(run(s, 'update! :lead')).to include('nothing written').and include('stays an edit')
+      expect(io.dump(s.arrangement, name: 's')).to match(%r{^knob :"lead/env/legato", :touching.*written: true})
+    end
+
     it 'has its knob lines, scenes, and library settings turned to the new words' do
       s = session
-      run(s, "track(:x, #{LINE}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0.5, 0.01) } }; track :y, #{LINE}, L.inst.sync_lead.with(env: { legato: true }); bg :x; bg :y")
+      run(s, "track(:x, #{line}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.05, 0.5, 0.01) } }; track :y, #{line}, L.inst.sync_lead.with(env: { legato: true }); bg :x; bg :y")
       levels(s, 1)
       run(s, 'turn :"x/env/legato", true')
       levels(s, 1)

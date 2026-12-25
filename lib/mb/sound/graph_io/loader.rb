@@ -461,7 +461,9 @@ module MB
             # before the filter, on a track for every later build too:
             # Arrangement#take_drive_mode)
             run = @old_drive ? -> { Filter::FourPole.with_drive_mode(:input, &load) } : load
-            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
+            # (and before 49 acid's touching notes are one: said on its track)
+            held = @old_legato ? -> { Library::Former.holding(&run) } : run
+            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &held) : held.call }
             legacy_osc_levels if @legacy_paths
             # (the track line may have given the lines to a sound of its own)
             @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }

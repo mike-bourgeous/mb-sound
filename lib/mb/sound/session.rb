@@ -560,6 +560,7 @@ module MB
         @input_lock = nil
         @ring = nil
         @drive_mode = nil
+        @old_strikes = false
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -1456,6 +1457,10 @@ module MB
       def drive_mode=(mode)
         @drive_mode = mode.nil? ? nil : Filter::FourPole.drive_mode_value(mode)
       end
+
+      # True while a take from before set format 49 replays: touching notes
+      # don't strike (MIDI::Touching.old?, Library::Former.holds?).
+      attr_accessor :old_strikes
 
       # Stops calling a block given to #add_tap.
       def remove_tap(block)

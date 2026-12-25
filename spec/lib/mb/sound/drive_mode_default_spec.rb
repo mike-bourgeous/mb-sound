@@ -413,6 +413,26 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       expect(drives.(drive_mode: :output)).to eq([[:diode, :output, 1.5], [:lp4, :output, 1.25]])
     end
 
+    it 'plays touching notes as one long one, at acid\'s level then, in a take that doesn\'t say they strike' do
+      heard = ->(line, **opts) {
+        r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 1, fade_in: nil, fade_out: nil, rng: nil, ends: 2r, midi_one_based: true, drive_mode: :output, **opts) { |rp| rp.line(0r, [0r], line) }
+        out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+        r.render(out, tail: 0)
+        x = Numo::DFloat.cast(out.captured[0])
+        Array.new(8) { |i| p = (x[(i * 24_000)...((i + 1) * 24_000)]**2).mean; 10 * Math.log10(p + 1e-12) }
+      }
+      clip = 'seq(C2, C2, E2, G2).n8.loop'
+      ["track :a, L.inst.acid; bg :a, #{clip}", "bg :a, L.inst.acid.(#{clip})"].each do |line|
+        was, now = heard.(line), heard.(line, touching_strikes: true)
+        expect(was[6]).to be < was[0] - 15
+        expect(now[6]).to be > now[0] - 3
+        expect(was[0] - now[0]).to be_between(-4, 1.2)
+      end
+      env = "bg :a, #{clip}.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato }"
+      expect(heard.(env)[3]).to be < -100
+      expect(heard.(env, touching_strikes: true)[3]).to be > -40
+    end
+
     it 'leaves the Session as it was after playing one' do
       s = session
       allow(MB::Sound::Session).to receive(:default).and_return(s)
@@ -424,11 +444,11 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 0.5, fade_in: nil, fade_out: nil, rng: nil, ends: 1/8r, midi_one_based: true)
       r.play
       expect(during).to eq(:input)
-      expect([s.drive_mode, s.exact_lanes]).to eq([nil, nil])
+      expect([s.drive_mode, s.exact_lanes, s.old_strikes]).to eq([nil, nil, false])
     end
 
     it 'says where the drive sits in a new take' do
-      expect(MB::Sound::Take.new.send(:start_state)).to include(drive_mode: :output)
+      expect(MB::Sound::Take.new.send(:start_state)).to include(drive_mode: :output, touching_strikes: true)
     end
   end
 
