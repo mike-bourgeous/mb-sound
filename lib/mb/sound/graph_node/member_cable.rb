@@ -778,7 +778,9 @@ module MB
             Recipe.quietly {
               next at[0].rewire_input(at[1], value) if at[1].is_a?(Integer)
 
-              at[0].instance_exec(value, &at[0].declared.fetch(at[1]).writer)
+              # (a filter bank's router has its bank's settings)
+              node = at[0].respond_to?(:declared_node) ? at[0].declared_node : at[0]
+              node.instance_exec(value, &node.declared.fetch(at[1]).writer)
             }
           end
 
