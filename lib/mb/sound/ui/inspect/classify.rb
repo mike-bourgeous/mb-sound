@@ -517,7 +517,7 @@ module MB
             order = SECTIONS + [:other]
             at = rows.index { |r| r.voice.nil? && (order.index(r.section) || 99) > order.index(:amp) } || rows.length
             mine = synths.map { |n|
-              Row.new(section: :amp, label: 'voices', what: nil, dest: [].freeze, count: 1, copies: 1, channels: 1, nodes: [n].freeze, voice: nil, part: nil, knobs: [].freeze, stage: 999)
+              Row.new(section: :amp, label: 'voices'.freeze, what: nil, dest: [].freeze, count: 1, copies: 1, channels: 1, nodes: [n].freeze, voice: nil, part: nil, knobs: [].freeze, stage: 999)
             }
             [*rows[0...at], *mine, *rows[at..]]
           end

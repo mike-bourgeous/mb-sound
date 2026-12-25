@@ -274,6 +274,7 @@ module MB
               # there doesn't load)
               spec = session.sound_spec(k)
               settings[leaf] = if spec.choices? then spec.choice(cell.defined)
+                               elsif spec.param&.stepped? && cell.defined == cell.defined.round then MB::Sound::RubyValue::Code.new(cell.defined.to_i.to_s)
                                elsif spec.param&.type == :duration then MB::Sound::Sequence::Duration.new(cell.defined.to_f.rationalize)
                                else cell.defined
                                end

@@ -106,9 +106,10 @@ module MB
           return unless name == :voices && rendered_lately?(PREPARED_WITHIN)
 
           count = count.round.clamp(1, MOST)
+          @build_id += 1 # (what a thread is still building for an older turn isn't wanted now)
+          @land_at = nil
           batch = Internal.yielding_to_render(@home&.session) { GCQuiet.during { build_batch(count) } } if missing(count).any?
           raise batch if batch.is_a?(StandardError)
-          @land_at = nil
           @batch = batch if batch
         end
 
@@ -134,8 +135,11 @@ module MB
           limit_voices(count)
         end
 
-        # A Batch for +count+ voices, or the error their block raised.
-        def build_batch(count)
+        # A Batch for +count+ voices, or the error their block raised.  One at a
+        # time: the console and a fader may both ask.
+        def build_batch(count) = @building.synchronize { build_voices(count) }
+
+        def build_voices(count)
           target = count + @allocator.max_spares
           places = missing(count)
           fresh = made = notes = timeline = peers = nil
@@ -256,8 +260,12 @@ module MB
           return @batch = build_batch(count) unless Plan.deferral&.mode == :thread
 
           session = @home&.session
+          id = @build_id += 1
           thread = Thread.new {
-            Internal.yielding_to_render(session) { GCQuiet.during { @batch = build_batch(count) } }
+            batch = Internal.yielding_to_render(session) { GCQuiet.during { build_batch(count) } }
+            if id == @build_id then @batch = batch
+            elsif batch.is_a?(Batch) then drop_batch(batch)
+            end
           }
           thread.name = 'MB::Sound::Synth voices'
           thread.priority = Plan::Worker::THREAD_PRIORITY

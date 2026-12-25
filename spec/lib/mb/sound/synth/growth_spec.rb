@@ -121,6 +121,32 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     end
   end
 
+  # (the choices CI3 to CI5 of the plan, each in one place, turned round)
+  it 'waits for the bar if asked' do
+    s = playing('v.hz.saw * v.amp_env')
+    play(s, 20)
+    type(s, 'turn :"x/voices", 12, on: :bar')
+    counts = Array.new(400) { play(s, 1); synth(s).voices }
+    expect(counts.index(12)).to be_within(3).of(2 * 48000 / 256 - 20)
+  end
+
+  it 'lets every held note ring with fewer voices, where .stop_order names none' do
+    allow(described_class).to receive(:stop_order).and_return([])
+    s = playing('v.number * v.amp_env(0.001, 0, 1, 0.3).no_velocity', clip: chord)
+    got = notes(s, 390, { 100 => turn.(2) })
+    expect(got[102..370].uniq).to eq([181])
+  end
+
+  it 'keeps the voices there are, whatever their spread values, where they are not built anew' do
+    stub_const("#{described_class}::SPREAD_ANEW", false)
+    s = playing('v.hz.saw.lp4(per_voice(500.0..3000.0)) * v.amp_env', voices: 4)
+    play(s, 1)
+    old = synth(s).voice_list.first(4)
+    play(s, 20, { 5 => turn.(9) })
+    expect(synth(s).voice_list.first(4).zip(old).all? { |a, b| a.equal?(b) }).to be(true)
+    expect(synth(s).voices).to eq(9)
+  end
+
   it 'moves the tempo lengths of new voices with the tempo' do
     s = playing('v.hz.saw * v.amp_env(0.01, 1.n4, 0.2, 0.2)', voices: 4)
     play(s, 40, { 10 => turn.(9), 20 => 'bpm 90' })

@@ -321,6 +321,8 @@ module MB
         @wanted_moved = false
         @moved_at = @joins = 0
         @timeline_list = nil
+        @building = Mutex.new # (one Batch at a time: #build_batch)
+        @build_id = 0         # (the newest Batch asked for)
         @coming = nil # (the voices being built)
         @holding = false # (true once a voice is a container: #voice)
         @skipping_ready = false # (#setup_idle_skipping has run)

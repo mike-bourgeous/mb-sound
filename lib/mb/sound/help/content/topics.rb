@@ -2103,6 +2103,12 @@ module MB
         `compare :wah` and `revert :wah` go back to the code's numbers, or
         to what `update! :wah` wrote; a saved set keeps both, the
         definition in its code and the edit on a knob line.
+        How many notes a synth plays at once is a knob too: `turn
+        :"wah/voices", 12` while a chord sounds (whole numbers, 1 to 32).
+        What sounds goes on; with fewer voices than notes held, the oldest
+        stop.  A sound that plays one note at a time has none: type its
+        line again with the `voices:` you want.
+
         Longer arithmetic is one knob plus one cable per source: in
         `lp4(e * 1500 + lfo * 200 + 400)` the knob is at 400, `env.amount`
         1500, `lfo.amount` 200; `2000 - e * 1500` is the knob at 2000 and
