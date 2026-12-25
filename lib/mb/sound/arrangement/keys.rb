@@ -281,10 +281,11 @@ module MB
           nil
         end
 
-        # Gets track +tr+ a synth the keys can play, unless it has one.
+        # Gets track +tr+ a synth the keys can play, unless it has one that a
+        # clip's end hasn't ended (OneSynth#rings_on?).
         # Returns why it can't, or nil.
         def synth_for_keys(tr)
-          return start_rest(tr) unless @session.playing_after_queue?(tr.name) && @session.hands?(tr.name)&.ports?
+          return start_rest(tr) unless @session.playing_after_queue?(tr.name) && @session.hands?(tr.name)&.ports? && !rings_on?(tr.name)
         end
 
         # Lands what #keys_of says now for tracks +names+ (the first is where
