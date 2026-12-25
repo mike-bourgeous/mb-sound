@@ -287,6 +287,7 @@ module MB
 
             [MB::Sound::Filter, MB::Sound::Notes, MB::Sound::Wavetable::KeyMap, MB::Sound::Sequence::Kit].each { |c| c.singleton_class.prepend(NewRecording) }
             new_roots.each { |c| c.singleton_class.prepend(NewRecording) }
+            mark_recorders
 
             class << GraphNode
               prepend(Module.new {
@@ -295,6 +296,24 @@ module MB
                 end
               })
             end
+          end
+
+          # Every DSL call runs a recorder and Recipe.call, and a build block's
+          # calls are made inside its method's own (JIT.read_frames; the names
+          # are those of a call with a build block and one without).
+          def mark_recorders
+            return unless JIT.compiling?
+            seq = @seq
+            marked = Class.new {
+              def synth = yield
+              def plain = yield
+            }
+            record(marked, [:synth, :plain])
+            marked.new.synth { JIT.read_frames }
+            marked.new.plain { JIT.read_frames }
+            @wrapped.delete(marked)
+            @seq = seq
+            nil
           end
 
           # Adds recorders for DSL methods without one (e.g. after a *Methods
