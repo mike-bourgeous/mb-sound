@@ -724,6 +724,7 @@ module MB
         @idle_buf = nil
         @preset_name = nil
         @plan_ended = nil
+        @old_strikes = nil
 
         @times = {}
         @levels = {}
@@ -770,6 +771,8 @@ module MB
         end
         set_sensitivity(sensitivity, velocity_scale)
 
+        # (asked here: a knob writes with no Session around it)
+        @old_strikes = MIDI::Touching.old?
         self.legato = legato
         @hold_last = !!hold_last
         self.retrigger = retrigger
@@ -1772,7 +1775,7 @@ module MB
       # Sets #legato's mode (without its #changed!).
       def legato=(mode)
         @legato = MIDI::Touching.legato(mode, 'Envelope legato: is false (every note strikes), true (notes that overlap the last go on from it), or :touching (those that touch it too)')
-        @legato = :touching if @legato == true && MIDI::Touching.old?
+        @legato = :touching if @legato == true && @old_strikes
       end
 
       # Whether triggers while the gate is held keep the stage (the kernel's

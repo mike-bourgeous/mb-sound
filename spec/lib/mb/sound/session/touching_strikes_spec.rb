@@ -129,6 +129,18 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
       end
       expect(far.(heard.(set.(io::FORMAT)).first)).to be > 5
 
+      # (a snapshot's true meant that too)
+      snapped = set.(48).sub("scene :a", "snap :one, \"lead/env/legato\" => true, \"lead/diode/cutoff/acid_env/legato\" => true\nscene :a")
+      s = heard.(snapped).last
+      run(s, 'recall :one')
+      levels(s, 1)
+      expect([mode(s, :'lead/env/legato'), mode(s, :'lead/diode/cutoff/acid_env/legato')]).to eq(%i[touching touching])
+
+      # (one that had its volume strike has the level of then)
+      l, s = heard.(set.(48).sub('L.inst.acid', 'L.inst.acid.with(env: { legato: false })'))
+      expect(l[0]).to be_within(0.05).of(was[0])
+      expect(io.dump(s.arrangement, name: 's')).to match(/env: { legato: false }.*acid_env: { legato: :touching }/)
+
       # (written into the `with` alone it would change the level too)
       _, s = heard.(set.(io::FORMAT))
       run(s, 'turn :"lead/env/legato", :touching')

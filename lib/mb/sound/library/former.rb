@@ -23,9 +23,9 @@ module MB
       # (`promote`, `collect`) plays either, as the shipped one does (#copy?).
       #
       # Acid was tuned once more when notes that touch began to strike (set
-      # format 49, library format 9): with its amplitude envelope holding
-      # through them (`with(env: { legato: :touching })`, which an older set's
-      # line gets) it has the level it had then.
+      # format 49, library format 9): with an envelope of its holding through
+      # them (`with(env: { legato: :touching })`, which an older set's line
+      # gets for each) it has the level it had then.
       #
       # So the switch alone, turned on a track, never goes into the definition:
       # `update!` leaves it an edit, which a set keeps as its knob line
@@ -34,7 +34,7 @@ module MB
         # +given+: the panel's old values; +filter+: the driven filter's
         # path; +text+: what the shipped document's text had elsewhere;
         # +held+: the paths of the envelopes that held through touching notes,
-        # the first the switch that says so.
+        # any of which says so (an older set may have turned one).
         Sound = Data.define(:filter, :given, :text, :held) do
           def initialize(filter:, given:, text:, held: []) = super
         end
@@ -100,7 +100,7 @@ module MB
         # switch that says +entry+'s tuning in its `with`.
         def tuning_switch?(entry, path)
           f = entry && sound(entry)
-          !f.nil? && ["#{f.filter}/drive_mode", f.held.first&.join('/')].include?(path.to_s)
+          !f.nil? && ["#{f.filter}/drive_mode", *f.held.map { |x| x.join('/') }].include?(path.to_s)
         end
 
         # Library instrument +entry+ as a track line gives it: where #old?,
@@ -122,8 +122,7 @@ module MB
 
         # Runs the block building +entry+ in the tuning its `with` says.
         def building(entry, &block)
-          path = sound(entry)&.held&.first
-          if path && !held? && given?(entry, path) && entry.given.dig(*path) == :touching
+          if !held? && sound(entry)&.held&.any? { |path| given?(entry, path) && entry.given.dig(*path) == :touching }
             return MB::Sound::Internal.with_local(:mb_sound_held_build, true) { building(entry, &block) }
           end
           mode = given_mode(entry)

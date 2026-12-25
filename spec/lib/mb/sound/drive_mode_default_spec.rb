@@ -430,6 +430,13 @@ RSpec.describe('the default drive mode of lp4 and diode', :aggregate_failures) d
       end
       env = "bg :a, #{clip}.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato }"
       expect(heard.(env)[3]).to be < -100
+      # (turned off and on again as it plays, by a knob that writes outside
+      # the Session's context)
+      turned = "track(:a, #{clip}) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.env(0.001, 0.1, 0, 0.01).legato } }; bg :a; " \
+               "at_bar(1, beat: 3) { turn :'a/env/legato', false }; at_bar(2) { turn :'a/env/legato', true }"
+      l = heard.(turned)
+      expect(l[3]).to be > -40
+      expect(l[6]).to be < -100
       expect(heard.(env, touching_strikes: true)[3]).to be > -40
     end
 

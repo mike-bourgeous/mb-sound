@@ -1135,6 +1135,7 @@ module MB
               unless args.length == 1 && args[0].is_a?(Symbol) && kwargs.keys.all?(String)
                 raise error(node, 'snap in a set document takes a name and knobs with their values (snap :dark, "pad/cutoff" => 400.hz)')
               end
+              kwargs = kwargs.to_h { |k, v| [k, v == true && Loader.old_legato_path?(k) ? :touching : v] } if @old_legato
               in_order {
                 gone = @session.load_snap(args[0], kwargs)
                 unless gone.empty?
