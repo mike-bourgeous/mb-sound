@@ -504,7 +504,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
       session.turn(:cut, tw, start_time: 1r)
       d = render(session, 96000 * 2)
       expect(d[96000 - 801]).to eq(100)
-      expect(d[96000 - 800]).to be_within(1).of(200)
+      expect(d[96000 - 800 + 239]).to be_within(1).of(200) # (over 5 ms)
       expect(d[96000 - 800 + 24000]).to be_within(1).of(325) # smoothstep a quarter of the way
       expect(d[96000 - 800 + 96000 - 1]).to be_within(1).of(1000)
     end

@@ -159,23 +159,8 @@ module MB
           # nothing moves (a cable is brought up as it goes on its knob).
           def catch_up
             session = @knob&.session or return
-            catch_up_from(@source, session.read_now(except: self), {}.compare_by_identity)
+            Knob.catch_up(@source, session.read_now(except: self))
           end
-
-          # #catch_up for +node+ and what it is made from; +read+ holds the
-          # branches that something reads now.
-          def catch_up_from(node, read, seen)
-            return if seen[node] || !node.respond_to?(:sources)
-            seen[node] = true
-            if node.is_a?(Tee::Branch)
-              node.catch_up
-              node = node.owner_tee
-              # (what it is made from is up to date)
-              return if node.branches.any? { |b| read.key?(b.__id__) }
-            end
-            node.sources.each_value { |s| (s.is_a?(Array) ? s : [s]).each { |n| catch_up_from(n, read, seen) } }
-          end
-          private :catch_up_from
 
           # (the rate its knob's values are computed at)
           private def rate_here = @knob&.sample_rate || @source.sample_rate
@@ -214,6 +199,22 @@ module MB
           def to_s
             "#{@name} #{amount_text}#{@muted ? ' (muted)' : (@on ? '' : ' (off)')}"
           end
+        end
+
+        # Moves +node+, which nothing read for a while, and what it is made from
+        # to where that is now (Cable#catch_up; a node a knob follows again:
+        # Knob#follow).  +read+ holds what is read now, by __id__
+        # (Session::Strip#read_now).
+        def self.catch_up(node, read, seen = {}.compare_by_identity)
+          return if seen[node] || !node.respond_to?(:sources)
+          seen[node] = true
+          if node.is_a?(Tee::Branch)
+            node.catch_up
+            node = node.owner_tee
+            # (what it is made from is up to date)
+            return if node.branches.any? { |b| read.key?(b.__id__) }
+          end
+          node.sources.each_value { |s| (s.is_a?(Array) ? s : [s]).each { |n| catch_up(n, read, seen) } }
         end
 
         # What every kind of cable does as it is taken out.
