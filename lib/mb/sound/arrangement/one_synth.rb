@@ -76,6 +76,26 @@ module MB
           @session.keys_on?(name) && @session.clips_over_by?(name, nil)
         end
 
+        # The silent clip that resting track +name+, whose clip is +clip+, is
+        # rebuilt for (Arrangement#rebuild_track).
+        def silent_clip(name, clip)
+          @mutex.synchronize { @resting[name] } || Session::Hands.rest_for(clip)
+        end
+
+        # The silent clip to check instrument +entry+ of resting track +name+
+        # with, so that the check's build is the rebuild's (PatchCheck#
+        # check_build); nil to check with +source+, the clip it plays later:
+        # what isn't a shipped instrument may fail on that one's notes, and a
+        # kit's rows and a melody aren't built alike.  Built for +source+, the
+        # check's build was thrown away, and `track :x, seq(R).loop, :init` over
+        # an armed track built its eight voices twice: 355,000 objects on the
+        # line's thread, 190,000 so (second-line-1).
+        def silent_source(name, source, entry)
+          return nil unless keepable?(entry, nil)
+          rest = silent_clip(name, source)
+          rest.is_a?(Sequence::Kit) == source.is_a?(Sequence::Kit) ? rest : nil
+        end
+
         # True if track +name+ plays a one-shot that is over by +time+ (nil:
         # now) and only rings, with no keys on it: `arm` was silent there
         # wherever the clip's end had ended a drum, a voice, or the synth
