@@ -141,7 +141,7 @@ module MB
 
           # The container's rate is another (a synth that `.oversample` goes
           # around); what it listens to keeps its own.
-          def rate_changed = @node = at_rate(@node, @holder.sample_rate)
+          def rate_changed = @node = at_rate(@node, @holder.rate_held)
 
           def ears = graph.filter_map { |n| n.ear if n.is_a?(GraphNode::Tee::Branch) }
 
@@ -320,7 +320,7 @@ module MB
             @ahead = 0
           end
 
-          def sample_rate = @source.holder.sample_rate
+          def sample_rate = @source.holder.rate_held
 
           def sample(count) = @source.read(advance(count), count).dup.freeze
 
@@ -500,7 +500,7 @@ module MB
 
           # (in a voice: it played before this block)
           def heard_here? = @holder.is_a?(Voice) ? @holder.played? : super
-          def rate_here = @holder.sample_rate
+          def rate_here = @holder.rate_held
           def source_values(frame, count) = @held.read(frame, count)
         end
 
@@ -549,6 +549,9 @@ module MB
           end
 
           def sample_rate = @synth.sample_rate
+
+          # The rate of what it holds.
+          def rate_held = sample_rate
 
           # +readers+ are the voice's knob readers: where the voice has a
           # source on their knob, they read the voice's own.
@@ -813,6 +816,7 @@ module MB
       # as they are.
       def frame_here = @knob_frame || @frame
       def knob_here(knob) = knob
+      def rate_held = silent_rate # (a wire opens no output)
       def found_in_source(graph)
         read_by_name(graph)
         hear_taps(graph)
