@@ -67,7 +67,20 @@ module MB
           # (Arrangement#live_param_line, which begins with its name), or nil.
           def refused(call)
             line = @session.arrangement.live_param_line(@track, { call.word => call.param }, call.nth)
-            knob(line&.[](/\A:"?([^" ]+)"? is live already/, 1)&.to_sym)
+            k = knob(line&.[](/\A:"?([^" ]+)"? is live already/, 1)&.to_sym) or return nil
+            k if reads(k, call.param).include?(keys[call.word]&.[](call.nth))
+          end
+
+          # The keys of the calls whose +param+ knob +k+ is.  (bind counts +nth+
+          # among the calls whose setting is a knob, so of six crushers with one
+          # dither touched it names that one for the first.)
+          def reads(k, param)
+            lb = Arrangement::LiteralBinding
+            c = @session.container_track(@track) or return []
+            c.entries.each_value.select { |x| x.knob.equal?(k) }.flat_map(&:nodes).filter_map { |n, pn|
+              call = pn == param && (lb.call_of(n) rescue nil)
+              call && GraphNode::Recipe.key_of(call)
+            }
           end
 
           def knob(name) = name && @session.heard_view { @session.knob_named(name) }

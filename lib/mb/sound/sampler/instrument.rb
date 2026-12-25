@@ -225,7 +225,7 @@ module MB
           @regions << Region.new(
             sample: sample, keys: [lo.clamp(0, 127), hi.clamp(0, 127)], vel: [vlo.clamp(0, 127), vhi.clamp(0, 127)], seq: seq, rand: rand,
             root: root.nil? ? nil : Sample.note_number(root), keytrack: keytrack.to_f, veltrack: veltrack.to_f,
-            tune: Interval.semitones(tune).to_f, gain: gain.to_f, offset: sample.position(offset).to_f, pan: Float(pan).clamp(-1.0, 1.0),
+            tune: Interval.semitones(tune).to_f, gain: Decibels.typed_gain(gain, "a region's gain").to_f, offset: sample.position(offset).to_f, pan: Float(pan).clamp(-1.0, 1.0),
             group: group, off_by: off_by
           ).freeze
           self

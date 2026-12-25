@@ -295,7 +295,7 @@ module MB
                   raise ArgumentError, "#{name.inspect} sends to #{bus.inspect} in both #{SEND_KEYWORDS[modes[bus]]}: and #{SEND_KEYWORDS[i]}: " \
                                        '(one send per bus: pick where it taps the track)'
                 end
-                send[bus] = level
+                send[bus] = Decibels.typed_gain(level, SEND_KEYWORDS[i].to_s)
                 modes[bus] = i
               end
             end
@@ -391,8 +391,10 @@ module MB
             raise ArgumentError, 'feed needs a level (e.g. -6.db), or pre: true/:mute/false to switch only where it taps' if pre.nil?
             raise ArgumentError, 'over: and from: ramp a level: give one' if over || from
           else
+            value = Decibels.typed_gain(value, 'feed')
             check_send_level(value)
           end
+          from = Decibels.typed_gain(from, 'feed from')
           if trigger_track?(name)
             raise ArgumentError, "#{name.inspect} is a trigger track (heard only by readers such as duck(#{name.inspect})); it has no sends"
           end

@@ -33,6 +33,21 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
     end
   end
 
+  # (the first crusher's dither, untouched, was taken for the second's and
+  # left the page)
+  it "leaves every other's on the page: one dither of six alike" do
+    r = rig
+    r.type 'track :t, seq(C3).n1.loop, L.inst.overtone_dance; bg :t'
+    dithers = lambda do
+      r.here { r.side.sections(:t) }[:fx].select { |b| b.label.end_with?('dither') }.map { |b| b.knob || b.bind_knob }
+    end
+    expect(dithers.().length).to eq(6)
+    r.page!(*r.pages.find { |title, *| title == 'FX' }.last(2))
+    r.fader(r.labels.index('aquantize dither*') + 1, 0.4)
+    r.bar
+    expect(dithers.().uniq.length).to eq(6)
+  end
+
   # (the wet's fader made :"t/fx/wet" and :"t/fx/wet2", stayed on neither,
   # and the first stood on SOURCE)
   it "is its effect's knob from the first touch, on the column that was touched, a second delay's apart" do

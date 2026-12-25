@@ -97,6 +97,8 @@ module MB
             return level_db(k ? strip_value(k) : 1.0)
           end
           point = LaunchPoint.of(binding) or return nil
+          value = Decibels.typed_gain(value, 'level')
+          from = Decibels.typed_gain(from, 'level from')
           check_level_value(value)
           k = fader!(name) or return nil
           turn(k.name, value, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: start_time)
@@ -190,6 +192,8 @@ module MB
             return level_db(k ? strip_value(k) : 1.0)
           end
           point = LaunchPoint.of(binding) or return nil
+          value = Decibels.typed_gain(value, 'key_level')
+          from = Decibels.typed_gain(from, 'key_level from')
           check_level_value(value)
           k = key_fader!(name) or return nil
           turn(k.name, value, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: start_time)
