@@ -201,7 +201,7 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
     end
   end
 
-  # What the clip source of :x sends from the landing on: [bar, +1 or -1, note].
+  # What the clip of :x sends from the landing on: [bar, +1 or -1, note].
   define_method(:sent) do |bars, &steps|
     log = []
     play(bars) do |p|
@@ -209,6 +209,10 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
       p.to(1.5)
       allow_any_instance_of(s::MIDI::ClipSource).to receive(:read).and_wrap_original do |m, from, to|
         m.call(from, to).each { |e| log << [(p.session.frame / 96_000.0).round(2), e.note_on? ? 1 : -1, e.note.to_i] if %i[note_on note_off].include?(e.type) }
+      end
+      # (and what a synth's stream makes of the notes at the landing)
+      allow_any_instance_of(s::MIDI::Stream).to receive(:notes_taken_over).and_wrap_original do |m, from|
+        m.call(from).each { |e| log << [(p.session.frame / 96_000.0).round(2), e.note_on? ? 1 : -1, e.note.to_i] }
       end
       p.again.()
       p.to(bars)

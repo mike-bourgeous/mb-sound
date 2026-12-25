@@ -62,6 +62,11 @@ module MB
             @inputs.each_with_index.to_h { |s, i| [:"input_#{i + 1}", s] }
           end
 
+          # See Transform#past.
+          def past(time, seconds)
+            @past ||= @inputs.flat_map { |s| s.past(time, seconds) }.sort_by.with_index { |e, i| [e.time, i] }
+          end
+
           private
 
           def balance_notes?
@@ -69,7 +74,10 @@ module MB
           end
 
           def read_events(from, to)
-            lists = @readers.map { |r| r.events(from, to) }
+            lists = @readers.zip(@inputs).map { |r, s|
+              events = r.events(from, to)
+              (handed = s.handed) ? events.reject { |e| handed.any? { |h| h.equal?(e) } } : events
+            }
             return Stream::NO_EVENTS if lists.all?(&:empty?)
 
             lists.each_with_index.flat_map { |list, i| list.each_with_index.map { |e, j| [e.time, i, j, e] } }.sort.map(&:last)

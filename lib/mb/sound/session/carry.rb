@@ -449,6 +449,7 @@ module MB
             shift = attempt(n, failed) { carry_synth(o, n, adopted, plan.lanes&.[](n)) }
             shifts[n.__id__] = shift if shift
           end
+          hand_streams_over(plan, shifts, failed)
           count = 0
           plan.pairs.each do |o, n|
             next count += 1 if o.equal?(n) # (an LFO both graphs read: it plays on, and nothing is given back)
@@ -465,6 +466,47 @@ module MB
           # old one this one's fresh state; NodeTraits' +carry+)
           adopts.each { |o, n| attempt(n, failed) { n.carry_adopt(o) } }
           count + plan.adopts.length
+        end
+
+        # Has the streams that the new graph's synths and Notes nodes read go on
+        # for those the old one's read, where either goes through transforms
+        # (MIDI::Stream#take_over): a new transform never saw the notes in
+        # progress start, so it lost their ends, and they stayed on.
+        def hand_streams_over(plan, shifts, failed)
+          pairs = plan.synths.map { |o, n| [o, n, o.allocator.stream, n.allocator.stream] } +
+            plan.pairs.filter_map { |o, n| [o, n, o.stream, n.stream] if o.is_a?(Notes::Node) && n.is_a?(Notes::Node) && !o.equal?(n) }
+          pairs.reject! { |_, _, a, b| a.equal?(b) || lane?(a) || lane?(b) }
+          roots = pairs.group_by { |_, _, _, b| stream_root(b) }.compare_by_identity
+          roots.each do |root, list|
+            next unless root.respond_to?(:past) && list.any? { |_, _, a, b| a.source.is_a?(MIDI::Transform) || b.source.is_a?(MIDI::Transform) }
+
+            root.go_on_for(stream_root(list[0][2])) if root.respond_to?(:go_on_for) && stream_root(list[0][2]).instance_of?(root.class)
+            list.group_by(&:last).compare_by_identity.each do |stream, readers|
+              held = readers.filter_map { |o, n, _, _| o.is_a?(Synth) && !shifts[n.__id__] ? {} : notes_held(o) }.first
+              attempt(readers[0][1], failed) { stream.take_over(held) } if held
+            end
+          end
+        end
+
+        # True for the stream of one voice of a synth, or one made from it (a synth
+        # in there has its notes handed over with the voice's).
+        def lane?(stream)
+          while (s = stream&.source).is_a?(MIDI::Transform)
+            return true if s.is_a?(MIDI::Allocator::LaneSource)
+            stream = s.is_a?(MIDI::Transform::Merge) ? s.inputs[0] : s.parent
+          end
+          false
+        end
+
+        # The notes that +node+, a Synth or a Notes node, holds
+        # ({ [channel, note] => count }), or nil for one that keeps none.
+        def notes_held(node)
+          if node.is_a?(Synth)
+            a = node.allocator
+            return a.instance_variable_get(:@stack).each_with_object(Hash.new(0)) { |e, h| h[[e.channel, e.note]] += 1 } if a.mono?
+            return a.instance_variable_get(:@held).transform_values(&:length).reject { |_, n| n == 0 }
+          end
+          node.instance_variable_get(:@stack)&.entries&.to_h { |e| [e.key, e.count] }
         end
 
         # On the swap frame, after .apply for a Plan whose #voices_alone?: each

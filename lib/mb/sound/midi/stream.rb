@@ -212,6 +212,7 @@ module MB
           @advance_from = @advance_to = @advance_count = @advance_rate = @advance_step = @advance_forward = nil
           @graph_node_name = nil
           # Set by #spy
+          @take_over = @handed = nil # (see #take_over)
           @spies = nil
           @spy_frame = nil
           @spy_base = nil
@@ -415,6 +416,32 @@ module MB
           Stream.new(Transform::BendRange.new(self, interval))
         end
 
+        # Has this stream, new in a rebuilt graph, go on for one whose readers
+        # hold the notes +held+ ({ [channel, note] => count }; Session::Carry):
+        # at its first read a note that it has in progress too plays on, one
+        # that it hasn't ends, and one of its own starts.
+        def take_over(held)
+          @take_over = [held]
+          self
+        end
+
+        # The events that #take_over made, or nil.
+        attr_reader :handed
+
+        # What this stream would have sent before stream time +time+ if it had
+        # been there, at least the notes in progress then and what came in the
+        # last +seconds+ (Transform#past).
+        def past(time, seconds)
+          @source.respond_to?(:past) ? @source.past(time, seconds) : []
+        end
+
+        # How long after a note the transforms of this stream may still send
+        # something of it (seconds).
+        def past_seconds
+          return 0 unless @source.is_a?(Transform)
+          @source.past_seconds + @source.sources.each_value.grep(Stream).map(&:past_seconds).max.to_f
+        end
+
         # A transform's input stream, skipping the transform itself (it
         # shows as this stream's name), except for transforms that follow
         # the timeline (Transform::Timeline), which a Session must find.
@@ -561,11 +588,40 @@ module MB
 
         private
 
+        # At the first read after #take_over: the note-offs and note-ons that
+        # take the notes +held+ to those this stream has in progress at +from+.
+        def notes_taken_over(from)
+          held, = @take_over
+          @take_over = nil
+          seconds = past_seconds
+          left = held.dup
+          now = {}
+          past(from, seconds).each { |e|
+            key = [e.channel, e.note]
+            if e.note_on? then (now[key] ||= []) << e
+            elsif e.type == :note_off && (list = now[key])
+              list.shift
+              now.delete(key) if list.empty?
+            end
+          }
+          starts = now.flat_map { |key, list|
+            n = MB::M.min(left[key] || 0, list.length)
+            left[key] -= n if n > 0
+            list.drop(n).map { |e| e.at(from) }
+          }
+          left.flat_map { |(channel, note), n| Array.new(n) { Event.note_off(note, channel: channel, time: from) } } + starts
+        end
+
         # Reads the source up to +to+ seconds.
         def fill(to)
           return if to.equal?(@read_to) || to <= @read_to
 
           from = @read_to
+          if @take_over
+            @handed = notes_taken_over(from)
+            @log.concat(@handed)
+            call_spies(@handed, from) if @spies
+          end
           events = @source.read(from, to)
           @read_to = to
           widen_params_window if @params && @source.respond_to?(:stamp_quantum)

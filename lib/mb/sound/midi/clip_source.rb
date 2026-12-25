@@ -134,6 +134,7 @@ module MB
           @line_root = nil
           @stands_for = nil
           @lands_at = nil # (see #lands)
+          @past = nil # (see #past)
           @choke_swap = nil # (see #ring_out)
           @carried_sounding = nil
           @content_from = nil # (see #chase_at_position)
@@ -717,6 +718,51 @@ module MB
         end
         private :shifted
 
+        # What this source would have sent before stream time +time+, where a
+        # rebuild lands: the notes in progress and those of the last +seconds+
+        # (Stream#take_over).  Its first read goes on from there; who reads it
+        # sees to the notes that sound.
+        def past(time, seconds)
+          @past ||= begin
+            @carried_moved = false
+            @key_chains = nil
+            events = @ring_clip ? [] : past_events(time, seconds)
+            sounding = events.each_with_object({}) { |e, by|
+              key = [e.channel, e.note]
+              n = (by[key] || 0) + (e.note_on? ? 1 : -1)
+              n > 0 ? by[key] = n : by.delete(key)
+            }
+            @carried_sounding = sounding.dup
+            @port ? @port.past(events, sounding, time) : events
+          end
+        end
+
+        # (see #past)
+        def past_events(time, seconds)
+          wnps = clip_wnps
+          pos = clip_position
+          at = ->(x) { time - Sequence::TempoMap.seconds_for(pos - x, wnps) }
+          fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
+          keyed = @follow_key && clip_written_key
+          on = ->(e, x) {
+            note = keyed ? key_note_on(e.value, @clock ? key_position_now : x + @origin) : e.value
+            Event.note_on(note, e.velocity, channel: @channel, time: at.(x), pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(e.length))
+          }
+          if @clip.steered?
+            return steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills) }.sort_by { |_, _, x| x }.map { |e, _, x| on.(e, x) }
+          end
+
+          back = Sequence::TempoMap.whole_notes_for(Rational(seconds), wnps)
+          back = MB::M.min(back, pos + @origin - timeline_launch) if timeline_launch && !@clock
+          from = MB::M.max(pos - MB::M.max(back, 0), 0)
+          list = @clip.sounding_at(from, fills: fills).sort_by { |_, _, x| x }.map { |e, _, x| on.(e, x) }
+          @clip.edges(from, pos, fills: fills).each { |x, type, e, _|
+            list << (type == :on ? on.(e, x) : Event.note_off(key_note_off(e.value), channel: @channel, time: at.(x)))
+          }
+          list
+        end
+        private :past_events
+
         # Starts with the clip source +old+, which sleeps, would play next
         # (a rebuild of a muted player carries nothing else: Session#add_now).
         def play_clip_of(old)
@@ -762,7 +808,7 @@ module MB
           end
           super(events)
         end
-        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :lands, :stands_for, :line_root
+        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :past, :lands, :stands_for, :line_root
 
         def seek_to(time)
           set_clip_position(transport.whole_notes_of(time))

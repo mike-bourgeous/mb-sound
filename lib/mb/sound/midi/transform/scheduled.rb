@@ -88,7 +88,19 @@ module MB
             @queue.length
           end
 
+          # See Transform#past_seconds.
+          def past_seconds
+            tail_seconds
+          end
+
           private
+
+          def past_output(events, time)
+            process(events, events.first.time, time)
+            out = []
+            flush(time, out)
+            out
+          end
 
           # How long after the input's last event this transform may still
           # send events (seconds), for #music_end.  Override.
@@ -107,7 +119,7 @@ module MB
           # Unlike stateless transforms, this runs every read (queued events
           # come due without input).
           def read_events(from, to)
-            events = @input.events(from, to)
+            events = input_events(from, to)
             out = []
 
             if @parent.generation != @seen_generation

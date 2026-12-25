@@ -876,6 +876,18 @@ module MB
             @hub.closed?
           end
 
+          # Goes on for +old+, which read the same input: its keys down end here.
+          def go_on_for(old)
+            @down = old.instance_variable_get(:@down).dup
+            @sounding = old.instance_variable_get(:@sounding)&.dup
+          end
+
+          # The keys that are down, as notes that began long before stream time
+          # +time+ (MIDI::ClipSource#past).
+          def past(time, _seconds)
+            (@sounding || {}).flat_map { |(ch, n), count| Array.new(count) { MIDI::Event.note_on(n, 1.0, channel: ch, time: time - Hands::Port::KEYS_BEFORE) } }
+          end
+
           # The source of the input being read (e.g. a MIDI::LiveSource),
           # or nil.
           def live_source
