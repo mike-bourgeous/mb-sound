@@ -72,12 +72,13 @@ module MB
 
       # For a node that tells touching notes from overlapping ones by its
       # NoteStack (@stack; see MIDI::Touching): it reads the end of a held
-      # note before a note that starts on the same sample.
+      # note before a note that starts on the same sample.  Not from live input:
+      # there the order is what the hands did.
       module Touches
         private
 
         def items(events, chase, from, rate, count)
-          return super if events.length < 2
+          return super if events.length < 2 || @stream.realtime_input?
           super(MIDI::Touching.ends_first(events, @stack.method(:count)) { |e| offset(e.time, from, rate, count) }, chase, from, rate, count)
         end
 

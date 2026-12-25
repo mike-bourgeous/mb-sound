@@ -1769,7 +1769,6 @@ module MB
         @idle_buf
       end
 
-      # Forgets the cached kernel arguments after a parameter change.
       # Sets #legato's mode (without its #changed!).
       def legato=(mode)
         @legato = MIDI::Touching.legato(mode, 'Envelope legato: is false (every note strikes), true (notes that overlap the last go on from it), or :touching (those that touch it too)')
@@ -1781,6 +1780,7 @@ module MB
         !!@legato
       end
 
+      # Forgets the cached kernel arguments after a parameter change.
       def changed!
         @args = nil
         Plan.changed(self) # plans read constants when they compile

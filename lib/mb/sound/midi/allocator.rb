@@ -681,7 +681,7 @@ module MB
           events = @input.events(@read_to, to)
           @read_to = to
           events = merge_injected(events, to) if @injected
-          events = Touching.ends_first(events, method(:mono_held), &:time) if @mono && events.length > 1
+          events = Touching.ends_first(events, method(:mono_held), &:time) if @mono && events.length > 1 && !@stream.realtime_input?
 
           gen = @stream.generation
           if @resumes && gen != @resume_generation

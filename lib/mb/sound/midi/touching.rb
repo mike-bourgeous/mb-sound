@@ -11,7 +11,8 @@ module MB
       # marked MIDI::Event#legato? (a mono Synth's lane marks its
       # takeovers).  It touches the last when it starts on the sample the
       # last one ends on, whichever event comes first: notes written end to
-      # end.
+      # end.  Live input is read in the order it came, so a key that goes
+      # down before the last comes up overlaps it, however short.
       module Touching
         # The values of a +legato:+ setting: no note plays on, those that
         # overlap the last, and those that overlap or touch it.

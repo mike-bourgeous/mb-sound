@@ -771,7 +771,7 @@ module MB
               name, value = args
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
-              if @old_legato && kwargs[:range] == [false, true] && old_legato_path?(name)
+              if @old_legato && kwargs[:range] == [false, true] && Loader.old_legato_path?(name)
                 value = :touching if value == true
                 kwargs = kwargs.merge(range: MIDI::Touching::MODES)
                 kwargs[:written] = :touching if kwargs[:written] == true
@@ -1553,7 +1553,7 @@ module MB
             args, kwargs = call_args(st, scope)
             name = @old_tempo && st.name == :bpm ? :tempo : st.name # (format 9: a scene's tempo is a change)
             check_limits(st, MB::Sound, name, args, kwargs)
-            args = [args[0], :touching] if @old_legato && name == :turn && args[1] == true && old_legato_path?(args[0])
+            args = [args[0], :touching] if @old_legato && name == :turn && args[1] == true && Loader.old_legato_path?(args[0])
             # (a set before format 37: a scene block's paths by the old rule
             # too, against the build at its launch; review 2 of K40, finding 10)
             if @old_routes || @old_words
@@ -2022,14 +2022,14 @@ module MB
         def old_legato_with(settings, at = nil)
           settings.to_h { |k, v|
             path = at ? "#{at}/#{k}" : k.to_s
-            [k, v.is_a?(Hash) ? old_legato_with(v, path) : v == true && old_legato_path?(path) ? :touching : v]
+            [k, v.is_a?(Hash) ? old_legato_with(v, path) : v == true && Loader.old_legato_path?(path) ? :touching : v]
           }
         end
 
         # Whether knob path +path+ is an envelope's legato: not a glide's,
         # whose true was always the overlapping notes, nor a synth's.
-        def old_legato_path?(path) = path.to_s.match?(%r{/legato\z}) && !path.to_s.match?(%r{(\A|/)(glide|synth)(\[\d+\])?/legato\z})
-        ENV_CALLS = %i[env amp_env fm_env filter_env adsr].freeze
+        def self.old_legato_path?(path) = path.to_s.match?(%r{/legato\z}) && !path.to_s.match?(%r{(\A|/)(glide|synth)(\[\d+\])?/legato\z})
+        ENV_CALLS = %i[env amp_env fm_env filter_env filt_env adsr].freeze
 
         # Arguments for call +name+ of +receiver+ where a set saved before
         # filter-type-save-1 (2026-12-23) printed them wrong: a number of the

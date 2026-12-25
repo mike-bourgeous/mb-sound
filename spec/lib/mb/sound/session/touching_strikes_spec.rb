@@ -67,6 +67,29 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
     end
   end
 
+  # (the strike rule is a setting of the line, never carried from the old one:
+  # `fm_env` for `env.legato` went silent for good)
+  it 'goes by the new line when a playing one is typed again' do
+    over = LINE.sub('.loop', '.legato(1.1).loop')
+    env = 'env(0.001, 0.05, 0, 0.01)'
+    line = ->(voice) { "track(:x, #{over}) { |c| c.synth(voices: 1) { |v| v.hz.saw#{voice} } }" }
+    {
+      [" * v.#{env}.legato", " * v.fm_#{env}"] => true, [" * v.#{env}", " * v.fm_#{env}.legato"] => false,
+      [" * v.#{env}.legato(:touching)", " * v.fm_#{env}.legato"] => false,
+      [" * v.#{env}.legato", ".lp4(v.#{env} * 2000 + 200) * v.#{env}.legato"] => false,
+    }.each do |(old, new), strikes|
+      s = session
+      run(s, "#{line.(old)}; bg :x")
+      levels(s, 5)
+      run(s, line.(new))
+      levels(s, 5)
+      l = levels(s, 4)
+      strikes ? (expect(l.min).to be > -40, "#{old} to #{new}: #{l}") : (expect(l.max).to be < -100, "#{old} to #{new}: #{l}")
+      envs = s.instance_variable_get(:@players).values.flat_map { |pl| pl.input.nodes.flat_map(&:graph) }.uniq.grep(MB::Sound::Notes::NoteEnvelope)
+      envs.each { |e| expect(e.instance_variable_get(:@strikes).legato).to eq(e.legato_mode == true) }
+    end
+  end
+
   describe 'what was saved before' do
     let(:first) { io::FORMATS.key(:touching_strikes) }
     let(:patch) { "synth(midi, voices: 1) { |v| v.hz.saw.lp4(2 ** v.acid_env(decay: 0.3) * 300) * v.env(0.001, 0.05, 0.0, 0.01).legato }\n" }
@@ -123,7 +146,10 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
       expect(up.('x = v.env(0, 1, 0, 1).legato * 2')).to eq('x = v.env(0, 1, 0, 1).legato(:touching) * 2')
       expect(up.('v.env.legato()')).to eq('v.env.legato(:touching)')
       expect(up.('v.acid_env(decay: 2) * 3')).to eq('v.acid_env(decay: 2).legato(:touching) * 3')
-      expect(up.('v.env(0, 1, legato: true)')).to eq('v.env(0, 1, legato: true).legato(:touching)')
+      expect(up.('v.env(0, 1, legato: true)')).to eq('v.env(0, 1, legato: :touching)')
+      expect(up.('v.filt_env legato: true')).to eq('v.filt_env legato: :touching')
+      expect(up.('v.env.legato(true) * 2')).to eq('v.env.legato(:touching) * 2')
+      expect(up.('L.inst.sync_lead.with(glide: { legato: true }, env: { legato: true })')).to eq('L.inst.sync_lead.with(glide: { legato: true }, env: { legato: :touching })')
       same = 'clip :a, seq(C3).n8.legato(0.5); v.hz.glide(1, legato: true); v.trigger(legato: true); v.env.legato(false)'
       expect(up.(same)).to eq(same)
       expect(f.upgrade("library 9\nv.env.legato\n", 9)).to include('v.env.legato' "\n")

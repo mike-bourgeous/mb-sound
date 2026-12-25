@@ -123,6 +123,37 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
     end
   end
 
+  # (`MIDI_TIMING=asap` gives every message of one read the same time)
+  it 'takes live input in the order it came' do
+    live = Class.new(MIDIListSource) { def realtime_input? = true }
+    { touch: true, touch_on_first: false }.each do |name, strike|
+      notes = -> { MB::Sound::Notes.new(live.new([*lines[name], ev.cc(99, 0, time: 1000r)])) }
+      expect(strikes?(notes.()) { |v| v.env(0, 0.02, 0, 0.001, gm: false).legato }).to eq(strike), name.to_s
+      expect(strikes?(notes.()) { |v| MB::Sound.synth(v, voices: 1) { |n| n.env(0, 0.02, 0, 0.001, gm: false).legato } }).to eq(strike), "#{name}, mono"
+    end
+  end
+
+  # (its end came first, and was dropped: it sounded until the loop came
+  # round.  A MIDI file with a doubled note has one, beside the real note)
+  it 'ends a note of no length after it starts, and not the note beside it' do
+    m = MB::Sound
+    held = ->(rows, **o) {
+      n = m.events(*rows, length: 1r, loop: true).notes
+      x = SpecBuffers.join(120.times.map { n.gate.sample(800).dup })
+      [1000, 20_000, 30_000, 96_000 - 1].map { |i| x[i] }
+    }
+    expect(held.([[0r, 0r, 57, 0.8]])).to eq([0, 0, 0, 0])
+    expect(held.([[0r, 0r, 57, 0.8], [0r, 1/4r, 57, 0.8]])).to eq([1, 1, 0, 0])
+    expect(held.([[0r, 1/4r, 57, 0.8], [0r, 0r, 57, 0.8]])).to eq([1, 1, 0, 0])
+    expect(held.([[0r, 1/4r, 57, 0.8], [1/4r, 0r, 57, 0.8]])).to eq([1, 1, 0, 0])
+
+    # (a full pluck, then silence)
+    e = m.synth(m.events([0r, 0r, 57, 0.8], length: 1r), voices: 1) { |v| v.env(0, 0.02, 0.5, 0.01, gm: false) }
+    x = SpecBuffers.join(4.times.map { e.sample(800).dup })
+    expect(x[100]).to be > 0.3
+    expect(x[2400]).to eq(0)
+  end
+
   it 'refuses another word by name' do
     v = notes_for(ev.note_on(60))
     expect { v.env.legato(:touch) }.to raise_error(ArgumentError, /Envelope legato.*:touching/)

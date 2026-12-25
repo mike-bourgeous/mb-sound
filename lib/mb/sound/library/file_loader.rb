@@ -100,9 +100,7 @@ module MB
                   inserts << [n.closing_loc ? n.closing_loc.start_offset : n.arguments.location.end_offset, ", #{k}: #{v.inspect}"] unless keyword?(kw, k.to_s)
                 end
               end
-              if version < 9 && (at = old_legato_call(n, args, kw))
-                inserts << at
-              end
+              inserts.concat(old_legato_calls(n, args, kw)) if version < 9
             end
             stack.concat(n.compact_child_nodes)
           end
@@ -111,7 +109,7 @@ module MB
           out = text.b
           # (inserts at one place keep the order they were found in: ends:
           # before dc:, as instruments print them)
-          inserts.each_with_index.sort_by { |(at, _), i| [-at, -i] }.each { |(at, s), _| out.insert(at, s) }
+          inserts.each_with_index.sort_by { |(at, _), i| [-at, -i] }.each { |(at, s, cut), _| out[at, cut || 0] = s.b }
           out.force_encoding(text.encoding)
           # (never a file that no longer loads in place of one that did)
           raise ArgumentError, "couldn't bring library format #{version} text to format #{Library::FORMAT}: #{Prism.parse(out).errors.first&.message}" if Prism.parse(out).failure?
@@ -142,21 +140,36 @@ module MB
           n.receiver.nil? && %i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?)
         end
 
-        # Where Prism call +n+ makes an envelope legato by the rule before
-        # format 9 (GraphIO::Loader#old_legato_arguments), [the offset, the text to
-        # insert there] that keeps it, else nil.  (A clip's `legato` takes a
-        # number.)
-        def self.old_legato_call(n, args, kw)
-          return nil if n.receiver.nil?
-          if n.name == :legato && args.empty?
-            n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)']
-          elsif n.name == :legato && args.length == 1 && args[0].is_a?(Prism::TrueNode)
-            [n.location.end_offset, '.legato(:touching)']
-          elsif n.name == :acid_env || (GraphIO::Loader::ENV_CALLS.include?(n.name) && kw&.elements&.any? { |e| e.respond_to?(:key) && e.key.slice == 'legato:' && e.value.is_a?(Prism::TrueNode) })
-            [n.location.end_offset, '.legato(:touching)']
+        # What keeps Prism call +n+'s envelopes legato by the rule before
+        # format 9 (GraphIO::Loader#old_legato_arguments): [the offset, the
+        # text to put there, how many bytes it takes the place of] each.  (A
+        # clip's `legato` takes a number.)
+        def self.old_legato_calls(n, args, kw)
+          if n.name == :legato && n.receiver
+            return [n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)']] if args.empty?
+            return args.length == 1 && args[0].is_a?(Prism::TrueNode) ? [in_place(args[0])] : []
           end
+          return [[n.location.end_offset, '.legato(:touching)']] if n.name == :acid_env
+          return old_legato_settings(kw, nil) if n.name == :with
+          return [] unless GraphIO::Loader::ENV_CALLS.include?(n.name) && kw
+
+          kw.elements.filter_map { |e| in_place(e.value) if e.respond_to?(:key) && e.key.slice == 'legato:' && e.value.is_a?(Prism::TrueNode) }
         end
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_call
+
+        # The same for a library sound's `with` settings (+hash+, at knob path
+        # +at+).
+        def self.old_legato_settings(hash, at)
+          return [] unless hash
+          hash.elements.flat_map { |e|
+            next [] unless e.respond_to?(:key) && e.key.respond_to?(:unescaped)
+            path = [at, e.key.unescaped].compact.join('/')
+            next old_legato_settings(e.value, path) if e.value.is_a?(Prism::HashNode)
+            e.value.is_a?(Prism::TrueNode) && GraphIO::Loader.old_legato_path?(path) ? [in_place(e.value)] : []
+          }
+        end
+
+        def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :in_place
 
         # The entries of the library file at +path+ on +shelf+ (an Array);
         # its `pin` lines (Library::Pins) are added to +pins+ if given.
