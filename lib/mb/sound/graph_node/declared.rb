@@ -145,6 +145,22 @@ module MB
             @declaration.respond_to?(:call) && @declaration.arity.positive?
           end
 
+          # What the declaration says for +node+, before a Param is made of it
+          # (nil unless it depends on the node): two nodes whose answers are
+          # .alike? have the same range, unit, and choices.
+          def said_for(node)
+            return nil unless per_node?
+            @declaration.arity == 2 ? @declaration.call(node, @index) : @declaration.call(node)
+          end
+
+          # See #said_for.
+          def self.alike?(a, b)
+            return a == b unless a.is_a?(MB::Sound::Param::Ranged) && b.is_a?(MB::Sound::Param::Ranged)
+            r = a.range
+            s = b.range
+            r == s && r.begin.instance_of?(s.begin.class) && r.end.instance_of?(s.end.class) && a.default == b.default
+          end
+
           private def build(d)
             return d if d.is_a?(MB::Sound::Param)
             if d.is_a?(Array)

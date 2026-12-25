@@ -784,13 +784,14 @@ module MB
           return if list.none? { |n| n.is_a?(GraphNode::Knob) && n.equal?(k) }
 
           inside = in_voices(list)
+          finder = GraphNode::Knob::SharedPlace.finder(list, inside)
           GraphNode::Knob::MemberCable.places(list.reject { |n| inside.key?(n) }) do |node, at, v|
             next unless reads_knob?(v, k)
             # (another sound's: it hears the knob, not its cables)
             r = GraphNode.climb_tee_tree(v)
             next if k.sound && r.is_a?(GraphNode::Knob::Reader) && r.by_name?
 
-            place = GraphNode::Knob::SharedPlace.at(node, list, inside) or next
+            place = finder.at(node) or next
             yield [node, at, place.stream, place.rate, place]
           end
         end
@@ -799,13 +800,17 @@ module MB
         # The nodes of +list+ that are in a voice of a synth or a drum kit
         # ({ node => true }), without those that several voices read (`cut =
         # knob(:cut) * 2` written before the synth): they are no voice's own.
-        def in_voices(list)
+        # The lanes of the Synths +built+ are as they were just prepared, so
+        # their lists are at hand (Synth#lane_graphs).
+        def in_voices(list, built: nil)
           found = {}.compare_by_identity
           shared = {}.compare_by_identity
           list.each do |n|
             case n
             when MB::Sound::Synth
-              graph_nodes(n.lane_output_nodes.flatten).each { |x| found[x] = true } # (as they are now, cables and all)
+              if built&.any? { |s| s.equal?(n) } then n.lane_graphs.each { |g| g.each { |x| found[x] = true } }
+              else graph_nodes(n.lane_output_nodes.flatten).each { |x| found[x] = true } # (as they are now, cables and all)
+              end
               shared.merge!(between_voices(n))
             when MB::Sound::Drums::Voice then GraphNode.graph(n).each { |x| found[x] = true }
             end

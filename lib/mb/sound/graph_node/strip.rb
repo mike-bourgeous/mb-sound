@@ -124,7 +124,10 @@ module MB
           w, b = strip.handed_over
           s = new(w, offset: c, offset_at: w.length, sample_rate: strip.sample_rate, branches: b)
           names = { offset: [:offset, 1.0] }
-          w.length.times { |i| names[:"level[#{i}]"] = [:"level[#{i}]", 1.0] }
+          w.length.times { |i|
+            n = level_name(i)
+            names[n] = [n, 1.0]
+          }
           strip.folded_into = s
           Strip.twin_levels(strip, s, w.length)
           strip.folded_names = names
@@ -179,7 +182,7 @@ module MB
         # #twin_of).
         def self.twin_levels(a, b, count)
           count.times do |i|
-            n = :"level[#{i}]"
+            n = level_name(i)
             a.twin!(n, b, n)
             b.twin!(n, a, n)
           end
@@ -187,6 +190,25 @@ module MB
 
         def twin!(name, strip, other)
           (@twins ||= {})[name] = [strip, other]
+        end
+
+        # The names and declarations of wires' levels by number, filled as
+        # asked for: every strip has them, and a sum of twelve wires makes
+        # eleven strips on the way.
+        LEVEL_NAMES = []
+        LEVEL_DECLARATIONS = []
+        private_constant :LEVEL_NAMES, :LEVEL_DECLARATIONS
+
+        # The parameter that is wire +i+'s level (:"level[0]").
+        def self.level_name(i) = LEVEL_NAMES[i] ||= :"level[#{i}]"
+
+        # The Declaration of wire +i+'s level.
+        def self.level_declaration(i)
+          LEVEL_DECLARATIONS[i] ||= Declared::Declaration.new(
+            name: level_name(i), declaration: ->(node) { l = node.levels[i]; l = l.is_a?(Numeric) ? l : 1.0; ([l.abs * 2, 2.0].max * (l < 0 ? -1 : 0)..[l.abs * 2, 2.0].max).at(l) },
+            kind: :param, tier: :live, role: :level, off: 0.0, place: level_name(i), description: "Wire #{i + 1}'s level",
+            reader: -> { @levels[i] }, writer: ->(node) { set_level_node(i, node) }
+          )
         end
 
         # Declared parameters, one per wire plus the offset (see
@@ -205,14 +227,7 @@ module MB
               reader: -> { offset }, writer: ->(node) { set_offset_node(node) }
             )
           end
-          n.times do |i|
-            name = :"level[#{i}]"
-            h[name] = Declared::Declaration.new(
-              name: name, declaration: ->(node) { l = node.levels[i]; l = l.is_a?(Numeric) ? l : 1.0; ([l.abs * 2, 2.0].max * (l < 0 ? -1 : 0)..[l.abs * 2, 2.0].max).at(l) },
-              kind: :param, tier: :live, role: :level, off: 0.0, place: name, description: "Wire #{i + 1}'s level",
-              reader: -> { @levels[i] }, writer: ->(node) { set_level_node(i, node) }
-            )
-          end
+          n.times { |i| h[Strip.level_name(i)] = Strip.level_declaration(i) }
           @declared = h
         end
 

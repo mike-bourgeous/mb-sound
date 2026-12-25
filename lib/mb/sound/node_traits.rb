@@ -258,7 +258,11 @@ module MB
         # pairs for .catch_up (see NodeTraits' +random+ trait), and those that
         # only hear that they slept (+slept+).
         def catching_up(nodes)
-          nodes.flat_map { |n| t = of(n); [t.catch_up, t.slept].compact.map { |m| [n, m].freeze } }.freeze
+          nodes.each_with_object([]) { |n, pairs|
+            t = of(n)
+            pairs << [n, t.catch_up].freeze if t.catch_up
+            pairs << [n, t.slept].freeze if t.slept
+          }.freeze
         end
 
         # Moves the random streams of the +pairs+ from .catching_up on by

@@ -253,8 +253,11 @@ module MB
           fresh_limits!
           scope = Scope.new
           result = nil
-          GraphNode::Mixer.with_ring(@old_ring ? :first : GraphNode::Mixer.ring_mode) {
-            body.each { |s| result = eval_node(s, scope) }
+          # (every branch made is made here: Internal.one_trace)
+          Internal.one_trace {
+            GraphNode::Mixer.with_ring(@old_ring ? :first : GraphNode::Mixer.ring_mode) {
+              body.each { |s| result = eval_node(s, scope) }
+            }
           }
           unless GraphNode::Recipe.graph_object?(result) || result.is_a?(MB::Sound::Synth) || graph_array?(result)
             raise error(body.last, "the document's last line must be a graph (got #{describe(result)})")

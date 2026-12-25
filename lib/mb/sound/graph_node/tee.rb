@@ -303,7 +303,11 @@ module MB
           # A #replay value standing for a read that returned nil.
           ENDED = Object.new.freeze
 
-          def_delegators :@tee, :reset, :original_source
+          def_delegators :@tee, :reset
+
+          # (every walk of a graph asks: a delegator makes a list of its arguments)
+          def original_source = @tee.original_source
+
           def_delegators :@reader, :count, :length
 
           attr_reader :sources
