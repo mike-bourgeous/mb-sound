@@ -316,6 +316,44 @@ RSpec.describe(MB::Sound::Session::TransportPause, :aggregate_failures) do
     end
   end
 
+  # (the maintainer, 2026-12-24: "x.flac is silent?": with the transport
+  # paused, `play 'x.flac'` said "Playing" and waited for the bar after the
+  # pause, and so did `bg`)
+  describe 'a sound played for a listen while paused' do
+    let(:session) { MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 2, sleep: false, buffer_size: 800), transport: transport, buffer_size: 800, realtime: false, raise_errors: true) }
+    let(:file) { 'spec/test_data/arp_a7.flac' }
+
+    def within(&block) = MB::Sound::Session.with_context(session: session, &block)
+    def paused! = (env_track; set.scene(:one, a: c3); set.go(:one, on: :now); run(24000); session.pause_transport; run(9600))
+
+    [false, true].each do |warm|
+      it "plays a file by audition and as :play through the pause, to its end (warm-up #{warm ? 'on' : 'off'})" do
+        paused!
+        session.warm_changes = warm
+        [-> { MB::Sound.audition(file) }, -> { MB::Sound.bg(:play, file, on: :now) }].each do |play|
+          r = within(&play)
+          expect(r.to_s).not_to include('paused')
+          expect(rms(run(24000))).to be > 0.01
+          run((MB::Sound::Sample[file].seconds.to_f * 48000).ceil)
+          expect(session.players.keys & %i[audition play]).to eq([])
+        end
+        expect(transport.position).to eq(1/4r)
+      end
+    end
+
+    it 'says that a phrase, and a player made with bg, wait for the transport' do
+      paused!
+      r = within { MB::Sound.audition(MB::Sound::L.inst.fm_bass) }
+      expect(r.to_s).to include('paused: it starts when you play on (start); audition off stops it')
+      expect(within { MB::Sound.bg(:drone, 220.hz.sine) }.to_s).to match(/lands 2:1 \(queued\); paused: it starts when you play on/)
+      expect(rms(run(24000))).to eq(0)
+      expect(session.journal.entries.map { |e| e.to_s }.grep(/paused/)).to eq([]) # (the journal keeps its own)
+      session.play_on
+      expect(rms(run(24000))).to be > 0.01
+      expect(within { MB::Sound.bg(:after, 220.hz.sine) }.to_s).not_to include('paused')
+    end
+  end
+
   describe 'the console commands on a realtime Session' do
     let(:rt) { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: :virtual, buffer_size: 256), channels: 1, master_gain: 1, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120)) }
 

@@ -54,7 +54,8 @@ module MB
         Started = Data.define(:path, :what, :where, :change) do
           def to_s
             where_text = where == :cue ? 'on CUE' : "on MAIN at #{Audition::MAIN_GAIN.decibels.round} dB (no CUE on this output)"
-            "audition #{path}: #{what}, #{where_text}; audition off stops it"
+            note = change.data[:shown_note] if change.respond_to?(:data) && change.data.is_a?(Hash)
+            "audition #{path}: #{what}, #{where_text}#{"; #{note}" if note}; audition off stops it"
           end
 
           include MB::Sound::OneLinePrint # (pp prints the inspect below: Pry results in one line)

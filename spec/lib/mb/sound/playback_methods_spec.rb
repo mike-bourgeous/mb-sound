@@ -31,6 +31,24 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       MB::Sound.rewind
     end
 
+    # (the maintainer, 2026-12-24: it said "Playing" and waited)
+    it 'plays a file while the transport is paused, and says so where a sound waits for it' do
+      MB::Sound.bg(:drone, 100.hz.sine.at(0.01), fade: 0)
+      MB::Sound::Internal.wait_audio(MB::Sound::Session.current, 0.1)
+      MB::Sound.pause
+      expect { MB::Sound.play('spec/test_data/arp_a7.flac', plot: false) }.to output(satisfy { |s| s.include?('Playing') && !s.include?('paused') }).to_stderr
+      expect(out.written.flat_map { |d| d.map { |c| c.abs.max } }.max).to be > 0.1
+      expect(MB::Sound::Session.current.transport_paused?).to eq(true)
+
+      player = Thread.new { MB::Sound.play(MB::Sound.seq(MB::Sound::C4).n16, plot: false) }
+      expect {
+        wait_until! { MB::Sound.players.key?(:play) }
+        MB::Sound.start
+        player.join(20)
+      }.to output(/The transport is paused: it starts when you play on \(start\); Ctrl-C gives it up/).to_stderr
+      expect(player.alive?).to eq(false)
+    end
+
     # Plays +sound+ quietly without plotting; returns the seconds it took.
     def play_quietly(sound, **options)
       t = MB::U.clock_now
