@@ -245,7 +245,7 @@ module MB
             synth ||= nodes.find { |n| n.is_a?(Drums::Kit) && n.copier }&.then { |k| PatchRender::KitCopy.new(k) }
             live = nodes.each_with_object({}) { |n, h| h[n.__id__] = true }
             if synth.is_a?(Synth)
-              synth.instance_variable_get(:@lane_graphs)&.each { |g| g.each { |n| live[n.__id__] = true } }
+              synth.voice_list.each { |v| v.graph&.each { |n| live[n.__id__] = true } }
             end
             walk = @render_walk = { name: name, roots: roots, synth: synth, live: live.freeze }
           end

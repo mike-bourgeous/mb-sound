@@ -395,7 +395,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
           k = s.knob_named(:"lead/amp_env/decay")
           expect(k.cables).to be_empty
           expect(s.knob_named(:"lead/amp_env/decay/velocity.amount").instance_variable_get(:@state_mirrors) || []).to be_empty
-          expect(s.container_track(:lead).synths.flat_map { |y| (y.instance_variable_get(:@followers) || []).compact.flatten }).to be_empty
+          expect(s.container_track(:lead).synths.flat_map { |y| y.voice_list.filter_map(&:followers).flatten }).to be_empty
         end
         run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice) } } if i == 80
         s.process_buffer[0].dup

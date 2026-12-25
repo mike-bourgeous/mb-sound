@@ -279,11 +279,11 @@ RSpec.describe('Plan: Notes nodes and envelopes') do
       # whole are never skipped; see Synth#lane_fusable?)
       s = MB::Sound::Synth.new(dense, voices: 3) { |v| (v.hz.saw * v.amp_env(0.005, 0.05, 0.3, 0.05)).proc { |x| x } }
       expect(s.skippable_lanes).not_to be_empty
-      plans = s.instance_variable_get(:@plans)
+      plans = s.plans
       200.times { s.sample(256) }
       excluded = plans.compact.flat_map { |i| i.excluded.keys }
       expect(excluded).to be_empty
-      expect(s.skipped_lanes.length + s.instance_variable_get(:@skipping).count(true)).to be > 0
+      expect(s.skipped_lanes.length + s.voice_list.count(&:skipping)).to be > 0
     end
 
     # omnibus12 (protos-1's finding): planned key-synced voices differed

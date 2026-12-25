@@ -110,6 +110,12 @@ module MB
         reset(from)
       end
 
+      # (a copy has its own scratch Array)
+      def initialize_copy(_other)
+        super
+        @range = nil
+      end
+
       # Sets the window (frames).
       attr_writer :window
 

@@ -366,15 +366,21 @@ module MB
           end
         end
 
-        # Allocation state of one lane (internal; see Lane#state).
+        # One lane as the allocator has it: the Lane, the LaneSource its
+        # events go to, and its allocation state (internal; see Lane#state).
         class LaneState
-          attr_accessor :index, :state, :channel, :note, :velocity, :slots,
+          attr_reader :lane, :source, :index
+          attr_accessor :state, :channel, :note, :velocity, :slots,
             :on_seq, :off_seq, :free_seq, :choke_end, :last_time
 
-          def initialize(index)
-            @index = index
+          def initialize(lane)
+            @lane = lane
+            @source = lane.source
+            @index = lane.index
             @state = :free
+            @channel = @note = @velocity = nil
             @slots = []
+            @on_seq = @off_seq = @choke_end = nil
             @free_seq = -1
             @last_time = nil
           end
@@ -554,9 +560,8 @@ module MB
           @read_to = @position
 
           lane_count = voices + spares + @reserve
-          @voice_states = Array.new(lane_count) { |idx| LaneState.new(idx) }
           @lanes = Array.new(lane_count) { |idx| Lane.new(self, idx) }
-          @lane_sources = @lanes.map(&:source)
+          @voice_states = @lanes.map { |lane| LaneState.new(lane) }
 
           @held = {}
           @seq = 0
@@ -735,11 +740,11 @@ module MB
         # Sends +event+ to lane +voice+.
         def send_to(voice, event)
           voice.last_time = event.time if NOTE_TYPES.include?(event.type)
-          @lane_sources[voice.index].push(event)
+          voice.source.push(event)
         end
 
         def broadcast(event)
-          @lane_sources.each do |s| s.push(event) end
+          @voice_states.each do |v| v.source.push(event) end
         end
 
         def next_seq
@@ -928,8 +933,8 @@ module MB
         # True if note-on +e+ is at least as loud as lane +voice+ is now
         # (see :louder in the class description).
         def louder?(voice, e)
-          lane = @lanes[voice.index]
-          caught_up = voice.last_time.nil? || voice.last_time < @lane_sources[voice.index].position
+          lane = voice.lane
+          caught_up = voice.last_time.nil? || voice.last_time < voice.source.position
 
           if caught_up && lane.louder_check
             !!lane.louder_check.call(e.velocity)
@@ -1042,9 +1047,9 @@ module MB
         # Asks lane +voice+'s idle check, only if the lane has read every
         # note event sent to it.
         def idle?(voice)
-          lane = @lanes[voice.index]
+          lane = voice.lane
           return false unless lane.idle_check
-          pos = lane.idle_position&.call || @lane_sources[voice.index].position
+          pos = lane.idle_position&.call || voice.source.position
           return false if voice.last_time && voice.last_time >= pos
           lane.idle? == true
         end
@@ -1113,7 +1118,7 @@ module MB
 
         # A sort key for the :quietest policy.
         def quietness(voice)
-          check = @lanes[voice.index].level_check
+          check = voice.lane.level_check
           return [0, check.call.to_f] if check
           [voice.state == :released ? 0 : 1, voice.velocity || 0]
         end
