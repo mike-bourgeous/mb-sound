@@ -96,4 +96,66 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     expect(s.arrangement.tracks.keys).to eq([:y])
     expect(s.arrangement.start_tracks).to eq([:y])
   end
+
+  plain = 'track(:x, seq(A2).n1.loop%s) { |c| c.synth { |v| v.hz.saw * v.amp_env } * 0.2 }'
+
+  [[], ['bg :x']].each do |start|
+    it "takes back a send, and trigger: true, with their line (#{start.empty? ? 'not playing' : 'playing'})" do
+      s = session
+      type(s, 'bus(:verb) { |b| b * 0.5 }', 0)
+      type(s, format(plain, ''), 0)
+      start.each { |l| type(s, l) }
+      # (where the routes print none, nothing was routed yet)
+      seen = [{ to: :master, send: {} }]
+      [', send: { verb: -6.db }', ', trigger: true', ''].each { |o| type(s, format(plain, o)); seen << s.routes[:x] }
+      expect(seen[1]).to eq({ to: :master, send: { verb: -6.db.to_f } })
+      expect(seen[2]).to eq({ to: nil, trigger: true })
+      2.times do
+        [2, 1, 0].each { |i| type(s, 'undo'); expect(s.routes[:x]).to eq(seen[i]), "undo to #{i}: #{s.routes[:x]}" }
+        [1, 2, 3].each { |i| type(s, 'redo!'); expect(s.routes[:x]).to eq(seen[i]), "redo to #{i}: #{s.routes[:x]}" }
+      end
+    end
+  end
+
+  it 'refuses a turn to what gets silence, a track or bus nobody else hears' do
+    MB::Sound.live = true
+    s = session
+    type(s, 'track(:k, seq(C2, R).n4.loop) { |c| c.synth { |v| v.hz.sine * v.amp_env } * 0.5 }; bg :k', 0)
+    type(s, format(plain, ''), 0)
+    type(s, 'bg :x')
+    expect(type(s, 'level :x, bus(:k).mono.abs')).to include("can't follow :k", 'nothing was changed')
+    expect(s.level(:x)).to eq(0.db)
+    expect(type(s, 'turn :"x/amp_env/sustain", 1.hz.lfo.at(0.2..0.9)')).not_to include("can't follow")
+    # (heard: a track's own code reads it)
+    type(s, '$known_tap = bus(:k).mono.abs', 0)
+    type(s, 'track(:y, seq(A2).n1.loop) { |c| c.tone.saw * $known_tap }; bg :y')
+    expect(type(s, 'level :x, $known_tap')).not_to include("can't follow")
+  ensure
+    $known_tap = nil
+  end
+
+  it "unwires an effect's knob by its short name, as wire takes it" do
+    s = session
+    type(s, 'track :o, seq(A3, C4).n2.loop, L.inst.house_bass, fx: ->(s) { s.delay(0.2, feedback: 0.3) }', 0)
+    type(s, 'bg :o')
+    type(s, 'bind :o, delay: :feedback', 1.1)
+    type(s, 'wire :"o/feedback", 1.hz.lfo, 0.2', 0.2)
+    expect(s.knobs[:"o/fx/feedback"].cables.length).to eq(1)
+    type(s, 'unwire :"o/feedback"', 0.2)
+    expect(s.knobs[:"o/fx/feedback"].cables).to eq([])
+  end
+
+  it 'takes the cables off the fader and pan with untrack, their numbers staying' do
+    s = session
+    type(s, format(plain, ', level: -3.db'), 0)
+    type(s, 'bg :x')
+    type(s, 'wire :"x/level", 1.hz.lfo, 0.3; wire :"x/pan", 2.hz.lfo, 0.3', 0.2)
+    cables = -> { %i[x/level x/pan].map { |n| s.knobs[n].cables.map(&:name) } }
+    type(s, 'untrack :x')
+    expect(cables.()).to eq([[], []])
+    expect(s.level(:x)).to be_within(0.01).of(-3.db)
+    type(s, 'undo')
+    expect(cables.()).to eq([[:lfo], [:lfo]])
+    expect(s.knobs).to have_key(:"x/level/lfo.amount")
+  end
 end

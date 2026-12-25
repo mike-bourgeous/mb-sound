@@ -687,6 +687,9 @@ module MB
           given = value
           value = knob_value(here, value, follow: asked)
           return nil if value.nil? && !given.nil? # (a unit value it can't read, refused live)
+          if (deaf = turn_deaf(k.name, value)) && !Session.context&.replaying?
+            return MB::Sound.live_error(ArgumentError.new(deaf))
+          end
           value = here.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
