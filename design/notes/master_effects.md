@@ -63,9 +63,10 @@ The master trim is the Session knob `:"master/trim"`: a linear gain on the level
 A realtime Session with no master chain or preset ends its live output in a transparent safety limiter (`Session::SafetyLimiter`, `lib/mb/sound/session/safety_limiter.rb`): `limit(ceiling: -1.db, lookahead: 0, true_peak: false, release: 0.1)` on a `MixSource` of the mix, linked across channels.
 - Zero lookahead keeps it latency-free (the gain drops on the sample that would pass -1 dBFS; sample peaks, so about -1 dBTP), so it switches with master chains without a time jump; below the ceiling it is bit-transparent (spec).
 - It hears every buffer while on (its gain stays current under a chain) and reaches the output only while `master_active?` is false (old chains ringing out count as active).
-- Order: mix -> (post-chain master gain) -> safety limiter -> CUE split -> monitor trim (which keeps its own clip warning).
+- Order: mix -> (post-chain master gain) -> MAIN's safety limiter -> CUE split, with the phones mix through a limiter of its own (cue.md) -> monitor trim.  One limiter per place the sound goes, since a limiter turns all its channels down together.  The phones' stays on under a master chain.
+- Over full scale after the trim (a hot mix under a master chain), a line says so, at most every 10 s (`MonitorTrim.warn_over`), and the samples go on untouched.  It looks at what is written, so a listening level that brings the peak under full scale is quiet.  While MAIN's limiter is on nothing can pass, and nothing is measured.
 - Renders (non-realtime Sessions), stems, takes, `rec_audio`, taps, and captures read the mix before it.
-- `Session.new(safety_limiter:)` (default: realtime), `#safety_limiter=`, `#safety_limiting?`.
+- `Session.new(safety_limiter:)` (default: realtime), `#safety_limiter=` (both limiters), `#safety_limiting?` (MAIN's).
 - `master` (master_info) says `bypass (live output: a safety limiter at -1 dBFS until a master chain is set; master { it } plays the mix unprocessed)`.  The limiter pumps on a steady tone over its ceiling, so a pure sine to the sound card takes `master { it }`; with `master_gain 0.db` and the monitor trim at 0 dB nothing touches the mix (help.md).
 - Spec: `spec/lib/mb/sound/session/safety_limiter_spec.rb`.
 

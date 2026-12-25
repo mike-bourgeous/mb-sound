@@ -2240,7 +2240,9 @@ module MB
         default) is not unity gain, and render reports and warnings measure
         after it.  Without a master chain the live output (not renders or recordings)
         ends in a transparent safety limiter at -1 dBFS; `master` says so,
-        and any chain or preset replaces it.  For the mix unprocessed up
+        and any chain or preset replaces it (then a line says so when the
+        live output goes over full scale).  The phones of a `cue` have a
+        limiter of their own, always on.  For the mix unprocessed up
         to full scale (a test tone straight to the sound card): `master {
         it }` and `master_gain 0.db`, with the monitor trim at 0 dB (it
         only turns down; raise the system volume for more).
@@ -2350,7 +2352,9 @@ module MB
         the scene with them.  A 4-channel output (`CUE_OUTPUT=ports`, JACK
         ports cue_1/cue_2) gives CUE its own channels; on 2 channels CUE
         splits them (MAIN mono left, phones right) from the first cue, or
-        `cue_output :phones` / `:off`.  Renders never include CUE.
+        `cue_output :phones` / `:off`.  The phones have a safety limiter
+        of their own at -1 dBFS, under a master chain too, so a loud cue
+        never turns MAIN down.  Renders never include CUE.
       TEXT
       commands :cue, :launch, :uncue, :cues, :cue_output, :cue_mix
       note :cue
