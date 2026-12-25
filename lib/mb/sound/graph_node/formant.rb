@@ -198,14 +198,13 @@ module MB
         def read_morph(name, node)
           branch = node.get_sampler
           instance_variable_set(:"@#{name}", branch)
-          @signals = []
-          @signal_index = {}.compare_by_identity
-          [@morph, @shift, @width].each { |v| keep_signal(v) if v.respond_to?(:sample) }
-          @signal_data = Array.new(@signals.length)
+          signals = []
+          index = {}.compare_by_identity
+          [@morph, @shift, @width].each { |v| keep_signal(v, signals, index) if v.respond_to?(:sample) }
           cfg = @config.to_a
-          cfg[6] = @signals.length
-          cfg[8, 6] = [@morph, @shift, @width].flat_map { |v| v.is_a?(Float) ? [-1.0, v] : [@signal_index.fetch(v).to_f, 0.0] }
-          @config = Numo::DFloat.cast(cfg).freeze
+          cfg[6] = signals.length
+          cfg[8, 6] = [@morph, @shift, @width].flat_map { |v| v.is_a?(Float) ? [-1.0, v] : [index.fetch(v).to_f, 0.0] }
+          put_layout(@bands, signals, index, Numo::DFloat.cast(cfg).freeze)
           Plan.changed(self)
         end
 

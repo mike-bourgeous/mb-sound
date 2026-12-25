@@ -279,11 +279,15 @@ module MB
           x = @input.sample(count)
           return nil if x.nil? || x.empty?
 
-          n = x.length
+          # (one layout for the whole block: another thread may put a new one
+          # in its place, #lay_out)
+          signals = @signals
           data = @signal_data
+          config = @config
+          n = x.length
           i = 0
-          while i < @signals.length
-            s = @signals[i]
+          while i < signals.length
+            s = signals[i]
             v = s.sample(n)
             return nil if v.nil? || v.empty?
 
@@ -300,7 +304,7 @@ module MB
             i += 1
           end
 
-          Kernels.filter_bank(output_buffers(n), x, @config, data, @state, @sample_rate)
+          Kernels.filter_bank(output_buffers(n), x, config, data, @state, @sample_rate)
         end
 
         # The node inputs.
@@ -828,22 +832,21 @@ module MB
         # Reads +node+ for setting +key+ of the bands +which+.
         def set_bands(key, node, which = 0..)
           branch = node.get_sampler
-          @bands = @bands.each_with_index.map { |b, i|
+          bands = @bands.each_with_index.map { |b, i|
             next b unless which.cover?(i)
             b.merge(key => key == :width ? Width.new(b[:width].mode, branch) : branch).freeze
           }.freeze
-          @signals = []
-          @signal_index = {}.compare_by_identity
-          @bands.each { |b| [b[:frequency], b[:ratio], b[:width].value, b[:gain], b[:pan]].each { |v| keep_signal(v) if v.respond_to?(:sample) } }
-          refresh_config
+          signals = []
+          index = {}.compare_by_identity
+          bands.each { |b| [b[:frequency], b[:ratio], b[:width].value, b[:gain], b[:pan]].each { |v| keep_signal(v, signals, index) if v.respond_to?(:sample) } }
+          lay_out(bands, signals, index)
           Plan.changed(@router || self)
           Plan.changed(self) if @router
         end
 
         # Another type or response for band +i+, from the next block on.
         def turn_band(i, key, choice)
-          @bands = @bands.each_with_index.map { |b, k| k == i ? b.merge(key => choice).freeze : b }.freeze
-          refresh_config
+          lay_out(@bands.each_with_index.map { |b, k| k == i ? b.merge(key => choice).freeze : b }.freeze)
         end
 
         # What every band of a series holds for +key+ (a number or a node),
@@ -857,22 +860,37 @@ module MB
 
         # The settings as the kernel reads them, from the bands as they are
         # now; a normalization waits while a band isn't a bandpass.
-        def refresh_config
-          @signal_data = Array.new(@signals.length)
+        def refresh_config = lay_out(@bands)
+
+        # The settings of +bands+, which read +signals+ (by their slots in
+        # +index+), made beside what plays, then put in its place.
+        def lay_out(bands, signals = @signals, index = @signal_index)
           head = @config[0...HEADER].to_a
-          normalize = @normalize == true && !@bands.all? { |b| NORMALIZE_TYPES.include?(b[:type]) } ? false : @normalize
+          normalize = @normalize == true && !bands.all? { |b| NORMALIZE_TYPES.include?(b[:type]) } ? false : @normalize
           head[4] = NORMALIZE_MODES.fetch(normalize)
           head[5] = PAN_LAWS.fetch(@pan_law)
-          head[6] = @signals.length
-          @config = Numo::DFloat.cast(head + @bands.flat_map { |b| band_config(b) }).freeze
+          head[6] = signals.length
+          put_layout(bands, signals, index, Numo::DFloat.cast(head + bands.flat_map { |b| band_config(b, index) }).freeze)
         end
 
-        # Gives sampler branch +branch+ a slot as it is.
-        def keep_signal(branch)
-          return if @signal_index.key?(branch)
-          raise ArgumentError, "A filter bank reads at most #{MAX_SIGNALS} nodes" if @signals.length >= MAX_SIGNALS
-          @signal_index[branch] = @signals.length
-          @signals << branch
+        # A new layout in the old one's place at once: nothing is called
+        # between these assignments, so no other thread sees some of them,
+        # and a block (#frame) reads one or the other.
+        def put_layout(bands, signals, index, config)
+          data = Array.new(signals.length)
+          @bands = bands
+          @signals = signals
+          @signal_index = index
+          @signal_data = data
+          @config = config
+        end
+
+        # Gives sampler branch +branch+ a slot of +signals+ as it is.
+        def keep_signal(branch, signals, index)
+          return if index.key?(branch)
+          raise ArgumentError, "A filter bank reads at most #{MAX_SIGNALS} nodes" if signals.length >= MAX_SIGNALS
+          index[branch] = signals.length
+          signals << branch
         end
 
         # [slot, constant] for a setting (see mb_filter_bank.h): a number is
@@ -914,8 +932,8 @@ module MB
         end
 
         # The config values of band +b+ (see mb_filter_bank.h).
-        def band_config(b)
-          slot_of = ->(v) { v.is_a?(Numeric) ? [-1.0, v.to_f] : [@signal_index.fetch(v).to_f, 0.0] }
+        def band_config(b, index = @signal_index)
+          slot_of = ->(v) { v.is_a?(Numeric) ? [-1.0, v.to_f] : [index.fetch(v).to_f, 0.0] }
           type_id = Filter::SVF::FILTER_TYPE_IDS.fetch(b[:type]) + (b[:response] == :matched && Filter::SVF::MATCHED_TYPES.include?(b[:type]) ? Filter::SVF::MATCHED : 0)
           pan_slot = b[:pan].nil? || b[:pan].is_a?(Numeric) ? [-1.0, 0.0] : slot_of.(b[:pan])
           [

@@ -249,7 +249,7 @@ module MB
           end
         end
 
-        IvarPreset.declare(self, :@declared_cells, :@container_path, :@family_declared) if defined?(IvarPreset)
+        IvarPreset.declare(self, :@declared_cells, :@setting_lock, :@container_path, :@family_declared) if defined?(IvarPreset)
 
         def self.included(base)
           base.extend(ClassMethods)
@@ -532,6 +532,10 @@ module MB
           if d.deliver?
             Internal.yielding_to_render { instance_exec(&d.prepare) } if d.prepare
             (@declared_cells ||= {})[name] = cell
+            # (from here on the render thread hands this node the cell's
+            # value, while the build may still be giving it other cells:
+            # #write_setting)
+            @setting_lock ||= Mutex.new
             cell.deliver_to(self, name)
             return self
           end
@@ -540,7 +544,7 @@ module MB
           # 0.2)`, not with `.set_time(:attack, knob(...))` chains; ux-test of
           # live knobs M3, friction 6 and bug 3)
           node ||= cell.get_sampler
-          Recipe.quietly { instance_exec(Declared.length_seconds(cell, node, length), &d.writer) }
+          write_setting(d, Declared.length_seconds(cell, node, length))
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self
@@ -600,13 +604,40 @@ module MB
         # +name+ (Declaration#deliver?): called by its cell on the render
         # thread, at the start of the first block that holds the value.
         # Plans take the node's new settings before that block runs
-        # (Plan.settings_changed!).
-        def deliver_setting(name, value)
+        # (Plan.settings_changed!).  With +wait+ false, returns nil, with
+        # nothing done, while another thread is setting this node.
+        def deliver_setting(name, value, wait: true)
           d = declared[name] or return self
-          Recipe.quietly { instance_exec(value, &d.writer) }
+          write_setting(d, value, wait: wait) or return nil
           state_moved! if respond_to?(:state_moved!) # (Notes::Node: what it gives moved without an event)
           Plan.settings_changed! if defined?(Plan) && Plan.respond_to?(:settings_changed!)
           self
+        end
+
+        # Gives setting +d+ (a Declaration) +value+, a number or a node, with
+        # one thread at a time setting this node: a node whose settings are
+        # one value of several (a filter bank's bands) reads them all and
+        # writes them all, and a build gives it a cell at a time while the
+        # render thread hands over the cells it already has (kit-fixes-1:
+        # a filter bank read slots that weren't laid out yet).  A node no
+        # cell hands anything to has one writer, and no lock.  Returns true,
+        # or false with +wait+ false while another thread has it: the render
+        # thread never waits here.
+        def write_setting(d, value, wait: true)
+          lock = @setting_lock
+          return write_unlocked(d, value) if lock.nil? || lock.owned?
+          return lock.synchronize { write_unlocked(d, value) } if wait
+          return false unless lock.try_lock
+          begin
+            write_unlocked(d, value)
+          ensure
+            lock.unlock
+          end
+        end
+
+        private def write_unlocked(d, value)
+          Recipe.quietly { instance_exec(value, &d.writer) }
+          true
         end
 
         # The path a container gave this node (:"lead/filter"), or nil.

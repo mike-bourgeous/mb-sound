@@ -257,7 +257,7 @@ module MB
         end
 
         # (see #source_changed)
-        def deliver_setting(name, value)
+        def deliver_setting(name, value, wait: true)
           return super unless name == :beat
           turn_beat(value)
           self

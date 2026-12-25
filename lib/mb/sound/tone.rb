@@ -2692,7 +2692,7 @@ module MB
       # Has map node +map+, which multiplies by a number the code gave
       # #sync or #fm, read +node+ for it.
       def turn_amount(map, node)
-        map.instance_exec(node, &map.declared[:amount].writer)
+        map.write_setting(map.declared[:amount], node)
         Plan.changed(map)
       end
 
