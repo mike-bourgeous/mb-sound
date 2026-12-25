@@ -30,6 +30,7 @@ module SweepSample
     spec/lib/mb/sound/library/variants_sweep_spec.rb
     spec/lib/mb/sound/library/bad_numbers_sweep_spec.rb
     spec/lib/mb/sound/surface/page_places_spec.rb
+    spec/lib/mb/sound/surface/rehearsal_sweep_spec.rb
     spec/lib/mb/sound/demo_methods_spec.rb
     spec/lib/mb/sound/ui/inspect_editability_spec.rb
     spec/lib/mb/sound/session/wire_shared_spec.rb
