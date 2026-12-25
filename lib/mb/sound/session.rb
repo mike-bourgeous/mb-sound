@@ -535,8 +535,7 @@ module MB
         init_containers
         init_sounds
         init_clocks
-        @smoothed_gestures = Gestures::Smoothed.new
-        @replayed_gestures = nil
+        init_gestures
         init_decisions
         init_key_changes
         init_midi_in

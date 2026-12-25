@@ -895,7 +895,7 @@ module MB
           end
 
           g = gestures
-          kept = {}.compare_by_identity # (steps => their text; gestures the journal forgot go)
+          kept = {}.compare_by_identity # (steps => their text; smoothed gestures go)
           unless g.empty?
             out << "  r.gestures [\n"
             g.each do |name, epoch, pos, steps|
