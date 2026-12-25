@@ -120,8 +120,9 @@ module MB
         # triples), and +cancelled+ changes: queued changes the step
         # cancelled (a step that undid queued changes, a `cancel queued:`,
         # or a command that superseded or dropped queued changes of earlier
-        # commands), which reverting the step issues again.
-        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, keyword_init: true) do
+        # commands), which reverting the step issues again.  +audition+ is true
+        # for the steps a foreground `play` makes (see #note_audition).
+        Step = Struct.new(:label, :changes, :extras, :cancelled, :line, :audition, keyword_init: true) do
           # The label and where the step's changes land, e.g. "go :drop
           # lands 9:1".
           def to_s
@@ -216,6 +217,14 @@ module MB
           end
         end
 
+        # Adds the undo step of a foreground `play` that a take's replay
+        # steps aside for: nothing changed, but an `undo` typed after it live
+        # took the audition back, so the replay's does too, not the step
+        # before it.
+        def note_audition(label)
+          Session.with_context_fields(audition: true) { push_step(label, [], []) }
+        end
+
         # The Player objects held by the undo and redo lists that are no
         # longer playing or resumable (for memory measurements).
         def retired_graphs
@@ -275,7 +284,7 @@ module MB
           return if source == :undo
 
           @undo_lock.synchronize {
-            @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line)
+            @undo_stack << Step.new(label: label, changes: changes, extras: extras, cancelled: cancelled, line: changes.first&.entry&.line, audition: Session.context&.audition)
             @redo_stack.clear
           }
           prune_steps
@@ -393,6 +402,11 @@ module MB
         # playing when the undone line ran, so lines faster than their
         # landings undid several redefinitions at once.
         def revert_step(step, verb, at, start_time)
+          return revert_changes(step, verb, at, start_time) unless step.audition
+          Session.with_context_fields(audition: true) { revert_changes(step, verb, at, start_time) }
+        end
+
+        def revert_changes(step, verb, at, start_time)
           # Changes count as landed by the logical time (see #now), so a take
           # replaying lines ahead of time undoes the same way as live.  A
           # change issued again by an earlier undo or redo is reverted as
@@ -474,7 +488,7 @@ module MB
           }
 
           label = step.label.start_with?("#{verb == 'undo' ? 'redo' : 'undo'} ") ? step.label.sub(/\A\w+ /, '') : "#{verb} #{step.label}"
-          Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id)
+          Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id, audition: step.audition)
         end
 
         # True if +step+ changes knobs and their cables and nothing else

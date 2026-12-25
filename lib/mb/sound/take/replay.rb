@@ -128,7 +128,7 @@ module MB
         # one synth (Arrangement::OneSynth; :last_note with #hands_win= off);
         # one saved before replays with the second copy they had, its changes
         # landing where that logged them.
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, versions: nil)
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
@@ -143,7 +143,7 @@ module MB
           # the take was recorded (Session#drive_mode); takes saved before
           # 2026-12-23 don't give it, and had it before the filter
           @drive_mode = drive_mode
-          @start = { bpm: bpm, tempo_map: tempo_map, bar_length: bar_length, meters: meters, key: key, master_gain: master_gain, master_gain_post: master_gain_post, fade_in: fade_in, fade_out: fade_out, replace_declick: replace_declick, rng: rng, run_frame: run_frame, odometer: odometer }
+          @start = { bpm: bpm, tempo_map: tempo_map, bar_length: bar_length, meters: meters, key: key, master_gain: master_gain, master_gain_post: master_gain_post, fade_in: fade_in, fade_out: fade_out, replace_declick: replace_declick, rng: rng, root_seed: root_seed, run_frame: run_frame, odometer: odometer }
           @ends = ends&.to_r
           @ends_epoch = ends_epoch
           @seconds = seconds
@@ -247,7 +247,9 @@ module MB
           session.replace_declick = @start[:replace_declick]
           session.drive_mode = @drive_mode
           session.restore_run(@start[:run_frame], @start[:odometer]) if @start[:run_frame].to_i > 0
-          MB::Sound::Internal.restore_rng(Marshal.load(@start[:rng].unpack1('m0'))) if @start[:rng]
+          # (a take from before they kept the seed: the usual one, a guess
+          # that is wrong for an evening that began after a `seed 7`)
+          MB::Sound::Internal.restore_rng(Marshal.load(@start[:rng].unpack1('m0')), @start[:root_seed] || MB::Sound::Internal.default_seed) if @start[:rng]
 
           binding = Take.console_binding
           @base_epoch = session.epoch
@@ -439,20 +441,21 @@ module MB
         end
 
         def run_line(session, binding, line, index)
+          code = Foreground.without(line.code, locals: binding.local_variables) # (what waits or only shows something)
           saves = SAVES[session]
           saves.line = [index, line.code] if saves
           Session.with_context(session: session, time: line.issued, source: :replay) do
             Session.with_perform(session: session, forced: line.lands.dup, now: line.issued, source: :replay) do
               Session.with_context_fields(choices: line.choices, hand: (@hands ? (Session::Sounds::HandLine.new(at: line.at) if line.hand) : Session::Sounds::OldLine.new(at: line.at))) do
                 if @midi_one_based
-                  binding.eval(line.code, "take line #{index + 1}")
+                  binding.eval(code, "take line #{index + 1}")
                 else
-                  MIDI::Channel.zero_based { binding.eval(line.code, "take line #{index + 1}") }
+                  MIDI::Channel.zero_based { binding.eval(code, "take line #{index + 1}") }
                 end
               end
             end
           end
-        rescue => e
+        rescue StandardError, ScriptError => e # (a mistyped `load`: the console went on too)
           warn "Take line #{index + 1} raised #{e.class}: #{e.message}"
         ensure
           saves.line = nil if saves

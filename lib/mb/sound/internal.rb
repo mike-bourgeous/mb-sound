@@ -537,6 +537,42 @@ module MB
         File.join(base, 'mb-sound', *parts.map(&:to_s))
       end
 
+      # Writes +text+ to +path+ so that whatever goes wrong meanwhile (a full
+      # disk, the power) leaves the file that was there: into a new file
+      # beside it, on the disk before it takes the old one's place and mode.
+      # A symlink keeps pointing where it did, and a write-protected file
+      # raises, as writing to it would.  Returns +path+.
+      def replace_file(path, text, mode: nil)
+        real = File.symlink?(path) ? (File.realpath(path) rescue File.expand_path(File.readlink(path), File.dirname(path))) : path
+        part = "#{real}.part-#{Process.pid}-#{Thread.current.object_id}"
+        if (old = File.file?(real) ? File.stat(real) : nil)
+          raise Errno::EACCES, real unless old.writable?
+          # (no new file fits in a folder that takes none)
+          return File.write(real, text) && path unless File.writable?(File.dirname(real))
+        end
+        File.open(part, 'w') do |f|
+          f.write(text)
+          f.flush
+          # (root in a container writes his files: they stay his)
+          keep_going { f.chown(old.uid, old.gid) } if old && [old.uid, old.gid] != [f.stat.uid, f.stat.gid]
+          want = mode || (old && old.mode & 0o7777)
+          keep_going { f.chmod(want) } if want && f.stat.mode & 0o7777 != want
+          # (never past a full disk or a failed write, which may show only here)
+          keep_going { f.fsync }
+        end
+        File.rename(part, real)
+        path
+      ensure
+        File.delete(part) if part && File.exist?(part)
+      end
+
+      # Runs the block, going on where a mount or the user can't do that.
+      private def keep_going
+        yield
+      rescue Errno::EINVAL, Errno::ENOSYS, Errno::EOPNOTSUPP, Errno::EPERM, NotImplementedError
+        nil
+      end
+
       # mb-sound's own directory when it runs from a git checkout (a
       # worktree too) with its Gemfile, or nil for an installed gem
       # (design/notes/release.md).
@@ -1068,8 +1104,10 @@ module MB
 
       # Replaces the root generator and its seed (RandomMethods#with_seed
       # and #keeping_random_state put the old ones back; a take's replay
-      # restores the generator it saved).
-      def restore_rng(rng, seed = nil)
+      # restores the ones it saved).  Both, always: some sounds are seeded by
+      # the seed and their name (OneSynth#rest_seeds), so a generator put
+      # back without its seed plays them otherwise (takes-keep-1).
+      def restore_rng(rng, seed)
         if (own = Thread.current.thread_variable_get(:mb_sound_private_rng))
           own[0] = rng
           own[1] = seed unless seed.nil?

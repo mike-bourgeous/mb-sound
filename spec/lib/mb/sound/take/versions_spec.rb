@@ -11,7 +11,7 @@ RSpec.describe(MB::Sound::Take::Versions) do
   it 'gives the running code and format versions' do
     described_class.dirty # (the lookup #prefetch runs; #current never waits for it)
     v = described_class.current
-    expect(v.keys).to eq(%i[commit dirty mb_sound graph_format library_format])
+    expect(v.keys).to eq(%i[commit dirty mb_sound graph_format library_format take_format])
     expect(v[:mb_sound]).to eq(MB::Sound::VERSION)
     expect(v[:graph_format]).to eq(MB::Sound::GraphIO::FORMAT)
     expect(v[:library_format]).to eq(MB::Sound::Library::FORMAT)
@@ -144,15 +144,23 @@ RSpec.describe(MB::Sound::Take::Versions) do
     saved = described_class.current(dirty: false).merge(commit: 'abcdef012', graph_format: 3)
     r = MB::Sound::Take::Replay.new(**start, versions: saved) { |rp| rp.line(0r, [0r], 'bg :x, 0.1.constant') }
     frames = nil
-    expect { frames = render(r) }.to output(/warning: .*commit abcdef012 -> .*graph_format 3 -> #{MB::Sound::GraphIO::FORMAT}.*behavior may differ/).to_stderr
+    expect { frames = render(r) }.to output(/warning: .*commit abcdef012 -> .*graph_format 3 -> #{MB::Sound::GraphIO::FORMAT}.*may sound different; for the evening as it was, git checkout abcdef012\n\z/).to_stderr
     expect(frames).to be > 0
     expect { render(r) }.not_to output.to_stderr
   end
 
   it 'names a dirty saved commit and an unknown one' do
-    now = { commit: nil, mb_sound: '1', graph_format: 1, library_format: 1 }
+    now = { commit: nil, mb_sound: '1', graph_format: 1, library_format: 1, take_format: 1 }
     expect(described_class.warning(now.merge(commit: 'abc', dirty: true), now)).to include('commit abc (dirty) -> unknown')
     expect(described_class.warning(now.merge(dirty: true), now)).to eq(nil)
+  end
+
+  it "says so for a take made by the rules before today's, on the same commit too (a checkout with changes)" do
+    now = described_class.current(dirty: false)
+    text = described_class.warning(now.except(:take_format).merge(dirty: true), now)
+    expect(text).to include("take_format 1 -> #{described_class::FORMAT}").and include('may sound different')
+    expect(text).not_to include('git checkout')
+    expect(described_class.warning(now.merge(commit: 'abc', dirty: true), now)).to include('git checkout abc (and the changes it had, which no commit holds)')
   end
 
   it 'gives takes saved before versions a notice, not a warning' do

@@ -30,7 +30,9 @@ module MB
       # thread's longest buffer, GC and YJIT time) goes into one table and
       # a JSON file.
       #
-      # What is typed: the take's lines (`r.line` in a saved take), the
+      # What is typed: the take's lines (`r.line` in a saved take; not those
+      # that begin with `play` or another foreground word, which a console
+      # would wait in), the
       # `ui` lines a take keeps as comments (`# skipped (foreground): ui
       # :tiles`: screens are part of the load), never `ui.note` lines,
       # other foreground lines, or lines whose library writes a replay
@@ -182,7 +184,7 @@ module MB
             lines = take.lines
             t0 = lines.first&.started
             lines.each_with_index.map do |l, i|
-              reason = l.skipped ? left_out(l.code, foreground: foreground, notes: notes) : nil
+              reason = Foreground.first_word?(l.code) ? left_out(l.code, foreground: foreground, notes: notes) : nil
               reason ||= 'a library write' if !l.skipped && !take.library_writes(l).empty?
               Entry.new(index: i, code: l.code.to_s, at: l.started && t0 ? (l.started - t0).to_f : 0.0, typed: reason.nil?, reason: reason, took: l.took)
             end
@@ -199,6 +201,7 @@ module MB
         # Reads a saved take's lines and their times (see .entries).
         class FileRead
           SKIPPED = /\A#\s*skipped \(foreground\): (.*)\z/
+          MORE = /\A# \.\.\. ?(.*)\z/ # (the other lines of one above)
           TOOK = /\A#\s*took (<1 ms|\d+ ms|[\d.]+ s)\z/
           TYPED = /\A#\s*typed at (-?\d+(?:\.\d+)?) s\z/
           PRINTED_AT = /\A#\s*printed at ([^,:]+?)(?:, epoch (\d+))?: /
@@ -236,6 +239,8 @@ module MB
               line = c.location.start_line
               if (m = t.match(SKIPPED))
                 events << [line, :skipped, { code: m[1] }]
+              elsif (m = t.match(MORE)) && events.last&.[](1) == :skipped
+                events.last[2][:code] += "\n#{m[1]}"
               elsif (m = t.match(TOOK))
                 events << [line, :took, { seconds: took_seconds(m[1]) }]
               elsif (m = t.match(TYPED))
@@ -302,7 +307,7 @@ module MB
           # An Entry for row +r+ at +at+ seconds.
           def entry(index, r, at)
             code = r[:code].to_s
-            reason = r[:skipped] ? ConsoleReplay.left_out(code, foreground: @foreground, notes: @notes) : nil
+            reason = r[:skipped] || Foreground.first_word?(code) ? ConsoleReplay.left_out(code, foreground: @foreground, notes: @notes) : nil
             reason ||= 'a library write' if r[:library]
             Entry.new(index: index, code: code, at: at, typed: reason.nil?, reason: reason, took: r[:took])
           end

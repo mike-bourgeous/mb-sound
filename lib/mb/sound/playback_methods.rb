@@ -45,7 +45,10 @@ module MB
       # +:on+, +:in+, or +:at+ start it at a launch point instead of now
       # (see #bg).  The player is named :play (see #players; `resume :play`
       # after Ctrl-C).  Inside a scheduled block or a #render block, play
-      # starts the sound like #bg (under a number) and doesn't wait.
+      # starts the sound like #bg (under a number) and doesn't wait.  A take's
+      # replay builds what a foreground play was given, for the random seeds it
+      # draws, and doesn't play it (genre templates and modules set up tracks
+      # that stay, so those play as they did).
       #
       # Example (bin/sound.rb):
       #     play 220.hz.triangle.at(-20.db)               # until Ctrl-C
@@ -85,8 +88,17 @@ module MB
           playable = playable.with(nodes: playable.nodes.map { |n| n * gain })
         end
 
+        if (ended = Take.replay_audition) # (a replay doesn't audition)
+          Session.current.note_audition('bg :play') if %i[played stopped].include?(ended)
+          Session.current.note_audition('stop :play') if ended == :stopped
+          return nil unless ended == :bg
+        end
+
         point = LaunchPoint.on(:now) unless point.given?
-        return bg(playable, at: point, fade: fade || 0) unless foreground
+        unless foreground
+          Take.note_audition(:bg)
+          return bg(playable, at: point, fade: fade || 0)
+        end
 
         header = "\e[36mPlaying\e[0m #{playable.description}"
         header = MB::U.wrap(header.lines.map(&:strip).join(' ') + "\n")
@@ -95,9 +107,15 @@ module MB
         $stderr.puts header unless quiet
 
         session = Session.current
-        bg(:play, playable, at: point, fade: fade || 0) or return nil
-        ending = PlaybackEnd.new(session, busy: -> { session.playing_after_queue?(:play) })
-        wait_for_player(ending, plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or stop(:play, fade: STOP_FADE)
+        row = Take.note_audition(:refused)
+        Session.with_context_fields(audition: true) do
+          bg(:play, playable, at: point, fade: fade || 0) or return nil
+          row[-1] = :played if row
+          ending = PlaybackEnd.new(session, busy: -> { session.playing_after_queue?(:play) })
+          next if wait_for_player(ending, plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header)
+          row[-1] = :stopped if row
+          stop(:play, fade: STOP_FADE)
+        end
         nil
       end
 
@@ -1215,6 +1233,8 @@ module MB
       # MB::Sound::Meter.linear_meters, which drew cursor-up rows of bars
       # above the plot and raised in terminals under 22 columns.)
       def visualize(graphical: false, spectrum: false, stop: nil, header: nil)
+        return nil if Session.context&.replaying? # (nobody watches, and it would hold up the replay)
+
         session = Session.default
         unless session.running?
           warn 'Nothing is playing in the background; start something with bg first'
@@ -1245,6 +1265,9 @@ module MB
       #     wait
       def wait(timeout: nil)
         raise 'Cannot wait inside a scheduled block (it would block the scheduler)' if Session.context&.batch
+        # (a take's line runs on the thread that renders: it would wait for
+        # itself; each change lands where it did live, after the wait)
+        return true if Session.context&.replaying?
 
         session = Session.current
         return true unless session.playing_on? # (a reconnect waits too: Session#playing_on?)
@@ -2103,7 +2126,7 @@ module MB
         when :ended
           if ending.leftovers
             warn "\e[2m#{ending.reason}\e[0m"
-            stop(:all, fade: STOP_FADE)
+            Take.line_within("stop :all, fade: #{STOP_FADE}", from: 'play') { stop(:all, fade: STOP_FADE) }
           end
         end
         nil
@@ -2125,7 +2148,8 @@ module MB
         playback = t.play
         return playback unless foreground
 
-        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or panic
+        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or
+          Take.line_within('panic', from: 'Ctrl-C') { panic }
         nil
       end
 
@@ -2144,7 +2168,8 @@ module MB
         playback = set.play
         return playback unless foreground
 
-        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or panic
+        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or
+          Take.line_within('panic', from: 'Ctrl-C') { panic }
         nil
       end
 

@@ -87,8 +87,9 @@ module MB
       end
 
       # Commands that play in the foreground or show things (they would
-      # block or draw during a replay), skipped by replays: lines that start
-      # with one of these words are kept in the script as comments.
+      # block or draw during a replay).  Lines of nothing but these are kept
+      # in the script as comments, except `play` and `plot`, which a replay
+      # runs without playing or drawing (see Take::Foreground).
       FOREGROUND = %w[play plot vis visualize wait spy take changes players stopped scheduled scenes tracks markers metas knobs snaps buses routes help now lesson monitor monitor_gain ls ui keys fg jobs debug_dump].freeze
 
       # A `play` line with no sound (only launch points): the transport's
@@ -194,6 +195,45 @@ module MB
           false
         end
 
+        # Records how a `play` the console line on this thread typed plays
+        # (PlaybackMethods#play), as a choice of the line: :bg for one that
+        # isn't in the foreground, else :refused until it has started, then
+        # :played, or :stopped when Ctrl-C ends it (an undo step of its own).
+        # Returns the row (its last field is the answer), or nil for a `play`
+        # that isn't the line's own (in a #render block, a scheduled block).
+        def note_audition(how)
+          take, = Session.context&.take_line
+          return nil unless take&.session_ok?(Session.current) && ArrangementMethods.console_line?
+          note_choice(:play, nil, how)&.last
+        end
+
+        # In a replay, how the `play` running now went live (see
+        # .note_audition).  Nil outside a replay and for a `play` that isn't
+        # the line's own, which plays.  One the take has no answer for never
+        # started live (Ctrl-C while its sound was built), so nothing after it
+        # ran either: the line ends there, and with it a `loop { play x }`.
+        def replay_audition
+          ctx = Session.context
+          return nil unless ctx&.replaying? && ctx.forced && !ctx.song_replay && !ctx.batch &&
+                            ctx.perform_session.equal?(Session.current) && ArrangementMethods.console_line?
+          rows = ctx.choices.to_a.select { |k, _, _| k == :play }
+          row = rows[ctx.forced.auditions]
+          ctx.forced.auditions += 1
+          return row.last if row
+          raise StopIteration, 'this play never started live' unless rows.empty?
+          :refused
+        end
+
+        # Runs the block as a console line of its own, +code+, in the take of
+        # the line being evaluated: what ended a song `play` was waiting for,
+        # at the time it did (+from+: see Line).  What the line has after that
+        # `play` becomes a line too, so it runs after +code+ in a replay.
+        def line_within(code, from:, &block)
+          take, line = Session.context&.take_line
+          return yield unless line
+          take.line_within(code, from: from, &block).tap { take.split_line(line) }
+        end
+
         # The choice a replaying take line recorded for +kind+ and +key+, or
         # nil (not replaying, or not recorded).
         def replay_choice(kind, key)
@@ -206,6 +246,7 @@ module MB
         def note_change(session, change)
           take, line = Session.context&.take_line
           return unless line && take.session_ok?(session)
+          return if Session.context.audition # (a replay doesn't audition: PlaybackMethods#play)
           return if change.kind == :route # (it lands with the change before it: Session::Rows#apply_route)
 
           land = change.lands&.pos
@@ -238,7 +279,8 @@ module MB
       attr_reader :lines
 
       # The state when the take started: tempo, bar length, master gain,
-      # default fades, sample rate, the root random generator, and when.
+      # default fades, sample rate, the root random generator and the seed
+      # it began from, and when.
       attr_reader :start
 
       # The session frame the take began on (its lines' and levels' seconds
@@ -345,8 +387,36 @@ module MB
           Output.line_began(self, nil)
           return nil
         end
+        line = add_line(code, from: from, hand: hand)
+        Session.set_context_fields(take_line: [self, line])
+        Output.line_began(self, line)
+        line
+      end
+
+      # See Take.line_within.
+      def line_within(code, from:)
+        line = add_line(code, from: from, hand: false)
+        Session.with_context_fields(take_line: [self, line]) { yield }
+      ensure
+        finish_line(line)
+      end
+
+      # Goes on with what +line+ (being evaluated) has after its only `play`
+      # as a line of its own, typed now.  Nothing for a `play` inside
+      # something else, or with none after it.
+      def split_line(line)
+        head, tail = Foreground.split_at_play(line.code)
+        return unless tail
+        rest = add_line(tail, from: line.from, hand: line.hand)
+        line.code = head
+        finish_line(line)
+        Session.set_context_fields(take_line: [self, rest])
+        Output.line_began(self, rest)
+      end
+
+      private def add_line(code, from:, hand:)
         line = @mutex.synchronize {
-          Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
+          Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: Foreground.skipped?(code), epoch: session.epoch - @start_epoch, choices: [],
                    held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze, hand: hand)
         }
         @mutex.synchronize { @lines << line }
@@ -354,8 +424,6 @@ module MB
           @line_seqs[line.id] = @printed_seq
           @printed_between = 0
         end
-        Session.set_context_fields(take_line: [self, line])
-        Output.line_began(self, line)
         line
       end
 
@@ -633,7 +701,9 @@ module MB
           levels_before(out, levels, l.issued&.frame) if levels
           printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
-            out << "  # skipped (foreground): #{l.code.lines.first.to_s.strip}\n"
+            first, *more = l.code.strip.lines.map(&:chomp)
+            out << "  # skipped (foreground): #{first}\n"
+            more.each { |c| out << "  # ... #{c}\n" }
             out << "  # from: #{l.from}\n" if l.from
             took_line(out, l) if printed
             printed_lines(out, by_line[l.id]) if printed
@@ -643,9 +713,15 @@ module MB
             # (the line runs; its library writes don't: Replay::Saves)
             out << "  # #{writes.join(', ')} skipped in replay (a replay does not write to your library): #{l.code.lines.first.to_s.strip}\n"
           end
-          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}#{', hand: true' if l.hand}\n"
-          l.code.each_line { |c| out << "    #{c.chomp}\n" }
-          out << "  RUBY\n"
+          # (the heredoc ends at a word no line of the code is, and the code's
+          # first line starts at the margin, so <<~ takes off only what is
+          # added here)
+          code = l.code.lstrip
+          word = +'RUBY'
+          word << '_' while code.each_line.any? { |c| c.strip == word }
+          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'#{word}'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}#{', hand: true' if l.hand}\n"
+          code.each_line { |c| out << "    #{c.chomp}\n" }
+          out << "  #{word}\n"
           out << "  # from: #{l.from}\n" if l.from
           took_line(out, l) if printed
           printed_lines(out, by_line[l.id]) if printed
@@ -740,6 +816,8 @@ module MB
         FileUtils.mkdir_p(dir)
         @autosave_path = File.join(dir, "autosave_#{Time.now.strftime('%Y%m%d_%H%M%S')}_#{Process.pid}.rb")
         Dir[File.join(dir, 'autosave_*.rb')].sort_by { |f| File.mtime(f) rescue Time.at(0) }.reverse.drop(AUTOSAVE_KEEP - 1).each { |f| File.delete(f) rescue nil }
+        # (what a killed process left half written)
+        Dir[File.join(dir, 'autosave_*.rb.part-*')].each { |f| File.delete(f) if File.mtime(f) < Time.now - 3600 rescue nil }
         path = @autosave_path
         @autosave = Thread.new do
           Thread.current.name = 'take autosave'
@@ -773,10 +851,7 @@ module MB
       end
 
       private def write_autosave(path)
-        tmp = "#{path}.part"
-        File.write(tmp, to_ruby)
-        File.chmod(0o755, tmp)
-        File.rename(tmp, path)
+        write_take_file(path, to_ruby)
       rescue StandardError => e
         warn "Take autosave to #{path} failed: #{e.class}: #{e.message}" if MB::Sound.live?
       end
@@ -843,7 +918,7 @@ module MB
           end
 
           g = gestures
-          kept = {}.compare_by_identity # (steps => their text; gestures the journal forgot go)
+          kept = {}.compare_by_identity # (steps => their text; smoothed gestures go)
           unless g.empty?
             out << "  r.gestures [\n"
             g.each do |name, epoch, pos, steps|
@@ -858,6 +933,7 @@ module MB
 
       # #save and #save_debug.
       def write_take(path, note, repo:, printed:)
+        return nil if Session.context&.replaying? # (a replay writes no takes, as it writes nothing to the library)
         cmd = printed ? 'take.save_debug' : 'take.save'
         note = note&.to_s&.strip
         note = nil if note&.empty?
@@ -916,8 +992,7 @@ module MB
       end
 
       def write_take_file(path, text)
-        File.write(path, text)
-        File.chmod(0o755, path)
+        Internal.replace_file(path, text, mode: 0o755)
       end
 
       # +text+ (a take's script) with its versions header line replaced by
@@ -1002,11 +1077,6 @@ module MB
         end
       end
 
-      def foreground?(code)
-        return false if code.to_s.match?(TRANSPORT_PLAY) # (`play` alone starts the transport: replays need it)
-        FOREGROUND.include?(code.to_s[/\A\s*([a-z_]+[!?]?)/, 1])
-      end
-
       # The state a replay starts from.
       def start_state
         s = @session || Session.default
@@ -1027,6 +1097,7 @@ module MB
           # before 2026-12-23 don't say so, and replay with :input)
           drive_mode: s.drive_mode || Filter::FourPole::DEFAULT_DRIVE_MODE,
           rng: [Marshal.dump(MB::Sound::Internal.root_rng)].pack('m0'),
+          root_seed: MB::Sound::Internal.root_seed,
           time: Time.now.strftime('%Y-%m-%d %H:%M:%S'),
         }.tap { |h|
           # Clocks count session run frames (see Session::Clocks): a take
@@ -1057,6 +1128,7 @@ module MB
   end
 end
 
+require_relative 'take/foreground'
 require_relative 'take/versions'
 require_relative 'take/replay'
 require_relative 'take/reader'

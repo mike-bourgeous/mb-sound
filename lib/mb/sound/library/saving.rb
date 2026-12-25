@@ -190,16 +190,22 @@ module MB
           src_dir = File.dirname(entry.location)
           if src_dir.end_with?('.mbg')
             dir = GraphIO.bundle_dir(target)
-            FileUtils.rm_rf(dir) if File.directory?(dir)
-            FileUtils.mkdir_p(dir)
-            Dir.children(src_dir).each { |f| FileUtils.cp_r(File.join(src_dir, f), dir) unless f.end_with?(GraphIO::EXTENSION) }
-            path = File.join(dir, "#{File.basename(dir).delete_suffix('.mbg')}#{GraphIO::EXTENSION}")
+            name = "#{File.basename(dir).delete_suffix('.mbg')}#{GraphIO::EXTENSION}"
+            stage = "#{dir}.saving-#{Process.pid}"
+            FileUtils.rm_rf(stage)
+            begin
+              FileUtils.mkdir_p(stage)
+              Dir.children(src_dir).each { |f| FileUtils.cp_r(File.join(src_dir, f), stage) unless f.end_with?(GraphIO::EXTENSION) }
+              File.write(File.join(stage, name), text)
+              GraphIO.swap_bundle(stage, dir, any: true)
+            ensure
+              FileUtils.rm_rf(stage)
+            end
+            File.join(dir, name)
           else
             FileUtils.mkdir_p(File.dirname(target))
-            path = target
+            Internal.replace_file(target, text)
           end
-          File.write(path, text)
-          path
         end
 
         # True if +graph+ is something save writes (a graph, a rack, a set,
@@ -285,7 +291,7 @@ module MB
           head = "#{kind} #{name.inspect}#{settings.map { |k, v| ", #{k}: #{k == :tags ? "%i[#{v.join(' ')}]" : RubyValue.to_ruby(v)}" }.join}"
           text = "library #{Library::FORMAT}\n#{head} do\n#{(params + body.lines.map(&:chomp)).map { |l| "  #{l}" }.join("\n")}\nend\n"
           FileUtils.mkdir_p(File.dirname(target))
-          File.write(target, text)
+          Internal.replace_file(target, text)
           Take.note_choice(:save, name, name)
           Library.reload!(saved: target)
           committed = Git.commit_save(target, "save #{label(name)}#{' (replaced)' if existed}")
@@ -483,8 +489,14 @@ module MB
           if File.exist?(dest)
             return [:same, dest] if same_tree?(src, dest)
             return [:exists, dest] unless replace
-            FileUtils.rm_rf(dest)
-            FileUtils.cp_r(src, dest)
+            stage = "#{dest}.saving-#{Process.pid}"
+            begin
+              FileUtils.rm_rf(stage)
+              FileUtils.cp_r(src, stage)
+              GraphIO.swap_bundle(stage, dest, any: true)
+            ensure
+              FileUtils.rm_rf(stage)
+            end
             return [:replaced, dest]
           end
           FileUtils.cp_r(src, dest)
@@ -507,11 +519,11 @@ module MB
             return [:same, dest] if found[:text].strip == text.lines.last(entry_lines(text)).join.strip || found[:text].strip == text.strip
             return [:exists, dest] unless replace
             # (Prism counts bytes)
-            File.write(dest, existing.byteslice(0, found[:start]) + text.strip + existing.byteslice(found[:end]..))
+            Internal.replace_file(dest, existing.byteslice(0, found[:start]) + text.strip + existing.byteslice(found[:end]..))
             return [:replaced, dest]
           end
           body = existing ? existing.chomp + "\n\n" + text.strip + "\n" : "library #{Library::FORMAT}\n\n#{text.strip}\n"
-          File.write(dest, body)
+          Internal.replace_file(dest, body)
           [:copied, dest]
         end
 
