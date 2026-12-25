@@ -28,10 +28,10 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
     end
 
     # (constant sounds: what is heard is the knob :"<name>/around/base")
-    PAD = ->(_) { 1.constant * 1.constant.around(0.5, 0) }
-    LEAD = ->(c) { c.synth(voices: 1) { |v| 1.constant.around(0.5, 0) * v.amp_env(0.001, 0.01, 1, 0.1) } }
+    GATED_PAD = ->(_) { 1.constant * 1.constant.around(0.5, 0) }
+    GATED_LEAD = ->(c) { c.synth(voices: 1) { |v| 1.constant.around(0.5, 0) * v.amp_env(0.001, 0.01, 1, 0.1) } }
 
-    { 'for every reader' => [PAD, -> { 1.constant * 1 }], 'per note' => [LEAD, -> { :velocity }] }.each do |kind, (sound, source)|
+    { 'for every reader' => [GATED_PAD, -> { 1.constant * 1 }], 'per note' => [GATED_LEAD, -> { :velocity }] }.each do |kind, (sound, source)|
       it "glides straight over 5 ms at any block size: a cable #{kind}" do
         out = [64, 128, 800].map { |size|
           s = session(size)
@@ -94,7 +94,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
 
     it 'has done all it does by the time a stopped track resumes' do
       { land: [nil, 0.8], mute: [:mute, 0.5], unwire: [:unwire, 0.5] }.each do |what, (word, level)|
-        [[PAD, -> { 1.constant * 1 }], [LEAD, -> { :velocity }]].each do |sound, source|
+        [[GATED_PAD, -> { 1.constant * 1 }], [GATED_LEAD, -> { :velocity }]].each do |sound, source|
           base, out = [false, true].map { |wired|
             s = session(128)
             run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &sound); bg :x }
@@ -120,7 +120,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
 
     it 'leaves nothing at work in the voices an older line built' do
       s = session(128)
-      line = ->(note) { run(s) { track(:x, seq(note).n1.loop, &LEAD) } }
+      line = ->(note) { run(s) { track(:x, seq(note).n1.loop, &GATED_LEAD) } }
       line.(MB::Sound::C3)
       run(s) { bg :x }
       play(s, 9600)
@@ -135,7 +135,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
     end
 
     it 'leaves for good where COMPARE ends as it is taken out' do
-      { reader: [PAD, -> { 1.constant * 1 }], note: [LEAD, -> { :velocity }] }.each_value do |sound, source|
+      { reader: [GATED_PAD, -> { 1.constant * 1 }], note: [GATED_LEAD, -> { :velocity }] }.each_value do |sound, source|
         [0, 64].each do |between|
           s = session(64)
           run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &sound); bg :x }
@@ -157,7 +157,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
 
     it 'glides as an undo brings one back that was taken out while its track was stopped, and in blocks longer than its limit' do
       s = session(8192)
-      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &LEAD); bg :x }
+      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &GATED_LEAD); bg :x }
       play(s, 8192)
       path = nil
       moves = [-> { path = wire(:"x/around/base", :velocity, 0.3) }, -> { mute path }, -> { unmute path }]
@@ -168,7 +168,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
       out.each { |b| expect((b[1..] - b[0..-2]).abs.max).to be < 0.002 }
 
       s = session(128)
-      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &LEAD); bg :x }
+      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &GATED_LEAD); bg :x }
       play(s, 9600)
       path = run(s) { wire(:"x/around/base", :velocity, 0.3) }
       play(s, 4800)
@@ -190,7 +190,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
 
     it 'has no step where lines come faster than it fades, and leaves nothing behind' do
       s = session(64)
-      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &PAD); bg :x }
+      run(s) { track(:x, seq(MB::Sound::C3).n1.loop, &GATED_PAD); bg :x }
       out = [play(s, 4800)]
       path = nil
       [-> { path = wire(:"x/around/base", 1.constant * 1, 0.3) }, -> { undo }, -> { redo! }, -> { mute path }, -> { unwire path }, -> { undo }, -> { unmute path }, -> { unwire path }].each { |line|
@@ -208,7 +208,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
 
     { 'of a track in an empty session' => [false, nil], 'of a track beside others' => [true, nil], 'of a track that waits for its bar' => [true, 2] }.each do |name, (others, bar)|
       it "is there from the first sample #{name}" do
-        [[PAD, -> { 1.constant * 1 }], [->(c) { LEAD.(c) }, -> { :velocity }]].each do |sound, source|
+        [[GATED_PAD, -> { 1.constant * 1 }], [->(c) { GATED_LEAD.(c) }, -> { :velocity }]].each do |sound, source|
           first = [true, false].map { |wired|
             s = session(256)
             run(s) { track(:other, seq(MB::Sound::C3).n1.loop) { |_| 0.constant * 1 }; bg :other } if others
