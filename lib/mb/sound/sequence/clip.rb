@@ -841,8 +841,9 @@ module MB
         # Returns note-on and note-off edges between +from+ (inclusive) and +to+
         # (exclusive) whole notes from the start of playback, as an Array of
         # [time, :on/:off, event, cycle] sorted by time.  Note-offs sort before
-        # note-ons at the same time so repeated notes retrigger, but for a note
-        # of no length, which ends after it starts.
+        # note-ons at the same time so repeated notes retrigger.  A note of no
+        # length starts and ends between the two, so it neither sounds on nor
+        # ends a real note of its key.
         #
         # Events of a loop's variations may start before their cycle (see
         # Variation, e.g. a downbeat humanized early): they play at the end
@@ -930,16 +931,9 @@ module MB
 
           return NO_EDGES unless out
           return out if out.length == 1
-          out.sort_by.with_index { |(time, type, e, c), i| [time, type == :on ? 1 : (struck_at?(out, time, e, c) ? 2 : 0), i] }
+          out = out.sort_by.with_index { |(time, type, _e, _c, whole), i| [time, whole ? 1 : (type == :off ? 0 : 2), i] }
+          out.each { |x| x.pop if x.length > 4 }
         end
-
-        # True if event +e+ of loop cycle +c+ also starts at +time+ in +edges+: a
-        # note of no length, whose end comes after its start (or it would sound
-        # until the loop comes round, or for good).
-        def struck_at?(edges, time, e, c)
-          edges.any? { |t, type, x, cycle| type == :on && t == time && x.equal?(e) && cycle == c }
-        end
-        private :struck_at?
 
         # What #edges returns when nothing lands in a span (frozen).
         NO_EDGES = [].freeze
@@ -982,6 +976,12 @@ module MB
             # Fill marks are decided at the note-on, so both edges agree
             next if e.fill_mark && !e.plays_in_fill?(fills ? fills.call(on) : FillMap::NONE)
             out ||= []
+            if on == off
+              # (a note of no length, whole: between the notes that end there
+              # and those that start, for #edges to sort)
+              out << [on, :on, e, cycle, true] << [off, :off, e, cycle, true]
+              next
+            end
             out << [on, :on, e, cycle] if on_in
             out << [off, :off, e, cycle] if off_in
           end

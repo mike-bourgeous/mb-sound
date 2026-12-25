@@ -163,8 +163,8 @@ module MB
           # cycle: one draw per step of a :random arp that has notes to
           # play, as #process and #play_step draw them.  +edges+ are the
           # cycle's note edges in time order, [stream time, :on or :off,
-          # note, channel], an :off before an :on at the same time, as the
-          # clip source reads them; the input ends at the end of the read
+          # note, channel], an :off before an :on at the same time (but for
+          # a note of no length), as the clip source reads them; the input ends at the end of the read
           # (+read+ seconds each) at stream time +ends+, where held keys
           # are let go, and later edges come only in reads made while notes
           # played before are still to end (a bake reads until its output

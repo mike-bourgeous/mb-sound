@@ -109,7 +109,9 @@ module MB
           out = text.b
           # (inserts at one place keep the order they were found in: ends:
           # before dc:, as instruments print them)
-          inserts.each_with_index.sort_by { |(at, _), i| [-at, -i] }.each { |(at, s, cut), _| out[at, cut || 0] = s.b }
+          # (and what belongs to a call goes right after it, before an option
+          # added to the call around it)
+          inserts.each_with_index.sort_by { |(at, _, _, inner), i| [-at, inner ? 1 : -i] }.each { |(at, s, cut), _| out[at, cut || 0] = s.b }
           out.force_encoding(text.encoding)
           # (never a file that no longer loads in place of one that did)
           raise ArgumentError, "couldn't bring library format #{version} text to format #{Library::FORMAT}: #{Prism.parse(out).errors.first&.message}" if Prism.parse(out).failure?
@@ -142,18 +144,23 @@ module MB
 
         # What keeps Prism call +n+'s envelopes legato by the rule before
         # format 9 (GraphIO::Loader#old_legato_arguments): [the offset, the
-        # text to put there, how many bytes it takes the place of] each.  (A
+        # text to put there, how many bytes it takes the place of, whether it
+        # goes right after the call, before what else goes there] each.  (A
         # clip's `legato` takes a number.)
         def self.old_legato_calls(n, args, kw)
           if n.name == :legato && n.receiver
-            return [n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)']] if args.empty?
+            return [n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)', 0, true]] if args.empty?
             return args.length == 1 && args[0].is_a?(Prism::TrueNode) ? [in_place(args[0])] : []
           end
-          return [[n.location.end_offset, '.legato(:touching)']] if n.name == :acid_env
+          if n.name == :acid_env
+            return [[n.location.end_offset, '.legato(:touching)', 0, true]] if n.closing_loc || args.empty?
+            open = n.message_loc.end_offset
+            return [[open, '(', n.arguments.location.start_offset - open], [n.location.end_offset, ').legato(:touching)', 0, true]]
+          end
           return old_legato_settings(kw, nil) if n.name == :with
           return [] unless GraphIO::Loader::ENV_CALLS.include?(n.name) && kw
 
-          kw.elements.filter_map { |e| in_place(e.value) if e.respond_to?(:key) && e.key.slice == 'legato:' && e.value.is_a?(Prism::TrueNode) }
+          kw.elements.filter_map { |e| in_place(e.value) if e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == 'legato' && e.value.is_a?(Prism::TrueNode) }
         end
 
         # The same for a library sound's `with` settings (+hash+, at knob path

@@ -147,6 +147,13 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
       expect(up.('v.env.legato()')).to eq('v.env.legato(:touching)')
       expect(up.('v.acid_env(decay: 2) * 3')).to eq('v.acid_env(decay: 2).legato(:touching) * 3')
       expect(up.('v.env(0, 1, legato: true)')).to eq('v.env(0, 1, legato: :touching)')
+      expect(up.('v.acid_env decay: 0.3')).to eq('v.acid_env(decay: 0.3).legato(:touching)')
+      expect(up.('v.acid_env * 3')).to eq('v.acid_env.legato(:touching) * 3')
+      # (with what earlier formats changed at the same place)
+      up6 = ->(line) { f.upgrade("library 6\n#{line}\n", 6).lines.last.chomp }
+      expect(up6.('s.lp4(300, drive: 2, resonance: v.acid_env(decay: 1))')).to eq('s.lp4(300, drive: 2, resonance: v.acid_env(decay: 1).legato(:touching), drive_mode: :input)')
+      expect(up6.('s.lp4(300, drive: v.env(0, 1, 0, 1).legato)')).to eq('s.lp4(300, drive: v.env(0, 1, 0, 1).legato(:touching), drive_mode: :input)')
+      expect(up.('v.env(0, 1, :legato => true)')).to eq('v.env(0, 1, :legato => :touching)')
       expect(up.('v.filt_env legato: true')).to eq('v.filt_env legato: :touching')
       expect(up.('v.env.legato(true) * 2')).to eq('v.env.legato(:touching) * 2')
       expect(up.('L.inst.sync_lead.with(glide: { legato: true }, env: { legato: true })')).to eq('L.inst.sync_lead.with(glide: { legato: true }, env: { legato: :touching })')

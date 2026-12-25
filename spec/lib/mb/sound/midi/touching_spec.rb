@@ -147,6 +147,13 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
     expect(held.([[0r, 1/4r, 57, 0.8], [0r, 0r, 57, 0.8]])).to eq([1, 1, 0, 0])
     expect(held.([[0r, 1/4r, 57, 0.8], [1/4r, 0r, 57, 0.8]])).to eq([1, 1, 0, 0])
 
+    # (each end once, after its own start, where a key counts once: MIDI out,
+    # a merge with live input)
+    c = m.events([0r, 1/4r, 57, 0.8], [0r, 0r, 57, 0.5], [3/4r, 1/4r, 57, 0.6], length: 1r, loop: true)
+    seen = c.edges(1r, 5/4r + 1/8r).map { |t, type, e, *more| [t, type, e.length, *more] }
+    expect(seen.map { |x| x[0..2] }).to eq([[1r, :off, 1/4r], [1r, :on, 0r], [1r, :off, 0r], [1r, :on, 1/4r], [5/4r, :off, 1/4r]])
+    expect(c.edges(1r, 2r).map(&:length).uniq).to eq([4])
+
     # (a full pluck, then silence)
     e = m.synth(m.events([0r, 0r, 57, 0.8], length: 1r), voices: 1) { |v| v.env(0, 0.02, 0.5, 0.01, gm: false) }
     x = SpecBuffers.join(4.times.map { e.sample(800).dup })
