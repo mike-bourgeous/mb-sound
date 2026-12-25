@@ -59,10 +59,22 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     expect(s.instance_variable_get(:@players).values.count { |p| p.name == :x }).to eq(1)
   end
 
+  it 'plays on from the fade also where the track was started again over it' do
+    _, plain = run([bass, 0], ['bg :x', 8])
+    ['bg :x', 'bg :x, seq(C3).n8.loop', "#{bass}; bg :x"].each do |again|
+      s, x = run([bass, 0], ['bg :x', 1.25], ['stop :x', 1], [again, 0.9], ["undo #{again.include?(';') ? 3 : 2}", 3.85])
+      # (both sound for a while: their steps add up)
+      expect(x.diff.abs.max).to be < 2 * plain.diff.abs.max, "#{again}: #{x.diff.abs.max}"
+      expect(s.instance_variable_get(:@players).values.count { |p| p.name == :x }).to eq(1)
+    end
+  end
+
   # { a patch that sounds without its notes => its block }
   drones = {
     'an oscillator' => 'c.tone.saw.lp4(600).at(-12.db)',
     'one into a reverb' => 'c.tone.saw.lp4(600).at(-12.db).reverb(:room)',
+    'one in dynamics' => 'c.tone.saw.lp4(600).at(-12.db).compress(threshold: -3.db)',
+    'one as loud as its note' => 'c.tone.saw.lp4(600).at(-12.db) * c.velocity',
     'one beside a synth' => 'c.synth { |v| v.hz.saw * v.amp_env }.at(-24.db) + 55.hz.sine.at(0.2)',
   }
   drones.each do |what, patch|
@@ -70,7 +82,8 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
       pad = ->(level = '') { format(line.('seq(A2).n1'), "(#{patch})#{level}") }
       _, plain = run([pad.(), 0], ['bg :x', 3])
       want = rms(plain, 2.0..3.0)
-      { 'undo of fx' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'undo'], 'fx off' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'fx :x, false'],
+      { 'a compressor off' => ['fx :x, ->(s) { s.compress(threshold: -3.db) }', 'fx :x, false'],
+        'undo of fx' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'undo'], 'fx off' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'fx :x, false'],
         'undo of a line' => [pad.('.softclip(0.9, 0.99)'), 'undo'] }.each do |how, (edit, back)|
         _, x = run([pad.(), 0], ['bg :x', 1.25], [edit, 1.75], [back, 3])
         (3.1..5.6).step(0.5) { |b| expect(rms(x, b..b + 0.4)).to be_within(0.12 * want).of(want), "#{how}, bar #{b}: #{rms(x, b..b + 0.4)} for #{want}" }
@@ -97,18 +110,22 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     expect(rms(x, 2.6..3.0)).to be_within(0.1 * want).of(want)
   end
 
-  it "still lets a synth's echo ring out under what takes its place" do
-    echo = format(line.('seq(A2, R, R, R).n4'), 'c.synth { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0, 0.05) }.at(0.2).delay(0.25, feedback: 0.8, wet: 1)')
-    s, x = run([echo, 0], ['bg :x', 1.25], ['track(:x, seq(R).n1.loop) { |c| c.synth { |v| v.hz.sine * v.amp_env } }', 1])
-    expect(s.spills).to eq(1) if s.respond_to?(:spills)
-    expect(rms(x, 2.02..2.2)).to be > 1e-3
+  { 'a synth' => 'c.synth { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0, 0.05) }.at(0.2)', 'an oscillator at an envelope' => 'c.tone.saw.at(c.amp_env(0.001, 0.05, 0, 0.05)).at(0.2)' }.each do |what, voice|
+    it "still lets the echo of #{what} ring out under what takes its place" do
+      echo = format(line.('seq(A2, R, R, R).n4'), "#{voice}.delay(0.25, feedback: 0.8, wet: 1)")
+      s, x = run([echo, 0], ['bg :x', 1.25], ['track(:x, seq(R).n1.loop) { |c| c.synth { |v| v.hz.sine * v.amp_env } }', 1])
+      expect(s.spills).to eq(1) if s.respond_to?(:spills)
+      expect(rms(x, 2.02..2.2)).to be > 1e-3
+    end
   end
 
   it 'tells what sounds by itself from what the notes play' do
     drones = ->(code) { MB::Sound::GraphNodeInput.new(MB::Sound.module_eval("c = seq(A2).n1.loop; #{code}")).drones? }
     ['c.tone.saw', 'c.tone.saw.lp4(1.hz.lfo.at(200..900)).delay(0.2, feedback: 0.4)', 'c.tone.saw * 1.hz.lfo', 'noise(:pink) * 0.1', 'c.synth { |v| v.hz.saw * v.amp_env } + 55.hz.sine',
-     'dust(5).ping(900, decay: 0.1)', 'c.tone.saw * drift(1)'].each { |x| expect(drones.(x)).to be(true), x }
+     'dust(5).ping(900, decay: 0.1)', 'c.tone.saw * drift(1)', 'c.tone.saw * c.velocity.smooth(0.1)', 'c.tone.saw.at(c.velocity)', 'c.tone.saw.compress(threshold: -20.db)', 'c.tone.saw.duck(c.trigger)',
+     'c.tone.saw.squeeze', 'c.tone.saw.bands(200) { |lo, hi| lo + hi * 0.5 }', 'c.tone.saw.slot(:s) { |x| x.lp4(500) }', 'c.tone.saw.master', 'c.synth { |v| v.hz.saw }', 'c.tone.saw.chorus'].each { |x| expect(drones.(x)).to be(true), x }
     ['c.tone.saw * c.amp_env', 'c.tone.saw.lp4(600) * c.gate', 'c.synth { |v| v.hz.saw * v.amp_env }.reverb(:room)', 'c.synth { |v| v.hz.saw * v.amp_env } * 1.hz.lfo', 'c.synth { |v| v.hz.saw * v.amp_env }.pan(1.hz.lfo)', '(noise * c.amp_env).delay(0.1, feedback: 0.5)',
-     'c.trigger.resonate(:bowl)', 'c.synth { |v| v.hz.saw.lp4(1.hz.lfo.at(200..900)) * v.amp_env } + 0.1'].each { |x| expect(drones.(x)).to be(false), x }
+     'c.trigger.resonate(:bowl)', 'c.tone.saw.at(c.amp_env)', 'noise.at(c.amp_env)', '(c.tone.saw * c.amp_env).compress(threshold: -20.db)', 'c.tone.saw.slot(:s) { |x| x * c.amp_env }',
+     'c.synth { |v| v.hz.saw * v.amp_env }.reverb(:hall) + noise(:pink) * 0.001', 'c.synth { |v| v.hz.saw.lp4(1.hz.lfo.at(200..900)) * v.amp_env } + 0.1'].each { |x| expect(drones.(x)).to be(false), x }
   end
 end
