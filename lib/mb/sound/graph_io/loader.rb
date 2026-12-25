@@ -1077,7 +1077,10 @@ module MB
               unless !args.empty? && args.all?(Symbol) && kwargs.empty?
                 raise error(node, 'playing in a set document names tracks (playing :drums, :bass)')
               end
-              MB::Sound.playing(*args)
+              # (a track that couldn't be made here said why above: the rest play)
+              there, gone = args.partition { |n| @session.arrangement.tracks.key?(n) }
+              $stdout.puts("#{@label}: playing leaves out #{gone.map(&:inspect).join(', ')} (no such track here)") unless gone.empty?
+              MB::Sound.playing(*there) unless there.empty?
             when :captures
               # (format 35: the session's captures, clips by name)
               unless args.empty? && !kwargs.empty? && kwargs.values.all? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
