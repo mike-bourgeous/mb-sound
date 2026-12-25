@@ -188,6 +188,29 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
     expect(r.run(1)).to be > 0
   end
 
+  # (a bind asked for as the track is about to start is refused for then)
+  it 'stays on the controls after a refusal that passes' do
+    r = rig
+    r.type 'track :t, seq(C3).n1.loop, L.inst.chip_lead'
+    r.type 'bg :o, 55.hz.sine.at(-60.db)', 0.3
+    MB::Sound::UI::Inspect.target = { track: :t }.freeze # (as `design :t` does)
+    r.run(1.2)
+    at = r.places[:'t/dither']
+    r.type 'bg :t, on: :bar', 0.02
+    b = r.here { r.side.sections(:t) }.values.flatten.find { |x| x.bind_knob == :'t/dither' }
+    expect { r.here { r.side.bind(b, 0.5) } }.to raise_error(/about to start/)
+    r.bar
+    expect(r.places[:'t/dither']).to eq(at)
+  end
+
+  it 'takes no place of another patch with a knob of that name' do
+    r = rig
+    r.type "track(:t, grid(snare: 'x.x.', kick: 'x...').loop) { |c| tr808(c, snare: { snappy: knob(:\"t/x\", 0.5, range: 0.0..1.0) }) }; bg :t"
+    expect(r.places[:'t/x'][1]).to eq('SNARE')
+    r.type 'track(:t, seq(C3).n1.loop) { |c| c.hz.saw.delay(0.2, feedback: knob(:"t/x", 0.5, range: 0.0..1.0)) }', 2.6
+    expect(r.places[:'t/x'][0]).to eq(:fx)
+  end
+
   describe 'in a chain of effects' do
     # The TRACK FX page of :t with effects +fx+ (Ruby).
     def effects(r, fx)

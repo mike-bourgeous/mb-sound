@@ -35,6 +35,27 @@ RSpec.describe 'the sound after a bind', :aggregate_failures, render_budget: { s
     expect(highs).to be_within(0.05 * before).of(before)
   end
 
+  # (the cutoff he had turned stayed as the base under the tone's part of it)
+  it 'is the same with a number turned that the setting works out' do
+    @r.type "track(:t, grid(snare: 'x.x.').loop) { |c| tr808(c, snare: { tune: 205, tone: 0.8, snappy: 0.8 }) }; bg :t"
+    @r.type 'turn :"t/snare/filter/cutoff", 5000', 1
+    before = highs
+    @r.type 'bind :t, tr808: :snare_tone', 4
+    expect(highs).to be_within(0.05 * before).of(before)
+    @r.type 'undo', 4
+    expect(highs).to be_within(0.05 * before).of(before)
+    expect(@r.value(:'t/snare/filter/cutoff')).to be_within(1).of(5000)
+  end
+
+  # (refused as "live already", with the other's knob)
+  it 'leaves the same number of a call before it to bind' do
+    @r.type 'track :t, seq(C3).n1.loop, L.inst.chord_stab; bg :t', 1
+    @r.type 'bind :t, aquantize: :dither, nth: 1; turn :"t/dither", 0.7', 4
+    @r.type 'bind :t, aquantize: :dither, as: :"t/first"', 2.6
+    expect(@r.knob(:'t/first')).not_to be_nil
+    expect { @r.type 'bind :t, aquantize: :dither, nth: 1' }.to raise_error(/live already/)
+  end
+
   # (two channels, two calls' worth of nodes: "isn't an argument of
   # compress(...)", at every move of its fader)
   it 'has a knob for what a stereo call left out' do

@@ -388,17 +388,17 @@ module MB
           kn = binding.bind_knob
           return [kn, out.to_s] if knob_heard(kn)
 
-          # (the console has said why, in a live session)
-          cannot(binding, "it can't be a knob in this patch") if out.nil? || out.to_s.empty?
+          cannot(binding)
           [nil, out.to_s]
-        rescue StandardError => e
-          cannot(binding, e.message)
+        rescue StandardError
+          cannot(binding)
           raise
         end
 
         # Takes +binding+'s number off the controls while the patch stays: its
-        # bind line was refused, +why+.
-        def cannot(binding, why)
+        # bind line was refused, for good (Arrangement#bind_refusal).
+        def cannot(binding)
+          why = session.arrangement.bind_refusal or return
           t = Session::Name[binding.bind_knob].owner
           UI::Inspect::FirstTouch.refuse(session, t, binding.bind, why)
           @sections.delete(t)

@@ -123,8 +123,23 @@ module MB
           # { [a call's key, its argument] => knob name } of the numbers that
           # are cells.
           def cells
+            c = @session.container_track(@track)
+            n = @session.knob_generation
+            was = (CELLS[@session] ||= {})[@track]
+            return was[2] if was && was[0].equal?(c) && was[1] == n
+
+            all = c ? find_cells(c) : {}
+            CELLS[@session][@track] = [c, n, all].freeze
+            all
+          end
+
+          # (kept until a knob comes or goes: 3-4 ms a walk)
+          CELLS = Session::PerSession.new(:first_touch_cells)
+          private_constant :CELLS
+
+          def find_cells(container)
             lb = Arrangement::LiteralBinding
-            @cells ||= (@session.container_track(@track)&.entries || {}).each_value.with_object({}) do |x, all|
+            container.entries.each_value.with_object({}) do |x, all|
               next unless x.knob&.cell&.literal?
 
               x.nodes.each { |n, pn| (c = lb.call_of(n) rescue nil) && all[[GraphNode::Recipe.key_of(c), pn]] ||= x.knob.name }
@@ -135,20 +150,7 @@ module MB
           # (Arrangement#live_param_line, which begins with its name), or nil.
           def refused(call)
             line = @session.arrangement.live_param_line(@track, { call.word => call.param }, call.nth)
-            k = knob(line&.[](/\A:"?([^" ]+)"? is live already/, 1)&.to_sym) or return nil
-            k if reads(k, call.param).include?(keys[call.word]&.[](call.nth))
-          end
-
-          # The keys of the calls whose +param+ knob +k+ is.  (bind counts +nth+
-          # among the calls whose setting is a knob, so of six crushers with one
-          # dither touched it names that one for the first.)
-          def reads(k, param)
-            lb = Arrangement::LiteralBinding
-            c = @session.container_track(@track) or return []
-            c.entries.each_value.select { |x| x.knob.equal?(k) }.flat_map(&:nodes).filter_map { |n, pn|
-              call = pn == param && (lb.call_of(n) rescue nil)
-              call && GraphNode::Recipe.key_of(call)
-            }
+            knob(line&.[](/\A:"?([^" ]+)"? is live already/, 1)&.to_sym)
           end
 
           def knob(name) = name && @session.heard_view { @session.knob_named(name) }

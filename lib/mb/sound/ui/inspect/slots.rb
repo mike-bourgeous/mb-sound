@@ -182,7 +182,7 @@ module MB
                 memory = all[:sounds][instrument] ||= {}
               else
                 instrument = all[:playing]&.first == graph ? all[:playing].last : like(all[:sounds], info)
-                memory = (all[:sounds][instrument] || {}).transform_values(&:dup)
+                memory = (all[:sounds][instrument] || {}).to_h { |k, v| [k, k == :patch ? v : v.dup] }
               end
               b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own, cutoff)
               [b.pages(memory), b.second, b.filter_env?, b.named]
@@ -201,7 +201,7 @@ module MB
           # the page was laid out anew under the hand till then).
           def like(sounds, info)
             names = info.nodes.flat_map { |n| n.entries.filter_map { |e| e.name unless e.state == :fixed } }.uniq
-            found, n = sounds.map { |k, m| [k, (names & m.each_value.grep(Array).flatten).length] }.max_by(&:last)
+            found, n = sounds.map { |k, m| [k, (names & m.except(:patch).each_value.grep(Array).flatten).length] }.max_by(&:last)
             found if n && n * 2 > names.length
           end
 
@@ -264,6 +264,7 @@ module MB
                   @entry[k] = e
                 end
               end
+              @own_places = own
               @own = !own ? {} : session.knobs.select { |k, _| (nm = Session::Name[k]).owner == info.track && !nm.plain? && !amounts[k] }
               @placed = {}
               # (the order of settings on a page, never when a knob was made:
@@ -620,7 +621,16 @@ module MB
             # puts it on the wave it moves, and an inner number whose row stands
             # for another node once two alike differ (a drone's oscillators, one
             # touched), as long as the graph reads it.
+            #
+            # Only while the patch is the same but for its binds: in another
+            # one a name can be a snare's that was a kick's.
             def keep_homes
+              patch = @session.arrangement.tracks[@info.track]&.patch
+              patch = patch.unbound_patch if patch.respond_to?(:unbound_patch)
+              same = patch && @memory[:patch].equal?(patch)
+              @memory[:patch] = patch if @own_places
+              return @home = {} unless same
+
               placed = @memory.select { |w, l| l.is_a?(Array) && FILLED.include?(w.is_a?(Array) ? w[0] : w) }
               @home = placed.each_with_object({}) do |(w, l), all|
                 l.each { |k| all[k] ||= w if k && (@entry.key?(k) || @read[k] && @own.key?(k)) }
