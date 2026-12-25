@@ -79,6 +79,24 @@ module MB
           def restore_undo_state(plan) = session.send(:place_rows, plan)
         end
 
+        # Makes +name+ a trigger track or a plain one again (Session#note_undo_extra),
+        # with the rows it had: +state+ is #trigger_state.
+        TriggerStep = Struct.new(:session, :name) do
+          def restore_undo_state(state)
+            session.route(name, trigger: state[0])
+            session.send(:place_rows, state[1]) unless state[0]
+          end
+        end
+
+        # Whether +name+ is a trigger track, and its rows, for #note_trigger.
+        def trigger_state(name) = [trigger_track?(name), route_undo_snapshot(RouteSubject.new(name))]
+
+        # Notes in the running command that a track's line made +name+ a trigger
+        # track, or a plain one again: +before+ is its #trigger_state before.
+        def note_trigger(name, before)
+          note_undo_extra(@trigger_steps[name] ||= TriggerStep.new(self, name), before, trigger_state(name)) unless before[0] == trigger_track?(name)
+        end
+
         # Puts +plan+ (a RoutePlan) in the table: with a change that lands at
         # +time+ (whole notes; now when nil) while +name+ is heard, at once
         # when it isn't.
@@ -89,9 +107,9 @@ module MB
         def apply_route(plan, time: nil, after: nil, kind: :route)
           name = plan.name
           unless route_heard?(name)
-            before = route_plan(name)
+            before = route_undo_snapshot(RouteSubject.new(name))
             place_rows(plan)
-            note_undo_extra(route_step(name), before, route_plan(name)) if before
+            note_undo_extra(route_step(name), before, route_plan(name))
             return
           end
           data = {}
@@ -157,6 +175,7 @@ module MB
           @read_rows = {} # { reader => [Row, ...] }
           @gliding_rows = ::Set.new # (the names #settle_rows looks at)
           @route_steps = {}
+          @trigger_steps = {}
           @dropped_sends = {} # { name => knob }: of sends taken out (#send_level_knob)
         end
 

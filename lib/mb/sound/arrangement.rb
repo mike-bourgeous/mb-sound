@@ -96,8 +96,8 @@ module MB
       end
 
       # What undo puts back of a track: all its line says, and what was made of
-      # it.  Not +trigger+, whose routing no step holds.
-      Track::UNDONE = (Track.members - %i[name trigger]).freeze
+      # it.
+      Track::UNDONE = (Track.members - %i[name]).freeze
 
       # Of those, what a scene's launch can change (a form taking back a fill
       # scene it launched: Form::Playback#undo_commit), not what a line typed
@@ -439,13 +439,24 @@ module MB
             # (his answer before live knobs M4: untrack clears the track's
             # knobs, so a new track of the name starts from its own values;
             # its sound keeps its own, which its graph reads until it stops)
-            @session.drop_knobs(knobs.reject { |n| @session.sound_knob?(n) })
+            # (the fader and pan stay, without what moved them: a cable on one
+            # played on for the next track of the name, its amount gone)
+            strip_cables(name).each { |path| @session.unwire_param(path) }
+            @session.drop_knobs(knobs.reject { |n| @session.sound_knob?(n) || !@session.knobs.key?(n) })
             @session.drop_bindings(knobs)
             @session.drop_container(name, keep: kept) if name.is_a?(Symbol)
           end
         end
         result.nil? ? true : result
       end
+
+      # The paths of the live cables on the strip of +name+ (its level, automation
+      # level, key level, and pan).
+      def strip_cables(name)
+        nm = Session::Name
+        [nm.level(name), nm.auto(name), nm.key(name), nm.pan(name)].flat_map { |n| (@session.knobs[n]&.cables || []).map { |cb| nm.join(n, cb.name).to_sym } }
+      end
+      private :strip_cables
 
       # True, saying why, for what `untrack` refused before it took out
       # whatever has the name: a player (+tr+ nil) and an armed track.
@@ -742,6 +753,7 @@ module MB
             return nil
           end
           if trigger || @session.trigger_track?(name)
+            routed = @session.trigger_state(name)
             @session.route(name, trigger: !!trigger)
           end
           # (checked here, in place with the command below: at its launch point)
@@ -781,6 +793,7 @@ module MB
         heard = @session.playing_after_queue?(name)
         rebuilt = patch && old&.patch? && (tr.clip || resting?(name)) && heard
         line = lambda {
+          @session.note_trigger(name, routed) if routed && old
           if graph
             names = @session.knobs.keys
             graph_container(name, graph)
