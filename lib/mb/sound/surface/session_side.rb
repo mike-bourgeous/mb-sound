@@ -237,12 +237,13 @@ module MB
           entry_params = entry(track)&.params&.keys || []
           by_id = {}
           fixed = Hash.new { |h, k| h[k] = [] }
+          touch = UI::Inspect::FirstTouch.new(session, track)
           info.nodes.each do |n|
             next unless n.section && UI::Inspect::SECTIONS.include?(n.section)
 
             filter = filter_of(n)
             n.entries.each do |e|
-              b = binding_of(e, filter, entry_params)
+              b = binding_of(touch.entry(n, e), filter, entry_params)
               if b.knob || b.bind then by_id[e.id] = b
               else fixed[n.section] << [n.section == :track_fx ? n.link || 0 : 0, b.label.split.last.to_s.match?(UI::Inspect::Slots::PHASE) ? 1 : 0, e.relevance, b]
               end

@@ -1,3 +1,5 @@
+require_relative 'first_touch'
+
 module MB
   module Sound
     module UI
@@ -173,21 +175,34 @@ module MB
           # out (the ones there are the next patch's).  +cutoff+: the name of
           # the instrument's declared `cutoff` (Classify.own_filters).
           def build(info, session, design_voices: nil, voice_settings: {}, part_voices: {}, params: [], instrument: nil, graph: nil, own: true, cutoff: nil)
-            pages, second, filter_env = LOCK.synchronize do
+            pages, second, filter_env, named = LOCK.synchronize do
               all = (MEMORY[session] ||= {})[info.track] ||= { sounds: {}, playing: nil }
               if own
                 all[:playing] = [graph, instrument].freeze
                 memory = all[:sounds][instrument] ||= {}
               else
-                instrument = all[:playing]&.first == graph ? all[:playing].last : nil
+                instrument = all[:playing]&.first == graph ? all[:playing].last : like(all[:sounds], info)
                 memory = (all[:sounds][instrument] || {}).transform_values(&:dup)
               end
               b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own, cutoff)
-              [b.pages(memory), b.second, b.filter_env?]
+              [b.pages(memory), b.second, b.filter_env?, b.named]
             end
             index = {}
             pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
+            # (an entry's own word for a knob that its first touch names otherwise)
+            named.each { |was, name| index[was] ||= index[name] if index[name] }
             Internal.plain_copy(Table.new(pages: pages, index: index, second: second, filter_env: filter_env))
+          end
+
+          # Which of +sounds+ (MEMORY's of a track) the graph of +info+ is, one
+          # that came and went before any view had it for its own: the one
+          # that remembers most of its settings, more than half, or nil (a
+          # first touch lands a graph and its turn waits for the bar at once:
+          # the page was laid out anew under the hand till then).
+          def like(sounds, info)
+            names = info.nodes.flat_map { |n| n.entries.filter_map { |e| e.name unless e.state == :fixed } }.uniq
+            found, n = sounds.map { |k, m| [k, (names & m.each_value.grep(Array).flatten).length] }.max_by(&:last)
+            found if n && n * 2 > names.length
           end
 
           # A page's +title+ with its section's before it ("AMP ENV"; FILTER's
@@ -209,6 +224,10 @@ module MB
           class Builder
             # The row of the envelope on ENV's columns 1-4 (#env_page).
             attr_reader :second
+
+            # { the name an entry has => the knob its first touch makes }, where
+            # they differ (FirstTouch).
+            attr_reader :named
 
             # True if FILTER's page has a filter envelope (after #pages).
             def filter_env? = @voices.nil? && !filter_env.nil?
@@ -232,11 +251,15 @@ module MB
               # its id)
               @entry = {}
               @key = {}.compare_by_identity
+              @named = {}
+              @touch = FirstTouch.new(session, info.track)
               info.nodes.each do |n|
-                n.entries.each do |e|
+                n.entries.each do |own|
+                  e = @touch.entry(n, own)
                   next if e.state == :fixed || e.name.nil? || amounts[e.name]
 
-                  @key[e] = k = @entry.key?(e.name) ? e.id : e.name
+                  @named[own.name] = e.name unless e.name == own.name
+                  @key[own] = k = @entry.key?(e.name) ? e.id : e.name
                   @entry[k] = e
                 end
               end
@@ -450,9 +473,10 @@ module MB
 
             # +list+ and the instrument's own knobs that no row shows.
             def loose(list)
+              effects = @touch.effect_knobs
               list + @own.select { |k, v|
                 nm = Session::Name[k]
-                !@entry.key?(k) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
+                !@entry.key?(k) && !effects.key?(k) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
                   !@info.insert_knobs.key?(k) && (@voices.nil? || voice_of(nm).nil?)
               }.keys.sort_by { |k| order(k) }
             end
@@ -600,9 +624,12 @@ module MB
             # own ("osc2", "phase"); nil for a row that shares its label.
             def mark(k)
               e = @entry[k] or return nil
+              n = @info.nodes[e.row] if e.row
+              # (two delays' wets, by the call each is in)
+              return (s = @touch.effect_setting(e)) && [:effect, *s].freeze if n&.section == :track_fx
+
               whose = ->(n) { [n.voice, n.label, n.section == :track_fx] }
               @alone ||= @info.nodes.select { |n| n.section && n.section != :plumbing }.map(&whose).tally
-              n = @info.nodes[e.row] if e.row
               n && @alone[whose.(n)] == 1 ? [*whose.(n), e.label.to_s.split.last].freeze : nil
             end
 
