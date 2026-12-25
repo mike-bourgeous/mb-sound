@@ -91,6 +91,23 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     end
   end
 
+  # (a slot's content can bring a sound of its own, or shut the pad's off)
+  { 'a drone' => ['->(x) { x + 55.hz.sine.at(0.2) }', 'x', true], 'none' => ['->(x) { x }', 'x + 55.hz.sine.at(0.2)', false] }.each do |what, (content, first, drones)|
+    it "looks again after a slot's swap to #{what}" do
+      patch = "c.synth { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0, 0.05) }.at(0.2).delay(0.25, feedback: 0.8, wet: 1).slot(:body) { |x| #{first} }"
+      kept = format(line.('seq(A2, R, R, R).n4'), patch)
+      plain = 'track(:x, seq(R).n1.loop) { |c| c.synth { |v| v.hz.sine * v.amp_env } }'
+      swapped = [[kept, 0], ['bg :x', 1.25], ["swap :'x/body', #{content}", drones ? 1 : 7]]
+      s, x = run(*swapped, [plain, 1.3])
+      # (the content before rings out in the slot for its 10 s)
+      at = drones ? 3 : 9
+      quiet = rms(x, at + 0.05..at + 0.2)
+      # (a drone goes at once, an echo rings on)
+      expect(quiet).to(drones ? be < 1e-6 : be_between(1e-4, 0.05))
+      expect(s.spills).to eq(drones ? 0 : 1) if s.respond_to?(:spills)
+    end
+  end
+
   it 'crossfades a pad with no envelope into another instrument, with no click' do
     pad = format(line.('seq(A2).n1'), 'c.tone.sine.at(0.3)')
     s, x = run([pad, 0], ['bg :x', 1.25], ['track :x, seq(A2).n1.loop, L.inst.scan_pad', 0.74])
@@ -123,7 +140,7 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     drones = ->(code) { MB::Sound::GraphNodeInput.new(MB::Sound.module_eval("c = seq(A2).n1.loop; #{code}")).drones? }
     ['c.tone.saw', 'c.tone.saw.lp4(1.hz.lfo.at(200..900)).delay(0.2, feedback: 0.4)', 'c.tone.saw * 1.hz.lfo', 'noise(:pink) * 0.1', 'c.synth { |v| v.hz.saw * v.amp_env } + 55.hz.sine',
      'dust(5).ping(900, decay: 0.1)', 'c.tone.saw * drift(1)', 'c.tone.saw * c.velocity.smooth(0.1)', 'c.tone.saw.at(c.velocity)', 'c.tone.saw.compress(threshold: -20.db)', 'c.tone.saw.duck(c.trigger)',
-     'c.tone.saw.squeeze', 'c.tone.saw.bands(200) { |lo, hi| lo + hi * 0.5 }', 'c.tone.saw.slot(:s) { |x| x.lp4(500) }', 'c.tone.saw.master', 'c.synth { |v| v.hz.saw }', 'c.tone.saw.chorus'].each { |x| expect(drones.(x)).to be(true), x }
+     'c.synth { |v| v.hz.saw * v.amp_env }.slot(:s) { |x| x + 55.hz.sine }', 'c.tone.saw.squeeze', 'c.tone.saw.bands(200) { |lo, hi| lo + hi * 0.5 }', 'c.tone.saw.slot(:s) { |x| x.lp4(500) }', 'c.tone.saw.master', 'c.synth { |v| v.hz.saw }', 'c.tone.saw.chorus'].each { |x| expect(drones.(x)).to be(true), x }
     ['c.tone.saw * c.amp_env', 'c.tone.saw.lp4(600) * c.gate', 'c.synth { |v| v.hz.saw * v.amp_env }.reverb(:room)', 'c.synth { |v| v.hz.saw * v.amp_env } * 1.hz.lfo', 'c.synth { |v| v.hz.saw * v.amp_env }.pan(1.hz.lfo)', '(noise * c.amp_env).delay(0.1, feedback: 0.5)',
      'c.trigger.resonate(:bowl)', 'c.tone.saw.at(c.amp_env)', 'noise.at(c.amp_env)', '(c.tone.saw * c.amp_env).compress(threshold: -20.db)', 'c.tone.saw.slot(:s) { |x| x * c.amp_env }',
      'c.synth { |v| v.hz.saw * v.amp_env }.reverb(:hall) + noise(:pink) * 0.001', 'c.synth { |v| v.hz.saw.lp4(1.hz.lfo.at(200..900)) * v.amp_env } + 0.1'].each { |x| expect(drones.(x)).to be(false), x }

@@ -132,6 +132,8 @@ module MB
                 gain && after_notes(gain, memo) == :quiet ? :quiet : :drone
               when Mixer, NodeSequence
                 together(node, memo, :drone, :quiet)
+              when Slot::Output
+                after_slot(node, memo)
               else
                 # (a product is as silent as any of its inputs; a tremolo's
                 # or a pan's LFO is one of some nodes')
@@ -152,6 +154,15 @@ module MB
             kinds = [after_notes(node.original_source, memo)] if kinds.empty? && node.is_a?(NodeOutput) && !node.original_source.equal?(node)
             return :quiet if kinds.empty?
             [first, second].find { |k| kinds.include?(k) } || :hold
+          end
+
+          # What slot output +node+ does: its content's (older ones that ring out
+          # beside it too), or its input's where the content only passes it on.
+          def after_slot(node, memo)
+            source = node.sources[:source]
+            kinds = node.sources.filter_map { |name, s| after_notes(s, memo) unless name == :source }
+            return :drone if kinds.include?(:drone)
+            kinds.include?(:hold) && source ? after_notes(source, memo) : :quiet
           end
 
           def faint?(node)

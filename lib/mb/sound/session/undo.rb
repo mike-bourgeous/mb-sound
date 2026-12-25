@@ -577,6 +577,7 @@ module MB
           original = list.min_by(&:seq)
           state = pending_state(superseded, flags: changed_state(list))
           spill = !!(original || superseded).spill
+          look_at_drones(subject.name) if spill
           # (+graph+: kept in step with shared nodes while it waits, see
           # Strip#catch_up_waiting)
           change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph) { |t|
@@ -652,6 +653,7 @@ module MB
           swaps = changed_graph?(list)
           later = swaps ? started_since(first) : nil
           spill = !!first.spill
+          look_at_drones(subject.name) if spill
           sound = later ? later.container : state.player&.container if known && swaps
           c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player)) { |t|
             state = changed_state(list) || first.before
