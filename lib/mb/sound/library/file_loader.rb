@@ -178,6 +178,14 @@ module MB
         def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
         private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :in_place
 
+        # Library entry +entry+'s statement with its meaning in the current
+        # format: what anything but this loader reads of it (printing, copying),
+        # since `Entry#source` is the file's own text and doesn't say its format.
+        def self.current_source(entry)
+          path = entry.location.to_s.sub(/:\d+\z/, '')
+          upgrade(entry.source, File.file?(path) ? version_of(File.read(path)) : Library::FORMAT)
+        end
+
         # The entries of the library file at +path+ on +shelf+ (an Array);
         # its `pin` lines (Library::Pins) are added to +pins+ if given.
         def self.load(path, shelf:, pins: nil)

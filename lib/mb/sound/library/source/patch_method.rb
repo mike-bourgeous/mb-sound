@@ -6,7 +6,7 @@ module MB
         # block: its keywords become lines (`param`s where a track has a
         # knob, plain values elsewhere), `MB::Sound.` goes (the console
         # answers those words itself), and the library level is written as
-        # the `.at` it is.
+        # the `.at` it is, and the tuning (Former) as the one the sound has.
         module PatchMethod
           module_function
 
@@ -19,7 +19,8 @@ module MB
             input = node.parameters.requireds.first.name.to_s
             keys = node.parameters.keywords
             plain = keys.reject { |k| params.key?(k.name) }
-            body = Rewrite.new(node.body, locals: [*keys.map(&:name), *node.locals], plain: plain.map(&:name)).text
+            # (in the tuning its `with` says: Former)
+            body = Former.building(entry) { Rewrite.new(node.body, locals: [*keys.map(&:name), *node.locals], plain: plain.map(&:name)).text }
             Parts.new(
               params: keys.map { |k|
                 if params.key?(k.name) then Source.param_line(params[k.name])
@@ -63,7 +64,7 @@ module MB
 
             def visit(node)
               if node.is_a?(Prism::CallNode)
-                return if level(node) || number_test(node)
+                return if level(node) || tuning(node) || number_test(node)
                 bare(node)
               elsif node.is_a?(Prism::IfNode) && number_test(node)
                 return
@@ -86,11 +87,18 @@ module MB
             def level(node)
               return false unless node.name == :leveled && node.receiver.nil?
               name, value = node.arguments.arguments
-              db = Genre::Patches::LEVELS[name.unescaped.to_sym]
+              db = Genre::Patches.level(name.unescaped.to_sym, old: Former.old?)
               simple = value.is_a?(Prism::LocalVariableReadNode)
               cut(node.location.start_offset, value.location.start_offset, simple ? '' : '(')
               cut(value.location.end_offset, node.location.end_offset, "#{')' unless simple}#{".at(#{db}.db)" if db}")
               visit(value)
+              true
+            end
+
+            # Library::Former.old? -> what it is for this sound
+            def tuning(node)
+              return false unless node.slice == 'Library::Former.old?'
+              cut(node.location.start_offset, node.location.end_offset, Former.old?.to_s)
               true
             end
 
