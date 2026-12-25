@@ -673,7 +673,7 @@ module MB
         out << "  seconds: #{length_seconds.round(3)},\n"
         out << "  meta: #{meta.to_ruby},\n" unless meta.empty?
         out << "  hands: true,\n"
-        out << "  named: true,\n" if session.arrangement.refuses_unknown?
+        out << "  named: true,\n" if session.questions_names?
         out << "  one_synth: #{one_synth_kind.inspect},\n" if one_synth_kind
         out << "  versions: #{ruby_value(Versions.current)},\n"
         out << ") do |r|\n"
@@ -752,7 +752,7 @@ module MB
         raise ArgumentError, "take.replay takes options only with console: true (got #{opts.keys.map(&:inspect).join(', ')})" unless opts.empty?
 
         lines = @mutex.synchronize { @lines.reject(&:skipped) }
-        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, one_synth: one_synth_kind, named: session.arrangement.refuses_unknown?, versions: Versions.current(dirty: false)) do |r|
+        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, one_synth: one_synth_kind, named: session.questions_names?, versions: Versions.current(dirty: false)) do |r|
           midi.each { |name, rows| r.midi(rows, input: name) }
           r.decisions(decisions)
           r.gestures(gestures)

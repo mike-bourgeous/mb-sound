@@ -34,7 +34,7 @@ RSpec.describe('names of tracks, players, and buses', :aggregate_failures) do
   describe 'a clip on a name nothing has' do
     it 'is refused, naming the near one, and nothing plays' do
       r = riff
-      expect { run { bg(:light, r) } }.to raise_error(ArgumentError, /bg :light: there is no track :light \(did you mean :lights\?\); nothing was changed.*track :light, L\.inst\.x, clip/)
+      expect { run { bg(:light, r) } }.to raise_error(ArgumentError, /bg :light: there is no track :light \(did you mean :lights\?\), so this clip isn't played.*track :light, L\.inst\.x, clip/)
       expect { run { bg(:zebra, r) } }.to raise_error(ArgumentError, /no track :zebra \(tracks: :lights\)/)
       expect { run { bg(:light, grid(16, kick: 'x...').loop) } }.to raise_error(ArgumentError, /did you mean :lights/)
       expect(playing?(:light)).to eq(false)
@@ -47,6 +47,27 @@ RSpec.describe('names of tracks, players, and buses', :aggregate_failures) do
       run { bg(:lights2, MB::Sound::L.gen.dorian_melody) }
       run { bg(:zebra, MB::Sound::L.gen.dorian_melody) }
       expect(playing?(:lights2) && playing?(:zebra)).to eq(true)
+    end
+
+    it 'takes a generator for another part of a name' do
+      run { bg(:bass1, MB::Sound::L.gen.dorian_melody) }
+      run { bg(:bass_low, MB::Sound::L.gen.dorian_melody) }
+      expect(playing?(:bass_low)).to eq(true)
+      expect { run { bg(:bas, MB::Sound::L.gen.dorian_melody) } }.to raise_error(ArgumentError, /did you mean :bass/)
+    end
+
+    it 'plays in the scene block of a loaded set, whose line was written so' do
+      text = <<~SET
+        graph 44, kind: :set
+        bpm 120
+        scene(:one) { bg :ghost, seq(A2).n8.loop }
+      SET
+      s = session
+      run { MB::Sound::GraphIO.load(text, session: s) }
+      run(200) { go(:one) }
+      expect(playing?(:ghost)).to eq(true)
+      r = riff
+      expect { run { bg(:other, r) } }.to raise_error(ArgumentError, /no track :other/)
     end
 
     it 'says that a bus plays no clips' do
@@ -65,6 +86,7 @@ RSpec.describe('names of tracks, players, and buses', :aggregate_failures) do
         peak > 0
       }
       expect(heard).to eq([false, true])
+      expect(session.questions_names?).to eq(true)
       expect(MB::Sound::Take.new(session: session).to_ruby).to include("  named: true,\n")
     end
   end
@@ -119,6 +141,81 @@ RSpec.describe('names of tracks, players, and buses', :aggregate_failures) do
       expect(arr.arms.keys).to eq([:lights])
       expect(arr.arm_problems).to eq([])
       expect(playing?(:lights)).to eq(true)
+    end
+  end
+
+  describe 'takes out for good, and undo and redo agree' do
+    def gone = [arr.tracks.keys, session.player_named?(:lights)]
+
+    it 'a player by its number' do
+      n = run { bg(110.hz.sine.at(0.1)) }.name
+      run(60) { unplay(n) }
+      expect(playing?(n)).to eq(false)
+      run(60) { undo(on: :now) }
+      expect(playing?(n)).to eq(true)
+    end
+
+    it 'a start that waits for its bar' do
+      run { bg(:hum, 110.hz.sine.at(0.1), on: 2) }
+      run(400) { unplay(:hum) }
+      expect(session.player_named?(:hum)).to eq(false)
+      run(400) { undo(on: :now) }
+      expect(playing?(:hum)).to eq(true)
+    end
+
+    it 'one that fades out, and undo keeps it resumable' do
+      run { bg(:hum, 110.hz.sine.at(0.1), on: :now) }
+      run(4) { stop(:hum, fade: 1) }
+      run(200) { unplay(:hum) }
+      expect(session.stopped).not_to have_key(:hum)
+      run { undo(on: :now) }
+      expect(session.stopped).to have_key(:hum)
+    end
+
+    it 'one whose stop fades or waits' do
+      [{ fade: 1 }, { on: 4 }].each do |how|
+        run(4) { stop(:lights, **how) }
+        run(20) { untrack(:lights) }
+        run(400)
+        expect(gone).to eq([[], false])
+        expect(session.stopped).not_to have_key(:lights)
+        run(400) { undo(2, on: :now) }
+        expect(playing?(:lights)).to eq(true)
+      end
+    end
+
+    it 'redone as it was the first time' do
+      run(60) { untrack(:lights) }
+      run(60) { undo(on: :now) }
+      run(60) { redo!(on: :now) }
+      expect(gone).to eq([[], false])
+      run(60) { undo(on: :now) }
+      expect(playing?(:lights)).to eq(true)
+      run(60) { stop(:lights, fade: 0) } # (and a stop keeps it again)
+      expect(session.stopped).to have_key(:lights)
+    end
+  end
+
+  # (what `untrack` did then: Take::Replay without `named: true`)
+  describe 'in a take from before' do
+    before { session.questions_names = false }
+
+    it 'refuses an armed track and a player, and keeps an untracked one for resume' do
+      run { bg(:hum, 110.hz.sine.at(0.1)) }
+      expect { run { untrack(:hum) } }.to raise_error(ArgumentError, /untrack: no track :hum/)
+      session.midi_in(nil).input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
+      run { arm(:lights) }
+      expect { run { untrack(:lights) } }.to raise_error(ArgumentError, /it is armed/)
+      run { disarm(:lights) }
+      run(60) { untrack(:lights) }
+      expect(session.stopped).to have_key(:lights)
+    end
+
+    it 'goes on after clear_set' do
+      r = riff
+      run(20) { clear_set }
+      run { bg(:light, r) }
+      expect(playing?(:light)).to eq(true)
     end
   end
 

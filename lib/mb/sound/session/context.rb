@@ -54,9 +54,10 @@ module MB
       # - +audition+: true while a foreground `play` starts, waits, and stops
       #   (PlaybackMethods#play), and while its undo step is undone: a take
       #   records none of those changes, since its replay makes none
+      # - +old_names+: true in a loaded set's scene block (Session#questions_names?)
       Context = Data.define(:session, :time, :batch, :source, :perform_session, :perform_source, :forced, :now,
                             :command, :take_line, :choices, :deadline, :patch_track, :song_replay, :tempo_anchor, :group_hold,
-                            :section_end, :line_from, :hand, :params_declared, :audition) do
+                            :section_end, :line_from, :hand, :params_declared, :audition, :old_names) do
         # The logical timeline position commands for +session+ resolve
         # launch points from, or nil to use its transport position: a
         # replayed line's issue time, else a scheduled block's time (see

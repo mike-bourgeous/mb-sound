@@ -51,7 +51,7 @@ RSpec.describe MB::Sound::Library::Generators, 'generators keep playing', :aggre
 
     # (hardware test 2 of live knobs M4: `bg :wah2, captures[:larp_1]` with
     # no track played on the default voice: refused; names_spec)
-    expect { MB::Sound.bg(:wah2, MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).loop) }.to output(/there is no track :wah2.*nothing was changed/).to_stderr
+    expect { MB::Sound.bg(:wah2, MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).loop) }.to output(/there is no track :wah2.*isn't played/).to_stderr
     MB::Sound.bg(:wah3, MB::Sound::L.gen.beat.house.call) # (a generator's clip: on its own instrument)
     expect(MB::Sound::Session.default.players.keys).to include(:wah3)
     expect { MB::Sound.stop(:all, fade: 0) }.to output(//).to_stdout

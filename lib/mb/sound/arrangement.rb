@@ -205,7 +205,6 @@ module MB
         @build_knob_lock = Mutex.new
         @idle_graphs = {} # (PatchCheck#idle_graph: track name => [patch, clip, graph])
         @idle_lock = Mutex.new
-        @refuses_unknown = nil # (#refuses_unknown?)
         @start_tracks = nil # (#start_tracks: a loaded set's `playing` line)
         @captures = nil # (Recording: name => clip)
         @capture_names = nil # (Recording#capture_into: names queued captures took)
@@ -269,12 +268,6 @@ module MB
       def start_tracks
         @mutex.synchronize { (@start_tracks || []).select { |n| @tracks.key?(n) } }
       end
-
-      # Whether a clip played on a name nothing has is refused, naming the near
-      # ones (true), or plays on the default voice as a player of that name,
-      # as it did in takes from before (Take::Replay without `named: true`).
-      def refuses_unknown? = @refuses_unknown != false
-      attr_writer :refuses_unknown
 
       # Sets #start_tracks to +names+ (track names; nil or [] for none).
       def start_tracks=(names)
@@ -403,14 +396,16 @@ module MB
       # (the maintainer's `untrack :echo` on a bus, `unplay :light` on a
       # player), so a bus goes as Session#unbus takes it, at +start_time+, and
       # a player that is no track stops the same way and can't be resumed.
-      # +word+ is the command typed, for what it says.
+      # +word+ is the command typed, for what it says.  (A take from before
+      # replays what they did then: Session#questions_names?.)
       def untrack(name, word: 'untrack', start_time: nil)
         tr = @mutex.synchronize { @tracks[name] }
         if tr.nil?
           # (one that an undo brings back at its bar is a bus too)
-          return @session.unbus(name, start_time: start_time) if @session.bus?(name) || @session.bus_returning?(name)
-          return MB::Sound.live_error(ArgumentError.new(nothing_named(word, name))) unless player_named?(name)
+          return @session.unbus(name, start_time: start_time) if (@session.questions_names? || word == 'unbus') && (@session.bus?(name) || @session.bus_returning?(name))
+          return MB::Sound.live_error(ArgumentError.new(nothing_named(word, name))) unless @session.player_named?(name)
         end
+        return if !@session.questions_names? && refused_before?(name, tr)
         in_scenes = @mutex.synchronize { @scenes.values.select { |sc| sc.values.is_a?(Hash) && sc.values.key?(name) }.map(&:name) }
         unless in_scenes.empty?
           return MB::Sound.live_error(ArgumentError.new("#{word} #{name.inspect}: scene#{'s' unless in_scenes.length == 1} #{in_scenes.map(&:inspect).join(', ')} " \
@@ -419,7 +414,7 @@ module MB
         keys_leave(name)
         removal = TrackRemoval.new(self, @session, name)
         result = true
-        knobs, kept = untrack_knob_names(name)
+        knobs, kept = name.is_a?(Symbol) ? untrack_knob_names(name) : [[], []] # (player 1 has none)
         Session.with_context(session: @session) do
           @session.command("#{word} #{name.inspect}") do
             before = undo_state
@@ -427,13 +422,16 @@ module MB
               disarm_now(name, @session.now)
               @session.note_undo_extra(self, before, undo_state)
             end
-            # (gone, so `resume` doesn't bring back a player without its track)
-            if @session.playing_after_queue?(name)
+            # (a start that waits for a later bar never plays; and one whose stop
+            # waits goes at the beat too)
+            @session.cancel_starts(name) if @session.questions_names?
+            if @session.playing_after_queue?(name) || @session.playing_now?(name)
               result = MB::Sound.send(:session_command, name, kind: :stop) { |s, _|
-                s.remove(name, time: s.send(:launch_time, LaunchPoint.on(:beat), [], default: nil), fade: s.declick_bars, keep: false)
+                s.remove(name, time: s.send(:launch_time, LaunchPoint.on(:beat), [], default: nil), fade: s.declick_bars)
               }
             end
-            @session.forget(name) if @session.stopped.key?(name)
+            # (so `resume` doesn't bring back a player without its track)
+            @session.let_go(name) if @session.questions_names?
             if tr
               removal.restore_undo_state(nil)
               @session.note_undo_extra(removal, tr, nil)
@@ -443,15 +441,20 @@ module MB
             # its sound keeps its own, which its graph reads until it stops)
             @session.drop_knobs(knobs.reject { |n| @session.sound_knob?(n) })
             @session.drop_bindings(knobs)
-            @session.drop_container(name, keep: kept)
+            @session.drop_container(name, keep: kept) if name.is_a?(Symbol)
           end
         end
         result.nil? ? true : result
       end
 
-      # True if a player that is no track has +name+, playing or stopped.
-      def player_named?(name) = @session.playing_after_queue?(name) || @session.stopped.key?(name)
-      private :player_named?
+      # True, saying why, for what `untrack` refused before it took out
+      # whatever has the name: a player (+tr+ nil) and an armed track.
+      def refused_before?(name, tr)
+        return false if tr && !arms.key?(name)
+        MB::Sound.live_error(ArgumentError.new(tr ? "untrack #{name.inspect}: it is armed (disarm #{name.inspect} first)" : "untrack: no track #{name.inspect}#{track_hint}"))
+        true
+      end
+      private :refused_before?
 
       # What `untrack`, `unplay`, or `unbus` (+word+) says when nothing has
       # +name+: the near names of what there is.

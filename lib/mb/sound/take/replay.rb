@@ -129,7 +129,8 @@ module MB
         # one saved before replays with the second copy they had, its changes
         # landing where that logged them.
         # +:named+ is true for a take made since a clip on an unknown name was
-        # refused (Arrangement#refuses_unknown?); in one saved before, it plays.
+        # refused (Session#questions_names?); in one saved before, it plays, and
+        # `untrack` refuses what it refused.
         def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, named: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
@@ -260,7 +261,7 @@ module MB
 
           # MIDI plays from the take, never from live input
           session.arrangement.one_synth = !!@one_synth
-          session.arrangement.refuses_unknown = !!@named
+          session.questions_names = !!@named
           session.arrangement.hands_win = @one_synth != :last_note
           session.replay_midi!(@base_epoch)
           session.controls.code_order = @lines.none? { |l| l.code.include?('.controls.columns(') }
@@ -365,7 +366,7 @@ module MB
           live = MB::Sound.live?
           MB::Sound.live = true
           keys = session.arrangement.keys_design
-          named = session.arrangement.refuses_unknown?
+          named = session.questions_names?
           before = [session.exact_lanes, session.drive_mode]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
@@ -385,7 +386,7 @@ module MB
           session&.end_replay_midi!
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
-          session.arrangement.refuses_unknown = named unless named.nil?
+          session.questions_names = named unless named.nil?
           session.exact_lanes, session.drive_mode = before if before
           MB::Sound.live = live unless live.nil?
         end
