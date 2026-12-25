@@ -20,9 +20,8 @@ module MB
         # Nodes that never end by themselves.
         STEADY = [Constant, Knob, Knob::Reader].freeze
 
-        # Nodes that move but make no sound of their own; a slot's content reads
-        # its input from a Feed, and Slot::Output names the input itself.
-        HELD = [Drift, Slot::Feed].freeze
+        # Nodes that move but make no sound of their own.
+        HELD = [Drift].freeze
 
         # Below this gain (-30 dB) a drone mixed with notes is a hiss under
         # them, not worth the notes' tail (.drone?).
@@ -123,6 +122,8 @@ module MB
               case node
               when *STEADY, *HELD, *held_notes
                 :hold
+              when Slot::Feed
+                node.input ? after_notes(node.input, memo) : :quiet
               when Dust
                 :drone
               when TimeLimit
@@ -156,13 +157,11 @@ module MB
             [first, second].find { |k| kinds.include?(k) } || :hold
           end
 
-          # What slot output +node+ does: its content's (older ones that ring out
-          # beside it too), or its input's where the content only passes it on.
+          # What slot output +node+ does: what its content does, older ones that
+          # ring out beside it too (its input sounds only through a Feed).
           def after_slot(node, memo)
-            source = node.sources[:source]
             kinds = node.sources.filter_map { |name, s| after_notes(s, memo) unless name == :source }
-            return :drone if kinds.include?(:drone)
-            kinds.include?(:hold) && source ? after_notes(source, memo) : :quiet
+            %i[drone quiet].find { |k| kinds.include?(k) } || :hold
           end
 
           def faint?(node)

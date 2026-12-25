@@ -93,6 +93,9 @@ module MB
             @graph_node_name = nil
           end
 
+          # The node this reads its buffers of: the slot's input.
+          def input = @slot.channel_sources(@index)[:source]
+
           # Gives the next read +buf+ (nil: the input ended) for +expected+
           # frames (fewer in +buf+: the input ends inside them).  For the
           # Slot.
