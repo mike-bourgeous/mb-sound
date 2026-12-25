@@ -47,6 +47,21 @@ RSpec.describe 'the sound after a bind', :aggregate_failures, render_budget: { s
     expect(@r.value(:'t/snare/filter/cutoff')).to be_within(1).of(5000)
   end
 
+  # (the shift was a turn, which ended a link, an LFO, and a ramp under way)
+  it 'leaves a number that moves by itself moving' do
+    snare = "track(:t, grid(snare: 'x.x.').loop) { |c| tr808(c, snare: { tune: 205, tone: 0.8, snappy: 0.8 }) }; bg :t"
+    cut = ':"t/snare/filter/cutoff"'
+    { 'a link' => "knob :m, 0.5, range: 0.0..1.0; link :m, #{cut} => 2000..8000",
+      'an LFO' => "turn #{cut}, 2.hz.lfo.at(3000..6000)",
+      'a ramp' => "turn #{cut}, 2000, over: 8.bars" }.each do |what, line|
+      @r.type snare, 2.2
+      @r.type line, what == 'a ramp' ? 0.1 : 2.6
+      @r.type 'bind :t, tr808: :snare_tone', 2.6
+      expect(@r.knob(:'t/snare/filter/cutoff')).to be_moving, what
+      @r.type 'stop :t, fade: 0; untrack :t', 0.5
+    end
+  end
+
   # (refused as "live already", with the other's knob)
   it 'leaves the same number of a call before it to bind' do
     @r.type 'track :t, seq(C3).n1.loop, L.inst.chord_stab; bg :t', 1

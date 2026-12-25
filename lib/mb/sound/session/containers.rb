@@ -1306,7 +1306,8 @@ module MB
         # +shift+ (a bind): a number the code worked out is a sum's base from
         # here on (a snare's cutoff, once its tone is a knob: 0, and the knob's
         # part added), so a turned one moves with what the code writes, and
-        # what is heard stays.
+        # what is heard stays.  One that moves by itself (a link, an LFO, a
+        # ramp under way) is left to what moves it, which a turn would end.
         def rebuilt!(shift: false)
           turns = []
           entries.each_value do |e|
@@ -1317,10 +1318,11 @@ module MB
             now = sound_value(k)
             still = c.literal? && same?(now, c.written) && same?(c.defined, c.written)
             to = new
-            to = now - c.written + new if shift && !still && c.literal? && [now, c.written, new].all?(Numeric)
+            shifts = shift && !still && c.literal? && !k.moving? && [now, c.written, new].all?(Numeric)
+            to = now - c.written + new if shifts
             c.written = c.defined = new
             c.next_written = nil
-            next unless (still || shift && c.literal?) && to.is_a?(Numeric) && !same?(now, to)
+            next unless (still || shifts) && to.is_a?(Numeric) && !same?(now, to)
             fit!(k, to)
             turns << [k, to]
           end
