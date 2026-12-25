@@ -2102,6 +2102,7 @@ module MB
             carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
           elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
+            fade = declick_bars if spiller.nil? && replacing
           end
 
           # Hand over from the graph being replaced at the new start time
@@ -2178,9 +2179,12 @@ module MB
       end
 
       # True if player +p+ can spill over (see #add_now): its graph has clip
-      # sources to stop.
+      # sources to stop, and falls silent when they do.  One with a source that
+      # sounds by itself (`c.tone.saw`, with no envelope) would drone on under
+      # the graph in its place for Master::MAX_TAIL_SECONDS, up to 6 dB louder
+      # together: the two crossfade instead.
       def spillable?(p)
-        p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) }
+        p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) } && !(p.input.respond_to?(:drones?) && p.input.drones?)
       end
 
       # True if the current player named +name+ has started and can spill

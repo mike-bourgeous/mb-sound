@@ -20,6 +20,9 @@ module MB
         # Nodes that never end by themselves.
         STEADY = [Constant, Knob, Knob::Reader].freeze
 
+        # Nodes besides oscillators (noise is one) that sound by themselves.
+        SELF_SOUNDING = [Dust, Drift].freeze
+
         class << self
           # Whether bg prints the hint (once per process; spec_helper turns
           # it off before each example, so whichever example plays such a
@@ -93,6 +96,32 @@ module MB
               else
                 ins = inputs(node)
                 !ins.empty? && ins.all? { |s| endless?(s, memo) }
+              end
+          end
+
+          # True if +node+ sounds by itself, whatever the notes do: an
+          # oscillator or noise that reaches it with no envelope, gate, or synth
+          # of its own notes on the way.  Its pitch may follow the notes
+          # (`c.tone.saw`: the last one goes on).  Conservative the other way
+          # than .endless?: what isn't known to drone doesn't.
+          def drone?(node, memo = {}.compare_by_identity)
+            node = GraphNode.climb_tee_tree(node)
+            return memo[node] if memo.key?(node)
+            memo[node] = false # loops end the walk
+
+            memo[node] =
+              case node
+              when MB::Sound::Tone, *SELF_SOUNDING
+                true
+              when *STEADY, TimeLimit
+                false
+              when Mixer, NodeSequence
+                inputs(node).any? { |s| drone?(s, memo) }
+              else
+                # (a product is as silent as any of its inputs; a tremolo's
+                # or a pan's LFO is one of some nodes')
+                ins = inputs(node).reject { |s| steady?(s) }
+                !ins.empty? && ins.all? { |s| drone?(s, memo) }
               end
           end
 

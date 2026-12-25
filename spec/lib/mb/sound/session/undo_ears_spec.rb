@@ -1,3 +1,5 @@
+require_relative '../../../../support/midi_list_source'
+
 # What an undo sounds like where the graph it brings back, or the one it takes
 # out, still sounds.
 RSpec.describe('undo while the sound before it still plays', :aggregate_failures) do
@@ -18,6 +20,7 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     MB::Sound.seed(1)
     out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: size)
     s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: size, master_gain: 1, fade_out: 4, raise_errors: true)
+    s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) if steps.any? { |line, _| line.start_with?('arm') }
     @sessions << s
     steps.each do |line, bars|
       expect { MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval(line) } }.to output(/.*/).to_stdout
@@ -25,6 +28,9 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     end
     [s, Numo::DFloat.cast(out.captured[0])]
   end
+
+  # The RMS of +x+ over +bars+ (a Range of bars).
+  def rms(x, bars) = Math.sqrt((x[(bars.begin * 96_000).round...(bars.end * 96_000).round]**2).mean)
 
   line = ->(c, o = '') { "track(:x, #{c}.loop#{o}) { |c| #{'%s'} }" }
   bass = format(line.('seq(A1, R, C2, A1).n8'), 'c.synth(voices: 2) { |v| v.hz.saw.lp4(600) * v.amp_env(0.005, 0.1, 0.6, 0.1) } * 0.4')
@@ -51,5 +57,58 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     expect(x.diff.abs.max).to be < 1.05 * plain.diff.abs.max
     expect((x[5 * 96_000...8 * 96_000] - plain[5 * 96_000...8 * 96_000]).abs.max).to be < 1e-6
     expect(s.instance_variable_get(:@players).values.count { |p| p.name == :x }).to eq(1)
+  end
+
+  # { a patch that sounds without its notes => its block }
+  drones = {
+    'an oscillator' => 'c.tone.saw.lp4(600).at(-12.db)',
+    'one into a reverb' => 'c.tone.saw.lp4(600).at(-12.db).reverb(:room)',
+    'one beside a synth' => 'c.synth { |v| v.hz.saw * v.amp_env }.at(-24.db) + 55.hz.sine.at(0.2)',
+  }
+  drones.each do |what, patch|
+    it "plays a pad with no envelope once after undo, a new line, and an effect taken off (#{what})" do
+      pad = ->(level = '') { format(line.('seq(A2).n1'), "(#{patch})#{level}") }
+      _, plain = run([pad.(), 0], ['bg :x', 3])
+      want = rms(plain, 2.0..3.0)
+      { 'undo of fx' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'undo'], 'fx off' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'fx :x, false'],
+        'undo of a line' => [pad.('.softclip(0.9, 0.99)'), 'undo'] }.each do |how, (edit, back)|
+        _, x = run([pad.(), 0], ['bg :x', 1.25], [edit, 1.75], [back, 3])
+        (3.1..5.6).step(0.5) { |b| expect(rms(x, b..b + 0.4)).to be_within(0.12 * want).of(want), "#{how}, bar #{b}: #{rms(x, b..b + 0.4)} for #{want}" }
+      end
+    end
+  end
+
+  it 'crossfades a pad with no envelope into another instrument, with no click' do
+    pad = format(line.('seq(A2).n1'), 'c.tone.sine.at(0.3)')
+    s, x = run([pad, 0], ['bg :x', 1.25], ['track :x, seq(A2).n1.loop, L.inst.scan_pad', 0.74])
+    before = x[0...(1.9 * 96_000).to_i].diff.abs.max
+    16.times { s.process_buffer }
+    y = Numo::DFloat.cast(s.output.captured[0])[(1.99 * 96_000).to_i...(2.01 * 96_000).to_i]
+    expect(y.diff.abs.max).to be < 4 * before
+    expect(s.instance_variable_get(:@players).values.count { |p| p.name == :x }).to eq(1)
+  end
+
+  it 'plays a drone beside the notes once when the track is armed after its one-shot' do
+    patch = 'track(:x, seq(A2).n8) { |c| c.synth { |v| v.hz.saw * v.amp_env }.at(-24.db) + 55.hz.sine.at(0.2) }'
+    _, x = run([patch, 0], ['bg :x', 1.25], ['arm :x', 2])
+    want = rms(x, 1.0..1.2)
+    expect(want).to be > 0.1
+    expect(rms(x, 1.5..2.0)).to be_within(0.1 * want).of(want)
+    expect(rms(x, 2.6..3.0)).to be_within(0.1 * want).of(want)
+  end
+
+  it "still lets a synth's echo ring out under what takes its place" do
+    echo = format(line.('seq(A2, R, R, R).n4'), 'c.synth { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0, 0.05) }.at(0.2).delay(0.25, feedback: 0.8, wet: 1)')
+    s, x = run([echo, 0], ['bg :x', 1.25], ['track(:x, seq(R).n1.loop) { |c| c.synth { |v| v.hz.sine * v.amp_env } }', 1])
+    expect(s.spills).to eq(1) if s.respond_to?(:spills)
+    expect(rms(x, 2.02..2.2)).to be > 1e-3
+  end
+
+  it 'tells what sounds by itself from what the notes play' do
+    drones = ->(code) { MB::Sound::GraphNodeInput.new(MB::Sound.module_eval("c = seq(A2).n1.loop; #{code}")).drones? }
+    ['c.tone.saw', 'c.tone.saw.lp4(1.hz.lfo.at(200..900)).delay(0.2, feedback: 0.4)', 'c.tone.saw * 1.hz.lfo', 'noise(:pink) * 0.1', 'c.synth { |v| v.hz.saw * v.amp_env } + 55.hz.sine',
+     'dust(5).ping(900, decay: 0.1)', 'c.tone.saw * drift(1)'].each { |x| expect(drones.(x)).to be(true), x }
+    ['c.tone.saw * c.amp_env', 'c.tone.saw.lp4(600) * c.gate', 'c.synth { |v| v.hz.saw * v.amp_env }.reverb(:room)', 'c.synth { |v| v.hz.saw * v.amp_env } * 1.hz.lfo', 'c.synth { |v| v.hz.saw * v.amp_env }.pan(1.hz.lfo)', '(noise * c.amp_env).delay(0.1, feedback: 0.5)',
+     'c.trigger.resonate(:bowl)', 'c.synth { |v| v.hz.saw.lp4(1.hz.lfo.at(200..900)) * v.amp_env } + 0.1'].each { |x| expect(drones.(x)).to be(false), x }
   end
 end
