@@ -45,7 +45,7 @@ module MB
       # +build_rev+ names what #build builds from (the patch and the
       # effect insert): every Track and every change of +patch+ or +fx+
       # takes a new one (Track::BuildRevision), and undo puts the old one
-      # back with them (#restore_build).  A graph built from the track
+      # back with them (#put_back).  A graph built from the track
       # (an armed track's monitor, a cued track's copy) remembers it, so a
       # copy built from an older patch or effect is found and built again
       # (BuildCopies#sync_copies; arm-monitor-fx-1).
@@ -54,12 +54,11 @@ module MB
           !patch.nil?
         end
 
-        # Puts back +patch+, +fx+, and their +build_rev+ together (undo
-        # and redo; see Arrangement#restore_undo_state): no new revision.
-        def restore_build(patch, fx, build_rev)
-          self[:patch] = patch
-          self[:fx] = fx
-          self[:build_rev] = build_rev if build_rev
+        # Puts back +only+ of what +was+ (a copy of this track from before)
+        # had (undo and redo; see Arrangement#restore_undo_state): no new
+        # build revision, as the old one comes back too.
+        def put_back(was, only = UNDONE)
+          only.each { |m| self[m] = was[m] }
         end
 
         # The track's graph for +clip+: its patch, through its effect
@@ -81,6 +80,15 @@ module MB
           (self.clocked ||= {}.compare_by_identity)[clip] ||= clip.clocked(clock)
         end
       end
+
+      # What undo puts back of a track: all its line says, and what was made of
+      # it.  Not +trigger+, whose routing no step holds.
+      Track::UNDONE = (Track.members - %i[name trigger]).freeze
+
+      # Of those, what a scene's launch can change (a form taking back a fill
+      # scene it launched: Form::Playback#undo_commit), not what a line typed
+      # in the fill's bar said since.
+      Track::LAUNCHED = %i[clip patch fx build_rev].freeze
 
       # A new build revision for every Track and every change of a track's
       # +patch+ or +fx+ (see Track's +build_rev+): the one place they
@@ -582,7 +590,7 @@ module MB
                 end
         # (else the sound changes in place: its routes and numbers before, for
         # undo; #sound_change)
-        state = was_sound.sound_state if was_sound && patch && !sound
+        state = was_sound.sound_state if was_sound && !sound
         # (its lp4s' drive sits where this code was written for; undone with
         # the sound)
         drive_was = if sound then sound.drive_mode = Filter::FourPole.given_drive_mode
@@ -679,7 +687,7 @@ module MB
 
         tr = nil
         old = nil
-        before = (entry || patch) && undo_state
+        before = had && undo_state
         @mutex.synchronize {
           old = @tracks[name]
           tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || old&.clip, lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
@@ -689,14 +697,8 @@ module MB
         # new sound's with its command: Session::Sounds#take_sound)
         @session.container?(name)&.take_in! unless sound
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
-        graph_container(name, graph) if graph && !patch
-        # (an armed track's monitor and a cued track's copy are rebuilt by
-        # the command below: BuildCopies#sync_copies)
-        # (the strip's level and pan: Session::Faders, as the commands set them)
-        @session.level(name, level) unless level.nil?
-        @session.pan(name, pan) unless pan.nil?
-        # (what the new code makes of the cells there: in the line's command
-        # where it has one, so undo turns those numbers back too)
+        # (what the new code makes of the cells there: in the line's command,
+        # so undo turns those numbers back too)
         settled = !(old && patch) || !!sound
         settle = lambda { |time = nil, after = nil|
           next if settled
@@ -705,37 +707,46 @@ module MB
           settle_cells(name, time: time, after: after)
         }
         change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && old&.clip)
-        if entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
-          defer.call { change_instrument(tr, entry, before, change, &settle) }
-        elsif patch && !entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
-          # A redefined patch block rebuilds the playing graph, carrying its
-          # state where it can and spilling over the rest (carry-1; the
-          # maintainer, 2026-10-30: "Immediately or within 1 beat if working
-          # on sound design; at the launch point if working from cue")
-          defer.call { redefine_patch(tr, before, change, &settle) }
+        heard = @session.playing_after_queue?(name)
+        rebuilt = patch && old&.patch? && (tr.clip || resting?(name)) && heard
+        line = lambda {
+          if graph
+            names = @session.knobs.keys
+            graph_container(name, graph)
+            @session.note_made_knobs(@session.knobs.keys - names) if old # (undo takes them out)
+          end
+          # (the strip's level and pan: Session::Faders, as the commands set them)
+          strip = [(@session.level(name, level) unless level.nil?), (@session.pan(name, pan) unless pan.nil?)]
+          # (an armed track's monitor and a cued track's copy are rebuilt at the
+          # end of the command: BuildCopies#sync_copies)
+          if rebuilt && entry
+            defer.call { change_instrument(tr, entry, before, change, &settle) }
+          elsif rebuilt
+            # A redefined patch block rebuilds the playing graph, carrying its
+            # state where it can and spilling over the rest (carry-1; the
+            # maintainer, 2026-10-30: "Immediately or within 1 beat if working
+            # on sound design; at the launch point if working from cue")
+            defer.call { redefine_patch(tr, before, change, &settle) }
+          elsif old
+            redefine_unheard(tr, before, change, &settle)
+          else
+            @session.apply_route(routing) if routing
+            take_over_player(tr) if heard
+          end
+          # (a redefined instrument: its container keeps the edits a re-run
+          # keeps and says what it couldn't; live knobs M1a)
+          settle.call
+          strip_last(strip.grep(Session::Changes::Change))
+        }
+        # The line is one undo step, its level and pan too, whatever the track
+        # is and whether it plays: without one, undo reached past it to the
+        # command before, a `bg`, and stopped the track.  (A new track's isn't
+        # a step yet: there is no line before it to go back to.)
+        if old || heard
+          @session.command(rebuilt && entry ? "track #{name.inspect} -> #{entry.head_path}" : "track #{name.inspect}#{' redefined' if old}", &line)
         else
-          # A track defined again while it doesn't play is still one undo
-          # step (fix-undo-stop-slot, SessionFuzz seed 790005): undo puts
-          # its patch back instead of reaching past it to the command
-          # before (there, a stop, so a later `resume` warned)
-          @session.command("track #{name.inspect} redefined") {
-            # (not playing: the knobs take their values now, or where a stop
-            # on its way ends the sound still heard)
-            at = @session.stopping_at(name)
-            @session.take_sound(name, sound) if sound
-            land_change(name, change, at)
-            settle.call(at)
-            @session.land_specs(at)
-            @session.note_undo_extra(self, before, undo_state)
-            sound_change(name, state)
-            @session.apply_route(routing, time: at) if routing
-          } if before && old
-          @session.apply_route(routing) if routing && !(before && old)
-          take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
+          line.call
         end
-        # (a redefined instrument: its container keeps the edits a re-run
-        # keeps and says what it couldn't; live knobs M1a)
-        settle.call
         ready(tr)
         # (its `bg` takes the build the check made)
         keep_build(name, for_play) if for_play && !@session.playing_after_queue?(name)
@@ -752,6 +763,36 @@ module MB
           @session.prune_cable_voices(name)
         end
       end
+
+      # Track +tr+'s line typed again while its graph isn't rebuilt: it doesn't
+      # play, or it plays a graph (the one there plays on).  +before+ is the
+      # Set state before it, +change+ its SoundChange.
+      def redefine_unheard(tr, before, change)
+        name = tr.name
+        if tr.patch?
+          # (not playing: the knobs take their values now, or where a stop on
+          # its way ends the sound still heard)
+          at = @session.stopping_at(name)
+          @session.take_sound(name, change.sound) if change.sound
+          land_change(name, change, at)
+          yield(at)
+          @session.land_specs(at)
+        end
+        @session.note_undo_extra(self, before, undo_state)
+        sound_change(name, change.state)
+        @session.apply_route(change.routing, time: at) if change.routing
+      end
+      private :redefine_unheard
+
+      # Puts +turns+ (the fader's, by a track's line) after the running
+      # command's other changes, so undo takes them back last: a take saved
+      # when undo left them alone has the others' landings in this order.
+      def strip_last(turns)
+        return if turns.empty?
+        changes = Session.context&.command&.changes or return
+        turns.each { |t| changes << t if changes.reject! { |c| c.equal?(t) } }
+      end
+      private :strip_last
 
       # Track +name+'s cells after a redefinition of it (see #track).
       #
@@ -1611,29 +1652,58 @@ module MB
         }
       end
 
-      # The Set state for undo (see Session#note_undo_extra).
+      # The Set state for undo (see Session#note_undo_extra): a copy of each
+      # Track, whole, so a new option of its line is undone too.
       def undo_state
         @mutex.synchronize {
-          { clips: @tracks.transform_values(&:clip), patches: @tracks.transform_values(&:patch), fx: @tracks.transform_values(&:fx), revs: @tracks.transform_values(&:build_rev),
-            scene: @current_scene, arms: (@arms || {}).dup, resting: @resting.dup }
+          { tracks: @tracks.transform_values(&:dup), scene: @current_scene, arms: (@arms || {}).dup, resting: @resting.dup }
         }
       end
 
-      # Puts the Set state back (called by Session undo and redo).  Each
-      # track's patch and effect insert come back with their build revision
-      # (Track#restore_build), so an armed track's monitor that undo puts
-      # back is known to match (BuildCopies#sync_copies).
-      def restore_undo_state(state)
-        @mutex.synchronize {
-          state[:clips].each { |n, c| @tracks[n].clip = c if @tracks[n] }
-          state[:fx]&.each do |n, f|
-            tr = @tracks[n] or next
-            # (a bound literal's undo: the patch before it; see LiteralBinding)
-            tr.restore_build(state[:patches]&.[](n) || tr.patch, f, state[:revs]&.[](n))
-          end
+      # Puts the Set state back (called by Session undo and redo), +only+ those
+      # of each track's values (Track::UNDONE).  Its patch and effect insert
+      # come back with their build revision (Track#put_back), so an armed
+      # track's monitor that undo puts back is known to match
+      # (BuildCopies#sync_copies).
+      def restore_undo_state(state, only: Track::UNDONE)
+        moved = @mutex.synchronize {
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
           @resting = state[:resting].dup if state[:resting]
+          state[:tracks].filter_map { |n, was|
+            tr = @tracks[n] or next
+            # (a plain sound has nothing a launch changes but its clip)
+            unless only.equal?(Track::UNDONE) || (tr.patch? && was.patch?)
+              tr.clip = was.clip
+              next
+            end
+            had = [tr.graph, tr.ahead]
+            tr.put_back(was, only)
+            tr if tr.graph && !(tr.graph.equal?(had[0]) && tr.ahead == had[1])
+          }
+        }
+        # (one graph typed again with another lead: its clips have the last one's)
+        moved.each { |tr| @session.timeline_nodes_in(tr.graph).grep(MIDI::ClipSource).each { |s| s.ahead = tr.ahead } }
+      end
+
+      # The graphs of the tracks in +states+ (#undo_state) that no track has
+      # any more: those that lines typed over plain sounds replaced
+      # (Session::Undo#prune_steps).
+      def replaced_graphs(states)
+        now = @mutex.synchronize { @tracks.each_value.filter_map(&:graph) }.to_h { |g| [g, true] }.compare_by_identity
+        states.each_with_object({}.compare_by_identity) { |st, all|
+          st[:tracks].each_value { |tr| all[tr.graph] = true if tr.graph && !now.key?(tr.graph) }
+        }.keys
+      end
+
+      # True if a track's line made the difference between +before+ and
+      # +after+ (#undo_state), and nothing heard was built again for it: the
+      # track plays a graph, or doesn't play, and nothing waits to start or
+      # stop it.
+      def unheard_line?(before, after)
+        typed = after[:tracks].select { |n, tr| before[:tracks][n]&.then { |was| was.build_rev != tr.build_rev } }
+        typed.any? && typed.all? { |n, tr|
+          @session.queued(n).empty? && (tr.graph || before[:tracks][n].graph || !@session.playing_after_queue?(n))
         }
       end
 
