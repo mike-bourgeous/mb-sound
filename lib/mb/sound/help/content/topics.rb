@@ -2133,8 +2133,10 @@ module MB
 
         `snap :"pad/filter", :dark` remembers one section (or a track, or
         a parameter), so `recall :dark` leaves the rest as it is; `snap
-        :dark` remembers every knob.  Knobs that follow a link stay with
-        it.  A saved set keeps its snapshots, each as a line you can type
+        :dark` remembers every knob, and what moves it: one that was on an
+        LFO goes back to it.  Knobs that follow a link stay with
+        it.  A saved set keeps its snapshots (a moving knob as the number it
+        was at), each as a line you can type
         too: `snap :dark, "pad/cutoff" => 400.hz` remembers that value
         and turns nothing.
 

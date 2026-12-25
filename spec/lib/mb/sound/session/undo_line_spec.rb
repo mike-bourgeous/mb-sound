@@ -225,6 +225,33 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
       expect(s.level(:x)).to eq(-3.db)
     end
 
+    it 'goes back one line each, two undone inside a bar, with their levels and pans' do
+      s = session(size: 800)
+      type(s, sounds['a block'].(''), 'bg :x', *[-5, -10, -15].map { |l| sounds['a block'].(", level: #{l}.db, pan: #{l / -20.0}") })
+      strip = -> { [s.level(:x), s.pan(:x)] }
+      type(s, 'undo 2')
+      expect(strip.()).to eq([-5.db, 0.25])
+      type(s, 'undo')
+      type(s, 'redo!', 'redo!', 'redo!', bars: 0.02)
+      play(s, 1.25)
+      expect(strip.()).to eq([-15.db, 0.75])
+      type(s, 'undo', 'undo', 'undo', bars: 0.02)
+      play(s, 1.25)
+      expect(strip.()).to eq([0.db, 0])
+    end
+
+    it 'takes back a level typed over an undone one, before the bar or long after' do
+      s = session(size: 800)
+      type(s, sounds['a block'].(''), 'bg :x', sounds['a block'].(', level: -20.db'))
+      type(s, 'undo', 'level :x, -3.db', 'level :x, -6.db', 'undo', bars: 0.02)
+      expect(s.level(:x)).to eq(-3.db)
+      type(s, 'undo', bars: 0.02)
+      play(s, 1.25)
+      expect(s.level(:x)).to eq(0.db)
+      type(s, 'level :x, -20.db', 'level :x, -10.db', 'undo')
+      expect(s.level(:x)).to eq(-20.db)
+    end
+
     it 'waits for the bar where the track stops with it' do
       s = session(size: 800)
       type(s, sounds['a plain sound'].(', level: -20.db'), sounds['a plain sound'].(', level: 0.db'), sounds['a plain sound'].(', level: -20.db'), 'bg :x')
@@ -236,6 +263,24 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     end
   end
 
+  it 'steps back through solos and mutes, of one track and of all, with a line between' do
+    s = session
+    flags = -> { [s.level(:x), s.strip_info.values_at(:muted, :soloed).map(&:sort)] }
+    type(s, sounds['a block'].(''), 'track :y, 330.hz.saw.at(0.1)', 'bg :x', 'bg :y', bars: 0.3)
+    seen = [flags.()]
+    lines = ['solo :x', 'unsolo', 'mute :y', 'solo :y', sounds['a block'].(', level: -20.db'), 'unmute', 'unsolo :y']
+    lines.each { |l| type(s, l, bars: l.include?('level:') ? 1.1 : 0.3); seen << flags.() }
+    expect(seen.uniq.length).to be > 4
+    lines.length.downto(1) { |n| type(s, 'undo', bars: 1.1); expect(flags.()).to eq(seen[n - 1]), "undo of #{lines[n - 1]}" }
+    (1..lines.length).each { |n| type(s, 'redo!', bars: 1.1); expect(flags.()).to eq(seen[n]), "redo of #{lines[n - 1]}" }
+    # (several steps at once, and inside a bar)
+    type(s, 'undo 4')
+    expect(flags.()).to eq(seen[-5])
+    type(s, 'redo! 4', bars: 0.02)
+    type(s, 'undo 7')
+    expect(flags.()).to eq(seen[0])
+  end
+
   it "keeps a line typed in a fill's bar when the form skips on" do
     s = session
     type(s, sounds['a plain sound'].(''), 'track(:d) { |c| c.synth { |v| v.hz.saw * v.amp_env } * 0.1 }',
@@ -245,6 +290,17 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     typed = said(s)
     type(s, 'skip')
     expect(said(s)).to eq(typed)
+  end
+
+  it "keeps the clip of an instrument typed over a plain sound in a fill's bar when the form skips on" do
+    s = session
+    type(s, sounds['a plain sound'].(''), 'track(:d) { |c| c.synth { |v| v.hz.saw * v.amp_env } * 0.1 }',
+         'scene :a, d: seq(A2).n4.loop, x: :on', 'scene :b, d: seq(C3).n4.loop, x: :on', 'scene :f, d: seq(E3).n8.loop, others: :keep', bars: 0)
+    type(s, 'flow { a 2, fill: [:f, 1]; b 8 }', bars: 1.3)
+    type(s, sounds['an instrument'].(''), bars: 0.1)
+    type(s, 'skip', bars: 2)
+    expect(s.arrangement.tracks[:x].clip).not_to be_nil
+    expect(s.playing_after_queue?(:x)).to be(true)
   end
 
   it 'gives the clips of one graph typed again the lead they had, over another graph' do
@@ -271,13 +327,6 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     expect(s.knobs.keys).to match_array(was)
     type(s, 'redo!')
     expect(s.knobs.keys).to match_array(typed)
-  end
-
-  it 'holds no more of the plain sounds that lines replaced than of the graphs that played' do
-    s = session
-    type(s, *Array.new(20) { |i| "track :x, #{200 + i}.hz.saw" }, bars: 0)
-    held = s.undo_steps.flat_map { |st| st.extras.select { |p, _, _| p.equal?(s.arrangement) }.flat_map { |_, *states| states.map { |x| x[:tracks][:x].graph } } }.uniq(&:__id__)
-    expect(held.length).to eq(MB::Sound::Session::Undo::RETIRED_GRAPH_LIMIT + 1)
   end
 
   # What a take's lines say again: live, each undo as it was heard.

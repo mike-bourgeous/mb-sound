@@ -365,7 +365,8 @@ RSpec.describe(MB::Sound::GraphIO::ReadBack, :aggregate_failures) do
     it "reads a set back in a process of its own and says at the prompt what doesn't come back, once" do
       s = session(realtime: true)
       run(s, "#{SET.sub("bg :bass\n", '')}\nsnap :one\ntuning a4: 432")
-      path = saved(s)
+      path = nil
+      expect { path = saved(s) }.to output(/snap :one: :"lead\/spread" moves by .*can't hold yet/).to_stderr
       said = -> { described_class.check(:gig, path, s).wait }
       expect(&said).to output(/\Agig is saved, but loading it won't bring everything back:\n  the tuning comes back at 440\.0, not at 432\.0 \(after loading: tuning a4: 432\.0\)\n  .*take\.save/).to_stderr
       expect(&said).not_to output.to_stderr

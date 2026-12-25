@@ -349,6 +349,10 @@ module MB
           }
         end
 
+        # True while this thread holds the render lock, as where a change lands:
+        # nothing renders, so what is read now can be asked (Strip#read_now).
+        def landing_here? = @render_lock.mon_owned?
+
         # Puts knob +k+ back in the walk (GraphNode::Knob#wake; any thread,
         # with the knob's lock held, so this takes no other lock).
         def knob_woken(k)
@@ -557,7 +561,7 @@ module MB
 
           @knob_lock.synchronize {
             table = k.sound ? k.sound.table : @knobs
-            @snapshots.transform_values! { |snap| snap.key?(old) ? snap.to_h { |n, v| [n == old ? name : n, v] }.freeze : snap }
+            @snapshots.transform_values! { |snap| snap.key?(old) ? Snaps::Snapshot.renamed(snap, old, name) : snap }
             # (with its place in the Hash: a wake in between looked for it
             # under the old name and dropped it, #list_woken_knobs)
             change_walk(k) {
@@ -671,7 +675,7 @@ module MB
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
-            keys = keys.transform_values { |v| v.is_a?(MB::Sound::Decibels) ? knob_value(k, v) : v }
+            keys = keys.transform_values { |v| v.is_a?(Numeric) && !v.is_a?(MB::Sound::Decibels) ? v : (v.nil? ? v : knob_value(here, v) || return) }
             hold_send(k, time)
             return turn_keys(k, keys, curve, point, start_time)
           end
@@ -686,8 +690,10 @@ module MB
           value = here.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
-          raise ArgumentError, "from: must be a number (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real?)
-          from = knob_value(here, from) if from
+          unless from.nil?
+            from = knob_value(here, given_from = from) or return nil # (400.hz: its number, as the value's)
+            raise ArgumentError, "from: must be a number (got #{given_from.inspect})" unless from.is_a?(Numeric) && from.real?
+          end
           warn_clamp(here, value) if value.is_a?(Numeric)
 
           if over == :section
@@ -894,7 +900,7 @@ module MB
         end
 
         # Remembers every knob's value (or where it is heading, while it
-        # ramps) as snapshot +name+, when the launch point arrives (now by
+        # ramps, or what moves it, while it follows a node) as snapshot +name+, when the launch point arrives (now by
         # default).  With +values+ ({ knob name or path => value }) it
         # remembers those instead (Snaps).  Returns the Change.
         def snap(name, at: nil, on: nil, in: nil, start_time: nil, knobs: nil, values: nil)
@@ -914,8 +920,7 @@ module MB
             # cut it loose)
             list = list.reject { |n, k| k.state_at(frame)[0] == :follow && send_named(n) } unless only
             list = list.reject { |_, k| link_of(k) } # (it goes where its leader goes)
-            values = list.transform_values { |k| st = k.state_at(frame); st[0] == :follow ? k.value : st[1] }
-            put_snapshot(name, values.freeze)
+            put_snapshot(name, Snaps::Snapshot.of(list, frame))
           }
         end
 
@@ -924,7 +929,9 @@ module MB
           @knob_lock.synchronize { @snapshots.dup }
         end
 
-        # Turns every knob in snapshot +name+ back to its value there (see
+        # Turns every knob in snapshot +name+ back to its value there, or to
+        # what moved it (as the turn that made it move: a tempo LFO starts over;
+        # one that moves so still is left alone; see
         # #turn for the options).  +only:+ and +except:+ (knob names, or a
         # rack's knob names: :space matches :"dub/space") limit the recall
         # to some knobs (a partial recall).  Returns the Changes.
@@ -940,6 +947,9 @@ module MB
               next if link_of(kn) # (linked since: its leader is recalled)
 
               v = snapshot_value(name, kn)
+              move = snapshot_move(name, kn)
+              next if move&.moves?(kn.state_at(frame)) # (it moves so still)
+              next if move&.take_up(kn, self, last: v, frame: frame, time: t, transport: @transport, **going_over(kn, over, curve, smooth))
               apply_turn(kn, v, frame, t, over: over, curve: curve, smooth: smooth) unless v.nil?
             }
           }
@@ -978,7 +988,7 @@ module MB
               else
                 scale = kn.spec.scale
                 map = ->(x) { scale.between(va, vb, x.clip(0.0, 1.0)) }
-                kn.follow(source, frame: frame, map: map, time: t, transport: @transport, label: "xfade #{a.inspect}..#{b.inspect} by #{GraphNode::Knob.label_of(source)}")
+                kn.follow(source, frame: frame, map: map, time: t, transport: @transport, label: "xfade #{a.inspect}..#{b.inspect} by #{GraphNode::Knob.label_of(source)}", **going_over(kn, over, curve, smooth))
               end
             }
           }
@@ -1243,9 +1253,27 @@ module MB
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
         # block with the knob, its landing frame, and the landing position.
         def knob_change(k, time, data, follows: nil, &apply)
+          undone_first(k, time)
           # (the knob it has where it lands: #landing_knob)
           change(:turn, k.name, time, data: data, follows: follows, knob: k) { |t|
             apply.call(@landing_change&.knob || k, @landing_frame || @frame, t)
+          }
+        end
+
+        # Lands the undos of fader +k+ (a level or pan) that wait for a later
+        # bar, with the sound they bring back, before a turn of it at +time+
+        # (now when nil): a bar later they would land over the hand.
+        def undone_first(k, time)
+          nm = Name[k.name]
+          return unless nm.level? || nm.pan?
+
+          @render_lock.synchronize {
+            at = [time&.to_r || @transport.position, @transport.position].max
+            @changes.select { |c| c.kind == :restore && c.knob.equal?(k) && c.time > at }.each do |c|
+              @changes.delete(c)
+              c.time = at
+              queue_change(c)
+            end
           }
         end
 
@@ -1530,8 +1558,19 @@ module MB
               k.set(value, frame: frame, smooth: smooth)
             end
           else
-            k.follow(value, frame: frame, time: t, transport: @transport)
+            k.follow(value, frame: frame, time: t, transport: @transport, **going_over(k, over, curve, smooth, from))
           end
+        end
+
+        # How knob +k+ goes over to something that moves (Knob#follow): for
+        # +over+, as a ramp to a number does; else over its declick, as a plain
+        # turn, and at once where nobody hears the knob yet.
+        def going_over(k, over, curve, smooth, from = nil)
+          return {} if k.spec.choices? # (a switch never passes through the choices between)
+          return { glide: knob_frames(over), curve: curve, from: from } if over
+
+          smooth = knob_heard?(k) && !unheard_level?(k) ? k.spec.smooth : 0 if smooth.nil?
+          { glide: (smooth.to_f * k.sample_rate).round }
         end
 
         # The number of frames in +over+ (bars, a Duration, or a Length) at
@@ -1585,6 +1624,11 @@ module MB
           @knob_lock.synchronize { @snapshots[name]&.[](k.name) }
         end
 
+        # What moved knob +k+ in snapshot +name+ (Snaps::Move), or nil.
+        def snapshot_move(name, k)
+          @knob_lock.synchronize { (s = @snapshots[name]).is_a?(Snaps::Snapshot) ? s.moves[k.name] : nil }
+        end
+
         # A knob's state just before the change landing now (for undo).
         def knob_snapshot(subject)
           # (a live gesture's change, landing now: the state from before its first step)
@@ -1610,7 +1654,7 @@ module MB
           k.land_spec(spec) if spec
           frame = @landing_frame || @frame
           if state.mode == :follow
-            k.refollow(state.value, frame: frame)
+            k.refollow(state.value, frame: frame, **going_over(k, nil, nil, nil).slice(:glide))
           else
             k.set(state.value, frame: frame)
           end
@@ -1626,40 +1670,18 @@ module MB
           knob_change?(c) ? KnobSubject.new(c.subject, c.knob) : nil
         end
 
-        # Lands undo +seq+ of fader +k+ (a level or pan), which waited for its
-        # bar with the sound it brings back.  +asked+ is what the fader held as
-        # it was asked for: one a hand has moved since stays there, and undo of
-        # that turn goes back to +state+ (#restore_knob_change).
-        def restore_strip(k, state, seq, asked)
-          return restore_knob(k.name, state, k) if k.state_at(@landing_frame || @frame) == asked
-          @hands_kept[k] = [seq, asked, state]
-        end
-
-        # What fader +k+ goes back to before its turn +original+: not what an
-        # undo that turn was made over had already taken back.
-        def before_turn(k, original)
-          state = original.before
-          seq, asked, undone = @hands_kept[k]
-          seq && original.kind == :turn && original.seq > seq && state && [state.mode, state.value] == asked ? undone : state
-        end
-
         # Puts the knob back to before +original+ at +time+, or later, with an
         # undo of the knob still waiting to land: undo of a line that ran the instrument again and
         # then of the turn before it, inside one bar, put the turn back last
         # (review 4 of knobs-exact-route-1).
         def restore_knob_change(subject, original, time)
+          state = original.before
           k = subject.knob || knob_named(subject.name)
-          state = before_turn(k, original)
           (row = send_named(subject.name)) && unkeep_send(row.from, row.to)
           waiting = k && landing_turn(k, undo: true)&.[](1)
           time = waiting if waiting && (time.nil? || time < waiting)
           spec = state&.spec if original.sound&.spec
-          nm = k && Name[k.name]
-          asked = k.state_at(@frame) if nm && (nm.level? || nm.pan?)
-          c = nil
-          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t|
-            asked && c ? restore_strip(k, state, c.seq, asked) : restore_knob(subject.name, state, k, spec)
-          }
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t| restore_knob(subject.name, state, k, spec) }
           c.sound = SoundEdits::Landing.new(knob: k, value: state.mode == :follow ? nil : state.value, spec: spec) if c.is_a?(Changes::Change) && k && state
           c
         end

@@ -248,7 +248,9 @@ module MB
         def bare(value, name, zero:, above_one:)
           v = checked(value, name).to_f
           if v < 0
-            message = "#{name}: #{value.inspect} is a linear gain, and gains can't be negative; for #{value.inspect} dB write #{value.inspect}.db"
+            # (nobody means half a dB by -0.5: an example, not their number)
+            hint = v > -1 ? 'a level in dB is written like -6.db' : "for #{value.inspect} dB write #{value.inspect}.db"
+            message = "#{name}: #{value.inspect} is a linear gain, and gains can't be negative; #{hint}"
             raise ArgumentError, message unless MB::Sound.live?
 
             warn_once(:live_db, "#{name}: #{value.inspect} is read as #{value.inspect} dB in live mode; write #{value.inspect}.db (bare numbers are linear gains)")
