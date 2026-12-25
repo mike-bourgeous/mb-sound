@@ -379,9 +379,12 @@ module MB
       def plot(file_tone_data, samples: 960, offset: 0, all: false, graphical: false, spectrum: false, sample_rate: nil)
         # FIXME: This function is hard to read
         sample_rate ||= file_tone_data.respond_to?(:sample_rate) && !file_tone_data.is_a?(Filter) ? file_tone_data.sample_rate : 48000
-        STDOUT.write("\e[H\e[2J") if all == true
+        # (a take's replay reads what the plot read, so a graph it is heard
+        # through later has moved on as it had live, and draws nothing)
+        aside = Session.context&.replaying?
+        STDOUT.write("\e[H\e[2J") if all == true && !aside
 
-        if all == true || all == false
+        if (all == true || all == false) && !aside
           if file_tone_data.is_a?(GraphNode)
             header = "\e[36mPlotting #{file_tone_data}\e[0m"
           else
@@ -429,6 +432,7 @@ module MB
         else
           raise "Cannot plot type #{file_tone_data.class.name}"
         end
+        return nil if aside
 
         data = data.flat_map { |d|
           # TODO: better ways of plotting complex-valued data and choosing between real/imag or abs/arg
@@ -518,7 +522,7 @@ module MB
         end
 
       ensure
-        if all == true
+        if all == true && !aside
           if graphical
             Internal.close_plotter(text: false)
 

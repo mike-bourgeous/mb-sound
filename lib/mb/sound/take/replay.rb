@@ -441,15 +441,16 @@ module MB
         end
 
         def run_line(session, binding, line, index)
+          code = Foreground.without(line.code) # (what waits or only shows something)
           saves = SAVES[session]
           saves.line = [index, line.code] if saves
           Session.with_context(session: session, time: line.issued, source: :replay) do
             Session.with_perform(session: session, forced: line.lands.dup, now: line.issued, source: :replay) do
               Session.with_context_fields(choices: line.choices, hand: (@hands ? (Session::Sounds::HandLine.new(at: line.at) if line.hand) : Session::Sounds::OldLine.new(at: line.at))) do
                 if @midi_one_based
-                  binding.eval(line.code, "take line #{index + 1}")
+                  binding.eval(code, "take line #{index + 1}")
                 else
-                  MIDI::Channel.zero_based { binding.eval(line.code, "take line #{index + 1}") }
+                  MIDI::Channel.zero_based { binding.eval(code, "take line #{index + 1}") }
                 end
               end
             end

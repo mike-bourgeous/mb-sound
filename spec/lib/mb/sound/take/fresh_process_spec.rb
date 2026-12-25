@@ -25,14 +25,20 @@ RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
         session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
       end
       take = MB::Sound::Take.current
-      out = {} # (timeline frame each buffer ended on => left channel; the timeline stands still while nothing plays)
-      session.add_tap { |mix| out[(session.transport.position * session.sample_rate * 2).round] ||= mix[0].to_a }
+      out = {} # (run frame each buffer ended on => left channel; the timeline stands still while nothing plays)
+      session.add_tap { |mix| out[session.run_frame] ||= mix[0].to_a }
       b = MB::Sound::Take.console_binding
-      lines.each do |code|
+      lines.each do |line|
+        code, stop = line.is_a?(Hash) ? line.values_at('code', 'stop') : line
         begin
+          # (Ctrl-C after +stop+ seconds of sound)
+          frames = 0
+          tap = session.add_tap { |mix| (frames += mix[0].length) >= stop * 48000 && (stop = Float::INFINITY) && Thread.main.raise(Interrupt) } if stop
           take.line(code, b)
         rescue StandardError, ScriptError => e
           warn "live: #{e.class}: #{e.message}"
+        ensure
+          session.remove_tap(tap) if tap
         end
         MB::Sound::Internal.wait_audio(session, gap)
       end
@@ -82,6 +88,41 @@ RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
 
   it "starts an armed track's resting synth from the seed it had" do
     live, again, = both(['track(:keys) { |c| c.hz.saw.rnd.lp4(900) * 0.2 }', 'arm :keys', 'bg :a, 110.hz.saw.rnd.at(-30.db), fade: 0'], notes: [[48, '1/2', '3/4'], [55, '1', '3/2']], seed: '7')
+    expect(difference(live, again)).to be < 1e-6
+  end
+
+  it 'draws the seeds a random audition drew, so what comes after it sounds as it did' do
+    live, again, text, = both([
+      'play 110.hz.saw.rnd.at(-180.db).until(1.beat)',
+      'bg :a, 110.hz.saw.rnd.at(-12.db), fade: 0',
+      "play 330.hz.saw.rnd.at(-180.db).until(1.beat); bg :b, 220.hz.triangle.rnd.at(-12.db), fade: 0",
+      "play(lead = 660.hz.saw.rnd.at(-180.db).until(1.beat))\nbg :c, 440.hz.triangle.rnd.at(-12.db), fade: 0\nlevel :a, -6.db",
+      'plot 110.hz.saw.rnd, samples: 80',
+      'bg :d, 550.hz.saw.rnd.at(-20.db), fade: 0',
+    ])
+    expect(text).to include('play 110.hz.saw.rnd.at(-180.db)', 'level :a, -6.db')
+    expect(difference(live, again)).to be < 1e-6
+  end
+
+  it 'takes back the same steps with undo after an audition, one that ended and one Ctrl-C stopped' do
+    live, again, _, said = both([
+      'bg :a, 110.hz.saw.at(-12.db), fade: 0',
+      'bg :b, 220.hz.saw.at(-12.db), fade: 0',
+      'play 330.hz.saw.at(-180.db).until(1.beat)',
+      'undo on: :now',
+      { code: 'play 330.hz.saw.at(-180.db)', stop: 0.3 },
+      'undo 3, on: :now',
+      'redo! on: :now',
+    ])
+    expect(said).not_to include("wasn't in the take")
+    expect(difference(live, again)).to be < 1e-6
+  end
+
+  it 'plays a genre template as it was played, up to the Ctrl-C that stopped it, and what comes after', :slow do
+    expect_script_warnings(/panic: stopped/)
+    live, again, text, said = both([{ code: 'play :ambient', stop: 5 }, 'bg :a, 110.hz.saw.rnd.at(-12.db), fade: 0'])
+    expect(text).to match(/panic\n  RUBY\n  # from: Ctrl-C/)
+    expect(said).not_to include("wasn't in the take")
     expect(difference(live, again)).to be < 1e-6
   end
 end

@@ -345,7 +345,7 @@ RSpec.describe(MB::Sound::Take) do
   end
 
   it "keeps ux-1's screen commands out of replays (keys, fg, jobs, debug_dump)" do
-    %w[keys fg jobs debug_dump].each { |c| expect(take.send(:foreground?, "#{c} ")).to eq(true), c }
+    %w[keys fg jobs debug_dump].each { |c| expect(MB::Sound::Take::Foreground.skipped?(c)).to eq(true), c }
   end
 
   it "records the UI's capture and swap (KEYS Enter, step entry's w) as take lines that replay bit for bit" do

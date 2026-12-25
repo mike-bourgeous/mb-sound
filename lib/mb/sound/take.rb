@@ -87,8 +87,9 @@ module MB
       end
 
       # Commands that play in the foreground or show things (they would
-      # block or draw during a replay), skipped by replays: lines that start
-      # with one of these words are kept in the script as comments.
+      # block or draw during a replay).  Lines of nothing but these are kept
+      # in the script as comments, except `play` and `plot`, which a replay
+      # runs without playing or drawing (see Take::Foreground).
       FOREGROUND = %w[play plot vis visualize wait spy take changes players stopped scheduled scenes tracks markers metas knobs snaps buses routes help now lesson monitor monitor_gain ls ui keys fg jobs debug_dump].freeze
 
       # A `play` line with no sound (only launch points): the transport's
@@ -194,6 +195,34 @@ module MB
           false
         end
 
+        # Records that the console line being evaluated on this thread plays
+        # in the foreground (PlaybackMethods#play), so its replay steps aside
+        # there and nowhere else (`play` in a scheduled block plays on).
+        # Returns the row; its last field becomes :stopped when Ctrl-C ends
+        # the sound, which is an undo step of its own.
+        def note_audition
+          note_choice(:play, nil, :played)&.last
+        end
+
+        # In a replay, how the foreground `play` running now ended live
+        # (:played or :stopped), or nil for one that wasn't in the foreground.
+        def replay_audition
+          ctx = Session.context
+          return nil unless ctx&.replaying? && ctx.forced && ctx.choices
+          row = ctx.choices.select { |k, _, _| k == :play }[ctx.forced.auditions]
+          ctx.forced.auditions += 1 if row
+          row&.last
+        end
+
+        # Runs the block as a console line of its own, +code+, in the take of
+        # the line being evaluated (which goes on afterwards): what ended a
+        # song `play` was waiting for, at the time it did (+from+: see Line).
+        def line_within(code, from:, &block)
+          take, line = Session.context&.take_line
+          return yield unless line
+          take.line_within(code, from: from, &block)
+        end
+
         # The choice a replaying take line recorded for +kind+ and +key+, or
         # nil (not replaying, or not recorded).
         def replay_choice(kind, key)
@@ -206,6 +235,7 @@ module MB
         def note_change(session, change)
           take, line = Session.context&.take_line
           return unless line && take.session_ok?(session)
+          return if Session.context.audition # (a replay doesn't audition: PlaybackMethods#play)
           return if change.kind == :route # (it lands with the change before it: Session::Rows#apply_route)
 
           land = change.lands&.pos
@@ -346,8 +376,23 @@ module MB
           Output.line_began(self, nil)
           return nil
         end
+        line = add_line(code, from: from, hand: hand)
+        Session.set_context_fields(take_line: [self, line])
+        Output.line_began(self, line)
+        line
+      end
+
+      # See Take.line_within.
+      def line_within(code, from:)
+        line = add_line(code, from: from, hand: false)
+        Session.with_context_fields(take_line: [self, line]) { yield }
+      ensure
+        finish_line(line)
+      end
+
+      private def add_line(code, from:, hand:)
         line = @mutex.synchronize {
-          Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
+          Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: Foreground.skipped?(code), epoch: session.epoch - @start_epoch, choices: [],
                    held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze, hand: hand)
         }
         @mutex.synchronize { @lines << line }
@@ -355,8 +400,6 @@ module MB
           @line_seqs[line.id] = @printed_seq
           @printed_between = 0
         end
-        Session.set_context_fields(take_line: [self, line])
-        Output.line_began(self, line)
         line
       end
 
@@ -634,7 +677,9 @@ module MB
           levels_before(out, levels, l.issued&.frame) if levels
           printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
-            out << "  # skipped (foreground): #{l.code.lines.first.to_s.strip}\n"
+            first, *more = l.code.strip.lines.map(&:chomp)
+            out << "  # skipped (foreground): #{first}\n"
+            more.each { |c| out << "  # ... #{c}\n" }
             out << "  # from: #{l.from}\n" if l.from
             took_line(out, l) if printed
             printed_lines(out, by_line[l.id]) if printed
@@ -859,6 +904,7 @@ module MB
 
       # #save and #save_debug.
       def write_take(path, note, repo:, printed:)
+        return nil if Session.context&.replaying? # (a replay writes no takes, as it writes nothing to the library)
         cmd = printed ? 'take.save_debug' : 'take.save'
         note = note&.to_s&.strip
         note = nil if note&.empty?
@@ -1003,11 +1049,6 @@ module MB
         end
       end
 
-      def foreground?(code)
-        return false if code.to_s.match?(TRANSPORT_PLAY) # (`play` alone starts the transport: replays need it)
-        FOREGROUND.include?(code.to_s[/\A\s*([a-z_]+[!?]?)/, 1])
-      end
-
       # The state a replay starts from.
       def start_state
         s = @session || Session.default
@@ -1059,6 +1100,7 @@ module MB
   end
 end
 
+require_relative 'take/foreground'
 require_relative 'take/versions'
 require_relative 'take/replay'
 require_relative 'take/reader'
