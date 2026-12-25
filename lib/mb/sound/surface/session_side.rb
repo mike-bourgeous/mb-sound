@@ -386,7 +386,22 @@ module MB
             end
           end
           kn = binding.bind_knob
-          [knob_heard(kn) ? kn : nil, out.to_s]
+          return [kn, out.to_s] if knob_heard(kn)
+
+          # (the console has said why, in a live session)
+          cannot(binding, "it can't be a knob in this patch") if out.nil? || out.to_s.empty?
+          [nil, out.to_s]
+        rescue StandardError => e
+          cannot(binding, e.message)
+          raise
+        end
+
+        # Takes +binding+'s number off the controls while the patch stays: its
+        # bind line was refused, +why+.
+        def cannot(binding, why)
+          t = Session::Name[binding.bind_knob].owner
+          UI::Inspect::FirstTouch.refuse(session, t, binding.bind, why)
+          @sections.delete(t)
         end
 
         # True when track +track+'s graph changed since its sections were

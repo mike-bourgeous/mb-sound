@@ -253,7 +253,7 @@ module MB
               @key = {}.compare_by_identity
               @named = {}
               @touch = FirstTouch.new(session, info.track)
-              @read = info.knobs.to_h { |k| [k, true] }
+              @read = (info.knobs + info.nodes.flat_map(&:knobs)).to_h { |k| [k, true] }
               info.nodes.each do |n|
                 n.entries.each do |own|
                   e = @touch.entry(n, own)
@@ -280,6 +280,7 @@ module MB
             # { section => [Page, ...] }, updating +memory+.
             def pages(memory)
               @memory = memory
+              keep_homes
               out = {}
               env = @voices ? nil : env_page
               filter = @voices ? nil : filter_columns
@@ -476,7 +477,7 @@ module MB
             def loose(list)
               list + @own.select { |k, v|
                 nm = Session::Name[k]
-                !@entry.key?(k) && !orphan?(nm) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
+                !@entry.key?(k) && !orphan?(nm) && !@touch.doubles.key?(k) && Session::Knobs.panel_knob?(v) && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) &&
                   !@info.insert_knobs.key?(k) && (@voices.nil? || voice_of(nm).nil?)
               }.keys.sort_by { |k| order(k) }
             end
@@ -557,7 +558,8 @@ module MB
             # new ones after the rest.  +seat+ and +voice+ a drum voice's,
             # +part+ a shared part's.
             def fill(where, title, names, first: nil, seat: nil, voice: nil, part: nil)
-              names = names.reject { |k| @placed[k] }
+              names = names.reject { |k| @placed[k] || (@home[k] && @home[k] != where) }
+              names |= @home.filter_map { |k, w| k if w == where && !@placed[k] }
               kept = @memory[where]
               # (none of what it remembers is here: another patch, started anew)
               kept = nil if kept && (kept & names).empty?
@@ -613,6 +615,21 @@ module MB
               kept
             end
 
+            # The settings that stay in the section they are in, wherever their
+            # row is now ({ key => where }): an LFO's depth whose first touch
+            # puts it on the wave it moves, and an inner number whose row stands
+            # for another node once two alike differ (a drone's oscillators, one
+            # touched), as long as the graph reads it.
+            def keep_homes
+              placed = @memory.select { |w, l| l.is_a?(Array) && FILLED.include?(w.is_a?(Array) ? w[0] : w) }
+              @home = placed.each_with_object({}) do |(w, l), all|
+                l.each { |k| all[k] ||= w if k && (@entry.key?(k) || @read[k] && @own.key?(k)) }
+              end
+            end
+
+            # The sections that #fill lays out.
+            FILLED = %i[source filter amp mod fx track_fx].freeze
+
             # +kept+ with a setting that comes back under another name in its
             # old place: a number that is a knob in one build and one to bind
             # in the next (an oscillator's phase, once it is synced).
@@ -645,7 +662,7 @@ module MB
             end
 
             # What setting +k+ is, whatever its name: its row's label and its
-            # own ("osc2", "phase"); nil for a row that shares its label.
+            # own ("osc2", "phase"); of a row that shares its label the call it is in, or nil.
             def mark(k)
               e = @entry[k] or return nil
               n = @info.nodes[e.row] if e.row
@@ -654,7 +671,10 @@ module MB
 
               whose = ->(n) { [n.voice, n.label, n.section == :track_fx] }
               @alone ||= @info.nodes.select { |n| n.section && n.section != :plumbing }.map(&whose).tally
-              n && @alone[whose.(n)] == 1 ? [*whose.(n), e.label.to_s.split.last].freeze : nil
+              return [*whose.(n), e.label.to_s.split.last].freeze if n && @alone[whose.(n)] == 1
+
+              # (two crushers' dithers, by the call each is in)
+              (s = @touch.setting(e)) && [:call, *s].freeze
             end
 
             # Puts +n+ in +kept+, at index +from+ or later.
