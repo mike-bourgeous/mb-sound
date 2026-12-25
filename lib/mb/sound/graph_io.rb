@@ -281,7 +281,7 @@ module MB
       # and `.legato(:touching)` holds through it, as `.legato` did before.
       # Older documents' `.legato` and `acid_env` load as that
       # (Loader#old_legato_arguments), so they play as saved and save again in the new
-      # form; a library instrument's name plays the library's sound.
+      # form.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this

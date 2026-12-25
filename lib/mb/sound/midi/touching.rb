@@ -29,6 +29,14 @@ module MB
           end
         end
 
+        # True while an older take replays (Session#old_strikes), whose
+        # `.legato` held through touching notes too.
+        def self.old?
+          return false unless defined?(MB::Sound::Session)
+          session = MB::Sound::Session.context&.session
+          session.respond_to?(:old_strikes) && !!session.old_strikes
+        end
+
         # +events+ (in time order) with the ends of held notes before the
         # notes that start at the same place, so touching notes read the same
         # in either order.  The block gives an event's place (its time, or

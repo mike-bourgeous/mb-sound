@@ -56,15 +56,16 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
   end
 
   # What strikes with `legato` false, true, and :touching
-  STRIKES = {
+  strikes = {
     touch: [true, true, false], touch_on_first: [true, true, false], overlap: [true, false, false],
     gap: [true, true, true], marked: [true, false, false],
   }.freeze
+  let(:strikes) { strikes }
 
   [true, false].each do |fast|
     it "strikes notes that touch, not those that overlap or are marked, #{fast ? 'planned inputs' : 'separate inputs'}" do
       MB::Sound::Kernels.set(notes_fast: fast ? :c : :ruby)
-      STRIKES.each do |name, wanted|
+      strikes.each do |name, wanted|
         [false, true, :touching].zip(wanted) do |mode, strike|
           [480, 800, 97].each do |size|
             got = strikes?(notes_for(*lines[name]), size: size) { |v| v.env(0, 0.02, 0, 0.001, gm: false).legato(mode) }
@@ -78,7 +79,7 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
   end
 
   it 'is the same rule for triggers and glides' do
-    STRIKES.each do |name, wanted|
+    strikes.each do |name, wanted|
       [false, true, :touching].zip(wanted) do |mode, strike|
         t = SpecBuffers.join((v = notes_for(*lines[name])).trigger(legato: mode).then { |n| 12.times.map { n.sample(480).dup } })
         expect(t[4800] > 0).to eq(strike), "trigger #{name} #{mode}"
@@ -94,9 +95,9 @@ RSpec.describe(MB::Sound::MIDI::Touching, :aggregate_failures) do
   end
 
   it 'holds for a one-voice synth, whose own ties count, and for lanes of a chord' do
-    STRIKES.each_key do |name|
+    strikes.each_key do |name|
       next if name == :marked
-      strike = STRIKES[name][1]
+      strike = strikes[name][1]
       env = ->(v) { v.env(0, 0.02, 0, 0.001, gm: false).legato }
       lane = ->(**o) { MB::Sound.synth(notes_for(*lines[name]), **o) { |v| env.(v) } }
       hit = ->(node) { SpecBuffers.join(13.times.map { node.sample(480).dup })[4900] > 0.4 }

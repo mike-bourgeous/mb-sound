@@ -113,6 +113,21 @@ RSpec.describe MB::Sound::Library::Source do
     expect(compare(MB::Sound::L.inst.keysy)).to match([be > 0.005, 0.0])
   end
 
+  # (`.legato` in a shipped document from before format 49 held through
+  # touching notes; printed as it stood, the line struck them)
+  it 'writes an older document\'s words as they were meant, fast and slow' do
+    entry = MB::Sound::L.inst.fretless_bass
+    code = described_class.text(entry)
+    expect(code).to include('.legato(:touching)')
+    expect(code).not_to match(/\.legato\b(?!\()/)
+    expect(compare(entry, code)).to match([be > 0.005, 0.0])
+
+    old = "graph 44, name: \"x\"\ninputs :midi\nsynth(midi) { |v| v.hz.saw.lp4(900, drive: 2) * v.env(0, 1, 0, 1).legato }.reverb(:shimmer)\n"
+    now = described_class::DocumentText.current(old)
+    expect(now).to include('drive: 2, drive_mode: :input)', '.legato(:touching)', 'shimmer_mode: :grains')
+    expect(described_class::DocumentText.current(old.sub('44', MB::Sound::GraphIO::FORMAT.to_s))).to eq(old.sub('44', MB::Sound::GraphIO::FORMAT.to_s))
+  end
+
   it 'writes out what `with` gives' do
     text = described_class.text(MB::Sound::L.inst.init.with(cutoff: 700.hz, filter: { drive: 6.db }))
     expect(text).to include('cutoff = param :cutoff, (20.0..20000.0).at(700.0)').and match(%r{^turn :"mine/filter/drive", 1\.99})

@@ -716,8 +716,9 @@ module MB
 
           # DSL arguments that are plumbing, not settings (a filter call's
           # type and in-place switch): never entries (surface-entries-1's
-          # question 3, option a).
-          INTERNAL_SETTINGS = %i[filter_or_type in_place].freeze
+          # question 3, option a).  And an envelope's `.legato(:touching)`, a
+          # knob of its own.
+          INTERNAL_SETTINGS = %i[filter_or_type in_place legato_legato].freeze
 
           # +list+ (Entries) with names unique: bind's rule names a literal
           # after its setting unless the graph reads that knob already, so

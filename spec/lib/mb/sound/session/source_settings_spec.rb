@@ -292,7 +292,7 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
       MB::Sound::Plan.enabled = was
     end
 
-    [[:retrigger, :zero, true], [:retrigger, :add, true], [:velocity_high, 0.3, true], [:velocity_scale, :db, true], [:legato, true, true], [:hold_last, true, false]].each do |name, value, heard|
+    [[:retrigger, :zero, true], [:retrigger, :add, true], [:velocity_high, 0.3, true], [:velocity_scale, :db, true], [:legato, :touching, true], [:hold_last, true, false]].each do |name, value, heard|
       it "#{name} #{value.inspect} waits for the next note, planned and unplanned" do
         still = ringing(true)
         a, b = [true, false].map { |planned| ringing(planned, name => value) }

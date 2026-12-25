@@ -128,7 +128,7 @@ module MB
         # one synth (Arrangement::OneSynth; :last_note with #hands_win= off);
         # one saved before replays with the second copy they had, its changes
         # landing where that logged them.
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, versions: nil)
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, touching_strikes: false, hands: false, one_synth: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
@@ -143,6 +143,9 @@ module MB
           # the take was recorded (Session#drive_mode); takes saved before
           # 2026-12-23 don't give it, and had it before the filter
           @drive_mode = drive_mode
+          # Whether a note that touches the last strikes a legato envelope;
+          # takes saved before 2026-12-25 don't say, and it didn't
+          @touching_strikes = touching_strikes
           @start = { bpm: bpm, tempo_map: tempo_map, bar_length: bar_length, meters: meters, key: key, master_gain: master_gain, master_gain_post: master_gain_post, fade_in: fade_in, fade_out: fade_out, replace_declick: replace_declick, rng: rng, root_seed: root_seed, run_frame: run_frame, odometer: odometer }
           @ends = ends&.to_r
           @ends_epoch = ends_epoch
@@ -246,6 +249,7 @@ module MB
           session.fade_out = @start[:fade_out]
           session.replace_declick = @start[:replace_declick]
           session.drive_mode = @drive_mode
+          session.old_strikes = !@touching_strikes
           session.restore_run(@start[:run_frame], @start[:odometer]) if @start[:run_frame].to_i > 0
           # (a take from before they kept the seed: the usual one, a guess
           # that is wrong for an evening that began after a `seed 7`)
@@ -361,7 +365,7 @@ module MB
           live = MB::Sound.live?
           MB::Sound.live = true
           keys = session.arrangement.keys_design
-          before = [session.exact_lanes, session.drive_mode]
+          before = [session.exact_lanes, session.drive_mode, session.old_strikes]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
           session.add(0.constant, name: :take_clock, on: :now) # keeps the timeline moving between lines
@@ -380,7 +384,7 @@ module MB
           session&.end_replay_midi!
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
-          session.exact_lanes, session.drive_mode = before if before
+          session.exact_lanes, session.drive_mode, session.old_strikes = before if before
           MB::Sound.live = live unless live.nil?
         end
 
