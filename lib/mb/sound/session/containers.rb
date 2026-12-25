@@ -1648,8 +1648,10 @@ module MB
         # wrote the same +value+ here: what #adopt_param and #adopt_option
         # would do, without finding it all again.
         def shared_cell?(shared, node, d, path, value, split)
-          k, was, entry, length = shared.cell(d, path)
+          k, was, entry, length, said = shared.cell(d, path)
           return false if k.nil? || !value.eql?(was) || split[node]&.include?(d.name)
+          # (a voice of another mode has other choices, or another range)
+          return false if d.per_node? && !GraphNode::Declared::Declaration.alike?(d.said_for(node), said)
           node.attach_declared(d, k, length: length)
           @lock.synchronize { entry.note_node(node, d.name) }
           true
@@ -1666,7 +1668,7 @@ module MB
           k = node.attached_cell(d.name) or return
           entry = @lock.synchronize { @entries[Container.normal(path).to_sym] }
           return unless entry&.knob.equal?(k)
-          shared.add(d, path, [k, value, entry, !d.option? && spec_of(k).param&.type == :duration])
+          shared.add(d, path, [k, value, entry, !d.option? && spec_of(k).param&.type == :duration, d.said_for(node)])
         end
 
         # An option of +node+ at +path+: a cell stepping through its choices
