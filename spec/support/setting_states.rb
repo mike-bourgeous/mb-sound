@@ -120,8 +120,24 @@ module SettingStates
   # says so.
   NOTE_CABLE_LEAVES = {
     %r{/segment\[\d+\]/curve\z} => 'each cable leaves a Tee more between the curve and its knob',
-    %r{\Adelay/lp4/} => "in a delay's insert the reader from before the cable is read on, so its knob never rests",
+    %r{\Adelay/lp4/} => "in the insert of a delay after the voices the reader from before the cable is read on, so its knob never rests",
   }.freeze
+
+  # Why a notes' cable on the setting at +path+ of example +e+ leaves something
+  # (NOTE_CABLE_LEAVES), or nil.
+  def self.note_cable_leaves(e, path)
+    return nil if path.start_with?('delay/') && !e.after
+    NOTE_CABLE_LEAVES.find { |name, _| name.match?(path) }&.last
+  end
+
+  # Settings where a notes' cable has the plan start over, and says so: what it
+  # put in is read from outside the region it went into (an open bug, older than
+  # the cables' fades; the sound is right).
+  NOTE_CABLE_WARNS = %w[bass808/release tremolo/mix].freeze
+
+  # True if a notes' cable on the setting at +path+ of example +e+ says so
+  # (NOTE_CABLE_WARNS; a tremolo's only in a voice).
+  def self.note_cable_warns?(e, path) = NOTE_CABLE_WARNS.include?(path) && !e.after
 
   # The path of the setting at +path+ before a cable of the notes' (:velocity)
   # and once it is off again, in +code+; nil where none can enter.
@@ -166,7 +182,9 @@ module SettingStates
     list[:rebuilt] = [(choices ? 1 : 3) * LOOP, ->(s) { s.turn(name, from, smooth: 0); MB::Sound.track(:x, RIFF.call, &code) }]
     # (20 blocks in, the note is over and its voice asleep)
     list[:asleep] = [LOOP - 10, nil]
-    list[:woken] = [10 + LOOP, ->(s) { s.turn(name, to) }]
+    # (and the note after the next: inside .oversample a sample's start, turned
+    # as its voice sleeps, waits for that one)
+    list[:woken] = [10 + 2 * LOOP, ->(s) { s.turn(name, to) }]
     list
   end
 end

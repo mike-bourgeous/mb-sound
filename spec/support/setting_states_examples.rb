@@ -49,8 +49,10 @@ RSpec.shared_examples 'every setting in every state' do |family, part|
               steps.keys.zip(parts) { |step, x| expect(x.isfinite.all?).to be(true), "#{how}, #{step}: not finite" }
             end
             unless over || k.spec.choices?
-              was, now = SettingStates.note_cable_paths(code, path)
-              if (_, why = SettingStates::NOTE_CABLE_LEAVES.find { |name, _| name.match?(path) })
+              was = now = nil
+              wire = -> { was, now = SettingStates.note_cable_paths(code, path) }
+              SettingStates.note_cable_warns?(e, path) ? (expect(&wire).to output(/an unseen reader/).to_stderr) : wire.call
+              if (why = SettingStates.note_cable_leaves(e, path))
                 expect(was.nil? || now != was).to be(true), "#{path}: a notes' cable leaves nothing now; take it out of NOTE_CABLE_LEAVES (#{why})"
               else
                 expect(now).to eq(was), "#{path}: once a cable of the notes' is off its path is #{now}, not #{was}"
