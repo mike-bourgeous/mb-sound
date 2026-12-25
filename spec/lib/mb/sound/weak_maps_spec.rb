@@ -61,6 +61,7 @@ RSpec.describe('weak maps in lib/') do
     'ui/sound_panes.rb SHOWN', 'ui/sound_panes.rb KNOB_LINES', 'ui/sound_panes.rb CODE_LINES', 'ui/sound_panes.rb WRAPS',
     'ui/chrome.rb BADGES', 'ui/chrome.rb TITLES', 'ui/keys.rb HINTS', 'ui/signals.rb OURS', 'ui/picker.rb WORDS',
     'ui/picker.rb DETAILS', 'generative/key_follow.rb CACHE', 'arrangement/literal_binding.rb KEYS_BY_NODES',
+    'arrangement/literal_binding.rb NAMES_BY_NODES',
     'plan/installation.rb Plan.watch[obj]', 'reconnector.rb @devices', 'arrangement/fx.rb LINKS', 'session/containers.rb refs',
     'session/sounds.rb @outside_readers', # (readers in other tracks' graphs of a track's knobs, to true)
     'session/containers.rb @adopted', # (synths whose lanes a container adopted, enumerated for live member cables: live knobs M4)

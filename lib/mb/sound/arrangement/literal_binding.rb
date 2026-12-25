@@ -124,6 +124,7 @@ module MB
 
         # (see #keys_of; WeakMap keys compare by identity)
         KEYS_BY_NODES = ObjectSpace::WeakMap.new
+        NAMES_BY_NODES = ObjectSpace::WeakMap.new
         EMPTY_KEYS = [].freeze
 
         module_function
@@ -610,7 +611,7 @@ module MB
             end
           end
           if bundled
-            return target_of_call(roots, call, param)
+            return target_of_call(roots, call, param, node: node)
           end
           # (`with_phase: :phase` after `unison(3, phase: 0.25)`: the number of
           # with_phase's own has no name, and the unison's isn't meant)
@@ -781,9 +782,16 @@ module MB
         def knob_name(track, t, roots, all: nil, knobs: nil)
           plain = Session::Name.param(track, t.param).to_sym
           return [plain, false] if t.kind == :document
-          read = (all || nodes(roots)).any? { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.name == plain }
+          read = names_read(all || nodes(roots)).key?(plain)
           return [plain, false] unless read || other_value?(knobs, plain, t)
           [Session::Name.param(track, :"#{t.call_name}_#{t.param}").to_sym, true]
+        end
+
+        # The names of the knobs that +nodes+ (a graph's, .nodes) read ({ name
+        # => true }), from one walk of an Array that a caller keeps: the
+        # inspector asks for each of its settings.
+        def names_read(nodes)
+          NAMES_BY_NODES[nodes] ||= nodes.each_with_object({}) { |n, all| all[n.knob.name] = true if n.is_a?(GraphNode::Knob::Reader) }
         end
 
         # The Session's knobs (+session+'s) less those track +tr+'s patch
@@ -1016,18 +1024,33 @@ module MB
       # Why bind isn't needed for +what+ ({ method => param }) on track
       # +name+ when it is a designed track (a container) whose node made by
       # that method declares the param: the `turn` line that works now.
-      # Nil otherwise.
+      # Nil otherwise.  +nth+ counts all the calls of that method, as the
+      # line does.
       def live_param_line(name, what, nth)
-        c = @session.container_track(name) or return nil
         return nil unless what.is_a?(Hash) && what.length == 1
         m, p = what.first
-        hits = c.entries.values.select { |e|
-          e.knob && e.nodes.any? { |n, pn| pn == p.to_sym && GraphNode::Recipe.record_of(n)&.call&.name == m.to_sym }
-        }
-        e = hits[nth.to_i] or return nil
-        k = e.knob
+        live = live_numbers(name)
+        return nil if live.empty?
+
+        g = @session.ui_graphs[name] || idle_graph(name) or return nil
+        key = LiteralBinding.keys_of(UI::Inspect.roots(g), m.to_sym)[nth.to_i] or return nil
+        k = live[[key, p.to_sym]] or return nil
         "#{k.name.inspect} is live already (a designed sound's parameters turn without a bind): turn #{k.name.inspect}, #{GraphNode::Knob.number(k.latest_value)}"
       end
+
+      # { [a call's key, its param] => knob } of the numbers of track +name+
+      # that are knobs already, from one walk of its container.
+      def live_numbers(name)
+        c = @session.container_track(name) or return {}
+        c.entries.each_value.with_object({}) do |e, all|
+          k = e.knob or next
+          e.nodes.each { |n, pn| (call = GraphNode::Recipe.record_of(n)&.call) && (key = GraphNode::Recipe.key_of(call)) && all[[key, pn]] ||= k }
+        end
+      end
+
+      # Why the latest bind was refused, where that holds as long as the
+      # track's patch does (a number that can't be a knob), else nil.
+      attr_reader :bind_refusal
 
       # Binds a literal of track +name+'s patch to a new knob (see
       # LiteralBinding; ArrangementMethods#bind is the console command),
@@ -1042,6 +1065,9 @@ module MB
       # at any value; what can't be bound raises.
       def bind_literal(name, what, nth: 0, as: nil, range: nil, point: LaunchPoint::NONE, fade: nil, saved: false)
         refuse = ->(e) { saved ? raise(e) : MB::Sound.live_error(e) }
+        # (one that holds while the patch stays: #bind_refusal)
+        never = ->(e) { @bind_refusal = e.message; refuse.(e) }
+        @bind_refusal = nil
         tr = tracks[name] or return refuse.(ArgumentError.new("No track #{name.inspect}#{track_hint}"))
         # (a designed track's declared parameters are live already: the
         # turn that works now, not a rebuild; live knobs M1a)
@@ -1099,7 +1125,7 @@ module MB
               LiteralBinding.find_document(roots, what.to_sym)
             end
           rescue LiteralBinding::Error => e
-            return refuse.(e)
+            return never.(e)
           end
 
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
@@ -1113,13 +1139,19 @@ module MB
         end
 
         # A test build with a stand-in knob first: the patch must build and
-        # read the knob, else nothing changes
-        t = bind_probe(name, tr, t, kname, default)
-        return refuse.(t) if t.is_a?(Exception)
+        # read the knob, else nothing changes.  Where the bind's own rebuild
+        # comes next it is the test (#rebuild_bound): it builds the same graph,
+        # and a voice of 8000 nodes takes 2 s.  (A knob that is there already
+        # may be read elsewhere, which only a stand-in tells apart.)
+        tests_itself = playing && k.nil? && t.kind == :call && !saved && !follow && t.param != :spread
+        t = bind_probe(name, tr, t, kname, default) unless tests_itself
+        t = too_wide(name, tr, t, kname, default) || t if t.is_a?(LiteralBinding::Target) && t.param == :spread && t.build? && !saved && !follow
+        return never.(t) if t.is_a?(Exception)
         # (a call inside a graph document: `preset` adopted the stand-in
         # knob into the session while the test built, so it is the knob;
         # ux-notes-1, the init voice's filter env)
-        (@session.knob(kname, default) or return nil) unless k || @session.knobs[kname]
+        made_here = k.nil? && @session.knobs[kname].nil?
+        (@session.knob(kname, default) or return nil) if made_here
         # (an effect's number stays on the track through a new instrument, as
         # its effects do: TrackKnobs.knob_for)
         if LiteralBinding.link_of(t) && (made = @session.knobs[kname]) && made.sound.nil? && Session::Name[kname].owner == name
@@ -1132,13 +1164,34 @@ module MB
           TrackKnobs.note_written(bk, Param.magnitude(default.default).to_f)
         end
 
-        entry = nil
+        entry = refused = nil
         @session.command("bind #{name.inspect} #{t.param} -> #{follow ? 'follows ' : ''}knob #{kname.inspect}") {
           before = undo_state
-          @mutex.synchronize { bind_into(tr, t, kname) }
-          entry = rebuild_track(tr, point, fade, carry: true) if playing
-          @session.note_undo_extra(self, before, undo_state)
+          sound = @session.container?(name)&.sound_state if playing
+          was = [tr.patch, tr.fx, @mutex.synchronize { @built&.[](name) }]
+          tries = tests_itself && !t.build? ? [t, t.with(mode: :build)] : [t]
+          begin
+            t = tries.shift
+            @mutex.synchronize { bind_into(tr, t, kname) }
+            entry = rebuild_bound(tr, t, kname, point, fade, test: tests_itself) if playing
+          rescue ScriptError, StandardError => e
+            unbind(tr, was, sound)
+            forget_build_knob(name, kname) if made_here
+            retry if e.is_a?(NotRead) && !tries.empty?
+            # (refused, or built and not playable: the track is as it was,
+            # with no knob that nothing reads and no undo step)
+            @session.forget_knobs([kname]) if made_here
+            raise unless e.is_a?(NotRead)
+            refused = e.error
+          end
+          if playing && refused.nil?
+            # (what was worked out from the number is worked out from the
+            # knob now: a cell there may be another number's)
+            land_numbers(name, entry, sound, shift: true)
+          end
+          @session.note_undo_extra(self, before, undo_state) unless refused
         }
+        return never.(refused) if refused
         @session.container_track(name)&.then { |c| c.panel_scan; c.take_in! }
         return entry && @session.journal[entry.seq] if playing
 
@@ -1167,6 +1220,70 @@ module MB
 
       private
 
+      # A bind's rebuild whose patch can't take the knob, or doesn't read it
+      # (+error+: what the bind says).
+      class NotRead < StandardError
+        attr_reader :error
+
+        def initialize(error)
+          @error = error
+          super(error.message)
+        end
+      end
+      private_constant :NotRead
+
+      # Rebuilds playing track +tr+, its patch bound (Target +t+, knob
+      # +kname+).  With +test+ the build is the bind's test too, as
+      # #probe_build's is: raises NotRead where the patch doesn't build with
+      # the knob or doesn't read it, before anything plays.
+      def rebuild_bound(tr, t, kname, point, fade, test:)
+        return rebuild_track(tr, point, fade, carry: true) unless test
+
+        check = lambda do |build|
+          graph = begin
+            build.call
+          rescue ScriptError, StandardError
+            begin
+              raise LiteralBinding::Error, LiteralBinding.fixed_message(tr.name, t)
+            rescue LiteralBinding::Error => e # (with the patch's own error as its #cause)
+              raise NotRead.new(e)
+            end
+          end
+          next graph if t.build? ? build_knobs_of(tr.name).include?(kname) : reads_knob?(UI::Inspect.roots(graph), kname)
+
+          raise NotRead.new(LiteralBinding::Error.new(LiteralBinding.fixed_message(tr.name, t)))
+        end
+        rebuild_track(tr, point, fade, carry: true, check: check)
+      end
+
+      # Puts track +tr+ back as it was before a bind that failed: +was+ its
+      # patch, effects, and built graph, +sound+ its container's state.
+      def unbind(tr, was, sound)
+        @mutex.synchronize {
+          tr.patch, tr.fx, built = was
+          built ? @built[tr.name] = built : @built&.delete(tr.name)
+        }
+        @session.container?(tr.name)&.restore_sound(sound) if sound
+      end
+
+      # The Error for a spread whose first turn the Session would refuse (a
+      # unison of a stereo sound: four channels, though its 0 plays), or nil.
+      def too_wide(name, tr, t, kname, default)
+        wide = MB::Sound.keeping_random_state {
+          Session.with_context(session: @session) {
+            GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
+              graph = bound_build(tr, t, kname, GraphNode::Knob.new(kname, default.range.at(default.range.end)), [])
+              tr.fx && !LiteralBinding.link_of(t) ? Fx.for_track(tr.name, @session, tr.fx) { Fx.apply(tr.fx, graph) } : graph
+            }
+          }
+        }
+        return nil unless wide.is_a?(GraphNode::Channels) && wide.to_a.length > 2
+
+        LiteralBinding::Error.new("#{t.param} of #{t.call_name} in #{name.inspect}: its sound is stereo already, and spread would make #{wide.to_a.length} channels")
+      rescue ScriptError, StandardError
+        nil # (another reason, which its turn gives)
+      end
+
       # One test build for #bind_probe: Target +t+, or the Error.
       def probe_build(name, tr, t, kname, default)
         # (a document param's stand-in is a Constant: preset would adopt a
@@ -1193,7 +1310,7 @@ module MB
         # read)
         return t if t.build? && !hits.empty?
         broots = built.is_a?(GraphNode::Channels) ? built.to_a : [built]
-        return t if !t.build? && LiteralBinding.nodes(broots).any? { |n| GraphNode.climb_tee_tree(n).equal?(probe) || (n.is_a?(GraphNode::Knob::Reader) && n.knob.equal?(probe)) }
+        return t if !t.build? && reads_knob?(broots, nil, probe)
         LiteralBinding::Error.new(LiteralBinding.fixed_message(name, t))
       end
 
@@ -1236,9 +1353,10 @@ module MB
         Fx.for_track(tr.name, @session, chain) { Fx.apply(chain, graph) }
       end
 
-      # True if graph +roots+ read Session knob +kname+.
-      def reads_knob?(roots, kname)
-        LiteralBinding.nodes(roots).any? { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.name == kname }
+      # True if graph +roots+ read Session knob +kname+, through a reader or as
+      # the node itself (a reverb's predelay).
+      def reads_knob?(roots, kname, knob = @session.knobs[kname])
+        LiteralBinding.nodes(roots).any? { |n| (n.is_a?(GraphNode::Knob::Reader) && (n.knob.equal?(knob) || n.knob.name == kname)) || GraphNode.climb_tee_tree(n).equal?(knob) }
       end
     end
   end
