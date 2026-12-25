@@ -86,8 +86,9 @@ module MB
       Track::UNDONE = (Track.members - %i[name trigger]).freeze
 
       # Of those, what a scene's launch can change (a form taking back a fill
-      # scene it launched: Form::Playback#undo_commit), not the settings.
-      Track::LAUNCHED = %i[clip patch graph fx build_rev].freeze
+      # scene it launched: Form::Playback#undo_commit), not what a line typed
+      # in the fill's bar said since.
+      Track::LAUNCHED = %i[clip patch fx build_rev].freeze
 
       # A new build revision for every Track and every change of a track's
       # +patch+ or +fx+ (see Track's +build_rev+): the one place they
@@ -704,7 +705,11 @@ module MB
         heard = @session.playing_after_queue?(name)
         rebuilt = patch && old&.patch? && (tr.clip || resting?(name)) && heard
         line = lambda {
-          graph_container(name, graph) if graph
+          if graph
+            names = @session.knobs.keys
+            graph_container(name, graph)
+            @session.note_made_knobs(@session.knobs.keys - names) if old # (undo takes them out)
+          end
           # (the strip's level and pan: Session::Faders, as the commands set them)
           strip = [(@session.level(name, level) unless level.nil?), (@session.pan(name, pan) unless pan.nil?)]
           # (an armed track's monitor and a cued track's copy are rebuilt at the
@@ -1655,13 +1660,39 @@ module MB
           @resting = state[:resting].dup if state[:resting]
           state[:tracks].filter_map { |n, was|
             tr = @tracks[n] or next
-            ahead = tr.ahead
+            # (a plain sound has nothing a launch changes but its clip)
+            unless only.equal?(Track::UNDONE) || (tr.patch? && was.patch?)
+              tr.clip = was.clip
+              next
+            end
+            had = [tr.graph, tr.ahead]
             tr.put_back(was, only)
-            tr if tr.graph && tr.ahead != ahead
+            tr if tr.graph && !(tr.graph.equal?(had[0]) && tr.ahead == had[1])
           }
         }
-        # (a graph typed again with another lead is the same graph)
+        # (one graph typed again with another lead: its clips have the last one's)
         moved.each { |tr| @session.timeline_nodes_in(tr.graph).grep(MIDI::ClipSource).each { |s| s.ahead = tr.ahead } }
+      end
+
+      # The graphs of the tracks in +states+ (#undo_state) that no track has
+      # any more: those that lines typed over plain sounds replaced
+      # (Session::Undo#prune_steps).
+      def replaced_graphs(states)
+        now = @mutex.synchronize { @tracks.each_value.filter_map(&:graph) }.to_h { |g| [g, true] }.compare_by_identity
+        states.each_with_object({}.compare_by_identity) { |st, all|
+          st[:tracks].each_value { |tr| all[tr.graph] = true if tr.graph && !now.key?(tr.graph) }
+        }.keys
+      end
+
+      # True if a track's line made the difference between +before+ and
+      # +after+ (#undo_state), and nothing heard was built again for it: the
+      # track plays a graph, or doesn't play, and nothing waits to start or
+      # stop it.
+      def unheard_line?(before, after)
+        typed = after[:tracks].select { |n, tr| before[:tracks][n]&.then { |was| was.build_rev != tr.build_rev } }
+        typed.any? && typed.all? { |n, tr|
+          @session.queued(n).empty? && (tr.graph || before[:tracks][n].graph || !@session.playing_after_queue?(n))
+        }
       end
 
       # Resolves launch quantization +q+ (see the class comment), after

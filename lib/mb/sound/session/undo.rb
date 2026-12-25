@@ -249,6 +249,7 @@ module MB
           @redo_stack = []
           @undo_lock = Mutex.new
           @undo_inputs = [].freeze
+          @hands_kept = {}.compare_by_identity # (Knobs#restore_strip: knob => [undo's seq, what it held then, what it was to go back to])
           @undo_waiting = [].freeze
         end
 
@@ -288,7 +289,7 @@ module MB
             [@undo_stack, @redo_stack].each do |stack|
               stack.shift while stack.length > UNDO_LIMIT
             end
-            while retired_inputs(@undo_stack + @redo_stack, live).length > RETIRED_GRAPH_LIMIT
+            while retired_inputs(@undo_stack + @redo_stack, live).length > RETIRED_GRAPH_LIMIT || replaced_graphs.length > RETIRED_GRAPH_LIMIT
               stack = @undo_stack.empty? ? @redo_stack : @undo_stack
               break if stack.empty?
               stack.shift
@@ -296,6 +297,13 @@ module MB
             @undo_inputs = held_inputs(@undo_stack + @redo_stack).freeze
             @undo_waiting = cancelled_graphs(@undo_stack + @redo_stack).freeze
           }
+        end
+
+        # Graphs only the steps' Set states hold: those of plain sounds whose
+        # track got another line.  Called with @undo_lock held.
+        def replaced_graphs
+          return [] if @arrangement.nil?
+          @arrangement.replaced_graphs((@undo_stack + @redo_stack).flat_map { |s| s.extras.flat_map { |p, *states| p.equal?(@arrangement) ? states : [] } })
         end
 
         # Inputs of graphs that play on (not being replaced or stopped) or
@@ -426,9 +434,10 @@ module MB
           default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           # (what a track's line did at once, its level: and pan:, comes back at
-          # once while the rest of it still waits for its bar: nothing else of
-          # it was heard)
-          at_once = !start_time && waiting.any? && landed.any? && landed.all? { |c| knob_change?(c) }
+          # once where nothing else of it was heard: the rest still waits for
+          # its bar, or the track plays a graph, or doesn't play)
+          at_once = !start_time && landed.any? && landed.all? { |c| knob_change?(c) } &&
+            (waiting.any? || step.extras.any? { |p, before, after| p.equal?(@arrangement) && p.unheard_line?(before, after) })
           time = if at_once then launch_time(at, [], default: :now)
                  elsif landed.any? || start_time then point_time.call
                  end

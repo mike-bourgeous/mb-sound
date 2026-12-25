@@ -85,7 +85,7 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
       was = said(s)
       type(s, new)
       typed = said(s)
-      expect(typed).not_to eq(was)
+      expect(typed.except(:patch, :graph, :clip)).not_to eq(was.except(:patch, :graph, :clip))
       2.times do
         type(s, 'undo')
         expect(said(s)).to eq(was)
@@ -197,6 +197,87 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
       type(s, 'undo')
       expect(said(s)).to eq(was)
     end
+  end
+
+  describe 'and what the hands did since' do
+    it 'turns the level of a plain sound back at once, whether it plays or stopped' do
+      s = session(size: 800)
+      type(s, sounds['a plain sound'].(''), 'bg :x', 'track :y, 330.hz.saw.at(0.1)', 'bg :y', bars: 1.25)
+      type(s, sounds['a plain sound'].(', level: -20.db'))
+      type(s, 'undo', bars: 0.02)
+      expect(s.level(:x)).to eq(0.db)
+      type(s, 'level :x, -3.db')
+      expect(s.level(:x)).to eq(-3.db)
+      type(s, 'undo', 'stop :x', sounds['a plain sound'].(', level: -20.db'))
+      type(s, 'undo', bars: 0.02)
+      expect(s.level(:x)).to eq(0.db)
+    end
+
+    it 'keeps a level typed while the undone one waits for its bar, and undoes that too' do
+      s = session(size: 800)
+      type(s, sounds['a block'].(''), 'bg :x', sounds['a block'].(', level: -20.db'))
+      type(s, 'undo', 'level :x, -3.db', bars: 0.1)
+      play(s, 1.5)
+      expect(s.level(:x)).to eq(-3.db)
+      type(s, 'undo')
+      expect(s.level(:x)).to eq(0.db)
+      type(s, 'redo!')
+      expect(s.level(:x)).to eq(-3.db)
+    end
+
+    it 'waits for the bar where the track stops with it' do
+      s = session(size: 800)
+      type(s, sounds['a plain sound'].(', level: -20.db'), sounds['a plain sound'].(', level: 0.db'), sounds['a plain sound'].(', level: -20.db'), 'bg :x')
+      type(s, 'undo 2', bars: 0.02)
+      expect(s.level(:x)).to eq(-20.db)
+      play(s, 1.25)
+      expect(s.level(:x)).to eq(0.db)
+      expect(s.playing_after_queue?(:x)).to be(false)
+    end
+  end
+
+  it "keeps a line typed in a fill's bar when the form skips on" do
+    s = session
+    type(s, sounds['a plain sound'].(''), 'track(:d) { |c| c.synth { |v| v.hz.saw * v.amp_env } * 0.1 }',
+         'scene :a, d: seq(A2).n4.loop, x: :on', 'scene :b, d: seq(C3).n4.loop, x: :on', 'scene :f, d: seq(E3).n8.loop, others: :keep', bars: 0)
+    type(s, 'flow { a 2, fill: [:f, 1]; b 8 }', bars: 1.3)
+    type(s, sounds['a plain sound'].(', lead: 1.n8, level: -6.db'), bars: 0.1)
+    typed = said(s)
+    type(s, 'skip')
+    expect(said(s)).to eq(typed)
+  end
+
+  it 'gives the clips of one graph typed again the lead they had, over another graph' do
+    s = session
+    $undo_line_graphs = Array.new(2) { MB::Sound.module_eval(riff).synth { |v| v.hz.saw * v.amp_env }.at(0.1) }
+    type(s, 'track :x, $undo_line_graphs[0]', 'track :x, $undo_line_graphs[1]', 'track :x, $undo_line_graphs[0], lead: 1.n4')
+    aheads = -> { s.timeline_nodes_in($undo_line_graphs[0]).grep(MB::Sound::MIDI::ClipSource).map(&:ahead) }
+    expect(aheads.()).to eq([1/4r])
+    type(s, 'undo 2')
+    expect(aheads.()).to eq([0])
+  ensure
+    $undo_line_graphs = nil
+  end
+
+  it 'takes out the knobs a plain sound made at the console' do
+    MB::Sound.live = true
+    s = session
+    type(s, sounds['an instrument'].(''), 'bg :x')
+    was = s.knobs.keys
+    type(s, sounds['a plain sound'].(''))
+    typed = s.knobs.keys
+    expect(typed).not_to eq(was)
+    type(s, 'undo')
+    expect(s.knobs.keys).to match_array(was)
+    type(s, 'redo!')
+    expect(s.knobs.keys).to match_array(typed)
+  end
+
+  it 'holds no more of the plain sounds that lines replaced than of the graphs that played' do
+    s = session
+    type(s, *Array.new(20) { |i| "track :x, #{200 + i}.hz.saw" }, bars: 0)
+    held = s.undo_steps.flat_map { |st| st.extras.select { |p, _, _| p.equal?(s.arrangement) }.flat_map { |_, *states| states.map { |x| x[:tracks][:x].graph } } }.uniq(&:__id__)
+    expect(held.length).to eq(MB::Sound::Session::Undo::RETIRED_GRAPH_LIMIT + 1)
   end
 
   # What a take's lines say again: live, each undo as it was heard.
