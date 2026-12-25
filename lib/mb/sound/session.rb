@@ -2302,8 +2302,10 @@ module MB
       # Returns the player, or nil if none is fading (or, with +input+, an
       # undo's, none that plays that graph).  Called with @mutex held.
       private def revive_fading(name, fade, input: nil)
-        p = fading_player(name) or return nil
-        return nil if input && !p.input.equal?(input)
+        # (with +input+ whatever started since, and stops now: `bg` over the
+        # fade, and both undone)
+        p = input ? @players.each_value.find { |x| x.name == name && x.input.equal?(input) && x.fade_out && !x.current? && !x.handed && !x.ring } : fading_player(name)
+        return nil if p.nil?
         p.stop_at = nil
         p.fade_out = nil
         p.keep = false
