@@ -92,6 +92,68 @@ RSpec.describe('A line with stream transforms typed again under a held note', :a
     expect(sums(['.snap(:minor)', '.snap(:major)'], clip: riff, voices: mono)[802..]).to eq(sums(['.snap(:major)'], clip: riff, voices: mono)[802..])
   end
 
+  # What plays, block by block, of the console lines +steps+ ({ block => [line,
+  # ...] }) with the keys +events+: each voice its note's number times its
+  # velocity.
+  define_method(:console) do |steps, events: [], blocks: 1300|
+    MB::Sound.rewind
+    MB::Sound.seed(5)
+    s = MB::Sound::Session.new(master_gain: 1, realtime: false, raise_errors: true, buffer_size: block, channels: 1,
+                               output: MB::Sound::Sampler::CaptureOutput.new(channels: 1, buffer_size: block), transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+    s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events)) unless events.empty?
+    b = MB::Sound::Take.console_binding
+    Array.new(blocks) { |i|
+      MB::Sound::Session.with_context(session: s) { Array(steps[i]).each { |code| b.eval(code) } }
+      s.process_buffer(block)[0][block / 2].round(1)
+    }
+  ensure
+    s&.close
+  end
+
+  same = 'fx(:x, ->(x) { x * 1 })'
+  voice = '.synth(voices: 8) { |v| v.number * v.velocity * v.gate }'
+  mono = '.synth(mono: true, voices: 1) { |v| v.number * v.gate }'
+  pads = 'seq([A1, C2]).n1.stretch(2).loop'
+  # (the review: a rebuild that changes nothing made each of these sound otherwise)
+  {
+    'a key pressed long after it, over a clip' => [{ 0 => ["track(:x, #{pads}) { |c| c.stream#{mono} }", 'bg :x', 'arm :x'] }, 501, [on.(45, 5.0), off.(45, 5.5)], 1600],
+    'a clip swapped in partway through its note' => [{ 0 => ["track(:x, seq(R).n1.loop) { |c| c.stream#{voice} }", 'bg :x'], 420 => ['bg :x, seq(A1).n1.stretch(3).loop, on: 1.n4'] }, 700, [], 1300],
+    'a seek into a note' => [{ 0 => ["track(:x, seq(A1).n1.stretch(4).loop) { |c| c.stream#{voice} }", 'bg :x'], 200 => ['seek bar(3)'] }, 250, [], 900],
+    'a lead' => [{ 0 => ["track(:x, seq(A1).n1.stretch(3).loop, lead: 1.n16) { |c| c.stream#{voice} }", 'bg :x'] }, 433, [], 1250],
+    'a plain and an echoed synth on one stream' => [{ 0 => ["track(:x, seq(A1, R, R, R).n4.loop) { |c| s = c.stream; s#{voice} + s.echo(1.n4, 3)#{voice} }", 'bg :x'] }, 433, [], 1250],
+  }.each do |what, (steps, at, events, blocks)|
+    it "changes nothing with a rebuild that changes nothing: #{what}" do
+      kept = console(steps, events: events, blocks: blocks)
+      expect(kept.uniq.length).to be > 1
+      expect(console(steps.merge(at => same), events: events, blocks: blocks)).to eq(kept)
+    end
+  end
+
+  # (the graph built as the line is typed read the keys late once it landed: a
+  # key let go then rang on, and the next was not heard)
+  it "keeps the keys, their velocities, and the pedal on a line that plays midi, and hears the next key" do
+    ['', '.transpose(0)', '.arp(:up, 16)'].each do |l|
+      keys = [on.(33, 0.3).with_velocity(0.3), MB::Sound::MIDI::Event.cc(64, 127, time: 0.5r), on.(40, 0.6), off.(40, 1.0),
+              MB::Sound::MIDI::Event.cc(64, 0, time: 4.3r), off.(33, 4.4), on.(45, 4.6), off.(45, 4.9)]
+      # (what the pedal holds of an arp's earlier steps ends at the landing)
+      keys.reject! { |e| e.cc? || e.note == 40 } if l.start_with?('.arp')
+      steps = { 0 => ["track(:x) { midi#{l}#{voice} }", 'bg :x, seq(R).n1.loop'] }
+      kept = console(steps, events: keys, blocks: 1050)
+      expect([kept[850..].max, kept[1040]]).to eq([kept[850..].max, 0.0]).and(satisfy { |m, _| m > 9 })
+      expect(console(steps.merge(433 => same), events: keys, blocks: 1050)).to eq(kept)
+    end
+  end
+
+  # (all its steps were played again where the line landed: 90 ms after a minute)
+  it 'plays only the last steps of an arp under a long note, and goes on with its pattern' do
+    steps = { 0 => ["track(:x, seq([A1, C2, E2]).n1.stretch(3).loop) { |c| c.stream.arp(:up, 16)#{voice} }", 'bg :x'] }
+    kept = console(steps, blocks: 1150)
+    played = 0
+    allow_any_instance_of(MB::Sound::MIDI::Transform::Arp).to receive(:play_step).and_wrap_original { |m, *a| played += 1; m.call(*a) }
+    expect(console(steps.merge(433 => same), blocks: 1150)).to eq(kept)
+    expect(played).to be < 60 # (46 steps in 1150 blocks)
+  end
+
   # (a player's line starts its clip anew: the note sounds with the clip's next)
   transforms.each do |name, (a, b)|
     it "leaves nothing on where a bg line is typed again: #{name}" do

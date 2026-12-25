@@ -490,6 +490,28 @@ module MB
             end
           end
 
+          # Steps before a landing that #past plays: the ones that may still sound.
+          PAST_STEPS = 4
+
+          # (#past; a pad held for long has thousands of steps behind it, so all
+          # but the last are counted, not played)
+          def past_output(events, time)
+            return super if @rates || @rate_param || @immediate || @start == :hybrid
+
+            window = timeline_at(time) - @rate * PAST_STEPS
+            early, late = events.partition { |e| timeline_at(e.time) <= window }
+            early.each { |e| input(e) }
+            if @next_step && @next_step < window
+              n = ((window - @next_step) / @rate).ceil
+              @index += n
+              @next_step += n * @rate
+            end
+            process(late, stream_time_at(window), time)
+            out = []
+            flush(time, out)
+            out
+          end
+
           def play_step(step_wn, step_time)
             list = order(pattern)
             return if list.empty?

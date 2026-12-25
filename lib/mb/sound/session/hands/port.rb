@@ -120,7 +120,8 @@ module MB
             @kept_out.clear
             silent = @clip_held || (@mode == :hands && !@down.empty?)
             @kept_out.update(sounding) if silent
-            @clip = silent ? {} : sounding.dup
+            # (nil while there is nothing to keep apart, as #merge has it)
+            @clip = @down.empty? && !@clip_held ? nil : (silent ? {} : sounding.dup)
             now = @hands.player_frame
             down = @down.map { |(ch, n), (frame, velocity)|
               ago = frame && now ? Rational(now - frame, @hands.sample_rate.to_i) : KEYS_BEFORE

@@ -28,7 +28,7 @@ module MB
           @seen_generation = parent.generation
           # Set when asked for (here so every transform has one instance variable
           # layout; see GraphNode::IvarPreset)
-          @chased = @mapped_chase = @feedback_sources = @graph_node_name = @past = nil
+          @chased = @mapped_chase = @feedback_sources = @graph_node_name = @past = @late = nil
         end
 
         # The parent's generation (content jumps happen at the root source).
@@ -186,6 +186,17 @@ module MB
           end
         end
 
+        # Reads on where +old+, which read the same stream, has got to: a graph
+        # built while live keys play starts where the stream's slowest reader is,
+        # and heard them that much late.
+        def read_with(old)
+          late = old.input_cursor - input_cursor
+          @late = late if late > 0
+        end
+
+        # The stream time of the input this has read up to.
+        def input_cursor = @input.cursor + (@late && @input.cursor == @position ? @late : 0)
+
         # How long after a note this transform may still send something of it
         # (seconds).
         def past_seconds
@@ -196,7 +207,8 @@ module MB
 
         # What the input sent before +time+ (see #past).
         def past_input(time, seconds)
-          @parent.past(time, seconds)
+          return @parent.past(time, seconds) unless @late
+          @parent.past(time + @late, seconds).map { |e| e.at(e.time - @late) }
         end
 
         def past_output(events, time)
@@ -206,7 +218,7 @@ module MB
         # The input's events in [from, to), but for those that take over notes
         # for others who read it (#past had them).
         def input_events(from, to)
-          events = @input.events(from, to)
+          events = @late ? @input.events(from + @late, to + @late).map { |e| e.at(e.time - @late) } : @input.events(from, to)
           handed = @parent.handed or return events
           events.reject { |e| handed.any? { |h| h.equal?(e) } }
         end

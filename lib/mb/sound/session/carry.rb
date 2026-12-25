@@ -481,11 +481,24 @@ module MB
             next unless root.respond_to?(:past) && list.any? { |_, _, a, b| a.source.is_a?(MIDI::Transform) || b.source.is_a?(MIDI::Transform) }
 
             root.go_on_for(stream_root(list[0][2])) if root.respond_to?(:go_on_for) && stream_root(list[0][2]).instance_of?(root.class)
+            list.each { |_, _, a, b|
+              x, y = first_transform(a), first_transform(b)
+              y.read_with(x) if x && y && x.parent.equal?(y.parent)
+            }
+            seconds = list.map { |_, _, _, b| b.past_seconds }.max
             list.group_by(&:last).compare_by_identity.each do |stream, readers|
               held = readers.filter_map { |o, n, _, _| o.is_a?(Synth) && !shifts[n.__id__] ? {} : notes_held(o) }.first
-              attempt(readers[0][1], failed) { stream.take_over(held) } if held
+              attempt(readers[0][1], failed) { stream.take_over(held, seconds) } if held
             end
           end
+        end
+
+        # The transform of +stream+ that reads its source, or nil.
+        def first_transform(stream)
+          t = stream.source
+          return nil unless t.is_a?(MIDI::Transform)
+          t = t.parent.source while t.respond_to?(:parent) && t.parent&.source.is_a?(MIDI::Transform)
+          t if t.respond_to?(:parent) && t.parent
         end
 
         # True for the stream of one voice of a synth, or one made from it (a synth

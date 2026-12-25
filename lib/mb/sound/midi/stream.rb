@@ -420,8 +420,10 @@ module MB
         # hold the notes +held+ ({ [channel, note] => count }; Session::Carry):
         # at its first read a note that it has in progress too plays on, one
         # that it hasn't ends, and one of its own starts.
-        def take_over(held)
-          @take_over = [held]
+        # +seconds+ is how far back it looks for what is still to come
+        # (#past_seconds; the most that any stream of its source asks for).
+        def take_over(held, seconds = past_seconds)
+          @take_over = [held, seconds]
           self
         end
 
@@ -591,9 +593,8 @@ module MB
         # At the first read after #take_over: the note-offs and note-ons that
         # take the notes +held+ to those this stream has in progress at +from+.
         def notes_taken_over(from)
-          held, = @take_over
+          held, seconds = @take_over
           @take_over = nil
-          seconds = past_seconds
           left = held.dup
           now = {}
           past(from, seconds).each { |e|
