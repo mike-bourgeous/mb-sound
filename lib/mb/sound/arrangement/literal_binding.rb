@@ -610,7 +610,7 @@ module MB
             end
           end
           if bundled
-            return target_of_call(roots, call, param)
+            return target_of_call(roots, call, param, node: node)
           end
           # (`with_phase: :phase` after `unison(3, phase: 0.25)`: the number of
           # with_phase's own has no name, and the unison's isn't meant)
@@ -1115,11 +1115,13 @@ module MB
         # A test build with a stand-in knob first: the patch must build and
         # read the knob, else nothing changes
         t = bind_probe(name, tr, t, kname, default)
+        t = too_wide(name, tr, t, kname, default) || t if t.is_a?(LiteralBinding::Target) && t.param == :spread && !saved && !follow
         return refuse.(t) if t.is_a?(Exception)
         # (a call inside a graph document: `preset` adopted the stand-in
         # knob into the session while the test built, so it is the knob;
         # ux-notes-1, the init voice's filter env)
-        (@session.knob(kname, default) or return nil) unless k || @session.knobs[kname]
+        made_here = k.nil? && @session.knobs[kname].nil?
+        (@session.knob(kname, default) or return nil) if made_here
         # (an effect's number stays on the track through a new instrument, as
         # its effects do: TrackKnobs.knob_for)
         if LiteralBinding.link_of(t) && (made = @session.knobs[kname]) && made.sound.nil? && Session::Name[kname].owner == name
@@ -1135,8 +1137,23 @@ module MB
         entry = nil
         @session.command("bind #{name.inspect} #{t.param} -> #{follow ? 'follows ' : ''}knob #{kname.inspect}") {
           before = undo_state
+          sound = @session.container?(name)&.sound_state if playing
+          was = [tr.patch, tr.fx]
           @mutex.synchronize { bind_into(tr, t, kname) }
-          entry = rebuild_track(tr, point, fade, carry: true) if playing
+          if playing
+            begin
+              entry = rebuild_track(tr, point, fade, carry: true)
+            rescue ScriptError, StandardError
+              # (it built, and the Session can't play it, a unison of four
+              # channels: the track is as it was, with no knob that nothing reads)
+              @mutex.synchronize { tr.patch, tr.fx = was }
+              @session.drop_knobs([kname]) if made_here
+              raise
+            end
+            # (what was worked out from the number is worked out from the
+            # knob now: a cell there may be another number's)
+            land_numbers(name, entry, sound)
+          end
           @session.note_undo_extra(self, before, undo_state)
         }
         @session.container_track(name)&.then { |c| c.panel_scan; c.take_in! }
@@ -1166,6 +1183,21 @@ module MB
       end
 
       private
+
+      # The Error for a spread whose first turn the Session would refuse (a
+      # unison of a stereo sound: four channels, though its 0 plays), or nil.
+      def too_wide(name, tr, t, kname, default)
+        wide = MB::Sound.keeping_random_state {
+          Session.with_context(session: @session) {
+            GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
+              bound_build(tr, t.with(mode: :build), kname, GraphNode::Knob.new(kname, default.range.at(default.range.end)), [])
+            }
+          }
+        }
+        return nil unless wide.is_a?(GraphNode::Channels) && wide.to_a.length > 2
+
+        LiteralBinding::Error.new("#{t.param} of #{t.call_name} in #{name.inspect}: its sound is stereo already, and spread would make #{wide.to_a.length} channels")
+      end
 
       # One test build for #bind_probe: Target +t+, or the Error.
       def probe_build(name, tr, t, kname, default)

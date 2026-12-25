@@ -1,0 +1,51 @@
+require_relative '../../../../support/surface_rehearsal'
+
+# What `bind` does to the rest of the sound: nothing, though the graph is
+# built again and a cell can stand for another number in it.
+RSpec.describe 'the sound after a bind', :aggregate_failures, render_budget: { seconds: 120, reason: 'plays a kit before and after each bind' } do
+  before do
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    @r = SurfaceRehearsal.new
+  end
+
+  after { @r.close }
+
+  # RMS of the difference between samples (the highs) over +seconds+.
+  def highs(seconds = 4)
+    x = Numo::SFloat.hstack(Array.new((seconds * 50).round) { @r.session.process_buffer(960)[0].dup })
+    Math.sqrt(((x[1..-1] - x[0...-1])**2).mean)
+  end
+
+  # (a snare's tone at its own number doubled its noise's cutoff: the filter's
+  # number, 11080 Hz, stayed in the cell that is the base of `2 ** tone *
+  # 9000` from then on; its tune the same with its upper ping.  The next
+  # rebuild put it right, so later touches changed the drum again)
+  it 'is the same with a drum setting a knob, turned nowhere' do
+    line = "track(:t, grid(snare: 'x.x.').loop) { |c| tr808(c, snare: { tune: 205, tone: 0.8, snappy: 0.8 }) }"
+    @r.type "#{line}; bg :t"
+    before = highs
+    %w[tone tune snappy].each do |s|
+      @r.type "bind :t, tr808: :snare_#{s}", 4
+      expect(highs).to be_within(0.05 * before).of(before), s
+    end
+    @r.type 'bind :t, tr808: :snare_level; turn :"t/snare_level", 0.9', 4
+    @r.type 'undo', 1
+    (1..4).each { @r.type 'undo', 1 }
+    @r.run(4)
+    expect(highs).to be_within(0.05 * before).of(before)
+  end
+
+  # (two channels, two calls' worth of nodes: "isn't an argument of
+  # compress(...)", at every move of its fader)
+  it 'has a knob for what a stereo call left out' do
+    @r.type 'track :t, seq(C3).n1.loop, L.inst.house_piano; bg :t'
+    %w[max_gain lookahead].each do |s|
+      @r.type "bind :t, compress: :#{s}", 2.6
+      expect(@r.knob(:"t/#{s}")).not_to be_nil
+    end
+    a = highs(2)
+    @r.type 'turn :"t/max_gain", 1; bind :t, compress: :upward_ratio; turn :"t/upward_ratio", 4', 4
+    expect(highs(2)).to be > 0
+    expect(a).to be > 0
+  end
+end
