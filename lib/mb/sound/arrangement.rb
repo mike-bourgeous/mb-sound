@@ -2648,11 +2648,11 @@ module MB
       # (a build knob turned while the track was stopped: a kit's tune, whose
       # hats stayed at the old pitch), landing with +start+, its Change.
       # +sound+ is the container's state before the build, for undo.
-      def land_numbers(name, start, sound)
+      def land_numbers(name, start, sound, shift: false)
         c = @session.container?(name) or return
         return unless c.new_numbers?
 
-        c.rebuilt!.land(@session, start&.time, after: start)
+        c.rebuilt!(shift: shift).land(@session, start&.time, after: start)
         sound_change(name, sound)
       end
       private :land_numbers

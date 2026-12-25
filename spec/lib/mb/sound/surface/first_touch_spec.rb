@@ -109,6 +109,108 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
     expect(row.().columns).to include(time: [1, 1], feedback: [1, 2], wet: [1, 3])
   end
 
+  # Touches column +n+ of page +title+ from the first, and lets it land.
+  def touch_on(r, title, n, v)
+    _, i, j = r.pages.find { |t, *| t == title }
+    r.page!(i, j)
+    r.fader(n, v)
+    r.bar
+  end
+
+  describe 'a setting whose row changes with another\'s first touch' do
+    # (a drone's oscillators alike are one row, until one's phase is a knob:
+    # the row is the other's then, and the first one's numbers were on none)
+    it 'keeps its column: a drone\'s drift and frequency amounts' do
+      r = rig
+      r.type 'track :t, seq(C3).n1.loop, L.inst.overtone_drone; bg :t'
+      before = r.places
+      n = before[:'t/phase'][2]
+      touch_on(r, 'SOURCE', n, 0.7)
+      expect(before.keys).to include(:'t/tone/frequency/drift.amount', :'t/tone/frequency/freq.amount')
+      expect(r.places.slice(*before.keys)).to eq(before)
+      expect(r.misturned).to eq([])
+    end
+
+    # (its knob is read by the pulse wave it moves, whose row is on SOURCE)
+    it 'keeps its page: the depth of an LFO' do
+      r = rig
+      r.type 'track :t, seq(C3).n1.loop, L.inst.neon_poly; bg :t'
+      at = r.places[:'t/depth']
+      touch_on(r, at[1], at[2], 0.66)
+      expect(r.places[:'t/depth']).to eq(at)
+      expect(r.columns[at[2] - 1]).to eq(:'t/depth')
+      expect(r.at(at[2])).to be_within(0.01).of(0.66)
+    end
+
+    # (the crusher shows its dither once the code gives it, and the bound
+    # knob, read as the patch builds, stood on SOURCE beside it)
+    it 'is one setting, on its column: a dither that the code leaves out' do
+      r = rig
+      r.type 'track :t, seq(C3).n1.loop, L.inst.hypno_pluck; bg :t'
+      at = r.places[:'t/dither']
+      touch_on(r, at[1], at[2], 0.7)
+      dithers = r.places.select { |k, _| k.end_with?('dither') }
+      expect(dithers.values).to eq([at])
+      expect(r.value(dithers.keys[0])).to be_within(0.01).of(0.7)
+      expect(r.misturned).to eq([])
+    end
+  end
+
+  # (the one not touched took the name of the one that was, and its fader
+  # turned that; both changed columns)
+  it 'is its own of two alike, each on its column: the dithers of two crushers' do
+    r = rig
+    r.type 'track :t, seq(C3).n1.loop, L.inst.chip_lead; bg :t'
+    first, second = r.places.values_at(:'t/dither', :'t/aquantize_dither')
+    touch_on(r, first[1], first[2], 0.7)
+    one = r.columns[first[2] - 1]
+    touch_on(r, second[1], second[2], 0.3)
+    two = r.columns[second[2] - 1]
+    expect([one, two].uniq.length).to eq(2)
+    expect(r.columns[first[2] - 1]).to eq(one)
+    expect([r.value(one), r.value(two)]).to match([be_within(0.01).of(0.7), be_within(0.01).of(0.3)])
+    expect(r.places.select { |k, _| k.end_with?('dither') }.values).to contain_exactly(first, second)
+  end
+
+  # (a unison of a stereo sound takes no spread, four channels: "binding" at
+  # every move, and a knob that nothing read)
+  it 'leaves the controls when it turns out that it can\'t be a knob, saying why once' do
+    r = rig
+    r.type 'track :t, seq(C3).n1.loop, L.inst.velvet_keys; bg :t'
+    _, title, n = r.places[:'t/spread']
+    touch_on(r, title, n, 0.3)
+    expect(r.places).not_to include(:'t/spread')
+    expect(r.knob(:'t/spread')).to be_nil
+    expect(r.said.grep(/binding/).length).to eq(1)
+    r.fader(n, 0.8)
+    expect(r.said.grep(/binding/).length).to eq(1)
+    r.type 'turn :"t/bark", 0.5', 2.6
+    expect(r.run(1)).to be > 0
+  end
+
+  # (a bind asked for as the track is about to start is refused for then)
+  it 'stays on the controls after a refusal that passes' do
+    r = rig
+    r.type 'track :t, seq(C3).n1.loop, L.inst.chip_lead'
+    r.type 'bg :o, 55.hz.sine.at(-60.db)', 0.3
+    MB::Sound::UI::Inspect.target = { track: :t }.freeze # (as `design :t` does)
+    r.run(1.2)
+    at = r.places[:'t/dither']
+    r.type 'bg :t, on: :bar', 0.02
+    b = r.here { r.side.sections(:t) }.values.flatten.find { |x| x.bind_knob == :'t/dither' }
+    expect { r.here { r.side.bind(b, 0.5) } }.to raise_error(/about to start/)
+    r.bar
+    expect(r.places[:'t/dither']).to eq(at)
+  end
+
+  it 'takes no place of another patch with a knob of that name' do
+    r = rig
+    r.type "track(:t, grid(snare: 'x.x.', kick: 'x...').loop) { |c| tr808(c, snare: { snappy: knob(:\"t/x\", 0.5, range: 0.0..1.0) }) }; bg :t"
+    expect(r.places[:'t/x'][1]).to eq('SNARE')
+    r.type 'track(:t, seq(C3).n1.loop) { |c| c.hz.saw.delay(0.2, feedback: knob(:"t/x", 0.5, range: 0.0..1.0)) }', 2.6
+    expect(r.places[:'t/x'][0]).to eq(:fx)
+  end
+
   describe 'in a chain of effects' do
     # The TRACK FX page of :t with effects +fx+ (Ruby).
     def effects(r, fx)

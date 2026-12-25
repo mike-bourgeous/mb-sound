@@ -1308,6 +1308,7 @@ module MB
           v = @lock.synchronize { @binding.delete(b.bind_knob) }
           unless knob
             say_error(b.bind_knob || b.label, "#{b.label}: #{out}")
+            refresh # (one that can't be a knob leaves its column: SessionSide#cannot)
             return
           end
           bound = b.with(knob: knob, bind: nil)
@@ -1325,6 +1326,7 @@ module MB
         rescue StandardError => e
           @lock.synchronize { @binding.delete(b.bind_knob) }
           say_error(b.bind_knob || b.label, "#{b.label}: #{e.message}")
+          refresh
         end
 
         # Where a binding's control shows (see SessionSide#binding_position).
