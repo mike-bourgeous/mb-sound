@@ -169,4 +169,31 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
       expect(s.arrangement.tracks[:d].clip.events.first.value.to_i).to eq(48)
     end
   end
+
+  it "refuses the wet of a delay inside a feedback loop, whose rebuild stopped the track" do
+    MB::Sound.live = true
+    [true, false].each do |playing|
+      s = session
+      type(s, 'track :x, seq(A3, C4).n4.loop, L.inst.nylon_pluck', 0)
+      type(s, 'bg :x', 0.5) if playing
+      expect(type(s, 'bind :x, delay: :wet', 1.5)).to include('inside a feedback loop')
+      expect(s.knobs.keys.grep(/wet/)).to eq([])
+      expect(s.playing_after_queue?(:x)).to be(playing)
+    end
+  end
+
+  it 'brings a sound back without a click by undo of a stop, or of untrack' do
+    steepest = ->(from, to) { y = x[from...to]; (y[1..] - y[0..-2]).abs.max }
+    ['stop :x, fade: 0', 'untrack :x'].each do |stop|
+      s = session
+      type(s, 'track(:x, seq(A1).n1.loop) { |c| c.tone.saw.lp4(300) * 0.3 }', 0)
+      type(s, 'bg :x', 1.6)
+      want = steepest.(105_600, 153_600)
+      type(s, stop, 1)
+      from = x.length
+      type(s, 'undo', 1.2)
+      expect(steepest.(from, x.length)).to be < 1.3 * want, stop
+      expect(rms).to be > 0.05
+    end
+  end
 end
