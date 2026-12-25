@@ -59,7 +59,7 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       expect(out.log.select { |e| e[0] == :on }.map { |e| e[1] }).to eq([48, 49, 64, 60, 61, 81])
 
       out.log.clear
-      press('+', 0.0)
+      press(:right, 0.0)
       press(:right, 0.0)
       press(:up, 0.0)
       press(:end, 0.0)
@@ -70,9 +70,23 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       expect(out.log.select { |e| e[0] == :on }.map { |e| e[1..3] }).to eq([[72, 104, 1], [72, 127, 1], [84, 127, 1], [76, 40, 1]])
       expect(kb.view.base).to eq(72)
       expect(kb.view.channel).to eq(1)
-      press('-', 0.0)
+      press(:left, 0.0)
       expect(kb.base).to eq(60)
       expect(out.sounding).to be_empty # moving the octave ended the notes
+    end
+
+    # (the maintainer, 2026-12-24: "shift changes velocity, so -+ probably
+    # can't be octave keys unless _ becomes octave up (but arrows are fine)")
+    it 'moves octaves with the arrows alone: Shift-= is an accented =, and - is no key' do
+      kb.releases = true
+      press('=', 0.0)
+      press('+', 0.0)
+      press('=', 0.0, :shift)
+      expect(out.log.select { |e| e[0] == :on }.map { |e| e[1..2] }).to eq([[78, 96], [78, 127], [78, 127]])
+      expect(press('-', 0.0)).to eq(false)
+      expect(press('_', 0.0)).to eq(false)
+      expect(kb.base).to eq(48)
+      expect([MB::Sound::UI::Panes::Keyboard::ACTIVE_HINT, MB::Sound::UI::Tiles::HINTS[:grab]]).to all(match(%r{Left/Right octave}))
     end
 
     it 'says which keys are not its own' do
