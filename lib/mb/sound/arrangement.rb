@@ -699,7 +699,7 @@ module MB
           settled = true
           settle_cells(name, time: time, after: after)
         }
-        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code)
+        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && old&.clip)
         if entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, change, &settle) }
         elsif patch && !entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
@@ -920,7 +920,7 @@ module MB
       # the panel.
       def redefine_patch(tr, before, change)
         @session.command("track #{tr.name.inspect} redefined") {
-          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true, line: change.line)
+          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true, line: change.line, to_come: change.to_come)
           land_change(tr.name, change, c&.time, after: c)
           yield(c&.time, c)
           @session.land_specs(c&.time, after: c)
@@ -937,8 +937,9 @@ module MB
       # TrackKnobs.deferring) the numbers its panel takes.  +unread+ are the names of the Session's knobs that the
       # new patch doesn't read, +fresh+ of those it made, +routing+ the
       # Session's plan for the to: and sends the line gives (nil for none).
-      # +line+ is what it gives of the clips (#start_track).
-      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :routing, :line)
+      # +line+ is what it gives of the clips (#start_track), and +to_come+ the
+      # clip the track had, which may be queued for later.
+      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :routing, :line, :to_come)
 
       # Track +tr+, playing, was given a new instrument (+entry+): built
       # again with its clip at its launch point, keeping its routing (one
@@ -951,7 +952,7 @@ module MB
       def change_instrument(tr, entry, before, change)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
           @session.take_sound(tr.name, change.sound) if change.sound
-          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: change.sound.nil?, spill: true, line: change.line)
+          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: change.sound.nil?, spill: true, line: change.line, to_come: change.to_come)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
           land_change(tr.name, change, time, after: c)
           yield(time, c)
@@ -2552,8 +2553,9 @@ module MB
       # design"), on the next buffer when every state carries and the next
       # beat otherwise.  +carry+ carries the running state (Session::Carry),
       # +spill+ lets what can't carry ring out under the new graph.  Returns
-      # the Change (see #start_track, also for +line+).
-      def rebuild_track(tr, point, fade, carry:, spill: true, line: nil)
+      # the Change (see #start_track, also for +line+).  +to_come+ is the track's
+      # clip again if a clip change waits to land after this.
+      def rebuild_track(tr, point, fade, carry:, spill: true, line: nil, to_come: nil)
         point ||= LaunchPoint::NONE
         if !point.given? && designing?(tr.name)
           time = resolve(1/4r, tr, point)
@@ -2568,7 +2570,10 @@ module MB
           rest = @mutex.synchronize { @resting[tr.name] } || Session::Hands.rest_for(tr.clip)
           return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true, line: line && :code)
         end
-        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false, line: line)
+        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false, line: line).tap {
+          # (a clip queued for later is still the one to come: MIDI::ClipSource#stands_for)
+          @mutex.synchronize { tr.clip = to_come } if to_come && @session.swap_waits?(tr.name, time)
+        }
       end
 
       # True while track +name+ is in sound design (see #rebuild_track).

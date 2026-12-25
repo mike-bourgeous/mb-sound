@@ -982,24 +982,31 @@ module MB
 
         # The notes in progress at clip position +pos+ (whole notes): those that
         # started before it and end after it, as [event, the position it ends
-        # at], as #edges plays them (+fills+ as there).  None for a steered clip,
-        # which decides its notes as they are read.
+        # at], as #edges plays them (+fills+ as there; a steered clip decides here
+        # what a read from +pos+ would decide first).
         def sounding_at(pos, fills: nil)
-          return [] if steered? || pos <= 0 || (@length <= 0 && @events.empty?)
+          return [] if pos <= 0 || (@length <= 0 && @events.empty?)
 
           here = @loop ? cycle_of(pos) : 0
           range = @loop ? (MB::M.max(here - @lookback, 0)..here + @lookahead) : (0..0)
           range.flat_map { |cycle|
-            table = edge_table(cycle)
-            next [] unless table.hi >= pos && table.lo < pos
+            base = cycle * @length - (@steer_lead || 0)
+            tables = if @units > 1 then (0...@units).filter_map { |k| edge_table(cycle, k) if base + @unit_starts[k] < pos }
+                     elsif @steer_lead && base >= pos then []
+                     else [edge_table(cycle)]
+                     end
+            tables.flat_map { |table|
+              next [] unless table.hi >= pos && table.lo < pos
 
-            table.events.each_index.filter_map { |i|
-              e = table.events[i]
-              on = table.ons[i]
-              on = 0r if cycle == 0 && on < table.offset
-              next unless on < pos && table.offs[i] > pos && plays?(e, cycle, table.base + i)
-              next if e.fill_mark && !e.plays_in_fill?(fills ? fills.call(on) : FillMap::NONE)
-              [e, table.offs[i]]
+              table.events.each_index.filter_map { |i|
+                on = table.ons[i]
+                on = 0r if cycle == 0 && on < table.offset
+                next unless on < pos && table.offs[i] > pos
+                e = table.events[i]
+                next unless plays?(e, cycle, table.base + i)
+                next if e.fill_mark && !e.plays_in_fill?(fills ? fills.call(on) : FillMap::NONE)
+                [e, table.offs[i]]
+              }
             }
           }
         end

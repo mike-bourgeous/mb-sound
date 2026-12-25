@@ -145,6 +145,8 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
     'and taken back' => [->(p) { type.(two); p.to(2.5); s.undo }, 36],
     'taken back, and typed again by redo!' => [->(p) { type.(two); p.to(2.5); s.undo; p.to(3.2); s.redo! }, 38],
     'then stopped with a ring, and started as it rings' => [->(p) { type.(two); p.to(2.5); s.stop(:x, ring: true); p.to(2.52); s.bg(:x) }, 38],
+    'with a clip queued for later' => [->(_) { s.bg(:x, three, in: 2.bars); type.(two) }, 40],
+    'with another cutoff, and a clip queued for later' => [->(_) { s.bg(:x, three, in: 2.bars); type.(one, 700) }, 40],
     'while muted' => [->(p) { s.mute(:x); p.to(2.2); type.(two); p.to(3.2); s.unmute(:x) }, 38],
     'before a seek' => [->(_) { type.(two); s.seek(6.bars) }, 38],
   }.each do |what, (steps, note)|
@@ -196,6 +198,95 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
       s.track(:x, s.seq(r).n1.loop) { |c| c.synth(voices: 4) { |v| v.hz.saw * v.amp_env } }
       p.to(4.5)
       expect(held.()).to eq({})
+    end
+  end
+
+  # What the clip source of :x sends from the landing on: [bar, +1 or -1, note].
+  define_method(:sent) do |bars, &steps|
+    log = []
+    play(bars) do |p|
+      steps.(p)
+      p.to(1.5)
+      allow_any_instance_of(s::MIDI::ClipSource).to receive(:read).and_wrap_original do |m, from, to|
+        m.call(from, to).each { |e| log << [(p.session.frame / 96_000.0).round(2), e.note_on? ? 1 : -1, e.note.to_i] if %i[note_on note_off].include?(e.type) }
+      end
+      p.again.()
+      p.to(bars)
+    end
+    log
+  end
+  player.attr_accessor(:again)
+
+  # (the review: each of these was cut, struck again, or silent)
+  it 'holds a note over the landing in a generated clip, in another key, and in a loop on a clock' do
+    made = {
+      'another key' => ->(p) {
+        s.key(:c)
+        keyed = ->(*n) { s.track(:x, s.seq(*n, key: :c).n1.stretch(3).loop, &voice) }
+        keyed.(s::C3, s::E3)
+        s.bg(:x)
+        p.to(1)
+        s.key(:d)
+        p.again = -> { keyed.(s::C3, s::G3) }
+      },
+      'a clock' => ->(p) {
+        on = ->(n) { s.track(:x, s.seq(a1, n).n1.stretch(3).loop(align: :launch), clock: 5.seconds, &voice) }
+        on.(c2)
+        s.bg(:x)
+        p.again = -> { on.(d2) }
+      },
+    }
+    expect(sent(2.4, &made['another key'])).to eq([])
+    expect(sent(2.4, &made['a clock'])).to eq([[2.0, -1, 36], [2.0, 1, 38]])
+    # (a generator that reads a knob decides its notes as it plays)
+    pad = sent(3.5) { |p|
+      s.knob(:busy, 0.5, range: 0..1)
+      p.again = -> { s.track(:x, s.generate(4.bars, busy: s.knob(:busy), values: [33], seed: 1) { |c, _d, busy:| [[0r, 4r, 33 + c, busy]] }, &voice) }
+      p.again.()
+      s.bg(:x)
+    }
+    expect(pad).to eq([])
+  end
+
+  it 'starts a clip that plays once and would be over where the line lands' do
+    once = ->(clip) { s.track(:x, clip, &voice) }
+    log = sent(3) { |p|
+      once.(s.seq(a1, a1, a1, a1, a1, a1, a1, a1, a1).n4)
+      s.bg(:x)
+      p.again = -> { once.(s.seq(*[c2] * 8).n4) }
+    }
+    expect(log.select { |_, on, n| on == 1 && n == 36 }.first[0]).to eq(2.0)
+  end
+
+  it 'keeps where a controller stands, over an effect or a clip without its lane' do
+    value = ->(p) { p.session.instance_variable_get(:@players).each_value.find(&:current?).input.nodes.flat_map { |n| [n, *n.graph] }.grep(s::Notes::Control).map(&:value).uniq }
+    play(4) do |p|
+      line.(cc.(1)) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(v.cc(1, range: 200..1200)) * v.amp_env } }.(p)
+      s.bg(:x)
+      p.to(1.2)
+      s.bg(:x, riff)
+      p.to(2.5)
+      expect(value.(p)).to include(be_within(10).of(900))
+      s.fx(:x, ->(x) { x.lp4(5000) })
+      p.to(3.5)
+      expect(value.(p)).to include(be_within(10).of(900))
+    end
+  end
+
+  # (a block without a clip makes its own clip of the one that plays)
+  it "plays the block's new transposition of the clip that plays, launched since or not" do
+    [false, true].each do |launched|
+      play(5) do |p|
+        moved = ->(clip, by) { s.track(:x, *[clip].compact) { |c| voice.(c.transpose(by)) } }
+        moved.(one, 12)
+        s.bg(:x)
+        p.to(1.2)
+        s.bg(:x, two) if launched
+        p.to(2.5)
+        moved.(nil, 7)
+        p.to(4)
+        expect(p.notes).to eq([40, launched ? 45 : 43, 40])
+      end
     end
   end
 

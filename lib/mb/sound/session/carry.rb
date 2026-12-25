@@ -244,20 +244,25 @@ module MB
           adopts.each do |o, n|
             next unless n.is_a?(MIDI::ClipSource)
             given = track_clip?(n, clip)
-            next if given && line != :clip
+            if given && line != :clip
+              remade, root = remade_clip(o, n, clip)
+              n.keep_clip(:other, root: root, clip: remade) if remade
+              next
+            end
 
             by_source ||= readers_by_source(all)
             readers = by_source[n] || []
             tween = readers.any? && readers.all? { |x| x.is_a?(Notes::Glide) && x.resumes? }
             same = !tween || pairs.all? { |a, b| readers.none? { |x| x.equal?(b) } || b.starts_as?(a) }
             next if !given && line.nil? && same && reads_same?(n.clip, o.written_clip)
-            next n.keep_clip(:same) if same && reads_same?(n.clip, o.pending_clip || o.clip)
+            root = (n.clip.lineage & track_clips(clip)).first if given
+            next n.keep_clip(:same, root: root) if same && reads_same?(n.clip, o.pending_clip || o.clip)
 
             if tween
               n.keep_clip(:placed)
               readers.each { |x| placed[x.__id__] = true }
             else
-              n.keep_clip(:other)
+              n.keep_clip(:other, root: root)
               readers.each { |x| x.notes_moved! if x.is_a?(Notes::Node) }
             end
           end
@@ -278,8 +283,30 @@ module MB
         def track_clip?(source, clip)
           return true if source.port
 
-          own = clip.is_a?(Sequence::Kit) ? clip.rows.values : [clip]
+          own = track_clips(clip)
           source.clip.lineage.any? { |c| own.any? { |x| x.equal?(c) } }
+        end
+
+        # A track's clip, or its kit's rows.
+        def track_clips(clip) = clip.is_a?(Sequence::Kit) ? clip.rows.values : [clip]
+
+        # The clip that old source +o+ plays, made anew as new source +n+'s code
+        # makes its own of the track's +clip+ (`c.transpose(7)` where it was
+        # `c.transpose(12)`), for a graph that plays on what the track plays,
+        # and the track's clip in it; nil if the code makes the same of it.
+        def remade_clip(o, n, clip)
+          return nil if clip.is_a?(Sequence::Kit)
+
+          places = [o.written_clip, n.clip].map { |c| c.lineage.index { |x| x.equal?(clip) } }
+          return nil if places.any?(&:nil?)
+
+          playing = o.pending_clip || o.clip
+          was, now = [playing, n.clip].zip(places).map { |c, i| c.lineage.first(i) }
+          root = playing.lineage[places[0]]
+          made = ->(steps) { steps.map { |c| c.derivation.map { |x| x.is_a?(Proc) ? x.source_location : x } } }
+          return nil if root.nil? || made.(was) == made.(now)
+          clip = now.reverse.reduce(root) { |c, step| step.rederive(c) }
+          [clip, root] unless reads_same?(clip, playing)
         end
 
         # True if clips +a+ and +b+ give a source the same notes at every place.

@@ -667,6 +667,12 @@ module MB
         @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.clip }
       end
 
+      # Whether a clip change of +name+ waits in the change queue to land after
+      # timeline position +time+ (whole notes).
+      def swap_waits?(name, time)
+        @render_lock.synchronize { @changes.any? { |c| c.subject == name && c.kind == :swap && c.time && c.time > time } }
+      end
+
       # What the line of a carrying rebuild of +name+ that still waits gives of
       # its clips (#add's +line:+), or nil: the rebuild that takes its place
       # before it lands has that line's clips too.

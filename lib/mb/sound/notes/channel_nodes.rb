@@ -132,7 +132,8 @@ module MB
           @spec = spec
           smooth_with(smooth, spec.curve == :switch ? nil : :control)
           @value = spec.default_value
-          @moved = nil # ([controller number, raw value] it was last moved to)
+          @moved = nil # (the raw value it was last moved to, and of which controller)
+          @moved_number = nil
           @plan_relevance_key = nil
           @node_type_name = "Notes CC #{spec.number} #{spec.name}"
         end
@@ -154,15 +155,16 @@ module MB
           raw = event.raw || (event.value * 127).round
           fine = event.value * 127
           raw = fine if fine >= 0 && fine <= 127 && (fine - raw).abs > 1e-6 # (values outside 0..1 keep their clamped raw)
-          @moved = [@spec.number, raw]
+          @moved = raw
+          @moved_number = @spec.number
           @value = @spec.value(raw)
         end
 
         # (where the controller stands, on this node's own range; of another
         # controller, nothing)
         def settings_kept(_was)
-          @moved = nil unless @moved&.first == @spec.number
-          @value = @moved ? @spec.value(@moved[1]) : @spec.default_value
+          @moved = nil unless @moved_number == @spec.number
+          @value = @moved ? @spec.value(@moved) : @spec.default_value
         end
 
         def reset?

@@ -138,6 +138,7 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       root = MB::Sound::Internal.root_rng.dup
       other = MB::Sound.seq(MB::Sound::A2).n4.loop
       expect(type(other)).to eq([[other, seed]])
+      400.times { session.process_buffer } # (past the bar it lands on)
       expect(session.timeline_nodes_of(:lead).grep(MB::Sound::MIDI::ClipSource).map(&:clip)).to all(equal(other))
       expect(MB::Sound::Internal.root_rng).to eq(root)
     end
@@ -209,6 +210,7 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       graph = session.timeline_nodes_of(:lead)
       expect { type(MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop, ->(c) { MB::Sound.next_seed; c.no_such_thing }) }.to raise_error(MB::Sound::Arrangement::PatchCheck::PatchError)
       expect(MB::Sound::Internal.root_rng).to eq(root)
+      400.times { session.process_buffer } # (past the bar it lands on)
       expect(session.timeline_nodes_of(:lead)).to eq(graph)
     end
   end

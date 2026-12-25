@@ -131,6 +131,8 @@ module MB
           @carried_origin = nil
           @carried_moved = false # (true: @carried_sounding is of other notes, #hand_notes_over)
           @keeps_clip = nil # (see #keep_clip)
+          @line_root = nil
+          @stands_for = nil
           @choke_swap = nil # (see #ring_out)
           @carried_sounding = nil
           @content_from = nil # (see #chase_at_position)
@@ -617,6 +619,8 @@ module MB
           note_param_nodes(old.clip) unless old.clip.equal?(@clip)
           @clip = old.clip
           @pending_swap = old.instance_variable_get(:@pending_swap)
+          @stands_for = old.stands_for
+          @line_root = old.line_root
           carry_notes(old)
           shifted(old)
         end
@@ -628,10 +632,29 @@ module MB
         # playing, :other for one with other notes, or :placed for one whose
         # readers find their value from the clip's place alone (a tween's: no
         # notes go over).  See Session::Carry.keep_clips.
-        def keep_clip(how)
+        # +root+ is the track's clip that this one is made from, if it is, and
+        # +clip+ another clip to play.
+        def keep_clip(how, root: nil, clip: nil)
           @keeps_clip = how
+          @line_root = root
+          if clip
+            @clip = clip
+            note_param_nodes(clip)
+          end
           self
         end
+
+        # The clips this source has gone on for with the line's own, newest first:
+        # what a swap that was queued before the line was typed again is for.
+        # Nil if it never did.
+        attr_reader :stands_for
+
+        # The track's clip that the clip it plays is made from, as #keep_clip has
+        # it.
+        attr_reader :line_root
+
+        # How many clips #stands_for keeps.
+        STANDS_FOR = 8
 
         # The notes in progress and the place of +old+, whose clip this source
         # goes on with (or one that reads as it does).
@@ -645,6 +668,7 @@ module MB
           # note-offs, or a later jump's, end them)
           s = old.instance_variable_get(:@carried_sounding) || old.instance_variable_get(:@sounding)
           @carried_sounding = s ? s.dup : {}
+          @carried_moved = old.instance_variable_get(:@carried_moved)
           # (and the key moves of those notes, for their note-offs)
           chains = old.instance_variable_get(:@key_chains)
           @key_chains = chains&.transform_values(&:dup)
@@ -657,6 +681,7 @@ module MB
         # starts at +at+, where this lands.
         def carry_place(old, at)
           was = old.clip
+          @stands_for = [was, *old.stands_for].first(STANDS_FOR).freeze
           carry_notes(old)
           return shifted(old) if @keeps_clip == :same
 
@@ -665,13 +690,13 @@ module MB
           @carried_sounding = nil if @keeps_clip == :placed
           here = [at && at.to_r + @ahead].freeze
           if @clip.launch_aligned?
-            @carried_origin = here unless was.launch_aligned? && was.clocking.nil?
+            @carried_origin = here unless was.launch_aligned? && was.clocking.nil? == @clip.clocking.nil?
           elsif @clip.looping?
             @swap_anchor = nil
             @carried_origin = 0r
           else
             @swap_anchor = nil
-            @carried_origin = here if was.looping? || was.clocking
+            @carried_origin = here if was.looping? || was.clocking.nil? != @clip.clocking.nil?
           end
         end
         private :carry_place
@@ -731,7 +756,7 @@ module MB
           end
           super(events)
         end
-        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip
+        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :stands_for, :line_root
 
         def seek_to(time)
           set_clip_position(transport.whole_notes_of(time))
@@ -751,7 +776,7 @@ module MB
             @carried_origin = nil
             # (one that starts here: #carry_place; so does a clip of other notes
             # that would be over, for it would never be heard)
-            here = c.is_a?(Array) || (@keeps_clip == :other && !@clip.looping? && @clip.clocking.nil? && time - c > @clip.length)
+            here = c.is_a?(Array) || (@keeps_clip == :other && !@clip.looping? && @clip.clocking.nil? && time - c >= @clip.length)
             @swap_anchor = c[0] || time if here && @clip.launch_aligned?
             unless @clip.clocking
               @graph_origin = origin
@@ -831,9 +856,9 @@ module MB
 
         # The events that take the notes in progress from those of the clip
         # that played (@carried_sounding) to this one's, at stream time +time+: a
-        # note both have plays on, one that only the old clip had ends, and one
-        # that only this clip has there starts, partway through.  (None starts
-        # in a steered clip, whose notes from before here were never decided.)
+        # note both have plays on (in the key it started in), one that only the
+        # old clip had ends, and one that only this clip has there starts, partway
+        # through.
         def hand_notes_over(time)
           @carried_moved = false
           left = @carried_sounding.dup
@@ -841,14 +866,21 @@ module MB
           fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
           keyed = @follow_key && clip_written_key
           key_pos = key_position_now if keyed
+          chains = @key_chains
           @key_chains = nil
-          starts = @clip.sounding_at(pos, fills: fills).filter_map { |e, off|
-            note = keyed ? key_note_on(e.value, key_pos) : e.value
-            key = [@channel, note]
-            if left[key]
+          here = @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills) } : @clip.sounding_at(pos, fills: fills)
+          starts = here.filter_map { |e, off|
+            was = chains&.[](e.value)
+            now = keyed ? key_note(e.value, key_pos) : e.value
+            note = [(was.first if was && !was.empty?), now, e.value].compact.find { |n| left[[@channel, n]] }
+            if note
+              was.shift if was && was.first == note
+              key = [@channel, note]
               left[key] > 1 ? left[key] -= 1 : left.delete(key)
+              ((@key_chains ||= {})[e.value] ||= []) << note if note != e.value
               next
             end
+            note = keyed ? key_note_on(e.value, key_pos) : now
             Event.note_on(note, e.velocity, channel: @channel, time: time, pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(off - pos))
           }
           left.flat_map { |(channel, note), count| Array.new(count) { Event.note_off(note, channel: channel, time: time) } } + starts
