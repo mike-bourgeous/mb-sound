@@ -69,9 +69,18 @@ module MB
             )
           end
 
-          # The bundle's own files by their full paths.
+          # The bundle's own files by .file_code.
           def files(code, dir)
-            code.gsub(%r{(["'])(assets/[^"']+)\1}) { File.file?(File.join(dir, $2)) ? File.join(dir, $2).inspect : $& }
+            code.gsub(%r{(["'])(assets/[^"']+)\1}) { File.file?(File.join(dir, $2)) ? file_code(File.join(dir, $2)) : $& }
+          end
+
+          # File +path+ as code: one of the library's from where the
+          # library is installed, so the pasted code reads it on another
+          # machine too; any other by its full path.
+          def file_code(path)
+            root = "#{GraphIO.library_presets_dir}/"
+            return path.inspect unless path.start_with?(root)
+            "\"\#{MB::Sound::GraphIO.library_presets_dir}/#{path.delete_prefix(root).inspect[1..]}"
           end
         end
       end

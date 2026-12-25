@@ -55,8 +55,10 @@ whatever track is armed (chapter 7), or a default sound when nothing is.
 The bottom row of letters (z x c v b n m) plays the white keys from C,
 with s d g h j as the black keys between them, and q w e r t y u plays
 an octave higher with the number keys as its black keys, as in most
-music software.  Enter captures what you just played into the armed
-track, and Tab writes notes step by step into a clip.
+music software.  Left and Right move the keys down and up an octave, Up
+and Down play harder and softer, and Shift accents a note.  Enter
+captures what you just played into the armed track, and Tab writes notes
+step by step into a clip.
 
 `ui.keyboard.scale = scale(:dorian, :d)` locks the keys to a scale: every
 white key the next note of it, so nothing played is ever a wrong note.

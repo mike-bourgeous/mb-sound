@@ -60,12 +60,33 @@ RSpec.describe(MB::Sound::Library::Audition, :aggregate_failures) do
     end
   end
 
+  # (the maintainer, 2026-12-24: "The wobble bass audition doesn't audition
+  # at bass range")
+  it 'plays every bass in its register' do
+    bench = MB::Sound::Library::Bench
+    instruments = MB::Sound::Library.index.entries(kind: :instrument)
+    basses = instruments.select { |e| described_class.bass?(e) }
+    expect(basses.map(&:name)).to include(:wobble_bass, :foghorn, :dnb_reese, :warm_sub, :acid, :house_bass, :square_bass)
+    expect(basses).to eq(instruments.select { |e| bench.role_of(e) == :bass })
+    expect(described_class.bass_phrase.events.map { |e| e.value.to_i }.minmax).to eq([28, 45])
+
+    basses.each do |e|
+      played = nil
+      allow(e).to receive(:call).and_wrap_original { |m, clip, **o| played = clip; m.call(clip, **o) } unless e.frozen?
+      text = MB::Sound::Playable.graph(described_class.playable(e)).description
+      expect(text).to match(/playing (a bass line in A|an 808 line)/), "#{e.head_path}: #{text}"
+      expect(played.events.map { |x| x.value.to_i }.max).to be <= 45 if played
+    end
+    expect(MB::Sound::Playable.graph(:wobble_bass).description).to eq('preset :wobble_bass playing a bass line in A')
+    expect(MB::Sound::Playable.graph(MB::Sound::L.inst.felt_piano).description).to eq('L.inst.felt_piano playing a demo phrase')
+  end
+
   it 'plays on MAIN at -6 dB without CUE, on CUE with it, and stops' do
     s = session
     MB::Sound::Session.with_context(session: s) do
       r = MB::Sound.audition(MB::Sound::L.inst.dnb.dnb_sub)
       expect(r.where).to eq(:main)
-      expect(r.to_s).to eq('audition L.inst.dnb_sub: playing a demo phrase, on MAIN at -6 dB (no CUE on this output); audition off stops it')
+      expect(r.to_s).to eq('audition L.inst.dnb_sub: playing a bass line in A, on MAIN at -6 dB (no CUE on this output); audition off stops it')
       s.process_buffer
       expect(s.players.keys).to eq([:audition])
       expect(MB::Sound.audition(:off).map(&:to_s)).to all(start_with('stop :audition'))

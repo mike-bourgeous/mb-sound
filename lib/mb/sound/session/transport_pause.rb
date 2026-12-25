@@ -69,6 +69,36 @@ module MB
           @tp_paused ? @tp_frame : nil
         end
 
+        # Players that only play something for a listen (`play`, `audition`):
+        # a file or a drone among them plays while the transport is paused
+        # (the maintainer, 2026-12-24: `play 'x.flac'` on a paused transport
+        # said "Playing" and played nothing).
+        LISTENS = [:play, :audition, :'audition/cue'].freeze
+
+        # What a player started on a paused transport says it waits for.
+        PAUSED_NOTE = 'paused: it starts when you play on (start)'
+
+        # True if a player +name+ whose timeline nodes are +nodes+ plays
+        # while the transport is paused: a listen whose graph has no clip,
+        # loop, or length that stands with it.
+        def listens_through?(name, nodes)
+          LISTENS.include?(name) && nodes.none? { |n| n.timeline_hold_mode == :native }
+        end
+
+        # True if +pos+ comes only once the paused transport plays on (a
+        # launch on a later bar).
+        def after_pause?(pos) = @tp_paused && !pos.nil? && pos > @transport.position
+
+        # Journal entry +e+ of a player just started, as its command returns
+        # it: while the transport is paused, saying that it waits, unless it
+        # is a listen that starts now and plays through (#listens_through?).
+        # The journal keeps its own entry.
+        def paused_shown(e)
+          return e unless @tp_paused && e.is_a?(Journal::Entry) && %i[bg swap].include?(e.kind) && (e.queued? || e.landed?)
+          return e if LISTENS.include?(e.subject) && !after_pause?(e.lands&.pos) && listens_through?(e.subject, timeline_nodes_of(e.subject))
+          e.with(data: e.data.merge(shown_note: PAUSED_NOTE).freeze)
+        end
+
         private
 
         def init_transport_pause
@@ -98,12 +128,12 @@ module MB
         # True if player +p+ plays on a paused transport standing at +from+
         # although its start isn't before the (empty) span: a track's
         # monitor (live input; `arm` while paused, or the keyboard's default
-        # patch) started at the paused position plays at once and on, as
+        # patch) or a listen (LISTENS) with nothing on the timeline started at the paused position plays at once and on, as
         # monitors started before the pause do, instead of waiting for the
         # resume like a launch (ux-friction-6: the maintainer armed a track
         # while paused, and the keys did nothing until he resumed).
         def live_while_paused?(p, from)
-          @tp_paused && p.start <= from && (Name[p.name].monitor? || keys_on?(p.name))
+          @tp_paused && p.start <= from && (Name[p.name].monitor? || keys_on?(p.name) || listens_through?(p.name, p.timeline_nodes))
         end
 
         # True if queued change +c+ lands on a paused transport standing at
@@ -115,7 +145,7 @@ module MB
         def lands_while_paused?(c, from)
           return false unless @tp_paused && c.time <= from
           return c.kind == :keys unless c.kind == :bg
-          Name[c.subject].monitor? || keys_on?(c.subject) || @changes.any? { |x| x.kind == :keys && x.follows.equal?(c) }
+          Name[c.subject].monitor? || keys_on?(c.subject) || LISTENS.include?(c.subject) || @changes.any? { |x| x.kind == :keys && x.follows.equal?(c) }
         end
 
         # The :pause change's action (render lock held).

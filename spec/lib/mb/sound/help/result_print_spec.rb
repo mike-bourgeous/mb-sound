@@ -48,6 +48,51 @@ RSpec.describe(MB::Sound::Help::PagePrinter) do
     expect(out.string).to eq('')
   end
 
+  # (the maintainer, 2026-12-24: "The syntax highlighting used by `find
+  # :bass` turns everything red after an apostrophe (string)")
+  describe 'prose in a listing' do
+    let(:pry) { Pry.new(output: out, color: true, pager: false) }
+    let(:red) { "\e[31m" }
+
+    # A value printing +text+ through pp, as our listings do.
+    def listing(text) = Object.new.tap { |o| o.define_singleton_method(:pretty_print) { |q| q.text(text) } }
+
+    def shown(value)
+      out.truncate(0)
+      out.rewind
+      printer.call(pry.output, value, pry)
+      out.string
+    end
+
+    it "takes an apostrophe for a string only where it is one" do
+      text = "L.a  the kit's snare, 12 hits\nL.b  it's bright, and isn't loud\nL.c  the drums' 'open' hat\nL.d  cut off in 'the mid\nL.e  :last 5"
+      got = shown(listing(text))
+      expect(MB::U.remove_ansi(got)).to eq("=> #{text}\n")
+      reds = got.lines.map { |l| l.include?(red) }
+      expect(reds).to eq([false, false, true, false, false])
+      expect(got.lines[2]).to match(/drums' .*\e\[31m'?.*open/)
+      expect(got.lines[4]).to include("\e[") # (colors go on after an apostrophe)
+    end
+
+    it 'colors code and values as Pry does' do
+      [[1, 'two', :three, nil], { a: "it's", b: 2.5 }, "it's", listing("a = 'x'\nb = \"y\#{a}\"\n")].each do |v|
+        got = shown(v)
+        buf = +''
+        Pry::ColorPrinter.pp(v, buf, 79)
+        expect(got.gsub("\e[0m", '').strip).to eq("=> #{buf}".gsub("\e[0m", '').strip)
+      end
+    end
+
+    it 'prints every library entry a search or a head lists without a stray string' do
+      hits = MB::Sound::Library.index.find('', limit: 10_000).hits
+      expect(hits.length).to be > 300
+      bad = hits.each_slice(20).flat_map { |some|
+        shown(MB::Sound::Library::Index::Results.new(['x'], some)).lines.select { |l| l.include?(red) && !MB::U.remove_ansi(l).match?(/(?<!\w)'[^']*'|"[^"]*"|`[^`]*`/) }
+      }
+      expect(bad).to eq([])
+    end
+  end
+
   it 'keeps the whole value in _ at the console' do
     pry.config.print = printer
     pry.eval('x = Array.new(500) { |i| [i] * 8 }')

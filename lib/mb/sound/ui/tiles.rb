@@ -48,7 +48,7 @@ module MB
           once: 'one NAV key, then back: arrows pane  Ctrl-W last pane  z zoom  a k t ... into  Ctrl-] stay  Esc back  ? keys',
           overlay: 'Esc closes  a key listed here closes it and acts',
           nav: '? keys  1-9/arrows pane  p last  Enter into it  i REPL  k keys  z zoom  s/v split  x close  S-arrows size  =  u/^R undo  [] tabs  / search  y copy  : cmd  q off',
-          grab: 'Ctrl-] nav  F2 back  z..m q..] notes  -/+ octave  Up/Dn velocity  Space sustain  Esc all off  Enter capture  ` note-off  Tab step',
+          grab: 'Ctrl-] nav  F2 back  z..m q..] notes  Left/Right octave  Up/Dn velocity  Space sustain  Esc all off  Enter capture  ` note-off  Tab step',
           step: 'Ctrl-] back  z..m notes  1-7 length  8 dot  9 triplet  r rest  t tie  a accent  ` slide  BkSp undo  p play  w swap in  Enter done  Tab play',
         }.freeze
 

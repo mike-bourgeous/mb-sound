@@ -52,6 +52,20 @@ module MB
         raise ArgumentError, "Expected an interval or a number of octaves (got #{value.inspect})"
       end
 
+      # The ends of +range+ as numbers of octaves (0.0..6.0) when both were
+      # written in octaves (`0.oct..6.oct`), else nil: what `#at` maps an LFO
+      # onto (GraphNode#octave_range?).
+      def self.octave_ends(range)
+        ends = [range.begin, range.end]
+        return nil unless ends.all? { |e| e.is_a?(Interval) && e.unit == :octaves }
+        lo, hi = ends.map { |e| e.to_octaves.to_f }
+        lo..hi
+      end
+
+      # The unit this interval was written in: :octaves, :semitones, or
+      # :cents.
+      attr_reader :unit
+
       # Creates an interval of +semitones+.  The +unit+ (:octaves, :semitones,
       # or :cents) is only used to display the interval (see #to_s).
       def initialize(semitones, unit: :semitones)

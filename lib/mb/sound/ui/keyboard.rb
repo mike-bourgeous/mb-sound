@@ -39,7 +39,7 @@ module MB
       #
       # Keys (play mode): note keys (Shift: accent velocity 127; Ctrl: soft,
       # letter keys only in legacy terminals, where Ctrl-C, Ctrl-Z, and
-      # Ctrl-M keep their meanings), - and + or Left and Right: octave, Up
+      # Ctrl-M keep their meanings), Left and Right: octave, Up
       # and Down: velocity, Home and End: channel, Space: sustain pedal
       # (held where releases are reported, else a toggle), Esc: all notes
       # off, Enter: capture the last phrase into the armed tracks, `:
@@ -65,7 +65,7 @@ module MB
         # Shifted characters of note keys on a US layout (legacy terminals
         # send these for Shift; the kitty protocol sends the base key).
         SHIFTED = {
-          '<' => ',', '>' => '.', ':' => ';', '?' => '/', '@' => '2', '#' => '3', '%' => '5', '^' => '6',
+          '+' => '=', '<' => ',', '>' => '.', ':' => ';', '?' => '/', '@' => '2', '#' => '3', '%' => '5', '^' => '6',
           '&' => '7', '(' => '9', ')' => '0', '{' => '[', '}' => ']', '|' => '\\',
         }.freeze
 
@@ -75,8 +75,8 @@ module MB
           group 'Keyboard'
           doc 'z s x d c v ...', 'notes from C3 (lower row)'
           doc 'q 2 w 3 e r ...', 'notes from C4 (upper row)'
-          on ['-', :left], :octave, -1, help: 'octave down, up'
-          on ['+', :right], :octave, 1, help: 'octave down, up'
+          on :left, :octave, -1, help: 'octave down, up'
+          on :right, :octave, 1, help: 'octave down, up'
           on :up, :velocity_step, 8, help: 'velocity up, down'
           on :down, :velocity_step, -8, help: 'velocity up, down'
           doc 'Shift / Ctrl', 'accent / soft'

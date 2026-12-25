@@ -376,7 +376,7 @@ module MB
           end
 
           # The keys' hint under the piano, playing and not.
-          ACTIVE_HINT = 'Ctrl-] back  -/+ octave  Up/Dn vel  Space sus  Esc off  Enter capture  ` mode  Tab step'
+          ACTIVE_HINT = 'Ctrl-] back  Left/Right octave  Up/Dn vel  Space sus  Esc off  Enter capture  ` mode  Tab step'
           NAV_HINT = 'NAV K (or ui.keys, F2): play the keyboard'
 
           # The arm hint's command, and its forms after the header (longest

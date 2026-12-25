@@ -126,15 +126,18 @@ module MB
           path = e.location && e.shelf == Library.session_shelf ? e.location.to_s : e.head_path
           g = Playable.graph(note ? Library::Audition.on_note(e, note, label: path) : Library::Audition.playable(e))
         end
+        # (on a paused transport no beat comes: a sound without notes
+        # plays now; Session::TransportPause#listens_through?)
+        on = s.transport_paused? && s.listens_through?(:audition, s.timeline_nodes_in(g)) ? :now : :beat
         if s.cue_heard?
           stop(:audition) if playing.include?(:audition)
-          change = cue(:audition, g, on: :beat)
+          change = cue(:audition, g, on: on)
           where = :cue
         else
           uncue(:audition) if playing.include?(:"audition/cue")
           gain = Library::Audition::MAIN_GAIN.to_f
           quiet = Playable::Graph.new(nodes: g.nodes.map { |n| n * gain }, description: g.description, ends: g.ends, note: g.note)
-          change = bg(:audition, quiet, on: :beat)
+          change = bg(:audition, quiet, on: on)
           where = :main
         end
         Library::Audition::Started.new(path: path, what: g.description.delete_prefix("#{path} "), where: where, change: change)

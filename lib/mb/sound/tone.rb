@@ -724,6 +724,8 @@ module MB
         # Set below or later (here so every Tone has one instance variable
         # layout; see GraphNode::IvarPreset)
         @musical_time = nil
+        @octave_range = nil
+        @octaves_read = nil
         @range = nil
         @range_cable = nil
         @amplitude = nil
@@ -1285,6 +1287,11 @@ module MB
       #
       #     sig.delay(2.bars.lfo.square.at(3.n16..5.n16))   # alternates each bar
       #
+      # A Range in octaves (`0.oct..6.oct`) makes it output octaves, for a
+      # knob or an argument that is in octaves (see #octave_range?):
+      #
+      #     turn :"bass/depth", 1.bar.lfo.at(0.oct..6.oct)
+      #
       # A graph node becomes the tone's output gain (#gain: it multiplies
       # inside the oscillator, after the scale and offset, the same samples
       # as `tone * node`, and fuses into the tone's plan op) and returns
@@ -1302,6 +1309,8 @@ module MB
         if amplitude.is_a?(Range) && (mapped = GraphNode::MapNode.at_range(self, amplitude))
           return mapped
         end
+        octaves = amplitude.is_a?(Range) ? Interval.octave_ends(amplitude) : nil
+        amplitude = octaves if octaves
         if amplitude.is_a?(GraphNode)
           return super if @started || phasor? || @in_or_at
           return gain(amplitude) if @out_gain.nil?
@@ -1333,6 +1342,7 @@ module MB
 
         configure do
           @musical_time = durations == 2
+          @octave_range = !octaves.nil?
 
           if amplitude.is_a?(Range)
             @range = amplitude.begin.to_f..amplitude.end.to_f
@@ -1444,6 +1454,10 @@ module MB
       def musical_time?
         !!@musical_time
       end
+
+      # True if #at was given a Range in octaves (`0.oct..6.oct`), so this
+      # tone outputs octaves, for `turn` alone (see GraphNode::OctaveRange).
+      include GraphNode::OctaveRange
 
       # Sets the default linear +amplitude+ of the tone, which may be a Numeric
       # or a Range, if #at has not yet been called (and the tone hasn't

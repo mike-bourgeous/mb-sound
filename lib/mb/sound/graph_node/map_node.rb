@@ -90,6 +90,8 @@ module MB
           @fills = nil
           @complex = false
           @composed_into = nil
+          @octave_range = nil
+          @octaves_read = nil
           @folded_into = nil
           @folded_names = nil
           @slot_cells = nil # (Session::Container#attach_slot)
@@ -161,6 +163,16 @@ module MB
           mid = (lo + hi) / 2.0
           new(source, base: mid, amount: half, curve: :linear, spelling: :at, arithmetic: true, branch: branch)
         end
+
+        # Marks this node's output as octaves (`node.at(0.oct..6.oct)`; see
+        # Tone#octave_range?).  Returns self.
+        def in_octaves
+          @octave_range = true
+          self
+        end
+
+        # (octave_range?, octaves_read!, and the check in #get_sampler)
+        include OctaveRange
 
         # True while a track's sound builds (a container is current: its
         # inner numbers are cells once it is designed, and a `with` reaches

@@ -244,6 +244,18 @@ RSpec.describe MB::Sound::Library::Source do
     end
   end
 
+  # (found comparing builds, 2026-12-25: the pasted code worked only on the
+  # machine that printed it)
+  it "names the library's own files wherever it is installed" do
+    named = %i[bowl_cloud grain_pad jungle_breaks].map { |n| described_class.text(MB::Sound::L.inst.public_send(n)) }
+    named += lib.index.entries.select { |e| e.shelf.shipped? && e.family == :preset && %i[instrument effect].include?(e.kind) }.map { |e| described_class.text(e) }
+    expect(named.grep(/\#\{MB::Sound::GraphIO.library_presets_dir\}/).length).to be >= 6
+    expect(named.join).not_to include(MB::Sound::GraphIO.library_presets_dir)
+    file = named[0][/Sample\["[^"]*"\]/]
+    expect(MB::Sound.module_eval(file).seconds.to_f).to be > 0.5 # rubocop:disable Security/Eval
+    expect(named[0]).to include('its sound is the recording in this file')
+  end
+
   it 'prints a document whose header and body share a line, and its files by their full paths' do
     FileUtils.mkdir_p(File.join(user, 'tight.mbg', 'assets'))
     File.write(File.join(user, 'tight.mbg', 'assets', 'a.wav'), '')

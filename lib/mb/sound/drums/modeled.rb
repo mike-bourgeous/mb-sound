@@ -183,14 +183,26 @@ module MB
           pedal_hat: { settings: { open: 0.15, wash: 1.3, decay: 0.6 }, chick: 0.8, body: 0.6, thin_decay: 1, gm: [44], as: [:ph] },
         }.freeze
 
+        # The hats' level in the kit: 4 dB over their first 0.5 (the
+        # maintainer's pick on the Bench, 2026-12-24).
+        HAT_LEVEL = 0.79
+
+        # The steel snare's compressor in the kit, his pick on the same set
+        # (2:1, over none and 4:1), and the makeup that gives a hard hit's
+        # body its level back: the attack stands less far over it.
+        STEEL_COMPRESS = { threshold: -18.db, ratio: 2, attack: 0.1.ms, release: 60.ms }.freeze
+        STEEL_MAKEUP = 2.8.db
+
         # The kit design (a Drums::Machine).
         def modeled
           @modeled ||= Drums.machine(:modeled) do
             borrow :fit909_kick, kick: KICK
             voice(:snare, **Modeled.params(:snare), gm: 38, as: [:sd], level: 0.7) { |h| Modeled.power_snare(h, Modeled.settings(h, :snare)) }
-            voice(:steel_snare, **Modeled.params(:steel_snare), gm: 40, level: 1.2) { |h| Modeled.steel_snare(h, Modeled.settings(h, :steel_snare)) }
+            voice(:steel_snare, **Modeled.params(:steel_snare), gm: 40, level: 1.2) { |h|
+              Modeled.steel_snare(h, Modeled.settings(h, :steel_snare)).compress(**STEEL_COMPRESS).at(STEEL_MAKEUP)
+            }
             HATS.each do |name, hat|
-              voice name, **Modeled.params(:hat, hat[:settings]), gm: hat[:gm], as: hat[:as], level: 0.5 do |h|
+              voice name, **Modeled.params(:hat, hat[:settings]), gm: hat[:gm], as: hat[:as], level: HAT_LEVEL do |h|
                 Modeled.hat(h, Modeled.settings(h, :hat), **hat.slice(:chick, :body, :thin_decay))
               end
             end

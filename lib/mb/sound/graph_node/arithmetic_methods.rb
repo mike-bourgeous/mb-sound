@@ -102,6 +102,11 @@ module MB
             mapped = MapNode.at_range(self, amplitude)
             return mapped if mapped
 
+            # (octaves, `0.oct..6.oct`: see Tone#octave_range?)
+            if (octaves = Interval.octave_ends(amplitude))
+              return MapNode.at_numbers(self, octaves.begin, octaves.end).in_octaves
+            end
+
             lo, hi = amplitude.begin, amplitude.end
             unless lo.is_a?(Numeric) && hi.is_a?(Numeric) && lo.real? && hi.real?
               if lo.is_a?(Sequence::Duration) || hi.is_a?(Sequence::Duration)

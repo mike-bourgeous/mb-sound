@@ -203,10 +203,31 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect((old - x)[0...240].abs.max / x[0...240].abs.max).to be > 0.05
   end
 
+  # The steel snare before the kit's compressor.
+  def bare_steel(seconds:, seed:, velocity: 1.0, **settings)
+    m = described_class
+    clip = MB::Sound.events([0r, 1 / 16r, 40, velocity], length: 4r, performed: true)
+    collect(MB::Sound.kit(clip, seed: seed, steel_snare: settings) {
+      voice(:steel_snare, **m.params(:steel_snare), gm: 40, level: 1.2) { |h| m.steel_snare(h, m.settings(h, :steel_snare)) }
+    }, seconds: seconds)
+  end
+
+  # (his picks on a Bench set, 2026-12-24: hats 4 dB up, the snare at 2:1)
+  it 'plays its hats 4 dB up, and its steel snare compressed 2:1 with a hard hit\'s body as loud' do
+    hats = design.names.grep(/hat/)
+    expect(hats.length).to eq(4)
+    hats.each { |v| expect(20 * Math.log10(hit(v, seconds: 0.1).abs.max / hit(v, seconds: 0.1, level: 0.5).abs.max)).to be_within(0.05).of(3.97) }
+
+    over = ->(x) { 20 * Math.log10(x.abs.max) - level(x, 30, 150) }
+    pairs = (1..4).map { |seed| [bare_steel(seconds: 0.2, seed: seed), hit(:steel_snare, seconds: 0.2, seed: seed)] }
+    expect(pairs.sum { |bare, x| over.(bare) - over.(x) } / 4).to be_between(2, 5)
+    expect(pairs.sum { |bare, x| level(x, 30, 150) - level(bare, 30, 150) } / 4).to be_within(0.6).of(0)
+  end
+
   it 'strikes the steel snare as far over its body as recorded snares, and keeps its crack' do
     over = ->(xs, to, range = nil) { xs.sum { |x| level(x, 0, to, range) - level(x, 30, 150) } / xs.length }
     [{ velocity: 1.0 }, { velocity: 0.4 }, { tune: 309.0 }].each do |how|
-      xs = (1..6).map { |seed| hit(:steel_snare, seconds: 0.2, seed: seed, **how) }
+      xs = (1..6).map { |seed| bare_steel(seconds: 0.2, seed: seed, **how) }
       expect(xs.sum { |x| 20 * Math.log10(x.abs.max) - level(x, 30, 150) } / xs.length).to be_between(21.5, 25.5), how.inspect
       expect(over.(xs, 10)).to be_between(13.5, 17.5), how.inspect # (was 19 to 21)
       expect(over.(xs, 20, 100..400)).to be_between(1, 6), how.inspect # (was 6.4 to 9)
@@ -224,7 +245,8 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     %i[snare steel_snare closed_hat crash].each do |voice|
       settings = design.voices[voice].defaults
       ref = hit(voice, seconds: 0.2)
-      expect(level(ref, 0, 100) - level(hit(voice, seconds: 0.2, velocity: 0.3), 0, 100)).to be_between(8, 20), voice.inspect
+      # (the steel snare's compressor closes some of the distance)
+      expect(level(ref, 0, 100) - level(hit(voice, seconds: 0.2, velocity: 0.3), 0, 100)).to be_between(voice == :steel_snare ? 6 : 8, 20), voice.inspect
       nodes = hit(voice, seconds: 0.2, **settings.transform_values { |v| v.to_f.constant })
       expect(level(nodes - ref, 0, 200) - level(ref, 0, 200)).to be < -60, voice.inspect
       [64, *slow_tier([1024])].each do |buffer|

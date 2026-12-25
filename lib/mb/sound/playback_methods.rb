@@ -106,9 +106,13 @@ module MB
         header = MB::U.wrap(header.lines.map(&:strip).join(' ') + "\n")
         header += "\e[2m#{playable.note}\e[0m\n" if playable.note
         header += "\e[33mPress Ctrl-C to stop\e[0m\n" unless playable.ends
+        session = Session.current
+        nodes = session.transport_paused? ? session.timeline_nodes_in(playable) : nil
+        if nodes && (session.after_pause?(session.send(:launch_time, point, nodes)) || !session.listens_through?(:play, nodes))
+          header += "\e[33mThe transport is #{Session::TransportPause::PAUSED_NOTE}; Ctrl-C gives it up\e[0m\n"
+        end
         $stderr.puts header unless quiet
 
-        session = Session.current
         row = Take.note_audition(:refused)
         Session.with_context_fields(audition: true) do
           bg(:play, playable, at: point, fade: fade || 0) or return nil
@@ -288,7 +292,7 @@ module MB
             if result.nil? && notice && session.arrangement.clip_playing?(name) && session.arrangement.tracks[name].clip.equal?(sound)
               $stdout.puts "\e[2mbg #{name.inspect}: #{name.inspect} already plays that clip (or has it queued), so nothing changes\e[0m"
             end
-            return result
+            return session.paused_shown(result)
           end
         end
 
@@ -322,7 +326,7 @@ module MB
           rerun = Session::Container.say(s.player_container(name).define!(playable.nodes))
         end
 
-        session_command(name, label: "bg #{name.inspect}", kind: :bg) { |session, time|
+        started = session_command(name, label: "bg #{name.inspect}", kind: :bg) { |session, time|
           land = landings.empty? ? nil : (time || session.send(:launch_time, point, session.timeline_nodes_in(playable)))
           # (a generator clip's first reads made here, for where the graph
           # will start, not in the buffer where it lands: Session#prepare_clips)
@@ -340,6 +344,7 @@ module MB
           end
           added
         }
+        s.paused_shown(started)
       ensure
         s.stop_ahead(specs) if specs
       end

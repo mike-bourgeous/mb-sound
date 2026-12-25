@@ -5,6 +5,7 @@ require_relative 'help/doc'
 require_relative 'help/doc_index'
 require_relative 'help/topic'
 require_relative 'help/pages'
+require_relative 'help/listing_colors'
 require_relative 'help/level'
 require_relative 'help/try'
 require_relative 'help/sheet'
@@ -302,12 +303,12 @@ module MB
       end
 
       # Prints +value+ as Pry's printer would ("=> " and pp, in color when
-      # Pry's is on), cut at .result_lines lines (see PagePrinter).
+      # Pry's is on, a listing's prose as ListingColors has it), cut at .result_lines lines (see PagePrinter).
       def self.print_result(output, value, pry)
         max = result_lines.to_i
         buf = ResultText.new(max)
         begin
-          Pry::ColorPrinter.pp(value, buf, pry.output.width - 1)
+          ListingColors.pp(value, buf, pry.output.width - 1)
         rescue Pry::Pager::StopPaging
           nil
         end
