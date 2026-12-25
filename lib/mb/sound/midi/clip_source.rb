@@ -937,14 +937,15 @@ module MB
         def notes_here(time)
           pos = clip_position
           key_pos = key_position_now
-          sounding_here(time, pos).map { |e, off| note_on_here(e, off, pos, time, key_pos) }
+          # (the read that follows a jump plays those a groove moved before it)
+          sounding_here(time, pos, early: true).map { |e, off| note_on_here(e, off, pos, time, key_pos) }
         end
 
         # The clip's notes in progress at clip position +pos+
         # (Clip#sounding_at), read at stream time +time+.
-        def sounding_here(time, pos)
+        def sounding_here(time, pos, early: false)
           fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
-          @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills) } : @clip.sounding_at(pos, fills: fills)
+          @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills, early: early) } : @clip.sounding_at(pos, fills: fills, early: early)
         end
 
         def note_on_here(e, off, pos, time, key_pos)

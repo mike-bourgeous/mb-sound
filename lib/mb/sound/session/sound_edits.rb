@@ -440,7 +440,7 @@ module MB
           return nil if taps.empty? || (taps -= heard_taps).empty?
 
           names = taps.map(&:source_name).uniq
-          "turn #{name.inspect} can't follow #{names.map(&:inspect).join(', ')}: what a turn reads from a track or bus is silence; nothing was changed.  #{heard_text(knob_named(name), names)}"
+          "turn #{name.inspect} can't follow #{names.map(&:inspect).join(', ')}: what a turn reads from a track or bus is silence, so the knob stays as it was.  #{heard_text(knob_named(name), names)}"
         end
 
         # Says that a wire can't hear the tracks and buses its source reads

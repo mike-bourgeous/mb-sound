@@ -524,6 +524,12 @@ module MB
           !f.nil? && @changes.any? { |x| x.equal?(f) } && ((!f.time.nil? && f.time > now) || behind_later?(f, now))
         end
 
+        # What sounds from a strike on, not as long as its note: striking it again
+        # in the middle of a note would be heard as a note that isn't there.
+        STRUCK = [GraphNode::FeedbackLoop, GraphNode::Resonator, GraphNode::SamplerVoice, GraphNode::Grains].freeze
+
+        def struck?(input) = graph_node_set(input, GraphNode.structure_changes)[0].any? { |n| STRUCK.any? { |k| k === n } }
+
         # The change +c+ is now: itself, or the change an undo or redo
         # issued it again as (Change#reissued), and so on.
         def current_issue(c)
@@ -742,7 +748,8 @@ module MB
                 old = state.player
                 unless revive_ringing(name, time, input: old.input) || revive_fading(name, nil, input: old.input)
                   start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: declick, container: old.container)
-                  old.timeline_nodes.each { |n| n.join_in if n.is_a?(MIDI::ClipSource) }
+                  # (a held track's clip comes back with its next note)
+                  old.timeline_nodes.each { |n| n.join_in if n.is_a?(MIDI::ClipSource) } unless @held_tracks.include?(name) || struck?(old.input)
                 end
               end
             elsif current && waits_for_keys?(current) && start_ringing(current, time, keys: true)

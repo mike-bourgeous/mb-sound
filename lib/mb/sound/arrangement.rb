@@ -1583,7 +1583,7 @@ module MB
       # one-shot that has ended, and no keys.
       def rings_out?(name)
         tr = tracks[name]
-        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && @session.clips_over_by?(name, @session.now)
+        !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.last_queued(name)&.starts && @session.clips_over_by?(name, @session.now)
       end
 
       # Records a console swap (PlaybackMethods#swap) of +clips+ into

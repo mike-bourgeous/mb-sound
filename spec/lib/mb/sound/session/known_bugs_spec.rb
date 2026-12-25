@@ -121,7 +121,7 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     type(s, 'track(:k, seq(C2, R).n4.loop) { |c| c.synth { |v| v.hz.sine * v.amp_env } * 0.5 }; bg :k', 0)
     type(s, format(plain, ''), 0)
     type(s, 'bg :x')
-    expect(type(s, 'level :x, bus(:k).mono.abs')).to include("can't follow :k", 'nothing was changed')
+    expect(type(s, 'level :x, bus(:k).mono.abs')).to include("can't follow :k", 'the knob stays')
     expect(s.level(:x)).to eq(0.db)
     expect(type(s, 'turn :"x/amp_env/sustain", 1.hz.lfo.at(0.2..0.9)')).not_to include("can't follow")
     # (heard: a track's own code reads it)
@@ -195,5 +195,78 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
       expect(steepest.(from, x.length)).to be < 1.3 * want, stop
       expect(rms).to be > 0.05
     end
+  end
+
+  # A take of +lines+ ([line, bars], ...) played back, against what was heard.
+  def replayed(*lines)
+    s = session
+    take = MB::Sound::Take.new(session: s)
+    b = MB::Sound::Take.console_binding
+    s.advance_idle = true
+    quiet = ->(&blk) { expect { expect(&blk).to output(/.*/).to_stdout }.to output(satisfy { |t| (@said ||= +'') << t }).to_stderr }
+    lines.each do |line, bars|
+      quiet.() { MB::Sound::Session.with_context(session: s) { take.line(line, b) } }
+      (bars * 120).round.times { s.process_buffer }
+    end
+    live = x.dup
+    @said = +''
+    r = session
+    quiet.() {
+      take.replay.schedule(r)
+      (r.advance_idle = true) && r.process_buffer while r.frame < s.frame
+    }
+    [live, x[0...live.length]]
+  end
+
+  it 'replays an untrack that takes cables with it, and a turn that was refused' do
+    MB::Sound.live = true
+    line = format(plain, '')
+    [['wire :"x/level", 1.hz.lfo, 0.3', 'untrack :x'], ['level :x, bus(:k).mono.abs']].each do |more|
+      live, again = replayed([line, 0], ['bg :x', 1.25], *more.map { |l| [l, 1] }, [format(plain.sub(':x', ':y'), ''), 0], ['bg :y', 1.2])
+      expect(@said).not_to include('raised'), more.last
+      expect(live[120_000..160_000].abs.max).to be > 0.05
+      expect((live - again).abs.max).to eq(0), more.last
+    end
+  end
+
+  it 'loads a set whose level follows what a track of it reads' do
+    s = session
+    type(s, 'track(:k, seq(C2, R).n4.loop) { |c| c.synth { |v| v.hz.sine * v.amp_env } * 0.5 }', 0)
+    type(s, '$known_tap = bus(:k).mono.abs', 0)
+    type(s, 'track(:q, seq(A2).n1.loop) { |c| c.tone.saw * $known_tap }', 0)
+    type(s, format(plain, '') + '; bg :k; bg :q; bg :x', 1.2)
+    type(s, 'level :x, $known_tap', 0.1)
+    text = MB::Sound::GraphIO.dump(s.arrangement, name: 'z')
+    expect(text).to include('turn :"x/level", bus(:k)')
+    s = session
+    type(s, "MB::Sound::GraphIO.load(#{text.dump}, session: Session.current)", 0)
+    expect(s.arrangement.start_tracks).to contain_exactly(:k, :q, :x)
+    expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'z')).to include('turn :"x/level", bus(:k)')
+  ensure
+    $known_tap = nil
+  end
+
+  it 'strikes each note once where undo, or redo!, comes back into a humanized loop' do
+    ons = []
+    allow_any_instance_of(MB::Sound::MIDI::ClipSource).to receive(:read).and_wrap_original do |m, *a|
+      m.call(*a).each { |e| ons << [m.receiver.__id__, e.note, e.time] if e.respond_to?(:note_on?) && e.note_on? }
+    end
+    s = session
+    human = 'track(:x, seq(A1, A1, C2, A1).n8.loop.humanize) { |c| c.synth { |v| v.hz.saw.lp4(%d) * v.amp_env } * 0.2 }'
+    type(s, format(human, 600), 0)
+    type(s, 'bg :x')
+    type(s, format(human, 900))
+    %w[undo redo! undo].each { |word| type(s, word) }
+    expect(ons.length).to be > 30
+    expect(ons.tally.select { |_, n| n > 1 }).to eq({})
+  end
+
+  it "doesn't strike a pluck in the middle of its note" do
+    s = session
+    type(s, 'track :x, events([0r, 4r, 57, 0.8], length: 4r, loop: true), L.inst.nylon_pluck', 0)
+    type(s, 'bg :x', 0.5)
+    type(s, 'track :x, L.inst.house_bass', 1)
+    type(s, 'undo', 1)
+    expect(rms(0.4)).to be < 0.01
   end
 end
