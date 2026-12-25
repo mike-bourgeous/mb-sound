@@ -16,11 +16,11 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     MB::Sound.rewind
   end
 
-  def session(size: 4800)
+  def session(size: 4800, bpm: 120)
     MB::Sound.rewind
     MB::Sound.seed(1)
     @out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: size)
-    s = MB::Sound::Session.new(output: @out, realtime: false, buffer_size: size, master_gain: 1, raise_errors: true)
+    s = MB::Sound::Session.new(output: @out, realtime: false, buffer_size: size, master_gain: 1, raise_errors: true, transport: MB::Sound::Sequence::Transport.new(bpm: bpm))
     @sessions << s
     MB::Sound::Session.instance_variable_set(:@default, s)
     s
@@ -246,24 +246,27 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
       expect(strip.()).to eq([0.db, 0])
     end
 
-    it 'goes back to an LFO on the level and pan and on from it, two undone inside a bar' do
-      s = session(size: 800)
-      faders = -> { [at_rest(s.fader(:x), 1.0), at_rest(s.pan_fader(:x), 0.0)] }
-      type(s, sounds['a block'].(''), 'bg :x')
-      type(s, 'level :x, 1.bar.lfo.at(0.2..1); pan :x, 1.bar.lfo.at(-0.5..0.5)')
-      moving = faders.()
-      type(s, sounds['a block'].(', level: -10.db, pan: 0.3'))
-      typed = faders.()
-      type(s, 'undo 3')
-      expect(faders.()).to eq([1, 0])
-      type(s, 'redo! 2')
-      expect(faders.()).to eq(moving)
-      type(s, 'redo!', 'undo', 'undo', bars: 0.02)
-      type(s, 'redo!')
-      play(s, 1.25)
-      expect(faders.()).to eq(moving)
-      type(s, 'redo!')
-      expect(faders.()).to eq(typed)
+    # (at 120 bpm bars fall on a buffer's edge, at 128 inside one)
+    [120, 128].each do |bpm|
+      it "goes back to an LFO on the level and pan and on from it, two undone inside a bar (#{bpm} bpm)" do
+        s = session(size: 800, bpm: bpm)
+        faders = -> { [at_rest(s.fader(:x), 1.0), at_rest(s.pan_fader(:x), 0.0)] }
+        type(s, sounds['a block'].(''), 'bg :x')
+        type(s, 'level :x, 1.bar.lfo.at(0.2..1); pan :x, 1.bar.lfo.at(-0.5..0.5)')
+        moving = faders.()
+        type(s, sounds['a block'].(', level: -10.db, pan: 0.3'))
+        typed = faders.()
+        type(s, 'undo 3')
+        expect(faders.()).to eq([1, 0])
+        type(s, 'redo!', 'redo!')
+        expect(faders.()).to eq(moving)
+        type(s, 'redo!', 'undo', 'undo', bars: 0.02)
+        type(s, 'redo!')
+        play(s, 1.25)
+        expect(faders.()).to eq(moving)
+        type(s, 'redo!')
+        expect(faders.()).to eq(typed)
+      end
     end
 
     it 'takes back a level typed over an undone one, before the bar or long after' do
@@ -383,16 +386,18 @@ RSpec.describe("undo of a track's line typed again", :aggregate_failures) do
     ->(r) { ['level :x, 1.bar.lfo.at(0.2..1)', 'pan :x, 2.bars.lfo.at(-0.5..0.5)', 'level :x, 1.bar.lfo.at(0.5..1), over: 1.n4'].sample(random: r) },
     ->(r) { ['bg :x', 'stop :x', 'mute :x', 'unmute :x', 'go :a', 'go :b'].sample(random: r) },
   ]
-  SlowTier.slow_tier((1..24).to_a, keep: 3).each do |seed|
+  SlowTier.slow_tier((1..24).to_a, keep: 4).each do |seed|
     it "goes back to the lines before, typed at any pace (seed #{seed})" do
       r = Random.new(seed)
       lines = [sounds['a block'].(''), 'scene :a, x: :on, q: 1', 'scene :b, x: { clip: seq(C3).n8.loop, level: -3.db }', 'bg :x'] + Array.new(6) { ops.sample(random: r).(r) }
       plain = ->(s) { said(s).except(:patch, :graph, :clip, :build_rev, :fx, :ruby).merge(level: at_rest(s.fader(:x), 1.0), pan: at_rest(s.pan_fader(:x), 0.0), patch: s.arrangement.tracks[:x].patch?, playing: s.playing_after_queue?(:x), muted: s.muted?(:x)) }
-      # (each line's own step, or none: a `bg` of a track that plays)
-      s = session
+      # (each line's own step, or none: a `bg` of a track that plays; half of
+      # them at a tempo whose bars fall inside a buffer)
+      bpm = seed.even? ? 128 : 120
+      s = session(bpm: bpm)
       seen = lines.map { |l| n = s.undo_steps.length; type(s, l); [plain.(s), s.undo_steps.length > n] }
       steps = seen.each_index.select { |i| seen[i][1] }
-      s = session
+      s = session(bpm: bpm)
       lines.each { |l| type(s, l, bars: [0, 0.1, 1.25].sample(random: r)) }
       back = r.rand(1..steps.length - 1)
       again = r.rand(0..back)
