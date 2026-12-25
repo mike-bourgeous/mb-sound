@@ -909,4 +909,79 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
       end
     end
   end
+
+  # A knob at rest counts no frames, and its first turn walked every second
+  # it had slept on the render thread (2026-12-25: 100 ms for 100 knobs after
+  # an hour, 2.7 ms being a whole 128-frame block).
+  describe 'after a rest' do
+    # How often +knob+ renders a piece while the block runs.
+    def pieces(knob)
+      count = 0
+      allow(knob).to receive(:render).and_wrap_original { |m, *args| count += 1; m.call(*args) }
+      yield
+      count
+    end
+
+    it "costs its first turn the turn's own block, however long it slept" do
+      s = new_session(128)
+      k = s.knob(:x, 0.25, range: 0.0..1.0)
+      s.add(0.constant, name: :a)
+      3.times { s.process_buffer(128) }
+      expect(k.resting?).to eq(true)
+      2.times { s.process_buffer(480_000) } # (20 s; it was a piece for each second)
+      s.turn(:x, 0.75)
+      out = nil
+      expect(pieces(k) { s.process_buffer(128); out = k.read(s.frame - 128, 128) }).to eq(1)
+
+      fresh = new_session(128)
+      f = fresh.knob(:x, 0.25, range: 0.0..1.0)
+      fresh.add(0.constant, name: :a)
+      3.times { fresh.process_buffer(128) }
+      fresh.turn(:x, 0.75)
+      fresh.process_buffer(128)
+      expect(out).to eq(f.read(fresh.frame - 128, 128))
+      expect(out[0]).to be > 0.25
+    end
+
+    it 'gives the samples of one read all along, over turns, ramps, and followed knobs that lie in the gap' do
+      moves = {
+        'nothing' => ->(_s) {},
+        'a turn before the end' => ->(s) { s.turn(:x, 0.75, start_time: 3r) },
+        'two turns, a ramp over the end' => ->(s) { s.turn(:x, 0.75, start_time: 1/3r); s.turn(:x, 0.1, over: 2, start_time: 3r) },
+        'a ramp that ends on the way, then a rest' => ->(s) { s.turn(:x, 0.9, over: 1/2r, start_time: 1/2r) },
+        'a knob it follows' => ->(s) { s.turn(:x, s.knob(:y).at(0.5), start_time: 1r); s.turn(:y, 0.2, over: 1, start_time: 2r) },
+      }
+      gap = 4 * 96_000 - 77
+      moves.each do |what, move|
+        steady, skipped = Array.new(2) {
+          s = new_session
+          k = s.knob(:x, 0.25, range: 0.0..1.0)
+          s.knob(:y, 0.6, range: 0.0..1.0)
+          within(s) { move.call(s) }
+          k
+        }
+        done = 0
+        while done < gap
+          n = [800, gap - done].min
+          steady.read(done, n)
+          done += n
+        end
+        a = steady.read(gap, 800)
+        b = skipped.read(gap, 800)
+        expect(b).to eq(a), what
+      end
+    end
+
+    it "reads a knob it follows from the follow's own frame, where that lies in the gap" do
+      s = new_session
+      x = s.knob(:x, 0.25, range: 0.0..1.0)
+      y = s.knob(:y, 0.0, range: 0.0..1.0)
+      y.ramp_to(1.0, frames: 48_000, frame: 0)
+      x.follow(y.get_sampler, frame: 500)
+      s.with_knob_frame(2000) {
+        a = x.read(2000, 800)
+        expect(a[0]).to be_within(1e-4).of(2001 / 48_000.0)
+      }
+    end
+  end
 end

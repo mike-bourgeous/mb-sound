@@ -1684,8 +1684,9 @@ module MB
         # Post-chain master gain (pre-chain is in #render_span)
         mix = mix.map { |c| c * @master_gain } if @master_gain_post && @master_gain != 1
 
-        # The safety limiter (without a master chain) and the monitor trim
-        # reach only the output (see SafetyLimiter, MonitorTrim)
+        # The safety limiters (MAIN's without a master chain, then the
+        # phones' in #cue_frame) and the monitor trim reach only the output
+        # (see SafetyLimiter, MonitorTrim)
         write_output(pause_faded(monitored(cue_frame(safety_limited(mix), count)))) # with CUE (see Cue); pauses fade (PauseFade); a gone output: Reconnect
         record_mix(mix, @frame - count)
         call_taps(mix)

@@ -14,7 +14,8 @@ module MB
       # The cue mix is dry (post-strip, before buses and the master chain).
       # Each span it becomes the phones mix with the post-master MAIN mix,
       # through the Session knobs :phones (level) and :cue_mix (0 CUE only,
-      # 1 MAIN only), and #process_buffer writes it where #cue_output says.
+      # 1 MAIN only), and #process_buffer writes it where #cue_output says,
+      # through a safety limiter of its own (SafetyLimiter).
       # Renders, stems, recordings, and taps only see MAIN.
       module Cue
         def self.included(base)
@@ -448,10 +449,16 @@ module MB
           @cue_span_count = count
         end
 
+        # What a span of an output with CUE is made of, kept until the
+        # buffer's MAIN mix is limited (#cue_frame): its cue mix (nil for
+        # silence), the #cue_mode, the output's channels, the frame of the
+        # span MAIN splits from, and :phones and :cue_mix over it.
+        Span = Struct.new(:cue, :mode, :want, :split, :level, :blend)
+        private_constant :Span
+
         # After the span's master chain (+mix+ the MAIN mix, +count+
-        # frames): what the output gets for the span (MAIN with the phones
-        # mix added or blended in per #cue_mode), or nil for MAIN alone,
-        # kept for #cue_frame.
+        # frames): keeps what #cue_frame needs to add the phones mix to it,
+        # or nil for MAIN alone.
         def end_cue_span(mix, count)
           cue = @cue_span_mix
           @cue_span_mix = nil
@@ -462,35 +469,42 @@ module MB
             return
           end
 
-          post = @master_gain_post && @master_gain != 1 ? @master_gain : nil
-          main = post ? mix.map { |m| m * post } : mix
-          phones = phones_mix(main, cue, count)
-          out =
-            case mode
-            when :split then want == 2 ? [mono(main), mono(phones)] : nil
-            when :phones then want == phones.length ? phones : nil
-            when :ports then main + phones.first(want - main.length)
-            end
-          out ||= pad(main, want, count)
-
           # :auto splits from the frame the first cue landed on (see
           # #engage_split); before it, MAIN as it was
-          k = @cue_split_from && @cue_output == :auto && mode == :split ? @cue_split_from - @frame : 0
-          if k > 0
-            plain = pad(main, want, count)
-            out = out.each_with_index.map { |o, c| k >= count ? plain[c] : plain[c][0...k].concatenate(o[k..]) }
-          end
-          @cue_parts << [count, out]
+          k = @cue_split_from && @cue_output == :auto && mode == :split ? (@cue_split_from - @frame).clamp(0, count) : 0
+          # (copies: a knob's buffer is its next spans' too)
+          level, blend = @cue_knobs&.map { |knob| (v = knob.read(@frame, count)).is_a?(Numeric) ? v : v.dup }
+          @cue_parts << [count, Span.new(cue, mode, want, k, level, blend)]
+        end
+
+        # What the output gets for +span+ (a Span of +count+ frames): +main+
+        # (limited as the audience hears it) with the phones mix, through
+        # its own limiter, added or blended in.
+        def cue_channels(span, main, count)
+          want = span.want
+          # (copies: the limiter writes the buffer's next span in the same ones)
+          phones = phones_limited(phones_mix(span, main, count)).map(&:dup)
+          out =
+            case span.mode
+            when :split then want == 2 ? [mono(main), mono(phones)] : nil
+            when :phones then want == phones.length ? phones : nil
+            when :ports then pad(main + phones, want, count)
+            end
+          plain = pad(main, want, count) if out.nil? || span.split > 0
+          return plain if out.nil?
+
+          k = span.split
+          k > 0 ? out.each_with_index.map { |o, c| k >= count ? plain[c] : plain[c][0...k].concatenate(o[k..]) } : out
         end
 
         # The phones mix for a span: CUE and +main+ blended by :cue_mix,
         # scaled by :phones.
-        def phones_mix(main, cue, count)
-          knobs = @cue_knobs
-          return cue || Array.new(@channels) { Numo::SFloat.zeros(count) } if knobs.nil?
+        def phones_mix(span, main, count)
+          cue = span.cue
+          level = span.level
+          blend = span.blend
+          return cue || Array.new(@channels) { Numo::SFloat.zeros(count) } if level.nil?
 
-          level = knobs[0].read(@frame, count)
-          blend = knobs[1].read(@frame, count)
           Array.new(@channels) { |c|
             x = cue ? cue[c] : nil
             if blend.is_a?(Numeric) && blend == 0
@@ -510,24 +524,24 @@ module MB
         end
 
         # What #process_buffer writes for MAIN mix +mix+ (after the
-        # post-chain master gain): the spans #end_cue_span composed, or the
-        # mix itself.
+        # post-chain master gain and MAIN's safety limiter): with the phones
+        # mix where a span of it has one (see #end_cue_span), else itself.
         def cue_frame(mix, count)
           # (two Arrays in turn: a new one every buffer before; dropouts-2)
           parts = @cue_parts
           @cue_parts = (@cue_spare ||= [])
           @cue_spare = parts
-          if parts.all? { |_, out| out.nil? }
+          if parts.all? { |_, span| span.nil? }
             parts.clear
             return mix
           end
 
           want = output_channel_count
           offset = 0
-          chunks = parts.map { |n, out|
-            out ||= pad(mix.map { |m| m[offset...(offset + n)] }, want, n)
+          chunks = parts.map { |n, span|
+            main = parts.length == 1 ? mix : mix.map { |m| m[offset...(offset + n)] }
             offset += n
-            out
+            span ? cue_channels(span, main, n) : pad(main, want, n)
           }
           parts.clear
           chunks.length == 1 ? chunks[0] : chunks.transpose.map { |chans| chans.reduce { |a, b| a.concatenate(b) } }

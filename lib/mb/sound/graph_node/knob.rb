@@ -1966,10 +1966,19 @@ module MB
           self
         end
 
-        # Renders and discards frames up to +frame+ (a reader that skipped
-        # ahead, outside a Session).
+        # Moves on to +frame+: at once over a held number (a knob that
+        # rested counts no frames; walking them took the render thread 0.3 us
+        # a second rested, 100 ms for 100 knobs after an hour), rendering and
+        # discarding what moves, or waits to, before then.
         def skip_to(frame)
           while @next_frame < frame
+            if @segment.is_a?(Hold) && @midi.nil?
+              nxt = @pending.first
+              # (to the frame before it: what a follow reads, it reads from
+              # its own first frame when that is inside the piece; #render)
+              held = nxt && nxt.start < frame ? nxt.start - 1 : frame
+              next @next_frame = held if held > @next_frame
+            end
             render(@next_frame, MB::M.min(frame - @next_frame, 48000))
           end
         end
