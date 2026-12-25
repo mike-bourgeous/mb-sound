@@ -116,4 +116,97 @@ RSpec.describe('a redefinition queued for a later bar') do
       end
     end
   end
+
+  # Three cutoffs nudged quickly gave the first one's sound at the second, and
+  # an undo of the third went to it: once in a few hundred suites
+  # (sound_nudge_spec), only on a busy machine.  A warm-up had held the first
+  # line past its bar and let it go right on the second line's, and in the
+  # moment before the next buffer another change landed what was due: both
+  # starts, the second line's numbers, and then the first line's over them.
+  describe 'a line whose warm-up ends on the next line\'s bar' do
+    let(:binding_) { MB::Sound::Take.console_binding }
+    let(:take) { MB::Sound::Take.new(session: session) }
+    let(:heard) { [] }
+
+    # The console's lines, typed into a take
+    def type(line) = within { take.line(line, binding_) }
+
+    def track(n, q: 1) = type("track(:t, q: #{q}, send: { verb: #{level(n)} }) { |c| c.hz.ramp.at(-20.db).lp4(#{n}, quality: 2) }")
+
+    # (each line's send says which it is, too)
+    def level(n) = (n - 1200) / 100.0 + 0.1
+
+    def render_to(bar)
+      heard << session.process_buffer[0].dup while session.transport.position < bar - 1
+    end
+
+    # The cutoff and the send playing, as the number of the line they are of
+    def playing
+      players = session.instance_variable_get(:@players).values.select { |p| p.name == :t && p.current? }
+      cutoff = players.flat_map { |p| p.input.graph.grep(MB::Sound::GraphNode::FourPole) }.map { |f| f[:cutoff].value.round }
+      send = session.send(:send_row, :t, :verb).level.latest_value
+      [*cutoff, ((send - 0.1) * 100).round + 1200]
+    end
+
+    before do
+      type('bus(:verb) { |x| x.lp4(5000) }')
+      track(1200)
+      type('bg :t, seq(A2).n1.loop')
+      render_to(2.5r)
+      @hold = MB::Sound::Session::Warming::WarmHold.new
+      allow(session).to receive(:warm_graph).and_return(@hold, nil)
+      track(1201) # (for bar 3, held)
+      render_to(3.5r)
+    end
+
+    after { MB::Sound.rewind }
+
+    def let_go
+      expect(session.transport.position).to eq(3) # (bar 4, between two buffers)
+      session.send(:release_warm_hold, @hold)
+    end
+
+    # What comes between the first line's start let go and the next buffer
+    {
+      "the second line's own number" => ->(s) {
+        go = -> { s.render_to(4); s.let_go }
+        allow(s.session).to receive(:turn_with_sound).and_wrap_original { |m, *a, **o| go&.call; go = nil; m.call(*a, **o) }
+        s.track(1202)
+      },
+      'a fader' => ->(s) { s.track(1202); s.render_to(4); s.let_go; s.type('level :t, -1.db') },
+      'nothing' => ->(s) { s.track(1202); s.render_to(4); s.let_go },
+    }.each do |what, order|
+      it "plays the second line's numbers and send, and an undo of a third goes back to them (#{what})" do
+        instance_exec(self, &order)
+        render_to(5.5r)
+        expect(playing).to eq([1202, 1202])
+        expect(session.queued).to eq([])
+
+        track(1203)
+        render_to(7)
+        expect(playing).to eq([1203, 1203])
+        type('undo')
+        render_to(9)
+        expect(playing).to eq([1202, 1202])
+
+        # (a take plays what was heard)
+        again = []
+        take.replay.render(MB::Sound::NullOutput.new(channels: 1, sleep: false), buffer_sizes: [800], tail: 0) { |mix| again << mix[0].dup }
+        live, again = [heard, again].map { |list| SpecBuffers.join(list) }
+        bar = 96_000
+        [4.3r, 6.3r, 8.3r].each { |b| # (from bars 4, 6, and 8: 1202, 1203, and 1202 again)
+          at = ((b - 1) * bar).to_i...((b - 0.6r) * bar).to_i
+          expect((live[at] - again[at]).abs.max).to be < 1e-5
+        }
+      end
+    end
+
+    it 'leaves a number turned by hand after it as it was turned' do
+      render_to(4)
+      let_go
+      type('turn :"t/lp4/cutoff", 1500')
+      render_to(5)
+      expect(playing).to eq([1500, 1201])
+    end
+  end
 end
