@@ -1004,11 +1004,14 @@ module MB
           # (an undo waiting for its bar counts too, of this very knob:
           # `undo` and two lines in one bar played the last with the undone
           # sound's envelope, review 3)
-          c = @render_lock.synchronize { @changes.reverse_each.find { |x| number_change?(x) && x.knob.equal?(k) } }
+          c = waiting_turn_of(k)
           return nil if undo && c&.kind != :restore
           l = c&.sound
           l && !l.value.nil? ? [l.value, c.time, l.spec] : nil
         end
+
+        # The last change of knob +k+ that waits to land, or nil.
+        def waiting_turn_of(k) = @render_lock.synchronize { @changes.reverse_each.find { |x| number_change?(x) && x.knob.equal?(k) } }
 
         # From here to #stop_ahead (a track's new patch: its check, its
         # build, its command) the kinds and ranges it gives the knobs named

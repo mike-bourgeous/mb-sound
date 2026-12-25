@@ -20,6 +20,14 @@ module MB
         # Nodes that never end by themselves.
         STEADY = [Constant, Knob, Knob::Reader].freeze
 
+        # Nodes that move but make no sound of their own; a slot's content reads
+        # its input from a Feed, and Slot::Output names the input itself.
+        HELD = [Drift, Slot::Feed].freeze
+
+        # Below this gain (-30 dB) a drone mixed with notes is a hiss under
+        # them, not worth the notes' tail (.drone?).
+        FAINT = 0.03
+
         class << self
           # Whether bg prints the hint (once per process; spec_helper turns
           # it off before each example, so whichever example plays such a
@@ -96,7 +104,72 @@ module MB
               end
           end
 
+          # True if +node+ sounds by itself, whatever the notes do: an
+          # oscillator or noise that reaches it with no envelope, gate, or synth
+          # of its own notes on the way.  Its pitch may follow the notes
+          # (`c.tone.saw`: the last one goes on).  Conservative the other way
+          # than .endless?: what isn't known to drone doesn't.
+          def drone?(node) = after_notes(node) == :drone
+
+          # What +node+ does once the notes have stopped: :drone sounds on,
+          # :hold keeps a value (a number, a knob, the last note's velocity),
+          # :quiet falls silent.
+          def after_notes(node, memo = {}.compare_by_identity)
+            node = node.original_source while node.is_a?(Tee::Branch) || node.is_a?(Tee)
+            return memo[node] if memo.key?(node)
+            memo[node] = :quiet # loops end the walk
+
+            memo[node] =
+              case node
+              when *STEADY, *HELD, *held_notes
+                :hold
+              when Dust
+                :drone
+              when TimeLimit
+                :quiet
+              when MB::Sound::Tone
+                gain = node.sources[:gain] # (`c.tone.saw.at(c.amp_env)`)
+                gain && after_notes(gain, memo) == :quiet ? :quiet : :drone
+              when Mixer, NodeSequence
+                together(node, memo, :drone, :quiet)
+              else
+                # (a product is as silent as any of its inputs; a tremolo's
+                # or a pan's LFO is one of some nodes')
+                together(node, memo, :quiet, :drone)
+              end
+          end
+
           private
+
+          # The first of the kinds +first+ and +second+ (see .after_notes) that
+          # an input of +node+ is, else :hold; :quiet without inputs.
+          def together(node, memo, first, second)
+            # (an output of a node with several, `compress`'s, names what it
+            # reads itself; one that doesn't goes by its node)
+            ins = own_inputs(node)
+            kinds = ins.map { |s| after_notes(s, memo) }
+            kinds = kinds.zip(ins).reject { |k, s| k == :drone && faint?(s) }.map(&:first) if node.is_a?(Mixer) && kinds.include?(:quiet)
+            kinds = [after_notes(node.original_source, memo)] if kinds.empty? && node.is_a?(NodeOutput) && !node.original_source.equal?(node)
+            return :quiet if kinds.empty?
+            [first, second].find { |k| kinds.include?(k) } || :hold
+          end
+
+          def faint?(node)
+            node = node.original_source while node.is_a?(Tee::Branch) || node.is_a?(Tee)
+            g = node.is_a?(Multiplier) ? node.constant : node.is_a?(MB::Sound::Tone) ? node.amplitude : nil
+            g.is_a?(Numeric) && g.abs < FAINT
+          end
+
+          # The note nodes that keep their last value.
+          def held_notes
+            @held_notes ||= [Notes::ChannelNode, Notes::Number, Notes::Velocity, Notes::Frequency, Notes::PolyPressure].freeze
+          end
+
+          # The main graph-node inputs of +node+, as they are.
+          def own_inputs(node)
+            return [] unless node.respond_to?(:sources)
+            node.sources.filter_map { |name, s| s if s.respond_to?(:sample) && (!node.respond_to?(:port_role) || node.port_role(name) == :main) }
+          end
 
           def steady?(node)
             STEADY.any? { |c| node.is_a?(c) }

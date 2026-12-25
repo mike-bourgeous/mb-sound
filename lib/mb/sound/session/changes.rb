@@ -502,8 +502,11 @@ module MB
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
           snapshot = snapshot?(c)
           @landing_change = c # (before the snapshot: #aside_before; and for what is mapped to the timeline: KeyChanges)
+          # For ramps that start on the landing sample (see Strip), and the
+          # snapshot: what landed on this very frame, inside a buffer, is
+          # before this change (`undo 2`, then `redo!`, off the buffer's grid)
+          @landing_frame = land_frame
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
-          @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
           # so launch-aligned clips keep their anchor, as before the queue
           c.action.call(c.given || c.time || land_pos)

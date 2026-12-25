@@ -2179,6 +2179,7 @@ module MB
             carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
           elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
+            fade = declick_bars if spiller.nil? && replacing && (fade.nil? || fade.zero?)
           end
 
           # Hand over from the graph being replaced at the new start time
@@ -2255,9 +2256,12 @@ module MB
       end
 
       # True if player +p+ can spill over (see #add_now): its graph has clip
-      # sources to stop.
+      # sources to stop, and falls silent when they do.  One with a source that
+      # sounds by itself (`c.tone.saw`, with no envelope) would drone on under
+      # the graph in its place for Master::MAX_TAIL_SECONDS, up to 6 dB louder
+      # together: the two crossfade instead.
       def spillable?(p)
-        p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) }
+        p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) } && !(p.input.respond_to?(:drones?) && p.input.drones?)
       end
 
       # True if the current player named +name+ has started and can spill
@@ -2371,10 +2375,13 @@ module MB
       # from where it is up to full over +fade+ bars (the resume's fade-in;
       # the declick when nil), on the resume's landing sample.  Its graph
       # never stopped, so clips play on in phase and nothing restarts.
-      # Returns the player, or nil if none is fading.  Called with @mutex
-      # held.
-      private def revive_fading(name, fade)
-        p = fading_player(name) or return nil
+      # Returns the player, or nil if none is fading (or, with +input+, an
+      # undo's, none that plays that graph).  Called with @mutex held.
+      private def revive_fading(name, fade, input: nil)
+        # (with +input+ whatever started since, and stops now: `bg` over the
+        # fade, and both undone)
+        p = input ? @players.each_value.find { |x| x.name == name && x.input.equal?(input) && x.fade_out && !x.current? && !x.handed && !x.ring } : fading_player(name)
+        return nil if p.nil?
         p.stop_at = nil
         p.fade_out = nil
         p.keep = false

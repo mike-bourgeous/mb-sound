@@ -726,8 +726,11 @@ module MB
                 end
 
                 # A graph still ringing out comes back as it is (see Tails)
+                # (and so does one that a stop still fades: a second player of
+                # the one graph took every other buffer of it, for as long as
+                # the fade)
                 old = state.player
-                unless revive_ringing(name, time, input: old.input)
+                unless revive_ringing(name, time, input: old.input) || revive_fading(name, nil, input: old.input)
                   start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: current ? declick : nil, container: old.container)
                 end
               end
