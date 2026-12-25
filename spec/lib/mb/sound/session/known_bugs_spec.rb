@@ -332,4 +332,44 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     type(s, 'turn :"x/cutoff", 700', 0.2)
     expect(s.knobs[:"y/cutoff"].value).to eq(700)
   end
+
+  it 'plays the graph typed last, over a stopped instrument or a melody before it' do
+    graphs = { '331.hz.sine.at(0.2)' => 331, 'seq(E4).n1.loop.tone.sine.at(0.2)' => 329.6 }
+    ['track :x, seq(A2).n1.loop, L.inst.house_bass', 'track :x, seq(A2).n1.loop.tone.sine.at(0.2)'].product(graphs.keys, [true, false]).each do |old, graph, played|
+      s = session
+      type(s, old, 0)
+      (type(s, 'bg :x', 0.5); type(s, 'stop :x, fade: 0', 0.7)) if played
+      type(s, "track :x, #{graph}", 0.1)
+      type(s, 'bg :x', 1.4)
+      y = x[-9600..]
+      expect(((y[0..-2] * y[1..]) < 0).count_true / 0.4).to be_within(6).of(graphs[graph]), "#{old}, #{graph}, #{played}"
+    end
+  end
+
+  it 'swaps a clip into the instrument that plays on under a graph typed over it' do
+    s = session
+    type(s, 'track :x, seq(A2).n1.loop, L.inst.house_bass; bg :x', 0.5)
+    type(s, 'track :x, 330.hz.saw.at(0.1)', 0.1)
+    type(s, 'bg :x, seq(E3).n1.loop', 1.4)
+    expect(s.timeline_nodes_of(:x).grep(MB::Sound::MIDI::ClipSource).map { |n| n.clip.events.first.value.to_i }).to eq([52])
+  end
+
+  it "launches a scene whole or not at all where typed, and all but the track that can't in a form" do
+    lines = "track :a, seq(A2).n1.loop, L.inst.house_bass; track :b, seq(E2).n1.loop, L.inst.house_bass; "
+    ['track :x, L.inst.acid; scene :s, a: :on, x: :on', '$known_riff = seq(A2).n1.loop; track :x, $known_riff, L.inst.acid; scene :s, a: :on, x: $known_riff; track :x, 220.hz.saw.at(0.1)'].each do |set|
+      s = session
+      type(s, lines + set, 0)
+      steps = s.undo_steps.length
+      expect { type(s, 'go :s', 0) }.to raise_error(ArgumentError, /has a patch|doesn't play any clips/)
+      expect(s.players).to be_empty
+      expect(s.undo_steps.length).to eq(steps)
+    end
+    MB::Sound.live = true
+    s = session
+    type(s, "#{lines}track :x, 220.hz.saw.at(0.1); scene :i, a: :on; scene :s, b: :on, x: seq(A2).n1.loop; scene :o, a: :on, b: :on", 0)
+    expect { type(s, 'flow { i 1; s 2; o 1 }', 1.6) }.to output(/doesn't play any clips/).to_stderr
+    expect(%i[a b x].map { |n| s.arrangement.clip_playing?(n) }).to eq([false, true, false])
+  ensure
+    $known_riff = nil
+  end
 end

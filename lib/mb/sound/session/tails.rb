@@ -95,6 +95,15 @@ module MB
           @mutex.synchronize { @stopped.key?(name) || !ringing_player(name).nil? }
         end
 
+        # True if the player #resume would bring back as +name+ plays +graph+ (a
+        # node, an Array, or a bundle), not what a line before it gave.
+        def keeps_graph?(name, graph)
+          input = kept_graph(name) or return false
+          outs = graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)
+          ids = @render_lock.synchronize { graph_node_ids(input, GraphNode.structure_changes) }
+          outs.all? { |o| ids.key?(o.__id__) }
+        end
+
         private
 
         # The player named +name+ that is ringing out (not replaced by a

@@ -770,7 +770,7 @@ module MB
         before = had && undo_state
         @mutex.synchronize {
           old = @tracks[name]
-          tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || old&.clip, lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
+          tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || (old&.clip unless graph && old&.patch), lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
                                          fx: kept)
           tr.arrangement = self
         }
@@ -1524,12 +1524,16 @@ module MB
           ))
         end
 
-        # (all of it or nothing: one track that can't play its clip stopped the
-        # scene halfway, with no step to undo)
-        sc.values.each do |k, v|
-          next if knob_values.key?(k) || TRACK_STATES.include?(v) || v == :keep || v.nil?
-          tr = tracks[k]
-          check_clip(tr, v) unless tr.clip.equal?(v)
+        # (typed, all of it or nothing: one track that can't play its clip stopped
+        # the scene halfway, with no step to undo.  In a form or a block at its
+        # bar the rest plays)
+        unplayable = []
+        sc.values.except(*knob_values.keys).each do |k, v|
+          check_scene_value(tracks[k], v)
+        rescue ArgumentError => e
+          raise unless Session.context&.time
+          MB::Sound.live? ? MB::Sound.live_error(e) : warn(e.message)
+          unplayable << k
         end
 
         _, changes = @session.command("go #{name.inspect}") {
@@ -1546,7 +1550,7 @@ module MB
           tracks.each_value do |tr|
             # (a trigger track given a number: its level turns, the line plays on)
             value = knob_values.key?(tr.name) ? :keep : sc.values.key?(tr.name) ? sc.values[tr.name] : unnamed_value(sc, tr)
-            next if value == :keep
+            next if value == :keep || unplayable.include?(tr.name)
             stop = sc.others == :cut ? :cut : :ring
             set_track(tr, value, resolve(tr.q || sc.q || @quant, tr, point), fade: fade.nil? ? sc.fade : fade, stop: stop)
           end
@@ -1594,9 +1598,22 @@ module MB
         !tr.nil? && tr.patch? && !tr.clip.nil? && clip_playing?(name) && !@session.keys_on?(name) && !@session.last_queued(name)&.starts && @session.clips_over_by?(name, @session.now)
       end
 
-      # True if track +tr+'s graph (one without a patch) plays clips of its own.
-      def plays_clips?(tr) = @session.timeline_nodes_in(tr.graph).any?(MIDI::ClipSource)
+      # True if track +tr+, one without a patch, plays clips: what plays as it
+      # now (an instrument plays on under a graph typed over it), else its graph.
+      def plays_clips?(tr)
+        nodes = @session.playing_after_queue?(tr.name) ? @session.timeline_nodes_of(tr.name) : @session.timeline_nodes_in(tr.graph)
+        nodes.any?(MIDI::ClipSource)
+      end
       private :plays_clips?
+
+      # Raises for what track +tr+ can't play of a scene: +value+ as there.
+      def check_scene_value(tr, value)
+        return check_clip(tr, value) unless TRACK_STATES.include?(value)
+        return unless [:on, true].include?(value) && tr.patch? && tr.clip.nil? && !@session.playing_after_queue?(tr.name)
+
+        raise ArgumentError, "Track #{tr.name.inspect} has a patch; give it a clip to play"
+      end
+      private :check_scene_value
 
       # Records a console swap (PlaybackMethods#swap) of +clips+ into
       # track +name+'s player as the track's clip, the record `bg :name,
@@ -2689,7 +2706,7 @@ module MB
           note_copy_build(tr.name, tr.build_rev) if one_synth?
           @mutex.synchronize { tr.clip = clip } unless carry || rest
           @mutex.synchronize { rest ? @resting[tr.name] = clip : @resting.delete(tr.name) } unless carry
-        elsif @session.resumable?(tr.name)
+        elsif @session.resumable?(tr.name) && @session.keeps_graph?(tr.name, tr.graph)
           clip = nil unless plays_clips?(tr)
           @session.resume(tr.name, start_time: time, fade: fade || 0)
           @session.swap(tr.name, clip, start_time: time) if clip && !clip.equal?(tr.clip)
