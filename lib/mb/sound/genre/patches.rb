@@ -18,13 +18,23 @@ module MB
         # (Library::Former).
         OLD_LEVELS = { acid: -4.6 }.freeze
 
+        # ...and with its touching notes one long one (the same).
+        HELD_LEVELS = { acid: -5.3 }.freeze
+
         module_function
 
         # +node+ at patch +name+'s library level (LEVELS; OLD_LEVELS where it
-        # plays as it was: +old+).
+        # plays as it was: +old+; HELD_LEVELS where touching notes don't
+        # strike: Library::Former).
         def leveled(name, node, old: false)
-          db = (old && OLD_LEVELS[name]) || LEVELS[name]
+          db = level(name, old: old)
           db ? node.at(db.db) : node
+        end
+
+        # The level of #leveled in dB, or nil (also for the code Library::Source
+        # prints, while it builds).
+        def level(name, old: false)
+          (old && OLD_LEVELS[name]) || (Library::Former.held? && HELD_LEVELS[name]) || LEVELS[name]
         end
 
         # A noise riser that ignores its notes: a resonant bandpass sweeping

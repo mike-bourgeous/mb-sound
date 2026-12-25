@@ -29,22 +29,45 @@ module MB
           # read it, of the one before it, or of any, else of the notes' own
           # nodes (+inside+ holds what is in a voice already, of a synth or a
           # drum kit).
-          def self.at(node, all, inside)
-            synths = all.grep(MB::Sound::Synth).reject { |s| inside.key?(s) }.uniq(&:__id__)
-            synths.each do |s|
-              lanes = s.lane_graphs.each_index.select { |i| s.lane_graphs[i].any? { |n| n.equal?(node) } }
-              return new(node, synth: s, lanes: lanes) unless lanes.empty?
-            end
-            if synths.map { |s| s.allocator.stream.__id__ }.uniq.length > 1
-              up = GraphNode.graph(node).to_h { |n| [n.__id__, true] }
-              before = synths.select { |s| up.key?(s.__id__) || s.outputs.any? { |o| up.key?(o.__id__) } }
-              synths = before unless before.empty?
-            end
-            return new(node, synth: synths[0]) unless synths.empty?
+          def self.at(node, all, inside) = Finder.new(all, inside).at(node)
 
-            notes = all.select { |n| n.is_a?(MB::Sound::Notes::NoteNode) && !inside.key?(n) }
-            notes.empty? ? nil : new(node, notes: notes)
+          # .at for several nodes of one sound: what it looks for in +all+ is
+          # found once.
+          class Finder
+            def initialize(all, inside)
+              @all = all
+              @inside = inside
+              @lanes = {}.compare_by_identity
+            end
+
+            def at(node)
+              synths = @synths ||= @all.grep(MB::Sound::Synth).reject { |s| @inside.key?(s) }.uniq(&:__id__)
+              synths.each do |s|
+                lanes = lanes_of(s)[node]
+                return SharedPlace.new(node, synth: s, lanes: lanes) if lanes
+              end
+              if synths.map { |s| s.allocator.stream.__id__ }.uniq.length > 1
+                up = GraphNode.graph(node).to_h { |n| [n.__id__, true] }
+                before = synths.select { |s| up.key?(s.__id__) || s.outputs.any? { |o| up.key?(o.__id__) } }
+                synths = before unless before.empty?
+              end
+              return SharedPlace.new(node, synth: synths[0]) unless synths.empty?
+
+              @notes ||= @all.select { |n| n.is_a?(MB::Sound::Notes::NoteNode) && !@inside.key?(n) }
+              @notes.empty? ? nil : SharedPlace.new(node, notes: @notes)
+            end
+
+            private
+
+            # { node => [the voices of +synth+ that have it] }
+            def lanes_of(synth)
+              @lanes[synth] ||= synth.lane_graphs.each_with_index.with_object({}.compare_by_identity) { |(g, i), h| g.each { |n| (h[n] ||= []) << i } }
+            end
           end
+          private_constant :Finder
+
+          # Answers #at(node) as .at does, for the sound of +all+ and +inside+.
+          def self.finder(all, inside) = Finder.new(all, inside)
 
           # +lanes+ are the voices of +synth+ that read +node+, if it is no
           # later than they are (nil after them).

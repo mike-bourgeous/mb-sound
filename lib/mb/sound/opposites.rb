@@ -23,6 +23,7 @@ module MB
         hold: :unhold,
         cue: :uncue,
         track: :untrack,
+        play: :unplay, # (each of untrack, unplay, and unbus takes out whatever has the name)
         wire: :unwire,
         feed: :unfeed, # (takes the send out)
         bus: :unbus,

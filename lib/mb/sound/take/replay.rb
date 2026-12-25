@@ -128,12 +128,16 @@ module MB
         # one synth (Arrangement::OneSynth; :last_note with #hands_win= off);
         # one saved before replays with the second copy they had, its changes
         # landing where that logged them.
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, versions: nil)
+        # +:named+ is true for a take made since a clip on an unknown name was
+        # refused (Session#questions_names?); in one saved before, it plays, and
+        # `untrack` refuses what it refused.
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, named: false, versions: nil, touching_strikes: false)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
           @hands = hands
           @one_synth = one_synth
+          @named = named
           # Takes saved before midi-one-based-1 typed MIDI channels and
           # programs counted from 0 (`cc(1, channel: 0)`); their lines run
           # inside MIDI::Channel.zero_based (graphs built later from their
@@ -143,6 +147,9 @@ module MB
           # the take was recorded (Session#drive_mode); takes saved before
           # 2026-12-23 don't give it, and had it before the filter
           @drive_mode = drive_mode
+          # Whether a note that touches the last strikes a legato envelope;
+          # takes saved before 2026-12-25 don't say, and it didn't
+          @touching_strikes = touching_strikes
           @start = { bpm: bpm, tempo_map: tempo_map, bar_length: bar_length, meters: meters, key: key, master_gain: master_gain, master_gain_post: master_gain_post, fade_in: fade_in, fade_out: fade_out, replace_declick: replace_declick, rng: rng, root_seed: root_seed, run_frame: run_frame, odometer: odometer }
           @ends = ends&.to_r
           @ends_epoch = ends_epoch
@@ -246,6 +253,7 @@ module MB
           session.fade_out = @start[:fade_out]
           session.replace_declick = @start[:replace_declick]
           session.drive_mode = @drive_mode
+          session.old_strikes = !@touching_strikes
           session.restore_run(@start[:run_frame], @start[:odometer]) if @start[:run_frame].to_i > 0
           # (a take from before they kept the seed: the usual one, a guess
           # that is wrong for an evening that began after a `seed 7`)
@@ -257,6 +265,7 @@ module MB
 
           # MIDI plays from the take, never from live input
           session.arrangement.one_synth = !!@one_synth
+          session.questions_names = !!@named
           session.arrangement.hands_win = @one_synth != :last_note
           session.replay_midi!(@base_epoch)
           session.controls.code_order = @lines.none? { |l| l.code.include?('.controls.columns(') }
@@ -361,7 +370,8 @@ module MB
           live = MB::Sound.live?
           MB::Sound.live = true
           keys = session.arrangement.keys_design
-          before = [session.exact_lanes, session.drive_mode]
+          named = session.questions_names?
+          before = [session.exact_lanes, session.drive_mode, session.old_strikes]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
           session.add(0.constant, name: :take_clock, on: :now) # keeps the timeline moving between lines
@@ -380,7 +390,8 @@ module MB
           session&.end_replay_midi!
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
-          session.exact_lanes, session.drive_mode = before if before
+          session.questions_names = named unless named.nil?
+          session.exact_lanes, session.drive_mode, session.old_strikes = before if before
           MB::Sound.live = live unless live.nil?
         end
 

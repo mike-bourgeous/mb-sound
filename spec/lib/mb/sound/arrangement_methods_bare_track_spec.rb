@@ -1,6 +1,6 @@
 # ux-friction-5: the maintainer's bare `track :piano` on a track he had
 # defined raised "track(:piano) alone would define it again"; he wanted to
-# see the track.  It now prints as `ruby :piano` does.
+# see the track.  It gives the track, which prints as `ruby :piano` does.
 RSpec.describe(MB::Sound::ArrangementMethods, :aggregate_failures) do
   let(:session) { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), realtime: false, channels: 1) }
 
@@ -10,11 +10,10 @@ RSpec.describe(MB::Sound::ArrangementMethods, :aggregate_failures) do
     MB::Sound::Session.with_context(session: session) { MB::Sound::Take.console_binding.eval(line) }
   end
 
-  it 'prints a defined track for a bare track :name, like ruby :name, defining nothing' do
+  it 'gives a defined track for a bare track :name, printed like ruby :name, defining nothing' do
     console('track :pad, L.inst.fm_ep')
-    shown = nil
-    expect { shown = console('track :pad') }.to output("track :pad, :fm_ep\n").to_stdout
-    expect(shown).to be_nil
+    expect(console('track :pad')).to equal(session.arrangement.tracks[:pad])
+    expect(PP.pp(console('track :pad'), +'')).to eq("track :pad, :fm_ep\n")
     expect { console('ruby :pad') }.to output("track :pad, :fm_ep\n").to_stdout
     expect(session.arrangement.tracks[:pad].patch).not_to be_nil
   end

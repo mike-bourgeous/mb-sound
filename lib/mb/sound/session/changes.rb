@@ -397,7 +397,9 @@ module MB
               return false if pb == false # (the form's lock is busy: see Seeks#commit_due_seeks)
 
               @changes.delete_at(i)
+              followed = i > 0 && lead_followers(c)
               land_form_change(c, pb)
+              i = 0 if followed
             end
           end
           true
@@ -453,16 +455,7 @@ module MB
               next
             end
             @changes.delete_at(i)
-            # (what follows it was passed over while it was held: from the
-            # start of the queue again, once it has landed)
-            followed = false
-            if i > 0
-              @changes.each do |x|
-                next unless x.follows.equal?(c)
-                followed = true
-                x.time = c.time if x.time < c.time
-              end
-            end
+            followed = i > 0 && lead_followers(c)
             idx = MB::M.max(Sequence::Transport.frame_at(c.time, from, per_sample), 0)
             commit_change(c, land_pos: MB::M.max(c.time, from), land_frame: @frame + idx, commits: stamp(from, frame: @frame), immediate: false)
             i = 0 if followed
@@ -472,6 +465,24 @@ module MB
         # True if change +c+ is one that undo restores a subject for (an arm
         # aims a track's keys: TrackKeys).
         def snapshot?(c) = !NO_SNAPSHOT_KINDS.include?(c.kind) || !keys_undo_subject(c).nil?
+
+        # Called as queued change +c+ lands: what follows it (its graph's numbers
+        # and routing, a later line's start) lands no earlier than it.  Returns
+        # true if anything does: what is before it in the queue was passed over
+        # while +c+ was held, so the caller goes from the start of the queue
+        # again.  #commit_queued_due didn't: a warm-up let a track line's start
+        # go right on the next line's bar, both starts and the second line's
+        # cutoff landed, and then the first line's cutoff over it (heard, and
+        # what an undo went back to).
+        def lead_followers(c)
+          any = false
+          @changes.each do |x|
+            next unless x.follows.equal?(c)
+            any = true
+            x.time = c.time if x.time < c.time
+          end
+          any
+        end
 
         # The queued changes that start a graph of player +name+, or nil for none.
         # (@render_lock held)
@@ -491,8 +502,11 @@ module MB
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
           snapshot = snapshot?(c)
           @landing_change = c # (before the snapshot: #aside_before; and for what is mapped to the timeline: KeyChanges)
+          # For ramps that start on the landing sample (see Strip), and the
+          # snapshot: what landed on this very frame, inside a buffer, is
+          # before this change (`undo 2`, then `redo!`, off the buffer's grid)
+          @landing_frame = land_frame
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
-          @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
           # so launch-aligned clips keep their anchor, as before the queue
           c.action.call(c.given || c.time || land_pos)

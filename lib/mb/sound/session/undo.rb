@@ -577,6 +577,7 @@ module MB
           original = list.min_by(&:seq)
           state = pending_state(superseded, flags: changed_state(list))
           spill = !!(original || superseded).spill
+          look_at_drones(subject.name) if spill
           # (+graph+: kept in step with shared nodes while it waits, see
           # Strip#catch_up_waiting)
           change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph) { |t|
@@ -652,6 +653,7 @@ module MB
           swaps = changed_graph?(list)
           later = swaps ? started_since(first) : nil
           spill = !!first.spill
+          look_at_drones(subject.name) if spill
           sound = later ? later.container : state.player&.container if known && swaps
           c = change(:restore, subject.name, time, data: {}, undoes: first.seq, starts: (state.player.timeline_nodes if known && swaps && state.player)) { |t|
             state = changed_state(list) || first.before
@@ -726,8 +728,11 @@ module MB
                 end
 
                 # A graph still ringing out comes back as it is (see Tails)
+                # (and so does one that a stop still fades: a second player of
+                # the one graph took every other buffer of it, for as long as
+                # the fade)
                 old = state.player
-                unless revive_ringing(name, time, input: old.input)
+                unless revive_ringing(name, time, input: old.input) || revive_fading(name, nil, input: old.input)
                   start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: current ? declick : nil, container: old.container)
                 end
               end

@@ -41,6 +41,7 @@ require_relative 'sound/fast_audio'
 require_relative 'sound/fast_midi'
 require_relative 'sound/no_devices'
 require_relative 'sound/fast_recipe'
+MB::Sound::JIT.mark_iterators # (before YJIT has compiled much: see JIT.read_frames)
 require_relative 'sound/fast_latency'
 require_relative 'sound/process_stats'
 # (a C extension older than its sources: a clear load error, not a

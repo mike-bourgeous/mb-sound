@@ -276,7 +276,10 @@ module MB
               offset_at = l.offset_at
             end
             names = { offset: [:offset, 1.0] }
-            w.length.times { |i| names[:"level[#{i}]"] = [:"level[#{i}]", 1.0] }
+            w.length.times { |i|
+              n = Strip.level_name(i)
+              names[n] = [n, 1.0]
+            }
             folds << [l, names]
           when :map
             src, br = l.hand_over
@@ -297,7 +300,7 @@ module MB
             src, br = r.hand_over
             wires << [src, sign * r.amount]
             branches[src] = br
-            folds << [r, { amount: [:"level[#{wires.length - 1}]", sign] }]
+            folds << [r, { amount: [Strip.level_name(wires.length - 1), sign] }]
           else
             wires << [r, sign]
           end

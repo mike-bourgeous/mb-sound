@@ -1678,7 +1678,8 @@ module MB
           state = original.before
           k = subject.knob || knob_named(subject.name)
           (row = send_named(subject.name)) && unkeep_send(row.from, row.to)
-          waiting = k && landing_turn(k, undo: true)&.[](1)
+          # (one that brings back an LFO too, which has no number to land)
+          waiting = waiting_turn_of(k)&.then { |c| c.time if c.kind == :restore } if k
           time = waiting if waiting && (time.nil? || time < waiting)
           spec = state&.spec if original.sound&.spec
           c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t| restore_knob(subject.name, state, k, spec) }

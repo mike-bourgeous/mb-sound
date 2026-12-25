@@ -44,10 +44,13 @@ module MB
         # What waits to land with a sound of the track that +c+ starts, but has
         # no start to follow, follows +c+: the rebuild it followed was
         # superseded or cancelled (two edits within a beat in sound design ended
-        # at the first one's number), or it waited for a stop later than +c+.
+        # at the first one's number), or it waited for a stop later than +c+.  A
+        # line's routing too: superseded by a line for a sooner launch point,
+        # its send landed after that line's, over it.
         def lead_landings(c)
           list = @changes.select { |x|
-            next false unless landing?(x) && !x.equal?(c) && Name[x.knob.name].owner == c.subject
+            next false if x.equal?(c)
+            next false unless landing?(x) ? Name[x.knob.name].owner == c.subject : x.kind == :route && x.subject == c.subject && x.follows
             x.follows ? x.follows.lands.nil? && @changes.none? { |y| y.equal?(x.follows) } : x.time > c.time
           }
           return if list.empty?
@@ -60,6 +63,31 @@ module MB
           }
         end
         private :lead_landings
+
+        # Lands with +stop+ (its Change, nil where nothing played: now), in
+        # order, the numbers and routing that were to land with +starts+, which
+        # it took off the queue with no line in their place: they are what the
+        # track's line says, so its next start has them, and what is typed
+        # after the stop comes after them.  Left to wait, they landed at their
+        # bar or moved to the next start (#lead_landings), over a line typed
+        # since: `track`, `stop`, `track`, `bg` played the first line's cutoff
+        # and send.  (Dropped with the starts, `track`, `stop`, `bg` played the
+        # line before.)  Called with @render_lock held.
+        def land_left(starts, stop)
+          list = @changes.select { |x| (landing?(x) || x.kind == :route) && starts.any? { |c| c.equal?(x.follows) } }
+          return if list.empty?
+
+          # (a take's replay types the stop a little ahead of its time)
+          time = stop && stop.lands.nil? ? stop.time : @transport.position
+          @changes -= list
+          list.each { |x|
+            x.follows = nil
+            x.time = time
+            queue_change(x)
+          }
+          commit_queued_due
+        end
+        private :land_left
 
         # Undo subject of the changes to the live cable named +cable+ on
         # +knob+ (`wire`, `unwire`, `mute`, REVERT): each change carries that
@@ -756,13 +784,14 @@ module MB
           return if list.none? { |n| n.is_a?(GraphNode::Knob) && n.equal?(k) }
 
           inside = in_voices(list)
+          finder = GraphNode::Knob::SharedPlace.finder(list, inside)
           GraphNode::Knob::MemberCable.places(list.reject { |n| inside.key?(n) }) do |node, at, v|
             next unless reads_knob?(v, k)
             # (another sound's: it hears the knob, not its cables)
             r = GraphNode.climb_tee_tree(v)
             next if k.sound && r.is_a?(GraphNode::Knob::Reader) && r.by_name?
 
-            place = GraphNode::Knob::SharedPlace.at(node, list, inside) or next
+            place = finder.at(node) or next
             yield [node, at, place.stream, place.rate, place]
           end
         end
@@ -771,13 +800,17 @@ module MB
         # The nodes of +list+ that are in a voice of a synth or a drum kit
         # ({ node => true }), without those that several voices read (`cut =
         # knob(:cut) * 2` written before the synth): they are no voice's own.
-        def in_voices(list)
+        # The lanes of the Synths +built+ are as they were just prepared, so
+        # their lists are at hand (Synth#lane_graphs).
+        def in_voices(list, built: nil)
           found = {}.compare_by_identity
           shared = {}.compare_by_identity
           list.each do |n|
             case n
             when MB::Sound::Synth
-              graph_nodes(n.lane_output_nodes.flatten).each { |x| found[x] = true } # (as they are now, cables and all)
+              if built&.any? { |s| s.equal?(n) } then n.lane_graphs.each { |g| g.each { |x| found[x] = true } }
+              else graph_nodes(n.lane_output_nodes.flatten).each { |x| found[x] = true } # (as they are now, cables and all)
+              end
               shared.merge!(between_voices(n))
             when MB::Sound::Drums::Voice then GraphNode.graph(n).each { |x| found[x] = true }
             end
@@ -976,11 +1009,14 @@ module MB
           # (an undo waiting for its bar counts too, of this very knob:
           # `undo` and two lines in one bar played the last with the undone
           # sound's envelope, review 3)
-          c = @render_lock.synchronize { @changes.reverse_each.find { |x| number_change?(x) && x.knob.equal?(k) } }
+          c = waiting_turn_of(k)
           return nil if undo && c&.kind != :restore
           l = c&.sound
           l && !l.value.nil? ? [l.value, c.time, l.spec] : nil
         end
+
+        # The last change of knob +k+ that waits to land, or nil.
+        def waiting_turn_of(k) = @render_lock.synchronize { @changes.reverse_each.find { |x| number_change?(x) && x.knob.equal?(k) } }
 
         # From here to #stop_ahead (a track's new patch: its check, its
         # build, its command) the kinds and ranges it gives the knobs named

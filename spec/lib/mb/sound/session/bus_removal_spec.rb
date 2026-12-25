@@ -231,9 +231,10 @@ RSpec.describe(MB::Sound::Session::BusRemoval, :aggregate_failures) do
     line { bus(:echo, to: :master); bus(:verb) { |x| x * bus(:echo) } }
     run(1600)
     expect { line { unbus :echo } }.to output(/unbus :echo: :verb reads it .*silence/).to_stderr
-    expect { line { unbus :ecko } }.to raise_error(ArgumentError, /unbus: no bus :ecko \(buses: :verb\)/)
+    expect { line { unbus :ecko } }.to raise_error(ArgumentError, /unbus: nothing is named :ecko/)
     expect { line { bus :verb, nil } }.to raise_error(ArgumentError, /unbus :verb takes the bus out/)
-    expect { line { untrack :verb } }.to raise_error(ArgumentError, /it is a bus: unbus :verb/)
+    line { untrack :verb } # (takes a bus out too: names_spec)
+    expect(s.bus?(:verb)).to eq(false)
   end
 
   it 'is gone from the saved set, a track, a mute, and a send with it' do

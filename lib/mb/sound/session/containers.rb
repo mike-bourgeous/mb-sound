@@ -153,7 +153,7 @@ module MB
           @lane_keys = ObjectSpace::WeakKeyMap.new
           @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted; live knobs M4 wires member cables into their lanes)
           @seen = nil
-          @last_seen = []
+          @last_seen = Set.new
           @voiced = nil # (the knobs the voices of the build read, or what is after them: #voiced?)
           @shared_builds = nil
           @sharing = nil # (#voices_share?)
@@ -392,7 +392,7 @@ module MB
         # they are part of the sound that a check which plays has built
         # (PatchCheck#check_build).
         def insert_built!(graph)
-          @lock.synchronize { @seen = (@last_seen || []).dup }
+          @lock.synchronize { @seen = (@last_seen || Set.new).dup }
           panel_scan
           @lock.synchronize {
             @last_seen = @seen if @seen
@@ -497,7 +497,7 @@ module MB
           prior = sound_state
           @lock.synchronize {
             @prior = prior
-            @seen = []
+            @seen = Set.new
             @new_copies = {}
             @voiced = nil
             @overrides = {}
@@ -747,7 +747,8 @@ module MB
         def adopt_all(graph, waiting)
           roots = graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)
           roots = roots.select { |r| r.respond_to?(:sample) }
-          order = roots.empty? ? [] : Container.walk(roots)
+          known = {}.compare_by_identity
+          order = roots.empty? ? [] : Container.walk(roots, known)
           synths = order.grep(MB::Sound::Synth)
           @kit ||= order.any? { |n| n.is_a?(MB::Sound::Drums::Kit) } # (its voices build as they play: #list_unplaced!)
           unless @inner || overriding?
@@ -761,8 +762,8 @@ module MB
           here = synths.each_with_object({}.compare_by_identity) { |s, h| h[s] = true }
           mine = waiting.select { |s| here.key?(s) }
           mine = waiting if (hidden = mine.empty?)
-          mine.each(&:release_lanes)
-          lanes = VoiceLanes.new(self, mine)
+          mine.each { |s| known.clear if s.release_lanes }
+          lanes = VoiceLanes.new(self, mine, known)
           inside = lanes.nodes
           # (a Synth built outside a container, a console player's: its
           # lanes stay as they are; changing a built Synth's lanes under its
@@ -788,7 +789,7 @@ module MB
             note_copies(keys, chain, lanes.synths.empty? ? routes : nil) if @inner
             adopt_keyed(keys, replan: true, order: chain)
           end
-          wire_shared_cables(order)
+          wire_shared_cables(order, built: lanes.synths)
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
           self
@@ -931,9 +932,10 @@ module MB
 
         # The same for what reads a knob after the voices, or in a sound
         # without a synth: +nodes+ are the graph's, those in voices among them
-        # or not.
-        def wire_shared_cables(nodes, only: nil, all: nodes)
-          inside = @session.in_voices(all)
+        # or not.  +built+ lists Synths whose lanes were just prepared.
+        def wire_shared_cables(nodes, only: nil, all: nodes, built: nil)
+          inside = @session.in_voices(all, built: built)
+          finder = GraphNode::Knob::SharedPlace.finder(all, inside)
           places = {}.compare_by_identity
           # (the level of a filter's plain input is a strip of its own)
           strips = nodes.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
@@ -943,7 +945,7 @@ module MB
             next if r.is_a?(GraphNode::Knob::Reader) && r.by_name? && r.knob.sound
 
             wire_place(node, at, v, only) {
-              place = places.fetch(node) { places[node] = GraphNode::Knob::SharedPlace.at(node, all, inside) }
+              place = places.fetch(node) { places[node] = finder.at(node) }
               place && [place.stream, place.rate, place]
             }
           end
@@ -1022,9 +1024,14 @@ module MB
 
         # The nodes of +roots+' graphs in build order (inputs before the
         # nodes reading them), Tees passed through.
-        def self.walk(roots)
+        #
+        # +known+ keeps each node's sources for other walks of the same graph
+        # (GraphNode.graph_with_sources): a sound's voices are walked with it,
+        # then each alone.  Nothing may change the graph between.
+        def self.walk(roots, known = {}.compare_by_identity)
           seen = {}.compare_by_identity
-          roots.each { |r| r.graph(include_tees: true).reverse_each { |n| seen[n] = true } }
+          same = known[:numbers] ||= {}
+          roots.each { |r| GraphNode.graph_with_sources(r, true, same: same, known: known)[0].reverse_each { |n| seen[n] = true } }
           seen.keys
         end
 
@@ -1330,7 +1337,13 @@ module MB
         # frequency worked out from it: turning tune did nothing, the cell
         # holding its first number); a turned one keeps its value, with the
         # new number to go back to.  Returns a Rerun, to land with the graph.
-        def rebuilt!
+        #
+        # +shift+ (a bind): a number the code worked out is a sum's base from
+        # here on (a snare's cutoff, once its tone is a knob: 0, and the knob's
+        # part added), so a turned one moves with what the code writes, and
+        # what is heard stays.  One that moves by itself (a link, an LFO, a
+        # ramp under way) is left to what moves it, which a turn would end.
+        def rebuilt!(shift: false)
           turns = []
           entries.each_value do |e|
             k = e.knob
@@ -1339,11 +1352,14 @@ module MB
             new = c.next_written
             now = sound_value(k)
             still = c.literal? && same?(now, c.written) && same?(c.defined, c.written)
+            to = new
+            shifts = shift && !still && c.literal? && !k.moving? && [now, c.written, new].all?(Numeric)
+            to = now - c.written + new if shifts
             c.written = c.defined = new
             c.next_written = nil
-            next unless still && new.is_a?(Numeric) && !same?(now, new)
-            fit!(k, new)
-            turns << [k, new]
+            next unless (still || shifts) && to.is_a?(Numeric) && !same?(now, to)
+            fit!(k, to)
+            turns << [k, to]
           end
           Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
         end
@@ -1621,6 +1637,7 @@ module MB
               path = "#{key}/#{d.name}"
               if shared
                 value = node.value_of_declared(d)
+                next shared.forget(path) if value.nil? # (not set: nothing to adopt)
                 next if shared_cell?(shared, node, d, path, value, split)
               end
               d.option? ? adopt_option(node, d, path, kind, split) : adopt_param(node, d, path, kind, done, replan, split)
@@ -1631,7 +1648,7 @@ module MB
               @lock.synchronize { node.offs.each { |n, why| @offs[Container.normal("#{key}/#{n}").to_sym] = why } }
               next
             end
-            adopt_strip(node, key, kind, done, replan, split)
+            adopt_strip(node, key, kind, done, replan, split, shared: shared)
           end
           keys.each do |node, key|
             # (a sum feeding no declared parameter or input, a voice's mix
@@ -1639,7 +1656,7 @@ module MB
             # :"lead/mix/saw.level"; his answer, every wire into a sum has
             # a level, live knobs M3b)
             next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
-            adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true)
+            adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true, shared: shared)
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
@@ -1659,8 +1676,10 @@ module MB
         # wrote the same +value+ here: what #adopt_param and #adopt_option
         # would do, without finding it all again.
         def shared_cell?(shared, node, d, path, value, split)
-          k, was, entry, length = shared.cell(d, path)
+          k, was, entry, length, said = shared.cell(d, path)
           return false if k.nil? || !value.eql?(was) || split[node]&.include?(d.name)
+          # (a voice of another mode has other choices, or another range)
+          return false if d.per_node? && !GraphNode::Declared::Declaration.alike?(d.said_for(node), said)
           node.attach_declared(d, k, length: length)
           @lock.synchronize { entry.note_node(node, d.name) }
           true
@@ -1673,11 +1692,11 @@ module MB
         # leaves the entry its number.
         def share_cell(shared, node, d, path, value)
           shared.forget(path)
-          return if d.per_node? || !(d.option? ? !value.nil? : value.is_a?(Numeric))
+          return unless d.option? ? !value.nil? : value.is_a?(Numeric)
           k = node.attached_cell(d.name) or return
           entry = @lock.synchronize { @entries[Container.normal(path).to_sym] }
           return unless entry&.knob.equal?(k)
-          shared.add(d, path, [k, value, entry, !d.option? && spec_of(k).param&.type == :duration])
+          shared.add(d, path, [k, value, entry, !d.option? && spec_of(k).param&.type == :duration, d.said_for(node)])
         end
 
         # An option of +node+ at +path+: a cell stepping through its choices
@@ -1982,7 +2001,9 @@ module MB
         # value (#slot_node), so the arithmetic plays its float steps.  With
         # +input:+, the strip's levels feed an audio input: each wire is a
         # level (`lp4/input/saw.level`) and no knob is made.
-        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false, leaf: input ? 'level' : 'amount')
+        #
+        # +shared+ (a SharedLane) has what an earlier voice's levels there got.
+        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false, leaf: input ? 'level' : 'amount', shared: nil)
           consts = []
           terms = []
           affine_walk(root, 1.0, consts, terms, done, within: within(path))
@@ -2044,6 +2065,8 @@ module MB
 
             amt = v * f
             around = gains[[n, nm]]
+            shares = shared && !around
+            next if shares && shared_slot?(shared, [n, nm, f], ap, amt)
             ap_param = input || around ? Container.level_param(amt, most: around ? around + [1.0 - gains.values.sum, 0.0].max / gains.length : 2.0) : Container.span_param(param, amt)
             o = take_override(ap, late: ->(x) { cell(ap, ap_param, with_number(ap, x), kind, base: amt) })
             ak = cell(ap, ap_param, o.nil? ? amt : with_number(ap, o), kind, base: o.nil? ? nil : amt)
@@ -2051,7 +2074,19 @@ module MB
             loop_gain!(ak, ap_param) if around
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
+            shared.add(nm, ap, [ak, amt, @lock.synchronize { @entries[Container.normal(ap).to_sym] }]) if shares
           end
+        end
+
+        # #shared_cell? for slot +s+ ([node, param, factor]) of written
+        # arithmetic, whose cell at +path+ stands for +amount+.  (By the
+        # param's name: a sum declares its levels itself.)
+        def shared_slot?(shared, s, path, amount)
+          k, was, entry = shared.cell(s[1], path)
+          return false if k.nil? || !amount.eql?(was)
+          attach_slot(s, k, amount)
+          @lock.synchronize { entry.note_node(s[0], s[1]) }
+          true
         end
 
         # Keeps level +k+ on a feedback loop within +param+'s range: past 1
@@ -2091,12 +2126,12 @@ module MB
           when GraphNode::Strip
             consts << [n, :offset, f, true] if n.offset? && slot_number?(n, :offset)
             n.wires.each_with_index do |w, i|
-              lv = slot_value(n, :"level[#{i}]")
+              lv = slot_value(n, GraphNode::Strip.level_name(i))
               src = GraphNode.climb_tee_tree(w)
               if Container.affine?(src, within) && !src.named? && lv.is_a?(Numeric) && lv != 0
                 affine_walk(src, f * lv, consts, terms, done, depth + 1, within: within)
               else
-                terms << [src, n, :"level[#{i}]", f]
+                terms << [src, n, GraphNode::Strip.level_name(i), f]
               end
             end
           when GraphNode::MapNode
@@ -2224,7 +2259,7 @@ module MB
         # parameter (a Strip) gives each wire a level cell,
         # <key>/<input>/<wire>.level (:"lead/lp4/input/saw.level"), at 1
         # where the code wrote none (printing nothing while at 1).
-        def adopt_strip(node, key, kind, done, replan, split)
+        def adopt_strip(node, key, kind, done, replan, split, shared: nil)
           # (a lone wire into lp4's input: a strip of one, so it has a level
           # too; his answer, live knobs M3b)
           node.input_strip! if @inner && node.respond_to?(:input_strip!) && !affine_root(node.sources[:input], "#{key}/input")
@@ -2236,7 +2271,7 @@ module MB
             next if done.key?(a)
             # (into a parameter, declared or not, an amount, so its name
             # stays when the class declares it)
-            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true, leaf: Routes.audio?(input) ? 'level' : 'amount')
+            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true, leaf: Routes.audio?(input) ? 'level' : 'amount', shared: shared)
           end
         end
 
@@ -2313,7 +2348,7 @@ module MB
             e.knob = knob
             e.kind = kind
             e.note_node(node, at)
-            @seen << path if @seen && !@seen.include?(path)
+            @seen&.add(path)
           }
           panel_cell(knob) if panel && knob
           time_curve(knob) if panel && knob && d&.role == :time
@@ -2520,6 +2555,8 @@ module MB
         # +late+ (called with the value) places one given as an ending of
         # it, once the build is over and every route is known (#end_build).
         def take_override(path, put_back: nil, late: nil)
+          return nil if @lock.synchronize { @overrides.empty? }
+
           key = Container.normal(path).to_s
           was = old_path(key)
           @lock.synchronize {

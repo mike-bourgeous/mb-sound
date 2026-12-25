@@ -86,6 +86,7 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       MB::Sound::Session.with_context(session: s) do
         expect { MB::Sound.bg(:x, (clip * 2).synth { |v| v.hz.sine * v.gate }) }.not_to output.to_stderr # (a graph: no clip given)
+        MB::Sound.track(:y) { |c| c.synth { |v| v.hz.sine * v.gate } }
         expect { MB::Sound.bg(:y, clip * 2) }.to output(/plays 2 times and stops/).to_stderr
       end
     ensure

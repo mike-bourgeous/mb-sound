@@ -48,6 +48,7 @@ module FormatWords
     'lib/mb/sound/library/bench/materials.rb: acid' => 'an acid bass material (TB-303)',
     'lib/mb/sound/library/file_loader.rb: acid_env' => 'the TB-303 accent envelope (its rule in older library files)',
     'lib/mb/sound/library/former.rb: acid' => 'the acid bass patch (TB-303) as it was',
+    'lib/mb/sound/library/former.rb: acid_env' => 'its accent envelope (TB-303) as it was',
     'lib/mb/sound/library/generators/generative_steer.rb: acid' => 'acid line generators (TB-303)',
     'lib/mb/sound/library/generators/generative_steer.rb: acid_rhythm' => 'acid line generators (TB-303)',
     'lib/mb/sound/library/source.rb: acid' => 'the clip that shows the acid bass: its slides and accents (TB-303)',

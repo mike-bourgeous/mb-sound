@@ -488,7 +488,8 @@ module MB
       end
 
       # Takes down the plans of lanes read before their container took them
-      # (#prepare_lanes), so the lanes' numbers can become cells.
+      # (#prepare_lanes), so the lanes' numbers can become cells.  True if there
+      # were any.
       def release_lanes
         return unless @planned
 
@@ -498,6 +499,7 @@ module MB
         @voice_list.each(&:release)
         @lane_groups = @shared_inputs = nil
         @lanes_holding = nil # (found from the lanes' graphs)
+        true
       end
 
       # Notes Tee branches +made+ (a WeakMap, Tee.collect_branches) as made

@@ -134,6 +134,8 @@ module MB
           @line_root = nil
           @stands_for = nil
           @lands_at = nil # (see #lands)
+          @past = nil # (see #past)
+          @played_from = nil # (where on the timeline what plays began: a start, a seek, a swap)
           @choke_swap = nil # (see #ring_out)
           @carried_sounding = nil
           @content_from = nil # (see #chase_at_position)
@@ -684,6 +686,7 @@ module MB
           s = old.instance_variable_get(:@carried_sounding) || old.instance_variable_get(:@sounding)
           @carried_sounding = s ? s.dup : {}
           @carried_moved = old.instance_variable_get(:@carried_moved)
+          @played_from = old.instance_variable_get(:@played_from)
           # (and the key moves of those notes, for their note-offs)
           chains = old.instance_variable_get(:@key_chains)
           @key_chains = chains&.transform_values(&:dup)
@@ -725,6 +728,52 @@ module MB
           @carried_early = false
         end
         private :shifted
+
+        # What this source would have sent before stream time +time+, where a
+        # rebuild lands: the notes in progress and those of the last +seconds+
+        # (Stream#take_over).  Its first read goes on from there; who reads it
+        # sees to the notes that sound.
+        def past(time, seconds)
+          @past ||= begin
+            @carried_moved = false
+            @key_chains = nil
+            events = @ring_clip ? [] : past_events(time, seconds)
+            sounding = events.each_with_object({}) { |e, by|
+              key = [e.channel, e.note]
+              n = (by[key] || 0) + (e.note_on? ? 1 : -1)
+              n > 0 ? by[key] = n : by.delete(key)
+            }
+            @carried_sounding = sounding.dup
+            @port ? @port.past(events, sounding, time) : events
+          end
+        end
+
+        # (see #past)
+        def past_events(time, seconds)
+          wnps = clip_wnps
+          pos = clip_position
+          at = ->(x) { time - Sequence::TempoMap.seconds_for(pos - x, wnps) }
+          fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
+          keyed = @follow_key && clip_written_key
+          on = ->(e, x) {
+            note = keyed ? key_note_on(e.value, @clock ? key_position_now : x + @origin) : e.value
+            Event.note_on(note, e.velocity, channel: @channel, time: at.(x), pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(e.length))
+          }
+          # (a note that began before a start, a seek, or a swap never played)
+          first = @clock || @played_from.nil? ? nil : @played_from - @origin
+          held = ->(x) { @clip.sounding_at(x, fills: fills).select { |_, _, s| first.nil? || s >= first }.sort_by { |_, _, s| s }.map { |e, _, s| on.(e, s) } }
+          return steering(time, pos, nil) { held.(pos) } if @clip.steered?
+
+          from = [pos - Sequence::TempoMap.whole_notes_for(Rational(seconds), wnps), first || 0, 0].max
+          return held.(pos) unless from < pos
+
+          list = held.(from)
+          @clip.edges(from, pos, fills: fills).each { |x, type, e, _|
+            list << (type == :on ? on.(e, x) : Event.note_off(key_note_off(e.value), channel: @channel, time: at.(x)))
+          }
+          list
+        end
+        private :past_events
 
         # Starts with the clip source +old+, which sleeps, would play next
         # (a rebuild of a muted player carries nothing else: Session#add_now).
@@ -771,7 +820,7 @@ module MB
           end
           super(events)
         end
-        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :lands, :stands_for, :line_root
+        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :past, :lands, :stands_for, :line_root
 
         def seek_to(time)
           set_clip_position(transport.whole_notes_of(time))
@@ -798,6 +847,7 @@ module MB
               @clock = nil
               @clock_anchor = nil
               @origin = here ? clip_origin(@clip, @swap_anchor, time) : c
+              @played_from = time if here
               @content_from = nil
               set_clip_position(time - @origin)
               return jumped
@@ -806,6 +856,7 @@ module MB
 
           # A new launch (rather than a seek of the same graph) forgets the
           # anchor of an earlier swap
+          @played_from = time
           fresh = @graph_origin != origin
           @swap_anchor = nil if fresh
           @port&.restart if fresh && c.nil? # (a stopped synth comes back without the keys it had)
@@ -1010,6 +1061,7 @@ module MB
           @key_chains&.each_value(&:clear) # (the swap's Jump ends every note)
           note_param_nodes(clip)
           @swap_anchor = clip.launch_aligned? ? swap_time : nil
+          @played_from = swap_time
           if clip.clocking
             @content_from = nil
             clock_rf = @clock ? clock_rf_of(split) : nil

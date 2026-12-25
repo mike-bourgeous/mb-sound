@@ -253,8 +253,11 @@ module MB
           fresh_limits!
           scope = Scope.new
           result = nil
-          GraphNode::Mixer.with_ring(@old_ring ? :first : GraphNode::Mixer.ring_mode) {
-            body.each { |s| result = eval_node(s, scope) }
+          # (every branch made is made here: Internal.one_trace)
+          Internal.one_trace {
+            GraphNode::Mixer.with_ring(@old_ring ? :first : GraphNode::Mixer.ring_mode) {
+              body.each { |s| result = eval_node(s, scope) }
+            }
           }
           unless GraphNode::Recipe.graph_object?(result) || result.is_a?(MB::Sound::Synth) || graph_array?(result)
             raise error(body.last, "the document's last line must be a graph (got #{describe(result)})")
@@ -468,7 +471,9 @@ module MB
             # before the filter, on a track for every later build too:
             # Arrangement#take_drive_mode)
             run = @old_drive ? -> { Filter::FourPole.with_drive_mode(:input, &load) } : load
-            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
+            # (and before 49 acid's touching notes are one: said on its track)
+            held = @old_legato ? -> { Library::Former.holding(&run) } : run
+            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &held) : held.call }
             legacy_osc_levels if @legacy_paths
             # (the track line may have given the lines to a sound of its own)
             @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }
@@ -1104,6 +1109,7 @@ module MB
               unless args.length == 1 && args[0].is_a?(Symbol) && kwargs.keys.all?(String)
                 raise error(node, 'snap in a set document takes a name and knobs with their values (snap :dark, "pad/cutoff" => 400.hz)')
               end
+              kwargs = kwargs.to_h { |k, v| [k, v == true && Loader.old_legato_path?(k) ? :touching : v] } if @old_legato
               in_order {
                 gone = @session.load_snap(args[0], kwargs)
                 unless gone.empty?
@@ -1324,7 +1330,7 @@ module MB
             scope = Scope.new(outer)
             names.each_with_index { |n, i| scope.vars[n] = args[i] }
             scope.vars[rest] = args[count..] || [] if rest
-            loader.run_scene(body, scope)
+            Session.with_context_fields(old_names: true) { loader.run_scene(body, scope) }
           end
           arity = rest ? -(count + 1) : count
           params = names.map { |n| [:opt, n] }

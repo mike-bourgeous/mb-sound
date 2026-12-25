@@ -206,6 +206,8 @@ module MB
         # +args+ and +kwargs+ (see the module description); +name+, the
         # method, is for the error message.
         def self.channel_count(receiver, args, kwargs, name = nil)
+          return 1 if receiver.channel_count == 1 && args.none? { |v| wide?(v) } && kwargs.none? { |_, v| wide?(v) }
+
           sizes = [receiver.channel_count] + (args + kwargs.values).filter_map { |v| size_of(v) }
           counts = sizes.uniq - [1]
           raise ArgumentError, mismatch_message(counts, receiver, args, kwargs, name) if counts.length > 1
@@ -216,6 +218,11 @@ module MB
           end
           count
         end
+
+        # True if argument +value+ has a say in the channel count (nearly every
+        # call a sound builds has only numbers and nodes of one channel).
+        def self.wide?(value) = value.is_a?(ChannelSpread) || (size_of(value) || 1) != 1
+        private_class_method :wide?
 
         # Arithmetic operators, whose sides the mismatch message names.
         OPERATORS = %i[+ - * / ** % <=> == != < > <= >=].freeze

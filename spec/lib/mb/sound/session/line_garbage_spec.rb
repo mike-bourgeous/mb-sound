@@ -210,6 +210,53 @@ RSpec.describe('What a typed line builds', :aggregate_failures) do
     s&.close
   end
 
+  # (its review: the voices after the first took the first one's cell for any
+  # setting of the same number, whatever choices or range theirs had; a turn
+  # then reached the voices whose list the first one's was)
+  it "gives voices of another mode the choices and range of their own, as each voice's own look-up did" do
+    s = new_session
+    within(s) {
+      MB::Sound.track(:x, clip(MB::Sound::C3)) { |c|
+        c.synth(voices: 4) { |v, i|
+          sig = v.hz.saw.lp4(800, resonance: 0.4, drive: 2, **(i == 0 ? {} : { mode: :diode }))
+          sig.filter_bank([500, 1500], type: :bandpass, width: i == 0 ? 2.0 : 2.hz)
+        }
+      }
+      MB::Sound.bg(:x)
+      4.times { s.process_buffer }
+      MB::Sound.turn(:'x/lp4/drive_mode', :feedback)
+    }
+    400.times { s.process_buffer }
+    filters = s.arrangement.instance_variable_get(:@built)[:x].lane_graphs.flat_map { |g| g.grep(MB::Sound::GraphNode::FourPole) }
+    modes = filters.group_by { |f| f.drive_modes.include?(:stages) }.transform_values { |l| l.map { |f| f.declared_value(:drive_mode) }.uniq }
+    # (the last voice built says which list the knob has: the diode's)
+    expect(modes).to eq(true => [:output], false => [:feedback])
+    width = s.knobs.find { |n, _| n.to_s.end_with?('width') }&.last
+    expect(width.spec.range.end.to_f).to eq(10_000)
+  ensure
+    s&.close
+  end
+
+  # The three biggest kinds of build (build-cost-1, 2026-12-25; a tenth over
+  # what they made then): many plain nodes, many sums, many resonators.
+  # Before it they made 1,443,000, 817,000, and 261,000 objects.  A cause that
+  # comes back shows here: a walk for each voice, a list for each number.
+  it 'makes no more objects for a big sound than it did' do
+    limits = { overtone_dance: 1_045_000, felt_piano: 628_000, steel_pan: 225_000 }
+    made = %i[acid overtone_dance felt_piano steel_pan].to_h { |name| # (the first fills the library's tables)
+      s = new_session
+      within(s) { MB::Sound.track(:x, clip(MB::Sound::C3), MB::Sound::L.inst.init); MB::Sound.bg(:x) }
+      4.times { s.process_buffer }
+      was = GC.stat(:total_allocated_objects)
+      within(s) { MB::Sound.track(:x, MB::Sound::L.inst.public_send(name)) }
+      now = GC.stat(:total_allocated_objects)
+      s.close
+      [name, now - was]
+    }
+    puts made if ENV['LINE_COUNTS']
+    limits.each { |name, limit| expect(made[name]).to be < limit, "#{name} made #{made[name]} objects, over #{limit}" }
+  end
+
   it 'builds an instrument once for an effect, also after its clip was swapped' do
     s = new_session
     within(s) do

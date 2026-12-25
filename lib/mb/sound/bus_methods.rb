@@ -109,12 +109,14 @@ module MB
       # Takes bus +name+ out: its sound fades over 5 ms, what feeds it goes with
       # it (a track whose main out it was plays where the bus went), and its
       # name is free again.  One undo step, which brings it all back.  `mute
-      # :echo` silences a bus that stays.
+      # :echo` silences a bus that stays.  A track or player of that name goes
+      # as #untrack takes it.
       #
       #     unbus :echo
       #     undo               # it's back, with its sends
       def unbus(name)
-        session_command(name, label: "unbus #{name.inspect}", kind: :unbus) { |s, time| s.unbus(name, start_time: time) }
+        name = player_name(name)
+        session_command(name, label: "unbus #{name.inspect}", kind: :unbus) { |s, time| s.arrangement.untrack(name, word: 'unbus', start_time: time) }
       end
 
       # The routing of every player name: name => { to:, send: { bus =>

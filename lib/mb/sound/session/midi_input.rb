@@ -851,6 +851,7 @@ module MB
           def initialize(hub)
             @hub = hub
             @last_id = hub.span_id
+            @history = nil # (see #history)
             @pending = []
             @down = {} # (the items given to the graph and not let go: .item)
             @node_type_name = 'MIDI Input'
@@ -874,6 +875,27 @@ module MB
 
           def closed?
             @hub.closed?
+          end
+
+          # Goes on for +old+, which read the same input: its keys down end here.
+          def go_on_for(old)
+            return if old.equal?(self)
+            @down = old.instance_variable_get(:@down).dup
+            @sounding = old.instance_variable_get(:@sounding)&.dup
+            shift = position - old.position
+            @history = old.history.map { |k, list| [k, list.map { |e| e.at(e.time + shift) }] }.to_h
+          end
+
+          # What is down, as it came: { [channel, note] => [its note-on, and its
+          # note-off if a pedal may still hold it] }, and the pedals'
+          # { [channel, :pedal, cc] => [event] }.
+          def history = (@history ||= {})
+
+          # The keys and pedals that are down, as they came before stream time
+          # +time+ (MIDI::ClipSource#past).
+          def past(time, _seconds)
+            late = position - time # (a stream that starts behind the input)
+            history.each_value.to_a.flatten.sort_by.with_index { |e, i| [e.time, i] }.map { |e| e.at(e.time - late) }
           end
 
           # The source of the input being read (e.g. a MIDI::LiveSource),
@@ -927,8 +949,26 @@ module MB
             @pending.unshift(*gone.map { |k| Tap.ending(k).at(from) })
           end
 
+          # Keeps #history in step with event +e+.
+          def remember(e)
+            ch = e.channel
+            case e.type
+            when :note_on then history[[ch, e.note]] = [e]
+            when :note_off
+              list = history[[ch, e.note]] or return
+              history.key?([ch, :pedal, 64]) || history.key?([ch, :pedal, 66]) ? history[[ch, e.note]] = [list[0], e] : history.delete([ch, e.note])
+            when :cc
+              return history.delete_if { |k, _| k[0] == ch && k[1] != :pedal } if e.note == 120 || e.note == 123
+              return unless PEDALS.include?(e.note)
+              return history[[ch, :pedal, e.note]] ||= [e] if e.raw.to_i >= 64
+              history.delete([ch, :pedal, e.note])
+              history.delete_if { |k, list| k[0] == ch && list.length > 1 } unless history.key?([ch, :pedal, 64]) || history.key?([ch, :pedal, 66])
+            end
+          end
+
           def note_down
             @pending.each { |e|
+              remember(e)
               k = Tap.item(e) or next
               if k == :notes_off then @down.delete_if { |i, _| i < PEDAL_ITEMS && (i >> 7) == (e.channel.to_i & 15) }
               elsif Tap.ends?(e) then @down.delete(k)

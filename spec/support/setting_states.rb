@@ -103,6 +103,65 @@ module SettingStates
   # One note and its rest in blocks (a quarter note at 120).
   LOOP = 30
 
+  # What the setting at +path+ is made of in session +s+ now: its number, whether
+  # its knob rests (plans read the number in C, and the Session passes it by),
+  # the cables that move it, one that fades out too, and the nodes of the track
+  # that plays.  At rest it is what it was before anything touched it.
+  def self.path_at_rest(s, path)
+    k = s.knob_named(:"x/#{path}")
+    input = s.send(:playing_graphs).each_slice(2).find { |name, _| name == :x }[1]
+    graph = s.send(:graph_nodes, input.nodes) # (the voices' too)
+    readers = graph.select { |n| n.instance_of?(MB::Sound::GraphNode::Knob::Reader) && n.knob.equal?(k) }.map { |r| [r.plan_param_state&.to_a, r.follow, r.reads_ahead?] }.uniq
+    { number: k.value, rests: k.resting?, state: k.plan_param_state.to_a, cables: k.moving_cables.map(&:name), readers: readers, nodes: graph.map { |n| n.class.name }.tally }
+  end
+
+  # Settings whose path a notes' cable changes for good, though nothing is heard
+  # (open bugs, older than the cables' fades): once one is mended, its example
+  # says so.
+  NOTE_CABLE_LEAVES = {
+    %r{/segment\[\d+\]/curve\z} => 'each cable leaves a Tee more between the curve and its knob',
+    %r{\Adelay/lp4/} => "in the insert of a delay after the voices the reader from before the cable is read on, so its knob never rests",
+  }.freeze
+
+  # Why a notes' cable on the setting at +path+ of example +e+ leaves something
+  # (NOTE_CABLE_LEAVES), or nil.
+  def self.note_cable_leaves(e, path)
+    return nil if path.start_with?('delay/') && !e.after
+    NOTE_CABLE_LEAVES.find { |name, _| name.match?(path) }&.last
+  end
+
+  # Settings where a notes' cable has the plan start over, and says so: what it
+  # put in is read from outside the region it went into (an open bug, older than
+  # the cables' fades; the sound is right).
+  NOTE_CABLE_WARNS = %w[bass808/decay bass808/release tremolo/mix].freeze
+
+  # True if a notes' cable on the setting at +path+ of example +e+ says so
+  # (a tremolo only in a voice, not after them).
+  def self.note_cable_warns?(e, path) = NOTE_CABLE_WARNS.include?(path) && !e.after
+
+  # The path of the setting at +path+ before a cable of the notes' (:velocity)
+  # and once it is off again, in +code+; nil where none can enter.
+  def self.note_cable_paths(code, path)
+    paths = []
+    name = :"x/#{path}"
+    wired = true
+    play(code, [
+      [LOOP, nil],
+      [10, ->(s) {
+        paths << path_at_rest(s, path)
+        begin
+          MB::Sound.wire(name, :velocity, 0.1)
+        rescue ArgumentError
+          wired = false
+        end
+      }],
+      # (off as a note plays; 0.1 s in the voices and the plans' rebuilds after)
+      [LOOP, ->(_) { MB::Sound.unwire(:"#{name}/velocity") if wired }],
+      [1, ->(s) { paths << path_at_rest(s, path) }],
+    ])
+    paths if wired
+  end
+
   # The steps for the cell at +path+, turned to +to+ and back to +from+
   # (Hash of step => [blocks, action]); +code+ runs again in the middle.
   def self.history(code, path, from, to, choices:)
@@ -116,10 +175,16 @@ module SettingStates
       list[:cable] = [LOOP, ->(_) { MB::Sound.wire(name, 3.hz.lfo.at(0.4..1), ((to - from) / 2.0).then { |a| a == 0 ? 0.1 : a }) }]
       list[:unwired] = [LOOP, ->(_) { MB::Sound.unwire(:"#{name}/lfo") }]
     end
-    list[:rebuilt] = [LOOP, ->(s) { s.turn(name, from, smooth: 0); MB::Sound.track(:x, RIFF.call, &code) }]
+    # (until the bar where the line typed again lands, 120 blocks a bar, so that
+    # :asleep hears what it built: a choice has two steps less before it.  And by
+    # then a voice that slept has played out what it had, as a ring from before
+    # the turn: a tenth of it is left a note.)
+    list[:rebuilt] = [(choices ? 1 : 3) * LOOP, ->(s) { s.turn(name, from, smooth: 0); MB::Sound.track(:x, RIFF.call, &code) }]
     # (20 blocks in, the note is over and its voice asleep)
     list[:asleep] = [LOOP - 10, nil]
-    list[:woken] = [10 + LOOP, ->(s) { s.turn(name, to) }]
+    # (and the note after the next: inside .oversample a sample's start, turned
+    # as its voice sleeps, waits for that one)
+    list[:woken] = [10 + 2 * LOOP, ->(s) { s.turn(name, to) }]
     list
   end
 end

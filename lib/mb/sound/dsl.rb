@@ -9,7 +9,7 @@ module MB
     #     bpm 124
     #     bass = seq(A1, R, A1, C2, R, E2, D2, R).n8.repeat(4)
     #     bg :bass, bass.synth(voices: 1) { |v| v.hz.saw.lp4(v.cutoff(900)) * v.amp_env }.at(-6.db)
-    #     bg :hat, grid(16, 'x.x.x.x.x.x.x.xx').repeat(4)
+    #     bg :hat, tr909(grid(16, hat: 'x.x.x.x.x.x.x.xx').loop).at(-12.db).until(4.bars)
     #
     # (`ruby song.rb` plays it and ends after the four bars ring out.)
     #

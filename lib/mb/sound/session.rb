@@ -509,6 +509,9 @@ module MB
 
         @players = {}
         @stopped = {}
+        @let_go = {} # (name => the LetGo that took it out; see #let_go)
+        @questions_names = nil # (#questions_names?)
+        @one_synth = @hands_win = nil # (Arrangement::OneSynth)
         @failed_players = {} # (name => the error a player of that name stopped with; see #player_failed)
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
@@ -563,6 +566,7 @@ module MB
         @input_lock = nil
         @ring = nil
         @drive_mode = nil
+        @old_strikes = false
         @stems = nil
         @master_block = nil
         @master_preset = nil
@@ -681,6 +685,74 @@ module MB
       # before it lands has that line's clips too.
       def waiting_line(name)
         @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && c.kind == :bg && c.graph } }&.line
+      end
+
+      # Whether a clip played on a name nothing has is refused, naming the near
+      # ones, and `untrack` and its kin take out whatever has the name (true);
+      # false in a take from before (Take::Replay without `named: true`), and in
+      # the scene blocks of a loaded set, whose `bg` lines were written knowing
+      # that they play.
+      def questions_names? = @questions_names != false && !Session.context&.old_names
+      attr_writer :questions_names
+
+      # The rules Arrangement::OneSynth plays by (nil: its defaults), here since
+      # `clear_set` puts a new Arrangement in and a take goes on.
+      attr_accessor :one_synth, :hands_win
+
+      # True while a player named +name+ plays, a stop queued for it or not.
+      def playing_now?(name) = @mutex.synchronize { @players.each_value.any? { |p| p.name == name && p.current? } }
+
+      # True if a player has +name+: playing, about to, fading or ringing out, or
+      # stopped.
+      def player_named?(name)
+        playing_after_queue?(name) || @mutex.synchronize { @players.each_value.any? { |p| p.name == name } } || stopped.key?(name)
+      end
+
+      # Cancels what waits to start as +name+, in the running command (undo
+      # issues it again).
+      def cancel_starts(name)
+        @render_lock.synchronize {
+          waiting = @changes.select { |c| c.subject == name && START_KINDS.include?(c.kind) }
+          cancel_changes(*waiting)
+          waiting.each { |c| note_command_cancel(c) }
+        }
+      end
+
+      # Leaves nothing of +name+ for #resume, in the running command: what is
+      # stopped goes, and what plays or fades isn't kept once it ends, until
+      # something starts under the name.
+      def let_go(name)
+        gone = LetGo.new(self, name)
+        gone.restore_undo_state(true)
+        note_undo_extra(gone, false, true)
+      end
+
+      # The undo participant of #let_go.  +player+ is what `resume` could have
+      # brought back, for undo.
+      class LetGo
+        attr_accessor :player
+
+        def initialize(session, name)
+          @session = session
+          @name = name
+          @player = nil
+        end
+
+        def restore_undo_state(gone) = @session.send(:set_let_go, @name, self, gone)
+      end
+
+      # (LetGo's step)
+      private def set_let_go(name, step, gone)
+        @mutex.synchronize {
+          if gone
+            step.player = @stopped.delete(name)
+            @let_go[name] = step
+          else
+            @let_go.delete(name)
+            @stopped[name] = step.player if step.player && !@stopped.key?(name) && @players.each_value.none? { |p| p.name == name }
+            step.player = nil
+          end
+        }
       end
 
       # True if a player named +name+ will be playing once the changes
@@ -934,6 +1006,7 @@ module MB
           time = MB::M.max(time, follows.time) if follows
         end
 
+        look_at_drones(name) if spill && name
         @render_lock.synchronize {
           name = @mutex.synchronize {
             name ||= (1..).find { |i| !names_in_use.include?(i) }
@@ -1053,8 +1126,9 @@ module MB
 
             if playing || (time && !waiting.empty?)
               data = ring ? { ring: true } : { fade: fade }
-              change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring, keys: keys) }
+              stop = change(:stop, n, time, data: data) { |t| remove_now(n, fade: fade, time: t, ring: ring, keys: keys) }
             end
+            land_left(waiting, stop) if time.nil?
 
             playing || !waiting.empty?
           }
@@ -1459,6 +1533,10 @@ module MB
       def drive_mode=(mode)
         @drive_mode = mode.nil? ? nil : Filter::FourPole.drive_mode_value(mode)
       end
+
+      # True while a take from before set format 49 replays: touching notes
+      # don't strike (MIDI::Touching.old?, Library::Former.holds?).
+      attr_accessor :old_strikes
 
       # Stops calling a block given to #add_tap.
       def remove_tap(block)
@@ -2102,6 +2180,7 @@ module MB
             carry.adopts.each { |o, n| n.play_clip_of(o) if n.is_a?(MIDI::ClipSource) }
           elsif spill
             spiller = @players.each_value.find { |p| p.name == name && p.current? && p.heard? && spillable?(p) }
+            fade = declick_bars if spiller.nil? && replacing && (fade.nil? || fade.zero?)
           end
 
           # Hand over from the graph being replaced at the new start time
@@ -2178,9 +2257,19 @@ module MB
       end
 
       # True if player +p+ can spill over (see #add_now): its graph has clip
-      # sources to stop.
+      # sources to stop, and falls silent when they do.  One with a source that
+      # sounds by itself (`c.tone.saw`, with no envelope) would drone on under
+      # the graph in its place for Master::MAX_TAIL_SECONDS, up to 6 dB louder
+      # together: the two crossfade instead.
       def spillable?(p)
-        p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) }
+        p.timeline_nodes.any? { |n| n.is_a?(MIDI::ClipSource) } && !(p.input.respond_to?(:drones?) && p.input.drones?)
+      end
+
+      # Has the graphs playing as +name+ looked at again before a change that may
+      # let them ring out (GraphNodeInput#look_at_drones), on the thread that
+      # makes the change.
+      private def look_at_drones(name)
+        @mutex.synchronize { @players.each_value.select { |p| p.name == name }.map(&:input) }.each { |i| i.look_at_drones if i.respond_to?(:look_at_drones) }
       end
 
       # True if the current player named +name+ has started and can spill
@@ -2294,10 +2383,13 @@ module MB
       # from where it is up to full over +fade+ bars (the resume's fade-in;
       # the declick when nil), on the resume's landing sample.  Its graph
       # never stopped, so clips play on in phase and nothing restarts.
-      # Returns the player, or nil if none is fading.  Called with @mutex
-      # held.
-      private def revive_fading(name, fade)
-        p = fading_player(name) or return nil
+      # Returns the player, or nil if none is fading (or, with +input+, an
+      # undo's, none that plays that graph).  Called with @mutex held.
+      private def revive_fading(name, fade, input: nil)
+        # (with +input+ whatever started since, and stops now: `bg` over the
+        # fade, and both undone)
+        p = input ? @players.each_value.find { |x| x.name == name && x.input.equal?(input) && x.fade_out && !x.current? && !x.handed && !x.ring } : fading_player(name)
+        return nil if p.nil?
         p.stop_at = nil
         p.fade_out = nil
         p.keep = false
@@ -2321,6 +2413,7 @@ module MB
       def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil, container: nil)
         start_player_spies(name, input) # (readers' spies; see Buses)
         @failed_players.delete(name)
+        @let_go.delete(name)
         @next_serial += 1
         @players[@next_serial] = Player.new(
           serial: @next_serial,
@@ -2373,6 +2466,10 @@ module MB
       def keep_stopped(p)
         end_ring(p)
         return unless p.keep
+        if @let_go.key?(p.name)
+          @let_go[p.name]&.player = p
+          return
+        end
         # A player started under the name since supersedes it, as #add_now
         # drops a kept one when it starts one (fix-bufsize-1107: a stop
         # landing inside a span retired its player after the span's start

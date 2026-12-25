@@ -37,16 +37,20 @@ module MB
 
         # Whether a track's clip and keys share its synth (see OneSynth).
         # Set it before the set's first track.
-        attr_writer :one_synth
+        def one_synth=(v)
+          @session.one_synth = v
+        end
 
-        def one_synth? = @one_synth.nil? ? ONE_SYNTH : @one_synth
+        def one_synth? = @session.one_synth.nil? ? ONE_SYNTH : @session.one_synth
 
         # Whether a key on a one-voice sound keeps its clip out until it is up
         # (true), or the last note wins, clip's or key's (false; from the
         # track's next build).
-        attr_writer :hands_win
+        def hands_win=(v)
+          @session.hands_win = v
+        end
 
-        def hands_win? = @hands_win != false
+        def hands_win? = @session.hands_win != false
 
         # The settings a replay changes for its take ([#one_synth?,
         # #hands_win?]), and puts back here: tracks a take from before one
@@ -54,11 +58,11 @@ module MB
         def keys_design = [one_synth?, hands_win?]
 
         def keys_design=((one, hands))
-          @hands_win = hands
+          self.hands_win = hands
           return if one == one_synth?
           left = arms.reject { |_, a| a.wired? }
           disarm(*arms.keys) unless arms.empty?
-          @one_synth = one
+          self.one_synth = one
           left.each { |n, a| arm(n, monitor: a.monitor, input: a.input) }
         end
 
@@ -74,6 +78,53 @@ module MB
           return false unless one_synth? && @session.playing_after_queue?(name)
           return true if @mutex.synchronize { @resting.key?(name) }
           @session.keys_on?(name) && @session.clips_over_by?(name, nil)
+        end
+
+        # The silent clip that resting track +name+, whose clip is +clip+, is
+        # rebuilt for (Arrangement#rebuild_track).
+        def silent_clip(name, clip)
+          @mutex.synchronize { @resting[name] } || Session::Hands.rest_for(clip)
+        end
+
+        # The silent clip to check instrument +entry+ of resting track +name+
+        # with, so that the check's build is the rebuild's (#check_silent);
+        # nil to check with +source+, the clip it plays later: what isn't a
+        # shipped instrument may read anything of that one, and a kit's rows
+        # and a melody aren't built alike.
+        def silent_source(name, source, entry)
+          return nil unless keepable?(entry, nil)
+          rest = silent_clip(name, source)
+          rest.is_a?(Sequence::Kit) == source.is_a?(Sequence::Kit) ? rest : nil
+        end
+
+        # PatchCheck#carry_check's answer for resting track +name+, whose
+        # silent clip is +rest+: the rebuild builds for the clip the playing
+        # build was made for, which a swap may have silenced since.
+        def silent_carry(name, rest)
+          seeds = @mutex.synchronize { @build_rngs[name] } or return nil
+          built = @session.built_clip(name) || rest
+          built.is_a?(Sequence::Kit) == rest.is_a?(Sequence::Kit) ? [built, seeds] : nil
+        end
+
+        # Checks a library instrument for resting track +name+ by the build
+        # its rebuild takes, the one for silent clip +rest+ (PatchCheck#
+        # check_build, whose +options+ these are).  Drums may refuse a clip
+        # (nothing in it plays one of them), so they are built for +source+,
+        # the clip to come, too.  Built for that alone, the check's build was
+        # thrown away, and `track :x, seq(R).loop, :init` over an armed track
+        # built its eight voices twice: 355,000 objects on the line's thread,
+        # 190,000 so (second-line-1).
+        def check_silent(name, patch, rest, source, fx: nil, hint: nil, carry: nil)
+          return nil unless check_build(name, patch, rest, fx: fx, hint: hint, carry: carry)
+          return true if source.equal?(rest) || !checked_drums?
+          check_patch(name, patch, source, fx: fx, hint: hint)
+        end
+
+        # True if the check's build has drums in it.
+        def checked_drums?
+          graph = checked_build.graph
+          outputs = graph.respond_to?(:outputs) ? graph.outputs : Array(graph)
+          GraphNode.graphs(outputs.grep(GraphNode)).any? { |n| n.respond_to?(:plays_clip?) }
         end
 
         # True if track +name+ plays a one-shot that is over by +time+ (nil:
@@ -162,8 +213,6 @@ module MB
 
         def init_one_synth
           @build_ahead = false
-          @one_synth = nil
-          @hands_win = nil
           @resting = {} # ({ track name => the silent clip or kit its synth plays })
         end
 

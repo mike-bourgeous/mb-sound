@@ -133,8 +133,8 @@ RSpec.describe(MB::Sound::Session::ClipSwaps) do
   it 'says what plays, the near name, and how to start a player swap found nothing for' do
     session.add(bass.number, name: :drums)
     run(800)
-    expect { session.swap(:acid, bass2) }.to raise_error(ArgumentError, /\ANo background player :acid is playing or stopped \(playing or stopped: :drums\); bg :acid, clip starts one\z/)
-    expect { session.swap(:drum, bass2) }.to raise_error(ArgumentError, /\(did you mean drums\?\); bg :drum, clip starts one/)
+    expect { session.swap(:acid, bass2) }.to raise_error(ArgumentError, /\ANo background player :acid is playing or stopped \(playing or stopped: :drums\); track :acid, L\.inst\.x, clip makes a track, then bg :acid\z/)
+    expect { session.swap(:drum, bass2) }.to raise_error(ArgumentError, /\(did you mean drums\?\); track :drum,/)
   end
 
   it 'swaps in a transformed Kit (parity-1: Kits transform per row)' do
