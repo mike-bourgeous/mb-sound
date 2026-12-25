@@ -89,13 +89,16 @@ module MB
         end
 
         if (ended = Take.replay_audition) # (a replay doesn't audition)
-          Session.current.note_audition('bg :play')
+          Session.current.note_audition('bg :play') if %i[played stopped].include?(ended)
           Session.current.note_audition('stop :play') if ended == :stopped
-          return nil
+          return nil unless ended == :bg
         end
 
         point = LaunchPoint.on(:now) unless point.given?
-        return bg(playable, at: point, fade: fade || 0) unless foreground
+        unless foreground
+          Take.note_audition(:bg)
+          return bg(playable, at: point, fade: fade || 0)
+        end
 
         header = "\e[36mPlaying\e[0m #{playable.description}"
         header = MB::U.wrap(header.lines.map(&:strip).join(' ') + "\n")
@@ -104,9 +107,10 @@ module MB
         $stderr.puts header unless quiet
 
         session = Session.current
-        row = Take.note_audition
+        row = Take.note_audition(:refused)
         Session.with_context_fields(audition: true) do
           bg(:play, playable, at: point, fade: fade || 0) or return nil
+          row[-1] = :played if row
           ending = PlaybackEnd.new(session, busy: -> { session.playing_after_queue?(:play) })
           next if wait_for_player(ending, plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header)
           row[-1] = :stopped if row

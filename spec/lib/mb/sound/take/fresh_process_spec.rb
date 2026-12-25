@@ -35,8 +35,8 @@ RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
           frames = 0
           tap = session.add_tap { |mix| (frames += mix[0].length) >= stop * 48000 && (stop = Float::INFINITY) && Thread.main.raise(Interrupt) } if stop
           take.line(code, b)
-        rescue StandardError, ScriptError => e
-          warn "live: #{e.class}: #{e.message}"
+        rescue StandardError, ScriptError, Interrupt => e
+          puts "live: #{e.class}: #{e.message}"
         ensure
           session.remove_tap(tap) if tap
         end
@@ -79,9 +79,9 @@ RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
   end
 
   # The largest difference over the buffers both have.
-  def difference(live, again)
+  def difference(live, again, least: 100)
     both = live.keys & again.keys
-    raise "#{both.length} buffers of #{live.length} and #{again.length} in common" if both.length < 100
+    raise "#{both.length} buffers of #{live.length} and #{again.length} in common" if both.length < least
     raise 'nothing was heard' unless both.any? { |k| live[k].max > 0.01 }
     both.map { |k| live[k].zip(again[k]).map { |a, b| (a - b).abs }.max }.max
   end
@@ -118,9 +118,28 @@ RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
     expect(difference(live, again)).to be < 1e-6
   end
 
+  it 'plays only what played: not an audition stopped while it was built or refused, but a play in a render' do
+    file = tmp_path('e.wav')
+    live, again, _, said = both([
+      'bg :a, 110.hz.saw.at(-12.db), fade: 0',
+      'bg :b, 220.hz.saw.at(-12.db), fade: 0',
+      "play 330.hz.saw.at(-20.db), fade: 'x'",
+      'undo on: :now',
+      'slow = -> { $slow && !Session.context.replaying? ? raise(Interrupt) : ($slow = 1; 330.hz.saw.at(-20.db)) }',
+      { code: 'loop { play slow.() }', stop: 0.3 },
+      "render('#{file}', seconds: 0.25, overwrite: true) { play 330.hz.saw.at(-20.db) }\nplay '#{file}'; bg :c, 440.hz.saw.at(-12.db), fade: 0",
+    ])
+    expect(said).not_to include("wasn't in the take")
+    expect(said).not_to match(/rendered 0\.0/i)
+    expect(MB::Sound.read(file)[0].length).to eq(12000)
+    after = live.select { |k, _| k > live.keys.max - 40000 } # (the auditions here are heard, before this)
+    expect(difference(after, again, least: 40)).to be < 1e-6
+  end
+
   it 'plays a genre template as it was played, up to the Ctrl-C that stopped it, and what comes after', :slow do
     expect_script_warnings(/panic: stopped/)
-    live, again, text, said = both([{ code: 'play :ambient', stop: 5 }, 'bg :a, 110.hz.saw.rnd.at(-12.db), fade: 0'])
+    live, again, text, said = both([{ code: 'play :ambient', stop: 5 }, 'bg :a, 110.hz.saw.rnd.at(-12.db), fade: 0', 'undo on: :now',
+                                    { code: "play :ambient\nbg :b, 110.hz.saw.at(-12.db), fade: 0", stop: 3 }])
     expect(text).to match(/panic\n  RUBY\n  # from: Ctrl-C/)
     expect(said).not_to include("wasn't in the take")
     expect(difference(live, again)).to be < 1e-6

@@ -495,20 +495,37 @@ module MB
       # Writes +text+ to +path+ so that whatever goes wrong meanwhile (a full
       # disk, the power) leaves the file that was there: into a new file
       # beside it, on the disk before it takes the old one's place and mode.
-      # A symlink keeps pointing where it did.  Returns +path+.
+      # A symlink keeps pointing where it did, and a write-protected file
+      # raises, as writing to it would.  Returns +path+.
       def replace_file(path, text, mode: nil)
         real = File.symlink?(path) ? (File.realpath(path) rescue File.expand_path(File.readlink(path), File.dirname(path))) : path
         part = "#{real}.part-#{Process.pid}-#{Thread.current.object_id}"
-        mode ||= File.stat(real).mode & 0o7777 if File.file?(real)
+        if (old = File.file?(real) ? File.stat(real) : nil)
+          raise Errno::EACCES, real unless old.writable?
+          # (no new file fits in a folder that takes none)
+          return File.write(real, text) && path unless File.writable?(File.dirname(real))
+        end
         File.open(part, 'w') do |f|
           f.write(text)
-          f.chmod(mode) if mode && f.stat.mode & 0o7777 != mode
-          f.fsync rescue nil # (a mount without it: the rename still holds)
+          f.flush
+          # (root in a container writes his files: they stay his)
+          keep_going { f.chown(old.uid, old.gid) } if old && [old.uid, old.gid] != [f.stat.uid, f.stat.gid]
+          want = mode || (old && old.mode & 0o7777)
+          keep_going { f.chmod(want) } if want && f.stat.mode & 0o7777 != want
+          # (never past a full disk or a failed write, which may show only here)
+          keep_going { f.fsync }
         end
         File.rename(part, real)
         path
       ensure
         File.delete(part) if part && File.exist?(part)
+      end
+
+      # Runs the block, going on where a mount or the user can't do that.
+      private def keep_going
+        yield
+      rescue Errno::EINVAL, Errno::ENOSYS, Errno::EOPNOTSUPP, Errno::EPERM, NotImplementedError
+        nil
       end
 
       # mb-sound's own directory when it runs from a git checkout (a

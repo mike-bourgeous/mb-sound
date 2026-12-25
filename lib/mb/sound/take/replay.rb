@@ -441,7 +441,7 @@ module MB
         end
 
         def run_line(session, binding, line, index)
-          code = Foreground.without(line.code) # (what waits or only shows something)
+          code = Foreground.without(line.code, locals: binding.local_variables) # (what waits or only shows something)
           saves = SAVES[session]
           saves.line = [index, line.code] if saves
           Session.with_context(session: session, time: line.issued, source: :replay) do

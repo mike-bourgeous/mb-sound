@@ -53,4 +53,27 @@ RSpec.describe('Saving over a file') do
     expect(File.read(file)).to eq("é\n")
     expect(File.stat(file).mode).to eq(File.stat(other).mode)
   end
+
+  it 'raises for a write-protected file, and for a full disk that shows only as the file is synced' do
+    file = tmp_path('set.txt')
+    File.write(file, 'old')
+    allow_any_instance_of(File::Stat).to receive(:writable?).and_return(false) # (root may write anything)
+    expect { MB::Sound::Internal.replace_file(file, 'new') }.to raise_error(Errno::EACCES)
+    allow_any_instance_of(File::Stat).to receive(:writable?).and_return(true)
+    allow_any_instance_of(File).to receive(:fsync).and_raise(Errno::ENOSPC)
+    expect { MB::Sound::Internal.replace_file(file, 'new') }.to raise_error(Errno::ENOSPC)
+    expect(File.read(file)).to eq('old')
+    allow_any_instance_of(File).to receive(:fsync).and_raise(Errno::EINVAL)
+    MB::Sound::Internal.replace_file(file, 'new')
+    expect(File.read(file)).to eq('new')
+  end
+
+  it 'replaces a library bundle that holds other files too' do
+    old, stage = tmp_path('b.mbg'), tmp_path('b.mbg.saving')
+    [old, stage].each { |d| FileUtils.mkdir_p(d) }
+    File.write(File.join(old, '.DS_Store'), '')
+    File.write(File.join(stage, 'new'), '')
+    MB::Sound::GraphIO.swap_bundle(stage, old, any: true)
+    expect(Dir.children(old)).to eq(['new'])
+  end
 end

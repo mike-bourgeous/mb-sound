@@ -197,7 +197,7 @@ module MB
               FileUtils.mkdir_p(stage)
               Dir.children(src_dir).each { |f| FileUtils.cp_r(File.join(src_dir, f), stage) unless f.end_with?(GraphIO::EXTENSION) }
               File.write(File.join(stage, name), text)
-              GraphIO.swap_bundle(stage, dir)
+              GraphIO.swap_bundle(stage, dir, any: true)
             ensure
               FileUtils.rm_rf(stage)
             end
@@ -489,8 +489,14 @@ module MB
           if File.exist?(dest)
             return [:same, dest] if same_tree?(src, dest)
             return [:exists, dest] unless replace
-            FileUtils.rm_rf(dest)
-            FileUtils.cp_r(src, dest)
+            stage = "#{dest}.saving-#{Process.pid}"
+            begin
+              FileUtils.rm_rf(stage)
+              FileUtils.cp_r(src, stage)
+              GraphIO.swap_bundle(stage, dest, any: true)
+            ensure
+              FileUtils.rm_rf(stage)
+            end
             return [:replaced, dest]
           end
           FileUtils.cp_r(src, dest)

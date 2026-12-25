@@ -30,6 +30,7 @@ module MB
         # maintainer's "Running ui.note without a UI up caused a UI to
         # appear"): UI::Pending.
         def ui(layout = nil, at: nil, color: nil, look: nil, mouse: nil, nav_esc: nil)
+          return nil if Session.context&.replaying? # (a replay opens no screen, nor do keys and fg)
           return UI.off if layout == :off || layout == false
           if layout.nil? && at.nil? && color.nil? && look.nil? && mouse.nil? && nav_esc.nil? && UI.screen.nil?
             return UI::Pending.new
@@ -50,6 +51,7 @@ module MB
         #     keys                 # play
         #     keys step: true      # step entry
         def keys(off: nil, step: nil, patch: :keep)
+          return nil if Session.context&.replaying?
           t = UI.tiles
           t = UI.show(:keys) unless t&.active? || t&.hidden?
           t.keys(off: off, step: step, patch: patch)
@@ -59,6 +61,7 @@ module MB
         # shell's stopped job (the same as `ui`).  Returns the screen, or nil
         # (with a hint) if nothing is hidden.
         def fg
+          return nil if Session.context&.replaying?
           t = UI.tiles
           return UI.show if t&.hidden?
           return UI.screen if UI.screen

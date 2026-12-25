@@ -195,32 +195,43 @@ module MB
           false
         end
 
-        # Records that the console line being evaluated on this thread plays
-        # in the foreground (PlaybackMethods#play), so its replay steps aside
-        # there and nowhere else (`play` in a scheduled block plays on).
-        # Returns the row; its last field becomes :stopped when Ctrl-C ends
-        # the sound, which is an undo step of its own.
-        def note_audition
-          note_choice(:play, nil, :played)&.last
+        # Records how a `play` the console line on this thread typed plays
+        # (PlaybackMethods#play), as a choice of the line: :bg for one that
+        # isn't in the foreground, else :refused until it has started, then
+        # :played, or :stopped when Ctrl-C ends it (an undo step of its own).
+        # Returns the row (its last field is the answer), or nil for a `play`
+        # that isn't the line's own (in a #render block, a scheduled block).
+        def note_audition(how)
+          take, = Session.context&.take_line
+          return nil unless take&.session_ok?(Session.current) && ArrangementMethods.console_line?
+          note_choice(:play, nil, how)&.last
         end
 
-        # In a replay, how the foreground `play` running now ended live
-        # (:played or :stopped), or nil for one that wasn't in the foreground.
+        # In a replay, how the `play` running now went live (see
+        # .note_audition).  Nil outside a replay and for a `play` that isn't
+        # the line's own, which plays.  One the take has no answer for never
+        # started live (Ctrl-C while its sound was built), so nothing after it
+        # ran either: the line ends there, and with it a `loop { play x }`.
         def replay_audition
           ctx = Session.context
-          return nil unless ctx&.replaying? && ctx.forced && ctx.choices
-          row = ctx.choices.select { |k, _, _| k == :play }[ctx.forced.auditions]
-          ctx.forced.auditions += 1 if row
-          row&.last
+          return nil unless ctx&.replaying? && ctx.forced && !ctx.song_replay && !ctx.batch &&
+                            ctx.perform_session.equal?(Session.current) && ArrangementMethods.console_line?
+          rows = ctx.choices.to_a.select { |k, _, _| k == :play }
+          row = rows[ctx.forced.auditions]
+          ctx.forced.auditions += 1
+          return row.last if row
+          raise StopIteration, 'this play never started live' unless rows.empty?
+          :refused
         end
 
         # Runs the block as a console line of its own, +code+, in the take of
-        # the line being evaluated (which goes on afterwards): what ended a
-        # song `play` was waiting for, at the time it did (+from+: see Line).
+        # the line being evaluated: what ended a song `play` was waiting for,
+        # at the time it did (+from+: see Line).  What the line has after that
+        # `play` becomes a line too, so it runs after +code+ in a replay.
         def line_within(code, from:, &block)
           take, line = Session.context&.take_line
           return yield unless line
-          take.line_within(code, from: from, &block)
+          take.line_within(code, from: from, &block).tap { take.split_line(line) }
         end
 
         # The choice a replaying take line recorded for +kind+ and +key+, or
@@ -388,6 +399,19 @@ module MB
         Session.with_context_fields(take_line: [self, line]) { yield }
       ensure
         finish_line(line)
+      end
+
+      # Goes on with what +line+ (being evaluated) has after its only `play`
+      # as a line of its own, typed now.  Nothing for a `play` inside
+      # something else, or with none after it.
+      def split_line(line)
+        head, tail = Foreground.split_at_play(line.code)
+        return unless tail
+        rest = add_line(tail, from: line.from, hand: line.hand)
+        line.code = head
+        finish_line(line)
+        Session.set_context_fields(take_line: [self, rest])
+        Output.line_began(self, rest)
       end
 
       private def add_line(code, from:, hand:)
@@ -792,6 +816,8 @@ module MB
         FileUtils.mkdir_p(dir)
         @autosave_path = File.join(dir, "autosave_#{Time.now.strftime('%Y%m%d_%H%M%S')}_#{Process.pid}.rb")
         Dir[File.join(dir, 'autosave_*.rb')].sort_by { |f| File.mtime(f) rescue Time.at(0) }.reverse.drop(AUTOSAVE_KEEP - 1).each { |f| File.delete(f) rescue nil }
+        # (what a killed process left half written)
+        Dir[File.join(dir, 'autosave_*.rb.part-*')].each { |f| File.delete(f) if File.mtime(f) < Time.now - 3600 rescue nil }
         path = @autosave_path
         @autosave = Thread.new do
           Thread.current.name = 'take autosave'

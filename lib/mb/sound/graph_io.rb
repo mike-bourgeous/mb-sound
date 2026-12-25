@@ -919,9 +919,10 @@ module MB
         public
 
         # Puts the new bundle +stage+ in +dir+'s place (see #remove_bundle):
-        # the old one is only renamed until the new one stands there.
-        def swap_bundle(stage, dir)
-          return File.rename(stage, dir) unless check_bundle(dir)
+        # the old one is only renamed until the new one stands there.  With
+        # +any+, whatever else the old one holds goes too.
+        def swap_bundle(stage, dir, any: false)
+          return File.rename(stage, dir) unless any ? File.exist?(dir) : check_bundle(dir)
           old = "#{dir}.replaced-#{Process.pid}"
           FileUtils.rm_rf(old)
           File.rename(dir, old)
