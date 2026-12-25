@@ -826,8 +826,9 @@ module MB
             value = k.stepped_value(knob_value(k, value))
             check_turn_value(k, value)
             warn_clamp(k, value)
-            # (to the value it has: a plain turn, nothing to rebuild)
-            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == (landing_turn(k)&.first || k.value)
+            # (to the value it has, or goes to at its bar: a plain turn, nothing to
+            # rebuild; `turn :cross, 0`, then back to 1 before the bar, stayed at 0)
+            return @arrangement.turn_build_knob(k, k.spec.clamp(value), rebuilds, point: point) unless k.spec.clamp(value) == (waiting_turn(k)&.first || k.value)
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
@@ -934,7 +935,7 @@ module MB
               check_turn_value(k, v)
               warn_clamp(k, v)
               v = k.spec.clamp(v)
-              next if v == (landing_turn(k)&.first || k.value)
+              next if v == (waiting_turn(k)&.first || k.value)
               build[k] = v
               tracks |= rebuilds
             end

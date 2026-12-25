@@ -363,7 +363,8 @@ module MB
         # The delay smoothing from +:smooth+ and its older spelling
         # +:smoothing+ (research-api-surface R3), or +default+.  A param or
         # knob is its number, read once (GraphNode.build_setting; before,
-        # the default rate played in its place).
+        # the default rate played in its place), so 0 and 1 are rates, not off
+        # and on.
         def self.smooth_keyword(smooth, smoothing, default)
           raise ArgumentError, 'Pass smooth: or smoothing: (the same option), not both' unless smooth.nil? || smoothing.nil?
           given = smooth.nil? ? smoothing : smooth

@@ -354,6 +354,19 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
     expect(s.arrangement.instance_variable_get(:@checked_builds)).to be_empty
   end
 
+  # (the effects it had read knobs while they built, those the next ones don't
+  # have: hall's moved params)
+  it 'builds a playing instrument once for another effect in place of one with knobs' do
+    builds = 0
+    s, = run(->(_s) {
+      MB::Sound.track(:keys, KEYS_RIFF, fx: :hall) { |c| builds += 1; c.synth(voices: 2) { |v| v.hz.sine * v.env(0.01, 0.1, 1, 0.05) } }
+      MB::Sound.bg(:keys)
+    }, buffers: 4)
+    builds = 0
+    MB::Sound::Session.with_context(session: s) { MB::Sound.fx(:keys, :juno1) }
+    expect(builds).to eq(1)
+  end
+
   # (typed-lines-1's recheck)
   it 'builds again when a build knob\'s turn lands while the effect is checked' do
     read = []

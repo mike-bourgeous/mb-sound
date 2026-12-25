@@ -307,7 +307,7 @@ module MB
           cb = checked_build
           return nil unless cb && cb.after.nil? && cb.source.equal?(rest) && cb.patch.equal?(tr.patch) && (cb.fx || []) == (tr.fx || []) && !build_turn_waits?(tr.name)
           self.checked_build = nil
-          return nil unless cb.knobs <= build_values(tr.name) # (a turn landed as it built)
+          return nil unless still_at?(cb.knobs) # (a turn landed as it built)
           [cb.start, cb.graph]
         end
 

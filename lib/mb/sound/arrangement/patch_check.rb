@@ -213,6 +213,11 @@ module MB
           build_knobs_of(name).to_h { |n| [n, @session.knob_named(n)&.value] }
         end
 
+        # True if the knobs of +values+ (#build_values) still have them,
+        # whether or not the track reads them now (the effects it had before an
+        # `fx` line did: counted by what it reads, every such line built twice).
+        def still_at?(values) = values.all? { |n, v| @session.knob_named(n)&.value == v }
+
         # The build #check_build kept on this thread: a scheduled block's
         # `fx` leaves the one a console line waits to take.
         def checked_build
@@ -243,7 +248,7 @@ module MB
           return nil if seeds && (!cb&.start.equal?(seeds) || build_turn_waits?(tr.name))
           self.checked_build = nil
           return nil unless cb && cb.patch.equal?(tr.patch) && cb.source.equal?(clip) && (cb.fx || []) == (tr.fx || [])
-          return (cb if cb.knobs <= build_values(tr.name)) if seeds # (the build may have made more)
+          return (cb if still_at?(cb.knobs)) if seeds
           return nil if cb.after.nil?
           return nil unless Internal.root_rng == cb.after && Internal.root_seed == cb.after_seed
           cb
