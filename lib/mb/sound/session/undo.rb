@@ -425,7 +425,13 @@ module MB
           # undone sound's numbers)
           default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
-          time = landed.empty? && !start_time ? nil : point_time.call
+          # (what a track's line did at once, its level: and pan:, comes back at
+          # once while the rest of it still waits for its bar: nothing else of
+          # it was heard)
+          at_once = !start_time && waiting.any? && landed.any? && landed.all? { |c| knob_change?(c) }
+          time = if at_once then launch_time(at, [], default: :now)
+                 elsif landed.any? || start_time then point_time.call
+                 end
 
           restores = []
           reissues = step.cancelled ? step.cancelled.dup : []
