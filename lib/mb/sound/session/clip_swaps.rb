@@ -257,7 +257,7 @@ module MB
             # (a ringing-out source swaps the clip it will play again)
             c = n.ring_clip && swapped_clip(n.ring_clip, mapping)
             c ||= n.pending_clip && swapped_clip(n.pending_clip, mapping)
-            c ||= swapped_clip(n.clip, mapping)
+            c ||= swapped_clip(n.clip, mapping) || swapped_for(n, mapping)
             [n, c] if c
           }
           raise ArgumentError, "Player #{name.inspect} doesn't play any of the clips being replaced" if swaps.empty? && strict
@@ -388,6 +388,19 @@ module MB
           end
 
           { common.first => clip }.compare_by_identity
+        end
+
+        # The clip that replaces what source +n+ plays if +mapping+ is for a clip
+        # that it stands for (a clip queued for later, and the track's line typed
+        # again meanwhile), made as the line makes its own; or nil.
+        def swapped_for(n, mapping)
+          return nil unless n.stands_for && n.line_root
+
+          n.stands_for.each do |was|
+            root = was.lineage.find { |c| mapping.key?(c) } or next
+            return swapped_clip(n.clip, { n.line_root => mapping[root] }.compare_by_identity)
+          end
+          nil
         end
 
         # Returns the clip that replaces +clip+ given +mapping+, rebuilding

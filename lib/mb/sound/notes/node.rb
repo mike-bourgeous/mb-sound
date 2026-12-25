@@ -65,6 +65,20 @@ module MB
         # nodes; see Notes#cc).
         attr_reader :notes
 
+        class << self
+          # The instance variables that hold what the code said, not what plays,
+          # of this class and those above it; +names+ adds some.  A line typed
+          # again keeps its own (#carry_restore): a kind of node lists here
+          # every setting that PLAN_SKIP doesn't leave out.
+          def settings(*names)
+            @settings ||= superclass.respond_to?(:settings) ? superclass.settings : [].freeze
+            names.empty? ? @settings : @settings = (@settings + names).freeze
+          end
+        end
+
+        # (:@legato of any node that has one: which notes strike or glide)
+        settings :@legato, :@smooth_follow
+
         # Reads +stream+ (a MIDI::Stream) for the Notes instance +notes+ (or
         # nil for a node shared by several Notes instances).
         def initialize(stream, notes: nil, sample_rate: 48000)
@@ -83,6 +97,7 @@ module MB
           @grid_end = nil
           @grid_generation = nil
           @carried = false # (#skip_start_chase!)
+          @notes_moved = false # (#notes_moved!)
 
           # Set later (here so every node has one instance variable layout;
           # see GraphNode::IvarPreset)
@@ -115,6 +130,26 @@ module MB
           # For internal use by #state_moved!: counts for every subclass.
           def count_state_move = Node.instance_exec { @state_moves += 1 }
         end
+
+        # Takes state +snapshot+ (#plan_snapshot) of the node this one goes on for
+        # in a rebuilt graph (Session::Carry), with the settings of its own.
+        def carry_restore(snapshot)
+          mine = self.class.settings.filter_map { |iv| [iv, instance_variable_get(iv)] if instance_variable_defined?(iv) }.to_h
+          smoother = @smoother
+          @smoother = nil # (its own way: its settings are among its state)
+          plan_restore(snapshot)
+          @smoother = smoother
+          smoother.carry_restore(snapshot.extra[1]) if smoother && snapshot.extra[1]
+          was = mine.to_h { |iv, _| [iv, instance_variable_get(iv)] }
+          mine.each { |iv, v| instance_variable_set(iv, v) }
+          settings_kept(was)
+        end
+
+        # Called once #carry_restore has put this node's settings back over the
+        # state, for values worked out from both; +was+ has the other node's.
+        def settings_kept(was)
+        end
+        private :settings_kept
 
         # Says that this node's state was set from outside (another graph's:
         # Session::Carry; a node joining a voice), so what it last recorded for
@@ -251,6 +286,14 @@ module MB
         def skip_start_chase!
           @carried = true
           state_moved!
+        end
+
+        # Says that the clip this node reads has other notes than the one its
+        # carried state is of (Session::Carry.keep_clips), so #skip_start_chase!
+        # leaves out only a note that starts right there, which comes by itself
+        # (a glide goes to it from the old one).
+        def notes_moved!
+          @notes_moved = true
         end
 
         private
@@ -564,6 +607,8 @@ module MB
             start = carried && gen == @generation + 1
             @generation = gen
             c = @stream.chase
+            start = false if start && @notes_moved && c && !c.starts
+            @notes_moved = false
             @pending_chase = c && c.generation == gen && !start ? c : nil
           end
 

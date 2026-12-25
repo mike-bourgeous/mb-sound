@@ -179,11 +179,13 @@ module MB
         # the seeds it draws]; nil where it has to build for itself, and
         # #check_patch checks: the line gives other notes than the ones that
         # play (the patch is checked with those), or the track's first build
-        # isn't known.  Without +notes+ (`fx`, which gives none) another clip
+        # isn't known.  With +line+, the line gave +source+, and the rebuild
+        # builds for it.  Without +notes+ (`fx`, which gives none) another clip
         # that a swap put in since doesn't matter: the rebuild builds for the
         # playing build's either way (#start_track).
-        def carry_check(name, source, notes: true)
+        def carry_check(name, source, line: false, notes: true)
           seeds = @mutex.synchronize { @build_rngs[name] } or return nil
+          return [source, seeds] if line
           clip = @session.built_clip(name) or return nil
           return nil unless notes ? PatchCheck.same_notes?(clip, source) : clip.is_a?(Sequence::Kit) == source.is_a?(Sequence::Kit)
 

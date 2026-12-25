@@ -287,6 +287,15 @@ module MB
           SampleWrapper.restore_filter_state(@base_filter, snapshot) if snapshot
         end
 
+        # Takes state +snapshot+ of the filter this one goes on for in a rebuilt
+        # graph (Session::Carry).  A filter whose settings aren't inputs (each of a
+        # chain, a smoother's length) has them in there too, and keeps its own.
+        def carry_restore(snapshot)
+          return if snapshot.nil?
+          return plan_restore(snapshot) unless @inputs.empty? || @base_filter.is_a?(MB::Sound::Filter::Smooth)
+          SampleWrapper.carry_filter_state(@base_filter, snapshot)
+        end
+
         # The running state of filter +f+ as plain values (a cookbook
         # biquad's, an SVF's, or every filter's of a FilterChain: `peq`
         # bands, since sound-design-2's Session::Carry), or nil for other
@@ -372,6 +381,23 @@ module MB
             f.instance_variable_set(:@cutoff, cutoff)
             f.instance_variable_set(:@quality, quality)
             f.instance_variable_set(:@gain, gain)
+          end
+        end
+
+        # The PLAN_BIQUAD_IVARS that are what it has heard, not how it is set.
+        BIQUAD_HISTORY = %i[@x1 @x2 @y1 @y2].freeze
+
+        # Puts back the part of a .filter_state that is not the filter's settings.
+        def self.carry_filter_state(f, snapshot)
+          case f
+          when MB::Sound::Filter::Cookbook
+            BIQUAD_HISTORY.each { |v| f.instance_variable_set(v, snapshot[PLAN_BIQUAD_IVARS.index(v)]) }
+          when MB::Sound::Filter::FilterChain
+            f.filters.zip(snapshot[1]).each { |x, st| carry_filter_state(x, st) }
+          when MB::Sound::Filter::Smooth
+            f.smoother.carry_restore(snapshot[1])
+          else
+            f.instance_variable_get(:@state).replace(snapshot[0])
           end
         end
 

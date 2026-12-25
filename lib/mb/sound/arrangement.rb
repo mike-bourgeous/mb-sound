@@ -607,7 +607,7 @@ module MB
         source = ahead[1] if ahead
         # (the same line again carries the running state, and so does any
         # patch block: PatchCheck#carry_check)
-        again = patch && had&.patch? && had.clip && source && !sound && @session.playing_after_queue?(name) ? carry_check(name, source) : nil
+        again = patch && had&.patch? && had.clip && source && !sound && @session.playing_after_queue?(name) ? carry_check(name, source, line: !clip.nil?) : nil
         # (the effect insert stays through a new instrument or patch unless
         # fx: is given; checked with it: PatchCheck)
         kept = fx.equal?(KEEP_FX) ? (patch && !voice.is_a?(MIDI::Destination) ? had&.fx : nil) : fx
@@ -704,7 +704,7 @@ module MB
           settled = true
           settle_cells(name, time: time, after: after)
         }
-        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing)
+        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && old&.clip)
         if entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, change, &settle) }
         elsif patch && !entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
@@ -933,7 +933,7 @@ module MB
       # the panel.
       def redefine_patch(tr, before, change)
         @session.command("track #{tr.name.inspect} redefined") {
-          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true)
+          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true, line: change.line, to_come: change.to_come)
           land_change(tr.name, change, c&.time, after: c)
           yield(c&.time, c)
           @session.land_specs(c&.time, after: c)
@@ -950,7 +950,9 @@ module MB
       # TrackKnobs.deferring) the numbers its panel takes.  +unread+ are the names of the Session's knobs that the
       # new patch doesn't read, +fresh+ of those it made, +routing+ the
       # Session's plan for the to: and sends the line gives (nil for none).
-      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :routing)
+      # +line+ is what it gives of the clips (#start_track), and +to_come+ the
+      # clip the track had, which may be queued for later.
+      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :routing, :line, :to_come)
 
       # Track +tr+, playing, was given a new instrument (+entry+): built
       # again with its clip at its launch point, keeping its routing (one
@@ -963,7 +965,7 @@ module MB
       def change_instrument(tr, entry, before, change)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
           @session.take_sound(tr.name, change.sound) if change.sound
-          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: change.sound.nil?, spill: true)
+          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: change.sound.nil?, spill: true, line: change.line, to_come: change.to_come)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
           land_change(tr.name, change, time, after: c)
           yield(time, c)
@@ -2447,18 +2449,28 @@ module MB
 
       # Starts track +tr+ with +clip+ at +time+: builds its patch, or plays
       # its graph (resuming it if it was stopped).
-      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true, rest: false)
+      #
+      # +line+ is for a carrying rebuild by the track's line typed again:
+      # :clip if it gave +clip+, whose notes play then, :code if not
+      # (Session::Carry.keep_clips).
+      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true, rest: false, line: nil)
         # A carrying rebuild (a bind's, a build knob's) builds for the clip
         # the playing graph was built for (a launch waiting to land has
         # already set the track's clip, and a kit's rows decide its voices;
         # the rebuilt clip sources play on what the old ones played, swaps
         # included: MIDI::ClipSource#carry_adopt), and leaves the track's
-        # clip as it is (carry-1; SessionFuzz's :carry relation)
+        # clip as it is (carry-1; SessionFuzz's :carry relation).  A line that
+        # gives other notes is built for those, and so is what takes its place
+        # before it lands (a bind in the same bar).
+        waits = @session.waiting_line(tr.name) if carry && !rest
+        line = :clip if waits == :clip
+        line ||= waits
+        clip = tr.clocked_clip(clip) if carry && line == :clip
         if carry && (built = @session.built_clip(tr.name))
           # (not a melody's block over a kit's beat, or the other way: its
           # line gave it the clip it can play, and there is nothing to carry)
           carry = false if built.is_a?(Sequence::Kit) != clip.is_a?(Sequence::Kit)
-          clip = built if carry
+          clip = built if carry && line != :clip
         end
         musical = time
         time = early(tr, time)
@@ -2480,14 +2492,14 @@ module MB
           # (a generator clip's first cycles, edge tables, and chase, made
           # here, not where the graph lands: Session#prepare_clips; a
           # carrying rebuild's sources go on with the playing clips)
-          @session.prepare_clips(timeline, time) unless carry || time.nil?
+          @session.prepare_clips(timeline, time) unless (carry && line != :clip) || time.nil?
           @session.add(graph, name: tr.name, start_time: time, fade: fade || 0, description: "#{tr.name}: #{name_of(clip)}",
                        # (the warm-up's copy reads the sandbox's knobs, so it plays:
                        # Library::Generators.copy_reading)
                        # (with the way in for its keys, which a carry hands over)
                        warm: -> { copy = Library::Generators.copy_reading(clip, Session.current); with_keys(tr.name, copy, Session.current) { build_in_ring(tr, copy) } },
                        carry: carry, clip: clip,
-                       spill: spill, full_now: full_now, container: container)
+                       spill: spill, full_now: full_now, container: container, line: carry ? line : nil)
           # (a live cable wired while the track didn't play lets go of the
           # build it was shown on)
           @session.prune_cable_voices(tr.name)
@@ -2554,8 +2566,9 @@ module MB
       # design"), on the next buffer when every state carries and the next
       # beat otherwise.  +carry+ carries the running state (Session::Carry),
       # +spill+ lets what can't carry ring out under the new graph.  Returns
-      # the Change (see #start_track).
-      def rebuild_track(tr, point, fade, carry:, spill: true)
+      # the Change (see #start_track, also for +line+).  +to_come+ is the track's
+      # clip again if a clip change waits to land after this.
+      def rebuild_track(tr, point, fade, carry:, spill: true, line: nil, to_come: nil)
         point ||= LaunchPoint::NONE
         if !point.given? && designing?(tr.name)
           time = resolve(1/4r, tr, point)
@@ -2568,9 +2581,12 @@ module MB
         # set waits for its bar)
         if resting?(tr.name)
           rest = @mutex.synchronize { @resting[tr.name] } || Session::Hands.rest_for(tr.clip)
-          return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true)
+          return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true, line: line && :code)
         end
-        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false)
+        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false, line: line).tap {
+          # (a clip queued for later is still the one to come: MIDI::ClipSource#stands_for)
+          @mutex.synchronize { tr.clip = to_come } if to_come && @session.swap_waits?(tr.name, time)
+        }
       end
 
       # True while track +name+ is in sound design (see #rebuild_track).
