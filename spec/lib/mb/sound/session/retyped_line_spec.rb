@@ -168,6 +168,29 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
     end
   end
 
+  # (what rebuilds the track before the line lands was built for the clip to come)
+  {
+    'an effect' => ->(_) { s.fx(:x, ->(x) { x.lp4(900) }) }, 'its block without a clip' => ->(_) { type.(nil, 800) },
+    'a knob its effect reads' => ->(p) { p.to(1.4); s.turn(:cross, 0.3) },
+  }.each do |what, again|
+    it "plays the typed notes until a clip queued for later, with #{what} in the same bar" do
+      play(4) do |p|
+        s.knob(:cross, 0.8, range: 0.05..1.0)
+        type.(one)
+        s.fx(:x, ->(x) { x.shape_db({ -80.db => -80.db, 0.db => -1.db }, mix: s.knob(:cross)) })
+        s.bg(:x)
+        p.to(1.3)
+        s.bg(:x, three, in: 3.bars)
+        type.(two)
+        again.(p)
+        p.to(3)
+        expect(p.notes).to eq([33, 38, 33])
+        p.to(6)
+        expect(p.notes).to eq([33, 40, 33])
+      end
+    end
+  end
+
   it 'plays the same samples at any buffer size' do
     a, b = [800, 367].map { |size|
       play(4, size: size) { |p| type.(one); s.bg(:x); p.to(1.5); type.(two) }
