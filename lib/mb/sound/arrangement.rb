@@ -515,6 +515,7 @@ module MB
         lead = was&.lead if lead.equal?(KEEP)
         nudge = was&.nudge if nudge.equal?(KEEP)
         clock = was&.clock if clock.equal?(KEEP)
+        level = Decibels.typed_gain(level, 'level')
         @session.check_level_value(level) unless level.nil?
         @session.check_pan_value(pan) unless pan.nil?
         values = track_values(name, values, patch) or return nil

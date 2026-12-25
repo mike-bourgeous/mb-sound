@@ -910,7 +910,7 @@ module MB
       #     master_gain 2.db, post: true   # after the master chain
       def master_gain(gain = nil, post: nil)
         session = Session.current
-        session.master_gain = gain if gain
+        session.master_gain = Decibels.typed_gain(gain, 'master_gain') if gain
         session.master_gain_post = post unless post.nil?
         session.master_gain
       end
@@ -934,7 +934,7 @@ module MB
       #     monitor_gain.to_db      # => -6.0
       #     monitor 0.db            # the mix as it is, up to full scale
       def monitor_gain(gain = nil)
-        Session.monitor_gain = gain if gain
+        Session.monitor_gain = Decibels.typed_gain(gain, 'monitor_gain') if gain
         Session.monitor_gain
       end
       alias monitor monitor_gain
@@ -1664,6 +1664,7 @@ module MB
         raise ArgumentError, "preroll: is true or false (got #{preroll.inspect})" unless preroll == true || preroll == false
 
         gain = Decibels.gain_of(gain, 'gain', zero: true) unless gain.nil?
+        stem_gain = Decibels.typed_gain(stem_gain, 'stem_gain')
 
         current = Sequence.current_transport
         transport = Sequence::Transport.new(bpm: bpm || current.bpm, bar_length: current.bar_length)
