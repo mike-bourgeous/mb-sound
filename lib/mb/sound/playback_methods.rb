@@ -81,6 +81,8 @@ module MB
           return MB::Sound.live_error(e)
         end
 
+        # (a bare -14 is a slip for -14.db: Decibels.gain_of's rule)
+        gain = Decibels.gain_of(gain, 'gain', zero: true) if gain.is_a?(Numeric) && !gain.is_a?(Decibels)
         unless gain.nil? || gain == 1
           playable = playable.with(nodes: playable.nodes.map { |n| n * gain })
         end
@@ -1660,6 +1662,8 @@ module MB
         raise ArgumentError, 'Pass bars: or seconds:, not both' if bars && seconds
         raise ArgumentError, 'Pass to: or bars:/seconds:, not both' if to && (bars || seconds)
         raise ArgumentError, "preroll: is true or false (got #{preroll.inspect})" unless preroll == true || preroll == false
+
+        gain = Decibels.gain_of(gain, 'gain', zero: true) unless gain.nil?
 
         current = Sequence.current_transport
         transport = Sequence::Transport.new(bpm: bpm || current.bpm, bar_length: current.bar_length)
