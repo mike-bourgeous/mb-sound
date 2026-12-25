@@ -372,4 +372,15 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
   ensure
     $known_riff = nil
   end
+
+  it 'leaves a trigger track, or the sends of a plain one, where a line is refused for its bus' do
+    [', trigger: true', ', send: { verb: -6.db }'].zip([', to: :nope', ', trigger: true, to: :nope']).each do |was, line|
+      s = session
+      type(s, 'bus(:verb) { |b| b * 0.5 }', 0)
+      type(s, format(plain, was), 0)
+      routes = s.routes[:x]
+      expect { type(s, format(plain, line), 0) }.to raise_error(ArgumentError)
+      expect(s.routes[:x]).to eq(routes)
+    end
+  end
 end

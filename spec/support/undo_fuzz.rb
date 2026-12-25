@@ -404,10 +404,11 @@ module UndoFuzz
       @session.instance_variable_get(:@players).values.select(&:current?)
     end
 
+    # (a clip launched on a muted track waits in its source until that is read)
     def sound
       current.group_by(&:name).to_h { |n, list|
         [n, list.map { |p|
-          p.timeline_nodes.grep(MB::Sound::MIDI::ClipSource).map { |c| [c.clip.to_s, c.clip.clocking || quiet?(n) ? nil : (c.instance_variable_get(:@sounding) || {}).to_a.sort] }.sort_by(&:to_s)
+          p.timeline_nodes.grep(MB::Sound::MIDI::ClipSource).map { |c| [(c.pending_clip || c.clip).to_s, c.clip.clocking || quiet?(n) ? nil : (c.instance_variable_get(:@sounding) || {}).to_a.sort] }.sort_by(&:to_s)
         }]
       }
     end

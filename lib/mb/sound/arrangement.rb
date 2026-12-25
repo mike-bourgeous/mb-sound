@@ -761,6 +761,7 @@ module MB
           MB::Sound.live_error(ArgumentError.new(e.message))
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
+          @session.take_back_trigger(name, routed) if routed
           forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           raise
         end
