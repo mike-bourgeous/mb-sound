@@ -129,6 +129,19 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
     expect(@session.knobs[:cross].value).to eq(1)
   end
 
+  it 'takes a turn to where a later one goes at its own bar' do
+    [->(s) { s.turn(:cross, 0.0) }, ->(s) { s.command('turn') { s.turn_knobs({ cross: 0.0 }) } }].each do |line|
+      start { fx :o, LOUDER }
+      level
+      run { turn :cross, 0.0, in: 20 }
+      run { line.call(MB::Sound::Session.current) }
+      expect(level).to be_within(0.2).of(0)
+      expect(@session.knobs[:cross].value).to eq(0)
+      @session.close
+      MB::Sound.rewind
+    end
+  end
+
   it 'turns once for a fader, as it rests' do
     start { fx :o, LOUDER }
     level
