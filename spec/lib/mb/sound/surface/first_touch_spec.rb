@@ -21,22 +21,16 @@ RSpec.describe MB::Sound::UI::Inspect::FirstTouch, :aggregate_failures, render_b
   def rig = @rig = SurfaceRehearsal.new
 
   # (its fader said "binding" at every move: bind refuses a parameter that
-  # is live already, and the oscillator that osc1 syncs has no use for it)
-  it "leaves the page while the sound doesn't read it: osc2's phase in the init voice with sync on" do
+  # is live already, though a synced oscillator doesn't read it)
+  it "is the knob it was while the sound doesn't read it: osc2's phase in the init voice with sync on" do
     r = rig
     r.type 'track :t, seq(C3).n1.loop, :init; bg :t'
-    phases = lambda do
+    [1, 0].each do |sync|
+      r.type "turn :\"t/sync\", #{sync}", 2.6
       r.page!(0, 1)
-      r.columns.first(3)
+      expect(r.columns.first(3)).to eq(%i[t/glide t/osc1/phase t/osc2/phase])
+      expect(r.misturned).to eq([])
     end
-    expect(phases.()).to eq(%i[t/glide t/osc1/phase t/osc2/phase])
-    r.type 'turn :"t/sync", 1', 2.6
-    expect(phases.()).to eq([:'t/glide', :'t/osc1/phase', nil])
-    expect(r.misturned).to eq([])
-    expect(r.mapper.left_off).to include('osc2 pha')
-    r.type 'turn :"t/sync", 0', 2.6
-    expect(phases.()).to eq(%i[t/glide t/osc1/phase t/osc2/phase])
-    expect(r.misturned).to eq([])
   end
 
   # (the wet's fader made :"t/fx/wet" and :"t/fx/wet2", stayed on neither,

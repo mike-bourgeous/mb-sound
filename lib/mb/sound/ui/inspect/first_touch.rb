@@ -15,7 +15,8 @@ module MB
         #   to bind it again: it is the knob.
         # - One that `bind` refuses, since the setting is a knob already that
         #   the graph playing doesn't read (osc2's phase in the init voice
-        #   while osc1 syncs it), can't turn.
+        #   while osc1 syncs it), is that knob, on the column it had: what it is
+        #   turned to counts once the sound reads it again.
         class FirstTouch
           # What a bind line binds: `bind :pad, delay: :wet, nth: 1`.
           Call = Data.define(:method, :param, :nth)
@@ -44,8 +45,8 @@ module MB
             if insert && !@made.empty? && (k = knob(@made[key(call)]))
               return e.with(name: k.name, state: :rebuild, line: nil, value: k.latest_value, param: k.spec.param)
             end
-            if !insert && @session.arrangement.live_param_line(@track, { call.method => call.param }, call.nth)
-              return e.with(state: :fixed, line: nil, reason: "the sound as it plays now doesn't read #{e.label}")
+            if !insert && (k = refused(call))
+              return e.with(name: k.name, state: :live, line: nil, value: k.latest_value, param: k.spec.param)
             end
             return e if !insert || m[:as] || knob(e.name)
 
@@ -61,6 +62,13 @@ module MB
           end
 
           private
+
+          # The knob that +call+'s number is already, as `bind` refuses it
+          # (Arrangement#live_param_line, which begins with its name), or nil.
+          def refused(call)
+            line = @session.arrangement.live_param_line(@track, { call.method => call.param }, call.nth)
+            knob(line&.[](/\A:"?([^" ]+)"? is live already/, 1)&.to_sym)
+          end
 
           def knob(name) = name && @session.heard_view { @session.knob_named(name) }
 
