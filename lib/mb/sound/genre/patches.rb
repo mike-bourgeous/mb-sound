@@ -27,8 +27,14 @@ module MB
         # plays as it was: +old+; HELD_LEVELS where touching notes don't
         # strike: Library::Former).
         def leveled(name, node, old: false)
-          db = (old && OLD_LEVELS[name]) || (Library::Former.held? && HELD_LEVELS[name]) || LEVELS[name]
+          db = level(name, old: old)
           db ? node.at(db.db) : node
+        end
+
+        # The level of #leveled in dB, or nil (also for the code Library::Source
+        # prints, while it builds).
+        def level(name, old: false)
+          (old && OLD_LEVELS[name]) || (Library::Former.held? && HELD_LEVELS[name]) || LEVELS[name]
         end
 
         # A noise riser that ignores its notes: a resonant bandpass sweeping
