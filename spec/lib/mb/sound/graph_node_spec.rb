@@ -1071,7 +1071,7 @@ RSpec.describe(MB::Sound::GraphNode, aggregate_failures: true) do
 
   context 'implementations' do
     context 'provide a sample_rate' do
-      ObjectSpace.each_object.select { |o| o.is_a?(Class) && o.ancestors.include?(MB::Sound::GraphNode) }.each do |cl|
+      ObjectSpace.each_object(Class).select { |o| o.ancestors.include?(MB::Sound::GraphNode) }.each do |cl|
         example "#{cl.name} defines #sample_rate" do
           expect(cl.public_instance_methods).to include(:sample_rate)
         end

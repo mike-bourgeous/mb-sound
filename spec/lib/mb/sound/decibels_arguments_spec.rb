@@ -12,6 +12,7 @@ RSpec.describe('dB-valued arguments', :aggregate_failures) do
       expect(MB::Sound::Decibels.gain_of(0.5, 'x')).to eq(0.5)
       expect(MB::Sound::Decibels.db_of(0, 'x', zero: true)).to eq(-Float::INFINITY)
       expect { MB::Sound::Decibels.db_of(-3, 'x') }.to raise_error(ArgumentError, /x: -3 is a linear gain.*write -3\.db/)
+      expect { MB::Sound::Decibels.db_of(-0.5, 'x') }.to raise_error(ArgumentError, /x: -0\.5 is a linear gain.*written like -6\.db/)
       expect { MB::Sound::Decibels.db_of(0, 'x') }.to raise_error(ArgumentError, /x: 0 is a linear gain of zero/)
       expect { MB::Sound::Decibels.db_of(:loud, 'x') }.to raise_error(ArgumentError, /x must be a number/)
     end

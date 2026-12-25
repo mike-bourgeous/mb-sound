@@ -247,7 +247,7 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
     it 'refuses a level or pan the commands would refuse, defining nothing' do
       s, = run(->(_s) {}, buffers: 1)
       within(s) {
-        expect { MB::Sound.track(:pad, 0.5.constant, level: -1) }.to raise_error(ArgumentError, /linear gains/)
+        expect { MB::Sound.track(:pad, 0.5.constant, level: -1) }.to raise_error(ArgumentError, /linear gain, and gains can't be negative/)
         expect { MB::Sound.track(:pad, 0.5.constant, pan: 2) }.to raise_error(ArgumentError, /-1 \(left\)/)
       }
       expect(s.arrangement.tracks).not_to have_key(:pad)
