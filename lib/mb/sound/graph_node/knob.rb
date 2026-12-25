@@ -345,8 +345,9 @@ module MB
         # +knobs+ are the knobs that the source reads (#follows_me?).
         # +glide+ is how many frames it takes to go over to the source from
         # +from+ (the knob's value as it starts, unless given), in the knob's
-        # scale and along +curve+ (nil: evenly); +gate+ is how far it is.
-        Follow = Struct.new(:start, :source, :map, :timeline_nodes, :label, :time, :pure, :knobs, :glide, :from, :curve, :gate)
+        # scale and along +curve+ (nil: evenly); +gate+ is how far it is,
+        # and +last+ where it goes if the source ends on the way.
+        Follow = Struct.new(:start, :source, :map, :timeline_nodes, :label, :time, :pure, :knobs, :glide, :from, :curve, :gate, :last)
 
         # A MIDI controller move landing on frame +start+: +position+ (0..1)
         # from controller +cc+.
@@ -1752,7 +1753,7 @@ module MB
           raise ArgumentError, "Knob #{name.inspect} can't follow itself" if node.equal?(self) || (node.is_a?(Reader) && node.knob.equal?(self))
 
           source = node.get_sampler
-          Knob.catch_up(source, @session.read_now) if @session
+          rejoin(source)
           nodes = [node, *(node.respond_to?(:graph) ? node.graph : [])]
           @session&.read_by_name([source, *nodes].uniq(&:__id__))
           read = nodes.filter_map { |n| n.is_a?(Reader) ? n.knob : (n if n.is_a?(Knob)) }.uniq(&:__id__)
@@ -1787,14 +1788,30 @@ module MB
 
         # Follows again what +state+ (a Follow from #state_at) followed,
         # from frame +frame+ (for undo; the source carries on from where it
-        # was), going over to it in +glide+ frames.  Returns self.
-        def refollow(state, frame:, glide: nil)
+        # was), going over to it in +glide+ frames (+from+, +curve+: #follow).
+        # With +transport+ what follows the timeline in it starts over, as
+        # #follow has it start, at landing position +time+.  +last+ is the
+        # number to go to if the source has no more to give.  Returns self.
+        def refollow(state, frame:, glide: nil, from: nil, curve: nil, transport: nil, time: nil, last: nil)
           seg = state.dup
+          if transport
+            seg.time = time
+            seg.timeline_nodes.each { |n| n.start_at(0r, origin: 0r, launch: 0r, transport: transport) }
+          end
           seg.start = frame
           seg.glide = (glide if glide && glide > 1)
-          seg.from = seg.curve = seg.gate = nil
-          Knob.catch_up(seg.source, @session.read_now) if @session # (others may have read what it reads on)
+          seg.from = (@spec.clamp(from) if from && seg.glide)
+          seg.curve = curve.nil? || curve == :linear ? nil : MB::Sound::Curve[curve]
+          seg.gate = nil
+          seg.last = last
+          rejoin(seg.source)
           add_segment(seg)
+        end
+
+        # Moves +source+, which nothing read for a while, to where the others
+        # that read what it reads are, as a change lands (Knob.catch_up).
+        private def rejoin(source)
+          Knob.catch_up(source, @session.read_now) if @session&.landing_here?
         end
 
         # Listens to controller changes on +stream+ (a MIDI::Stream, e.g.
@@ -2028,7 +2045,12 @@ module MB
               # frame, not the span's: a follow landing inside a span read
               # its source up to a buffer early; fix-batch27-1110)
               v = f != frame && @session&.knob_frame ? @session.with_knob_frame(f) { follow_values(seg, n) } : follow_values(seg, n)
-              v = go_over(seg, v, f, n) if seg.gate
+              if seg.gate
+                seg.last = v.is_a?(Numo::NArray) ? v[-1] : v
+                v = go_over(seg, v, f, n)
+              else
+                seg.last = nil
+              end
               if v.is_a?(Float) && n == count # (linked to a knob that holds: a number, as that one's)
                 @next_frame = frame + count
                 return @value = v
@@ -2169,17 +2191,20 @@ module MB
           seg.gate = nil unless seg.gate.moving?
           return v if levels.nil?
 
-          v = Numo::DFloat.new(n).fill(v) unless v.is_a?(Numo::NArray)
-          to = Numo::DFloat.cast(v)
-          levels = Numo::DFloat.cast(levels)
-          levels = seg.curve.map(levels) if seg.curve
+          to = v.is_a?(Numo::NArray) ? Numo::DFloat.cast(v) : Numo::DFloat.new(n).fill(v)
+          levels = seg.curve.map(Numo::DFloat.cast(levels)) if seg.curve
           scale = @spec.scale
-          if scale.curve == :send # (ramps straight in gain, as its ramps do: Param::Scale#ramp_terms)
-            out = (to - seg.from) * levels + seg.from
+          if scale.curve == :send || scale.curve == :linear # (straight in gain, as a send's ramps are: Param::Scale#ramp_terms)
+            out = to - seg.from
+            out.inplace * levels + seg.from
           else
             here = scale.position(seg.from)
-            out = scale.value((scale.position(to) - here) * levels + here)
+            out = scale.position(to)
+            out.inplace - here
+            out.inplace * levels + here
+            out = scale.value(out.not_inplace!)
           end
+          out = out.not_inplace!
           done = seg.start + seg.glide - f - 1
           out[done..] = to[done..] if done < n
           out
@@ -2207,8 +2232,10 @@ module MB
         def followed_values(seg, n)
           buf = seg.source.sample(n)
           if buf.nil? || buf.empty?
-            @segment = Hold.new(@next_frame, @value)
-            return @value
+            v = seg.last || @value
+            # (one that ends on the way there: the glide goes on to its last value)
+            @segment = Hold.new(@next_frame, v) unless seg.gate
+            return v
           end
 
           buf = buf[0...n] if buf.length > n

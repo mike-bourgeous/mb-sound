@@ -79,6 +79,27 @@ RSpec.describe('turns that move', :aggregate_failures) do
       expect(x[23_999]).to be_within(2).of(800)
     end
 
+    it 'goes on to where a source that ends on the way was' do
+      { 0.25 => 0.5, 0.002 => nil }.each do |seconds, over|
+        s = heard
+        run(s) { turn(:k, 3200.constant.until(seconds.seconds), over: over) }
+        x = play(s, 60_000)
+        expect(step(x)).to be < 25
+        expect(x[-1]).to be_within(0.01).of(3200)
+      end
+    end
+
+    it 'is what a note on its first frame reads, unless it takes over:' do
+      s = heard
+      run(s) { turn(:k, 1.bar.lfo.square.at(3000..5000), on: 1.bar) }
+      play(s, 110_000)
+      expect(s.knobs[:k].value_at(1r)).to eq(5000)
+      s = heard
+      run(s) { turn(:k, 1.bar.lfo.square.at(3000..5000), on: 1.bar, over: 1) }
+      play(s, 110_000)
+      expect(s.knobs[:k].value_at(1r)).to be < 2000
+    end
+
     it 'is there from the first sample of what plays from now' do
       s = session
       run(s) {
@@ -188,6 +209,52 @@ RSpec.describe('turns that move', :aggregate_failures) do
       play(s, 4800)
       expect(s.knobs[:cut].mode).to eq(:follow)
       expect(run(s) { snaps.to_s }).to match(/cut /)
+    end
+
+    it 'takes up one output of a node with several, and the rest of the snapshot with it' do
+      s = heard
+      expect {
+        run(s) {
+          knob(:z, 1, range: 0..10)
+          turn(:k, (2.hz.lfo * 1000 + 2000).pan(0.8).right)
+          snap(:verse)
+          turn(:z, 5)
+          turn(:k, 500)
+        }
+        play(s, 4800)
+        run(s) { recall(:verse) }
+        play(s, 4800)
+      }.to output(/output 1 sampled again/).to_stderr # (its left is read by nobody)
+      expect([s.knobs[:k].mode, s.knobs[:z].value]).to eq([:follow, 1])
+    end
+
+    it 'has one reader of its LFO, however often it is recalled' do
+      s = heard
+      lfo = 2.hz.lfo
+      run(s) { turn(:k, lfo * 1000 + 2000); snap(:verse) }
+      node = s.knobs[:k].follow_source[0]
+      play(s, 4800)
+      counts = Array.new(20) {
+        run(s) { turn(:k, 500) }
+        play(s, 512)
+        run(s) { recall(:verse) }
+        play(s, 512)
+        node.get_sampler.owner_tee.branches.length # (one more itself)
+      }
+      expect(s.knobs[:k].mode).to eq(:follow)
+      expect(counts.each_cons(2).map { |a, b| b - a }.max).to be <= 1
+    end
+
+    it 'goes to the number where what moved it has ended' do
+      s = heard
+      run(s) { turn(:k, 3200.constant.until(0.1.seconds)); snap(:verse) }
+      play(s, 9600)
+      run(s) { turn(:k, 500) }
+      play(s, 4800)
+      run(s) { recall(:verse) }
+      x = play(s, 9600)
+      expect(x[-1]).to be_within(0.01).of(800)
+      expect(step(x)).to be < 10
     end
 
     it 'saves the number, as before, and says so' do

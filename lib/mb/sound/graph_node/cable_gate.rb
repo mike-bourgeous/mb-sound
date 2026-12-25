@@ -55,7 +55,9 @@ module MB
 
             length = @frames || [(Session::Fades::DECLICK_SECONDS * rate).round, 1].max
             to = @open ? 1.0 : 0.0
-            out = Numo::SFloat.cast((Numo::DFloat.new(count).seq(@at + 1) / length).clip(0.0, 1.0) * (to - @from) + @from)
+            out = Numo::DFloat.new(count).seq(@at + 1)
+            out.inplace * ((to - @from) / length) + @from
+            out = Numo::SFloat.cast(out.not_inplace!)
             out[(length - @at - 1)..] = to if @at + count >= length
             @at += count
             @level = out[-1]

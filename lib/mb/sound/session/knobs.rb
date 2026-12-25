@@ -533,6 +533,10 @@ module MB
           }
         end
 
+        # True while this thread holds the render lock, as where a change lands:
+        # nothing renders, so what is read now can be asked (Strip#read_now).
+        def landing_here? = @render_lock.mon_owned?
+
         # Puts knob +k+ back in the walk (GraphNode::Knob#wake; any thread,
         # with the knob's lock held, so this takes no other lock).
         def knob_woken(k)
@@ -1126,12 +1130,10 @@ module MB
               next if link_of(kn) # (linked since: its leader is recalled)
 
               v = snapshot_value(name, kn)
-              if (move = snapshot_move(name, kn))
-                next if move.moves?(kn.state_at(frame)) # (it moves so still)
-                kn.follow(move.source, frame: frame, map: move.map, label: move.label, time: t, transport: @transport, **going_over(kn, over, curve, smooth))
-              else
-                apply_turn(kn, v, frame, t, over: over, curve: curve, smooth: smooth) unless v.nil?
-              end
+              move = snapshot_move(name, kn)
+              next if move&.moves?(kn.state_at(frame)) # (it moves so still)
+              next if move&.take_up(kn, self, last: v, frame: frame, time: t, transport: @transport, **going_over(kn, over, curve, smooth))
+              apply_turn(kn, v, frame, t, over: over, curve: curve, smooth: smooth) unless v.nil?
             }
           }
         end
@@ -1875,14 +1877,9 @@ module MB
           @knob_lock.synchronize { @snapshots[name]&.[](k.name) }
         end
 
-        # What moved knob +k+ in snapshot +name+ (Snaps::Move), or nil: a knob it
-        # followed is the one of that name now.
+        # What moved knob +k+ in snapshot +name+ (Snaps::Move), or nil.
         def snapshot_move(name, k)
-          move = @knob_lock.synchronize { (s = @snapshots[name]).is_a?(Snaps::Snapshot) ? s.moves[k.name] : nil }
-          return move unless move && move.source.is_a?(GraphNode::Knob)
-
-          lead = knob_named(move.source.name)
-          move.with(source: lead) if lead && !lead.equal?(k)
+          @knob_lock.synchronize { (s = @snapshots[name]).is_a?(Snaps::Snapshot) ? s.moves[k.name] : nil }
         end
 
         # A knob's state just before the change landing now (for undo).

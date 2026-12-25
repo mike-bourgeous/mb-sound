@@ -17,19 +17,49 @@ module MB
         Undo.subject SnapSubject, snapshot: :snap_undo_snapshot, restore: :restore_snap_change
         Undo.claim :snap_undo_subject, order: 38 # (before the cables' and knobs' claims)
 
-        # What moved a knob of a snapshot: +source+, the node (or knob) it
-        # followed, through +map+ (an xfade's), called +label+.
-        Move = Data.define(:source, :map, :label) do
-          # The one of knob state +follow+ (GraphNode::Knob::Follow).
-          def self.of(follow) = new(source: node_of(follow), map: follow.map, label: follow.label)
-
-          def self.node_of(follow)
-            n = GraphNode.climb_tee_tree(follow.source)
-            n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
+        # What moved a knob of a snapshot: the GraphNode::Knob::Follow it had.
+        # The same one is taken up at each recall, so that a set that recalls
+        # all night has one reader of its LFO, as undo does.
+        class Move
+          # +knob+ followed +follow+ then.
+          def initialize(knob, follow)
+            @serial = knob.serial
+            @follow = follow
           end
 
+          def label = @follow.label
+
           # True if a knob in +state+ (Knob#state_at) moves by it.
-          def moves?(state) = state[0] == :follow && self.class.node_of(state[1]).equal?(source) && state[1].map.equal?(map)
+          def moves?(state) = state[0] == :follow && state[1].source.equal?(@follow.source)
+
+          # Has +knob+ of +session+ move so again (+how+: Knob#refollow).  False
+          # if it followed a knob that is gone.
+          def take_up(knob, session, last:, **how)
+            lead = @follow.source.knob if @follow.source.is_a?(GraphNode::Knob::Reader)
+            now = lead && session.knob_named(lead.name)
+            return false if lead && (now.nil? || now.equal?(knob))
+
+            if knob.serial == @serial && now.equal?(lead)
+              knob.refollow(@follow, last: last, **how)
+            else
+              # (the knob of another sound, or of a lead made again: a reader of its own)
+              knob.follow(now || node, map: @follow.map, label: label, **how)
+              state = knob.state_at(how[:frame])
+              @serial = knob.serial
+              @follow = state[1] if state[0] == :follow
+              @follow.last = last
+            end
+            true
+          end
+
+          private
+
+          # The node itself, whose branch the Follow reads.
+          def node
+            n = @follow.source
+            n = n.owner_tee.sources.values[0] while n.is_a?(GraphNode::Tee::Branch)
+            n
+          end
         end
 
         # A snapshot: { knob name => number }, and in #moves what moved those
@@ -42,7 +72,7 @@ module MB
           def self.of(list, frame)
             states = list.transform_values { |k| k.state_at(frame) }
             values = list.to_h { |n, k| [n, states[n][0] == :follow ? k.value : states[n][1]] }
-            self[values].with(states.filter_map { |n, st| [n, Move.of(st[1])] if st[0] == :follow }.to_h)
+            self[values].with(states.filter_map { |n, st| [n, Move.new(list[n], st[1])] if st[0] == :follow }.to_h)
           end
 
           # +snap+ (one of these, or a plain Hash) with knob +old+ named +name+.

@@ -22,7 +22,7 @@ module MB
         #   answer is the LFO's value at that position, exactly (not the
         #   sample on the frame before it, which for a square LFO flipping
         #   on a bar line that falls between samples is still the old value;
-        #   beats-timing-1).  Such answers aren't decisions: nothing to
+        #   beats-timing-1), but while it goes over to it for an `over:`.  Such answers aren't decisions: nothing to
         #   remember or log, since they never change.
         # - Answers for future positions are decisions: the knob remembers
         #   each one (asking again for the same position gives the same
@@ -56,7 +56,7 @@ module MB
 
             frame ||= frame_of_position(pos)
             snap = @lock.synchronize {
-              if pos && frame && (seg = @segment).is_a?(Follow) && seg.pure && frame >= seg.start + (seg.glide || 0) && @pending.none? { |p| p.start <= frame }
+              if pos && frame && (seg = @segment).is_a?(Follow) && seg.pure && frame >= pure_from(seg) && @pending.none? { |p| p.start <= frame }
                 # (a timeline-pure follow: its value at the position, unless
                 # a turn queued in the Session lands before it)
                 return pure_value(seg, pos) if frame < @next_frame || queued_segments(pos, frame).empty?
@@ -100,6 +100,13 @@ module MB
           end
 
           private
+
+          # The first frame from which a follow says what its source is alone:
+          # its start (a note there reads where a plain turn goes, not the 5 ms
+          # on the way), or the end of an `over:`.
+          def pure_from(seg)
+            seg.glide && seg.glide > (@spec.smooth.to_f * @sample_rate).round ? seg.start + seg.glide : seg.start
+          end
 
           # The value of timeline-pure follow +seg+ (see Follow) at timeline
           # position +pos+: the followed tree counted from the follow's
