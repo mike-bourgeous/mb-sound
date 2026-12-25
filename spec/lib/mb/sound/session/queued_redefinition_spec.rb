@@ -232,4 +232,61 @@ RSpec.describe('a redefinition queued for a later bar') do
   ensure
     MB::Sound.rewind
   end
+
+  # A stop takes a waiting line's start off the queue.  Its numbers and its send
+  # stay the track's (dropped, the next start played the line before), but were
+  # left to wait, and landed over what was typed after the stop.
+  describe 'a line that a stop kept from landing' do
+    def heard
+      players = session.instance_variable_get(:@players).values.select { |p| p.name == :t && p.current? }
+      [*players.flat_map { |p| p.input.graph.grep(MB::Sound::GraphNode::FourPole) }.map { |f| f[:cutoff].value.round }, session.send(:send_row, :t, :verb).level.latest_value.round(6)]
+    end
+
+    def line(cutoff, level) = MB::Sound.track(:t, q: 1, send: { verb: level }) { |c| c.hz.ramp.at(-20.db).lp4(cutoff, quality: 2) }
+
+    def to(bar)
+      session.process_buffer while session.transport.position < bar - 1
+    end
+
+    # (:u keeps the timeline moving)
+    before do
+      within do
+        MB::Sound.bus(:verb) { |x| x.lp4(5000) }
+        MB::Sound.bg(:u, 0.01.constant)
+        line(1200, 0.1)
+        MB::Sound.bg(:t, MB::Sound.seq(MB::Sound::A2).n1.loop)
+        to(3.5r)
+        line(1201, 0.2)
+        MB::Sound.stop(:t)
+      end
+    end
+
+    after { MB::Sound.rewind }
+
+    it 'is what the next start plays, and undone a step at a time' do
+      within { MB::Sound.bg(:t) }
+      to(5.5r)
+      expect(heard).to eq([1201, 0.2])
+      within { 3.times { MB::Sound.undo } }
+      to(7.5r)
+      expect([session.queued, session.send(:send_row, :t, :verb).level.latest_value.round(6)]).to eq([[], 0.1])
+    end
+
+    it 'lands before a line typed after the stop' do
+      within do
+        line(1202, 0.3)
+        MB::Sound.bg(:t)
+      end
+      to(5.5r)
+      expect(heard).to eq([1202, 0.3])
+    end
+
+    it 'lands before a line typed while the next start waits for its bar' do
+      within { MB::Sound.bg(:t, on: 4.bars) }
+      to(4.5r)
+      within { line(1202, 0.3) }
+      to(9.5r)
+      expect(heard).to eq([1202, 0.3])
+    end
+  end
 end

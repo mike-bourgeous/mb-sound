@@ -64,6 +64,31 @@ module MB
         end
         private :lead_landings
 
+        # Lands with +stop+ (its Change, nil where nothing played: now), in
+        # order, the numbers and routing that were to land with +starts+, which
+        # it took off the queue with no line in their place: they are what the
+        # track's line says, so its next start has them, and what is typed
+        # after the stop comes after them.  Left to wait, they landed at their
+        # bar or moved to the next start (#lead_landings), over a line typed
+        # since: `track`, `stop`, `track`, `bg` played the first line's cutoff
+        # and send.  (Dropped with the starts, `track`, `stop`, `bg` played the
+        # line before.)  Called with @render_lock held.
+        def land_left(starts, stop)
+          list = @changes.select { |x| (landing?(x) || x.kind == :route) && starts.any? { |c| c.equal?(x.follows) } }
+          return if list.empty?
+
+          # (a take's replay types the stop a little ahead of its time)
+          time = stop && stop.lands.nil? ? stop.time : @transport.position
+          @changes -= list
+          list.each { |x|
+            x.follows = nil
+            x.time = time
+            queue_change(x)
+          }
+          commit_queued_due
+        end
+        private :land_left
+
         # Undo subject of the changes to the live cable named +cable+ on
         # +knob+ (`wire`, `unwire`, `mute`, REVERT): each change carries that
         # cable's undo itself, the cable as it was when the change landed.
