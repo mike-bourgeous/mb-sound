@@ -36,6 +36,7 @@ require_relative 'graph_node/blend_methods'
 require_relative 'graph_node/mastering_methods'
 require_relative 'graph_node/modulation_methods'
 require_relative 'graph_node/freq_shift_methods'
+require_relative 'graph_node/pitch_shift_methods'
 require_relative 'graph_node/tremolo_methods'
 require_relative 'graph_node/slot_methods'
 require_relative 'graph_node/signal_event_methods'
@@ -106,6 +107,7 @@ module MB
       include MasteringMethods
       include ModulationMethods
       include FreqShiftMethods
+      include PitchShiftMethods
       include TremoloMethods
       include SlotMethods
       include SignalEventMethods
@@ -325,19 +327,33 @@ module MB
         graph_with_sources(node, include_tees)[0]
       end
 
+      # Each of +nodes+ and its .graph, one after another (repeats left in).
+      # Nodes that several of them reach, as a stereo pair's channels do, are
+      # asked for their #sources once.  With +itself+ false, the graphs alone.
+      def self.graphs(nodes, include_tees: true, itself: true)
+        same = {}
+        known = nodes.length > 1 ? {}.compare_by_identity : nil
+        nodes.each_with_object([]) { |n, all|
+          all << n if itself
+          all.concat(graph_with_sources(n, include_tees, same: same, known: known)[0]) if n.respond_to?(:graph)
+        }
+      end
+
       # .graph's list, and the Hash of each listed node's sources (as
       # .graph_source_list gives them) it walked, or nil for a graph whose
       # #sources form a loop (walked by .graph_by_paths).  For caches that
       # follow later changes edge by edge (Session::Strip#graph_node_set).
-      def self.graph_with_sources(node, include_tees)
+      # +same+ and +known+ (by identity) are what earlier walks of a set of
+      # graphs found (.graphs).
+      def self.graph_with_sources(node, include_tees, same: {}, known: nil)
         # (by identity, about a third less time than by the nodes' #hash: a
         # typed line walks graphs of a thousand nodes thirty times.  What
         # Ruby compares by value, equal numbers, stays one node: +same+)
-        same = {}
         sources = {}.compare_by_identity
         root = graph_key(node, include_tees)
         root = same[root] ||= root unless root.respond_to?(:sources)
-        list = walked_source_list(root, include_tees, same)
+        list = known&.[](root) || walked_source_list(root, include_tees, same)
+        known[root] = list if known
         sources[root] = list
 
         # Depth-first walk for the nodes, their sources, and a topological
@@ -358,7 +374,8 @@ module MB
               return [graph_by_paths(node, include_tees: include_tees), nil] if open.key?(s)
               next
             end
-            below = walked_source_list(s, include_tees, same)
+            below = known&.[](s) || walked_source_list(s, include_tees, same)
+            known[s] = below if known
             sources[s] = below
             if below.empty?
               post << s
@@ -620,6 +637,7 @@ module MB
 end
 
 require_relative 'graph_node/arithmetic_node_helper'
+require_relative 'graph_node/wired_inputs'
 require_relative 'graph_node/frozen_copy'
 require_relative 'graph_node/frozen_view'
 require_relative 'graph_node/sample_rate_helper'
@@ -627,12 +645,15 @@ require_relative 'graph_node/graph_node_array_mixin'
 
 require_relative 'graph_node/constant'
 require_relative 'graph_node/held'
+require_relative 'graph_node/knob_kept'
 require_relative 'graph_node/knob'
 require_relative 'graph_node/builder_section'
 require_relative 'graph_node/effect_section'
 require_relative 'graph_node/from_held'
+require_relative 'graph_node/cable_gate'
 require_relative 'graph_node/knob_cables'
 require_relative 'graph_node/member_cable'
+require_relative 'graph_node/shared_place'
 require_relative 'graph_node/knob_value_at'
 require_relative 'graph_node/silence'
 require_relative 'graph_node/time_limit'
@@ -699,6 +720,7 @@ require_relative 'graph_node/filter_bank'
 require_relative 'graph_node/formant'
 require_relative 'graph_node/phaser'
 require_relative 'graph_node/frequency_shifter'
+require_relative 'graph_node/pitch_shifter'
 require_relative 'graph_node/data_shuffler'
 require_relative 'graph_node/wavetable'
 require_relative 'graph_node/harmonic_table'

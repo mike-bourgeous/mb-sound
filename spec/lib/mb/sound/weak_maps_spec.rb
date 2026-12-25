@@ -39,6 +39,9 @@ RSpec.describe('weak maps in lib/') do
     'hand_tune/retune.rb @history' => 'per Session, track names to [line id, path, version] rows',
     'library/entry.rb LAZY_PARAMS' => "an entry's Params (names, ranges, defaults)",
     'arrangement/track_knobs.rb @player_documents' => 'per Session, track names to document paths (strings)',
+    'session/containers.rb CLASS_WORDS' => 'a node class to its word (a string)',
+    'session/carry.rb NOTES_SIDE' => 'true or false per node class',
+    'ui/inspect/classify.rb PLAIN_PORTS' => 'true or false per node class',
     'arrangement/track_knobs.rb @preset_values' => "a knob's preset default (a number)",
     'arrangement/track_knobs.rb @written_values' => "a knob's value as its instrument's code wrote it (a number)",
     'session/containers.rb @lane_keys' => "a synth to its first lane's [node class, path key] pairs (classes and strings)",
@@ -63,6 +66,7 @@ RSpec.describe('weak maps in lib/') do
     'session/containers.rb @adopted', # (synths whose lanes a container adopted, enumerated for live member cables: live knobs M4)
     'graph_node/knob.rb @deliveries', # (nodes a switch's cell hands its choice to: live knobs M5)
     'arrangement/fx.rb PATCH_ORDER', # (a patch's outputs to their channels, beside LINKS: page-hold-1)
+    'ui/inspect/first_touch.rb KEYS', # (a graph's first root to its calls' keys, which the first touches of its track hold)
     'ui/inspect.rb WALKS', # (a graph's first root to its last walk, which the gatherers showing it hold)
   ].freeze
 

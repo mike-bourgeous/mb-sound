@@ -125,7 +125,12 @@ module MB
         end
 
         def sources
-          { base: @base, brightness: @gm_input, env: @env, number: @number }.compact
+          s = {}
+          s[:base] = @base unless @base.nil?
+          s[:brightness] = @gm_input unless @gm_input.nil?
+          s[:env] = @env unless @env.nil?
+          s[:number] = @number unless @number.nil?
+          s
         end
 
         include Plan::Describable

@@ -35,6 +35,13 @@ module MB
           nil
         end
 
+        # Makes this process the first one the system ends when memory runs
+        # out (a helper whose work can be done again).  Returns true, or nil
+        # where the system has no such order.
+        def end_first!
+          nil
+        end
+
         # The path of a schedstat file holding the run delay of the thread
         # with native id +native_id+ in its second field (for readers that
         # keep the file open: spec/support/run_delay.rb), or nil.
@@ -115,6 +122,13 @@ module MB
 
         def psi?
           File.readable?('/proc/pressure/cpu')
+        end
+
+        def end_first!
+          File.write('/proc/self/oom_score_adj', '1000')
+          true
+        rescue SystemCallError
+          nil
         end
 
         private

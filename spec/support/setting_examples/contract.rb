@@ -3,10 +3,10 @@
 SettingStates::NOTE_SWITCHES = ->(key) {
   { "#{key}/retrigger" => 'no note strikes one that rings', "#{key}/legato" => 'no two notes overlap in one voice', "#{key}/hold_last" => 'it ends at 0' }
 }
-SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4', silent: { 'lp4/drive_makeup' => 'the drive is 0' },
+SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4', silent: { 'lp4/drive_makeup' => 'the drive is 0', 'lp4/drive_mode' => 'the drive is 0: both places are the same' },
                       written: ->(n, x) { ->(v) { (v.hz.saw * x).lp4(800, resonance: 0.4) } if n == 'lp4/input/saw.level' && x }) { |v| v.hz.saw.lp4(800, resonance: 0.4) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'wavetable', silent: { 'wavetable/scan_wrap' => 'its scan stays inside the table' }) { |v| v.hz.wavetable(:basic, scan: 0.3) }
-SettingStates.example('MB::Sound::GraphNode::MapNode', 'lp4', silent: { 'lp4/drive_makeup' => 'the drive is 0' }.merge(SettingStates::NOTE_SWITCHES.('lp4/cutoff/env'))) { |v| v.hz.saw.lp4(v.env(0.01, 0.1, 0.3, 0.1).around(700, 2.oct), resonance: 0.4) }
+SettingStates.example('MB::Sound::GraphNode::MapNode', 'lp4', silent: { 'lp4/drive_makeup' => 'the drive is 0', 'lp4/drive_mode' => 'the drive is 0: both places are the same' }.merge(SettingStates::NOTE_SWITCHES.('lp4/cutoff/env'))) { |v| v.hz.saw.lp4(v.env(0.01, 0.1, 0.3, 0.1).around(700, 2.oct), resonance: 0.4) }
 SettingStates.example('MB::Sound::GraphNode::Strip', 'mix') { |v| v.hz.saw * 0.4 + v.hz.square * 0.3 }
 SettingStates.example('MB::Sound::GraphNode::FilterBank', 'filter_bank', written: ->(n, x) {
                         pair = ->(other) { n.include?('[0]') ? [x, other] : [other, x] }

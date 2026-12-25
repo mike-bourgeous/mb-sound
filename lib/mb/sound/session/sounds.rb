@@ -181,6 +181,10 @@ module MB
                 next unless p.current?
                 p.name == c.name ? heard[c.name] = c : heard[c.name] ||= c
               }
+              each_chain_sound { |c, here|
+                walked << c unless walked.any? { |x| x.equal?(c) }
+                heard[c.name] = c if here
+              }
             }
             # (the newest too: a track that comes back takes the sound that plays on,
             # and `knobs` lists the newest's)
@@ -258,20 +262,10 @@ module MB
           owner = sound_owner(name)
           c = owner && sound_meant(owner) # (before the lock: it may take the render lock)
           k = @knob_lock.synchronize { c&.table&.[](name) || @knobs[name] }
-          k ||= by_old_word(c, name) if c
+          k ||= sandbox_knob(name) if @uncopied
           return k if k || !Thread.current[:mb_sound_names_mean].is_a?(OldLine)
           @containers[owner]&.table&.[](name)
         end
-
-        # The knob of container +c+ that a set or take before format 44 called
-        # +name+ (Container::PlayerWords), or nil.
-        def by_old_word(c, name)
-          return nil unless name.name.match?(Container::PlayerWords::ANY)
-          now = c.current(name.name.delete_prefix("#{c.name}/")) or return nil
-          now = Name.join(c.name, now)
-          @knob_lock.synchronize { c.table[now] || @knobs[now] } || c.entry(now)&.knob
-        end
-        private :by_old_word
 
         # Every knob by name, those of the sounds names mean here among them, in
         # the order they were made.
@@ -341,7 +335,7 @@ module MB
         def loose_knobs = @knob_lock.synchronize { @knobs.values }
 
         # The Session's own knob +name+, or nil.
-        def loose_knob(name) = @knob_lock.synchronize { @knobs[name] }
+        def loose_knob(name) = @knob_lock.synchronize { @knobs[name] } || (sandbox_knob(name) if @uncopied)
 
         # The knob of a set document's `knob` line for +name+, a number of a
         # track the document defines and the Session has: the Session's until the
@@ -360,7 +354,7 @@ module MB
             k, value, spec = @doc_lines.delete(n)
             drop_loose_knob(n, k) or next
             redefine_knob(n, value, **spec)
-            k.redirect(knob_named(n)) if knob_named(n)
+            now = knob_called(n) and k.redirect(now)
           end
         end
 
@@ -468,7 +462,7 @@ module MB
         def outside_readers_go_on(frame)
           list = @knob_lock.synchronize { @outside_readers.keys }
           list.each do |r|
-            k = heard_view { knob_named(r.knob.name) }
+            k = heard_view { knob_called(r.knob.name) } # (an old set's line may have its old name)
             r.go_on_to(k, frame) if k && !k.equal?(r.knob)
           end
         end

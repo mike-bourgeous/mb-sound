@@ -385,8 +385,9 @@ RSpec.describe(MB::Sound::Filter::FourPole) do
       20 * Math.log10(harm / fund)
     end
 
-    it 'defaults to :input, with drive 1 for the other modes' do
-      expect(FP.new.drive_mode).to eq(:input)
+    it 'defaults to :output, with drive 1 for :stages and :feedback' do
+      expect(FP.new.drive_mode).to eq(:output)
+      expect(FP.new(mode: :diode).drive_mode).to eq(:output)
       expect(FP.new.drive).to eq(0)
       expect(FP.new(drive_mode: :stages).drive).to eq(1)
       expect(FP.new(drive_mode: :feedback, clip: :hard).drive).to eq(1)
@@ -455,7 +456,7 @@ RSpec.describe(MB::Sound::Filter::FourPole) do
     # checks that a smooth sweep gives no sample-level discontinuities.
     # (not :output: saturating after the ladder puts corners in the output
     # on purpose, the harmonics above the cutoff)
-    [{}, { drive: 3 }, { drive_mode: :stages, drive: 3 }, { drive_mode: :feedback, drive: 3 }, { drive_mode: :feedback, clip: :hard, drive: 3, mode: :lp2 },
+    [{}, { drive_mode: :input, drive: 3 }, { drive_mode: :stages, drive: 3 }, { drive_mode: :feedback, drive: 3 }, { drive_mode: :feedback, clip: :hard, drive: 3, mode: :lp2 },
      { drive_mode: :bias, drive: 3 }].each do |opts|
       it "has no discontinuities during a smooth cutoff sweep with #{opts}" do
         n = 96000
@@ -482,7 +483,7 @@ RSpec.describe(MB::Sound::Filter::FourPole) do
     # "squares off the audio and loses the harmonics" and "seemed to
     # decrease the cutoff" (the resonant peak collapses).  :output keeps
     # the resonance; :bias keeps a saw's even harmonics.
-    describe ':output and :bias (prototypes)' do
+    describe ':output and :bias' do
       let(:saw) {
         Numo::SFloat.cast((Numo::DFloat.new(48000).seq * (110.0 / 48000) % 1.0) * 2 - 1) * 0.5
       }
@@ -502,14 +503,14 @@ RSpec.describe(MB::Sound::Filter::FourPole) do
         it "keeps the resonant harmonic with drive_mode: :output where :input loses it (#{mode})" do
           ref = harmonics(FP.new(cutoff: 1200, resonance: 0.9, mode: mode).process(saw))
           out = harmonics(FP.new(cutoff: 1200, resonance: 0.9, mode: mode, drive: 8, drive_mode: :output).process(saw))
-          input = harmonics(FP.new(cutoff: 1200, resonance: 0.9, mode: mode, drive: 8).process(saw))
+          input = harmonics(FP.new(cutoff: 1200, resonance: 0.9, mode: mode, drive: 8, drive_mode: :input).process(saw))
           expect(rel_db(out[10], ref[0])).to be > rel_db(ref[10], ref[0]) - 3
           expect(rel_db(input[10], ref[0])).to be < rel_db(ref[10], ref[0]) - 20
         end
 
         it "keeps a saw's second harmonic with drive_mode: :bias where :input squares it (#{mode})" do
           bias = harmonics(FP.new(cutoff: 1200, mode: mode, drive: 16, drive_mode: :bias).process(saw))
-          input = harmonics(FP.new(cutoff: 1200, mode: mode, drive: 16).process(saw))
+          input = harmonics(FP.new(cutoff: 1200, mode: mode, drive: 16, drive_mode: :input).process(saw))
           expect(rel_db(bias[1], bias[0])).to be > -12
           expect(rel_db(input[1], input[0])).to be < -20
         end
@@ -534,8 +535,50 @@ RSpec.describe(MB::Sound::Filter::FourPole) do
         expect(out.abs.max).to be < 1e-6
       end
 
+      it 'starts :output from a reset value without a step' do
+        f = FP.new(cutoff: 1200, resonance: 0.5, drive: 8, drive_mode: :output)
+        f.reset(0.3)
+        out = f.process(Numo::SFloat.new(480).fill(0.3))
+        expect((out - out[-1]).abs.max).to be < 1e-6
+      end
+
+      # (he turns the drive up from 0: nothing may click there)
+      [:lp4, :diode].each do |mode|
+        it "is the linear filter bit for bit at drive 0 with :output, and leaves it without a step (#{mode})" do
+          plain = FP.new(cutoff: 3000, resonance: 0.6, mode: mode, drive_mode: :input).process(saw)
+          expect(FP.new(cutoff: 3000, resonance: 0.6, mode: mode).process(saw)).to eq(plain)
+          expect((FP.new(cutoff: 3000, resonance: 0.6, mode: mode, drive: 1e-3).process(saw) - plain).abs.max).to be < 1e-3
+        end
+
+        it "oscillates as loud with :output as with :input (#{mode})" do
+          [0.93, 1].each do |r|
+            out, input = [:output, :input].map { |dm|
+              f = FP.new(cutoff: 1000, resonance: r, mode: mode, self_oscillate: true, drive_mode: dm)
+              f.process(Numo::SFloat.zeros(96000))
+              f.process(Numo::SFloat.zeros(9600)).abs.max
+            }
+            expect(20 * Math.log10(out / input)).to be_within(0.2).of(0)
+          end
+        end
+
+        # The maintainer, 2026-12-22, high keys at high drive on :input:
+        # "aliasing noise ... is that avoidable?"
+        it "keeps the aliases of a high note at high drive below the note with :output (#{mode})" do
+          n = 65536
+          bin = 5715 # (odd: every alias lands on its own bin; about C8)
+          x = Numo::SFloat.cast(Numo::NMath.sin(Numo::DFloat.new(2 * n).seq * (2 * Math::PI * bin / n)) * 0.7)
+          below = ->(dm) {
+            y = Numo::DFloat.cast(FP.new(cutoff: 4800, resonance: 0.5, mode: mode, drive: 16, drive_mode: dm).process(x))[n..].dup
+            power = Numo::Pocketfft.rfft(y).abs**2
+            10 * Math.log10(power[1...bin].sum / power[bin])
+          }
+          expect(below.(:output)).to be < -45
+          expect(below.(:input)).to be > -45
+        end
+      end
+
       it 'leaves the other drive modes\' state Arrays at five elements' do
-        [:input, :stages, :feedback, :output].each do |dm|
+        [:input, :stages, :feedback].each do |dm|
           f = FP.new(cutoff: 1200, drive: 2, drive_mode: dm)
           f.process(saw[0...100])
           expect(f.state.length).to eq(5)

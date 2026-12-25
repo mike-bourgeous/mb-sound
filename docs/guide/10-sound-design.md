@@ -40,6 +40,43 @@ Things to put in a voice:
 - Movement: `4.hz.lfo.at(-0.1..0.1)` is a slow wave you can add to a
   pitch or a cutoff; `v.mod` is the keyboard's mod wheel.
 
+## Seeing inside a sound
+
+`draw(waves: true)` draws a sound as its modules, each one a scope, all
+showing the same moment:
+
+<!-- check: quiet -->
+```ruby
+110.hz.fm(220.hz.sine.at(500)).draw(waves: true)
+```
+
+The sine on the left swings the pitch of the oscillator on the right by
+500 Hz each way, and you can see where the wave bunches up and where it
+turns around.  An instrument works too; give it a note to play:
+
+<!-- check: quiet -->
+```ruby
+bass = L.inst.house_bass.(seq(A1).n1).draw(waves: true)
+bass.near(:lp4)         # the filter, what feeds it, and what it feeds
+bass.near(:lp4).right   # one box further along the cable
+bass.lens(:lp4)         # the filter alone, large
+```
+
+A filter shows what went in, dim, behind what came out, with its curve
+below: the dotted line is its cutoff now, the bar how far the envelope
+moves it.  Slow signals show the whole note instead.  Lenses are best on
+distortion, where you see the wave go into the curve and come out bent:
+
+<!-- check: quiet -->
+```ruby
+110.hz.sine.at(4).softclip(0.25, 1).draw(waves: true).lens
+```
+
+A wave drawn in red goes over full scale at the output.  The picture
+comes from a copy of the sound, so drawing never disturbs what plays.  On
+the sound-design screen below, `ui.show :wiring` keeps it open beside the
+voice.
+
 ## Knobs on a voice
 
 Every number a track gives a filter or an envelope is a knob already,

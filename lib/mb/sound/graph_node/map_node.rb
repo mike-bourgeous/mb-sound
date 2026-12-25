@@ -344,6 +344,15 @@ module MB
           [@source_node, branch]
         end
 
+        # Its source, where arithmetic may read a knob (`knob * 2`; WiredInputs);
+        # the base and the amount are parameters.
+        include WiredInputs
+        def wired_inputs = [source]
+
+        private def put_input(_index, node)
+          @source_node = @source = node
+        end
+
         # The node this one's source is (not its branch).
         def source_node = @source_node
 
@@ -457,7 +466,12 @@ module MB
         end
 
         def sources
-          { source: source, base: @base, amount: @amount }.select { |_, v| v.respond_to?(:sample) }
+          s = {}
+          src = source
+          s[:source] = src if src.respond_to?(:sample)
+          s[:base] = @base if @base.respond_to?(:sample)
+          s[:amount] = @amount if @amount.respond_to?(:sample)
+          s
         end
 
         # The next +count+ samples: the base moved by the source times the

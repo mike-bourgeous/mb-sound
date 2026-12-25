@@ -250,7 +250,7 @@ module MB
 
         def sources
           s = super
-          @levels.each_with_index { |l, i| s[:"level_#{i + 1}"] = l if l.respond_to?(:sample) }
+          @levels.each_with_index { |l, i| s[Traversable.port(:level, i + 1)] = l if l.respond_to?(:sample) }
           s[:offset] = @offset_value if @offset_value.respond_to?(:sample)
           s
         end

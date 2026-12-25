@@ -431,7 +431,7 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       expect(c[:walk_b].to_ruby).to include('seq(A2, C3, key: :c)')
       MB::Sound::Sequence.current_transport.key_change(key_of(:d))
       expect(read.()[:walk_b].key).to eq(WK.of(:d))
-      expect(MB::Sound::Library::FORMAT).to eq(5)
+      expect(MB::Sound::Library::FORMAT).to be >= 5
     ensure
       MB::Sound::Sequence.current_transport.reset_key
     end

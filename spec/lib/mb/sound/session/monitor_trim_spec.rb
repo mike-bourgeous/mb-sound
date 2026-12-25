@@ -119,7 +119,7 @@ RSpec.describe(MB::Sound::Session::MonitorTrim) do
     expect(MB::Sound.monitor.to_db).to be_within(1e-9).of(-6)
     expect { MB::Sound.monitor_gain(40.db) }.to output(/0 dB at most/).to_stderr
     expect(MB::Sound.monitor_gain.to_db).to eq(0)
-    expect { MB::Sound.monitor_gain(-1) }.to raise_error(ArgumentError, /0 dB or less/)
+    expect { MB::Sound.monitor_gain(-1) }.to raise_error(ArgumentError, /monitor_gain: -1 .*write -1\.db/)
     expect(MB::Sound::Take::FOREGROUND).to include('monitor_gain', 'monitor')
   end
 
@@ -133,5 +133,58 @@ RSpec.describe(MB::Sound::Session::MonitorTrim) do
     MB::Sound::Session.default.close
     MB::Sound.use_output(nil)
     MB::Sound.rewind
+  end
+
+  # The warning couldn't fire from 2026-11-01 (the trim stopped boosting) to
+  # 2026-12-25: `master { it }` over full scale clipped at the sound card, unsaid.
+  describe 'the warning about live output over full scale' do
+    before { MB::Sound::Session.instance_variable_set(:@monitor_warned_at, nil) }
+
+    # A Session playing +level+ through `master { it }`, and what it writes.
+    def loud(level, chain: true, **opts)
+      out = out_class.new(channels: 2, sleep: false)
+      s = new_session(output: out, monitor: true, **opts)
+      s.master(on: :now, fade: 0) { |mix| mix } if chain
+      s.add(level.constant, name: :a, on: :now)
+      [s, out]
+    end
+
+    it 'says how far over, once per MONITOR_WARN_SECONDS, and writes the samples as they are' do
+      s, out = loud(2)
+      expect { 5.times { s.process_buffer(800) } }.to output(/\A[^\n]*Live output 6\.0 dB over full scale[^\n]*\n\z/).to_stderr
+      expect(out.channel(0).to_a.uniq).to eq([2.0])
+      expect(s.monitor_clips).to eq(5)
+    end
+
+    it 'measures what is written, after the listening level: a trim that brings it under full scale is quiet' do
+      MB::Sound::Session.monitor_gain = -7.db
+      s, = loud(2)
+      expect { 5.times { s.process_buffer(800) } }.not_to output.to_stderr
+      expect(s.monitor_clips).to eq(0)
+
+      MB::Sound::Session.monitor_gain = -3.db
+      expect { 5.times { s.process_buffer(800) } }.to output(/Live output 3\.0 dB over/).to_stderr
+    end
+
+    it 'names `master nil` only where that brings a limiter back' do
+      s, = loud(2)
+      expect { s.process_buffer(800) }.not_to output(/master nil/).to_stderr
+      MB::Sound::Session.instance_variable_set(:@monitor_warned_at, nil)
+      s, = loud(2)
+      s.safety_limiter = true
+      expect { s.process_buffer(800) }.to output(/over full scale.*`master nil` brings back/).to_stderr
+    end
+
+    it 'is quiet at full scale, under the safety limiter, and in Sessions that render' do
+      s, = loud(1)
+      expect { 3.times { s.process_buffer(800) } }.not_to output.to_stderr
+      s, out = loud(2, chain: false)
+      s.safety_limiter = true
+      expect { 3.times { s.process_buffer(800) } }.not_to output.to_stderr
+      expect(out.channel(0).max).to be < 1
+      s, = loud(2)
+      s.monitor = false
+      expect { 3.times { s.process_buffer(800) } }.not_to output.to_stderr
+    end
   end
 end

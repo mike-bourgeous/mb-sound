@@ -67,7 +67,7 @@ module MB
           attr_reader :place
 
           def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil,
-                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false, pace: nil, prepare: nil, either_sign: false)
+                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false, pace: nil, prepare: nil, either_sign: false, ivar: nil)
             raise ArgumentError, "Unknown tier #{tier.inspect} (#{TIERS.join(', ')})" unless TIERS.include?(tier)
             raise ArgumentError, "Unknown role #{role.inspect} (#{ROLES.join(', ')})" unless ROLES.include?(role)
             @name = name
@@ -91,6 +91,7 @@ module MB
             @pace = pace
             @prepare = prepare
             @either_sign = either_sign
+            @ivar = ivar
           end
 
           # +value+ as the setting has it: a Decibels of the wrong sign turned
@@ -157,6 +158,7 @@ module MB
           def on(reader:, writer:)
             dup.tap { |d|
               d.instance_variable_set(:@reader, reader)
+              d.instance_variable_set(:@ivar, nil)
               d.instance_variable_set(:@writer, writer)
             }
           end
@@ -176,6 +178,12 @@ module MB
             return @place unless @place.is_a?(Hash)
             @place.key?(word) ? @place[word] : @place.fetch(nil, @name)
           end
+
+          # What +node+ holds for the setting: #reader run on it, or the
+          # instance variable it reads where the declaration gave no reader
+          # (asked for every setting of every node a sound builds; running a
+          # block on another object makes one).
+          def value_on(node) = @ivar ? node.instance_variable_get(@ivar) : node.instance_exec(&@reader)
 
           def option? = @kind == :option
           def live? = @tier == :live
@@ -202,7 +210,15 @@ module MB
             @settings = { kind: kind, tier: tier, role: role, off: off, deliver: deliver, options: options }
             @description = description
             @at = []
+            # (a method, not the Proc run on the node: every build and landing
+            # asks each node several times)
+            @counter = :"declared count #{word}.#{member}"
+            owner.define_method(@counter, &count)
+            owner.send(:private, @counter)
           end
+
+          # How many members +node+ has.
+          def count_on(node) = node.__send__(@counter)
 
           def at(i)
             @at[i] ||= begin
@@ -297,7 +313,7 @@ module MB
             declare_own name, Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
               reader: read || default_reader(name), writer: write || default_writer(name), description: description,
-              options: options, place: place, owner: self, aliases: aliases, deliver: deliver, pace: pace
+              options: options, place: place, owner: self, aliases: aliases, deliver: deliver, pace: pace, ivar: read ? nil : :"@#{name}"
             )
           end
 
@@ -321,7 +337,7 @@ module MB
             end
             declare_own name, Declaration.new(
               name: name, declaration: declaration, kind: :option, tier: tier, role: role, off: nil,
-              reader: read || default_reader(name), writer: write, description: description, options: options, place: place, owner: self, prepare: prepare
+              reader: read || default_reader(name), writer: write, description: description, options: options, place: place, owner: self, prepare: prepare, ivar: read ? nil : :"@#{name}"
             )
           end
 
@@ -359,6 +375,22 @@ module MB
             all = (superclass.respond_to?(:declared_families) ? superclass.declared_families : {}).merge(own_families).freeze
             @all_families = [Declared.version, all].freeze
             all
+          end
+
+          # [+counts+, { name => Declaration }] for a node whose families
+          # have +counts+ members, in their order: one for all nodes of the
+          # class with as many (a voice's envelopes, every filter bank of
+          # three bands).
+          def declared_with(counts)
+            v, by_counts = @family_sets
+            @family_sets = [Declared.version, by_counts = {}] unless v == Declared.version
+            by_counts[counts] ||= begin
+              h = declared.dup
+              declared_families.values.zip(counts).group_by { |f, _| f.word }.each_value do |list|
+                list.map(&:last).max.times { |i| list.each { |f, n| (d = f.at(i)) && h[d.name] = d if i < n } }
+              end
+              [counts.freeze, h.freeze].freeze
+            end
           end
 
           private
@@ -414,17 +446,16 @@ module MB
           # (a landing asks hundreds of times: nothing is made while the counts
           # are those of the last)
           if (kept = @family_declared)
-            i = -1
-            return kept[1] if fams.all? { |_, f| instance_exec(&f.count) == kept[0][i += 1] }
+            counts = kept[0]
+            i = 0
+            fams.each_value { |f|
+              break unless f.count_on(self) == counts[i]
+              i += 1
+            }
+            return kept[1] if i == counts.length
           end
-          counts = fams.each_value.map { |f| instance_exec(&f.count) }
-
-          h = self.class.declared.dup
-          fams.values.zip(counts).group_by { |f, _| f.word }.each_value do |list|
-            list.map(&:last).max.times { |i| list.each { |f, n| (d = f.at(i)) && h[d.name] = d if i < n } }
-          end
-          @family_declared = [counts, h.freeze]
-          h
+          @family_declared = self.class.declared_with(fams.each_value.map { |f| f.count_on(self) })
+          @family_declared[1]
         end
 
         # The declared parameter that input +port+ (a #sources key) feeds,
@@ -432,11 +463,16 @@ module MB
         # (Session::Container::Routes).
         def port_parameter(port) = declared.key?(port) ? port : nil
 
+        NO_ALIASES = {}.freeze
+        private_constant :NO_ALIASES
+
         # Other names of this node's parameters ({ other name => name }):
         # the declarations' +aliases:+; a class whose names depend on the
         # node overrides it (Envelope).
         def declared_aliases
-          declared.each_value.flat_map { |d| d.aliases.map { |a| [a, d.name] } }.to_h
+          h = nil
+          declared.each_value { |d| d.aliases.each { |a| (h ||= {})[a] = d.name } unless d.aliases.empty? }
+          h || NO_ALIASES
         end
 
         # The Parameter named +name+ (a Symbol), or raises naming the ones
@@ -457,7 +493,7 @@ module MB
         end
 
         # #declared_value for a declaration of this node's at hand.
-        def value_of_declared(d) = instance_exec(&d.reader)
+        def value_of_declared(d) = d.value_on(self)
 
         # Makes the node read +node+ (a cell's reader) for parameter +name+
         # from its next block on, and remembers +cell+ (the GraphNode::Knob)

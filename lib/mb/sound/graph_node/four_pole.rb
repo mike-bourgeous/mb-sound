@@ -114,8 +114,19 @@ module MB
           args
         end
         private :print_mode
-        SWITCH_DEFAULTS = { drive_mode: :input, clip: :soft, resonance_curve: :db, tuning: :musical }.freeze
+        SWITCH_DEFAULTS = { drive_mode: :output, clip: :soft, resonance_curve: :db, tuning: :musical }.freeze
         private_constant :SWITCH_DEFAULTS
+
+        # The drive mode the filter took from where it was built, not from
+        # its code, when that isn't the default (:input on an old set's
+        # track); nil otherwise.  Recipes print it (Recipe
+        # .note_implied_drive_mode).
+        attr_accessor :implied_drive_mode
+
+        # True where the call that made this filter (`filter(:lp4)`) can't
+        # print its implied drive mode, so a set says it in a knob line
+        # (Recipe.note_implied_drive_mode).
+        attr_accessor :unsaid_drive_mode
 
         # The MB::Sound::Filter::FourPole holding the state and options (not
         # +filter+, which is the DSL method that adds another filter).
@@ -161,6 +172,8 @@ module MB
           @filter.cutoff = @cutoff if @cutoff.is_a?(Numeric)
           @filter.resonance = @resonance if @resonance.is_a?(Numeric)
 
+          @implied_drive_mode = nil
+          @unsaid_drive_mode = false
           @last = {}
           @buf = nil
           @node_type_name = filter.mode.to_s
@@ -226,7 +239,12 @@ module MB
         private_class_method :from_knob
 
         def sources
-          { input: @source, cutoff: @cutoff, resonance: @resonance, drive: @drive }.select { |_, v| v.respond_to?(:sample) }
+          s = {}
+          s[:input] = @source if @source.respond_to?(:sample)
+          s[:cutoff] = @cutoff if @cutoff.respond_to?(:sample)
+          s[:resonance] = @resonance if @resonance.respond_to?(:sample)
+          s[:drive] = @drive if @drive.respond_to?(:sample)
+          s
         end
 
         # Gives the audio input a mixer strip of its one wire (live knobs

@@ -31,7 +31,7 @@ module MB
         def assign(name, address = nil, input: nil, channel: nil, button: nil, bits: nil, **addr)
           a = address ? Controls::Address.from(address, channel: channel) : Controls::Address.from(channel: channel, **addr)
           b = @controls.assign(control_target(name), a, device: input, button: button, bits: bits)
-          unless @controls.here?(b.device)
+          unless @controls.here?(b.device) || Thread.current[:mb_sound_loading_set]
             known = (@controls.devices.keys | midi_inputs.filter_map { |n, m| n if m.input && !m.wire_input? }).map { |k| k ? k.inspect : '(default input)' }
             controls_say("assign #{b.target.inspect}: #{b.device.inspect} isn't here yet#{" (devices: #{known.join(', ')})" unless known.empty?}; " \
                          "the binding waits for it (surface #{b.device.inspect}, profile: ... connects it)")
@@ -120,15 +120,15 @@ module MB
         # The knob name +name+ binds: a knob's, a parameter path's cell,
         # or a path as given while nothing holds it yet (said once).
         def control_target(name)
-          k = knob_named(name) || (name.to_s.include?('/') && begin
+          return knob!(name).name unless Name.path?(name)
+          k = knob_called(name) || begin
             param_knob(name)
           rescue Knobs::AmbiguousPath
             raise
           rescue ArgumentError
             nil
-          end)
+          end
           return k.name if k
-          return knob!(name).name unless name.to_s.include?('/')
           controls_say("#{name.inspect}: no such parameter yet; its controller moves it once it exists")
           name.to_sym
         end

@@ -16,7 +16,11 @@ module MB
         # description:; the library's index words), and +meta:+ keys other
         # than those into the header's descriptive `meta: { ... }`.  Prints what happened; returns the path or nil.
         def save(name, graph, replace:, bump:, tags: nil, about: nil, **opts)
-          if (track = track_named(graph))
+          if (track = track_named(graph)) && TrackSound.own_code?(track)
+            # (a track of your own code, pasted from `ruby L.inst.acid` and
+            # changed: library-source-1)
+            return TrackSound.save_code(track, name, replace: replace, bump: bump, tags: tags, about: about, **opts)
+          elsif track
             unless tags.nil? && about.nil? && opts.empty?
               return MB::Sound.live_error(ArgumentError.new("#{replace ? 'save!' : 'save'} #{name.inspect}, #{track.inspect}: a track's sound keeps its instrument's tags and description; nothing was saved"))
             end
@@ -62,7 +66,7 @@ module MB
           path = GraphIO.save(name, graph, left_out: left_out, **opts)
           # (the name it saved as, for a replay's Saves: see #replay_keep)
           Take.note_choice(:save, given, name)
-          Library.reload!
+          Library.reload!(saved: path)
           committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
           puts "Saved #{name} to #{shown(path)}#{' (replaced)' if existed}#{' (committed)' if committed}"
           left_out.each do |n, why|
@@ -70,6 +74,8 @@ module MB
             asked = why == GraphIO::SetWriter::ASKED
             warn "#{name} was saved WITHOUT track #{n.inspect}#{": #{why}" if asked}#{", which can't be written as code: #{why}" unless asked}"
           end
+          # (off this thread, and only in the console: does it all come back?)
+          GraphIO::ReadBack.check(name, path, graph.session, without: left_out.keys) if graph.is_a?(Arrangement)
           path
         rescue GraphIO::DumpError => e
           Take.note_choice(:save, given, false)
@@ -164,7 +170,7 @@ module MB
           text, entry, changed, unkept = yield(name)
           path = write_text(target, text, entry)
           Take.note_choice(:save, given, name)
-          Library.reload!
+          Library.reload!(saved: path)
           committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
           what = changed.empty? ? 'as saved' : changed.keys.join(', ')
           # (what the entry leaves out: a designed track's inner edits and
@@ -184,16 +190,22 @@ module MB
           src_dir = File.dirname(entry.location)
           if src_dir.end_with?('.mbg')
             dir = GraphIO.bundle_dir(target)
-            FileUtils.rm_rf(dir) if File.directory?(dir)
-            FileUtils.mkdir_p(dir)
-            Dir.children(src_dir).each { |f| FileUtils.cp_r(File.join(src_dir, f), dir) unless f.end_with?(GraphIO::EXTENSION) }
-            path = File.join(dir, "#{File.basename(dir).delete_suffix('.mbg')}#{GraphIO::EXTENSION}")
+            name = "#{File.basename(dir).delete_suffix('.mbg')}#{GraphIO::EXTENSION}"
+            stage = "#{dir}.saving-#{Process.pid}"
+            FileUtils.rm_rf(stage)
+            begin
+              FileUtils.mkdir_p(stage)
+              Dir.children(src_dir).each { |f| FileUtils.cp_r(File.join(src_dir, f), stage) unless f.end_with?(GraphIO::EXTENSION) }
+              File.write(File.join(stage, name), text)
+              GraphIO.swap_bundle(stage, dir, any: true)
+            ensure
+              FileUtils.rm_rf(stage)
+            end
+            File.join(dir, name)
           else
             FileUtils.mkdir_p(File.dirname(target))
-            path = target
+            Internal.replace_file(target, text)
           end
-          File.write(path, text)
-          path
         end
 
         # True if +graph+ is something save writes (a graph, a rack, a set,
@@ -279,9 +291,9 @@ module MB
           head = "#{kind} #{name.inspect}#{settings.map { |k, v| ", #{k}: #{k == :tags ? "%i[#{v.join(' ')}]" : RubyValue.to_ruby(v)}" }.join}"
           text = "library #{Library::FORMAT}\n#{head} do\n#{(params + body.lines.map(&:chomp)).map { |l| "  #{l}" }.join("\n")}\nend\n"
           FileUtils.mkdir_p(File.dirname(target))
-          File.write(target, text)
+          Internal.replace_file(target, text)
           Take.note_choice(:save, name, name)
-          Library.reload!
+          Library.reload!(saved: target)
           committed = Git.commit_save(target, "save #{label(name)}#{' (replaced)' if existed}")
           puts "Saved #{name} to #{shown(target)}#{' (replaced)' if existed}#{' (committed)' if committed}"
           target
@@ -477,8 +489,14 @@ module MB
           if File.exist?(dest)
             return [:same, dest] if same_tree?(src, dest)
             return [:exists, dest] unless replace
-            FileUtils.rm_rf(dest)
-            FileUtils.cp_r(src, dest)
+            stage = "#{dest}.saving-#{Process.pid}"
+            begin
+              FileUtils.rm_rf(stage)
+              FileUtils.cp_r(src, stage)
+              GraphIO.swap_bundle(stage, dest, any: true)
+            ensure
+              FileUtils.rm_rf(stage)
+            end
             return [:replaced, dest]
           end
           FileUtils.cp_r(src, dest)
@@ -500,11 +518,12 @@ module MB
           if found
             return [:same, dest] if found[:text].strip == text.lines.last(entry_lines(text)).join.strip || found[:text].strip == text.strip
             return [:exists, dest] unless replace
-            File.write(dest, existing[0...found[:start]] + text.strip + existing[found[:end]..])
+            # (Prism counts bytes)
+            Internal.replace_file(dest, existing.byteslice(0, found[:start]) + text.strip + existing.byteslice(found[:end]..))
             return [:replaced, dest]
           end
           body = existing ? existing.chomp + "\n\n" + text.strip + "\n" : "library #{Library::FORMAT}\n\n#{text.strip}\n"
-          File.write(dest, body)
+          Internal.replace_file(dest, body)
           [:copied, dest]
         end
 

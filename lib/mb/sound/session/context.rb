@@ -48,9 +48,15 @@ module MB
       # - +section_end+: [session, proc] giving where the form section
       #   pass starting on this thread ends (Form::Playback#begin_pass), for
       #   `over: :section` (Knobs#section_over)
+      # - +params_declared+: a Proc given the Param of each `param` of the
+      #   code building on this thread, giving its value or nil
+      #   (Library::TrackSound.save_code)
+      # - +audition+: true while a foreground `play` starts, waits, and stops
+      #   (PlaybackMethods#play), and while its undo step is undone: a take
+      #   records none of those changes, since its replay makes none
       Context = Data.define(:session, :time, :batch, :source, :perform_session, :perform_source, :forced, :now,
                             :command, :take_line, :choices, :deadline, :patch_track, :song_replay, :tempo_anchor, :group_hold,
-                            :section_end, :line_from, :hand) do
+                            :section_end, :line_from, :hand, :params_declared, :audition) do
         # The logical timeline position commands for +session+ resolve
         # launch points from, or nil to use its transport position: a
         # replayed line's issue time, else a scheduled block's time (see
@@ -92,9 +98,14 @@ module MB
         # True once a change the take didn't have was told so (once a line).
         attr_accessor :warned
 
+        # How many foreground `play`s of the line stepped aside so far
+        # (Take.replay_audition).
+        attr_accessor :auditions
+
         def initialize(lands)
           @lands = lands.dup
           @warned = false
+          @auditions = 0
         end
 
         # The next landing time (or [time, given]; see Take.note_change),

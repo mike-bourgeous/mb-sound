@@ -134,6 +134,7 @@ module MB
         # editability-1: before, tine_piano's graph was its Pan alone, so
         # bind found none of its calls, "env isn't in the track's graph").
         def nodes(roots)
+          return GraphNode.graphs(roots).uniq(&:__id__) if roots.all? { |r| r.respond_to?(:graph) }
           roots.flat_map { |r| [r, *UI::Inspect.nodes_of(r)] }.uniq(&:__id__)
         end
 
@@ -714,17 +715,7 @@ module MB
 
         # The literal keyword defaults of the method defined at +file+:+line+.
         def parse_defaults(file, line)
-          found = nil
-          stack = [Prism.parse_file(file).value]
-          until stack.empty?
-            n = stack.pop
-            next unless n.is_a?(Prism::Node)
-            if n.is_a?(Prism::DefNode) && n.location.start_line == line
-              found = n
-              break
-            end
-            stack.concat(n.compact_child_nodes)
-          end
+          found = Internal.signature_at(file, line)
           out = {}
           found&.parameters&.keywords&.each do |k|
             next unless k.is_a?(Prism::OptionalKeywordParameterNode)
@@ -1129,6 +1120,11 @@ module MB
         # knob into the session while the test built, so it is the knob;
         # ux-notes-1, the init voice's filter env)
         (@session.knob(kname, default) or return nil) unless k || @session.knobs[kname]
+        # (an effect's number stays on the track through a new instrument, as
+        # its effects do: TrackKnobs.knob_for)
+        if LiteralBinding.link_of(t) && (made = @session.knobs[kname]) && made.sound.nil? && Session::Name[kname].owner == name
+          made.of_track = true
+        end
         # (the literal is what the code wrote: the bound knob is the track's
         # panel, compared, reverted, and written like its other knobs; live
         # knobs M1b)

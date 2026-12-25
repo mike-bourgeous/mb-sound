@@ -54,7 +54,7 @@ module MB
           #   :share, with Arrangement#hands_win= off).
           def fit(graph)
             return if @ports.empty?
-            nodes = (graph.respond_to?(:outputs) ? graph.outputs : [graph]).grep(GraphNode).flat_map { |n| [n, *GraphNode.graph(n)] }.uniq(&:__id__)
+            nodes = GraphNode.graphs((graph.respond_to?(:outputs) ? graph.outputs : [graph]).grep(GraphNode)).uniq(&:__id__)
             by = {}.compare_by_identity
             one = @hands.session.arrangement.hands_win? ? :hands : :share
             @ports.each { |p| by[p] = one unless p.mode == :all } # (a drum's: #row)

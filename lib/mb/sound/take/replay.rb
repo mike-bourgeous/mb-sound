@@ -130,7 +130,7 @@ module MB
         # landing where that logged them.
         # +:named+ is true for a take made since a clip on an unknown name was
         # refused (Arrangement#refuses_unknown?); in one saved before, it plays.
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, hands: false, one_synth: false, named: false, versions: nil)
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, root_seed: nil, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, drive_mode: :input, hands: false, one_synth: false, named: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
@@ -142,7 +142,11 @@ module MB
           # inside MIDI::Channel.zero_based (graphs built later from their
           # blocks are not covered: a known limit)
           @midi_one_based = midi_one_based
-          @start = { bpm: bpm, tempo_map: tempo_map, bar_length: bar_length, meters: meters, key: key, master_gain: master_gain, master_gain_post: master_gain_post, fade_in: fade_in, fade_out: fade_out, replace_declick: replace_declick, rng: rng, run_frame: run_frame, odometer: odometer }
+          # Where the drive of an lp4 or diode that doesn't say sat when
+          # the take was recorded (Session#drive_mode); takes saved before
+          # 2026-12-23 don't give it, and had it before the filter
+          @drive_mode = drive_mode
+          @start = { bpm: bpm, tempo_map: tempo_map, bar_length: bar_length, meters: meters, key: key, master_gain: master_gain, master_gain_post: master_gain_post, fade_in: fade_in, fade_out: fade_out, replace_declick: replace_declick, rng: rng, root_seed: root_seed, run_frame: run_frame, odometer: odometer }
           @ends = ends&.to_r
           @ends_epoch = ends_epoch
           @seconds = seconds
@@ -244,8 +248,11 @@ module MB
           session.fade_in = @start[:fade_in]
           session.fade_out = @start[:fade_out]
           session.replace_declick = @start[:replace_declick]
+          session.drive_mode = @drive_mode
           session.restore_run(@start[:run_frame], @start[:odometer]) if @start[:run_frame].to_i > 0
-          MB::Sound::Internal.restore_rng(Marshal.load(@start[:rng].unpack1('m0'))) if @start[:rng]
+          # (a take from before they kept the seed: the usual one, a guess
+          # that is wrong for an evening that began after a `seed 7`)
+          MB::Sound::Internal.restore_rng(Marshal.load(@start[:rng].unpack1('m0')), @start[:root_seed] || MB::Sound::Internal.default_seed) if @start[:rng]
 
           binding = Take.console_binding
           @base_epoch = session.epoch
@@ -359,7 +366,7 @@ module MB
           MB::Sound.live = true
           keys = session.arrangement.keys_design
           named = session.arrangement.refuses_unknown?
-          exact = session.exact_lanes
+          before = [session.exact_lanes, session.drive_mode]
           session.exact_lanes = true # as #render (Synth#exact_lanes?)
           schedule(session)
           session.add(0.constant, name: :take_clock, on: :now) # keeps the timeline moving between lines
@@ -379,7 +386,7 @@ module MB
           SAVES.delete(session) if session
           session.arrangement.keys_design = keys if keys
           session.arrangement.refuses_unknown = named unless named.nil?
-          session.exact_lanes = exact if session && !exact.nil?
+          session.exact_lanes, session.drive_mode = before if before
           MB::Sound.live = live unless live.nil?
         end
 
@@ -440,20 +447,21 @@ module MB
         end
 
         def run_line(session, binding, line, index)
+          code = Foreground.without(line.code, locals: binding.local_variables) # (what waits or only shows something)
           saves = SAVES[session]
           saves.line = [index, line.code] if saves
           Session.with_context(session: session, time: line.issued, source: :replay) do
             Session.with_perform(session: session, forced: line.lands.dup, now: line.issued, source: :replay) do
               Session.with_context_fields(choices: line.choices, hand: (@hands ? (Session::Sounds::HandLine.new(at: line.at) if line.hand) : Session::Sounds::OldLine.new(at: line.at))) do
                 if @midi_one_based
-                  binding.eval(line.code, "take line #{index + 1}")
+                  binding.eval(code, "take line #{index + 1}")
                 else
-                  MIDI::Channel.zero_based { binding.eval(line.code, "take line #{index + 1}") }
+                  MIDI::Channel.zero_based { binding.eval(code, "take line #{index + 1}") }
                 end
               end
             end
           end
-        rescue => e
+        rescue StandardError, ScriptError => e # (a mistyped `load`: the console went on too)
           warn "Take line #{index + 1} raised #{e.class}: #{e.message}"
         ensure
           saves.line = nil if saves

@@ -51,7 +51,18 @@ module MB
       # it (`clip :walk, seq(A2, C3, key: :a).n8.loop`), and a seq without
       # key: is written in the key where the shelf is read, in older files
       # too (no special case: "Use consistent behavior").
-      FORMAT = 5
+      # Format 7 (filter-drive-output-1, 2026-12-23; 6 is gen-harmony-2's): lp4's and the diode's
+      # drive saturates after the filter by default (GraphIO::FORMATS
+      # :drive_after_filter); older files' calls with a drive and without
+      # drive_mode: load with `drive_mode: :input`, and statements copied
+      # out of them gain it (FileLoader.upgrade).
+      #
+      # Format 8 (his RV2, 2026-12-24; 6 is gen-harmony-2's): the
+      # :shimmer reverb makes its octaves once (GraphIO::FORMATS
+      # :spectral_shimmer); older files' `reverb(:shimmer)` calls load with
+      # the settings it had, and statements copied out of them gain them
+      # (FileLoader.upgrade).
+      FORMAT = 8
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).
@@ -161,9 +172,21 @@ module MB
         # Graph document files directly in +dir+ (plain documents, then
         # bundles of names without a plain document), sorted by name.
         def document_paths(dir)
-          names = Dir[File.join(dir, "*#{GraphIO::EXTENSION}")].select { |p| File.file?(p) }.map { |p| File.basename(p).delete_suffix(GraphIO::EXTENSION) }
-          names += Dir[File.join(dir, '*.mbg')].select { |p| File.directory?(p) }.map { |p| File.basename(p).delete_suffix('.mbg') }
-          names.uniq.sort.filter_map { |n| document_path(dir, n) }
+          # (each time the library is named at the console: one name and one
+          # path a document)
+          plain = {}
+          names = []
+          Dir.each_child(dir) do |file|
+            next if file.start_with?('.')
+
+            path = File.join(dir, file)
+            if file.end_with?(GraphIO::EXTENSION)
+              plain[file.delete_suffix(GraphIO::EXTENSION)] = path if File.file?(path)
+            elsif file.end_with?('.mbg')
+              names << file.delete_suffix('.mbg') if File.directory?(path)
+            end
+          end
+          (plain.keys | names).sort.filter_map { |n| plain[n] || document_path(dir, n) }
         end
 
         # The document for preset +name+ in +dir+ (a plain document, else a
@@ -300,11 +323,12 @@ module MB
           {}
         end
 
-        # Reads the shelves' files again on next use (see Index#reload!).
-        def reload!
+        # Reads the shelves' files again on next use (see Index#reload!;
+        # +saved+: only that file changed).
+        def reload!(saved: nil)
           @shelves = nil
           GraphIO.forget_project_dirs
-          index.reload!
+          index.reload!(saved: saved && File.expand_path(saved))
           changed!
         end
 
@@ -330,6 +354,7 @@ require_relative 'library/entry'
 require_relative 'library/composed'
 require_relative 'library/kit_entry'
 require_relative 'library/variants'
+require_relative 'library/former'
 require_relative 'library/index'
 require_relative 'library/presettable'
 require_relative 'library/saving'
@@ -340,6 +365,7 @@ require_relative 'library/heads'
 require_relative 'library/finder'
 require_relative 'library/audition'
 require_relative 'library/bench'
+require_relative 'library/source'
 require_relative 'library/generators'
 require_relative 'library/generator_morph'
 

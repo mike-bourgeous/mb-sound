@@ -84,13 +84,14 @@ module MB
         # The graph nodes read by this transform's moving parameters (see
         # MIDI::Param::Base#nodes).
         def param_nodes
-          instance_variables.flat_map { |iv|
+          list = nil
+          instance_variables.each { |iv|
             v = instance_variable_get(iv)
-            if v.is_a?(Param::Base) then v.nodes
-            elsif v.is_a?(Lock::Style) || v.is_a?(Lock::Map) then Lock.param_nodes(v)
-            else []
+            if v.is_a?(Param::Base) then (list ||= []).concat(v.nodes)
+            elsif v.is_a?(Lock::Style) || v.is_a?(Lock::Map) then (list ||= []).concat(Lock.param_nodes(v))
             end
-          }.uniq
+          }
+          list ? list.uniq : []
         end
 
         # True if the parent stream is fed from a real-time input.

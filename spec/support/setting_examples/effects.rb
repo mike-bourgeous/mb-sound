@@ -2,7 +2,7 @@
 # and what an echo's line holds goes on through a turn and a re-run, so an echo
 # leaves something of the turn behind it for a while: `leaves:`.)
 ECHO_LEAVES = 'its line still holds what the turn played'.freeze
-PLAIN_LP4 = { 'delay/lp4/compensation' => 'its resonance is 0', 'delay/lp4/resonance_curve' => 'its resonance is 0', 'delay/lp4/drive_makeup' => 'the drive is 0' }.freeze
+PLAIN_LP4 = { 'delay/lp4/compensation' => 'its resonance is 0', 'delay/lp4/resonance_curve' => 'its resonance is 0', 'delay/lp4/drive_makeup' => 'the drive is 0', 'delay/lp4/drive_mode' => 'the drive is 0: both places are the same' }.freeze
 SettingStates.example('MB::Sound::Filter::Delay', 'delay', after: true, leaves: %w[delay dry wet smooth interpolation].to_h { |n| ["delay/#{n}", ECHO_LEAVES] },
                       silent: { 'delay/smooth' => 'the time rests' }) { |x| x.delay(0.0123, dry: 0.7, wet: 0.6) }
 SettingStates.example('MB::Sound::GraphNode::DelaySettings', 'delay', after: true, leaves: %w[delay feedback dry wet smooth interpolation].to_h { |n| ["delay/#{n}", ECHO_LEAVES] },
@@ -48,6 +48,9 @@ LFO_LEAVES = 'the LFO goes on from where the turn left it'.freeze
 SettingStates.example('MB::Sound::GraphNode::TremoloSettings', 'tremolo', after: true, leaves: { 'tremolo/rate' => LFO_LEAVES }, silent: { 'tremolo/floor' => 'the depth stays above it' }) { |x| x.tremolo(7.3, depth: 9.3.db, mix: 0.8) }
 SettingStates.example('MB::Sound::GraphNode::TremoloSettings', 'tremolo', leaves: { 'tremolo/rate' => LFO_LEAVES }, silent: { 'tremolo/depth' => 'the floor holds it' }) { |v| v.hz.saw.tremolo(7.3, depth: 20.db, floor: -8.db) }
 SettingStates.example('MB::Sound::GraphNode::FrequencyShifter', 'freq_shift', after: true, leaves: { 'freq_shift/hz' => LFO_LEAVES, 'freq_shift/direction' => LFO_LEAVES }) { |x| x.freq_shift(77.3, mix: 0.6) }
+TAP_LEAVES = 'the shifter goes on from where the turn left its reader'.freeze
+SettingStates.example('MB::Sound::GraphNode::PitchShifter', 'pitch_shift', after: true, leaves: { 'pitch_shift/semitones' => TAP_LEAVES }) { |x| x.pitch_shift(4.3, mix: 0.6) }
+SettingStates.example('MB::Sound::GraphNode::PitchShifter', 'pitch_shift', after: true, leaves: { 'pitch_shift/semitones' => TAP_LEAVES }) { |x| x.pitch_shift(-5.3, mix: 0.7, mode: :spectral) }
 SettingStates.example('MB::Sound::GraphNode::FreqShiftSettings', 'freq_shift', after: true, leaves: { 'freq_shift/hz' => LFO_LEAVES, 'freq_shift/back' => LFO_LEAVES }) { |x|
   x.freq_shift(300.3, back: 250.7, mix: 0.6) { |s| s.softclip(0.2, 0.9) }
 }

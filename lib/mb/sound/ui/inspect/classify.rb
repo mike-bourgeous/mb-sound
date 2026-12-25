@@ -96,7 +96,7 @@ module MB
           # Modulation sources with nothing to turn (shown as where a row's
           # param comes from, never as rows).
           CONTROLLERS = %w[
-            Notes::Velocity Notes::Accent Notes::Lift Notes::Control Notes::ParamControl Notes::Bend Notes::Aftertouch Notes::PolyPressure Notes::Pressure Notes::Resonance
+            Notes::Velocity Notes::Accent Notes::Lift Notes::Control Notes::ParamControl Notes::Bend Notes::Aftertouch Notes::PolyPressure Notes::Pressure Notes::Newest Notes::Resonance
           ].freeze
 
           ENVELOPES = %w[Envelope Notes::NoteEnvelope].freeze
@@ -198,7 +198,7 @@ module MB
           def inputs_of(n)
             tr = GraphNode::Traversable
             # (GraphNode::Ports only adds outputs)
-            unless [tr, GraphNode::Ports].include?(n.method(:port_info).owner) && n.method(:input_port_info).owner.equal?(tr)
+            unless plain_ports?(n)
               return n.port_info[:in].filter_map { |p| [p[:name], p[:role], p[:source]] unless p[:source].is_a?(Numeric) || p[:source].nil? }
             end
 
@@ -208,11 +208,25 @@ module MB
             []
           end
 
+          # True if node +n+'s inputs are its #sources with the roles of
+          # GraphNode::Traversable, as every class but a few has them.
+          def plain_ports?(n)
+            plain = PLAIN_PORTS[n.class]
+            return plain unless plain.nil?
+
+            tr = GraphNode::Traversable
+            PLAIN_PORTS[n.class] = [tr, GraphNode::Ports].include?(n.method(:port_info).owner) && n.method(:input_port_info).owner.equal?(tr)
+          end
+          PLAIN_PORTS = ObjectSpace::WeakKeyMap.new
+          private_constant :PLAIN_PORTS
+
           def plumbing?(n) = PLUMBING.key?(short_class(n))
           def envelope?(n) = ENVELOPES.include?(short_class(n))
           def controller?(n) = CONTROLLERS.include?(short_class(n))
           def arithmetic?(n) = ARITHMETIC.include?(short_class(n))
-          def lfo?(n) = %w[Tone GraphNode::Multiplier].include?(short_class(n)) && call_name(n) == :lfo
+          def lfo?(n) = LFOS.include?(short_class(n)) && call_name(n) == :lfo
+          LFOS = %w[Tone GraphNode::Multiplier].freeze
+          private_constant :LFOS
 
           # Nodes that are control signals wherever they are.
           def control?(n)

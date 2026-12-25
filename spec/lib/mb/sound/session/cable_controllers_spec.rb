@@ -94,7 +94,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
     allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job }
     # (the controller moves at block 375, with the note)
     got = rests(voices: 3, count: 400, at: { 270 => proc { wire :"lead/amp_env/decay", :velocity, 0 } })
-    expect(held).not_to be_empty
+    expect(held).not_to be_empty unless containers? # (which rebuild no plan for it)
     expect(got.each_index.find { |i| got[i] != plain[i] }).to be_nil
   end
 
@@ -230,9 +230,10 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
       run(s, &steps[i]) if steps[i]
       s.process_buffer
     end
-    lanes = s.knob_named(:"lead/lp4/cutoff").cables.first.lanes
-    expect(lanes.map { |l| l.node.class }.uniq).to eq([MB::Sound::GraphNode::FourPole])
-    expect(lanes.map { |l| [l.synth, l.stream.index] }.uniq.length).to eq(lanes.length)
+    cable = s.knob_named(:"lead/lp4/cutoff").cables.first
+    expect(cable.lanes.map { |l| l.node.class }.uniq).to eq([MB::Sound::GraphNode::FourPole]) unless containers?
+    expect(cable.places.length).to be >= 2
+    expect(cable.places.map { |l| [l.synth, l.lane] }.uniq.length).to eq(cable.places.length)
   end
 
   # (on trunk the sleeping voices never read the pressure they share with
@@ -362,7 +363,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, 'on an envelope time tha
     held = []
     hold = -> { allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job } }
     let_go = -> {
-      expect(held).not_to be_empty
+      expect(held).not_to be_empty unless containers? # (which rebuild no plan for it)
       allow(MB::Sound::Plan::Worker).to receive(:submit).and_call_original
       held.each { |job| MB::Sound::Plan::Worker.submit(job) }
     }

@@ -16,6 +16,7 @@ module MB
         include BufferHelper
         include SampleRateHelper
         include ArithmeticNodeHelper
+        include WiredInputs
         node_traits memory: :none
 
         # The constant value added to the output sum before any summands.
@@ -356,6 +357,23 @@ module MB
           Plan.changed(self)
         end
 
+        # See WiredInputs.
+        def wired_inputs = @gains.keys
+
+        # (what stands for a knob is as steady as it was: a ringing sum doesn't
+        # wait for it to end)
+        private def put_input(index, node)
+          old = @gains.keys[index]
+          steady = steady?(old)
+          at = @orig_to_samp.values.index { |v| v.equal?(old) }
+          @orig_to_samp = WiredInputs.with_key(@orig_to_samp, at, node).tap { |h| h[node] = node }
+          @gains = WiredInputs.with_key(@gains, index, node)
+          @steady.delete(old)
+          @steady[node] = steady
+          @ended&.delete(old)
+          @live = nil
+        end
+
         # Returns the number of summands (excluding a possible constant value).
         def count
           @gains.length
@@ -376,12 +394,10 @@ module MB
 
         # See GraphNode#sources
         def sources
-          {
-            constant: @constant,
-            **@gains.keys.map.with_index { |src, idx|
-              [:"input_#{idx + 1}", src]
-            }.to_h
-          }
+          s = { constant: @constant }
+          i = 0
+          @gains.each_key { |src| s[Traversable.port(:input, i += 1)] = src }
+          s
         end
 
         # Returns an Array of the gains in this mixer (without their summands).

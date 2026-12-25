@@ -59,8 +59,11 @@ module MB
         # sampler instruments without `ends:` gain `ends: :sample` before
         # format 3 (see GraphIO::Loader#old_ends_arguments), SoundFont
         # instruments without `dc:` gain `dc: :keep` before format 4 (see
-        # GraphIO::Loader#old_dc_arguments), and a `library N` line names
-        # the current format.  Text without changes to make
+        # GraphIO::Loader#old_dc_arguments), driven lp4 and diode calls
+        # without `drive_mode:` gain `drive_mode: :input` before format 7
+        # (see GraphIO::Loader#old_drive_arguments), `reverb(:shimmer)` its
+        # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), and a
+        # `library N` line names the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
           return text if version >= Library::FORMAT
@@ -73,27 +76,40 @@ module MB
               args = n.arguments&.arguments || []
               kw = args.last.is_a?(Prism::KeywordHashNode) ? args.last : nil
               if version < 2 && n.name == :tween && n.receiver.nil? && n.closing_loc && !keyword?(kw, 'loop')
-                inserts << [n.closing_loc.start_offset, args.empty? ? 'loop: true' : ', loop: true']
+                inserts << (args.empty? ? [n.closing_loc.start_offset, 'loop: true'] : [n.arguments.location.end_offset, ', loop: true'])
               end
               if version < 3 && old_ends_call?(n, args, kw) && !keyword?(kw, 'ends')
-                inserts << if n.closing_loc
-                             [n.closing_loc.start_offset, args.empty? ? 'ends: :sample' : ', ends: :sample']
-                           elsif args.empty?
-                             [n.message_loc.end_offset, '(ends: :sample)']
-                           else
+                inserts << if !args.empty?
                              [n.arguments.location.end_offset, ', ends: :sample']
+                           elsif n.closing_loc
+                             [n.closing_loc.start_offset, 'ends: :sample']
+                           else
+                             [n.message_loc.end_offset, '(ends: :sample)']
                            end
               end
               if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
-                inserts << (n.closing_loc ? [n.closing_loc.start_offset, ', dc: :keep'] : [n.arguments.location.end_offset, ', dc: :keep'])
+                inserts << [n.arguments.location.end_offset, ', dc: :keep']
+              end
+              if version < 7 && OLD_DRIVE_CALLS.include?(n.name) && (keyword?(kw, 'drive') || keyword?(kw, 'self_oscillate')) && !keyword?(kw, 'drive_mode')
+                inserts << [n.arguments.location.end_offset, ', drive_mode: :input']
+              end
+              if version < 8 && n.name == :reverb && args[0].is_a?(Prism::SymbolNode) && args[0].unescaped == 'shimmer'
+                GraphNode::Reverb::OLD_SHIMMER.each do |k, v|
+                  inserts << [n.closing_loc ? n.closing_loc.start_offset : n.arguments.location.end_offset, ", #{k}: #{v.inspect}"] unless keyword?(kw, k.to_s)
+                end
               end
             end
             stack.concat(n.compact_child_nodes)
           end
-          out = text.dup
+          # (right after the last argument, before a trailing comma or a
+          # comment; Prism counts bytes, not characters)
+          out = text.b
           # (inserts at one place keep the order they were found in: ends:
           # before dc:, as instruments print them)
           inserts.each_with_index.sort_by { |(at, _), i| [-at, -i] }.each { |(at, s), _| out.insert(at, s) }
+          out.force_encoding(text.encoding)
+          # (never a file that no longer loads in place of one that did)
+          raise ArgumentError, "couldn't bring library format #{version} text to format #{Library::FORMAT}: #{Prism.parse(out).errors.first&.message}" if Prism.parse(out).failure?
           out.sub(/^(\s*library\s+)\d+/) { "#{$1}#{Library::FORMAT}" }
         end
 
@@ -158,6 +174,10 @@ module MB
               @old_ends = version < 3
               # (format 3 SoundFont instruments kept their samples' DC)
               @old_dc = version < 4
+              # (format 6 moved the drive after the filter)
+              @old_drive = version < 7
+              # (format 7's :shimmer reverb shifted in its loops)
+              @old_shimmer = version < 8
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

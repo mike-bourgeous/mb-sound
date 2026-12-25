@@ -104,6 +104,10 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
   }.each do |what, (source, code)|
     it "keeps one from #{what}, and plays the same samples" do
       text = nil
+      # (its own track: with containers a loop, refused as it is typed)
+      if what == 'a bus' && containers?
+        next expect { set_up(-> { wire cut, MB::Sound.instance_exec(&source), 1.oct }) }.to raise_error(ArgumentError, /a loop/)
+      end
       check = -> { text, = expect_same(set_up(-> { knob :macro, (0..1).at(0.5) }, -> { wire cut, MB::Sound.instance_exec(&source), 1.oct })) }
       # (a bus is silent in a wire, and each line says so: wire_taps_spec)
       what == 'a bus' ? expect(&check).to(output(/\A(wire [^\n]* can't hear :lead yet: [^\n]*\n){2}\z/).to_stderr) : check.call
@@ -146,7 +150,8 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     expect(text).to include('.lp4(lfo * 300 + 600)', 'turn :"lead/lp4/drive", lfo * 0.5 + 1.5')
     expect(text.index('lfo = ')).to be < text.index('track(:lead')
     tops = %i[cutoff resonance].map { |p| MB::Sound::GraphNode.climb_tee_tree(loaded.knob_named(:"lead/lp4/#{p}").cables[0].origin) }
-    expect(tops[1].graph).to include(tops[0])
+    expect(tops[1].graph(include_tees: true)).to include(tops[0]) unless containers? # (the graph ends where it listens to one that a container runs)
+    expect(loaded.knob_named(:"lead/lp4/resonance").cables[0].heard).to be_within(1e-3).of(loaded.knob_named(:"lead/lp4/cutoff").cables[0].heard * 0.5)
   end
 
   it 'names a shared LFO past a name the set has' do
@@ -547,9 +552,9 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     c = s.knob_named(cut).cables[0]
     expect(c.active?).to be(false)
     run(s) { unmute :"lead/lp4/cutoff/lfo" }
-    expect(c.instance_variable_get(:@level)).to eq(0)
+    expect(c.fading?).to be(true)
     s.process_buffer
-    expect(c.instance_variable_get(:@level)).to eq(1)
+    expect(c.fading?).to be(false)
   end
 
   describe 'what a set can\'t hold' do
@@ -618,7 +623,8 @@ RSpec.describe('live cables in a saved set', :aggregate_failures) do
     it 'says a per-note cable whose knob no voice reads itself any more, and saves it once one does' do
       code = ->(&cut) { -> { track(:lead, events([0r, 1/16r, 48, 0.9], length: 1/4r).loop) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(cut.(param(:cutoff, (100.0..9000.0).at(900.0)))) * v.amp_env(0.01, 0.1, 0.5, 0.1) } } } }
       plain = code.(&:itself)
-      sums = code.() { |c| c * 0.5 + 100 }
+      # (arithmetic takes a cable, a block of Ruby doesn't)
+      sums = code.() { |c| c.proc { |v| v * 0.5 + 100 } }
       s = set_up(plain, -> { wire :"lead/cutoff", :velocity, 0.3; wire :"lead/cutoff", 3.hz.lfo, 1.oct })
       line = 'wire :"lead/cutoff", :velocity, 0.3'
       expect(text_of(s)).to include("\n#{line}\n")

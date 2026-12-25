@@ -66,7 +66,7 @@ module MB
       # else, with suggestions.
       def self.section_options(name, options)
         # (a knob's short name, :"bass/reso", is its full name here:
-        # Session::Knobs#full_knob_name)
+        # Session::Lookup#full_knob_name)
         session = Session.current
         # (a track hash, drums: { energy: 0.8 }, is the track's knob values
         # spelled out: Arrangement.expand_track_hashes; form-knobs-1)
@@ -74,7 +74,7 @@ module MB
         options = options.transform_keys { |k| (k.is_a?(Symbol) && !SECTION_OPTIONS.include?(k) && session.full_knob_name(k)) || k }
         unknown = options.keys - SECTION_OPTIONS
         # (knob names, and names standing for a control: a trigger track's
-        # level, `drop 8, pump: 0`; Session::Knobs#control_name)
+        # level, `drop 8, pump: 0`; Session::Lookup#control_name)
         knob_names = (session.control_names + Arrangement::KEY_VALUES + Arrangement::TEMPO_VALUES).uniq
         knobs = options.slice(*(unknown & knob_names))
         unknown -= knob_names

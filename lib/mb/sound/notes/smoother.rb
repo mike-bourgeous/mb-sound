@@ -78,6 +78,9 @@ module MB
         # The damped kernel's state length (see .damped_ruby).
         DAMPED_STATE = 6
 
+        # Values in the state of the smoother with a fixed length.
+        PLAIN_STATE = 7
+
         # The damped kernel's time constant per length: a step is half-way
         # (1 - (1 + u) e^-u = 0.5 at u = 1.678347) at half the length.
         DAMPED_HALF = 1.678347
@@ -677,6 +680,21 @@ module MB
           @ring1 = Numo::DFloat.cast(ring1)
           @ring2 = Numo::DFloat.cast(ring2) if ring2
           self.sample_rate = own if rate != own
+        end
+
+        # For a graph rebuilt under held notes (Session::Carry): goes on from
+        # #plan_snapshot +snapshot+ of another smoother with this one's own
+        # settings: exactly, if they are the same, else from the output it had.
+        def carry_restore(snapshot)
+          length, state, ring1, ring2, = snapshot
+          kind = curve? ? CURVE_STATE : (damped? ? DAMPED_STATE : (adaptive? ? ADAPTIVE_STATE : PLAIN_STATE))
+          return plan_restore(snapshot) if state && length == @length && state.length == kind
+          return @state = nil if state.nil? || state.length == CURVE_STATE # (its curve isn't kept)
+
+          @state = Numo::DFloat.cast(state)
+          @ring1 = Numo::DFloat.cast(ring1)
+          @ring2 = Numo::DFloat.cast(ring2) if ring2
+          go_on {}
         end
 
         private

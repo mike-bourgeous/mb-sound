@@ -37,6 +37,9 @@ module MB
         # The Clip being played.
         attr_reader :clip
 
+        # The clip it was made for, which a swap leaves as it was.
+        attr_reader :written_clip
+
         # The graph nodes (knobs, tempo LFOs) the steered generator clips
         # this source has played read (Sequence::Clip#param_nodes): every
         # clip's since the source was made, so the graph's node set changes
@@ -46,6 +49,10 @@ module MB
         def param_nodes
           @param_nodes
         end
+
+        # How this source plays its own clip after #carry_adopt, as #keep_clip
+        # has it; nil if it goes on with the clip of the one it replaces.
+        attr_reader :keeps_clip
 
         # The controller of a spill-over's choke (see #ring_out).
         ALL_SOUND_OFF = 120
@@ -73,6 +80,7 @@ module MB
         def initialize(clip, channel: 0, transport: nil, follow_key: true)
           raise ArgumentError, "Expected a Clip (got #{clip.class})" unless clip.is_a?(Sequence::Clip)
           @clip = clip
+          @written_clip = clip
           @follow_key = follow_key
           @key_chains = nil # (see #key_note_on)
           @key_clip = nil # (see #clip_written_key)
@@ -121,12 +129,18 @@ module MB
           @lazy_from = nil
           @carried_early = nil # (see #carry_adopt)
           @carried_origin = nil
+          @carried_moved = false # (true: @carried_sounding is of other notes, #hand_notes_over)
+          @keeps_clip = nil # (see #keep_clip)
+          @line_root = nil
+          @stands_for = nil
+          @lands_at = nil # (see #lands)
           @choke_swap = nil # (see #ring_out)
           @carried_sounding = nil
           @content_from = nil # (see #chase_at_position)
           @hold_state = nil # (nil, :pending, :held; see #timeline_hold)
           @preparers = nil # (see #prepare_with)
           @port = Session::Hands.building&.port_for(clip) # (see #port)
+          @ring_stay = false
           @ring_from = nil # (where #ring_out landed, stream time)
           @ring_choke = false
           @ring_keys = false
@@ -321,13 +335,17 @@ module MB
         # fade over Envelope::CHOKE_TIME instead of releasing), for a
         # spill-over, whose effects ring on (Session::Tails, carry-1).
         # With +keys+, the keys down here (#port) play on until they are let go.
-        def ring_out(time, choke: false, keys: false)
+        # With +stay+ a one-shot that is over by then stays as it is, only its
+        # effects ring: the graph has a successor, and only an undo brings it
+        # back (one that is launched again needs the silence, or its voices end).
+        def ring_out(time, choke: false, keys: false, stay: false)
           @ring_clip ||= pending_clip || @clip
           @pending_swap = [Sequence::Clip.silent, time && time.to_r + @ahead].freeze
           @choke_swap = choke ? @pending_swap : nil
           @ring_from = nil
           @ring_choke = choke
           @ring_keys = keys
+          @ring_stay = stay
           self
         end
 
@@ -336,13 +354,17 @@ module MB
 
         # Gives back the clip silenced by #ring_out: swapped in at +time+
         # (whole notes) if given (a ringing player coming back), else right
-        # away for the next #start_at (a player that went to sleep).
-        def end_ring_out(time: nil)
+        # away for the next #start_at (a player that went to sleep).  Without
+        # +replay+ (an undo) a one-shot that was over by then stays so, in place
+        # of playing from its start.
+        def end_ring_out(time: nil, replay: true)
           clip = @ring_clip or return self
           @ring_clip = nil
           @port&.uncut
           @choke_swap = nil
-          if time
+          if time && !replay && @clip.equal?(clip) && clip_over?
+            @pending_swap = nil # (it was over when the ring-out began)
+          elsif time
             swap_clip(clip, time: time)
           else
             @pending_swap = nil
@@ -587,7 +609,8 @@ module MB
         # Plays on from source +old+'s place in a rebuilt graph (a bind's
         # or a build knob's carrying rebuild, carry-1): its clip (a swap may
         # have changed it since the track's clip was set), the swap waiting
-        # to land, a ring-out, and the anchor of its last swap; the Session
+        # to land, a ring-out, and the anchor of its last swap (its own clip if
+        # the line gave it: #keep_clip); the Session
         # starts the rebuilt graph's timeline nodes from the old graph's
         # start and launch (Session#render_player), so the clip keeps its
         # timing there and at later seeks.  Before, a rebuild started a
@@ -596,12 +619,61 @@ module MB
         # its state (its graph stops).
         def carry_adopt(old)
           @port.adopt(old.port) if @port && old.port
+          @swap_anchor = old.instance_variable_get(:@swap_anchor)
+          @graph_origin = old.instance_variable_get(:@graph_origin)
+          return carry_place(old) if @keeps_clip && old.ring_clip.nil?
+
+          # (a silenced one gives the line's clip back when it plays again)
+          @ring_clip = old.ring_clip && @keeps_clip ? @clip : old.ring_clip
           note_param_nodes(old.clip) unless old.clip.equal?(@clip)
           @clip = old.clip
           @pending_swap = old.instance_variable_get(:@pending_swap)
-          @ring_clip = old.instance_variable_get(:@ring_clip)
-          @swap_anchor = old.instance_variable_get(:@swap_anchor)
-          @graph_origin = old.instance_variable_get(:@graph_origin)
+          @stands_for = old.stands_for
+          @line_root = old.line_root
+          carry_notes(old)
+          shifted(old)
+        end
+
+        # Has this source, new in a rebuilt graph, play its own clip once it
+        # goes on for the one it replaces (#carry_adopt): the line typed again
+        # says the notes, and only what runs goes over (the clip's place, the
+        # notes in progress).  +how+ is :same for a clip that reads as the one
+        # playing, :other for one with other notes, or :placed for one whose
+        # readers find their value from the clip's place alone (a tween's: no
+        # notes go over).  See Session::Carry.keep_clips.
+        # +root+ is the track's clip that this one is made from, if it is, and
+        # +clip+ another clip to play.
+        def keep_clip(how, root: nil, clip: nil)
+          @keeps_clip = how
+          @line_root = root
+          if clip
+            @clip = clip
+            note_param_nodes(clip)
+          end
+          self
+        end
+
+        # Says at what exact timeline position (whole notes; nil: not known) the
+        # rebuild lands, before #carry_adopt.
+        def lands(time)
+          @lands_at = time&.to_r
+        end
+
+        # The clips this source has gone on for with the line's own, newest first:
+        # what a swap that was queued before the line was typed again is for.
+        # Nil if it never did.
+        attr_reader :stands_for
+
+        # The track's clip that the clip it plays is made from, as #keep_clip has
+        # it.
+        attr_reader :line_root
+
+        # How many clips #stands_for keeps.
+        STANDS_FOR = 8
+
+        # The notes in progress and the place of +old+, whose clip this source
+        # goes on with (or one that reads as it does).
+        def carry_notes(old)
           # (what +old+ carried itself, if it has yet to start: two rebuilds
           # landed on one frame)
           waits = old.instance_variable_get(:@carried_origin)
@@ -611,14 +683,53 @@ module MB
           # note-offs, or a later jump's, end them)
           s = old.instance_variable_get(:@carried_sounding) || old.instance_variable_get(:@sounding)
           @carried_sounding = s ? s.dup : {}
+          @carried_moved = old.instance_variable_get(:@carried_moved)
           # (and the key moves of those notes, for their note-offs)
           chains = old.instance_variable_get(:@key_chains)
           @key_chains = chains&.transform_values(&:dup)
         end
+        private :carry_notes
+
+        # #carry_adopt for a source that keeps its clip: that clip goes on from
+        # the place the old one had, where both count it alike (loops on the
+        # timeline; loops from their launch; clips that play once), else it
+        # starts where this lands (#lands).
+        def carry_place(old)
+          was = old.clip
+          @stands_for = [was, *old.stands_for].first(STANDS_FOR).freeze
+          carry_notes(old)
+          return shifted(old) if @keeps_clip == :same
+
+          @carried_moved = @keeps_clip == :other
+          @carried_early = false # (a note played early is one in progress: #hand_notes_over)
+          @carried_sounding = nil if @keeps_clip == :placed
+          here = [@lands_at && @lands_at + @ahead].freeze
+          if @clip.launch_aligned?
+            @carried_origin = here unless was.launch_aligned? && was.clocking.nil? == @clip.clocking.nil?
+          elsif @clip.looping?
+            @swap_anchor = nil
+            @carried_origin = 0r
+          else
+            @swap_anchor = nil
+            @carried_origin = here if was.looping? || was.clocking.nil? != @clip.clocking.nil?
+          end
+        end
+        private :carry_place
+
+        # The same clip with another lead or nudge (#ahead) goes on from another
+        # place of it, so its notes in progress may be others (one that the old
+        # source had just played came again, and nothing ended the first).
+        def shifted(old)
+          return if old.ahead == @ahead
+          @carried_moved = true
+          @carried_early = false
+        end
+        private :shifted
 
         # Starts with the clip source +old+, which sleeps, would play next
         # (a rebuild of a muted player carries nothing else: Session#add_now).
         def play_clip_of(old)
+          return if @keeps_clip
           clip = old.pending_clip || old.clip
           return if clip.equal?(@clip)
           @clip = clip
@@ -640,6 +751,7 @@ module MB
 
           @carried_origin = nil
           @carried_early = nil
+          @carried_moved = false
           if (c = @carried_sounding)
             @carried_sounding = nil
             @sounding = c
@@ -659,7 +771,7 @@ module MB
           end
           super(events)
         end
-        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of
+        public :carry_fits?, :carry_adopt, :carry_seeked, :play_clip_of, :keep_clip, :lands, :stands_for, :line_root
 
         def seek_to(time)
           set_clip_position(transport.whole_notes_of(time))
@@ -677,11 +789,15 @@ module MB
           # progress, which end with their own note-offs (#balance)
           if (c = @carried_origin)
             @carried_origin = nil
+            # (one that starts here: #carry_place; so does a clip of other notes
+            # that would be over, for it would never be heard)
+            here = c.is_a?(Array) || (@keeps_clip == :other && !@clip.looping? && @clip.clocking.nil? && time - c >= @clip.length)
+            @swap_anchor = c[0] || time if here && @clip.launch_aligned?
             unless @clip.clocking
               @graph_origin = origin
               @clock = nil
               @clock_anchor = nil
-              @origin = c
+              @origin = here ? clip_origin(@clip, @swap_anchor, time) : c
               @content_from = nil
               set_clip_position(time - @origin)
               return jumped
@@ -749,6 +865,43 @@ module MB
         end
 
         def read_events(from, to)
+          return read_on(from, to) unless @carried_moved
+          hand_notes_over(from) + read_on(from, to)
+        end
+
+        # The events that take the notes in progress from those of the clip
+        # that played (@carried_sounding) to this one's, at stream time +time+: a
+        # note both have plays on (in the key it started in), one that only the
+        # old clip had ends, and one that only this clip has there starts, partway
+        # through.
+        def hand_notes_over(time)
+          @carried_moved = false
+          left = @carried_sounding.dup
+          pos = clip_position
+          fills = @clock ? nil : ->(x) { transport.fills.names_at(x + @origin) }
+          keyed = @follow_key && clip_written_key
+          key_pos = key_position_now if keyed
+          chains = @key_chains
+          @key_chains = nil
+          here = @clip.steered? ? steering(time, pos, nil) { @clip.sounding_at(pos, fills: fills) } : @clip.sounding_at(pos, fills: fills)
+          starts = here.filter_map { |e, off|
+            was = chains&.[](e.value)
+            now = keyed ? key_note(e.value, key_pos) : e.value
+            note = [(was.first if was && !was.empty?), now, e.value].compact.find { |n| left[[@channel, n]] }
+            if note
+              was.shift if was && was.first == note
+              key = [@channel, note]
+              left[key] > 1 ? left[key] -= 1 : left.delete(key)
+              ((@key_chains ||= {})[e.value] ||= []) << note if note != e.value
+              next
+            end
+            note = keyed ? key_note_on(e.value, key_pos) : now
+            Event.note_on(note, e.velocity, channel: @channel, time: time, pitch: e.pitch, flam: e.flam, reverse: e.reverse, length_hint: Sequence::Duration.new(off - pos))
+          }
+          left.flat_map { |(channel, note), count| Array.new(count) { Event.note_off(note, channel: channel, time: time) } } + starts
+        end
+
+        def read_on(from, to)
           # (a jump at this read's start ends every note in progress: their
           # key moves are forgotten, unless a carried start keeps its notes)
           @key_chains&.each_value(&:clear) if @jump_pending && @carried_sounding.nil?
@@ -786,6 +939,12 @@ module MB
               out = out.dup if out.frozen? # (no edges: Stream::NO_EVENTS)
               @ring_from = split if @ring_clip
               choke = @choke_swap&.equal?(swap)
+              if @ring_clip && @ring_stay && clip_over?
+                # (a one-shot that is over has nothing to silence: no jump, which
+                # would wake every voice that rests since its end)
+                @pending_swap = nil
+                return out.empty? ? read_span(split, to) : out.concat(read_span(split, to))
+              end
               @choke_swap = nil if choke
               @pending_swap = nil
               apply_swap(clip, swap_time, split)

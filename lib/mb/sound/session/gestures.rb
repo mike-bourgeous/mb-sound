@@ -31,14 +31,30 @@ module MB
         end
 
         # The gestures smoothed on purpose (a Smoothed).
-        def smoothed_gestures
-          @smoothed_gestures ||= Smoothed.new
-        end
+        def smoothed_gestures = @smoothed_gestures
 
-        # The live gestures' journal entries ({ seq => latest entry }) of
-        # knob +name+ (all knobs if nil), oldest first.
+        # Keeps the live gestures' entries as the journal gets them, in a log
+        # that only grows, as played MIDI's does (MidiIn#midi_log): the
+        # journal keeps its newest entries, so after a long evening the first
+        # gestures were gone and replayed as their fitted curves.  Called by
+        # Session#initialize.
+        def init_gestures
+          @smoothed_gestures = Smoothed.new
+          @replayed_gestures = nil
+          @gesture_log = {} # (journal seq => its latest entry)
+          @gesture_log_lock = Mutex.new
+          @journal.subscribe { |e|
+            @gesture_log_lock.synchronize { @gesture_log[e.seq] = e } if e.kind == :turn && e.data.is_a?(Hash) && e.data[:raw]
+          }
+        end
+        private :init_gestures
+
+        # The live gestures' journal entries (the latest of each) of knob
+        # +name+ (all knobs if nil), oldest first.
         def gesture_entries(name = nil)
-          journal.changes.select { |e| e.kind == :turn && e.data.is_a?(Hash) && e.data[:raw] && (name.nil? || e.subject == name) }
+          journal.fold # (what landed since)
+          list = @gesture_log_lock.synchronize { @gesture_log.values }
+          name.nil? ? list : list.select { |e| e.subject == name }
         end
 
         # Replaces a recorded gesture (the last one, or the last on knob

@@ -50,7 +50,7 @@ module MB
         # for none; see #end_after).  +keys+: the keys still down play on until
         # they are let go (Arrangement::OneSynth#leave_rest), and +cap_from+ is
         # the session frame the tail counts from then.
-        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, :keys, :cap_from, keyword_init: true)
+        Ring = Struct.new(:stop_frame, :quiet, :sources, :capped, :active, :choke, :spill, :max_tail, :keys, :cap_from, :holds, :stay, keyword_init: true)
 
         # Ends the players named +name+ once every node of +nodes+ (nodes
         # with #ended?: a file's GraphNode::Ringdown, a Synth playing a MIDI
@@ -107,7 +107,11 @@ module MB
         # (applied by the change queue through #remove_now).  Returns false
         # (and does nothing) for players without clip sources.  Called with
         # @mutex held.
-        def start_ringing(p, time, choke: false, spill: false, keys: false)
+        #
+        # +stay+: one-shots that are over stay over (MIDI::ClipSource#ring_out).
+        # +holds+ are nodes of its graph that keep their tails' own settings
+        # meanwhile (Reverb#hold_tail).
+        def start_ringing(p, time, choke: false, spill: false, keys: false, holds: nil, stay: false)
           sources = p.timeline_nodes.grep(MIDI::ClipSource)
           return false if sources.empty?
 
@@ -115,7 +119,8 @@ module MB
           p.fade_out = nil
           p.fading_out = false
           quiet = QuietRun.new((RING_QUIET_SECONDS * output.sample_rate).round)
-          p.ring = Ring.new(stop_frame: nil, quiet: quiet, sources: sources, capped: false, active: true, choke: choke, spill: spill, keys: keys)
+          p.ring = Ring.new(stop_frame: nil, quiet: quiet, sources: sources, capped: false, active: true, choke: choke, spill: spill, keys: keys, holds: holds, stay: stay)
+          holds&.each(&:hold_tail)
           true
         end
 
@@ -138,7 +143,7 @@ module MB
           ring = p.ring
           ring.stop_frame = base + stop_idx
           ring.quiet.reset(ring.stop_frame)
-          ring.sources.each { |s| s.ring_out(p.stop_at, choke: !!ring.choke, keys: !!ring.keys) }
+          ring.sources.each { |s| s.ring_out(p.stop_at, choke: !!ring.choke, keys: !!ring.keys, stay: !!ring.stay) }
         end
 
         # Ends ringing for +p+ when it is retired or kept stopped: its clip
@@ -147,13 +152,15 @@ module MB
         def end_ring(p)
           ring = p.ring or return
           p.ring = nil
+          ring.holds&.each(&:release_tail)
           ring.sources.each(&:end_ring_out)
         end
 
         # Revives a ringing player named +name+ whose graph is +input+ (any
         # graph if nil) at timeline position +start+: its clips come back
         # at +start+, it stops ringing, and a cap fade in progress ramps
-        # back up.  Returns the player, or nil if none is ringing.  Called
+        # back up.  With +input+ (an undo) one-shots that were over stay over.
+        # Returns the player, or nil if none is ringing.  Called
         # with @mutex held.
         def revive_ringing(name, start, input: nil)
           # (a spill-over comes back only as the graph an undo restores)
@@ -165,7 +172,8 @@ module MB
           p.stop_at = nil
           p.fade_out = nil
           p.keep = false
-          ring.sources.each { |s| s.end_ring_out(time: start) }
+          ring.holds&.each(&:release_tail)
+          ring.sources.each { |s| s.end_ring_out(time: start, replay: input.nil?) }
           if p.fading_out || p.ramp
             p.ramp = Fades::Ramp.after(p.ramp, p.gain, 1.0, @landing_frame || @frame, fade_frames(declick_bars, output.sample_rate.to_f))
             p.fading_out = false

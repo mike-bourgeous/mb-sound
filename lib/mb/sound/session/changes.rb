@@ -74,7 +74,8 @@ module MB
         # new sound queued to land with it, and for an undo's restore of a
         # knob: what a line typed before it lands builds on
         # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
-        # was built for (Session#built_clip).  +knob+ is the knob a turn moves
+        # was built for (Session#built_clip), and +line+ what the line that a
+        # carrying rebuild is for gives of its clips (Session#waiting_line).  +knob+ is the knob a turn moves
         # or a cable's change is on: its name may be another's by the time it
         # lands or is undone, or nobody's.  +cable+ is the cable a `wire` line's
         # change lands (a member cable is prepared for it, and canceled with
@@ -99,7 +100,7 @@ module MB
         # didn't know the change (KeyChanges#planned_key_at).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at,
+          :reissued, :sound, :clip, :knob, :cable, :failed, :under, :target, :through, :container, :waiting, :keeps, :aims, :restores, :known_at, :line,
           keyword_init: true
         )
 
@@ -110,7 +111,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -498,7 +499,7 @@ module MB
           c.after = undo_snapshot(snapshot_subject(c)) if snapshot
           # (nothing plays after it, and something waits: a `stop`)
           c.waiting = waiting_starts(c.subject) if c.after.is_a?(Undo::PlayerState) && c.after.player.nil?
-          sounds_changed! if snapshot && !knob_change?(c)
+          sounds_changed! if snapshot && !knob_change?(c) && !snap_change?(c)
           @landing_frame = @landing_change = nil
           phrase_meets_start(c) if @phrase_watch && START_KINDS.include?(c.kind) && !knob_change?(c)
 

@@ -45,7 +45,10 @@ module MB
       # +:on+, +:in+, or +:at+ start it at a launch point instead of now
       # (see #bg).  The player is named :play (see #players; `resume :play`
       # after Ctrl-C).  Inside a scheduled block or a #render block, play
-      # starts the sound like #bg (under a number) and doesn't wait.
+      # starts the sound like #bg (under a number) and doesn't wait.  A take's
+      # replay builds what a foreground play was given, for the random seeds it
+      # draws, and doesn't play it (genre templates and modules set up tracks
+      # that stay, so those play as they did).
       #
       # Example (bin/sound.rb):
       #     play 220.hz.triangle.at(-20.db)               # until Ctrl-C
@@ -81,12 +84,23 @@ module MB
           return MB::Sound.live_error(e)
         end
 
+        # (a bare -14 is a slip for -14.db: Decibels.gain_of's rule)
+        gain = Decibels.gain_of(gain, 'gain', zero: true) if gain.is_a?(Numeric) && !gain.is_a?(Decibels)
         unless gain.nil? || gain == 1
           playable = playable.with(nodes: playable.nodes.map { |n| n * gain })
         end
 
+        if (ended = Take.replay_audition) # (a replay doesn't audition)
+          Session.current.note_audition('bg :play') if %i[played stopped].include?(ended)
+          Session.current.note_audition('stop :play') if ended == :stopped
+          return nil unless ended == :bg
+        end
+
         point = LaunchPoint.on(:now) unless point.given?
-        return bg(playable, at: point, fade: fade || 0) unless foreground
+        unless foreground
+          Take.note_audition(:bg)
+          return bg(playable, at: point, fade: fade || 0)
+        end
 
         header = "\e[36mPlaying\e[0m #{playable.description}"
         header = MB::U.wrap(header.lines.map(&:strip).join(' ') + "\n")
@@ -95,9 +109,15 @@ module MB
         $stderr.puts header unless quiet
 
         session = Session.current
-        bg(:play, playable, at: point, fade: fade || 0) or return nil
-        ending = PlaybackEnd.new(session, busy: -> { session.playing_after_queue?(:play) })
-        wait_for_player(ending, plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or stop(:play, fade: STOP_FADE)
+        row = Take.note_audition(:refused)
+        Session.with_context_fields(audition: true) do
+          bg(:play, playable, at: point, fade: fade || 0) or return nil
+          row[-1] = :played if row
+          ending = PlaybackEnd.new(session, busy: -> { session.playing_after_queue?(:play) })
+          next if wait_for_player(ending, plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header)
+          row[-1] = :stopped if row
+          stop(:play, fade: STOP_FADE)
+        end
         nil
       end
 
@@ -298,7 +318,7 @@ module MB
         # cells (:"wah/lp4/resonance"), and playing it again is a re-run
         # (live knobs M1a; Session::Container)
         rerun = nil
-        if MB::Sound.live? && name.is_a?(Symbol) && !name.to_s.include?('/') && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
+        if MB::Sound.live? && name.is_a?(Symbol) && !Session::Name.path?(name) && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
           rerun = Session::Container.say(s.player_container(name).define!(playable.nodes))
         end
 
@@ -910,7 +930,7 @@ module MB
       #     master_gain 2.db, post: true   # after the master chain
       def master_gain(gain = nil, post: nil)
         session = Session.current
-        session.master_gain = gain if gain
+        session.master_gain = Decibels.typed_gain(gain, 'master_gain') if gain
         session.master_gain_post = post unless post.nil?
         session.master_gain
       end
@@ -934,7 +954,7 @@ module MB
       #     monitor_gain.to_db      # => -6.0
       #     monitor 0.db            # the mix as it is, up to full scale
       def monitor_gain(gain = nil)
-        Session.monitor_gain = gain if gain
+        Session.monitor_gain = Decibels.typed_gain(gain, 'monitor_gain') if gain
         Session.monitor_gain
       end
       alias monitor monitor_gain
@@ -1217,6 +1237,8 @@ module MB
       # MB::Sound::Meter.linear_meters, which drew cursor-up rows of bars
       # above the plot and raised in terminals under 22 columns.)
       def visualize(graphical: false, spectrum: false, stop: nil, header: nil)
+        return nil if Session.context&.replaying? # (nobody watches, and it would hold up the replay)
+
         session = Session.default
         unless session.running?
           warn 'Nothing is playing in the background; start something with bg first'
@@ -1247,6 +1269,9 @@ module MB
       #     wait
       def wait(timeout: nil)
         raise 'Cannot wait inside a scheduled block (it would block the scheduler)' if Session.context&.batch
+        # (a take's line runs on the thread that renders: it would wait for
+        # itself; each change lands where it did live, after the wait)
+        return true if Session.context&.replaying?
 
         session = Session.current
         return true unless session.playing_on? # (a reconnect waits too: Session#playing_on?)
@@ -1663,6 +1688,9 @@ module MB
         raise ArgumentError, 'Pass to: or bars:/seconds:, not both' if to && (bars || seconds)
         raise ArgumentError, "preroll: is true or false (got #{preroll.inspect})" unless preroll == true || preroll == false
 
+        gain = Decibels.gain_of(gain, 'gain', zero: true) unless gain.nil?
+        stem_gain = Decibels.typed_gain(stem_gain, 'stem_gain')
+
         current = Sequence.current_transport
         transport = Sequence::Transport.new(bpm: bpm || current.bpm, bar_length: current.bar_length)
         # (a fresh song starts in C major unless key: says otherwise; seq-key-2)
@@ -2031,7 +2059,7 @@ module MB
         time = context&.time
 
         if context&.batch
-          context.batch << -> { run.(time) }
+          context.batch << Arrangement::TrackKnobs.in_load(-> { run.(time) })
           result
         else
           value, changes = session.command(label) { run.(time) }
@@ -2105,7 +2133,7 @@ module MB
         when :ended
           if ending.leftovers
             warn "\e[2m#{ending.reason}\e[0m"
-            stop(:all, fade: STOP_FADE)
+            Take.line_within("stop :all, fade: #{STOP_FADE}", from: 'play') { stop(:all, fade: STOP_FADE) }
           end
         end
         nil
@@ -2127,7 +2155,8 @@ module MB
         playback = t.play
         return playback unless foreground
 
-        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or panic
+        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or
+          Take.line_within('panic', from: 'Ctrl-C') { panic }
         nil
       end
 
@@ -2146,7 +2175,8 @@ module MB
         playback = set.play
         return playback unless foreground
 
-        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or panic
+        wait_for_player(PlaybackEnd.for_form(Session.current, playback), plot: plot_option(plot, quiet), graphical: graphical, spectrum: spectrum, header: header) or
+          Take.line_within('panic', from: 'Ctrl-C') { panic }
         nil
       end
 

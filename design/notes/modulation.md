@@ -76,7 +76,7 @@ Family `:flanger`, effect kind; names are nouns that no effect preset uses as a 
 - **Microphones** `spread` turns apart (0.25 default: 90 degrees; 0 mono, 0.5 opposite).  Both end together `TAIL` (10 ms) after the input: the input is followed by silence and the delays don't ring out on their own (each would end at its own longest read, a different frame per side).
 - `horn:`/`drum:` levels (gains, Decibels, nodes), `mix:` linear (dry is the input's own sides).
 
-Presets: `:cabinet` (slow, the defaults), `:whirl` (fast), `:chorale` (horn 0.9, doppler 0.6, tremolo 0.5, spread 0.4, mix 0.8: gentle and wide).
+Presets: `:cabinet` (slow, the defaults), `:whirl` (fast), `:organ_whirl` (fast and deeper, doppler 1.5 and tremolo 1.35: the house organ's; 2.2 and 1.7 were good too), `:chorale` (horn 0.9, doppler 0.6, tremolo 0.5, spread 0.4, mix 0.8: gentle and wide).
 
 ### Frequency shifter
 

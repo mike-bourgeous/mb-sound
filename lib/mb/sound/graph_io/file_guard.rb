@@ -83,7 +83,7 @@ module MB
               # Symbolic links may not lead outside the document's directory
               base = File.realpath(ctx.base_dir)
               real = File.realpath(full)
-              unless real.start_with?(base + File::SEPARATOR)
+              unless real.start_with?(base.delete_suffix(File::SEPARATOR) + File::SEPARATOR) # (a base_dir of / holds everything)
                 raise FileError.new("#{what} (#{name.inspect}): the file is a link to outside the document's directory")
               end
               ctx.assets&.verify(name, real)

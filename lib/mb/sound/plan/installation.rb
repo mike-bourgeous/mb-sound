@@ -254,6 +254,9 @@ module MB
           false
         end
 
+        # True unless a change waits for its rebuild, or one runs.
+        def settled? = !@stale && @job.nil?
+
         # Marks the plans for a rebuild before the next block (a structural
         # change: every region rebuilds; see #note_change).
         def stale!

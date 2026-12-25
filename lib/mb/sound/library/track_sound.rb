@@ -73,7 +73,7 @@ module MB
         # descriptive metadata kept and `tuned_from:` added (see #text).
         # Returns [text, changed].
         def entry_text(e, values, name)
-          source = File.read(e.location)
+          source = Former.track_document(e) # (a sound tuned again since, on an older set's track: its old numbers)
           text, changed, = FitPatch.retext(source, values)
           meta = GraphIO.parse(source).meta.without(*GraphIO::Document::STAMP_KEYS, :tuned).to_h.dup
           meta[:tuned_from] = { name: e.name, shelf: e.shelf.name, mb_sound: GraphIO.library_version }
@@ -127,6 +127,70 @@ module MB
           MB::Sound.live_error(ArgumentError.new("Not saved: #{err.message}"))
         end
 
+        # True if track +track+ plays a patch block of your own: no library
+        # entry, no fitted sound (`tune`), a block that takes its clip.
+        def own_code?(track, session: Session.current)
+          tr = session.arrangement.tracks[track.to_sym] or return false
+          tr.patch.is_a?(Proc) && !tr.patch.respond_to?(:literal_bindings) && entry(track, session: session).nil?
+        end
+
+        # Saves track +track+'s own code as instrument +name+ (library-source-1,
+        # 2026-12-24: "personas can build their own sounds"): its block built
+        # once on a stand-in clip, written as a graph document whose `param`
+        # lines are the block's, at the track's knobs' values now.  Saving's
+        # rules (Saving.save); then the track plays it (#play_saved).
+        # Returns the path or nil.
+        def save_code(track, name, replace: false, bump: false, session: Session.current, **options)
+          clip = MB::Sound.seq(MB::Sound::C2.n4, key: nil).loop
+          patch = session.arrangement.tracks[track.to_sym].patch
+          patch = patch.counted_patch if patch.respond_to?(:counted_patch) # (the block itself: numbers for its params, not the track's knobs)
+          params = {}
+          # (the newest code's knobs, also while it waits for its bar, and
+          # the edits, also while COMPARE plays without them)
+          graph, left = session.meant {
+            GraphNode::Knob.as_edited {
+              value = ->(p) {
+                k = session.knob_named(Session::Name.param(track.to_sym, p.name))
+                v = k&.latest_value
+                # (none yet, or the code's new number still waits for its bar)
+                v = MB::Sound::Param.magnitude(p.default) unless v.is_a?(Numeric) && MB::Sound::Param.magnitude(k.spec.default) == MB::Sound::Param.magnitude(p.default)
+                params[p.name] = { value: v, param: p }
+                v
+              }
+              [MB::Sound.keeping_random_state { Session.with_context_fields(patch_track: nil, params_declared: value) { patch.call(clip) } },
+               # (what the code waiting for its bar replaces isn't an edit of it)
+               session.queued(track.to_sym).empty? ? unkept(track, session) : []]
+            }
+          }
+          check_code(name, graph, clip, params)
+          fx = session.arrangement.tracks[track.to_sym].fx
+          left += ["its effect (fx #{track.inspect})"] unless fx.nil? || Array(fx).empty?
+          path = Saving.save(name, graph, replace: replace, bump: bump, inputs: { midi: clip }, params: params, kind: :synth, **options)
+          return nil unless path
+          warn "#{name} doesn't have #{left.join(', ')} (what was turned or wired inside the sound goes in its code)" unless left.empty?
+          play_saved(track, path, session)
+          path
+        rescue ArgumentError => err
+          raise if err.message.start_with?('Not saved: ')
+          MB::Sound.live_error(ArgumentError.new("Not saved: #{err.message}"))
+        end
+
+        # Raises ArgumentError when the document #save_code would write
+        # wouldn't load again, before a good preset is replaced with it.
+        # (What can't be written at all is Saving.save's to say.)
+        def check_code(name, graph, clip, params)
+          bad = params.keys.reject { |n| n.match?(/\A[a-z_][a-z0-9_]*\z/) && Prism.parse("#{n} = 1; #{n}").success? }
+          raise ArgumentError, "param #{bad.map(&:inspect).join(', ')}: a param's name is a variable's, in small letters; rename it" unless bad.empty?
+          raise ArgumentError, "param :midi has the name of the document's input; rename it" if params.key?(:midi)
+          assets = GraphIO::Assets.new
+          text = begin
+            GraphIO.dump(graph, name: name.to_s, inputs: { midi: clip }, params: params, kind: :synth, assets: assets)
+          rescue GraphIO::DumpError
+            return
+          end
+          check(text, name) if assets.empty? # (a bundle's files aren't there to load yet)
+        end
+
         # Gives track +track+ the entry saved at +path+ (as save_fit plays
         # the fit it saved): one undo step; its knobs start at the saved
         # values, which they hold, so it sounds the same, and #diff against
@@ -155,7 +219,7 @@ module MB
           c.knobs.flat_map { |k|
             cell = k.cell
             next [] unless cell&.container.equal?(c)
-            rel = k.name.to_s.delete_prefix("#{track}/")
+            rel = MB::Sound::Session::Name.below(k.name, track)
             v = GraphNode::Knob.as_edited { k.latest_value }
             inner = cell.kind != :panel && v.is_a?(Numeric) && (v - cell.written.to_f).abs > 1e-9 * [v.abs, 1.0].max
             [*(inner ? [rel] : []), *k.cables.map { |cb| "#{rel}/#{cb.name}" }]

@@ -27,6 +27,7 @@ A master is a block, an effect rack, or a mastering preset, landing on a launch 
 `Session#master` (`lib/mb/sound/session/master.rb`, console `master { |mix| mix.softclip }`) runs the whole mix through a chain built on `GraphNode::MixSource` channels: one block parameter is the mix as a stereo bundle, N parameters are one per channel; `master nil` bypasses.
 
 - **Launch points.**  New chains start at `bg`-style launch points (`on:`/`in:`/`at:`) through the change queue, so chains queued for different times each start; for the same time the latest wins; undo rebuilds the previous chain from its block.
+- **Knobs.**  Every number in the chain is a knob, `:"master/compress/threshold"`: the chain is a sound, as a bus's is (buses.md, "The effects are a sound").  A mastering preset's own settings are not (`master :club, lufs: -9` says them).
 - **Spill-over.**  By default the old chain spills over: it is fed silence from the switch sample so tails ring out, and is dropped on the exact frame it has been 1 s below -90 dB since the switch, or faded from the exact frame 10 s after it.  `fade:` crossfades; `fade: 0` cuts, which is also used when the render load is over 60%.
 - **Timeline.**  Clips in a chain follow the timeline like players' clips: non-looping and launch-aligned ones count from the chain's start (`Chain#launch`) through seeks and resumes.  Chains keep processing while idle, and `panic` rebuilds the chain to clear tails.
 - **Render tails.**  `render` adds the tail after the last player (10 s cap), ending on the exact frame its quiet second completes (graph_nodes.md, "Exact render ends").  Chain tails count as quiet by the chain's output, so a pre gain changes how long a tail runs by the gain's dB.
@@ -62,9 +63,10 @@ The master trim is the Session knob `:"master/trim"`: a linear gain on the level
 A realtime Session with no master chain or preset ends its live output in a transparent safety limiter (`Session::SafetyLimiter`, `lib/mb/sound/session/safety_limiter.rb`): `limit(ceiling: -1.db, lookahead: 0, true_peak: false, release: 0.1)` on a `MixSource` of the mix, linked across channels.
 - Zero lookahead keeps it latency-free (the gain drops on the sample that would pass -1 dBFS; sample peaks, so about -1 dBTP), so it switches with master chains without a time jump; below the ceiling it is bit-transparent (spec).
 - It hears every buffer while on (its gain stays current under a chain) and reaches the output only while `master_active?` is false (old chains ringing out count as active).
-- Order: mix -> (post-chain master gain) -> safety limiter -> CUE split -> monitor trim (which keeps its own clip warning).
+- Order: mix -> (post-chain master gain) -> MAIN's safety limiter -> CUE split, with the phones mix through a limiter of its own (cue.md) -> monitor trim.  One limiter per place the sound goes, since a limiter turns all its channels down together.  The phones' stays on under a master chain.
+- Over full scale after the trim (a hot mix under a master chain), a line says so, at most every 10 s (`MonitorTrim.warn_over`), and the samples go on untouched.  It looks at what is written, so a listening level that brings the peak under full scale is quiet.  While MAIN's limiter is on nothing can pass, and nothing is measured.
 - Renders (non-realtime Sessions), stems, takes, `rec_audio`, taps, and captures read the mix before it.
-- `Session.new(safety_limiter:)` (default: realtime), `#safety_limiter=`, `#safety_limiting?`.
+- `Session.new(safety_limiter:)` (default: realtime), `#safety_limiter=` (both limiters), `#safety_limiting?` (MAIN's).
 - `master` (master_info) says `bypass (live output: a safety limiter at -1 dBFS until a master chain is set; master { it } plays the mix unprocessed)`.  The limiter pumps on a steady tone over its ceiling, so a pure sine to the sound card takes `master { it }`; with `master_gain 0.db` and the monitor trim at 0 dB nothing touches the mix (help.md).
 - Spec: `spec/lib/mb/sound/session/safety_limiter_spec.rb`.
 

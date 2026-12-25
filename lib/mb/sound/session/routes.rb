@@ -97,9 +97,13 @@ module MB
           def self.beginnings(names)
             names.each_with_object(Set.new) { |n, set|
               set << n
-              set << n while (n = n[/\A(.*)\/[^\/]*\z/, 1]) && !set.include?(n)
+              set << n until (n = Name.cut(n).first).empty? || set.include?(n)
             }
           end
+
+          # { parameter or port => its path segments } (.parameter).
+          SEGMENTS = {}
+          private_constant :SEGMENTS
 
           # The path segments of input +port+ of +n+ where it is a parameter
           # (the declared one's, `segment[0]/time`), or nil.
@@ -107,9 +111,9 @@ module MB
             return nil if port.match?(TRANSPARENT) || (n.is_a?(GraphNode::MapNode) && port == :base)
             h = Container.holder(n)
             d = h.port_parameter(port) if h.is_a?(GraphNode::Declared)
-            return Name[d.to_sym].parts.map(&:to_s) if d
+            return SEGMENTS[d] ||= Name[d.to_sym].parts.map(&:to_s).freeze if d
             role = n.respond_to?(:port_role) ? n.port_role(port) : (port.match?(GraphNode::Traversable::MAIN_INPUT) ? :main : :param)
-            role == :param ? [port.to_s] : nil
+            role == :param ? SEGMENTS[port] ||= [port.to_s].freeze : nil
           end
 
           private
@@ -121,76 +125,122 @@ module MB
             @seen = {}.compare_by_identity
             @tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
             @kits = {} # (a voice's anchors => its kit's)
-            # (each entry: node, anchor segments (names), route segments below them)
-            walk(tops.map { |r| [r, [], [], true] }, @counts = Hash.new(0))
+            walk(tops, @counts = Hash.new(0))
           end
 
-          # Names what +list+ ([[node, anchors, route, root?], ...]) reaches,
-          # depth-first in its order, counting words by place in +counts+.
-          def walk(list, counts)
-            stack = list.reverse
-            until stack.empty?
-              n, sc, pre, root = stack.pop
+          NO_WORDS = [].freeze
+          private_constant :NO_WORDS
+
+          # Names what +tops+ reach, depth-first in their order, counting words
+          # by place in +counts+.  What waits is four lists side by side: a
+          # node, its anchor segments (names), the route segments below them,
+          # and whether it is one of the graph's ends.  (A route is walked
+          # several times for every line typed: an Array for each edge was a
+          # tenth of a build.)
+          def walk(tops, counts)
+            nodes = @waiting = tops.reverse
+            anchors = @anchors_of = nodes.map { NO_WORDS }
+            routes = @routes_of = nodes.map { NO_WORDS }
+            roots = nodes.length # (the ends still waiting, at the bottom)
+            until nodes.empty?
+              root = nodes.length <= roots
+              roots -= 1 if root
+              n = nodes.pop
+              sc = anchors.pop
+              pre = routes.pop
               next if @seen.key?(n)
+
               @seen[n] = true
-              stack.concat(place(n, sc, pre, root, counts).select { |x, *| @inside.key?(x) && !@seen.key?(x) }.reverse)
+              from = nodes.length
+              place(n, sc, pre, root, counts)
+              # (the first one named is the first one taken)
+              to = nodes.length - 1
+              while from < to
+                nodes[from], nodes[to] = nodes[to], nodes[from]
+                anchors[from], anchors[to] = anchors[to], anchors[from]
+                routes[from], routes[to] = routes[to], routes[from]
+                from += 1
+                to -= 1
+              end
             end
           end
 
-          # Keys +n+ and returns the entries below it.
+          # Has #walk take +x+ next, below anchors +sc+ and route +pre+.
+          def enter(x, sc, pre)
+            return if !@inside.key?(x) || @seen.key?(x)
+            @waiting << x
+            @anchors_of << sc
+            @routes_of << pre
+          end
+
+          # #enter for each of +n+'s sources.
+          def enter_sources(n, sc, pre)
+            n.sources.each_value { |x| enter(x, sc, pre) unless x.is_a?(Numeric) } if n.respond_to?(:sources)
+          end
+
+          # Keys +n+ and enters what is below it.
           def place(n, sc, pre, root, counts)
             if n.respond_to?(:builder_section) && (sec = n.builder_section)
               return section(sec, sc, pre, counts)
             end
 
-            srcs = n.respond_to?(:sources) ? n.sources.to_a.reject { |_, x| x.is_a?(Numeric) } : []
             if n.is_a?(MB::Sound::Drums::Voice)
               # (a kit voice: its library name anchors what it plays,
               # :"drums/kick/mix/resonator.level")
               vs = sc + [n.name.to_s]
               @tops[GraphNode.climb_tee_tree(n.graph)] = true
               @kits[vs] = sc
-              return srcs.map { |_, x| [x, vs, [], false] }
+              return enter_sources(n, vs, NO_WORDS)
             end
             if n.respond_to?(:kit_part) && n.kit_part
               # (what voices of a kit share, an 808's metal: the kit's, by its
               # own word, whichever voice is built and reaches it first)
               sc = (@kits[sc] || sc) + [n.kit_part.to_s]
-              pre = []
+              pre = NO_WORDS
             end
             if Routes.settings?(n)
-              key, own = key_of(n, sc, pre, counts)
+              rel, own = key_of(n, sc, pre, counts)
               @keys[n] = @places[n] if @keyable.call(n)
-              rel = own ? [own] : key.drop(sc.length)
-              through = own ? [own] : pre
-              return srcs.map { |port, x| [x, sc, (param = Routes.parameter(n, port)) ? rel + param : through, false] }
+              return unless n.respond_to?(:sources)
+              through = own ? rel : pre
+              n.sources.each { |port, x| enter(x, sc, (param = Routes.parameter(n, port)) ? rel + param : through) unless x.is_a?(Numeric) }
+              return
             end
             if !root && (own = anchor(n, sc))
               # (a node the code named that has no parameters, a library
               # method's named mix: an anchor for what feeds it; the output
               # itself never is, so a named instrument keeps short paths)
-              return srcs.map { |_, x| [x, sc + [own], [], false] }
+              return enter_sources(n, sc + [own], NO_WORDS)
             end
-            srcs.map { |_, x| [x, sc, pre, false] }
+            enter_sources(n, sc, pre)
           end
 
-          # [key segments, own name or nil] of keyable node or section +n+
-          # at this place, noted in #keys.
+          # [the segments of keyable node or section +n+'s key past its
+          # anchors +sc+, its own name or nil] at this place, the key noted in
+          # #places.
           def key_of(n, sc, pre, counts)
             copy = Container.channel_twin(n, @places)
             own = anchor(n, sc)
-            key = if (known = @given&.[](n)) then known.split('/')
-                  elsif copy then @places[copy].split('/')
-                  elsif own then sc + [own] # (a name is an anchor: never under a route)
-                  else sc + pre + [counted(Container.route_word(n), sc + pre, counts)]
-                  end
-            @places[n] = path = key.join('/')
-            (own ? @named : @worded) << path unless known || copy
-            [key, own]
+            if (known = @given&.[](n) || (copy && @places[copy]))
+              @places[n] = known
+              return [own ? [own] : Name.segments(known).drop(sc.length), own]
+            end
+            if own # (a name is an anchor: never under a route)
+              @named << (@places[n] = [*sc, own].join('/'))
+              return [[own], own]
+            end
+
+            word = counted(Container.route_word(n), at = [*sc, *pre], counts)
+            rel = pre + [word]
+            @worded << (@places[n] = (at << word).join('/'))
+            [rel, nil]
           end
 
+          # +word+ numbered on where +place+ (its segments, a list of the
+          # caller's own) has one already.
           def counted(word, place, counts)
-            at = (place + [word]).join('/')
+            at = (place << word).join('/')
+            place.pop
             i = counts[at]
             i += 1 while taken?(at, i)
             counts[at] = i + 1
@@ -198,11 +248,11 @@ module MB
               i = spare
               i += 1 while taken?(at, i)
             end
-            i == 0 ? word : "#{word}[#{i}]"
+            Name.numbered(word, i)
           end
 
           # True if another synth holds the +i+th name +at+.
-          def taken?(at, i) = !@used.nil? && @used.include?(i == 0 ? at : "#{at}[#{i}]")
+          def taken?(at, i) = !@used.nil? && @used.include?(Name.numbered(at, i))
 
           # The name node +n+ anchors a route with at +sc+
           # (Container.anchor_name), counted on where another synth of the
@@ -215,7 +265,7 @@ module MB
             @anchors[at] ||= begin
               i = 0
               i += 1 while taken?(at, i)
-              i == 0 ? own : "#{own}[#{i}]"
+              Name.numbered(own, i)
             end
           end
 
@@ -225,15 +275,14 @@ module MB
           # builder isn't inside it), the nodes given for its settings
           # (under their names), and those its block built.
           def section(sec, sc, pre, counts)
-            return [] if @keys.key?(sec)
+            return if @keys.key?(sec)
 
-            key, own = key_of(sec, sc, pre, counts)
+            rel, own = key_of(sec, sc, pre, counts)
             @keys[sec] = @places[sec]
-            rel = own ? [own] : key.drop(sc.length)
-            through = own ? [own] : pre
-            sec.inputs.map { |x| [x, sc, through, false] } +
-              sec.given_nodes.map { |name, x| [x, sc, rel + [name.to_s], false] } +
-              sec.block_nodes.map { |x| [x, sc, rel, false] }
+            through = own ? rel : pre
+            sec.inputs.each { |x| enter(x, sc, through) }
+            sec.given_nodes.each { |name, x| enter(x, sc, rel + [name.to_s]) }
+            sec.block_nodes.each { |x| enter(x, sc, rel) }
           end
         end
       end

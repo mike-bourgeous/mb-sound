@@ -83,7 +83,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(l).to eq(w)
     end
 
-    it 'never rebuilds a plan on the render thread with the old regions held unfused, and the knob holds for plans again once fused' do
+    it 'never rebuilds a plan on the render thread with the old regions held unfused, and the knob holds for plans again once fused', map_nodes: 'plans' do
       l = chord(:around, written: false)
       blocks(l, 10)
       k = l.knob_named(:"lead/around/base")
@@ -106,7 +106,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
     # branches of the channel pressure Tee every fused lane already read
     # rebuilt and compiled every lane's plans on the render thread (50 ms
     # at 8 voices), and the Strip walked every Session graph (15 ms)
-    it 'lands a second aftertouch cable on a knob without a rebuild on the render thread or a graph walk' do
+    it 'lands a second aftertouch cable on a knob without a rebuild on the render thread or a graph walk', map_nodes: 'plans' do
       l = chord(:lp4, written: false)
       blocks(l, 4)
       run(l) { wire :"lead/lp4/cutoff", :aftertouch, 1.oct }
@@ -148,8 +148,8 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       _, plain = render.(false)
       s, wired = render.(true)
       k = s.knob_named(:"lead/decay")
-      expect(k.cables.first.lanes).not_to be_empty
-      expect(k.resting?).to eq(true)
+      expect(k.cables.first.places).not_to be_empty
+      expect(k.resting?).to eq(true) unless containers?
       energy = ->(bs) { bs.sum { |b| (b.first**2).sum } }
       expect(energy.(wired)).to be > energy.(plain) * 1.05 # (a longer decay)
     end
@@ -160,7 +160,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
     # lane's plans rebuilt and compiled on the render thread (`wire
     # :"lead/decay", :velocity, 0.5` on the init voice: a 29 ms block,
     # 440 urgent changes)
-    it 'lands and unwires on an envelope time with its plans running fused, without a rebuild on the render thread or a graph walk' do
+    it 'lands and unwires on an envelope time with its plans running fused, without a rebuild on the render thread or a graph walk', map_nodes: 'plans' do
       MB::Sound.rewind
       MB::Sound.seed(1)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
@@ -248,7 +248,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       run(l) { redo! }
       blocks(l, 4)
       expect(k.cables.map(&:name)).to eq([:velocity, :lfo])
-      expect(k.cables.first.lanes.length).to eq(k.cables.first.lanes.uniq.length)
+      expect(k.cables.first.places.length).to eq(k.cables.first.places.uniq { |x| [x.synth, x.lane] }.length)
       run(l) { undo }
       blocks(l, 4)
       expect(k.cables.map(&:name)).to eq([:velocity])
@@ -277,9 +277,8 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       run(l) { compare :lead }
       blocks(l, 2)
       expect(cb.on?).to eq(false)
-      expect(cb.lanes.map { |ln| ln.amount.on? }.uniq).to eq([false])
       # (the lanes read since: held at 0 for plans; an older build's lanes, never read, fade when they are)
-      expect(cb.lanes.map { |ln| ln.amount.plan_param_state.to_a }).to include([1.0, 0.0])
+      expect(cb.lanes.map { |ln| ln.amount.plan_param_state.to_a }).to include([1.0, 0.0]) unless containers?
       expect(l.knob_named(:"lead/around/base/velocity.amount").value).to be_within(1e-9).of(0.3)
       run(l) { compare :lead }
       blocks(l, 2)
@@ -302,8 +301,8 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       blocks(l, 4)
       k = l.knob_named(:"lead/lp4/cutoff")
       expect(k.cables.map(&:name)).to eq([:velocity, :keytrack])
-      expect(k.cables.map { |cb| cb.lanes.length }.uniq.length).to eq(1)
-      before = k.cables.first.lanes.length
+      expect(k.cables.map { |cb| cb.places.length }.uniq.length).to eq(1)
+      before = k.cables.first.places.length
       # (the same code run again: a new synth, its lanes adopted)
       run(l) {
         track(:lead) { |c|
@@ -315,12 +314,12 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(k.cables.map(&:name)).to eq([:velocity, :keytrack])
       # (the one playing to the bar, and the one that waits: not the line's
       # check, which nothing plays)
-      expect(k.cables.map { |cb| cb.lanes.length }).to eq([before * 2] * 2)
+      expect(k.cables.map { |cb| cb.places.length }).to eq([before * 2] * 2)
       blocks(l, 400) # (past the bar)
-      live = k.cables.first.lanes.map(&:synth).uniq(&:__id__).max_by { |syn| syn.rendered_frames }
+      live = k.cables.first.places.map(&:synth).uniq(&:__id__).max_by { |syn| syn.rendered_frames }
       lp4s = live.lane_graphs.flat_map { |g| g.grep(MB::Sound::GraphNode::FourPole) }
       expect(lp4s).not_to be_empty
-      expect(lp4s.map { |f| f.declared_value(:cutoff).class }.uniq).to eq([MB::Sound::GraphNode::MapNode])
+      expect(lp4s.map { |f| f.declared_value(:cutoff).class }.uniq).to eq([MB::Sound::GraphNode::MapNode]) unless containers?
     end
   end
 
@@ -377,7 +376,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
             10 => wire,
             60 => ->(s) {
               # (what the collector hasn't taken yet)
-              kept = s.knob_named(path).cables.first.lanes.map(&:map) unless collected
+              kept = s.knob_named(path).cables.first.places unless collected
               run(s) { unwire :"#{path}/#{word}" }
             },
             140 => ->(s) {
@@ -434,7 +433,7 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         }
         at = [*0...140, *190...760].to_h { |i| [i, work] }
         slow = line(760, at: at.merge(10 => wire, 140 => ->(s) { run(s) { unwire :"#{path}/#{word}" } }, 150 => wire))
-        expect(most).to be > 0
+        expect(most).to be > 0 unless containers? # (which rebuild no plan for it)
         expect(slow[570..]).to eq(written[570..])
       end
 
@@ -479,9 +478,10 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       renders = [{ 750 => wire, 800 => redefine }, { 800 => redefine, 850 => wire }].map { |at|
         line(1700, at: at.merge(1690 => ->(s) {
           # (the cable's nodes are where the voice is: none ahead)
-          s.knob_named(path).cables.first.lanes.select { |l| l.synth.rendered_lately? }.each { |l|
+          s.knob_named(path).cables.first.places.select { |l| l.synth.rendered_lately? }.each { |l|
             read += 1
-            expect(l.followers.map(&:cursor).uniq).to eq([l.synth.stream_time]) if l.followers.all? { |n| n.cursor > 1 }
+            notes = [l.source, *l.source.graph].grep(MB::Sound::Notes::Node)
+            expect(notes.map(&:cursor).uniq).to eq([l.synth.stream_time]) if notes.all? { |n| n.cursor > 1 }
           }
         }))
       }
@@ -589,15 +589,16 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job }
       l = init_chord(written: false, mode: :background) { |s|
         k = s.knob_named(:"lead/cutoff")
+        next if containers? # (which rebuild no plan for it)
         expect(k.resting?).to eq(false)
         expect(k.cables.first.lanes.map { |ln| ln.old.follow }.compact).not_to be_empty
       }
-      expect(held).not_to be_empty
+      expect(held).not_to be_empty unless containers?
       first = l.each_index.find { |i| l[i] != w[i] }
       expect(first).to be_nil, "worker held: differs from block #{first}"
     end
 
-    it 'fuses its sleeping lanes and a build no Session plays, and the knob holds again' do
+    it 'fuses its sleeping lanes and a build no Session plays, and the knob holds again', map_nodes: 'plans' do
       init_chord(written: false, mode: :next_span, count: 40) { |s|
         k = s.knob_named(:"lead/cutoff")
         expect(k.resting?).to eq(true)

@@ -822,7 +822,7 @@ module MB
             c = nil
             begin
               MB::Sound.keeping_random_state do
-                Internal.restore_rng(record.chain.rng.dup) if record.chain.rng
+                Internal.restore_rng(record.chain.rng.dup, Internal.root_seed) if record.chain.rng
                 session.mastering_trim = gain
                 session.mastering_tilt = tilt
                 session.mastering_capture = nil

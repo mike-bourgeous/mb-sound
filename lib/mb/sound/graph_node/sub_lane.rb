@@ -117,7 +117,7 @@ module MB
         # there was nothing to prepare (the lane has no sub-lanes), else
         # true.
         def self.prepare(outs, notes, graph: nil)
-          graph ||= outs.flat_map { |o| o.graph(include_tees: true) }.uniq
+          graph ||= GraphNode.graphs(outs, itself: false).uniq
           parts = graph.select { |n| n.is_a?(SubLane) && n.notes.equal?(notes) }
           return nil if parts.empty?
 

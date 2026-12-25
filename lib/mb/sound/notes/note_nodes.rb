@@ -17,6 +17,11 @@ module MB
           @stack.held?
         end
 
+        # The notes it holds (as MIDI::Allocator#notes_now's).
+        def notes_now
+          @stack.entries.map { |e| MIDI::Allocator::NoteNow.new(channel: e.key[0], note: e.note, velocity: e.velocity.to_f, held: e.count) }
+        end
+
         private
 
         # Its own NoteStack knows the held notes (see Node#end_held?).
@@ -97,6 +102,8 @@ module MB
       # added to its number; notes without a mark give the same numbers
       # either way.
       class Number < NoteNode
+        settings :@marks, :@chase
+
         def initialize(stream, notes: nil, sample_rate: 48000, marks: false, chase: true)
           super(stream, notes: notes, sample_rate: sample_rate)
           @marks = marks
@@ -292,6 +299,8 @@ module MB
       # (see Notes#accent).
       class Accent < Velocity
         attr_reader :threshold
+
+        settings :@threshold
 
         include GraphNode::Declared
         param :threshold, -> { (0.0..1.0).at(0.8) }, role: :level, place: 0, deliver: true, description: 'Velocity an accent starts at', write: ->(v) { @threshold = v.to_f }

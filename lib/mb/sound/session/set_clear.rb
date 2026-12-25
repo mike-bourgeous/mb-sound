@@ -13,7 +13,8 @@ module MB
       # document), the namespace (Names), knobs (those the tracks' sounds own
       # with their Containers) and knob snapshots, racks,
       # markers, metadata, clocks, mutes, solos, and mute groups, buses,
-      # routes, sends, and sidechain triggers, and the master chain.  The
+      # routes, sends, and sidechain triggers, the pictures on the stage, and
+      # the master chain.  The
       # tempo, meter, key, tuning, master gain, monitor trim, and takes stay.
       #
       # Undo swaps the whole set back (SetSwap: the same objects, so the
@@ -27,7 +28,7 @@ module MB
           :arrangement, :names, :knobs, :containers, :container_tracks, :snapshots, :racks, :markers, :metadata, :clocks,
           :muted, :soloed, :mute_groups,
           :buses, :bus_defs, :routes, :trigger_routes, :trigger_shapes, :send_knobs, :dropped_sends,
-          :master_block, :master_preset
+          :master_block, :master_preset, :pictures
         )
 
         # The undo participant of #clear_set (see Undo#note_undo_extra):
@@ -190,7 +191,7 @@ module MB
               muted: @muted, soloed: @soloed, mute_groups: @mute_groups,
               buses: @buses, bus_defs: @bus_defs, routes: @routes, trigger_routes: @trigger_routes,
               trigger_shapes: @trigger_shapes, send_knobs: @send_knobs, dropped_sends: @dropped_sends,
-              master_block: @master_block, master_preset: @master_preset
+              master_block: @master_block, master_preset: @master_preset, pictures: Stage::Board.of(self).elements
             )
           }
         end
@@ -223,7 +224,7 @@ module MB
             markers: nil, metadata: Meta::Store.new, clocks: {},
             muted: ::Set.new, soloed: ::Set.new, mute_groups: {},
             buses: {}, bus_defs: {}, routes: {}, trigger_routes: false, trigger_shapes: {}, send_knobs: [], dropped_sends: {},
-            master_block: nil, master_preset: nil
+            master_block: nil, master_preset: nil, pictures: {}.freeze
           )
         end
 
@@ -258,14 +259,19 @@ module MB
               @send_knobs = state.send_knobs
               @dropped_sends = state.dropped_sends
               @bus_order = nil
+              Stage::Board.of(self).install(state.pictures)
             }
           }
           sounds_changed!
           knobs_changed! # (the panel columns look again; Controls::Layer)
           return if @master_block.equal?(state.master_block) && @master_preset.equal?(state.master_preset)
 
+          @master_block = state.master_block
+          @master_preset = state.master_preset
           Session.with_context_fields(command: Undo::CommandGroup.new(self)) {
-            master(state.master_preset, on: :now, fade: 0, &state.master_block)
+            chain = build_master(@master_block, preset: @master_preset, sound: container?(ChainSounds::MASTER))
+            adopt_knobs(chain.nodes) unless chain.bypass?
+            start_chain(ChainSounds::MASTER, chain, now, fade: 0)
           }
         end
       end

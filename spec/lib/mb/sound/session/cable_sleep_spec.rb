@@ -68,8 +68,7 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
       at[i]&.call(s)
       s.process_buffer[0].dup
     }
-    lanes = s.knob_named(:"lead/lp4/cutoff").cables.flat_map { |c| c.member? ? c.lanes : [] }
-    [out, lanes]
+    [out, s.knob_named(:"lead/lp4/cutoff").cables.flat_map(&:places).select(&:synth)]
   end
 
   # The largest difference from block +from+ on, and the written render's peak.
@@ -232,8 +231,8 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
     events = notes([[0xd0, 127], 0.1])
     plain, = render(events, voices: 2, count: 170)
     off = wire_at(20, :aftertouch).merge(26 => ->(s) { run(s) { unwire :"lead/lp4/cutoff/aftertouch" } })
-    l, lanes = render(events, voices: 2, count: 170, at: off)
-    expect(lanes).to be_empty
+    l, places = render(events, voices: 2, count: 170, at: off)
+    expect(places).to be_empty
     expect(compare(plain, l, 28)[0]).to eq(0)
   end
 
@@ -341,8 +340,8 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
       # (a cable on the layer's envelope, which changes nothing, has the
       # layer look again at what it reads)
       looks = { 60 => ->(s) { run(s) { %w[amp_env amp_env[1]].each { |k| wire :"lead/#{k}/decay", :velocity, 0 } } } }
-      l, lanes = render(events, voices: 1, count: 170, shape: layer, at: wire_at(100, word).merge(looks))
-      slept = lanes.filter_map { |ln| ln.synth.lane_graphs[0].grep(MB::Sound::GraphNode::SubLane).first&.skipped_samples }.max
+      l, places = render(events, voices: 1, count: 170, shape: layer, at: wire_at(100, word).merge(looks))
+      slept = places.filter_map { |pl| pl.synth.lane_graphs[0].grep(MB::Sound::GraphNode::SubLane).first&.skipped_samples }.max
       expect(slept).to be > 10_000
       # (the second note, which the layer wakes for, starts at block 120)
       expect(compare(w, l, 101)[0]).to be < 1e-3, word.to_s
@@ -380,11 +379,11 @@ RSpec.describe('live cables on sleeping voices', :aggregate_failures) do
     }
     20.times { s.process_buffer }
     run(s) { wire :"lead/drive", :aftertouch, 2 }
-    lanes = s.knob_named(:"lead/drive").cables.first.lanes
-    pressure = lanes.flat_map { |ln| ln.map.graph(include_tees: true).grep(MB::Sound::Notes::Pressure) }.uniq
+    places = s.knob_named(:"lead/drive").cables.first.places
+    pressure = places.flat_map { |pl| [pl.source, *pl.source.graph(include_tees: true)].grep(MB::Sound::Notes::Pressure) }.uniq
     3.times do |i|
       (((0.5 + i * 1.5 - 0.05) * 60).round - s.frame / 800).times { s.process_buffer }
-      expect(lanes.map { |ln| ln.synth.skipped_lanes.length }.max).to be > 0 # (it sleeps between notes)
+      expect(places.map { |pl| pl.synth.skipped_lanes.length }.max).to be > 0 # (it sleeps between notes)
       expect(pressure.map(&:value).max).to eq(0)
       15.times { s.process_buffer }
       expect(pressure.map(&:value).max).to eq(1.0), "press #{i + 1}"

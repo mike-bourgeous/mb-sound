@@ -276,6 +276,16 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
     expect(carried).to eq(plain)
   end
 
+  it "carries a pitch shifter's taps bit for bit, mono and linked stereo" do
+    [->(c) { CARRY_LEAD.(c).pitch_shift(7) }, ->(c) { CARRY_LEAD.(c).stereo.pitch_shift(-5, mix: 0.7) }, ->(c) { CARRY_LEAD.(c).stereo.pitch_shift(4, mode: :spectral) }].each do |patch|
+      plain, = play(patch: patch, frames: 100_000)
+      carried, plan = play(->(s) { CARRY_REBUILD.(s) }, patch: patch, frames: 100_000)
+      expect(plan).to be_full
+      expect(plan.adopts.map { |_, n| n.class }).to include(MB::Sound::GraphNode::PitchShifter)
+      expect(carried).to eq(plain)
+    end
+  end
+
   # (freq-shift-dc-1: the DC blocker's SVF state moves with the shifter's)
   it "carries a DC-blocking frequency shifter spiral bit for bit" do
     patch = ->(c) { (CARRY_LEAD.(c) + 0.05).feedback { |fb, x| x + fb.delay(0.05).freq_shift(30, dc_block: true) * 0.6 } }
@@ -499,6 +509,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   # only by the render mechanics listed here, each with why the carried
   # player's own state is the right one there.)
   STARTED_READS = {
+    ['knobs.rb', 'knob_heard?'] => "a cable is there from its sound's first sample, a carried graph's too",
     ['session.rb', 'render_span'] => 'a seek restarts the graphs that played; a carried one jumps at its own start (ClipSource#carry_seeked)',
     ['session.rb', 'render_player'] => "starting a graph's timeline nodes, and the clock wait of one that played",
     ['strip.rb', 'catch_up_waiting'] => 'graphs whose input nothing has read yet',

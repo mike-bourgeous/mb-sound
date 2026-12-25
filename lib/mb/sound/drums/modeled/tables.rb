@@ -90,9 +90,12 @@ module MB
         # Steel Snare" by the same recordist (Freesound 449870, CC0 1.0)
 
         # The heads as ratios of the tune: [ratio, amplitude, share of the
-        # decay, phase].
+        # decay, phase].  The first strong one is gone in 45 ms, so its
+        # amplitude is the weight of the attack: at 1.0 it stood 6 dB over
+        # the recorded steel snare's (100-400 Hz, first 10 ms, against the
+        # body 30-150 ms in), a thump only full-range speakers play.
         STEEL_HEADS = [
-          [0.9233, 0.176, 1.0, 0.115], [1.0, 1.0, 0.2278, 0.703], [1.7398, 0.1208, 0.4589, 0.829], [1.8001, 0.0773, 0.3359, 0.175],
+          [0.9233, 0.176, 1.0, 0.115], [1.0, 0.35, 0.2278, 0.703], [1.7398, 0.1208, 0.4589, 0.829], [1.8001, 0.0773, 0.3359, 0.175],
           [2.6346, 0.0376, 0.7192], [3.3478, 0.0671, 0.1305, 0.621], [3.6224, 0.0548, 0.4274, 0.699], [7.0728, 0.04, 0.2062, 0.809],
           [7.2725, 0.0569, 0.2795, 0.733], [10.1368, 0.0367, 0.1441, 0.932], [10.2744, 0.0367, 0.2033, 0.472], [11.8482, 0.0318, 0.6792],
           [13.369, 0.027, 0.4737],

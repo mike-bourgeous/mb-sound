@@ -45,7 +45,7 @@ module MB
       # +build_rev+ names what #build builds from (the patch and the
       # effect insert): every Track and every change of +patch+ or +fx+
       # takes a new one (Track::BuildRevision), and undo puts the old one
-      # back with them (#restore_build).  A graph built from the track
+      # back with them (#put_back).  A graph built from the track
       # (an armed track's monitor, a cued track's copy) remembers it, so a
       # copy built from an older patch or effect is found and built again
       # (BuildCopies#sync_copies; arm-monitor-fx-1).
@@ -68,12 +68,11 @@ module MB
           !patch.nil?
         end
 
-        # Puts back +patch+, +fx+, and their +build_rev+ together (undo
-        # and redo; see Arrangement#restore_undo_state): no new revision.
-        def restore_build(patch, fx, build_rev)
-          self[:patch] = patch
-          self[:fx] = fx
-          self[:build_rev] = build_rev if build_rev
+        # Puts back +only+ of what +was+ (a copy of this track from before)
+        # had (undo and redo; see Arrangement#restore_undo_state): no new
+        # build revision, as the old one comes back too.
+        def put_back(was, only = UNDONE)
+          only.each { |m| self[m] = was[m] }
         end
 
         # The track's graph for +clip+: its patch, through its effect
@@ -82,7 +81,10 @@ module MB
           # (marked: the inspector shows the insert apart; built as the
           # track's insert, so library effects' params are its knobs)
           owner = patch.respond_to?(:knob_owner) ? patch.knob_owner : nil
-          Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          graph = Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          # (the container that took the patch: a warm-up's copy has its own, .building_sound)
+          (Session.context&.session || owner&.last || Session.current).container?(name)&.wire_insert!(graph) unless fx.nil? || fx.empty?
+          graph
         end
 
         # +clip+ on the track's clock (the same clocked copy each time, so
@@ -92,6 +94,15 @@ module MB
           (self.clocked ||= {}.compare_by_identity)[clip] ||= clip.clocked(clock)
         end
       end
+
+      # What undo puts back of a track: all its line says, and what was made of
+      # it.  Not +trigger+, whose routing no step holds.
+      Track::UNDONE = (Track.members - %i[name trigger]).freeze
+
+      # Of those, what a scene's launch can change (a form taking back a fill
+      # scene it launched: Form::Playback#undo_commit), not what a line typed
+      # in the fill's bar said since.
+      Track::LAUNCHED = %i[clip patch fx build_rev].freeze
 
       # A new build revision for every Track and every change of a track's
       # +patch+ or +fx+ (see Track's +build_rev+): the one place they
@@ -185,8 +196,10 @@ module MB
         @rehearsal = nil # (#warm_up: sections rehearsed)
         @exercise_skipped = [] # (#warm_up: tracks whose exercise raised)
         @build_knobs = {} # (BuildKnobs: knob name => tracks whose patches read it while building)
+        @insert_reads = {} # (BuildKnobs: an effect chain's id => knobs its blocks read while building)
         @build_rngs = {} # (#build_patch: track name => [root generator, seed] its last build started from)
         @checked_builds = {}.compare_by_identity # (PatchCheck#check_build, by thread: the build #build_patch takes next)
+        @kept_builds = {} # (PatchCheck#keep_build: track name => [the build its `track` line checked, what it depends on])
         @build_for = nil # (#building_for: [track name, clip] #track's check builds for)
         @checked_graph = nil # (PatchCheck: the graph #check_patch built last, for #unread_track_knobs)
         @build_knob_lock = Mutex.new
@@ -455,15 +468,15 @@ module MB
         DidYouMean::SpellChecker.new(dictionary: names.grep(Symbol).map(&:to_s)).correct(name.to_s).first(2).map(&:to_sym)
       end
 
-      # The Session knobs #untrack takes out with track +name+: those named
+      # The Session knobs #untrack takes out with track +name+ (and
+      # Session#unbus with a bus): those named
       # under it (its cells, panel, and `knob :"name/x"` knobs), but not
       # its strip's (level, automation level, key level, pan: they stay
       # with the name, like its mute and routes).  Returns them, and those that
       # stay: knobs other players read, and knobs the scenes name.
       def untrack_knob_names(name)
-        prefix = "#{name}/"
         own = @session.knobs.keys.select { |kn|
-          next false unless kn.is_a?(Symbol) && kn.name.start_with?(prefix)
+          next false unless kn.is_a?(Symbol) && Session::Name.under?(kn, name)
           nm = Session::Name[kn]
           !(nm.owner == name && (nm.level? || nm.auto? || nm.key? || nm.pan?))
         }
@@ -471,7 +484,6 @@ module MB
         read = knobs_used_outside(name)
         own.partition { |kn| !read.include?(kn) }
       end
-      private :untrack_knob_names
 
       # The undo participant of #untrack: puts track +name+ back (a Track)
       # or takes it out (nil), its name claimed or freed.
@@ -574,6 +586,7 @@ module MB
         lead = was&.lead if lead.equal?(KEEP)
         nudge = was&.nudge if nudge.equal?(KEEP)
         clock = was&.clock if clock.equal?(KEEP)
+        level = Decibels.typed_gain(level, 'level')
         @session.check_level_value(level) unless level.nil?
         @session.check_pan_value(pan) unless pan.nil?
         values = track_values(name, values, patch) or return nil
@@ -595,8 +608,10 @@ module MB
         # on another machine need, and says so; fixes-24)
         if voice.is_a?(MIDI::Destination) && voice.lookup
           return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
-          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)"
+          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)" unless NoDevices.unsaid?
         end
+        # (an older set's or take's line: the tuning the sound had then)
+        entry = Library::Former.entry(entry) if entry
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
@@ -638,7 +653,12 @@ module MB
                 end
         # (else the sound changes in place: its routes and numbers before, for
         # undo; #sound_change)
-        state = was_sound.sound_state if was_sound && patch && !sound
+        state = was_sound.sound_state if was_sound && !sound
+        # (its lp4s' drive sits where this code was written for; undone with
+        # the sound)
+        drive_was = if sound then sound.drive_mode = Filter::FourPole.given_drive_mode
+                    elsif patch || entry then take_drive_mode(name, had)
+                    end
         # (the document loading now: its lines for the knobs there already)
         @session.land_lines(name) if TrackKnobs.loading? && !sound
         # (not playing, its knobs turn at once, in the line's command below, so
@@ -658,12 +678,13 @@ module MB
         source = ahead[1] if ahead
         # (the same line again carries the running state, and so does any
         # patch block: PatchCheck#carry_check)
-        again = patch && had&.patch? && had.clip && source && !sound && @session.playing_after_queue?(name) ? carry_check(name, source) : nil
+        again = patch && had&.patch? && had.clip && source && !sound && @session.playing_after_queue?(name) ? carry_check(name, source, line: !clip.nil?) : nil
         # (the effect insert stays through a new instrument or patch unless
         # fx: is given; checked with it: PatchCheck)
         kept = fx.equal?(KEEP_FX) ? (patch && !voice.is_a?(MIDI::Destination) ? had&.fx : nil) : fx
         hint = "its effects stay through a new #{entry || voice ? 'instrument' : 'patch'}: give fx: with it (fx: :off) or change them first (fx #{name.inspect}, ...)" if fx.equal?(KEEP_FX) && kept
         made = [] # (the knobs the new patch makes or reuses: TrackKnobs.collecting)
+        for_play = nil # (the check's build, for the play to come: PatchCheck#check_ahead)
         ok = nil
         build_reads = nil # (the build knobs the new build reads: #unread_track_knobs)
         knobs_before = @session.knobs.keys
@@ -678,6 +699,9 @@ module MB
                   if again then carry_reach(name) { check_build(name, patch, again[0], fx: kept, hint: hint, carry: again[1]) }
                   elsif (playing || ahead) && source then check_build(name, patch, source, fx: kept, hint: hint)
                   elsif source.nil? && patch && !playing && !sound && check_rest(name, patch, kept) then true # (#ready takes it)
+                  elsif entry && source && !sound && keepable?(entry, kept) && !TrackKnobs.loading? # (a document's knob lines come after its track's)
+                    passed, for_play = check_ahead(name, patch, source, fx: kept, hint: hint)
+                    passed
                   else check_patch(name, patch, source, fx: kept, hint: hint)
                   end
                 }
@@ -686,12 +710,12 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           note_failed_track(name, e)
           raise
         end
         unless ok
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           return note_failed_track(name, @last_patch_error)
         end
         @mutex.synchronize { @failed_tracks.delete(name) }
@@ -703,11 +727,11 @@ module MB
         # (and the knobs the new patch made: undo takes them out with it)
         # (its own names only: a knob another thread made meanwhile, a learn
         # or the next scene's, isn't the swap's)
-        fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && kn.name.start_with?("#{name}/") } : []
+        fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && Session::Name.under?(kn.name, name) } : []
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
-            forget_failed_build(name, knobs_before, had, aside: sound)
+            forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
             return nil
           end
           if trigger || @session.trigger_track?(name)
@@ -720,13 +744,13 @@ module MB
           MB::Sound.live_error(ArgumentError.new(e.message))
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           raise
         end
 
         tr = nil
         old = nil
-        before = (entry || patch) && undo_state
+        before = had && undo_state
         @mutex.synchronize {
           old = @tracks[name]
           tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || old&.clip, lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
@@ -737,14 +761,8 @@ module MB
         # new sound's with its command: Session::Sounds#take_sound)
         @session.container?(name)&.take_in! unless sound
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
-        graph_container(name, graph) if graph && !patch
-        # (an armed track's monitor and a cued track's copy are rebuilt by
-        # the command below: BuildCopies#sync_copies)
-        # (the strip's level and pan: Session::Faders, as the commands set them)
-        @session.level(name, level) unless level.nil?
-        @session.pan(name, pan) unless pan.nil?
-        # (what the new code makes of the cells there: in the line's command
-        # where it has one, so undo turns those numbers back too)
+        # (what the new code makes of the cells there: in the line's command,
+        # so undo turns those numbers back too)
         settled = !(old && patch) || !!sound
         settle = lambda { |time = nil, after = nil|
           next if settled
@@ -752,46 +770,93 @@ module MB
           settled = true
           settle_cells(name, time: time, after: after)
         }
-        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing)
-        if entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
-          defer.call { change_instrument(tr, entry, before, change, &settle) }
-        elsif patch && !entry && old&.patch? && (tr.clip || resting?(name)) && @session.playing_after_queue?(name)
-          # A redefined patch block rebuilds the playing graph, carrying its
-          # state where it can and spilling over the rest (carry-1; the
-          # maintainer, 2026-10-30: "Immediately or within 1 beat if working
-          # on sound design; at the launch point if working from cue")
-          defer.call { redefine_patch(tr, before, change, &settle) }
+        change = SoundChange.new(sound: sound, was: was_sound, state: state, landings: landings, unread: unread, fresh: fresh, routing: routing, line: clip ? :clip : :code, to_come: clip && old&.clip)
+        heard = @session.playing_after_queue?(name)
+        rebuilt = patch && old&.patch? && (tr.clip || resting?(name)) && heard
+        line = lambda {
+          if graph
+            names = @session.knobs.keys
+            graph_container(name, graph)
+            @session.note_made_knobs(@session.knobs.keys - names) if old # (undo takes them out)
+          end
+          # (the strip's level and pan: Session::Faders, as the commands set them)
+          strip = [(@session.level(name, level) unless level.nil?), (@session.pan(name, pan) unless pan.nil?)]
+          # (an armed track's monitor and a cued track's copy are rebuilt at the
+          # end of the command: BuildCopies#sync_copies)
+          if rebuilt && entry
+            defer.call { change_instrument(tr, entry, before, change, &settle) }
+          elsif rebuilt
+            # A redefined patch block rebuilds the playing graph, carrying its
+            # state where it can and spilling over the rest (carry-1; the
+            # maintainer, 2026-10-30: "Immediately or within 1 beat if working
+            # on sound design; at the launch point if working from cue")
+            defer.call { redefine_patch(tr, before, change, &settle) }
+          elsif old
+            redefine_unheard(tr, before, change, &settle)
+          else
+            @session.apply_route(routing) if routing
+            take_over_player(tr) if heard
+          end
+          # (a redefined instrument: its container keeps the edits a re-run
+          # keeps and says what it couldn't; live knobs M1a)
+          settle.call
+          strip_last(strip.grep(Session::Changes::Change))
+        }
+        # The line is one undo step, its level and pan too, whatever the track
+        # is and whether it plays: without one, undo reached past it to the
+        # command before, a `bg`, and stopped the track.  (A new track's isn't
+        # a step yet: there is no line before it to go back to.)
+        if old || heard
+          @session.command(rebuilt && entry ? "track #{name.inspect} -> #{entry.head_path}" : "track #{name.inspect}#{' redefined' if old}", &line)
         else
-          # A track defined again while it doesn't play is still one undo
-          # step (fix-undo-stop-slot, SessionFuzz seed 790005): undo puts
-          # its patch back instead of reaching past it to the command
-          # before (there, a stop, so a later `resume` warned)
-          @session.command("track #{name.inspect} redefined") {
-            # (not playing: the knobs take their values now, or where a stop
-            # on its way ends the sound still heard)
-            at = @session.stopping_at(name)
-            @session.take_sound(name, sound) if sound
-            land_change(name, change, at)
-            settle.call(at)
-            @session.land_specs(at)
-            @session.note_undo_extra(self, before, undo_state)
-            sound_change(name, state)
-            @session.apply_route(routing, time: at) if routing
-          } if before && old
-          @session.apply_route(routing) if routing && !(before && old)
-          take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
+          line.call
         end
-        # (a redefined instrument: its container keeps the edits a re-run
-        # keeps and says what it couldn't; live knobs M1a)
-        settle.call
         ready(tr)
+        # (its `bg` takes the build the check made)
+        keep_build(name, for_play) if for_play && !@session.playing_after_queue?(name)
         name
       ensure
         @session.stop_ahead(specs) if specs
         drop_checked_build unless ahead
         # (after the kept build's: one for a play to come is wired too)
-        @session.prune_cable_voices(name) unless ahead
+        # (a build kept by an earlier line of the track goes first, also where
+        # this one was refused: its voices are among those let go, and played
+        # then, their cables would answer no `unwire` or `mute`)
+        unless ahead || (for_play && @kept_builds[name]&.first.equal?(for_play))
+          @mutex.synchronize { @kept_builds.delete(name) }
+          @session.prune_cable_voices(name)
+        end
       end
+
+      # Track +tr+'s line typed again while its graph isn't rebuilt: it doesn't
+      # play, or it plays a graph (the one there plays on).  +before+ is the
+      # Set state before it, +change+ its SoundChange.
+      def redefine_unheard(tr, before, change)
+        name = tr.name
+        if tr.patch?
+          # (not playing: the knobs take their values now, or where a stop on
+          # its way ends the sound still heard)
+          at = @session.stopping_at(name)
+          @session.take_sound(name, change.sound) if change.sound
+          land_change(name, change, at)
+          yield(at)
+          @session.land_specs(at)
+        end
+        @session.note_undo_extra(self, before, undo_state)
+        sound_change(name, change.state)
+        @session.apply_route(change.routing, time: at) if change.routing
+      end
+      private :redefine_unheard
+
+      # Puts +turns+ (the fader's, by a track's line) after the running
+      # command's other changes, so undo takes them back last: a take saved
+      # when undo left them alone has the others' landings in this order.
+      def strip_last(turns)
+        return if turns.empty?
+        changes = Session.context&.command&.changes or return
+        turns.each { |t| changes << t if changes.reject! { |c| c.equal?(t) } }
+      end
+      private :strip_last
 
       # Track +name+'s cells after a redefinition of it (see #track).
       #
@@ -973,7 +1038,7 @@ module MB
       # the panel.
       def redefine_patch(tr, before, change)
         @session.command("track #{tr.name.inspect} redefined") {
-          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true)
+          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true, line: change.line, to_come: change.to_come)
           land_change(tr.name, change, c&.time, after: c)
           yield(c&.time, c)
           @session.land_specs(c&.time, after: c)
@@ -990,7 +1055,9 @@ module MB
       # TrackKnobs.deferring) the numbers its panel takes.  +unread+ are the names of the Session's knobs that the
       # new patch doesn't read, +fresh+ of those it made, +routing+ the
       # Session's plan for the to: and sends the line gives (nil for none).
-      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :routing)
+      # +line+ is what it gives of the clips (#start_track), and +to_come+ the
+      # clip the track had, which may be queued for later.
+      SoundChange = Data.define(:sound, :was, :state, :landings, :unread, :fresh, :routing, :line, :to_come)
 
       # Track +tr+, playing, was given a new instrument (+entry+): built
       # again with its clip at its launch point, keeping its routing (one
@@ -1003,7 +1070,7 @@ module MB
       def change_instrument(tr, entry, before, change)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
           @session.take_sound(tr.name, change.sound) if change.sound
-          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: change.sound.nil?, spill: true)
+          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: change.sound.nil?, spill: true, line: change.line, to_come: change.to_come)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
           land_change(tr.name, change, time, after: c)
           yield(time, c)
@@ -1020,15 +1087,23 @@ module MB
       # new one goes on with the knobs that more than the old one uses.
       def land_change(name, change, time, after: nil)
         TrackKnobs.land(@session, change.landings, time, after: after)
-        gone = change.sound ? change.was.table.except(*change.sound.table.keys) : {}
-        kept = change.sound ? outside_knobs(name, gone) : []
-        kept.each { |n| @session.share_knob(gone.delete(n), change.sound) }
+        gone, kept = change.sound ? share_outside_knobs(name, change.was, change.sound) : [{}, []]
         # (its live cables go with it, but for those the new one took:
         # Container#knob_made)
         cables = change.sound ? change.was.live_cables.reject { |k, cb| kept.include?(k.name) || change.sound.table[k.name]&.cable(cb.name) } : []
         drop_track_knobs(name, change.unread, change.fresh, gone: gone, cables: cables.map { |k, cb| Session::Name.join(k.name, cb.name) })
       end
       private :land_change
+
+      # Has +sound+, the new one of +name+, go on with the knobs of +was+, the one
+      # before, that it has none of and that more than +was+ uses.  Returns
+      # those that go ({ name => knob }), and the names of those that stay.
+      def share_outside_knobs(name, was, sound)
+        gone = was.table.except(*sound.table.keys)
+        kept = outside_knobs(name, gone)
+        kept.each { |n| @session.share_knob(gone.delete(n), sound) }
+        [gone, kept]
+      end
 
       # Those of +knobs+ ({ name => knob }, of the sound track +name+ had) that
       # more than the sound uses: other players read them, a scene names them, a
@@ -1045,7 +1120,7 @@ module MB
       # The names of the knobs that players other than track +name+ and its
       # copies read, and those the scenes name.
       def knobs_used_outside(name)
-        @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?("#{name}/") }.values.flatten + scene_knob_names
+        @session.knob_readers.reject { |p, _| p == name || Session::Name.under?(p, name) }.values.flatten + scene_knob_names
       end
       private :knobs_used_outside
 
@@ -1087,8 +1162,7 @@ module MB
       # effect's, a clip's, the user's.
       def unread_track_knobs(name, graph, clip, build_reads = nil, loose: false)
         return [] unless graph
-        prefix = "#{name}/"
-        own = @session.knobs.filter_map { |kn, k| kn if kn.is_a?(Symbol) && kn.name.start_with?(prefix) && !@session.track_strip_knob?(kn) && !(loose && k.sound) }
+        own = @session.knobs.filter_map { |kn, k| kn if kn.is_a?(Symbol) && Session::Name.under?(kn, name) && !@session.track_strip_knob?(kn) && !(loose && k.sound) }
         return [] if own.empty?
 
         read = knob_names_in([graph]) + (build_reads || build_knobs_of(name))
@@ -1106,7 +1180,7 @@ module MB
         # knobs M1a)
         # (the track's level and pan stay whatever sound it has)
         stays = ->(kn) { @session.track_strip_knob?(kn) || kept.(kn) }
-        strip = @session.knobs.keys.select { |kn| kn.is_a?(Symbol) && kn.name.start_with?(prefix) && @session.track_strip_knob?(kn) }
+        strip = @session.knobs.keys.select { |kn| kn.is_a?(Symbol) && Session::Name.under?(kn, name) && @session.track_strip_knob?(kn) }
         amounts = (strip + own.select(&kept)).flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
         amounts += @session.cable_amounts(@session.waiting_wires(name).filter_map { |k, cb, _| cb if stays.(k.name) })
         own.reject { |kn| kept.(kn) || amounts.include?(kn) }
@@ -1114,8 +1188,7 @@ module MB
 
       # Those of +unread+ (see #unread_track_knobs) that belong to drums which
       # play on: a kit's line typed again with a grid that drops a drum
-      # (+graph+, its build) leaves the old clip playing until another starts,
-      # and its cymbal had no knobs.
+      # (+graph+, its build) lets the one struck before the landing ring out.
       def still_drummed(name, unread, graph)
         kits = ->(g) { LiteralBinding.nodes(Array(g)).grep(Drums::Kit).to_h { |k| [k.machine, k.voices.keys] } }
         new = kits.(graph)
@@ -1142,11 +1215,10 @@ module MB
       # The names of the Session knobs read by +nodes+ and the graphs
       # behind them.
       def knob_names_in(nodes)
-        LiteralBinding.nodes(Array(nodes)).flat_map { |n|
-          if n.is_a?(GraphNode::Knob::Reader) then [n.knob.name]
-          elsif n.is_a?(GraphNode::Knob) then [n.name]
-          elsif n.is_a?(GraphNode::Declared) then n.delivered_cells.map(&:name) # (a switch's, which hands its choice over: no reader)
-          else []
+        LiteralBinding.nodes(Array(nodes)).each_with_object([]) { |n, names|
+          if n.is_a?(GraphNode::Knob::Reader) then names << n.knob.name
+          elsif n.is_a?(GraphNode::Knob) then names << n.name
+          elsif n.is_a?(GraphNode::Declared) then n.delivered_cells.each { |k| names << k.name } # (a switch's, which hands its choice over: no reader)
           end
         }.uniq
       end
@@ -1195,6 +1267,24 @@ module MB
         $stdout.puts(MB::Sound.live? ? "\e[2m#{line}\e[0m" : line)
       end
 
+      # Runs the block, a build of the sound of +name+ (a track's patch, a bus's
+      # or the master's effects), whose numbers and params become that sound's
+      # knobs.  Returns the block's value.
+      def self.building_sound(name, session, &block)
+        TrackKnobs.building(name, session) {
+          # (the container of the Session the build runs in, as
+          # TrackKnobs.current names its knobs: a warm-up's sandbox
+          # builds into its own copy, never the track's.  Adopting into
+          # the track's put the sandbox's knobs, turned by
+          # Warming#warm_turns to a quarter or three quarters of their
+          # ranges, in the track's container beside its own, so `ruby
+          # :lead` printed each init param twice: his hardware test of
+          # live knobs M4)
+          owner = Session.context&.session || session
+          Session::Container.adopting(owner&.container_track(name)) { GraphNode::Recipe.counting(&block) }
+        }
+      end
+
       # +patch+ (a track's patch block) counting its top-level recorded
       # calls while it builds (GraphNode::Recipe.counting), so a literal in
       # the graph it built can be named by where its call was made and
@@ -1208,21 +1298,7 @@ module MB
         return patch if patch.respond_to?(:unbound_patch) || patch.respond_to?(:counted_patch)
         # (the track's container adopts the declared parameters of what
         # the patch builds: their cells, live knobs M1a; Session::Container)
-        build = ->(&blk) {
-          next GraphNode::Recipe.counting(&blk) unless track
-          TrackKnobs.building(track, session) {
-            # (the container of the Session the build runs in, as
-            # TrackKnobs.current names its knobs: a warm-up's sandbox
-            # builds into its own copy, never the track's.  Adopting into
-            # the track's put the sandbox's knobs, turned by
-            # Warming#warm_turns to a quarter or three quarters of their
-            # ranges, in the track's container beside its own, so `ruby
-            # :lead` printed each init param twice: his hardware test of
-            # live knobs M4)
-            owner = Session.context&.session || session
-            Session::Container.adopting(owner&.container_track(track)) { GraphNode::Recipe.counting(&blk) }
-          }
-        }
+        build = ->(&blk) { track ? building_sound(track, session, &blk) : GraphNode::Recipe.counting(&blk) }
         wrapped = proc { |*a, **kw, &b| build.() { kw.empty? ? patch.call(*a, &b) : patch.call(*a, **kw, &b) } }
         wrapped.define_singleton_method(:arity) { patch.arity }
         wrapped.define_singleton_method(:parameters) { |**k| patch.parameters(**k) }
@@ -1286,7 +1362,7 @@ module MB
           return MB::Sound.live_error(e)
         end
         # (a knob's short name, :"bass/reso", is the knob's full name in the
-        # scene: Session::Knobs#full_knob_name)
+        # scene: Session::Lookup#full_knob_name)
         values = values.transform_keys { |k| (k.is_a?(Symbol) && @session.full_knob_name(k)) || k }
         # (a track's generator, L.gen.beat.techno or a clip it built, plays
         # with the track's knobs for its params, :"drums/energy", made if
@@ -1353,18 +1429,35 @@ module MB
       # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
       # was changed"): the knobs named under +name+ that weren't there
       # before (+knobs_before+, names), and the track's container when the
-      # track didn't exist (+had+ nil).  A new sound (+aside+) leaves with its
+      # track didn't exist (+had+ nil); the one it had gets back
+      # +drive_was+ (#take_drive_mode).  A new sound (+aside+) leaves with its
       # own knobs: nobody else has seen it.
-      def forget_failed_build(name, knobs_before, had, aside: nil)
-        prefix = "#{name}/"
-        fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
+      def forget_failed_build(name, knobs_before, had, drive_was = nil, aside: nil)
+        fresh = @session.knobs.keys.select { |n| Session::Name.under?(n, name) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
         return if aside
         # (a build refused once it was over, its insert's or its width's
         # error, has changed the container already)
-        had.nil? ? @session.forget_container(name) : @session.container?(name)&.abandon_build
+        return @session.forget_container(name) if had.nil?
+        c = @session.container?(name) or return
+        c.abandon_build
+        c.drive_mode = drive_was
       end
       private :forget_failed_build
+
+      # Gives track +name+'s container the drive mode its new patch's
+      # filters have without a `drive_mode:` (Session::Container#drive_mode:
+      # :input while a set from before format 46 loads, else nil), which its
+      # later builds keep; returns the one it had (+had+: the track before,
+      # or nil).
+      def take_drive_mode(name, had)
+        mode = Filter::FourPole.given_drive_mode
+        return nil if had.nil? && mode.nil?
+        c = @session.container_track(name)
+        return c.drive_mode if c.same_sound? # (a save playing what it saved)
+        c.drive_mode.tap { c.drive_mode = mode }
+      end
+      private :take_drive_mode
 
       def note_failed_track(name, error)
         return nil if error.nil?
@@ -1617,32 +1710,51 @@ module MB
       # Track +name+ set to +track+ (a Track), or taken out (nil): #untrack
       # and its undo.
       private def put_track(name, track)
-        @mutex.synchronize { track ? @tracks[name] = track : @tracks.delete(name) }
-      end
-
-      # The Set state for undo (see Session#note_undo_extra).
-      def undo_state
         @mutex.synchronize {
-          { clips: @tracks.transform_values(&:clip), patches: @tracks.transform_values(&:patch), fx: @tracks.transform_values(&:fx), revs: @tracks.transform_values(&:build_rev),
-            scene: @current_scene, arms: (@arms || {}).dup, resting: @resting.dup }
+          @kept_builds.delete(name)
+          track ? @tracks[name] = track : @tracks.delete(name)
         }
       end
 
-      # Puts the Set state back (called by Session undo and redo).  Each
-      # track's patch and effect insert come back with their build revision
-      # (Track#restore_build), so an armed track's monitor that undo puts
-      # back is known to match (BuildCopies#sync_copies).
-      def restore_undo_state(state)
+      # The Set state for undo (see Session#note_undo_extra): a copy of each
+      # Track, whole, so a new option of its line is undone too.
+      def undo_state
         @mutex.synchronize {
-          state[:clips].each { |n, c| @tracks[n].clip = c if @tracks[n] }
-          state[:fx]&.each do |n, f|
-            tr = @tracks[n] or next
-            # (a bound literal's undo: the patch before it; see LiteralBinding)
-            tr.restore_build(state[:patches]&.[](n) || tr.patch, f, state[:revs]&.[](n))
-          end
+          { tracks: @tracks.transform_values(&:dup), scene: @current_scene, arms: (@arms || {}).dup, resting: @resting.dup }
+        }
+      end
+
+      # Puts the Set state back (called by Session undo and redo), +only+ those
+      # of each track's values (Track::UNDONE).  Its patch and effect insert
+      # come back with their build revision (Track#put_back), so an armed
+      # track's monitor that undo puts back is known to match
+      # (BuildCopies#sync_copies).
+      def restore_undo_state(state, only: Track::UNDONE)
+        moved = @mutex.synchronize {
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
           @resting = state[:resting].dup if state[:resting]
+          state[:tracks].filter_map { |n, was|
+            tr = @tracks[n] or next
+            # (a launch makes no plain sound of a patch, nor the other way: a line did)
+            next if !only.equal?(Track::UNDONE) && tr.patch? != was.patch?
+            had = [tr.graph, tr.ahead]
+            tr.put_back(was, only.equal?(Track::UNDONE) || was.patch? ? only : [:clip])
+            tr if tr.graph && !(tr.graph.equal?(had[0]) && tr.ahead == had[1])
+          }
+        }
+        # (one graph typed again with another lead: its clips have the last one's)
+        moved.each { |tr| @session.timeline_nodes_in(tr.graph).grep(MIDI::ClipSource).each { |s| s.ahead = tr.ahead } }
+      end
+
+      # True if a track's line made the difference between +before+ and
+      # +after+ (#undo_state), and nothing heard was built again for it: the
+      # track plays a graph, or doesn't play, and nothing waits to start or
+      # stop it.
+      def unheard_line?(before, after)
+        typed = after[:tracks].select { |n, tr| before[:tracks][n]&.then { |was| was.build_rev != tr.build_rev } }
+        typed.any? && typed.all? { |n, tr|
+          @session.queued(n).empty? && (tr.graph || before[:tracks][n].graph || !@session.playing_after_queue?(n))
         }
       end
 
@@ -2084,7 +2196,7 @@ module MB
       end
 
       # True if scene or section value +value+ for +name+ turns the
-      # primary control of +name+'s owner (Session::Knobs#control_name:
+      # primary control of +name+'s owner (Session::Lookup#control_name:
       # `pump: 0` is the trigger track :pump's on/off level) rather than
       # giving the track a clip: a number, or [number, over: ...].
       def control_value?(name, value)
@@ -2411,7 +2523,7 @@ module MB
       # for its attack (the time times CC 73's factor), so its time as
       # given counts (CC 73 at its center).
       def attack_lead(graph)
-        envs = @session.send(:to_nodes, graph).flat_map { |n| [n, *n.graph] }.grep(MB::Sound::Envelope).uniq
+        envs = GraphNode.graphs(@session.send(:to_nodes, graph)).grep(MB::Sound::Envelope).uniq
         amp = envs.select { |e| e.preset_name == :amp_env }
         times = (amp.empty? ? envs : amp).filter_map { |e| envelope_attack(e) }
         (times.max || 0).to_f.seconds
@@ -2457,18 +2569,31 @@ module MB
 
       # Starts track +tr+ with +clip+ at +time+: builds its patch, or plays
       # its graph (resuming it if it was stopped).
-      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true, rest: false)
+      #
+      # +line+ is for a carrying rebuild by the track's line typed again:
+      # :clip if it gave +clip+, whose notes play then, :code if not
+      # (Session::Carry.keep_clips).
+      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true, rest: false, line: nil)
         # A carrying rebuild (a bind's, a build knob's) builds for the clip
         # the playing graph was built for (a launch waiting to land has
         # already set the track's clip, and a kit's rows decide its voices;
         # the rebuilt clip sources play on what the old ones played, swaps
         # included: MIDI::ClipSource#carry_adopt), and leaves the track's
-        # clip as it is (carry-1; SessionFuzz's :carry relation)
+        # clip as it is (carry-1; SessionFuzz's :carry relation).  A line that
+        # gives other notes is built for those, and so is what takes its place
+        # before it lands (a bind in the same bar).
+        waits = @session.waiting_line(tr.name) if carry && !rest
+        # (with a clip queued for later, the track's clip is that one, and the
+        # waiting line's is what its build was built for)
+        clip = @session.built_clip(tr.name) || clip if waits == :clip && line != :clip && time && @session.swap_waits?(tr.name, time)
+        line = :clip if waits == :clip
+        line ||= waits
+        clip = tr.clocked_clip(clip) if carry && line == :clip
         if carry && (built = @session.built_clip(tr.name))
           # (not a melody's block over a kit's beat, or the other way: its
           # line gave it the clip it can play, and there is nothing to carry)
           carry = false if built.is_a?(Sequence::Kit) != clip.is_a?(Sequence::Kit)
-          clip = built if carry
+          clip = built if carry && line != :clip
         end
         musical = time
         time = early(tr, time)
@@ -2490,14 +2615,14 @@ module MB
           # (a generator clip's first cycles, edge tables, and chase, made
           # here, not where the graph lands: Session#prepare_clips; a
           # carrying rebuild's sources go on with the playing clips)
-          @session.prepare_clips(timeline, time) unless carry || time.nil?
+          @session.prepare_clips(timeline, time) unless (carry && line != :clip) || time.nil?
           @session.add(graph, name: tr.name, start_time: time, fade: fade || 0, description: "#{tr.name}: #{name_of(clip)}",
                        # (the warm-up's copy reads the sandbox's knobs, so it plays:
                        # Library::Generators.copy_reading)
                        # (with the way in for its keys, which a carry hands over)
                        warm: -> { copy = Library::Generators.copy_reading(clip, Session.current); with_keys(tr.name, copy, Session.current) { build_in_ring(tr, copy) } },
                        carry: carry, clip: clip,
-                       spill: spill, full_now: full_now, container: container)
+                       spill: spill, full_now: full_now, container: container, line: carry ? line : nil)
           # (a live cable wired while the track didn't play lets go of the
           # build it was shown on)
           @session.prune_cable_voices(tr.name)
@@ -2564,8 +2689,9 @@ module MB
       # design"), on the next buffer when every state carries and the next
       # beat otherwise.  +carry+ carries the running state (Session::Carry),
       # +spill+ lets what can't carry ring out under the new graph.  Returns
-      # the Change (see #start_track).
-      def rebuild_track(tr, point, fade, carry:, spill: true)
+      # the Change (see #start_track, also for +line+).  +to_come+ is the track's
+      # clip again if a clip change waits to land after this.
+      def rebuild_track(tr, point, fade, carry:, spill: true, line: nil, to_come: nil)
         point ||= LaunchPoint::NONE
         if !point.given? && designing?(tr.name)
           time = resolve(1/4r, tr, point)
@@ -2578,9 +2704,12 @@ module MB
         # set waits for its bar)
         if resting?(tr.name)
           rest = @mutex.synchronize { @resting[tr.name] } || Session::Hands.rest_for(tr.clip)
-          return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true)
+          return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true, line: line && :code)
         end
-        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false)
+        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false, line: line).tap {
+          # (a clip queued for later is still the one to come: MIDI::ClipSource#stands_for)
+          @mutex.synchronize { tr.clip = to_come } if to_come && @session.swap_waits?(tr.name, time)
+        }
       end
 
       # True while track +name+ is in sound design (see #rebuild_track).
@@ -2617,6 +2746,11 @@ module MB
           # effect insert, drawing what this build would have)
           @mutex.synchronize { @build_rngs[tr.name] = checked.start }
           return checked.graph
+        end
+        if !carry && (kept = take_kept_build(tr, clip))
+          # (the same, by the `track` line before this one)
+          @mutex.synchronize { @build_rngs[tr.name] = kept.start }
+          return kept.graph
         end
         start = [Internal.root_rng.dup, Internal.root_seed]
         graph = build.call

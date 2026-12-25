@@ -111,11 +111,8 @@ RSpec.describe 'live cables that share a source', :aggregate_failures do
         else run(s, x)
         end
       end
-      %i[a b].each do |k|
-        c = s.knob_named(k).cables[0]
-        allow(c.source).to receive(:sample).and_wrap_original { |m, n| m.call(n).tap { |b| place[k] = b.to_a.last * 2 } }
-      end
       play(s, 10)
+      %i[a b].each { |k| place[k] = s.knob_named(k).cables[0].heard * 2 }
       %i[a b].each { |k| expect(place[k]).to be_within(1e-3).of(place[:lfo]), "#{k}: #{place}" }
     end
   end

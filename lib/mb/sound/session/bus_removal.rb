@@ -19,9 +19,10 @@ module MB
         # A bus as it was: +state+ its Buses::BusState, +definition+ what the
         # set saves of it (Session#bus_definitions), +rows+ its own rows (a
         # RoutePlan, or nil), +later+ the buses defined after it, and +fed+ those
-        # defined to play into it.  A change that waits to bring one back has its
-        # Kept as its Change#target.
-        Kept = Data.define(:state, :definition, :rows, :later, :fed)
+        # defined to play into it.  A change that waits to bring one back has a
+        # Kept of its own as its Change#target, whose definition an undo of an
+        # older line changes meanwhile (ChainSounds#define_chain).
+        Kept = Struct.new(:state, :definition, :rows, :later, :fed, keyword_init: true)
 
         # Undo: where a line that waits sends its track's main out.
         PlanOut = Struct.new(:plan) do
@@ -85,6 +86,7 @@ module MB
             end
             drop_bindings(names)
             c = change(:unbus, name, start_time) { |_| take_bus_out(name) }
+            drop_sound_of(name)
             @unbus_rows[c.seq] = Session.context.command.changes.map(&:seq) if c.is_a?(Changes::Change)
             unmute(name, start_time: start_time) if muted?(name)
             unsolo(name, start_time: start_time) if soloed?(name)
@@ -165,13 +167,16 @@ module MB
 
         # Forgets the buses that have faded out.  At the start of a span.
         def settle_leaving_buses
+          left = false
           @mutex.synchronize {
             gone, @leaving_buses = @leaving_buses.partition { |b| b.asleep || b.strip_ramp.nil? }
             next if gone.empty?
 
             gone.each { |b| @bus_chain_copies.delete(b); @bus_shared_copies.delete(b) }
             @bus_order = nil
+            left = true
           }
+          sounds_changed! if left
         end
 
         def bus_presence_snapshot(subject)
@@ -191,11 +196,12 @@ module MB
           if kept.nil?
             return change(:unbus, name, time, undoes: original.seq) { |_| take_bus_out(name) }
           end
+          kept = kept.dup
 
           unless [nil, :bus].include?(@names.kind(name))
             warn "undo: bus #{name.inspect} can't come back while a #{@names.kind(name)} has its name"
           end
-          chain = build_master(kept.state.block, description: kept.state.description, label: name.to_s)
+          chain = with_build_numbers(kept.state.builds) { build_master(kept.state.block, description: kept.state.description, label: name.to_s, sound: kept.state.sound) }
           prepare_bus_chain(name, chain)
           change(:unbus, name, time, undoes: original.seq, graph: chain.chain_graph) { |t|
             next unless [nil, :bus].include?(@names.kind(name)) # (something else took the name meanwhile)
@@ -209,7 +215,11 @@ module MB
             }
             start_bus_chain(name, chain, kept.state.block, t, fresh: true)
             land_rows(kept.rows, t) if kept.rows
-          }.tap { |c| c.target = kept if c.is_a?(Changes::Change) }
+          }.tap { |c|
+            next unless c.is_a?(Changes::Change)
+            c.target = kept
+            c.container = chain.container
+          }
         end
       end
     end

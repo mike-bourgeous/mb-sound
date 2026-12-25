@@ -968,7 +968,7 @@ module MB
             range = rec[:first_seq]..rec[:last_seq]
             seqs = @session.queued.map(&:seq).select { |s| range.cover?(s) }
             @session.cancel_changes(*seqs) unless seqs.empty?
-            @arrangement.restore_undo_state(rec[:set_state])
+            @arrangement.restore_undo_state(rec[:set_state], only: Arrangement::Track::LAUNCHED)
           end
           @commit_record = nil
         end

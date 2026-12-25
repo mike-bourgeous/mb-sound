@@ -20,9 +20,13 @@ module MB
       # -15 dBFS after the master gain, the maintainer's "limiting and
       # clipping" on a -10 dBFS sine).  A louder request is set to 0 dB
       # with a note to raise the system or interface volume instead, so
-      # live output is the mix's own up to full scale.  Peaks over full
-      # scale (a mix already over, e.g. with `master_gain 6.db`) are still
-      # clipped with a warning (at most one every MONITOR_WARN_SECONDS).
+      # live output is the mix's own up to full scale.
+      #
+      # What is written over full scale after the trim (a hot mix under a
+      # master chain, which replaces the safety limiter) clips at the sound
+      # card, so it gets a warning, at most one every MONITOR_WARN_SECONDS;
+      # the samples go on as they are (`master { it }` promises an untouched
+      # mix, and a mixer after JACK may still turn it down).
       module MonitorTrim
         # The most the trim may be: 0 dB (it only attenuates).
         MAX_MONITOR_GAIN = 1.0
@@ -37,6 +41,10 @@ module MB
 
         # Seconds between clip warnings.
         MONITOR_WARN_SECONDS = 10
+
+        # The peak that warns: full scale, and 0.01 dB for a limiter whose
+        # ceiling is 0 dB and rounds.
+        OVER_FULL_SCALE = 10**(0.01 / 20)
 
         # How long a changed trim glides to its new gain (seconds).
         RAMP_SECONDS = 0.02
@@ -65,34 +73,25 @@ module MB
             @monitor_gain = [gain.to_f, MAX_MONITOR_GAIN].min
           end
 
-          # Clips +bufs+ (channels already multiplied by a trim of +gain+)
-          # to full scale if they went over, warning at most once every
-          # MONITOR_WARN_SECONDS.  Returns the (possibly new) Array and
-          # whether it clipped.  Also used by foreground #play.  (A safety
-          # net: since the trim only attenuates, it can't fire from the
-          # trim itself.)
-          def monitor_clip(bufs, gain)
-            return [bufs, false] unless gain > 1.0
-            peak = bufs.map { |c| c.abs.max }.max.to_f
-            return [bufs, false] unless peak > 1.0
-
+          # Warns, at most once every MONITOR_WARN_SECONDS, that live output
+          # peaked at +peak+ (linear, over 1).  +limiter+: whether `master
+          # nil` would bring a safety limiter back.
+          def warn_over(peak, limiter: true)
             now = MB::U.clock_now
-            if @monitor_warned_at.nil? || now - @monitor_warned_at >= MONITOR_WARN_SECONDS
-              @monitor_warned_at = now
-              warn format(
-                "\e[33mMonitor trim %+.1f dB clipped a peak %.1f dB over full scale (renders and recordings are not affected); " \
-                "help.level or monitor_gain to turn it down\e[0m",
-                20 * Math.log10(gain), 20 * Math.log10(peak)
-              )
-            end
-            [bufs.map { |c| c.clip(-1.0, 1.0) }, true]
+            return if @monitor_warned_at && now - @monitor_warned_at < MONITOR_WARN_SECONDS
+
+            @monitor_warned_at = now
+            warn format(
+              "\e[33mLive output %.1f dB over full scale: it clips at the sound card.  master_gain turns the mix down, " \
+              "monitor_gain only what you hear%s\e[0m", 20 * Math.log10(peak), limiter ? '; `master nil` brings back the safety limiter' : ''
+            )
           end
         end
 
         # True if this Session applies the monitor trim (see MonitorTrim).
         attr_accessor :monitor
 
-        # The number of buffers whose written output the trim clipped.
+        # The number of buffers written over full scale (see .warn_over).
         attr_reader :monitor_clips
 
         private
@@ -103,16 +102,31 @@ module MB
           @monitor_applied = nil # (the trim the last buffer ended at; see #monitored)
         end
 
-        # The buffer to write: +mix+ times the trim, clipped to full scale
-        # (with a warning) if the trim pushed it over.  Returns +mix+ itself
-        # when there is no trim.  A changed trim glides from the gain the
+        # The buffer to write: +mix+ times the trim, with a warning if that is
+        # over full scale (see .warn_over).
+        def monitored(mix)
+          return mix unless @monitor
+
+          out = trimmed(mix)
+          # (nothing passes the safety limiter's ceiling: no need to look)
+          unless safety_limiting? || out[0].nil? || out[0].empty?
+            peak = 0.0
+            out.each { |c| p = abs_peak(c); peak = p if p > peak }
+            if peak > OVER_FULL_SCALE && peak.finite?
+              @monitor_clips += 1
+              Session.warn_over(peak, limiter: @safety_limiter)
+            end
+          end
+          out
+        end
+
+        # +mix+ times the trim: +mix+ itself when there is none.  A changed trim glides from the gain the
         # last buffer ended at, at most a full-scale change per
         # RAMP_SECONDS (linear in gain), so turning the volume doesn't
         # click (play-ui-1: bin/play.rb's volume keys).
-        def monitored(mix)
+        def trimmed(mix)
           gain = Session.monitor_gain
           from = @monitor_applied || gain
-          return mix unless @monitor
           if gain == 1.0 && from == 1.0
             @monitor_applied = 1.0
             return mix
@@ -128,14 +142,11 @@ module MB
             ramp = Numo::SFloat.new(n).fill(to)
             ramp[0...k] = Numo::SFloat.linspace(from, to, k + 1)[1..]
             @monitor_applied = to
-            out = mix.map { |c| c * ramp }
+            mix.map { |c| c * ramp }
           else
             @monitor_applied = gain
-            out = mix.map { |c| c * gain }
+            mix.map { |c| c * gain }
           end
-          out, clipped = Session.monitor_clip(out, [from, gain].max)
-          @monitor_clips += 1 if clipped
-          out
         end
       end
     end

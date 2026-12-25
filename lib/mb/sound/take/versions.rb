@@ -6,19 +6,35 @@ module MB
       # Replay.new header), so a replay on other code says so (maintainer,
       # 2026-12-14: "Record the code and save format version in future
       # takes and warn if they differ, but accept changed behavior").  A
-      # replay never changes what it does because of them: it warns once
-      # and plays on today's code.
+      # replay never changes what it does because of them: it says so once,
+      # with the commit to check out for the evening as it was, and plays on
+      # today's code (the maintainer, 2026-12-25: "I don't use old takes yet;
+      # they can be tied to a version for now"): no second behavior is kept
+      # for an old take.
       #
       # +commit+ is the checkout's HEAD (read from git's files, never by
       # starting git; nil for an installed gem), +dirty+ whether the
       # checkout had uncommitted changes to tracked files when the process
       # first looked (nil until that lookup finishes, or when git can't
       # tell; every save and autosave waits for it, off the console's thread), +mb_sound+ the gem version,
-      # +graph_format+ GraphIO::FORMAT, +library_format+ Library::FORMAT.
+      # +graph_format+ GraphIO::FORMAT, +library_format+ Library::FORMAT,
+      # +take_format+ Versions::FORMAT.
       module Versions
+        # The rules a take is recorded and replayed by.  Raise it with a
+        # change to what a replay runs, draws, or lands from the same file
+        # (which lines run, what `play` does there, what a landing in the
+        # file belongs to), so a take made under the old rule never passes
+        # for a faithful replay, also where the commit doesn't show it (a
+        # checkout with changes, an installed gem).
+        #
+        # 1: takes that don't say.
+        # 2: `play` lines run and step aside, foreground commands are left
+        #    out by statement, the seed is kept (takes-keep-1, 2026-12-25).
+        FORMAT = 2
+
         # The keys that decide whether a replay warns (+dirty+ is shown,
         # not compared: the same commit dirty may or may not match).
-        COMPARED = %i[commit mb_sound graph_format library_format].freeze
+        COMPARED = %i[commit mb_sound graph_format library_format take_format].freeze
 
         # How long the one `git status` for +dirty+ may take, in seconds.
         STATUS_TIMEOUT = 10
@@ -37,6 +53,7 @@ module MB
               mb_sound: MB::Sound::VERSION,
               graph_format: GraphIO::FORMAT,
               library_format: Library::FORMAT,
+              take_format: FORMAT,
             }
             v[:dirty] = known_dirty if dirty
             v
@@ -84,6 +101,7 @@ module MB
           # +now+, as [key, saved value, current value] rows; empty when
           # they match.
           def differences(saved, now = current(dirty: false))
+            saved = { take_format: 1 }.merge(saved)
             COMPARED.filter_map { |k| [k, saved[k], now[k]] if saved[k] != now[k] }
           end
 
@@ -95,7 +113,11 @@ module MB
             diffs = differences(saved, now)
             return nil if diffs.empty?
             text = diffs.map { |k, was, is| "#{k} #{show(was)}#{k == :commit && saved[:dirty] ? ' (dirty)' : ''} -> #{show(is)}" }.join(', ')
-            "this take was recorded with other versions (#{text}); it replays on the code running now, and its behavior may differ"
+            was = saved[:commit]
+            as_it_was = if was && was != now[:commit]
+              "; for the evening as it was, git checkout #{was}#{' (and the changes it had, which no commit holds)' if saved[:dirty]}"
+            end
+            "this take was recorded with other versions (#{text}); it replays on the code running now, and may sound different#{as_it_was}"
           end
 
           private

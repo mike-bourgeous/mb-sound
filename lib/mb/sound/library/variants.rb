@@ -82,7 +82,7 @@ module MB
         # True if +k+ is a path into a node that shares its name with a
         # param of the +panel+ (see .by_level).
         def inside_panel?(k, panel)
-          !panel.key?(k) && k.to_s.include?('/') && panel.key?(MB::Sound::Session::Name[k].parts.first.to_sym)
+          !panel.key?(k) && MB::Sound::Session::Name.path?(k) && panel.key?(MB::Sound::Session::Name[k].parts.first.to_sym)
         end
 
         # The values of +h+ (the settings of node +prefix+) by their paths.
@@ -177,7 +177,7 @@ module MB
           panel, inner = split(entry)
           unless panel.empty?
             free = panel.reject { |k, _| kwargs.key?(k) }
-            held = MB::Sound::Arrangement::TrackKnobs.current ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
+            held = MB::Sound::Arrangement::TrackKnobs.current || MB::Sound::Arrangement::TrackKnobs.saving? ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
             kwargs = free.merge(held).merge(kwargs)
           end
           unless inner.empty?
@@ -249,7 +249,7 @@ module MB
             cell = k.cell or next
             next unless cell.container.equal?(c)
 
-            leaf = k.name.to_s.delete_prefix("#{name}/")
+            leaf = MB::Sound::Session::Name.below(k.name, name)
             case cell.kind
             when :panel
               pname = by_knob[k.name] or next
@@ -266,7 +266,10 @@ module MB
               # :"env/attack", since every track's inner numbers are cells
               # and values never go unsaved: live knobs M3b, his K16; a new
               # instrument's value landing at its launch isn't an edit)
-              next if same?(cell.defined, b) && !Variants.edited?(k, session)
+              # (nor is a drive mode the track gave its filters, on a set from
+              # before format 46: said here, the next load keeps it)
+              implied = e.nodes.any? { |n, p| p == :drive_mode && n.is_a?(GraphNode::FourPole) && n.implied_drive_mode }
+              next if same?(cell.defined, b) && !implied && !Variants.edited?(k, session)
               # (a tempo length's cell holds whole notes; a plain number
               # there doesn't load)
               spec = session.sound_spec(k)
@@ -277,10 +280,15 @@ module MB
             end
           end
           own = unheld(entry, c, held)
+          # (a sound with its old tuning says so, Former: what its `with` gave
+          # is what it was built with, no edit)
+          if (mode = Former.given_mode(entry)) && !settings.key?(path = "#{Former.sound(entry).filter}/drive_mode")
+            settings[path] = mode
+          end
           return nil if settings.empty? && own.empty? && entry.given.empty?
 
           nest = own
-          settings.sort_by { |p, _| p.count('/') }.each do |path, v|
+          settings.sort_by { |p, _| MB::Sound::Session::Name.depth(p) }.each do |path, v|
             place(nest, path, number_text(v))
           end
           head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path

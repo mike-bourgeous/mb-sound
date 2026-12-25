@@ -37,6 +37,8 @@ module OutputSwitchSites
     'lib/mb/sound/knob_methods.rb#listen_knob_midi' => 'its knobs are in the session already (adopted), so the session ' \
                                                        'holds set state and live MIDI never switches (held_parts)',
     'lib/mb/sound/knob_methods.rb#attach_knob_input' => 'returns the session current after attaching live MIDI',
+    'lib/mb/sound/bound_inputs.rb#open_bound_input' => 'the session holds the set just loaded, so live MIDI changes its output in place or not at all',
+    'lib/mb/sound/bound_inputs.rb#open_late_input' => 'pinned to its session, whose open output stays',
     'lib/mb/sound/midi_methods.rb#midi' => 'attach_live_midi returns the input of the session current after the switch',
     'lib/mb/sound/midi_methods.rb#attach_live_midi' => 'fetches Session.current again after live_midi_latency',
     'lib/mb/sound/playback_methods.rb#use_output' => 'an explicit switch, in place (the session stays); returns the output; ' \

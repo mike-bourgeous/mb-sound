@@ -77,6 +77,26 @@ RSpec.describe('graph document bundles', :aggregate_failures) do
     expect(reads.('assets/arp_a7.flac')).to eq(2)
   end
 
+  # save-reads-back-1: with the files written, the text was made a second time
+  # for their sums; the patch made its sample again, a new one, listed as
+  # sample_2.flac, which nothing wrote, and the set didn't load.
+  it 'writes the file of a sample that a patch makes as it builds' do
+    sessions = Array.new(2) { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800) }
+    s, loaded = sessions
+    path = MB::Sound::Session.with_context(session: s) {
+      MB::Sound.track(:s, MB::Sound.seq(MB::Sound::C4).n8.loop) { |c|
+        MB::Sound.sampler(c, MB::Sound::Sample[(220.hz.triangle * 0.5).multi_sample(800, 6)], voices: 2) { |v, x| x * v.env } * 0.3
+      }
+      io.save(:made, s.arrangement)
+    }
+    expect(File.read(path).scan(/^asset .*/)).to match([/\Aasset "assets\/sample\.flac", sha256: "\h{64}"\z/])
+    MB::Sound::Session.with_context(session: loaded) { io.load(path, session: loaded) }
+    expect(loaded.arrangement.tracks.keys).to eq([:s])
+  ensure
+    sessions&.each(&:close)
+    MB::Sound.rewind
+  end
+
   it 'refuses assets that changed since the bundle was saved' do
     io.save(:tables, graph)
     File.open(File.join(presets, 'tables.mbg/assets/mine.flac'), 'ab') { |f| f.write('x') }

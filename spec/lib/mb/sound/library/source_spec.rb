@@ -1,0 +1,208 @@
+require 'fileutils'
+
+# A library sound written out as code (library-source-1): `ruby L.inst.acid`
+# prints a track that plays by itself, and pasted it plays what the entry plays.
+RSpec.describe MB::Sound::Library::Source do
+  let(:lib) { MB::Sound::Library }
+  let(:user) { File.dirname(tmp_path('user/x')) }
+  let(:main) { MB::Sound }
+
+  around do |ex|
+    old = ENV.to_h.slice('MB_SOUND_USER_PRESETS', 'MB_SOUND_PRESETS')
+    ENV.delete('MB_SOUND_PRESETS')
+    ENV['MB_SOUND_USER_PRESETS'] = user
+    lib.reload!
+    ex.run
+  ensure
+    %w[MB_SOUND_USER_PRESETS MB_SOUND_PRESETS].each { |k| old.key?(k) ? ENV[k] = old[k] : ENV.delete(k) }
+    lib.reload!
+  end
+
+  after do
+    @sessions&.each(&:close)
+    MB::Sound.rewind
+  end
+
+  # Runs +code+ as the console does (its self is MB::Sound, so A1 is a note).
+  def paste(code) = main.module_eval(code)
+
+  # The channels a new Session plays over +buffers+ buffers with what the
+  # block sets up on track :mine, from the same seed.
+  def played(buffers: 60)
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+    s = MB::Sound::Session.new(realtime: false, output: out)
+    (@sessions ||= []) << s
+    MB::Sound::Session.with_context(session: s) do
+      yield s
+      MB::Sound.bg(:mine)
+      buffers.times { s.process_buffer }
+    end
+    out.captured.then { |d| d.is_a?(Array) ? d : d.to_a }.map { |c| Numo::DFloat.cast(c) }
+  end
+
+  # [the entry's peak, the largest difference its printed code plays].
+  def compare(entry, code = described_class.text(entry), buffers: 60)
+    a, b = if entry.kind == :effect
+             base = -> { MB::Sound.track(:mine, paste(described_class::CLIPS[:lead]), MB::Sound::L.inst.dnb_pluck, level: -12.db) }
+             [played(buffers: buffers) { base.(); MB::Sound.fx(:mine, entry) }, played(buffers: buffers) { base.(); paste(code) }]
+           else
+             [played(buffers: buffers) { MB::Sound.track(:mine, paste(described_class.clip(entry)), entry, level: -12.db) }, played(buffers: buffers) { paste(code) }]
+           end
+    [a.map { |c| c.abs.max }.max, a.zip(b).map { |x, y| (x - y).abs.max }.max]
+  end
+
+  # One of each source, fast ones.
+  [
+    [:genre_patch, :acid], [:genre_patch, :rain], [:genre_patch, :roller], [:preset, :house_organ], [:struck, :gong],
+    [:bass808, :trap_808], [:machine, :tr909], [:reverb, :hall], [:shape_db, :fuzz], [:chorus, :juno2], [:preset, :organ_glow],
+  ].each do |family, name|
+    it "prints #{family} #{name} as code that plays the same" do
+      entry = lib.index.entries(family: family).find { |e| e.name == name }
+      peak, diff = compare(entry)
+      expect(peak).to be > 0.005
+      expect(diff).to eq(0)
+    end
+  end
+
+  it 'hears a number changed in the printed code' do
+    entry = MB::Sound::L.inst.acid
+    code = described_class.text(entry)
+    expect(code).to include('(40.0..4000.0).at(300.0)').and include("veg = v.env(")
+    peak, diff = compare(entry, code.sub('at(300.0)', 'at(900.0)'))
+    expect(diff).to be > peak * 0.05
+  end
+
+  # Every shipped instrument, kit, and effect.  (Eight effects are -104 to
+  # -148 dB off, probably since their track knobs read settings in float32.)
+  MB::Sound::Library.index.entries.select { |e| %i[instrument kit effect].include?(e.kind) && e.shelf.shipped? }.group_by { |e| [e.kind, e.family] }.each do |(kind, family), entries|
+    it "prints every shipped #{family} #{kind} as code that plays the same", slow: true,
+      render_budget: { seconds: entries.length * 5, reason: 'each entry and its printed code, 0.75 s (2 s for a slow riser)' } do
+      close = %i[barberpole rubbing_coil blown shredded kicked_in reel slapback ping_pong]
+      wrong = entries.filter_map { |e|
+        peak, diff = compare(e, buffers: e.name == :riser ? 120 : 45)
+        @sessions.each(&:close).clear
+        limit = close.include?(e.name) ? peak * 10**(-100 / 20.0) : 0
+        "#{e.name}: #{peak < 1e-5 ? 'silent' : "off by #{diff} of #{peak}"}" if diff > limit || peak < 1e-5
+      }
+      expect(wrong).to eq([])
+    end
+  end
+
+  it 'writes out a library file\'s instrument and chain' do
+    FileUtils.mkdir_p(user)
+    File.write(File.join(user, 'lines.rb'), <<~'RUBY')
+      library 3
+      instrument :keysy, tags: %i[keys] do |midi|
+        # a plain saw
+        synth(midi, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env }
+      end
+      chain :dubby do |sig|
+        sig.delay(3.n16, feedback: 0.4)
+      end
+    RUBY
+    lib.reload!
+    expect(described_class.text(MB::Sound::L.inst.keysy)).to end_with(<<~'RUBY'.chomp)
+      do |midi|
+        # a plain saw
+        synth(midi, voices: 4) { |v| v.hz.saw.lp4(900) * v.amp_env }
+      end
+    RUBY
+    expect(described_class.text(MB::Sound::L.fx.dubby)).to end_with("fx :mine, ->(sig) {\n  sig.delay(3.n16, feedback: 0.4)\n}")
+    expect(compare(MB::Sound::L.inst.keysy)).to match([be > 0.005, 0.0])
+  end
+
+  it 'writes out what `with` gives' do
+    text = described_class.text(MB::Sound::L.inst.init.with(cutoff: 700.hz, filter: { drive: 6.db }))
+    expect(text).to include('cutoff = param :cutoff, (20.0..20000.0).at(700.0)').and match(%r{^turn :"mine/filter/drive", 1\.99})
+    expect(described_class.text(MB::Sound::L.kit.tr909.transpose(2))).to include(').transpose(2), level:')
+  end
+
+  it 'prints from the console, a line for what has no code of its own, and says which when a word names several' do
+    expect { MB::Sound.ruby(MB::Sound::L.inst.house_bass) }.to output(/\A# L\.inst\.house_bass: .*\ntrack :mine, seq\(.*do \|source\|/).to_stdout
+    expect { MB::Sound.ruby(MB::Sound::L.gen.beat.techno) }.to output(/^L\.gen\.beat\.techno\(seed: \d+\)$/).to_stdout
+    expect { MB::Sound.ruby(MB::Sound::L.fx.room_smash.limit) }.to output(/^fx :mine, L\.fx\.room_smash\.limit$/).to_stdout
+    expect { MB::Sound.ruby(MB::Sound::L.fx.reverb) }.to raise_error(ArgumentError, /one sound's code.*ruby L\.fx\./)
+  end
+
+  describe 'save :name, :track of your own code' do
+    it 'keeps it as an instrument at the values its knobs hold, which plays the same' do
+      code = described_class.text(MB::Sound::L.inst.acid)
+      told = nil
+      a = played(buffers: 200) do |s|
+        paste(code)
+        MB::Sound.bg(:mine)
+        MB::Sound.turn(:"mine/cutoff", 900)
+        4.times { s.process_buffer }
+        expect { told = MB::Sound.save(:my_acid, :mine, tags: %i[squelch]) }.to output(/Saved my_acid/).to_stdout
+      end
+      expect(told).to end_with('my_acid.mbg.rb')
+      e = MB::Sound::L.inst.my_acid
+      expect(e.params.transform_values(&:default)).to include(cutoff: 900.0, env_mod: 3.0, glide: 0.06, drive: 1.5)
+      expect(e.tags).to include(:squelch)
+      expect(a.map { |c| c.abs.max }.max).to be > 0.005
+
+      peak, diff = compare(e, code.sub('at(300.0)', 'at(900.0)').sub(/seq\(.*?\.loop/, described_class.clip(e)))
+      expect(peak).to be > 0.005
+      expect(diff).to be < peak * 1e-5
+    end
+
+    it 'saves the newest code\'s numbers while it waits for its bar' do
+      played do |s|
+        paste(described_class.text(MB::Sound::L.inst.acid).sub('at(300.0)', 'at(500.0)'))
+        MB::Sound.bg(:mine)
+        90.times { s.process_buffer }
+        expect { paste(described_class.text(MB::Sound::L.inst.house_bass)) }.to output(/its new patch doesn't read/).to_stdout
+        expect { MB::Sound.save(:my_house, :mine) }.to output(/Saved my_house/).to_stdout
+      end
+      expect(MB::Sound::L.inst.my_house.params[:cutoff].default).to eq(200.0)
+    end
+
+    # Saves track :mine, whose patch is +code+, as :kept with +turns+ made;
+    # returns its params' values.
+    def kept(code, fx: nil, **turns)
+      played(buffers: 4) do |s|
+        paste("track(:mine, seq(A2, C3).n8.loop) { |m| #{code} }")
+        MB::Sound.fx(:mine, fx) if fx
+        MB::Sound.bg(:mine)
+        2.times { s.process_buffer }
+        turns.each { |k, v| MB::Sound.turn(:"mine/#{k}", v) }
+        4.times { s.process_buffer }
+        expect { MB::Sound.save!(:kept, :mine) }.to output(/Saved kept/).to_stdout
+      end
+      MB::Sound::L.inst.kept.params.transform_values { |p| MB::Sound::Param.magnitude(p.default) }
+    end
+
+    it 'keeps the knobs of a library sound its block plays, turned ones too' do
+      expect(kept('L.inst.acid.(m)', cutoff: 900)).to include(cutoff: 900.0, drive: 1.5)
+      expect(kept('L.inst.acid.with(drive: 2).(m)', cutoff: 900)).to include(cutoff: 900.0, drive: 2.0)
+      expect(kept('preset(:house_organ, midi: m)', bars: 1.5)).to include(bars: 1.5, perc: 1.0)
+    end
+
+    it 'keeps params given with units' do
+      expect(kept('synth(m) { |v| v.hz.saw.lp4(param(:cut, (20.hz..5000.hz).at(500.hz))) * v.amp_env }', cut: 900)).to eq(cut: 900.0)
+      expect(kept('synth(m) { |v| v.hz.saw * v.amp_env }.delay(param(:gap, 50.ms))')).to match(gap: be_within(1e-9).of(0.05))
+    end
+
+    it 'refuses what wouldn\'t load, keeping the preset that is there, and names an effect it leaves out' do
+      expect { kept('L.inst.acid.(m)', fx: MB::Sound::L.fx.hall) }.to output(/kept doesn't have its effect \(fx :mine\)/).to_stderr
+      %w[in if midi Cutoff].each do |name|
+        expect { kept("synth(m) { |v| v.hz.saw * v.amp_env } * param(:#{name}, 0.5)") }.to raise_error(ArgumentError, /Not saved: param :#{name}/)
+      end
+      expect(MB::Sound::L.inst.kept.params).to include(:cutoff)
+    end
+  end
+
+  it 'prints a document whose header and body share a line, and its files by their full paths' do
+    FileUtils.mkdir_p(File.join(user, 'tight.mbg', 'assets'))
+    File.write(File.join(user, 'tight.mbg', 'assets', 'a.wav'), '')
+    File.write(File.join(user, 'tight.mbg', 'tight.mbg.rb'), <<~'RUBY')
+      graph 47, name: "tight", kind: :synth
+      inputs midi: :notes; param :cutoff, (20.0..2000.0).at(500.0); x = 2; synth(midi) { |v| v.hz.saw.lp4(cutoff * x) } + Sample['assets/a.wav'].node
+    RUBY
+    lib.reload!
+    entry = lib.index.entries(kind: :instrument).find { |e| e.name == :tight }
+    expect(described_class.text(entry)).to include("\n  x = 2; synth(midi) {").and include("Sample[\"#{user}/tight.mbg/assets/a.wav\"]")
+  end
+end

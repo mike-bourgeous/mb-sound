@@ -35,9 +35,10 @@ module MB
           end
 
           # The Values this op reads (Consts aren't listed).
-          def operands
-            []
-          end
+          def operands = NO_OPERANDS
+
+          NO_OPERANDS = [].freeze
+          private_constant :NO_OPERANDS
 
           # The listing line's right-hand side.
           def expression
@@ -281,7 +282,8 @@ module MB
           end
 
           def operands
-            [@a, @b].grep(Value)
+            return [@a] unless @b.is_a?(Value)
+            @a.is_a?(Value) ? [@a, @b] : [@b]
           end
 
           def expression

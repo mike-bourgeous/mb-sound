@@ -32,7 +32,9 @@ module MB
         PRIORITIES = %i[meter live list].freeze
 
         # The class of each built-in pane kind (others: :list, unless the
-        # pane says otherwise with #priority).
+        # pane says otherwise with #priority).  Pictures (:stage, :typed,
+        # :big_scope) stay :list, at their own 30: at 60 a fuzzy title sent
+        # 2 MB a second, about what iTerm2 takes.
         KINDS = {
           meters: :meter, scope: :meter, spectrum: :meter,
           transport: :live, keyboard: :live, lane: :live, knobs: :live,

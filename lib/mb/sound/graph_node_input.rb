@@ -7,6 +7,10 @@ module MB
       # The graph nodes (one per channel) this input reads from.
       attr_reader :nodes
 
+      # A reader of each knob the graph reads, once looked up
+      # (Session::WireOrder#knob_readers_of), or nil.
+      attr_accessor :knob_readers
+
       # Creates a graph node input that returns the nodes' output across at
       # least +:channels+ channels.  If +:channels+ is greater than the number
       # of nodes, then nodes will be repeated to fill the requested number of
@@ -41,6 +45,7 @@ module MB
         @handled_spies = {}
         @synths = nil
         @node_set = nil
+        @knob_readers = nil
       end
 
       # The buffer size given, else the smallest one a node of the graph
@@ -71,7 +76,7 @@ module MB
       # first, on the building thread, so the render thread doesn't walk
       # the graph where the player starts; alloc-2).
       def synths
-        @synths ||= @nodes.flat_map { |n| n.respond_to?(:graph) ? [n, *n.graph] : [n] }.uniq.grep(MB::Sound::Synth).freeze
+        @synths ||= GraphNode.graphs(@nodes).uniq.grep(MB::Sound::Synth).freeze
       end
 
       # Session#add's preparations on the building thread, from one walk of

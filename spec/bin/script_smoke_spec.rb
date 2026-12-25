@@ -182,6 +182,7 @@ RSpec.describe('script runner scripts', :smoke) do
     'bin/synths/sinewave.rb' => [],
     'bin/synths/jungle_voices.rb' => ['-p', 'dawn_pad', '--cutoff', '900'],
     'bin/synths/song_voices.rb' => ['-p', 'clean_reese', '--cutoff', '200'],
+    'bin/synths/house_organ.rb' => ['-a', 'growl', '--drive', '1.5'],
     'bin/synths/sq80_voice.rb' => ['-p', 'flutter_pad', '--cutoff', '700'],
     'bin/synths/stereo_graph_synth_example.rb' => [],
     'bin/synths/vocal_lead.rb' => ['-V', 'i,a,u', '-j', '0.2'],

@@ -136,7 +136,9 @@ module MB
 
         def sources
           return { value: @nodes } if @nodes
-          @inputs.each_with_index.filter_map { |s, i| [i == 0 ? :value : :"value_#{i + 1}", s] unless s.is_a?(Numeric) }.to_h
+          list = {}
+          @inputs.each_with_index { |s, i| list[i == 0 ? :value : Traversable.port(:value, i + 1)] = s unless s.is_a?(Numeric) }
+          list
         end
 
         def sample(count)
@@ -145,6 +147,11 @@ module MB
         end
 
         def held_value = @held
+
+        # The readers of its knobs, and nothing for plans to read in C once one
+        # reads ahead (Knob::Reader#read_ahead!).
+        def knob_readers = @readers.compact
+        def plan_param_state = @readers.any? { |r| r&.reads_ahead? } ? nil : super
 
         # The number it is worked out to now, as a turn left its sources, or
         # nil while a signal passes through.

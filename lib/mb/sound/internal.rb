@@ -126,6 +126,46 @@ module MB
         Thread.current[key] = old
       end
 
+      # The Prism::DefNode of the method defined at +line+ of +file+, its
+      # parameters complete but its body empty, or nil: only the lines of its
+      # signature are parsed (a whole library file is 20,000 objects).
+      def signature_at(file, line)
+        source = File.read(file)
+        from = 0
+        (line - 1).times { from = (source.byteindex("\n", from) || (return nil)) + 1 }
+        to = from
+        SIGNATURE_LINES.times do
+          return nil if to >= source.bytesize
+
+          to = (source.byteindex("\n", to) || source.bytesize - 1) + 1
+          text = source.byteslice(from, to - from)
+          next if text.count('(') > text.count(')') # (its parameters go on)
+
+          ["#{text}\nend", text].each do |code|
+            parsed = Prism.parse(code)
+            next unless parsed.success?
+
+            node = parsed.value.statements.body.first
+            node = node.arguments&.arguments&.first if node.is_a?(Prism::CallNode) # (`private def ...`)
+            return node if node.is_a?(Prism::DefNode)
+          end
+        end
+        nil
+      end
+
+      # The most lines .signature_at takes a signature to have.
+      SIGNATURE_LINES = 40
+
+      # Runs the block with everything made in it given the .creation_trace of
+      # here: for a step that makes hundreds of branches of its own (a
+      # container adopting a sound), each at a place in it that says less than
+      # who asked for the step.  Reading the stack for each was a tenth of what
+      # a typed line made (line-garbage-1).
+      def one_trace(&block)
+        return yield if Thread.current[:mb_sound_one_trace]
+        with_local(:mb_sound_one_trace, creation_trace, &block)
+      end
+
       # Runs the block (work a command does before queueing its change:
       # a drum kit's playback tables, a generator clip's first cycles)
       # with the calling thread handing the GVL to +session+'s render
@@ -273,7 +313,12 @@ module MB
       # Array of Locations kept 25 for the graph's life (~50k old objects
       # per tunnel_vision run), and allocates about as much while it runs
       # (the same caller_locations, the String, cached line numbers).
+      #
+      # Inside .one_trace, that one.
       def creation_trace(skip: nil, library: 4, outside: 5, depth: 24)
+        shared = Thread.current[:mb_sound_one_trace]
+        return shared if shared
+
         s = String.new(capacity: 512)
         lib = 0
         out = 0
@@ -490,6 +535,42 @@ module MB
                  ENV['XDG_DATA_HOME'].to_s.empty? ? File.join(Dir.home, '.local', 'share') : ENV['XDG_DATA_HOME']
                end
         File.join(base, 'mb-sound', *parts.map(&:to_s))
+      end
+
+      # Writes +text+ to +path+ so that whatever goes wrong meanwhile (a full
+      # disk, the power) leaves the file that was there: into a new file
+      # beside it, on the disk before it takes the old one's place and mode.
+      # A symlink keeps pointing where it did, and a write-protected file
+      # raises, as writing to it would.  Returns +path+.
+      def replace_file(path, text, mode: nil)
+        real = File.symlink?(path) ? (File.realpath(path) rescue File.expand_path(File.readlink(path), File.dirname(path))) : path
+        part = "#{real}.part-#{Process.pid}-#{Thread.current.object_id}"
+        if (old = File.file?(real) ? File.stat(real) : nil)
+          raise Errno::EACCES, real unless old.writable?
+          # (no new file fits in a folder that takes none)
+          return File.write(real, text) && path unless File.writable?(File.dirname(real))
+        end
+        File.open(part, 'w') do |f|
+          f.write(text)
+          f.flush
+          # (root in a container writes his files: they stay his)
+          keep_going { f.chown(old.uid, old.gid) } if old && [old.uid, old.gid] != [f.stat.uid, f.stat.gid]
+          want = mode || (old && old.mode & 0o7777)
+          keep_going { f.chmod(want) } if want && f.stat.mode & 0o7777 != want
+          # (never past a full disk or a failed write, which may show only here)
+          keep_going { f.fsync }
+        end
+        File.rename(part, real)
+        path
+      ensure
+        File.delete(part) if part && File.exist?(part)
+      end
+
+      # Runs the block, going on where a mount or the user can't do that.
+      private def keep_going
+        yield
+      rescue Errno::EINVAL, Errno::ENOSYS, Errno::EOPNOTSUPP, Errno::EPERM, NotImplementedError
+        nil
       end
 
       # mb-sound's own directory when it runs from a git checkout (a
@@ -1058,8 +1139,10 @@ module MB
 
       # Replaces the root generator and its seed (RandomMethods#with_seed
       # and #keeping_random_state put the old ones back; a take's replay
-      # restores the generator it saved).
-      def restore_rng(rng, seed = nil)
+      # restores the ones it saved).  Both, always: some sounds are seeded by
+      # the seed and their name (OneSynth#rest_seeds), so a generator put
+      # back without its seed plays them otherwise (takes-keep-1).
+      def restore_rng(rng, seed)
         if (own = Thread.current.thread_variable_get(:mb_sound_private_rng))
           own[0] = rng
           own[1] = seed unless seed.nil?

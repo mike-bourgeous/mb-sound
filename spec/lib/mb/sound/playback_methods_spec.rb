@@ -94,6 +94,18 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       expect(out.channel(0).max).to be_within(1e-6).of(0.5)
     end
 
+    # (gain: -14 multiplied by -14: 23 dB louder, upside down; 2026-12-25)
+    it "reads a bare negative gain: as dB at the prompt, with a warning, and refuses it in a script (Decibels.gain_of's rule)" do
+      expect { play_quietly(1.constant.until(0.01), gain: -14) }.to raise_error(ArgumentError, /gain: -14 .*write -14\.db/)
+      MB::Sound.master_gain(1)
+      MB::Sound.live = true
+      expect { play_quietly(1.constant.until(0.01), gain: -14) }.to output(/gain: -14 is read as -14 dB in live mode; write -14\.db/).to_stderr
+      expect(out.channel(0).max).to be_within(1e-6).of(-14.db)
+      expect(out.channel(0).min).to be >= 0
+    ensure
+      MB::Sound.live = false
+    end
+
     it 'plays through the master chain' do
       MB::Sound.master_gain(1)
       MB::Sound.master(on: :now) { |mix| mix * 0.25 }
@@ -1212,6 +1224,10 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
 
       out = MB::Sound::NullOutput.new(channels: 2, sleep: false) # (output objects aren't files)
       expect { MB::Sound.render(out, 1000.hz.sine.at(2), seconds: 0.1) }.not_to output.to_stderr
+    end
+
+    it 'refuses a bare negative gain: (for dB write .db)' do
+      expect { MB::Sound.render(filename, 1.constant, seconds: 0.1, gain: -6, overwrite: true) }.to raise_error(ArgumentError, /gain: -6 .*write -6\.db/)
     end
 
     it 'applies the master bus gain: -10 dB by default, or gain:' do

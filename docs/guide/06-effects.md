@@ -53,6 +53,8 @@ before it.
   room that rings like metal: add `shift: 2` to its reverb, the cure.
 - Movement: `chorus`, `phaser(:swirl)`, `flanger(:jet)`, `rotary(:whirl)`
   (a spinning speaker), `tremolo`.
+- Pitch: `pitch_shift(-5)` (everything stays in tune), `freq_shift(30)`
+  (nothing does: metal and bells).
 - Color: `softclip` (warm drive), `clip`, `shape_db(:fuzz)`,
   `chebyshev(h2: 0.5)`, `decimate(8000)` and `quantize(6.bits)` for lo-fi.
 - Dynamics: `compress`, `limit`, `duck`, `transients(attack: 6.db)`,
@@ -69,6 +71,47 @@ chain of them, `blend` mixes it in:
 ```ruby
 bg :pluck, pluck.blend(0.3) { |s| s.tape_echo(:dub).reverb(:hall, mix: 1) }
 ```
+
+## A higher or lower copy
+
+`pitch_shift(7)` plays any sound seven semitones (a fifth) higher, at the
+same speed.  Add it to the sound for a second voice that follows along:
+
+<!-- check: bars=2 -->
+```ruby
+bg :pluck, pluck + pluck.pitch_shift(7).at(-3.db)
+```
+
+It takes a whole mix as well as a note, so drums can be tuned:
+
+<!-- check: bars=2 -->
+```ruby
+bg :drums, tr808(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...').loop).at(-16.db).pitch_shift(-5)
+```
+
+Give it something that moves and the pitch moves too: `pitch_shift(-12)` is
+an octave down, `pitch_shift(5.hz.lfo.at(-0.3..0.3))` a vibrato for a sound
+that has none.
+
+<!-- check: bars=2 -->
+```ruby
+stop :drums, fade: 0
+bg :pluck, pluck.pitch_shift(5.hz.lfo.at(-0.3..0.3))
+```
+
+Chords are harder: many notes sound at once, and the usual way of shifting
+makes them stutter like short echoes.  `mode: :spectral` moves every partial
+on its own.  It is 51 ms late, which a pad hides:
+
+<!-- check: bars=2 -->
+```ruby
+stop :pluck, fade: 0
+pad = (A2.saw + E3.saw + C4.saw).at(-26.db).lp4(1500)
+bg :pad, pad.pitch_shift(12, mode: :spectral, mix: 0.4)
+```
+
+For a voice, `mode: :voice` does the same and leaves the vowel where it was,
+so the singer reaches another note instead of turning into a smaller singer.
 
 ## Fewer bits: tones or hiss
 
@@ -91,7 +134,7 @@ the tempo, is the classic acid move:
 
 <!-- check: bars=2 -->
 ```ruby
-stop :pluck, fade: 0
+stop :pad, fade: 0
 acid = seq(A1, A1, A2, A1, C2, A1, G1, A1).n16.loop
 wobble = 2.bars.lfo.at(300..2500)
 bg :acid, (acid.tone.saw * acid.amp_env).softclip.lp4(wobble, resonance: 0.7).at(-16.db)
@@ -131,6 +174,17 @@ sets how much reaches the reverb.  `feed :pluck, :verb, -12.db` changes a
 send later, `unfeed :pluck, :verb` takes it out, and `buses` lists them.
 `unbus :verb` takes the bus out with everything that feeds it; `undo`
 brings it back.
+
+Every number in the bus's effects is a knob, named by the bus, the effect,
+and the number.  Make the hall ring longer while it plays:
+
+<!-- check: bars=1 -->
+```ruby
+turn :"verb/reverb/decay", 12
+```
+
+`knobs :verb, :all` lists them, `undo` takes the turn back, and the
+master's work the same way (`turn :"master/compress/threshold", -20.db`).
 
 ## Ducking
 

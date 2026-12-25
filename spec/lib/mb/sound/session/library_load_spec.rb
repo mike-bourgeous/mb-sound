@@ -33,7 +33,7 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
     s = playing_session(:init)
     lock = s.instance_variable_get(:@render_lock)
     walks = []
-    allow(MB::Sound::GraphNode).to receive(:graph).and_wrap_original { |m, *a, **k|
+    allow(MB::Sound::GraphNode).to receive(:graph_with_sources).and_wrap_original { |m, *a, **k|
       if lock.mon_owned?
         trace = caller_locations(1, 16).map(&:to_s)
         # (the specs' structure check, Strip.structure_check, walks the
@@ -110,11 +110,13 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       builds.dup
     end
 
-    it 'builds once, from the clip and the seeds that play, and leaves the generator' do
-      first = type.last
+    it "builds once, from the line's clip and the seeds that play, and leaves the generator" do
+      seed = type.last[1]
       root = MB::Sound::Internal.root_rng.dup
-      expect(type).to eq([first])
-      expect(type).to eq([first])
+      2.times do
+        clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop
+        expect(type(clip)).to eq([[clip, seed]])
+      end
       expect(MB::Sound::Internal.root_rng).to eq(root)
     end
 
@@ -124,20 +126,20 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       in_session { MB::Sound.track(:lead, MB::Sound::L.inst.init) }
       expect(count).to eq(1)
 
-      # (with other notes the check's build isn't the one that plays: its
-      # seeds go back)
       root = MB::Sound::Internal.root_rng.dup
       in_session { MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::G2).n4.loop, MB::Sound::L.inst.init) }
       expect(MB::Sound::Internal.root_rng).to eq(root)
     end
 
-    it 'still checks other notes on the line, and leaves the generator' do
-      kept = type.last
+    # (it was built twice: once to check it with the new notes, and once for the
+    # old ones, which played on; retyped_line_spec.rb has what plays now)
+    it 'builds other notes on the line once too, which are the ones that play, and leaves the generator' do
+      seed = type.last[1]
       root = MB::Sound::Internal.root_rng.dup
       other = MB::Sound.seq(MB::Sound::A2).n4.loop
-      made = type(other)
-      expect(made.map(&:first)).to eq([other, kept[0]])
-      expect(made.last).to eq(kept)
+      expect(type(other)).to eq([[other, seed]])
+      400.times { session.process_buffer } # (past the bar it lands on)
+      expect(session.timeline_nodes_of(:lead).grep(MB::Sound::MIDI::ClipSource).map(&:clip)).to all(equal(other))
       expect(MB::Sound::Internal.root_rng).to eq(root)
     end
 
@@ -208,6 +210,7 @@ RSpec.describe('Loading a library instrument onto a playing track', :aggregate_f
       graph = session.timeline_nodes_of(:lead)
       expect { type(MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop, ->(c) { MB::Sound.next_seed; c.no_such_thing }) }.to raise_error(MB::Sound::Arrangement::PatchCheck::PatchError)
       expect(MB::Sound::Internal.root_rng).to eq(root)
+      400.times { session.process_buffer } # (past the bar it lands on)
       expect(session.timeline_nodes_of(:lead)).to eq(graph)
     end
   end

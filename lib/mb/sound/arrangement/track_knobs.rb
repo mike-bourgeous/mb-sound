@@ -409,6 +409,7 @@ module MB
         # Entry +entry+ in the building track (see .knob_for), or {}
         # outside a track's patch build.
         def entry_knobs(entry, names)
+          return names.filter_map { |n| (p = entry.params[n]) && [n, saved_number(p)] }.to_h if saving?
           track, session = current
           return {} unless track && session
           names.each_with_object({}) do |name, h|
@@ -449,7 +450,7 @@ module MB
         # track's build and for other kinds (generators' knobs are read by
         # their clips; kits by kind through Instrument.patch).
         def call_kwargs(entry, kwargs)
-          return kwargs unless entry.kind == :instrument && current
+          return kwargs unless entry.kind == :instrument && (current || saving?)
           names = entry_params(entry) or return kwargs
           free = names.reject { |n| kwargs.key?(n) }
           free.empty? ? kwargs : entry_knobs(entry, free).merge(kwargs)
@@ -472,8 +473,15 @@ module MB
 
         # Notes that the building track's patch read knob +knob+ while
         # building (GraphNode.build_value; see Arrangement::BuildKnobs), so
-        # turning it rebuilds the track.  Nothing outside a track's build.
+        # turning it rebuilds the track.  A read by the track's effect insert
+        # is noted for its chain (Fx.for_track): it counts while the track has
+        # those effects.  Nothing outside a track's build.
         def note_build_read(knob)
+          track, session, chain = Thread.current[:mb_sound_insert_build]
+          if track
+            (Session.context&.session || session).arrangement.note_insert_knob(track, chain, knob.name) if knob.name
+            return
+          end
           track, session = current
           return unless track && session && knob.name
           session.arrangement.note_build_knob(track, knob.name)
@@ -485,15 +493,30 @@ module MB
         # {} outside a track's patch build.
         def params_for(doc, given)
           track, session = current
-          return {} unless track && session && !doc.params.empty?
+          return {} unless (saving? || (track && session)) && !doc.params.empty?
           decl = doc.declarations rescue (return {})
           doc.params.keys.each_with_object({}) do |name, h|
             next if given.key?(name)
             param = decl[name]
             next unless param.is_a?(MB::Sound::Param) && param.numeric?
-            k = knob_for(session, track, param)
+            k = saving? ? saved_number(param) : knob_for(session, track, param)
             h[name] = k if k
           end
+        end
+
+        # True while a track's own code builds to be saved
+        # (Library::TrackSound.save_code): what would be the track's knobs
+        # are numbers named after their params, which the document writes as
+        # its own `param` lines.
+        def saving? = !Session.context&.params_declared.nil?
+
+        # The number node for Param +decl+ while saving, at the track's value.
+        def saved_number(decl) = number_node(decl, Session.context.params_declared.call(decl))
+
+        # +value+ as the node a param outside a track is.
+        def number_node(decl, value)
+          v = value.to_f
+          (decl.unit ? v.constant(unit: decl.unit) : v.constant).named(decl.name.to_s)
         end
 
         # A named player's knobs for the graph documents in +nodes+ (bg
@@ -514,8 +537,8 @@ module MB
         # returned.  Nothing for unnamed players, outside a Session, or for
         # names with a "/" (CUE's :"acid/cue").
         def follow_params(session, name, nodes)
-          return {} unless session && name.is_a?(Symbol) && !name.to_s.include?('/')
-          found = Array(nodes).flat_map { |n| n.respond_to?(:graph) ? [n, *n.graph] : [n] }
+          return {} unless session && name.is_a?(Symbol) && !Session::Name.path?(name)
+          found = GraphNode.graphs(Array(nodes))
           docs = found.grep(GraphNode::Constant).filter_map(&:param_of).uniq(&:object_id) # (also inside other nodes: preset(...).at(-6.db))
           return {} if docs.empty?
 
@@ -665,6 +688,13 @@ module MB
           Thread.current[:mb_sound_owned_knobs]&.include?(name) || false
         end
 
+        # +run+ (a command that a scheduled block queues to run after it), as part
+        # of the load that queues it, if one does: a set loaded at a bar.
+        def in_load(run)
+          names = Thread.current[:mb_sound_owned_knobs] or return run
+          -> { Internal.with_local(:mb_sound_owned_knobs, names) { run.call } }
+        end
+
         # True while a set document loads (.owning).
         def loading? = !Thread.current[:mb_sound_owned_knobs].nil?
 
@@ -733,8 +763,7 @@ module MB
         # .restore_noted: part of the sound a refused line or an undo puts
         # back (Session::Container#sound_state).
         def noted(session, name)
-          prefix = "#{name}/"
-          session.knobs.each_value.select { |k| k.name.to_s.start_with?(prefix) }.to_h { |k| [k, [written_values[k], preset_values[k]]] }.compare_by_identity
+          session.knobs.each_value.with_object({}.compare_by_identity) { |k, h| h[k] = [written_values[k], preset_values[k]] if Session::Name.under?(k.name, name) }
         end
 
         # Puts back +notes+ (.noted).

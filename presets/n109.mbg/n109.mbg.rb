@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 38,
+graph 46,
   name: "n109",
   kind: :set,
-  saved: "2026-12-22T09:33:30Z",
-  mb_sound: "0.12.0.usegit (9cc547a)",
+  saved: "2026-12-24T08:26:21Z",
+  mb_sound: "0.12.0.usegit (32e5a7d)",
   from: "bin/songs/n109.rb",
   description: "Set :n109 (\"N109\", half-time drum & bass at 174 BPM in F Phrygian, its second version): rain, vinyl, the bounced ghost voice and its answer, five clack kit tracks, the talking sub, tape pads, the smear, the grain cloud, the downpour, the stop bell, the notch Reese; hall, plate, and dub buses; scenes weather..last_word; the knob :variant (0 the first version, 1 the second) and the tracks' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.",
   meta: { origin: "From bin/songs/n109.rb (n109-1, 2026-11-22), Kez Volta's half-time B-side in the persona panel's third round." }

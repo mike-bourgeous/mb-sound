@@ -10,6 +10,8 @@ module MB
         param :delay, -> { (0.0.seconds..5.0.seconds).at(0.0.seconds) }, role: :time, tier: :note, deliver: true, description: 'Time each note takes to fade in',
           read: -> { @delay }, write: ->(v) { @seconds = v.to_f }
 
+        settings :@seconds
+
         def initialize(stream, delay:, notes: nil, sample_rate: 48000)
           super(stream, notes: notes, sample_rate: sample_rate)
           @delay = delay.respond_to?(:sample) ? delay.get_sampler : delay.to_f

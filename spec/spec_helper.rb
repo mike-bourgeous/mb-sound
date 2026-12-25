@@ -158,6 +158,7 @@ require_relative 'support/no_gnuplot'
 require_relative 'support/recipe_helpers'
 require_relative 'support/patch_helpers'
 require_relative 'support/carry_check'
+require_relative 'support/cable_ways' # (live cables with map nodes, or with containers)
 require_relative 'support/render_budget'
 require_relative 'support/scheduler_delay' # (MB_SOUND_SCHEDULER_DELAY: a late scheduler thread)
 require_relative 'support/multiple_exception_backtrace' # (RSpec's formatters and two after-hook errors)

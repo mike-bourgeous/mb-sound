@@ -81,6 +81,7 @@ module MB
             'GraphNode::RotarySettings' => [%i[speed mix], %i[horn drum]],
             'GraphNode::FrequencyShifter' => [%i[mix], %i[hz]],
             'GraphNode::FreqShiftSettings' => [%i[mix], %i[hz]],
+            'GraphNode::PitchShifter' => [%i[mix], %i[semitones]],
 
             'GraphNode::DynamicsSettings::Compress' => GATE, 'GraphNode::DynamicsSettings::Expand' => GATE, 'GraphNode::DynamicsSettings::NoiseGate' => GATE,
             'GraphNode::DynamicsSettings::Compand' => GATE,
@@ -148,12 +149,23 @@ module MB
             end
 
             # The relevance of inner knob +k+ on a page; of a level on a sum
-            # and an amount of a cable, which no class declares, 1.
+            # and an amount of a cable, which no class declares, 1.  The base of
+            # a cable into a setting (.cable_base?): as that setting, by name.
             def relevance(k)
               d = declaration(k)
               return 1 unless d.respond_to?(:owner) && d.owner
+              return Entries.relevance(Session::Name[k.name].parts.last, :live, nil) if cable_base?(k, d)
 
               relevance_of(d.owner, d.member)
+            end
+
+            # True if inner knob +k+ (of declaration +d+) is the base of a cable
+            # into a setting (`lp4(900, resonance: env.around(0.6, 40.db))`: the
+            # 0.6, :"lead/lp4/resonance"): the setting itself, which the cable
+            # moves.  One into a sum or product has no setting's name
+            # (:"lead/around/base").
+            def cable_base?(k, d = declaration(k))
+              d.respond_to?(:owner) && d.owner == GraphNode::MapNode && d.member == :base && Session::Name[k.name].parts.last != 'base'
             end
 
             # True for inner knob +k+ that gives way to a panel's knobs: a level
@@ -166,6 +178,7 @@ module MB
               return false unless inner?(k)
 
               d = declaration(k)
+              return false if cable_base?(k, d)
               return true unless declared?(k)
 
               d.owner == MB::Sound::Envelope || d.owner == MB::Sound::Tone && d.role == :level

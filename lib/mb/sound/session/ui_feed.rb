@@ -33,19 +33,24 @@ module MB
         end
 
         # Each current player's graph by name (the GraphNodeInput the
-        # Session renders), for the terminal UI's inspector
+        # Session renders), then each bus's and the master's effects (a
+        # Master::ChainGraph), for the terminal UI's inspector
         # (UI::Inspect): read under the players' mutex only, never the
         # render lock, so a poll thread may call it while the render thread
         # renders.  Callers read settings only (Traversable#param_info,
         # #to_ruby), never sample.
         def ui_graphs
-          @mutex.synchronize { @players.values.select(&:current?).to_h { |p| [p.name, p.input] } }
+          @mutex.synchronize {
+            graphs = @players.values.select(&:current?).to_h { |p| [p.name, p.input] }
+            [*@buses.map { |n, b| [n, b.chains.last] }, [ChainSounds::MASTER, @master_chains&.last]].each { |n, c| graphs[n] = c.chain_graph unless c.nil? || c.bypass? }
+            graphs
+          }
         end
 
         # Track +name+'s graph of #ui_graphs, or nil.
         def ui_graph(name)
           @mutex.synchronize { @players.each_value { |p| return p.input if p.name == name && p.current? } }
-          nil
+          chain_name?(name) ? ui_graphs[name] : nil
         end
 
         # The players, buses, and master chains with their CPU time since

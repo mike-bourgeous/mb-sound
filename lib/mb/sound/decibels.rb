@@ -148,6 +148,15 @@ module MB
           v.is_a?(Array) ? 10.0 ** (v[0] / 20.0) : v
         end
 
+        # +value+ as typed where a gain may also be a knob's name or a node:
+        # a bare negative number by .gain_of's rule, all else as it is (for
+        # the word's own checks).
+        def typed_gain(value, name)
+          return value unless value.is_a?(Numeric) && !value.is_a?(Decibels) && value.real? && value.finite? && value < 0
+
+          gain_of(value, name)
+        end
+
         # A dB-valued argument in dB (see above).
         def db_of(value, name, zero: false, above_one: false)
           return checked(value, name).db_value if value.is_a?(Decibels)
@@ -239,7 +248,9 @@ module MB
         def bare(value, name, zero:, above_one:)
           v = checked(value, name).to_f
           if v < 0
-            message = "#{name}: #{value.inspect} is a linear gain, and gains can't be negative; for #{value.inspect} dB write #{value.inspect}.db"
+            # (nobody means half a dB by -0.5: an example, not their number)
+            hint = v > -1 ? 'a level in dB is written like -6.db' : "for #{value.inspect} dB write #{value.inspect}.db"
+            message = "#{name}: #{value.inspect} is a linear gain, and gains can't be negative; #{hint}"
             raise ArgumentError, message unless MB::Sound.live?
 
             warn_once(:live_db, "#{name}: #{value.inspect} is read as #{value.inspect} dB in live mode; write #{value.inspect}.db (bare numbers are linear gains)")

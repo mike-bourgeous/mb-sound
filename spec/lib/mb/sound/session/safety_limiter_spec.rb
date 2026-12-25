@@ -89,4 +89,126 @@ RSpec.describe(MB::Sound::Session::SafetyLimiter, :aggregate_failures) do
   ensure
     MB::Sound::Session.monitor_gain = old
   end
+
+  # Until 2026-12-25 the CUE split wrote what it had mixed before the
+  # limiter: from the first cue, neither MAIN nor the phones was held.
+  describe 'with a cue' do
+    # Everything written in +frames+ frames, in buffers of +size+.
+    def written(s, frames, size: 800)
+      (frames / size).times { s.process_buffer(size) }
+      output.written.transpose.map { |c| SpecBuffers.join(c) }
+    end
+
+    def peaks(chans) = chans.map { |c| c[800..].abs.max }
+
+    # An output of +n+ channels that keeps what is written.
+    def wide(n) = output.class.new(channels: n, sleep: false)
+
+    { split: [2, [0], [1]], ports: [4, [0, 1], [2, 3]] }.each do |mode, (n, main, phones)|
+      context "on #{mode}" do
+        let(:output) { super().class.new(channels: n, sleep: false) }
+
+        it 'holds MAIN and the phones under the ceiling, each by its own limiter' do
+          s = session(safety_limiter: true, cue_output: mode)
+          s.add(220.hz.sine.at(2), name: :a)
+          s.cue_player(:b, 330.hz.sine.at(3), start_time: 0)
+          w = written(s, 8000)
+          expect(peaks(w)).to all(be_between(ceiling - 0.01, ceiling + 1e-6))
+        end
+
+        it 'never turns the room down for a loud cue, nor the phones for a loud room' do
+          s = session(safety_limiter: true, cue_output: mode)
+          s.add(0.5.constant, name: :a)
+          s.cue_player(:b, 4.constant, start_time: 0)
+          w = written(s, 8000)
+          expect(w.values_at(*main).flat_map { |c| c.to_a.uniq }.uniq).to eq([0.5])
+          expect(peaks(w.values_at(*phones))).to all(be_within(1e-6).of(ceiling))
+
+          s.add(4.constant, name: :a, on: :now)
+          s.uncue
+          s.cue_player(:c, 0.25.constant)
+          w = written(s, 48000).map { |c| c[-800..] }
+          expect(w.values_at(*main).map(&:max)).to all(be_within(1e-6).of(ceiling))
+          expect(w.values_at(*phones).map(&:max)).to all(be_within(1e-4).of(0.25))
+        end
+
+        it 'still limits the phones under a master chain, which plays MAIN as it is' do
+          s = session(safety_limiter: true, cue_output: mode)
+          s.master(on: :now, fade: 0) { |mix| mix }
+          s.add(2.constant, name: :a)
+          s.cue_player(:b, 3.constant, start_time: 0)
+          w = written(s, 4000)
+          expect(w.values_at(*main).map { |c| c[-1] }).to all(eq(2.0))
+          expect(peaks(w.values_at(*phones))).to all(be_within(1e-6).of(ceiling))
+        end
+      end
+    end
+
+    it 'limits the phones mix on both channels (:phones), MAIN blended in, after the :phones level' do
+      s = session(safety_limiter: true, cue_output: :phones)
+      s.add([0.9.constant, 0.45.constant], name: :a)
+      s.cue_player(:b, 0.1.constant, start_time: 0)
+      s.turn(:cue_mix, 1.0)
+      s.turn(:phones, 2.0)
+      w = written(s, 8000)
+      expect(w[0][-1]).to be_within(1e-5).of(ceiling)
+      expect(w[1][-1]).to be_within(1e-5).of(ceiling / 2) # one gain for both ears
+    end
+
+    it "doesn't change MAIN's level when the first cue splits the output, and is the same at any buffer size" do
+      results = [800, 128, 50].map { |size|
+        out = wide(2)
+        s = session(safety_limiter: true, output: out)
+        s.add([220.hz.sine.at(2), 330.hz.sine.at(1.2)], name: :a)
+        s.cue_player(:b, 330.hz.saw.at(3), start_time: 1/16r) # (frame 6000)
+        (16000 / size).times { s.process_buffer(size) }
+        out.written.transpose.map { |c| SpecBuffers.join(c) }
+      }
+      alone = wide(2)
+      s = session(safety_limiter: true, output: alone)
+      s.add([220.hz.sine.at(2), 330.hz.sine.at(1.2)], name: :a)
+      20.times { s.process_buffer(800) }
+      l, r = alone.written.transpose.map { |c| SpecBuffers.join(c) }
+
+      expect(results[0][0][0...6000]).to eq(l[0...6000])
+      expect(results[0][0][6000..]).to eq(((l + r) * 0.5)[6000..])
+      results.drop(1).each { |w| expect(w).to eq(results[0].map { |c| c[0...w[0].length] }) }
+    end
+
+    # (the limiter writes each span into the same buffers: a buffer of
+    # several spans once played its last one over the others)
+    it 'is the same at any buffer size where a buffer holds several spans (a tempo ramp), on every mode' do
+      [[2, 2, :split], [2, 2, :phones], [2, 4, :ports], [1, 2, :split]].each do |channels, n, mode|
+        a, b = [3200, 50].map { |size|
+          out = wide(n)
+          s = session(safety_limiter: true, cue_output: mode, output: out, channels: channels)
+          s.add(220.hz.sine.at(0.4), name: :a, start_time: 0)
+          s.cue_player(:b, 330.hz.saw.at(3), start_time: 0)
+          s.change_tempo_map(150, over: 1)
+          (9600 / size).times { s.process_buffer(size) }
+          out.written.transpose.map { |c| SpecBuffers.join(c) }
+        }
+        expect(a).to eq(b), "#{channels} channels on #{mode}"
+        expect(a.last.abs.max).to be_within(1e-3).of(ceiling)
+      end
+    end
+
+    it 'fills an output with more channels than MAIN and the phones with silence' do
+      out = wide(6)
+      s = session(safety_limiter: true, output: out)
+      s.add(0.5.constant, name: :a)
+      s.process_buffer
+      s.cue_player(:b, 0.25.constant)
+      s.process_buffer
+      expect(out.written.map { |w| w.map { |c| c[-1] } }).to eq([[0.5, 0.5, 0, 0, 0, 0], [0.5, 0.5, 0.25, 0.25, 0, 0]])
+    end
+
+    it 'leaves the mix that recordings and taps read alone' do
+      s = session(safety_limiter: true, cue_output: :split)
+      s.add(2.constant, name: :a)
+      s.cue_player(:b, 3.constant, start_time: 0)
+      mix = Array.new(3) { s.process_buffer }.last
+      expect(mix.map { |c| c.to_a.uniq }).to eq([[2.0], [2.0]])
+    end
+  end
 end

@@ -14,8 +14,9 @@ module MB
         # +blank+: true when the track is new and design picked the init
         # voice for it (none given).  +keys+: what happened to the keyboards
         # (Arrangement::Keys::Moved).
-        Opened = Data.define(:track, :instrument, :created, :clip, :played, :knobs, :row, :entry, :blank, :keys) do
-          def initialize(blank: false, keys: [].freeze, **rest)
+        # +effects+: what it is where it isn't a track ("bus :verb").
+        Opened = Data.define(:track, :instrument, :created, :clip, :played, :knobs, :row, :entry, :blank, :keys, :effects) do
+          def initialize(blank: false, keys: [].freeze, effects: nil, **rest)
             super
           end
 
@@ -25,6 +26,7 @@ module MB
               # Linux test of M2/M3, note 12; it said only "(new)")
               if created && blank then "no track #{track.inspect}, so this designs a new init voice"
               elsif instrument then "#{instrument} on track #{track.inspect}#{created ? ' (new)' : ''}"
+              elsif effects then effects
               else "track #{track.inspect}"
               end
             play = if played then "plays #{clip} on MAIN#{entry.respond_to?(:lands) && entry.lands ? " from #{entry.lands}" : ''}"
@@ -32,7 +34,8 @@ module MB
                    else 'playing'
                    end
             k =
-              if knobs.nil? then 'its knobs show once it lands'
+              if effects then "every number in it is a knob (knobs #{track.inspect}, :all)"
+              elsif knobs.nil? then 'its knobs show once it lands'
               elsif knobs.empty? then 'no knobs yet (Enter on a dim · binds a literal)'
               else "knobs #{knobs.first(5).join(' ')}#{knobs.length > 5 ? " ... (#{knobs.length})" : ''}"
               end
@@ -60,17 +63,32 @@ module MB
           # name], or [:none]), for `design off`.
           attr_reader :before
 
-          # Opens track +name+ for design (see DesignMethods#design).
+          # Opens track +name+ for design (see DesignMethods#design), or the
+          # effects of a bus or of :master, which play already and take no
+          # keyboard.
           # +values+ are an instrument (a Library::Entry or a preset's
           # name) and a clip, in either order.  A keyboard follows it
           # (Arrangement::Keys): the one armed first, the one +keys+ names,
           # or none with +keys+ false.  Returns an Opened.
           def open(name = nil, *values, keys: nil)
+            return open_effects(name, values) if Session.current.chain_name?(name || @last)
+
             keyboard = keyboard_for(keys)
             moved = nil
             r = open_track(name, *values) { |t| moved ||= Session.current.arrangement.design_keys(t, keyboard) } or return r
             moved ||= Session.current.arrangement.design_keys(r.track, keyboard)
             moved.empty? ? r : r.with(keys: moved)
+          end
+
+          # #open for the effects of bus +name+ or of the master.
+          private def open_effects(name, values)
+            name ||= @last
+            raise ArgumentError, "design #{name.inspect} takes no instrument or clip: it is #{name == Session::ChainSounds::MASTER ? 'the master' : 'a bus'}, whose effects its own line gives" unless values.empty?
+            session = Session.current
+            unless session.ui_graphs.key?(name)
+              raise ArgumentError, "design #{name.inspect}: #{name.inspect} has no effects yet (#{name == Session::ChainSounds::MASTER ? 'master { |mix| ... }' : "bus(#{name.inspect}) { |sig| ... }"} gives it some)"
+            end
+            opened(session, name, nil, false, nil, false, nil).with(effects: name == Session::ChainSounds::MASTER ? "the master's effects" : "bus #{name.inspect}")
           end
 
           # #open but for the keyboard: the block moves it, called with the
@@ -195,7 +213,7 @@ module MB
               keep_surface_pane
             else UI.off
             end
-            playing = @last ? "; #{@last.inspect} plays on (stop #{@last.inspect})" : ''
+            playing = @last && !Session.current.chain_name?(@last) ? "; #{@last.inspect} plays on (stop #{@last.inspect})" : ''
             "design off: #{kind == :tiles || kind == :band ? "back to ui #{name.inspect}" : 'ui off'}#{playing}#{keys.map { |m| "; #{m}" }.join}"
           end
 

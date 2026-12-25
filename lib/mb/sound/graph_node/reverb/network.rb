@@ -46,7 +46,9 @@ module MB
             [:duck, :plain],
             [:gate, :plain],
             [:threshold, :plain],
+            [:decay_power, :plain], # (see #decay_power=)
           ].freeze
+          DECAY_POWER = PARAMS.index { |n, _| n == :decay_power }
 
           # The delays, gains, and mixing of a reverb network, all in
           # seconds or plain numbers so a new sample rate rebuilds the same
@@ -66,7 +68,8 @@ module MB
           # +:input_gains+ - gain per line for the inputs.
           # +:damping+ - per-line one-pole lowpass coefficients (from
           #              Reverb#damping_coefficients) or nil.
-          Layout = Struct.new(:lines, :diffusion, :taps, :loop_extra, :gains, :normal, :order, :input_gains, :damping, keyword_init: true)
+          # +:damping_jot+ - true if they are Jot's design.
+          Layout = Struct.new(:lines, :diffusion, :taps, :loop_extra, :gains, :normal, :order, :input_gains, :damping, :damping_jot, keyword_init: true)
 
           # Modulation settings for one stage group: +:shape+ (a SHAPES
           # key), per-line rate multipliers and start phases.
@@ -155,10 +158,12 @@ module MB
 
             # (the shift amounts follow PARAMS, as the kernel takes them)
             @param_names = PARAMS.map(&:first) + amount_names(:shift, @shift.amounts) + amount_names(:diffusion_shift, @shift.diffusion_amounts)
+            params = { decay_power: 1.0 }.merge(params)
             @params = PARAMS.map { |name, _| params[name] } + @shift.amounts + @shift.diffusion_amounts
             @samplers = @params.map { |p| p.is_a?(GraphNode) ? p.get_sampler : p }
             @param_values = Array.new(@samplers.length) # (reused by #process)
             @outputs = []
+            @held_decay = nil # (see #hold_decay)
 
             self.sample_rate = sample_rate
           end
@@ -167,6 +172,22 @@ module MB
           def duck=(db)
             @samplers[PARAMS.index { |n, _| n == :duck }] = db
           end
+
+          # Has every line decay +power+ (a number or a node) times as fast as
+          # built, its gain raised to it: 2 halves the reverb time, 1 plays the
+          # gains as built.  With per-line damping the high end keeps its share.
+          def decay_power=(power)
+            @samplers[DECAY_POWER] = power.is_a?(GraphNode) ? power.get_sampler : power
+          end
+
+          # Keeps the lines decaying as in the last block, whatever #decay_power=
+          # gives, until #release_decay.
+          def hold_decay
+            v = @param_values[DECAY_POWER]
+            @held_decay = v.is_a?(Numeric) || v.nil? ? v : v[-1]
+          end
+
+          def release_decay = @held_decay = nil
 
           # Live parameters that are GraphNodes, for graph traversal.
           def sources
@@ -222,6 +243,7 @@ module MB
               order: @layout.order,
               fdn_capacity: loops.zip(taps).map { |l, t| [l, t].max * @max_stretch + fmax + window + 8 },
               damp_coeffs: @layout.damping&.map(&:to_f),
+              damp_jot: !!@layout.damping_jot,
               diff_rate_scale: dmod ? dmod.rate_scales : Array.new(n * stages.length, 1.0),
               diff_phase: dmod ? dmod.phases : Array.new(n * stages.length, 0.0),
               fdn_rate_scale: fmod ? fmod.rate_scales : Array.new(n, 1.0),
@@ -306,6 +328,8 @@ module MB
             while (idx += 1) < PARAMS.length # (no each_with_index: an imemo a call)
               params[idx] = params[idx] * @sample_rate if PARAMS[idx][1] == :seconds && params[idx].is_a?(Numeric)
             end
+
+            params[DECAY_POWER] = @held_decay if @held_decay
 
             if @outputs.empty? || @outputs[0].length != count
               @outputs = Array.new(@layout.lines) { Numo::SFloat.zeros(count) }

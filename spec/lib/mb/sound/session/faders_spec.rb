@@ -154,7 +154,7 @@ RSpec.describe(MB::Sound::Session::Faders) do
       MB::Sound.undo(on: :now)
       session.process_buffer
       expect(MB::Sound.level(:a)).to eq(0.db)
-      expect { MB::Sound.level(:a, -1) }.to raise_error(ArgumentError, /linear gains .* -6.db/)
+      expect { MB::Sound.level(:a, -1) }.to raise_error(ArgumentError, /level: -1 is a linear gain.*write -1\.db/)
     end
   end
 

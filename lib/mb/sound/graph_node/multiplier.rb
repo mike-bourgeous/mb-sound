@@ -12,6 +12,7 @@ module MB
         include BufferHelper
         include SampleRateHelper
         include ArithmeticNodeHelper
+        include WiredInputs
         node_traits memory: :none
 
         # The constant value by which the output will be multiplied.
@@ -210,14 +211,23 @@ module MB
           @multmap.map { |m, samplers| [m, samplers.length] }
         end
 
+        # See WiredInputs.
+        def wired_inputs = @multiplicands.keys
+
+        private def put_input(index, node)
+          old, orig = @multiplicands.to_a[index]
+          @multmap[orig].delete(old)
+          @multmap.delete(orig) if @multmap[orig].empty?
+          (@multmap[node] ||= Set.new) << node
+          @multiplicands = WiredInputs.with_key(@multiplicands, index, node).tap { |h| h[node] = node }
+        end
+
         # See GraphNode#sources
         def sources
-          {
-            constant: @constant,
-            **@multiplicands.keys.map.with_index { |src, idx|
-              [:"input_#{idx + 1}", src]
-            }.to_h
-          }
+          s = { constant: @constant }
+          i = 0
+          @multiplicands.each_key { |src| s[Traversable.port(:input, i += 1)] = src }
+          s
         end
 
         # Plan layer (see MB::Sound::Plan): the constant times each input, in

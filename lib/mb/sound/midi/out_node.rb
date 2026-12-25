@@ -288,7 +288,7 @@ module MB
             k = b[2]
             if k.nil?
               next unless look
-              k = b[2] = session.heard_view { session.knob_named(b[0]) } or next
+              k = b[2] = session.heard_view { session.knob_called(b[0]) } or next
             end
             v = k.read(frame, count)
             at = 0

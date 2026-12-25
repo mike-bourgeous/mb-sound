@@ -40,6 +40,7 @@ module MB
         include MasteringMethods
         include ModulationMethods
         include FreqShiftMethods
+        include PitchShiftMethods
         include TremoloMethods
         include SlotMethods
         include SignalEventMethods
@@ -124,7 +125,9 @@ module MB
         def sources
           return @names.zip(@outputs).to_h if @names
 
-          @outputs.each_with_index.map { |n, idx| [:"channel_#{idx + 1}", n] }.to_h
+          s = {}
+          @outputs.each_with_index { |n, idx| s[Traversable.port(:channel, idx + 1)] = n }
+          s
         end
 
         def sample_rate
