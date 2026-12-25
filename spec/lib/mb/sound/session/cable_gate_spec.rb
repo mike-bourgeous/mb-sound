@@ -144,6 +144,32 @@ RSpec.describe(MB::Sound::GraphNode::Knob::Gate, :aggregate_failures) do
       end
     end
 
+    # (a tone's frequency kept the first cable for good and refused the next, and
+    # a filter bank's band never got one)
+    it 'comes and goes as often as it is typed on a tone\'s frequency and a filter bank\'s band' do
+      {
+        'saw/frequency' => [->(v) { 110.hz.saw * v.amp_env(0.001, 0.01, 1, 0.1) }, 0.2],
+        'filter_bank/band[0]/frequency' => [->(v) { v.hz.saw.filter_bank([400, 1200], width: 0.3) * v.amp_env(0.001, 0.01, 1, 0.1) }, 1.oct],
+      }.each do |setting, (voice, amount)|
+        moved = [true, false].map { |wired|
+          s = session(128)
+          run(s) { track(:x, seq(MB::Sound::C3).n1.loop) { |c| c.synth(voices: 1) { |v| voice.(v) } }; bg :x }
+          play(s, 9600)
+          before = SettingStates.path_at_rest(s, setting)
+          out = Array.new(3) {
+            path = run(s) { wire(:"x/#{setting}", :velocity, amount) } if wired
+            heard = play(s, 9600)
+            run(s) { unwire(path) } if wired
+            play(s, 24_000)
+            heard
+          }
+          expect(SettingStates.path_at_rest(s, setting)).to eq(before), setting
+          out
+        }
+        expect(moved[0].zip(moved[1]).map { |a, b| (a - b).abs.max }).to all(be > 0.01), setting
+      end
+    end
+
     it 'leaves nothing at work in the voices an older line built' do
       s = session(128)
       line = ->(note) { run(s) { track(:x, seq(note).n1.loop, &GATED_LEAD) } }

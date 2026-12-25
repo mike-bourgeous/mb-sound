@@ -48,6 +48,14 @@ RSpec.shared_examples 'every setting in every state' do |family, part|
               expect(alive).to be(true), "#{how}: the player stopped"
               steps.keys.zip(parts) { |step, x| expect(x.isfinite.all?).to be(true), "#{how}, #{step}: not finite" }
             end
+            unless over || k.spec.choices?
+              was, now = SettingStates.note_cable_paths(code, path)
+              if (_, why = SettingStates::NOTE_CABLE_LEAVES.find { |name, _| name.match?(path) })
+                expect(was.nil? || now != was).to be(true), "#{path}: a notes' cable leaves nothing now; take it out of NOTE_CABLE_LEAVES (#{why})"
+              else
+                expect(now).to eq(was), "#{path}: once a cable of the notes' is off its path is #{now}, not #{was}"
+              end
+            end
             parts = steps.keys.zip(runs[0][0]).to_h
             steps.keys.each_with_index do |step, i|
               # (an open bug, knobs or not: inside .oversample, the first note a

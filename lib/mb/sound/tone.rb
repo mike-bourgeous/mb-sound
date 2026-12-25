@@ -2609,11 +2609,14 @@ module MB
 
       # The frequency the code fixed (a number, or the knob it reads), or
       # nil: a note's pitch, a modulated or tempo frequency, one at or below
-      # 0, and noise, whose rate can't be heard.
+      # 0, and noise, whose rate can't be heard.  With a live cable of the notes'
+      # on that knob, the cable's map node, which is taken out there again.
       def fixed_frequency
         return nil if noise_only?
         return (@frequency if @frequency > 0) if @frequency.is_a?(Numeric)
-        @frequency if GraphNode::Declared.knob_of(@frequency)
+        return @frequency if GraphNode::Declared.knob_of(@frequency)
+        n = @frequency.respond_to?(:sample) ? GraphNode.climb_tee_tree(@frequency) : nil
+        n if n.is_a?(GraphNode::MapNode) && n.live_cable
       end
 
       # The node of the note's pitch this tone plays (Notes::Frequency), or
