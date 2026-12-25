@@ -1673,28 +1673,15 @@ module MB
           @resting = state[:resting].dup if state[:resting]
           state[:tracks].filter_map { |n, was|
             tr = @tracks[n] or next
-            # (a plain sound has nothing a launch changes but its clip)
-            unless only.equal?(Track::UNDONE) || (tr.patch? && was.patch?)
-              tr.clip = was.clip
-              next
-            end
+            # (a launch makes no plain sound of a patch, nor the other way: a line did)
+            next if !only.equal?(Track::UNDONE) && tr.patch? != was.patch?
             had = [tr.graph, tr.ahead]
-            tr.put_back(was, only)
+            tr.put_back(was, only.equal?(Track::UNDONE) || was.patch? ? only : [:clip])
             tr if tr.graph && !(tr.graph.equal?(had[0]) && tr.ahead == had[1])
           }
         }
         # (one graph typed again with another lead: its clips have the last one's)
         moved.each { |tr| @session.timeline_nodes_in(tr.graph).grep(MIDI::ClipSource).each { |s| s.ahead = tr.ahead } }
-      end
-
-      # The graphs of the tracks in +states+ (#undo_state) that no track has
-      # any more: those that lines typed over plain sounds replaced
-      # (Session::Undo#prune_steps).
-      def replaced_graphs(states)
-        now = @mutex.synchronize { @tracks.each_value.filter_map(&:graph) }.to_h { |g| [g, true] }.compare_by_identity
-        states.each_with_object({}.compare_by_identity) { |st, all|
-          st[:tracks].each_value { |tr| all[tr.graph] = true if tr.graph && !now.key?(tr.graph) }
-        }.keys
       end
 
       # True if a track's line made the difference between +before+ and

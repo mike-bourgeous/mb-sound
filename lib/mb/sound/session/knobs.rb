@@ -1253,9 +1253,27 @@ module MB
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
         # block with the knob, its landing frame, and the landing position.
         def knob_change(k, time, data, follows: nil, &apply)
+          undone_first(k, time)
           # (the knob it has where it lands: #landing_knob)
           change(:turn, k.name, time, data: data, follows: follows, knob: k) { |t|
             apply.call(@landing_change&.knob || k, @landing_frame || @frame, t)
+          }
+        end
+
+        # Lands the undos of fader +k+ (a level or pan) that wait for a later
+        # bar, with the sound they bring back, before a turn of it at +time+
+        # (now when nil): a bar later they would land over the hand.
+        def undone_first(k, time)
+          nm = Name[k.name]
+          return unless nm.level? || nm.pan?
+
+          @render_lock.synchronize {
+            at = [time&.to_r || @transport.position, @transport.position].max
+            @changes.select { |c| c.kind == :restore && c.knob.equal?(k) && c.time > at }.each do |c|
+              @changes.delete(c)
+              c.time = at
+              queue_change(c)
+            end
           }
         end
 
@@ -1652,40 +1670,18 @@ module MB
           knob_change?(c) ? KnobSubject.new(c.subject, c.knob) : nil
         end
 
-        # Lands undo +seq+ of fader +k+ (a level or pan), which waited for its
-        # bar with the sound it brings back.  +asked+ is what the fader held as
-        # it was asked for: one a hand has moved since stays there, and undo of
-        # that turn goes back to +state+ (#restore_knob_change).
-        def restore_strip(k, state, seq, asked)
-          return restore_knob(k.name, state, k) if k.state_at(@landing_frame || @frame) == asked
-          @hands_kept[k] = [seq, asked, state]
-        end
-
-        # What fader +k+ goes back to before its turn +original+: not what an
-        # undo that turn was made over had already taken back.
-        def before_turn(k, original)
-          state = original.before
-          seq, asked, undone = @hands_kept[k]
-          seq && original.kind == :turn && original.seq > seq && state && [state.mode, state.value] == asked ? undone : state
-        end
-
         # Puts the knob back to before +original+ at +time+, or later, with an
         # undo of the knob still waiting to land: undo of a line that ran the instrument again and
         # then of the turn before it, inside one bar, put the turn back last
         # (review 4 of knobs-exact-route-1).
         def restore_knob_change(subject, original, time)
+          state = original.before
           k = subject.knob || knob_named(subject.name)
-          state = before_turn(k, original)
           (row = send_named(subject.name)) && unkeep_send(row.from, row.to)
           waiting = k && landing_turn(k, undo: true)&.[](1)
           time = waiting if waiting && (time.nil? || time < waiting)
           spec = state&.spec if original.sound&.spec
-          nm = k && Name[k.name]
-          asked = k.state_at(@frame) if nm && (nm.level? || nm.pan?)
-          c = nil
-          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t|
-            asked && c ? restore_strip(k, state, c.seq, asked) : restore_knob(subject.name, state, k, spec)
-          }
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq, knob: k) { |_t| restore_knob(subject.name, state, k, spec) }
           c.sound = SoundEdits::Landing.new(knob: k, value: state.mode == :follow ? nil : state.value, spec: spec) if c.is_a?(Changes::Change) && k && state
           c
         end
