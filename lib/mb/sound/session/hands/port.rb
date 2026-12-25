@@ -43,7 +43,7 @@ module MB
             @offset = 0r # (source time less the chain's)
             @seen = @hands.span_id
             @up_at = nil # (when the last of them was let go)
-            @down = {} # ({ [channel, note] => true }: the keys' notes sounding here)
+            @down = {} # ({ [channel, note] => [session frame it went down on, velocity] }: the keys' notes sounding here)
             @clip = nil # ({ key => count }: the clip's notes sounding, while this isn't #idle?)
             @kept_out = {} # ({ key => count }: clip notes that a hand or a hold ended or kept out, whose note-offs are dropped)
             @joined = {} # (the keys both have played, until both let go)
@@ -111,6 +111,28 @@ module MB
             @own[1].seen! if @chain.equal?(@own)
             open_reserves(nil) if open
           end
+
+          # The +events+ of the source's clip before a rebuild landed at stream
+          # time +time+ (ClipSource#past), with the keys that are down, which
+          # began before them; +sounding+ is what sounds of the clip.
+          def past(events, sounding, time)
+            @joined.clear
+            @kept_out.clear
+            silent = @clip_held || (@mode == :hands && !@down.empty?)
+            @kept_out.update(sounding) if silent
+            # (nil while there is nothing to keep apart, as #merge has it)
+            @clip = @down.empty? && !@clip_held ? nil : (silent ? {} : sounding.dup)
+            now = @hands.player_frame
+            down = @down.map { |(ch, n), (frame, velocity)|
+              ago = frame && now ? Rational(now - frame, @hands.sample_rate.to_i) : KEYS_BEFORE
+              MIDI::Event.note_on(n, velocity, channel: ch, time: time - MB::M.max(ago, 0))
+            }
+            (down + (silent ? [] : events)).sort_by.with_index { |e, i| [e.time, i] }
+          end
+
+          # Seconds before the landing that #past has a key begin whose time isn't
+          # known: longer than any echo of it.
+          KEYS_BEFORE = 60
 
           # The source's graph starts again: keys down before end, and it hears
           # those from here on.
@@ -251,7 +273,7 @@ module MB
               (@joined.key?(k) ? 1 : n).times { out << MIDI::Event.note_off(k[1], channel: k[0], time: e.time) } unless @mode == :out
               @joined[k] = true
             end
-            @down[k] = true
+            @down[k] = [@base_frame && (@base_frame + (e.time - @base_time) * @hands.sample_rate.to_i), e.velocity]
             out << e
           end
 

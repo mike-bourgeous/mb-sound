@@ -28,7 +28,7 @@ module MB
           @seen_generation = parent.generation
           # Set when asked for (here so every transform has one instance variable
           # layout; see GraphNode::IvarPreset)
-          @chased = @mapped_chase = @feedback_sources = @graph_node_name = nil
+          @chased = @mapped_chase = @feedback_sources = @graph_node_name = @past = @late = nil
         end
 
         # The parent's generation (content jumps happen at the root source).
@@ -172,14 +172,64 @@ module MB
           nil
         end
 
+        # Plays this transform, silently, through what its input sent before
+        # stream time +time+ (Source#past: +seconds+ of it), for a graph that
+        # goes on for one whose notes this transform never saw
+        # (Stream#take_over): it knows the notes in progress then, and has what
+        # comes of them still to send.  Returns what it sent, to be heard by
+        # none.  Once: later calls give the same.
+        def past(time, seconds)
+          @past ||= begin
+            seen = past_input(time, seconds)
+            out = seen.empty? ? [] : past_output(seen, time)
+            @seen_generation = generation
+            out
+          end
+        end
+
+        # Reads on where +old+, which read the same stream, has got to: a graph
+        # built while live keys play starts where the stream's slowest reader is,
+        # and heard them that much late.
+        def read_with(old)
+          late = old.input_cursor - input_cursor
+          @late = late if late > 0
+        end
+
+        # The stream time of the input this has read up to.
+        def input_cursor = @input.cursor + (@late && @input.cursor == @position ? @late : 0)
+
+        # How long after a note this transform may still send something of it
+        # (seconds).
+        def past_seconds
+          0
+        end
+
         private
+
+        # What the input sent before +time+ (see #past).
+        def past_input(time, seconds)
+          return @parent.past(time, seconds) unless @late
+          @parent.past(time + @late, seconds).map { |e| e.at(e.time - @late) }
+        end
+
+        def past_output(events, time)
+          process(events, events.first.time, time).select { |e| e.time < time }
+        end
+
+        # The input's events in [from, to), but for those that take over notes
+        # for others who read it (#past had them).
+        def input_events(from, to)
+          events = @late ? @input.events(from + @late, to + @late).map { |e| e.at(e.time - @late) } : @input.events(from, to)
+          handed = @parent.handed or return events
+          events.reject { |e| handed.any? { |h| h.equal?(e) } }
+        end
 
         def balance_notes?
           false
         end
 
         def read_events(from, to)
-          events = @input.events(from, to)
+          events = input_events(from, to)
 
           # Nothing to transform (every #process is a function of its
           # events): a shared frozen empty Array instead of new ones
