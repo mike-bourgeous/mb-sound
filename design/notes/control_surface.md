@@ -265,6 +265,8 @@ Layout picks he has not answered (built as the persona recommended; `layout-deci
 - Scenes beyond seven: SHIFT + upper N follows the bank (alternatives: always scenes 1-7; the flow's next section there).
 - Homes for undo (SHIFT + focus keys), PLAY on user bottom-left, SHIFT on the fourth user key, DIM on lower row 8, tempo on SHIFT + encoder 8, tap on SHIFT + push 8: the persona's.
 
+First touches that still move other settings, all in how the inspector gathers rows (`Gatherer`): a drone's oscillators alike are one row until a phase is touched, and the shown one's amounts leave; a crusher's left-out dither is two knobs once touched; an effect's delay whose numbers are all knobs counts as effect internals and its left-out ones lose their row.  A keyboard's slider can't make a first touch.  Brought back when entries carry the knob their first touch makes.
+
 Built choices waiting on him (REVIEW.md, Control surface):
 
 - `Model::HELD` 1.5 s (alternatives 1.0 s, 2.0 s).

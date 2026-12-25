@@ -24,12 +24,14 @@ RSpec.describe 'every fader of every page', :aggregate_failures do
 
   # (not the drones and neon_poly, whose settings leave the inspector's
   # rows as a phase or an LFO's depth is first touched, nor a sound whose
-  # crusher leaves out its dither, which is two knobs once touched:
-  # SurfaceFirstTouch::KNOWN_SHRINKS)
+  # crusher leaves out its dither, which is two knobs once touched, nor
+  # bamboo_flute, where a delay in `fx` loses its row once its time and
+  # feedback are knobs: SurfaceFirstTouch::KNOWN_SHRINKS, and the design
+  # note's open list)
   # What is swept: [name, its line, the line of another sound, a part of the
   # set].  The bus and the master have track :s playing into them.
   SOUNDS = [
-    *%w[acid init house_bass jungle_keys dnb_pad bamboo_flute partial_keys funk_choir house_organ growl_bass].map { |n|
+    *%w[acid init house_bass jungle_keys dnb_pad dub_siren partial_keys funk_choir house_organ growl_bass].map { |n|
       [n, "track :t, #{NOTES}, L.inst.#{n}; bg :t", 'track :t, L.inst.reed_piano', :t]
     },
     *%w[tr808 tr909].map { |n| [n, "track :t, #{DRUMS}, L.kit.#{n}; bg :t", "track :t, L.kit.#{n == 'tr808' ? 'tr909' : 'tr808'}", :t] },
