@@ -2294,10 +2294,11 @@ module MB
       # from where it is up to full over +fade+ bars (the resume's fade-in;
       # the declick when nil), on the resume's landing sample.  Its graph
       # never stopped, so clips play on in phase and nothing restarts.
-      # Returns the player, or nil if none is fading.  Called with @mutex
-      # held.
-      private def revive_fading(name, fade)
+      # Returns the player, or nil if none is fading (or, with +input+, an
+      # undo's, none that plays that graph).  Called with @mutex held.
+      private def revive_fading(name, fade, input: nil)
         p = fading_player(name) or return nil
+        return nil if input && !p.input.equal?(input)
         p.stop_at = nil
         p.fade_out = nil
         p.keep = false
