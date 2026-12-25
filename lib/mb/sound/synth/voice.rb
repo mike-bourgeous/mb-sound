@@ -48,6 +48,10 @@ module MB
         # later.
         attr_accessor :made
 
+        # True once another plays in its place (its values were spread over
+        # another count): it only rings out.
+        attr_accessor :retired
+
         # Its level and whether it is quiet, as last measured
         # (Synth#measure_lane), where its stream was then (exact lanes), and
         # each channel's range over the grid cell so far (+cell_fresh+: none).

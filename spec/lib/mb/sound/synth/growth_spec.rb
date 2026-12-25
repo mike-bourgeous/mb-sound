@@ -177,6 +177,18 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     expect(synth(s).instance_variable_get(:@built_branches).length).to eq(2)
   end
 
+  it 'lets the voices another count spread its values over go while the count goes on moving' do
+    s = playing('v.hz.saw.lp4(per_voice(500.0..3000.0)) * v.amp_env(0.01, 0.1, 0.5, 0.05)', voices: 4, clip: 'seq([C3, E3, G3]).n8.loop')
+    most = 0
+    24.times do |i|
+      play(s, 40, { 0 => i.odd? ? hand.(4 + i % 5) : turn.(4 + i % 5) })
+      most = [most, synth(s).voice_list.length].max
+    end
+    expect(most).to be <= 24
+    play(s, 200)
+    expect(synth(s).voice_list.none?(&:retired)).to be(true)
+  end
+
   it 'moves the tempo lengths of new voices with the tempo' do
     s = playing('v.hz.saw * v.amp_env(0.01, 1.n4, 0.2, 0.2)', voices: 4)
     play(s, 40, { 10 => turn.(9), 20 => 'bpm 90' })

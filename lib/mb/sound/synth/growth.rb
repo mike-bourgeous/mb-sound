@@ -48,6 +48,9 @@ module MB
         # Seconds the count rests before voices past it go.
         LEAVE = 2
 
+        # Seconds between looks at the voices that only ring out.
+        LOOK = 0.05
+
         # How many go in one block: letting go of 24 took 5 to 10 ms of it.
         LEAVE_AT_ONCE = 4
 
@@ -170,7 +173,7 @@ module MB
                   raise ArgumentError, "voice #{odd.index + 1} has #{odd.outputs.length} channels, the others #{@channels}"
                 end
                 @home&.adopt_voices(self, list)
-                @built_branches = [*@built_branches, made].freeze
+                @coming_made = made
                 peers = prepare_voices(list)
                 nodes = list.flat_map(&:graph).uniq(&:__id__).reject { |n| @voice_list.any? { |v| v.node_ids.key?(n.__id__) } }
                 notes = nodes.grep(Notes::Node)
@@ -180,8 +183,7 @@ module MB
           }
           Batch.new(target: target, fresh: fresh, parking: parking, notes: notes, timeline: timeline, made: made, peers: peers, cables: cables_now, serial: @joins)
         rescue StandardError => e
-          drop_made(made)
-          @coming = nil
+          @coming = @coming_made = nil
           e
         end
 
@@ -190,7 +192,8 @@ module MB
         def building(&block) = GraphNode::Recipe.unlisted { @home ? @home.building_voices(&block) : yield }
 
         # The live cables that a voice built now has: a Batch that has others is
-        # built again (as one is that another has joined since: +serial+).
+        # built again (as one is that another has joined since: +serial+; or
+        # where voices it counted on have left).
         def cables_now = @home&.cables_on(self)
 
         # Idle skipping and plans for the new voices +list+, as #prepare_lanes
@@ -236,6 +239,7 @@ module MB
             @moved_at = @time_frames
             limit_voices(count) if count < voices # (at once, whatever is still to come)
           end
+          let_retired_go if @retired
           return let_voices_go if count.nil?
 
           if (batch = @batch)
@@ -292,7 +296,7 @@ module MB
         # Takes in what #build_aside built.
         def take_built(batch)
           return refused(batch) if batch.is_a?(StandardError)
-          return join_batch(batch) if batch.cables == cables_now && batch.serial == @joins
+          return join_batch(batch) if batch.cables == cables_now && batch.serial == @joins && (0...batch.target).all? { |i| batch.fresh.key?(i) || @voice_list[i] }
 
           drop_batch(batch) # (a cable landed or left meanwhile: once more, with it)
         end
@@ -322,18 +326,19 @@ module MB
             v.run.reset(@skip_position)
             v.made = batch.made
           }
+          past.each { |v| v.retired = true if v.index < batch.target }
+          @retired = past.any?(&:retired)
+          @built_branches = [*@built_branches, batch.made].freeze
           @allocator.arrange((list + past).map(&:lane), fresh.map(&:lane))
           single = @voice_list.length == 1 ? @voice_list[0] : nil
           have(list + past)
           let_go(gone) unless gone.empty?
           batch.peers.clear
-          @coming = nil
+          @coming = @coming_made = nil
           # (what a lone voice read by itself, a controller or an LFO, it shares now)
           single && resettle(single)
           start_timeline(batch.timeline)
           @joins += 1
-          # (others play in the place of these, which only ring out)
-          @left_at = @time_frames - LEAVE * @sample_rate if @voice_list.length > batch.target
         end
 
         # The voices are +list+ from here on.
@@ -395,12 +400,29 @@ module MB
           # (the rest at the next block, or once they may be over)
           return @left_at = @time_frames - (LEAVE - 0.5) * @sample_rate if gone.empty?
 
-          stay = @voice_list - (gone = gone.first(LEAVE_AT_ONCE))
+          leave(gone.first(LEAVE_AT_ONCE))
+        end
+
+        # Those that only ring out go as soon as they are quiet, whatever else is
+        # being built: a fader that kept moving left 69 of them for a count of
+        # 4, and the longer a block took, the longer the next voices did.
+        def let_retired_go
+          return if @time_frames < (@look_at || 0)
+
+          list = @voice_list.select(&:retired)
+          gone = list.select { |v| over?(v) }
+          # (more at the next block while some are quiet)
+          @look_at = @time_frames + LOOK * @sample_rate if gone.length <= LEAVE_AT_ONCE
+          @retired = list.length > MB::M.min(gone.length, LEAVE_AT_ONCE)
+          leave(gone.first(LEAVE_AT_ONCE)) unless gone.empty?
+        end
+
+        def leave(gone)
+          stay = @voice_list - gone
           catch_up_sleepers
           @allocator.arrange(stay.map(&:lane))
           have(stay)
           let_go(gone)
-          @joins += 1
         end
 
         # True if nothing of +voice+, which gets no more notes, sounds.
@@ -425,7 +447,7 @@ module MB
           shared = gone.flat_map { |v| v.followers.to_a }.select { |n| @voice_list.any? { |v| v.node_ids.key?(n.__id__) } }
           @voice_list[0].followers = [*@voice_list[0].followers, *shared].uniq(&:__id__) unless shared.empty?
           first, *more = @built_branches
-          @built_branches = [first, *more.select { |m| @voice_list.any? { |v| v.made.equal?(m) } || @coming }].freeze unless more.empty?
+          @built_branches = [first, *more.select { |m| @voice_list.any? { |v| v.made.equal?(m) } }].freeze unless more.empty?
           @home&.forget_lanes(gone.map(&:lane))
           return unless @timeline_list
 
@@ -440,11 +462,7 @@ module MB
           @coming = nil if @coming&.first.equal?(fresh.first)
           @home&.forget_lanes(fresh.map(&:lane))
           batch.parking.branches.each(&:destroy)
-          drop_made(batch.made)
-        end
-
-        def drop_made(made)
-          @built_branches = @built_branches.reject { |m| m.equal?(made) }.freeze
+          @coming_made = nil if @coming_made.equal?(batch.made)
         end
       end
     end

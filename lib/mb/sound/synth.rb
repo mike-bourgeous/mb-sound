@@ -324,7 +324,8 @@ module MB
         @building = Mutex.new # (one Batch at a time: #build_batch)
         @build_id = 0         # (the newest Batch asked for)
         @unused = Queue.new   # (Batches another took the place of: #drop_batch)
-        @coming = nil # (the voices being built)
+        @coming = @coming_made = nil # (the voices being built, and their Tee branches)
+        @retired = false # (voices others play in place of: Growth#join_batch)
         @holding = false # (true once a voice is a container: #voice)
         @skipping_ready = false # (#setup_idle_skipping has run)
         @rewires = nil # (#rewire_lane)
@@ -1406,7 +1407,7 @@ module MB
       # outside the synth count as readers (they may belong to a graph that
       # starts later).
       def unread_branch?(b)
-        @built_branches.any? { |made| made[b] } && @voice_list.none? { |voice| voice.node_ids&.key?(b.__id__) }
+        (@built_branches.any? { |made| made[b] } || @coming_made&.key?(b)) && @voice_list.none? { |voice| voice.node_ids&.key?(b.__id__) }
       end
 
       # True if every node of lane graph +graph+ (MIDI streams aren't graph
@@ -1678,7 +1679,7 @@ module MB
       # another lane).
       def sample_lanes(count)
         prepare_lanes(early: true) unless @prepared # (read while its patch builds)
-        follow_count if @wanted || @left_at || !@unused.empty?
+        follow_count if @wanted || @left_at || @retired || !@unused.empty?
         @rendered_clock = MB::U.clock_now
         data = sample_lanes_whole(count)
         tap = @output_tap
