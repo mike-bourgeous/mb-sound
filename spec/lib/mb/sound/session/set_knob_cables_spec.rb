@@ -48,7 +48,7 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
     go(s, 250)
     run(s) { wire :cut, :velocity, 1.oct; wire :cut, cc(74), 1.oct; wire :cut, 3.hz.lfo, 0.5.oct }
     go(s)
-    lanes = -> { s.knob_named(:cut).cables.first.lanes.map { |l| l.synth.__id__ }.uniq.length }
+    lanes = -> { s.knob_named(:cut).cables.first.places.map { |l| l.synth.__id__ }.uniq.length }
     before = lanes.()
     run(s, &voices(:e) { |_| MB::Sound.knob(:cut) })
     run(s) { bg :e }
@@ -94,7 +94,7 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
       }
     end
 
-    def lanes(s, name) = s.knob_named(name).cables.map { |c| [c.name, c.lanes.length] }
+    def lanes(s, name) = s.knob_named(name).cables.map { |c| [c.name, c.places.length] }
 
     it 'has its per-note cable after a load and after its line is typed again' do
       s = session
@@ -114,7 +114,7 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
       expect(lanes(o, name)).to match([[:velocity, be > 0]])
       run(s, &dubbed(:keys, level: 0.5))
       go(s, 250)
-      expect(s.knob_named(:'dub/cut').cables.first.lanes.map { |l| l.synth.__id__ }.uniq.length).to be >= 1
+      expect(s.knob_named(:'dub/cut').cables.first.places.map { |l| l.synth.__id__ }.uniq.length).to be >= 1
       expect(lanes(s, :'dub/cut')).to match([[:velocity, be > 0]])
     end
 
@@ -226,7 +226,7 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
       run(s) { undo }
       go(s, 250)
       playing = s.send(:held_synths, kept: false).keys
-      wired = s.knob_named(:cut).cables.first.lanes.map(&:synth)
+      wired = s.knob_named(:cut).cables.first.places.map(&:synth)
       expect(playing).not_to be_empty
       expect(playing.all? { |y| wired.any? { |w| w.equal?(y) } }).to be(true)
     end
@@ -281,7 +281,7 @@ RSpec.describe('cables on set and rack knobs', :aggregate_failures) do
     expect(cables(s, :cut)).to eq([])
     run(s) { wire :cut, :velocity, 1.oct }
     go(s)
-    synths = -> { s.knob_named(:cut).cables.first.lanes.map { |l| l.synth.__id__ }.uniq.length }
+    synths = -> { s.knob_named(:cut).cables.first.places.map { |l| l.synth.__id__ }.uniq.length }
     counts = Array.new(16) { |i|
       run(s) { track(:c, seq(MB::Sound::C3).n8.loop) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(knob(:cut)) * v.amp_env } * (0.5 + i * 0.01) } }
       go(s, 130)

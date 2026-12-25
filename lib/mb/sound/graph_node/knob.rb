@@ -411,6 +411,7 @@ module MB
             @home_knob = nil # (@home's own copy of the knob, once read there)
             @clock = nil
             @ahead = 0 # (#frame_after)
+            @reads_ahead = false # (#read_ahead!)
           end
 
           # The voice this reader is in (Session::Container::Voice), whose own
@@ -476,8 +477,29 @@ module MB
             self
           end
 
+          # How many frames of +knob+ (the knob read, or a voice's copy of it)
+          # +count+ samples read.
+          def knob_frames(count, knob = @knob) = @rate ? [(count * knob.sample_rate / @rate).round, 1].max : count
+
+          # A plan read the knob for this reader (it held) up to frame +frame+,
+          # further than the block at the Session's frame +clock+ went: from
+          # here on the reader is asked itself, every block, and keeps count
+          # (Plan::Region#watch_pace).
+          def read_ahead!(clock, frame)
+            @reads_ahead = true
+            return if @home_knob || @clock == clock # (it counts the voice's frames, or was asked in that block)
+
+            @clock = clock
+            @frame = frame
+          end
+
+          def reads_ahead? = @reads_ahead
+
+          # Itself (GraphNode::FromHeld has several).
+          def knob_readers = [self]
+
           private def sample_at_rate(count)
-            n = [(count * (voice_knob || @knob).sample_rate / @rate).round, 1].max
+            n = knob_frames(count, voice_knob || @knob)
             v = read_knob(next_frame_for(n), n)
             unless v.is_a?(Numo::NArray)
               @held = v.to_f
@@ -585,7 +607,7 @@ module MB
           # The knob's (see Knob#plan_param_state), or this reader's own copy of
           # it (#by_name!).
           def plan_param_state
-            return nil if @home && @knob.in_voices? && !@by_name # (the voice's copy: asked in Ruby)
+            return nil if @reads_ahead || (@home && @knob.in_voices? && !@by_name) # (the voice's copy: asked in Ruby)
             @by_name ? @by_name.state : @knob.plan_param_state
           end
 
@@ -922,6 +944,7 @@ module MB
           # (set as cables come, a controller is learned, the first mix is
           # rendered: named here so every knob has one shape)
           @cables_wired = 0 # (Cable#wired of the last)
+          @leaving = nil # (cables taken out that still fade: #let_go)
           @waiting_cables = nil
           @in_voices = false # (#in_voices?)
           @follows = nil
@@ -1259,6 +1282,7 @@ module MB
           return if resting?
 
           poll_follows(frame) if @follows
+          turn_gates if @broadcast
           out = read(frame, count)
           if out.is_a?(Numo::NArray) || @follows
             # (a reader following a member cable's map node until it fuses
@@ -1396,6 +1420,12 @@ module MB
             @state_mirrors = nil if @state_mirrors.empty?
           }
           self
+        end
+
+        # Has the gates of cables that came on or went off follow, gliding if
+        # someone hears this knob.
+        private def turn_gates
+          @broadcast.each { |c| c.turn_gate(@session.nil? || @session.knob_heard?(self)) if c.turning? }
         end
 
         private def poll_follows(frame)
@@ -1548,6 +1578,12 @@ module MB
           src = GraphNode.climb_tee_tree(seg.source)
           src = src.knob if src.is_a?(Reader)
           [src, seg.map]
+        end
+
+        # The knobs that what it follows reads (`knob(:m) * 2`: :m), or [].
+        def followed_knobs
+          seg = @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
+          seg.is_a?(Follow) ? seg.knobs.to_a : []
         end
 
         # The value the knob holds once the changes landing on its next
@@ -1926,6 +1962,7 @@ module MB
             @picked_up = false unless seg.is_a?(Move)
             wake
           }
+          order_changed if seg.is_a?(Follow)
           self
         end
 
@@ -2040,7 +2077,14 @@ module MB
           end
           seg.from ||= @value if seg.is_a?(Ramp)
           @value = seg.value if seg.is_a?(Hold)
+          order_changed if seg.is_a?(Follow) || @segment.is_a?(Follow)
           @segment = seg
+        end
+
+        # A follow came or went: the knob may wait for a track now, or no
+        # longer (Session::WireOrder).
+        def order_changed
+          Session::Container::Run.wires_changed! if Session::Container::Run.enabled
         end
 
         # A ramp's values for +n+ frames from frame +f+: the value on frame

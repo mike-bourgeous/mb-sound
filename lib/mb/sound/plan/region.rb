@@ -95,6 +95,7 @@ module MB
           @input_ops = nil
           @replay_views = nil # (see #replay_unfused)
           @param_ops = nil
+          @pace = @pace_clock = @pace_read = nil # (see #watch_pace)
           @folds = nil
           @inputs = nil
           @params = nil
@@ -236,6 +237,7 @@ module MB
           # value is read in C each block, no Ruby call; #gather_params)
           @param_states = @param_ops.map { |op| !op.dst.complex? && op.constant.respond_to?(:plan_param_state) ? op.constant.plan_param_state : nil }
           @param_todo = Numo::Int32.zeros(@param_ops.length)
+          watch_pace
           @ended = Array.new(@input_ops.length, false)
           @read = Array.new(@input_ops.length) { [] }
           @want = @input_ops.map { |op| op.dst.complex? ? Numo::SComplex : Numo::SFloat }
@@ -584,6 +586,45 @@ module MB
           end
         end
         private :refresh_settings
+
+        # Containers keep what moves a knob by frame (Knob::ByFrame), so its
+        # readers know how far they have read.  C reads a knob that holds
+        # without them, which is right while the region plays the frames of
+        # each block; one that a resampler reads ahead (`.oversample`, some 3
+        # ms), or `.with_buffer`, takes more.  Its readers are told once by how
+        # much, and asked in Ruby from then on (#keep_pace), as without a plan.
+        # Else a cable that landed on such a knob later came 3 ms off.
+        def watch_pace
+          @pace = nil
+          return unless Session::Container::Run.enabled
+
+          readers = @param_ops.flat_map { |op| op.constant.respond_to?(:knob_readers) ? op.constant.knob_readers : [] }
+          return if readers.empty? || readers.any?(&:reads_ahead?)
+
+          @pace = readers
+          @pace_clock = nil # (the Session's frame at the block being read)
+          @pace_read = 0    # (the knob's frames asked for since)
+        end
+        private :watch_pace
+
+        # Notes that the region asks for +count+ samples (see #watch_pace).
+        def keep_pace(count)
+          first = @pace[0]
+          clock = first.knob.clock_frame or return
+          unless clock == @pace_clock
+            over = @pace_clock ? @pace_read - (clock - @pace_clock) : 0
+            if over > 0
+              @pace.each { |r| r.read_ahead!(@pace_clock, clock + over) }
+              @pace = nil
+              @param_ops.each_with_index { |op, i| @param_states[i] = nil if op.constant.respond_to?(:knob_readers) }
+              return
+            end
+            @pace_clock = clock
+            @pace_read = 0
+          end
+          @pace_read += first.knob_frames(count)
+        end
+        private :keep_pace
 
         # The result of a block #prepare finished (see there).
         attr_reader :result
@@ -944,6 +985,7 @@ module MB
           # (holding knobs and Constants in C, live-params-4; the rest, and
           # anything moving, through #plan_param)
           todo = @param_todo
+          keep_pace(count) if @pace
           n = gather_params(@param_states, params, todo)
           j = 0
           while j < n

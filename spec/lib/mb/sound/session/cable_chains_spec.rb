@@ -176,6 +176,22 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     pair(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(:cutoff, ops, want, voices: 2, label: label) }
   end
 
+  # (each of the others compares one unit, where the order is rounding)
+  it 'nests the first wired around the others, which octaves over hertz let hear' do
+    render = lambda { |x, wires = nil|
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) { track(:lead, seq(72).n8.loop) { |c| c.synth(voices: 1, seed: 3) { |v| v.hz.saw.lp4(x.(v)) * v.amp_env(0.01, 0.1, 0.6, 0.1) } }; bg :lead }
+      run(s, &wires) if wires
+      Array.new(120) { s.process_buffer.first.dup }.last(80)
+    }
+    live = render.(->(_) { 600.0 }, ->(*) { wire :"lead/lp4/cutoff", :velocity, 1.oct; wire :"lead/lp4/cutoff", :keytrack, 1500 })
+    expect(live).to eq(render.(->(v) { v.velocity.around(v.keytrack.around(600.0, 1500), 1.oct) }))
+    expect(live).not_to eq(render.(->(v) { v.keytrack.around(v.velocity.around(600.0, 1.oct), 1500) }))
+  end
+
   # (the voices are built with the cables on them; each then has their map
   # nodes in the graph it was built with, where the next cable took them
   # for one more place that reads the knob, and landed twice)
@@ -197,7 +213,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
 
   # (each voice built later still got its lanes, and each lane's amount cost
   # time in every block, for as long as undo or redo! remembered it)
-  it 'forgets a cable that waits for its bar once it is canceled, fails, or lands' do
+  it 'forgets a cable that waits for its bar once it is canceled, fails, or lands', map_nodes: 'the lanes built for it' do
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
     @sessions << s
     path = :"lead/amp_env/decay"
@@ -319,14 +335,14 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       end
       run(s, &code)
       expect(built).to be >= lane
-      lanes = s.knob_named(path).cables.sum { |c| c.lanes.length }
+      lanes = s.knob_named(path).cables.sum { |c| c.places.length }
       held = s.send(:held_synths)
       expect(lanes).to eq(container.synths.sum { |y| held.key?(y) ? y.lanes.length : 0 }), "#{again ? 'issued again' : 'wired once'}, landed after lane #{lane}: #{lanes} lanes"
     end
   end
 
   # (its amount counted twice in that voice)
-  it 'is wired once in a voice whose build ends as it lands' do
+  it 'is wired once in a voice whose build ends as it lands', map_nodes: 'the lanes built for it' do
     path = :"lead/lp4/cutoff"
     s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
     @sessions << s
@@ -358,7 +374,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
   end
 
   # (left listed by the refusal, it went into the voices with the re-run)
-  it 'keeps nothing of a cable that a voice refuses' do
+  it 'keeps nothing of a cable that a voice refuses', map_nodes: 'no voice refuses a source it runs itself' do
     render = ->(refused) {
       MB::Sound.rewind
       MB::Sound.seed(1)

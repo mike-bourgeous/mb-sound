@@ -1210,7 +1210,7 @@ module MB
           return !(args.length == 1 && @session.send_name?(args[0])) if %i[mute unwire].include?(name)
           return false unless name == :wire && args.length > 1 && args[0].is_a?(Symbol)
 
-          args[1].is_a?(GraphNode) || args[1].is_a?(Symbol)
+          [GraphNode, Symbol, Session::Container::PerVoice].any? { |c| args[1].is_a?(c) }
         end
 
         # Runs a live cable's line (see #cable_command?).  One that can't be

@@ -63,6 +63,9 @@ module MB
 
           private
 
+          # True if what its cables give stops at the ends of the knob's range.
+          def cables_clamped? = spec.clamp?
+
           # Moves on to +frame+: over the frames up to the container's own, for
           # a rest, and through those to come, which others will read (a
           # reader that is ahead and rested begins past the last frame here).
@@ -152,7 +155,7 @@ module MB
               next unless c.active?
               v = c.apply(b, v, frame, count)
             end
-            v = v.clip(range.begin, range.end) if spec.clamp?
+            v = v.clip(range.begin, range.end) if cables_clamped?
             (@cable_views ||= FrozenView.new).of(v)
           end
         end

@@ -13,8 +13,8 @@ module MB
           def initialize(knob, on: true, fade_in: false)
             super(knob)
             @st = Numo::DFloat[0, 0]
-            @target = on ? 1.0 : 0.0
-            @level = fade_in ? 0.0 : @target
+            @gate = Gate.new(open: on && !fade_in)
+            @gate.turn(on)
             knob.add_state_mirror(self)
           end
 
@@ -24,14 +24,17 @@ module MB
           def plan_param_state = @st
 
           # True unless switched off (see #on=; it may still be fading).
-          def on? = @target == 1.0
+          def on? = @gate.open?
 
           # True while it fades (from or to off).
-          def fading? = @level != @target
+          def fading? = @gate.moving?
 
-          # Switches the cable on or off: a fade over the next read.
+          # True once it passes nothing (see Gate).
+          def shut? = @gate.shut?
+
+          # Switches the cable on or off, fading.
           def on=(v)
-            @target = v ? 1.0 : 0.0
+            @gate.turn(!!v)
             @st[0] = 0 if fading?
           end
 
@@ -41,7 +44,7 @@ module MB
           def settle!
             return unless fading?
 
-            @level = @target
+            @gate.turn(on?, glide: false)
             mirror(@knob.plan_param_state)
           end
 
@@ -51,7 +54,7 @@ module MB
           def mirror(state)
             if fading?
               @st[0] = 0
-            elsif @level == 1.0
+            elsif on?
               @st[1] = state[1]
               @st[0] = state[0]
             else
@@ -84,13 +87,12 @@ module MB
 
           def faded(v, count)
             unless fading?
-              return v if @level == 1.0
+              return v if on?
 
               @held = 0.0
               return 0.0
             end
-            ramp = Numo::SFloat.linspace(@level, @target, count)
-            @level = @target
+            ramp = @gate.glide(count, sample_rate)
             mirror(@knob.plan_param_state)
             @held = nil
             v.is_a?(Numo::NArray) ? ramp * v : ramp * v.to_f
@@ -108,8 +110,8 @@ module MB
         # reading that lane's source, the knob as its base, and the cable's
         # amount knob (:"lead/lp4/cutoff/velocity.amount") through an
         # AmountReader, in place of the knob's reader.  So a live cable plays
-        # what the written one plays, bit for bit, once its fade-in (the
-        # landing span) is over.
+        # what the written one plays, bit for bit, once its fade-in
+        # (Gate) is over.
         #
         # Landing never waits for a re-plan: the reader the lane's current
         # plan reads follows the new map node (Reader#follow!), so the plan
@@ -261,6 +263,7 @@ module MB
           end
 
           include Printed
+          include TakenOut
 
           attr_reader :name, :word, :amount, :curve, :knob
           attr_accessor :defined, :wired
@@ -287,6 +290,7 @@ module MB
             @lock = Mutex.new # (@prepared: a build may add to it)
             @on = true
             @muted = false
+            @leaves = false # (TakenOut)
             @defined = false
             @prev_frame = nil
           end
@@ -318,13 +322,14 @@ module MB
             end
           end
 
-          # Switches it off (fading to the knob's value over a span, its
+          # Switches it off (fading to the knob's value, its
           # amount kept) or on.
           def on=(v)
-            @on = !!v
+            @on = !!v && !@leaves
+            still = @lanes && unheard?
             @lanes&.each do |l|
               l.amount.on = @on
-              l.amount.settle! if asleep?(l)
+              l.amount.settle! if still || asleep?(l)
             end
           end
 
@@ -339,6 +344,16 @@ module MB
 
           # True while its lanes are built and wait to land.
           def prepared? = !@prepared.nil?
+
+          # Where it moves the knob: each voice it is wired in, by the source
+          # there (Cable::Place).
+          def places = lanes.map { |l| Cable::Place.new(synth: l.synth, lane: l.stream.index, source: l.map.source_node) }
+
+          # True once nothing of it is heard in any voice.
+          def gone?(frames) = frames >= Leaving::LONGEST * @knob.sample_rate || lanes.all? { |l| l.amount.shut? || asleep?(l) }
+
+          # True while it fades on or off in a voice that plays.
+          def fading? = lanes.any? { |l| l.amount.fading? }
 
           # The lanes wired (see Lane).
           def lanes = @lanes || []
@@ -428,6 +443,7 @@ module MB
             }
             list = @again && list && new_builds? ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
             @knob.cable_done(self)
+            list.each { |l| l.amount.settle! } if unheard?
             list.each do |l|
               commit_lane(l, inside: inside)
             rescue StandardError
@@ -490,9 +506,8 @@ module MB
             @watched = @watched&.reject { |l| ids.key?(l.__id__) }
           end
 
-          # Takes the map nodes out: each lane fades to the knob's value
-          # over a span (the plan running now keeps the map node until the
-          # worker's rebuild lands), then reads the knob again, or the next
+          # Takes the map nodes out, once they are silent (#leave!): each lane
+          # reads the knob again, or the next
           # cable's map node inside this one's.  Call with the render lock
           # held.
           #
@@ -505,6 +520,7 @@ module MB
             list = @lanes or return self
 
             @lanes = nil
+            @on = !@muted # (#leave! had it off; an undo's lanes are made with it on)
             retiring = []
             list.each do |l|
               l.amount.on = false
@@ -652,6 +668,9 @@ module MB
           # (true while nothing reads lane +l+'s node: its voice, or the
           # layer of it that the node is in, sleeps)
           def asleep?(l) = !!l.synth&.asleep?(l.index, l.root[0])
+
+          # (its sound is stopped, or has yet to start: nothing fades)
+          def unheard? = !@knob.session.nil? && !@knob.session.knob_heard?(@knob)
 
           # Has lane +l+'s Synth keep the branches of controllers that its
           # node read (+kept+) and those it reads instead in step until a

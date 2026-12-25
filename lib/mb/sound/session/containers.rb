@@ -1223,7 +1223,7 @@ module MB
           # cutoff of its own)
           live = seen.to_h { |path| [entries[path]&.knob, true] }.compare_by_identity
           prune(seen) { |e| e.knob&.cell&.container.equal?(self) && !live.key?(e.knob) && @session.knob_named(e.knob.name).equal?(e.knob) }
-          written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{Name.below(k.name, @name)}/#{cb.name} (in the code now)" }
+          written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name, fade: false); kept << "#{Name.below(k.name, @name)}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
           entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{Name.below(k.name, @name)}/#{cb.name} (a live cable)" } }
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)

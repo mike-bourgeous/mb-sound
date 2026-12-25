@@ -77,6 +77,9 @@ module MB
             @placed&.[](wire) || Placed.new(wire, self).tap { |x| @placed = held_with(@placed, wire, x) }
           end
 
+          # Its cable here, or nil where it has none.
+          def place_of(wire) = @placed&.[](wire)
+
           # The sources to run: those of the wires on the knobs read here, and
           # before each what it listens to here.
           def running
@@ -138,7 +141,7 @@ module MB
 
           # The container's rate is another (a synth that `.oversample` goes
           # around); what it listens to keeps its own.
-          def rate_changed = @node = at_rate(@node, @holder.sample_rate)
+          def rate_changed = @node = at_rate(@node, @holder.rate_held)
 
           def ears = graph.filter_map { |n| n.ear if n.is_a?(GraphNode::Tee::Branch) }
 
@@ -317,7 +320,7 @@ module MB
             @ahead = 0
           end
 
-          def sample_rate = @source.holder.sample_rate
+          def sample_rate = @source.holder.rate_held
 
           def sample(count) = @source.read(advance(count), count).dup.freeze
 
@@ -337,6 +340,7 @@ module MB
         # holds the source.
         class Wire
           include GraphNode::Knob::Printed
+          include GraphNode::Knob::TakenOut
 
           attr_reader :name, :source, :amount, :curve
           attr_accessor :defined, :wired, :knob
@@ -350,9 +354,31 @@ module MB
             @curve = curve
             @defined = false
             @wired = nil
+            @attached = false
+            @landings = 0
+            @leaves = false # (TakenOut)
             @on = true
             @muted = false
           end
+
+          # Where it moves the knob (GraphNode::Knob::Cable::Place): in each voice
+          # that has a source for it, or in the Session, for every reader.
+          def places = placed.map { |x, v| GraphNode::Knob::Cable::Place.new(synth: v&.synth, lane: v&.index, source: x.held.node) }
+
+          # True while it fades on or off somewhere.
+          def fading? = placed.any? { |x, _| x.fading? }
+
+          # The last value of its source (Cable#heard), of one for all readers.
+          def heard = placed.dig(0, 0)&.heard
+
+          # [Placed, the Voice it is in or nil] of all there are now.
+          def placed
+            s = @knob.session or return []
+            return [[s.place_of(self), nil]].select(&:first) unless member?
+
+            s.voices_reading(@knob).filter_map { |v| (x = v.place_of(self)) && [x, v] }
+          end
+          private :placed
 
           # True if every voice holds a source of its own.
           def member? = @source.is_a?(PerVoice)
@@ -364,7 +390,7 @@ module MB
           alias active? on?
 
           def on=(v)
-            @on = !!v
+            @on = !!v && !@leaves
             Run.wires_changed!
           end
 
@@ -380,21 +406,45 @@ module MB
           # Its places in +holders+ (the Session, or the voices there are
           # now), made off the render thread; a voice built later makes its
           # own.
-          def prepare!(holders)
+          # (As MemberCable's: it waits for its bar until it is attached.)
+          def prepare!(holders = nil, **)
+            holders ||= member? ? @knob.session.voices_reading(@knob) : [@knob.session]
             holders.each { |h| h.placed(self) }
             @knob.cable_waiting(self) if member?
             self
           end
 
           def attach!(...)
+            @landings += 1 unless @attached
+            @attached = true
+            cancel!
+          end
+
+          # (the change it waited for won't come, or has)
+          def cancel!
             @knob.cable_done(self)
             self
           end
 
-          def cancel! = attach!
-          def attached? = true
-          def detach! = self
+          def attached? = @attached
+
+          # How often it landed in the voices.
+          attr_reader :landings
+
+          def detach!
+            @attached = false
+            placed.each { |x, _| x.settle! } unless member? # (a voice's: as it lands again, Placed#turn_gate)
+            self
+          end
           def catch_up = self
+
+          # True once nothing of it is heard.
+          def gone?(frames)
+            # (asking each voice takes milliseconds)
+            return frames >= GraphNode::Knob::Leaving::LONGEST * @knob.sample_rate if member?
+            x = @knob.session.place_of(self)
+            x.nil? || x.gone?(frames)
+          end
 
           # What the text of it says (Session::WireText::Row).
           def source_ruby = member? ? @source.inspect : @source
@@ -414,21 +464,29 @@ module MB
           attr_reader :held
 
           def initialize(wire, holder)
-            @wire = wire # (these two first in every one: one shape)
+            @wire = wire # (these three first in every one: one shape)
+            @holder = holder
+            @landings = nil # (the wire's as this one last looked)
             @held = holder.held_source(wire.source)
             super(name: wire.name, source: @held, amount: wire.amount.is_a?(GraphNode::Knob) ? holder.knob_here(wire.amount) : wire.amount, curve: wire.curve)
           end
 
           def on? = @wire.on?
-          def active? = @wire.on? || @level > 0
 
-          def apply(out, base, frame, count)
-            @target = @wire.on? ? 1.0 : 0.0
+          # (a voice that didn't play as the wire was taken out has its gate as it
+          # was: it begins shut as the wire lands again)
+          def turning? = @landings != @wire.landings || super
+
+          def turn_gate(heard = heard_here?)
+            if @landings != @wire.landings
+              @landings = @wire.landings
+              @gate.turn(false, glide: false)
+            end
             super
           end
 
           # True unless it fades on or off.
-          def settled? = @level == (@wire.on? ? 1.0 : 0.0)
+          def settled? = !fading?
 
           # Plan layer: Value +base+ moved by it, in #apply's float steps.
           def plan_steps(p, base)
@@ -438,11 +496,11 @@ module MB
             (p.fill(2.0) ** t) * base
           end
 
-          # Ends a fade at once: nothing heard it (the voice slept).
-          def settle! = @level = @wire.on? ? 1.0 : 0.0
-
           private
 
+          # (in a voice: it played before this block)
+          def heard_here? = @holder.is_a?(Voice) ? @holder.played? : super
+          def rate_here = @holder.rate_held
           def source_values(frame, count) = @held.read(frame, count)
         end
 
@@ -478,6 +536,9 @@ module MB
             @frame_here = 0
             @next_here = 0
             @slept = 0
+            @played = !synth.idle_lane?(index) # (#played?)
+            @resting = !@played
+            @gates_version = @ran_until = nil
             @offset = 0
             @readers = []
             @knobs = {}.compare_by_identity
@@ -488,6 +549,9 @@ module MB
           end
 
           def sample_rate = @synth.sample_rate
+
+          # The rate of what it holds.
+          def rate_held = sample_rate
 
           # +readers+ are the voice's knob readers: where the voice has a
           # source on their knob, they read the voice's own.
@@ -519,7 +583,13 @@ module MB
           # +offset+ is where in the synth's block the piece begins.
           def run(count, offset = 0)
             @offset = offset
+            now = @session_here&.frame_here
+            # (a gap: its track was stopped)
+            @played = !@resting && !(now && @ran_until && now - @ran_until > GraphNode::Knob::Leaving::LONGEST * @session_here.sample_rate)
+            @ran_until = now && now + (offset + count) * @session_here.sample_rate / sample_rate
+            @resting = false
             catch_up if @slept > 0
+            turn_gates if @gates_version != Run.wire_changes
             @frame_here = @next_here
             @next_here += count
             return if @fused && by_plan(count)
@@ -531,6 +601,7 @@ module MB
           # rest of the block (else its knobs' readers are left alone:
           # Synth#skip_span).
           def skip(count, wakes)
+            @resting = true
             return if @held.nil?
 
             if wakes
@@ -540,6 +611,9 @@ module MB
             @slept += count
             catch_up if @slept >= NodeTraits::CATCH_UP_CHUNK
           end
+
+          # True if the voice sounded just before the piece that plays.
+          def played? = @played
 
           # False while something it runs has yet to come to rest: the voice
           # plays on until it has.
@@ -558,6 +632,10 @@ module MB
             @held&.each_value(&:rate_changed)
             @knobs.each_value(&:rate_changed)
           end
+
+          # Its cables on +knob+, in the order they were wired; of one taken out,
+          # that fades, only the place it had.
+          def places_on(knob) = knob.wires_in(self).filter_map { |w| knob.leaving?(w) ? place_of(w) : placed(w) }
 
           # (what a voice holds runs as the voice plays)
           def waits_here?(_source) = false
@@ -579,7 +657,18 @@ module MB
 
           private
 
-          def sources_read_here = @readers.map(&:knob).uniq(&:__id__).flat_map { |k| k.wires_in(self) }.map { |w| placed(w).held }
+          # Has the gates of cables that came on or went off since follow, before
+          # the voice plays: they glide where it was heard, and what comes with a
+          # note, of the voice or of a layer in it that slept, is there from the
+          # note's first sample.
+          def turn_gates
+            @gates_version = Run.wire_changes
+            @readers.each { |r|
+              places_on(r.knob).each { |x| x.turn_gate(@played && !@synth.asleep?(@index, r)) if x.turning? }
+            }
+          end
+
+          def sources_read_here = @readers.map(&:knob).uniq(&:__id__).flat_map { |k| places_on(k) }.map(&:held)
         end
 
         # A knob as one voice sees it, once that voice holds a source on it:
@@ -606,24 +695,25 @@ module MB
           # (see Source#at_frame)
           def at_frame(frame) = @next_frame = frame
 
-          # What moves it here: a Placed for each wire.
-          def placed = @knob.wires_in(@voice).map { |w| @voice.placed(w) }
+          # What moves it here: a Placed for each wire, the last wired on the
+          # knob itself and the first around the others, as per-note cables
+          # nest (Knob::MemberCable): octaves over hertz are heard.
+          def placed = @voice.places_on(@knob).reverse
 
           # Plan layer: the sound's knob moved by the voice's cables, in the
           # float steps of Knob::Kept#with_cables.
           def plan_describe(p)
             v = p.param(@base, complex: false)
             list = placed.select(&:active?)
-            return v if list.empty?
-            v = list.reduce(v) { |b, x| x.plan_steps(p, b) }
-            spec.clamp? ? p.clip(v, range.begin, range.end) : v
+            list.reduce(v) { |b, x| x.plan_steps(p, b) }
           end
 
           # (the fast 2 ** x, as Cable#apply: Plan::Op::Pow)
           def fast_power_base = true
 
-          def range = @knob.range
-          def spec = @knob.spec
+          # (A per-note cable may move a voice past the knob's range, as one
+          # written in the code does; the sound's knob stays inside its own.)
+          def cables_clamped? = false
           def clock_frame = @voice.frame_here
 
           def read(frame, count)
@@ -712,6 +802,9 @@ module MB
           end
           alias to_s inspect
 
+          # (a set's lines are read with it)
+          def public_send(name, *args, **keys, &block) = method_missing(name, *args, **keys, &block)
+
           def method_missing(name, *args, **keys, &block) = PerVoice.new(@calls + [[name, args, keys, block]], nil, @number)
           def respond_to_missing?(*) = false
         end
@@ -723,6 +816,7 @@ module MB
       # as they are.
       def frame_here = @knob_frame || @frame
       def knob_here(knob) = knob
+      def rate_held = silent_rate # (a wire opens no output)
       def found_in_source(graph)
         read_by_name(graph)
         hear_taps(graph)

@@ -325,6 +325,30 @@ module MB
           @knob_lock.synchronize { @knob_generation }
         end
 
+        # True if knob +k+ is heard already: what reads it played before this
+        # span.  A cable that lands on it then fades in, and one that comes with
+        # the sound (a set's, a scene's) is there from its first sample.
+        # (+started+: a carried graph's own first sample is still to come.)
+        #
+        # A sound's knob is heard once that sound plays, a track's level or send
+        # once the track does, and any other (a set's, a rack's :"dub/cut", the
+        # master's) once anything does.
+        def knob_heard?(k)
+          sound = k.sound
+          names = names_moved_by(k)
+          effects = names.select { |n| chain_name?(n) }
+          tracks = effects.empty? ? names - nobodys(names) : []
+          @mutex.synchronize {
+            if sound
+              @players.each_value.any? { |p| p.started && p.container.equal?(sound) } || effects.any? { |n| chains_of(n)&.any? { |c| c.started && c.container.equal?(sound) } }
+            elsif tracks.empty?
+              @players.each_value.any?(&:started)
+            else
+              @players.each_value.any? { |p| p.started && tracks.include?(p.name) }
+            end
+          }
+        end
+
         # Puts knob +k+ back in the walk (GraphNode::Knob#wake; any thread,
         # with the knob's lock held, so this takes no other lock).
         def knob_woken(k)
