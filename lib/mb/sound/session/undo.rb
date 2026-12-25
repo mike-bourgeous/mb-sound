@@ -421,7 +421,7 @@ module MB
             # it, changed nothing: the one that has its name is another line's)
             live.reject! { |c| cable_change?(c) && c.lands && (c.failed || c.before == c.after) }
             # (one that a warm-up holds past its bar hasn't landed)
-            l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || (c.time <= logical_now && !warm_held?(c)) }
+            l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || (c.time <= logical_now && !warm_held?(c) && !behind_later?(c, logical_now)) }
             cancel_changes(*w)
             [l, w]
           }
@@ -514,6 +514,14 @@ module MB
         def amount_extra?(participant, before, after)
           participant.is_a?(SoundEdits::KeptAmount) ||
             (participant.is_a?(Knobs::KnobDrop) && [*before.values, *after.values].compact.all? { |k| k.cable_amount || k.sound.nil? })
+        end
+
+        # True if queued change +c+ follows one that lands after +now+: in a take's
+        # replay the start that a warm-up held past its bar waits by its landing,
+        # with no hold, and what followed it live has its own time still.
+        def behind_later?(c, now)
+          f = c.follows
+          !f.nil? && @changes.any? { |x| x.equal?(f) } && ((!f.time.nil? && f.time > now) || behind_later?(f, now))
         end
 
         # The change +c+ is now: itself, or the change an undo or redo
