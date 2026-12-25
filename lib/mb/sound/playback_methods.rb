@@ -107,7 +107,8 @@ module MB
         header += "\e[2m#{playable.note}\e[0m\n" if playable.note
         header += "\e[33mPress Ctrl-C to stop\e[0m\n" unless playable.ends
         session = Session.current
-        if session.transport_paused? && !session.listens_through?(:play, session.timeline_nodes_in(playable))
+        nodes = session.transport_paused? ? session.timeline_nodes_in(playable) : nil
+        if nodes && (session.after_pause?(session.send(:launch_time, point, nodes)) || !session.listens_through?(:play, nodes))
           header += "\e[33mThe transport is #{Session::TransportPause::PAUSED_NOTE}; Ctrl-C gives it up\e[0m\n"
         end
         $stderr.puts header unless quiet
@@ -343,7 +344,7 @@ module MB
           end
           added
         }
-        s.transport_paused? ? s.paused_shown(started, s.timeline_nodes_in(playable)) : started
+        s.paused_shown(started)
       ensure
         s.stop_ahead(specs) if specs
       end

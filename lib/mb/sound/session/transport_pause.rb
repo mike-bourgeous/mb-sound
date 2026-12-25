@@ -85,13 +85,17 @@ module MB
           LISTENS.include?(name) && nodes.none? { |n| n.timeline_hold_mode == :native }
         end
 
+        # True if +pos+ comes only once the paused transport plays on (a
+        # launch on a later bar).
+        def after_pause?(pos) = @tp_paused && !pos.nil? && pos > @transport.position
+
         # Journal entry +e+ of a player just started, as its command returns
         # it: while the transport is paused, saying that it waits, unless it
-        # plays through (#listens_through? with the +nodes+ of its graph).
+        # is a listen that starts now and plays through (#listens_through?).
         # The journal keeps its own entry.
-        def paused_shown(e, nodes = nil)
+        def paused_shown(e)
           return e unless @tp_paused && e.is_a?(Journal::Entry) && %i[bg swap].include?(e.kind) && (e.queued? || e.landed?)
-          return e if nodes && listens_through?(e.subject, nodes)
+          return e if LISTENS.include?(e.subject) && !after_pause?(e.lands&.pos) && listens_through?(e.subject, timeline_nodes_of(e.subject))
           e.with(data: e.data.merge(shown_note: PAUSED_NOTE).freeze)
         end
 

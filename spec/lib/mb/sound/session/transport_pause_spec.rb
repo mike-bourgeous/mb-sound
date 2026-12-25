@@ -341,6 +341,22 @@ RSpec.describe(MB::Sound::Session::TransportPause, :aggregate_failures) do
       end
     end
 
+    # (the review: they waited without a word, and a phrase auditioned off
+    # the beat came in off it)
+    it 'says so of a listen on a later bar and of a cue, and starts a phrase on the beat' do
+      paused!
+      run(1)
+      expect(within { MB::Sound.bg(:play, file, on: :bar) }.to_s).to include('paused: it starts')
+      session.play_on
+      run(5000)
+      session.pause_transport
+      expect(within { MB::Sound.audition(MB::Sound::L.inst.fm_bass) }.change.lands.pos).to eq(1/2r)
+      session.cue_output = :phones
+      expect(Array(within { MB::Sound.cue(:x, 220.hz.sine, on: :now) }).map(&:to_s)).to all(include('paused: it starts'))
+      expect(within { MB::Sound.audition(file) }.to_s).not_to include('paused')
+      expect(within { MB::Sound.audition(MB::Sound::L.inst.fm_bass) }.to_s).to include('paused: it starts')
+    end
+
     it 'says that a phrase, and a player made with bg, wait for the transport' do
       paused!
       r = within { MB::Sound.audition(MB::Sound::L.inst.fm_bass) }

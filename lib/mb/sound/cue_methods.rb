@@ -37,7 +37,7 @@ module MB
         scene = !track && sound.nil? && !session.playing_after_queue?(name) && session.arrangement.scenes.key?(name)
         clipish = sound.nil? || sound.is_a?(Sequence::Clip) || sound.is_a?(Sequence::Kit) || sound.is_a?(Symbol) || sound.is_a?(Integer)
 
-        cue_command("cue #{name.inspect}") { |s, time|
+        cued = cue_command("cue #{name.inspect}") { |s, time|
           at = point.given? ? point : (time ? LaunchPoint.on(:now) : nil)
           if scene
             s.arrangement.cue_scene(name, at: at, fade: fade)
@@ -52,6 +52,7 @@ module MB
             s.cue_player(name, sound, at: at, fade: fade)
           end
         }
+        cued.is_a?(Array) ? cued.map { |e| session.paused_shown(e) } : session.paused_shown(cued)
       end
 
       # Ends the CUE of the named players (all if none): stops their cue
