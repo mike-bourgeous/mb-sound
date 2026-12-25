@@ -62,7 +62,7 @@ RSpec.describe('a node set by a build and the render thread', :aggregate_failure
       include MB::Sound::GraphNode::Declared
 
       attr_reader :pair
-      attr_accessor :between
+      attr_accessor :between, :refuse
 
       option :kind, %i[a b], role: :tone, description: 'one', read: -> { @pair[0] }, write: ->(v) { put(0, v) }
       param :amount, 0.0, range: 0.0..1.0, role: :tone, description: 'two', read: -> { @pair[1] }, write: ->(n) { put(1, n) }
@@ -73,12 +73,27 @@ RSpec.describe('a node set by a build and the render thread', :aggregate_failure
       def sample(count) = Numo::SFloat.zeros(count)
 
       def put(i, v)
+        raise ArgumentError, 'not that one' if refuse && v == :b
         pair = @pair.dup
         between&.call
         pair[i] = v
         @pair = pair
       end
     end
+  end
+
+  # (the review: the knob kept the choice, as if the node had taken it)
+  it 'puts a switch back that the node refuses after a block that found it taken' do
+    node = pair_class.new
+    kind = session.knob(:kind, param: node.declared[:kind].param)
+    node.attach_cell(:kind, kind)
+    session.process_buffer
+    session.turn(:kind, :b)
+    node.refuse = true
+    node.between = -> { node.between = nil; Thread.new { session.process_buffer }.join(10) }
+    node.attach_cell(:amount, session.knob(:amount, 0.5, range: 0..1))
+    expect { 3.times { session.process_buffer } }.to output(/not that one; what it sets stays as it was/).to_stderr
+    expect(kind.value_string).to eq(':a')
   end
 
   it 'loses neither setting when the two meet, and the render thread never waits' do

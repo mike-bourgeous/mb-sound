@@ -236,6 +236,11 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
       expect(play.(design, clip, 367)).to eq(now), row.inspect
     end
 
+    # (the review: a hat with a quiet shaker on its sample dropped 4 dB)
+    pair = MB::Sound.events([0r, 1 / 16r, 42, 1.0], [0r, 1 / 16r, 70, 0.3], [1 / 2r, 1 / 16r, 42, 1.0], length: 1r)
+    hats = MB::Sound.events([0r, 1 / 16r, 42, 1.0], [1 / 2r, 1 / 16r, 42, 1.0], length: 1r)
+    expect(level(play.(design, pair) - play.(design, hats), 0, 1000)).to be < -140
+
     # Each hit of one clip at its own note's level
     clip = MB::Sound.events([0r, 1 / 16r, 42, 1.0], [1 / 4r, 1 / 16r, 54, 1.0], [1 / 2r, 1 / 16r, 42, 1.0], [3 / 4r, 1 / 16r, 70, 1.0], length: 1r)
     x, was = [design, old].map { |k| collect(k.(clip, seed: 1), seconds: 2) }

@@ -117,8 +117,9 @@ module MB
       end
 
       # The level of a voice some of whose notes are softer (Machine
-      # #level_notes): +gain+ from a hit of +soft+ (those notes' hits), 1 from
-      # any other hit of +trigger+ (every hit, on the same samples).  It
+      # #level_notes): 1 from a hit of +loud+ (its other notes' hits), +gain+
+      # from any other hit of +trigger+ (every hit, on the same samples), so
+      # two notes on one sample play at the louder's level.  It
       # scales the voice's output, not the hit, whose velocity also shapes
       # the sound.  Ends when its trigger ends.
       class NoteLevel
@@ -127,9 +128,9 @@ module MB
         # (its level: #carry_adopt)
         node_traits memory: :short, carry: :adopt
 
-        def initialize(trigger, soft, gain, sample_rate: 48000)
+        def initialize(trigger, loud, gain, sample_rate: 48000)
           @trigger = trigger.get_sampler
-          @soft = soft.get_sampler
+          @loud = loud.get_sampler
           @gain = gain.to_f
           @sample_rate = sample_rate.to_f
           @node_type_name = 'Note level'
@@ -142,7 +143,7 @@ module MB
         def sample(count)
           t = @trigger.sample(count)
           return nil if t.nil? || t.empty?
-          s = @soft.sample(count)
+          loud = @loud.sample(count)
           n = t.length
           hits = t.ne(0).where
           return steady(n) if hits.empty?
@@ -151,7 +152,7 @@ module MB
           o = 0
           hits.each do |i|
             @buf[o...i] = @level if i > o
-            @level = s && i < s.length && s[i] != 0 ? @gain : 1.0
+            @level = loud && i < loud.length && loud[i] != 0 ? 1.0 : @gain
             o = i
           end
           @buf[o...n] = @level
@@ -164,7 +165,7 @@ module MB
         end
 
         def sources
-          { trigger: @trigger, soft: @soft }
+          { trigger: @trigger, loud: @loud }
         end
 
         private

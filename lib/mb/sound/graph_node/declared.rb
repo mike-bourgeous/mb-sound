@@ -621,8 +621,9 @@ module MB
         # render thread hands over the cells it already has (kit-fixes-1:
         # a filter bank read slots that weren't laid out yet).  A node no
         # cell hands anything to has one writer, and no lock.  Returns true,
-        # or false with +wait+ false while another thread has it: the render
-        # thread never waits here.
+        # or false with +wait+ false while another thread has it: a knob
+        # handing its value over on the render thread doesn't wait.  (A cable
+        # taken out of a playing node there does, for one setting's time.)
         def write_setting(d, value, wait: true)
           lock = @setting_lock
           return write_unlocked(d, value) if lock.nil? || lock.owned?

@@ -104,7 +104,8 @@ module MB
         end
 
         # Has the voice +name+ play its GM +notes+ at +gain+ times the level
-        # of its others (the modeled closed hat's shaker and tambourine).
+        # of its others (the modeled closed hat's shaker and tambourine),
+        # whatever the voice's own level.
         # For mb-sound's own designs: `kit { ... }` has no word for it.
         def level_notes(name, notes, gain)
           @voices.fetch(key!(name)).note_level = [notes.dup.freeze, gain.to_f].freeze
@@ -345,7 +346,7 @@ module MB
 
           # (notes with a level of their own: see #level_notes)
           soft, soft_gain = spec.note_level
-          soft_tap = soft && played.any?(&:first) ? Voice::Tap.new('soft notes') : nil
+          loud_tap = soft && played.any?(&:first) ? Voice::Tap.new('loud notes') : nil
 
           # Branches made while building (unread ones don't keep a sleeping
           # voice reading; see Voice#boundary)
@@ -361,7 +362,7 @@ module MB
             end
             level = k[:level]
             graph = graph * level unless level.is_a?(Numeric) && level == 1
-            graph = graph * NoteLevel.new(tap, soft_tap, soft_gain) if soft_tap
+            graph = graph * NoteLevel.new(tap, loud_tap, soft_gain) if loud_tap
             graph = graph * ChokeGate.new(tap, choke_tap) if choke_tap
             graph = graph.named("#{@name} #{spec.name}")
           }
@@ -370,13 +371,14 @@ module MB
           swell = reversed && !hit.sampled?
           inputs = [[Drums.mix(triggers.(played, flams, swell: swell)), tap]]
           inputs << [Drums.mix(triggers.(chokers.map { |c| o = own_notes(c); [Drums.notes_for(o), o] }, false)), choke_tap] if choke_tap
-          if soft_tap
-            # (the same hits read again, those notes alone)
+          if loud_tap
+            # (the same hits read again, without those notes)
+            loud = (0..127).to_a - soft
             inputs << [Drums.mix(played.filter_map { |n, s|
               next unless n
               n = Drums.swelled(n) if swell
-              Drums.hits(MB::Sound::Notes.new(n.stream.keys(*soft), sustain: false), flams ? flam : nil, early: s.is_a?(Sequence::Clip))
-            }), soft_tap]
+              Drums.hits(MB::Sound::Notes.new(n.stream.keys(*loud), sustain: false), flams ? flam : nil, early: s.is_a?(Sequence::Clip))
+            }), loud_tap]
           end
           inputs << [marks.pitch_mark, pitch_tap, :held] if hit.pitch_used?
           inputs << [marks.reverse_mark, reverse_tap, :held] if hit.reverse_used?

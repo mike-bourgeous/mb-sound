@@ -1338,7 +1338,7 @@ module MB
             took.nil? ? busy = true : refused ||= !took
           end
           @delivered = nil if busy # (a build is setting that node: again next block)
-          return @taken = v unless refused
+          return (@taken = v unless busy) unless refused
           put_back(@taken || @cell&.written)
         end
 

@@ -993,6 +993,9 @@ module GraphSweep
       ['drums 909 (Repeats, ChokeGate)', ->(c) {
         c.s.tr909(c.s.grid(32, bd: 'x.x.', clap: '.x..', hat: 'x.x.', oh: 'xx..', ride: '..x.', snare: '..f.'), flam: 0.001, shuffle: 2)
       }],
+      ['drums with softer notes (NoteLevel)', ->(c) {
+        c.s.kit(c.s.grid(32, hat: 'x.x.', shaker: '.xx.')) { borrow :modeled, :closed_hat }
+      }],
       ['drums kit builder', ->(c) {
         c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x', hat: 'xx..', oh: '..xx')) {
           voice(:kick) { |h| h.body(50, sweep: 2, drop: 0.3).softclip(0.6) + h.click }
