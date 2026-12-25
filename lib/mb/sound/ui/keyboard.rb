@@ -97,6 +97,10 @@ module MB
         # Note-off modes (see the class comment).
         OFF_MODES = %i[auto release hold tap legato].freeze
 
+        # Seconds a note of the :legato mode sounds on into the next: notes
+        # that only touch strike (MIDI::Touching).
+        LEGATO_OVERLAP = 0.001
+
         # Velocities (raw 1..127): normal (Up/Down change it), accent
         # (Shift), soft (Ctrl).
         ACCENT = 127
@@ -551,11 +555,12 @@ module MB
             @held[ch][:off_at] = now + @tap
           when :legato
             return true if kind == :repeat
-            # The new note first, so mono voices glide and envelopes hold
+            # The new note overlaps the old, so mono voices glide and
+            # envelopes hold
             others = @held.keys.reject { |c| c.is_a?(Symbol) || c == ch }
             note_off(ch, now)
             note_on(ch, note, vel, now)
-            others.each { |c| note_off(c, now) }
+            others.each { |c| note_off(c, now + LEGATO_OVERLAP) }
           end
           true
         end

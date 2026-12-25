@@ -13,7 +13,12 @@ module MB
       # Like the separate nodes, buffers without events (or whose events
       # leave an output unchanged) are constant frozen buffers with
       # Kernels.notes_fast? on.
+      #
+      # With #legato true, notes that overlap the last give no trigger, as
+      # in a LegatoTrigger: the envelope's strikes (NoteEnvelope).
       class EnvelopeInputs < NoteNode
+        include Touches
+
         # One of the extra outputs of an EnvelopeInputs (see there).
         class Port
           include GraphNode
@@ -53,6 +58,9 @@ module MB
         # The Port nodes for the trigger, velocity, and choke outputs.
         attr_reader :trigger, :velocity, :choke
 
+        # Whether notes that overlap the last are left out of the trigger.
+        attr_accessor :legato
+
         def initialize(stream, notes: nil, sample_rate: 48000)
           super
           @velocity_value = stream.first_note&.velocity.to_f
@@ -62,6 +70,7 @@ module MB
           @outs = {}
           @bufs = {}
           @ended = false
+          @legato = false
           @node_type_name = 'Notes envelope inputs'
         end
 
@@ -91,6 +100,12 @@ module MB
 
         def level
           @stack.held? ? 1.0 : 0.0
+        end
+
+        # The velocity +event+ strikes with, or nil.  (Before #handle, which
+        # holds its note.)
+        def strike(event)
+          event.velocity if event.type == :note_on && !(@legato && (@stack.held? || event.legato?))
         end
 
         def note_on(event)
@@ -148,7 +163,7 @@ module MB
               next
             end
 
-            t = item.velocity if item.type == :note_on
+            t = strike(item)
             if t && t > trig[off]
               trig[off] = t
               quiet_trigger = false

@@ -143,7 +143,7 @@ RSpec.describe MB::Sound::Library::Source do
       expect(e.tags).to include(:squelch)
       expect(a.map { |c| c.abs.max }.max).to be > 0.005
 
-      peak, diff = compare(e, code.sub('at(300.0)', 'at(900.0)').sub(/seq\(.*?\.loop/, described_class.clip(e)))
+      peak, diff = compare(e, code.sub('at(300.0)', 'at(900.0)').sub(/acid\(A1.*?\.loop/, described_class.clip(e)))
       expect(peak).to be > 0.005
       expect(diff).to be < peak * 1e-5
     end

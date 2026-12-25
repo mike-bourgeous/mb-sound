@@ -308,7 +308,7 @@ module MB::Sound
       pitch = v.hz.glide(0.04, legato: true)
       tone = pitch.sine
       tone = (tone + pitch.transpose(12).sine * h2 + pitch.transpose(12 * Math.log2(3)).sine * h3) * (1 / Math.sqrt(1 + h2**2 + h3**2)) if h2 > 0 || h3 > 0
-      tone * v.env(0.004, 0.3, 0.8, 0.08, gm: false).legato
+      tone * v.env(0.004, 0.3, 0.8, 0.08, gm: false).legato(:touching)
     }
     echo = talk.delay(1.n8.dotted, feedback: 0.25, wet: 1, dry: 0).filter(:highpass, cutoff: 500, quality: 0.7) * 0.12
     low = ((talk + echo) * (round1 ? 0.6 : 0.7) + low_sub * sub * 0.34).filter(:lowpass, cutoff: cutoff, quality: round1 ? 0.8 : 1.3)

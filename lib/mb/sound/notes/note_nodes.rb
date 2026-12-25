@@ -70,6 +70,31 @@ module MB
         end
       end
 
+      # For a node that tells touching notes from overlapping ones by its
+      # NoteStack (@stack; see MIDI::Touching): it reads the end of a held
+      # note before a note that starts on the same sample.  Not from live input:
+      # there the order is what the hands did.
+      module Touches
+        private
+
+        def items(events, chase, from, rate, count)
+          return super if events.length < 2 || @stream.realtime_input?
+          super(MIDI::Touching.ends_first(events, @stack.method(:count)) { |e| offset(e.time, from, rate, count) }, chase, from, rate, count)
+        end
+
+        # Notes the end of held note +event+, for #touches?.
+        def note_ended(event)
+          @ended_at = @stack.held? ? nil : event.time
+        end
+
+        # True if note-on +event+ starts on the sample where the last note
+        # ended.  Not on a lane of a polyphonic Synth, where the last note
+        # was another voice of the chord.
+        def touches?(event)
+          !@ended_at.nil? && ((event.time - @ended_at) * @sample_rate).abs < 1 && !(@stream.respond_to?(:allocator) && !@stream.allocator.mono?)
+        end
+      end
+
       # 1 while any note is held, else 0 (see Notes#gate).
       class Gate < NoteNode
         def initialize(stream, notes: nil, sample_rate: 48000)
@@ -363,19 +388,27 @@ module MB
       # A Trigger without legato note-ons (see Notes#trigger's +legato:+):
       # a note-on that starts while another note is held, or is marked
       # legato (MIDI::Event#legato?, as a mono Synth lane gets when a note
-      # takes over), gives no impulse: the rule Notes::Glide's +legato:
-      # true+ uses to decide which notes glide.  So slides and other
-      # overlapping notes glide on without a new strike, as a legato
-      # envelope holds.  Nothing is held after a content jump (a launch, a
+      # takes over), gives no impulse, nor does one that touches the last
+      # with +legato: :touching+: the rule of Notes::Glide's +legato:+ and
+      # Envelope#legato (MIDI::Touching).  So slides and other
+      # overlapping notes glide on without a new strike.  Nothing is held after a content jump (a launch, a
       # seek) until a note starts, as for Glide: the chased note gives
       # values, not a key that is down.  It may be long over (a loop that
       # starts with a rest chases its last note), and its note-off never
       # comes (sources drop those of notes they didn't start), so counting
       # it as held kept every later note from striking: silent 808s.
       class LegatoTrigger < Trigger
-        def initialize(stream, notes: nil, sample_rate: 48000)
-          super
+        include Touches
+
+        # Which notes give no impulse (one of MIDI::Touching::MODES); an
+        # envelope sets it on its own trigger (NoteEnvelope).
+        attr_accessor :legato
+
+        def initialize(stream, legato: true, notes: nil, sample_rate: 48000)
+          super(stream, notes: notes, sample_rate: sample_rate)
           @stack = NoteStack.new
+          @legato = MIDI::Touching.legato(legato)
+          @ended_at = nil
           @node_type_name = 'Notes Legato Trigger'
         end
 
@@ -404,11 +437,11 @@ module MB
         def impulse(event)
           case event.type
           when :note_on
-            legato = @stack.held? || event.legato?
+            legato = @legato && (@stack.held? || event.legato? || (@legato == :touching && touches?(event)))
             @stack.note_on(event)
             legato ? nil : event.velocity
           when :note_off
-            @stack.note_off(event)
+            note_ended(event) if @stack.note_off(event)
             nil
           when :choke
             @stack.clear

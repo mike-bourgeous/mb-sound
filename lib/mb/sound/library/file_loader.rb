@@ -62,7 +62,9 @@ module MB
         # GraphIO::Loader#old_dc_arguments), driven lp4 and diode calls
         # without `drive_mode:` gain `drive_mode: :input` before format 7
         # (see GraphIO::Loader#old_drive_arguments), `reverb(:shimmer)` its
-        # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), and a
+        # settings before format 8 (GraphIO::Loader#old_shimmer_arguments), legato
+        # envelopes hold through touching notes before format 9
+        # (GraphIO::Loader#old_legato_arguments), and a
         # `library N` line names the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
@@ -98,6 +100,7 @@ module MB
                   inserts << [n.closing_loc ? n.closing_loc.start_offset : n.arguments.location.end_offset, ", #{k}: #{v.inspect}"] unless keyword?(kw, k.to_s)
                 end
               end
+              inserts.concat(old_legato_calls(n, args, kw)) if version < 9
             end
             stack.concat(n.compact_child_nodes)
           end
@@ -106,7 +109,9 @@ module MB
           out = text.b
           # (inserts at one place keep the order they were found in: ends:
           # before dc:, as instruments print them)
-          inserts.each_with_index.sort_by { |(at, _), i| [-at, -i] }.each { |(at, s), _| out.insert(at, s) }
+          # (and what belongs to a call goes right after it, before an option
+          # added to the call around it)
+          inserts.each_with_index.sort_by { |(at, _, _, inner), i| [-at, inner ? 1 : -i] }.each { |(at, s, cut), _| out[at, cut || 0] = s.b }
           out.force_encoding(text.encoding)
           # (never a file that no longer loads in place of one that did)
           raise ArgumentError, "couldn't bring library format #{version} text to format #{Library::FORMAT}: #{Prism.parse(out).errors.first&.message}" if Prism.parse(out).failure?
@@ -136,7 +141,42 @@ module MB
         def self.old_dc_call?(n, args, kw)
           n.receiver.nil? && %i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?)
         end
-        private_class_method :keyword?, :old_ends_call?, :old_dc_call?
+
+        # What keeps Prism call +n+'s envelopes legato by the rule before
+        # format 9 (GraphIO::Loader#old_legato_arguments): [the offset, the
+        # text to put there, how many bytes it takes the place of, whether it
+        # goes right after the call, before what else goes there] each.  (A
+        # clip's `legato` takes a number.)
+        def self.old_legato_calls(n, args, kw)
+          if n.name == :legato && n.receiver
+            return [n.closing_loc ? [n.closing_loc.start_offset, ':touching'] : [n.message_loc.end_offset, '(:touching)', 0, true]] if args.empty?
+            return args.length == 1 && args[0].is_a?(Prism::TrueNode) ? [in_place(args[0])] : []
+          end
+          if n.name == :acid_env
+            return [[n.location.end_offset, '.legato(:touching)', 0, true]] if n.closing_loc || args.empty?
+            open = n.message_loc.end_offset
+            return [[open, '(', n.arguments.location.start_offset - open], [n.location.end_offset, ').legato(:touching)', 0, true]]
+          end
+          return old_legato_settings(kw, nil) if n.name == :with
+          return [] unless GraphIO::Loader::ENV_CALLS.include?(n.name) && kw
+
+          kw.elements.filter_map { |e| in_place(e.value) if e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == 'legato' && e.value.is_a?(Prism::TrueNode) }
+        end
+
+        # The same for a library sound's `with` settings (+hash+, at knob path
+        # +at+).
+        def self.old_legato_settings(hash, at)
+          return [] unless hash
+          hash.elements.flat_map { |e|
+            next [] unless e.respond_to?(:key) && e.key.respond_to?(:unescaped)
+            path = [at, e.key.unescaped].compact.join('/')
+            next old_legato_settings(e.value, path) if e.value.is_a?(Prism::HashNode)
+            e.value.is_a?(Prism::TrueNode) && GraphIO::Loader.old_legato_path?(path) ? [in_place(e.value)] : []
+          }
+        end
+
+        def self.in_place(node) = [node.location.start_offset, ':touching', node.location.length]
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?, :old_legato_calls, :old_legato_settings, :in_place
 
         # The entries of the library file at +path+ on +shelf+ (an Array);
         # its `pin` lines (Library::Pins) are added to +pins+ if given.
@@ -178,6 +218,8 @@ module MB
               @old_drive = version < 7
               # (format 7's :shimmer reverb shifted in its loops)
               @old_shimmer = version < 8
+              # (format 8 legato envelopes held through touching notes)
+              @old_legato = version < 9
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

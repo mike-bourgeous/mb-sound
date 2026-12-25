@@ -314,7 +314,7 @@ module MB::Sound
         oscs = (upper + lower) * 0.8 + f.transpose(0.11).saw.free * 0.7 + f.transpose(-24.05).square.free * 0.35
         shut = v.env(0, k[:fall] * 0.53, 0, 0.05, gm: false, curve: :linear).no_velocity * k[:dark] * -2.5
         (oscs * 0.35).lp4(shut.around(played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 0), 1.oct), resonance: 0.12) *
-          v.env(k[:attack], 0.4, 0.85, k[:release], gm: false).legato
+          v.env(k[:attack], 0.4, 0.85, k[:release], gm: false).legato(:touching)
       },
       after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 90, quality: 0.7071).chorus(:juno2) },
     },
@@ -341,7 +341,7 @@ module MB::Sound
         cut = mwah.around(pluck.around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
         # (free: a note taking over a sounding one keeps the phase, no click)
         strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.15)
-        (strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false).legato
+        (strings * (k[:mwah] * 0.25 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false).legato(:touching)
       },
     },
   }.freeze

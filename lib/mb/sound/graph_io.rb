@@ -275,6 +275,14 @@ module MB
       # `reverb(:shimmer)` loads with the settings it had then, and saves
       # again with them (Loader#old_shimmer_arguments).
       #
+      # Format 49 (his answer, 2026-12-24: "Touching notes each get their
+      # attack; only overlapping notes or ties (~) slide without one"): an
+      # envelope's `.legato` strikes on a note that only touches the last,
+      # and `.legato(:touching)` holds through it, as `.legato` did before.
+      # Older documents' `.legato` and `acid_env` load as that
+      # (Loader#old_legato_arguments), so they play as saved and save again in the new
+      # form; a library instrument's name plays the library's sound.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -324,6 +332,7 @@ module MB
         46 => :drive_after_filter,
         47 => :pictures,
         48 => :spectral_shimmer,
+        49 => :touching_strikes,
       }.freeze
       FORMAT = FORMATS.keys.max
 

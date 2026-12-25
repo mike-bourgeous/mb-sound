@@ -961,6 +961,12 @@ module GraphSweep
       ['synth stereo voices', ->(c) { c.clip.synth(voices: 2) { |v, _i| (v.hz.saw * v.env).pan(0.3) } }],
       # a mono synth playing notes written end to end legato (library-tune-1)
       ['mono synth, touching legato', ->(c) { c.clip.synth(voices: 1, legato: :touching) { |v, _i| v.hz.glide(0.01, legato: true).saw * v.env(0.001, 0.002, 0.5, 0.002).legato } }],
+      # touching notes that strike and overlapping ones that don't, and an
+      # envelope that holds through both (acid-strike-1)
+      ['mono synth, touching strikes', ->(c) {
+        clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/64, 43, 0.6], [1r/64, 1r/64, 45, 0.9], [1r/32, 1r/128, 45, 1.0], length: 3r/64, loop: true)
+        clip.synth(voices: 1) { |v, _i| v.hz.glide(0.002, legato: true).saw * v.env(0.001, 0.004, 0, 0.002).legato + v.hz.sine * v.env(0.001, 0.004, 0.5, 0.002).legato(:touching) }
+      }],
       # The melodic 808 (melodic-808-1): legato strikes, two rings struck in
       # turn and choked, a gliding slide, the drive stage
       ['melodic 808 (bass808)', ->(c) {

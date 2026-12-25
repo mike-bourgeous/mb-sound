@@ -18,6 +18,11 @@ module MB
       # by its role (Envelope.segment_role): the first segment by the attack
       # time, the rest before the release by the decay time, and the
       # release segments by the release time.
+      #
+      # With #legato (true), notes that overlap the last one don't strike,
+      # and one that only touches it does (MIDI::Touching): the envelope's
+      # own trigger (+:strikes+) leaves them out, since the gate stays up
+      # through touching notes as through overlapping ones.
       class NoteEnvelope < MB::Sound::Envelope
         # The Notes method for each segment role's GM2 time controller.
         GM_TIMES = { attack: :attack_time, decay: :decay_time, release: :release_time }.freeze
@@ -27,8 +32,12 @@ module MB
 
         # Takes the Envelope options, plus the +:notes+ it belongs to and
         # whether +:gm+ scaling is on (see the class description).
-        def initialize(notes:, gm: true, **options)
+        # +:strikes+ is the node that makes its trigger (an EnvelopeInputs or
+        # a LegatoTrigger of its own); without one, #legato goes by the gate,
+        # as a plain Envelope's does.
+        def initialize(notes:, gm: true, strikes: nil, **options)
           @notes = notes
+          @strikes = strikes
           start = notes.note_stream.reader
           @time = start.cursor # stream time of the next buffer (see #sample)
           start.close
@@ -198,6 +207,15 @@ module MB
         end
 
         private
+
+        def legato=(mode)
+          super
+          @strikes&.legato = @legato == true
+        end
+
+        def held_by_gate?
+          @legato == :touching || (@legato && @strikes.nil?)
+        end
 
         # The time as the patch gave it, before GM2 scaling (see
         # Envelope::Preview).

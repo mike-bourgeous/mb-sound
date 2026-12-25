@@ -103,7 +103,7 @@ module MB
       # drums-3.  The heavy one: `role :stab, :stab, params: { cutoff: :cut,
       # drive: 1 }`)
       role :stab, :stab, params: { cutoff: :cut }, level: -4.6.db, send: { echo: :space }, about: 'a detuned stab opening over the phrase, a dotted-eighth echo'
-      role :acid, :acid, level: -4.4.db, duck: -3.db, about: 'a 303 line for the second peak'
+      role :acid, :acid, level: -3.3.db, duck: -3.db, about: 'a 303 line for the second peak'
       role :strings, :jungle_pad, level: -13.6.db, about: 'a Detroit string chord, once a phrase, under the acid'
       role :noise, :riser, level: -7.7.db, params: { bars: 8, from: 300, to: 6000, level: 0.15 }, fade: 1/8r, about: 'a filtered noise swell into the peak'
 

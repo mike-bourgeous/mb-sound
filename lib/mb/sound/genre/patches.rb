@@ -12,7 +12,7 @@ module MB
         # bin/save_presets.rb --levels measures).  Genre roles playing a
         # patch were lowered by the same amount, so templates sound as
         # before.
-        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -5.3, roller: -0.3, stab: -4.4 }.freeze
+        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -6.4, roller: -0.3, stab: -4.4 }.freeze
 
         # ...and the level acid had with its drive before the filter
         # (Library::Former).
@@ -217,7 +217,7 @@ module MB
             # six saws, spread 0.32 semitones apart
             saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }
             lfo = 2 ** v.lfo(2.bars, shape: :sine, depth: 0.8)
-            amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+            amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato(:touching)
             ((saws.lp4(cutoff * lfo, resonance: 0.25) * gain).softclip(threshold, 0.95) * amp)
               .filter(:highpass, cutoff: 150, quality: 0.7).filter(:highpass, cutoff: 150, quality: 0.7)
           }

@@ -65,6 +65,11 @@ module MB
           !@entries.empty?
         end
 
+        # How many note-ons of +key+ ([channel, note]) have no note-off yet.
+        def count(key)
+          @entries.find { |e| e.key == key }&.count || 0
+        end
+
         # True if +key+ ([channel, note]) is held.
         def held_key?(key)
           @entries.any? { |e| e.key == key }

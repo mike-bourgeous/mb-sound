@@ -104,7 +104,7 @@ module MB::Sound
       # The talking bass: a sine sub on the same notes (the patch's 90 Hz
       # highpass leaves the fundamentals to it), an echo kept out of the low
       # end, a little hall; the hook's clip plays both, so swaps move both
-      sub = hook.synth(voices: 1) { |v| v.hz.glide(0.04, legato: true).sine * v.env(0.004, 0.3, 0.8, 0.08).legato }
+      sub = hook.synth(voices: 1) { |v| v.hz.glide(0.04, legato: true).sine * v.env(0.004, 0.3, 0.8, 0.08).legato(:touching) }
       echo = lead.delay(1.n8.dotted, feedback: 0.3, wet: 1, dry: 0).filter(:highpass, cutoff: 400, quality: 0.7) * 0.2
       lead = (lead + echo).reverb(:hall, mix: 0.1, highpass: 250, output_channels: 2) * 0.56 + sub * 0.27
     else

@@ -41,10 +41,11 @@ module MB
         }.freeze
 
         # Clips for sounds whose point their role's clip misses: a 303 line
-        # needs its slides (~) and accents (!).
+        # needs its slides (~), its accents (!), and the gaps that `acid`
+        # leaves between the others, where the filter closes.
         OWN_CLIPS = {
           funk_perc: "grid(16, maracas: 'x.xxx.xxx.xxx.xx', low_conga: 'x..x......x..x..', cowbell: '....x.......x...').to_clip",
-          acid: 'seq(A1, A1, !C2, A1, R, E2, ~A2, A1, !G1, A1, R, A1, ~E2, C2, !A1, R).n16.loop',
+          acid: 'acid(A1, A1, !C2, A1, R, E2, ~A2, A1, !G1, A1, R, A1, ~E2, C2, !A1, R).loop',
         }.freeze
 
         # Words in printed code whose insides stay inside: [pattern, comment].

@@ -6,7 +6,7 @@
 
 ## Quick reference
 
-- `adsr`, `env([[level, time, curve, shape], ...], release_at:, loop:)`, `amp_env`, `fm_env`, `filter_env`, `sq80_env`; curves `:analog` (default), `:snappy`, `:pad`; shapes `:exp`, `:s`; inputs `gate:`, `trigger:`, `velocity:`, `choke:`; `.sensitivity(range)`, `.no_velocity`.
+- `adsr`, `env([[level, time, curve, shape], ...], release_at:, loop:)`, `amp_env`, `fm_env`, `filter_env`, `sq80_env`; curves `:analog` (default), `:snappy`, `:pad`; shapes `:exp`, `:s`; inputs `gate:`, `trigger:`, `velocity:`, `choke:`; `.sensitivity(range)`, `.no_velocity`; `.legato` (overlapping notes and ties don't strike), `.legato(:touching)` (nor those end to end).
 - Code `lib/mb/sound/envelope.rb` (kernel `fast_envelope`, mirror `Envelope.process_ruby`); spec `spec/lib/mb/sound/envelope_spec.rb`; plot one with `bin/plot_envelope.rb`; help `help :envelopes`.
 - Carried state: `Envelope#restore_state(state, layout)`, `#state_layout`, snapshots carry their layout (`lib/mb/sound/envelope_plan.rb`); sweep `spec/lib/mb/sound/envelope_carry_spec.rb`.
 
@@ -45,6 +45,7 @@ SQ-80 panel units: `MB::Sound::SQ80` (`lib/mb/sound/sq80.rb`: `.time` from the m
 ### Constructors and recipes
 
 - Constructors (`EnvelopeMethods`, defaults 5 ms / 0.2 s / 0.7 / 0.3 s): `adsr` (generic, sensitivity 0..1; `node.adsr` multiplies; `hold:` and `curve:` for the gateless release and the shape), `env` (0.5..1), `amp_env` (release +40, -18..0 dB velocity), `fm_env` (`:dx`, sustain 0), `filter_env`/`filt_env` (outputs the cutoff multiplier 2 ** (env × `depth:` octaves; a number, `#to_octaves`, or a node), default 2).
+- **Which notes strike** (`#legato`, a knob of every envelope on notes, `turn :"bass/env/legato", :touching`): `false` every note; `true` all but those that overlap the last one or are tied to it (`~`), which go on from where the envelope is; `:touching` all but those and the ones written end to end, one long note.  The words and the rule are the glide's (midi.md, "One rule for which notes play on").  Without sustain, holding through touching notes made a plain line die away (`L.inst.acid`), so `true` doesn't.  Sounds with sustain that held through touching notes before say `:touching` (dnb_reese and the other jungle and DnB basses, ladder_lead, bamboo_flute, fretless_bass, hoover), so they play as they did.  The kernel's flag goes by the gate, which touching notes keep up; `true` on Notes takes the overlapping notes out of the envelope's own trigger instead (`NoteEnvelope` `strikes:`: its `EnvelopeInputs`, or a `LegatoTrigger` without the fast path).  An envelope with a gate and trigger of its own, or a sampler layer's masked one, goes by the gate in either mode.
 - Recipes (graph-io) record Envelope's and NoteEnvelope's chained setters (`Recipe::Surface.classes`: `.hold_last`, `.legato`, `.retrigger`, `.curve`/`.curves`, `.shape`/`.shapes`, `.sensitivity`/`.velocity_range`/`.no_velocity`/`.set_sensitivity`, `.set_time`, `.set_level`, NoteEnvelope `.gm`; readers and plumbing exempt), so they print back in `to_ruby` and graph documents.
 - Plot with `bin/plot_envelope.rb` (`--compare`, `--print`, `--shape s,exp,exp`).
 

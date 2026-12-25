@@ -10,6 +10,7 @@ module MB
       # When it glides:
       # - Notes that start while another is held (legato), and the return to
       #   an older held note when the newest is released, always glide.
+      # Which notes count is the rule strikes go by too (MIDI::Touching).
       # - With +legato: false+ (default, "always" portamento), every note
       #   after the first glides from the previous pitch, even after a gap.
       #   With +legato: true+ (or +:overlap+) only legato notes glide: one
@@ -74,6 +75,8 @@ module MB
       # 2 ms..5 s) with CC 65 (portamento on/off, off by default as in GM2)
       # deciding whether notes glide; CC 84 glides regardless of CC 65.
       class Glide < Number
+        include Touches
+
         # How close (in samples) a resumed glide's note start may be to a
         # sample to count as on it (see #resume_position).
         RESUME_SNAP = 1e-6
@@ -89,12 +92,7 @@ module MB
         # +value+ of +legato:+ as #legato has it (:overlap is true).  Raises
         # ArgumentError for another.
         def self.legato(value)
-          case value
-          when nil, false then false
-          when true, :overlap then true
-          when :touching then :touching
-          else raise ArgumentError, "Glide legato: is false (every note glides), :touching, or true (only overlapping notes); got #{value.inspect}"
-          end
+          MIDI::Touching.legato(value, 'Glide legato: is false (every note glides), :touching, or true (only overlapping notes)')
         end
 
         # The start pitch as given (see the class description), or nil.
@@ -354,7 +352,7 @@ module MB
 
         def note_on(event)
           target = marked_number(event)
-          legato = @stack.length > 1 || event.legato? || (@legato == :touching && touches?(event) && !chord_lane?)
+          legato = @stack.length > 1 || event.legato? || (@legato == :touching && touches?(event))
           from = @from_note
           @from_note = nil
           if @from_offset
@@ -377,15 +375,8 @@ module MB
         end
 
         def note_off(event)
-          @ended_at = @stack.held? ? nil : event.time
+          note_ended(event)
         end
-
-        # True if note-on +event+ is on the sample where the last note ended.
-        # (An end after it on the same sample is an overlap already.)
-        def touches?(event) = !@ended_at.nil? && ((event.time - @ended_at) * @sample_rate).abs < 1
-
-        # True on a lane of a polyphonic Synth.
-        def chord_lane? = @stream.respond_to?(:allocator) && !@stream.allocator.mono?
 
         def uncovered(entry)
           glide_to(marked_number(entry), current, enabled?)
