@@ -58,9 +58,8 @@ module MB
           # true }).
           def doubles
             @doubles ||= begin
-              patch = @session.arrangement.tracks[@track]&.patch
-              made = patch.respond_to?(:literal_bindings) ? patch.literal_bindings.select { |t, _| t.kind == :call && t.build? } : []
-              made.empty? ? {} : made.select { |t, _| cells[[t.key, t.arg]] }.to_h { |_, kn| [kn, true] }
+              made = bound.select { |_, (t, _)| t.build? }
+              made.empty? ? {} : made.filter_map { |key, (_, kn)| [kn, true] if cells[key] }.to_h
             end
           end
 
@@ -78,6 +77,11 @@ module MB
             end
             if !insert && (k = refused(call))
               return e.with(name: k.name, state: :live, line: nil, value: k.latest_value, param: k.spec.param)
+            end
+            # (bound, and the graph with the knob hasn't landed: under a
+            # moving finger the column became another's of the same name)
+            if !insert && (t, kn = bound[key(call)]) && (k = knob(kn))
+              return e.with(name: k.name, state: t.build? ? :rebuild : :live, line: nil, value: k.latest_value, param: k.spec.param)
             end
             if !insert && doubles.key?(e.name)
               # (of two crushers' dithers, the one not touched is offered as
@@ -111,6 +115,16 @@ module MB
           end
 
           private
+
+          # { [a call's key, its argument] => [Target, knob name] } of the
+          # numbers that the track's patch binds.
+          def bound
+            @bound ||= begin
+              patch = @session.arrangement.tracks[@track]&.patch
+              made = patch.respond_to?(:literal_bindings) ? patch.literal_bindings : []
+              made.filter_map { |t, kn| [[t.key, t.arg], [t, kn]] if t.kind == :call }.to_h
+            end
+          end
 
           def refusals
             @refusals ||= begin
@@ -147,10 +161,10 @@ module MB
           end
 
           # The knob that +call+'s number is already, as `bind` refuses it
-          # (Arrangement#live_param_line, which begins with its name), or nil.
+          # (Arrangement#live_param_line), or nil.
           def refused(call)
-            line = @session.arrangement.live_param_line(@track, { call.word => call.param }, call.nth)
-            knob(line&.[](/\A:"?([^" ]+)"? is live already/, 1)&.to_sym)
+            live = (@live ||= @session.arrangement.live_numbers(@track))
+            live.empty? ? nil : live[key(call)]
           end
 
           def knob(name) = name && @session.heard_view { @session.knob_named(name) }

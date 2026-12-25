@@ -2576,7 +2576,7 @@ module MB
       # +line+ is for a carrying rebuild by the track's line typed again:
       # :clip if it gave +clip+, whose notes play then, :code if not
       # (Session::Carry.keep_clips).
-      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true, rest: false, line: nil)
+      def start_track(tr, clip, time, fade, carry: false, spill: false, full_now: nil, numbers: true, rest: false, line: nil, check: nil)
         # A carrying rebuild (a bind's, a build knob's) builds for the clip
         # the playing graph was built for (a launch waiting to land has
         # already set the track's clip, and a kit's rows decide its voices;
@@ -2609,7 +2609,8 @@ module MB
           raise ArgumentError, "Track #{tr.name.inspect} has a patch; give it a clip to play" if clip.nil?
           sound = @session.container?(tr.name)&.sound_state if numbers
           build = -> { landing_builds(tr.name, time) { build_patch(tr, clip, carry) } }
-          graph = carry ? carry_reach(tr.name, &build) : build.call
+          reaching = -> { carry ? carry_reach(tr.name, &build) : build.call }
+          graph = check ? check.call(reaching) : reaching.call
           container = @session.container?(tr.name)&.take_in!
           @mutex.synchronize { (@built ||= {})[tr.name] = graph }
           timeline = @session.timeline_nodes_in(graph)
@@ -2694,7 +2695,9 @@ module MB
       # +spill+ lets what can't carry ring out under the new graph.  Returns
       # the Change (see #start_track, also for +line+).  +to_come+ is the track's
       # clip again if a clip change waits to land after this.
-      def rebuild_track(tr, point, fade, carry:, spill: true, line: nil, to_come: nil)
+      # +check+ is called with the build (a Proc) and returns its graph, before
+      # anything plays it, or raises if it won't do (a bind's: LiteralBinding).
+      def rebuild_track(tr, point, fade, carry:, spill: true, line: nil, to_come: nil, check: nil)
         point ||= LaunchPoint::NONE
         if !point.given? && designing?(tr.name)
           time = resolve(1/4r, tr, point)
@@ -2707,9 +2710,9 @@ module MB
         # set waits for its bar)
         if resting?(tr.name)
           rest = @mutex.synchronize { @resting[tr.name] } || Session::Hands.rest_for(tr.clip)
-          return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true, line: line && :code)
+          return start_track(tr, rest, @session.now, fade, carry: carry, spill: spill, numbers: false, rest: true, line: line && :code, check: check)
         end
-        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false, line: line).tap {
+        start_track(tr, tr.clip, time, fade, carry: carry, spill: spill, full_now: now, numbers: false, line: line, check: check).tap {
           # (a clip queued for later is still the one to come: MIDI::ClipSource#stands_for)
           @mutex.synchronize { tr.clip = to_come } if to_come && @session.swap_waits?(tr.name, time)
         }

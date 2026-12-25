@@ -62,6 +62,26 @@ RSpec.describe 'the sound after a bind', :aggregate_failures, render_budget: { s
     end
   end
 
+  # (the refusal came while the bind's command ran, and its dropped knob made
+  # an undo step: the next undo did nothing he could see)
+  it 'leaves undo and redo alone when it is refused' do
+    changed = false
+    @r.here do
+      MB::Sound.track(:t, MB::Sound.seq(MB::Sound::C3).n4.loop) do |c|
+        s = c.tone.saw.at(0.3)
+        changed ? s.softclip(0.3, 0.9) : s.compress(threshold: -20.db, ratio: 4)
+      end
+    end
+    @r.type 'bg :t', 1
+    @r.type 'level :t, -6.db', 1
+    changed = true
+    expect { @r.type 'bind :t, compress: :lookahead' }.to raise_error(/fixed when the patch builds/)
+    changed = false
+    expect(@r.knob(:'t/lookahead')).to be_nil
+    @r.type 'undo', 2.5
+    expect(@r.value(:'t/level')).to be_within(1e-3).of(1)
+  end
+
   # (refused as "live already", with the other's knob)
   it 'leaves the same number of a call before it to bind' do
     @r.type 'track :t, seq(C3).n1.loop, L.inst.chord_stab; bg :t', 1
