@@ -44,10 +44,13 @@ module MB
         # What waits to land with a sound of the track that +c+ starts, but has
         # no start to follow, follows +c+: the rebuild it followed was
         # superseded or cancelled (two edits within a beat in sound design ended
-        # at the first one's number), or it waited for a stop later than +c+.
+        # at the first one's number), or it waited for a stop later than +c+.  A
+        # line's routing too: superseded by a line for a sooner launch point,
+        # its send landed after that line's, over it.
         def lead_landings(c)
           list = @changes.select { |x|
-            next false unless landing?(x) && !x.equal?(c) && Name[x.knob.name].owner == c.subject
+            next false if x.equal?(c)
+            next false unless landing?(x) ? Name[x.knob.name].owner == c.subject : x.kind == :route && x.subject == c.subject && x.follows
             x.follows ? x.follows.lands.nil? && @changes.none? { |y| y.equal?(x.follows) } : x.time > c.time
           }
           return if list.empty?

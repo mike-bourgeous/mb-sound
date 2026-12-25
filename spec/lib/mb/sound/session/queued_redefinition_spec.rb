@@ -209,4 +209,27 @@ RSpec.describe('a redefinition queued for a later bar') do
       expect(playing).to eq([1500, 1201])
     end
   end
+
+  it "lands a superseded line's send before that of the line that took its place, for a sooner launch point" do
+    row = -> { session.send(:send_row, :t, :verb).level.latest_value }
+    line = ->(level, q) { MB::Sound.track(:t, q: q, send: { verb: level }) { |c| c.hz.ramp.at(-20.db).lp4(1200) } }
+    to = ->(bar) { session.process_buffer while session.transport.position < bar - 1 }
+    within do
+      MB::Sound.bus(:verb) { |x| x.lp4(5000) }
+      line.(0.1, 1)
+      MB::Sound.bg(:t, MB::Sound.seq(MB::Sound::A2).n1.loop)
+      to.(2.3r)
+      line.(0.2, 1)    # (for bar 3)
+      line.(0.3, 1/4r) # (for the next beat, in its place)
+      to.(2.7r)
+      expect(row.call).to be_within(1e-6).of(0.3)
+      to.(3.5r)
+      expect(row.call).to be_within(1e-6).of(0.3) # (0.2 before)
+      MB::Sound.undo
+      to.(5)
+      expect(row.call).to be_within(1e-6).of(0.2)
+    end
+  ensure
+    MB::Sound.rewind
+  end
 end
