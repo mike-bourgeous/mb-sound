@@ -71,7 +71,7 @@ module MB
         # Puts back +only+ of what +was+ (a copy of this track from before)
         # had (undo and redo; see Arrangement#restore_undo_state): no new
         # build revision, as the old one comes back too.
-        def put_back(was, only = UNDONE)
+        def put_back(was, only)
           only.each { |m| self[m] = was[m] }
         end
 
@@ -99,10 +99,8 @@ module MB
       # it.
       Track::UNDONE = (Track.members - %i[name]).freeze
 
-      # Of those, what a scene's launch can change (a form taking back a fill
-      # scene it launched: Form::Playback#undo_commit), not what a line typed
-      # in the fill's bar said since.
-      Track::LAUNCHED = %i[clip patch fx build_rev].freeze
+      # Of those, what a scene's launch can change (#take_back_launch).
+      Track::LAUNCHED = %i[clip patch fx].freeze
 
       # A new build revision for every Track and every change of a track's
       # +patch+ or +fx+ (see Track's +build_rev+): the one place they
@@ -1756,27 +1754,43 @@ module MB
         }
       end
 
-      # Puts the Set state back (called by Session undo and redo), +only+ those
-      # of each track's values (Track::UNDONE).  Its patch and effect insert
+      # Puts the Set state back (called by Session undo and redo), each track's
+      # values (Track::UNDONE).  Its patch and effect insert
       # come back with their build revision (Track#put_back), so an armed
       # track's monitor that undo puts back is known to match
       # (BuildCopies#sync_copies).
-      def restore_undo_state(state, only: Track::UNDONE)
+      def restore_undo_state(state)
         moved = @mutex.synchronize {
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
           @resting = state[:resting].dup if state[:resting]
           state[:tracks].filter_map { |n, was|
             tr = @tracks[n] or next
-            # (a launch makes no plain sound of a patch, nor the other way: a line did)
-            next if !only.equal?(Track::UNDONE) && tr.patch? != was.patch?
             had = [tr.graph, tr.ahead]
-            tr.put_back(was, only.equal?(Track::UNDONE) || was.patch? ? only : [:clip])
+            tr.put_back(was, Track::UNDONE)
             tr if tr.graph && !(tr.graph.equal?(had[0]) && tr.ahead == had[1])
           }
         }
         # (one graph typed again with another lead: its clips have the last one's)
         moved.each { |tr| @session.timeline_nodes_in(tr.graph).grep(MIDI::ClipSource).each { |s| s.ahead = tr.ahead } }
+      end
+
+      # Takes back a scene's launch that never landed (a fill's, when the form
+      # skips on: Form::Playback#undo_commit): what the launch changed goes back
+      # to +before+, where nothing was typed over it since +after+ (each an
+      # #undo_state).
+      def take_back_launch(before, after)
+        @mutex.synchronize {
+          @current_scene = before[:scene] if @current_scene == after[:scene]
+          @arms = before[:arms].dup if @arms == after[:arms]
+          @resting = before[:resting].dup if @resting == after[:resting]
+          before[:tracks].each do |n, was|
+            tr = @tracks[n] or next
+            done = after[:tracks][n] or next
+            back = Track::LAUNCHED.reject { |m| was[m].equal?(done[m]) || !tr[m].equal?(done[m]) }
+            tr.put_back(was, back == [:clip] ? back : [*back, :build_rev]) unless back.empty?
+          end
+        }
       end
 
       # True if a track's line made the difference between +before+ and

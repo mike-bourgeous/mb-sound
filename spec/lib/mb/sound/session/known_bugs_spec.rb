@@ -36,8 +36,6 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
   def x = Numo::DFloat.cast(@out.captured[0])
   # The RMS of the last +bars+.
   def rms(bars = 0.25) = Math.sqrt((x[-(bars * 96_000).round..]**2).mean)
-  # The pitch heard last, from its zero crossings.
-  def hz = (y = x[-9600..]; ((y[0..-2] * y[1..]) < 0).count_true / 0.4)
 
   echo = 'track(:x, %s) { |c| (c.synth { |v| v.hz.saw * v.amp_env(0.001, 0.05, 0.3, 0.05) } * 0.2).delay(0.2, feedback: 0.7) }'
 
@@ -157,5 +155,18 @@ RSpec.describe('ordinary lines that went wrong', :aggregate_failures) do
     type(s, 'undo')
     expect(cables.()).to eq([[:lfo], [:lfo]])
     expect(s.knobs).to have_key(:"x/level/lfo.amount")
+  end
+
+  it "keeps a line and an effect typed in a fill's bar when the form skips on" do
+    ['track(:x, seq(A2).n1.loop) { |c| c.synth { |v| v.hz.saw.lp4(4321) * v.amp_env } * 0.2 }', 'fx :x, ->(s) { s.lp4(4321) }'].each do |line|
+      s = session
+      type(s, format(plain, '') + "; track(:d, seq(A2).n4.loop) { |c| c.synth { |v| v.hz.saw * v.amp_env } * 0.1 }; " \
+              'scene :a, x: :on, d: seq(A2).n4.loop; scene :b, x: :on, d: seq(C3).n4.loop; scene :f, d: seq(E3).n8.loop, others: :keep', 0)
+      type(s, 'flow { a 2, fill: [:f, 1]; b 8 }', 1.3)
+      type(s, line, 0.1)
+      type(s, 'skip', 1.5)
+      expect(type(s, 'ruby :x', 0)).to include('4321'), line
+      expect(s.arrangement.tracks[:d].clip.events.first.value.to_i).to eq(48)
+    end
   end
 end

@@ -948,6 +948,7 @@ module MB
                 launch(fname)
               }
               record[:last_seq] = @session.journal.next_seq
+              record[:set_after] = @arrangement.undo_state
             end
           end
 
@@ -968,7 +969,7 @@ module MB
             range = rec[:first_seq]..rec[:last_seq]
             seqs = @session.queued.map(&:seq).select { |s| range.cover?(s) }
             @session.cancel_changes(*seqs) unless seqs.empty?
-            @arrangement.restore_undo_state(rec[:set_state], only: Arrangement::Track::LAUNCHED)
+            @arrangement.take_back_launch(rec[:set_state], rec[:set_after])
           end
           @commit_record = nil
         end

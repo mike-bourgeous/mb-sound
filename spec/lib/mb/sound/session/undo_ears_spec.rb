@@ -95,7 +95,7 @@ RSpec.describe('undo while the sound before it still plays', :aggregate_failures
     it "plays a pad with no envelope once after undo, a new line, and an effect taken off (#{what})" do
       pad = ->(level = '') { format(line.('seq(A2).n1'), "(#{patch})#{level}") }
       _, plain = run([pad.(), 0], ['bg :x', 3])
-      want = rms(plain, 3.0..3.4)
+      want = rms(plain, 2.0..3.0)
       { 'a compressor off' => ['fx :x, ->(s) { s.compress(threshold: -3.db) }', 'fx :x, false'],
         'undo of fx' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'undo'], 'fx off' => ['fx :x, ->(s) { s.softclip(0.9, 0.99) }', 'fx :x, false'],
         'undo of a line' => [pad.('.softclip(0.9, 0.99)'), 'undo'] }.each do |how, (edit, back)|
