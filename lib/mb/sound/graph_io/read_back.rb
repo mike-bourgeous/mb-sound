@@ -126,8 +126,10 @@ module MB
               told = []
               NoDevices.unsaid { loading(told) { GraphIO.load(path, session: session) } }
               told = plainly(told)
+              gone = told.filter_map { |f| "track #{f.about} doesn't come back" if f.about.start_with?(':') }
               list = Compare.new(held, Session::Holdings.of(session)).findings
-              told + list.reject { |f| said.any? { |s| f.text.match?(/\A#{Regexp.escape(s)}(?![\w\/])/) } } # (what the load says is why the rest is gone)
+              # (what the load says is why the rest is gone)
+              told + list.reject { |f| said.any? { |s| f.text.match?(/\A#{Regexp.escape(s)}(?![\w\/])/) } || gone.include?(f.text) }
             rescue StandardError, ScriptError => e
               told = plainly(told)
               [unloadable(path, e.message.strip, told.map(&:about)), *told]
@@ -217,7 +219,7 @@ module MB
 
           # What a load told (+told+), for one who saved and didn't load: a track
           # whose sound can't be made again by its name and why, and not the
-          # scenes that miss it.
+          # errors of the scenes that miss it or of the numbers it had.
           def plainly(told)
             lost = []
             list = told.map { |f|
@@ -233,7 +235,7 @@ module MB
               why = why.delete_prefix("#{track.delete_prefix(':')}: ").sub(/ \((?:a node named in its code|built from) .*/, '')
               Finding.new(about: track, text: "track #{track} is lost: its sound can't be made again from what was saved (#{why})")
             }
-            list.reject { |f| lost.any? { |t| f.text.include?(" names #{t}, which isn't a track") } }
+            list.reject { |f| lost.any? { |t| f.text.include?(" names #{t}, which isn't a track") || f.text.match?(/\A#{Regexp.escape(t)} \S+: .*not applied/) } }
           end
 
           # Runs the block (a load), adding the mistakes it tells to +told+: a
@@ -349,7 +351,7 @@ module MB
             lines << "  and #{more} more" if more > 0
             lost = @findings.filter_map { |f| f.about if f.text.include?(' is lost: ') }.uniq
             but = @findings.any? { |f| f.about == LOAD } ? "the file won't load" : "loading it won't bring everything back"
-            rest = "  `save! #{@name.inspect}, set, without: #{lost.length == 1 ? lost[0] : "[#{lost.join(', ')}]"}` saves the rest so that it loads.\n" unless lost.empty?
+            rest = "  `save! #{@name.inspect}, set, without: #{lost.length == 1 ? lost[0] : "[#{lost.join(', ')}]"}` saves the rest #{@findings.any? { |f| f.about == LOAD } ? 'so that it loads' : "without #{lost.length == 1 ? 'it' : 'them'}"}.\n" unless lost.empty?
             warn "#{@name} is saved, but #{but}:\n#{lines.join("\n")}\n#{rest}" \
                  '  It all plays on here, and `take.save` keeps a script that makes it again.'
           end
