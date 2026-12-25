@@ -667,6 +667,13 @@ module MB
         @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? }&.clip }
       end
 
+      # What the line of a carrying rebuild of +name+ that still waits gives of
+      # its clips (#add's +line:+), or nil: the rebuild that takes its place
+      # before it lands has that line's clips too.
+      def waiting_line(name)
+        @render_lock.synchronize { @changes.reverse_each.find { |c| c.subject == name && c.kind == :bg && c.graph } }&.line
+      end
+
       # True if a player named +name+ will be playing once the changes
       # waiting in the change queue have landed.
       # True while a current player plays +name+ (the players' mutex only,
@@ -812,8 +819,11 @@ module MB
       # +:warm+ is a Proc that builds a copy of the graph (a track's patch
       # again), for warming its code before it lands (see Warming; without
       # it, a copy is loaded from the graph's recipe).
+      #
+      # With +carry:+, +line:+ is what the line typed again gives of the clips
+      # it plays (Carry.keep_clips), nil if none was.
       def add(sound, at: nil, on: nil, in: nil, name: nil, fade: nil, description: nil, start_time: nil, to: :keep, send: nil, pre_send: nil, pre_mute_send: nil, warm: nil, carry: false, clip: nil, spill: false,
-              full_now: nil, container: nil, keep: false)
+              full_now: nil, container: nil, keep: false, line: nil)
         raise IOError, 'Session is closed' if @closed
         point = LaunchPoint.of(binding) or return nil
         raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.nil? || name.is_a?(Symbol) || name.is_a?(Integer)
@@ -908,7 +918,7 @@ module MB
             pending&.kind == :bg && pending.graph ? pending : nil
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found) if follows || old
+          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found, clip: clip, line: line) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?
@@ -948,6 +958,7 @@ module MB
                     carry: carried, clip: clip, spill: spill, container: container)
           }
           c.clip = clip
+          c.line = line
           c.container = container
           container&.had_start = true
           if carried # (see Undo#revert_step)
@@ -2060,12 +2071,12 @@ module MB
             if !carry.full? && (carry.uncarried > 0 || carry.left > 0) && spill && spillable?(carried_from)
               spiller = carried_from
               voices = carry.matched == carry.stateful && carry.changed == 0
-              broke = carry_apply(name, carry, give_back: voices)
+              broke = carry_apply(name, carry, give_back: voices, at: start)
               # (the old voices choke over Envelope::CHOKE_TIME while the new
               # ones fade in as long)
               fade = voices && !broke ? nil : choke_bars
             else
-              broke = carry_apply(name, carry)
+              broke = carry_apply(name, carry, at: start)
               carried_from.handed = true
               alone = carry.voices_alone? && !broke # (one reader of the old Synths)
               Carry.hand_over(carry, Fades::DECLICK_SECONDS) if alone

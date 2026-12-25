@@ -97,6 +97,7 @@ module MB
           @grid_end = nil
           @grid_generation = nil
           @carried = false # (#skip_start_chase!)
+          @notes_moved = false # (#notes_moved!)
 
           # Set later (here so every node has one instance variable layout;
           # see GraphNode::IvarPreset)
@@ -285,6 +286,14 @@ module MB
         def skip_start_chase!
           @carried = true
           state_moved!
+        end
+
+        # Says that the clip this node reads has other notes than the one its
+        # carried state is of (Session::Carry.keep_clips), so #skip_start_chase!
+        # leaves out only a note that starts right there, which comes by itself
+        # (a glide goes to it from the old one).
+        def notes_moved!
+          @notes_moved = true
         end
 
         private
@@ -598,6 +607,8 @@ module MB
             start = carried && gen == @generation + 1
             @generation = gen
             c = @stream.chase
+            start = false if start && @notes_moved && c && !c.starts
+            @notes_moved = false
             @pending_chase = c && c.generation == gen && !start ? c : nil
           end
 

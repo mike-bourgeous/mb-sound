@@ -51,15 +51,39 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
 
   # { what changed => [the line, the line typed again] }
   retypes = {
+    'a note' => [notes.(riff), notes.(s.seq(a1, r, d2, !a1).n8.loop)],
+    "a library instrument's note" => [line.(riff, s::L.inst.acid), line.(s.seq(a1, r, d2, !a1).n8.loop, s::L.inst.acid)],
+    "a tween's end" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 7.bars)) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 6000.hz], 7.bars)) }],
+    "a tween's length" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 7.bars)) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 10.bars)) }],
+    "a tween's start" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 7.bars)) }, after_voice.() { |x| x.lp4(s.tween([800.hz, 3000.hz], 7.bars)) }],
     'a setting' => [in_voice.() { |v| v.hz.saw.lp4(1500) * v.amp_env }, in_voice.() { |v| v.hz.saw.lp4(700) * v.amp_env }],
     "a controller's smoothing" => [mod.(cc.(1, [1/4r, 0.1]), 1, range: 200..800), mod.(cc.(1, [1/4r, 0.1]), 1, range: 200..800, smooth: 0.3)],
+    'nudge:' => [line.(riff, &voice), line.(riff, nudge: 10.ms, &voice)],
   }
   more = {
+    'a length' => [notes.(s.seq(a1, r, c2, r).n8.loop), notes.(s.seq(a1, r, c2.n4).n8.loop)],
+    'an accent' => [notes.(s.seq(a1, r, c2, a1).n8.loop), notes.(riff)],
+    "the loop's length" => [notes.(s.seq(a1, r, c2, a1).n8.loop), notes.(s.seq(a1, r, c2).n8.loop)],
+    'no loop' => [notes.(riff), notes.(s.seq(a1, r, c2, !a1).n8)],
+    'a note of a line that plays once' => [notes.(s.seq(*[a1, c2] * 16).n4), notes.(s.seq(*[a1, d2] * 16).n4)],
+    'humanize' => [notes.(riff), notes.(riff.humanize(5.ms, seed: 3))],
+    'the instrument' => [in_voice.() { |v| v.hz.saw * v.amp_env }, in_voice.() { |v| v.hz.square * v.amp_env }],
+    'an instrument setting' => [line.(riff, s::L.inst.acid), line.(riff, s::L.inst.acid.with(cutoff: 900))],
+    "a clip of the block's own" => [line.(riff) { |_| voice.(s.seq(a1, c2).n8.loop) }, line.(riff) { |_| voice.(s.seq(a1, d2).n8.loop) }],
+    'a tween where a number was' => [after_voice.() { |x| x.lp4(3000) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 7.bars)) }],
+    "a looping tween's values" => [after_voice.() { |x| x.lp4(s.tween([300.hz, 3000.hz], 2.bars, loop: true)) }, after_voice.() { |x| x.lp4(s.tween([300.hz, 2000.hz], 1.bars, loop: true)) }],
+    "an LFO's rate" => [after_voice.() { |x| x * 1.bars.lfo.at(0.2..1) }, after_voice.() { |x| x * 2.bars.lfo.at(0.2..1) }],
+    "an LFO's range" => [after_voice.() { |x| x * 1.bars.lfo.at(0.2..1) }, after_voice.() { |x| x * 1.bars.lfo.at(0.5..1) }],
+    "a delay's time and feedback" => [after_voice.() { |x| x.delay(0.2, feedback: 0.3) }, after_voice.() { |x| x.delay(0.1, feedback: 0.1) }],
+    "a reverb's mix" => [after_voice.() { |x| x.reverb(:room, mix: 0.5, decay: 0.2) }, after_voice.() { |x| x.reverb(:room, mix: 0.2, decay: 0.2) }],
+    'an envelope' => [in_voice.() { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.6, 0.1) }, in_voice.() { |v| v.hz.saw * v.amp_env(0.05, 0.1, 0.3, 0.2) }],
     'legato: of a glide' => [in_voice.() { |v| v.hz.glide(100.ms).saw * v.amp_env }, in_voice.() { |v| v.hz.glide(100.ms, legato: true).saw * v.amp_env }],
     "a controller's range" => [mod.(cc.(1), 1, range: 200..800), mod.(cc.(1), 1, range: 200..4000)],
     'the controller' => [mod.(cc.(1), 1, range: 200..800), mod.(cc.(1), 74, range: 200..800)],
     'an adaptive smooth' => [after_voice.() { |x| x.smooth(1.ms..5.ms) }, after_voice.() { |x| x.smooth(3.ms..9.ms) }],
     'the filters of a chain' => [after_voice.() { |x| x.filter(chain.(800, 100)) }, after_voice.() { |x| x.filter(chain.(300, 50)) }],
+    'level:' => [line.(riff, level: -6.db, &voice), line.(riff, level: -12.db, &voice)],
+    'lead:' => [line.(riff, &voice), line.(riff, lead: 1.n16, &voice)],
   }
   slow = SlowTier.slow_tier(more.keys, keep: 0)
 
@@ -73,6 +97,105 @@ RSpec.describe("A playing track's line typed again", :aggregate_failures) do
       expect((again[last] - fresh[last]).abs.max).to be < 1e-5 * [fresh[last].abs.max, 1e-2].max
       expect((again[last] - kept[last]).abs.max).to be > 1e-3
       expect(again[0...(1.8 * bar).to_i]).to eq(kept[0...(1.8 * bar).to_i]) unless what == 'level:' # (as a fader: at once)
+    end
+  end
+
+  it 'plays on, sample for sample, when the same line is typed again' do
+    again = -> { line.(s.seq(a1, r, c2, !a1).n8.loop) { |c| voice.(c).lp4(s.tween([300.hz, 3000.hz], 4.bars)) }.(nil) }
+    kept = play(4) { |_| again.(); s.bg(:x) }
+    expect(play(4) { |p| again.(); s.bg(:x); p.to(1.5); again.() }).to eq(kept)
+  end
+
+  # (a build knob's rebuild makes the block's own clips again as well)
+  it "plays a build knob's new number in a tween, and a cue's copy the new line's" do
+    ends = ->(p, name) { p.session.timeline_nodes_of(name).grep(s::MIDI::ClipSource).map { |n| n.clip.events.last.value.round(3) } }
+    tween = ->(hz) { s.track(:x) { |c| voice.(c).lp4(s.tween([300.hz, hz.is_a?(Numeric) ? hz.hz : s::GraphNode.build_value(hz).hz], 4.bars)) } }
+    play(2) do |p|
+      s.knob(:end, 3000, range: 100..9000)
+      tween.(s.knob(:end))
+      s.bg(:x, riff)
+      p.to(1.2)
+      s.turn(:end, 6000)
+      p.to(2.5)
+      expect(ends.(p, :x)).to include(Math.log2(6000).round(3))
+    end
+    play(2) do |p|
+      tween.(3000)
+      s.cue(:x, riff)
+      p.to(1.2)
+      tween.(6000)
+      p.to(2.5)
+      expect(ends.(p, s::Session::Name.cue(:x))).to include(Math.log2(6000).round(3))
+    end
+  end
+
+  one = s.seq(a1, r, c2, !a1).n8.loop
+  two = s.seq(a1, r, d2, !a1).n8.loop
+  three = s.seq(a1, r, e2, !a1).n8.loop
+  type = ->(clip, cutoff = 1500, **options) { s.track(:x, *[clip].compact, **options) { |c| c.synth(voices: 2) { |v| v.hz.saw.lp4(cutoff) * v.amp_env } } }
+
+  # What the track says it plays is what plays, after each of these.
+  {
+    'typed twice in one bar' => [->(p) { type.(two); p.to(1.7); type.(three) }, 40],
+    'then an effect in the same bar' => [->(_) { type.(two); s.fx(:x, ->(x) { x.lp4(900) }) }, 38],
+    'then its block without a clip in the same bar' => [->(_) { type.(two); type.(nil, 800) }, 38],
+    'then another clip in the same bar' => [->(_) { type.(two); s.bg(:x, three) }, 40],
+    'with the clip it had, after another was launched' => [->(p) { s.bg(:x, two); p.to(2.5); type.(one, 800) }, 36],
+    'without a clip, after another was launched' => [->(p) { s.bg(:x, two); p.to(2.5); type.(nil, 800) }, 38],
+    'and taken back' => [->(p) { type.(two); p.to(2.5); s.undo }, 36],
+    'taken back, and typed again by redo!' => [->(p) { type.(two); p.to(2.5); s.undo; p.to(3.2); s.redo! }, 38],
+    'then stopped with a ring, and started as it rings' => [->(p) { type.(two); p.to(2.5); s.stop(:x, ring: true); p.to(2.52); s.bg(:x) }, 38],
+    'while muted' => [->(p) { s.mute(:x); p.to(2.2); type.(two); p.to(3.2); s.unmute(:x) }, 38],
+    'before a seek' => [->(_) { type.(two); s.seek(6.bars) }, 38],
+  }.each do |what, (steps, note)|
+    it "plays what the track says: #{what}" do
+      play(4) do |p|
+        type.(one)
+        s.bg(:x)
+        p.to(1.3)
+        steps.(p)
+        p.to(5)
+        expect(p.notes).to eq([33, note, 33])
+        expect(p.notes(p.track.clip)).to eq(p.notes)
+        expect(p.source.pending_clip).to be_nil
+        # (and once more: nothing is left of it that a new launch would trip on)
+        s.bg(:x, one)
+        p.to(6.2)
+        expect(p.notes).to eq([33, 36, 33])
+      end
+    end
+  end
+
+  it 'plays the same samples at any buffer size' do
+    a, b = [800, 367].map { |size|
+      play(4, size: size) { |p| type.(one); s.bg(:x); p.to(1.5); type.(two) }
+    }
+    expect((a - b).abs.max).to be < 1e-6
+  end
+
+  # A chord of four bars, retyped halfway with one note changed.
+  it 'plays held notes on, ends the one that went, and starts the one that came' do
+    play(5) do |p|
+      hold = ->(*chord) { type.(s.seq(chord).n1.stretch(4).loop) }
+      hold.(a1, c2, e2)
+      s.track(:x) { |c| c.synth(voices: 4) { |v| v.hz.saw * v.amp_env } }
+      s.bg(:x)
+      held = -> {
+        a = p.session.timeline_nodes_of(:x) && p.session.players[:x] && p.session.instance_variable_get(:@players).each_value.find { |x| x.name == :x && x.current? }.input.synths[0].allocator
+        a.lanes.each_index.map { |i| a.lane_state(i) }.select { |v| v.state == :sounding }.to_h { |v| [v.note.to_i, v.on_seq] }
+      }
+      p.to(1.5)
+      before = held.()
+      expect(before.keys).to contain_exactly(33, 36, 40)
+      s.track(:x, s.seq([a1, d2, e2]).n1.stretch(4).loop) { |c| c.synth(voices: 4) { |v| v.hz.saw * v.amp_env } }
+      p.to(2.5)
+      after = held.()
+      expect(after.keys).to contain_exactly(33, 38, 40)
+      expect(after.slice(33, 40)).to eq(before.slice(33, 40)) # (not struck again)
+      # (each ends with the clip: nothing hangs)
+      s.track(:x, s.seq(r).n1.loop) { |c| c.synth(voices: 4) { |v| v.hz.saw * v.amp_env } }
+      p.to(4.5)
+      expect(held.()).to eq({})
     end
   end
 
