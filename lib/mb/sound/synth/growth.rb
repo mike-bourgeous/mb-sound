@@ -33,8 +33,13 @@ module MB
         REST = 0.08
         LONGEST = 0.5
 
-        # Seconds from there to the voices' first note.
-        LATENCY = 0.17
+        # Seconds from there to the new voices' first note, whatever the build
+        # takes, and as many more for each voice it builds.  A build that is late
+        # joins when it is done, and there a take's replay may differ: at 0.17
+        # half of them were (4 voices took 40 to 441 ms, 24 up to 1.2 s, on a
+        # laptop busy with other work, 2026-12-25).
+        LATENCY = 0.3
+        LATENCY_PER_VOICE = 0.04
 
         # A synth that hasn't rendered for this long (seconds of the clock) builds
         # nothing ahead: an older build that `undo` keeps.
@@ -103,17 +108,28 @@ module MB
         # Builds what a turn to +count+ voices will need, before the turn (see
         # Knob#prepare_delivery).  On the thread that turns it.
         def prepare_setting(name, count)
-          return unless name == :voices && rendered_lately?(PREPARED_WITHIN)
+          return unless name == :voices
+          # (one built and not heard yet, `bg :x; turn ...` on one line, has them
+          # too, if a Session has it to play: a line is tried out on a build of
+          # its own, which never does)
+          return unless rendered? ? rendered_lately?(PREPARED_WITHIN) : @prepared && @timeline_list
 
           count = count.round.clamp(1, MOST)
           @build_id += 1 # (what a thread is still building for an older turn isn't wanted now)
           @land_at = nil
           batch = Internal.yielding_to_render(@home&.session) { GCQuiet.during { build_batch(count) } } if missing(count).any?
           raise batch if batch.is_a?(StandardError)
-          @batch = batch if batch
+          have_batch(batch) if batch
         end
 
         private
+
+        # +batch+ joins next, in place of any that waits.
+        def have_batch(batch)
+          old = @batch
+          @batch = batch
+          @unused << old if old.is_a?(Batch)
+        end
 
         def rendering_here? = !!@home&.session&.landing_here?
 
@@ -213,6 +229,7 @@ module MB
 
         # At the start of a block: does what a turned count asks (see the module).
         def follow_count
+          drop_batch(@unused.pop) until @unused.empty?
           count = @wanted
           if @wanted_moved
             @wanted_moved = false
@@ -249,22 +266,23 @@ module MB
           rested = @time_frames - @moved_at >= REST * @sample_rate
           return unless rested || (@time_frames - @asked_at >= LONGEST * @sample_rate && @peak + @allocator.max_spares > @voice_list.length)
 
-          @land_at = @time_frames + (LATENCY * @sample_rate).round
-          build_aside(rested ? count : @peak)
+          count = @peak unless rested
+          @land_at = @time_frames + ((LATENCY + LATENCY_PER_VOICE * missing(count).length) * @sample_rate).round
+          build_aside(count)
         end
 
         # Builds the voices for +count+: on a thread of their own while a
         # Session renders in real time, else here (they wait for @land_at all the
         # same, so a take plays the same notes on the same voices).
         def build_aside(count)
-          return @batch = build_batch(count) unless Plan.deferral&.mode == :thread
+          return have_batch(build_batch(count)) unless Plan.deferral&.mode == :thread
 
           session = @home&.session
           id = @build_id += 1
           thread = Thread.new {
             batch = Internal.yielding_to_render(session) { GCQuiet.during { build_batch(count) } }
-            if id == @build_id then @batch = batch
-            elsif batch.is_a?(Batch) then drop_batch(batch)
+            if id == @build_id then have_batch(batch)
+            elsif batch.is_a?(Batch) then @unused << batch
             end
           }
           thread.name = 'MB::Sound::Synth voices'
@@ -415,9 +433,12 @@ module MB
           @timeline_list.reject! { |n| nodes.any? { |x| x.equal?(n) } && @voice_list.none? { |v| v.node_ids.key?(n.__id__) } } unless nodes.empty?
         end
 
-        # Lets go of a Batch that never joined.
+        # Lets go of a Batch that never joined, with what its cables hold in it.
+        # On the render thread.
         def drop_batch(batch)
-          @coming = nil
+          fresh = batch.fresh.values
+          @coming = nil if @coming&.first.equal?(fresh.first)
+          @home&.forget_lanes(fresh.map(&:lane))
           batch.parking.branches.each(&:destroy)
           drop_made(batch.made)
         end

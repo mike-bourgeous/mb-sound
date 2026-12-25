@@ -60,14 +60,31 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     end
   end
 
-  it 'starts at once from a line, and a quarter of a second after a hand rests, built once' do
+  it 'starts at once from a line, and a fixed while after a hand rests, built once' do
     s = playing('v.hz.saw * v.amp_env')
     play(s, 20, { 19 => turn.(12) })
     play(s, 2)
     expect(synth(s).voices).to eq(12)
     expect(synth(s)).to receive(:build_batch).once.and_call_original
-    play(s, 60, (0...10).to_h { |i| [i, hand.(13 + i)] }) # (a fader on its way: 53 ms)
+    play(s, 10, (0...10).to_h { |i| [i, hand.(13 + i)] }) # (a fader on its way: 53 ms)
+    counts = Array.new(200) { play(s, 1); synth(s).voices }
+    # (REST, LATENCY, and LATENCY_PER_VOICE for ten: 0.78 s)
+    expect(counts.index(22)).to be_within(2).of(0.78 * 48000 / 256)
     expect(synth(s)).to have_attributes(voices: 22, wanted_voices: 22)
+  end
+
+  it 'has the voices from the first block where the turn is typed with the line that starts the track' do
+    GC.start
+    GC.disable # (the build the line was tried out on is still there, and gets none)
+    s = playing('v.hz.saw * v.amp_env', voices: 4)
+    built = []
+    allow_any_instance_of(MB::Sound::Synth).to receive(:build_batch).and_wrap_original { |m, n| built << m.receiver.__id__; m.call(n) }
+    type(s, 'turn :"x/voices", 9')
+    play(s, 2)
+    expect(synth(s).voices).to eq(9)
+    expect(built).to eq([synth(s).__id__])
+  ensure
+    GC.enable
   end
 
   # Which notes sound: each voice plays its note's number.
@@ -145,6 +162,19 @@ RSpec.describe(MB::Sound::Synth::Growth) do
     play(s, 20, { 5 => turn.(9) })
     expect(synth(s).voice_list.first(4).zip(old).all? { |a, b| a.equal?(b) }).to be(true)
     expect(synth(s).voices).to eq(9)
+  end
+
+  it 'lets go of voices built for a turn that never came' do
+    s = playing('v.hz.saw.lp4(600) * v.amp_env', voices: 4)
+    play(s, 40, { 10 => 'wire :"x/lp4/cutoff", :velocity, 1.oct' })
+    cable = s.knob_named(:'x/lp4/cutoff').cables[0]
+    [9, 12, 7].each { |n| synth(s).prepare_setting(:voices, n) } # (built, and no turn to it)
+    play(s, 2)
+    type(s, turn.(9))
+    play(s, 20)
+    expect(synth(s).voice_list.length).to eq(11)
+    expect(cable.lanes.length).to eq(11) if cable.respond_to?(:lanes)
+    expect(synth(s).instance_variable_get(:@built_branches).length).to eq(2)
   end
 
   it 'moves the tempo lengths of new voices with the tempo' do

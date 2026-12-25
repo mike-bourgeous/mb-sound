@@ -323,6 +323,7 @@ module MB
         @timeline_list = nil
         @building = Mutex.new # (one Batch at a time: #build_batch)
         @build_id = 0         # (the newest Batch asked for)
+        @unused = Queue.new   # (Batches another took the place of: #drop_batch)
         @coming = nil # (the voices being built)
         @holding = false # (true once a voice is a container: #voice)
         @skipping_ready = false # (#setup_idle_skipping has run)
@@ -1677,7 +1678,7 @@ module MB
       # another lane).
       def sample_lanes(count)
         prepare_lanes(early: true) unless @prepared # (read while its patch builds)
-        follow_count if @wanted || @left_at
+        follow_count if @wanted || @left_at || !@unused.empty?
         @rendered_clock = MB::U.clock_now
         data = sample_lanes_whole(count)
         tap = @output_tap
