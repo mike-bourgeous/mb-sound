@@ -92,6 +92,11 @@ module MB
           @wanted_moved = true
           return if rendered? || !@prepared || rendering_here? # (not prepared yet: #prepare_lanes does it)
 
+          # (a line typed again with another count: the knob gets there as it lands)
+          cell = attached_cell(:voices)&.cell
+          count = cell.next_written.round if cell&.next_written && cell.defined.to_f == count
+          @wanted = nil
+          @wanted_moved = false
           grow_now(count)
         end
 
@@ -101,7 +106,7 @@ module MB
           return unless name == :voices && rendered_lately?(PREPARED_WITHIN)
 
           count = count.round.clamp(1, MOST)
-          batch = build_batch(count) if missing(count).any?
+          batch = Internal.yielding_to_render(@home&.session) { GCQuiet.during { build_batch(count) } } if missing(count).any?
           raise batch if batch.is_a?(StandardError)
           @land_at = nil
           @batch = batch if batch
@@ -162,7 +167,7 @@ module MB
 
         # Runs the block as the track builds its sound (its knobs' names, its
         # Session).
-        def building(&block) = @home ? @home.building_voices(&block) : yield
+        def building(&block) = GraphNode::Recipe.unlisted { @home ? @home.building_voices(&block) : yield }
 
         # The live cables that a voice built now has: a Batch that has others is
         # built again (as one is that another has joined since: +serial+).
@@ -178,7 +183,7 @@ module MB
           list.each { |voice| read_graph(voice) }
           # (branches read by another of the new ones: until they are all in)
           peers = list.dup
-          unread = ->(b) { unread_branch?(b) && peers.none? { |v| v.node_ids.key?(b.__id__) } }
+          unread = unread_beside(peers)
           list.each do |voice|
             attach_parts(voice, unread)
             voice.plan = install_plan(voice, unread)
@@ -196,6 +201,11 @@ module MB
           list.each { |voice| keep_boundary(voice, find_boundary(voice, all)) }
           peers
         end
+
+        # Says of a branch whether nothing reads it, the new voices +peers+
+        # counted.  (A method of its own: a plan keeps the Proc, and with it
+        # every local where it was made.)
+        def unread_beside(peers) = ->(b) { unread_branch?(b) && peers.none? { |v| v.node_ids.key?(b.__id__) } }
 
         # At the start of a block: does what a turned count asks (see the module).
         def follow_count
@@ -282,7 +292,10 @@ module MB
           batch.notes.each { |n| n.begin_at(now) }
           batch.parking.take_in
           fresh = batch.fresh.values
-          fresh.each { |v| v.run.reset(@skip_position) }
+          fresh.each { |v|
+            v.run.reset(@skip_position)
+            v.made = batch.made
+          }
           @allocator.arrange((list + past).map(&:lane), fresh.map(&:lane))
           single = @voice_list.length == 1 ? @voice_list[0] : nil
           have(list + past)
@@ -349,7 +362,7 @@ module MB
 
         # Voices past the count go, once they are quiet and the count rests.
         def let_voices_go
-          keep = voices + @allocator.max_spares
+          keep = voices + @allocator.max_spares + @allocator.reserve
           return if @voice_list.length <= keep || @left_at.nil? || @time_frames < @left_at + LEAVE * @sample_rate
 
           gone = @voice_list.drop(keep).select { |v| over?(v) }
@@ -375,10 +388,19 @@ module MB
         def let_go(gone)
           Plan.changes_as(:branch) {
             gone.each do |voice|
-              voice.plan&.uninstall
+              if (plan = voice.plan)
+                plan.uninstall
+                plan.shared = plan.batch = nil # (what it shared with the others leads to every voice since)
+              end
               rest_graph(voice).each { |n| n.destroy if n.is_a?(GraphNode::Tee::Branch) && n.reader && read_elsewhere?(voice, n) }
             end
           }
+          # (what follows a cable on a node that all voices read goes on with the others)
+          shared = gone.flat_map { |v| v.followers.to_a }.select { |n| @voice_list.any? { |v| v.node_ids.key?(n.__id__) } }
+          @voice_list[0].followers = [*@voice_list[0].followers, *shared].uniq(&:__id__) unless shared.empty?
+          first, *more = @built_branches
+          @built_branches = [first, *more.select { |m| @voice_list.any? { |v| v.made.equal?(m) } || @coming }].freeze unless more.empty?
+          @home&.forget_lanes(gone.map(&:lane))
           return unless @timeline_list
 
           nodes = gone.flat_map { |v| v.graph.grep(Sequence::TimelineNode) }

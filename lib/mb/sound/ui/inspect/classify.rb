@@ -425,8 +425,6 @@ module MB
                 elsif sc == 'Drums::ChokeGate' then [:amp, 'choke']
                 elsif lfo?(n) && sc == 'GraphNode::Multiplier' then [:mod, 'lfo']
                 elsif sc == 'Tone' && !sig && lfo_internal?(n, users) then hide.(n, 'lfo internals'); next
-                # (how many voices play, where that turns: voices-in-place-1)
-                elsif sc == 'Synth' && n.attached_cell(:voices) then [:amp, 'voices']
                 elsif plumbing?(n) then hide.(n, PLUMBING[sc]); next
                 elsif controller?(n) then hide.(n, 'controllers'); next
                 elsif envelope?(n) then [:env, nil]
@@ -495,6 +493,7 @@ module MB
             rows.sort_by!.with_index { |r, i| [r.voice.to_s, order.index(r.section) || 99, r.stage, i] }
             rows = attach_knobs(before ? all.select(&after) : all, users, rows)
             rows = rows.select { |r| after.(r.nodes.first) } if before
+            rows = with_voices(rows, all.select { |n| after.(n) && short_class(n) == 'Synth' && n.attached_cell(:voices) })
             rows = mark_twins(rows)
             rows = rows.map { |r| short_class(r.nodes.first) == 'MIDI::ClipSource' ? r.with(knobs: generator_knobs(r.nodes.first)) : r }
             voice_knobs = all.each_with_object({}) { |n, h|
@@ -507,6 +506,20 @@ module MB
               unfit = unfit.select(&after)
             end
             Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.count(&after), lanes: lanes, voice_knobs: voice_knobs, cutoff: cutoff, own: rows.length)
+          end
+
+          # +rows+ with one for how many voices each of +synths+ plays, last in
+          # AMP.  Put in once the others are sorted: a synth reads everything, so
+          # among them it drew the levels on its way out to its own row.
+          def with_voices(rows, synths)
+            return rows if synths.empty?
+
+            order = SECTIONS + [:other]
+            at = rows.index { |r| r.voice.nil? && (order.index(r.section) || 99) > order.index(:amp) } || rows.length
+            mine = synths.map { |n|
+              Row.new(section: :amp, label: 'voices', what: nil, dest: [].freeze, count: 1, copies: 1, channels: 1, nodes: [n].freeze, voice: nil, part: nil, knobs: [].freeze, stage: 999)
+            }
+            [*rows[0...at], *mine, *rows[at..]]
           end
 
           # The filters after the amp that are the instrument's own all the

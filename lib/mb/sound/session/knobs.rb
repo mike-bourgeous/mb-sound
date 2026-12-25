@@ -1264,9 +1264,10 @@ module MB
 
         # Has what plays build what a turn of knob +k+ to +value+ needs, before
         # the turn is put in line (voices: Synth::Growth), so that it lands whole.
-        # Not on the render thread, nor under its lock.
+        # Not on the thread that renders in real time (a take that replays has its
+        # lines there, but nobody waits for it).
         def prepare_turn(k, value)
-          k.prepare_delivery(value) if value.is_a?(Numeric) && k.delivers? && !landing_here?
+          k.prepare_delivery(value) if value.is_a?(Numeric) && k.delivers? && !(@realtime && landing_here?)
         end
 
         # Lands the undos of fader +k+ (a level or pan) that wait for a later

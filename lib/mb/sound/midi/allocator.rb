@@ -639,9 +639,11 @@ module MB
         # Has at most +count+ lanes active from here on, on the first +count+
         # and the spares.  The block orders active ones ([LaneState, ...]), those
         # to stop first at the front; what is over the count stops as a stolen
-        # note does.
+        # note does.  A count set so holds for the keys too (#reserve).
         def limit(count)
           @voices = count
+          @reserve = 0
+          @reserve_from = nil
           active = @voice_states.select(&:active?)
           yield(active).first(MB::M.max(active.length - count, 0)).each { |v| choke(v, @read_to) }
         end
@@ -977,7 +979,14 @@ module MB
         end
 
         # Sends note-on +e+ again to +voice+, which plays the same key.
+        # On a lane past the count (#limit) the old note stops as a stolen one
+        # does, and the new one goes to a lane that stays.
         def restrike(voice, e)
+          if voice.index >= @voices + @spares + @reserve && (target = free_lane || oldest_choking)
+            choke(voice, e.time)
+            return start(target, e)
+          end
+
           voice.state = :sounding
           voice.velocity = e.velocity
           voice.on_seq = next_seq

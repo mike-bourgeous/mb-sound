@@ -893,6 +893,15 @@ module MB
           voices.each { |v| adopt_lane(synth, Container.walk(v.roots), v, lane0) { |n| theirs.any? { |ids| ids.key?(n.__id__) } } }
         end
 
+        # Lets go of what the cables on this sound's knobs hold in the voices on
+        # +lanes+ (MIDI::Allocator::Lanes), which have left.
+        def forget_lanes(lanes)
+          gone = lanes.to_h { |l| [l, true] }.compare_by_identity
+          entries.each_value.filter_map(&:knob).uniq(&:__id__).each { |k|
+            [*k.cables, *k.waiting_cables].each { |cb| cb.keep_lanes { |l| !gone.key?(l.stream) } if cb.respond_to?(:keep_lanes) }
+          }
+        end
+
         # The live cables on the knobs of this sound, landed or waiting.
         def cables_on(_synth) = entries.each_value.flat_map { |e| (k = e.knob) ? [*k.cables, *k.waiting_cables] : [] }.map(&:__id__)
 

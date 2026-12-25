@@ -44,6 +44,10 @@ module MB
         # many it was built as one of (Growth).
         attr_accessor :spread, :built_for
 
+        # The Tee branches made with it (Tee.collect_branches), where it joined
+        # later.
+        attr_accessor :made
+
         # Its level and whether it is quiet, as last measured
         # (Synth#measure_lane), where its stream was then (exact lanes), and
         # each channel's range over the grid cell so far (+cell_fresh+: none).
@@ -95,7 +99,7 @@ module MB
           @graph = @parts = @plan = nil
           @container = nil
           @uneven = @spread = false
-          @built_for = nil
+          @built_for = @made = nil
           @peak = 0.0
           @quiet = true
           @quiet_pos = nil
