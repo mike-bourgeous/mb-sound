@@ -1023,8 +1023,10 @@ module MB
 
       # Replaces the root generator and its seed (RandomMethods#with_seed
       # and #keeping_random_state put the old ones back; a take's replay
-      # restores the generator it saved).
-      def restore_rng(rng, seed = nil)
+      # restores the ones it saved).  Both, always: some sounds are seeded by
+      # the seed and their name (OneSynth#rest_seeds), so a generator put
+      # back without its seed plays them otherwise (takes-keep-1).
+      def restore_rng(rng, seed)
         if (own = Thread.current.thread_variable_get(:mb_sound_private_rng))
           own[0] = rng
           own[1] = seed unless seed.nil?

@@ -238,7 +238,8 @@ module MB
       attr_reader :lines
 
       # The state when the take started: tempo, bar length, master gain,
-      # default fades, sample rate, the root random generator, and when.
+      # default fades, sample rate, the root random generator and the seed
+      # it began from, and when.
       attr_reader :start
 
       # The session frame the take began on (its lines' and levels' seconds
@@ -1027,6 +1028,7 @@ module MB
           # before 2026-12-23 don't say so, and replay with :input)
           drive_mode: s.drive_mode || Filter::FourPole::DEFAULT_DRIVE_MODE,
           rng: [Marshal.dump(MB::Sound::Internal.root_rng)].pack('m0'),
+          root_seed: MB::Sound::Internal.root_seed,
           time: Time.now.strftime('%Y-%m-%d %H:%M:%S'),
         }.tap { |h|
           # Clocks count session run frames (see Session::Clocks): a take

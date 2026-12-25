@@ -1,0 +1,87 @@
+require 'open3'
+
+# A take replayed in a process of its own against what was heard live: a
+# replay in the process that recorded finds its seed, its loaded files, and
+# its counters already there, so it agrees with itself whatever the take
+# forgot (takes-keep-1).
+RSpec.describe(MB::Sound::Take, 'replayed in a fresh process') do
+  root = File.expand_path('../../../../..', __dir__)
+
+  # Types each of +lines+ into a console's take in a new process (a realtime
+  # Session on a virtual clock, so `play` waits as it does for him), +gap+
+  # seconds of sound apart, and writes the take and the mix.
+  let(:performer) {
+    <<~'PERFORM'
+      require 'json'
+      require 'mb-sound'
+      require './spec/support/midi_list_source'
+      take_path, mix_path, lines, gap = ARGV[0], ARGV[1], JSON.parse(ARGV[2]), ARGV[3].to_f
+      MB::Sound.live = true
+      session = MB::Sound::Session.use_output(MB::Sound::NullOutput.new(channels: 2, buffer_size: 800, sleep: :virtual)) && MB::Sound::Session.default
+      session.master_gain = 0.5
+      notes = JSON.parse(ARGV[4])
+      unless notes.empty? # ([number, on, off] in whole notes: nobody's keyboard is opened)
+        events = notes.flat_map { |n, on, off| [MB::Sound::MIDI::Event.parse([0x90, n, 90], time: on.to_r), MB::Sound::MIDI::Event.parse([0x80, n, 64], time: off.to_r)] }
+        session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
+      end
+      take = MB::Sound::Take.current
+      out = {} # (timeline frame each buffer ended on => left channel; the timeline stands still while nothing plays)
+      session.add_tap { |mix| out[(session.transport.position * session.sample_rate * 2).round] ||= mix[0].to_a }
+      b = MB::Sound::Take.console_binding
+      lines.each do |code|
+        begin
+          take.line(code, b)
+        rescue StandardError, ScriptError => e
+          warn "live: #{e.class}: #{e.message}"
+        end
+        MB::Sound::Internal.wait_audio(session, gap)
+      end
+      take.save(take_path)
+      take.wait_for_saves
+      session.close
+      File.binwrite(mix_path, Marshal.dump(out))
+    PERFORM
+  }
+
+  # Loads the take in another new process and renders it.
+  let(:replayer) {
+    <<~'REPLAY'
+      load ARGV[0]
+      at = 0
+      out = {}
+      MB::Sound::Take::Replay.last.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [800], tail: 0) { |mix| out[at += mix[0].length] = mix[0].to_a }
+      File.binwrite(ARGV[1], Marshal.dump(out))
+    REPLAY
+  }
+
+  def ruby(root, script, *args, seed: nil)
+    path = tmp_path("#{SecureRandom.hex(4)}.rb")
+    File.write(path, script)
+    text, status = Open3.capture2e({ 'RANDOM_SEED' => seed }, RbConfig.ruby, '-r', 'bundler/setup', "-I#{root}/lib", path, *args, chdir: root)
+    raise "#{status}: #{text}" unless status.success?
+    text
+  end
+
+  # [live buffers, replayed buffers, the take's text, what the replay said]
+  define_method(:both) do |lines, gap: 1.0, notes: [], seed: nil|
+    take = tmp_path('take.rb')
+    live = tmp_path('live.raw')
+    again = tmp_path('again.raw')
+    ruby(root, performer, take, live, JSON.generate(lines), gap.to_s, JSON.generate(notes), seed: seed)
+    said = ruby(root, replayer, take, again)
+    [Marshal.load(File.binread(live)), Marshal.load(File.binread(again)), File.read(take), said]
+  end
+
+  # The largest difference over the buffers both have.
+  def difference(live, again)
+    both = live.keys & again.keys
+    raise "#{both.length} buffers of #{live.length} and #{again.length} in common" if both.length < 100
+    raise 'nothing was heard' unless both.any? { |k| live[k].max > 0.01 }
+    both.map { |k| live[k].zip(again[k]).map { |a, b| (a - b).abs }.max }.max
+  end
+
+  it "starts an armed track's resting synth from the seed it had" do
+    live, again, = both(['track(:keys) { |c| c.hz.saw.rnd.lp4(900) * 0.2 }', 'arm :keys', 'bg :a, 110.hz.saw.rnd.at(-30.db), fade: 0'], notes: [[48, '1/2', '3/4'], [55, '1', '3/2']], seed: '7')
+    expect(difference(live, again)).to be < 1e-6
+  end
+end
