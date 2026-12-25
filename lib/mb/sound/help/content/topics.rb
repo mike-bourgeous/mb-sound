@@ -1792,7 +1792,9 @@ module MB
         saved sets keep it as written, and its numbers bind like a
         patch's: with `fx :pad, ->(sig) { sig.lp4(900) }`, `bind :pad, lp4:
         :cutoff` makes the knob `:"pad/fx/cutoff"` (`nth:` counts the
-        patch's own calls of that name first).  Mono and stereo convert (a stereo
+        patch's own calls of that name first).  A knob in it turns too
+        (`mix: knob(:cross)`): at once, or, where the effect reads it only
+        as it is built, at the next bar.  Mono and stereo convert (a stereo
         graph into a mono mix mixes down); a graph wider than stereo (four
         channels) is refused: `.mono` or `.matrix(rows)` first.
         In `ui :sound` the library picker's Enter on an effect does this

@@ -173,6 +173,7 @@ module MB
         @rehearsal = nil # (#warm_up: sections rehearsed)
         @exercise_skipped = [] # (#warm_up: tracks whose exercise raised)
         @build_knobs = {} # (BuildKnobs: knob name => tracks whose patches read it while building)
+        @insert_reads = {} # (BuildKnobs: an effect chain's id => knobs its blocks read while building)
         @build_rngs = {} # (#build_patch: track name => [root generator, seed] its last build started from)
         @checked_builds = {}.compare_by_identity # (PatchCheck#check_build, by thread: the build #build_patch takes next)
         @build_for = nil # (#building_for: [track name, clip] #track's check builds for)

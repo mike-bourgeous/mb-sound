@@ -473,8 +473,15 @@ module MB
 
         # Notes that the building track's patch read knob +knob+ while
         # building (GraphNode.build_value; see Arrangement::BuildKnobs), so
-        # turning it rebuilds the track.  Nothing outside a track's build.
+        # turning it rebuilds the track.  A read by the track's effect insert
+        # is noted for its chain (Fx.for_track): it counts while the track has
+        # those effects.  Nothing outside a track's build.
         def note_build_read(knob)
+          track, session, chain = Thread.current[:mb_sound_insert_build]
+          if track
+            (Session.context&.session || session).arrangement.note_insert_knob(track, chain, knob.name) if knob.name
+            return
+          end
           track, session = current
           return unless track && session && knob.name
           session.arrangement.note_build_knob(track, knob.name)
