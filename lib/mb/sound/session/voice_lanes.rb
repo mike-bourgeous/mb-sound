@@ -17,11 +17,11 @@ module MB
           attr_reader :keys
 
           # +synths+ are Synths not prepared yet (Synth#lane_roots), of
-          # Container +container+.
-          def initialize(container, synths)
+          # Container +container+.  +known+: see Container.walk.
+          def initialize(container, synths, known = {}.compare_by_identity)
             @container = container
             @synths = synths
-            @whole = by_synth { |s| s.lane_roots.map { |roots| Container.walk(roots) } }
+            @whole = by_synth { |s| s.lane_roots.map { |roots| Container.walk(roots, known) } }
             @nested = by_synth { |s| @whole[s].map { |order| order.grep(MB::Sound::Synth).select { |x| @whole.key?(x) } } }
             @own = by_synth { |s| @whole[s].each_with_index.map { |order, i| without(order, @nested[s][i]) } }
             @group = by_synth { |s| [s] }

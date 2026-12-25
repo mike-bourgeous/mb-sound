@@ -1041,7 +1041,9 @@ module MB
             srcs = sources_of(obj)
             srcs.each do |s|
               list = readers[s]
-              list << obj unless list.any? { |r| r.equal?(obj) }
+              # (each object's sources are gone through once, so one that reads
+              # +s+ twice is the last there)
+              list << obj unless list.last.equal?(obj)
               if s.is_a?(GraphNode::Tee)
                 tl = tees_of[s.sources[:input]]
                 tl << s unless tl.any? { |t| t.equal?(s) }

@@ -747,7 +747,8 @@ module MB
         def adopt_all(graph, waiting)
           roots = graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : Array(graph)
           roots = roots.select { |r| r.respond_to?(:sample) }
-          order = roots.empty? ? [] : Container.walk(roots)
+          known = {}.compare_by_identity
+          order = roots.empty? ? [] : Container.walk(roots, known)
           synths = order.grep(MB::Sound::Synth)
           @kit ||= order.any? { |n| n.is_a?(MB::Sound::Drums::Kit) } # (its voices build as they play: #list_unplaced!)
           unless @inner || overriding?
@@ -761,8 +762,8 @@ module MB
           here = synths.each_with_object({}.compare_by_identity) { |s, h| h[s] = true }
           mine = waiting.select { |s| here.key?(s) }
           mine = waiting if (hidden = mine.empty?)
-          mine.each(&:release_lanes)
-          lanes = VoiceLanes.new(self, mine)
+          mine.each { |s| known.clear if s.release_lanes }
+          lanes = VoiceLanes.new(self, mine, known)
           inside = lanes.nodes
           # (a Synth built outside a container, a console player's: its
           # lanes stay as they are; changing a built Synth's lanes under its
@@ -788,7 +789,7 @@ module MB
             note_copies(keys, chain, lanes.synths.empty? ? routes : nil) if @inner
             adopt_keyed(keys, replan: true, order: chain)
           end
-          wire_shared_cables(order)
+          wire_shared_cables(order, built: lanes.synths)
           # (the rest too, if something the graph doesn't show plays one)
           waiting.each(&:prepare_lanes)
           self
@@ -903,9 +904,10 @@ module MB
 
         # The same for what reads a knob after the voices, or in a sound
         # without a synth: +nodes+ are the graph's, those in voices among them
-        # or not.
-        def wire_shared_cables(nodes, only: nil, all: nodes)
-          inside = @session.in_voices(all)
+        # or not.  +built+ lists Synths whose lanes were just prepared.
+        def wire_shared_cables(nodes, only: nil, all: nodes, built: nil)
+          inside = @session.in_voices(all, built: built)
+          finder = GraphNode::Knob::SharedPlace.finder(all, inside)
           places = {}.compare_by_identity
           # (the level of a filter's plain input is a strip of its own)
           strips = nodes.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
@@ -915,7 +917,7 @@ module MB
             next if r.is_a?(GraphNode::Knob::Reader) && r.by_name? && r.knob.sound
 
             wire_place(node, at, v, only) {
-              place = places.fetch(node) { places[node] = GraphNode::Knob::SharedPlace.at(node, all, inside) }
+              place = places.fetch(node) { places[node] = finder.at(node) }
               place && [place.stream, place.rate, place]
             }
           end
@@ -994,9 +996,14 @@ module MB
 
         # The nodes of +roots+' graphs in build order (inputs before the
         # nodes reading them), Tees passed through.
-        def self.walk(roots)
+        #
+        # +known+ keeps each node's sources for other walks of the same graph
+        # (GraphNode.graph_with_sources): a sound's voices are walked with it,
+        # then each alone.  Nothing may change the graph between.
+        def self.walk(roots, known = {}.compare_by_identity)
           seen = {}.compare_by_identity
-          roots.each { |r| r.graph(include_tees: true).reverse_each { |n| seen[n] = true } }
+          same = known[:numbers] ||= {}
+          roots.each { |r| GraphNode.graph_with_sources(r, true, same: same, known: known)[0].reverse_each { |n| seen[n] = true } }
           seen.keys
         end
 
@@ -2028,8 +2035,8 @@ module MB
 
             amt = v * f
             around = gains[[n, nm]]
-            slot = n.declared[nm] if shared && !around
-            next if slot && shared_slot?(shared, [n, nm, f], slot, ap, amt)
+            shares = shared && !around
+            next if shares && shared_slot?(shared, [n, nm, f], ap, amt)
             ap_param = input || around ? Container.level_param(amt, most: around ? around + [1.0 - gains.values.sum, 0.0].max / gains.length : 2.0) : Container.span_param(param, amt)
             o = take_override(ap, late: ->(x) { cell(ap, ap_param, with_number(ap, x), kind, base: amt) })
             ak = cell(ap, ap_param, o.nil? ? amt : with_number(ap, o), kind, base: o.nil? ? nil : amt)
@@ -2037,14 +2044,15 @@ module MB
             loop_gain!(ak, ap_param) if around
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
-            shared.add(slot, ap, [ak, amt, @lock.synchronize { @entries[Container.normal(ap).to_sym] }]) if slot
+            shared.add(nm, ap, [ak, amt, @lock.synchronize { @entries[Container.normal(ap).to_sym] }]) if shares
           end
         end
 
-        # #shared_cell? for slot +s+ ([node, param, factor], declared +d+) of
-        # written arithmetic, whose cell at +path+ stands for +amount+.
-        def shared_slot?(shared, s, d, path, amount)
-          k, was, entry = shared.cell(d, path)
+        # #shared_cell? for slot +s+ ([node, param, factor]) of written
+        # arithmetic, whose cell at +path+ stands for +amount+.  (By the
+        # param's name: a sum declares its levels itself.)
+        def shared_slot?(shared, s, path, amount)
+          k, was, entry = shared.cell(s[1], path)
           return false if k.nil? || !amount.eql?(was)
           attach_slot(s, k, amount)
           @lock.synchronize { entry.note_node(s[0], s[1]) }
@@ -2088,12 +2096,12 @@ module MB
           when GraphNode::Strip
             consts << [n, :offset, f, true] if n.offset? && slot_number?(n, :offset)
             n.wires.each_with_index do |w, i|
-              lv = slot_value(n, :"level[#{i}]")
+              lv = slot_value(n, GraphNode::Strip.level_name(i))
               src = GraphNode.climb_tee_tree(w)
               if Container.affine?(src, within) && !src.named? && lv.is_a?(Numeric) && lv != 0
                 affine_walk(src, f * lv, consts, terms, done, depth + 1, within: within)
               else
-                terms << [src, n, :"level[#{i}]", f]
+                terms << [src, n, GraphNode::Strip.level_name(i), f]
               end
             end
           when GraphNode::MapNode
