@@ -48,9 +48,12 @@ module MB
       # - +section_end+: [session, proc] giving where the form section
       #   pass starting on this thread ends (Form::Playback#begin_pass), for
       #   `over: :section` (Knobs#section_over)
+      # - +params_declared+: a Proc given the Param of each `param` of the
+      #   code building on this thread, giving its value or nil
+      #   (Library::TrackSound.save_code)
       Context = Data.define(:session, :time, :batch, :source, :perform_session, :perform_source, :forced, :now,
                             :command, :take_line, :choices, :deadline, :patch_track, :song_replay, :tempo_anchor, :group_hold,
-                            :section_end, :line_from, :hand) do
+                            :section_end, :line_from, :hand, :params_declared) do
         # The logical timeline position commands for +session+ resolve
         # launch points from, or nil to use its transport position: a
         # replayed line's issue time, else a scheduled block's time (see

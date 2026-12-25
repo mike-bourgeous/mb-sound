@@ -1,14 +1,15 @@
 # Drawing: graphs, racks, and lanes on one path
 
 <!-- summary -->
-Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, the console prints a grid's lines, and UI panes blit a grid into the screen's grid (`Plot::Live#draw`, `Plot::Graph#draw`), so overlays stay on top and nothing writes its own bytes.  `Plot.graph(node)` (`node.draw`, `rack(:dub).draw`, scripts' `-g/--graph`) lays a graph out by rank: boxes from inputs on the left to the output on the right, typed wires (audio solid, control dotted, notes dashed, feedback double under the boxes), port names on slots, constants inline.  It is the one graph drawing (graphviz is retired).  The layout (`Plot::Graph`, frozen, generic) is built once off the painter; the `:rack` pane (`ui :session`, under the racks) draws a rack instance's ports, knobs, slots, and inner graph from its `RackInfo`.  Lanes (`view`/`lanes`) are not built yet.
+Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, the console prints a grid's lines, and UI panes blit a grid into the screen's grid (`Plot::Live#draw`, `Plot::Graph#draw`).  `Plot.graph(node)` (`node.draw`, `rack(:dub).draw`, scripts' `-g/--graph`) lays a graph out by rank: boxes from inputs on the left to the output on the right, typed wires (audio solid, control dotted, notes dashed, feedback double under the boxes), port names on slots, constants inline.  The layout (`Plot::Graph`, frozen, generic) is built once off the painter; the `:rack` pane (`ui :session`, under the racks) draws a rack instance's ports, knobs, slots, and inner graph from its `RackInfo`.  `node.draw(waves: true)` puts a scope in every box, heard from a second copy (`Plot::Wiring`).  Lanes (`view`/`lanes`) are not built yet.
 <!-- /summary -->
 
 ## Quick reference
 
 - `node.draw` (any Traversable) or `MB::Sound::Plot.graph(node)` returns a `Plot::Graph` that prints itself in Pry; `#lines(color:)`, `#to_s`, `#show`, `#save('g.txt' | 'g.ans' | 'g.html')`, `#size`; `rack(:dub).draw` draws a rack's inside on stand-ins, its ports as the left edge; `Session#graph_view.draw` the session (players into the master chain; `Plot.graph(replace: { node => node })`); scripts' `-g/--graph` print the graph (or the song's session) at the start.
+- `node.draw(waves: true)` returns a `Plot::Wiring::View`: the map; `.near(:lp4)`, `.right`, `.left`; `.lens(:lp4)`; `.strips`; `lines(width:, height:)`, `save`.  `Plot.wiring(node)` gives only the data (a frozen `Wiring::Snapshot`).  The pane: `ui.show :wiring` on the sound-design screen (arrows, Enter, `n`).
 - The rack pane: under the racks in `ui :session`, or `ui.show :rack` in other tiles (it follows the racks pane's picked knob's instance; in its mode arrows pan the drawing, Shift by a quarter of the pane, Home back, `n`/`p` the next or previous instance).
-- Code: `lib/mb/sound/plot/graph.rb` (generic layout and text drawing), `lib/mb/sound/plot/graph_view.rb` (mb-sound's side: graph walks to boxes and wires); `lib/mb/sound/ui/rack_pane.rb` (`Panes::RackDetail`); specs `spec/lib/mb/sound/plot/graph_spec.rb` (every graph sweep factory lays out and draws), `spec/lib/mb/sound/ui/rack_pane_spec.rb`; help `help :racks`, `help :plots`.
+- Code: `lib/mb/sound/plot/graph.rb` (generic layout and text drawing), `lib/mb/sound/plot/graph_view.rb` (mb-sound's side: graph walks to boxes and wires); `lib/mb/sound/ui/rack_pane.rb` (`Panes::RackDetail`); `lib/mb/sound/plot/wiring.rb` and `plot/wiring/` (the diagram), `lib/mb/sound/ui/wiring_pane.rb`; specs `spec/lib/mb/sound/plot/wiring/`, `spec/lib/mb/sound/plot/graph_spec.rb` (every graph sweep factory lays out and draws), `spec/lib/mb/sound/ui/rack_pane_spec.rb`; help `help :racks`, `help :plots`.
 
 ## Intent
 
@@ -56,6 +57,20 @@ It began as "One UI code path for plots, `vis`, racks, graph drawings and lanes:
 
 A box is a frame with its title set in the top rule, one row per input slot (an arrowhead `▸` where a wire arrives, the slot's name, an inline value in the value color), and output slots on its right edge (`├` where a wire leaves; several outputs numbered).  Wires: audio `─│` solid, control `┄┆` dotted, notes `╌╎` dashed in the note hue, feedback `═║` double in the warning color, skipped ranks dim.  `glyphs: :ascii` draws `- | + > =`.  Titles and slot names are cut to 18 and 14 columns with an ellipsis.
 
+### Modules that are plots (`Plot::Wiring`)
+
+For understanding a sound: "seeing the input waveforms into an FM or distortion and the resulting output" (the maintainer).  What must stay true: what goes into a module and what comes out are shown at the same instants; the picture is of this sound; looking never disturbs what plays.
+
+- **The data stands apart from any drawing.**  `Plot.wiring(node)` gives a `Wiring::Snapshot`: parts (title, kind, settings, wave over the note, curve), cables, and the window the scopes show.  It is frozen and holds no graph node, so slides or a graphical view read the same thing.
+- **The sound comes from a second copy** (`Wiring::Copy`): the graph's own document (`GraphIO.dump`) loaded in a Session of its own that never renders, playing its clip from the start; live MIDI becomes one held note.  Nothing is tapped on the audio thread and the node drawn is never sampled.  What can't be copied (a live input, a Ruby block, which a drawing never runs) is drawn without waves, saying why.  The pane copies one voice as RENDER does (`UI::WiringRender`).
+- **Which nodes get a box** (`Wiring::Reader`): what makes or shapes sound, and a sum or product of two moving signals.  A gain folds into a label where it lands, a scaled envelope into the range it sweeps, note plumbing into nothing, a sum only another sum reads into that sum.  A synth is the voice that played the first note.  Each synth has its own voice.  Arithmetic that bends a wave (`** 2`, `1 / x`) is a box; what only scales or adds is a label (`-6.02 dB +0.5`, `×-0.5` turned over).  A node with several outputs shows them over each other, and a reader's input is the one it reads; an oversampled part is put back on the clock that is heard.  Copies of the same title wired alike fold by shape (`ramp ×7`).
+- **Inside a feedback loop** nothing can listen (it runs a sample at a time in C), but the loop's output is all its inside needs: in one more copy the loop's variable is given that output, early by the loop's latency, and the body runs as a plain graph.
+- **Two clocks:** a pitched sound shows three periods from a rising zero, 0.15 s into the note; slow signals show the whole note with a mark at that moment; sounds without a pitch (kits, noise) show 120 ms.
+- **Scale:** each box fits its wave and prints the scale.  A wave over full scale *at the output* spills out of its box in red with its level; inside the sound a level over 1 clips nothing, so it only prints its scale.
+- **Fit** (`Wiring::Layout.fit`): width depends on the faces' width and height on their height, all but the cable tracks, so three small layouts foretell the size and a few settle it.  A map too big leaves out its modulators (each setting still says how far it moves), then sums and products, and says so; one still too wide shows the last box with its neighbors.
+- **The lens** (`Wiring::Lens`): a shaper's curve with the input turned below it and the output beside it; FM as pitch, wave, and partials; a filter's response over the partials in and out; a large scope for the rest.  **Strips** (`Wiring::Strips`): every module across the whole width on one time axis, cables in a gutter, for a narrow, tall terminal.
+- **The pane** reads on a `PatchRender::Worker` when the voice, its note, or a knob it reads changes, and draws on a `ChartWorker`; a frame copies cells.  It follows the inspector's row by recipe key.
+
 ### The rack pane
 
 `Panes::RackDetail` (`:rack`, a set pane beside `:racks`, so not on the `:wall`; the lower half of `ui :session`'s racks column; elsewhere `ui.show :rack`): the instance the racks pane's pick is on (else the first), drawn from `Snapshot#racks` (`Rack::RackInfo`, Poll, no render lock) and knob values from `Snapshot#knobs`:
@@ -83,8 +98,11 @@ What graphviz drew that `node.draw` doesn't, and other limits:
 
 - Instance drawing relayout (the dub rack's definition boxes with each knob's value as an inline slot, `Plot::Graph.new` with the boxes changed): ~5 ms for the 17-box dub rack on the Mac, so it would be built off the painter when values change, not per frame.  Captures in the private UI notes (2026-11-21-racks-v-2-captures: `rack_dub_instance.txt` beside `rack_dub_definition_graph.txt`).
 
+- The wiring diagram, Mac container at load 9-11: reading a library sound 0.1 to 2.5 s (a second copy of all its voices), a pane's reading of one voice about 0.55 s paced beside a playing session, drawing 236x63 about 60 ms there.  A normal-priority thread beside a playing session woke 1.0 ms late at p99 with no pane working, 2.2 with RENDER nonstop, 3.6 with the wiring pane reading nonstop, 4.0 with it drawing nonstop.
+
 ## Open and deferred
 
+- The wiring diagram: the score (the Ruby with a scope under each call; reads on a phone, chains only so far) comes back when it is wanted for teaching or slides; taps on what plays only for live input; a picked copy among folded ones when the graph names its copies.
 - Lanes: `view`/`lanes` stacked on one time axis and the live lanes pane, with live values in boxes (taps with Session stamps); the next slice of the drawing path.
 - Owner groups (collapsing a Synth's lanes or a rack's inside into one box), typed panels inside the boxes (`param_snapshot`/`preview_data`), `highlight: :plan`: next slices.
 - The instance drawing in the rack pane (knob values as an inline slot on each knob box, relaid out off the painter when a value changes) vs. the definition drawing it shows: his question, with the captures above; the definition stays until he picks.

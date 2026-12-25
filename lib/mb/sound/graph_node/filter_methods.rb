@@ -277,18 +277,18 @@ module MB
         # (+drive:+ 1 unless given) setting the level.  +drive:+
         # (nil = linear) adds saturation at about the same level (a saw at
         # -6 dBFS stays within about 1 dB from 0 to 16; denser or quieter
-        # sounds come out about as loud as that saw once saturated, and a
-        # resonant peak is tamed by it; +drive_makeup: false+ lets the level
-        # fall as 1 / drive, as before 2026-12-20), and +drive_mode:+ where it
-        # acts: :input (default; the cascade input), :stages (every stage,
-        # OTA style), or :feedback (only the resonance feedback, MS-20
-        # style; +clip: :soft+ or :hard), those two with drive 1 unless
-        # given (a node drive, e.g. a knob, is read per sample); two
-        # prototypes for an A/B (2026-12-20): :output (the ladder stays
-        # linear and its output saturates, so the resonance survives and
-        # the grit sits above the cutoff) and :bias (:input with an
-        # asymmetric saturator and the DC blocked after, so a saw keeps its
-        # even harmonics instead of turning square).  +mode:+
+        # sounds come out about as loud as that saw once saturated;
+        # +drive_makeup: false+ lets the level fall as 1 / drive, as before
+        # 2026-12-20), and +drive_mode:+ where it acts: :output (default
+        # since 2026-12-23: after the filter, so the resonance survives and
+        # the grit sits above the cutoff), :input (before the filter: a
+        # rounder, squarer tone whose resonance fades as the drive rises;
+        # the default before), :stages (every stage, OTA style), or
+        # :feedback (only the resonance feedback, MS-20 style; +clip: :soft+
+        # or :hard), those two with drive 1 unless given (a node drive, e.g.
+        # a knob, is read per sample); :bias is a prototype (2026-12-20;
+        # :input with an asymmetric saturator and the DC blocked after, so a
+        # saw keeps its even harmonics instead of turning square).  +mode:+
         # picks another tap mix: :lp2, :bp2, :bp4, :hp2,
         # :hp4, or :diode (a TB-303-style diode ladder; see #diode).
         #
@@ -307,6 +307,8 @@ module MB
         # Examples:
         #     play 110.hz.saw.lp4(800, resonance: 0.4)
         #     play 55.hz.saw.lp4(0.25.hz.lfo.at(100..4000), resonance: 0.68, drive: 3)
+        #     # The drive before the filter: rounder, the resonance tamed
+        #     play 55.hz.saw.lp4(0.25.hz.lfo.at(100..4000), resonance: 0.68, drive: 3, drive_mode: :input)
         #     # A synth voice (v from synth_script or midi.synth)
         #     v.hz.saw.lp4(v.cutoff(300, keytrack: 1), resonance: 0.33) * v.amp_env
         #     # Resonance on CC 71, centered on 0.6
@@ -319,9 +321,11 @@ module MB
         #     play 110.hz.saw.at(0.3).lp4(1200, resonance: 0.1.hz.lfo.triangle.at(0.7..1), self_oscillate: true)
         def lp4(
           cutoff, resonance: nil, quality: nil, mode: :lp4, drive: nil, self_oscillate: false, compensation: nil,
-          resonance_curve: :db, drive_mode: :input, drive_makeup: true, clip: :soft, normalize: true, tuning: :musical
+          resonance_curve: :db, drive_mode: nil, drive_makeup: true, clip: :soft, normalize: true, tuning: :musical
         )
           raise ArgumentError, 'Give lp4 resonance: or quality:, not both' if resonance && quality
+          given = drive_mode
+          drive_mode ||= MB::Sound::Filter::FourPole.default_drive_mode
 
           # A drive node (a knob; delays-2) is read per sample; the modes that
           # need saturation (self-oscillation, :stages, :feedback) keep it at
@@ -343,7 +347,9 @@ module MB
           diode = mode == :diode && (tuning != :hardware || !normalize)
           resonance = MB::Sound::GraphNode::FourPole.quality_resonance(quality, resonance_curve, diode: diode, tuning: tuning) if quality
           resonance ||= 0.0
-          MB::Sound::GraphNode::FourPole.new(self, f, cutoff: cutoff, resonance: resonance, drive: live_drive)
+          node = MB::Sound::GraphNode::FourPole.new(self, f, cutoff: cutoff, resonance: resonance, drive: live_drive)
+          node.implied_drive_mode = drive_mode unless given || drive_mode == MB::Sound::Filter::FourPole::DEFAULT_DRIVE_MODE
+          node
         end
         alias four_pole lp4
         alias lowpass4 lp4
@@ -352,7 +358,7 @@ module MB
         # #lp4 for the options and Filter::FourPole for the model.  It has lp4's
         # resonance scale and curves (the same knob positions sit the same
         # distance from oscillation), self-oscillation, compensation, and drive
-        # (+drive_mode:+ :input or :feedback).  The coupled stages spread their
+        # (+drive_mode:+ :output, :input, or :feedback).  The coupled stages spread their
         # poles: a gentler, longer slope (without resonance about 6, 8, 11, and
         # 16 dB/octave over the first four octaves above the cutoff, against
         # lp4's 11, 18, 22, 24) and a peak that narrows and squelches as the

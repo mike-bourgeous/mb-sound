@@ -18,10 +18,11 @@ module MB
           # What a lane of one shape gives a lane of another: +pairs+ and
           # +adopts+ (see Plan) and +synths+, as places in the lanes' lists,
           # and the counts of Plan for the lane; +moved+ of the pairs go over
-          # moved by a changed setting (Carry.shift), and crossfade.
-          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left, :moved) do
+          # moved by a changed setting (Carry.shift).  +crosses+ is true if the
+          # two can crossfade (VoiceChanges).
+          Match = Data.define(:pairs, :adopts, :synths, :stateful, :uncarried, :left, :changed, :moved, :crosses) do
             # True if a lane goes on whole as the other.
-            def whole? = stateful == pairs.length + adopts.length && moved == 0 && uncarried == 0 && left == 0
+            def whole? = stateful == pairs.length + adopts.length && moved == 0 && uncarried == 0 && left == 0 && changed == 0
           end
 
           # The new Synth.
@@ -35,6 +36,9 @@ module MB
             b = new.allocator
             a.lanes.length != b.lanes.length || a.mono? != b.mono?
           end
+
+          # True for a synth inside a voice of another.
+          attr_accessor :inside
 
           # Prepares +new+ to go on for +old+; +matcher+ pairs the rest of
           # their graphs, and what the lanes of either share.
@@ -69,7 +73,7 @@ module MB
             @matches = froms.each_with_index.map { |i, x| tos.each_with_index.map { |j, y| match(found[x][y], @from[i], @to[j], from_own, to_own) } }
             # (found here, as Carry.plan does: a sampler's compares its regions)
             @fits = @from_shapes.each_with_index.map { |x, i|
-              @to_shapes.each_with_index.map { |y, j| @matches[x][y].adopts.map { |p, q| Carry.fits?(@from[i][p], @to[j][q]) } }
+              @to_shapes.each_with_index.map { |y, j| @matches[x][y].adopts.map { |p, q| Carry.fits_voice?(@from[i][p], @to[j][q]) } }
             }
             [from_own, to_own].each { |ids| matcher.own.update(ids) }
           end
@@ -84,8 +88,13 @@ module MB
           # the Arrays and counts of +out+ (a Hash of Plan's fields).
           def land(out)
             map = lanes
+            hands = false
             out[:lanes][@new] = map
             a = @old.allocator
+            # (what the voices hold goes with them: the sources of `wire` lines)
+            held = Matcher.new(nested: true)
+            held.places(Container::Voice.held_pairs(@old, @new, map))
+            held.pairs.each { |o, n| out[Carry.adopt?(n) ? (Carry.fits?(o, n) ? :adopts : :unfit) : :pairs] << [o, n] }
             map.each { |i, j|
               m = @matches[@from_shapes[i]][@to_shapes[j]]
               from = @from[i]
@@ -101,11 +110,20 @@ module MB
               next if a.lane_state(i).state == :free # (silent: nothing of it to fade)
 
               out[:stateful] += m.stateful
-              out[:matched] += m.pairs.length + m.adopts.length - m.moved
               out[:uncarried] += m.uncarried + unfit
               out[:left] += m.left
+              found = m.pairs.length + m.adopts.length - m.moved
+              if m.crosses && !@inside
+                out[:matched] += found
+                out[:changed] += m.changed
+                hands ||= !m.whole?
+              else
+                out[:matched] += m.stateful # (cut: see VoiceChanges)
+              end
             }
-            # (voices there is no room for: spilled, as stolen ones are)
+            # (voices there is no room for: spilled, as stolen ones are, unless
+            # all the old ones fade)
+            return out[:handing] << [@old, @new] if hands
             out[:left] += a.lanes.length.times.count { |i| !map.key?(i) && sounds?(a, i) }
           end
 
@@ -198,11 +216,12 @@ module MB
             at = ->(list) { list.map { |o, n| [x[o.__id__], y[n.__id__]].freeze }.freeze }
             adopts, pairs = mine.partition { |_, n| Carry.adopt?(n) }
             own = to.select { |n| to_own[n.__id__] }
+            left, changed = from.select { |o| from_own[o.__id__] && !found.taken[o.__id__] && Carry.leaves?(o) }.partition { |o| Carry.rings_on?(o) }
             Match.new(
               pairs: at.(pairs), adopts: at.(adopts), synths: at.(found.synths.select { |o, n| from_own[o.__id__] && to_own[n.__id__] }),
               stateful: own.count { |n| Carry.stateful?(n) }, uncarried: own.count { |n| Carry.uncarried?(n) },
-              left: from.count { |o| from_own[o.__id__] && !found.taken[o.__id__] && Carry.leaves?(o) },
-              moved: mine.count { |o, n| Carry.shift(o, n) }
+              left: left.length, changed: changed.length, moved: mine.count { |o, n| Carry.shift(o, n) },
+              crosses: adopts.all? { |_, n| n.is_a?(MIDI::ClipSource) } && own.none? { |n| Carry.uncarried?(n) }
             )
           end
         end

@@ -160,7 +160,7 @@ RSpec.describe('bin/save_presets.rb') do
         expect(doc.kind).to eq(:synth)
         expect(doc.description).to eq(MB::Sound.public_send(description, name))
         expect(doc.description).not_to match(provenance_words)
-        expect(doc.meta[:origin]).to include('library-pack-1')
+        expect(doc.meta[:origin]).to match(/library-pack-1|house-organ-1/)
         expect(doc.header[:tags]).to eq(s[:tags])
         expect(doc.params.keys).to eq(s[:knobs].keys)
 
@@ -195,7 +195,7 @@ RSpec.describe('bin/save_presets.rb') do
       expect(doc.params.keys).to eq(params.keys)
       expect(doc.description).not_to match(provenance_words)
       expect(doc.meta[:origin]).to start_with('From bin/synths/')
-      expect(doc.meta[:origin]).to include(script.end_with?('song_voices.rb') ? 'library-additions-1' : 'first made by')
+      expect(doc.meta[:origin]).to include({ 'song_voices.rb' => 'library-additions-1', 'house_organ.rb' => 'house-organ-1' }.fetch(File.basename(script), 'first made by'))
 
       mono = -> { 110.hz.saw.at(0.3) * MB::Sound.adsr(0.01, 0.2, 0, 0.1) }
       source = options&.dig(:channels) == 2 ? -> { mono.().pan(-0.3) } : mono

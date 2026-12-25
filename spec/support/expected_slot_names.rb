@@ -37,7 +37,7 @@ module ExpectedSlots
       'cutoff' => 'filter/cutoff', 'quality' => 'filter/quality',
     },
     ambient_bowl: {
-      'beat' => 'resonate/beat', 'dry' => 'reverb/dry', 'wet' => 'reverb/wet', 'position' => 'pan/position', 'predelay' => 'reverb/predelay',
+      'reverb_decay' => 'reverb/decay', 'beat' => 'resonate/beat', 'dry' => 'reverb/dry', 'wet' => 'reverb/wet', 'position' => 'pan/position', 'predelay' => 'reverb/predelay',
     },
     dnb_pad: {
       'filter_cutoff' => 'filter/cutoff', 'quality' => 'filter/quality', 'reverb_mix' => 'reverb/mix',

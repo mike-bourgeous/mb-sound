@@ -68,7 +68,10 @@ module MB
           # (marked: the inspector shows the insert apart; built as the
           # track's insert, so library effects' params are its knobs)
           owner = patch.respond_to?(:knob_owner) ? patch.knob_owner : nil
-          Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          graph = Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
+          # (the container that took the patch: a warm-up's copy has its own, .building_sound)
+          (Session.context&.session || owner&.last || Session.current).container?(name)&.wire_insert!(graph) unless fx.nil? || fx.empty?
+          graph
         end
 
         # +clip+ on the track's clock (the same clocked copy each time, so
@@ -393,7 +396,8 @@ module MB
         result.nil? ? true : result
       end
 
-      # The Session knobs #untrack takes out with track +name+: those named
+      # The Session knobs #untrack takes out with track +name+ (and
+      # Session#unbus with a bus): those named
       # under it (its cells, panel, and `knob :"name/x"` knobs), but not
       # its strip's (level, automation level, key level, pan: they stay
       # with the name, like its mute and routes).  Returns them, and those that
@@ -409,7 +413,6 @@ module MB
         read = knobs_used_outside(name)
         own.partition { |kn| !read.include?(kn) }
       end
-      private :untrack_knob_names
 
       # The undo participant of #untrack: puts track +name+ back (a Track)
       # or takes it out (nil), its name claimed or freed.
@@ -533,8 +536,10 @@ module MB
         # on another machine need, and says so; fixes-24)
         if voice.is_a?(MIDI::Destination) && voice.lookup
           return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
-          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)"
+          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)" unless NoDevices.unsaid?
         end
+        # (an older set's or take's line: the tuning the sound had then)
+        entry = Library::Former.entry(entry) if entry
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
@@ -577,6 +582,11 @@ module MB
         # (else the sound changes in place: its routes and numbers before, for
         # undo; #sound_change)
         state = was_sound.sound_state if was_sound && patch && !sound
+        # (its lp4s' drive sits where this code was written for; undone with
+        # the sound)
+        drive_was = if sound then sound.drive_mode = Filter::FourPole.given_drive_mode
+                    elsif patch || entry then take_drive_mode(name, had)
+                    end
         # (the document loading now: its lines for the knobs there already)
         @session.land_lines(name) if TrackKnobs.loading? && !sound
         # (not playing, its knobs turn at once, in the line's command below, so
@@ -624,12 +634,12 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           note_failed_track(name, e)
           raise
         end
         unless ok
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           return note_failed_track(name, @last_patch_error)
         end
         @mutex.synchronize { @failed_tracks.delete(name) }
@@ -645,7 +655,7 @@ module MB
         @checked_graph = nil
         begin
           unless @session.names.claim(name, :track)
-            forget_failed_build(name, knobs_before, had, aside: sound)
+            forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
             return nil
           end
           if trigger || @session.trigger_track?(name)
@@ -658,7 +668,7 @@ module MB
           MB::Sound.live_error(ArgumentError.new(e.message))
         rescue StandardError
           # (refused after its build, `to:` a bus that isn't there: nothing changes)
-          forget_failed_build(name, knobs_before, had, aside: sound)
+          forget_failed_build(name, knobs_before, had, drive_was, aside: sound)
           raise
         end
 
@@ -957,15 +967,23 @@ module MB
       # new one goes on with the knobs that more than the old one uses.
       def land_change(name, change, time, after: nil)
         TrackKnobs.land(@session, change.landings, time, after: after)
-        gone = change.sound ? change.was.table.except(*change.sound.table.keys) : {}
-        kept = change.sound ? outside_knobs(name, gone) : []
-        kept.each { |n| @session.share_knob(gone.delete(n), change.sound) }
+        gone, kept = change.sound ? share_outside_knobs(name, change.was, change.sound) : [{}, []]
         # (its live cables go with it, but for those the new one took:
         # Container#knob_made)
         cables = change.sound ? change.was.live_cables.reject { |k, cb| kept.include?(k.name) || change.sound.table[k.name]&.cable(cb.name) } : []
         drop_track_knobs(name, change.unread, change.fresh, gone: gone, cables: cables.map { |k, cb| Session::Name.join(k.name, cb.name) })
       end
       private :land_change
+
+      # Has +sound+, the new one of +name+, go on with the knobs of +was+, the one
+      # before, that it has none of and that more than +was+ uses.  Returns
+      # those that go ({ name => knob }), and the names of those that stay.
+      def share_outside_knobs(name, was, sound)
+        gone = was.table.except(*sound.table.keys)
+        kept = outside_knobs(name, gone)
+        kept.each { |n| @session.share_knob(gone.delete(n), sound) }
+        [gone, kept]
+      end
 
       # Those of +knobs+ ({ name => knob }, of the sound track +name+ had) that
       # more than the sound uses: other players read them, a scene names them, a
@@ -1132,6 +1150,24 @@ module MB
         $stdout.puts(MB::Sound.live? ? "\e[2m#{line}\e[0m" : line)
       end
 
+      # Runs the block, a build of the sound of +name+ (a track's patch, a bus's
+      # or the master's effects), whose numbers and params become that sound's
+      # knobs.  Returns the block's value.
+      def self.building_sound(name, session, &block)
+        TrackKnobs.building(name, session) {
+          # (the container of the Session the build runs in, as
+          # TrackKnobs.current names its knobs: a warm-up's sandbox
+          # builds into its own copy, never the track's.  Adopting into
+          # the track's put the sandbox's knobs, turned by
+          # Warming#warm_turns to a quarter or three quarters of their
+          # ranges, in the track's container beside its own, so `ruby
+          # :lead` printed each init param twice: his hardware test of
+          # live knobs M4)
+          owner = Session.context&.session || session
+          Session::Container.adopting(owner&.container_track(name)) { GraphNode::Recipe.counting(&block) }
+        }
+      end
+
       # +patch+ (a track's patch block) counting its top-level recorded
       # calls while it builds (GraphNode::Recipe.counting), so a literal in
       # the graph it built can be named by where its call was made and
@@ -1145,21 +1181,7 @@ module MB
         return patch if patch.respond_to?(:unbound_patch) || patch.respond_to?(:counted_patch)
         # (the track's container adopts the declared parameters of what
         # the patch builds: their cells, live knobs M1a; Session::Container)
-        build = ->(&blk) {
-          next GraphNode::Recipe.counting(&blk) unless track
-          TrackKnobs.building(track, session) {
-            # (the container of the Session the build runs in, as
-            # TrackKnobs.current names its knobs: a warm-up's sandbox
-            # builds into its own copy, never the track's.  Adopting into
-            # the track's put the sandbox's knobs, turned by
-            # Warming#warm_turns to a quarter or three quarters of their
-            # ranges, in the track's container beside its own, so `ruby
-            # :lead` printed each init param twice: his hardware test of
-            # live knobs M4)
-            owner = Session.context&.session || session
-            Session::Container.adopting(owner&.container_track(track)) { GraphNode::Recipe.counting(&blk) }
-          }
-        }
+        build = ->(&blk) { track ? building_sound(track, session, &blk) : GraphNode::Recipe.counting(&blk) }
         wrapped = proc { |*a, **kw, &b| build.() { kw.empty? ? patch.call(*a, &b) : patch.call(*a, **kw, &b) } }
         wrapped.define_singleton_method(:arity) { patch.arity }
         wrapped.define_singleton_method(:parameters) { |**k| patch.parameters(**k) }
@@ -1290,18 +1312,36 @@ module MB
       # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
       # was changed"): the knobs named under +name+ that weren't there
       # before (+knobs_before+, names), and the track's container when the
-      # track didn't exist (+had+ nil).  A new sound (+aside+) leaves with its
+      # track didn't exist (+had+ nil); the one it had gets back
+      # +drive_was+ (#take_drive_mode).  A new sound (+aside+) leaves with its
       # own knobs: nobody else has seen it.
-      def forget_failed_build(name, knobs_before, had, aside: nil)
+      def forget_failed_build(name, knobs_before, had, drive_was = nil, aside: nil)
         prefix = "#{name}/"
         fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
         @session.forget_knobs(fresh) unless fresh.empty?
         return if aside
         # (a build refused once it was over, its insert's or its width's
         # error, has changed the container already)
-        had.nil? ? @session.forget_container(name) : @session.container?(name)&.abandon_build
+        return @session.forget_container(name) if had.nil?
+        c = @session.container?(name) or return
+        c.abandon_build
+        c.drive_mode = drive_was
       end
       private :forget_failed_build
+
+      # Gives track +name+'s container the drive mode its new patch's
+      # filters have without a `drive_mode:` (Session::Container#drive_mode:
+      # :input while a set from before format 46 loads, else nil), which its
+      # later builds keep; returns the one it had (+had+: the track before,
+      # or nil).
+      def take_drive_mode(name, had)
+        mode = Filter::FourPole.given_drive_mode
+        return nil if had.nil? && mode.nil?
+        c = @session.container_track(name)
+        return c.drive_mode if c.same_sound? # (a save playing what it saved)
+        c.drive_mode.tap { c.drive_mode = mode }
+      end
+      private :take_drive_mode
 
       def note_failed_track(name, error)
         return nil if error.nil?

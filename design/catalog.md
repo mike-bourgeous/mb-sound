@@ -98,6 +98,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `rotary/rotary_speaker(preset, ...)` A rotary speaker: spinning horn and drum
 - `tremolo/amplitude_modulation/trem(rate, depth:, shape:, ...)` Tremolo: swings this signal's level down by depth: along an LFO
 - `freq_shift/frequency_shift/frequency_shifted/shifted(hz, output:, mix:, ..., &block)` Moves every frequency of this signal by hz (a frequency shifter)
+- `pitch_shift(semitones, mix:, window:, ...)` Moves this signal's pitch by semitones, keeping its length and its tuning
 - `feedback/fb(*args, compensate:, sustain:, &block)` Builds a feedback loop on this node from the block (a FeedbackLoop)
 
 ### Dynamics, loudness, mastering
@@ -267,6 +268,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:analysis` Analysis: freq_estimate peaks autocorrelate crosscorrelate peak_correlation analyze_form loudness analyze distance look reverb_match bar_stats compare_bars
 - `:loudness` Loudness: loudness render bar_stats
 - `:now` Help and what is going on: help now lesson players knobs scenes tracks mutes changes markers ruby debug_dump dropouts latency
+- `:stage` Pictures: large letters, a thick scope, effects: big big_scope fx slides wire turn ui
 - `:ui` Dashboard band and tiled screen: ui off pane layout keys fg jobs
 - `:inspector` Sound design: the patch inspector: design ui knob turn learn bind compare revert update! param wire unwire mute unmute
 - `:hand_tune` Hand-tuning a fitted sound: tuner tune save_fit fit_saves restore_fit fit_patch ab retune refine audition

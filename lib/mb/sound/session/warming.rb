@@ -88,6 +88,12 @@ module MB
         # the render thread while the change waits).
         CARRY_ROUNDS = 1
 
+        # Rounds of a bus's or the master's: what runs once as a chain and its
+        # knobs land was called four times in two rounds, one short of JIT's
+        # call threshold, and compiled where the live chain landed (a hall bus:
+        # 352 blocks there after two rounds, 259 after three).
+        CHAIN_ROUNDS = 3
+
         # Bars a graph's warm-up plays after it lands, at least (see
         # #warm_round).
         GRAPH_BARS = 1/2r
@@ -622,7 +628,7 @@ module MB
         end
 
         # Rounds of a process's carry exercise (see #warm_carry_exercise),
-        # six landings each: past MB::Sound::JIT's call threshold (5), and
+        # seven landings each: past MB::Sound::JIT's call threshold (5), and
         # each kind of handover once more after it (six rounds took twice
         # as long, 1.7 s of CPU, for 25 fewer blocks at a landing).
         CARRY_EXERCISES = 2
@@ -636,20 +642,22 @@ module MB
         # code that runs once per landing has been called often enough to
         # compile: an effect added (crossfaded), the same effect again (a
         # cut), another in its place (the old one spills), none (its tail
-        # spills), and more voices, then one (the others spill).
+        # spills), and more voices, then one (the others
+        # spill), and voices that hold less (they hand over in the synth).
         def warm_carry_exercise
           return if Warming.carry_exercised!
           box = exercise_sandbox
           clip = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3], [MB::Sound::D3, MB::Sound::F3, MB::Sound::A3]).n8.loop
+          thin = proc { |v| v.hz.saw.lp4(1500, resonance: 0.2) * v.amp_env(0.002, 0.05, 0.6, 0.05) * 0.1 }
           voice = proc { |v| (v.hz.saw.lp4(1500, resonance: 0.2) + v.hz.sine) * v.amp_env(0.002, 0.05, 0.6, 0.05) * 0.1 }
           room = ->(g) { g.reverb(:room, mix: 0.2) }
-          landings = [[room, 3], [room, 3], [->(g) { g.delay(0.01, feedback: 0.3) }, 3], [->(g) { g }, 3], [->(g) { g }, 5], [->(g) { g }, 1]]
+          landings = [[room, 3], [room, 3], [->(g) { g.delay(0.01, feedback: 0.3) }, 3], [->(g) { g }, 3], [->(g) { g }, 5], [->(g) { g }, 1], [->(g) { g }, 3, thin]]
           GraphNode::Recipe.quietly {
             box.add(clip.synth(voices: 3, &voice), name: :warm_carry, start_time: 0r)
             4.times { box.process_buffer }
             CARRY_EXERCISES.times do
-              landings.each do |fx, voices|
-                box.add(fx.(clip.synth(voices: voices, &voice)), name: :warm_carry, start_time: box.transport.position + warm_mid_buffer(box), carry: true, spill: true)
+              landings.each do |fx, voices, other|
+                box.add(fx.(clip.synth(voices: voices, &(other || voice))), name: :warm_carry, start_time: box.transport.position + warm_mid_buffer(box), carry: true, spill: true)
                 3.times { box.process_buffer }
               end
             end
@@ -787,7 +795,7 @@ module MB
           live = warm_node_set(nodes, found)
           stale = [] # (branches the copies made on live Tees: see #warm_round)
           worker = warm_worker {
-            (kind == :carry ? CARRY_ROUNDS : WARM_ROUNDS).times do |round|
+            { carry: CARRY_ROUNDS, bus: CHAIN_ROUNDS, master: CHAIN_ROUNDS }.fetch(kind, WARM_ROUNDS).times do |round|
               result, reason = warm_round(kind, at, round, live, stale, spill, &setup)
               break unless result == :played
             end

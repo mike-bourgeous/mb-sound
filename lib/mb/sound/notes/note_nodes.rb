@@ -17,6 +17,11 @@ module MB
           @stack.held?
         end
 
+        # The notes it holds (as MIDI::Allocator#notes_now's).
+        def notes_now
+          @stack.entries.map { |e| MIDI::Allocator::NoteNow.new(channel: e.key[0], note: e.note, velocity: e.velocity.to_f, held: e.count) }
+        end
+
         private
 
         # Its own NoteStack knows the held notes (see Node#end_held?).

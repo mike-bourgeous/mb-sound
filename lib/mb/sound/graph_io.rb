@@ -253,12 +253,34 @@ module MB
       # mb-sound refuses these sets; the old names go on being read, in sets
       # and takes, and save again as the new.
       #
-      # Format 48 (his answer, 2026-12-24: "Touching notes each get their
+      # Format 45 (his GK2, 2026-12-24): a set has its snapshots, each a
+      # `snap :dark, "pad/cutoff" => 400.0.hz, ...` line (Session::Snaps).
+      # Older mb-sound refuses these sets; older sets have none.
+      #
+      # Format 46 (filter-drive-output-1, 2026-12-24; the maintainer: "I
+      # want the positive drive arrangement for both diode and lp4 (the
+      # output instead of input)"): the drive of lp4 and the diode saturates after the filter
+      # unless given `drive_mode:`, so they print `drive_mode: :input` when
+      # they keep it before the filter; older documents' calls with a drive
+      # and no drive_mode: load with `drive_mode: :input`, and older sets'
+      # tracks keep it for the library sounds on them
+      # (Loader#old_drive_arguments, Session::Container#drive_mode).
+      #
+      # Format 47 (stage-1, a proposal): what is on the stage, a `big` or
+      # `scope` line for each picture and an `fx` line for its effects
+      # (MB::Sound::Stage); older mb-sound refuses them.
+      #
+      # Format 48 (his RV2, 2026-12-24): the :shimmer reverb makes its
+      # octaves once, before the network.  Older documents'
+      # `reverb(:shimmer)` loads with the settings it had then, and saves
+      # again with them (Loader#old_shimmer_arguments).
+      #
+      # Format 49 (his answer, 2026-12-24: "Touching notes each get their
       # attack; only overlapping notes or ties (~) slide without one"): an
       # envelope's `.legato` strikes on a note that only touches the last,
       # and `.legato(:touching)` holds through it, as `.legato` did before.
       # Older documents' `.legato` and `acid_env` load as that
-      # (Loader#old_legato), so they play as saved and save again in the new
+      # (Loader#old_legato_arguments), so they play as saved and save again in the new
       # form; a library instrument's name plays the library's sound.
       #
       # FORMATS names the change each version made, so loaders gate on a
@@ -305,8 +327,12 @@ module MB
         39 => :saved_binds,
         41 => :send_rows, # (40 is gen-harmony-2's)
         42 => :links,
-        44 => :player_words, # (43 is filter-drive-output-1's)
-        48 => :touching_strikes, # (45 to 47 are other branches')
+        44 => :player_words, # (43 is unused)
+        45 => :snapshots,
+        46 => :drive_after_filter,
+        47 => :pictures,
+        48 => :spectral_shimmer,
+        49 => :touching_strikes,
       }.freeze
       FORMAT = FORMATS.keys.max
 
@@ -411,19 +437,19 @@ module MB
         # this document only.  Without it, a conflict asks
         # .rack_conflict_handler in live mode and raises elsewhere (see
         # MB::Sound.live_error).
-        def load(source, inputs: {}, params: {}, trust: nil, limits: {}, base_dir: nil, session: nil, seeds: :saved, racks: nil)
-          text, path = read_source(source)
-          loader = Loader.new(text, path: path, inputs: inputs, params: params, trust: trust, limits: limits, base_dir: base_dir, session: session, seeds: seeds, racks: racks)
+        def load(source, inputs: {}, params: {}, trust: nil, limits: {}, base_dir: nil, session: nil, seeds: :saved, racks: nil, text: nil)
+          read, path = read_source(source)
+          loader = Loader.new(text || read, path: path, inputs: inputs, params: params, trust: trust, limits: limits, base_dir: base_dir, session: session, seeds: seeds, racks: racks)
           graph = loader.load
           loader.document.input_objects = inputs.transform_keys(&:to_sym).slice(*loader.document.inputs)
           graph
         end
 
         # Reads a document's header (format, metadata, inputs, params)
-        # without building its graph.  Returns a Document.
-        def parse(source)
-          text, path = read_source(source)
-          loader = Loader.new(text, path: path)
+        # without building its graph.  Returns a Document.  (+text+: #load's.)
+        def parse(source, text: nil)
+          read, path = read_source(source)
+          loader = Loader.new(text || read, path: path)
           loader.read_document
         end
 
@@ -518,11 +544,14 @@ module MB
 
           # Files first, in a new directory that replaces the old bundle
           # (whose files may be the sources)
+          # (The sums go into the text there is: printed again, a patch that
+          # makes its sample as it builds, `sampler(clip, Sample[...])`, makes
+          # another, which would be a file of its own that nothing wrote.)
           stage = "#{dir}.saving-#{Process.pid}"
           FileUtils.rm_rf(stage)
           begin
-            assets.write(stage)
-            text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
+            sums = assets.write(stage).to_h { |e| ["asset #{e.name.inspect}", e.sha256] }
+            text = text.lines.map { |l| (sum = sums.delete(l.chomp)) ? "#{l.chomp}, sha256: #{sum.inspect}\n" : l }.join
             File.write(File.join(stage, File.basename(path)), text)
             remove_bundle(dir)
             File.rename(stage, dir)
@@ -1015,11 +1044,16 @@ module MB
         Library.index.note_path(path) unless kept
         source = kept ? "#{name.inspect} (saved earlier in this replay)" : path
 
-        doc = GraphIO.parse(path)
+        # (a library sound tuned again since: its old text, where an older set,
+        # take, or file plays it)
+        text = Library::Former.document(path) unless kept
+        doc = GraphIO.parse(path, text: text)
         if doc.kind == :set
           raise ArgumentError, "a set takes no inputs (got #{inputs_and_params.keys.join(', ')})" unless inputs_and_params.empty?
-          doc = GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks)
+          # (what its bindings need is said once: #open_bound_inputs)
+          doc = Internal.with_local(:mb_sound_loading_set, true) { GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks) }
           puts GraphIO.loaded_set_line(doc)
+          open_bound_inputs(doc.session)
           return doc
         end
         if doc.rack?
@@ -1041,7 +1075,7 @@ module MB
         params = params.merge(bound.slice(*doc.params.keys)) if bound
         # (in a track's patch, the params left become the track's knobs: Arrangement::TrackKnobs)
         params = params.merge(Arrangement::TrackKnobs.params_for(doc, params))
-        load = -> { GraphIO.load(path, inputs: inputs, params: params, trust: trust, seeds: seeds, racks: racks) }
+        load = -> { GraphIO.load(path, inputs: inputs, params: params, trust: trust, seeds: seeds, racks: racks, text: text) }
         # (an instrument's, not an effect's)
         graph = doc.input_types.value?(:notes) ? Arrangement::TrackKnobs.declaring(params, &load) : load.call
 
@@ -1135,3 +1169,4 @@ require_relative 'graph_io/file_guard'
 require_relative 'graph_io/assets'
 require_relative 'graph_io/set_writer'
 require_relative 'graph_io/rack_writer'
+require_relative 'graph_io/read_back'

@@ -119,14 +119,14 @@ RSpec.describe('a sound without sustain and notes that touch', :aggregate_failur
 
     it 'is kept in statements copied out of an older library file' do
       f = MB::Sound::Library::FileLoader
-      up = ->(line) { f.upgrade("library 7\n#{line}\n", 7).lines.last.chomp }
+      up = ->(line) { f.upgrade("library 8\n#{line}\n", 8).lines.last.chomp }
       expect(up.('x = v.env(0, 1, 0, 1).legato * 2')).to eq('x = v.env(0, 1, 0, 1).legato(:touching) * 2')
       expect(up.('v.env.legato()')).to eq('v.env.legato(:touching)')
       expect(up.('v.acid_env(decay: 2) * 3')).to eq('v.acid_env(decay: 2).legato(:touching) * 3')
       expect(up.('v.env(0, 1, legato: true)')).to eq('v.env(0, 1, legato: true).legato(:touching)')
       same = 'clip :a, seq(C3).n8.legato(0.5); v.hz.glide(1, legato: true); v.trigger(legato: true); v.env.legato(false)'
       expect(up.(same)).to eq(same)
-      expect(f.upgrade("library 8\nv.env.legato\n", 8)).to include('v.env.legato' "\n")
+      expect(f.upgrade("library 9\nv.env.legato\n", 9)).to include('v.env.legato' "\n")
     end
   end
 end

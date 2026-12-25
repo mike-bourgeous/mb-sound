@@ -145,6 +145,9 @@ Pry.config.hooks.add_hook(:after_eval, :mb_sound_device_report) { |_result, _pry
 # The take saves itself every minute to the user data dir (autosave_*.rb), so
 # even a crash leaves it.
 MB::Sound::Take.current.autosave!
+# A set saved here is loaded again in a process of its own, and what doesn't
+# come back is said (MB::Sound::GraphIO::ReadBack; MB_SOUND_READ_BACK=0: off)
+MB::Sound::GraphIO::ReadBack.console = ENV['MB_SOUND_READ_BACK'] != '0'
 # What the console prints (each line's output, and lines other threads print
 # between commands) is kept with the take, ANSI escapes removed, within limits;
 # only `take.save_debug` writes it, as comments (see MB::Sound::Take::Output)

@@ -127,6 +127,10 @@ module MB
         # track checks as it builds.
         def kit_word?(entry, k, v)
           return false unless v.is_a?(Hash) && !v.empty?
+          # (a sampled kit has no voices to set: what isn't a drum's name is a
+          # node of it, `env: { velocity_low: 1 }`, as a set saves a turned one)
+          return MB::Sound::Drums::TR808.voice_name(k).nil? if entry.family == :installed
+
           part = MB::Sound::Drums::KIT_PARTS.include?(k.to_sym)
           return false unless part || (v.keys.map(&:to_sym) - MB::Sound::Drums::Kit.declared.keys).empty?
           machine = MB::Sound::Drums.design(entry) rescue nil

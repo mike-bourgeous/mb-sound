@@ -145,7 +145,7 @@ module MB
             buzz: [0.2..2.0, 1.1, 'x', 'How long the wires rattle on'],
             tone: [-6.0..6.0, 1.5, 'dB', 'Tilt of the wires, an octave: up is brighter'],
             shell: [0.0..2.0, 0.35, nil, 'Level of the noise under 1 kHz, around the heads\' tones'],
-            tick: [0.0..3.0, 1.2, nil, 'Level of the stick\'s click'],
+            tick: [0.0..3.0, 0.6, nil, 'Level of the stick\'s click'],
             bend: [0.0..3.0, 0.5, 'semitones', 'How sharp the heads start'],
             low_head: [0.0..2.0, 0.6, nil, 'Level of the lower, longer of the top head\'s two tones'],
             reso: [0.0..2.0, 1.0, nil, 'Level of the bottom head'],
@@ -239,8 +239,9 @@ module MB
           h.mix(rest, *pairs, body, wires, click(h, :POWER_CLICK) * (k[:tick] * POWER_CLICK_GAIN))
         end
 
-        # The steel snare on Hit +h+.
-        def steel_snare(h, k)
+        # The steel snare on Hit +h+, with its top head's modes from the rows
+        # +heads+ (as STEEL_HEADS).
+        def steel_snare(h, k, heads: STEEL_HEADS)
           freq = h.pitched(k[:tune])
           body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, STEEL_BODY, freq, burst(:steel_snare), vary: k[:vary], buzz: k[:buzz]) }
           wires = Drums.layer(k[:wash]) {
@@ -252,14 +253,14 @@ module MB
             octaves(shaped_noise(:STEEL_COLOR), envs) * rattle(k[:rattle]) * (flutter * h.velocity**WIRE_VELOCITY)
           }
           stick = click(h, :STEEL_CLICK) * (h.velocity**0.5 * (k[:tick] * STEEL_CLICK_GAIN))
-          h.mix(steel_heads(h, k, freq), body, wires, stick)
+          h.mix(steel_heads(h, k, freq, heads), body, wires, stick)
         end
 
         # The steel snare's heads at +freq+ (Hz): the top one's modes,
         # starting +bend+ sharp, and the bottom one's.
-        def steel_heads(h, k, freq)
+        def steel_heads(h, k, freq, heads)
           bend = h.sweep(Drums.exp2(k[:bend] / 12.0) - 1, 0.05)
-          split, single = STEEL_HEADS.partition { |m| m[3] }
+          split, single = heads.partition { |m| m[3] }
           pairs = split.map { |ratio, amp, share, phase|
             Drums.layer(ratio < 1 ? k[:low_head] : 1) {
               h.t.ping(bend * (freq * ratio), decay: k[:decay] * share, phase: phase + PING_PHASE) * amp

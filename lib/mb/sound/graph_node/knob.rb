@@ -386,6 +386,7 @@ module MB
         # next frames by its own count.
         class Reader
           include GraphNode
+          include ByFrame
           node_traits memory: :none
 
           # The Knob read.
@@ -406,6 +407,29 @@ module MB
             @steady_value = nil
             @by_name = nil # (#by_name!)
             @leaving = nil # (#go_on_to: [the knob before, the frame it left, the glide's frames])
+            @home = nil
+            @home_knob = nil # (@home's own copy of the knob, once read there)
+            @clock = nil
+            @ahead = 0 # (#frame_after)
+          end
+
+          # The voice this reader is in (Session::Container::Voice), whose own
+          # copy of the knob it reads while the voice holds a source on it.
+          attr_reader :home
+
+          def home=(voice)
+            @home = voice
+            @home_knob = nil
+          end
+
+          # The voice's copy of the knob, or nil where it reads the knob
+          # itself.
+          private def voice_knob
+            return @home_knob = nil unless @home && @knob.in_voices? && !@by_name
+            @home_knob ||= begin
+              @clock = @frame = nil # (its frames are the voice's from here)
+              @home.knob_here(@knob)
+            end
           end
 
           def sample(count)
@@ -432,7 +456,7 @@ module MB
           # Moves past +count+ samples without reading them (a Synth lane
           # skipped while idle), returning self.
           def advance(count)
-            next_frame_for(count)
+            next_frame_for(count) unless @home && voice_knob # (a voice's own time stands still as it sleeps)
             self
           end
 
@@ -453,7 +477,7 @@ module MB
           end
 
           private def sample_at_rate(count)
-            n = [(count * @knob.sample_rate / @rate).round, 1].max
+            n = [(count * (voice_knob || @knob).sample_rate / @rate).round, 1].max
             v = read_knob(next_frame_for(n), n)
             unless v.is_a?(Numo::NArray)
               @held = v.to_f
@@ -561,6 +585,7 @@ module MB
           # The knob's (see Knob#plan_param_state), or this reader's own copy of
           # it (#by_name!).
           def plan_param_state
+            return nil if @home && @knob.in_voices? && !@by_name # (the voice's copy: asked in Ruby)
             @by_name ? @by_name.state : @knob.plan_param_state
           end
 
@@ -683,6 +708,7 @@ module MB
           # The knob's values for frames [+f+, +f+ + +count+), or those of the
           # one before it up to the frame it left (#go_on_to).
           def read_knob(f, count)
+            return @home_knob.read(f, count) if @home_knob
             return @knob.read(f, count) unless @leaving
 
             old, at, glide = @leaving
@@ -713,11 +739,13 @@ module MB
           # where they fall asleep), or this reader's own count outside a
           # Session.
           def next_frame_for(count)
-            c = @knob.clock_frame
+            c = @home && voice_knob ? @home.frame_here : @knob.clock_frame
             f = if c.nil?
                   @frame || @knob.block_frame
                 elsif c == @clock && @frame && @frame > c
                   @frame
+                elsif c != @clock && Session::Container::Run.enabled
+                  frame_after(c)
                 else
                   c
                 end
@@ -773,6 +801,15 @@ module MB
         def value
           how, v = put_aside
           how == :hold ? v : @value
+        end
+
+        # What its readers hear: #value moved by its cables, on the last frame
+        # rendered (a frame or so behind, read without a lock: for a picture,
+        # which the painter draws).
+        def heard
+          out = @span_out
+          out = out[-1] if out.is_a?(Numo::NArray) && !out.empty?
+          (out.is_a?(Numeric) ? out : value).to_f
         end
 
         # The value a graph building now reads (GraphNode.build_value): the
@@ -843,9 +880,7 @@ module MB
           @segment = Hold.new(frame, @value)
           @pending = []
           @next_frame = frame
-          @span_frame = nil
-          @span_count = 0
-          @span_out = nil
+          init_kept
           # (see #plan_param_state)
           @param_state = Numo::DFloat[0, 0]
           @steady = nil
@@ -888,10 +923,7 @@ module MB
           # rendered: named here so every knob has one shape)
           @cables_wired = 0 # (Cable#wired of the last)
           @waiting_cables = nil
-          @cable_bufs = nil
-          @cable_flip = nil
-          @cable_views = nil
-          @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
+          @in_voices = false # (#in_voices?)
           @follows = nil
           @state_mirrors = nil
           @deliveries = nil # (nodes that take this knob's value at a block's start: #deliver_to)
@@ -983,6 +1015,7 @@ module MB
         # e.g. when a knob is defined again.  +options+ as for Spec.
         def respec(**options)
           @spec = @spec.respec(**options)
+          Session::Container::Run.wires_changed! if @in_voices
           # (ramps in progress move in the new scale)
           [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
           if options.key?(:cc) || options.key?(:bits)
@@ -1002,6 +1035,7 @@ module MB
           @lock.synchronize {
             @spec = spec
             [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
+            Session::Container::Run.wires_changed! if @in_voices
             next unless @deliveries
             @delivered = nil # (another list's nodes may follow it now: #takes_list?)
             wake
@@ -1423,7 +1457,7 @@ module MB
         def resting?
           s = @segment
           @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @broadcast.nil? && @follows.nil? && @midi.nil? && !@learning && @joined.nil? &&
-            @param_state[1] == s.value && (@deliveries.nil? || @delivered == s.value)
+            @param_state[1] == s.value && (@deliveries.nil? || @delivered == s.value) && !@in_voices
         end
 
         # The number held for the last buffer read as a node (see
@@ -1727,10 +1761,12 @@ module MB
         # of a stream: the knob then reads each span's events on the frames
         # where the Session put them (the Session reads its inputs before
         # advancing knobs), so takes replay controller moves exactly.
-        def listen(stream)
+        #
+        # +at+: the stream's second to read from (see MIDI::Stream#reader).
+        def listen(stream, at: nil)
           @lock.synchronize {
             @midi.close if @midi.respond_to?(:close)
-            @midi = stream.is_a?(Session::MidiInput) ? stream : (stream && MIDI::Stream.for(stream).reader)
+            @midi = stream.is_a?(Session::MidiInput) ? stream : (stream && MIDI::Stream.for(stream).reader(at: at))
             @picked_up = false
             @cc_position = nil
             wake
@@ -1800,7 +1836,10 @@ module MB
           return self if other.cc.nil?
           self.cc = other.cc
           self.bits = other.bits if other.bits
-          listen(other.listening) if other.listening
+          midi = other.listening
+          # (a reader of its own on the same stream, from where that one is: the
+          # stream's slowest may be a knob undo keeps, with moves long over)
+          listen(midi.is_a?(MIDI::Stream::Reader) ? midi.stream : midi, at: (midi.cursor if midi.is_a?(MIDI::Stream::Reader))) if midi
           self
         end
 
@@ -1842,38 +1881,7 @@ module MB
           # an imemo each read, ~4000 a second in tunnel_vision; dropouts-2)
           @lock.synchronize { read_locked(frame, count) }
         end
-
-        # #read with the lock held.
-        def read_locked(frame, count)
-          begin
-            if @span_frame == frame && count <= @span_count
-              out = @span_out
-              return out if count == @span_count || !out.is_a?(Numo::NArray)
-              return out[0...count].dup.freeze
-            end
-
-            # Part of the span from a later frame (a player starting or
-            # waking partway through the buffer, or a graph read in pieces)
-            if @span_frame && frame > @span_frame && frame + count <= @span_frame + @span_count
-              out = @span_out
-              return out unless out.is_a?(Numo::NArray)
-              o = frame - @span_frame
-              return out[o...(o + count)].dup.freeze
-            end
-
-            if frame >= @next_frame
-              skip_to(frame) if frame > @next_frame
-              out = render(frame, count)
-              out = with_cables(out, frame, count) if @broadcast # (live cables: knob_cables.rb)
-              @span_frame = frame
-              @span_count = count
-              @span_out = out
-              return out
-            end
-
-            @value
-          end
-        end
+        include Kept # (#read_locked)
 
         # A frozen buffer of +count+ samples of +value+, reused while both
         # stay the same.

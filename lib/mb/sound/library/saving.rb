@@ -16,7 +16,11 @@ module MB
         # description:; the library's index words), and +meta:+ keys other
         # than those into the header's descriptive `meta: { ... }`.  Prints what happened; returns the path or nil.
         def save(name, graph, replace:, bump:, tags: nil, about: nil, **opts)
-          if (track = track_named(graph))
+          if (track = track_named(graph)) && TrackSound.own_code?(track)
+            # (a track of your own code, pasted from `ruby L.inst.acid` and
+            # changed: library-source-1)
+            return TrackSound.save_code(track, name, replace: replace, bump: bump, tags: tags, about: about, **opts)
+          elsif track
             unless tags.nil? && about.nil? && opts.empty?
               return MB::Sound.live_error(ArgumentError.new("#{replace ? 'save!' : 'save'} #{name.inspect}, #{track.inspect}: a track's sound keeps its instrument's tags and description; nothing was saved"))
             end
@@ -70,6 +74,8 @@ module MB
             asked = why == GraphIO::SetWriter::ASKED
             warn "#{name} was saved WITHOUT track #{n.inspect}#{": #{why}" if asked}#{", which can't be written as code: #{why}" unless asked}"
           end
+          # (off this thread, and only in the console: does it all come back?)
+          GraphIO::ReadBack.check(name, path, graph.session, without: left_out.keys) if graph.is_a?(Arrangement)
           path
         rescue GraphIO::DumpError => e
           Take.note_choice(:save, given, false)
@@ -500,7 +506,8 @@ module MB
           if found
             return [:same, dest] if found[:text].strip == text.lines.last(entry_lines(text)).join.strip || found[:text].strip == text.strip
             return [:exists, dest] unless replace
-            File.write(dest, existing[0...found[:start]] + text.strip + existing[found[:end]..])
+            # (Prism counts bytes)
+            File.write(dest, existing.byteslice(0, found[:start]) + text.strip + existing.byteslice(found[:end]..))
             return [:replaced, dest]
           end
           body = existing ? existing.chomp + "\n\n" + text.strip + "\n" : "library #{Library::FORMAT}\n\n#{text.strip}\n"

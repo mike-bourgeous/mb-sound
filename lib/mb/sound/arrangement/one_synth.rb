@@ -294,7 +294,7 @@ module MB
             }
           }
           return nil if wide_error(name, graph, fx, nil)
-          @session.container?(name)&.insert_built! unless fx.nil? || fx.empty?
+          @session.container?(name)&.insert_built!(graph) unless fx.nil? || fx.empty?
           self.checked_build = PatchCheck::CheckedBuild.new(patch: patch, source: rest, fx: fx, start: seeds, graph: graph, after: nil, after_seed: nil, knobs: knobs)
           true
         rescue StandardError, ScriptError

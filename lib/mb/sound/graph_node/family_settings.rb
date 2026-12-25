@@ -30,6 +30,7 @@ module MB
         param :dry, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the input'
         param :level, 1.0, range: 0.0..2.0, role: :level, description: 'Level of the network'
         param :predelay, 0.0, range: 0.0001..0.5, unit: 's', clamp: false, role: :time, description: 'Time before the reverb starts'
+        param :decay, 2.0, range: 0.1..60.0, curve: :exp, unit: 's', clamp: false, role: :time, description: 'Decay time (RT60) in seconds'
         param :lowpass, nil, range: 200.0..20000.0, unit: 'Hz', role: :tone, description: 'Lowpass in the loops (each pass darker)'
         param :highpass, nil, range: 10.0..2000.0, unit: 'Hz', role: :tone, description: 'Highpass in the loops (each pass thinner)'
         param :drive, 0.0, range: 0.0..10.0, role: :tone, description: 'Saturation in the loops (0 clean)'
@@ -44,6 +45,7 @@ module MB
         param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', role: :pitch, description: 'Frequency shift in the diffusion lines (lines in +/- pairs; 0 off)'
         param :shift_low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut in the loops while they shift'
         param :low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut in the loops, shifting or not'
+        param :input_low_cut, nil, range: 0.0..1000.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Bass cut on what goes into the reverb'
         param :shift_dc_block, 5.0, range: 0.0..100.0, unit: 'Hz', tier: :swap, role: :tone, description: 'Drain for what a shift folds to 0 Hz'
       end
 

@@ -133,7 +133,11 @@ module MB
       # The sound-design screen's panes, shown by `ui :sound` (the
       # inspector, its preview and code, the picker, the CUE line, the
       # keys) rather than on the :wall.
-      SOUND_PANES = %i[inspector preview code render picker audition sound_keys tuner tune_strip].freeze
+      SOUND_PANES = %i[inspector preview code render picker audition sound_keys tuner tune_strip wiring].freeze
+
+      # The panes of large pictures, shown by `ui :stage` or `ui.show`: they
+      # want room rather than a place on the :wall.
+      STAGE_PANES = %i[stage typed big_scope].freeze
 
       class << self
         # The terminal's size (the screen's, else the console's).

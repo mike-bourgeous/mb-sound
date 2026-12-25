@@ -111,6 +111,25 @@ module MB
         # 2026-12-19).
         LOW_CUT = 80.0
 
+        # The input's bass cut of +input_low_cut: true+ (the maintainer's pick
+        # for drums, 2026-12-23), and its Q.
+        INPUT_LOW_CUT = 150.0
+        INPUT_LOW_CUT_QUALITY = 0.7
+
+        # How +:shimmer:+ makes its octaves (see #initialize).
+        SHIMMER_MODES = %i[grains spectral].freeze
+
+        # The :shimmer preset's sound until 2026-12-24, which documents saved
+        # before then keep (GraphIO::FORMATS :spectral_shimmer).
+        OLD_SHIMMER = { shimmer: 0.5, shimmer_mode: :grains }.freeze
+
+        # When the :spectral shimmer's first and second shifts reach the
+        # reverb, in seconds after the input (the shifter's latency
+        # included), and the shifter's window: the timing the maintainer
+        # picked by ear, 2026-12-23.
+        SHIMMER_ARRIVALS = [0.32, 0.67].freeze
+        SHIMMER_SPECTRAL_WINDOW = 0.17
+
         # The largest modulation depth (seconds) the lines are sized for
         # when a depth is a node (or the modulation preset's own depth if
         # deeper; pass +max_depth:+ in the modulation Hash for more).
@@ -229,8 +248,8 @@ module MB
         OPTIONS = %i[
           extra_time channels stages diffusion_range feedback_range feedback_gain feedback_enabled
           predelay wet dry mix level seed loop_extra tuned_loop_extra decay room_size damping damping_design lowpass highpass drive drive_mode
-          crush shimmer shimmer_pitch shimmer_window freeze stretch max_stretch modulation diffusion_modulation duck gate threshold
-          diffusion_delays feedback_delays shift diffusion_shift shift_dc_block shift_low_cut low_cut
+          crush shimmer shimmer_mode shimmer_pitch shimmer_window freeze stretch max_stretch modulation diffusion_modulation duck gate threshold
+          diffusion_delays feedback_delays shift diffusion_shift shift_dc_block shift_low_cut low_cut input_low_cut
         ].freeze
 
         # The reverb's presets (Presettable: `sig.reverb(:hall)`,
@@ -344,7 +363,9 @@ module MB
           decay: 6,
           damping: 0.6,
           highpass: 150,
-          shimmer: 0.5,
+          # (his pick by ear, 2026-12-24; until then 0.5 of the :grains)
+          shimmer: 0.7,
+          shimmer_mode: :spectral,
           modulation: :lush,
           seed: 3
 
@@ -613,6 +634,8 @@ module MB
             params = { room_size: ROOM_DEFAULTS[:room_size] }
           end
           params = params.merge(options)
+          # (the grains' own setting asks for them)
+          params[:shimmer_mode] = :grains if options.key?(:shimmer_window) && !options.key?(:shimmer_mode)
           params.delete(:feedback_gain) if options.key?(:decay) && !options.key?(:feedback_gain)
 
           rate = (input.is_a?(Array) ? input : input.outputs)[0].sample_rate
@@ -650,6 +673,7 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
+          live_decay(cells, node, params[:decay]) if cells.live?
           cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
@@ -692,6 +716,20 @@ module MB
           p
         end
 
+        # For internal use.  The decay time as a setting that turns: the loop
+        # gains +node+ was built with, raised to the written time over the one
+        # turned to, so it moves without a rebuild and at rest they are the
+        # built ones.  +written+ is what the call or the preset says; one tuned
+        # by its +:feedback_gain:+ starts from the time its loops have.
+        def self.live_decay(cells, node, written)
+          t0 = node.decay_time
+          return cells.off(:decay, 'without feedback there is nothing that decays') if t0.nil?
+          cells.unplaced(:decay) if written.nil?
+          t = cells.live_time(:decay, written.nil? ? t0 : written)
+          return unless t.is_a?(GraphNode)
+          node.network.decay_power = cells.derive(t) { |s| t0 / s }
+        end
+
         # For internal use.  .live_settings for the frequency shifts in +p+: a
         # number turns, from 0 too (the kernel fades the shifters in, and at 0
         # skips them); the cuts are coefficients of the network.
@@ -706,6 +744,7 @@ module MB
             end
           end
           %i[low_cut shift_low_cut].each { |n| cells.off(n, "#{n}: is built into the loops, so another one is a new reverb; highpass: cuts the loops' bass as it plays") }
+          cells.off(:input_low_cut, 'input_low_cut: is built with the reverb, so another one is a new reverb')
           cells.off(:shift_dc_block, 'the drain is built into the loops, so another one is a new reverb')
         end
         private_class_method :live_shifts
@@ -864,6 +903,21 @@ module MB
         #               +:shimmer_pitch:+ (an Interval or semitones, default
         #               12) through two-grain shifters of
         #               +:shimmer_window:+ (default 50 ms).
+        # +:shimmer_mode:+ - :grains (default, but for the :shimmer preset
+        #               without a +:shimmer_window:+), those shifters in the loop:
+        #               every pass shifts again, and their grains buzz.
+        #               :spectral shifts outside the loop instead: the
+        #               input goes in with copies of itself one and two
+        #               +:shimmer_pitch:+ up, each made once by #pitch_shift
+        #               (mode: :spectral), arriving late (SHIMMER_ARRIVALS)
+        #               at +:shimmer:+ and +:shimmer:+ squared (0.7 is a
+        #               full shimmer).  No buzz, nothing folds over, and
+        #               it can't build up; it costs about twice as
+        #               much.  The pitch goes to 24 semitones either way,
+        #               and past 12 there is only the first copy.  The
+        #               late copies count as input: +:gate:+ and
+        #               +:duck:+ hold 0.67 s longer, and a freeze leaves
+        #               out the copies still on their way.
         # +:freeze:+ - 0..1: 1 mutes the input and holds the tail (loop gain
         #              1, damping and highpass bypassed).
         # After the network (on the wet sound, keyed by the input's peak):
@@ -936,12 +990,20 @@ module MB
         #             808 kick, a pad's root), and they swell; the cut stops
         #             them ringing.  Steeper than +:highpass:+ (6
         #             dB/octave), so the low mids keep their decay.
+        # +:input_low_cut:+ - Hz, true (INPUT_LOW_CUT, 150 Hz), or false
+        #             (default): what goes into the reverb is cut below it
+        #             (12 dB/octave), the dry sound untouched.  For drums: a
+        #             kick's first trip through the lines comes out before
+        #             any cut inside the loop.  With a +:shift:+ use it with
+        #             +:low_cut:+, since the loop turns the little that gets
+        #             in into rumble under 45 Hz.  It thins pads and drones.
+        #             Fixed when built, as the other two cuts are.
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
-                       shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
+                       shimmer: nil, shimmer_mode: :grains, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
                        shift: nil, diffusion_shift: nil, shift_dc_block: true,
-                       shift_low_cut: false, low_cut: nil)
+                       shift_low_cut: false, low_cut: nil, input_low_cut: false)
           @random = Random.new(seed)
           @seed = seed
 
@@ -949,6 +1011,9 @@ module MB
           # has one instance variable layout; see GraphNode::IvarPreset)
           @padded_inputs = nil
           @predelays = nil
+          @input_cuts = nil
+          @shimmer_nodes = nil
+          @shimmer_amount = nil
           @line_samplers = nil
           @network = nil
           @feedback_mod = nil
@@ -1070,6 +1135,25 @@ module MB
           }
           @predelays = predelayed.reject.with_index { |u, idx| u.equal?(inputs[idx]) }.freeze # (see #carry_adopt)
 
+          input_low_cut = cut_hz(input_low_cut, 'input_low_cut', INPUT_LOW_CUT)
+          @input_cuts = []
+          if input_low_cut > 0
+            predelayed = predelayed.map.with_index { |u, idx|
+              u.filter(:highpass, cutoff: [input_low_cut, 0.45 * @sample_rate].min, quality: INPUT_LOW_CUT_QUALITY).named("Input low cut #{idx}")
+            }
+            @input_cuts = predelayed
+          end
+          @input_cuts.freeze # (see #carry_adopt)
+
+          raise ArgumentError, "Unknown shimmer mode #{shimmer_mode.inspect} (#{SHIMMER_MODES.join(', ')})" unless SHIMMER_MODES.include?(shimmer_mode)
+          shimmer_pitch = shimmer_pitch.to_semitones if shimmer_pitch.respond_to?(:to_semitones)
+          @shimmer_nodes = []
+          if shimmer_mode == :spectral && shimmer && shimmer != 0
+            predelayed = spectral_shimmer(predelayed, shimmer, shimmer_pitch)
+            shimmer = 0
+          end
+          @shimmer_nodes.freeze # (see #carry_adopt)
+
           # Assign inputs to pipeline channels, at 1/sqrt(lines per input)
           # so the inputs' energy is kept
           groups = partition_outputs(predelayed, @channels)
@@ -1081,6 +1165,7 @@ module MB
           @layout = plan_layout(diffusion_delays: diffusion_delays, feedback_delays: feedback_delays)
           @gains = @layout.gains
           @layout.damping = damping_coefficients(damping, design: damping_design) if damping && @feedback_enabled
+          @layout.damping_jot = damping_design == :jot
 
           # Each output's group of lines, scaled to the energy of all lines,
           # then by the channel-count trim (see Reverb.channel_trim)
@@ -1098,7 +1183,6 @@ module MB
             max_stretch ||= [stretch, 1].max
           end
 
-          shimmer_pitch = shimmer_pitch.to_semitones if shimmer_pitch.respond_to?(:to_semitones)
           @network = Network.new(
             layout: @layout,
             sample_rate: @sample_rate,
@@ -1149,12 +1233,30 @@ module MB
           @pipeline_output = nil
         end
 
+        # The reverb time (RT60 in seconds) of the loops: the +:decay:+ given,
+        # else what their gains and lengths come to together (to 3 digits); nil
+        # without feedback, or with loops that never decay.
+        def decay_time
+          return nil unless @feedback_enabled
+          return @decay if @decay
+
+          lost = @gains.sum { |g| g == 0 ? -Float::INFINITY : Math.log10(g.abs) }
+          return nil unless lost < 0 && lost.finite?
+          MB::M.sigfigs(-3.0 * feedback_delays.sum / @sample_rate / lost, 3)
+        end
+
         # The reverb time (RT60 in seconds) that feedback line +idx+'s loop
         # gain gives on its own.
         def line_decay(idx)
           loop = (@layout.taps[idx] * @sample_rate).round + (@loop_extra * @sample_rate).round
           -3 * loop / @sample_rate / Math.log10(@gains[idx])
         end
+
+        # Its tail rings out under another reverb of the same sound, whose
+        # decay time the knob they share has from here (Session::Tails): it
+        # keeps its own, until #release_tail where an undo brings it back.
+        def hold_tail = @network.hold_decay
+        def release_tail = @network.release_decay
 
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
         # reverb +old+'s network runs the same kernel design (lines, delays,
@@ -1166,8 +1268,12 @@ module MB
           a = old.network
           b = @network
           ip = old.instance_variable_get(:@padded_inputs)
-          a.config == b.config && ip&.length == @padded_inputs&.length &&
-            old.predelays.length == @predelays.length && old.predelays.zip(@predelays).all? { |x, y| y.carry_fits?(x) }
+          a.config == b.config && old.input_cuts.length == @input_cuts.length && ip&.length == @padded_inputs&.length &&
+            old.predelays.length == @predelays.length && old.predelays.zip(@predelays).all? { |x, y| y.carry_fits?(x) } &&
+            # (a shimmer added to a reverb without one starts its shifters
+            # fresh and keeps the tail)
+            (old.shimmer_nodes.empty? || (old.shimmer_nodes.length == @shimmer_nodes.length &&
+              old.shimmer_nodes.zip(@shimmer_nodes).all? { |x, y| y.carry_fits?(x) }))
         end
 
         # Takes over reverb +old+'s network state (its kernel object: lines,
@@ -1183,13 +1289,23 @@ module MB
             NodeTraits.swap_contents(@padded_inputs[0].ended, op[0].ended)
           end
           @predelays.zip(old.predelays).each { |a, b| a.carry_adopt(b) }
+          @shimmer_nodes.zip(old.shimmer_nodes).each { |a, b| a.carry_adopt(b) } unless old.shimmer_nodes.empty?
+          # (the filters hold only their state: the cutoff is each wrapper's input)
+          @input_cuts.zip(old.input_cuts).each { |a, b| NodeTraits.swap_ivars(a, b, CUT_ADOPT_IVARS) }
         end
 
         # The reverb's own running state #carry_adopt swaps.
         ADOPT_IVARS = %i[@input_position].freeze
 
-        # The predelay nodes (an Array, empty without a predelay).
-        attr_reader :predelays
+        # What #carry_adopt swaps of each input's bass cut.
+        CUT_ADOPT_IVARS = %i[@base_filter].freeze
+
+        # The predelay nodes (an Array, empty without a predelay), and the
+        # inputs' bass cuts (empty without +:input_low_cut:+).
+        attr_reader :predelays, :input_cuts
+
+        # The :spectral shimmer's shifters and delays (empty without one).
+        attr_reader :shimmer_nodes
 
         # Returns the input sources and the network's live parameter nodes.
         # The kernel's duck amount (dB of reduction, 0 for none) for
@@ -1209,7 +1325,7 @@ module MB
               ["input_#{idx + 1}", u]
             }.to_h,
             **@network.sources,
-            **{ wet: @wet, dry: @dry, level: @level, mix: @mix, predelay: @predelay }.select { |_, v| v.respond_to?(:sample) },
+            **{ wet: @wet, dry: @dry, level: @level, mix: @mix, predelay: @predelay, shimmer: @shimmer_amount }.select { |_, v| v.respond_to?(:sample) },
           }
         end
 
@@ -1545,6 +1661,38 @@ module MB
         end
 
         private
+
+        # The reverb's inputs +nodes+ (one per channel) each with its two
+        # shifted, late copies added (see #initialize's +:shimmer_mode:+),
+        # at levels +amount+ (a number or node) and its square.
+        def spectral_shimmer(nodes, amount, semitones)
+          semitones = GraphNode.build_setting(semitones).to_f
+          if semitones.abs > PitchShifter::LIMIT
+            raise ArgumentError, "Reverb shimmer_pitch: goes to #{PitchShifter::LIMIT.round} semitones either way with shimmer_mode: :spectral (got #{semitones})"
+          end
+          if amount.respond_to?(:sample)
+            @shimmer_amount = amount.get_sampler
+            check_rate(@shimmer_amount, 'shimmer')
+            amount = @shimmer_amount.aclip(0, 1)
+          else
+            amount = amount.to_f.clamp(0.0, 1.0)
+          end
+
+          sums = nodes.map { |n| [n] }
+          SHIMMER_ARRIVALS.each_with_index do |time, i|
+            shift = semitones * (i + 1)
+            next if shift.abs > PitchShifter::LIMIT
+
+            up = PitchShifter.linked(nodes, shift, window: SHIMMER_SPECTRAL_WINDOW, mode: :spectral)
+            late = up.map { |u| u.delay(time - u.latency / @sample_rate, ring_out: false) }
+            @shimmer_nodes.concat(up, late)
+            level = i == 0 ? amount : amount * amount
+            sums.each_with_index { |s, c| s << late[c] * level }
+          end
+          # (ending with the input: the shifters ring on past it, and the
+          # reverb ends where its dry sound does)
+          sums.map { |s| s.length > 1 ? s.sum.ring(:first) : s[0] }
+        end
 
         # A cutoff (Hz number, Pitch, or node) for the kernel, 0 if nil.
         def hz(v)

@@ -93,6 +93,27 @@ static inline double fp_hard_secant(double x)
 	return 1.0 / a;
 }
 
+// The mean of fp_tanh between +a+ and +b+: first-order antiderivative
+// antialiasing (ADAA, as fast_clip's shapers) of the :output saturator,
+// (F(b) - F(a)) / (b - a) with F(x) = x^2 / 18 + (4 / 3) log(3 + x^2) up to
+// |x| = 3 and |x| plus a constant beyond.  Close inputs take the value
+// halfway (within 1e-9).
+static inline double fp_tanh_mean(double a, double b)
+{
+	double d = b - a;
+	if (fabs(d) < 1e-4) {
+		return fp_tanh(0.5 * (a + b));
+	}
+	double aa = fabs(a), ab = fabs(b);
+	double ca = aa > 3.0 ? 3.0 : aa, cb = ab > 3.0 ? 3.0 : ab;
+	double a2 = ca * ca, b2 = cb * cb;
+	double f = (ab - cb) - (aa - ca);
+	if (a2 != b2) {
+		f += (b2 - a2) / 18.0 + 4.0 / 3.0 * log((3.0 + b2) / (3.0 + a2));
+	}
+	return f / d;
+}
+
 // The drive's level makeup (2026-12-20, the maintainer's hardware test:
 // turning lp4's drive up "gets quieter", since tanh_d(z) = tanh(d z) / d
 // caps the saturator's output at 1 / drive): the :input and :stages drive's
@@ -112,11 +133,15 @@ static inline double fp_hard_secant(double x)
 // for an A/B; the hardware test: input drive "squares off the audio and
 // loses the harmonics" and "seemed to decrease the cutoff").
 //
-// :output keeps the ladder linear and saturates its output, tanh(d y) / d
-// (with the makeup), so the resonance survives every drive and the
-// harmonics the saturator adds above the cutoff are the grit.  A
-// self-oscillating filter's loop gets the :feedback soft clip at drive 1
-// (fixed: the drive only moves the output saturator), so it stays bounded.
+// :output (the default since 2026-12-23) keeps the ladder linear and
+// saturates its output, tanh(d y) / d (with the makeup), so the resonance
+// survives every drive and the harmonics the saturator adds above the
+// cutoff are the grit.  Nothing filters them after, so the saturator is
+// antialiased (fp_tanh_mean between the last output and this one, st[4] the
+// last; half a sample of delay, blended in up to drive 1 so a drive leaving
+// 0 has no step).  A self-oscillating filter's loop saturates its input at
+// drive 1, as :input does there (fixed: the drive only moves the output
+// saturator), so it oscillates at the same level.
 //
 // :bias is :input with the saturator's zero moved: (tanh(d (u + B)) -
 // tanh(d B)) / d, B = FP_DRIVE_BIAS_AMOUNT (in signal units, so the
@@ -386,7 +411,7 @@ static inline double mb_fp_makeup(const struct mb_fp_args *args, double d)
 
 // Flushes states that are not finite or below FP_FLUSH to zero (on the
 // flush grid; see MB_FLUSH_GRID in mb_svf.h): the four stages and the
-// :bias DC blocker's (st[4], 0 in the other modes).
+// :bias DC blocker's or :output's last output (st[4], 0 in the other modes).
 static inline void mb_fp_flush(double *st4)
 {
 	for (int j = 0; j < 5; j++) {
@@ -481,12 +506,22 @@ static inline void mb_fp_coef_update(struct mb_fp_cache *cc, const struct mb_fp_
 }
 
 // The :output saturator or the :bias DC blocker on a ladder's output +y+
-// (+d+ and +inv+ the saturator's drive and its inverse; st[4] the DC
-// blocker's state).
+// (+d+ and +inv+ the saturator's drive and its inverse; st[4] the last
+// output before the saturator, or the DC blocker's state).
 static inline double mb_fp_post(const struct mb_fp_args *args, double *st, _Bool driven, double d, double inv, double y)
 {
 	if (args->drive_mode == FP_DRIVE_OUTPUT) {
-		return driven ? fp_tanh(y * d) * inv : y;
+		double last = st[4];
+		st[4] = y;
+		if (!driven) {
+			return y;
+		}
+		double mean = fp_tanh_mean(last * d, y * d) * inv;
+		if (d < 1.0) {
+			double plain = fp_tanh(y * d) * inv;
+			return plain + d * (mean - plain);
+		}
+		return mean;
 	}
 	double dc = st[4] + FP_DC_BLOCK_W / args->rate * (y - st[4]);
 	st[4] = dc;
@@ -494,7 +529,7 @@ static inline double mb_fp_post(const struct mb_fp_args *args, double *st, _Bool
 }
 
 // One sample +x+ through the four-pole cascade with coefficients +c+ and
-// states st[0..4] (st[4]: the :bias DC blocker) (+inv_drive+ is 1 / drive, +makeup+ mb_fp_makeup's
+// states st[0..4] (st[4]: see mb_fp_post) (+inv_drive+ is 1 / drive, +makeup+ mb_fp_makeup's
 // output gain, +driven+ whether drive > 0); returns the output (before
 // rounding to float).  Also the lane-major plan
 // kernel's step (fast_plan's mb_plan_four_pole_lanes).
@@ -513,10 +548,8 @@ static inline double mb_fp_step(const struct mb_fp_args *args, const struct mb_f
 
 	if (drive_mode == FP_DRIVE_OUTPUT) {
 		if (args->curve >= FP_CURVE_SELF_OSC_LINEAR) {
-			// (a self-oscillating loop clips softly at drive 1)
-			double r = G4 * u + sum - comp * x;
-			double kT = k * fp_tanh_secant(r);
-			u = (x * (1.0 + comp * kT) - kT * sum) / (1.0 + kT * G4);
+			// (a self-oscillating loop saturates as :input at drive 1)
+			u = fp_tanh(u);
 		}
 	} else if (driven) {
 		if (drive_mode == FP_DRIVE_INPUT) {
@@ -738,7 +771,7 @@ static inline void mb_dl_coef_update(struct mb_dl_cache *cc, const struct mb_fp_
 }
 
 // One sample +x+ through the diode ladder with coefficients +c+ and states
-// st[0..4] (st[4]: the :bias DC blocker); returns the output (before rounding to float).  Also the
+// st[0..4] (st[4]: see mb_fp_post); returns the output (before rounding to float).  Also the
 // lane-major plan kernel's step.
 static inline double mb_dl_step(const struct mb_fp_args *args, const struct mb_dl_coef *c, _Bool driven, double x, double *st)
 {
@@ -756,10 +789,8 @@ static inline double mb_dl_step(const struct mb_fp_args *args, const struct mb_d
 	double u = (x * in_gain - k * p4) * inv;
 	if (args->drive_mode == FP_DRIVE_OUTPUT) {
 		if (args->curve >= FP_CURVE_SELF_OSC_LINEAR) {
-			// (a self-oscillating loop clips softly at drive 1)
-			double fb = p4 + q4 * u - dcomp * x;
-			double kT = k * fp_tanh_secant(fb);
-			u = (x * (1.0 + dcomp * kT) - kT * p4) / (1.0 + kT * q4);
+			// (a self-oscillating loop saturates as :input at drive 1)
+			u = fp_tanh(u / c->headroom) * c->headroom;
 		}
 	} else if (driven) {
 		if (args->drive_mode == FP_DRIVE_INPUT) {

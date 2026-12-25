@@ -86,12 +86,29 @@ RSpec.describe('the front pages', :aggregate_failures) do
       expect(problems(i, s)).to eq([])
       expect(i.slots.places(:"lead/bow").map { |sec, page, _| [sec, page] }.uniq.length).to eq(1)
       %i[bow overtone].each { |n| expect(i.slots.places(:"lead/#{n}").first).to match([:source, 0, be <= 2]), "#{n}: #{i.slots.places(:"lead/#{n}").inspect}" }
-      # (the reverb's amount in front, what is no main setting behind)
+      # (the reverb's time and amount in front, what is no main setting behind)
       fx = i.slots.section(:fx)
-      expect(fx[0].slots.compact.map(&:label)).to eq(%w[mix])
+      expect(fx[0].slots.compact.map(&:label)).to eq(%w[decay mix])
       expect(fx[1]).to have_attributes(detail: true)
       expect(fx[1].slots.compact.map(&:label)).to include('shimmer', 'freeze')
     end
+  end
+
+  # (acid's resonance, once its code opened it with the note)
+  it 'keeps a setting a cable in the code moves where the plain number stands, before the panel, its amount after' do
+    pages = [->(_v) { 0.6 }, ->(v) { (v.gate.smooth(2.ms) - 1).around(0.6, 60.db) }].map { |reso|
+      make = lambda do
+        MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C3).n4.loop) do |c|
+          c.synth(voices: 1) { |v| v.hz.saw.diode(MB::Sound.knob(:"lead/cutoff", 300.0, range: 40..4000), resonance: reso.(v), drive: MB::Sound.knob(:"lead/drive", 1.5, range: 0..4)) * v.amp_env }
+        end
+      end
+      played(make) { |i, s|
+        expect(problems(i, s)).to eq([])
+        i.slots.section(:filter)[0].slots.compact.map(&:name)
+      }
+    }
+    expect(pages[0].first(3)).to eq(%i[lead/cutoff lead/diode/resonance lead/drive])
+    expect(pages[1].first(3)).to eq(pages[0].first(3))
   end
 
   it "puts a drum's own settings first and all of its inner numbers on pages behind every drum's" do

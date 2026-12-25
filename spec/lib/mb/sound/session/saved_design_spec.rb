@@ -222,7 +222,8 @@ RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', 
 
     text = MB::Sound::GraphIO.dump(s.arrangement, name: 'again')
     expect(text).to start_with("# mb-sound set document").and include("graph #{MB::Sound::GraphIO::FORMAT},")
-    expect(text).to include('lp4(300)', 'amp_env(0.01, 0.1, 0.7, 0.2)')
+    # (before format 46: its drive stays before the filter, where it was then)
+    expect(text).to include('lp4(300, drive_mode: :input)', 'amp_env(0.01, 0.1, 0.7, 0.2)')
     expect(text.scan(/^knob :"a\/[^"]+"/)).to contain_exactly('knob :"a/lp4/cutoff"', 'knob :"a/amp_env/release"')
   end
 

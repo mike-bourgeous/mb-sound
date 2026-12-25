@@ -214,9 +214,11 @@ module MB
       # Closes the live MIDI inputs opened by #midi (later calls open new
       # ones).  Returns nil.
       def close_midi
-        (@live_midi_streams || {}).each_value { |stream| stream.source.close }
+        LIVE_MIDI_LOCK.synchronize {
+          (@live_midi_streams || {}).each_value { |stream| stream.source.close }
+          @live_midi_streams = {}
+        }
         @live_midi = {}
-        @live_midi_streams = {}
         @live_midi_taps = {}.compare_by_identity
         nil
       end
@@ -225,7 +227,7 @@ module MB
       # `midi(connect)` opens it again) and stops the current Session's
       # input of that name reading it.  Returns nil.
       private def close_midi_input(connect)
-        stream = (@live_midi_streams || {}).delete(connect) or return nil
+        stream = LIVE_MIDI_LOCK.synchronize { (@live_midi_streams || {}).delete(connect) } or return nil
         (@live_midi || {}).delete_if { |(c, _), _| c == connect }
         input = Session.current.midi_in(connect)
         @live_midi_taps&.delete(input)
@@ -296,23 +298,36 @@ module MB
 
       private
 
+      # Held while a live input is looked up, opened, or closed, never while
+      # anything waits for the render thread: a set's inputs open on a thread of
+      # their own (BoundInputs).
+      LIVE_MIDI_LOCK = Monitor.new
+      private_constant :LIVE_MIDI_LOCK
+
       # Returns +session+'s MIDI input named +connect+ (see
       # Session::MidiIn#midi_in), giving it live MIDI input (opened by name
       # with +connect+, once until #close_midi) unless it has an open input
-      # or replays a take.
-      def attach_live_midi(session, connect = nil, quiet: false)
+      # or replays a take.  With +latency+ false the output stays as it is.
+      def attach_live_midi(session, connect = nil, quiet: false, latency: true)
         input = session.midi_in(connect)
         return input if input.replaying? || (input.input && !input.closed?)
 
-        @live_midi_streams ||= {}
-        stream = @live_midi_streams[connect]
-        if stream.nil? || stream.source.closed?
+        opened = false
+        stream = LIVE_MIDI_LOCK.synchronize {
+          @live_midi_streams ||= {}
+          s = @live_midi_streams[connect]
+          if s.nil? || s.source.closed?
+            source = MB::Sound::MIDI::LiveSource.new(connect: connect)
+            opened = true
+            s = @live_midi_streams[connect] = MB::Sound::MIDI::Stream.new(source)
+          end
+          s
+        }
+        if opened
+          midi_choice_note(connect, stream.source.input) if connect
           # Switches the output only once the input has opened
-          source = MB::Sound::MIDI::LiveSource.new(connect: connect)
-          midi_choice_note(connect, source.input) if connect
-          live_midi_latency(quiet: quiet)
-          source.output = Session.default.output
-          stream = @live_midi_streams[connect] = MB::Sound::MIDI::Stream.new(source)
+          live_midi_latency(quiet: quiet) if latency
+          stream.source.output = Session.default.output
           # (the latency switch may have replaced the default session)
           session = Session.current
           input = session.midi_in(connect)
@@ -341,7 +356,7 @@ module MB
         return if @live_midi_streams.nil? || @live_midi_streams.empty?
 
         output = Session.default.output
-        @live_midi_streams.each_value { |stream| stream.source.output = output }
+        LIVE_MIDI_LOCK.synchronize { @live_midi_streams.values }.each { |stream| stream.source.output = output }
       end
     end
   end

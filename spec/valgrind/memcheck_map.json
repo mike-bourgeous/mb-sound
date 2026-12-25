@@ -691,6 +691,9 @@
       ]
     },
     "spec/ext/mb/sound/jack_server_loss_spec.rb": {
+      "fast_audio": [
+        "FastAudio.jack_close"
+      ],
       "fast_midi": [
         "FastMIDI::Output#close",
         "FastMIDI::Output.new"
@@ -1800,7 +1803,9 @@
       ],
       "fast_delay": [
         "FastDelay.network",
-        "FastDelay.read"
+        "FastDelay.pitch_shift",
+        "FastDelay.read",
+        "FastDelay.spectral_shift"
       ],
       "fast_dynamics": [
         "FastDynamics.compand",
@@ -3052,6 +3057,8 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
+        "FastWavetable.half_means",
+        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -3291,6 +3298,82 @@
         "FastWavetable.harmonic_spectra",
         "FastWavetable.shape"
       ]
+    },
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spec.rb": {
+      "fast_arithmetic": [
+        "FastArithmetic.add_at",
+        "FastArithmetic.circular_read",
+        "FastArithmetic.circular_write",
+        "FastArithmetic.copy",
+        "FastArithmetic.fill_range",
+        "FastArithmetic.knob_ramp",
+        "FastArithmetic.mix",
+        "FastArithmetic.product",
+        "FastArithmetic.scale",
+        "FastArithmetic.wet_dry"
+      ],
+      "fast_delay": [
+        "FastDelay.pitch_shift",
+        "FastDelay.read"
+      ],
+      "fast_filter": [
+        "FastFilter.diode_ladder",
+        "FastFilter.four_pole",
+        "FastFilter.svf"
+      ],
+      "fast_plan": [
+        "FastPlan.gather_params",
+        "FastPlan.run"
+      ],
+      "fast_recipe": [
+        "FastRecipe.frame_binding"
+      ],
+      "fast_resample": [
+        "FastResample#initialize",
+        "FastResample#lookup_converter",
+        "FastResample#read",
+        "FastResample#setup_converter_type"
+      ],
+      "fast_sound": [
+        "FastSound.matrix_mix",
+        "FastSound.oscillate"
+      ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
+    "spec/lib/mb/sound/graph_node/pitch_shifter_spectral_spec.rb": {
+      "fast_delay": [
+        "FastDelay.spectral_shift"
+      ],
+      "fast_sound": [
+        "FastSound.oscillate"
+      ],
+      "fast_synth": [
+        "FastSynth.oscillate_bl"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
+    "spec/ext/mb/sound/fast_ui_light_spec.rb": {
+      "fast_term": [
+        "FastTerm::Grid#initialize",
+        "FastTerm::Grid#lines",
+        "FastTerm::Grid#put_text"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority",
+        "FastUI::Light.cells",
+        "FastUI::Light.crumble",
+        "FastUI::Light.fuzz",
+        "FastUI::Light.over",
+        "FastUI::Light.stamp",
+        "FastUI::Light.trace"
+      ]
     }
   },
   "structure": {
@@ -3435,13 +3518,19 @@
       "includes": [
         "ext/mb/sound/include/mb_biquad.h",
         "ext/mb/sound/include/mb_delay_interp.h",
-        "ext/mb/sound/include/mb_ext_helpers.h"
+        "ext/mb/sound/include/mb_ext_helpers.h",
+        "ext/mb/sound/include/mb_fft.h",
+        "ext/mb/sound/include/mb_pitch_shift.h",
+        "ext/mb/sound/include/mb_spectral_shift.h"
       ],
       "depend": {
         "fast_delay.o": [
           "ext/mb/sound/include/mb_biquad.h",
           "ext/mb/sound/include/mb_delay_interp.h",
-          "ext/mb/sound/include/mb_ext_helpers.h"
+          "ext/mb/sound/include/mb_ext_helpers.h",
+          "ext/mb/sound/include/mb_fft.h",
+          "ext/mb/sound/include/mb_pitch_shift.h",
+          "ext/mb/sound/include/mb_spectral_shift.h"
         ]
       }
     },
@@ -3966,7 +4055,8 @@
       "sources": [
         "fast_ui.c",
         "gvl_probe.c",
-        "gvl_yield.c"
+        "gvl_yield.c",
+        "light.c"
       ],
       "modules": [
         "FastUI"
@@ -3981,6 +4071,9 @@
         ],
         "gvl_yield.o": [
           "ext/mb/sound/include/mb_thread_sched.h"
+        ],
+        "light.o": [
+          "gems/mb-term/ext/mb/term/include/mb_term_grid.h"
         ]
       }
     },

@@ -896,16 +896,17 @@ RSpec.describe MB::Sound::Help do
     it 'is a few lines plus one runnable tip' do
       t = MB::U.remove_ansi(MB::Sound::Help.welcome(random: Random.new(3)))
       expect(t).to include('help').and include('now').and include('tip').and include('play it')
-      # (the welcome itself; the tip is drawn from every topic's examples,
-      # so its length depends on the seed and the topics: 3-13 lines)
-      head = t.lines.take_while { |l| !l.start_with?('tip ') }
-      expect(head.length).to be <= 20
-      expect(t.lines.length - head.length).to be <= 13
+      # (a 24-line screen of 80 columns, with the blank line and the prompt
+      # after it, whichever tip is drawn)
+      pages = (0..40).map { |i| MB::U.remove_ansi(MB::Sound::Help.welcome(random: Random.new(i))).lines.map(&:chomp) }
+      expect(pages.map(&:length).max).to be <= 22
+      expect(pages.flatten.map(&:length).max).to be <= 80
+      expect(pages.map { |l| l[-3] }.uniq.length).to be > 5
     end
 
     it 'lists one command per line in groups, descriptions aligned, the same formatter as the sheet\'s footer (ux-1 r3 item 1)' do
       t = MB::U.remove_ansi(MB::Sound::Help.welcome(random: Random.new(3))).lines.map(&:chomp)
-      expect(t).to include('Learn', 'Play', 'Help')
+      expect(t).to include('Play', 'Library', 'Help')
       cmds = MB::Sound::Help::WELCOME.flat_map { |_, pairs| pairs }
       rows = cmds.map { |cmd, what| t.find { |l| l.start_with?("  #{cmd} ") && l.end_with?(what) } }
       expect(rows).to all(be_a(String))

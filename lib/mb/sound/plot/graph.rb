@@ -23,6 +23,8 @@ module MB
       #     )
       #     puts g
       class Graph
+        include CellDrawing
+
         # An input slot of a box: +name+, +type+ (:audio, :control,
         # :notes), +value+ (text shown inline for a constant, or nil),
         # +feedback+ (true for a slot fed back from downstream), +active+
@@ -134,12 +136,7 @@ module MB
           check_wires
           layout
           picture
-          Ractor.make_shareable(self)
-        end
-
-        # [width, height] in cells (the title and note lines included).
-        def size
-          [@width, @height]
+          Ractor.make_shareable(self) if @rows # (a subclass may only measure: Wiring::Layout)
         end
 
         # The rank columns: Arrays of box indexes, inputs first.
@@ -150,77 +147,8 @@ module MB
           cols
         end
 
-        # The drawing as lines of text with SGR codes for +color+ (a color
-        # mode: :truecolor, :ansi256, :ansi16, :none; default the
-        # terminal's), +glyphs+ :unicode or :ascii.
-        def lines(color: nil, glyphs: :unicode)
-          mode = (color || Terminal.color_mode).to_sym
-          mode = :ansi256 if mode == :'256'
-          grid = MB::Term::Cells.new([@width, 1].max, [@height, 1].max)
-          draw(grid, x: 0, y: 0, color: mode != :none, glyphs: glyphs)
-          grid.lines(mode).map(&:rstrip)
-        end
-
-        # The drawing as one String (see #lines).
-        def to_s(**opts)
-          lines(**opts).join("\n")
-        end
-
-        # Prints the drawing.  Returns nil.
-        def show(io: $stdout, **opts)
-          io.puts lines(**opts)
-          nil
-        end
-
-        # Writes the drawing to +path+ by its extension: .txt (plain), .ans
-        # (ANSI colors), .html (colored text in a page).  Returns +path+.
-        def save(path, **opts)
-          data =
-            case File.extname(path).downcase
-            when '.txt' then to_s(color: :none, **opts) + "\n"
-            when '.ans' then to_s(color: :truecolor, **opts) + "\n"
-            when '.html' then AnsiHtml.page(to_s(color: :truecolor, **opts), title: @title || 'graph')
-            else raise ArgumentError, "Unknown graph drawing extension in #{path.inspect} (.txt, .ans, .html)"
-            end
-          File.binwrite(path, data)
-          path
-        end
-
-        # Shows the drawing when the console (Pry, IRB) prints it.
-        def pretty_print(q)
-          q.text("\n" + to_s)
-        end
-
         def inspect
           "#<MB::Sound::Plot::Graph #{@boxes.length} boxes, #{@wires.length} wires, #{@width}x#{@height}#{@title ? " #{@title.inspect}" : ''}>"
-        end
-
-        # Draws the drawing's window from (+scroll+ column, row) into
-        # +grid+ (MB::Term::Cells or a native grid) at cell (+x+, +y+),
-        # at most +w+ x +h+ cells (default: the whole drawing), clipped to
-        # the grid.  +color+ true resolves roles through the UI theme
-        # (MB::Term::Themes, else ROLES), a Proc maps a role to [r, g, b],
-        # false draws without colors.  Writes runs of cells (no terminal
-        # bytes; the screen sends them).  Returns +grid+.
-        def draw(grid, x:, y:, w: @width, h: @height, scroll: [0, 0], color: true, glyphs: :unicode)
-          sx, sy = scroll
-          sx = sx.to_i.clamp(0, [@width - 1, 0].max)
-          sy = sy.to_i.clamp(0, [@height - 1, 0].max)
-          rows = glyphs == :ascii ? @ascii_rows : @rows
-          colors = {}
-          [h, @height - sy].min.times do |r|
-            row = rows[sy + r]
-            gy = y + r
-            @runs[sy + r].each do |rx, len, style|
-              a = [rx, sx].max
-              b = [rx + len, sx + w].min
-              next if b <= a
-
-              fg = colors.fetch(style) { colors[style] = style_color(style, color) }
-              grid.put_run(x + a - sx, gy, row[a, b - a], fg, nil, 0)
-            end
-          end
-          grid
         end
 
         # The packed color for picture +style+ (see #draw's +color+).
@@ -618,28 +546,9 @@ module MB
           put_text(0, 0, @title, :title) if @title
           put_text(0, h - 1, @note, :note) if @note
 
-          rows = []
-          runs = []
-          h.times do |y|
-            row = @chars[y * w, w].join
-            r = []
-            x = 0
-            while x < w
-              st = @styles[y * w + x]
-              if st.nil?
-                x += 1
-                next
-              end
-              x0 = x
-              x += 1 while x < w && @styles[y * w + x] == st
-              r << [x0, x - x0, st].freeze
-            end
-            rows << row.freeze
-            runs << r.freeze
-          end
-          @rows = rows.freeze
-          @ascii_rows = rows.map { |r| r.tr(ASCII_FROM, ASCII_TO).freeze }.freeze
-          @runs = runs.freeze
+          @rows = @chars.each_slice(w).map { |r| r.join.freeze }.freeze
+          @ascii_rows = @rows.map { |r| r.tr(ASCII_FROM, ASCII_TO).freeze }.freeze
+          @runs = CellDrawing.runs(@styles, w)
           # (the layout's working state let go; set to nil, never removed,
           # so every drawing keeps one instance variable layout)
           %i[@lines @chars @styles @cols @segs @out_segs @in_segs @pos @nets @track_x @gap_w @gap_x @col_x @nx @ny @nh @ncol @bw @bh @cw

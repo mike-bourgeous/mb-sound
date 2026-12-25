@@ -329,7 +329,7 @@ static void pf_fp_read(struct pf_fp_lane *f, VALUE filter, const double *cfg)
 	for (int j = 0; j < 4; j++) {
 		f->st[j] = mb_finite_entry(f->state, j);
 	}
-	f->st[4] = args.drive_mode == FP_DRIVE_BIAS && RARRAY_LEN(f->state) > 5 ? mb_finite_entry(f->state, 5) : 0.0;
+	f->st[4] = args.drive_mode >= FP_DRIVE_OUTPUT && RARRAY_LEN(f->state) > 5 ? mb_finite_entry(f->state, 5) : 0.0;
 	f->fk = mb_flush_count_read(f->state, 4);
 }
 
@@ -341,7 +341,7 @@ static void pf_fp_write(struct pf_fp_lane *f, const struct mb_plan_param *fc, co
 		rb_ary_store(f->state, j, rb_float_new(f->st[j]));
 	}
 	rb_ary_store(f->state, 4, rb_float_new((double)f->fk));
-	if (f->args.drive_mode == FP_DRIVE_BIAS) {
+	if (f->args.drive_mode >= FP_DRIVE_OUTPUT) {
 		rb_ary_store(f->state, 5, rb_float_new(f->st[4]));
 	}
 

@@ -36,6 +36,7 @@ require_relative 'graph_node/blend_methods'
 require_relative 'graph_node/mastering_methods'
 require_relative 'graph_node/modulation_methods'
 require_relative 'graph_node/freq_shift_methods'
+require_relative 'graph_node/pitch_shift_methods'
 require_relative 'graph_node/tremolo_methods'
 require_relative 'graph_node/slot_methods'
 require_relative 'graph_node/signal_event_methods'
@@ -106,6 +107,7 @@ module MB
       include MasteringMethods
       include ModulationMethods
       include FreqShiftMethods
+      include PitchShiftMethods
       include TremoloMethods
       include SlotMethods
       include SignalEventMethods
@@ -620,6 +622,7 @@ module MB
 end
 
 require_relative 'graph_node/arithmetic_node_helper'
+require_relative 'graph_node/wired_inputs'
 require_relative 'graph_node/frozen_copy'
 require_relative 'graph_node/frozen_view'
 require_relative 'graph_node/sample_rate_helper'
@@ -627,12 +630,14 @@ require_relative 'graph_node/graph_node_array_mixin'
 
 require_relative 'graph_node/constant'
 require_relative 'graph_node/held'
+require_relative 'graph_node/knob_kept'
 require_relative 'graph_node/knob'
 require_relative 'graph_node/builder_section'
 require_relative 'graph_node/effect_section'
 require_relative 'graph_node/from_held'
 require_relative 'graph_node/knob_cables'
 require_relative 'graph_node/member_cable'
+require_relative 'graph_node/shared_place'
 require_relative 'graph_node/knob_value_at'
 require_relative 'graph_node/silence'
 require_relative 'graph_node/time_limit'
@@ -699,6 +704,7 @@ require_relative 'graph_node/filter_bank'
 require_relative 'graph_node/formant'
 require_relative 'graph_node/phaser'
 require_relative 'graph_node/frequency_shifter'
+require_relative 'graph_node/pitch_shifter'
 require_relative 'graph_node/data_shuffler'
 require_relative 'graph_node/wavetable'
 require_relative 'graph_node/harmonic_table'

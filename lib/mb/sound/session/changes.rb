@@ -110,7 +110,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :rec, :arm, :disarm, :learn, :unlearn, :columns, :record, :stop_record, :pause, :play_on, :keys, :compare].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -498,7 +498,7 @@ module MB
           c.after = undo_snapshot(snapshot_subject(c)) if snapshot
           # (nothing plays after it, and something waits: a `stop`)
           c.waiting = waiting_starts(c.subject) if c.after.is_a?(Undo::PlayerState) && c.after.player.nil?
-          sounds_changed! if snapshot && !knob_change?(c)
+          sounds_changed! if snapshot && !knob_change?(c) && !snap_change?(c)
           @landing_frame = @landing_change = nil
           phrase_meets_start(c) if @phrase_watch && START_KINDS.include?(c.kind) && !knob_change?(c)
 

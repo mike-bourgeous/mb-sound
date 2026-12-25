@@ -74,6 +74,7 @@ module MB
           @notes = notes
           @reader = stream.reader
           @generation = @reader.generation
+          @start_cursor = @reader.cursor # (#read?)
           @pending_chase = nil
           @sample_rate = sample_rate.to_f
           @buf = nil
@@ -183,6 +184,9 @@ module MB
           @reader.cursor
         end
 
+        # True once this node has read any of its stream.
+        def read? = @reader.cursor != @start_cursor
+
         # The stream time this node will have read up to after its next
         # +count+ samples.
         def next_cursor(count)
@@ -207,7 +211,7 @@ module MB
         # For a node built ahead that hasn't been read yet, when it joins a
         # playing voice (Synth#follow_lane).  Returns self.
         def join(time)
-          @reader.cursor = time
+          @reader.cursor = @start_cursor = time
           @generation = @reader.generation
           @pending_chase = nil
           first_value

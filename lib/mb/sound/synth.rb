@@ -300,9 +300,12 @@ module MB
         @followed = nil # (the @time_frames each lane's were last moved at)
         @handovers = nil # (#follow_handover)
         @rendered_clock = nil
+        @before = nil # (#hand_over)
+        @before_at = @before_length = 0
         @grid_offset = nil
         @zeros = nil
         @skippable_base = nil
+        @voices = nil # (#voice)
         @idle_nodes = nil
         @idle_ending = nil
         @catch_base = nil
@@ -509,7 +512,18 @@ module MB
         at = [@skip_position, @grid_offset]
         setup_idle_skipping(skip_idle)
         @skip_position, @grid_offset = at if at[0]
+        if Session::Container::Run.enabled
+          @lane_graphs.each_with_index { |g, idx| voice(idx).readers = g.grep(GraphNode::Knob::Reader) }
+        end
         self
+      end
+
+      # The voices as containers, where any holds something, or nil (#voice).
+      def voices_held = @voices
+
+      # Voice +idx+ as a container (Session::Container::Run).
+      def voice(idx)
+        (@voices ||= Array.new(@allocator.lanes.length))[idx] ||= Session::Container::Voice.new(self, idx)
       end
 
       # Takes down the plans of lanes read before their container took them
@@ -636,6 +650,7 @@ module MB
         end
         super
         @highpass&.each { |f| f.sample_rate = @sample_rate }
+        @voices&.each { |v| v&.rate_changed }
         self
       end
 
@@ -782,6 +797,21 @@ module MB
         move_handovers(list.select { |node, *| part.pauses?(node) }, stream_time + (pos - @skip_position) / @sample_rate.to_r)
       end
 
+      # Plays Synth +old+, whose notes this one has taken over
+      # (Session::Carry.hand_over), under its own voices from its next frame
+      # on, crossfading to them over +seconds+.
+      def hand_over(old, seconds)
+        old.drop_before
+        @before = old
+        @before_at = 0
+        @before_length = MB::M.max((seconds * @sample_rate).round, 1)
+      end
+
+      # Ends a #hand_over in progress.
+      def drop_before
+        @before = nil
+      end
+
       # True if this Synth rendered a buffer in the last +within+ seconds
       # (MB::U.clock_now): a live member cable plans the lanes of Synths
       # that play now in C as it lands, leaving older builds a Session
@@ -790,6 +820,13 @@ module MB
         c = @rendered_clock
         !c.nil? && MB::U.clock_now - c <= within
       end
+
+      # The notes that sound now, of every voice or of lane +idx+ (see
+      # MIDI::Allocator#notes_now).
+      def notes_now(idx = nil) = @allocator.notes_now(idx)
+
+      # True once this Synth has rendered a buffer.
+      def rendered? = !@rendered_clock.nil?
 
       # The indices of lanes that may be skipped while idle: with
       # +:skip_idle+ on (the default), lanes whose graphs have no node that
@@ -1282,6 +1319,8 @@ module MB
 
       # True if others than lane +idx+ read the Tee of its branch +n+.
       def read_elsewhere?(idx, n)
+        return true if n.ear # (it keeps its place in the block as it is read)
+
         set = @lane_sets[idx]
         n.owner_tee.branches.any? { |b| !set[b.__id__] && !unread_branch?(b) }
       end
@@ -1679,6 +1718,8 @@ module MB
         begin
           update_skippable if groups&.begin_block(count)
           shared&.begin_block(count)
+          # (before any lane: a lane group computes them all at the first)
+          @voices&.each_with_index { |v, i| v&.run(count) unless @skippable[i] || @done[i] }
           idx = 0
           while idx < @lanes.length
             data[idx] = sample_lane(idx, count)
@@ -1997,6 +2038,7 @@ module MB
             stop = wake || count
             if stop > o
               return nil if skip_span(idx, stop - o, offset: o, to_end: wake.nil?) == :ended
+              @voices&.[](idx)&.skip(stop - o, !wake.nil?)
 
               if o == 0 && wake.nil?
                 whole = :zeros
@@ -2017,6 +2059,7 @@ module MB
           piece = stop - o
           got = ((@piece_bufs ||= [])[idx] ||= [])
           got.clear
+          @voices&.[](idx)&.run(piece, o)
           window = o != 0 || stop != count
           ended = false
           with_piece(idx, pos + o, piece) {
@@ -2148,10 +2191,10 @@ module MB
         return unless run.sleep_due?(stop)
 
         notes = @notes[idx]
-        if notes.voice_idle? && NodeTraits.all_idle?(@idle_nodes[idx])
+        if notes.voice_idle? && NodeTraits.all_idle?(@idle_nodes[idx]) && (@voices.nil? || @voices[idx].nil? || @voices[idx].idle?)
           @skipping[idx] = true
           @skip_generation[idx] = @allocator.lanes[idx].generation
-        elsif notes.voice_ended? && NodeTraits.all_idle?(@idle_ending[idx])
+        elsif notes.voice_ended? && NodeTraits.all_idle?(@idle_ending[idx]) && (@voices.nil? || @voices[idx].nil? || @voices[idx].idle?)
           # (a voice that ends with its volume envelope: its looped samples
           # and modulation envelopes stop here, unheard; piano-cost-1)
           notes.end_voice!
@@ -2174,6 +2217,7 @@ module MB
 
         out = apply_gain(sum_into(@buf, data), count)
         out = apply_highpass(out, 0) if out
+        out = fade_before([out], count)[0] if out && @before
         n < count && out ? out[0...n] : out
       end
 
@@ -2206,13 +2250,38 @@ module MB
         gain = gain_data(count)
         return :ended if @gain && gain.nil?
 
-        Array.new(@channels) { |c|
+        all = Array.new(@channels) { |c|
           out = sum_into(bufs[c], data, c)
           bufs[c] = out if out.length == count && !out.equal?(bufs[c]) # a promoted (e.g. complex) buffer
           out = gain ? scale(out, gain) : out
           out = apply_highpass(out, c)
           n < count ? out[0...n] : out
         }
+        @before ? fade_before(all, count) : all
+      end
+
+      # Fades from the synth of #hand_over to this one's channels +bufs+, a
+      # block of +count+ (its last block here is read whole, unlike a player's
+      # that stops: nothing reads it after).
+      def fade_before(bufs, count)
+        old = Array.new(@channels) { |c| @before.sample_channel(count, c) }
+        from = @before_at
+        n = MB::M.min(@before_length - from, count)
+        ramp = Numo::SFloat.new(n).seq(from + 1) / (@before_length + 1)
+        out = bufs.each_with_index.map { |b, c|
+          m = MB::M.min(n, b.length)
+          next b if m <= 0
+          b = b.dup
+          b[0...m] = b[0...m] * ramp[0...m]
+          o = old[c]
+          k = o ? MB::M.min(m, o.length) : 0
+          o = o.real if k > 0 && (o.is_a?(Numo::SComplex) || o.is_a?(Numo::DComplex)) && !b.is_a?(o.class) # (a real synth's buffer stays real)
+          b[0...k] = b[0...k] + o[0...k] * (1 - ramp[0...k]) if k > 0
+          b
+        }
+        @before_at += count
+        @before = nil if @before_at >= @before_length
+        out
       end
 
       # Where the synth ends once every lane has ended (nil from #sample_lanes)

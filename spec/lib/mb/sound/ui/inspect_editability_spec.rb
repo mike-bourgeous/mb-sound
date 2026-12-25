@@ -50,6 +50,8 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # that made them don't take.
     [:brass_section, 'unison', :mix] => 'unison mix internals', [:short_strings, 'unison', :mix] => 'unison mix internals',
     [:chip_lead, 'lowpass1p', :quality] => 'one-pole quality internals',
+    # The house organ: its click's noise goes through hp1, which takes no quality.
+    [:house_organ, 'highpass1p', :quality] => 'one-pole quality internals',
   }.freeze
 
   # One bind line test-built per preset (each a full patch build, about

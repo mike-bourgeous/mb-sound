@@ -14,7 +14,7 @@
 # "N109" sounds (bin/synths/halftime.rb), and instruments from songs
 # (bin/synths/song_voices.rb: converted songs and the persona panel's
 # later rounds), and the library packs' tables
-# (LIBRARY_PATCH_TABLES); each
+# (LIBRARY_PATCH_TABLES), the house organ and its amps last; each
 # document's description says what it sounds like (the scripts'
 # <script>_description) and its metadata where it came from (`meta: {
 # origin: }`, the scripts' <script>_origin; fixes-21: library listings
@@ -48,6 +48,7 @@ require_relative 'synths/jungle_voices'
 require_relative 'synths/club_voices'
 require_relative 'synths/ambient_voices'
 require_relative 'synths/studio_voices'
+require_relative 'synths/house_organ'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -174,6 +175,7 @@ module MB::Sound
     ghost_voice: -7.7,
     grain_pad: -0.4,
     growl_bass: -3.2,
+    house_organ: -2.8,
     plate_reed: 3.4,
     hammered_dulcimer: 0.4,
     harpsichord: -3.0,
@@ -250,6 +252,14 @@ module MB::Sound
       trim = -> { e[:trim] ? LIBRARY_LEVELS.fetch(e[:trim], 0.0) : 0.0 }
       [name, ['bin/synths/song_voices.rb', params, ->(input, p) { song_voice_effect(input, name, trim: trim.(), **p) }, { channels: e[:channels] }]]
     },
+    # The organ's amps (bin/synths/house_organ.rb)
+    **ORGAN_AMPS.to_h { |name, amp|
+      value, range, about, options = ORGAN_AMP_DRIVE
+      [name, ['bin/synths/house_organ.rb', { drive: { value: value, range: range, description: about, **options } },
+              ->(input, p) { organ_amp(input, name, drive: p[:drive]) }, { tags: amp[:tags] }]]
+    },
+    organ_grit: ['bin/synths/house_organ.rb', { amount: %i[value range description].zip(ORGAN_GRIT[:amount]).to_h },
+                 ->(input, p) { organ_grit(input, amount: p[:amount]) }, { tags: ORGAN_GRIT[:tags] }],
   }.freeze
 
   # Rack presets (rack documents, racks R2): { name => [script, method,
@@ -353,6 +363,7 @@ module MB::Sound
     [CLUB_VOICES, :club_voice, 'bin/synths/club_voices.rb', :club_voices_description, :club_voices_origin],
     [AMBIENT_VOICES, :ambient_voice, 'bin/synths/ambient_voices.rb', :ambient_voices_description, :ambient_voices_origin],
     [STUDIO_VOICES, :studio_voice, 'bin/synths/studio_voices.rb', :studio_voices_description, :studio_voices_origin],
+    [HOUSE_ORGANS, :house_organ, 'bin/synths/house_organ.rb', :house_organ_description, :house_organ_origin],
   ].freeze
 
   def self.library_preset_names
@@ -451,7 +462,8 @@ module MB::Sound
           origin = MB::Sound.public_send(:"#{family}_origin", name)
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), graph,
-            inputs: { input: input }, params: params, from: script, kind: :effect, meta: { description: description, origin: origin }
+            inputs: { input: input }, params: params, from: script, kind: :effect,
+            meta: { description: description, origin: origin, tags: options&.fetch(:tags, nil) }.compact
           )
         end
       end

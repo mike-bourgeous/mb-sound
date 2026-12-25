@@ -40,7 +40,7 @@ RSpec.describe(MB::Sound::Session::Master, '#master_trim_knob') do
     plain = new_session
     a = run(plain, 9600) { |s| saw_through_softclip(s) }
     expect(plain.master_trim_knob).to be_nil
-    expect(plain.knobs).to be_empty
+    expect(plain.knobs.keys).to all(start_with('master/softclip/'))
 
     [1.0, 0.db].each do |unity|
       s = new_session

@@ -272,7 +272,7 @@ module MB
               pk = build_bound(session, track, binds)
               nodes[sel] = nodes[sel].with(params: Inspect.snapshot(n, entry[:extras][sel], entry[:shown][sel]), live: live_of(entry[:groups][sel]), binds: binds,
                                            param_knobs: pk.empty? ? nodes[sel].param_knobs : nodes[sel].param_knobs.merge(pk).freeze,
-                                           recipe_key: n.is_a?(Tone) ? (entry[:tone_keys] ||= {}).fetch(sel) { entry[:tone_keys][sel] = ToneCycle.key_of(n) } : nil)
+                                           recipe_key: (entry[:recipe_keys] ||= {}).fetch(sel) { entry[:recipe_keys][sel] = ToneCycle.key_of(n) })
               nodes[sel] = nodes[sel].with(masked: Inspect.masked_of(nodes, sel, n, clip: clip_of(session, track), knobs: session.knobs))
               nodes.freeze
             end
@@ -880,11 +880,13 @@ module MB
 
         # The tracks the inspector can show in +session+: the playing ones
         # first (+graphs+, Session#ui_graphs), then the set's others, never
-        # a monitored input's.
+        # a monitored input's; then the buses and the master, whose effects it
+        # shows as it does a track's sound.
         def track_names(session, graphs = session.respond_to?(:ui_graphs) ? session.ui_graphs : {})
           arr = session.respond_to?(:arrangement) ? session.arrangement : nil
           idle_names = arr ? arr.tracks.keys - graphs.keys : []
-          (graphs.keys + idle_names).reject { |n| Session::Name.monitored(n) }.freeze
+          chains, playing = graphs.keys.partition { |n| graphs[n].is_a?(Session::Master::ChainGraph) }
+          ((playing + idle_names).reject { |n| Session::Name.monitored(n) } + chains).freeze
         end
 
         # The track the inspector shows of +tracks+ when +want+ (the
