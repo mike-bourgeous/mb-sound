@@ -332,11 +332,15 @@ module MB
         def role_of(entry)
           return :struck if entry.family == :struck
           return :boom if entry.family == :boom
-          words = [*template_roles(entry).map { |r| r[:role] }, *entry.tags, *entry.name_words]
+          role_in([*template_roles(entry).map { |r| r[:role] }, *entry.tags, *entry.name_words]) || :keys
+        end
+
+        # The role the first of +words+ in ROLE_WORDS names, or nil.
+        def role_in(words)
           words.each do |w|
             ROLE_WORDS.each { |role, list| return role if list.include?(w) }
           end
-          :keys
+          nil
         end
 
         # Genre template roles whose patch is +entry+: [{ genre:, role:,

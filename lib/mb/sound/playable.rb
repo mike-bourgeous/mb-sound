@@ -312,7 +312,9 @@ module MB
         if inputs.empty?
           wrap(MB::Sound.preset(name), "preset #{name.inspect}", nil, nil)
         elsif inputs == [:midi]
-          wrap(MB::Sound.preset(name, midi: demo_phrase), "preset #{name.inspect} playing a demo phrase", true,
+          entry = Library.index.entries(kind: :instrument).find { |e| e.family == :preset && e.name == name.to_sym }
+          bass = entry && Library::Audition.bass?(entry)
+          wrap(MB::Sound.preset(name, midi: bass ? Library::Audition.bass_phrase : demo_phrase), "preset #{name.inspect} playing #{bass ? 'a bass line in A' : 'a demo phrase'}", true,
             "a synth preset plays a demo phrase; give it notes with `preset #{name.inspect}, midi: clip`")
         else
           raise Unplayable, "Preset #{name.inspect} needs #{inputs.map(&:inspect).join(', ')}: `play preset(#{name.inspect}, #{inputs.map { |i| "#{i}: ..." }.join(', ')})`"

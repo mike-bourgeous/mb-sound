@@ -5,7 +5,7 @@ module MB
       # library-instruments-1, audition-1, ui-scaffold-1): the maintainer's
       # guesses `play L.fx.bar`, `play L.inst.x`.  Instruments play a demo
       # phrase (struck ones moved toward their resonator's typical pitch;
-      # booms one hit; melodic 808s an 808 line), kits a beat, resonator
+      # booms one hit; melodic 808s an 808 line; basses a bass line), kits a beat, resonator
       # effects one strike of their struck instrument (Struck), clips on
       # their instrument, other effects their
       # first Listening Bench material, the audition mix (Library::Bench,
@@ -84,6 +84,23 @@ module MB
           "strummed #{ms.(FEEL_STRUM[0])} ms #{FEEL_STRUM[1]}, humanized +/-#{ms.(FEEL_HUMANIZE)} ms"
         end
 
+        # True if instrument +entry+ is a bass (the Bench's role for it): it
+        # plays Audition.bass_phrase, in its register, not the demo phrase
+        # from C4 (the maintainer, 2026-12-24: "The wobble bass audition
+        # doesn't audition at bass range").  Its tags and name say so
+        # first: the genre templates that play it take a second to load.
+        def bass?(entry)
+          return false unless entry.kind == :instrument && !%i[struck boom].include?(entry.family)
+          (Bench.role_in([*entry.tags, *entry.name_words]) || Bench.role_of(entry)) == :bass
+        end
+
+        # Two bars for a bass: a line in eighths around A1 (55 Hz), then A1
+        # held for a bar, where a slow filter or a wobble shows.
+        def bass_phrase
+          a1, a2, c2, g1, e1 = %i[A1 A2 C2 G1 E1].map { |n| MB::Sound.const_get(n) }
+          MB::Sound.seq(a1, a1, a2, a1, c2, a1, g1, e1, key: nil).n8 | MB::Sound.seq(a1.n1, key: nil)
+        end
+
         # The rows of +rows+ (a grid's { row => pattern }) that kit entry
         # +entry+ plays: all of them, or for an entry listing its voices
         # (settings[:voices]: a one-voice design such as
@@ -123,6 +140,10 @@ module MB
 
           case entry.kind
           when :instrument
+            if bass?(entry)
+              return Playable.wrap(entry.(bass_phrase), "#{path} playing a bass line in A", true,
+                "a bass plays notes: #{path}.(seq(A1.n4, C2.n4, E1.n2)), or track :bass, #{path}")
+            end
             begin
               Playable.wrap(entry.(feel(entry, Playable.demo_phrase)), "#{path} playing a demo phrase", true,
                 "an instrument plays notes: #{path}.(clip), or track :x, #{path}")
