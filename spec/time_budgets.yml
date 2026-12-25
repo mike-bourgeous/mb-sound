@@ -238,3 +238,15 @@ files:
   spec/bin/sound_short_play_spec.rb:
     example: 10
     reason: a console process from its start to the prompt after a very short sound (8.1 s in train 153, 2026-12-23)
+  spec/lib/mb/sound/surface/rehearsal_spec.rb:
+    file: 40
+    example: 15
+    reason: a session at both pretended units, about 90 s of sound with DESIGN's pages gathered as it goes; 54 s on the Mac beside five other builders, examples up to 16 s
+  spec/lib/mb/sound/surface/first_touch_spec.rb:
+    file: 30
+    example: 12
+    reason: each first touch rebuilds the track and waits for its bar; 29 s on the Mac at load about 13, examples up to 12 s
+  spec/lib/mb/sound/surface/rehearsal_sweep_spec.rb:
+    file: 500
+    example: 300
+    reason: the slow tier only (SLOW=1), two sounds a run, every fader moved after each of ten changes; 20 to 430 s a sound for the whole sweep on the Mac at load 10 to 19
